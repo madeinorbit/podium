@@ -3,33 +3,6 @@
   "note": "Golden wire fixtures (POD-360). Generated — regenerate with `bun run fixtures:wire:update`. `wire` is what a peer sends; `parseAdded` is what the schema defaults in; `parseChanged` must stay empty (parse is value-transparent); `encoded` pins the serialized bytes.",
   "cases": [
     {
-      "schema": "AgentColorMessage",
-      "variant": "minimal",
-      "wire": {
-        "type": "agentColor",
-        "sessionId": "sessionId",
-        "color": "color"
-      },
-      "parseAdded": {},
-      "parseChanged": {},
-      "parseDropped": {},
-      "encoded": "{\"type\":\"agentColor\",\"sessionId\":\"sessionId\",\"color\":\"color\"}"
-    },
-    {
-      "schema": "AgentColorMessage",
-      "variant": "full",
-      "wire": {
-        "type": "agentColor",
-        "at": "2026-01-02T03:04:05.000Z",
-        "sessionId": "sessionId",
-        "color": "color"
-      },
-      "parseAdded": {},
-      "parseChanged": {},
-      "parseDropped": {},
-      "encoded": "{\"type\":\"agentColor\",\"at\":\"2026-01-02T03:04:05.000Z\",\"sessionId\":\"sessionId\",\"color\":\"color\"}"
-    },
-    {
       "schema": "AgentContextMessage",
       "variant": "minimal",
       "wire": {
@@ -160,63 +133,6 @@
       "parseChanged": {},
       "parseDropped": {},
       "encoded": "{\"source\":\"source\",\"content\":\"content\"}"
-    },
-    {
-      "schema": "AgentModelMessage",
-      "variant": "minimal",
-      "wire": {
-        "type": "agentModel",
-        "sessionId": "sessionId",
-        "model": "model"
-      },
-      "parseAdded": {},
-      "parseChanged": {},
-      "parseDropped": {},
-      "encoded": "{\"type\":\"agentModel\",\"sessionId\":\"sessionId\",\"model\":\"model\"}"
-    },
-    {
-      "schema": "AgentModelMessage",
-      "variant": "full",
-      "wire": {
-        "type": "agentModel",
-        "at": "2026-01-02T03:04:05.000Z",
-        "source": "transcript",
-        "sessionId": "sessionId",
-        "model": "model",
-        "effort": "effort"
-      },
-      "parseAdded": {},
-      "parseChanged": {},
-      "parseDropped": {},
-      "encoded": "{\"type\":\"agentModel\",\"at\":\"2026-01-02T03:04:05.000Z\",\"source\":\"transcript\",\"sessionId\":\"sessionId\",\"model\":\"model\",\"effort\":\"effort\"}"
-    },
-    {
-      "schema": "AgentModeMessage",
-      "variant": "minimal",
-      "wire": {
-        "type": "agentMode",
-        "sessionId": "sessionId",
-        "mode": "mode"
-      },
-      "parseAdded": {},
-      "parseChanged": {},
-      "parseDropped": {},
-      "encoded": "{\"type\":\"agentMode\",\"sessionId\":\"sessionId\",\"mode\":\"mode\"}"
-    },
-    {
-      "schema": "AgentModeMessage",
-      "variant": "full",
-      "wire": {
-        "type": "agentMode",
-        "at": "2026-01-02T03:04:05.000Z",
-        "source": "transcript",
-        "sessionId": "sessionId",
-        "mode": "mode"
-      },
-      "parseAdded": {},
-      "parseChanged": {},
-      "parseDropped": {},
-      "encoded": "{\"type\":\"agentMode\",\"at\":\"2026-01-02T03:04:05.000Z\",\"source\":\"transcript\",\"sessionId\":\"sessionId\",\"mode\":\"mode\"}"
     },
     {
       "schema": "AttachedMessage",
@@ -853,6 +769,32 @@
       "parseChanged": {},
       "parseDropped": {},
       "encoded": "{\"type\":\"presence\",\"visible\":true}"
+    },
+    {
+      "schema": "RateLimitedMessage",
+      "variant": "minimal",
+      "wire": {
+        "type": "rateLimited",
+        "limit": "clientFrames",
+        "retryAfterMs": 1
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"type\":\"rateLimited\",\"limit\":\"clientFrames\",\"retryAfterMs\":1}"
+    },
+    {
+      "schema": "RateLimitedMessage",
+      "variant": "full",
+      "wire": {
+        "type": "rateLimited",
+        "limit": "clientFrames",
+        "retryAfterMs": 1
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"type\":\"rateLimited\",\"limit\":\"clientFrames\",\"retryAfterMs\":1}"
     },
     {
       "schema": "ReattachFailedMessage",
@@ -1514,35 +1456,6 @@
       "parseChanged": {},
       "parseDropped": {},
       "encoded": "{\"delegation\":{\"actor\":\"delegation.actor\",\"onBehalfOf\":\"delegation.onBehalfOf\",\"grantedScope\":{\"kind\":\"self\",\"userId\":\"delegation.grantedScope.userId\"},\"parentBindingId\":\"delegation.parentBindingId\",\"revision\":5},\"transitionId\":\"transitionId\",\"machineAccess\":\"unreachable\",\"sessionAccess\":\"not-found\",\"principal\":{\"kind\":\"system\",\"job\":\"principal.job\"},\"adopt\":{\"ownerUserId\":\"adopt.ownerUserId\",\"issueId\":\"adopt.issueId\"}}"
-    },
-    {
-      "schema": "SessionBindingRetireMessage",
-      "variant": "minimal",
-      "wire": {
-        "type": "sessionBindingRetire",
-        "sessionId": "sessionId",
-        "transitionId": "transitionId",
-        "retiredAt": "retiredAt"
-      },
-      "parseAdded": {},
-      "parseChanged": {},
-      "parseDropped": {},
-      "encoded": "{\"type\":\"sessionBindingRetire\",\"sessionId\":\"sessionId\",\"transitionId\":\"transitionId\",\"retiredAt\":\"retiredAt\"}"
-    },
-    {
-      "schema": "SessionBindingRetireMessage",
-      "variant": "full",
-      "wire": {
-        "type": "sessionBindingRetire",
-        "sessionId": "sessionId",
-        "transitionId": "transitionId",
-        "retiredAt": "retiredAt",
-        "durableLabel": "durableLabel"
-      },
-      "parseAdded": {},
-      "parseChanged": {},
-      "parseDropped": {},
-      "encoded": "{\"type\":\"sessionBindingRetire\",\"sessionId\":\"sessionId\",\"transitionId\":\"transitionId\",\"retiredAt\":\"retiredAt\",\"durableLabel\":\"durableLabel\"}"
     },
     {
       "schema": "SessionBindingSpawnInstruction",
@@ -2338,39 +2251,6 @@
       "parseChanged": {},
       "parseDropped": {},
       "encoded": "{\"type\":\"spawn\",\"sessionId\":\"sessionId\",\"durableLabel\":\"durableLabel\",\"agentKind\":\"cursor\",\"loginHarness\":\"cursor\",\"cwd\":\"cwd\",\"resume\":{\"kind\":\"resume.kind\",\"value\":\"resume.value\"},\"geometry\":{\"cols\":5,\"rows\":5},\"binding\":{\"delegation\":{\"actor\":\"binding.delegation.actor\",\"onBehalfOf\":\"binding.delegation.onBehalfOf\",\"grantedScope\":{\"kind\":\"self\",\"userId\":\"binding.delegation.grantedScope.userId\"},\"parentBindingId\":\"binding.delegation.parentBindingId\",\"revision\":5},\"transitionId\":\"binding.transitionId\",\"machineAccess\":\"unreachable\",\"principal\":{\"kind\":\"system\",\"job\":\"binding.principal.job\"},\"issueId\":\"binding.issueId\",\"requestedScope\":{\"kind\":\"self\",\"userId\":\"binding.requestedScope.userId\"},\"scopeOverrideConfirmed\":true,\"relaunch\":true},\"adoptedBinding\":{\"transitionId\":\"adoptedBinding.transitionId\",\"machineAccess\":\"unreachable\",\"transferId\":\"adoptedBinding.transferId\",\"role\":\"target\",\"fromMachineId\":\"adoptedBinding.fromMachineId\",\"toMachineId\":\"adoptedBinding.toMachineId\"},\"model\":\"model\",\"subagentModel\":\"subagentModel\",\"effort\":\"effort\",\"env\":{\"env.key\":\"env.env.key\"},\"seedCliTheme\":true,\"observationGeneration\":5,\"observationBindingVersion\":5,\"observationProviderSessionId\":\"observationProviderSessionId\",\"requestedDriverId\":\"requestedDriverId\",\"posture\":{\"mode\":{\"native\":\"posture.mode.native\"}},\"workingMsTotal\":5}"
-    },
-    {
-      "schema": "StealWriterMessage",
-      "variant": "minimal",
-      "wire": {
-        "type": "stealWriter",
-        "sessionId": "sessionId",
-        "agentKind": "claude-code",
-        "cwd": "cwd"
-      },
-      "parseAdded": {},
-      "parseChanged": {},
-      "parseDropped": {},
-      "encoded": "{\"type\":\"stealWriter\",\"sessionId\":\"sessionId\",\"agentKind\":\"claude-code\",\"cwd\":\"cwd\"}"
-    },
-    {
-      "schema": "StealWriterMessage",
-      "variant": "full",
-      "wire": {
-        "type": "stealWriter",
-        "sessionId": "sessionId",
-        "durableLabel": "durableLabel",
-        "agentKind": "claude-code",
-        "cwd": "cwd",
-        "lastKnownGeometry": {
-          "cols": 1,
-          "rows": 1
-        }
-      },
-      "parseAdded": {},
-      "parseChanged": {},
-      "parseDropped": {},
-      "encoded": "{\"type\":\"stealWriter\",\"sessionId\":\"sessionId\",\"durableLabel\":\"durableLabel\",\"agentKind\":\"claude-code\",\"cwd\":\"cwd\",\"lastKnownGeometry\":{\"cols\":1,\"rows\":1}}"
     },
     {
       "schema": "TabReleaseMessage",

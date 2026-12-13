@@ -13,8 +13,10 @@
  */
 import { randomBytes, scrypt, timingSafeEqual } from 'node:crypto'
 import { buildIdentity } from '../core'
+import { saveCode } from '../expiry'
 import type { Runtime } from '../runtime'
 import { isGeneratedIdentifier, sha256Hex, signToken, storedTokenForm } from '../secrets'
+import { claimPairingCode, decideCode, signInById } from '../statements'
 import {
   type Account,
   type Capabilities,
@@ -39,10 +41,11 @@ export const IDENTITY_SUITE_CASES = [
   'a one-time code works once and expires; an account with no login method signs in by code',
   'a receiver-bound code needs the right verifier; the fifth wrong one denies it',
   'a hand-over: begin, authorise, redeem; it ends with the authorising sign-in',
-  'a password-reset code sets the password once and ends the device sign-ins',
+  'password-reset codes require local accounts; a reset sets the password once and ends sign-ins',
   'the capability list of the self-hosted and of the cloud configuration',
   'plain HTTP that is not same-machine is refused; the two cookie names',
   'library writes inside a package transaction roll back with it',
+  'a hand-over or a phone pairing keeps its source’s authentication time and ends with its source',
   ...MEMBERSHIP_SUITE_CASES,
 ] as const
 
@@ -60,7 +63,7 @@ export interface MemberRowState {
   memberId: string
   /** A leg whose member rows cannot tell removed from disabled answers 'disabled' for both. */
   state: 'active' | 'disabled' | 'removed'
-  role: 'admin' | 'member'
+  role: 'admin' | 'member' | 'support'
   accountId: string | null
   /** The membership version last applied to the row. */
   version: number
@@ -202,7 +205,7 @@ function editionConfig(
       hosts: { kind: 'self-hosted' },
       sameMachine: { waived: () => false },
       passwordHashing: harness.passwordHashing ?? standInHashing,
-      rateLimit: { storage: 'memory' },
+      rateLimit: { storage: 'database' },
       newMemberId: harness.newMemberId ?? standInMemberId,
       now: clock,
     }
@@ -227,11 +230,9 @@ function editionConfig(
       kind: 'fixed',
       authUrl: 'https://api.podium.test',
       appOrigin: 'https://app.podium.test',
-      cookieDomain: 'podium.test',
     },
     sameMachine: null,
-    // The rate limit table exists only on Postgres.
-    rateLimit: { storage: harness.name === 'postgres' ? 'database' : 'memory' },
+    rateLimit: { storage: 'database' },
     libraryRoutes: {
       basePath: '/platform/auth',
       // The capability list reads the organisation extension by its id. The
@@ -499,6 +500,9 @@ export function identitySuite(runner: SuiteRunner, harness: SuiteHarness): Ident
         const out = await core.signIn.signOut(requestOf(bobSignIn), https())
         expect(out.deviceSignInId).toBe(bobSignIn.deviceSignInId)
         expect(out.headers.getSetCookie().some((cookie) => /max-age=0/i.test(cookie))).toBe(true)
+        expect(out.headers.getSetCookie().every((cookie) => !/;\s*domain=/i.test(cookie))).toBe(
+          true,
+        )
         expect(await resolved(bobSignIn)).toBe('unauthenticated')
         expect(await resolved(aliceSignIn)).toBe(alice.id)
 
@@ -516,6 +520,49 @@ export function identitySuite(runner: SuiteRunner, harness: SuiteHarness): Ident
           alice.id,
         )
       })
+
+      if (edition === 'cloud') {
+        it('browser and core share one identifier lock across addresses and core restarts', async () => {
+          const browser = (email: string, password: string, form = false) => {
+            if (!core.libraryHandler) throw new Error('Missing cloud library routes')
+            return core.libraryHandler(
+              new Request('https://api.podium.test/platform/auth/sign-in/email', {
+                method: 'POST',
+                headers: {
+                  origin: 'https://app.podium.test',
+                  'content-type': form ? 'application/x-www-form-urlencoded' : 'application/json',
+                },
+                body: form
+                  ? new URLSearchParams({ email, password })
+                  : JSON.stringify({ email, password }),
+              }),
+              https(),
+            )
+          }
+          const email = 'bob@example.test'
+          // A good browser sign-in clears the previous failure.
+          expect(await signInAs(email, 'wrong')).toEqual({ refused: 'invalid' })
+          const signedIn = await browser(email, BOB_PASSWORD)
+          expect(signedIn.status).toBe(200)
+          expect(signedIn.headers.get('set-cookie')).toContain('session_token')
+
+          for (let n = 0; n < 8; n++) {
+            if (n === 4) core = (await buildIdentity(runtime.config)).core
+            const form = n % 2 === 1
+            const response = await browser(form ? email.toUpperCase() : email, 'wrong', form)
+            expect(response.status).toBe(401)
+          }
+          core = (await buildIdentity(runtime.config)).core
+          const locked = await browser(email, BOB_PASSWORD)
+          expect(locked.status).toBe(429)
+          expect(Number(locked.headers.get('retry-after'))).toBeGreaterThan(0)
+          expect(locked.headers.has('set-cookie')).toBe(false)
+          expect(await signInAs(email, BOB_PASSWORD)).toMatchObject({ refused: 'throttled' })
+          expect((await browser('alice@example.test', ALICE_PASSWORD)).status).toBe(200)
+          ahead += 5 * 60_000
+          expect((await browser(email, BOB_PASSWORD)).status).toBe(200)
+        })
+      }
 
       // 3 -----------------------------------------------------------------
       test(2, async () => {
@@ -643,6 +690,7 @@ export function identitySuite(runner: SuiteRunner, harness: SuiteHarness): Ident
         const renewed = await core.credentials.renew(requestOf(sliding), https())
         const cookie = renewed.getSetCookie().find((c) => c.includes('session_token'))
         expect(cookie === undefined).toBe(false)
+        expect(/;\s*domain=/i.test(cookie as string)).toBe(false)
         const value = decodeURIComponent(
           ((cookie as string).split(';')[0] as string).split('=')[1] as string,
         )
@@ -854,25 +902,35 @@ export function identitySuite(runner: SuiteRunner, harness: SuiteHarness): Ident
 
       // 8 -----------------------------------------------------------------
       test(7, async () => {
+        const pairingCodes = core.codes.forWorkspace('ws_pairing')
+        const otherWorkspace = core.codes.forWorkspace('ws_other_pairing')
         const aliceDevice = await core.deviceSignIns.create(
           alice.id,
           { kind: 'browser' },
           'cookie',
           https(),
         )
+        const bobDevice = await core.deviceSignIns.create(
+          bob.id,
+          { kind: 'browser' },
+          'cookie',
+          https(),
+        )
+        const asAlice = { accountId: alice.id, signInId: aliceDevice.deviceSignInId }
+        const asBob = { accountId: bob.id, signInId: bobDevice.deviceSignInId }
         const verifier = randomBytes(32).toString('base64url')
         const challenge = sha256Hex(verifier)
-        const pairing = await core.codes.issue({
+        const pairing = await pairingCodes.issue({
           purpose: 'pair-device',
           accountId: alice.id,
           createdBy: alice.id,
         })
-        expect(await core.codes.status(pairing.id, alice.id)).toEqual({
+        expect(await pairingCodes.status(pairing.id, alice.id)).toEqual({
           state: 'pending',
           expiresAt: pairing.expiresAt,
         })
         // Another account learns nothing about the attempt.
-        expect(await core.codes.status(pairing.id, bob.id)).toEqual({ state: 'expired' })
+        expect(await pairingCodes.status(pairing.id, bob.id)).toEqual({ state: 'expired' })
 
         const phone = {
           kind: 'phone' as const,
@@ -880,7 +938,19 @@ export function identitySuite(runner: SuiteRunner, harness: SuiteHarness): Ident
           deviceId: 'pixel',
           platform: 'android',
         }
-        const claim = await core.codes.claim({
+        // The same account cannot move an attempt to a different workspace, and a refused
+        // cross-use cannot consume or approve the original attempt.
+        expect(
+          await otherWorkspace.claim({
+            code: pairing.code,
+            challenge,
+            device: phone,
+            delivery: 'bearer',
+          }),
+        ).toBe(undefined)
+        expect(await otherWorkspace.status(pairing.id, alice.id)).toEqual({ state: 'expired' })
+        expect(await otherWorkspace.decide(pairing.id, asAlice, 'approved')).toBe(false)
+        const claim = await pairingCodes.claim({
           code: pairing.code,
           challenge,
           device: phone,
@@ -888,43 +958,107 @@ export function identitySuite(runner: SuiteRunner, harness: SuiteHarness): Ident
         })
         expect(claim === undefined).toBe(false)
         if (!claim) return
+        expect(
+          await otherWorkspace.redeem(
+            { claimId: claim.claimId, verifier },
+            phone,
+            'bearer',
+            https(),
+          ),
+        ).toBe(undefined)
         expect(claim.phrase.length).toBe(3)
         // A claimed code no longer works as a code, and cannot be claimed twice.
-        expect(await core.codes.redeem({ code: pairing.code }, phone, 'bearer', https())).toBe(
+        expect(await pairingCodes.redeem({ code: pairing.code }, phone, 'bearer', https())).toBe(
           undefined,
         )
         expect(
-          await core.codes.claim({
+          await pairingCodes.claim({
             code: pairing.code,
             challenge,
             device: phone,
             delivery: 'bearer',
           }),
         ).toBe(undefined)
-        const waiting = await core.codes.status(pairing.id, alice.id)
+        const waiting = await pairingCodes.status(pairing.id, alice.id)
         expect(waiting.state).toBe('claimed')
         expect(waiting.state === 'claimed' && waiting.phrase).toEqual(claim.phrase)
         expect(waiting.state === 'claimed' && waiting.device.name).toBe('Pixel')
 
         // Until the signed-in device approves, the claim is pending, even with the right verifier.
         expect(
-          await core.codes.redeem({ claimId: claim.claimId, verifier }, phone, 'bearer', https()),
+          await pairingCodes.redeem({ claimId: claim.claimId, verifier }, phone, 'bearer', https()),
         ).toBe('pending')
         // Bob cannot approve Alice's attempt.
-        expect(await core.codes.decide(pairing.id, bob.id, 'approved')).toBe(false)
-        expect(await core.codes.decide(pairing.id, alice.id, 'approved')).toBe(true)
+        expect(await pairingCodes.decide(pairing.id, asBob, 'approved')).toBe(false)
+        expect(await pairingCodes.decide(pairing.id, asAlice, 'approved')).toBe(true)
+        expect(
+          await otherWorkspace.redeem(
+            { claimId: claim.claimId, verifier },
+            phone,
+            'bearer',
+            https(),
+          ),
+        ).toBe(undefined)
 
         // A wrong verifier is refused and consumes nothing.
         expect(
-          await core.codes.redeem(
+          await pairingCodes.redeem(
             { claimId: claim.claimId, verifier: 'wrong' },
             phone,
             'bearer',
             https(),
           ),
         ).toBe(undefined)
+
+        // Rows issued without a workspace are refused throughout the ceremony, including an
+        // already claimed and approved row. There is no unscoped fallback.
+        const unscoped = randomBytes(32).toString('base64url')
+        const unscopedId = randomBytes(16).toString('base64url')
+        await saveCode(runtime, {
+          id: unscopedId,
+          purpose: 'pair-device',
+          accountId: alice.id,
+          codeHash: sha256Hex(unscoped),
+          receiverChallenge: null,
+          device: null,
+          createdBy: alice.id,
+          now: runtime.now(),
+          expiresAt: new Date(runtime.now().getTime() + 60_000),
+        })
+        expect(
+          await pairingCodes.claim({
+            code: unscoped,
+            challenge,
+            device: phone,
+            delivery: 'bearer',
+          }),
+        ).toBe(undefined)
+        const unscopedClaim = randomBytes(16).toString('base64url')
+        await claimPairingCode(runtime.db()).run({
+          codeHash: sha256Hex(unscoped),
+          now: runtime.now(),
+          claimId: unscopedClaim,
+          challenge,
+          device: JSON.stringify({
+            device: phone,
+            delivery: 'bearer',
+            phrase: ['one', 'two', 'three'],
+          }),
+        })
+        expect(await pairingCodes.status(unscopedId, alice.id)).toEqual({ state: 'expired' })
+        expect(await pairingCodes.decide(unscopedId, asAlice, 'approved')).toBe(false)
+        await decideCode(runtime.db()).run({
+          id: unscopedId,
+          accountId: alice.id,
+          decision: 'approved',
+          now: runtime.now(),
+          sourceSignInId: aliceDevice.deviceSignInId,
+        })
+        expect(
+          await pairingCodes.redeem({ claimId: unscopedClaim, verifier }, phone, 'bearer', https()),
+        ).toBe(undefined)
         const paired = issued(
-          await core.codes.redeem({ claimId: claim.claimId, verifier }, phone, 'bearer', https()),
+          await pairingCodes.redeem({ claimId: claim.claimId, verifier }, phone, 'bearer', https()),
         )
         expect(await resolved(paired)).toBe(alice.id)
         expect(
@@ -932,26 +1066,26 @@ export function identitySuite(runner: SuiteRunner, harness: SuiteHarness): Ident
             (entry) => entry.kind === 'phone',
           )?.deviceName,
         ).toBe('Pixel')
-        expect(await core.codes.status(pairing.id, alice.id)).toEqual({ state: 'completed' })
+        expect(await pairingCodes.status(pairing.id, alice.id)).toEqual({ state: 'completed' })
         expect(await resolved(aliceDevice)).toBe(alice.id)
 
         // The fifth wrong verifier denies the attempt, also for the right one.
-        const second = await core.codes.issue({
+        const second = await pairingCodes.issue({
           purpose: 'pair-device',
           accountId: bob.id,
           createdBy: bob.id,
         })
-        const secondClaim = await core.codes.claim({
+        const secondClaim = await pairingCodes.claim({
           code: second.code,
           challenge,
           device: phone,
           delivery: 'bearer',
         })
         if (!secondClaim) return expect(secondClaim === undefined).toBe(false)
-        expect(await core.codes.decide(second.id, bob.id, 'approved')).toBe(true)
+        expect(await pairingCodes.decide(second.id, asBob, 'approved')).toBe(true)
         for (let attempt = 0; attempt < 5; attempt++) {
           expect(
-            await core.codes.redeem(
+            await pairingCodes.redeem(
               { claimId: secondClaim.claimId, verifier: `wrong-${attempt}` },
               phone,
               'bearer',
@@ -960,31 +1094,35 @@ export function identitySuite(runner: SuiteRunner, harness: SuiteHarness): Ident
           ).toBe(undefined)
         }
         expect(
-          await core.codes.redeem(
+          await pairingCodes.redeem(
             { claimId: secondClaim.claimId, verifier },
             phone,
             'bearer',
             https(),
           ),
         ).toBe(undefined)
-        expect(await core.codes.status(second.id, bob.id)).toEqual({ state: 'denied' })
-        expect((await core.deviceSignIns.listForAccount(bob.id)).length).toBe(0)
+        expect(await pairingCodes.status(second.id, bob.id)).toEqual({ state: 'denied' })
+        expect(
+          (await core.deviceSignIns.listForAccount(bob.id)).filter(
+            (entry) => entry.kind === 'phone',
+          ),
+        ).toEqual([])
 
         // A denied attempt cannot be redeemed.
-        const third = await core.codes.issue({
+        const third = await pairingCodes.issue({
           purpose: 'pair-device',
           accountId: bob.id,
           createdBy: bob.id,
         })
-        const thirdClaim = await core.codes.claim({
+        const thirdClaim = await pairingCodes.claim({
           code: third.code,
           challenge,
           device: phone,
           delivery: 'bearer',
         })
-        expect(await core.codes.decide(third.id, bob.id, 'denied')).toBe(true)
+        expect(await pairingCodes.decide(third.id, asBob, 'denied')).toBe(true)
         expect(
-          await core.codes.redeem(
+          await pairingCodes.redeem(
             { claimId: thirdClaim?.claimId ?? '', verifier },
             phone,
             'bearer',
@@ -1155,61 +1293,93 @@ export function identitySuite(runner: SuiteRunner, harness: SuiteHarness): Ident
         const bobBrowser = issued(await signInAs('bob@example.test', BOB_PASSWORD))
         const bobPhone = issued(await signInAs('bob@example.test', BOB_PASSWORD, 'bearer'))
         const aliceBrowser = issued(await signInAs('alice@example.test', ALICE_PASSWORD))
-
-        const reset = await core.codes.issue({
-          purpose: 'password-reset',
-          accountId: bob.id,
-          createdBy: alice.id,
-        })
-        expect(reset.expiresAt.getTime() > Date.now() + 23 * 60 * 60_000).toBe(true)
-        const inspected = await core.codes.inspectPasswordReset(reset.code)
-        expect(inspected?.email).toBe('bob@example.test')
-        // It names Bob's account and nobody else's.
-        expect(inspected?.accountId).toBe(bob.id)
-        expect(await core.codes.inspectPasswordReset('no such code')).toBe(undefined)
-        // A reset code is not a sign-in code, and trying it as one does not spend it.
-        expect(
-          await core.codes.redeem({ code: reset.code }, { kind: 'browser' }, 'cookie', https()),
-        ).toBe(undefined)
-
-        const redeemed = await core.codes.redeemPasswordReset({
-          code: reset.code,
-          password: 'bob has a new password',
-        })
-        expect(redeemed?.accountId).toBe(bob.id)
-        expect(redeemed?.endedSignInIds.slice().sort()).toEqual(
-          [bobBrowser.deviceSignInId, bobPhone.deviceSignInId].sort(),
-        )
-        // Every device sign-in of Bob's ended; Alice's did not.
-        expect(await resolved(bobBrowser)).toBe('unauthenticated')
-        expect(await resolved(bobPhone)).toBe('unauthenticated')
-        expect(await resolved(aliceBrowser)).toBe(alice.id)
-        // The old password is gone, the new one works, and the code is spent.
-        expect(await signInAs('bob@example.test', BOB_PASSWORD)).toEqual({ refused: 'invalid' })
-        expect(issued(await signInAs('bob@example.test', 'bob has a new password')).accountId).toBe(
-          bob.id,
-        )
-        expect(
-          await core.codes.redeemPasswordReset({ code: reset.code, password: 'a third password' }),
-        ).toBe(undefined)
-        expect(await core.accounts.verifyPassword(bob.id, 'a third password')).toBe(false)
-        expect(await core.accounts.verifyPassword(alice.id, ALICE_PASSWORD)).toBe(true)
-
-        // An account with no login method gets its first password by a reset code.
         const carol = await core.accounts.create({ name: 'Carol' })
-        const first = await core.codes.issue({
-          purpose: 'password-reset',
-          accountId: carol.id,
-          createdBy: 'host',
-        })
-        expect((await core.codes.inspectPasswordReset(first.code))?.email).toBe(null)
-        expect(
-          await core.codes.redeemPasswordReset({
-            code: first.code,
-            password: 'carol first password',
-          }),
-        ).toEqual({ accountId: carol.id, endedSignInIds: [] })
-        expect(await core.accounts.verifyPassword(carol.id, 'carol first password')).toBe(true)
+
+        if (edition === 'cloud') {
+          const noMail = await buildIdentity({
+            ...editionConfig('cloud', harness, opened.database, clock, []),
+            mail: null,
+          })
+          // Neither an admin nor the host can mint an account-wide reset,
+          // whether the shared-account edition has mail configured or not.
+          const before = opened.statements()
+          for (const resetCore of [core, noMail.core]) {
+            for (const createdBy of [alice.id, 'host']) {
+              expect(
+                await refusedWith(() =>
+                  resetCore.codes.issue({
+                    purpose: 'password-reset',
+                    accountId: bob.id,
+                    createdBy,
+                  }),
+                ),
+              ).toBe('not-allowed')
+            }
+          }
+          expect(opened.statements() - before).toBe(0)
+          expect(await opened.stored('oneTimeCode', 'id')).toEqual([])
+          expect(await core.accounts.verifyPassword(bob.id, BOB_PASSWORD)).toBe(true)
+          expect(await resolved(bobBrowser)).toBe(bob.id)
+          expect(await resolved(bobPhone)).toBe(bob.id)
+          expect(await resolved(aliceBrowser)).toBe(alice.id)
+        } else {
+          const reset = await core.codes.issue({
+            purpose: 'password-reset',
+            accountId: bob.id,
+            createdBy: alice.id,
+          })
+          expect(reset.expiresAt.getTime() > Date.now() + 23 * 60 * 60_000).toBe(true)
+          const inspected = await core.codes.inspectPasswordReset(reset.code)
+          expect(inspected?.email).toBe('bob@example.test')
+          // It names Bob's account and nobody else's.
+          expect(inspected?.accountId).toBe(bob.id)
+          expect(await core.codes.inspectPasswordReset('no such code')).toBe(undefined)
+          // A reset code is not a sign-in code, and trying it as one does not spend it.
+          expect(
+            await core.codes.redeem({ code: reset.code }, { kind: 'browser' }, 'cookie', https()),
+          ).toBe(undefined)
+
+          const redeemed = await core.codes.redeemPasswordReset({
+            code: reset.code,
+            password: 'bob has a new password',
+          })
+          expect(redeemed?.accountId).toBe(bob.id)
+          expect(redeemed?.endedSignInIds.slice().sort()).toEqual(
+            [bobBrowser.deviceSignInId, bobPhone.deviceSignInId].sort(),
+          )
+          // Every device sign-in of Bob's ended; Alice's did not.
+          expect(await resolved(bobBrowser)).toBe('unauthenticated')
+          expect(await resolved(bobPhone)).toBe('unauthenticated')
+          expect(await resolved(aliceBrowser)).toBe(alice.id)
+          // The old password is gone, the new one works, and the code is spent.
+          expect(await signInAs('bob@example.test', BOB_PASSWORD)).toEqual({ refused: 'invalid' })
+          expect(
+            issued(await signInAs('bob@example.test', 'bob has a new password')).accountId,
+          ).toBe(bob.id)
+          expect(
+            await core.codes.redeemPasswordReset({
+              code: reset.code,
+              password: 'a third password',
+            }),
+          ).toBe(undefined)
+          expect(await core.accounts.verifyPassword(bob.id, 'a third password')).toBe(false)
+          expect(await core.accounts.verifyPassword(alice.id, ALICE_PASSWORD)).toBe(true)
+
+          // An account with no login method gets its first password by a reset code.
+          const first = await core.codes.issue({
+            purpose: 'password-reset',
+            accountId: carol.id,
+            createdBy: 'host',
+          })
+          expect((await core.codes.inspectPasswordReset(first.code))?.email).toBe(null)
+          expect(
+            await core.codes.redeemPasswordReset({
+              code: first.code,
+              password: 'carol first password',
+            }),
+          ).toEqual({ accountId: carol.id, endedSignInIds: [] })
+          expect(await core.accounts.verifyPassword(carol.id, 'carol first password')).toBe(true)
+        }
         // setPassword replaces a password and ends no device sign-in.
         await core.accounts.setPassword(alice.id, 'alice changed it')
         expect(await core.accounts.verifyPassword(alice.id, 'alice changed it')).toBe(true)
@@ -1238,6 +1408,21 @@ export function identitySuite(runner: SuiteRunner, harness: SuiteHarness): Ident
         const cloud = await buildIdentity(editionConfig('cloud', harness, database, clock, []))
         expect(selfHosted.core.capabilities()).toEqual(SUITE_SELF_HOSTED_CAPABILITIES)
         expect(cloud.core.capabilities()).toEqual(SUITE_CLOUD_CAPABILITIES)
+        const cloudWithoutMail = await buildIdentity({
+          ...editionConfig('cloud', harness, database, clock, []),
+          mail: null,
+        })
+        expect(cloudWithoutMail.core.capabilities()).toEqual({
+          ...SUITE_CLOUD_CAPABILITIES,
+          passwordReset: 'none',
+          invitationDelivery: 'link',
+          emailVerification: false,
+        })
+        const selfHostedWithMail = await buildIdentity({
+          ...editionConfig('self-hosted', harness, database, clock, []),
+          mail: { async send() {} },
+        })
+        expect(selfHostedWithMail.core.capabilities().passwordReset).toBe('mail')
         // The library's own routes are reachable only where the edition mounts them.
         expect(selfHosted.core.libraryHandler).toBe(undefined)
         expect(typeof cloud.core.libraryHandler).toBe('function')
@@ -1288,11 +1473,11 @@ export function identitySuite(runner: SuiteRunner, harness: SuiteHarness): Ident
         const made = await core.deviceSignIns.create(bob.id, { kind: 'browser' }, 'cookie', https())
         const madeCookie = made.headers.getSetCookie()[0] as string
         expect(madeCookie.startsWith('__Secure-podium.session_token=')).toBe(true)
+        // App pages call the API with credentials; no sign-in cookie belongs on a parent domain.
+        expect(/;\s*domain=/i.test(secure)).toBe(false)
+        expect(/;\s*domain=/i.test(madeCookie)).toBe(false)
 
         if (edition === 'self-hosted') {
-          // Host-only cookies: no Domain.
-          expect(/domain=/i.test(secure)).toBe(false)
-          expect(/domain=/i.test(madeCookie)).toBe(false)
           // Plain HTTP on the same machine signs in, with the loopback cookie.
           const local = issued(
             await core.signIn.password(
@@ -1334,11 +1519,58 @@ export function identitySuite(runner: SuiteRunner, harness: SuiteHarness): Ident
             'unauthenticated',
           )
         } else {
-          // One cookie shared by the subdomains of the fixed domain; no plain HTTP at all.
-          expect(/domain=podium\.test/i.test(secure)).toBe(true)
-          expect(/domain=podium\.test/i.test(madeCookie)).toBe(true)
+          // A fixed hosted origin refuses plain HTTP even on the same machine.
           expect((await core.credentials.resolve(requestOf(overHttps), loopback())).kind).toBe(
             'https_required',
+          )
+          const denied = await core.libraryHandler!(
+            new Request('https://api.podium.test/platform/auth/sign-out', {
+              method: 'POST',
+              headers: {
+                origin: 'https://app.staging.podium.test',
+                cookie: cookiePair(overHttps),
+                'content-type': 'application/json',
+              },
+              body: '{}',
+            }),
+            https(),
+          )
+          expect(denied.status).toBe(403)
+          expect(await resolved(overHttps)).toBe(alice.id)
+
+          // Even a manually forwarded production credential fails under staging's own secret.
+          const staging = await buildIdentity({
+            ...runtime.config,
+            secret: 'a-separate-staging-signing-secret-for-this-test',
+            hosts: {
+              kind: 'fixed',
+              authUrl: 'https://api.staging.podium.test',
+              appOrigin: 'https://app.staging.podium.test',
+            },
+          })
+          expect((await staging.core.credentials.resolve(requestOf(overHttps), https())).kind).toBe(
+            'unauthenticated',
+          )
+
+          const cleanup = await buildIdentity({
+            ...runtime.config,
+            hosts: {
+              kind: 'fixed',
+              authUrl: 'https://api.podium.test',
+              appOrigin: 'https://app.podium.test',
+              retiredCookieDomain: 'podium.test',
+            },
+          })
+          const replaced = await cleanup.core.deviceSignIns.create(
+            alice.id,
+            { kind: 'browser' },
+            'cookie',
+            https(),
+          )
+          const [current, retired] = replaced.headers.getSetCookie()
+          expect(/;\s*domain=/i.test(current!)).toBe(false)
+          expect(retired).toBe(
+            '__Secure-podium.session_token=; Max-Age=0; Domain=podium.test; Path=/; HttpOnly; Secure; SameSite=Lax',
           )
         }
       })
@@ -1424,6 +1656,148 @@ export function identitySuite(runner: SuiteRunner, harness: SuiteHarness): Ident
           ),
         ).toBe('email-taken')
         expect((await counts()).accounts).toBe(before.accounts + 1)
+      })
+
+      // 14 ----------------------------------------------------------------
+      test(13, async () => {
+        /** The stored row of a sign-in: its creation and its authentication time. */
+        const row = async (id: string) => {
+          const [found] = await signInById(runtime.db()).run({ id, now: clock() })
+          return found
+        }
+        /** A desktop sign-in handed over from `sourceId`, as the cloud's handoff makes it. */
+        const handOver = async (accountId: string, sourceId: string) => {
+          const verifier = randomBytes(32).toString('base64url')
+          await core.codes.begin({ purpose: 'hand-over', challenge: sha256Hex(verifier) })
+          const authorised = await core.codes.authorise({
+            challenge: sha256Hex(verifier),
+            accountId,
+            sourceSignInId: sourceId,
+          })
+          if (typeof authorised !== 'object') throw new Error(`not authorised: ${authorised}`)
+          return issued(
+            await core.codes.redeem(
+              { code: authorised.code, verifier, purpose: 'hand-over' },
+              { kind: 'desktop' },
+              'bearer',
+              https(),
+            ),
+          )
+        }
+
+        // A password sign-in is a proof of identity made when it is created.
+        const signedIn = issued(await signInAs('alice@example.test', ALICE_PASSWORD))
+        const fresh = await row(signedIn.deviceSignInId)
+        expect(fresh?.authenticatedAt?.getTime()).toBe(fresh?.createdAt.getTime())
+
+        // A hand-over from a sign-in authenticated two hours ago is just as old,
+        // although its own row is created now; so is a hand-over from that one.
+        const twoHoursAgo = new Date(Date.now() - 2 * 3_600_000)
+        const source = await core.deviceSignIns.create(
+          alice.id,
+          { kind: 'browser' },
+          'cookie',
+          https(),
+          { expiresAt: new Date(Date.now() + 12 * DAY), fixed: false },
+          { authenticatedAt: twoHoursAgo },
+        )
+        const handed = await handOver(alice.id, source.deviceSignInId)
+        const handedRow = await row(handed.deviceSignInId)
+        expect(handedRow?.authenticatedAt?.getTime()).toBe(twoHoursAgo.getTime())
+        expect((handedRow?.createdAt.getTime() ?? 0) > twoHoursAgo.getTime() + 3_500_000).toBe(true)
+        const again = await handOver(alice.id, handed.deviceSignInId)
+        expect((await row(again.deviceSignInId))?.authenticatedAt?.getTime()).toBe(
+          twoHoursAgo.getTime(),
+        )
+        // A source whose authentication time is unknown hands over an unknown one.
+        const carried = await core.deviceSignIns.create(
+          alice.id,
+          { kind: 'browser' },
+          'cookie',
+          https(),
+          undefined,
+          { authenticatedAt: null },
+        )
+        const fromCarried = await handOver(alice.id, carried.deviceSignInId)
+        expect((await row(fromCarried.deviceSignInId))?.authenticatedAt).toBe(null)
+
+        // Revoking the source ends every sign-in handed over from it, transitively.
+        expect(await resolved(again)).toBe(alice.id)
+        await core.deviceSignIns.revoke(source.deviceSignInId, { byAccount: alice.id })
+        expect(await resolved(handed)).not.toBe(alice.id)
+        expect(await resolved(again)).not.toBe(alice.id)
+        expect(await resolved(signedIn)).toBe(alice.id)
+
+        // Signing the source out ends it too.
+        const bobBrowser = issued(await signInAs('bob@example.test', BOB_PASSWORD))
+        const bobDesktop = await handOver(bob.id, bobBrowser.deviceSignInId)
+        expect(await resolved(bobDesktop)).toBe(bob.id)
+        await core.signIn.signOut(requestOf(bobBrowser), https())
+        expect(await resolved(bobDesktop)).not.toBe(bob.id)
+
+        // Ending every other sign-in from a handed-over one keeps the one asking.
+        const kept = await handOver(alice.id, signedIn.deviceSignInId)
+        await core.deviceSignIns.revokeAllForAccount(alice.id, kept.deviceSignInId)
+        expect(await resolved(kept)).toBe(alice.id)
+        expect(await resolved(signedIn)).not.toBe(alice.id)
+        expect(
+          (await core.deviceSignIns.listForAccount(alice.id)).map((entry) => entry.id),
+        ).toEqual([kept.deviceSignInId])
+
+        // A phone pairing is the same: the approving sign-in is its source (POD-8686).
+        const pairingCodes = core.codes.forWorkspace('ws_pairing')
+        const phone = { kind: 'phone' as const, name: 'Pixel', deviceId: 'pixel-13' }
+        const pairPhone = async (approver: { accountId: string; signInId: string }) => {
+          const verifier = randomBytes(32).toString('base64url')
+          const pairing = await pairingCodes.issue({
+            purpose: 'pair-device',
+            accountId: approver.accountId,
+            createdBy: approver.signInId,
+          })
+          const claim = await pairingCodes.claim({
+            code: pairing.code,
+            challenge: sha256Hex(verifier),
+            device: phone,
+            delivery: 'bearer',
+          })
+          if (!claim) throw new Error('not claimed')
+          return {
+            approve: (by = approver) => pairingCodes.decide(pairing.id, by, 'approved'),
+            redeem: () =>
+              pairingCodes.redeem({ claimId: claim.claimId, verifier }, phone, 'bearer', https()),
+          }
+        }
+        const oldBrowser = await core.deviceSignIns.create(
+          alice.id,
+          { kind: 'browser' },
+          'cookie',
+          https(),
+          { expiresAt: new Date(Date.now() + 12 * DAY), fixed: false },
+          { authenticatedAt: twoHoursAgo },
+        )
+        const byOldBrowser = { accountId: alice.id, signInId: oldBrowser.deviceSignInId }
+        const pairing = await pairPhone(byOldBrowser)
+        // Only a live sign-in of the account itself approves.
+        const bobAgain = issued(await signInAs('bob@example.test', BOB_PASSWORD))
+        expect(
+          await pairing.approve({ accountId: alice.id, signInId: bobAgain.deviceSignInId }),
+        ).toBe(false)
+        expect(await pairing.approve()).toBe(true)
+        const paired = issued(await pairing.redeem())
+        const pairedRow = await row(paired.deviceSignInId)
+        expect(pairedRow?.authenticatedAt?.getTime()).toBe(twoHoursAgo.getTime())
+        expect(await resolved(paired)).toBe(alice.id)
+        await core.deviceSignIns.revoke(oldBrowser.deviceSignInId, { byAccount: alice.id })
+        expect(await resolved(paired)).not.toBe(alice.id)
+
+        // An approval whose sign-in has ended pairs nothing.
+        const laterBrowser = issued(await signInAs('alice@example.test', ALICE_PASSWORD))
+        const byLater = { accountId: alice.id, signInId: laterBrowser.deviceSignInId }
+        const orphaned = await pairPhone(byLater)
+        expect(await orphaned.approve()).toBe(true)
+        await core.deviceSignIns.revoke(laterBrowser.deviceSignInId, { byAccount: alice.id })
+        expect(await orphaned.redeem()).toBe(undefined)
+        expect(await pairPhone(byLater).then((next) => next.approve())).toBe(false)
       })
     })
 

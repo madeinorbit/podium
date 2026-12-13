@@ -271,7 +271,7 @@ Utilities are visited and left, so they open as a **bounded inset sheet over a h
 
 **A sheet's panes carry no repeated group banner.** Grouping in the rail states where a destination belongs, once. A sentence about that class re-rendered at the top of every tab on the surface is not a caption — at eight identical repeats the eye learns to skip the top of the pane, which is exactly where the tab's own heading lives. What a *single* surface genuinely has to promise belongs to that section's hint, beside the rows it is about.
 
-**One layer, ever.** A sub-flow inside a sheet — adding a machine, the Telegram setup, writing a secret, signing an account in — **takes over the sheet's own body and offers a way back**. It never opens a second modal over the first. Dialog-on-dialog is the modal tier's characteristic failure: two backdrops, two Escape owners, and competing places to save or cancel.
+**One layer, ever.** A sub-flow inside a sheet — adding a machine, writing a secret, signing an account in — **takes over the sheet's own body and offers a way back**. It never opens a second modal over the first. Dialog-on-dialog is the modal tier's characteristic failure: two backdrops, two Escape owners, and competing places to save or cancel.
 
 **Entity lists share one layout.** Machines, projects, members, devices, sign-ins and keys use `EntityRow` inside a grouped `Section list`, with one outline around the list and a separator between rows. Row actions and the stretched button that opens details remain separate controls.
 

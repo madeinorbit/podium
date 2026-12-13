@@ -173,11 +173,11 @@ Each of these deliberate defects failed its focused assertion, then was removed:
 missing report `commentCount`; dropping the stored unattributed question (web and
 mobile); a comment-count query during publication; stale projection reuse after a
 label change; dropping provisional optimistic rows; treating the bundled desktop
-origin as reloadable; reviving a deleted shipping rank; writing pending session
+origin as reloadable; writing pending session
 unread to the wrong collection; deriving dependency blocking from optimistic
 neighbor stages; retaining the retired native-cache kind; and leaving the retired
 replication rows in the migration. Restored assertions pass. **POD-5178** is closed
-with the normalized shipping/read-state assertions and their negative controls.
+with the normalized read-state assertions and their negative controls.
 
 Additional clean-baseline findings at `11ba47b2d7`:
 

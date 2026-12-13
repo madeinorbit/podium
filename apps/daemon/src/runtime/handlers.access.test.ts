@@ -11,11 +11,11 @@
 import type { AgentSessionHandle } from '@podium/harness/driver/host'
 import { asSessionId } from '@podium/model'
 import type { AccessField } from '@podium/protocol'
-import type { DaemonMessage } from '@podium/protocol/daemon'
+import type { RuntimeTurnRequest, TurnReceipt } from '@podium/protocol/daemon'
 import { describe, expect, it, vi } from 'vitest'
 import { type MarkerJournal, memoryMarkers, SessionAccessStore } from '../control/access'
 import type { DaemonContext } from '../control/context'
-import { runtimeHandlers } from './handlers'
+import { sendRuntimeTurn } from './handlers'
 
 const SESSION = asSessionId('00000000-0000-4000-8000-0000000000f5')
 /** Obviously fake. */
@@ -33,7 +33,7 @@ const claudeAccess = (secret = PLANTED): AccessField => ({
 })
 
 function daemon(store: SessionAccessStore, harness = 'codex') {
-  const sent: DaemonMessage[] = []
+  const receipts: { receipt: TurnReceipt }[] = []
   const handle = {
     binding: { sessionId: SESSION, driver: 'headless', harness },
     send: vi.fn(async () => ({
@@ -45,15 +45,14 @@ function daemon(store: SessionAccessStore, harness = 'codex') {
   const ctx = {
     access: store,
     agentRuntime: { handleFor: () => handle },
-    send: (msg: DaemonMessage) => void sent.push(msg),
   } as unknown as DaemonContext
-  return { ctx, handle, results: () => sent.filter((m) => m.type === 'runtimeSendResult') }
+  const deliver = (request: RuntimeTurnRequest) =>
+    void sendRuntimeTurn(ctx, request).then((receipt) => receipts.push({ receipt }))
+  return { ctx, handle, deliver, results: () => receipts }
 }
 
 const turn = (extra: Record<string, unknown> = {}) =>
   ({
-    type: 'runtimeSendRequest',
-    requestId: `req-${Math.random()}`,
     turnId: `turn-${Math.random()}`,
     sessionId: SESSION,
     text: 'go',
@@ -65,14 +64,14 @@ const turn = (extra: Record<string, unknown> = {}) =>
 const sentEnv = (handle: AgentSessionHandle, call: number) =>
   (vi.mocked(handle.send).mock.calls[call]?.[0] as { env?: Record<string, string> }).env
 
-describe('runtimeSendRequest and the session credential', () => {
+describe('sendRuntimeTurn and the session credential', () => {
   it('a turn carrying access runs with it, and the next turn without it still does', async () => {
     const d = daemon(new SessionAccessStore({ markers: memoryMarkers() }))
-    runtimeHandlers.runtimeSendRequest(d.ctx, turn({ access }))
+    d.deliver(turn({ access }))
     await vi.waitFor(() => expect(d.handle.send).toHaveBeenCalledTimes(1))
     expect(sentEnv(d.handle, 0)).toEqual({ OPENAI_API_KEY: PLANTED })
     // The second turn of a per-turn driver: no access on the frame, held in memory.
-    runtimeHandlers.runtimeSendRequest(d.ctx, turn())
+    d.deliver(turn())
     await vi.waitFor(() => expect(d.handle.send).toHaveBeenCalledTimes(2))
     expect(sentEnv(d.handle, 1)?.OPENAI_API_KEY).toBe(PLANTED)
   })
@@ -81,7 +80,7 @@ describe('runtimeSendRequest and the session credential', () => {
     'a Claude turn on Linux carries its key in no variable: the engine layer pipes it (POD-7378)',
     async () => {
       const d = daemon(new SessionAccessStore({ markers: memoryMarkers() }), 'claude-code')
-      runtimeHandlers.runtimeSendRequest(d.ctx, turn({ access: claudeAccess() }))
+      d.deliver(turn({ access: claudeAccess() }))
       await vi.waitFor(() => expect(d.handle.send).toHaveBeenCalledTimes(1))
       // No variable and no scrub switch, so no bubblewrap is needed either.
       expect(sentEnv(d.handle, 0)).toBeUndefined()
@@ -95,7 +94,7 @@ describe('runtimeSendRequest and the session credential', () => {
     'a Claude turn with an empty key is refused readably and never sent (POD-7378)',
     async () => {
       const d = daemon(new SessionAccessStore({ markers: memoryMarkers() }), 'claude-code')
-      runtimeHandlers.runtimeSendRequest(d.ctx, turn({ access: claudeAccess('  ') }))
+      d.deliver(turn({ access: claudeAccess('  ') }))
       await vi.waitFor(() => expect(d.results()).toHaveLength(1))
       expect(d.handle.send).not.toHaveBeenCalled()
       expect(d.results()[0]).toMatchObject({
@@ -107,7 +106,7 @@ describe('runtimeSendRequest and the session credential', () => {
 
   it('a session with no credential sends its turn with no env', async () => {
     const d = daemon(new SessionAccessStore({ markers: memoryMarkers() }))
-    runtimeHandlers.runtimeSendRequest(d.ctx, turn())
+    d.deliver(turn())
     await vi.waitFor(() => expect(d.handle.send).toHaveBeenCalledTimes(1))
     expect(sentEnv(d.handle, 0)).toBeUndefined()
   })
@@ -116,7 +115,7 @@ describe('runtimeSendRequest and the session credential', () => {
     const markers: MarkerJournal = memoryMarkers()
     new SessionAccessStore({ markers }).remember(SESSION, access, 'codex')
     const d = daemon(new SessionAccessStore({ markers, waitMs: 5_000 }))
-    runtimeHandlers.runtimeSendRequest(d.ctx, turn())
+    d.deliver(turn())
     await new Promise((resolve) => setTimeout(resolve, 20))
     expect(d.handle.send).not.toHaveBeenCalled()
     d.ctx.access.remember(SESSION, access)
@@ -128,7 +127,7 @@ describe('runtimeSendRequest and the session credential', () => {
     const markers: MarkerJournal = memoryMarkers()
     new SessionAccessStore({ markers }).remember(SESSION, access, 'codex')
     const d = daemon(new SessionAccessStore({ markers, waitMs: 20 }))
-    runtimeHandlers.runtimeSendRequest(d.ctx, turn())
+    d.deliver(turn())
     await vi.waitFor(() => expect(d.results()).toHaveLength(1))
     expect(d.handle.send).not.toHaveBeenCalled()
     expect(d.results()[0]).toMatchObject({

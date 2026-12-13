@@ -2,34 +2,24 @@
  * BRINGING A SESSION BACK (POD-1396, from POD-1385's god-object audit).
  *
  * One job: take an existing session — parked, on another machine, or identified
- * only by a resume ref — and make it live again. Five methods, one concern:
+ * only by a resume ref — and make it live again. Three methods, one concern:
  *
  *   resumeSession      find-or-mint by resume ref (reuse / resurrect / fresh)
  *   findLiveByResume   the canonical row for a conversation
  *   resurrectSession   ask for a parked row to run again: one `session.run`
  *                      machine command (POD-7680; `session-run.ts`)
- *   handoffSession     move a resumable worktree session to another machine
- *   handoffs           lazy factory for the single HandoffCoordinator
  *
- * They move together because resume calls resurrect, and handoffs wires
- * resume/resurrect as ports into the coordinator. Splitting them puts a call
- * across a boundary for no gain.
+ * They move together because resume calls resurrect. Moving a session to another machine is
+ * the move record's (`handoff/move.ts`, POD-8072), not this module's.
  *
  * ---------------------------------------------------------------------------
  * WHAT THIS MODULE DOES NOT DECIDE
  * ---------------------------------------------------------------------------
  *
- * `machineUseGate` stays on SessionLifecycle — it is the assignable use-verb
- * seam (POD-381 / POD-1079), not a revival concern. It arrives here as a port.
- *
  * `spawn` is owned by SessionStart and arrives as a port. Resume reuses it for
  * the fresh-mint path; it does not re-implement spawn.
  *
- * Handoff coordinator internals (POD-1399) are not restructured here — only the
- * port assembly moves. POD-1409's missing sleep assertion still holds; do not
- * treat a green oracle-handoff suite as proof of the rollback contract.
- *
- * Dispose: none. The coordinator holds a single-flight map only; no timer.
+ * Dispose: none.
  *
  * Ambient: resumeSession's owner fallback (now `soleMemberFor`, POD-6285) moved here from
  * lifecycle. USAGE DELTA on the census must be 0.
@@ -39,24 +29,20 @@ import { randomUUID } from 'node:crypto'
 import type { IssueId, MachineId, ResumeRef, SessionId, UserId } from '@podium/model'
 import { type AgentKind, asSessionId } from '@podium/model'
 import type { SessionBindingAdoptLaunchInstruction } from '@podium/protocol'
-import type { ControlMessage, SessionRunMove, SessionRunOrigin } from '@podium/protocol/daemon'
+import type { ControlMessage, SessionRunOrigin } from '@podium/protocol/daemon'
 import { TRPCError } from '@trpc/server'
 import type { AutoContinueController } from '../../auto-continue'
 import { type ResolvedLaunchSelection, resolveLaunchSelection } from '../../model-validation'
 import { soleMemberFor } from '../../sole-member'
 import type { SessionStore } from '../../store'
-import type { DurableIssueAccessIndex } from '../issues/access-index'
-import type { DaemonRpcService } from '../machines/rpc'
 import type { MachinesService, MachineUseResolver } from '../machines/service'
-import type { SessionFacts } from './facts'
-import { HandoffCoordinator } from './handoff/coordinator'
-import type { AssertMachineUse, HandoffCaller, HandoffPorts } from './handoff/ports'
 import type { PreparedSessionInstructions } from './instructions'
 import type { SessionIssueWorkflowPort } from './issue-workflow-port'
 import type { SessionLaunchConfig } from './launch-config'
 import type { SessionObserverIdentity } from './observer-identity'
 import type { SessionRecordReads, SessionSubject } from './records'
 import type { SessionRepository } from './repository'
+import { SESSION_RUN_KIND, sessionPartition } from './run-command'
 import type { Session } from './session'
 import type { SessionWriter } from './session-lifecycle-types'
 import { EXPLICIT_WAKE_ON_LIVE, type RunAnswer, SessionRun } from './session-run'
@@ -93,12 +79,6 @@ export interface SessionRevivalPorts {
     fn: (session: Session | undefined) => Promise<T>,
   ): Promise<T>
   machines: MachinesService
-  rpc: DaemonRpcService
-  /** THE CHEAP FLEET READ [POD-3857]. Revival's only fleet question is the
-   *  handoff occupancy guard below — a target machine's sessions, running or
-   *  parked — so it reads that machine's sessions, not the reader-scoped
-   *  projection (POD-6160: from the database where they are not resident). */
-  readSessionFactsByMachine(machineId: MachineId): Promise<SessionFacts[]>
   broadcastSessions(): void
   /** Awaited for a frame that carries a secret: its link is judged at the send. */
   toMachine(machineId: MachineId, message: ControlMessage): void | Promise<void>
@@ -106,8 +86,6 @@ export interface SessionRevivalPorts {
   spawn: SessionStart['spawn']
   startTask: SessionStart['startTask']
   discardDraft: SessionStart['discardDraft']
-  machineUseGate(caller: HandoffCaller): Promise<AssertMachineUse>
-  issueAccess: DurableIssueAccessIndex
   instructionsForStart(input: {
     sessionId: SessionId
     cwd: string
@@ -118,15 +96,81 @@ export interface SessionRevivalPorts {
     existingOnly?: boolean
     ownerUserId?: UserId
   }): Promise<PreparedSessionInstructions>
-  onWorktreesChanged(repoPath: string, machineId?: MachineId): void
 }
 
 type ResurrectionResult = RunAnswer
 
+/** A send's explicit wake choice, checked: the model and effort it resolves to, or why not. */
+export type ExplicitWakeAnswer =
+  | { ok: true; selection: { model: string; effort: string } }
+  | { ok: false; reason: string }
+
+/**
+ * The launch selection of an explicit wake: the caller's model and effort over the owner's
+ * settings, checked against the machine's catalog. A restart never inherits a Settings, start,
+ * requested or observed model or effort (POD-3911). Rows only.
+ */
+export async function explicitLaunchSelection(
+  store: Pick<SessionStore, 'settings'>,
+  session: {
+    readonly ownerUserId: UserId
+    readonly machineId: MachineId
+    readonly agentKind: string
+  },
+  wake: ExplicitWake,
+): Promise<ResolvedLaunchSelection> {
+  const [settings, catalog] = await Promise.all([
+    store.settings.getSettingsFor(session.ownerUserId),
+    store.settings.getModelCatalog(session.machineId),
+  ])
+  return resolveLaunchSelection({
+    agentKind: session.agentKind as AgentKind,
+    explicit: { model: wake.model, effort: wake.effort },
+    settings: {
+      ...settings,
+      roles: {
+        ...settings.roles,
+        coding: { ...settings.roles.coding, model: 'auto', effort: 'auto' },
+      },
+    },
+    catalog,
+    force: wake.forceUnknownModel,
+  })
+}
+
+/**
+ * A send's explicit wake choice checked from rows (POD-8161), in any process: the session is
+ * parked and no `session.run` is open for it, and the choice resolves on its machine's catalog.
+ * The same answer as {@link SessionRevival.explicitWakeSelection}.
+ */
+export async function explicitWakeSelectionOnRows(
+  store: Pick<SessionStore, 'sessions' | 'settings' | 'machineCommands'>,
+  sessionId: SessionId,
+  wake: ExplicitWake,
+): Promise<ExplicitWakeAnswer> {
+  const row = await store.sessions.getSession(sessionId)
+  if (!row || row.deletedAt) return { ok: false, reason: 'unknown session' }
+  if (
+    (row.status !== 'hibernated' && row.status !== 'exited') ||
+    (await store.machineCommands.openOfKindInPartition(
+      sessionPartition(sessionId),
+      SESSION_RUN_KIND,
+    )) !== undefined
+  ) {
+    return { ok: false, reason: EXPLICIT_WAKE_ON_LIVE }
+  }
+  // Every stored session has its person (`insertSession` refuses one without).
+  if (row.ownerUserId === undefined) return { ok: false, reason: 'unknown session' }
+  // An invalid choice throws its `ModelValidationError`, as the wake does.
+  const selection = await explicitLaunchSelection(
+    store,
+    { ownerUserId: row.ownerUserId, machineId: row.machineId, agentKind: row.agentKind },
+    wake,
+  )
+  return { ok: true, selection: { model: selection.model, effort: selection.effort } }
+}
+
 export class SessionRevival {
-  /** ONE coordinator for the life of this owner — its single-flight map is the
-   *  guard. A per-call coordinator would start every dispatch with an empty map. */
-  private handoffCoordinator: HandoffCoordinator | undefined
   /** The one way a parked session runs again (POD-7680). */
   readonly run: SessionRun
 
@@ -216,12 +260,6 @@ export class SessionRevival {
       }
       return { sessionId: existing.sessionId }
     }
-    // An explicit fresh-resume target may have reconnected a moment ago. Wait
-    // before resolving its harness capability, and before preparing anything
-    // that will be committed with the eventual spawn.
-    if (input.machineId && input.agentKind !== 'shell') {
-      await this.ports.machines.waitForInventory(input.machineId)
-    }
     const machineId = await this.ports.machines.resolveMachineForAgent(
       input.machineId,
       input.cwd,
@@ -280,89 +318,12 @@ export class SessionRevival {
    */
   async findLiveByResume(resume: ResumeRef): Promise<SessionSubject | undefined> {
     const running = (s: SessionSubject) => s.status === 'live' || s.status === 'starting'
-    return (
-      (await this.ports.records.withResume(resume, 'findLiveByResume'))
-        // A HEADLESS session shares its harness's resume ref but is not a PTY
-        // reuse target — "open in terminal" resumes the same ref as a real PTY
-        // session alongside it, so headless rows never satisfy this lookup.
-        .filter((s) => !s.headless)
-        .sort((a, b) => {
-          if (running(a) !== running(b)) return running(a) ? -1 : 1
-          return (b.lastActiveAt ?? '').localeCompare(a.lastActiveAt ?? '')
-        })
-        .at(0)
-    )
-  }
-
-  /**
-   * Move one resumable worktree session to another machine.
-   *
-   * THE COMPOSITION ROOT for the `sessions.handoff` command (POD-642). The
-   * choreography, the `use`-verb gate on both machines, the apply-time
-   * re-authorization and the single-flight idempotency live in
-   * {@link HandoffCoordinator}; this method's whole job is to build that
-   * coordinator's ports and hand it the transport caller.
-   *
-   * `machineUseGate` arrives as a port — it is not decided here.
-   */
-  async handoffSession(
-    input: { sessionId: SessionId; machineId: MachineId },
-    caller: HandoffCaller,
-    issues: SessionIssueWorkflowPort,
-  ): Promise<{ ok: true; newCwd: string }> {
-    return await this.handoffs(issues).handoff(
-      input,
-      caller,
-      await this.ports.machineUseGate(caller),
-    )
-  }
-
-  /**
-   * ONE coordinator for the life of this owner, not one per call: its
-   * single-flight map is the thing that stops a duplicate dispatch from forking
-   * the session, and a per-call coordinator would start every dispatch with an
-   * empty map — a guard that still looked implemented.
-   */
-  handoffs(issues: SessionIssueWorkflowPort): HandoffCoordinator {
-    if (this.handoffCoordinator) return this.handoffCoordinator
-    const ports: HandoffPorts = {
-      rpc: this.ports.rpc,
-      getSession: (sessionId) => this.ports.sessions.get(sessionId),
-      sessionsOnMachine: async (machineId) =>
-        (await this.ports.readSessionFactsByMachine(machineId)).map((facts) => ({
-          sessionId: facts.sessionId,
-          machineId: facts.machineId,
-          cwd: facts.cwd,
-          status: facts.status,
-        })),
-      listRepos: async () => await this.ports.store.repos.listRepos(),
-      listMachines: async () => await this.ports.machines.listMachines(),
-      waitForInventory: async (machineId) => await this.ports.machines.waitForInventory(machineId),
-      issueMeta: async (issueId) => (await this.ports.issueAccess.getMeta(issueId)) ?? undefined,
-      rehomeIssue: async (issueId, where) => {
-        await issues.rehome(issueId, where)
-      },
-      ensureTargetRepo: async (sourceRepo, targetMachineId) =>
-        await this.ports.workspace.ensureTargetRepo(sourceRepo, targetMachineId),
-      write: (session, mutate) => this.ports.repository.write(this.ports.writer, session, mutate),
-      mutateSessionView: (sessionId, mutate) => {
-        this.ports.repository.mutateSessionView(sessionId, mutate)
-      },
-      broadcastSessions: () => this.ports.broadcastSessions(),
-      onSessionGone: (sessionId) => this.ports.autoContinue.onSessionGone(sessionId),
-      toMachine: (machineId, message) => this.ports.toMachine(machineId, message),
-      onWorktreesChanged: (repoPath, machineId) =>
-        this.ports.onWorktreesChanged(repoPath, machineId),
-      resumeSession: async (resumeInput) => await this.resumeSession(resumeInput, issues),
-      resurrectSession: async (resurrectInput) =>
-        await this.resurrectSession(resurrectInput, issues),
-      recordEvent: async (event) => {
-        await this.ports.store.events.appendEvent(event)
-      },
-      sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
-    }
-    this.handoffCoordinator = new HandoffCoordinator(ports)
-    return this.handoffCoordinator
+    return (await this.ports.records.withResume(resume, 'findLiveByResume'))
+      .sort((a, b) => {
+        if (running(a) !== running(b)) return running(a) ? -1 : 1
+        return (b.lastActiveAt ?? '').localeCompare(a.lastActiveAt ?? '')
+      })
+      .at(0)
   }
 
   /**
@@ -374,10 +335,8 @@ export class SessionRevival {
   async explicitWakeSelection(
     sessionId: SessionId,
     wake: ExplicitWake,
-  ): Promise<
-    { ok: true; selection: { model: string; effort: string } } | { ok: false; reason: string }
-  > {
-    const check = async () => {
+  ): Promise<ExplicitWakeAnswer> {
+    const check = async (): Promise<ExplicitWakeAnswer> => {
       const session = this.ports.sessions.get(sessionId)
       if (!session) return { ok: false as const, reason: 'unknown session' }
       if (
@@ -397,26 +356,10 @@ export class SessionRevival {
   /** Wake overrides are explicit launches, but restart never inherits a
    *  Settings, start, requested or observed model/effort (POD-3911). */
   async explicitSelectionFor(
-    session: Session,
+    session: Pick<Session, 'ownerUserId' | 'machineId' | 'agentKind'>,
     wake: ExplicitWake,
   ): Promise<ResolvedLaunchSelection> {
-    const [settings, catalog] = await Promise.all([
-      this.ports.store.settings.getSettingsFor(session.ownerUserId),
-      this.ports.store.settings.getModelCatalog(session.machineId),
-    ])
-    return resolveLaunchSelection({
-      agentKind: session.agentKind,
-      explicit: { model: wake.model, effort: wake.effort },
-      settings: {
-        ...settings,
-        roles: {
-          ...settings.roles,
-          coding: { ...settings.roles.coding, model: 'auto', effort: 'auto' },
-        },
-      },
-      catalog,
-      force: wake.forceUnknownModel,
-    })
+    return await explicitLaunchSelection(this.ports.store, session, wake)
   }
 
   /**
@@ -437,9 +380,8 @@ export class SessionRevival {
       revision?: number
       onBehalfOf?: UserId
       whenNotParked?: 'nothing' | 'run'
-      /** A restart of a live session (POD-7759), and a switch's move of its conversation. */
+      /** A restart of a live session (POD-7759). */
       replace?: true
-      move?: SessionRunMove
     },
     _issues?: SessionIssueWorkflowPort,
   ): Promise<ResurrectionResult> {
@@ -455,7 +397,6 @@ export class SessionRevival {
         ...(input.onBehalfOf ? { onBehalfOf: input.onBehalfOf } : {}),
         ...(input.whenNotParked ? { whenNotParked: input.whenNotParked } : {}),
         ...(input.replace ? { replace: true as const } : {}),
-        ...(input.move ? { move: input.move } : {}),
       })
     // A parked session is out of memory: restore it from its row for the request (POD-6160).
     if (!this.ports.withSession) return await request()

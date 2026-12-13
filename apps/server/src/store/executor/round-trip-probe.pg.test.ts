@@ -42,7 +42,7 @@ import {
   type RoundTripObservation,
   statementProbeHubFor,
 } from './statement-probe'
-import { legacyWorkspaceQueries } from './sync-drizzle'
+import { workspaceQueries } from './sync-drizzle'
 
 const ENGINE = testStoreEngine()
 const WORKSPACE = workspaceContext(SELF_HOSTED_WORKSPACE_ID)
@@ -232,7 +232,7 @@ describe.runIf(ENGINE === 'sqlite')('the round-trip model on a SQLite store', ()
       target,
       p: () => '?',
       watermarks: new ReadWatermarksRepository(
-        legacyWorkspaceQueries(executor.queries, SELF_HOSTED_WORKSPACE_ID),
+        workspaceQueries(executor.queries, SELF_HOSTED_WORKSPACE_ID),
       ),
     }
   })
@@ -373,7 +373,7 @@ describe.runIf(ENGINE === 'pg')('the round-trip model against the wire (Postgres
       target,
       p: (n) => `$${n}`,
       watermarks: new ReadWatermarksRepository(
-        legacyWorkspaceQueries(executor.queries, SELF_HOSTED_WORKSPACE_ID),
+        workspaceQueries(executor.queries, SELF_HOSTED_WORKSPACE_ID),
       ),
     }
   }, 60_000)

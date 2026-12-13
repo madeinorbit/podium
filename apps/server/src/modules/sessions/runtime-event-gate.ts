@@ -144,8 +144,8 @@ export interface RuntimeEventGatePorts {
   ): Promise<void>
   /**
    * A commit of `write` on the session's write turn that writes no session row (POD-7678): the
-   * event rows and the checkpoint of events that change no session field. The server stamps no
-   * time on a runtime event; the last-active time is the daemon's `sessionLastActive` report.
+   * event rows and the checkpoint of events that change no session field. A runtime event moves
+   * the activity reading (`session.activity`), never the record's last-active time (POD-8055).
    */
   append(sessionId: SessionId, write: () => Promise<void>): Promise<void>
   /**
@@ -180,24 +180,6 @@ export interface RuntimeEventGatePorts {
    * Awaited on the same terms as {@link turn}.
    */
   interaction?(input: { sessionId: SessionId; ev: InteractionEvent }): Promise<void>
-  /**
-   * Contract-only workspace moves (cwd-changed). The legacy sessionCwd frame
-   * owns this for non-contract sessions; for contract sessions this port is
-   * the single projection that updates the row and adopts the issue worktree.
-   * Projected through the durable oplog drain like {@link board}, so a crash
-   * between commit and fan-out re-delivers rather than loses the move. The
-   * consumer must be safe to repeat (row update asks "did this actually
-   * change?" before writing; adoption is guarded on worktreePath null).
-   */
-  workspace?(input: {
-    sessionId: SessionId
-    eventId: number
-    cwd: string
-    kind?: 'main' | 'worktree' | 'none'
-    branch?: string
-    repoRoot?: string
-    explicit?: boolean
-  }): Promise<void>
   /**
    * Contract-only browser opens. The daemon's BrowserOpenManager still owns
    * the pending capability and executes the loopback callback; this port is
@@ -287,8 +269,8 @@ function endsClosedTurn(event: RuntimeEvent): boolean {
  * WHAT ONE SESSION-LEDGER TRANSACTION MAY CARRY SEVERAL OF (POD-7429).
  *
  * A complete transcript item changes no turn, state, ask or fence: its only
- * durable effects are its event row and the restart head (the session's recency is the
- * daemon's sessionLastActive report, POD-7678).
+ * durable effects are its event row and the restart head (it moves the activity reading, not
+ * the record's last-active time, POD-8055).
  * A run of them from one session (a turn-end reconcile, a catch-up) commits as
  * one transaction, so change capture rebuilds the session record once per batch
  * instead of once per item. Every other arm keeps its own transaction.
@@ -896,7 +878,6 @@ export class RuntimeEventGate {
       (event.t === 'metadata' && ports.metadata) ||
       (event.t === 'binding' && ports.binding) ||
       event.t === 'delivery' ||
-      (event.t === 'workspace' && event.ev.ev === 'cwd-changed' && ports.workspace) ||
       (event.t === 'open-url' && ports.openUrl) ||
       (event.t === 'turn' && event.ev.ev === 'started' && ports.turn)
     if (needsSession && ports.withSession) {
@@ -928,22 +909,10 @@ export class RuntimeEventGate {
         touched: [...event.ev.touchedFiles],
       })
     }
-    // Workspace moves and browser opens are durable projections, not live-only
-    // turn effects: they must survive server restart via the oplog cursor, and
-    // the consumers dedupe (cwd asks "did this actually change?", gateway by
-    // requestId), so replay is safe. Provenance is not checked here — a
-    // bootstrap cwd still corrects the row after a replacement generation.
-    if (event.t === 'workspace' && event.ev.ev === 'cwd-changed') {
-      await ports.workspace?.({
-        sessionId,
-        eventId,
-        cwd: event.ev.cwd,
-        ...(event.ev.kind ? { kind: event.ev.kind } : {}),
-        ...(event.ev.branch ? { branch: event.ev.branch } : {}),
-        ...(event.ev.repoRoot ? { repoRoot: event.ev.repoRoot } : {}),
-        ...(event.ev.explicit ? { explicit: true } : {}),
-      })
-    }
+    // Browser opens are durable projections, not live-only turn effects: they
+    // must survive server restart via the oplog cursor, and the gateway dedupes
+    // by requestId, so replay is safe. The session's folder is not on this
+    // stream: it is the daemon's `sessionCwd` report (POD-8004).
     if (event.t === 'open-url') {
       await ports.openUrl?.({
         sessionId,

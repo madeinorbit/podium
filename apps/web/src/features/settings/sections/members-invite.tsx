@@ -1,5 +1,7 @@
+import { formatPlanLimit } from '@podium/client-core/plan-limits'
 import { observer } from 'mobx-react-lite'
 import { useId, useState } from 'react'
+import { PlanUpgradeLink } from '@/components/PlanUpgradeLink'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { memberRequest } from '@/features/setup/member-api'
@@ -32,6 +34,7 @@ export const InviteMember = observer(function InviteMember({
   const [role, setRole] = useState<'member' | 'admin'>('member')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [upgradeUrl, setUpgradeUrl] = useState<string>()
   const [receipt, setReceipt] = useState<MemberLinkReceipt>()
   const [emailed, setEmailed] = useState(false)
   // The server's sign-in edition decides delivery: a mail edition always emails the invitation.
@@ -43,6 +46,7 @@ export const InviteMember = observer(function InviteMember({
     if (busy || blocked) return
     setBusy(true)
     setError(null)
+    setUpgradeUrl(undefined)
     try {
       const answer = await memberRequest<{ url: string; mailSent?: boolean }>(origin, 'invite', {
         ...(email.trim() ? { email: email.trim() } : {}),
@@ -58,6 +62,12 @@ export const InviteMember = observer(function InviteMember({
       } else setReceipt({ url: answer.url, notice: 'Invitation ready to share.' })
       await reload()
     } catch (cause) {
+      const limit = formatPlanLimit(cause, true) // plan_limit_reached; only admins can invite.
+      if (limit) {
+        setError(limit.message)
+        setUpgradeUrl(limit.upgradeUrl)
+        return
+      }
       const message = cause instanceof Error ? cause.message : String(cause)
       if (needsPassword) throw cause
       setError(message)
@@ -156,7 +166,7 @@ export const InviteMember = observer(function InviteMember({
       </p>
       {error && (
         <p className="settings-prose mt-2 text-destructive" role="alert">
-          {error}
+          {error} <PlanUpgradeLink url={upgradeUrl} />
         </p>
       )}
       {needsPassword ? (

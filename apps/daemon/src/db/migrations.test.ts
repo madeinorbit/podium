@@ -364,3 +364,70 @@ describe('readDaemonAppliedMigrations', () => {
     expect(existsSync(daemonDatabasePath(dir))).toBe(true)
   })
 })
+
+describe('the update path of POD-8002', () => {
+  const DROP = '20261209070943_drop-unsendable-metadata-events'
+
+  it('deletes the waiting runtime events of title, model and colour metadata, and keeps the rest', () => {
+    const dir = tempDir('daemon-mig-8002-')
+    const before = BASE.filter((m) => m.name !== DROP)
+    expect(before).toHaveLength(BASE.length - 1)
+    const db = openDaemonDatabase({ dir, guard: heldGuard(), migrations: before })
+    const event = (deliveryId: string, change: Record<string, unknown>) =>
+      JSON.stringify({
+        type: 'runtimeEvent',
+        sessionId: 's',
+        deliveryId,
+        event: { t: 'metadata', change },
+      })
+    const insert = connectionOf(db).sql.prepare(
+      'INSERT INTO reports (delivery_id, type, body, enqueued_at) VALUES (?, ?, ?, 0)',
+    )
+    insert.run(
+      'title',
+      'runtimeEvent',
+      event('title', { kind: 'title', source: 'osc', title: 't' }),
+    )
+    insert.run(
+      'model',
+      'runtimeEvent',
+      event('model', { kind: 'model', source: 'native', model: 'm' }),
+    )
+    insert.run(
+      'color',
+      'runtimeEvent',
+      event('color', { kind: 'color', source: 'transcript', color: 'b' }),
+    )
+    insert.run(
+      'context',
+      'runtimeEvent',
+      event('context', { kind: 'context', source: 'transcript', percent: 1 }),
+    )
+    insert.run(
+      'item',
+      'runtimeEvent',
+      JSON.stringify({
+        type: 'runtimeEvent',
+        sessionId: 's',
+        deliveryId: 'item',
+        event: { t: 'item' },
+      }),
+    )
+    insert.run(
+      'other',
+      'sessionTitle',
+      JSON.stringify({ event: { t: 'metadata', change: { kind: 'title' } } }),
+    )
+    db.close()
+
+    const updated = open(dir)
+    const left = (
+      connectionOf(updated)
+        .sql.prepare('SELECT delivery_id FROM reports ORDER BY delivery_id')
+        .all() as {
+        delivery_id: string
+      }[]
+    ).map((row) => row.delivery_id)
+    expect(left).toEqual(['context', 'item', 'other'])
+  })
+})

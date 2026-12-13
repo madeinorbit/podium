@@ -109,7 +109,6 @@ export const ALL_ISSUE_STATUSES = [
   'planning',
   'in_progress',
   'review',
-  'shipping',
   'done',
   'cancelled',
   'duplicate',
@@ -154,7 +153,6 @@ const STATUS_OUTCOME: Readonly<Record<IssueStatus, IssueStatusOutcome>> = {
   planning: 'open',
   in_progress: 'open',
   review: 'open',
-  shipping: 'open',
   done: 'completed',
   cancelled: 'cancelled',
   duplicate: 'cancelled',
@@ -182,7 +180,6 @@ export const ISSUE_STATUS_LABELS: Readonly<Record<IssueStatus, string>> = {
   planning: 'Planning',
   in_progress: 'In Progress',
   review: 'Review',
-  shipping: 'Shipping',
   done: 'Done',
   cancelled: 'Cancelled',
   duplicate: 'Duplicate',
@@ -255,9 +252,7 @@ export function issueStatusControlLabel(row: IssueStatusFields): string {
  * terminal group where it belongs, because picking Done is a close (it records
  * a reason and runs the close guard) and not a lane move.
  *
- * `proposed` and `shipping` are absent for the same reasons they are absent
- * from `HUMAN_SETTABLE_ISSUE_STAGES`: promotion has its own flow, and Shipping
- * owns its own custody.
+ * `proposed` is absent because promotion has its own flow.
  */
 export const PICKABLE_ISSUE_STATUSES = [
   'backlog',
@@ -300,9 +295,8 @@ export function issueStatusIntent(status: IssueStatus): IssueStatusIntent | null
     case 'superseded':
       return { kind: 'close', reason: status }
     // Not applicable from a status control: promotion out of `proposed` is its
-    // own flow, and `shipping` custody is entered and settled only by Shipping.
+    // own flow.
     case 'proposed':
-    case 'shipping':
       return null
   }
 }

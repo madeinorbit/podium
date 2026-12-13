@@ -18,7 +18,7 @@ const base: RowVoiceInput = {
 describe('Work voice projections', () => {
   it('preserves the former full voice across status, precedence, continuation and progress combinations', () => {
     const issues = [
-      ...['backlog', 'planning', 'in_progress', 'review', 'shipping', 'done'].map((stage) => ({
+      ...['backlog', 'planning', 'in_progress', 'review', 'done'].map((stage) => ({
         stage,
       })),
       ...['cancelled', 'duplicate', 'superseded'].map((closedReason) => ({

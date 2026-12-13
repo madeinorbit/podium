@@ -25,16 +25,16 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { z } from 'zod'
 import { composedLedgerOf, composeLedger } from '../../ledger-composition'
 import { issues, jobs, offers, repos, sessions } from '../../migrations/schema'
-import type { RegistryModules } from '../../relay'
 import type { IssueRow, SessionRow, SessionStore } from '../../store'
 import { CAPTURE_COLUMNS, type CaptureColumnsSnapshot } from '../../sync/capture-columns'
 import { type RecordSources, touchedRecordsWithDetail } from '../../sync/record-sources'
 import { captureLogs } from '../../test-support/capture-logs'
 import { issueRowFixture } from '../../test-support/issue-row'
-import { crashBetweenEffectAndFinish, runJobNow } from '../../test-support/jobs'
+import { crashBetweenEffectAndFinish, linkedTo, runJobNow } from '../../test-support/jobs'
 import { openTestStore } from '../../test-support/open-test-store'
 import { testStoreEngine } from '../../test-support/pg-test-database'
 import { expectReactionsSettle, scheduledReactions } from '../../test-support/reactions'
+import { seedSessionRow, seedSessionRows } from '../../test-support/session-row-seed'
 import {
   countStatements,
   describeGrowth,
@@ -43,8 +43,8 @@ import {
   type StatementPin,
 } from '../../test-support/statement-count'
 import { effectPublication } from '../effects/published-input'
-import { createJobKinds, type JobKinds, NO_PAYLOAD } from '../jobs/kinds'
-import { JobRunner } from '../jobs/runner'
+import { createJobKinds, type JobKinds, type JobMachineParts, NO_PAYLOAD } from '../jobs/kinds'
+import { JobRunner, keptJobStore } from '../jobs/runner'
 import { createReportKindRegistry, defineReportKind } from '../machine-reports/registry'
 import { MachineReportService } from '../machine-reports/service'
 import { createReactionRegistry, type ReactionRegistry, type ReactionRunContext } from './define'
@@ -106,8 +106,6 @@ const sessionRow = (id: string, title = 'A session') => ({
   durableLabel: `podium-${id}`,
   createdAt: '2026-12-01T00:00:00.000Z',
   lastActiveAt: '2026-12-01T00:00:00.000Z',
-  lastOutputAt: null,
-  lastInputAt: null,
   lastResumedAt: null,
   archived: false,
   workState: null,
@@ -115,7 +113,7 @@ const sessionRow = (id: string, title = 'A session') => ({
 })
 
 const writeSession = (id: string, title?: string) =>
-  store.sessions.upsertSession(fixtureWriteScope(), sessionRow(id, title))
+  seedSessionRow(store, fixtureWriteScope(), sessionRow(id, title))
 
 const scheduled = () => scheduledReactions(store, { kinds })
 
@@ -130,7 +128,7 @@ describe('the write path', () => {
       when: (change) => (change.value as { status?: string } | undefined)?.status === 'exited',
       run: done,
     })
-    await store.sessions.upsertSession(fixtureWriteScope(), {
+    await seedSessionRow(store, fixtureWriteScope(), {
       ...sessionRow('eligible'),
       status: 'live',
     })
@@ -171,7 +169,7 @@ describe('the write path', () => {
         .map((row) => row.kind)
         .filter((kind) => kind.startsWith('reaction.housekeeping.'))
     await commit(async () => {
-      await store.sessions.upsertSession(fixtureWriteScope(), {
+      await seedSessionRow(store, fixtureWriteScope(), {
         ...sessionRow(sessionId),
         status: 'live',
       })
@@ -184,7 +182,7 @@ describe('the write path', () => {
     expect(await housekeeping()).toEqual([])
     const stoppedAt = new Date().toISOString()
     await commit(async () => {
-      await store.sessions.upsertSession(fixtureWriteScope(), {
+      await seedSessionRow(store, fixtureWriteScope(), {
         ...sessionRow(sessionId),
         stoppedAt,
       })
@@ -349,7 +347,8 @@ describe('the write path', () => {
       run: done,
     })
     for (let i = 0; i < 50; i++) await writeSession('s-burst', `title ${i}`)
-    await store.sessions.upsertSessions(
+    await seedSessionRows(
+      store,
       fixtureWriteScope(),
       Array.from({ length: 20 }, (_, i) => sessionRow(`s-many-${i}`)),
     )
@@ -387,7 +386,8 @@ describe('the write path', () => {
       key: (change) => `group-${Number(change.recordId.split('-').at(-1)) % 3}`,
       run: done,
     })
-    await store.sessions.upsertSessions(
+    await seedSessionRows(
+      store,
       fixtureWriteScope(),
       Array.from({ length: 200 }, (_, i) => sessionRow(`s-ws-${i}`)),
     )
@@ -444,7 +444,7 @@ describe('the write path', () => {
     // the insert's reaction; the offers' reaction takes the second.
     await writeSession('s-1', 'renamed')
     expect(await scheduled()).toEqual([])
-    await store.sessions.upsertSession(fixtureWriteScope(), {
+    await seedSessionRow(store, fixtureWriteScope(), {
       ...sessionRow('s-1', 'renamed'),
       status: 'live',
     })
@@ -524,7 +524,7 @@ describe('column filters (POD-7844)', () => {
   }
 
   const upsert = async (id: string, over: Partial<SessionRow> = {}) =>
-    await store.sessions.upsertSession(fixtureWriteScope(), { ...sessionRow(id), ...over })
+    await seedSessionRow(store, fixtureWriteScope(), { ...sessionRow(id), ...over })
 
   beforeEach(() => {
     named = CAPTURE_COLUMNS.snapshot()
@@ -730,12 +730,14 @@ describe('column filters (POD-7844)', () => {
       (column: 'title' | 'name') => async (ids: readonly string[], round: 'warm' | 'counted') => {
         const value = round === 'warm' ? 'before' : 'after'
         if (round === 'warm') {
-          await store.sessions.upsertSessions(
+          await seedSessionRows(
+            store,
             fixtureWriteScope(),
             ids.map((id) => sessionRow(id)),
           )
         }
-        await store.sessions.upsertSessions(
+        await seedSessionRows(
+          store,
           fixtureWriteScope(),
           ids.map((id) => ({ ...sessionRow(id), [column]: value })),
         )
@@ -987,53 +989,52 @@ describe('the handler', () => {
       recordKind: 'session',
       recordId: 's-1',
       op: 'upsert',
-      modules: undefined,
+      machine: undefined,
     })
     expect(seen[0]?.store).toBe(store)
     expect(await scheduled()).toEqual([])
   })
 
-  it('runs a flagged reaction on lane machine-link, with the module registry', async () => {
-    let modules: unknown
+  it('runs a flagged reaction on lane machine-link, with the machine parts', async () => {
+    let machine: unknown
     const reaction = registry.define({
       id: 'test.linked',
       description: 'A test.',
       on: { kind: 'session' },
       needsMachineLink: { removedBy: 'POD-0000' },
       run: async (ctx) => {
-        modules = ctx.modules
+        machine = ctx.machine
         return 'done'
       },
     })
     expect(reaction.jobKind.lane).toBe('machine-link')
     await writeSession('s-1')
     expect((await scheduled())[0]?.lane).toBe('machine-link')
-    const registryModules = {
+    const machineParts = {
       marker: true,
       workspaceId: store.workspaceId,
-    } as unknown as RegistryModules
+    } as unknown as JobMachineParts
     const runner = new JobRunner({
       database: store.database,
       kinds,
       lane: 'machine-link',
-      workspace: store.workspaceId,
+      ...linkedTo(store.workspaceId, machineParts),
       holder: 'reactions-linked',
-      workspaceStore: async () => store,
-      modules: registryModules,
+      workspaceStore: keptJobStore(store),
     })
     try {
       expect((await runner.runNow(LINKED, store.workspaceId, 's-1'))?.outcome).toBe('done')
     } finally {
       await runner.close(0)
     }
-    expect(modules).toBe(registryModules)
+    expect(machine).toBe(machineParts)
     // A runner of lane worker never takes it.
     const worker = new JobRunner({
       database: store.database,
       kinds,
       lane: 'worker',
       holder: 'reactions-worker',
-      workspaceStore: async () => store,
+      workspaceStore: keptJobStore(store),
     })
     try {
       expect(worker.diagnostics().notTakenHere).toContainEqual({
@@ -1087,7 +1088,7 @@ describe('the handler', () => {
       kinds,
       lane: 'worker',
       holder: 'reactions-during',
-      workspaceStore: async () => store,
+      workspaceStore: keptJobStore(store),
     })
     try {
       const first = runner.runNow('reaction.test.during', store.workspaceId, 's-1')
@@ -1157,7 +1158,7 @@ describe('the depth brake', () => {
       kinds,
       lane: 'worker',
       holder: 'reactions-loop',
-      workspaceStore: async () => store,
+      workspaceStore: keptJobStore(store),
     })
     const depths: number[] = []
     try {
@@ -1388,7 +1389,8 @@ describe('the cost', () => {
         batch += 1
         const ids = Array.from({ length: size }, (_, i) => `s-pin-${batch}-${i}`)
         // Warm the statement shapes of this size, outside the count.
-        await store.sessions.upsertSessions(
+        await seedSessionRows(
+          store,
           fixtureWriteScope(),
           ids.map((id) => sessionRow(`${id}-warm`)),
         )
@@ -1396,7 +1398,8 @@ describe('the cost', () => {
       },
       target: () => store,
       run: async ({ ids }) =>
-        await store.sessions.upsertSessions(
+        await seedSessionRows(
+          store,
           fixtureWriteScope(),
           ids.map((id) => sessionRow(id)),
         ),
@@ -1451,7 +1454,8 @@ describe('the cost', () => {
   it('adds exactly one statement to a commit that touches a watched kind, none otherwise', async () => {
     const write = async (prefix: string) =>
       await countStatements(store, () =>
-        store.sessions.upsertSessions(
+        seedSessionRows(
+          store,
           fixtureWriteScope(),
           Array.from({ length: 5 }, (_, i) => sessionRow(`${prefix}-${i}`)),
         ),

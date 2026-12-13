@@ -79,7 +79,7 @@ Supporting changes:
 
 1. **Error above Working.** The design orders Error > Needs you > Working. POD-1601 (`mission.ts:1919`) deliberately ranks a running second agent above an errored one: "a mission with a second agent still computing genuinely IS working".
 2. **Error is folded into Needs you today.** `SessionModel.asking` = needs_user OR errored OR offer (`models.ts:939`). The design splits them into red Error and amber Needs you. Does a pending **offer** (for example review-ready) count as Needs you? Today it does.
-3. **The design has no word for retired, cancelled, moved, review or shipping.** Today `deckIssueState` has 11 states. The design has 7. Each must be mapped: a task whose sessions all ended but is not done (today "retired"); `stage=review` with an offer; cancelled, superseded or duplicate; handed off ("moved"); shipping.
+3. **The design has no word for retired, cancelled, moved or review.** Today `deckIssueState` has 11 states. The design has 7. Each must be mapped: a task whose sessions all ended but is not done (today "retired"); `stage=review` with an offer; cancelled, superseded or duplicate; handed off ("moved").
 4. **The design's expanded mode is wider than today's maximum.** It is "≥ 860px", but today's expanded width is capped at 760 (`AppShell.tsx:1052`) and exists only in Waterfall. Mockup board B (expanded) is about 700px wide. Is expanded a **mode toggle** or a **width threshold**?
 5. **Removing Waterfall/Timeline.** They are dev-only behind `podium-development`, so dropping them is cheap, but this is your call.
 

@@ -1,17 +1,19 @@
-import { asSessionId } from '@podium/model'
 import type { AgentRuntimeState, SessionId, SessionMeta, SessionMetaInput } from '@podium/model'
+import { asSessionId } from '@podium/model'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { MobxPool } from '../../../client-graph/src/pool'
 import type { UiState } from '../replica/contract'
 import {
   audibleCondition,
-  type NotificationCue,
   createNotificationSounds,
+  type NotificationCue,
   SOUNDS_ENABLED_KEY,
 } from './notification-sounds'
 
 const stops: (() => void)[] = []
-afterEach(() => { for (const stop of stops.splice(0)) stop() })
+afterEach(() => {
+  for (const stop of stops.splice(0)) stop()
+})
 
 const SINCE = '2026-07-01T01:00:00.000Z'
 
@@ -104,14 +106,22 @@ function harness(over: { visible?: string[]; focused?: boolean } = {}): Harness 
     },
   })
   sounder.start()
-  stops.push(() => { sounder.stop(); pool.dispose() })
+  stops.push(() => {
+    sounder.stop()
+    pool.dispose()
+  })
   const held = new Set<string>()
   const update = (sessions: SessionMeta[]) => {
-    const next = new Set(sessions.map(s => s.sessionId as string))
-    pool.apply({ type: 'update', rows: [
-      ...sessions.map(s => ({ kind: 'session' as const, id: s.sessionId, value: s as never })),
-      ...[...held].filter(id => !next.has(id)).map(id => ({ kind: 'session' as const, id, value: undefined })),
-    ] })
+    const next = new Set(sessions.map((s) => s.sessionId as string))
+    pool.apply({
+      type: 'update',
+      rows: [
+        ...sessions.map((s) => ({ kind: 'session' as const, id: s.sessionId, value: s as never })),
+        ...[...held]
+          .filter((id) => !next.has(id))
+          .map((id) => ({ kind: 'session' as const, id, value: undefined })),
+      ],
+    })
     held.clear()
     for (const id of next) held.add(id)
   }
@@ -120,15 +130,21 @@ function harness(over: { visible?: string[]; focused?: boolean } = {}): Harness 
 
 describe('audibleCondition', () => {
   it('maps runtime states to cues', () => {
-    expect(audibleCondition(meta({ sessionId: asSessionId('s'), agentState: idleDone() }))).toBe('done')
-    expect(audibleCondition(meta({ sessionId: asSessionId('s'), agentState: needsUser('question') }))).toBe(
-      'question',
+    expect(audibleCondition(meta({ sessionId: asSessionId('s'), agentState: idleDone() }))).toBe(
+      'done',
     )
-    expect(audibleCondition(meta({ sessionId: asSessionId('s'), agentState: needsUser('permission') }))).toBe(
-      'approval',
+    expect(
+      audibleCondition(meta({ sessionId: asSessionId('s'), agentState: needsUser('question') })),
+    ).toBe('question')
+    expect(
+      audibleCondition(meta({ sessionId: asSessionId('s'), agentState: needsUser('permission') })),
+    ).toBe('approval')
+    expect(audibleCondition(meta({ sessionId: asSessionId('s'), agentState: errored() }))).toBe(
+      'error',
     )
-    expect(audibleCondition(meta({ sessionId: asSessionId('s'), agentState: errored() }))).toBe('error')
-    expect(audibleCondition(meta({ sessionId: asSessionId('s'), agentState: working() }))).toBeNull()
+    expect(
+      audibleCondition(meta({ sessionId: asSessionId('s'), agentState: working() })),
+    ).toBeNull()
     expect(audibleCondition(meta({ sessionId: asSessionId('s') }))).toBeNull()
   })
 
@@ -151,15 +167,16 @@ describe('audibleCondition', () => {
     ).toBeNull()
   })
 
-  it('stays silent for shells, headless sessions, archived rows, and interruptions', () => {
+  it('stays silent for shells, archived rows, and interruptions', () => {
     expect(
-      audibleCondition(meta({ sessionId: asSessionId('s'), agentKind: 'shell', agentState: idleDone() })),
+      audibleCondition(
+        meta({ sessionId: asSessionId('s'), agentKind: 'shell', agentState: idleDone() }),
+      ),
     ).toBeNull()
     expect(
-      audibleCondition(meta({ sessionId: asSessionId('s'), headless: true, agentState: idleDone() })),
-    ).toBeNull()
-    expect(
-      audibleCondition(meta({ sessionId: asSessionId('s'), archived: true, agentState: idleDone() })),
+      audibleCondition(
+        meta({ sessionId: asSessionId('s'), archived: true, agentState: idleDone() }),
+      ),
     ).toBeNull()
     expect(
       audibleCondition(
@@ -200,11 +217,16 @@ describe('pool notification sounds', () => {
     for (const rows of fixtures) {
       for (const row of rows) {
         const next = audibleCondition(row)
-        if (conditions.has(row.sessionId) && next !== null && next !== conditions.get(row.sessionId)) legacy.push(next)
+        if (
+          conditions.has(row.sessionId) &&
+          next !== null &&
+          next !== conditions.get(row.sessionId)
+        )
+          legacy.push(next)
         conditions.set(row.sessionId, next)
       }
       for (const id of conditions.keys())
-        if (!rows.some(row => row.sessionId === id)) conditions.delete(id)
+        if (!rows.some((row) => row.sessionId === id)) conditions.delete(id)
       h.clock.now += 3000
       h.update(rows)
     }
@@ -214,17 +236,35 @@ describe('pool notification sounds', () => {
 
   it.each([32, 128])('handles only the changed phase among %s synced sessions', (count) => {
     const h = harness()
-    const rows = Array.from({ length: count }, (_, i) => meta({ sessionId: asSessionId(String(i)), agentState: working() }))
-    h.pool.apply({ type: 'replace', rows: rows.map(value => ({ kind: 'session', id: value.sessionId, value: value as never })) })
+    const rows = Array.from({ length: count }, (_, i) =>
+      meta({ sessionId: asSessionId(String(i)), agentState: working() }),
+    )
+    h.pool.apply({
+      type: 'replace',
+      rows: rows.map((value) => ({ kind: 'session', id: value.sessionId, value: value as never })),
+    })
     expect(h.played).toEqual([])
     const baseline = h.pool.sessionPhaseChanges.get()
-    h.pool.apply({ type: 'update', rows: [{ kind: 'session', id: '0', value: { ...rows[0], title: 'renamed' } as never }] })
+    h.pool.apply({
+      type: 'update',
+      rows: [{ kind: 'session', id: '0', value: { ...rows[0], title: 'renamed' } as never }],
+    })
     expect(h.pool.sessionPhaseChanges.get()).toBe(baseline)
-    h.pool.apply({ type: 'update', rows: [{ kind: 'session', id: '0', value: { ...rows[0], agentState: idleDone() } as never }] })
-    expect(h.pool.sessionPhaseChanges.get().map(change => change.sessionId)).toEqual(['0'])
+    h.pool.apply({
+      type: 'update',
+      rows: [{ kind: 'session', id: '0', value: { ...rows[0], agentState: idleDone() } as never }],
+    })
+    expect(h.pool.sessionPhaseChanges.get().map((change) => change.sessionId)).toEqual(['0'])
     expect(h.played).toEqual(['done'])
     // Reconnect installs current truth silently, even if its condition moved.
-    h.pool.apply({ type: 'replace', rows: rows.map(value => ({ kind: 'session', id: value.sessionId, value: { ...value, agentState: errored() } as never })) })
+    h.pool.apply({
+      type: 'replace',
+      rows: rows.map((value) => ({
+        kind: 'session',
+        id: value.sessionId,
+        value: { ...value, agentState: errored() } as never,
+      })),
+    })
     expect(h.played).toEqual(['done'])
   })
 
@@ -245,15 +285,24 @@ describe('pool notification sounds', () => {
       h.update([a(working())])
       h.update([a(needsUser('question'))])
       expect(h.played).toEqual(['done', 'question'])
-    } finally { vi.useRealTimers() }
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('handles an audible refinement within the same phase once', () => {
     const h = harness()
-    h.update([meta({ sessionId: asSessionId('a'), agentState: { ...idleDone(), idle: undefined } })])
+    h.update([
+      meta({ sessionId: asSessionId('a'), agentState: { ...idleDone(), idle: undefined } }),
+    ])
     h.update([meta({ sessionId: asSessionId('a'), agentState: idleDone() })])
     expect(h.played).toEqual(['done'])
-    h.update([meta({ sessionId: asSessionId('a'), agentState: { ...idleDone(), idle: { kind: 'done', summary: 'Refined' } } })])
+    h.update([
+      meta({
+        sessionId: asSessionId('a'),
+        agentState: { ...idleDone(), idle: { kind: 'done', summary: 'Refined' } },
+      }),
+    ])
     expect(h.played).toEqual(['done'])
   })
   it('plays only on a live transition, not on first sight or re-broadcast', () => {

@@ -9,10 +9,8 @@
  * be a behaviour change wearing a refactor's clothes.
  */
 
-import { HOST_REPOS, MachineIdField } from '@podium/model'
-import { GitHubCliResultMessage } from '@podium/protocol'
-import { TRPCError } from '@trpc/server'
 import { z } from 'zod'
+import { inferRepoFromRoots } from '../../repo-registry'
 import type { FamilyState } from '../derived-family'
 import { defineQuery } from '../query-table'
 
@@ -20,54 +18,13 @@ const q = defineQuery<FamilyState>()
 const noInput = z.object({}).passthrough().optional()
 
 export const REPO_QUERIES = {
-  list: q(noInput, async (s) => await s.repos.list()),
+  // From the rows (POD-8187): the registry's repo list is the same read.
+  list: q(noInput, async (s) => await s.store.repos.listRepoPaths()),
   /** Full registered-repo rows incl. the human-facing prefix (#474) — the web's
    *  source for the linkify prefix set and the prefix editor. */
   listDetailed: q(noInput, async (s) => await s.store.repos.listRepos()),
   /** cwd → repo inference for the CLI: longest registered root containing `path`. */
-  inferFromPath: q(z.object({ path: z.string() }), async (s, input) => ({
-    repoPath: (await s.repos.inferFromPath(input.path)) ?? null,
+  inferFromPath: q(z.object({ path: z.string().max(4096) }), async (s, input) => ({
+    repoPath: inferRepoFromRoots(await s.store.repos.listRepoPaths(), input.path) ?? null,
   })),
-  /**
-   * Browse a machine's directories for the repo picker (POD-814).
-   * The caller names the machine; only that machine's daemon can list its disk.
-   */
-  browse: q(
-    z.object({
-      path: z.string().optional(),
-      includeHidden: z.boolean().optional(),
-      machineId: MachineIdField,
-    }),
-    async (s, input) => {
-      // POD-2700: browsing a machine's disk is `host-repos` work, so refuse a
-      // machine that has no daemon to browse WITH — otherwise the picker's
-      // first action against the server-only coordinator spends 35 seconds in
-      // a queue and comes back "directory browse failed", which names neither
-      // the machine nor the reason.
-      // Its refusals are typed with their words (POD-7617); a fault stays a fault.
-      await s.modules.machines.requireCapability(input.machineId, HOST_REPOS, 'browse directories')
-
-      const res = await s.modules.rpc.browseDirs(
-        input.path,
-        { ...(input.includeHidden === undefined ? {} : { includeHidden: input.includeHidden }) },
-        input.machineId,
-      )
-      if (!res.listing)
-        throw new TRPCError({
-          code: 'BAD_REQUEST',
-          message: res.error ?? 'directory browse failed',
-        })
-      return res.listing
-    },
-  ),
-  /** Live CLI/auth readiness. The response contains identity labels, never credentials. */
-  githubStatus: q(
-    z.object({ machineId: MachineIdField }),
-    async (s, input) => await s.modules.rpc.githubCli('status', input.machineId),
-  ),
-  /** Accessible repositories for the selected machine's current `gh` account. */
-  githubList: q(z.object({ machineId: MachineIdField }), async (s, input) => {
-    const result = await s.modules.rpc.githubCli('list', input.machineId)
-    return GitHubCliResultMessage.omit({ type: true, requestId: true }).parse(result)
-  }),
 } as const

@@ -65,6 +65,7 @@ export const MaintenanceCommandReply = z.object({
   jobKind: z.string(),
   runKey: z.string(),
   deleted: z.number().optional(),
+  asked: z.number().int().nonnegative().optional(),
 })
 export type MaintenanceCommandReply = z.infer<typeof MaintenanceCommandReply>
 const encode = encodeURIComponent

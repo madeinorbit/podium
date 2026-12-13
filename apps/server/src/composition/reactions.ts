@@ -39,7 +39,7 @@ export interface ReactionDefinition {
     | 'startup'
     | 'housekeeping.job'
     | 'store.messages.insert'
-    | 'store.machines.connect'
+    | 'store.machineLinks.hold'
     | 'daemon.discovery'
     | 'mirror.bytes'
     /** The workspace wake-up (`store/workspace-wake-up.ts`): the log tail follows it. */
@@ -129,7 +129,7 @@ export const REACTIONS = [
     replay: {
       mode: 'none',
       reason:
-        'Boot rebuilds row-derived projections; live-only daemon facts retry on the next event.',
+        'Boot rebuilds row-derived projections; live-only daemon facts retry on the next event. Worktree adoption runs awaited inside the sessionCwd report transaction (POD-8004), so it is saved with the report.',
     },
     idempotency: {
       key: 'event kind + issue/session id + derived payload hash',
@@ -288,53 +288,6 @@ export const REACTIONS = [
       'The current session owner must still match the saved recipient; routes are read for that member only.',
   },
   {
-    id: 'messaging.telegram-attention',
-    description: 'Route notification policy decisions to the owning user Telegram binding.',
-    trigger: 'notification.telegramRequested',
-    durability: 'in-memory',
-    replay: {
-      mode: 'none',
-      reason:
-        'Live requests from settings replay and steward notices are best-effort; session attention and inbox notice pushes use durable worker jobs.',
-    },
-    idempotency: {
-      key: 'owner user + session or notification fact + attention transition',
-      duplicatePolicy: 'deduplicate',
-    },
-    ordering: 'Per-owner EventBus request order; topic routing is resolved at send time.',
-    retry: 'Best-effort drop; the durable phase or steward breadcrumb remains observable.',
-    failureOwner: 'Telegram messaging bridge',
-    observability: {
-      registry: true,
-      events: ['notification.telegramRequested', 'session.phase', 'steward.notify'],
-      metrics: ['Telegram send failures'],
-    },
-    principal: delegated(),
-    scopeInvariant:
-      'Route comes from the owner of the triggering session/subscriber; unknown or ambiguous chats fail closed.',
-  },
-  {
-    id: 'messaging.ambient-typing',
-    description: 'Maintain a transient refcounted typing lease while an owned session is working.',
-    trigger: 'session.stateChanged',
-    durability: 'in-memory',
-    replay: {
-      mode: 'none',
-      reason: 'Typing presence is transient and is cleared on process restart.',
-    },
-    idempotency: { key: 'owner user + conversation + lease owner', duplicatePolicy: 'coalesce' },
-    ordering: 'Latest session phase wins per owner/conversation lease.',
-    retry: 'Best-effort drop; the next state transition refreshes or clears presence.',
-    failureOwner: 'Telegram messaging bridge',
-    observability: {
-      registry: true,
-      events: ['session.stateChanged', 'session.exited'],
-      metrics: ['typing send failures'],
-    },
-    principal: delegated(),
-    scopeInvariant: 'Lease key is per-conversation-per-user; no cross-user refcounting.',
-  },
-  {
     id: 'automations.scheduled-runs',
     description:
       'Materialize due durable automation occurrences as delegated sessions and run rows.',
@@ -384,13 +337,12 @@ export const REACTIONS = [
   },
   {
     id: 'housekeeping.connect-producer',
-    description:
-      'Enrollment and reconnect save a shallow-scan job with the durable machine last-seen write.',
-    trigger: 'store.machines.connect',
+    description: 'A daemon attachment saves a shallow scan with the machine link.',
+    trigger: 'store.machineLinks.hold',
     durability: 'durable',
     replay: {
       mode: 'startup-reconcile',
-      sourceOfTruth: 'the job row committed with machine enrollment or lastSeenAt',
+      sourceOfTruth: 'the job row committed with the machine link',
       reauthorizeAtApply: true,
     },
     idempotency: {
@@ -398,12 +350,13 @@ export const REACTIONS = [
       duplicatePolicy: 'coalesce',
     },
     ordering:
-      'The machine write and its scan job commit together; the job rechecks connectivity and lastSeenAt.',
-    retry: 'An offline machine keeps its job due later; a reconnect advances its due time.',
-    failureOwner: 'housekeeping connect-scans (POD-7303)',
+      'The link and scan job commit together. The worker rechecks connectivity and lastSeenAt.',
+    retry:
+      'The worker finishes offline scans without a receipt. A new connection schedules a fresh run.',
+    failureOwner: 'housekeeping connect-scans (POD-8477)',
     observability: {
       registry: true,
-      events: ['machine enrollment and last-seen writes'],
+      events: ['machine link writes'],
       metrics: ['housekeeping.connect-scans job runs'],
     },
     principal: system(),

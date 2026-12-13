@@ -11,6 +11,7 @@ import { CommittedRows } from './committed-rows'
 
 import { createHash, timingSafeEqual } from 'node:crypto'
 import {
+  ConversationDiagnosticWire,
   Inventory,
   type MachineComponent,
   MachineHarnessVersion,
@@ -23,10 +24,12 @@ import {
   type UserId,
 } from '@podium/model'
 import type { PeerBuild } from '@podium/protocol'
+import { DaemonLogLevelSettingValue } from '@podium/protocol/daemon'
 import { verifyWithMachineKey } from '@podium/runtime/machine-credential'
 import type { LedgerWriter } from '@podium/sync'
-import { and, asc, eq, gt, isNull, type SQL, sql } from 'drizzle-orm'
+import { and, asc, eq, gt, isNull, or, type SQL, sql } from 'drizzle-orm'
 import type { machines } from '../migrations/schema'
+import { dialectOf } from './executor/dialect-prepared'
 import type {
   StoreTables,
   TransactionRunner,
@@ -268,6 +271,7 @@ export const MACHINE_ID_SITES: readonly string[] = [
   // Machine commands and nudges (POD-7688) and settings held by the daemon (POD-7689).
   'machine_command_heads.machine_id',
   'machine_commands.machine_id',
+  'machine_links.machine_id',
   'machine_nudges.machine_id',
   // Machine reports (POD-7725).
   'machine_report_heads.machine_id',
@@ -279,10 +283,6 @@ export const MACHINE_ID_SITES: readonly string[] = [
   // Each session's parking facts, kept for its machine (POD-7681).
   'session_parking_facts.machine_id',
   'sessions.machine_id',
-  'ship_attempts.machine_id',
-  'ship_orders.machine_id',
-  'ship_train_manifests.machine_id',
-  'ship_train_members.machine_id',
   'transcript_costs.machine_id',
 ]
 
@@ -307,6 +307,19 @@ const machineRecordIds = prepared((db, t) =>
     .from(t.machines)
     .where(inWorkspace(t.machines))
     .orderBy(asc(t.machines.id))
+    .prepare(),
+)
+
+/**
+ * The machines a plan's limit counts (POD-8439): live ones, neither revoked nor superseded.
+ * Every enrolment counts, whatever its pairing mode: the mode says how a machine was paired,
+ * not whose it is.
+ */
+const liveMachineCount = prepared((db, t) =>
+  db
+    .select({ count: sql<number>`count(*)`.mapWith(Number) })
+    .from(t.machines)
+    .where(inWorkspace(t.machines, isNull(t.machines.revokedAt), isNull(t.machines.supersededBy)))
     .prepare(),
 )
 
@@ -400,6 +413,108 @@ const machineRowById = prepared((db, t) =>
     .prepare(),
 )
 
+/** What a daemon's hello is proven against, and whether its row still stands (POD-8491). */
+const helloFactsOf = prepared((db, t) =>
+  db
+    .select({
+      revokedAt: t.machines.revokedAt,
+      supersededBy: t.machines.supersededBy,
+      name: t.machines.name,
+      credentialKind: t.machines.credentialKind,
+      publicKey: t.machines.publicKey,
+      tokenHash: t.machines.tokenHash,
+    })
+    .from(t.machines)
+    .where(inWorkspace(t.machines, eq(t.machines.id, param(t.machines.id, 'id'))))
+    .prepare(),
+)
+
+/** The credential columns a daemon's hello is proven against. */
+interface MachineCredentialFacts {
+  readonly revokedAt: unknown
+  readonly credentialKind: string | null
+  readonly publicKey: string | null
+  readonly tokenHash: string | null
+}
+
+/**
+ * Whether `row` proves a hello: its key signed the transcript, or the token hashes to its
+ * own (constant time). The stored discriminator is authoritative; never another kind.
+ */
+function credentialProves(
+  row: MachineCredentialFacts,
+  proof: { readonly token: string } | { readonly transcript: string; readonly signature: string },
+): boolean {
+  if (row.revokedAt !== null) return false
+  if ('signature' in proof)
+    return (
+      row.credentialKind === 'ed25519' &&
+      row.tokenHash === '' &&
+      row.publicKey !== null &&
+      verifyWithMachineKey(row.publicKey, proof.transcript, proof.signature)
+    )
+  if (row.credentialKind !== 'bearer-hash' || row.publicKey !== null || !row.tokenHash) return false
+  const a = Buffer.from(createHash('sha256').update(proof.token).digest('hex'))
+  const b = Buffer.from(row.tokenHash)
+  return a.length === b.length && timingSafeEqual(a, b)
+}
+
+/**
+ * A DAEMON'S HELLO TO A WORKSPACE NO COMPOSITION HOLDS, PROVEN IN ONE STATEMENT (POD-8491).
+ * A suspended or deleted workspace is never loaded; its machine still learns why it is refused,
+ * once it proved its key (or its token) against its own row: the row's name, or undefined for
+ * anything not proven, revoked or superseded. Reads one row; writes nothing.
+ */
+export async function proveMachineHello(
+  queries: WorkspaceQueries,
+  machineId: MachineId,
+  proof: { readonly token: string } | { readonly transcript: string; readonly signature: string },
+): Promise<{ readonly name: string | null } | undefined> {
+  const row = await helloFactsOf(queries.db).get({ id: machineId })
+  if (!row || row.supersededBy !== null || !credentialProves(row, proof)) return undefined
+  return { name: row.name }
+}
+
+/** Unsynced feature columns: changing verbosity changes no client app record. */
+const logLevelOf = prepared((db, t) =>
+  db
+    .select({ revision: t.machines.logLevelRevision, value: t.machines.logLevelJson })
+    .from(t.machines)
+    .where(liveMachineById(t))
+    .prepare(),
+)
+
+const logLevelTargetsOf = preparedFamily((db, t, mode: 'all' | 'one') =>
+  db
+    .select({
+      id: t.machines.id,
+      name: t.machines.name,
+      assignment: t.machines.serviceAssignmentJson,
+      availability: t.machines.availabilityJson,
+    })
+    .from(t.machines)
+    .where(
+      inWorkspace(
+        t.machines,
+        isNull(t.machines.revokedAt),
+        mode === 'one' ? eq(t.machines.id, param(t.machines.id, 'id')) : undefined,
+      ),
+    )
+    .orderBy(asc(t.machines.id))
+    .prepare(),
+)
+
+const setLogLevelsOf = preparedFamily((db, t, size: number) =>
+  db
+    .update(t.machines)
+    .set({
+      logLevelJson: sql.placeholder('value'),
+      logLevelRevision: sql`${t.machines.logLevelRevision} + 1`,
+    })
+    .where(inWorkspace(t.machines, inListOf(t.machines.id, size), isNull(t.machines.revokedAt)))
+    .prepare(),
+)
+
 const setAvailabilityOf = prepared((db, t) =>
   captureWrite(
     db
@@ -409,6 +524,25 @@ const setAvailabilityOf = prepared((db, t) =>
       .returning(),
   ).prepare(),
 )
+
+/**
+ * The same write, only where the stored availability carries `epoch` (POD-8180): the detach of
+ * one registry changes nothing once another registry, here or in another process, recorded its
+ * own attach.
+ */
+const setAvailabilityInEpochOf = prepared((db, t) => {
+  const storedEpoch =
+    dialectOf(db) === 'pg'
+      ? sql`(${t.machines.availabilityJson} ->> 'epoch') COLLATE "C"`
+      : sql`json_extract(${t.machines.availabilityJson}, '$.epoch')`
+  return captureWrite(
+    db
+      .update(t.machines)
+      .set({ availabilityJson: sql.placeholder('availabilityJson') })
+      .where(and(liveMachineById(t), sql`${storedEpoch} = ${sql.placeholder('epoch')}`))
+      .returning(),
+  ).prepare()
+})
 
 /** A live machine's harness versions document, as stored. */
 const harnessVersionsOf = prepared((db, t) =>
@@ -542,6 +676,62 @@ const setInventoryOf = prepared((db, t) =>
       .update(t.machines)
       .set({ inventoryJson: sql.placeholder('inventoryJson') })
       .where(liveMachineById(t))
+      .returning(),
+  ).prepare(),
+)
+
+/** A live machine's stored inventory text (POD-8005). */
+const inventoryJsonOf = prepared((db, t) =>
+  db
+    .select({ inventoryJson: t.machines.inventoryJson })
+    .from(t.machines)
+    .where(liveMachineById(t))
+    .prepare(),
+)
+
+/** A live machine's stored served descriptors (POD-8005). */
+const harnessDescriptorsOf = prepared((db, t) =>
+  db
+    .select({ harnessDescriptors: t.machines.harnessDescriptors })
+    .from(t.machines)
+    .where(liveMachineById(t))
+    .prepare(),
+)
+
+const setHarnessDescriptorsOf = prepared((db, t) =>
+  captureWrite(
+    db
+      .update(t.machines)
+      .set({ harnessDescriptors: sql.placeholder('harnessDescriptors') })
+      .where(liveMachineById(t))
+      .returning(),
+  ).prepare(),
+)
+
+/** Scan diagnostics are saved per machine and read through any server process. */
+const scanDiagnostics = preparedFamily((db, t, scope: 'machine' | 'all') =>
+  db
+    .select({ diagnostics: t.machines.conversationScanDiagnostics })
+    .from(t.machines)
+    .where(
+      inWorkspace(
+        t.machines,
+        scope === 'machine' ? eq(t.machines.id, param(t.machines.id, 'id')) : undefined,
+      ),
+    )
+    .prepare(),
+)
+const setScanDiagnostics = prepared((db, t) =>
+  captureWrite(
+    db
+      .update(t.machines)
+      .set({ conversationScanDiagnostics: sql.placeholder('diagnostics') })
+      .where(
+        and(
+          liveMachineById(t),
+          sql`CAST(${t.machines.conversationScanDiagnostics} AS text) IS DISTINCT FROM CAST(${sql.placeholder('diagnostics')} AS text)`,
+        ),
+      )
       .returning(),
   ).prepare(),
 )
@@ -760,6 +950,8 @@ const replaceRevokedEnrollment = prepared((db, t) =>
         lastSeenAt: sql.placeholder('now'),
         inventoryJson: null,
         harnessVersionsJson: null,
+        harnessDescriptors: null,
+        conversationScanDiagnostics: null,
         serviceReportJson: null,
         appVersion: null,
         wireSchemaDigest: null,
@@ -816,6 +1008,13 @@ const deleteMachineOf = prepared((db, t) =>
   ).prepare(),
 )
 
+const deleteRegisteredRepositoriesRevision = prepared((db, t) =>
+  db
+    .delete(t.workspaceMeta)
+    .where(inWorkspace(t.workspaceMeta, eq(t.workspaceMeta.key, param(t.workspaceMeta.key, 'key'))))
+    .prepare(),
+)
+
 const touchMachineOf = prepared((db, t) =>
   captureWrite(
     db
@@ -832,12 +1031,6 @@ export class MachinesRepository {
 
   private readonly scope: WorkspaceDb
   protected readonly createOrJoinTransaction: TransactionRunner
-  private connectionScheduled: ((id: MachineId) => Promise<void>) | undefined
-
-  /** Enrollment and reconnect save their scan in the same transaction as lastSeenAt. */
-  setConnectionScheduled(schedule: (id: MachineId) => Promise<void>): void {
-    this.connectionScheduled = schedule
-  }
 
   constructor(
     queries: WorkspaceQueries,
@@ -933,13 +1126,18 @@ export class MachinesRepository {
         )
         if (result.changes === 1 && m.ownerUserId && (await this.custodian(m.id)) === null)
           await this.setMachineOwner(m.id, m.ownerUserId)
-        if (result.changes === 1) await this.connectionScheduled?.(m.id as MachineId)
       })
     })
   }
 
   async listMachines(): Promise<MachineRecord[]> {
     return (await machinesByCreation(this.db).all()).map(machineRecordFromRow)
+  }
+
+  /** How many live machines the workspace has: what a plan's machine limit counts (POD-8439). */
+  async liveCount(): Promise<number> {
+    const [row] = await liveMachineCount(this.db).all()
+    return row?.count ?? 0
   }
 
   /** Every machine is affected by a member's standing or a fleet-wide input. */
@@ -964,6 +1162,47 @@ export class MachinesRepository {
     const r = await machineById(this.db).get({ id: id as MachineId })
     if (!r) return undefined
     return machineRecordFromRow(r)
+  }
+
+  /** The saved setting, read independently of the synced machine record. */
+  async getLogLevel(
+    id: MachineId,
+  ): Promise<{ revision: number; value: DaemonLogLevelSettingValue } | undefined> {
+    const row = await logLevelOf(this.db).get({ id })
+    if (row === undefined || row.value === null) return undefined
+    return {
+      revision: row.revision,
+      value: DaemonLogLevelSettingValue.parse(JSON.parse(row.value)),
+    }
+  }
+
+  /** Only the selection and reply fields: no inventory or synced machine record hydration. */
+  async logLevelTargets(
+    id?: MachineId,
+  ): Promise<{ id: MachineId; name: string; connected: boolean }[]> {
+    const rows = await logLevelTargetsOf(this.db, id === undefined ? 'all' : 'one').all(
+      id === undefined ? {} : { id },
+    )
+    return rows
+      .filter((row) => id !== undefined || parseAssignment(row.assignment).agentExecution)
+      .map((row) => ({
+        id: row.id,
+        name: row.name,
+        connected: parseStored(MachineAvailability, row.availability)?.daemon === true,
+      }))
+  }
+
+  /** Save a whole selection in the caller's transaction, with one write per bounded batch. */
+  async setLogLevels(ids: readonly MachineId[], value: DaemonLogLevelSettingValue): Promise<void> {
+    const unique = [...new Set(ids)]
+    const text = JSON.stringify(DaemonLogLevelSettingValue.parse(value))
+    await this.createOrJoinTransaction(async () => {
+      for (let offset = 0; offset < unique.length; offset += 500) {
+        const chunk = unique.slice(offset, offset + 500)
+        const size = inListSize(chunk.length)
+        await setLogLevelsOf(this.db, size).run({ ...inListValues(chunk, size), value: text })
+      }
+    })
   }
 
   /** {@link getMachine} for many ids in one query per 500; a missing id is absent. */
@@ -996,17 +1235,29 @@ export class MachinesRepository {
     return true
   }
 
+  /**
+   * Write the machine's availability. `onlyInEpoch`: only where the stored availability carries
+   * that epoch (a detach: it must not undo another registry's attach, POD-8180).
+   */
   async setAvailability(
     id: string,
     availability: z.infer<typeof MachineAvailability>,
+    options?: { readonly onlyInEpoch?: string },
   ): Promise<void> {
     const value = MachineAvailability.parse(availability)
+    const epoch = options?.onlyInEpoch
     await this.committed.write(
       async () =>
-        await setAvailabilityOf(this.db).all({
-          id: id as MachineId,
-          availabilityJson: JSON.stringify(value),
-        }),
+        epoch === undefined
+          ? await setAvailabilityOf(this.db).all({
+              id: id as MachineId,
+              availabilityJson: JSON.stringify(value),
+            })
+          : await setAvailabilityInEpochOf(this.db).all({
+              id: id as MachineId,
+              availabilityJson: JSON.stringify(value),
+              epoch,
+            }),
       'upsert',
     )
   }
@@ -1047,6 +1298,57 @@ export class MachinesRepository {
         'upsert',
       )
     })
+  }
+
+  /**
+   * A live machine's stored inventory as its JSON text (POD-8005): `undefined` when there is no
+   * live machine, `null` before its first report.
+   */
+  async inventoryJson(id: MachineId): Promise<string | null | undefined> {
+    const rows = await inventoryJsonOf(this.db).all({ id })
+    return rows[0] === undefined ? undefined : (rows[0].inventoryJson ?? null)
+  }
+
+  /**
+   * A live machine's served harness descriptors as their JSON text (POD-8005): `undefined` when
+   * there is no live machine, `null` before its first report.
+   */
+  async harnessDescriptorsJson(id: MachineId): Promise<string | null | undefined> {
+    const rows = await harnessDescriptorsOf(this.db).all({ id })
+    return rows[0] === undefined ? undefined : (rows[0].harnessDescriptors ?? null)
+  }
+
+  /**
+   * Save a machine's served harness descriptors (POD-8005). The column is on no synced record:
+   * the write reaches no change log.
+   */
+  async setHarnessDescriptors(id: MachineId, descriptorsJson: string): Promise<void> {
+    await this.committed.write(
+      async () =>
+        await setHarnessDescriptorsOf(this.db).all({ id, harnessDescriptors: descriptorsJson }),
+      'upsert',
+    )
+  }
+
+  async conversationScanDiagnostics(id?: MachineId): Promise<ConversationDiagnosticWire[]> {
+    const rows = await scanDiagnostics(this.db, id === undefined ? 'all' : 'machine').all(
+      id === undefined ? {} : { id },
+    )
+    return rows.flatMap((row) =>
+      row.diagnostics ? ConversationDiagnosticWire.array().parse(JSON.parse(row.diagnostics)) : [],
+    )
+  }
+
+  /** The diagnostics column is outside the synced record and changes no client feed. */
+  async setConversationScanDiagnostics(
+    id: MachineId,
+    diagnostics: ConversationDiagnosticWire[],
+  ): Promise<void> {
+    await this.committed.write(
+      async () =>
+        await setScanDiagnostics(this.db).all({ id, diagnostics: JSON.stringify(diagnostics) }),
+      'upsert',
+    )
   }
 
   /** Persist a compatibility-path build report. */
@@ -1174,17 +1476,7 @@ export class MachinesRepository {
   /** Constant-time token comparison using sha-256 hex. */
   async getMachineByToken(id: string, token: string): Promise<boolean> {
     const row = await tokenFactsOf(this.db).get({ id: id as MachineId })
-    if (
-      !row ||
-      row.revokedAt !== null ||
-      row.kind !== 'bearer-hash' ||
-      row.publicKey !== null ||
-      !row.tokenHash
-    )
-      return false
-    const a = Buffer.from(createHash('sha256').update(token).digest('hex'))
-    const b = Buffer.from(row.tokenHash)
-    return a.length === b.length && timingSafeEqual(a, b)
+    return !!row && credentialProves({ ...row, credentialKind: row.kind }, { token })
   }
 
   /** The stored discriminator is authoritative; never attempt another credential kind. */
@@ -1194,14 +1486,7 @@ export class MachinesRepository {
     signature: string,
   ): Promise<boolean> {
     const row = await machineRowById(this.db).get({ id })
-    return (
-      !!row &&
-      row.revokedAt === null &&
-      row.credentialKind === 'ed25519' &&
-      row.tokenHash === '' &&
-      row.publicKey !== null &&
-      verifyWithMachineKey(row.publicKey, transcript, signature)
-    )
+    return !!row && credentialProves(row, { transcript, signature })
   }
 
   /** New-key possession permits a lost-ack retry; replacement itself is a CAS.
@@ -1437,7 +1722,6 @@ export class MachinesRepository {
         if (result.changes === 1) {
           await this.grantRepository.removeAllForResource('machine', m.id)
           if (ownerUserId) await this.setMachineOwner(m.id, ownerUserId)
-          await this.connectionScheduled?.(m.id)
         }
         return result.changes === 1
       })
@@ -1471,24 +1755,29 @@ export class MachinesRepository {
 
   async deleteMachine(id: string): Promise<void> {
     await this.machineRecordWrites.compare(async () => {
-      await this.committed.write(
-        async () => await deleteMachineOf(this.db).all({ id: id as MachineId }),
-        'delete',
-      )
+      await this.createOrJoinTransaction(async () => {
+        await this.committed.write(
+          async () => await deleteMachineOf(this.db).all({ id: id as MachineId }),
+          'delete',
+        )
+        await deleteRegisteredRepositoriesRevision(this.db).run({
+          key: `registered-repositories.${id}`,
+        })
+      })
     })
   }
 
   async touchMachine(id: string, hostname: string): Promise<void> {
     await this.machineRecordWrites.compare(async () => {
-      await this.committed.write(async () => {
-        const rows = await touchMachineOf(this.db).all({
-          id: id as MachineId,
-          now: new Date().toISOString(),
-          hostname,
-        })
-        if (rows.length) await this.connectionScheduled?.(rows[0]!.id)
-        return rows
-      }, 'upsert')
+      await this.committed.write(
+        async () =>
+          await touchMachineOf(this.db).all({
+            id: id as MachineId,
+            now: new Date().toISOString(),
+            hostname,
+          }),
+        'upsert',
+      )
     })
   }
 }

@@ -136,7 +136,6 @@ export const OPERATOR_PLANNER_STATISTICS: readonly (readonly [
   ['sessions', 'idx_sessions_cwd_folded', '6941 4'],
   ['sessions', 'idx_sessions_tombstones', '409 1'],
   ['sessions', 'idx_sessions_deleted_by_issue', '6941 17'],
-  ['sessions', 'idx_sessions_headless', '9 9'],
   ['sessions', 'idx_sessions_issue', '6941 7'],
   ['sessions', 'idx_sessions_lifecycle_pending', '0 0'],
   ['sessions', 'idx_sessions_machine', '6941 167'],

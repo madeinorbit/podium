@@ -192,10 +192,10 @@ Three sources, and each one is authoritative for a different actor:
 
 1. **`journalctl --user -u podium.service`** — the coordinator. `server:*` and
    `runtime:parent` (the parent is the same unit).
-2. **`~/.podium/logs/clients/*.ndjson`** — one file per client origin
+2. **`~/.podium/logs/clients/<workspace>/*.ndjson`** — one file per client origin
    (`desktop-<machine>`, `web`, `mobile`). Everything the browsers and webviews
    forwarded.
-3. **`~/.podium/logs/fleet/<machine>.ndjson`** — one file per remote machine.
+3. **`~/.podium/logs/fleet/<workspace>/<machine>.ndjson`** — one file per remote machine.
    Everything its daemon forwarded, `daemon:update` included.
 
 A worked trace, in the order the lines land:

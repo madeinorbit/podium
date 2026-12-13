@@ -48,6 +48,7 @@ import {
 import { issueRowFixture } from '../../apps/server/src/test-support/issue-row'
 import { TEST_MACHINE_ID } from '../../apps/server/src/test-support/machine-id'
 import { openTestStore } from '../../apps/server/src/test-support/open-test-store'
+import { seedSessionRow } from '../../apps/server/src/test-support/session-row-seed'
 import { readDeckBefore } from './deck-scope-before'
 
 const AT = '2026-11-23T00:00:00.000Z'
@@ -157,13 +158,10 @@ function session(owner: UserId, name: string, patch: Partial<SessionRow>): Sessi
     durableLabel: `podium-${name}`,
     createdAt: AT,
     lastActiveAt: AT,
-    lastOutputAt: null,
-    lastInputAt: null,
     lastResumedAt: null,
     archived: false,
     workState: null,
     machineId: TEST_MACHINE_ID,
-    headless: false,
     issueId: null,
     stoppedAt: null,
     ...patch,
@@ -205,10 +203,11 @@ async function seed(store: SessionStore, scale: number) {
         }),
       )
     }
-    for (const row of mission.sessions) await store.sessions.upsertSession(fixtureWriteScope(), row)
+    for (const row of mission.sessions) await seedSessionRow(store, fixtureWriteScope(), row)
     // Twins of three mission seats, parked on other missions.
     for (const t of [1, 2, 3]) {
-      await store.sessions.upsertSession(
+      await seedSessionRow(
+        store,
         fixtureWriteScope(),
         session(owner, `twin-${t}`, {
           issueId: other(10 * t + 1),
@@ -219,7 +218,8 @@ async function seed(store: SessionStore, scale: number) {
       )
     }
     for (let n = 0; n < unrelatedSessions - 3; n++) {
-      await store.sessions.upsertSession(
+      await seedSessionRow(
+        store,
         fixtureWriteScope(),
         session(owner, `u-${n}`, {
           issueId: other(1 + (n % unrelatedIssues)),

@@ -61,9 +61,10 @@ import {
   toCloudAgentSourceSession,
 } from '../../cloud-runtime'
 import { harnessSupportsCloud } from '../../harness-manifest'
-import type { RegistryModules, SessionRegistry } from '../../relay'
+import type { LivePartServices } from '../../live-part'
 import { canonicalizeRepoOrigin } from '../../repo-id'
 import type { RepoRegistry } from '../../repo-registry'
+import type { SessionStore } from '../../store'
 import { SESSION_NOT_FOUND, SessionGateRefusal } from '../sessions/session-access'
 
 const log = createLogger('server:cloud')
@@ -91,7 +92,7 @@ export interface CloudServiceDeps {
     proc: CloudSessionProc,
   ) => Promise<CloudSourceSession | undefined>
   readonly repos: RepoRegistry
-  readonly store: SessionRegistry['sessionStore']
+  readonly store: SessionStore
   /**
    * Park the local session once its runtime exists, as the caller: a
    * `records.session` edit (`desired: hibernated`) on the sync write entry point
@@ -105,7 +106,7 @@ export type CloudSessionProc = 'cloud.moveSession' | 'cloud.createAgent'
 
 /** The session row a move reads: the sessions service's own by-id type. */
 export type CloudSourceSession = NonNullable<
-  Awaited<ReturnType<RegistryModules['sessions']['sessionById']>>
+  Awaited<ReturnType<LivePartServices['sessions']['sessionById']>>
 >
 
 /** A provisioning request as a command builds it: everything but the tenant,

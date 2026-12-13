@@ -36,6 +36,7 @@ import {
   preparedGlobal,
   WORKSPACE,
   WorkspaceStatementInGlobalTransactionError,
+  workspaceIdentityDrizzle,
   workspaceQueries,
 } from './sync-drizzle'
 
@@ -143,6 +144,41 @@ function fixture() {
     database,
   }
 }
+
+describe('workspace identity statements', () => {
+  it('joins its workspace transaction and rolls back with it, including a statement prepared at the root', async () => {
+    const { root, a, database } = fixture()
+    const db = workspaceIdentityDrizzle(root, A)
+    const insert = db
+      .insert(notes)
+      .values({ workspaceId: A, id: sql.placeholder('id'), body: 'identity' })
+      .prepare()
+    const read = db.select().from(notes).prepare()
+    await expect(
+      a.createOrJoinTransaction(async () => {
+        await insert.run({ id: 'rolled-back' })
+        expect(await read.all()).toEqual([{ workspaceId: A, id: 'rolled-back', body: 'identity' }])
+        throw new Error('roll back the identity write')
+      }),
+    ).rejects.toThrow('roll back the identity write')
+    expect(await read.all()).toEqual([])
+    expect(database.prepare('SELECT * FROM ws_notes').all()).toEqual([])
+    await insert.run({ id: 'root-write' })
+    expect(await read.all()).toEqual([{ workspaceId: A, id: 'root-write', body: 'identity' }])
+  })
+
+  it('refuses identity statements inside another workspace or a global transaction', async () => {
+    const { root, b } = fixture()
+    const db = workspaceIdentityDrizzle(root, A)
+    const read = db.select().from(notes).prepare()
+    await expect(b.createOrJoinTransaction(async () => await read.all())).rejects.toMatchObject({
+      cause: expect.any(CrossWorkspaceTransactionError),
+    })
+    await expect(root.createOrJoinTransaction(async () => await read.all())).rejects.toMatchObject({
+      cause: expect.any(WorkspaceTransactionInGlobalFrameError),
+    })
+  })
+})
 
 describe('a transaction carries its store context', () => {
   it('opens a workspace transaction with the workspace, visible to the body and to begin', async () => {

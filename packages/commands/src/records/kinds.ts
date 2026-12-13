@@ -98,7 +98,8 @@ const plain = <S extends z.ZodTypeAny>(
 
 /** An issue's labels as the server stores them: trimmed, deduplicated, sorted. */
 const IssueLabels = z
-  .array(z.string())
+  .array(z.string().max(4096))
+  .max(4096)
   .transform((labels) => [...new Set(labels.map((l) => l.trim()).filter(Boolean))].sort())
 
 /** `sync.submit` is served over tRPC; the other adapters come with POD-6359. */
@@ -146,18 +147,18 @@ export const ISSUE_RECORD = defineSyncedKind({
   ref: IssueIdField,
   newId: NewIssueId,
   conflict: 'exp-rev',
-  placement: { repoPath: z.string().min(1) },
+  placement: { repoPath: z.string().min(1).max(4096) },
   fields: {
     // Resolved by the server from the create's repo path, inside the same write.
-    repoId: label(z.string(), ROW.issueCore),
+    repoId: label(z.string().max(4096), ROW.issueCore),
     // THE PLAIN FIELDS (POD-6405): each its own field-LWW group, so an edit of
     // one never conflicts with an edit of another, as `issues.update` never did.
     // Their schemas are `issues.update`'s own, so a device parses a value the
     // way the server does.
-    title: plain(z.string().trim().min(1), { required: true }),
+    title: plain(z.string().trim().min(1).max(4096), { required: true }),
     // Its own row, reserved for collaborative text (op-stream); field-LWW until
     // then, like the plain fields.
-    description: spec(z.string(), ROW.issueDocumentFields, {
+    description: spec(z.string().max(256 * 1024), ROW.issueDocumentFields, {
       default: DEFAULT.description,
       conflict: 'field-LWW',
     }),
@@ -177,7 +178,7 @@ export const ISSUE_RECORD = defineSyncedKind({
     machineId: plain(UPDATE.machineId.unwrap()),
     seq: label(z.number().int(), ROW.issueCore),
     revision: status(z.number().int(), ROW.issueCore),
-    updatedAt: status(z.string(), ROW.issueCore),
+    updatedAt: status(z.string().max(4096), ROW.issueCore),
   },
   ops: {
     create: { policy: ISSUE_CREATE, note: 'A new issue in a repo, not started.' },
@@ -204,16 +205,19 @@ export const ISSUE_RECORD = defineSyncedKind({
 // ---------------------------------------------------------------------------
 
 /** The feed's id of a per-user session row: `userEntityKey(user, session)`. */
-const SessionUserStateRef = z.string().refine(
-  (id) => {
-    try {
-      return parseUserEntityKey(id).kind === 'session'
-    } catch {
-      return false
-    }
-  },
-  { message: 'a per-user session row id' },
-)
+const SessionUserStateRef = z
+  .string()
+  .max(4096)
+  .refine(
+    (id) => {
+      try {
+        return parseUserEntityKey(id).kind === 'session'
+      } catch {
+        return false
+      }
+    },
+    { message: 'a per-user session row id' },
+  )
 
 const PER_USER_EDIT: CommandPolicy = {
   action: 'read',
@@ -234,10 +238,10 @@ export const SESSION_USER_STATE_RECORD = defineSyncedKind({
   fields: {
     userId: key(UserIdField, ROW.perUserStateFamily),
     sessionId: key(SessionIdField, ROW.perUserStateFamily),
-    readAt: spec(z.string().datetime().nullable(), ROW.sessionReadAt),
+    readAt: spec(z.string().max(4096).datetime().nullable(), ROW.sessionReadAt),
     // `null` snoozes until the next message; clearing the cell (`unset`) ends
     // the snooze (POD-6404).
-    snoozedUntil: spec(z.string().nullable(), ROW.snooze),
+    snoozedUntil: spec(z.string().max(4096).nullable(), ROW.snooze),
   },
   ops: {
     edit: {
@@ -269,16 +273,19 @@ export const SESSION_USER_STATE_RECORD = defineSyncedKind({
 // ---------------------------------------------------------------------------
 
 /** The feed's id of a per-user issue row: `userEntityKey(user, issue)`. */
-const IssueUserStateRef = z.string().refine(
-  (id) => {
-    try {
-      return parseUserEntityKey(id).kind === 'issue'
-    } catch {
-      return false
-    }
-  },
-  { message: 'a per-user issue row id' },
-)
+const IssueUserStateRef = z
+  .string()
+  .max(4096)
+  .refine(
+    (id) => {
+      try {
+        return parseUserEntityKey(id).kind === 'issue'
+      } catch {
+        return false
+      }
+    },
+    { message: 'a per-user issue row id' },
+  )
 
 const PER_USER_ISSUE_EDIT: CommandPolicy = {
   ...PER_USER_EDIT,
@@ -297,10 +304,10 @@ export const ISSUE_USER_STATE_RECORD = defineSyncedKind({
   fields: {
     userId: key(UserIdField, ROW.perUserStateFamily),
     entityId: key(IssueIdField, ROW.perUserStateFamily),
-    readAt: spec(z.string().datetime().nullable(), ROW.issueMessageReadAt),
+    readAt: spec(z.string().max(4096).datetime().nullable(), ROW.issueMessageReadAt),
     // Only a finished issue can be tucked into the Closed fold; the server keeps
     // the first tuck's stamp.
-    tuckedAt: spec(z.string().datetime().nullable(), ROW.issueMessageReadAt),
+    tuckedAt: spec(z.string().max(4096).datetime().nullable(), ROW.issueMessageReadAt),
   },
   ops: {
     edit: {
@@ -332,16 +339,19 @@ export const ISSUE_USER_STATE_RECORD = defineSyncedKind({
 
 /** The feed's id of one layout row: `layoutRowId(user, key)`, a key from the
  *  closed vocabulary. */
-const LayoutRowRef = z.string().refine(
-  (id) => {
-    try {
-      return isLayoutKey(parseLayoutRowId(id).key)
-    } catch {
-      return false
-    }
-  },
-  { message: 'a layout row id' },
-)
+const LayoutRowRef = z
+  .string()
+  .max(4096)
+  .refine(
+    (id) => {
+      try {
+        return isLayoutKey(parseLayoutRowId(id).key)
+      } catch {
+        return false
+      }
+    },
+    { message: 'a layout row id' },
+  )
 
 const LAYOUT_WRITE: CommandPolicy = {
   action: 'write',
@@ -469,17 +479,20 @@ export const SESSION_RECORD = defineSyncedKind({
 
 /** A feed id a parser accepts, as a ref schema. */
 const rowRef = (parse: (id: string) => unknown, message: string) =>
-  z.string().refine(
-    (id) => {
-      try {
-        parse(id)
-        return true
-      } catch {
-        return false
-      }
-    },
-    { message },
-  )
+  z
+    .string()
+    .max(4096)
+    .refine(
+      (id) => {
+        try {
+          parse(id)
+          return true
+        } catch {
+          return false
+        }
+      },
+      { message },
+    )
 
 const OWN_ROW_WRITE: CommandPolicy = {
   action: 'write',
@@ -517,7 +530,7 @@ export const PIN_RECORD = defineSyncedKind({
   fields: {
     userId: key(UserIdField, ROW.pins, { required: true }),
     kind: key(PinWire.shape.kind, ROW.pins, { required: true }),
-    entityId: key(z.string().min(1), ROW.pins, { required: true }),
+    entityId: key(z.string().min(1).max(4096), ROW.pins, { required: true }),
     pinnedAt: status(z.string(), ROW.pins),
   },
   ops: {
@@ -564,9 +577,9 @@ export const TAB_ORDER_RECORD = defineSyncedKind({
   conflict: 'single-writer',
   fields: {
     userId: key(UserIdField, ROW.tabOrder),
-    entityId: key(z.string().min(1), ROW.tabOrder),
+    entityId: key(z.string().min(1).max(4096), ROW.tabOrder),
     // An empty list is no order: the server removes the record.
-    sessionIds: spec(z.array(z.string()), ROW.tabOrder),
+    sessionIds: spec(z.array(z.string().max(4096)).max(4096), ROW.tabOrder),
   },
   ops: {
     edit: { policy: OWN_ROW_WRITE, note: 'Set the manual session order of one worktree.' },
@@ -621,9 +634,7 @@ export const USER_PREFERENCES_RECORD = defineSyncedKind({
     reviewed: true,
     inputPaths: [],
     outputPaths: [],
-    note:
-      'Personal preferences only: the classification keeps every server secret out of this tier, ' +
-      'and `telegramChatId` is routing config, not a secret (matrix row preferences-personal).',
+    note: 'Personal preferences only: the classification keeps every server secret out of this tier.',
   },
   attribution: ISSUE_ATTRIBUTION,
   errorConsistency: OWN_ROW_ERRORS,
@@ -703,10 +714,14 @@ export const EFFECT_RECORD = defineSyncedKind({
 // ---------------------------------------------------------------------------
 
 /** An existing profile's id: a minted `agp_<uuid>` or a starter's `agp_seed_<name>`. */
-const AgentProfileRef = z.string().regex(/^agp_[A-Za-z0-9_-]+$/, 'an agent profile id')
+const AgentProfileRef = z
+  .string()
+  .max(4096)
+  .regex(/^agp_[A-Za-z0-9_-]+$/, 'an agent profile id')
 /** A new profile's id, minted on the device (ADR 12 D4). */
 const NewAgentProfileId = z
   .string()
+  .max(4096)
   .regex(/^agp_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/, 'agp_<uuid>')
 
 const AGENT_PROFILE_RATIONALE =
@@ -754,12 +769,12 @@ export const AGENT_PROFILE_RECORD = defineSyncedKind({
     name: spec(AgentProfileName, ROW.agentProfiles, { required: true }),
     description: spec(z.string().trim().max(2_000), ROW.agentProfiles, { default: '' }),
     candidates: spec(AgentCandidates, ROW.agentProfiles, { default: [] }),
-    machineId: spec(z.string().min(1).nullable(), ROW.agentProfiles, { default: null }),
+    machineId: spec(z.string().min(1).max(4096).nullable(), ROW.agentProfiles, { default: null }),
     instructions: spec(z.string().max(MAX_AGENT_PROFILE_INSTRUCTIONS), ROW.agentProfiles, {
       default: '',
     }),
-    createdAt: status(z.string(), ROW.agentProfiles),
-    updatedAt: status(z.string(), ROW.agentProfiles),
+    createdAt: status(z.string().max(4096), ROW.agentProfiles),
+    updatedAt: status(z.string().max(4096), ROW.agentProfiles),
   },
   ops: {
     create: { policy: AGENT_PROFILE_WRITE, note: 'A new named agent setup.' },
@@ -836,15 +851,15 @@ export const SUBSCRIPTION_RECORD = defineSyncedKind({
   conflict: 'single-writer',
   fields: {
     subscriberKind: key(SubscriberKind, ROW.eventSubscriptions),
-    subscriberId: key(z.string(), ROW.eventSubscriptions),
-    event: key(z.string(), ROW.eventSubscriptions),
+    subscriberId: key(z.string().max(4096), ROW.eventSubscriptions),
+    event: key(z.string().max(4096), ROW.eventSubscriptions),
     sourceKind: key(SubscriptionSourceKind, ROW.eventSubscriptions),
-    sourceRef: key(z.string(), ROW.eventSubscriptions),
+    sourceRef: key(z.string().max(4096), ROW.eventSubscriptions),
     deliverNudge: key(z.boolean(), ROW.eventSubscriptions),
     deliverNotify: key(z.boolean(), ROW.eventSubscriptions),
     origin: status(SubscriptionOrigin, ROW.eventSubscriptions),
     enabled: spec(z.boolean(), ROW.eventSubscriptions),
-    createdAt: status(z.string(), ROW.eventSubscriptions),
+    createdAt: status(z.string().max(4096), ROW.eventSubscriptions),
   },
   ops: {
     edit: { policy: SUBSCRIPTION_WRITE, note: 'Turn one of my trigger subscriptions on or off.' },
@@ -897,9 +912,9 @@ export const WORKFLOW_BINDING_RECORD = defineSyncedKind({
   conflict: 'field-LWW',
   fields: {
     targetKind: key(WorkflowBindingTarget, ROW.workflowBindings),
-    targetId: key(z.string(), ROW.workflowBindings),
-    revisionId: spec(z.string().min(1), ROW.workflowBindings),
-    updatedAt: status(z.string(), ROW.workflowBindings),
+    targetId: key(z.string().max(4096), ROW.workflowBindings),
+    revisionId: spec(z.string().min(1).max(4096), ROW.workflowBindings),
+    updatedAt: status(z.string().max(4096), ROW.workflowBindings),
   },
   ops: {
     edit: { policy: WORKFLOW_BINDING_WRITE, note: 'Make a target run a workflow revision.' },
@@ -1116,8 +1131,6 @@ export const NOT_YET_GENERIC: Readonly<
   },
   issueDep: { reason: 'Graph edges with cycle rules (`cmd`).', by: 'POD-6359' },
   repo: { reason: 'Repo config moves with the repos family.', by: 'POD-6359' },
-  shipOrder: { reason: 'Shipping is system-owned.', by: 'POD-6359' },
-  shipLane: { reason: 'Shipping is system-owned.', by: 'POD-6359' },
   conversation: { reason: 'Titles convert with the conversations family.', by: 'POD-6359' },
   automation: {
     reason:

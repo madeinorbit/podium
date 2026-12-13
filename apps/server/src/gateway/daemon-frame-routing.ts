@@ -26,25 +26,21 @@ export const DAEMON_PORT_IDS = [
   'sessions',
   'machines',
   'hosts',
-  'conversations',
-  'rpc',
-  'headless',
   'agentRelay',
-  'approvals',
   'updates',
   'logs',
   'topics',
   'machineSettings',
   'machineCommands',
   'machineReports',
+  'machineQueries',
+  'serverMove',
 ] as const
 export type DaemonPortId = (typeof DAEMON_PORT_IDS)[number]
 
 /**
- * Frame → owning port(s), TOTAL over `DaemonMessage`. A frame with two entries
- * is fanned out in array order (only `scanResult`, which is both a conversation
- * discovery and an RPC reply — that dual ownership predates this extraction and
- * is preserved deliberately rather than silently collapsed).
+ * Frame → owning port(s), TOTAL over `DaemonMessage`. A frame with multiple
+ * entries is fanned out in array order.
  */
 export const DAEMON_FRAME_PORTS = {
   // ---- session-owned: session-keyed runtime, lifecycle and host callbacks ----
@@ -60,14 +56,8 @@ export const DAEMON_FRAME_PORTS = {
   // The sessions a daemon holds and the durable end of one (POD-7684).
   machineSessionsHeld: ['sessions'],
   transcriptDelta: ['sessions'],
-  agentColor: ['sessions'],
-  agentModel: ['sessions'],
-  agentMode: ['sessions'],
-  sessionAuth: ['sessions'],
   agentContext: ['sessions'],
   sessionResumeRef: ['sessions'],
-  sessionCwd: ['sessions'],
-  sessionGitActivity: ['sessions'],
   sessionOpenUrl: ['sessions'],
   sessionOpenUrlResult: ['sessions'],
   // AGENT RUNTIME CONTRACT (POD-1761 W3): the causal event stream a flagged
@@ -92,9 +82,6 @@ export const DAEMON_FRAME_PORTS = {
   runtimeInteractionAsked: ['sessions'],
 
   // ---- machine-owned ----
-  inventoryReport: ['machines'],
-  machineDiagnostic: ['machines'],
-  machineHarnessVersion: ['machines'],
   updateStatus: ['updates'],
 
   // ---- fleet daemon log capture (POD-3156) ----
@@ -102,95 +89,6 @@ export const DAEMON_FRAME_PORTS = {
 
   // ---- host-owned ----
   hostMetrics: ['hosts', 'machines'],
-  memoryBreakdownResult: ['hosts'],
-  reclaimDiskEstimateResult: ['hosts'],
-
-  // ---- conversation-owned ----
-  conversationsChanged: ['conversations'],
-  transcriptMirrorResult: ['conversations'],
-  scanResult: ['conversations', 'rpc'],
-
-  // ---- RPC replies, settled by the generic correlator (POD-318) ----
-  scanReposResult: ['rpc'],
-  transcriptPathsResult: ['rpc'],
-  browseDirsResult: ['rpc'],
-  dirOpResult: ['rpc'],
-  githubCliResult: ['rpc'],
-  repoOpResult: ['rpc'],
-  gitStateProbeResult: ['rpc'],
-  harnessExecResult: ['rpc'],
-  usageResult: ['rpc'],
-  agentQuotaResult: ['rpc'],
-  quotaHistoryResult: ['rpc'],
-  modelProbeResult: ['rpc'],
-  devArtifactProbeResult: ['rpc'],
-  codexCompleteResult: ['rpc'],
-  imageUploadResult: ['rpc'],
-  transcriptReadResult: ['rpc'],
-  fileReadResult: ['rpc'],
-  fileWriteResult: ['rpc'],
-  fileAssetResult: ['rpc'],
-  dirListResult: ['rpc'],
-  handoffExportResult: ['rpc'],
-  handoffChunkReadResult: ['rpc'],
-  handoffImportChunkResult: ['rpc'],
-  handoffImportResult: ['rpc'],
-  handoffBindingFinalizeResult: ['rpc'],
-  workspaceExportResult: ['rpc'],
-  workspaceImportResult: ['rpc'],
-  workspaceCleanResult: ['rpc'],
-  credentialExportResult: ['rpc'],
-  credentialInstallResult: ['rpc'],
-  // Sign in with ChatGPT (credential management §11): the listener's answer, and
-  // the callback it relays, which goes to the listener the rpc module opened.
-  oauthLoopbackResult: ['rpc'],
-  oauthLoopbackCallback: ['rpc'],
-  homeEnsureResult: ['rpc'],
-  harnessHomeInfoResult: ['rpc'],
-  harnessHomeRemoveResult: ['rpc'],
-  harnessInstallResult: ['rpc'],
-  harnessCheckResult: ['rpc'],
-  harnessBackResult: ['rpc'],
-  harnessPauseResult: ['rpc'],
-  harnessResumeResult: ['rpc'],
-  harnessTakeSettingsResult: ['rpc'],
-  harnessRemoveChangesResult: ['rpc'],
-  harnessChangesResult: ['rpc'],
-  harnessRemoveResult: ['rpc'],
-  harnessCancelInstallResult: ['rpc'],
-  desktopResult: ['rpc'],
-  desktopHomeResult: ['rpc'],
-  conversationPrepareResult: ['rpc'],
-  machineUninstallResult: ['rpc'],
-  homeRemoveResult: ['rpc'],
-  credentialRemoveResult: ['rpc'],
-  serverTransferResult: ['rpc'],
-  serverEndpointResult: ['rpc'],
-  shippingJobResult: ['rpc'],
-  shippingEvidenceResult: ['rpc'],
-  shippingRepairApplyResult: ['rpc'],
-  // AGENT RUNTIME CONTRACT (POD-1761 W3). Six runtime request flows; their
-  // correlated receipts settle by `requestId` through the one correlator. The
-  // interrupt flow completes through the event stream rather than a receipt.
-  runtimeStageAttachmentResult: ['rpc'],
-  runtimeSendResult: ['rpc'],
-  runtimeLifecycleResult: ['rpc'],
-  runtimeConfigureResult: ['rpc'],
-  runtimeAnswerResult: ['rpc'],
-  /** The correlated reply to a snapshot request — the observation bootstrap a
-   *  server re-reads after a stream gap (POD-2023). Same correlator, no new
-   *  port. */
-  runtimeSnapshotResult: ['rpc'],
-  runtimeContextReadResult: ['rpc'],
-  runtimeHistoryResult: ['rpc'],
-
-  // ---- headless-owned ----
-  headlessTurnEvent: ['headless'],
-  headlessTurnResult: ['headless'],
-  headlessBindResult: ['headless'],
-
-  // ---- approvals ----
-  approvalExecResult: ['approvals'],
 
   // ---- THE AGENT COMMAND RELAY, and nothing else (ADR 7 D2 / ADR 5 D7) ----
   agentRelayRequest: ['agentRelay'],
@@ -205,9 +103,19 @@ export const DAEMON_FRAME_PORTS = {
   machineCommandsReceived: ['machineCommands'],
   // The start material of a `session.run` command (POD-7680): a server call, by machine.
   sessionStartMaterialRequest: ['machineCommands'],
+  // A chunk of a running command's file (POD-8060): a server call, by machine.
+  machineCommandFileRead: ['machineCommands'],
+  machineCommandFileWrite: ['machineCommands'],
+  // A ChatGPT sign-in's return a `chatgpt.listen` command relays (POD-8189), by machine.
+  oauthLoopbackCallback: ['machineCommands'],
   // ---- machine reports (POD-7725): every report a machine makes, and its handshake ----
   machineReportsState: ['machineReports'],
   machineReports: ['machineReports'],
+  // ---- machine queries (POD-8022): the one answer of every kind, by the transport's machine ----
+  machineQueryAnswer: ['machineQueries'],
+  // ---- the server move's own transport (POD-8122): the answers of its ten legs ----
+  serverTransferResult: ['serverMove'],
+  serverEndpointResult: ['serverMove'],
 } as const satisfies Record<DaemonMessage['type'], readonly [DaemonPortId, ...DaemonPortId[]]>
 
 /** The session-owned subset, as a type — the sessions port's frame argument. */
@@ -220,20 +128,6 @@ export type SessionsDaemonFrameType = {
 }[keyof typeof DAEMON_FRAME_PORTS]
 
 export type SessionsDaemonFrame = Extract<DaemonMessage, { type: SessionsDaemonFrameType }>
-
-/**
- * The RPC-owned subset, as a type — DERIVED from the table above rather than
- * restated, so the correlator's fan-in stays total over exactly the frames the
- * gateway routes to it. This is MEMBERSHIP, not sole ownership: `scanResult` is
- * both a conversation discovery and an RPC reply, and belongs in both.
- */
-export type RpcDaemonFrameType = {
-  [K in keyof typeof DAEMON_FRAME_PORTS]: 'rpc' extends (typeof DAEMON_FRAME_PORTS)[K][number]
-    ? K
-    : never
-}[keyof typeof DAEMON_FRAME_PORTS]
-
-export type RpcDaemonFrame = Extract<DaemonMessage, { type: RpcDaemonFrameType }>
 
 /**
  * HOW A MACHINE-ADJACENT FRAME CARRIES ITS MACHINE SCOPE.
@@ -257,18 +151,13 @@ export type RpcDaemonFrame = Extract<DaemonMessage, { type: RpcDaemonFrameType }
  * THE GAP THIS USED TO RECORD IS CLOSED (POD-1175, by POD-318). The
  * `request-correlated` rows settled in pending maps keyed by `requestId` ALONE,
  * so the claim above was an assertion nothing enforced: machine B's reply could
- * settle a request sent to machine A. The maps are gone; every correlated reply
- * now settles through `modules/daemon-request.ts`, which is handed
- * `principal.machine` on the delivery path and REFUSES an answer from any
- * machine other than the one the request was sent to (the request is left to
- * time out). The gateway still re-creates no correlator of its own — it only
- * carries the principal to the one that exists.
+ * settle a request sent to machine A. Each remaining reply goes to its owner with
+ * `principal.machine` on the delivery path, and the owner refuses an answer from
+ * any machine other than the one it asked: the machine query transport
+ * (POD-8022) and the server move's legs (POD-8356). The general request broker
+ * is gone (POD-8079); the gateway re-creates no correlator of its own.
  */
 export const MACHINE_SCOPE_CARRIER = {
-  runtimeContextReadResult: 'request-correlated',
-  inventoryReport: 'principal',
-  machineDiagnostic: 'principal',
-  machineHarnessVersion: 'principal',
   updateStatus: 'principal',
   // Filed UNDER the machine, so the machine had better not come from the frame.
   daemonLogBatch: 'principal',
@@ -276,34 +165,25 @@ export const MACHINE_SCOPE_CARRIER = {
   // The key names a machine-produced topic; the port checks it against THIS machine.
   topicPublish: 'principal',
   machineSettingsHeld: 'principal',
-  memoryBreakdownResult: 'request-correlated',
-  reclaimDiskEstimateResult: 'request-correlated',
-  scanResult: 'principal',
-  conversationsChanged: 'principal',
-  scanReposResult: 'request-correlated',
-  transcriptPathsResult: 'request-correlated',
-  browseDirsResult: 'request-correlated',
-  dirOpResult: 'request-correlated',
-  desktopResult: 'request-correlated',
-  desktopHomeResult: 'request-correlated',
-  githubCliResult: 'request-correlated',
-  devArtifactProbeResult: 'request-correlated',
-  gitStateProbeResult: 'request-correlated',
-  repoOpResult: 'request-correlated',
-  transcriptMirrorResult: 'request-correlated',
-  shippingJobResult: 'request-correlated',
-  shippingEvidenceResult: 'request-correlated',
-  shippingRepairApplyResult: 'request-correlated',
+  // Settle only a leg of the server move sent to the ANSWERING machine (POD-8122).
+  serverTransferResult: 'request-correlated',
   serverEndpointResult: 'request-correlated',
   // A command is read and written only under the AUTHENTICATED machine: a mark or a report
   // never names its machine, so one machine cannot move another's commands.
   machineCommandsReceived: 'principal',
   // Answered only for a command of the AUTHENTICATED machine (POD-7680).
   sessionStartMaterialRequest: 'principal',
+  // Answered only for a command of the AUTHENTICATED machine (POD-8060).
+  machineCommandFileRead: 'principal',
+  machineCommandFileWrite: 'principal',
+  // Applied only for a `chatgpt.listen` of the AUTHENTICATED machine (POD-8189).
+  oauthLoopbackCallback: 'principal',
   // A machine report is filed under the AUTHENTICATED machine (POD-7725): a batch never names
   // its machine, and a session report is checked against it.
   machineReportsState: 'principal',
   machineReports: 'principal',
+  // Settles only the query sent to the ANSWERING machine on the link it went out on (POD-1175).
+  machineQueryAnswer: 'request-correlated',
 } as const satisfies Partial<Record<DaemonMessage['type'], 'principal' | 'request-correlated'>>
 
 export type MachineAdjacentFrameType = keyof typeof MACHINE_SCOPE_CARRIER

@@ -41,8 +41,8 @@ import {
   oomExplainsExit,
   parseWorkState,
   projectSessionMeta,
+  projectSessionRow,
 } from './session-record'
-import { NO_STORED_ACTIVITY, type StoredSessionActivity } from './stored-activity'
 import { SessionTerminal } from './terminal'
 import { turnPreviewEnabled } from './turn-preview-flag'
 
@@ -103,12 +103,6 @@ export interface SessionInit {
   lastActiveAt?: string
   /** Persisted completed working/compacting time; absent for legacy sessions. */
   workingMsTotal?: number
-  /** The daemon's last activity report (POD-7679), restored from the row. */
-  lastOutputAt?: string | null
-  lastInputAt?: string | null
-  lastHumanInputAt?: string | null
-  active?: boolean
-  busy?: boolean
   lastResumedAt?: string | null
   status?: 'starting' | 'live' | 'hibernated' | 'exited'
   exitCode?: number
@@ -129,8 +123,6 @@ export interface SessionInit {
    *  exist without one; every live spawn supplies it. */
   delegation?: import('@podium/model').SessionDelegation
   createdBy?: Attribution
-  /** True for a headless harness session (no PTY). */
-  headless?: boolean
   /** The driver the daemon decided on, restored from the row (POD-2290). */
   selectedDriverId?: string
   /** Concrete driver requested at birth; durable lifecycle configuration. */
@@ -182,6 +174,30 @@ export interface SessionInit {
   onUnreadRearm?: () => void
 }
 
+/**
+ * THE FIELDS A RESIDENT SESSION FOLLOWS FROM ITS ROW (POD-8153): its `request` and `both`
+ * columns (`session-columns.ts`). Read-only on a `Session`: session code may show them, never
+ * set them. Only an install writes them: a committed write's (`installDurableState`, the
+ * rollback's `restoreDurableState`) and the `SessionFollower`'s.
+ */
+type FollowedFields = Pick<
+  SessionDurableState,
+  | 'cwd'
+  | 'issueId'
+  | 'refIssueId'
+  | 'refLetter'
+  | 'refDraft'
+  | 'machineId'
+  | 'name'
+  | 'nameSource'
+  | 'archived'
+  | 'concertmaster'
+  | 'workState'
+  | 'lifecycle'
+  | 'credentialId'
+  | 'handoffTargetMachineId'
+>
+
 /** One agent's relay state: controller gating, geometry/epoch, and its attached clients. */
 export type SessionVolatileField = 'status' | 'machineId' | 'handoffTargetMachineId'
 
@@ -220,8 +236,6 @@ export interface SessionDurableState {
   resume: ResumeRef | undefined
   conversationBinding: ConversationBinding | undefined
   lastActiveAt: string
-  /** The daemon's last activity report (POD-7679): the server counts nothing itself. */
-  activity: StoredSessionActivity
   title: string
   titleLocked: boolean
   name: string
@@ -257,7 +271,6 @@ export interface SessionDurableState {
   credentialId: CredentialId | undefined
   handoffTargetMachineId: MachineId | undefined
   conversationPodiumId: ConversationId | undefined
-  draftUpdatedAt: string | undefined
   offer: SessionOffer | undefined
   transcriptAvailable: boolean
 }
@@ -270,7 +283,7 @@ export class Session {
   // Mutable: an agent can move into a worktree mid-session (EnterWorktree / cd),
   // reported via the hook payload's cwd; the relay restamps this so the sidebar
   // re-groups the session under the directory it actually moved into.
-  cwd: string
+  readonly cwd: string
   readonly origin: SessionOrigin
   readonly createdAt: string
   readonly durableLabel: string
@@ -286,29 +299,27 @@ export class Session {
   readonly accountId: AccountId | undefined
   /** The credential the session runs on; absent: none (the harness login), or a legacy `accountId`.
    *  Durable, not identity: `sessions.switchCredential` changes it (§9). */
-  credentialId: CredentialId | undefined
+  readonly credentialId: CredentialId | undefined
   /** Durable purpose marker: login shells must outlive ordinary idle-shell reaping. */
   readonly loginHarness: HarnessAgent | undefined
   /** Workflow pass-through metadata (#285) — immutable, uninterpreted. */
   readonly workflowRunId: string | undefined
   readonly workflowStepId: string | undefined
   readonly agentProfileId: string | undefined
-  /** True for a headless harness session (no PTY) — immutable for the row's life. */
-  readonly headless: boolean
   /** Explicit issue attachment (issue-as-workspace) — mutable: the agent can
    *  re-home itself (attach) and the user can move a session between issues. */
-  issueId: IssueId | undefined
+  readonly issueId: IssueId | undefined
   /** BIRTH issue for the permanent human-facing nice name (#474). Set once at
    *  naming time; never changes on re-attach. */
-  refIssueId: IssueId | null
+  readonly refIssueId: IssueId | null
   /** Column letter within refIssueId (`POD-13-A`). */
-  refLetter: string | null
+  readonly refLetter: string | null
   /** Per-repo DRAFT ordinal for a truly issueless session (`POD-DRAFT-3`). */
-  refDraft: number | null
+  readonly refDraft: number | null
   /** The machine (daemon) this session runs on. The registry routes this session's
    *  control messages to it. Reassignable rather than readonly because a handoff moves
    *  a session between machines — never because it starts out unattributed. */
-  machineId: MachineId
+  readonly machineId: MachineId
   /** How to bring this session back after its process is gone (hibernate→resume).
    *  Set at spawn for resumes; learned later from the daemon for fresh spawns.
    *
@@ -358,11 +369,6 @@ export class Session {
    */
   conversationBinding: ConversationBinding | undefined
   lastActiveAt: string
-  /**
-   * THE DAEMON'S LAST ACTIVITY REPORT (POD-7679): the last input, the last input a person is
-   * responsible for, the last output, active and busy. Read through `stored-activity.ts`.
-   */
-  activity: StoredSessionActivity = NO_STORED_ACTIVITY
   title: string
   /** A real title (the agent's own summary, or the first-prompt fallback) has
    *  been set, so the prompt-title fallback must not re-fire. Stored with the
@@ -370,14 +376,14 @@ export class Session {
    *  changes, so a restarted server cannot re-learn the lock from a re-sent title. */
   titleLocked = false
   /** Curated name; empty = fall back to the live title. */
-  name = ''
+  readonly name: string = ''
   /** WHO set `name` (#490). 'user' is sovereign: an agent title is REFUSED against
    *  it, so a hand-picked name is never silently overwritten. 'agent' = the session
    *  named itself and may re-title itself. undefined = nobody named it yet. */
-  nameSource: 'user' | 'agent' | undefined = undefined
-  archived = false
+  readonly nameSource: 'user' | 'agent' | undefined = undefined
+  readonly archived: boolean = false
   /** The Concertmaster mark (POD-7211). */
-  concertmaster = false
+  readonly concertmaster: boolean = false
   /** Terminal-transition hook that re-arms unread; see {@link SessionInit.onUnreadRearm}. */
   private onUnreadRearm: (() => void) | undefined
   /** Set only by the explicit stop lifecycle, not ordinary hibernation/exits. */
@@ -408,8 +414,8 @@ export class Session {
    * Written by {@link recordOomKill} and by a durable restore.
    */
   oomKilledAt: string | undefined
-  workState: WorkState | undefined
-  lifecycle: SessionLifecycleRow = NO_LIFECYCLE
+  readonly workState: WorkState | undefined
+  readonly lifecycle: SessionLifecycleRow = NO_LIFECYCLE
   cmd = ''
   status: 'starting' | 'live' | 'hibernated' | 'exited' = 'starting'
   exitCode: number | undefined
@@ -661,16 +667,11 @@ export class Session {
     return true
   }
   /** Transient UI overlay while the canonical row moves machines. */
-  handoffTargetMachineId: MachineId | undefined
+  readonly handoffTargetMachineId: MachineId | undefined
   /** Stable Podium conversation identity (conversation registry). Stamped by the
    *  registry when the linkage is learned (resume ref observed/rolled, boot
    *  lookup); transient here — the conversation_segments table is the truth. */
   conversationPodiumId: ConversationId | undefined = undefined
-  /** Last-edit time of a non-empty unsent composer draft (undefined = no draft).
-   *  Lives in its own `session_drafts` table (not toRow()); the registry seeds it
-   *  at load and on every setSessionDraft. Surfaced so the client can show DRAFT
-   *  and lift the session in NEEDS YOUR ATTENTION by when its prompt was edited. */
-  draftUpdatedAt: string | undefined = undefined
   /**
    * HAS A BOUND DRIVER (POD-1761 W4, renamed POD-4440): true when this
    * session's daemon built a driver handle for it, reported on bind.
@@ -747,7 +748,16 @@ export class Session {
   transcriptAvailable = false
   readonly terminal: SessionTerminal
 
+  /**
+   * HOW MANY SESSION OBJECTS THIS PROCESS HAS BUILT (POD-8185): the live census's `Session`
+   * key (`live/live-census.ts`) reads it. A field of its own, not an import of the census: the
+   * data composition loads this class for its record projection and must load nothing of
+   * `live/`.
+   */
+  static constructed = 0
+
   constructor(init: SessionInit) {
+    Session.constructed += 1
     const identity = identityFromInit(init)
     this.sessionId = identity.sessionId
     this.ownerUserId = identity.ownerUserId
@@ -765,7 +775,6 @@ export class Session {
     this.workflowRunId = identity.workflowRunId
     this.workflowStepId = identity.workflowStepId
     this.agentProfileId = identity.agentProfileId
-    this.headless = identity.headless
     this.terminal = new SessionTerminal({
       sessionId: init.sessionId,
       agentKind: init.agentKind,
@@ -773,7 +782,6 @@ export class Session {
       toDaemon: init.toDaemon,
       ...(init.sendInput ? { sendInput: init.sendInput } : {}),
       lastResumedAt: init.lastResumedAt,
-      outputSeen: () => this.activity.lastOutputAt !== null,
       onTranscriptAvailable: () => {
         this.transcriptAvailable = true
         // A transcript item is a conversation, whether or not anyone has told
@@ -801,7 +809,6 @@ export class Session {
     this.resumeRef = d.resume
     this.conversationBinding = d.conversationBinding
     this.lastActiveAt = d.lastActiveAt
-    this.activity = d.activity
     this.title = d.title
     this.titleLocked = d.titleLocked
     this.name = d.name
@@ -1141,7 +1148,6 @@ export class Session {
       resume: this.resume ? { ...this.resume } : undefined,
       conversationBinding: this.conversationBinding,
       lastActiveAt: this.lastActiveAt,
-      activity: this.activity,
       title: this.title,
       titleLocked: this.titleLocked,
       name: this.name,
@@ -1174,7 +1180,6 @@ export class Session {
       credentialId: this.credentialId,
       handoffTargetMachineId: this.handoffTargetMachineId,
       conversationPodiumId: this.conversationPodiumId,
-      draftUpdatedAt: this.draftUpdatedAt,
       offer: this.offer ? structuredClone(this.offer) : undefined,
       transcriptAvailable: this.transcriptAvailable,
     }
@@ -1209,34 +1214,35 @@ export class Session {
     state: SessionDurableState,
     preserve: ReadonlySet<SessionVolatileField>,
   ): void {
+    // The followed fields are read-only for session code (POD-8153): only an install writes them.
+    const self = this as unknown as FollowedFields
     this.selectedDriverId = state.selectedDriverId
     this.requestedDriverId = state.requestedDriverId
     this.boundDriverId = state.boundDriverId
     this.boundDriverCapabilities = state.boundDriverCapabilities
-    this.cwd = state.cwd
-    this.issueId = state.issueId
-    this.refIssueId = state.refIssueId
-    this.refLetter = state.refLetter
-    this.refDraft = state.refDraft
-    if (!preserve.has('machineId')) this.machineId = state.machineId
+    self.cwd = state.cwd
+    self.issueId = state.issueId
+    self.refIssueId = state.refIssueId
+    self.refLetter = state.refLetter
+    self.refDraft = state.refDraft
+    if (!preserve.has('machineId')) self.machineId = state.machineId
     this.resume = state.resume ? { ...state.resume } : undefined
     // AFTER `resume`, whose setter would otherwise re-promote past this restore.
     // A rolled-back append never reached the row, so the captured claim is what
     // the row still says.
     this.conversationBinding = state.conversationBinding
     this.lastActiveAt = state.lastActiveAt
-    this.activity = state.activity
     this.title = state.title
     this.titleLocked = state.titleLocked
-    this.name = state.name
-    this.nameSource = state.nameSource
-    this.archived = state.archived
-    this.concertmaster = state.concertmaster
+    self.name = state.name
+    self.nameSource = state.nameSource
+    self.archived = state.archived
+    self.concertmaster = state.concertmaster
     this.stoppedAt = state.stoppedAt
     this.stopReason = state.stopReason
     this.oomKilledAt = state.oomKilledAt
-    this.workState = state.workState
-    this.lifecycle = state.lifecycle
+    self.workState = state.workState
+    self.lifecycle = state.lifecycle
     this.cmd = state.cmd
     if (!preserve.has('status')) this.status = state.status
     this.exitCode = state.exitCode
@@ -1255,103 +1261,18 @@ export class Session {
     this.credentialMismatch = state.credentialMismatch
       ? structuredClone(state.credentialMismatch)
       : undefined
-    this.credentialId = state.credentialId
+    self.credentialId = state.credentialId
     if (!preserve.has('handoffTargetMachineId')) {
-      this.handoffTargetMachineId = state.handoffTargetMachineId
+      self.handoffTargetMachineId = state.handoffTargetMachineId
     }
     this.conversationPodiumId = state.conversationPodiumId
-    this.draftUpdatedAt = state.draftUpdatedAt
     this.offer = state.offer ? structuredClone(state.offer) : undefined
     this.transcriptAvailable = state.transcriptAvailable
     this.terminal.setTranscriptAvailable(state.transcriptAvailable)
   }
 
   toRow(d: SessionDurableFields = this): SessionRow {
-    return {
-      id: this.sessionId,
-      ownerUserId: this.ownerUserId,
-      agentKind: this.agentKind,
-      model: this.model ?? null,
-      effort: this.effort ?? null,
-      // POD-3081. The launch pair above is immutable; this pair is the last
-      // runtime change this server made and is the ONLY record of it — no
-      // harness stamps a REQUEST anywhere a reattach could re-learn it, which is
-      // what separates this from the observed pair (no column, re-learned from
-      // the transcript tail).
-      requestedModel: d.requestedModel ?? null,
-      requestedEffort: d.requestedEffort ?? null,
-      effectiveAuth: d.effectiveAuth ?? null,
-      credentialMismatch: d.credentialMismatch ?? null,
-      accountId: this.accountId ?? null,
-      credentialId: d.credentialId ?? null,
-      loginHarness: this.loginHarness ?? null,
-      cwd: d.cwd,
-      title: d.title,
-      name: d.name || null,
-      nameSource: d.nameSource ?? null,
-      archived: d.archived,
-      concertmaster: d.concertmaster,
-      titleLocked: d.titleLocked,
-      workState: d.workState ?? null,
-      originKind: this.origin.kind,
-      conversationId: this.origin.kind === 'resume' ? this.origin.conversationId : null,
-      resumeKind: d.resume?.kind ?? null,
-      resumeValue: d.resume?.value ?? null,
-      // The daemon's DECISION survives the process that made it (POD-2290 round
-      // 2). `driverId` deliberately does not appear here and must not: it names
-      // a live handle, and a row that claimed one across a restart would send
-      // W4's migrated callers down the receipt path for a driver that is gone.
-      selectedDriverId: d.selectedDriverId ?? null,
-      requestedDriverId: d.requestedDriverId ?? null,
-      boundDriverId: d.boundDriverId ?? null,
-      boundDriverCapabilities: d.boundDriverCapabilities ?? null,
-      // Stored so the record builds from the row alone (POD-6764): the daemon's
-      // last bind report, what the transcript tail last showed, and a move in
-      // flight. A bind and the tail's seed window restate them after a restart.
-      agentState: d.agentState ?? null,
-      agentStateLive: d.agentStateLive,
-      agentColor: d.agentColor ?? null,
-      observedModel: d.observedModel ?? null,
-      observedEffort: d.observedEffort ?? null,
-      observedMode: d.observedMode ?? null,
-      launchPosture: d.launchPosture ?? null,
-      handoffTargetMachineId: d.handoffTargetMachineId ?? null,
-      conversationBinding: d.conversationBinding ?? null,
-      status: d.status,
-      exitCode: d.exitCode ?? null,
-      spawnFailure: d.spawnFailure ?? null,
-      durableLabel: this.durableLabel,
-      createdAt: this.createdAt,
-      lastActiveAt: d.lastActiveAt,
-      geometry: { ...this.terminal.geometry },
-      ...(d.workingMsTotal !== undefined ? { workingMsTotal: d.workingMsTotal } : {}),
-      lastOutputAt: d.activity.lastOutputAt,
-      lastInputAt: d.activity.lastInputAt,
-      lastHumanInputAt: d.activity.lastHumanInputAt,
-      active: d.activity.active,
-      busy: d.activity.busy,
-      lastResumedAt: Session.msToIso(this.terminal.lastResumedAtMs),
-      spawnedBy: this.spawnedBy ?? null,
-      ...(this.delegation ? { delegation: this.delegation } : {}),
-      ...(this.createdBy ? { createdBy: this.createdBy } : {}),
-      machineId: d.machineId,
-      headless: this.headless,
-      issueId: d.issueId ?? null,
-      refIssueId: d.refIssueId,
-      refLetter: d.refLetter,
-      refDraft: d.refDraft,
-      stoppedAt: d.stoppedAt ?? null,
-      stopReason: d.stopReason ?? null,
-      oomKilledAt: d.oomKilledAt ?? null,
-      lifecycle: d.lifecycle,
-      workflowRunId: this.workflowRunId ?? null,
-      workflowStepId: this.workflowStepId ?? null,
-      agentProfileId: this.agentProfileId ?? null,
-    }
-  }
-
-  private static msToIso(ms: number): string | null {
-    return ms > 0 ? new Date(ms).toISOString() : null
+    return projectSessionRow(this, d, this.terminal.geometry, this.terminal.lastResumedAtMs)
   }
 
   /** Recover the engine that actually ran. A recorded policy degradation is not
@@ -1366,7 +1287,7 @@ export class Session {
     return this.lifecycleDriverRequest()
   }
 
-  /** Preserve pre-requested-driver headless rows without turning terminal or unknown selections into policy. */
+  /** Recover a concrete server selection without treating terminal or unknown selections as policy. */
   lifecycleDriverRequest(): string | undefined {
     if (this.requestedDriverId) return this.requestedDriverId
     const selectedFamily = driverFamilyForId(this.selectedDriverId ?? '')

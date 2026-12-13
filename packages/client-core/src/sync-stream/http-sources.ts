@@ -21,6 +21,7 @@ import type {
   InstanceRequest,
 } from '@podium/sync/replica'
 import { randomUUID } from '../id'
+import { workspaceRefusalFromResponse } from '../live-connection/workspace-close'
 import { toBootstrapChunk, toDeltaFrame, toMarkerChunk, toStubChunk } from '../replica/feed/frames'
 import {
   SyncAuthExpiredError,
@@ -132,7 +133,11 @@ async function request(
   }
   if (response.status === 409) return response
   if (!response.ok) {
+    // The account gate stops this runtime. A suspension must never take the
+    // expired-sign-in path, which erases the member's replica.
+    const workspace = await workspaceRefusalFromResponse(response)
     void response.body?.cancel().catch(() => undefined)
+    if (workspace) throw new SyncCancelledError()
     if (response.status === 401 || response.status === 403)
       throw new SyncAuthExpiredError(`http-${response.status}`)
     if (response.status === 426) throw new SyncFormatError('unsupported-version')

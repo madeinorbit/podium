@@ -5755,13 +5755,70 @@ describe('one message per id [POD-4763]', () => {
     })
   })
 
-  it('hands a message on once when two attempts under its id arrive together', async () => {
-    const { svc, queued } = await harness([session({ sessionId: S1, agentState: WORKING })])
+  it('stores one message and one queued event when two attempts under its id arrive together', async () => {
+    const { svc, store } = await harness([session({ sessionId: S1, agentState: WORKING })])
 
     const [a, b] = await Promise.all([sendAs(svc, ID), sendAs(svc, ID)])
 
-    expect(queued.map((q) => q.sourceMessageId)).toEqual([ID])
+    expect((await store.messages.listLedger({ sessionId: S1 })).map((row) => row.id)).toEqual([ID])
+    expect(
+      await store.events.listEventsSince(0, { kinds: ['message.queued'], subject: ID }),
+    ).toHaveLength(1)
     expect(b).toEqual(a)
+  })
+
+  it('reads send outcomes repeatedly from a new service and sees a later confirmation', async () => {
+    const target = session({ sessionId: S1, agentState: WORKING })
+    const first = await harness([target])
+    await sendAs(first.svc, ID)
+    const second = await harness([target], { store: first.store })
+
+    expect(await second.svc.handOnOf(ID)).toMatchObject({ ok: true, disposition: 'queued' })
+    expect(await second.svc.handOnOf(ID)).toEqual(await first.svc.handOnOf(ID))
+    await first.svc.onQueuedInputApplied(ID, S1)
+    expect(await second.svc.handOnOf(ID)).toEqual({ ok: true, disposition: 'delivered' })
+    expect(await second.svc.handOnOf('absent')).toBeUndefined()
+    expect(second.queued).toEqual([])
+  })
+
+  it('reads a pending retract in a new service and sees its saved settlement', async () => {
+    const target = session({ sessionId: S1, agentState: WORKING })
+    const first = await harness([target], { retractQueued: async () => 'waiting' })
+    await sendAs(first.svc, ID)
+    expect(await first.svc.retractOf(ID)).toBeUndefined()
+    await first.svc.cancel(w, ID)
+    const second = await harness([target], { store: first.store })
+
+    expect(await second.svc.retractOf(ID)).toMatchObject({
+      deliveryStatus: 'dispatched',
+      retractRequestedAt: expect.any(String),
+    })
+    expect(await second.svc.retractOf(ID)).toEqual(await first.svc.retractOf(ID))
+    await first.svc.onQueuedInputWithdrawn(ID)
+    expect(await second.svc.retractOf(ID)).toMatchObject({ deliveryStatus: 'cancelled' })
+    expect(await second.svc.retractOf('absent')).toBeUndefined()
+    expect(second.queued).toEqual([])
+  })
+
+  it('a stored retract prevents admission without asking a resident inbox', async () => {
+    const retract = vi.fn(async () => {
+      throw new Error('there is no resident inbox in an api process')
+    })
+    const target = session({ sessionId: S1, agentState: WORKING })
+    const first = await harness([target], {
+      queueText: async () => ({ ok: false, reason: 'try again later' }),
+      retractQueued: retract,
+    })
+    await sendAs(first.svc, ID)
+    await first.store.messages.requestRetract(fixtureWriteScope(), ID, '2026-12-12T00:00:00.000Z')
+    const second = await harness([target], { store: first.store, retractQueued: retract })
+
+    await first.store.transact(async () => {
+      expect(await second.svc.onQueuedInputHandingOn(w, ID, S1)).toBe(false)
+    })
+    expect(await second.svc.retractOf(ID)).toMatchObject({ deliveryStatus: 'cancelled' })
+    expect(retract).not.toHaveBeenCalled()
+    expect(second.queued).toEqual([])
   })
 })
 

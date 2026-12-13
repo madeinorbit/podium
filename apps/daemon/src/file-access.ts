@@ -10,16 +10,19 @@ import {
   unlink,
 } from 'node:fs/promises'
 import { basename, dirname, isAbsolute, join, relative, sep } from 'node:path'
-import type {
-  FileAssetResultMessage,
-  FileReadResultMessage,
-  FileWriteResultMessage,
-} from '@podium/protocol'
+import type { FileReadAnswer } from '@podium/protocol'
 
-const MAX_FILE_BYTES = 2 * 1024 * 1024
+import { assetTypeForExtension, FILE_READ_MAX_BYTES } from '@podium/protocol'
 
-type ReadResult = Omit<FileReadResultMessage, 'type' | 'requestId'>
-type WriteResult = Omit<FileWriteResultMessage, 'type' | 'requestId'>
+type ReadResult = FileReadAnswer
+/** A sandboxed write: written with the new base, a conflict with the file's base, or why not. */
+export interface WriteResult {
+  ok: boolean
+  /** `"<mtimeMs>:<size>"` after the write, or of the file found on a conflict. */
+  baseHash?: string
+  conflict?: boolean
+  error?: string
+}
 
 /** True when `child` is `parent` or nested under it (no `..` escape). Both args
  *  must already be realpath-resolved by the caller. A name that merely starts
@@ -35,7 +38,7 @@ function isBinary(buf: Buffer): boolean {
   return false
 }
 
-const sig = (s: { mtimeMs: number; size: number }): string => `${s.mtimeMs}:${s.size}`
+export const sig = (s: { mtimeMs: number; size: number }): string => `${s.mtimeMs}:${s.size}`
 
 /**
  * THE SANDBOX ROOT, realpath-resolved, or the refusal (POD-7501).
@@ -165,6 +168,7 @@ export async function readFileSandboxed(opts: {
   knownPath: boolean
   /** The registered repository the server matched `cwd` to; see {@link sandboxRoot}. */
   repoRoot?: string
+  signal?: AbortSignal
 }): Promise<ReadResult> {
   const { cwd, path, repoRoot } = opts
   // The transcript-known exception belongs to a session; a repository root has none.
@@ -183,8 +187,18 @@ export async function readFileSandboxed(opts: {
   if (!opened.ok) return { ok: false, path, error: opened.error }
   const { fh } = opened
   try {
-    if (opened.size > MAX_FILE_BYTES) return { ok: false, path, tooLarge: true }
-    const buf = await fh.readFile()
+    if (opened.size > FILE_READ_MAX_BYTES) return { ok: false, path, tooLarge: true }
+    // Bound the read itself too: a file may grow after fstat. No oversized content is sent.
+    const bytes = Buffer.alloc(FILE_READ_MAX_BYTES + 1)
+    let length = 0
+    while (length < bytes.length) {
+      opts.signal?.throwIfAborted()
+      const read = await fh.read(bytes, length, bytes.length - length, length)
+      if (read.bytesRead === 0) break
+      length += read.bytesRead
+    }
+    if (length > FILE_READ_MAX_BYTES) return { ok: false, path, tooLarge: true }
+    const buf = bytes.subarray(0, length)
     if (isBinary(buf)) return { ok: false, path, binary: true }
     return { ok: true, path, content: buf.toString('utf8'), baseHash: opened.sig }
   } catch {
@@ -196,45 +210,18 @@ export async function readFileSandboxed(opts: {
 
 const MAX_ASSET_BYTES = 10 * 1024 * 1024
 
-const ASSET_CONTENT_TYPES: Record<string, string> = {
-  png: 'image/png',
-  jpg: 'image/jpeg',
-  jpeg: 'image/jpeg',
-  gif: 'image/gif',
-  webp: 'image/webp',
-  svg: 'image/svg+xml',
-  avif: 'image/avif',
-  bmp: 'image/bmp',
-  ico: 'image/x-icon',
-  css: 'text/css; charset=utf-8',
-  js: 'text/javascript; charset=utf-8',
-  mjs: 'text/javascript; charset=utf-8',
-  json: 'application/json; charset=utf-8',
-  map: 'application/json; charset=utf-8',
-  txt: 'text/plain; charset=utf-8',
-  html: 'text/html; charset=utf-8',
-  htm: 'text/html; charset=utf-8',
-  csv: 'text/csv; charset=utf-8',
-  tsv: 'text/tab-separated-values; charset=utf-8',
-  pdf: 'application/pdf',
-  woff: 'font/woff',
-  woff2: 'font/woff2',
-  ttf: 'font/ttf',
-  otf: 'font/otf',
-  mp4: 'video/mp4',
-  webm: 'video/webm',
-  mov: 'video/quicktime',
-  m4v: 'video/x-m4v',
-  ogv: 'video/ogg',
-  mp3: 'audio/mpeg',
-  wav: 'audio/wav',
-  ogg: 'audio/ogg',
-  m4a: 'audio/mp4',
-  aac: 'audio/aac',
-  flac: 'audio/flac',
+/** What one asset read found: the bytes of the slice, or why there are none. */
+interface AssetResult {
+  ok: boolean
+  path: string
+  /** Base64-encoded file bytes (images etc.). */
+  dataBase64?: string
+  contentType?: string
+  tooLarge?: boolean
+  /** Total file size in bytes, so a ranged reader can loop. */
+  size?: number
+  error?: string
 }
-
-type AssetResult = Omit<FileAssetResultMessage, 'type' | 'requestId'>
 
 /** Read a (possibly binary) asset's bytes for the markdown preview, sandboxed to the
  *  session cwd exactly like readFileSandboxed. Returns base64 + a content-type.
@@ -281,7 +268,7 @@ export async function readAssetSandboxed(opts: {
     // .toml opened in a browser tab (the file viewer's Open in browser) should be
     // readable text; only actual binaries deserve the download fallback.
     const contentType =
-      ASSET_CONTENT_TYPES[ext] ??
+      assetTypeForExtension(ext) ??
       (isBinary(buf) ? 'application/octet-stream' : 'text/plain; charset=utf-8')
     return {
       ok: true,
@@ -300,7 +287,8 @@ export async function readAssetSandboxed(opts: {
 export async function writeFileSandboxed(opts: {
   cwd: string
   path: string
-  content: string
+  /** Text is written as UTF-8; bytes as they are. */
+  content: string | Uint8Array
   baseHash?: string
   repoRoot?: string
 }): Promise<WriteResult> {
@@ -362,9 +350,11 @@ export async function writeFileSandboxed(opts: {
       if (!existed) await unlink(at).catch(() => {})
       return { ok: false, error: 'refusing to write inside .git' }
     }
-    if (baseHash && existed && sig(st) !== baseHash) return { ok: false, conflict: true }
+    if (baseHash && existed && sig(st) !== baseHash) {
+      return { ok: false, conflict: true, baseHash: sig(st) }
+    }
     await fh.truncate(0)
-    await fh.writeFile(content, 'utf8')
+    await fh.writeFile(content)
     return { ok: true, baseHash: sig(await fh.stat()) }
   } catch {
     return { ok: false, error: 'write error' }

@@ -67,6 +67,7 @@ import {
   harnessVersionPolicyFor,
 } from '../version-policy.js'
 import { AGENT_VERSION_PROBE_TIMEOUT_MS } from '../version-probe.js'
+import { STAGING_COMMAND_FILE, writeStagingCommandMarker } from './command-install.js'
 import {
   InstallLedger,
   type InstallLock,
@@ -654,6 +655,12 @@ export interface InstallReleaseOptions extends ManagedInstallHostOptions {
   updating?: boolean
   /** Called when the install enters a phase and with every downloaded chunk. */
   onProgress?: (progress: InstallProgress) => void
+  /**
+   * The machine command this install runs for (POD-8074). Written into the staging folder's
+   * marker and into the receipt, so the command's check after a daemon restart can tell its own
+   * staging folder and its own published release from any other (`command-install.ts`).
+   */
+  commandId?: string
 }
 
 export type InstallReleaseResult =
@@ -861,6 +868,7 @@ async function installLocked(
   try {
     releaseFolderName(1, version)
     mkdirSync(staging)
+    if (options.commandId !== undefined) writeStagingCommandMarker(staging, options.commandId)
     const home = join(staging, 'home')
     mkdirSync(home)
     await options.beforeStep?.('install', at)
@@ -945,7 +953,12 @@ async function installLocked(
       source: installed.source,
       ...(installed.updater ? { updater: installed.updater } : {}),
       installedAt: new Date().toISOString(),
+      ...(options.commandId !== undefined ? { commandId: options.commandId } : {}),
     })
+    // The receipt names the command from here on, so the marker goes: the published folder
+    // holds none. Removed only after the receipt is written, so a restart between the two
+    // still finds the folder by one of them.
+    rmSync(join(staging, STAGING_COMMAND_FILE), { force: true })
     number = ledger.allocateReleaseNumber(kind, lock)
     dir = join(kindDir, releaseFolderName(number, version))
     enter('rename')

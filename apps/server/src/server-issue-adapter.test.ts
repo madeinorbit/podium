@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest'
 
-import { SessionRegistry } from './relay'
+import { SessionRegistry } from './live/relay'
 import { OPERATOR } from './test-support/capabilities'
 
 // The in-process MCP reaches the tracker through the command registry's derived

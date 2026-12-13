@@ -15,7 +15,7 @@ import {
   WS_COMPRESSION_MAX_BYTES,
   WS_COMPRESSION_MIN_BYTES,
 } from './gateway/ws-send'
-import { attachWebSockets } from './gateway/ws-server'
+import { attachWebSockets } from './live/gateway/ws-server'
 import { SELF_HOSTED_WORKSPACE_ID } from './self-hosted-workspace'
 import { noUpgradeExpected } from './test-support/ws-binding'
 
@@ -45,25 +45,62 @@ describe('websocket compression eligibility', () => {
     expect(shouldCompressWebSocketFrame(new Uint8Array(WS_COMPRESSION_MAX_BYTES + 1))).toBe(false)
   })
 
-  it('skips base64 envelopes carrying already-compressed assets', () => {
-    const bytes = 'x'.repeat(WS_COMPRESSION_MIN_BYTES)
-    expect(
-      shouldCompressWebSocketFrame(bytes, {
-        type: 'fileAssetResult',
-        contentType: 'image/png',
-      }),
-    ).toBe(false)
-    expect(shouldCompressWebSocketFrame(bytes, { type: 'imageUploadRequest' })).toBe(false)
-  })
-
   it('keeps reconnect bootstraps and multi-megabyte work off the event loop', () => {
     const eligible = 'x'.repeat(WS_COMPRESSION_MAX_BYTES)
-    expect(shouldCompressWebSocketFrame(eligible, { type: 'feedDelta' })).toBe(true)
-    expect(shouldCompressWebSocketFrame(`${eligible}x`, { type: 'feedDelta' })).toBe(false)
+    expect(shouldCompressWebSocketFrame(eligible)).toBe(true)
+    expect(shouldCompressWebSocketFrame(`${eligible}x`)).toBe(false)
   })
 })
 
 describe('native websocket upgrade compatibility', () => {
+  it('carries the native close and whether the daemon heartbeat ended the link (POD-7994)', async () => {
+    const scheduled: Array<{ fn: () => void; ms: number }> = []
+    const socket = { ...fakeSocket(), helloComplete: vi.fn(), emit: vi.fn() }
+    const live = {
+      sockets: { daemons: new Set([socket]), clients: new Set(), terminateAll() {} },
+    }
+    const hosts = {
+      live: { loadedIds: () => [SELF_HOSTED_WORKSPACE_ID], loaded: () => live },
+    } as unknown as Parameters<typeof attachWebSockets>[0]
+    const handle = attachWebSockets(
+      hosts,
+      { bindWorkspace: noUpgradeExpected },
+      {
+        timers: {
+          setInterval: (fn, ms) => {
+            scheduled.push({ fn, ms })
+            return scheduled.length
+          },
+          clearInterval() {},
+        },
+      },
+    )
+    const native = {
+      data: { kind: 'machine', workspaceId: SELF_HOSTED_WORKSPACE_ID, socket },
+    } as unknown as Parameters<NonNullable<typeof handle.websocket.close>>[0]
+    try {
+      handle.websocket.close?.(native, 1000, 'peer ended')
+      expect(socket.emit).toHaveBeenLastCalledWith('close', {
+        code: 1000,
+        reason: 'peer ended',
+        heartbeat: false,
+      })
+      socket.terminate.mockImplementation(() => handle.websocket.close?.(native, 1006, ''))
+      const daemonSweep = scheduled.find(
+        ({ ms }) => ms === DAEMON_PLANE_LIVENESS.heartbeatIntervalMs,
+      )
+      expect(daemonSweep).toBeDefined()
+      daemonSweep?.fn()
+      expect(socket.emit).toHaveBeenLastCalledWith('close', {
+        code: 1006,
+        reason: '',
+        heartbeat: true,
+      })
+    } finally {
+      await handle.close()
+    }
+  })
+
   it('keeps the client surface open when optional auth resolvers are absent', async () => {
     const scheduled: Array<{ fn: () => void; ms: number }> = []
     const timers: SweepTimers = {
@@ -73,12 +110,19 @@ describe('native websocket upgrade compatibility', () => {
       },
       clearInterval: () => {},
     }
-    // The upgrade is bound to the registry's workspace before anything else.
-    const registry = {
-      sessionStore: { workspaceId: SELF_HOSTED_WORKSPACE_ID },
+    // The upgrade holds the bound workspace's data and live compositions (POD-8102).
+    const hold = { workspace: {}, release: () => {} }
+    const hosts = {
+      data: { acquire: async () => hold },
+      live: {
+        acquire: async () => hold,
+        loaded: () => undefined,
+        loadedIds: () => [],
+        permanent: () => false,
+      },
     } as unknown as Parameters<typeof attachWebSockets>[0]
     const handle = attachWebSockets(
-      registry,
+      hosts,
       { bindWorkspace: async () => ({ workspaceId: SELF_HOSTED_WORKSPACE_ID }) },
       { timers },
     )
@@ -428,7 +472,10 @@ describe('plane liveness policy', () => {
     // No real HTTP server: `attachWebSockets` only registers an `upgrade`
     // listener, and both `WebSocketServer`s are `noServer`. So this stays in the
     // unit lane, with an injected clock and nothing to bind or tear down.
-    const unusedRegistry = {} as unknown as Parameters<typeof attachWebSockets>[0]
+    // No workspace is loaded: close() walks the loaded compositions (POD-8102).
+    const unusedRegistry = {
+      live: { loadedIds: () => [], loaded: () => undefined },
+    } as unknown as Parameters<typeof attachWebSockets>[0]
 
     it('schedules the client sweep at 15s and the daemon sweep at 10s', async () => {
       const { scheduled, timers } = fakeTimers()

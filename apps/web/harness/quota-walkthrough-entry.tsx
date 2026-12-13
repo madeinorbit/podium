@@ -370,16 +370,16 @@ const SCENES: Scene[] = [
   },
   {
     eyebrow: 'New data · 2 of 3',
-    title: 'Two writers, one row',
-    body: 'A 15-minute sampler runs whether or not a tab is open. Every quota.summary a client asks for is folded in on the way out. A one-shot boot import recovers what Grok already wrote to disk.',
+    title: 'Machine reports, one ledger',
+    body: 'Each machine samples every 15 minutes, or every 5 minutes while an agent works, and reports changed readings. The server folds accepted reports into the ledger. A one-time daemon history scan recovers older observations.',
     render: () => (
       <Slab>
         <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
           <span className="quota-pool-window">who writes</span>
           {[
-            ['sampler · every 15 min', 'server timer — runs with no client open', 'wt-w1'],
-            ['quota.summary', 'folds the payload it already fetched', 'wt-w2'],
-            ['backfill · once at boot', 'Grok’s billing log, read on the daemon', 'wt-w3'],
+            ['machineQuota', 'changed readings saved with or without a link', 'wt-w1'],
+            ['quota.summary', 'reads saved quota, including offline machines', 'wt-w2'],
+            ['machineQuotaHistory', 'history scanned once per daemon database', 'wt-w3'],
           ].map(([a, b, id]) => (
             <div
               key={id}

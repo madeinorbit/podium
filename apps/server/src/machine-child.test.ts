@@ -1,0 +1,96 @@
+/**
+ * THE PARENT'S ANSWER TO ITS MACHINE CHILD'S ASK (POD-8168 E): an update's swap or handover,
+ * asked by the machine child that runs the operations engine, goes on to the parent's own
+ * supervisor, and the supervisor's answer comes back to the child.
+ */
+import type { ParentControlLink } from '@podium/runtime/parent-control'
+import { describe, expect, it, vi } from 'vitest'
+import { forwardToSupervisor } from './machine-child'
+
+function link(
+  open: boolean,
+  answer: (request: Record<string, unknown>) => Promise<Record<string, unknown>>,
+) {
+  const request = vi.fn((_id: string, body: Record<string, unknown>) => answer(body))
+  const line = { open: () => open, request, post: vi.fn() } as unknown as ParentControlLink
+  return { line, request }
+}
+
+async function ask(
+  forward: ReturnType<typeof forwardToSupervisor>,
+  request: Record<string, unknown>,
+): Promise<Record<string, unknown>> {
+  return await new Promise((resolve) => {
+    forward(request, (result) => {
+      resolve(result)
+      return true
+    })
+  })
+}
+
+describe("the parent forwards its machine child's ask to its own supervisor", () => {
+  it('asks with the same request id and passes the answer back', async () => {
+    const { line, request } = link(true, async (body) => ({
+      requestId: body.requestId,
+      kind: body.kind,
+      ok: true,
+      pid: 4242,
+    }))
+    const answer = await ask(
+      forwardToSupervisor(() => line),
+      {
+        requestId: 'handover-1',
+        kind: 'handover',
+        expectedVersion: '2.0.0',
+      },
+    )
+    expect(request).toHaveBeenCalledWith('handover-1', {
+      requestId: 'handover-1',
+      kind: 'handover',
+      expectedVersion: '2.0.0',
+    })
+    expect(answer).toEqual({ requestId: 'handover-1', kind: 'handover', ok: true, pid: 4242 })
+  })
+
+  it('refuses when this server has no supervisor, so the update reads as not restartable', async () => {
+    const closed = link(false, async () => ({ ok: true }))
+    expect(
+      await ask(
+        forwardToSupervisor(() => closed.line),
+        { requestId: 's-1', kind: 'swap' },
+      ),
+    ).toEqual({
+      requestId: 's-1',
+      kind: 'swap',
+      ok: false,
+      error: 'this server has no supervisor to ask',
+    })
+    expect(closed.request).not.toHaveBeenCalled()
+    expect(
+      await ask(
+        forwardToSupervisor(() => undefined),
+        { requestId: 's-2', kind: 'swap' },
+      ),
+    ).toMatchObject({
+      ok: false,
+      error: 'this server has no supervisor to ask',
+    })
+  })
+
+  it("refuses with the reason when the supervisor's line closes before it answers", async () => {
+    const { line } = link(true, async () => {
+      throw new Error('the supervisor closed the line before answering')
+    })
+    expect(
+      await ask(
+        forwardToSupervisor(() => line),
+        { requestId: 'h-2', kind: 'handover' },
+      ),
+    ).toEqual({
+      requestId: 'h-2',
+      kind: 'handover',
+      ok: false,
+      error: 'the supervisor closed the line before answering',
+    })
+  })
+})

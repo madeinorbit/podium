@@ -1,4 +1,5 @@
 import { useCommands } from '@podium/client-core/react'
+import { useServerCapabilities } from '@podium/client-core/react/server-capabilities'
 import type { MachineModel } from '@podium/client-graph'
 import { observer } from '@podium/client-graph/react'
 import { machineWrites } from '@podium/commands/fleet-synced'
@@ -14,6 +15,7 @@ import { useServerAppVersion } from '@/lib/version-skew'
 import { MachineBrowserRow } from './machine-browser'
 import { MachineCustody } from './machine-custody'
 import { useEnableHosting } from './machine-hosting'
+import { MachineRefresh } from './machine-inventory-check'
 import { MachineCustodianName, MachineStatus } from './machine-list'
 import { MachineProjects } from './machine-projects'
 import { MachineRemove } from './machine-remove'
@@ -40,6 +42,7 @@ const MachineDetailRecord = observer(function MachineDetailRecord({
   machine: MachineModel
 }) {
   const { trpc, setSettingsTab } = useSettingsClient()
+  const { hostMachine } = useServerCapabilities()
   const deviceHosting = useEnableHosting(trpc)
   const hosting = nativeDesktopBridge()?.machineId === machine.id ? deviceHosting : null
   const { closeTakeover } = useSettingsFrame()
@@ -145,12 +148,14 @@ const MachineDetailRecord = observer(function MachineDetailRecord({
                   Replaced by {replacement?.name ?? machine.supersededBy}
                 </span>
               )}
-              {view.runsServer && (
+              {hostMachine && view.runsServer && (
                 <span className="block">This machine also runs the Podium server.</span>
               )}
               {view.status.detail && <span className="block">{view.status.detail}</span>}
-              {view.componentsNote && <span className="block">{view.componentsNote}</span>}
-              {(view.agentChangesOnRestart || view.serverChangesOnRestart) && (
+              {view.componentsNote && (hostMachine || !machine.components?.includes('server')) && (
+                <span className="block">{view.componentsNote}</span>
+              )}
+              {(view.agentChangesOnRestart || (hostMachine && view.serverChangesOnRestart)) && (
                 <span className="block">Changes on restart.</span>
               )}
               {machine.services?.topology?.legacyUnits.some((unit) =>
@@ -214,6 +219,7 @@ const MachineDetailRecord = observer(function MachineDetailRecord({
           )}
         </Row>
         <MachineBrowserRow view={view} />
+        {view.canProbe && <MachineRefresh machine={machine} />}
       </Section>
       <MachineAgentSetup machine={machine} />
       {machine.unowned !== true && !machine.revokedAt && (

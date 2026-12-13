@@ -4,9 +4,9 @@ import { join } from 'node:path'
 import { asMachineId, firstAdminMemberId } from '@podium/model'
 import type { ControlMessage } from '@podium/protocol/daemon'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { type ScanReposResult, SessionRegistry } from '../relay'
+import { type ScanReposResult, SessionRegistry } from '../live/relay'
 import { deriveRepoId } from '../repo-id'
-import { RepoRegistry } from '../repo-registry'
+import { reportToServer } from '../test-support/machine-reports'
 import { openTestStore } from '../test-support/open-test-store'
 
 const MACHINE = asMachineId('machine-b')
@@ -39,21 +39,20 @@ async function world() {
   })
   const registry = await SessionRegistry.create(store, undefined, { instanceId: 'default' })
   registries.push(registry)
-  // Drive the later enrichment scan explicitly so its result cannot hide the initial insert.
-  vi.spyOn(registry.modules.checkouts, 'rescanSoon').mockImplementation(() => {})
   let response: ScanReposResult = { repositories: [], diagnostics: [] }
   const daemon = vi.fn((message: ControlMessage) => {
-    if (message.type === 'scanReposRequest') {
+    if (message.type === 'machineQuery' && message.kind === 'checkout.scan') {
       void registry.gateway.routeDaemonFrame(MACHINE, {
-        type: 'scanReposResult',
-        requestId: message.requestId,
-        ...response,
+        type: 'machineQueryAnswer',
+        id: message.id,
+        ok: true,
+        answer: response,
       })
     }
   })
-  await registry.gateway.attachDaemon(MACHINE, daemon)
+  await registry.gateway.attachDaemon(MACHINE, daemon, ['machine.queries.v1'])
   daemon.mockClear()
-  const repos = new RepoRegistry(registry, store)
+  const repos = registry.services.repos
   const row = async () => (await store.repos.listRepos(MACHINE)).find((repo) => repo.path === path)
   return {
     path,
@@ -80,11 +79,11 @@ describe('repository origins belong to the repository machine', () => {
     await w.repos.add(w.repos.serverWriter, w.path, MACHINE)
 
     expect(w.daemon).toHaveBeenCalledWith({
-      type: 'scanReposRequest',
-      requestId: expect.any(String),
-      roots: [w.path],
-      includeHome: false,
-      maxDepth: 0,
+      type: 'machineQuery',
+      id: expect.any(String),
+      kind: 'checkout.scan',
+      timeoutMs: 10_000,
+      request: { roots: [w.path], includeHome: false, maxDepth: 0 },
     })
     expect(await w.row()).toMatchObject({
       originUrl: MACHINE_ORIGIN,
@@ -98,7 +97,7 @@ describe('repository origins belong to the repository machine', () => {
   it('a failed manual lookup inserts no origin and a later scan upgrades it through updateRepoOrigin', async () => {
     const w = await world()
     const scan = vi
-      .spyOn(w.registry.modules.rpc, 'scanRepos')
+      .spyOn(w.registry.live.machineQueries, 'ask')
       .mockRejectedValueOnce(new Error('daemon disconnected'))
     await w.repos.add(w.repos.serverWriter, w.path, MACHINE)
     expect(await w.row()).toMatchObject({
@@ -109,7 +108,12 @@ describe('repository origins belong to the repository machine', () => {
 
     const update = vi.spyOn(w.store.repos, 'updateRepoOrigin')
     w.reportOrigin()
-    await w.registry.modules.checkouts.rescan(MACHINE)
+    await reportToServer(w.registry, MACHINE, 'repositoryCheckouts', {
+      path: w.path,
+      kind: 'repository',
+      originUrl: MACHINE_ORIGIN,
+      worktrees: [],
+    })
     expect(update).toHaveBeenCalledWith(MACHINE, w.path, MACHINE_ORIGIN)
     expect(await w.row()).toMatchObject({
       originUrl: MACHINE_ORIGIN,
@@ -119,10 +123,11 @@ describe('repository origins belong to the repository machine', () => {
 
   it('an offline machine registers immediately without a daemon request or server origin', async () => {
     const w = await world()
-    w.registry.modules.machines.detach(MACHINE, w.daemon)
-    const scan = vi.spyOn(w.registry.modules.rpc, 'scanRepos')
+    w.registry.live.machines.detach(MACHINE, w.daemon)
+    const scan = vi.spyOn(w.registry.live.machineQueries, 'ask')
     await w.repos.add(w.repos.serverWriter, w.path, MACHINE)
-    expect(scan).not.toHaveBeenCalled()
+    expect(scan).toHaveBeenCalledOnce()
+    expect(w.daemon).not.toHaveBeenCalled()
     expect(await w.row()).toMatchObject({
       originUrl: null,
       repoId: deriveRepoId({ machineId: MACHINE, path: w.path }),

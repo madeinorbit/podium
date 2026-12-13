@@ -115,6 +115,9 @@ export function createCodexSessionRuntime(deps: CodexSessionDeps): DaemonCodexRu
       // A queue this driver loses becomes a durable server-side receipt
       // correction, so the port is wired HERE, next to `send` (POD-2297).
       onQueueAbandoned: reportQueueAbandonment(deps.facts.harnessKind, deps.send),
+      // The thread's name, kept by the daemon as the `sessionTitle` report (POD-8002).
+      reportObservedTitle: ({ sessionId, title }) =>
+        deps.sessionFacts?.title(sessionId, deps.facts.harnessKind, title),
     },
     deps.driverSlots,
   )

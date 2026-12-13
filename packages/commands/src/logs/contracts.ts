@@ -355,7 +355,7 @@ export const logsCrashContract = {
  *
  * `role` and `machineId` are the client's own self-description as it arrived in
  * `hello`, and are exactly what the server files that client's forwarded records
- * under — so the operator reading `clients/mobile-m1.ndjson` types what they are
+ * under — so the operator reading `clients/<workspace>/mobile-m1.ndjson` types what they are
  * already looking at. `clientId` is the server-minted connection id, which is
  * the only way to name ONE of two browser tabs.
  */
@@ -374,8 +374,8 @@ export const MAX_SET_LEVEL_TTL_MS = 24 * 60 * 60 * 1000
 export const logsSetLevelInput = z.object({
   /** `null` puts the matched clients back to their boot default. */
   level: forwardedLogLevel.nullable(),
-  /** How long the raise lasts. Absent leaves the duration to the client's own
-   *  default, which is the thing holding the timer. */
+  /** How long the raise lasts. The server saves an absolute deadline: 30 minutes by default,
+   *  capped at 24 hours (POD-8164). */
   ttlMs: z.number().int().positive().max(MAX_SET_LEVEL_TTL_MS).optional(),
   /** Absent means every connected client — see {@link logLevelTarget}. */
   target: logLevelTarget.optional(),
@@ -412,8 +412,9 @@ export const logsSetLevelContract = {
       'ADMIN, where the rest of this family is member: forwarding your own diagnostics is ' +
       'ordinary client traffic, while reaching into another user’s running client and changing ' +
       'what it emits is an administrative act on the deployment. `manage` rather than `write` ' +
-      'because it mutates no state at all — it pushes a frame at live connections, and a client ' +
-      'that has gone offline in the meantime simply is not among them. `resource: global` for ' +
+      'because it changes no record: it saves the newest raise with an absolute deadline, which ' +
+      'the processes holding client sockets push to the matching connections and to a matching ' +
+      'client that connects before the deadline (POD-8164). `resource: global` for ' +
       'the same reason as its siblings: the target is the deployment’s set of connected ' +
       'clients, not a row and not a machine. No confirmation — the act is bounded by a TTL and ' +
       'reversible by re-issuing it with a null level.',
@@ -422,11 +423,10 @@ export const logsSetLevelContract = {
   delivery: {
     class: 'online-only',
     outboxReconciliation:
-      'NEVER queued, and this is the strongest case in the family. The command addresses ' +
-      'CONNECTIONS that exist right now; a raise held through an offline period and delivered ' +
-      'later would arrive at whichever clients happen to be connected then, after the incident ' +
-      'it was issued for, turning up a client nobody is investigating. Re-issuing is one ' +
-      'keystroke and is always the right answer.',
+      'NEVER queued by the client app: a raise held through an offline period and sent later ' +
+      'would start after the incident it was issued for. The server saves the deadline when it ' +
+      'takes the command, so a client that connects later gets only the time left, and none ' +
+      'after the deadline. Re-issuing is one keystroke and is always the right answer.',
     applyTimeReauthorization:
       'Not reachable in practice, since the class forbids queuing; stated for totality (ADR 3 ' +
       'D8). A held command would be re-authorized live at apply and dropped on refusal.',
@@ -437,9 +437,9 @@ export const logsSetLevelContract = {
     outputPaths: [],
     note:
       'Carries no user data in either direction. The input is a level, a duration and a ' +
-      'selector over self-descriptions clients already sent in `hello`; the output is the list ' +
-      'of connections it reached, which is the same self-description echoed back so the ' +
-      'operator can see WHO they just turned up. Nothing here is content.',
+      'selector over self-descriptions clients already sent in `hello`; the output is the ' +
+      'deadline and the list of connections it reached, which is the same self-description ' +
+      'echoed back so the operator can see WHO they just turned up. Nothing here is content.',
   },
   ownership: CREATES_NOTHING,
   attribution: LOGS_ATTRIBUTION,
@@ -464,59 +464,23 @@ export const logsSetLevelContract = {
 // logs.setDaemonLevel
 // ---------------------------------------------------------------------------
 
-/**
- * WHICH DAEMONS A RAISE IS FOR (POD-3156).
- *
- * ONE FIELD, where the client selector has three, and the two it does not have
- * are missing for reasons rather than for later.
- *
- * There is no `clientId`, because there is no such thing: a machine has exactly
- * one daemon socket, so the machine IS the connection id. There is no `role`
- * either — every peer on this plane is a daemon, and a field whose only legal
- * value is `daemon` is a filter that cannot filter.
- *
- * An absent selector means EVERY machine with a live daemon, which is the same
- * default the client family takes and is what makes the command usable before
- * anybody has looked up a machine id.
- */
+/** Absent means every registered machine assigned to run agents, including offline machines. */
 export const daemonLogLevelTarget = z.object({
   machineId: z.string().max(128).pipe(MachineIdField).optional(),
 })
 
 export const logsSetDaemonLevelInput = z.object({
-  /** `null` puts the matched daemons back to their boot default AND stops them
-   *  forwarding. */
+  /** Null restores the matched daemons to their boot default immediately on delivery. */
   level: forwardedLogLevel.nullable(),
-  /** How long the raise lasts. Absent leaves the duration to the daemon's own
-   *  default, which is the thing holding the timer. */
+  /** The server saves an absolute deadline: 30 minutes by default, capped at 24 hours. */
   ttlMs: z.number().int().positive().max(MAX_SET_LEVEL_TTL_MS).optional(),
-  /** Absent means every daemon online right now — see {@link daemonLogLevelTarget}. */
   target: daemonLogLevelTarget.optional(),
 })
 
 /**
- * THE OPERATOR SURFACE FOR THE FLEET (POD-3156): raise a REMOTE HOST'S daemon
- * from the coordinating server, so a machine that is misbehaving can be
- * diagnosed without an SSH session and a `journalctl` on the other end.
- *
- * ADMIN, like `logs.setLevel`, and more obviously so. This does not merely reach
- * into another user's browser tab — it turns up logging on a DIFFERENT HOST and
- * causes that host's records to cross the network to this one. `manage` because
- * it mutates no state at all: it pushes a frame at live daemon sockets, and a
- * machine that is offline simply is not among them.
- *
- * THE REDACTION ANSWER IS NOT THE CLIENT FAMILY'S, and the difference is the
- * whole reason the daemon side defaults to forwarding NOTHING. `logs.forward`
- * argues, correctly, that a browser shipping records to the user's own server
- * discloses nothing: it moves the user's data between the user's own processes.
- * That argument does not survive the hop to a remote machine — a daemon's
- * records carry that host's repository paths, branch names, worktree layout and
- * command output, and the server they land on is a different box that other
- * people may operate. So the control is not a scrubber (which would destroy the
- * artifact, exactly as it would for a crash stack); it is CONSENT BY DEFAULT
- * CLOSED plus a bounded window: nothing is forwarded until an admin raises a
- * named machine, the raise expires on the daemon's own timer, and `level: null`
- * ends it early.
+ * Save the fleet's daemon verbosity as an expiring machine setting. The settings mechanism
+ * delivers it across server processes and after an outage. A daemon applies only the remaining
+ * time; an expired value restores its default, so reconnects and restarts never extend a raise.
  */
 export const logsSetDaemonLevelContract = {
   name: 'logs.setDaemonLevel',
@@ -529,41 +493,31 @@ export const logsSetDaemonLevelContract = {
     resource: 'global',
     confirmation: 'none',
     rationale:
-      'ADMIN, and the strongest case in this family for it: the act turns up logging on ANOTHER ' +
-      'HOST and causes that host\u2019s records to cross the network to this server. `manage` ' +
-      'rather than `write` because it mutates no state \u2014 it pushes a frame at live daemon ' +
-      'sockets, and an offline machine simply is not among them. `resource: global` because the ' +
-      'target is the deployment\u2019s set of connected daemons rather than one machine row; the ' +
-      'selector NARROWS that set and does not change what is being addressed. No confirmation: ' +
-      'the raise is bounded by a TTL the daemon holds and is reversible by re-issuing it with a ' +
-      'null level.',
+      'ADMIN: a raise changes logging on another host and forwards its diagnostic contents. ' +
+      "The command saves each selected machine's setting, including offline machines, under an " +
+      'absolute deadline. No confirmation: the daemon expires the raise itself and a null level ' +
+      'resets it early.',
   },
   exposure: SERVED_ON,
   delivery: {
     class: 'online-only',
     outboxReconciliation:
-      'NEVER queued, and unlike its client sibling this is enforced by the SENDER as well as the ' +
-      'class: `MachinesService.toMachine` WOULD park a control frame for a briefly-offline ' +
-      'machine and flush it on the next attach, so the fleet director sends only to machines with ' +
-      'a live socket. A raise parked through a reboot would arrive at a host nobody is ' +
-      'investigating and turn it up for a window nobody remembers opening.',
+      'The client app must reach the server to establish the deadline; the invocation is never ' +
+      'queued by the client app. The server saves the setting, and machine settings deliver it ' +
+      'to the daemon now or on reconnect, with only the time left until its deadline.',
     applyTimeReauthorization:
-      'Not reachable in practice, since nothing is queued; stated for totality (ADR 3 D8). A held ' +
-      'command would be re-authorized live at apply and dropped on refusal.',
+      'The admin check runs when saving the setting. Delivery repairs that saved intent; ' +
+      'neither a lost link nor a restart opens a new raise window.',
   },
   redaction: {
     reviewed: true,
     inputPaths: [],
     outputPaths: [],
     note:
-      'The command itself carries no user data in either direction: a level, a duration, a ' +
-      'machine id, and a reply naming the machines it reached. What it CAUSES to move is the ' +
-      'subject of the review \u2014 a raised daemon forwards its own records, which carry that ' +
-      'host\u2019s paths, branch and worktree names and command output. Those are not redacted, ' +
-      'for the reason a crash stack is not: a log with its identifying detail removed does not ' +
-      'answer the question it was raised to answer. The control is that forwarding is OFF by ' +
-      'default on every daemon, is enabled only by this admin-floor command against a named ' +
-      'machine, and expires on the daemon\u2019s own timer.',
+      'The command carries a level, duration and machine selector; its reply names every saved ' +
+      'target and whether its daemon is connected. A raise forwards host paths and command ' +
+      'output without redacting the diagnostic evidence. The admin floor, absolute expiry ' +
+      'and immediate null reset bound that additional detail.',
   },
   ownership: CREATES_NOTHING,
   attribution: LOGS_ATTRIBUTION,
@@ -572,12 +526,11 @@ export const logsSetDaemonLevelContract = {
     invisibleFailsAs: 'nonexistent',
     distinguishesUnauthorizedFromUnreachable: false,
     note:
-      'A `machineId` naming no online daemon is not an error: the reply reports what it reached, ' +
-      'and an unmatched selector reaches nothing. An unknown machine and one that is merely ' +
-      'offline are therefore INDISTINGUISHABLE, deliberately \u2014 the alternative answers ' +
-      '\u201cno such machine\u201d, which is a liveness oracle over the fleet (D20.3).',
+      'An unknown or revoked machine matches nothing. An offline registered machine is included ' +
+      'with connected=false because its setting was saved, and a fleet raise selects every ' +
+      'registered machine assigned to run agents. The whole command requires an administrator.',
   },
-  conflict: 'n/a',
+  conflict: 'cmd',
 } as const satisfies CommandContract<typeof logsSetDaemonLevelInput>
 
 export const LOGS_CONTRACTS = {

@@ -13,7 +13,6 @@ import { userCommandPrincipal } from './command-principal'
 import { createMemberOfRequest } from './identity/member-of-request'
 import { sha256 } from './modules/machines/enrollment'
 
-import { RepoRegistry } from './repo-registry'
 import { appRouter } from './router'
 import { SELF_HOSTED_WORKSPACE_ID } from './self-hosted-workspace'
 import { type ServerHandle, startServer } from './server'
@@ -60,6 +59,7 @@ for (const engine of ['sqlite', 'pg'] as const) {
         process.env[DATABASE_URL_ENV] = pg.url
       } else delete process.env[DATABASE_URL_ENV]
       server = await startServer({
+        apiAndMachineInOneProcessForTests: true,
         port: 0,
         hostMachine: false,
         skipSyncWorkerForTests: true,
@@ -69,7 +69,7 @@ for (const engine of ['sqlite', 'pg'] as const) {
       const principal = userCommandPrincipal(SELF_HOSTED_WORKSPACE_ID, asUserId(admin.id), 'admin')
       caller = appRouter.createCaller({
         registry: server.registry,
-        repos: new RepoRegistry(server.registry.sessionStore),
+        repos: server.registry.services.repos,
 
         principal,
         capability: principal.capability,
@@ -92,7 +92,7 @@ for (const engine of ['sqlite', 'pg'] as const) {
       const store = server.registry.sessionStore
       expect(store.hostMachine).toBeNull()
       expect(store.database.hostMachine).toBeNull()
-      expect(server.registry.modules.machines.hostMachine).toBeNull()
+      expect(server.registry.live.machines.hostMachine).toBeNull()
       expect(existsSync(join(root, 'machine.json'))).toBe(false)
       expect(await store.machines.listMachines()).toEqual([])
       expect((await fetch(origin() + '/health')).status).toBe(200)
@@ -136,7 +136,7 @@ for (const engine of ['sqlite', 'pg'] as const) {
           })
         },
       })
-      await until(() => server.registry.modules.machines.hasDaemon(machineId))
+      await until(() => server.registry.live.machines.linkedHere(machineId))
       expect(daemon.connected).toBe(true)
       const { sessionId } = await caller.sessions.create({
         agentKind: 'shell',
@@ -144,33 +144,33 @@ for (const engine of ['sqlite', 'pg'] as const) {
         cwd: remoteRoot,
       })
       await until(() =>
-        server.registry.modules.sessions
-          .runningSessionFacts()
+        server.registry.live.sessions
+          .residentRunningFacts()
           .some((s) => s.sessionId === sessionId && s.status === 'live'),
       )
       expect(launches).toContain(remoteRoot)
       expect(await store.sessions.getSession(sessionId)).toMatchObject({ machineId })
       expect(existsSync(join(root, 'machine.json'))).toBe(false)
-      for (const machine of await server.registry.modules.machines.listMachines()) {
+      for (const machine of await server.registry.live.machines.listMachines()) {
         expect(machine.availability?.server).toBe(false)
         expect(machine.serverMoveEligibility?.eligible).toBe(false)
       }
-      await server.registry.modules.machines.setMachineBuild(
+      await server.registry.live.machines.setMachineBuild(
         machineId,
         { appVersion: 'test', wireSchemaDigest: wireSchemaDigest() },
         [SERVER_MOVE_CAPABILITY],
         new Date().toISOString(),
       )
       expect(
-        (await server.registry.modules.machines.recordFacts([machineId]))[0]?.see
-          .serverMoveSupported,
+        (await server.registry.live.machines.recordFacts([machineId]))[0]?.see.serverMoveSupported,
       ).toBe(false)
     }, 60_000)
 
     it('refuses self-update through its existing precondition', async () => {
       await expect(caller.updates.start()).rejects.toMatchObject({
         code: 'PRECONDITION_FAILED',
-        message: 'This server cannot run update operations.',
+        message:
+          'Server updates and server moves run only on a self-hosted server. This installation is updated by its deployment.',
       })
       expect(await caller.setup.channel()).toMatchObject({ updateScope: 'fleet-only' })
     })
@@ -202,20 +202,18 @@ for (const engine of ['sqlite', 'pg'] as const) {
         }),
       ).rejects.toMatchObject({
         code: 'PRECONDITION_FAILED',
-        message: 'Server move is unavailable on this server: it has no host machine.',
+        message:
+          'Server updates and server moves run only on a self-hosted server. This installation is updated by its deployment.',
       })
-      expect(
-        await server.registry.modules.serverTransfer.publicStatus([{ id: machineId }]),
-      ).toMatchObject({
-        sourceMachineId: null,
-        targetEligibility: [{ targetMachineId: machineId, eligible: false, reason: 'unsupported' }],
-      })
+      // The server move is the installation's (POD-8148): a server without its own machine
+      // builds none.
+      expect(server.registry.live.serverTransfer).toBeUndefined()
     })
 
     it('refuses host enrollment with a typed precondition', async () => {
       const admin = await server.registry.sessionStore.users.earliestAdmin()
       await expect(
-        server.registry.modules.machines.completeHostSetup(asUserId(admin!.id), true),
+        server.registry.services.hostSetup.completeHostSetup(asUserId(admin!.id), true),
       ).rejects.toMatchObject({ code: 'PRECONDITION_FAILED' })
     })
 

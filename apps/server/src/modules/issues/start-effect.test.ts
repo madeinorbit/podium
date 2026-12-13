@@ -20,8 +20,9 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { userCommandPrincipal } from '../../command-principal'
 import { SELF_HOSTED_WORKSPACE_ID } from '../../self-hosted-workspace'
 import { memberFacts } from '../../store/fixtures/test-support'
+import { reportInventoryToServer } from '../../test-support/daemon-inventory'
 import { settledEffects } from '../../test-support/effects'
-import { attachCommandDaemon, confirmingRetirement } from '../../test-support/host-daemon'
+import { attachCommandDaemon } from '../../test-support/host-daemon'
 import { runStarted } from '../../test-support/session-run'
 import { disposeOracles, makeOracle, type Oracle, waitFor } from '../sessions/oracle-support'
 import { appliedReply, changeRows, envelope, submit } from '../sync-write/outbox-test-support'
@@ -41,22 +42,17 @@ async function oracle(opts?: Parameters<typeof makeOracle>[0]): Promise<Oracle> 
 
 /** What the daemon can run: every built-in harness, installed and logged in. */
 async function reportInventory(o: Oracle): Promise<void> {
-  const machineId = o.machineId
-  await o.reg.gateway.routeDaemonFrame(machineId, {
-    type: 'inventoryReport',
-    machineId,
-    inventory: {
-      os: 'linux',
-      arch: 'x64',
-      agents: BUILTIN_HARNESS_KINDS.map((kind) => ({
-        kind,
-        installed: true,
-        login: { state: 'in' as const },
-      })),
-      tools: [],
-      // Issue start asks for a headed driver; a real daemon advertises it.
-      runtimeDrivers: [{ harness: 'claude-code', id: 'claude-pty', family: 'terminal' }],
-    },
+  await reportInventoryToServer(o.reg, o.machineId, {
+    os: 'linux',
+    arch: 'x64',
+    agents: BUILTIN_HARNESS_KINDS.map((kind) => ({
+      kind,
+      installed: true,
+      login: { state: 'in' as const },
+    })),
+    tools: [],
+    // Issue start asks for a headed driver; a real daemon advertises it.
+    runtimeDrivers: [{ harness: 'claude-code', id: 'claude-pty', family: 'terminal' }],
   })
 }
 
@@ -90,13 +86,15 @@ const started = async (o: Oracle, id: SessionId) => {
   return spawns(o, id)
 }
 
-const issueRow = async (o: Oracle, id: string) => await o.reg.modules.issues.reports.getMeta(id)
+const issueRow = async (o: Oracle, id: string) => await o.reg.services.issues.reports.getMeta(id)
 
 async function settled(o: Oracle, id: string) {
   await waitFor(async () => {
     const status = (await o.store.effects.get(id))?.status
     return status !== undefined && status !== 'pending' && status !== 'running'
   }, `effect ${id} to settle`)
+  // The session it asked for is a `session.launch` record of its own (POD-8400): run it too.
+  await settledEffects(o.store, o.reg.live.effects?.runner)
   return await o.store.effects.get(id)
 }
 
@@ -104,21 +102,9 @@ async function settled(o: Oracle, id: string) {
 async function reattach(o: Oracle): Promise<void> {
   const machineId = o.machineId
   o.reg.gateway.detachDaemon(machineId)
-  await attachCommandDaemon(
-    o.reg,
-    machineId,
-    confirmingRetirement(o.reg, machineId, (msg: ControlMessage) => {
-      o.daemon.push(msg)
-      if (msg.type === 'repoOpRequest') {
-        void o.reg.gateway.routeDaemonFrame(machineId, {
-          type: 'repoOpResult',
-          requestId: msg.requestId,
-          ok: true,
-          output: '',
-        })
-      }
-    }),
-  )
+  await attachCommandDaemon(o.reg, machineId, (msg: ControlMessage) => {
+    o.daemon.push(msg)
+  })
   await reportInventory(o)
 }
 
@@ -135,7 +121,7 @@ describe('an issue.start effect', () => {
 
     expect(record).toMatchObject({ status: 'succeeded', result: { issueId, sessionId } })
     expect(await issueRow(o, issueId)).toMatchObject({ id: issueId, title: 'Fix the login' })
-    expect(await o.reg.modules.sessions.sessionRowExists(sessionId)).toBe(true)
+    expect(await o.reg.live.sessions.sessionRowExists(sessionId)).toBe(true)
     expect(await started(o, sessionId)).toHaveLength(1)
   })
 
@@ -175,7 +161,7 @@ describe('an issue.start effect', () => {
       startEnvelope(
         mintDeviceId('eff_'),
         newIssueId(),
-        task(newSessionId(), { stage: 'shipping' }),
+        task(newSessionId(), { stage: 'unknown-stage' }),
         's-1',
       ),
     )
@@ -192,8 +178,8 @@ describe('an issue.start effect', () => {
     await settled(o, effectId)
 
     expect(appliedReply(await submit(o, env)).replayed).toBe(true)
-    await o.reg.modules.effects?.runner.sweep()
-    await settledEffects(o.store, o.reg.modules.effects?.runner)
+    await o.reg.live.effects?.runner.sweep()
+    await settledEffects(o.store, o.reg.live.effects?.runner)
 
     expect(await started(o, sessionId)).toHaveLength(1)
     const listed = await o.call.issues.list({})
@@ -214,8 +200,8 @@ describe('an issue.start effect', () => {
         startEnvelope(effectId, issueId, task(sessionId, { machineId: host }), 's-1'),
       ),
     )
-    await o.reg.modules.effects?.runner.sweep()
-    await settledEffects(o.store, o.reg.modules.effects?.runner)
+    await o.reg.live.effects?.runner.sweep()
+    await settledEffects(o.store, o.reg.live.effects?.runner)
     expect(await o.store.effects.get(effectId)).toMatchObject({ status: 'pending', attempts: 0 })
     expect(await issueRow(o, issueId)).toBeNull()
 
@@ -224,8 +210,8 @@ describe('an issue.start effect', () => {
     expect(await started(o, sessionId)).toHaveLength(1)
 
     await reattach(o)
-    await o.reg.modules.effects?.runner.sweep()
-    await settledEffects(o.store, o.reg.modules.effects?.runner)
+    await o.reg.live.effects?.runner.sweep()
+    await settledEffects(o.store, o.reg.live.effects?.runner)
     expect(await started(o, sessionId)).toHaveLength(1)
   })
 
@@ -254,7 +240,7 @@ describe('an issue.start effect', () => {
       },
       'test-only',
     )
-    await o.reg.modules.machines.transferMachineOwnership(host, other, firstAdminMemberId())
+    await o.reg.live.machines.transferMachineOwnership(host, other, firstAdminMemberId())
     await reattach(o)
 
     expect(await settled(o, effectId)).toMatchObject({
@@ -280,14 +266,14 @@ describe('an issue.start effect', () => {
     )
     const parentId = newIssueId()
     // Each person starts on their own machine's native login.
-    await o.reg.modules.machines.transferMachineOwnership(o.machineId, writer, firstAdminMemberId())
+    await o.reg.live.machines.transferMachineOwnership(o.machineId, writer, firstAdminMemberId())
     await reportInventory(o)
     await o.call.issues.create({ id: parentId, repoPath: '/p', title: 'parent', startNow: false })
     o.reg.gateway.detachDaemon(o.machineId)
     const effectId = mintDeviceId('eff_')
     const issueId = newIssueId()
     const sessionId = newSessionId()
-    const { reply } = await o.reg.modules.syncWrite.submitDetailed(
+    const { reply } = await o.reg.services.syncWrite.submitDetailed(
       startEnvelope(effectId, issueId, task(sessionId, { parentId }), 's-1'),
       userCommandPrincipal(SELF_HOSTED_WORKSPACE_ID, writer, 'member'),
       'trpc',
@@ -322,9 +308,9 @@ describe('an issue.start effect', () => {
     const issueId = newIssueId()
     const sessionId = newSessionId()
     // Each person starts on their own machine's native login.
-    await o.reg.modules.machines.transferMachineOwnership(o.machineId, writer, firstAdminMemberId())
+    await o.reg.live.machines.transferMachineOwnership(o.machineId, writer, firstAdminMemberId())
     await reportInventory(o)
-    const { reply } = await o.reg.modules.syncWrite.submitDetailed(
+    const { reply } = await o.reg.services.syncWrite.submitDetailed(
       startEnvelope(effectId, issueId, task(sessionId), 's-1'),
       userCommandPrincipal(SELF_HOSTED_WORKSPACE_ID, writer, 'member'),
       'trpc',
@@ -359,9 +345,9 @@ describe('an issue.start effect', () => {
     const effectId = mintDeviceId('eff_')
     const issueId = newIssueId()
     // Each person starts on their own machine's native login.
-    await o.reg.modules.machines.transferMachineOwnership(o.machineId, writer, firstAdminMemberId())
+    await o.reg.live.machines.transferMachineOwnership(o.machineId, writer, firstAdminMemberId())
     await reportInventory(o)
-    const { reply } = await o.reg.modules.syncWrite.submitDetailed(
+    const { reply } = await o.reg.services.syncWrite.submitDetailed(
       startEnvelope(effectId, issueId, task(newSessionId(), { stage: 'planning' }), 's-1'),
       userCommandPrincipal(SELF_HOSTED_WORKSPACE_ID, writer, 'member'),
       'trpc',
@@ -376,7 +362,7 @@ describe('an issue.start effect', () => {
     const effectId = mintDeviceId('eff_')
     const issueId = newIssueId()
     const sessionId = newSessionId()
-    const workflow = o.reg.modules.issues.gitWorkflow
+    const workflow = o.reg.services.issues.gitWorkflow
     const start = workflow.start
     workflow.start = async () => {
       throw new Error('no harness on that machine')
@@ -404,8 +390,8 @@ describe('an issue.start effect', () => {
     appliedReply(await submit(o, startEnvelope(effectId, issueId, task(newSessionId()), 's-1')))
 
     clock += ISSUE_START_DEADLINE_MS + 1
-    await o.reg.modules.effects?.runner.sweep()
-    await settledEffects(o.store, o.reg.modules.effects?.runner)
+    await o.reg.live.effects?.runner.sweep()
+    await settledEffects(o.store, o.reg.live.effects?.runner)
 
     expect(await o.store.effects.get(effectId)).toMatchObject({ status: 'expired' })
     expect(await issueRow(o, issueId)).toBeNull()

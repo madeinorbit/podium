@@ -51,7 +51,7 @@ const outcome: Record<string, SubscriptionSignInStatus> = {
 
 const commands: SubscriptionSignInCommands = {
   signInStart: {
-    mutate: async () => ({ credentialId: 'cred_new', terminalSessionId: 'session:signin' }),
+    mutate: async () => ({ attemptId: 'signin_harness', credentialId: 'cred_new' }),
   },
   signInCancel: { mutate: async () => ({ ok: true }) },
   signInStatus: {

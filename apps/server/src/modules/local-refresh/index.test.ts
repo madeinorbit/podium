@@ -4,6 +4,13 @@ import { type LocalRefreshChange, LocalRefreshFeed, type LocalRefreshRef } from 
 
 const WORKSPACE = 'ws_local_refresh' as WorkspaceId
 
+/** A change without its log refs (POD-8153), which these cases do not assert on. */
+function named(change: LocalRefreshChange): LocalRefreshChange {
+  if (!('ids' in change)) return change
+  const { refs: _refs, ...rest } = change
+  return rest
+}
+
 /** A log of names, a head, and a wake-up the test fires by hand. */
 function harness(options: { head?: number; pageSize?: number } = {}) {
   const log: LocalRefreshRef[] = []
@@ -11,6 +18,7 @@ function harness(options: { head?: number; pageSize?: number } = {}) {
   let floor = 1
   const wakeListeners = new Set<() => void>()
   const effectListeners = new Set<(ids: readonly string[] | undefined) => void>()
+  const credentialListeners = new Set<(ids: readonly string[] | undefined) => void>()
   const reads: Array<{ from: number; limit: number }> = []
   let floorReads = 0
   let failNext = false
@@ -21,6 +29,12 @@ function harness(options: { head?: number; pageSize?: number } = {}) {
         effectListeners.add(listener)
         return () => {
           effectListeners.delete(listener)
+        }
+      },
+      subscribeCredentials: (_workspaceId, listener) => {
+        credentialListeners.add(listener)
+        return () => {
+          credentialListeners.delete(listener)
         }
       },
       subscribe: (_workspaceId, listener) => {
@@ -67,6 +81,10 @@ function harness(options: { head?: number; pageSize?: number } = {}) {
       for (const listener of [...effectListeners]) listener(ids)
       await feed.settled()
     },
+    async credential(ids: readonly string[] | undefined) {
+      for (const listener of [...credentialListeners]) listener(ids)
+      await feed.settled()
+    },
     async wake() {
       for (const listener of [...wakeListeners]) listener()
       await feed.settled()
@@ -80,7 +98,7 @@ describe('LocalRefreshFeed (POD-7843)', () => {
     h.commit(['session', 's0'])
     const seen: LocalRefreshChange[] = []
     h.feed.on(['session'], (change) => {
-      seen.push(change)
+      seen.push(named(change))
     })
     await h.feed.settled()
     h.commit(['session', 's1'])
@@ -105,15 +123,32 @@ describe('LocalRefreshFeed (POD-7843)', () => {
     expect(effects).toHaveBeenCalledTimes(2)
   })
 
+  it('refreshes credential ids (no client records) the same way, and asks for all on reconnect (POD-8106)', async () => {
+    const h = harness()
+    const credentials = vi.fn()
+    const effects = vi.fn()
+    const off = h.feed.on(['credential'], credentials)
+    h.feed.on(['effect'], effects)
+    await h.feed.settled()
+    await h.credential(['cred_renewed'])
+    expect(credentials).toHaveBeenCalledWith({ kind: 'credential', ids: ['cred_renewed'] })
+    expect(effects).not.toHaveBeenCalled()
+    await h.credential(undefined)
+    expect(credentials).toHaveBeenLastCalledWith({ kind: 'credential', all: true })
+    off()
+    await h.credential(['cred_unsubscribed'])
+    expect(credentials).toHaveBeenCalledTimes(2)
+  })
+
   it('groups ids by kind, once each, and tells only the kinds a listener asked for', async () => {
     const h = harness()
     const sessions: LocalRefreshChange[] = []
     const both: LocalRefreshChange[] = []
     h.feed.on(['session'], (change) => {
-      sessions.push(change)
+      sessions.push(named(change))
     })
     h.feed.on(['session', 'issueProjection'], (change) => {
-      both.push(change)
+      both.push(named(change))
     })
     await h.feed.settled()
     h.commit(['issueProjection', 'i1'], ['session', 's1'], ['machine', 'm1'], ['session', 's1'])
@@ -157,7 +192,7 @@ describe('LocalRefreshFeed (POD-7843)', () => {
     const h = harness({ pageSize: 2 })
     const seen: LocalRefreshChange[] = []
     h.feed.on(['session'], (change) => {
-      seen.push(change)
+      seen.push(named(change))
     })
     await h.feed.settled()
     h.commit(['session', 's1'], ['session', 's2'], ['session', 's3'])
@@ -192,11 +227,76 @@ describe('LocalRefreshFeed (POD-7843)', () => {
     expect(h.reads).toHaveLength(2)
   })
 
+  it('positioned waits for the head read and no longer: later commits are told after it', async () => {
+    const h = harness()
+    h.commit(['session', 's0'])
+    expect(h.feed.positioned()).toBeInstanceOf(Promise)
+    const seen: LocalRefreshChange[] = []
+    h.feed.on(['session'], (change) => {
+      seen.push(named(change))
+    })
+    await h.feed.positioned()
+    h.commit(['session', 's1'])
+    await h.wake()
+    expect(seen).toEqual([{ kind: 'session', ids: ['s1'] }])
+  })
+
+  it('positioned resolves while a steady stream of commits keeps the passes going (POD-8771)', async () => {
+    const h = harness()
+    let streaming = true
+    // Each pass's listener yields, and another process commits and wakes the feed meanwhile:
+    // every pass ends with one more asked for, as under a steady rename load.
+    h.feed.on(['session'], async () => {
+      await new Promise<void>((resolve) => setImmediate(resolve))
+      if (!streaming) return
+      h.commit(['session', 'renamed'])
+      for (const listener of [...h.wakeListeners]) listener()
+    })
+    await h.feed.positioned()
+    h.commit(['session', 'renamed'])
+    for (const listener of [...h.wakeListeners]) listener()
+    // A listener that registers now, as the session follower at a live load, and waits.
+    h.feed.on(['session'], () => {})
+    const busy = () => new Promise<string>((resolve) => setTimeout(() => resolve('busy'), 50))
+    expect(await Promise.race([h.feed.settled().then(() => 'settled'), busy()])).toBe('busy')
+    expect(await Promise.race([h.feed.positioned().then(() => 'positioned'), busy()])).toBe(
+      'positioned',
+    )
+    expect(h.reads.length).toBeGreaterThan(3)
+    streaming = false
+    await h.feed.settled()
+  })
+
+  it('positioned resolves at once without a listener, and when the feed stops before the head read', async () => {
+    const h = harness()
+    await h.feed.positioned()
+    let release!: () => void
+    const held = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    const slow = new LocalRefreshFeed({
+      workspaceId: WORKSPACE,
+      wakeUps: { subscribe: () => () => undefined },
+      readHead: async () => {
+        await held
+        return 0
+      },
+      readFloor: async () => 1,
+      readNames: async () => [],
+    })
+    const off = slow.on(['session'], () => {})
+    const waiting = slow.positioned()
+    off()
+    await waiting
+    release()
+    await slow.settled()
+  })
+
   it('tells every listener `all` and jumps to the head when its position was pruned', async () => {
     const h = harness()
     const seen: LocalRefreshChange[] = []
     h.feed.on(['session', 'issueProjection'], (change) => {
-      seen.push(change)
+      seen.push(named(change))
     })
     await h.feed.settled()
     h.commit(['session', 's1'], ['session', 's2'], ['session', 's3'])
@@ -218,7 +318,7 @@ describe('LocalRefreshFeed (POD-7843)', () => {
     const h = harness()
     const seen: LocalRefreshChange[] = []
     h.feed.on(['session', 'issueProjection'], (change) => {
-      seen.push(change)
+      seen.push(named(change))
     })
     await h.feed.settled()
     h.skip()
@@ -244,17 +344,19 @@ describe('LocalRefreshFeed (POD-7843)', () => {
     await h.feed.settled()
     h.commit(['session', 's1'])
     await h.wake()
-    expect(after).toHaveBeenCalledWith({ kind: 'session', ids: ['s1'] })
+    expect(after).toHaveBeenCalledWith(expect.objectContaining({ kind: 'session', ids: ['s1'] }))
     h.commit(['session', 's2'])
     await h.wake()
-    expect(after).toHaveBeenLastCalledWith({ kind: 'session', ids: ['s2'] })
+    expect(after).toHaveBeenLastCalledWith(
+      expect.objectContaining({ kind: 'session', ids: ['s2'] }),
+    )
   })
 
   it('retries a failed read from the same position', async () => {
     const h = harness()
     const seen: LocalRefreshChange[] = []
     h.feed.on(['session'], (change) => {
-      seen.push(change)
+      seen.push(named(change))
     })
     await h.feed.settled()
     h.commit(['session', 's1'])
@@ -295,6 +397,6 @@ describe('LocalRefreshFeed (POD-7843)', () => {
     await h.feed.settled()
     h.commit(['session', 's2'])
     await h.wake()
-    expect(listener).toHaveBeenCalledWith({ kind: 'session', ids: ['s2'] })
+    expect(listener).toHaveBeenCalledWith(expect.objectContaining({ kind: 'session', ids: ['s2'] }))
   })
 })

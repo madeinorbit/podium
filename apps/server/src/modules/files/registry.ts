@@ -30,9 +30,8 @@ import {
 } from '@podium/commands'
 import type { MachineId, SessionId } from '@podium/model'
 import { TRPCError } from '@trpc/server'
-import type { z } from 'zod'
+import type { ApiServices } from '../../api-services'
 import type { PrivateResourceAccess } from '../../private-resources'
-import type { RegistryModules } from '../../relay'
 import type { RepoRegistry } from '../../repo-registry'
 import { isAllowedRoot } from '../../root-allowlist'
 import { resolveFileRootMachine } from './root-machine'
@@ -40,20 +39,18 @@ import { resolveFileRootMachine } from './root-machine'
 /** Exactly what the file family reaches, named. Nothing else is reachable from a
  *  handler here — in particular no capability and no registry. */
 export interface FileState {
-  readonly rpc: RegistryModules['rpc']
-  readonly artifacts: RegistryModules['issueArtifacts']
+  readonly artifacts: ApiServices['issueArtifacts']
   readonly repos: RepoRegistry
   /** The caller's private-class decisions (POD-6284): whose session, which machine. */
   readonly access: PrivateResourceAccess
 }
 
-export type FileHandler<In, Out> = (state: FileState, input: In) => Out
-
+/**
+ * A file command's declaration. The one command, `write`, is served by the `files.write`
+ * adapter over a `file.write` machine command (`trpc.ts`, POD-8060); no handler of its own runs.
+ */
 export interface FileCommand {
   readonly contract: AnyCommandContract
-  // biome-ignore lint/suspicious/noExplicitAny: heterogeneous table; each entry's
-  // input type is pinned by its own contract through the `satisfies` below.
-  readonly handler: FileHandler<any, unknown>
 }
 
 /** The shipped FORBIDDEN, moved verbatim. Shared by the write and the two reads
@@ -109,20 +106,7 @@ export const assertReadableRoot = async (
 }
 
 export const FILE_COMMANDS_TRPC = {
-  write: {
-    contract: FILE_CONTRACTS.write,
-    handler: (async (state, input) => {
-      // The union's session-addressed arm resolves its root from the session and
-      // carries no `root` to check; the explicit arm is gated. Shipped behaviour,
-      // moved rather than rewritten.
-      if ('root' in input) {
-        const machineId = await assertReadableRoot(state, input.root, input.machineId)
-        return await state.rpc.writeFile({ ...input, machineId })
-      }
-      await assertOwnsSessionFiles(state, input.sessionId)
-      return await state.rpc.writeFile(input)
-    }) satisfies FileHandler<z.infer<(typeof FILE_CONTRACTS)['write']['input']>, unknown>,
-  },
+  write: { contract: FILE_CONTRACTS.write },
 } as const satisfies Record<FileContractName, FileCommand>
 
 export type FileCommandName = keyof typeof FILE_COMMANDS_TRPC

@@ -76,9 +76,9 @@ export interface MessageGateDeps {
    *  another workspace's capability, or a human who is not a member here, is
    *  refused. The served gate passes the session service's `principalFor`. */
   principalFor(capability: Capability): Promise<CommandPrincipal>
-  /** The server's own daemon link to a machine, for the shown session status
-   *  (`shownSessionStatus`, ADR 12 D1). Absent: not known. */
-  machineOnline?(machineId: MachineId): boolean
+  /** The machines some process holds a daemon link to (`machine_links`, POD-8162), for the
+   *  shown session status (`shownSessionStatus`, ADR 12 D1). Absent: not known. */
+  connectedMachines?(): Promise<ReadonlySet<MachineId>>
   /** A person's own chat message records, by id, as the feed scopes them
    *  (`readMessageRecords`, POD-4811) — `mail.records`. */
   messageRecords(
@@ -126,12 +126,13 @@ export interface MessageGateDeps {
     credentialId?: CredentialId | null
     /** The task prompt as the spawner's message, when it was queued as one. */
     promptMessageId?: string
+    /** The start's `session.launch` record, when the spawn is one (POD-8365): it waits for
+     *  its machine, and the spawn answers before it runs. */
+    effectId?: string
   }>
   /** The credential a spawn names (`--credential`), for the person it runs
    *  for: `SessionLifecycle.launchCredential`. Throws the refusal's sentence. */
   launchCredential?(ref: string, owner: UserId): Promise<CredentialId | null | undefined>
-  /** Wait for the current daemon connection's first inventory before spawning. */
-  awaitMachineInventory?(machineId: MachineId): Promise<void>
   /** The launch for a workflow run step that pins an agent profile (POD-6114):
    *  the profile AS THE RUN PINNED IT, its first usable candidate picked, and
    *  the placement re-checked against the caller's current grants. Null when
@@ -183,9 +184,16 @@ export interface MessageGateDeps {
   mutations?: MutationLedgerPort
   /** Durable ledger for spawn events (best-effort). */
   appendEvent?(e: { ts: string; kind: string; subject: string; payload: unknown }): Promise<void>
-  /** await polling seam (tests inject a fake clock/sleep). */
+  /** `ask`'s polling seam (tests inject a fake clock/sleep). */
   sleep?(ms: number): Promise<void>
   awaitPollMs?: number
+  /**
+   * THE WORKSPACE'S CHANGE-LOG WAKE-UP (POD-8164; `WorkspaceWakeUps.subscribe`): `awaitAgent`
+   * re-reads the rows it waits on at each one, whichever process wrote them. Returns the
+   * unsubscribe. Absent (bare fixtures) = only the wait's own time limit ends a wait whose
+   * child has not settled when it starts.
+   */
+  changes?(listener: () => void): () => void
   now?(): string
   /**
    * Consume a notification_facts claim (POD-917/POD-923): when a parent
@@ -209,7 +217,8 @@ export interface MessageGateDeps {
   directWriter?: MailHandlerContext['writer']
   /**
    * AN AGENT'S SPAWN AS A `session.launch` RECORD (POD-6525). The spawn's write
-   * creates the record in its own unit of work; the adapter waits for it.
+   * creates the record in its own unit of work and answers with it at once
+   * (POD-8365): the record waits for its machine, the spawn never does.
    * Absent (bare fixtures) = the spawn runs `spawnSession` directly.
    */
   spawnRecord?: SpawnRecordPort
@@ -217,32 +226,12 @@ export interface MessageGateDeps {
 
 /** The `session.launch` record an agent's spawn is (see `MessageGateDeps.spawnRecord`). */
 export interface SpawnRecordPort {
-  /** No daemon can take it now: refused now, as the start always refused it. Reads only. */
-  refuseUnplaceable(
-    principal: CommandPrincipal,
-    input: { machineId?: MachineId; cwd: string; agentKind?: string },
-  ): Promise<void>
   /** The record, created in the write's unit of work under `sessionId`. */
   create(
     writer: NonNullable<MailHandlerContext['writer']>,
     principal: CommandPrincipal,
     launch: { sessionId: SessionId; input: Record<string, unknown> },
   ): Promise<{ effectId: string }>
-  /** Wait for the record to settle: what the start answered, or the start's
-   *  own refusal thrown. */
-  settled(effectId: string): Promise<SpawnSettled>
-}
-
-/** What a settled spawn record answers: the start's result. */
-export interface SpawnSettled {
-  sessionId: string
-  agentId?: string
-  harness?: string
-  model?: string | null
-  effort?: string | null
-  machine?: string
-  machineId?: MachineId
-  promptMessageId?: string
 }
 
 /** The wire shape `podium mail` renders. */

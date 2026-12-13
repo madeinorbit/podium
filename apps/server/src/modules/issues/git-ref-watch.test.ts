@@ -25,13 +25,16 @@ import { normalizeSettings } from '@podium/runtime'
 import { fixtureWriteScope } from '@podium/sync/testing'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { userCommandPrincipal } from '../../command-principal'
+import { ledgerFor } from '../../ledger-composition'
 import { SELF_HOSTED_WORKSPACE_ID } from '../../self-hosted-workspace'
 import type { SessionStore } from '../../store'
+import { endCommandAsMachine, openFreeCommands } from '../../test-support/machine-command-end'
 import { TEST_MACHINE_ID } from '../../test-support/machine-id'
 import { openTestStore } from '../../test-support/open-test-store'
 import { seedRows } from '../../test-support/seed-rows'
 import { sessionReadPorts } from '../../test-support/session-facts'
 import { countStatements } from '../../test-support/statement-count'
+import { MachineQueryRefused } from '../machine-queries/refusal'
 import { gitRefTipReport, type MachineReportPorts } from '../machine-reports/definitions'
 import type { MachineReportApplyContext } from '../machine-reports/registry'
 import { MachineSettingsRegistry, MachineSettingsService } from '../machine-settings'
@@ -126,9 +129,13 @@ it.each([5, 200])('measures a connected-machine recheck with %i live issues', as
     `git watch recheck: issues=${size} unchanged=${unchanged.statements} cold=${cold.statements} changed=${changed.statements}`,
   )
   // Both sizes share one repository: the existing per-repository reads do not grow with issues.
-  expect(unchanged.statements).toBe(6)
+  // The recompute runs in a transaction, and a transaction reads the repository registry from
+  // its rows, once per transaction unit: every recheck reads `repos` and `repo_prefixes`, warm
+  // or cold, so the two counts are equal. (Four fewer since POD-8378: the registry no longer
+  // runs SQLite's `PRAGMA data_version` check before each of its reads.)
+  expect(unchanged.statements).toBe(8)
   expect(cold.statements).toBe(8)
-  expect(changed.statements).toBe(14)
+  expect(changed.statements).toBe(16)
 })
 
 /**
@@ -142,7 +149,7 @@ async function harness(
     script?: Record<string, string>
     strict?: boolean
     path?: string
-    gitStateProbe?: IssueDeps['gitStateProbe']
+    gitState?: IssueDeps['gitState']
     refresh?: (id: string) => Promise<void>
   } = {},
 ) {
@@ -172,13 +179,13 @@ async function harness(
     ...sessionReadPorts(() => []),
     getSettings: async () =>
       normalizeSettings({
-        gitWorkflow: { defaultParentBranch: '', autoRebaseBeforeMerge: true },
+        gitWorkflow: { defaultParentBranch: 'main', autoRebaseBeforeMerge: true },
         sessionDefaults: { agent: 'claude-code' },
       }),
     spawnSession: vi.fn(async () => ({ sessionId: asSessionId('s1'), machine: 'm' })),
-    repoOp: repoOp as unknown as IssueDeps['repoOp'],
-    ...(opts.gitStateProbe ? { gitStateProbe: opts.gitStateProbe } : {}),
+    readRepo: repoOp as unknown as IssueDeps['readRepo'],
     ...plumbing,
+    ...(opts.gitState ? { gitState: opts.gitState } : {}),
     setSessionArchived: vi.fn(),
     now: () => '2026-07-20T00:00:00.000Z',
   }
@@ -207,7 +214,10 @@ async function harness(
       now: Date.now(),
       ports: { gitRefs: w },
     } as unknown as MachineReportApplyContext<MachineReportPorts>
-    const moved = await store.transact(async () => await gitRefTipReport.apply(body, ctx))
+    // A kind gives `apply` or `applyMany` (POD-8012); this one gives `apply`.
+    const apply = gitRefTipReport.apply
+    if (!apply) throw new Error('gitRefTip saves one report at a time')
+    const moved = await store.transact(async () => await apply(body, ctx))
     gitRefTipReport.afterCommit?.(moved, body, ctx)
     await w.idle()
     return moved
@@ -472,6 +482,24 @@ describe('POD-7677 every write that changes what is watched updates the list (5)
 
   it('worktree free, and the tip of the ref nobody watches any more is deleted', async () => {
     const { h, id } = await started()
+    ledgerFor(h.store, { now: Date.now, effectExecutors: { get: () => undefined } })
+    await h.store.machines.upsertMachine({
+      id: TEST_MACHINE_ID,
+      name: 'host',
+      hostname: 'host',
+      tokenHash: 'test',
+      ownerUserId: firstAdminMemberId(),
+      assignment: { server: false, agentExecution: true },
+    })
+    const row = (await h.store.issues.getIssue(id))!
+    await seedRows(
+      h.store,
+      async () =>
+        await h.store.issues.upsertIssue(fixtureWriteScope(), {
+          ...row,
+          worktreePendingSince: null,
+        }),
+    )
     await h.report('main', 'tip-1')
     h.repoOp.mockImplementation(async (op) =>
       op === 'status'
@@ -481,7 +509,11 @@ describe('POD-7677 every write that changes what is watched updates the list (5)
 
     const freed = await h.svc.gitWorkflow.freeWorktreeKeepBranch(id, AS_OPERATOR)
 
-    expect(freed).toMatchObject({ ok: true, worktreeFreed: true })
+    expect(freed).toMatchObject({ ok: true, worktreeFreed: 'asked' })
+    await endCommandAsMachine(h.store, (await openFreeCommands(h.store))[0]!, {
+      state: 'succeeded',
+      result: { outcome: 'gone' },
+    })
     expect(await h.watched()).toEqual([])
     expect(await h.store.gitWatch.tips(TEST_MACHINE_ID)).toEqual([])
   })
@@ -559,7 +591,7 @@ describe('POD-7677 one question answers the whole git state (9)', () => {
     const a = await before.create('one')
     await before.plant(a)
     await before.svc.gitWorkflow.refreshGitState(a)
-    // Without the machine query the probe runs here, one request per git step: status, head,
+    // The test-only scripted query port runs the shared probe over individual git answers: status, head,
     // the two counts and the ancestry check.
     expect(before.ops()).toEqual([
       'statusProbe',
@@ -576,14 +608,14 @@ describe('POD-7677 one question answers the whole git state (9)', () => {
       dirtyFiles: 0,
       ahead: 1,
     }
-    const gitStateProbe = vi.fn(async () => answered)
-    const after = await harness({ strict: true, gitStateProbe })
+    const gitState = vi.fn(async () => answered)
+    const after = await harness({ strict: true, gitState })
     const b = await after.create('one')
     await after.plant(b)
     await after.svc.gitWorkflow.refreshGitState(b)
 
-    expect(gitStateProbe).toHaveBeenCalledTimes(1)
-    expect(gitStateProbe).toHaveBeenCalledWith(
+    expect(gitState).toHaveBeenCalledTimes(1)
+    expect(gitState).toHaveBeenCalledWith(
       expect.objectContaining({ cwd: `${REPO}/wt-1`, parentBranch: 'main', shared: false }),
       (await after.store.issues.getIssue(b))?.machineId ?? undefined,
       '2026-07-20T00:00:00.000Z',
@@ -594,8 +626,8 @@ describe('POD-7677 one question answers the whole git state (9)', () => {
 
   it('keeps the last state when the machine cannot answer', async () => {
     let fail = false
-    const gitStateProbe = vi.fn(async (): Promise<IssueGitState> => {
-      if (fail) throw new Error('the machine could not read the git state')
+    const gitState = vi.fn(async (): Promise<IssueGitState> => {
+      if (fail) throw new MachineQueryRefused('machine-offline')
       return {
         updatedAt: '2026-07-20T00:00:00.000Z',
         branch: 'issue/1',
@@ -604,14 +636,14 @@ describe('POD-7677 one question answers the whole git state (9)', () => {
         ahead: 3,
       }
     })
-    const h = await harness({ strict: true, gitStateProbe })
+    const h = await harness({ strict: true, gitState })
     const id = await h.create('one')
     await h.plant(id)
     await h.svc.gitWorkflow.refreshGitState(id)
     expect(await h.gitState(id)).toMatchObject({ ahead: 3 })
 
     fail = true
-    await h.svc.gitWorkflow.refreshGitState(id)
+    await expect(h.svc.gitWorkflow.refreshGitState(id)).resolves.toBeUndefined()
     expect(await h.gitState(id)).toMatchObject({ ahead: 3 })
   })
 })

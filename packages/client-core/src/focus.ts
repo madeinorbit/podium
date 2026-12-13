@@ -1,5 +1,5 @@
 import { idleVerdictNeedsHuman, type WorkState } from '@podium/model'
-import type { SessionView } from './session-values'
+import { type SessionView, sessionActivityAt } from './session-values'
 
 export { cardAge, cardAgeNextChangeAt, relativeTime, relativeTimeNextChangeAt } from './age'
 
@@ -99,13 +99,14 @@ export function attentionSummary(s: SessionView): string | null {
 }
 
 /**
- * A session's effective recency: the later of its last real activity and its last
+ * A session's effective recency: the later of its activity time and its last
  * unsent-draft edit. Editing a prompt is recent user intent on that session, so a
  * freshly-drafted-but-otherwise-stale session belongs up with the just-active ones
  * (and reads as DRAFT). `draftUpdatedAt` is absent unless a non-empty draft exists.
  */
 export function effectiveRecency(s: SessionView, now: number): string {
-  let t = s.lastActiveAt
+  // The activity time (POD-8048), so a session in a long turn stays near the top.
+  let t = sessionActivityAt(s)
   if (s.draftUpdatedAt && s.draftUpdatedAt > t) t = s.draftUpdatedAt
   // A snooze whose deadline has already passed re-enters the attention queue *at
   // that moment*: surface the session by its expiry so a just-returned one sorts
@@ -147,7 +148,7 @@ export function compareRecency(a: SessionView, b: SessionView, now: number = Dat
  * shells under their worktree.
  */
 export function withoutShells(sessions: readonly SessionView[]): SessionView[] {
-  return sessions.filter((s) => s.agentKind !== 'shell' && s.headless !== true)
+  return sessions.filter((s) => s.agentKind !== 'shell')
 }
 
 export function groupSessions(sessions: SessionView[]): HomeGroups {

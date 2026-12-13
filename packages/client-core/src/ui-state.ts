@@ -66,12 +66,17 @@ export const UI_STATE_KEYS = {
   jsonmode: 'podium.jsonmode',
   /** Issues list layout/ordering preferences. */
   issuesDisplay: 'podium.issues.display',
+  /** Ordered first-viewport identities; current records supply every displayed fact. */
+  worklistViewport: 'podium.worklist.viewport.v1',
+  worklistOpenIntent: 'podium.worklist.openIntent.v1',
   /** Tasks filters that follow the member: Assigned to and Show agent tasks (POD-6294). */
   issuesFilters: 'podium.issues.filters',
   /** Guided VPS onboarding lane; replicated so it survives the server-origin transfer. */
   onboardingVps: 'podium.onboarding.vps',
   /** The mobile-handoff promo card, dismissed for good (POD-1320). */
   mobilePromoDismissed: 'podium.mobile.promoDismissed',
+  /** The empty workspace's getting-started checklist, dismissed by this person. */
+  onboardingChecklistDismissed: 'podium.onboarding.checklistDismissed',
   /** Last launched model/effort per machine and harness, across this user's devices. */
   launchLastPick: 'podium.launch.lastPick',
 } as const
@@ -98,6 +103,7 @@ export const ISSUES_DISPLAY_KEY = UI_STATE_KEYS.issuesDisplay
 export const ISSUES_FILTERS_KEY = UI_STATE_KEYS.issuesFilters
 export const ONBOARDING_VPS_KEY = UI_STATE_KEYS.onboardingVps
 export const MOBILE_PROMO_DISMISSED_KEY = UI_STATE_KEYS.mobilePromoDismissed
+export const ONBOARDING_CHECKLIST_DISMISSED_KEY = UI_STATE_KEYS.onboardingChecklistDismissed
 export const LAST_LAUNCH_PICK_KEY = UI_STATE_KEYS.launchLastPick
 export const ONBOARDING_VPS_SERVER_DRAFT_KEY = 'podium.onboarding.vpsServerDraft'
 
@@ -112,6 +118,8 @@ export interface UiStateRoute {
  * Each is deliberately local: transient chrome, device capability/preferences,
  * screen geometry, or a cursor describing what this screen displayed. */
 export const CLIENT_DEVICE_LOCAL_UI_KEYS = [
+  UI_STATE_KEYS.worklistViewport,
+  UI_STATE_KEYS.worklistOpenIntent,
   // Unsent quoted passages stay with this member and workspace on this device.
   'podium.quotes.v1',
   UI_STATE_KEYS.fileScroll,

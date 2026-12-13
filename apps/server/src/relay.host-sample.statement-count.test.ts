@@ -16,7 +16,7 @@
 import { asIssueId, asMachineId, type SessionId } from '@podium/model'
 import { fixtureWriteScope } from '@podium/sync/testing'
 import { describe, expect, it } from 'vitest'
-import { SessionRegistry } from './relay'
+import { SessionRegistry } from './live/relay'
 import type { SessionStore } from './store'
 import { attachHostDaemon } from './test-support/host-daemon'
 import { issueRowFixture } from './test-support/issue-row'
@@ -54,7 +54,7 @@ async function fixture(size: number, quiet: boolean): Promise<Fixture> {
   })
   const ids: SessionId[] = []
   for (let i = 0; i < size; i++) {
-    const { sessionId } = await reg.modules.sessions.createSession({
+    const { sessionId } = await reg.live.sessions.createSession({
       agentKind: 'shell',
       cwd: `/w${i}`,
       machineId: store.hostMachine!.id,
@@ -70,7 +70,7 @@ async function fixture(size: number, quiet: boolean): Promise<Fixture> {
     ids.push(sessionId)
   }
   const sessions = (
-    reg.modules.sessions as unknown as {
+    reg.live.sessions as unknown as {
       sessions: Map<SessionId, { lastActiveAt: string; terminal: Record<string, number> }>
     }
   ).sessions
@@ -116,7 +116,7 @@ const pin = (
   setup: async (size) => await fixture(size, quiet),
   target: (f) => f.store,
   run: async (f) => {
-    const result = await f.reg.modules.hosts.onHostMetrics(f.store.hostMachine!.id, sample())
+    const result = await f.reg.live.hostMetrics.onHostMetrics(f.store.hostMachine!.id, sample())
     // The sample's own delivery runs inside the count, whole (POD-7068): it trails
     // the commit unawaited, so a window that ended when the sample returned held as
     // many of its reads as had started by then.

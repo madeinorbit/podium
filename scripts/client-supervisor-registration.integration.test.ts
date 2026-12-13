@@ -37,7 +37,11 @@ it('pairs the same client identity, persists zero roles, reconnects by machine k
   let connection: ReturnType<typeof createMachineSupervisorConnection> | undefined
   let parent: ParentProcess | undefined
   try {
-    server = await startServer({ port: 0, skipSyncWorkerForTests: true })
+    server = await startServer({
+      apiAndMachineInOneProcessForTests: true,
+      port: 0,
+      skipSyncWorkerForTests: true,
+    })
     if (previous === undefined) delete process.env.PODIUM_STATE_DIR
     else process.env.PODIUM_STATE_DIR = previous
     const coordinator = server
@@ -98,7 +102,7 @@ it('pairs the same client identity, persists zero roles, reconnects by machine k
     expect(readFileSync(join(clientDir, 'machine.key'), 'utf8')).toBe(originalKey)
     connection.close()
 
-    const pairCode = coordinator.registry.modules.machines.mintPairingCode({
+    const pairCode = await coordinator.registry.live.machines.mintPairingCode({
       podiumManaged: true,
       copyAgentCredentials: false,
       ownerUserId: await firstAdminMemberId(coordinator.registry.sessionStore),
@@ -202,7 +206,7 @@ it('pairs the same client identity, persists zero roles, reconnects by machine k
     expect(await connection.waitUntilConnected()).toBe(true)
     await observedReconnect
     expect(calls).toEqual([])
-    coordinator.registry.modules.machines.toMachine(originalId, {
+    coordinator.registry.live.machines.toMachine(originalId, {
       type: 'updateGrant',
       grantId: 'explicit-client-payload-update',
       issuedAt: Date.now(),
@@ -218,7 +222,7 @@ it('pairs the same client identity, persists zero roles, reconnects by machine k
       daemon: { status: 'stopped' },
     })
     expect(spawn).not.toHaveBeenCalled()
-    const rows = await coordinator.registry.modules.machines.listMachines()
+    const rows = await coordinator.registry.live.machines.listMachines()
     const clientRows = rows.filter((row) => row.id === originalId)
     expect(clientRows).toHaveLength(1)
     expect(clientRows[0]).toMatchObject({

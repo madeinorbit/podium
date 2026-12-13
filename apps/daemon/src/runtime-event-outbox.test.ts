@@ -362,14 +362,11 @@ describe('delivery typing state in the runtime-event journal (POD-5556)', () => 
 })
 
 describe('runtime event delivery preparation', () => {
-  it.each(['state', 'workspace'] as const)('sends live %s without storing anything', (kind) => {
+  it('sends live state without storing anything', () => {
     const dir = makeDir()
     const outbox = createRuntimeEventOutbox(dir)
     const { deliveryId: _id, ...base } = event('unused')
-    const body =
-      kind === 'state'
-        ? { t: 'state' as const, change: { kind: 'activity' } }
-        : { t: 'workspace' as const, ev: { ev: 'cwd-changed' as const, cwd: '/repo' } }
+    const body = { t: 'state' as const, change: { kind: 'activity' } }
     const message: RuntimeEventMessage = {
       ...base,
       event: { ...CausalEnvelope.parse(base.event), ...body, provenance: 'live' },

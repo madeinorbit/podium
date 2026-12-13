@@ -204,6 +204,29 @@ describe('s3 adapter', () => {
       { partSize: 5 * MiB },
     ))
 
+  it("aborts the workspace's unfinished multipart uploads, page by page, and no other's", () =>
+    withFake(
+      async (fake, storage) => {
+        // Uploads a crashed writer left open: five of ws_a, one of ws_b, one of a workspace
+        // whose id begins with ws_a's (its prefix is not ws_a's).
+        for (let i = 0; i < 5; i++) {
+          fake.uploads.set(`a-${i}`, {
+            name: `ws_a/f/${i}`,
+            contentType: undefined,
+            parts: new Map(),
+          })
+        }
+        fake.uploads.set('b-0', { name: 'ws_b/f/0', contentType: undefined, parts: new Map() })
+        fake.uploads.set('ab-0', { name: 'ws_ab/f/0', contentType: undefined, parts: new Map() })
+        const store = storage.forWorkspace(asWorkspaceId('ws_a'))
+        expect(await store.abortUnfinishedUploads?.()).toBe(5)
+        expect([...fake.uploads.keys()].sort()).toEqual(['ab-0', 'b-0'])
+        // Nothing left: a second call aborts none.
+        expect(await store.abortUnfinishedUploads?.()).toBe(0)
+      },
+      { maxPageSize: 2 },
+    ))
+
   it('sends conditional puts with a stream body as one conditional PutObject', () =>
     withFake(async (fake, storage) => {
       const store = storage.forWorkspace(asWorkspaceId('ws'))

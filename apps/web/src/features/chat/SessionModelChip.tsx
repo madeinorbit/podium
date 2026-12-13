@@ -1,7 +1,12 @@
 import { effortLabel, issueAgentKind, modelLabel } from '@podium/client-core/agent-models'
 import { useCommands } from '@podium/client-core/react'
 import type { SessionView } from '@podium/client-core/session-values'
-import { effortControlHelp, modelControlHelp, modelReadoutHelp } from '@podium/client-core/values'
+import {
+  CONFIGURE_NOT_CONFIRMED,
+  effortControlHelp,
+  modelControlHelp,
+  modelReadoutHelp,
+} from '@podium/client-core/values'
 import type { EffectModel } from '@podium/client-graph/models'
 import { awaitEffect } from '@podium/client-graph/write/await-effect'
 import { cursorEffortVariant, cursorModelEffort } from '@podium/harness/browser'
@@ -84,7 +89,7 @@ interface ConfigurePatch {
 
 /** The driver's answer on a `session.configure` record (`sessions.configure`'s shape). */
 type ConfigureAnswer =
-  | { ok: true; effective?: 'now' | 'next-turn' }
+  | { ok: true; effective?: 'immediate' | 'now' | 'next-turn' }
   | { reason: string; detail?: string }
 
 /** Say how this device's own change ended: only the device that asked hears
@@ -93,20 +98,24 @@ function tellEnding(change: EffectModel): void {
   const answer = change.result as ConfigureAnswer | undefined
   if (change.status === 'succeeded') {
     toast.success(
-      answer && 'ok' in answer && answer.effective === 'now'
+      answer && 'ok' in answer && (answer.effective === 'immediate' || answer.effective === 'now')
         ? 'Your model or thinking time changed for this session.'
         : 'Your choice applies to your next message.',
     )
     return
   }
   if (change.status === 'cancelled') return
+  if (change.status === 'unknown') {
+    toast.error(CONFIGURE_NOT_CONFIRMED)
+    return
+  }
   if (answer && 'reason' in answer) {
     toast.error(answer.detail ?? 'Your model or thinking time could not be changed. Try again.')
     return
   }
   toast.error(
     change.status === 'expired'
-      ? 'Your change timed out; the previous choice still applies. Try again.'
+      ? 'Too late: your change was not made in time; the previous choice still applies. Try again.'
       : (change.error?.message ?? 'Your model or thinking time could not be changed. Try again.'),
   )
 }

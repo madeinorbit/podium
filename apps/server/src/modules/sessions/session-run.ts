@@ -9,13 +9,13 @@
  * - {@link SessionRun.prepare}: at the hand-over (the command module's `prepare`, in the
  *   hand-over's transaction): the checks and writes the old wake made before its `spawn` frame,
  *   without any call to the daemon. Every check comes before the first write. A refusal ends the
- *   command `failed` with the refusal's own text.
+ *   command `failed` with a declared reason name.
  * - {@link SessionRun.startMaterial}: the daemon's server call at process start: the secret and
  *   the instructions, never stored in a command.
- * - {@link SessionRun.settle}: after the command ended: the session's folder, the issue's
- *   worktree, the status the row had when the run failed before the daemon held the session,
- *   and the desired state's acknowledgement. Idempotent: the lifecycle controller settles a run
- *   again when the process that ended it died before this ran.
+ * - THE END is `run-end.ts` (POD-8068): the session's columns, the issue's worktree, the
+ *   desired state's acknowledgement, written in the transaction that ended the command in
+ *   whichever process ended it. {@link SessionRun.followUp} is what follows it in the machine
+ *   process only, after that commit: the in-memory follow-ups, never the row's state.
  *
  * A FIRST START (POD-7758) is the same command, created with the new row (`session-start.ts`):
  * its hand-over adds the lease, the label, the geometry and the credential's name, and writes
@@ -25,11 +25,15 @@
  *
  * A RESTART (POD-7759 part C) is the same command for a `live` session, asked for by the
  * credential switch and by credential health (a renewal, a plan token's replacement): the wish
- * says `replace`, and for a switch carries the move. Its hand-over writes the row `starting` with
+ * says `replace`. Its hand-over writes the row `starting` with
  * the former status `live`; the daemon stops the old process and starts the new one on the
  * credential the row names. Its end: `in-turn` puts the row back `live` and asks again at the
  * turn's end; a failure after the old process stopped parks the row `hibernated`; one before
  * puts it back `live`. What follows (a hand-off for a switch) is {@link SessionRunReactions.restartEnded}.
+ *
+ * A LOGIN SWITCH SAVED ON THE SESSION (POD-8118, `conversation-move.ts`) is read from the row at
+ * every hand-over: a wake, or a restart, places the conversation from the account it is still
+ * under, with the model provider the new login records. The run's end clears it.
  *
  * Nothing here holds a timer or keeps a run in memory: the command row is the state.
  */
@@ -45,6 +49,7 @@ import {
 } from '@podium/model'
 import type { SessionBindingAdoptLaunchInstruction } from '@podium/protocol'
 import { HOME_HARNESSES } from '@podium/protocol'
+import { sessionRunStatus } from '@podium/protocol/command-status'
 import {
   type ControlMessage,
   isMachineCommandEnded,
@@ -52,8 +57,7 @@ import {
   MACHINE_COMMAND_JSON_MAX_BYTES,
   SESSION_RUN_IN_TURN,
   SessionRunCommandBody,
-  SessionRunCommandResult,
-  type SessionRunMove,
+  type SessionRunCommandResult,
   type SessionRunOrigin,
   type SessionRunSetup,
   type SessionRunWish,
@@ -64,22 +68,19 @@ import type { ResolvedLaunchSelection } from '../../model-validation'
 import type { SessionStore } from '../../store'
 import { afterCommit } from '../../store/executor/executor'
 import { resolveSessionAccess } from '../credentials/access'
-import { cancelWorktreeFrees, freeAfterSessionGone } from '../issues/worktree-free-command'
-import {
-  createMachineCommand,
-  type MachineCommandView,
-  PrepareRefusal,
-  viewOfRow,
-} from '../machine-commands'
+import { readIssue } from '../issues/issue-reader'
+import { issueWorktreeColumnsOf } from '../issues/issue-worktree-end'
+import { type MachineCommandView, PrepareRefusal, viewOfRow } from '../machine-commands'
 import type { MachinesService } from '../machines/service'
+import { parseConversationMove } from './conversation-move'
 import type { PreparedSessionInstructions } from './instructions'
 import type { SessionIssueWorkflowPort } from './issue-workflow-port'
 import type { SessionLaunchConfig } from './launch-config'
-import { NO_LONGER_ALLOWED } from './lifecycle-controller'
+import { WishMovedError } from './lifecycle-wish'
 import type { SessionObserverIdentity } from './observer-identity'
-import { cancelOpenParks } from './park-command'
 import type { SessionRepository } from './repository'
 import { runCommandId, SESSION_RUN_KIND, sessionPartition } from './run-command'
+import { createRunCommand } from './run-request'
 import type { Session } from './session'
 import type { SessionWriter } from './session-lifecycle-types'
 import { homeIdOfDelivery } from './switch-credential'
@@ -105,6 +106,8 @@ export type RunAnswer = {
   readonly offline?: true
   /** The pair applied to this wake, echoed so an older server cannot ignore flags silently. */
   readonly wakeSelection?: { model: string; effort: string }
+  /** The controller's revision is no longer pending (POD-7832): nothing was created. */
+  readonly moved?: true
 }
 
 export interface RunRequest {
@@ -129,8 +132,6 @@ export interface RunRequest {
    * on the credential its row names. Joins only an open restart, never another run.
    */
   readonly replace?: true
-  /** A restart for a credential switch: the conversation's move (it must be placed). */
-  readonly move?: SessionRunMove
 }
 
 export interface SessionRunPorts {
@@ -147,7 +148,7 @@ export interface SessionRunPorts {
     reason: string,
     fn: (session: Session | undefined) => Promise<T>,
   ): Promise<T>
-  machines: Pick<MachinesService, 'hasDaemon'>
+  machines: Pick<MachinesService, 'linkedHere'>
   /** Awaited for a frame that carries a secret: its link is judged at the send. */
   toMachine(machineId: MachineId, message: ControlMessage): void | Promise<void>
   broadcastSessions(): void
@@ -168,7 +169,7 @@ export interface SessionRunPorts {
   ): Promise<ResolvedLaunchSelection>
 }
 
-/** What a settle does in the server process besides its writes. Bound by the relay. */
+/** What a run's end is followed by in the machine process, after its commit. Bound by the relay. */
 export interface SessionRunReactions {
   /** Read the desired state again (the controller's pass). */
   reconcile(sessionId: SessionId): void
@@ -176,15 +177,21 @@ export interface SessionRunReactions {
   wakeUnavailable(sessionId: SessionId, reason: string): Promise<void>
   /** A wake a queued message asked for happened: drain the queued rows. */
   woke(sessionId: SessionId): Promise<void>
-  /** Read the desired state and set its observed revision (`acknowledgeDesiredState`). */
-  acknowledgeIfPending(sessionId: SessionId, failure: string | undefined): Promise<void>
   /** Whether the agent that wrote a `running` wish may still have the machine used. */
   delegationAllows(sessionId: SessionId, machineId: MachineId): Promise<boolean>
   /**
-   * A first start ended before its process ran (POD-7758): the row ends as a failed start, by
-   * the function a `start-failed` report uses, which also settles a queued first prompt.
+   * A first start ended before its process ran (POD-7758), and its end wrote the row as a failed
+   * start (POD-8068): the in-process listeners of a session's exit are told.
    */
-  startFailed(sessionId: SessionId, reason: string): Promise<void>
+  startEnded(sessionId: SessionId): Promise<void>
+  /** A new session's first run was handed over (POD-8068), after the hand-over's commit. */
+  startHandedOver(input: {
+    readonly sessionId: SessionId
+    readonly agentKind: Session['agentKind']
+    readonly issueId: IssueId | undefined
+    readonly machineId: MachineId
+    readonly ownerUserId: UserId
+  }): void
   /**
    * A RESTART ENDED (POD-7759), after the row was written: the credential switch's follow-up
    * (`CredentialSwitcher.restartEnded`): ask again at the turn's end, hand off, or log.
@@ -196,7 +203,11 @@ export interface SessionRunReactions {
 export interface RestartEnd {
   readonly sessionId: SessionId
   readonly command: MachineCommandView
-  readonly move: SessionRunMove | undefined
+  /**
+   * A switched session's restart (POD-8118): the account its conversation left, as the run's
+   * conversation plan carried it from the row. Undefined for a renewal.
+   */
+  readonly movedFrom: string | undefined
   readonly result: SessionRunCommandResult
   /** The daemon found a turn running and touched nothing. */
   readonly inTurn: boolean
@@ -206,32 +217,20 @@ export interface RestartEnd {
   readonly failure: string | undefined
 }
 
+/** The request-owned columns a hand-over decides on, read from the row in its transaction. */
+interface RowColumns {
+  readonly machineId: MachineId
+  readonly issueId: IssueId | undefined
+  readonly cwd: string
+  readonly credentialId: CredentialId | null
+}
+
 const parked = (status: Session['status']): boolean =>
   status === 'hibernated' || status === 'exited'
 
-/** Whether a stored run body is a restart's (POD-7759). */
-const isRestart = (body: unknown): boolean => {
-  const parsed = SessionRunCommandBody.safeParse(body)
-  return parsed.success && parsed.data.wish.replace === true
-}
+import type { SessionRunEnded } from './run-end'
 
-/** Why a run failed, for a person. */
-export function runFailureText(command: Pick<MachineCommandView, 'state' | 'reason'>): string {
-  const reason = command.reason ?? undefined
-  switch (command.state) {
-    case 'cancelled':
-      return reason && reason !== 'cancel-requested'
-        ? `the start was cancelled (${reason})`
-        : 'the start was cancelled'
-    case 'unknown':
-      return `the machine lost the start (${reason ?? 'unknown'})`
-    case 'expired':
-      return 'the machine could not be reached'
-    default:
-      if (reason === 'access-ended') return NO_LONGER_ALLOWED
-      return reason ?? 'the session could not be started'
-  }
-}
+export { runFailureText } from './run-failure-text'
 
 export class SessionRun {
   private issues: SessionIssueWorkflowPort | undefined
@@ -244,7 +243,7 @@ export class SessionRun {
     this.issues = issues
   }
 
-  /** The reactions of a settle in this process. Bound by the relay. */
+  /** What follows a run's end in this process. Bound by the relay. */
   bindReactions(reactions: SessionRunReactions): void {
     this.reactions = reactions
   }
@@ -292,18 +291,25 @@ export class SessionRun {
   }
 
   private async requestFor(session: Session, input: RunRequest): Promise<RunAnswer> {
-    if (session.archived) return { ok: false, reason: 'session is archived' }
+    // ROW, NOT FOLLOWER (POD-8319, rule 15): a row-only stop, an archive, a move or a credential
+    // switch writes its columns from any process, and the resident copy learns them only at the
+    // follower's next pass. So the run is decided on the row's status, archive mark, machine,
+    // folder and credential, read here; the resident copy answers only what the machine process
+    // writes itself (the resume reference, the binding).
+    const row = await this.ports.store.sessions.getSession(session.sessionId)
+    if (!row || row.deletedAt) return { ok: false, reason: 'unknown session' }
+    if (row.archived) return { ok: false, reason: sessionRunStatus.reasons['session-archived'] }
+    const status = row.status as Session['status']
     const explicitWake =
       input.model !== undefined || input.effort !== undefined || input.forceUnknownModel === true
     const restart = input.replace === true
     if (restart) {
       // A RESTART is of a running process; a parked session's next start already uses its row.
-      if (session.status !== 'live')
-        return { ok: false, reason: `the session is ${session.status}` }
+      if (status !== 'live') return { ok: false, reason: `the session is ${status}` }
       if (session.agentKind !== 'shell' && !session.resume && !session.neverBound) {
         return { ok: false, reason: 'no resume ref' }
       }
-    } else if (!parked(session.status)) {
+    } else if (!parked(status)) {
       if (explicitWake) return { ok: false, reason: EXPLICIT_WAKE_ON_LIVE }
       if (input.whenNotParked !== 'run') {
         // A stale banner may ask again for a session that is already starting or live:
@@ -316,8 +322,11 @@ export class SessionRun {
       // had one (POD-2392).
       return { ok: false, reason: 'no resume ref' }
     }
-    if (parked(session.status) || restart) {
-      const resolved = await this.credentialFor(session)
+    if (parked(status) || restart) {
+      const resolved = await this.credentialFor(
+        session,
+        (row.credentialId ?? null) as CredentialId | null,
+      )
       if (!resolved.ok) return { ok: false, reason: resolved.reason }
     }
     let selection: ResolvedLaunchSelection | undefined
@@ -337,7 +346,6 @@ export class SessionRun {
       ...(input.effort !== undefined ? { effort: input.effort } : {}),
       ...(input.forceUnknownModel ? { forceUnknownModel: true } : {}),
       ...(restart ? { replace: true as const } : {}),
-      ...(restart && input.move ? { move: input.move } : {}),
     }
     const id =
       input.revision !== undefined
@@ -345,43 +353,27 @@ export class SessionRun {
         : input.adoptedBinding
           ? runCommandId.forTransition(session.sessionId, input.adoptedBinding.transitionId)
           : runCommandId.fresh(session.sessionId, randomUUID())
-    const store = this.ports.store
-    const outcome = await store.transact(async () => {
-      const open = await store.machineCommands.openOfKindInPartition(
-        sessionPartition(session.sessionId),
-        SESSION_RUN_KIND,
-      )
-      // A WAKE CANCELS THE PARK (POD-7756): a park still waiting on the server is never sent
-      // after the run is asked for.
-      await cancelOpenParks(store, { sessionId: session.sessionId, machineId: session.machineId })
-      // A WAKE CANCELS THE FREE of a closed issue's worktree it runs in (POD-7674), in the same
-      // transaction: one still waiting on the server is never sent after the run is asked for,
-      // and one the machine holds skips while this run has not ended there.
-      await cancelWorktreeFrees(store, session.machineId, session.cwd)
-      // A restart joins only an open restart: another open run (one only reporting the live
-      // process) runs first in the session's partition, and the restart after it.
-      if (open && open.id !== id && (!restart || isRestart(viewOfRow(open).body))) {
-        return { command: viewOfRow(open), created: false }
-      }
-      return await createMachineCommand(store, {
+    let outcome: Awaited<ReturnType<typeof createRunCommand>>
+    try {
+      outcome = await createRunCommand(this.ports.store, {
         id,
-        machineId: session.machineId,
-        kind: SESSION_RUN_KIND,
-        partition: sessionPartition(session.sessionId),
-        body: { sessionId: session.sessionId, wish } satisfies SessionRunCommandBody,
-        // The person who asked, whose use of the machine the hand-over checks again. A wake
-        // with no person behind it (a queued message, a handoff, the server's own) checks
-        // nobody's, as before.
+        sessionId: session.sessionId,
+        machineId: row.machineId,
+        cwd: row.cwd,
+        wish,
         ...(input.onBehalfOf ? { onBehalfOf: input.onBehalfOf } : {}),
       })
-    })
+    } catch (error) {
+      if (error instanceof WishMovedError) return { ok: false, reason: error.message, moved: true }
+      throw error
+    }
     if (!outcome.created && explicitWake) return { ok: false, reason: EXPLICIT_WAKE_ON_LIVE }
     afterCommit(() => this.ports.broadcastSessions(), 'session-run.requested')
     return {
       ok: true,
       requested: true,
       commandId: outcome.command.id,
-      ...(this.ports.machines.hasDaemon(session.machineId) ? {} : { offline: true as const }),
+      ...(this.ports.machines.linkedHere(row.machineId) ? {} : { offline: true as const }),
       ...(selection ? { wakeSelection: { model: selection.model, effort: selection.effort } } : {}),
     }
   }
@@ -391,7 +383,10 @@ export class SessionRun {
    * name: the secret is read only at process start. Asked at the request, for the caller's
    * answer, and again at the hand-over, which decides.
    */
-  private async credentialFor(session: Session): Promise<
+  private async credentialFor(
+    session: Session,
+    credentialId: CredentialId | null = session.credentialId ?? null,
+  ): Promise<
     | {
         ok: true
         credential: SessionRunSetup['credential']
@@ -402,7 +397,7 @@ export class SessionRun {
   > {
     const stored = await this.ports.launchConfig.storedCredential({
       harness: session.agentKind,
-      credentialId: session.credentialId,
+      credentialId: credentialId ?? undefined,
       accountId: session.accountId,
       ownerUserId: session.ownerUserId,
       machineId: session.machineId,
@@ -437,23 +432,39 @@ export class SessionRun {
 
   /**
    * THE SETUP, at the hand-over, from the data of that moment. Every check comes before the
-   * first write; a refusal ends the command with its own text. A row that is not parked is not
-   * written and nothing is fenced: the daemon reports the process it holds.
+   * first write; a refusal ends the command with a declared reason name. A row that is not
+   * parked is not written and nothing is fenced: the daemon reports the process it holds.
    */
   async handOver(command: MachineCommandView): Promise<SessionRunCommandBody> {
     const parsed = SessionRunCommandBody.safeParse(command.body)
-    if (!parsed.success) throw new PrepareRefusal('the run command has no valid body')
+    if (!parsed.success) throw new PrepareRefusal('invalid-body')
     const { sessionId, wish } = parsed.data
+    // ROW, NOT FOLLOWER (POD-8068, rule 15): the command's nudge can arrive before the change
+    // log's wake-up, so the request-owned columns the hand-over decides on (the machine, the
+    // archive flag, the credential, the folder, the issue) are read from the row in this
+    // transaction, never from a resident copy alone. A first start's session is built from this
+    // row here: nothing holds it before its hand-over.
+    const row = await this.ports.store.sessions.getSession(sessionId)
+    if (!row || row.deletedAt) throw new PrepareRefusal('unknown-session')
+    const fresh: RowColumns = {
+      machineId: row.machineId,
+      issueId: row.issueId ?? undefined,
+      cwd: row.cwd,
+      credentialId: (row.credentialId ?? null) as CredentialId | null,
+    }
+    // A LOGIN SWITCH SAVED ON THE SESSION (POD-8118), as the row holds it now: a switch made
+    // after the run was asked for is placed by it too.
+    const move = parseConversationMove(row.pendingConversationMoveJson)
     return await this.withSession(sessionId, 'session-run.hand-over', async (session) => {
-      if (!session) throw new PrepareRefusal('unknown session')
-      if (session.machineId !== command.machineId) {
-        throw new PrepareRefusal('the session moved to another machine')
+      if (!session) throw new PrepareRefusal('unknown-session')
+      if (fresh.machineId !== command.machineId) {
+        throw new PrepareRefusal('session-moved')
       }
-      if (session.archived) throw new PrepareRefusal('session is archived')
+      if (row.archived) throw new PrepareRefusal('session-archived')
       // A run in flight across its owner's leaving (POD-7594, security review F6): nothing is
       // sent for someone who is no longer a member.
       if (!(await this.ports.store.users.get(session.ownerUserId))) {
-        throw new PrepareRefusal(ACCESS_REFUSAL_MESSAGES['not-yours'])
+        throw new PrepareRefusal('not-allowed')
       }
       // The agent that wrote the wish narrows its writer's `use` (the writer's own `use` is the
       // kind's `recheck`).
@@ -464,25 +475,39 @@ export class SessionRun {
       ) {
         throw new PrepareRefusal('access-ended')
       }
-      if (wish.firstStart) return await this.prepareFirstStart(session, wish, wish.firstStart)
+      if (wish.firstStart) {
+        return await this.prepareFirstStart(session, wish, wish.firstStart, fresh)
+      }
+      // ROW, NOT FOLLOWER (POD-8667, as `requestFor`): a stop parks the row by a row statement
+      // (`stop-rows.ts`), and the resident copy learns it only at the follower's next pass. A
+      // copy still `live` would hand a parked session over as an attach to a process the stop
+      // ended, with no `starting` write, so its bind would leave the row parked. The status this
+      // run starts from is the row's, read above in this transaction, and the stop's columns are
+      // installed into the copy first, so the write below is cut against the row.
+      const status = row.status as Session['status']
+      if (parked(status) && !parked(session.status)) {
+        this.ports.repository.installStoppedRow(session, row)
+      }
       if (wish.replace) {
         // A restart is of a running process. A row parked or starting since it was asked for
         // starts on the credential it names at its next start; nothing is stopped here.
-        if (session.status !== 'live') {
-          throw new PrepareRefusal(`the session is ${session.status}; nothing to restart`)
+        if (status !== 'live') {
+          throw new PrepareRefusal('not-running')
         }
-      } else if (!parked(session.status)) {
+      } else if (!parked(status) && !wish.adoptedBinding) {
+        // A handoff can retain the source's live status after stopping its process. Its
+        // adopted binding starts a process on this side; there is nothing here to attach to.
         return {
           sessionId,
           wish,
-          setup: this.attachOnlySetup(session),
+          setup: this.attachOnlySetup(session, status),
         }
       }
       if (session.agentKind !== 'shell' && !session.resume && !session.neverBound) {
-        throw new PrepareRefusal('no resume ref')
+        throw new PrepareRefusal('no-resume-ref')
       }
-      const resolved = await this.credentialFor(session)
-      if (!resolved.ok) throw new PrepareRefusal(resolved.reason)
+      const resolved = await this.credentialFor(session, fresh.credentialId)
+      if (!resolved.ok) throw new PrepareRefusal('not-allowed')
       const credential = resolved.credential
       let selection: ResolvedLaunchSelection | undefined
       if (wish.model !== undefined || wish.effort !== undefined || wish.forceUnknownModel) {
@@ -492,8 +517,8 @@ export class SessionRun {
             ...(wish.effort !== undefined ? { effort: wish.effort } : {}),
             ...(wish.forceUnknownModel ? { forceUnknownModel: true } : {}),
           })
-        } catch (error) {
-          throw new PrepareRefusal(error instanceof Error ? error.message : String(error))
+        } catch {
+          throw new PrepareRefusal('invalid-selection')
         }
       }
       const { subagentModel, seedCliTheme } = await this.ports.launchConfig.modelDefaults(
@@ -503,23 +528,33 @@ export class SessionRun {
       // THE WORK FOLDER: a handoff's adopted binding brings its own; an issue session's
       // worktree is planned from stored data and made by the daemon. A restart's process runs in
       // its folder now: it starts there again.
-      let cwd = session.cwd
+      let cwd = fresh.cwd
       let workFolder: SessionRunSetup['workFolder']
       if (!wish.adoptedBinding && !wish.replace) {
         if (!this.issues) throw new Error('the session run has no issue workflow bound')
-        const where = await this.ports.workspace.resumeWorkFolder(session, this.issues)
-        if (!where.ok) throw new PrepareRefusal(where.reason)
+        const where = await this.ports.workspace.resumeWorkFolder(fresh, this.issues)
+        if (!where.ok) throw new PrepareRefusal('work-folder-unavailable')
         cwd = where.cwd
         workFolder = where.plan
       }
-      // THE CONVERSATION WHERE THIS RESUME LOOKS (credential management §9): a session
-      // switched while it was stopped wakes in its new credential's home. A restart moves it only
-      // for a switch (its move: the account it leaves, the provider to record); a renewal's
-      // conversation stays where it is.
+      // The issue as it is now (POD-8068): the run's end writes its worktree columns from this,
+      // each only while it still holds what it holds now.
+      let issueWorktree: SessionRunSetup['issueWorktree']
+      if (workFolder) {
+        const issue = await readIssue(this.ports.store.issues, workFolder.issueId)
+        if (issue) {
+          const columns = issueWorktreeColumnsOf(issue)
+          issueWorktree = { issueId: issue.id, before: columns, wrote: columns }
+        }
+      }
+      // THE CONVERSATION WHERE THIS RESUME LOOKS (credential management §9): a session wakes
+      // in its credential's home. A login switch saved on the row (POD-8118) adds the account
+      // the conversation is still under and the provider the new login records, for a wake and
+      // a restart alike; a restart without one (a renewal) leaves the conversation where it is.
       const conversation: SessionRunSetup['conversation'] =
         session.resume &&
         (HOME_HARNESSES as readonly string[]).includes(session.agentKind) &&
-        (!wish.replace || wish.move)
+        (!wish.replace || move)
           ? {
               sessionId,
               agentKind: session.agentKind,
@@ -527,8 +562,8 @@ export class SessionRun {
               toHomeId: credential.homeId ?? homeIdOfDelivery(undefined),
               ...(credential.delivery ? { toDelivery: credential.delivery } : {}),
               account: credential.credentialId ?? NO_CREDENTIAL,
-              ...(wish.move ? { fromAccount: wish.move.fromAccount } : {}),
-              ...(wish.move?.modelProvider ? { modelProvider: wish.move.modelProvider } : {}),
+              ...(move ? { fromAccount: move.fromAccount } : {}),
+              ...(move?.modelProvider ? { modelProvider: move.modelProvider } : {}),
             }
           : undefined
       const observationLease = await this.ports.observerIdentity.fence(session)
@@ -582,13 +617,14 @@ export class SessionRun {
         },
         credential,
         ...(workFolder ? { workFolder } : {}),
+        ...(issueWorktree ? { issueWorktree } : {}),
         ...(conversation ? { conversation } : {}),
-        priorStatus: session.status,
+        priorStatus: status,
         ...(selection?.forced ? { forcedModel: selection.model } : {}),
       }
       const body: SessionRunCommandBody = { sessionId, wish, setup }
       if (jsonByteLength(body) > MACHINE_COMMAND_JSON_MAX_BYTES) {
-        throw new PrepareRefusal('the start does not fit in one machine command')
+        throw new PrepareRefusal('body-too-large')
       }
       // THE ONE WRITE: the row is `starting` from the hand-over on. The folder is written when
       // the result names it.
@@ -614,7 +650,8 @@ export class SessionRun {
   /**
    * THE SETUP OF A FIRST START (POD-7758), at the hand-over: the observation lease, the label,
    * the geometry, the working time total and the credential's name, from the row of that moment.
-   * No work-folder plan (the place was decided before the row existed), a conversation plan only
+   * No work-folder plan of its own (an issue's planned worktree rides the wish, written with the
+   * row, POD-8068), a conversation plan only
    * for a session made for a conversation no row held, and no write: the row is `starting` from
    * its creation, so there is no former status to keep.
    */
@@ -622,16 +659,29 @@ export class SessionRun {
     session: Session,
     wish: SessionRunWish,
     first: NonNullable<SessionRunWish['firstStart']>,
+    fresh: RowColumns,
   ): Promise<SessionRunCommandBody> {
     const sessionId = session.sessionId
     // Bound already (a start that reached the daemon by another way): report the process.
     if (session.status === 'live') return { sessionId, wish, setup: this.attachOnlySetup(session) }
     if (session.status !== 'starting') {
-      throw new PrepareRefusal('the session ended before its start reached the machine')
+      throw new PrepareRefusal('session-ended')
     }
-    const resolved = await this.credentialFor(session)
-    if (!resolved.ok) throw new PrepareRefusal(resolved.reason)
+    const resolved = await this.credentialFor(session, fresh.credentialId)
+    if (!resolved.ok) throw new PrepareRefusal('not-allowed')
     const credential = resolved.credential
+    const reactions = this.reactions
+    if (reactions) {
+      afterCommit(() => {
+        reactions.startHandedOver({
+          sessionId,
+          agentKind: session.agentKind,
+          issueId: fresh.issueId,
+          machineId: fresh.machineId,
+          ownerUserId: session.ownerUserId,
+        })
+      }, 'session-run.start-handed-over')
+    }
     const conversation: SessionRunSetup['conversation'] =
       first.resume && (HOME_HARNESSES as readonly string[]).includes(session.agentKind)
         ? {
@@ -650,7 +700,7 @@ export class SessionRun {
         sessionId,
         durableLabel: session.durableLabel,
         agentKind: session.agentKind,
-        cwd: session.cwd,
+        cwd: fresh.cwd,
         binding: first.binding,
         ...(observationLease
           ? {
@@ -676,13 +726,16 @@ export class SessionRun {
     }
     const body: SessionRunCommandBody = { sessionId, wish, setup }
     if (jsonByteLength(body) > MACHINE_COMMAND_JSON_MAX_BYTES) {
-      throw new PrepareRefusal('the start does not fit in one machine command')
+      throw new PrepareRefusal('body-too-large')
     }
     return body
   }
 
   /** The setup of a run for a row that is not parked: nothing is written or fenced. */
-  private attachOnlySetup(session: Session): SessionRunSetup {
+  private attachOnlySetup(
+    session: Session,
+    status: Session['status'] = session.status,
+  ): SessionRunSetup {
     return {
       spawn: {
         sessionId: session.sessionId,
@@ -693,7 +746,7 @@ export class SessionRun {
         ...(session.resume ? { resume: session.resume } : {}),
       },
       credential: { credentialId: session.credentialId ?? null },
-      priorStatus: session.status,
+      priorStatus: status,
       attachOnly: true,
     }
   }
@@ -737,7 +790,7 @@ export class SessionRun {
     let committed: PreparedSessionInstructions | undefined
     await this.withSession(sessionId, 'session-run.start-material', async (session) => {
       if (!session) return await refuse('unknown session')
-      if (session.archived) return await refuse('session is archived')
+      if (session.archived) return await refuse(sessionRunStatus.reasons['session-archived'])
       if (!(await this.ports.store.users.get(session.ownerUserId))) {
         return await refuse(ACCESS_REFUSAL_MESSAGES['not-yours'])
       }
@@ -795,89 +848,29 @@ export class SessionRun {
   // ---- the end ---------------------------------------------------------------------------------
 
   /**
-   * SETTLE A RUN THAT ENDED. Writes through the session's and the issue's own write functions;
-   * idempotent, so the controller can run it again from the stored command.
+   * WHAT FOLLOWS A RUN'S END IN THE MACHINE PROCESS (POD-8068), after the commit of the
+   * transaction that wrote its columns (`run-end.ts`), and only here: the resident copy follows
+   * the row, a failed first start tells the in-process listeners, a restart's follow-up, a queued
+   * message's drain or its failure, the controller's reconcile and the publish. None of it is the
+   * row's state.
    */
-  async settle(command: MachineCommandView): Promise<void> {
-    if (command.kind !== SESSION_RUN_KIND || !isMachineCommandEnded(command.state)) return
-    const parsed = SessionRunCommandBody.safeParse(command.body)
-    if (!parsed.success) return
-    const { sessionId, wish, setup } = parsed.data
-    const read = SessionRunCommandResult.safeParse(command.result)
-    const result = read.success ? read.data : {}
-    const succeeded = command.state === 'succeeded'
-    await this.withSession(sessionId, 'session-run.settle', async (session) => {
-      if (!session) return
-      if (wish.firstStart) {
-        // A FIRST START (POD-7758): a bound process made the row live (`bind`), and a start the
-        // daemon held ends through its own `sessionEnded` report. One that ended before the
-        // daemon held it ends the row here, as a failed start.
-        if (
-          !succeeded &&
-          result.held !== true &&
-          session.status === 'starting' &&
-          (await this.openRun(sessionId)) === undefined &&
-          this.reactions
-        ) {
-          await this.reactions.startFailed(sessionId, runFailureText(command))
-        }
-        return
-      }
-      if (succeeded) {
-        const cwd = result.cwd
-        if (cwd && cwd !== session.cwd && !result.already) {
-          await this.ports.repository.write(this.ports.writer, session, (draft) => {
-            draft.cwd = cwd
-          })
-        }
-        const plan = setup?.workFolder
-        if (plan && result.workFolder && this.issues) {
-          await this.issues.settleResumeWorktree(plan.issueId, {
-            machineId: command.machineId,
-            repoPath: plan.repoPath,
-            path: result.workFolder.path,
-            branch: result.workFolder.branch,
-            ...(result.workFolder.requestedBranch
-              ? { requestedBranch: result.workFolder.requestedBranch }
-              : {}),
-          })
-        }
-        return
-      }
-      if (wish.replace) {
-        await this.settleRestart(session, setup, result)
-        return
-      }
-      // A run that failed before the daemon held the session leaves the row as it was.
-      const held = result.held === true
-      if (
-        setup &&
-        !setup.attachOnly &&
-        !held &&
-        session.status === 'starting' &&
-        (setup.priorStatus === 'hibernated' || setup.priorStatus === 'exited') &&
-        (await this.openRun(sessionId)) === undefined
-      ) {
-        const prior = setup.priorStatus
-        await this.ports.repository.write(this.ports.writer, session, (draft) => {
-          draft.status = prior
-        })
-      }
-      // The run did not start the session: a closed issue's worktree it was asked for may be
-      // unused again (POD-7674). Asked here, after the row is as the failure leaves it.
-      freeAfterSessionGone(this.ports.store, { machineId: command.machineId, cwd: session.cwd })
-    })
+  async followUp(ended: SessionRunEnded): Promise<void> {
+    const { sessionId, body, command, result, failure } = ended
+    const { wish } = body
+    // The resident copy follows the end's columns by the session follower, from the change log
+    // like any other row change (rule 15); nothing here waits for it. An explicit catch-up here
+    // took the session's write turn while a reconnect's work was in flight and held the store.
     const reactions = this.reactions
     if (!reactions) return
-    const failure = succeeded ? undefined : runFailureText(command)
+    if (ended.startFailed) await reactions.startEnded(sessionId)
     if (wish.replace) {
       // The switch's follow-up (a hand-off reads the machine and starts a session): its failure
-      // is logged and does not keep the rest of the settle from running.
+      // is logged and does not keep the rest from running.
       await reactions
         .restartEnded({
           sessionId,
           command,
-          move: wish.move,
+          movedFrom: body.setup?.conversation?.fromAccount,
           result,
           inTurn: command.state === 'failed' && command.reason === SESSION_RUN_IN_TURN,
           oldStopped: result.oldStopped === true,
@@ -887,34 +880,12 @@ export class SessionRun {
           log.warn('the follow-up of a restart failed', { sessionId, err: describeError(error) })
         })
     }
-    await reactions.acknowledgeIfPending(sessionId, failure)
     if (wish.origin === 'queued-message') {
       if (failure !== undefined) await reactions.wakeUnavailable(sessionId, failure)
       else await reactions.woke(sessionId)
     }
     this.ports.broadcastSessions()
     reactions.reconcile(sessionId)
-  }
-
-  /**
-   * THE ROW AFTER A RESTART THAT DID NOT SUCCEED (POD-7759), while it is still the hand-over's
-   * `starting` and no newer run is open. Nothing touched (`in-turn`, a refusal, a cancel before
-   * the stop): `live` again, the old process runs. The old process stopped and no new one held:
-   * `hibernated`, as the old park left it. A new process held: its own `sessionEnded` report ends
-   * the row.
-   */
-  private async settleRestart(
-    session: Session,
-    setup: SessionRunSetup | undefined,
-    result: SessionRunCommandResult,
-  ): Promise<void> {
-    if (setup?.priorStatus !== 'live' || session.status !== 'starting') return
-    if (result.held === true) return
-    if ((await this.openRun(session.sessionId)) !== undefined) return
-    const status = result.oldStopped === true ? 'hibernated' : 'live'
-    await this.ports.repository.write(this.ports.writer, session, (draft) => {
-      draft.status = status
-    })
   }
 
   /** The event a wake with a forced model leaves (`agent.model_forced`, as before). */

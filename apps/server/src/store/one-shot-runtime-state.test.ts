@@ -26,7 +26,7 @@ import {
   testSessionTerms,
   testTurnPosturePort,
 } from '../../../../packages/harness/src/driver/testing/index.js'
-import { SessionRegistry } from '../relay'
+import { SessionRegistry } from '../live/relay'
 import { attachTestClient } from '../test-support/client-transport'
 import { daemonAgentState } from '../test-support/daemon-agent-state'
 import { attachHostDaemon } from '../test-support/host-daemon'
@@ -58,14 +58,12 @@ async function fixture() {
   const clientId = attachTestClient(registry.clientGateway, (frame) => {
     clients.push(frame)
   })
-  const { sessionId } = await registry.modules.sessions.headless.createHeadlessSession(
-    registry.modules.sessions.serverWriter,
-    {
-      agentKind: 'claude-code',
-      cwd: '/fixture',
-      ownerUserId: firstAdminMemberId(),
-    },
-  )
+  const { sessionId } = await registry.live.sessions.createSession({
+    agentKind: 'claude-code',
+    cwd: '/fixture',
+    ownerUserId: firstAdminMemberId(),
+    requestedDriverId: 'headless',
+  })
   const machineId = registry.sessionStore.hostMachine!.id
   await registry.gateway.routeDaemonFrame(machineId, {
     type: 'bind',
@@ -76,7 +74,7 @@ async function fixture() {
     geometry: { cols: 80, rows: 24 },
     driverId: 'headless',
   })
-  await registry.modules.sessions.flushBroadcasts()
+  await registry.live.sessions.flushBroadcasts()
   await registry.clientGateway.routeClientFrame(clientId, {
     type: 'hello',
     caps: ['sync.http.v1'],
@@ -114,7 +112,6 @@ async function fixture() {
         },
       }
     },
-    acknowledge: async () => {},
   }
   const host: HeadlessDriverHost = {
     ...testTurnPosturePort(),
@@ -194,13 +191,13 @@ async function fixture() {
         await registry.gateway.routeDaemonFrame(machineId, frame)
       }
     }
-    await registry.modules.sessions.flushBroadcasts()
+    await registry.live.sessions.flushBroadcasts()
     // The app's socket has every row the log holds now (POD-7769: the feed follows the log).
     await relayFeed(registry).flush()
   }
   const localState = () => handle.state()
   const projectedState = async () =>
-    (await registry.modules.sessions.sessionById(sessionId))?.agentState
+    (await registry.live.sessions.sessionById(sessionId))?.agentState
   const publishedStates = () =>
     clients.flatMap((frame) =>
       frame.type === 'feedDelta'
@@ -308,14 +305,6 @@ describe('one-shot runtime state publication', () => {
     turn.fail(new Error(message))
     await f.forward()
     await f.agree({ phase: 'errored', error: { class: errorClass, retryable, detail: message } })
-    f.registry.modules.sessions.headless.broadcastHeadlessActivity(f.handle.binding.sessionId, {
-      kind: 'turn-end',
-      error: message,
-    })
-    f.registry.modules.sessions.headless.broadcastHeadlessActivity(f.handle.binding.sessionId, {
-      kind: 'partial-text',
-      text: 'late progress',
-    })
     await f.agree({ phase: 'errored' })
     await f.send('retry')
     await f.agree({ phase: 'working' })
@@ -338,9 +327,6 @@ describe('one-shot runtime state publication', () => {
         summary: 'Bash',
         ask: { toolName: 'Bash', detail: '{"command":"true"}' },
       },
-    })
-    f.registry.modules.sessions.headless.broadcastHeadlessActivity(f.handle.binding.sessionId, {
-      kind: 'turn-start',
     })
     await f.agree({ phase: 'needs_user' })
     // A failed answer leaves the live wait intact.

@@ -33,7 +33,7 @@ import { DEVICE_GRADE_PRINCIPAL } from '@podium/sync'
 import { SyncRepository } from '@podium/sync/adapters/sqlite/sync-repository'
 import { describe, expect, it, vi } from 'vitest'
 import type { ControlSend } from './gateway/daemon-ports'
-import { SessionRegistry } from './relay'
+import { SessionRegistry } from './live/relay'
 import { SELF_HOSTED_WORKSPACE_ID } from './self-hosted-workspace'
 import type { SessionStore } from './store'
 import type { PgDriverOptions } from './store/executor/pg-driver'
@@ -110,10 +110,6 @@ async function world(size: number, delta = false): Promise<World> {
   // 20 ms until the session bound, which a test daemon never does, so a counted window caught
   // one read per session at the large size, more the longer the window (POD-7769).
   await attachHostDaemon(reg, answeringRepoScans(reg), { repos: ['/repo'], runSessionRuns: false })
-  // The attach scans the machine's checkouts. Finish that scan here, before the
-  // world's head is read: left to its timeout it wrote a checkout change 10 s
-  // later, inside the delta's window on a slow enough run (POD-7061).
-  await reg.modules.checkouts.rescan(store.hostMachine!.id)
   await quietBackgroundWork(reg)
   const owner = await firstAdminMemberId(store)
   const issues: IssueId[] = []
@@ -127,7 +123,7 @@ async function world(size: number, delta = false): Promise<World> {
       parentBranch: 'main',
     })
     issues.push(created.id)
-    await reg.modules.sessions.createSession({ agentKind: 'codex', cwd: `/other/w${i}` })
+    await reg.live.sessions.createSession({ agentKind: 'codex', cwd: `/other/w${i}` })
   }
   await settle(reg)
   // The registered repository's checkout at every size, written as a
@@ -135,7 +131,7 @@ async function world(size: number, delta = false): Promise<World> {
   // when it runs, which a short setup can finish before. The first download
   // holds every checkout (POD-7085), so the load must not see one at one size
   // and none at the other.
-  await reg.modules.checkouts.registrationsChanged(asMachineId(store.hostMachine!.id))
+  await reg.live.checkouts.registrationsChanged(asMachineId(store.hostMachine!.id))
   await settle(reg)
   // The notice record is part of the current bootstrap, not just an empty
   // builder whose extra query happens to change the pin (POD-6881).
@@ -170,19 +166,23 @@ async function world(size: number, delta = false): Promise<World> {
  */
 function answeringRepoScans(reg: SessionRegistry): ControlSend {
   return (message) => {
-    if (message.type !== 'scanReposRequest') return
+    if (message.type !== 'machineQuery' || message.kind !== 'checkout.scan') return
+    const request = message.request as { roots: string[] }
     void reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, {
-      type: 'scanReposResult',
-      requestId: message.requestId,
-      repositories: message.roots.map((path) => ({ path, kind: 'repository', worktrees: [] })),
-      diagnostics: [],
+      type: 'machineQueryAnswer',
+      id: message.id,
+      ok: true,
+      answer: {
+        repositories: request.roots.map((path) => ({ path, kind: 'repository', worktrees: [] })),
+        diagnostics: [],
+      },
     })
   }
 }
 
 async function settle(reg: SessionRegistry): Promise<void> {
   for (let i = 0; i < 20; i++) await new Promise((resolve) => setImmediate(resolve))
-  await reg.modules.sessions.flushBroadcasts()
+  await reg.live.sessions.flushBroadcasts()
   await new Promise((resolve) => setTimeout(resolve, 20))
   for (let i = 0; i < 20; i++) await new Promise((resolve) => setImmediate(resolve))
 }
@@ -438,12 +438,17 @@ describe('sync worker: pinned statement counts at 5 and 200', { timeout: fixture
   // POD-7682: the session record no longer reads the runtime checkpoint's turn state in either of its two session reads: 79 -> 77.
   // Removing the retired thread, cursor and event collections removes four
   // reads: 77 -> 73. Complete, unique ordinary records are still checked above.
+  // POD-8238 (statement diff against 54adc171f0c, at c67725f614): the shipper's records are
+  // gone (8c9fbeac11: ship orders, holds and delivery receipts, two reads each, and the
+  // stack edges, -7); the quota summary reads the saved readings (+1); one workspace_meta
+  // key read (+1); the draft-time reads become the listed-at reads (0): 73 -> 68.
+  const bootstrapStatements = 68
   it('a bootstrap for the owner', async () => {
-    await expectConstantStatements(bootstrap, 73)
+    await expectConstantStatements(bootstrap, bootstrapStatements)
   })
 
   it('a bootstrap pin is armed', async () => {
-    await expectArmed(bootstrap, 73, plantPerSessionRead)
+    await expectArmed(bootstrap, bootstrapStatements, plantPerSessionRead)
   })
 
   // ROUND TRIPS ON HOSTED POSTGRES [POD-6992, POD-6958 design 2.11]: the worker's read
@@ -453,7 +458,10 @@ describe('sync worker: pinned statement counts at 5 and 200', { timeout: fixture
     // Two sets of five independent session-record reads share pipelines (POD-7030).
     // The four retired-collection reads each cost a trip: 72 -> 68. The two
     // turn state reads POD-7682 removed shared pipelines with the other record reads.
-    await expectConstantRoundTrips(bootstrap, 68, (_w, go) => countWorkerTrips(go))
+    // POD-8045: the session records read no draft time; the session projection reads it: 68 -> 70.
+    // POD-8238: the shipper's seven reads are gone, the saved quota readings and one
+    // workspace_meta key read are one trip each: 70 -> 65.
+    await expectConstantRoundTrips(bootstrap, 65, (_w, go) => countWorkerTrips(go))
   }, 60_000)
 
   const delta = pin(

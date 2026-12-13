@@ -3,50 +3,39 @@
   "note": "Golden wire fixtures (POD-360). Generated — regenerate with `bun run fixtures:wire:update`. `wire` is what a peer sends; `parseAdded` is what the schema defaults in; `parseChanged` must stay empty (parse is value-transparent); `encoded` pins the serialized bytes.",
   "cases": [
     {
-      "schema": "MachineUninstallRequestMessage",
+      "schema": "MachineUninstallCommandBody",
       "variant": "minimal",
-      "wire": {
-        "type": "machineUninstallRequest",
-        "requestId": "requestId"
-      },
+      "wire": {},
       "parseAdded": {},
       "parseChanged": {},
       "parseDropped": {},
-      "encoded": "{\"type\":\"machineUninstallRequest\",\"requestId\":\"requestId\"}"
+      "encoded": "{}"
     },
     {
-      "schema": "MachineUninstallRequestMessage",
+      "schema": "MachineUninstallCommandBody",
       "variant": "full",
       "wire": {
-        "type": "machineUninstallRequest",
-        "requestId": "requestId",
         "force": true
       },
       "parseAdded": {},
       "parseChanged": {},
       "parseDropped": {},
-      "encoded": "{\"type\":\"machineUninstallRequest\",\"requestId\":\"requestId\",\"force\":true}"
+      "encoded": "{\"force\":true}"
     },
     {
-      "schema": "MachineUninstallResultMessage",
+      "schema": "MachineUninstallCommandResult",
       "variant": "minimal",
-      "wire": {
-        "type": "machineUninstallResult",
-        "requestId": "requestId",
-        "ok": true
-      },
+      "wire": {},
       "parseAdded": {},
       "parseChanged": {},
       "parseDropped": {},
-      "encoded": "{\"type\":\"machineUninstallResult\",\"requestId\":\"requestId\",\"ok\":true}"
+      "encoded": "{}"
     },
     {
-      "schema": "MachineUninstallResultMessage",
+      "schema": "MachineUninstallCommandResult",
       "variant": "full",
       "wire": {
-        "type": "machineUninstallResult",
-        "requestId": "requestId",
-        "ok": true,
+        "scheduled": true,
         "outcomes": [
           {
             "harness": "outcomes[0].harness",
@@ -61,7 +50,7 @@
       "parseAdded": {},
       "parseChanged": {},
       "parseDropped": {},
-      "encoded": "{\"type\":\"machineUninstallResult\",\"requestId\":\"requestId\",\"ok\":true,\"outcomes\":[{\"harness\":\"outcomes[0].harness\",\"file\":\"outcomes[0].file\",\"status\":\"restored\",\"reason\":\"outcomes[0].reason\"}],\"removesState\":true,\"error\":\"error\"}"
+      "encoded": "{\"scheduled\":true,\"outcomes\":[{\"harness\":\"outcomes[0].harness\",\"file\":\"outcomes[0].file\",\"status\":\"restored\",\"reason\":\"outcomes[0].reason\"}],\"removesState\":true,\"error\":\"error\"}"
     },
     {
       "schema": "UninstallEditOutcome",

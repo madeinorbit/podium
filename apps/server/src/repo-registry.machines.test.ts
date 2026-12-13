@@ -5,8 +5,7 @@ import { asMachineId, firstAdminMemberId } from '@podium/model'
  */
 import type { ControlMessage } from '@podium/protocol/daemon'
 import { describe, expect, it, vi } from 'vitest'
-import { SessionRegistry } from './relay'
-import { RepoRegistry } from './repo-registry'
+import { SessionRegistry } from './live/relay'
 import { attachDaemonWithInventory, fixtureInventory } from './test-support/daemon-inventory'
 import { openTestStore } from './test-support/open-test-store'
 
@@ -29,8 +28,14 @@ async function regWithTwoDaemons() {
     assignment: { server: false, agentExecution: true },
   })
   const reg = await SessionRegistry.create(store, undefined, { instanceId: 'default' })
-  const repos = new RepoRegistry(reg, store)
-  vi.spyOn(reg.modules.rpc, 'scanRepos').mockResolvedValue({ repositories: [], diagnostics: [] })
+  const repos = reg.services.repos
+  const actualQueryAsk = reg.live.machineQueries.ask.bind(reg.live.machineQueries)
+  vi.spyOn(reg.live.machineQueries, 'ask').mockImplementation(
+    async (kind, machineId, request, options) =>
+      kind.kind === 'checkout.scan'
+        ? { repositories: [], diagnostics: [] }
+        : await actualQueryAsk(kind, machineId, request, options),
+  )
   const m1Out: ControlMessage[] = []
   const m2Out: ControlMessage[] = []
   await reg.gateway.attachDaemon('m1', (msg) => m1Out.push(msg))

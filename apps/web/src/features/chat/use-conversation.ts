@@ -37,7 +37,6 @@ import {
 
 export interface ConversationMountOptions {
   active?: boolean
-  initialTurnRunning?: boolean
   initialPendingText?: string
   onInitialPendingSettled?: () => void
   deferInitialTranscript?: boolean
@@ -108,7 +107,7 @@ export class WebConversation extends ConversationService {
     return !!reader && !!held && reader.records(this.sessionId).pending === 0
   }
   @lazy override get canInterrupt(): boolean {
-    return this.session?.headless === true ? false : nativeSessionCanInterrupt(this.session?.status)
+    return nativeSessionCanInterrupt(this.session?.status)
   }
   @lazy override get latestOperatorPrompt(): string | null {
     const prompt = this.lastSubmittedPrompt ?? this.transcript.latestOperatorPrompt
@@ -137,24 +136,21 @@ export function createWebConversation(
   const readRecords = () =>
     loaded(omitGone(pool.row('chatContextReader', 'reader')))?.records(sessionId).records ?? []
   const readHeld = () => loaded(omitGone(pool.row('chatHeld', sessionId)))?.sends ?? []
-  const headless = readSession()?.headless === true
   const attachmentHistoryReads = new Set<string>()
   let conversation: WebConversation
-  const held: ConversationPendingTurn[] = headless
-    ? []
-    : readHeld().map((send, index) => ({
-        id: `outbox-${index}-${send.mutationId}`,
-        deliveryId: send.mutationId,
-        text: send.text,
-        wire: send.text,
-        at: send.queuedAt,
-        state: send.state,
-        kind: 'message',
-        ...(send.attachments ? { attachments: send.attachments } : {}),
-        ...(send.failure
-          ? { error: send.failure.message, ...(send.failure.retryable ? {} : { retryable: false }) }
-          : {}),
-      }))
+  const held: ConversationPendingTurn[] = readHeld().map((send, index) => ({
+    id: `outbox-${index}-${send.mutationId}`,
+    deliveryId: send.mutationId,
+    text: send.text,
+    wire: send.text,
+    at: send.queuedAt,
+    state: send.state,
+    kind: 'message',
+    ...(send.attachments ? { attachments: send.attachments } : {}),
+    ...(send.failure
+      ? { error: send.failure.message, ...(send.failure.retryable ? {} : { retryable: false }) }
+      : {}),
+  }))
   const initialPending = mount.initialPendingText
     ? [
         {
@@ -165,7 +161,7 @@ export function createWebConversation(
           at: Date.now(),
           state: 'sent' as const,
           kind: 'message' as const,
-          reconcile: headless ? ('next-user-item' as const) : ('initial-prompt' as const),
+          reconcile: 'initial-prompt' as const,
         },
         ...held,
       ]
@@ -178,8 +174,6 @@ export function createWebConversation(
         set: (id, text) => pool.sessionObject(id).setMessageDraft(text),
       },
       ...(typeof hub.on === 'function' ? { hub } : {}),
-      headless,
-      initialTurnRunning: mount.initialTurnRunning,
       readSession,
       ...(typeof hub.connectionHealth === 'function' && typeof hub.on === 'function'
         ? { connection: hubConnection(hub) }
@@ -189,7 +183,7 @@ export function createWebConversation(
         pageLimit: PAGE_LIMIT,
         retainHistory: () => conversation?.retainHistory ?? false,
         retainFrom: () => conversation?.retainFrom,
-        // Every conversation folds context blocks (POD-7777), headless or not.
+        // Every conversation folds context blocks (POD-7777).
         collapseMachineContext: true,
         visible: () => typeof document === 'undefined' || document.visibilityState !== 'hidden',
         source: {
@@ -237,37 +231,32 @@ export function createWebConversation(
       },
       onTranscriptChange: (change) => conversation?.changed(change),
       sends: {
-        ...(headless
-          ? { reconcile: 'next-user-item' as const }
-          : {
-              records: {
-                getSnapshot: () => conversation?.records ?? readRecords(),
-                subscribe: (listener) =>
-                  reaction(() => conversation.records.map((record) => record.row), listener, {
-                    equals: compareShallow,
-                  }),
-              },
-              outbox: {
-                held: () => conversation?.heldSends ?? readHeld(),
-                subscribe: (listener) => reaction(() => conversation.heldSends, listener),
-              },
-              messageRecords: {
-                read: (id) => here(pool.model('messageRecord', id)),
-                ingest: (records) =>
-                  ingestMessageRecords(pool, records, (id) =>
-                    currentMessageRecord(pool, replica, id),
-                  ),
-              },
-              lookupRecords: (ids) =>
-                trpc.messages.records.query({ ids: [...ids] }).then((answer) => answer.records),
-              retract: (id) =>
-                trpc.messages.cancel.mutate({ id }).then((message) => message.deliveryStatus),
-              discard: (id) => chatSends.discardChat(asMutationId(id)),
-              dismissNotice: (id) =>
-                trpc.messages.dismissNotice.mutate({ id }).then(() => undefined),
-            }),
+        ...{
+          records: {
+            getSnapshot: () => conversation?.records ?? readRecords(),
+            subscribe: (listener) =>
+              reaction(() => conversation.records.map((record) => record.row), listener, {
+                equals: compareShallow,
+              }),
+          },
+          outbox: {
+            held: () => conversation?.heldSends ?? readHeld(),
+            subscribe: (listener) => reaction(() => conversation.heldSends, listener),
+          },
+          messageRecords: {
+            read: (id) => here(pool.model('messageRecord', id)),
+            ingest: (records) =>
+              ingestMessageRecords(pool, records, (id) => currentMessageRecord(pool, replica, id)),
+          },
+          lookupRecords: (ids) =>
+            trpc.messages.records.query({ ids: [...ids] }).then((answer) => answer.records),
+          retract: (id) =>
+            trpc.messages.cancel.mutate({ id }).then((message) => message.deliveryStatus),
+          discard: (id) => chatSends.discardChat(asMutationId(id)),
+          dismissNotice: (id) => trpc.messages.dismissNotice.mutate({ id }).then(() => undefined),
+        },
         initialPending,
-        initialJustSent: mount.initialPendingText !== undefined && !headless,
+        initialJustSent: mount.initialPendingText !== undefined,
         createDeliveryId: () => `msg_${randomUUID()}`,
         optimisticSendCeilingMs: OPTIMISTIC_SEND_CEILING_MS,
         optimisticDismissOffer: false,
@@ -287,8 +276,6 @@ export function createWebConversation(
           if (!conversation.ready) throw new Error('Conversation context is loading.')
           const composer = composerState({
             session: conversation.session,
-            headless,
-            turnRunning: conversation.turnRunning,
             compact: mount.compact ?? false,
           })
           const route = chatSendRoute({

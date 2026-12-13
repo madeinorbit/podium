@@ -12,13 +12,6 @@ shipped in #129. Subscriptions persist, the steward dispatcher matches them agai
 event log every 15s, and all six events the composer offers are genuinely emitted. But
 it carries two defects:
 
-1. **The "Notify" switch is a no-op.** Its label promises "Send an external notification
-   (e.g. Telegram)". `deliverSubscription` (`steward.ts:348`) appends a `steward.notify`
-   row to the event log and stops there. Nothing reads that kind — the only reference
-   outside the emitter is its own unit test. Meanwhile a working ntfy/Telegram notifier
-   already exists (`modules/notify/service.ts`), driven off raw session phase
-   transitions, completely disjoint from subscriptions. A subscription with
-   `notify: true` reaches your phone never, and the row it writes is pruned in 14 days.
 2. **The steward ships dark.** `settings.steward.enabled` defaults to `false`
    (`packages/runtime/src/settings.ts:252`, "Ships dark — default off") and `tick()`
    returns immediately when it is off (`steward.ts:223`). On a fresh install the entire

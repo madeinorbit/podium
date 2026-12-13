@@ -88,6 +88,35 @@ function isSerializedError(value: unknown): value is SerializedError {
 }
 
 /** Flatten anything that was thrown. Never throws itself. */
+const SHOWN_SCHEMA_ISSUES = 3
+
+/**
+ * A schema error's message (POD-8679). A ZodError's `message`
+ * is a getter that formats EVERY issue, one per failing element of the parsed
+ * value: for a hostile 1 MiB frame that was 104 MB of text, 1.3 s and 490 MB just
+ * to log it. A schema error is named by its issue count and first few issues, and
+ * its `message` is never read. Recognized by shape, so this package needs no zod.
+ */
+function schemaIssues(value: Error): unknown[] | undefined {
+  const issues: unknown = (value as { issues?: unknown }).issues
+  return value.name === 'ZodError' && Array.isArray(issues) ? issues : undefined
+}
+
+function describeSchemaIssues(issues: unknown[]): string {
+  const shown = issues.slice(0, SHOWN_SCHEMA_ISSUES).map((issue) => {
+    const { code, path, message } = (issue ?? {}) as {
+      code?: unknown
+      path?: unknown
+      message?: unknown
+    }
+    const at = Array.isArray(path) ? path.slice(0, 8).map(String).join('.') : ''
+    const text = typeof message === 'string' ? message.slice(0, 200) : ''
+    return `${String(code)} at ${at || '(root)'}${text ? `: ${text}` : ''}`
+  })
+  const more = issues.length - shown.length
+  return `${issues.length} schema issue(s): ${shown.join('; ')}${more > 0 ? `; +${more} more` : ''}`
+}
+
 export function serializeError(value: unknown, depth = 0): SerializedError {
   if (!(value instanceof Error)) {
     if (isSerializedError(value)) {
@@ -103,8 +132,14 @@ export function serializeError(value: unknown, depth = 0): SerializedError {
     }
     return { name: 'NonError', message: safeString(value) }
   }
-  const serialized: SerializedError = { name: value.name, message: value.message }
-  if (typeof value.stack === 'string') serialized.stack = value.stack
+  const issues = schemaIssues(value)
+  const serialized: SerializedError = {
+    name: value.name,
+    message: issues === undefined ? value.message : describeSchemaIssues(issues),
+  }
+  // A schema error's stack is skipped too: an engine that renders the header lazily
+  // reads `message` to do it, and the stack only names the parse call.
+  if (issues === undefined && typeof value.stack === 'string') serialized.stack = value.stack
   const cause: unknown = (value as { cause?: unknown }).cause
   // Depth-bounded rather than cycle-tracked: a self-referential cause is the
   // common shape and both are stopped by the same bound.

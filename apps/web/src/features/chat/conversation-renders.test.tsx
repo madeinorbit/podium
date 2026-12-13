@@ -98,7 +98,6 @@ function fixture() {
   owners.push({ conversation, drafts })
   const chat = {
     conversation,
-    headless: false,
     get pending() {
       return conversation.sends.bubbles
     },

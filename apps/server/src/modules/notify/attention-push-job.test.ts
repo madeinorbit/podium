@@ -7,6 +7,7 @@ import { memberFacts } from '../../store/fixtures/test-support'
 import { seedAgentSessions } from '../../test-support/agent-session-rows'
 import { crashBetweenEffectAndFinish, runJobNow } from '../../test-support/jobs'
 import { openTestStore } from '../../test-support/open-test-store'
+import { seedSessionRow } from '../../test-support/session-row-seed'
 import { countStatements } from '../../test-support/statement-count'
 import { createJobKinds, type JobKinds } from '../jobs/kinds'
 import { JobRunner } from '../jobs/runner'
@@ -17,9 +18,6 @@ let store: SessionStore
 let kinds: JobKinds
 const id = asSessionId('attention-session')
 const ntfy = vi.fn(async () => {})
-const telegram = vi.fn(
-  async (_input: { ownerUserId: string; text: string; sessionId?: string }) => {},
-)
 const at = '2026-12-01T10:00:00.000Z'
 const state = (phase: AgentRuntimeState['phase']): AgentRuntimeState => ({
   phase,
@@ -31,7 +29,7 @@ const target = () => ({ kind: ATTENTION_PUSH.kind, key: id, workspace: store.wor
 async function change(next: AgentRuntimeState, schedule = true) {
   await store.transact(async () => {
     const row = (await store.sessions.getSession(id))!
-    await store.sessions.upsertSession(fixtureWriteScope(), {
+    await seedSessionRow(store, fixtureWriteScope(), {
       ...row,
       status: 'live',
       agentState: next,
@@ -54,34 +52,16 @@ beforeEach(async () => {
       notifications: {
         ...settings.notifications,
         ntfyTopic: 'owner-topic',
-        telegramChatId: 'legacy-chat',
       },
     },
     at,
   )
-  await store.secrets.set('notifications.telegramBotToken', 'bot-token', at)
-  await store.telegramBindings.upsert({
-    chatId: 'owner-chat',
-    userId: owner,
-    boundAt: at,
-    boundBy: { actor: { kind: 'user', id: owner }, onBehalfOf: owner },
-  })
   ntfy.mockClear()
-  telegram.mockClear()
   kinds = createJobKinds()
   // A short hold makes the real database-clock crash test quick.
-  const production = defineAttentionPushJob(
-    createJobKinds(),
-    {
-      ntfy,
-      telegram: async () => {
-        throw new Error('member notices never use the settings blob’s Telegram chat')
-      },
-    },
-    async (_store, input) => {
-      await telegram(input)
-    },
-  )
+  const production = defineAttentionPushJob(createJobKinds(), {
+    ntfy,
+  })
   kinds.define({ ...production, holdMs: 300 })
 })
 afterEach(async () => {
@@ -111,10 +91,6 @@ describe('attention push jobs', () => {
       'owner-topic',
       expect.objectContaining({ title: `${id} hit an error` }),
     )
-    expect(telegram).toHaveBeenCalledTimes(1)
-    expect(telegram).toHaveBeenCalledWith(
-      expect.objectContaining({ ownerUserId: firstAdminMemberId(), sessionId: id }),
-    )
   })
 
   it('drops a state that was undone before the worker runs', async () => {
@@ -122,7 +98,6 @@ describe('attention push jobs', () => {
     await change(state('working'))
     await runJobNow(store.database, kinds, target())
     expect(ntfy).not.toHaveBeenCalled()
-    expect(telegram).not.toHaveBeenCalled()
   })
 
   it('suppresses while visible; the next counted change sends after hiding or expiry', async () => {
@@ -156,17 +131,15 @@ describe('attention push jobs', () => {
     await change(state('working'))
     await change(state('needs_user'))
     const row = (await store.sessions.getSession(id))!
-    await store.sessions.upsertSession(fixtureWriteScope(), { ...row, agentStateLive: false })
+    await seedSessionRow(store, fixtureWriteScope(), { ...row, agentStateLive: false })
     await runJobNow(store.database, kinds, target())
     expect(ntfy).toHaveBeenCalledTimes(1)
   })
 
-  it('ignores a mismatched job recipient and never falls back from an unbound Telegram route', async () => {
+  it('ignores a mismatched job recipient', async () => {
     await change(state('needs_user'))
-    await store.telegramBindings.removeForUser(firstAdminMemberId())
     await runJobNow(store.database, kinds, target())
     expect(ntfy).toHaveBeenCalledTimes(1)
-    expect(telegram).not.toHaveBeenCalled()
     await change(state('errored'), false)
     const nextOwner = asUserId('other-member')
     await memberFacts(store).create(
@@ -195,37 +168,6 @@ describe('attention push jobs', () => {
     expect(ntfy).toHaveBeenCalledTimes(1)
   })
 
-  it('the worker sends Telegram to the current member binding instead of the legacy chat', async () => {
-    const fetch = vi
-      .fn()
-      .mockResolvedValue({ ok: true, status: 200, json: async () => ({ ok: true }) })
-    vi.stubGlobal('fetch', fetch)
-    const workers = createJobKinds()
-    defineAttentionPushJob(workers, {
-      ntfy,
-      telegram: async () => {
-        throw new Error('member Telegram must resolve its binding')
-      },
-    })
-    await change(state('needs_user'))
-    await runJobNow(store.database, workers, target())
-    expect(fetch).toHaveBeenCalledOnce()
-    expect(fetch).toHaveBeenCalledWith(
-      'https://api.telegram.org/botbot-token/sendMessage',
-      expect.objectContaining({
-        method: 'POST',
-        signal: expect.any(AbortSignal),
-        body: JSON.stringify({
-          chat_id: 'owner-chat',
-          text: `${id} needs you\n\nWaiting for permission.`,
-        }),
-      }),
-    )
-    expect(
-      await store.database.jobs.get(store.workspaceId, ATTENTION_PUSH.kind, id),
-    ).toBeUndefined()
-  })
-
   it('rolls scheduling back with the state change', async () => {
     await expect(
       store.transact(async () => {
@@ -242,7 +184,6 @@ describe('attention push jobs', () => {
     await change(state('needs_user'))
     await crashBetweenEffectAndFinish(store.database, kinds, target())
     expect(ntfy).toHaveBeenCalledTimes(2)
-    expect(telegram).toHaveBeenCalledTimes(2)
     const runner = new JobRunner({
       database: store.database,
       kinds,

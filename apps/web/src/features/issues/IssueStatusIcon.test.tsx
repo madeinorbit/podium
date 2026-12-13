@@ -33,9 +33,7 @@ describe('StageGlyph', () => {
     expect(rule).not.toContain('rgb(245 158 11)')
   })
 
-  it('keeps transcript shipping and availability states visibly distinct', () => {
-    expect(styles).toContain('a.ref-link--issue[data-issue-status="shipping"] {')
-    expect(styles).toContain('--ref-status-color: rgb(139 92 246)')
+  it('styles transcript availability states', () => {
     expect(styles).toContain('a.ref-link--issue[data-issue-availability="archived"] {')
     expect(styles).toContain('a.ref-link--issue[data-issue-availability="deleted"] {')
     expect(styles).toContain('a.ref-link--issue[data-issue-availability="unavailable"] {')

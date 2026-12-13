@@ -1,4 +1,10 @@
-import type { HeadlessOverlay, TurnPreview } from '@podium/client-core/conversation'
+import {
+  type ConversationRetract,
+  retractLine,
+  sentToMachineLine,
+  type TurnPreview,
+  waitingReasonLine,
+} from '@podium/client-core/conversation'
 import type { SessionView } from '@podium/client-core/session-values'
 import { dayMarksByPosition } from '@podium/client-core/transcript-time'
 import type {
@@ -220,9 +226,28 @@ export function queuedDeliveryLabel(
 }
 
 /** What a bubble says about a retract of it (POD-4776): asked and on its way
- *  to the agent's machine, or answered too late — typing had started. */
-export function retractCaption(retract: 'requested' | 'too-late'): string {
-  return retract === 'requested' ? 'retracting…' : 'too late to retract — already typed'
+ *  to the agent's machine, waiting for that machine, answered too late — typing
+ *  had started — or ended with no answer (POD-8292). */
+export function retractCaption(
+  retract: ConversationRetract,
+  session: SessionView | SessionModel | undefined,
+): string {
+  return retractLine(retract, session?.machineName)
+}
+
+/** What a waiting bubble says (POD-8292): why the server cannot hand it on yet,
+ *  when it knows, else where the session stands. */
+export function waitingCaption(
+  p: Pick<PendingItem, 'record' | 'queuePosition' | 'waitingReason'>,
+  session: SessionView | SessionModel | undefined,
+  resumeTimedOut: boolean,
+): string {
+  if (p.waitingReason && !queueIsBlocked(session)) {
+    return `pending · ${waitingReasonLine(p.waitingReason, session?.machineName)}${queuePositionSuffix(p.queuePosition)}`
+  }
+  return p.record || queueIsBlocked(session)
+    ? queuedDeliveryLabel(session, p.queuePosition, resumeTimedOut)
+    : `pending${queuePositionSuffix(p.queuePosition)}`
 }
 
 /** What a bubble says when the agent program has the message but its history
@@ -374,7 +399,9 @@ export const PendingBubbles = observer(function PendingBubbles({
     the feed is already the "this is happening" signal, and a second
     one under the card would be the same fact twice, competing with
     it. Only the states the tail cannot express get a caption —
-    waiting behind another turn, not arriving, and not knowing.
+    waiting behind another turn, not arriving, and not knowing; and,
+    since delivery is a machine command, which machine holds it
+    (POD-8292).
 
     The word is PENDING, not "queued" — one noun for every
     not-yet-delivered bubble, whatever parked it (a hibernated
@@ -387,13 +414,14 @@ export const PendingBubbles = observer(function PendingBubbles({
                 p.state !== 'unknown' &&
                 (waiting ||
                   p.state === 'accepted' ||
+                  p.atMachine ||
                   p.retractable ||
                   p.retract ||
                   p.retractError) ? (
                 <div className="msg-foot" data-side="right">
                   {p.retract ? (
                     <span className="transcript-delivery" data-testid="retract-state">
-                      {retractCaption(p.retract)}
+                      {retractCaption(p.retract, session)}
                     </span>
                   ) : p.state === 'accepted' ? (
                     // The agent program has it, its history not yet (POD-4885):
@@ -401,11 +429,15 @@ export const PendingBubbles = observer(function PendingBubbles({
                     <span className="transcript-delivery" data-testid="delivery-accepted">
                       {ACCEPTED_CAPTION}
                     </span>
+                  ) : p.atMachine ? (
+                    // Its session's machine holds it (POD-8292): the hop the
+                    // breath at the tail cannot name.
+                    <span className="transcript-delivery" data-testid="delivery-at-machine">
+                      {sentToMachineLine(session?.machineName)}
+                    </span>
                   ) : waiting ? (
                     <span className="transcript-delivery">
-                      {p.record || queueIsBlocked(session)
-                        ? queuedDeliveryLabel(session, p.queuePosition, resumeTimedOut)
-                        : `pending${queuePositionSuffix(p.queuePosition)}`}
+                      {waitingCaption(p, session, resumeTimedOut)}
                     </span>
                   ) : null}
                   {p.retractError && (
@@ -424,7 +456,7 @@ export const PendingBubbles = observer(function PendingBubbles({
                   </span>
                   {p.retract && (
                     <span className="transcript-delivery" data-testid="retract-state">
-                      {retractCaption(p.retract)}
+                      {retractCaption(p.retract, session)}
                     </span>
                   )}
                   {p.retractable && <RetractButton onRetract={() => void onRetractQueued(p.id)} />}
@@ -496,8 +528,8 @@ export const PendingBubbles = observer(function PendingBubbles({
 
 /**
  * THE FEED (POD-405) — the scrollable transcript body and everything that rides
- * below it: the optimistic bubbles, the restored queued rows, the headless
- * streaming overlay and the working indicator.
+ * below it: the optimistic bubbles, the restored queued rows, turn previews
+ * and the working indicator.
  *
  * Every decision it renders arrives already made. `phase` says whether to show
  * the loader, the empty copy or rows; `rows` is the derived render window
@@ -560,7 +592,6 @@ export interface TranscriptFeedProps {
   onDiscardPending?: (id: string) => Promise<void>
   /** "Send again": the text back in the composer, as a NEW message. */
   onSendAgain?: (id: string) => Promise<void>
-  overlay?: HeadlessOverlay | null
   /** The in-progress half of the open turn (POD-2293) — assistant text still
    *  being written and tool calls still running, for driver-backed sessions.
    *  Null for every session that produces no fragments, which is what keeps a
@@ -633,7 +664,6 @@ export const TranscriptFeed = observer(function TranscriptFeed(
     onRetryPending,
     onDiscardPending,
     onSendAgain,
-    overlay = null,
     turnPreview = null,
     activity = null,
     offlineMachineName,
@@ -906,43 +936,15 @@ export const TranscriptFeed = observer(function TranscriptFeed(
                       items: fullPreview.items.filter((item) => item.kind === 'text'),
                     }
                   : fullPreview
-              const overlay = props.chat?.view.headless ? props.chat.view.overlay : props.overlay
-              const previewHasText =
-                turnPreview?.items.some((item) => item.kind === 'text') === true
-              const lastRow =
-                props.chat?.view?.presentation.tailRow(rows[rows.length - 1]?.row) ??
-                rows[rows.length - 1]?.row
               return (
                 <>
-                  {/* Headless streaming overlay: the in-progress assistant text (or the
-          driver's status label) below the last transcript row. Replaced by
-          the real item when it lands via the transcript tail; cleared on
-          turn-end. Native sessions never emit these frames. */}
-
-                  {/* The text carries a caret while it is still being written (POD-423):
-          the overlay exists only mid-turn, so its presence IS the signal, and
-          it goes away when the finished item takes over. */}
-                  {overlay?.text !== undefined && !previewHasText && (
-                    <div
-                      className={cn(
-                        'transcript-row transcript-process-row',
-                        !lastRow || !isProcessRow(lastRow) ? 'transcript-process-start' : undefined,
-                      )}
-                      data-headless-overlay
-                    >
-                      <div className="transcript-rail transcript-rail--none" aria-hidden="true" />
-                      <div className="transcript-body">
-                        <StreamingMarkdown text={overlay.text} />
-                      </div>
-                    </div>
-                  )}
                   {/* THE IN-PROGRESS TURN (POD-2293), in the position its durable items will
           occupy. Each row disappears when the item carrying its identity lands
           on the transcript plane — the server retires it there, so a row still
           drawn here is one the transcript genuinely does not have yet.
 
           Deliberately LIGHTER than the blocks below it: assistant text renders
-          through the same StreamingMarkdown the headless overlay uses, and a
+          through StreamingMarkdown, and a
           running tool is one muted line rather than a ToolBlock. A preview row
           that looked identical to a finished one would be claiming a result it
           does not have. */}
@@ -1000,8 +1002,8 @@ export const TranscriptFeed = observer(function TranscriptFeed(
             />
           )}
           {props.outcome && <IssueOutcomeCard outcome={props.outcome} />}
-          {/* Where the transcript ENDS: the single live-status owner. Tool rows and
-          headless status frames can refine its wording but never replace it.
+          {/* Where the transcript ENDS: the single live-status owner. Tool rows
+          can refine its wording but never replace it.
 
           THE SLOT STANDS WHETHER OR NOT A TAIL IS DUE (POD-1290 follow-up).
           The tail remounts on every phase change (key={kind}, the morph) and

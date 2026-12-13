@@ -11,6 +11,12 @@
  * boundary.)
  */
 
+import type { AcceptedDriverId } from '@podium/harness'
+import type {
+  TerminalHarnessProfile,
+  TerminalRuntime,
+  TerminalTransport,
+} from '@podium/harness/driver/host'
 import {
   type AgentRuntimeDriverSource,
   type AgentSessionHandle,
@@ -18,26 +24,17 @@ import {
   type DriverCapabilities,
   type DriverId,
   EngineBindUnrecoverable,
+  HEADLESS_DRIVER_ID,
+  type HeadlessRuntime,
   type MachineAgentRuntime,
   type RuntimeDriver,
+  type ServerFamilyRuntime,
   type SessionBinding,
   type SessionSpec,
 } from '@podium/harness/driver/host'
-import type { AcceptedDriverId } from '@podium/harness'
 import type { AgentKind, ResumeRef, SessionId } from '@podium/model'
 import type { DaemonMessage, RuntimeWatchLevel } from '@podium/protocol/daemon'
-import {
-  HEADLESS_DRIVER_ID,
-  type HeadlessRuntime,
-  type HostedTurnIdentity,
-  type ServerFamilyRuntime,
-} from '@podium/harness/driver/host'
 import { type DriverResolution, resolveRuntimeDriver, terminalProfileFor } from './registry'
-import type {
-  TerminalHarnessProfile,
-  TerminalRuntime,
-  TerminalTransport,
-} from '@podium/harness/driver/host'
 import { createRuntimeWatchLifecycle } from './watch'
 
 export interface JournalledServerProcess {
@@ -138,13 +135,6 @@ export interface DaemonMachineRuntime extends MachineAgentRuntime {
   /** Drop any watch held for a session whose handle is gone or replaced. */
   forgetWatch(sessionId: SessionId): void
   journalledServerProcess(sessionId: SessionId): JournalledServerProcess | undefined
-  /**
-   * The server durably committed a headless turn's result: release the host
-   * that kept it (POD-4614). Rejects on an identity mismatch and releases
-   * nothing. Rides the legacy `headlessTurnAck` frame until the relay grows
-   * an ack verb.
-   */
-  acknowledgeHeadlessTurn(identity: HostedTurnIdentity): Promise<void>
   dispose(): void
 }
 
@@ -167,7 +157,6 @@ export function createDaemonMachineRuntime(input: {
     }
     return found
   }
-
 
   const terminalProfileOrRefuse = (harness: string): TerminalHarnessProfile => {
     const profile = terminalProfileFor(harness as AgentKind)
@@ -192,7 +181,12 @@ export function createDaemonMachineRuntime(input: {
       return input.terminal.createWithId(sessionId, spec, terminalProfileOrRefuse(spec.harness))
     },
     resumeWithId(sessionId, ref, spec) {
-      return input.terminal.createWithId(sessionId, spec, terminalProfileOrRefuse(spec.harness), ref)
+      return input.terminal.createWithId(
+        sessionId,
+        spec,
+        terminalProfileOrRefuse(spec.harness),
+        ref,
+      )
     },
     adopt(binding) {
       const profile = terminalProfileFor(binding.harness as AgentKind)
@@ -253,7 +247,7 @@ export function createDaemonMachineRuntime(input: {
    * WS relay with no dedicated create/resume/adopt verb. Once established the
    * handle answers every relay verb (`handleFor`), capabilities resolve
    * (`driverFor`), and a surviving binding re-adopts (`adopt`). The legacy
-   * `headlessTurnRequest` frame is refused (control/registry.ts).
+   * Headless turns use the runtime relay.
    */
   const headlessSource: AgentRuntimeDriverSource = {
     driverFor(harness: string, driver: DriverId): RuntimeDriver | undefined {
@@ -332,7 +326,8 @@ export function createDaemonMachineRuntime(input: {
     ...runtime,
     capabilitiesFor,
     observe(message) {
-      const ownsReceipt = message.type === 'sessionResumeRef' && input.terminal.has(message.sessionId)
+      const ownsReceipt =
+        message.type === 'sessionResumeRef' && input.terminal.has(message.sessionId)
       input.terminal.observe(message)
       return ownsReceipt
     },
@@ -444,7 +439,6 @@ export function createDaemonMachineRuntime(input: {
       }
       return undefined
     },
-    acknowledgeHeadlessTurn: (identity) => input.headless.acknowledge(identity),
     journalledServerProcess(sessionId) {
       const matches = journalled(sessionId)
       if (matches.length > 1)

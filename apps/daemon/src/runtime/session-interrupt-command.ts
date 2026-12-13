@@ -16,6 +16,10 @@
  * A stop that names no turn is for the turn running when it is asked: that turn is the one
  * waited for, so a queued send that starts the next turn does not hold the wait open.
  *
+ * A SHELL has no turn and no driver (POD-8016): its stop is its abort key typed into its
+ * terminal, which this daemon holds. Typed, the command succeeded (`stopped`); a shell with no
+ * terminal here is `refused`. Nothing is waited for.
+ *
  * AFTER A DAEMON RESTART the command runs again (`onRestart: repeat`). Asking again is harmless
  * because the turn is named: a named turn that ended meanwhile is `stopped` (the earlier run
  * asked for it), and no stop is sent to a later turn.
@@ -45,6 +49,11 @@ export interface SessionInterruptCommandDeps {
   state(sessionId: SessionId): AgentRuntimeState | undefined
   /** Hear every change of a stored agent state. Returns the unsubscribe. */
   onStateChange(listener: (sessionId: SessionId, state: AgentRuntimeState) => void): () => void
+  /**
+   * A shell's stop: type its abort key into its terminal. `typed`, or `no-terminal` when this
+   * daemon holds none for it; `undefined` for a session that is not a shell.
+   */
+  shellAbort(sessionId: SessionId): Promise<'typed' | 'no-terminal' | undefined>
   processCheckMs?: number
 }
 
@@ -84,6 +93,9 @@ export function sessionInterruptCommand(
     context: CommandRunContext,
   ): Promise<CommandRunOutcome> => {
     const sessionId = asSessionId(body.sessionId)
+    const shell = await deps.shellAbort(sessionId)
+    if (shell === 'typed') return STOPPED
+    if (shell === 'no-terminal') return refused('not_running')
     const before = deps.state(sessionId)
     if (body.turn !== undefined && turnEnded(before, body.turn)) {
       // Over: nothing is sent. A repeat after a restart asked for it before the restart.

@@ -19,6 +19,7 @@ import {
   type UserId,
 } from '@podium/model'
 import type { ControlMessage } from '@podium/protocol/daemon'
+import { sql } from 'drizzle-orm'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { type CommandPrincipal, userCommandPrincipal } from '../../command-principal'
 import { currentPlainCommand } from '../../plain-command-scope'
@@ -26,9 +27,9 @@ import { SELF_HOSTED_WORKSPACE_ID } from '../../self-hosted-workspace'
 import type { AutomationRow, AutomationRunRow } from '../../store/automations'
 import { permissiveFixturePrincipalAsync } from '../../test-support/capabilities'
 import { seedRows } from '../../test-support/seed-rows'
+import { storeSql } from '../../test-support/store-sql'
 import { disposeOracles, makeOracle, type Oracle } from '../sessions/oracle-support'
 import { workflowRelayWrite } from '../workflows/rpc'
-import type { WorkflowServiceDeps } from '../workflows/service'
 import { appliedReply, envelope, expectAppliedOnPath, rowsOf, submit } from './outbox-test-support'
 
 afterEach(() => disposeOracles())
@@ -54,7 +55,7 @@ const submitAs = async (
   mutationId = `mut_${command}_${Math.random()}`,
   transport: 'trpc' | 'relay' = 'trpc',
 ) =>
-  await o.reg.modules.syncWrite.submit(envelope(command, input, mutationId), principal, transport)
+  await o.reg.services.syncWrite.submit(envelope(command, input, mutationId), principal, transport)
 
 const nightly = (name: string) => ({
   name,
@@ -97,7 +98,7 @@ describe('automations on the entry point', () => {
 
   it('a replay runs nothing: the service is called once for two submits', async () => {
     const o = await makeOracle()
-    const create = vi.spyOn(o.reg.modules.automations, 'create')
+    const create = vi.spyOn(o.reg.services.automations, 'create')
     const env = envelope('automations.create', nightly('once-only'), 'mut_aut_replay')
     appliedReply(await submit(o, env))
     expect(appliedReply(await submit(o, env)).replayed).toBe(true)
@@ -133,7 +134,7 @@ describe('automations on the entry point', () => {
       await submit(o, envelope('automations.create', nightly('admins'), 'mut_aut_admin')),
     ).result as { id: string }
     const user = await member(o)
-    const update = vi.spyOn(o.reg.modules.automations, 'update')
+    const update = vi.spyOn(o.reg.services.automations, 'update')
 
     const reply = await submitAs(
       o,
@@ -202,7 +203,7 @@ describe('automations on the entry point', () => {
 
   it('the four old routes are thin adapters onto the entry point, with the old errors', async () => {
     const o = await makeOracle()
-    const entry = vi.spyOn(o.reg.modules.syncWrite, 'submitDetailed')
+    const entry = vi.spyOn(o.reg.services.syncWrite, 'submitDetailed')
     const created = await o.call.automations.create(nightly('via-route'))
     await o.call.automations.update({ id: created.id, patch: { name: 'via-route 2' } })
     await o.call.automations.setEnabled({ id: created.id, enabled: true })
@@ -256,7 +257,7 @@ describe('automation rows are written only inside their commit (ADR 12 D9)', () 
       // @ts-expect-error a run row too
       await o.store.automations.addRun(run)
       // @ts-expect-error a command writes through the writer it is given
-      await o.reg.modules.automations.create(nightly('x'), undefined as never)
+      await o.reg.services.automations.create(nightly('x'), undefined as never)
     }
     void typeOnly
   })
@@ -265,7 +266,7 @@ describe('automation rows are written only inside their commit (ADR 12 D9)', () 
 describe('workflows on the entry point', () => {
   it('create applies once with a receipt; the replay runs nothing', async () => {
     const o = await makeOracle()
-    const execute = vi.spyOn(o.reg.modules.workflows, 'execute')
+    const execute = vi.spyOn(o.reg.services.workflows, 'execute')
     const { result } = await expectAppliedOnPath(
       o,
       envelope(
@@ -278,6 +279,91 @@ describe('workflows on the entry point', () => {
     )
     expect(result).toMatchObject({ workflow: { name: 'library' } })
     expect(execute).toHaveBeenCalledTimes(1)
+  })
+
+  it.each([
+    { scope: 'global' as const },
+    { scope: 'repository' as const, scopeRef: 'repo-8327' },
+    { scope: 'task' as const, scopeRef: 'issue-8327' },
+  ])('a duplicate active name in $scope is a conflict on both routes', async (scope) => {
+    const o = await makeOracle()
+    const input = { ...scope, name: 'taken', description: 'original', instructions: 'x', steps: [] }
+    const created = await o.call.workflows.create(input)
+    const duplicate = { ...input, description: 'replacement' }
+    const message = "an active workflow named 'taken' already exists in this scope"
+
+    expect(await submit(o, envelope('workflows.create', duplicate, 'mut_wf_duplicate'))).toEqual({
+      outcome: 'rejected',
+      refusal: { kind: 'conflict', message },
+    })
+    await expect(o.call.workflows.create(duplicate)).rejects.toMatchObject({
+      code: 'CONFLICT',
+      message,
+    })
+    expect(await rowsOf(o, 'mut_wf_duplicate')).toEqual([])
+    expect(await o.store.workflows.listWorkflows()).toEqual([created.workflow])
+    expect(await o.store.workflows.listRevisions(created.workflow.id)).toEqual([created.revision])
+  })
+
+  it('the same name is available in other scopes and scope references', async () => {
+    const o = await makeOracle()
+    for (const scope of [
+      { scope: 'global' as const },
+      { scope: 'repository' as const, scopeRef: 'one' },
+      { scope: 'repository' as const, scopeRef: 'two' },
+      { scope: 'task' as const, scopeRef: 'one' },
+      { scope: 'task' as const, scopeRef: 'two' },
+    ]) {
+      await o.call.workflows.create({ ...scope, name: 'shared name' })
+    }
+    // The active-name index compares names exactly, even though library sorting folds case.
+    await o.call.workflows.create({ scope: 'global', name: 'Shared name' })
+    expect(await o.store.workflows.listWorkflows()).toHaveLength(6)
+  })
+
+  it('an archived name can be reused, including a retry of the refused mutation', async () => {
+    const o = await makeOracle()
+    const input = { scope: 'global' as const, name: 'reusable' }
+    const original = await o.call.workflows.create(input)
+    const env = envelope('workflows.create', input, 'mut_wf_reuse')
+    expect(await submit(o, env)).toMatchObject({
+      outcome: 'rejected',
+      refusal: { kind: 'conflict' },
+    })
+    await seedRows(
+      o.store,
+      async () =>
+        await storeSql(o.store).run(sql`UPDATE workflows
+        SET archived_at = ${'2026-12-01T00:00:00.000Z'}
+        WHERE workspace_id = ${o.store.workspaceId} AND id = ${original.workflow.id}`),
+    )
+
+    const retried = appliedReply(await submit(o, env))
+    expect(retried.replayed).toBe(false)
+    expect(retried.result).toMatchObject({ workflow: { name: input.name, archivedAt: null } })
+    expect(await o.store.workflows.listWorkflows()).toHaveLength(1)
+    expect(await o.store.workflows.listWorkflows({ includeArchived: true })).toHaveLength(2)
+  })
+
+  it.each([
+    new Error('database unavailable'),
+    new Error("UNIQUE constraint failed: index 'another_index'"),
+    Object.assign(new Error('duplicate key value violates unique constraint "another_index"'), {
+      code: '23505',
+      constraint_name: 'another_index',
+    }),
+  ])('an unrelated insertion failure still propagates: %s', async (cause) => {
+    const o = await makeOracle()
+    vi.spyOn(o.store.workflows, 'insertWorkflow').mockRejectedValueOnce(
+      new Error('workflow insert failed', { cause }),
+    )
+    await expect(
+      submit(
+        o,
+        envelope('workflows.create', { scope: 'global', name: 'available' }, 'mut_wf_failure'),
+      ),
+    ).rejects.toThrow('workflow insert failed')
+    expect(await o.store.workflows.listWorkflows()).toEqual([])
   })
 
   it('revise and publish apply through the entry point', async () => {
@@ -304,7 +390,7 @@ describe('workflows on the entry point', () => {
     const o = await makeOracle()
     const { workflow } = await adminWorkflow(o, 'admins-own')
     const user = await member(o)
-    const execute = vi.spyOn(o.reg.modules.workflows, 'execute')
+    const execute = vi.spyOn(o.reg.services.workflows, 'execute')
 
     const reply = await submitAs(
       o,
@@ -377,7 +463,7 @@ describe('workflows on the entry point', () => {
 
   it('the ten old routes are thin adapters onto the entry point', async () => {
     const o = await makeOracle()
-    const entry = vi.spyOn(o.reg.modules.syncWrite, 'submitDetailed')
+    const entry = vi.spyOn(o.reg.services.syncWrite, 'submitDetailed')
     const created = await o.call.workflows.create({
       name: 'via-route',
       description: '',
@@ -399,12 +485,12 @@ describe("a worker's checkpoint and its coordinator notice", () => {
   async function runWithWorker(o: Oracle) {
     const { revision } = await adminWorkflow(o, `run ${Math.random()}`, 'global')
     const coordinator = (
-      await o.reg.modules.sessions.createSession({ agentKind: 'claude-code', cwd: '/w' })
+      await o.reg.live.sessions.createSession({ agentKind: 'claude-code', cwd: '/w' })
     ).sessionId
     const worker = (
-      await o.reg.modules.sessions.createSession({ agentKind: 'claude-code', cwd: '/w' })
+      await o.reg.live.sessions.createSession({ agentKind: 'claude-code', cwd: '/w' })
     ).sessionId
-    const run = await o.reg.modules.workflows.startRun({
+    const run = await o.reg.services.workflows.startRun({
       sessionId: coordinator,
       cwd: '/w',
       revisionId: revision.id,
@@ -413,15 +499,15 @@ describe("a worker's checkpoint and its coordinator notice", () => {
     await seedRows(o.store, async () => await o.store.workflows.assignStep(run.id, 'build', worker))
     const principal = await permissiveFixturePrincipalAsync(
       SELF_HOSTED_WORKSPACE_ID,
-      await o.reg.modules.sessions.capabilityForSession(worker),
+      await o.reg.live.sessions.capabilityForSession(worker),
       { parentSessionOf: async () => undefined, onBehalfOfFor: async () => firstAdminMemberId() },
     )
-    const deps = (o.reg.modules.workflows as unknown as { deps: WorkflowServiceDeps }).deps
-    const notify = vi.spyOn(deps, 'notifyCoordinator' as never) as unknown as ReturnType<
-      typeof vi.fn
-    >
-    notify.mockResolvedValue(undefined)
-    return { run, principal, notify }
+    // The coordinator's notices, as saved: a message row each (POD-8188).
+    const notices = async () =>
+      (await o.store.messages.listMessagesFor({ kind: 'session', id: coordinator })).filter((m) =>
+        m.body.startsWith('Workflow step'),
+      )
+    return { run, principal, notices }
   }
 
   const checkpoint = (runId: string) => ({
@@ -431,18 +517,19 @@ describe("a worker's checkpoint and its coordinator notice", () => {
     summary: 'built',
   })
 
-  it('a rolled-back checkpoint sends no notice; a committed one sends exactly one', async () => {
+  it('a rolled-back checkpoint saves no notice; a committed one saves exactly one', async () => {
     const o = await makeOracle()
-    const { run, principal, notify } = await runWithWorker(o)
+    const { run, principal, notices } = await runWithWorker(o)
     const next = vi
-      .spyOn(o.reg.modules.workflows, 'nextPacket')
+      .spyOn(o.reg.services.workflows, 'nextPacket')
       .mockRejectedValueOnce(new Error('forced failure after the notice was registered'))
 
     await expect(
       submitAs(o, principal, 'workflows.checkpoint', checkpoint(run.id), 'mut_cp_fail', 'relay'),
     ).rejects.toThrow('forced failure')
-    await o.reg.modules.sessions.flushBroadcasts()
-    expect(notify).not.toHaveBeenCalled()
+    await o.reg.live.sessions.flushBroadcasts()
+    // The notice was saved in the checkpoint's transaction, and rolled back with it.
+    expect(await notices()).toEqual([])
     const untouched = await o.store.workflows.getRunSteps(run.id)
     expect(untouched.find((s) => s.stepId === 'build')?.status).not.toBe('complete')
 
@@ -456,8 +543,9 @@ describe("a worker's checkpoint and its coordinator notice", () => {
       'relay',
     )
     expect(appliedReply(reply).result).toMatchObject({ message: 'Step complete. Next: Ship' })
-    await vi.waitFor(() => expect(notify).toHaveBeenCalledTimes(1))
-    expect(notify.mock.calls[0]?.[0]).toBe(run.coordinatorSessionId)
+    // Saved with the checkpoint's commit: no after-commit step to wait for.
+    expect(await notices()).toHaveLength(1)
+    expect((await notices())[0]?.toId).toBe(run.coordinatorSessionId)
 
     // The replay answers the recorded packet and sends nothing more.
     const replay = await submitAs(
@@ -469,22 +557,22 @@ describe("a worker's checkpoint and its coordinator notice", () => {
       'relay',
     )
     expect(appliedReply(replay).replayed).toBe(true)
-    await o.reg.modules.sessions.flushBroadcasts()
-    expect(notify).toHaveBeenCalledTimes(1)
+    await o.reg.live.sessions.flushBroadcasts()
+    expect(await notices()).toHaveLength(1)
   })
 
   it("an older CLI's relay call goes onto the entry point as the relay", async () => {
     const o = await makeOracle()
-    const { run, principal, notify } = await runWithWorker(o)
-    const entry = vi.spyOn(o.reg.modules.syncWrite, 'submitDetailed')
-    const write = workflowRelayWrite(o.reg.modules.syncWrite, async () => principal, false)
+    const { run, principal, notices } = await runWithWorker(o)
+    const entry = vi.spyOn(o.reg.services.syncWrite, 'submitDetailed')
+    const write = workflowRelayWrite(o.reg.services.syncWrite, async () => principal, false)
 
     const mutationId = asMutationId('mut_cp_relay_old')
     await write('checkpoint', { ...checkpoint(run.id), mutationId })
     expect(
       entry.mock.calls.map(([env, , transport]) => [env.command, env.mutationId, transport]),
     ).toEqual([['workflows.checkpoint', mutationId, 'relay']])
-    await vi.waitFor(() => expect(notify).toHaveBeenCalledTimes(1))
+    expect(await notices()).toHaveLength(1)
 
     // Not the coordinator: refused by the handler, in its words, as before.
     await expect(write('skip', { runId: run.id, stepId: 'ship', reason: 'no' })).rejects.toThrow(
@@ -524,15 +612,15 @@ describe('the agent relay', () => {
     const o = await makeOracle()
     const { revision } = await adminWorkflow(o, 'relay run', 'global')
     const coordinator = (
-      await o.reg.modules.sessions.createSession({ agentKind: 'claude-code', cwd: '/w' })
+      await o.reg.live.sessions.createSession({ agentKind: 'claude-code', cwd: '/w' })
     ).sessionId
-    const run = await o.reg.modules.workflows.startRun({
+    const run = await o.reg.services.workflows.startRun({
       sessionId: coordinator,
       cwd: '/w',
       revisionId: revision.id,
       onBehalfOf: firstAdminMemberId(),
     })
-    const entry = vi.spyOn(o.reg.modules.syncWrite, 'submitDetailed')
+    const entry = vi.spyOn(o.reg.services.syncWrite, 'submitDetailed')
 
     const old = await relay(o, coordinator, 'r-old', 'workflows', 'checkpoint', {
       runId: run.id,
@@ -559,16 +647,15 @@ describe('the agent relay', () => {
   it('lock.acquire on the relay runs on the plain command path, not the sync write entry point', async () => {
     const o = await makeOracle()
     await o.store.repos.addRepo('/r', o.store.hostMachine!.id)
-    const agent = (
-      await o.reg.modules.sessions.createSession({ agentKind: 'claude-code', cwd: '/r' })
-    ).sessionId
+    const agent = (await o.reg.live.sessions.createSession({ agentKind: 'claude-code', cwd: '/r' }))
+      .sessionId
     const scopes: (string | undefined)[] = []
-    const acquire = o.reg.modules.locks.acquire.bind(o.reg.modules.locks)
-    vi.spyOn(o.reg.modules.locks, 'acquire').mockImplementation(async (caller, input) => {
+    const acquire = o.reg.services.locks.acquire.bind(o.reg.services.locks)
+    vi.spyOn(o.reg.services.locks, 'acquire').mockImplementation(async (caller, input) => {
       scopes.push(currentPlainCommand())
       return await acquire(caller, input)
     })
-    const entry = vi.spyOn(o.reg.modules.syncWrite, 'submitDetailed')
+    const entry = vi.spyOn(o.reg.services.syncWrite, 'submitDetailed')
 
     const r = await relay(o, agent, 'r-lock', 'lock', 'acquire', {
       repoPath: '/r',
@@ -589,8 +676,8 @@ describe('the agent relay', () => {
     const o = await makeOracle()
     await o.store.repos.addRepo('/r', o.store.hostMachine!.id)
     const scopes: (string | undefined)[] = []
-    const acquire = o.reg.modules.locks.acquire.bind(o.reg.modules.locks)
-    vi.spyOn(o.reg.modules.locks, 'acquire').mockImplementation(async (caller, input) => {
+    const acquire = o.reg.services.locks.acquire.bind(o.reg.services.locks)
+    vi.spyOn(o.reg.services.locks, 'acquire').mockImplementation(async (caller, input) => {
       scopes.push(currentPlainCommand())
       return await acquire(caller, input)
     })

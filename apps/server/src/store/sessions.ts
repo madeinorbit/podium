@@ -14,6 +14,7 @@ import {
   asSessionId,
   type CredentialId,
   CredentialMismatch,
+  DRAFT_LISTED_AT_MIN_GAP_MS,
   EffectiveAuth,
   type IssueId,
   LaunchPostureReport,
@@ -40,7 +41,6 @@ import {
   isNotNull,
   isNull,
   lt,
-  lte,
   or,
   type Placeholder,
   type SQL,
@@ -77,8 +77,10 @@ import {
 } from './executor/sync-drizzle'
 import { requireUserId } from './helpers'
 import { bareColumns, throughIndex } from './index-hints'
+import { jobDatabaseNow } from './job-clock'
 import { prefixUpperBound } from './prefix-range'
 import type { RepoPlaces } from './repos'
+import { deleteSavedReadingsOfSession } from './saved-readings'
 import type {
   OfferMap,
   OfferRecord,
@@ -92,7 +94,6 @@ import type {
   SnoozeMap,
 } from './types'
 import { NO_LIFECYCLE, type SessionStopping } from './types'
-import { WrittenColumns } from './written-columns'
 
 const PIN_KINDS = new Set<PinKind>(['panel', 'worktree', 'repo', 'issue'])
 
@@ -260,7 +261,6 @@ function seatFactsWhere(db: StoreDrizzle, t: StoreTables, where: SQL, index?: st
       issueId: c.issueId,
       resumeKind: c.resumeKind,
       resumeValue: c.resumeValue,
-      headless: c.headless,
       archived: c.archived,
       status: c.status,
       refIssueId: c.refIssueId,
@@ -344,18 +344,6 @@ const liveSessionsInFoldedCwdRange = dialectPrepared<
 const liveSessionsOfStatuses = preparedFamily((db, t, size: number) =>
   sessionsMatching(db, t, and(inListOf(t.sessions.status, size), isNull(t.sessions.deletedAt))),
 )
-
-/**
- * Live headless sessions (POD-6160): resident while their row exists. The flag is a
- * literal, as `idx_sessions_headless`'s partial WHERE spells it on each engine (an
- * integer on SQLite, a boolean on Postgres), so the planner can prove the index.
- */
-const liveHeadlessSessions = dialectPrepared<Record<string, never>, SessionSelect>()({
-  sqlite: (db, t) =>
-    sessionsMatching(db, t, and(sql`${t.sessions.headless} = 1`, isNull(t.sessions.deletedAt))),
-  pg: (db, t) =>
-    sessionsMatching(db, t, and(sql`${t.sessions.headless} = true`, isNull(t.sessions.deletedAt))),
-})
 
 /** Live sessions whose id lies in the key range [lo, hi): a short-id prefix (POD-6160). */
 const liveSessionsInIdRange = prepared((db, t) =>
@@ -678,272 +666,195 @@ const deletedSessionsForIssue = prepared((db, t) => sessionsWhere(db, t, deleted
 type SessionPlaceholders = Partial<Record<keyof typeof sessionsTable.$inferInsert, Placeholder>>
 
 type SessionInsert = typeof sessionsTable.$inferInsert
-type SessionColumnKey = keyof SessionInsert
+/** A column of the `sessions` table, by its schema key (`nameSource` is `name_source`). */
+export type SessionColumnKey = Exclude<keyof SessionInsert, 'workspaceId'>
+
+/** The values {@link SessionsRepository.updateColumns} may set: any subset of a row's columns. */
+export type SessionColumnPatch = Partial<SessionColumnValues>
 
 /**
- * THE INDEXED COLUMNS AN UPSERT SETS ONLY WHEN THEY CHANGED [POD-6234].
- *
- * SQLite rewrites every index whose columns (or partial WHERE) an UPDATE's SET
- * names, whether or not the value moved, and it rewrites the row record whole
- * either way. So naming every column rewrote all of the sessions indexes on
- * each write: about 150 us per upsert on the rename path, and most of the pages
- * a nested savepoint journals. A column no index reads costs nothing to
- * restate and stays in every set; these are set only when their group changed.
- * Grouped so a family keyed by the changed groups has at most 2^5 statements
- * per key shape: the hot `status` alone, the rest by how they move together.
+ * ONE TERM OF A CONDITIONED SESSION WRITE (POD-8153). A value: the column holds it (`= ?`, or
+ * `IS NULL` for `null`). `{ not: value }`: the column does not hold it, NULL-safe (`IS NOT` on
+ * SQLite, `IS DISTINCT FROM` on Postgres), so `{ nameSource: { not: 'user' } }` also takes a
+ * row whose `name_source` is NULL.
  */
-const INDEXED_GROUPS: readonly (readonly SessionColumnKey[])[] = [
-  ['status'],
-  ['resumeValue'],
-  ['issueId'],
-  ['cwd', 'machineId'],
-  [
-    'spawnedBy',
-    'refIssueId',
-    'refDraft',
-    'deletedAt',
-    'deletedByIssueId',
-    'revision',
-    'observedRevision',
-  ],
-]
-const INDEXED_COLUMNS = INDEXED_GROUPS.flat()
-const GROUP_BIT = new Map(
-  INDEXED_GROUPS.flatMap((group, index) => group.map((key) => [key, 1 << index] as const)),
-)
-const STATUS_GROUP = 1
-/** Every group set: the full write, for a row this store cannot vouch for. */
-const ALL_GROUPS = (1 << INDEXED_GROUPS.length) - 1
+export type SessionColumnTerm<V> = V | null | { readonly not: V | null }
 
-/** The indexed column values a write sends, in {@link INDEXED_COLUMNS} order. */
-type IndexedColumns = readonly unknown[]
-
-/** From the values a write sends or the row a read returns: the same keys, and
- *  every indexed column is text or integer, so a stored value reads back as the
- *  value that was sent. */
-function indexedColumnsOf(values: object): IndexedColumns {
-  const record = values as Record<string, unknown>
-  return INDEXED_COLUMNS.map((key) => record[key])
-}
-
-/** The groups whose values differ from what the row holds. */
-function changedGroups(
-  stored: IndexedColumns | undefined,
-  values: Record<string, unknown>,
-): number {
-  if (stored === undefined) return ALL_GROUPS
-  let groups = 0
-  INDEXED_COLUMNS.forEach((key, index) => {
-    if (stored[index] !== values[key]) groups |= GROUP_BIT.get(key)!
-  })
-  return groups
+/** The condition of {@link SessionsRepository.updateColumns}: every term holds (AND). */
+export type SessionColumnCondition = {
+  readonly [K in keyof SessionColumnValues]?: SessionColumnTerm<NonNullable<SessionColumnValues[K]>>
 }
 
 /**
- * The ON CONFLICT set both session upserts share, so the one-row and the
- * many-row forms cannot drift apart. `value(key)` names the incoming value of a
- * column: its placeholder in the one-row form, `excluded."column"` in the
- * many-row form. `id`, `ownerUserId`, `agentKind`, `createdAt` and `headless`
- * are written on insert only. An indexed column outside `groups` is left out
- * (see {@link INDEXED_GROUPS}).
+ * What {@link SessionsRepository.updateColumns} answers, as a value: the saved row, `absent`
+ * (no such row, or a tombstone: a write never reaches a deleted session) or `condition-failed`
+ * (the row is there and its columns did not hold the condition; nothing was written).
  */
-function sessionUpsertSet(
+export type SessionColumnsWrite =
+  | { readonly kind: 'updated'; readonly row: SessionRow }
+  | { readonly kind: 'absent' }
+  | { readonly kind: 'condition-failed' }
+
+const isNotTerm = (term: unknown): term is { readonly not: unknown } =>
+  typeof term === 'object' && term !== null && 'not' in term
+
+/** How a condition term renders, for the shape key: `=`, `null`, `!` or `!null`. */
+function termShape(term: unknown): string {
+  if (isNotTerm(term)) return term.not === null ? '!null' : '!'
+  return term === null ? 'null' : '='
+}
+
+/** The placeholder name of a condition term on `key`. */
+const conditionParam = (key: string): string => `c_${key}`
+
+/**
+ * THE SET OF A COLUMN WRITE (POD-8153). A plain value, except one rule kept in the statement:
+ * BINDING IS ONE-WAY (POD-2392). Once a launch is known to have had a native conversation, no
+ * later write may say it never did; the fresh-relaunch path depends on it, so a stale object
+ * must not be able to un-prove a conversation.
+ */
+function columnSet(
   t: StoreTables,
-  value: (key: SessionColumnKey) => Placeholder | SQL | undefined,
-  groups: number,
-) {
-  const set: Partial<Record<SessionColumnKey, Placeholder | SQL | undefined>> =
-    fullSessionUpsertSet(t, value)
-  for (const key of INDEXED_COLUMNS) if ((groups & GROUP_BIT.get(key)!) === 0) delete set[key]
+  keys: readonly SessionColumnKey[],
+): Partial<Record<SessionColumnKey, Placeholder | SQL>> {
+  const set: Partial<Record<SessionColumnKey, Placeholder | SQL>> = {}
+  for (const key of keys) {
+    if (key === 'conversationBinding') {
+      set.conversationBinding = sql`CASE WHEN ${t.sessions.conversationBinding} = 'bound' THEN 'bound' ELSE ${param(t.sessions.conversationBinding, key)} END`
+    } else {
+      set[key] = sql.placeholder(key)
+    }
+  }
   return set
 }
 
-function fullSessionUpsertSet(
-  t: StoreTables,
-  value: (key: SessionColumnKey) => Placeholder | SQL | undefined,
-) {
-  return {
-    cwd: value('cwd'),
-    model: value('model'),
-    effort: value('effort'),
-    requestedModel: value('requestedModel'),
-    requestedEffort: value('requestedEffort'),
-    accountId: value('accountId'),
-    credentialId: value('credentialId'),
-    effectiveAuth: value('effectiveAuth'),
-    credentialMismatch: value('credentialMismatch'),
-    loginHarness: sql`COALESCE(${t.sessions.loginHarness}, excluded."login_harness")`,
-    title: value('title'),
-    name: value('name'),
-    nameSource: value('nameSource'),
-    originKind: value('originKind'),
-    conversationId: value('conversationId'),
-    resumeKind: value('resumeKind'),
-    resumeValue: value('resumeValue'),
-    selectedDriverId: value('selectedDriverId'),
-    requestedDriverId: value('requestedDriverId'),
-    boundDriverId: value('boundDriverId'),
-    boundDriverCapabilities: value('boundDriverCapabilities'),
-    agentStateJson: value('agentStateJson'),
-    agentStateLive: value('agentStateLive'),
-    agentColor: value('agentColor'),
-    observedModel: value('observedModel'),
-    observedEffort: value('observedEffort'),
-    observedMode: value('observedMode'),
-    launchPostureJson: value('launchPostureJson'),
-    handoffTargetMachineId: value('handoffTargetMachineId'),
-    // BINDING IS ONE-WAY (POD-2392): once a launch is known to have had a
-    // native conversation, no later write may say it never did. The rule
-    // lives here rather than in the caller because it is the premise the
-    // fresh-relaunch path depends on — a caller that reconstructs a stale
-    // Session and persists it must not be able to un-prove a conversation.
-    conversationBinding: sql`CASE
-         WHEN ${t.sessions.conversationBinding} = 'bound' THEN 'bound'
-         ELSE excluded."conversation_binding"
-       END`,
-    status: value('status'),
-    exitCode: value('exitCode'),
-    spawnFailure: value('spawnFailure'),
-    durableLabel: value('durableLabel'),
-    lastActiveAt: value('lastActiveAt'),
-    terminalCols: value('terminalCols'),
-    terminalRows: value('terminalRows'),
-    workingMsTotal: value('workingMsTotal'),
-    archived: value('archived'),
-    concertmaster: value('concertmaster'),
-    titleLocked: value('titleLocked'),
-    workState: value('workState'),
-    machineId: value('machineId'),
-    lastOutputAt: value('lastOutputAt'),
-    lastInputAt: value('lastInputAt'),
-    lastHumanInputAt: value('lastHumanInputAt'),
-    active: value('active'),
-    busy: value('busy'),
-    lastResumedAt: value('lastResumedAt'),
-    spawnedBy: value('spawnedBy'),
-    issueId: value('issueId'),
-    stoppedAt: value('stoppedAt'),
-    stopReason: value('stopReason'),
-    oomKilledAt: value('oomKilledAt'),
-    desired: value('desired'),
-    desiredForce: value('desiredForce'),
-    revision: value('revision'),
-    observedRevision: value('observedRevision'),
-    lifecycleFailure: value('lifecycleFailure'),
-    desiredByUser: value('desiredByUser'),
-    desiredByAgent: value('desiredByAgent'),
-    deletedAt: value('deletedAt'),
-    deletionSource: value('deletionSource'),
-    deletedByIssueId: value('deletedByIssueId'),
-    workflowRunId: value('workflowRunId'),
-    workflowStepId: value('workflowStepId'),
-    agentProfileId: value('agentProfileId'),
-    // Birth name is PERMANENT (#474): once allocated it never changes, even
-    // when the session re-attaches to a different issue. COALESCE keeps the
-    // first non-null allocation.
-    refIssueId: sql`COALESCE(${t.sessions.refIssueId}, excluded."ref_issue_id")`,
-    refLetter: sql`COALESCE(${t.sessions.refLetter}, excluded."ref_letter")`,
-    refDraft: sql`COALESCE(${t.sessions.refDraft}, excluded."ref_draft")`,
-    // ATTRIBUTION IS IMMUTABLE AFTER CREATE (POD-365's
-    // SESSION_IMMUTABLE_AFTER_CREATE lists `createdBy`). COALESCE keeps the
-    // pair stamped at birth: an upsert from a later code path — a status
-    // change, a rename, a reattach — must not be able to re-attribute the
-    // session to whoever happened to trigger it. It can only FILL a pair
-    // that was never recorded, never overwrite one that was.
-    delegation: sql`COALESCE(${t.sessions.delegation}, excluded."delegation")`,
-    createdByActorKind: sql`COALESCE(${t.sessions.createdByActorKind}, excluded."created_by_actor_kind")`,
-    createdByActorId: sql`COALESCE(${t.sessions.createdByActorId}, excluded."created_by_actor_id")`,
-    createdByOnBehalfOf: sql`COALESCE(${t.sessions.createdByOnBehalfOf}, excluded."created_by_on_behalf_of")`,
-  }
-}
-
-/** The one-row upsert, keyed `${groups}|${shape}`: the changed groups, then the keys its values carry. */
-const upsertSessionOfShape = preparedFamily((db, t, key: string) => {
+/**
+ * THE ONE COLUMN WRITE OF A SESSION ROW (POD-8153), keyed `${set}|${condition}`: the sorted
+ * keys it sets, then each condition term as `key:shape`. A single-table UPDATE of exactly
+ * those columns, always on a row that is not a tombstone, returning the row it saved.
+ */
+const updateSessionColumns = preparedFamily((db, t, key: string) => {
   const bar = key.indexOf('|')
-  const groups = Number(key.slice(0, bar))
-  const p = placeholdersFor(key.slice(bar + 1)) as SessionPlaceholders
+  const setKeys = key.slice(0, bar).split(',') as SessionColumnKey[]
+  const terms = key.slice(bar + 1)
+  const pg = dialectOf(db) === 'pg'
+  const conditions: SQL[] = []
+  for (const term of terms === '' ? [] : terms.split(',')) {
+    const [name, shape] = term.split(':') as [SessionColumnKey, string]
+    const column = t.sessions[name]
+    if (shape === 'null') conditions.push(isNull(column))
+    else if (shape === '!null') conditions.push(isNotNull(column))
+    else if (shape === '=') conditions.push(eq(column, param(column, conditionParam(name))))
+    else {
+      const value = param(column, conditionParam(name))
+      conditions.push(
+        pg ? sql`${column} IS DISTINCT FROM ${value}` : sql`${column} IS NOT ${value}`,
+      )
+    }
+  }
   return captureWrite(
     db
-      .insert(t.sessions)
-      .values({ ...p, workspaceId: WORKSPACE } as unknown as SessionInsert)
-      .onConflictDoUpdate({
-        target: [t.sessions.workspaceId, t.sessions.id],
-        set: sessionUpsertSet(t, (name) => p[name], groups),
-      }),
-  ).prepare()
-})
-
-/**
- * At most this many rows go in one many-row upsert. A sessions row binds 57
- * values, so 256 rows bind 14592, under SQLite's 32766 bound parameters, and
- * one activity flush of up to 256 busy sessions is one statement.
- */
-const UPSERT_ROWS_PER_STATEMENT = 256
-
-/** Placeholder name of `key` in row `index` of a many-row upsert. */
-const rowParam = (index: number, key: string): string => `r${index}_${key}`
-
-/**
- * The upsert of `size` rows that all carry the keys in `shape` [POD-6175],
- * keyed `${size}|${groups}|${shape}`. `size` comes from {@link inListSize}, so
- * there are at most log2(256) + 2 sizes per shape; a shorter batch repeats its
- * last row, and an upsert of the same row twice leaves it as once (the set is
- * the incoming values, and every COALESCE and CASE in it keeps a value it
- * already wrote). `groups` is {@link manyRowGroups} of the rows' changed groups,
- * so three per size. On Postgres, which refuses a row twice in one upsert, `size`
- * is the batch's own length instead (`padsUpsertRows`).
- */
-const upsertSessionsOfShape = preparedFamily((db, t, key: string) => {
-  const [sizeKey, groupsKey] = key.split('|', 2) as [string, string]
-  const size = Number(sizeKey)
-  const groups = Number(groupsKey)
-  const shape = key.slice(sizeKey.length + groupsKey.length + 2)
-  const keys = shape === '' ? [] : shape.split(',')
-  const present = new Set<string>(keys)
-  const columns = getTableColumns(t.sessions)
-  const rows = Array.from({ length: size }, (_, index) => ({
-    ...Object.fromEntries(keys.map((name) => [name, sql.placeholder(rowParam(index, name))])),
-    workspaceId: WORKSPACE,
-  }))
-  return captureWrite(
-    db
-      .insert(t.sessions)
-      .values(rows as unknown as SessionInsert[])
-      .onConflictDoUpdate({
-        target: [t.sessions.workspaceId, t.sessions.id],
-        set: sessionUpsertSet(
-          t,
-          (name) =>
-            present.has(name) ? sql`excluded.${sql.identifier(columns[name].name)}` : undefined,
-          groups,
+      .update(t.sessions)
+      .set(columnSet(t, setKeys) as unknown as Partial<SessionInsert>)
+      .where(
+        inWorkspace(
+          t.sessions,
+          eq(t.sessions.id, param(t.sessions.id, 'id')),
+          isNull(t.sessions.deletedAt),
+          ...conditions,
         ),
-      }),
+      )
+      .returning(),
   ).prepare()
 })
 
 /**
- * The groups one many-row statement sets: what its rows changed, widened to
- * none, `status` alone or all, so a size has three statements. An activity
- * flush changes counters and times, which no index reads, and now and then a
- * status; a row whose group another row changed restates its own value, which
- * is what the full write did.
+ * THE CLAIM OF A SESSION'S BIRTH REF (POD-8153): matches the row only while it has neither an
+ * issue ref nor a draft ref, and changes nothing. On Postgres the match holds the row until the
+ * commit, so a second claimant waits and then finds the ref set; SQLite runs one writer at a
+ * time. The ref is taken after it matched and written with the same condition.
  */
-function manyRowGroups(changed: number): number {
-  return (changed & ~STATUS_GROUP) === 0 ? changed : ALL_GROUPS
-}
+const claimRefOfSession = prepared((db, t) =>
+  captureWrite(
+    db
+      .update(t.sessions)
+      .set({ refDraft: sql`${t.sessions.refDraft}` })
+      .where(
+        inWorkspace(
+          t.sessions,
+          eq(t.sessions.id, param(t.sessions.id, 'id')),
+          isNull(t.sessions.deletedAt),
+          isNull(t.sessions.refIssueId),
+          isNull(t.sessions.refDraft),
+        ),
+      )
+      .returning({ id: t.sessions.id }),
+  ).prepare(),
+)
+
+/**
+ * THE LIFECYCLE WISH, ONE STATEMENT (POD-8158): what the session should be, one spec revision
+ * further, and who asked, on a row that is not a tombstone. Request-owned columns only
+ * (`session-columns.ts`): the acknowledgement (`observed_revision`, `lifecycle_failure`) is the
+ * machine's. Answers the revision it wrote and the session's machine, the nudge's address.
+ */
+const wishOfSession = prepared((db, t) =>
+  captureWrite(
+    db
+      .update(t.sessions)
+      .set({
+        desired: sql.placeholder('desired'),
+        desiredForce: sql.placeholder('force'),
+        revision: sql`${t.sessions.revision} + 1`,
+        desiredByUser: sql.placeholder('byUser'),
+        desiredByAgent: sql.placeholder('byAgent'),
+      } as unknown as Partial<SessionInsert>)
+      .where(
+        inWorkspace(
+          t.sessions,
+          eq(t.sessions.id, param(t.sessions.id, 'id')),
+          isNull(t.sessions.deletedAt),
+        ),
+      )
+      .returning({ revision: t.sessions.revision, machineId: t.sessions.machineId }),
+  ).prepare(),
+)
+
+/** Whether a session row is there to write: present and not a tombstone. */
+const liveSessionRow = prepared((db, t) =>
+  db
+    .select({ id: t.sessions.id })
+    .from(t.sessions)
+    .where(
+      inWorkspace(
+        t.sessions,
+        eq(t.sessions.id, param(t.sessions.id, 'id')),
+        isNull(t.sessions.deletedAt),
+      ),
+    )
+    .prepare(),
+)
+
+/** The one-row insert, keyed by the keys its values carry. */
+const insertSessionOfShape = preparedFamily((db, t, shape: string) => {
+  const p = placeholdersFor(shape) as SessionPlaceholders
+  return captureWrite(
+    db.insert(t.sessions).values({ ...p, workspaceId: WORKSPACE } as unknown as SessionInsert),
+  ).prepare()
+})
 
 /** The column values of one session row, refused before any write when the row
  *  is one no client could read. */
-function sessionUpsertValues(row: SessionRow) {
+export function sessionColumnValues(row: SessionRow) {
   if (!row.ownerUserId) {
-    throw new Error(`upsertSession: ownerUserId is required for ${row.id}`)
+    throw new Error(`insertSession: ownerUserId is required for ${row.id}`)
   }
   // Strict on write: never persist an out-of-enum agentKind. That value later fails
   // synced session validation on every client
   // (see relay.createSession, which resolves the 'auto' sentinel before it gets here).
   if (!AgentKind.safeParse(row.agentKind).success) {
     throw new Error(
-      `upsertSession: refusing to persist invalid agentKind ${JSON.stringify(row.agentKind)} for ${row.id}`,
+      `insertSession: refusing to persist invalid agentKind ${JSON.stringify(row.agentKind)} for ${row.id}`,
     )
   }
   const createdBy = row.createdBy ? actorColumns(row.createdBy.actor) : null
@@ -997,14 +908,8 @@ function sessionUpsertValues(row: SessionRow) {
     titleLocked: row.titleLocked ?? false,
     workState: row.workState,
     machineId: row.machineId,
-    lastOutputAt: row.lastOutputAt ?? null,
-    lastInputAt: row.lastInputAt ?? null,
-    lastHumanInputAt: row.lastHumanInputAt ?? null,
-    active: row.active === true,
-    busy: row.busy === true,
     lastResumedAt: row.lastResumedAt ?? null,
     spawnedBy: row.spawnedBy ?? null,
-    headless: row.headless ?? false,
     issueId: row.issueId ?? null,
     stoppedAt: row.stoppedAt ?? null,
     /**
@@ -1038,9 +943,18 @@ function sessionUpsertValues(row: SessionRow) {
     createdByActorKind: createdBy ? createdBy.kind : null,
     createdByActorId: createdBy ? createdBy.id : null,
     createdByOnBehalfOf: row.createdBy?.onBehalfOf ?? null,
+    startWaitsOn: row.startWaitsOn ?? null,
+    startRunJson: row.startRunJson ?? null,
+    // Never in the session object (POD-8118): an insert writes the row's value, a machine
+    // write never differs on it, so only the switch and the run's end write it.
+    pendingConversationMoveJson: row.pendingConversationMoveJson ?? null,
+    adoptMoveId: row.adoptMoveId ?? null,
   }
   return values
 }
+
+/** Every column a session row's write sets, by its schema key (see {@link sessionColumnValues}). */
+export type SessionColumnValues = ReturnType<typeof sessionColumnValues>
 
 const untombstonedById = (t: StoreTables): SQL | undefined =>
   inWorkspace(
@@ -1049,12 +963,20 @@ const untombstonedById = (t: StoreTables): SQL | undefined =>
     isNull(t.sessions.deletedAt),
   )
 
+/**
+ * A session under an open move (`handoff_target_machine_id` set, POD-8072) is never tombstoned:
+ * the move owns it until it ends (POD-8066 point 10). Decided in the statements themselves.
+ */
+const notMoving = (t: StoreTables): SQL => isNull(t.sessions.handoffTargetMachineId)
+
 const stopRunningForTombstone = prepared((db, t) =>
   captureWrite(
     db
       .update(t.sessions)
       .set({ status: 'exited', stoppedAt: sql.placeholder('deletedAt'), stopReason: 'forced' })
-      .where(and(untombstonedById(t), inArray(t.sessions.status, ['starting', 'live']))),
+      .where(
+        and(untombstonedById(t), notMoving(t), inArray(t.sessions.status, ['starting', 'live'])),
+      ),
   ).prepare(),
 )
 
@@ -1067,7 +989,8 @@ const tombstoneSession = prepared((db, t) =>
         deletionSource: sql.placeholder('source'),
         deletedByIssueId: sql.placeholder('deletedByIssueId'),
       })
-      .where(untombstonedById(t)),
+      .where(and(untombstonedById(t), notMoving(t)))
+      .returning({ id: t.sessions.id }),
   ).prepare(),
 )
 
@@ -1181,7 +1104,8 @@ const deleteDraftOf = prepared((db, t) =>
           t.sessionDrafts,
           eq(t.sessionDrafts.sessionId, param(t.sessionDrafts.sessionId, 'id')),
         ),
-      ),
+      )
+      .returning({ sessionId: t.sessionDrafts.sessionId }),
   ).prepare(),
 )
 
@@ -1211,6 +1135,22 @@ const deleteOfferOf = prepared((db, t) =>
     db
       .delete(t.offers)
       .where(inWorkspace(t.offers, eq(t.offers.sessionId, param(t.offers.sessionId, 'id')))),
+  ).prepare(),
+)
+
+/** A person's dismissal of ONE offer (POD-8156): the row goes only while it is that offer. */
+const deleteOfferStamped = prepared((db, t) =>
+  captureWrite(
+    db
+      .delete(t.offers)
+      .where(
+        inWorkspace(
+          t.offers,
+          eq(t.offers.sessionId, param(t.offers.sessionId, 'sessionId')),
+          eq(t.offers.createdAt, param(t.offers.createdAt, 'createdAt')),
+        ),
+      )
+      .returning({ sessionId: t.offers.sessionId }),
   ).prepare(),
 )
 
@@ -1431,6 +1371,166 @@ const deleteAllReadAtOf = prepared((db, t) =>
   ).prepare(),
 )
 
+// ---- the per-person rows of a live session, by statement (POD-8157) ----
+//
+// A request writes a person's read mark or snooze with NO session object: the session's
+// existence is decided inside the write statement, never by a session in this process's memory.
+
+/** The session of the write, live (not a tombstone): the condition every write below carries. */
+const liveSessionOfWrite = (t: StoreTables): SQL | undefined =>
+  inWorkspace(
+    t.sessions,
+    eq(t.sessions.id, param(t.sessions.id, 'sessionId')),
+    isNull(t.sessions.deletedAt),
+  )
+
+/** `EXISTS` the live session of the write, for a delete of its per-person rows. */
+const liveSessionExists = (t: StoreTables): SQL =>
+  sql`exists (select 1 from ${t.sessions} where ${liveSessionOfWrite(t)})`
+
+/** The workspace as an INSERT ... SELECT item, bare (see `conversations/registry.ts`). */
+const workspaceSelectItem = sql`${WORKSPACE}` as unknown as SQL.Aliased<unknown>
+
+/** A bound time as the engine stores a read mark: typed on Postgres, text on SQLite. */
+const boundTime = (db: StoreDrizzle, name: string): SQL =>
+  dialectOf(db) === 'pg'
+    ? sql`CAST(${sql.placeholder(name)} AS timestamptz)`
+    : sql`${sql.placeholder(name)}`
+
+/** Who owns a live session: the narrow read of a per-person write's visibility check. */
+const liveSessionOwner = prepared((db, t) =>
+  db
+    .select({ owner: t.sessions.ownerUserId })
+    .from(t.sessions)
+    .where(liveSessionOfWrite(t))
+    .prepare(),
+)
+
+/**
+ * THE READ MARK BY THE MARK-READ RULE, IN ONE STATEMENT (POD-8157). The value is
+ * `graceAt` when it is bound and the session's `last_active_at` (the row's) is at or before
+ * `observedAt`, else `observedAt`; the caller decides the rest of the rule from the request
+ * alone (`SessionUserState.markRead`). A mark already at or past the value is kept: the
+ * update's condition, so a delayed receipt never moves a mark back.
+ */
+const upsertReadAtByRule = prepared((db, t) => {
+  const grace = boundTime(db, 'graceAt')
+  const observed = boundTime(db, 'observedAt')
+  return captureWrite(
+    db
+      .insert(t.sessionUserState)
+      .select(
+        db
+          .select({
+            workspaceId: workspaceSelectItem,
+            userId: sql`${sql.placeholder('userId')}`.as('user_id'),
+            sessionId: t.sessions.id,
+            readAt:
+              sql`case when ${grace} is not null and ${t.sessions.lastActiveAt} <= ${observed} then ${grace} else ${observed} end`.as(
+                'read_at',
+              ),
+          })
+          .from(t.sessions)
+          .where(liveSessionOfWrite(t)),
+      )
+      .onConflictDoUpdate({
+        target: [
+          t.sessionUserState.workspaceId,
+          t.sessionUserState.userId,
+          t.sessionUserState.sessionId,
+        ],
+        set: { readAt: sql`excluded.read_at` },
+        setWhere: sql`${t.sessionUserState.readAt} is null or ${t.sessionUserState.readAt} < excluded.read_at`,
+      })
+      .returning({ readAt: t.sessionUserState.readAt }),
+  ).prepare()
+})
+
+/** A person's read mark set to exactly `readAt`, on a live session. */
+const upsertLiveReadAt = prepared((db, t) =>
+  captureWrite(
+    db
+      .insert(t.sessionUserState)
+      .select(
+        db
+          .select({
+            workspaceId: workspaceSelectItem,
+            userId: sql`${sql.placeholder('userId')}`.as('user_id'),
+            sessionId: t.sessions.id,
+            readAt: sql`${boundTime(db, 'readAt')}`.as('read_at'),
+          })
+          .from(t.sessions)
+          .where(liveSessionOfWrite(t)),
+      )
+      .onConflictDoUpdate({
+        target: [
+          t.sessionUserState.workspaceId,
+          t.sessionUserState.userId,
+          t.sessionUserState.sessionId,
+        ],
+        set: { readAt: sql`excluded.read_at` },
+      })
+      .returning({ readAt: t.sessionUserState.readAt }),
+  ).prepare(),
+)
+
+/** A person's snooze of a live session. */
+const upsertLiveSnooze = prepared((db, t) =>
+  captureWrite(
+    db
+      .insert(t.snoozes)
+      .select(
+        db
+          .select({
+            workspaceId: workspaceSelectItem,
+            userId: sql`${sql.placeholder('userId')}`.as('user_id'),
+            sessionId: t.sessions.id,
+            snoozedUntil: sql`${sql.placeholder('snoozedUntil')}`.as('snoozed_until'),
+            createdAt: sql`${boundTime(db, 'createdAt')}`.as('created_at'),
+          })
+          .from(t.sessions)
+          .where(liveSessionOfWrite(t)),
+      )
+      .onConflictDoUpdate({
+        target: [t.snoozes.workspaceId, t.snoozes.userId, t.snoozes.sessionId],
+        set: { snoozedUntil: sql`excluded.snoozed_until` },
+      })
+      .returning({ sessionId: t.snoozes.sessionId }),
+  ).prepare(),
+)
+
+/** A person's read mark of a live session, deleted (unread). */
+const deleteLiveReadAt = prepared((db, t) =>
+  captureWrite(
+    db
+      .delete(t.sessionUserState)
+      .where(
+        inWorkspace(
+          t.sessionUserState,
+          eq(t.sessionUserState.userId, param(t.sessionUserState.userId, 'userId')),
+          eq(t.sessionUserState.sessionId, param(t.sessionUserState.sessionId, 'sessionId')),
+          liveSessionExists(t),
+        ),
+      ),
+  ).prepare(),
+)
+
+/** A person's snooze of a live session, deleted. */
+const deleteLiveSnooze = prepared((db, t) =>
+  captureWrite(
+    db
+      .delete(t.snoozes)
+      .where(
+        inWorkspace(
+          t.snoozes,
+          eq(t.snoozes.userId, param(t.snoozes.userId, 'userId')),
+          eq(t.snoozes.sessionId, param(t.snoozes.sessionId, 'sessionId')),
+          liveSessionExists(t),
+        ),
+      ),
+  ).prepare(),
+)
+
 /** One user's read markers for a set of sessions (POD-6160). */
 const readAtOfUserSessions = preparedFamily((db, t, size: number) =>
   db
@@ -1552,8 +1652,31 @@ const upsertOffer = prepared((db, t) =>
           actions: sql.placeholder('actions'),
           artifacts: sql.placeholder('artifacts'),
           createdAt: sql.placeholder('createdAt'),
+          // A new offer shows whatever input came before it (POD-8050).
+          inputSeenAt: null,
         },
       }),
+  ).prepare(),
+)
+
+/**
+ * INPUT FOLLOWED THE OFFER (POD-8050): set `input_seen_at` once, for an offer made before the
+ * input. One captured change of the session record, which then reads no offer.
+ */
+const markOfferInputSeen = prepared((db, t) =>
+  captureWrite(
+    db
+      .update(t.offers)
+      .set({ inputSeenAt: sql.placeholder('at') })
+      .where(
+        inWorkspace(
+          t.offers,
+          eq(t.offers.sessionId, param(t.offers.sessionId, 'sessionId')),
+          isNull(t.offers.inputSeenAt),
+          lt(t.offers.createdAt, param(t.offers.createdAt, 'at')),
+        ),
+      )
+      .returning({ sessionId: t.offers.sessionId }),
   ).prepare(),
 )
 
@@ -1653,45 +1776,24 @@ const draftTexts = prepared((db, t) =>
   db
     .select({ sessionId: t.sessionDrafts.sessionId, text: t.sessionDrafts.text })
     .from(t.sessionDrafts)
-    .where(inWorkspace(t.sessionDrafts))
-    .prepare(),
-)
-
-const draftTimes = prepared((db, t) =>
-  db
-    .select({ sessionId: t.sessionDrafts.sessionId, updatedAt: t.sessionDrafts.updatedAt })
-    .from(t.sessionDrafts)
-    .where(inWorkspace(t.sessionDrafts))
+    .where(inWorkspace(t.sessionDrafts, sql`${t.sessionDrafts.text} <> ''`))
     .prepare(),
 )
 
 const draftTimesOfIds = preparedFamily((db, t, size: number) =>
   db
-    .select({ sessionId: t.sessionDrafts.sessionId, updatedAt: t.sessionDrafts.updatedAt })
+    .select({ sessionId: t.sessionDrafts.sessionId, listedAt: t.sessionDrafts.listedAt })
     .from(t.sessionDrafts)
     .where(inWorkspace(t.sessionDrafts, inListOf(t.sessionDrafts.sessionId, size)))
     .prepare(),
 )
 
-const upsertDraftText = prepared((db, t) =>
-  captureWrite(
-    db
-      .insert(t.sessionDrafts)
-      .values({
-        workspaceId: WORKSPACE,
-        sessionId: sql.placeholder('sessionId'),
-        text: sql.placeholder('text'),
-        updatedAt: sql.placeholder('updatedAt'),
-      })
-      .onConflictDoUpdate({
-        target: [t.sessionDrafts.workspaceId, t.sessionDrafts.sessionId],
-        set: { text: sql.placeholder('text'), updatedAt: sql.placeholder('updatedAt') },
-      }),
-  ).prepare(),
-)
-
 const allDraftRows = prepared((db, t) =>
-  db.select().from(t.sessionDrafts).where(inWorkspace(t.sessionDrafts)).prepare(),
+  db
+    .select()
+    .from(t.sessionDrafts)
+    .where(inWorkspace(t.sessionDrafts, sql`${t.sessionDrafts.text} <> ''`))
+    .prepare(),
 )
 
 /** One session's versioned draft document (POD-6160: drafts load on use). */
@@ -1708,29 +1810,108 @@ const draftRowOf = prepared((db, t) =>
     .prepare(),
 )
 
-const upsertDraftDoc = prepared((db, t) =>
+/** The row and database clock share one read, even for an empty composer. */
+const draftEditRow = prepared((db, t) => {
+  return db
+    .select({ now: jobDatabaseNow(db).mapWith(Number), draft: getTableColumns(t.sessionDrafts) })
+    .from(sql`(SELECT 1) AS draft_clock`)
+    .leftJoin(
+      t.sessionDrafts,
+      inWorkspace(
+        t.sessionDrafts,
+        eq(t.sessionDrafts.sessionId, param(t.sessionDrafts.sessionId, 'sessionId')),
+      ),
+    )
+    .prepare()
+})
+
+const draftValues = {
+  text: sql.placeholder('text'),
+  updatedAt: sql.placeholder('updatedAt'),
+  rev: sql.placeholder('rev'),
+  origin: sql.placeholder('origin'),
+  history: sql.placeholder('history'),
+}
+
+/** A never-edited composer has no row. Never replace a competing insert. */
+const insertDraftDoc = prepared((db, t) =>
   captureWrite(
     db
       .insert(t.sessionDrafts)
       .values({
         workspaceId: WORKSPACE,
         sessionId: sql.placeholder('sessionId'),
-        text: sql.placeholder('text'),
-        updatedAt: sql.placeholder('updatedAt'),
-        rev: sql.placeholder('rev'),
-        origin: sql.placeholder('origin'),
-        history: sql.placeholder('history'),
+        ...draftValues,
+        listedAt: sql.placeholder('updatedAt'),
       })
-      .onConflictDoUpdate({
+      .onConflictDoNothing({
         target: [t.sessionDrafts.workspaceId, t.sessionDrafts.sessionId],
-        set: {
-          text: sql.placeholder('text'),
-          updatedAt: sql.placeholder('updatedAt'),
-          rev: sql.placeholder('rev'),
-          origin: sql.placeholder('origin'),
-          history: sql.placeholder('history'),
-        },
-      }),
+      })
+      .returning({ listedAt: t.sessionDrafts.listedAt }),
+  ).prepare(),
+)
+
+/** Keep POD-8045's coarse listed time; guard by the revision the decision read. */
+const updateDraftDoc = prepared((db, t) =>
+  captureWrite(
+    db
+      .update(t.sessionDrafts)
+      .set({
+        ...draftValues,
+        listedAt: sql`CASE WHEN ${sql.placeholder('text')} = '' THEN NULL WHEN ${t.sessionDrafts.listedAt} IS NOT NULL AND ${t.sessionDrafts.listedAt} > ${sql.placeholder('listedBefore')} THEN ${t.sessionDrafts.listedAt} ELSE ${sql.placeholder('updatedAt')} END`,
+      })
+      .where(
+        inWorkspace(
+          t.sessionDrafts,
+          eq(t.sessionDrafts.sessionId, param(t.sessionDrafts.sessionId, 'sessionId')),
+          eq(t.sessionDrafts.rev, sql.placeholder('expectedRev')),
+        ),
+      )
+      .returning({ listedAt: t.sessionDrafts.listedAt }),
+  ).prepare(),
+)
+
+/** Delivery keeps the revision holder, clearing only the delivered text. */
+const clearDraftText = prepared((db, t) => {
+  const at =
+    dialectOf(db) === 'pg' ? sql`statement_timestamp()` : sql`strftime('%Y-%m-%dT%H:%M:%fZ', 'now')`
+  return captureWrite(
+    db
+      .update(t.sessionDrafts)
+      .set({
+        text: '',
+        listedAt: null,
+        rev: sql`${t.sessionDrafts.rev} + 1`,
+        updatedAt: at,
+        origin: 'seed',
+      })
+      .where(
+        inWorkspace(
+          t.sessionDrafts,
+          eq(t.sessionDrafts.sessionId, param(t.sessionDrafts.sessionId, 'sessionId')),
+          eq(t.sessionDrafts.text, sql.placeholder('text')),
+          sql`${t.sessionDrafts.text} <> ''`,
+        ),
+      )
+      .returning(),
+  ).prepare()
+})
+
+/** Recovery fills a cleared row only at the revision it read. */
+const restoreDraftText = prepared((db, t) =>
+  captureWrite(
+    db
+      .update(t.sessionDrafts)
+      .set({ ...draftValues, listedAt: sql.placeholder('updatedAt') })
+      .where(
+        inWorkspace(
+          t.sessionDrafts,
+          eq(t.sessionDrafts.sessionId, param(t.sessionDrafts.sessionId, 'sessionId')),
+          eq(t.sessionDrafts.rev, sql.placeholder('expectedRev')),
+          eq(t.sessionDrafts.text, ''),
+        ),
+      )
+      .returning(),
   ).prepare(),
 )
 
@@ -1782,10 +1963,6 @@ export class SessionsRepository {
   ) {
     this.scope = queries.db
     this.createOrJoinTransaction = queries.createOrJoinTransaction
-    const dialect = dialectOf(queries.db.drizzle)
-    // Off on Postgres, where more than one process writes `sessions` (written-columns.ts).
-    this.writtenColumns = WrittenColumns.forDialect(dialect, 'sessions:written-columns')
-    this.padsUpsertRows = dialect === 'sqlite'
   }
 
   /**
@@ -1896,11 +2073,8 @@ export class SessionsRepository {
 
   /** One durable row, including a tombstone, for scoped delete visibility. */
   async getSession(sessionId: SessionId): Promise<SessionRow | undefined> {
-    const mark = this.writtenColumns.mark
     const row = (await sessionById(this.db).all({ id: sessionId }))[0]
-    if (row === undefined) return undefined
-    this.writtenColumns.read([[row.id, indexedColumnsOf(row)]], mark)
-    return mapSession(row)
+    return row === undefined ? undefined : mapSession(row)
   }
 
   /**
@@ -1959,12 +2133,7 @@ export class SessionsRepository {
     const out = new Map<string, SessionRow>()
     for (const chunk of chunked(sessionIds)) {
       const size = inListSize(chunk.length)
-      const mark = this.writtenColumns.mark
       const rows = await sessionsOfIds(this.db, size).all(inListValues(chunk, size))
-      this.writtenColumns.read(
-        rows.map((row) => [row.id, indexedColumnsOf(row)] as const),
-        mark,
-      )
       for (const row of rows.map(mapSession)) {
         out.set(row.id, row)
       }
@@ -2062,7 +2231,6 @@ export class SessionsRepository {
           issueId: r.issueId ?? null,
           resumeKind: r.resumeKind ?? null,
           resumeValue: r.resumeValue ?? null,
-          headless: r.headless === true,
           archived: r.archived === true,
           status: r.status as SessionStatusPersisted,
           refIssueId: r.refIssueId ?? null,
@@ -2122,12 +2290,6 @@ export class SessionsRepository {
     return (await liveSessionsOfStatuses(this.db, size).all(inListValues(unique, size))).map(
       mapSession,
     )
-  }
-
-  /** Live headless sessions, whatever their status (POD-6160: a boot restores
-   *  them beside the running ones). */
-  async headlessSessions(): Promise<SessionRow[]> {
-    return (await liveHeadlessSessions(this.db).all()).map(mapSession)
   }
 
   /** The issue ids with this sequence number, in any repository (POD-6160). */
@@ -2204,11 +2366,9 @@ export class SessionsRepository {
    */
   async setStopping(id: SessionId, stopping: SessionStopping | null): Promise<void> {
     await this.writeSessionRows(async () => {
-      await this.writtenColumns.aside([id], async () => {
-        await setStoppingOfSession(this.db).run({
-          id,
-          stoppingJson: stopping ? JSON.stringify(stopping) : null,
-        })
+      await setStoppingOfSession(this.db).run({
+        id,
+        stoppingJson: stopping ? JSON.stringify(stopping) : null,
       })
       this.rowsWritten()
     })
@@ -2260,84 +2420,116 @@ export class SessionsRepository {
     return (await deletedSessionsForIssue(this.db).all({ issueId })).map(mapSession)
   }
 
-  async upsertSession(_scope: WriteScope, row: SessionRow): Promise<void> {
+  /**
+   * A NEW SESSION ROW (POD-8153). An existing row is an error: a session's row is written
+   * whole once, at its creation, and afterwards column by column ({@link updateColumns}), so a
+   * write from one process never puts back a column another process changed.
+   */
+  async insertSession(_scope: WriteScope, row: SessionRow): Promise<void> {
     await this.writeSessionRows(async () => {
-      const values = sessionUpsertValues(row)
-      const groups = changedGroups(this.writtenColumns.get(values.id), values)
-      try {
-        await upsertSessionOfShape(this.db, `${groups}|${shapeOf(values)}`).run(values)
-      } catch (error) {
-        this.writtenColumns.forget(values.id)
-        throw error
-      }
-      this.writtenColumns.wrote(values.id, indexedColumnsOf(values))
+      const values = sessionColumnValues(row)
+      await insertSessionOfShape(this.db, shapeOf(values)).run(values)
       this.rowsWritten()
     })
   }
 
-  /** The indexed columns each session row holds as this store last wrote or
-   *  read them [POD-6234], so an upsert sets only those that changed. */
-  private readonly writtenColumns: WrittenColumns<IndexedColumns>
-
-  /**
-   * Another connection committed to the database (a second writer on SQLite, POD-7704):
-   * the write hint may hold values that writer changed, so every row is unknown again.
-   */
-  forgetWriteHints(): void {
-    this.writtenColumns.forgetAll()
+  /** {@link insertSession} for each of `rows`, in order; every row is checked before the first is written. */
+  async insertSessions(scope: WriteScope, rows: readonly SessionRow[]): Promise<void> {
+    for (const row of rows) sessionColumnValues(row)
+    for (const row of rows) await this.insertSession(scope, row)
   }
 
   /**
-   * Whether a many-row upsert pads its batch to an `inListSize` by repeating its
-   * last row. SQLite applies the repeat as a second, identical update; Postgres
-   * refuses an `ON CONFLICT DO UPDATE` that reaches one row twice, so there the
-   * statement carries exactly the batch's rows (one statement still, of a size
-   * the batch has).
+   * WRITE THESE COLUMNS OF ONE SESSION ROW, AND NOTHING ELSE (POD-8153). One single-table
+   * UPDATE of exactly the keys of `columns`, on a row that is not a tombstone, and, when
+   * `condition` is given, whose columns hold it (any column of the row). It runs in the
+   * caller's transaction and its change reaches the change log through the capture, as every
+   * session write does.
+   *
+   * It answers what happened as a VALUE and throws for neither: `absent` (no row, or a
+   * tombstone) and `condition-failed` (the row is there and did not hold the condition) cost
+   * one more indexed read, only when nothing was written and a condition was given. The
+   * statement is prepared once per set of columns and condition shape.
+   *
+   * Reachable from every composition: the machine process's session writes, a machine
+   * command's end handler in an api process, the background worker.
    */
-  private readonly padsUpsertRows: boolean
-
-  /**
-   * {@link upsertSession} for many rows in one statement per 256 rows of one
-   * key shape [POD-6175]. Every row is checked before the first is written.
-   * Rows are written in the order given; pass each session once.
-   */
-  async upsertSessions(_scope: WriteScope, rows: readonly SessionRow[]): Promise<void> {
-    if (rows.length === 0) return
-    const byShape = new Map<string, ReturnType<typeof sessionUpsertValues>[]>()
-    for (const row of rows) {
-      const values = sessionUpsertValues(row)
-      const shape = shapeOf(values)
-      const group = byShape.get(shape)
-      if (group) group.push(values)
-      else byShape.set(shape, [values])
+  async updateColumns(
+    _scope: WriteScope,
+    id: SessionId,
+    columns: SessionColumnPatch,
+    condition: SessionColumnCondition = {},
+  ): Promise<SessionColumnsWrite> {
+    const setKeys = (Object.keys(columns) as (keyof SessionColumnValues)[])
+      .filter((key) => columns[key] !== undefined)
+      .sort()
+    if (setKeys.length === 0) throw new Error('updateColumns: no column to write')
+    const termKeys = (Object.keys(condition) as (keyof SessionColumnValues)[])
+      .filter((key) => condition[key] !== undefined)
+      .sort()
+    const params: Record<string, unknown> = { id }
+    for (const key of setKeys) params[key] = columns[key]
+    const shapes: string[] = []
+    for (const key of termKeys) {
+      const term = condition[key]
+      shapes.push(`${key}:${termShape(term)}`)
+      const value = isNotTerm(term) ? term.not : term
+      if (value !== null) params[conditionParam(key)] = value
     }
+    let saved: SessionSelect[] = []
     await this.writeSessionRows(async () => {
-      for (const [shape, group] of byShape) {
-        const keys = shape === '' ? [] : shape.split(',')
-        for (let start = 0; start < group.length; start += UPSERT_ROWS_PER_STATEMENT) {
-          const chunk = group.slice(start, start + UPSERT_ROWS_PER_STATEMENT)
-          const size = this.padsUpsertRows ? inListSize(chunk.length) : chunk.length
-          let changed = 0
-          for (const values of chunk)
-            changed |= changedGroups(this.writtenColumns.get(values.id), values)
-          const params: Record<string, unknown> = {}
-          for (let index = 0; index < size; index++) {
-            const values = chunk[Math.min(index, chunk.length - 1)] as Record<string, unknown>
-            for (const key of keys) params[rowParam(index, key)] = values[key]
-          }
-          try {
-            await upsertSessionsOfShape(this.db, `${size}|${manyRowGroups(changed)}|${shape}`).run(
-              params,
-            )
-          } catch (error) {
-            for (const values of chunk) this.writtenColumns.forget(values.id)
-            throw error
-          }
-          for (const values of chunk) this.writtenColumns.wrote(values.id, indexedColumnsOf(values))
-        }
-      }
-      this.rowsWritten()
+      saved = await updateSessionColumns(this.db, `${setKeys.join(',')}|${shapes.join(',')}`).all(
+        params,
+      )
+      if (saved.length > 0) this.rowsWritten()
     })
+    const row = saved[0]
+    if (row !== undefined) return { kind: 'updated', row: mapSession(row) }
+    if (termKeys.length === 0) return { kind: 'absent' }
+    const present = await liveSessionRow(this.db).all({ id })
+    return present.length > 0 ? { kind: 'condition-failed' } : { kind: 'absent' }
+  }
+
+  /**
+   * CLAIM THE SESSION'S BIRTH REF (POD-8153): true when the row has no ref yet and is now held
+   * by this transaction until its commit; false when it is gone, a tombstone, or has a ref
+   * (another process allocated it first). Take the letter or draft number only after true.
+   */
+  async claimRef(_scope: WriteScope, id: SessionId): Promise<boolean> {
+    return (await claimRefOfSession(this.db).all({ id })).length > 0
+  }
+
+  /**
+   * WRITE A LIFECYCLE WISH (POD-8158): `desired` one spec revision further, with its `force`
+   * (only a stop keeps one) and who asked, in the caller's transaction. `undefined` when the row
+   * is gone or a tombstone. No read before it: two wishes at the same moment, from any
+   * processes, are two revisions.
+   */
+  async wish(
+    _scope: WriteScope,
+    id: SessionId,
+    wish: {
+      readonly desired: SessionDesired
+      readonly force: boolean
+      readonly byUser: UserId | null
+      readonly byAgent: SessionId | null
+    },
+  ): Promise<{ readonly revision: number; readonly machineId: MachineId } | undefined> {
+    let saved: { revision: number; machineId: string }[] = []
+    await this.writeSessionRows(async () => {
+      saved = await wishOfSession(this.db).all({
+        id,
+        desired: wish.desired,
+        force: wish.desired === 'stopped' && wish.force,
+        byUser: wish.byUser,
+        byAgent: wish.byAgent,
+      })
+      if (saved.length > 0) this.rowsWritten()
+    })
+    const row = saved[0]
+    return row === undefined
+      ? undefined
+      : { revision: Number(row.revision), machineId: row.machineId as MachineId }
   }
 
   /** Tombstone sessions without destroying their metadata or UI satellites.
@@ -2346,23 +2538,32 @@ export class SessionsRepository {
    *  write (POD-4634). Nothing else can: the session leaves the live map at the
    *  commit, so the daemon's `agentExit` finds no session to stamp, and the row
    *  kept `status='live'` with no stop reason for as long as it existed. Only a
-   *  RUNNING row changes; a hibernated or exited one already says how it stopped. */
+   *  RUNNING row changes; a hibernated or exited one already says how it stopped.
+   *
+   *  Answers the ids it tombstoned. A row that is gone, already a tombstone, or
+   *  under an open move (POD-8066 point 10) is not among them. */
   async softDeleteSessions(
     _scope: WriteScope,
     ids: string[],
     deletedAt: string,
     source: SessionDeletionSource,
     deletedByIssueId: IssueId | null = null,
-  ): Promise<void> {
+  ): Promise<SessionId[]> {
+    const tombstoned: SessionId[] = []
     await this.writeSessionRows(async () => {
-      await this.writtenColumns.aside(ids, async () => {
-        for (const id of ids) {
-          await stopRunningForTombstone(this.db).run({ id, deletedAt })
-          await tombstoneSession(this.db).run({ id, deletedAt, source, deletedByIssueId })
-        }
-      })
+      for (const id of ids) {
+        await stopRunningForTombstone(this.db).run({ id, deletedAt })
+        const [row] = await tombstoneSession(this.db).all({
+          id,
+          deletedAt,
+          source,
+          deletedByIssueId,
+        })
+        if (row) tombstoned.push(asSessionId(row.id))
+      }
       this.rowsWritten()
     })
+    return tombstoned
   }
 
   /** Mark sessions as deleted by an issue so restoring that issue can recover them. */
@@ -2371,13 +2572,13 @@ export class SessionsRepository {
     ids: string[],
     issueId: IssueId,
     deletedAt: string,
-  ): Promise<void> {
-    await this.softDeleteSessions(_scope, ids, deletedAt, 'issue', issueId)
+  ): Promise<SessionId[]> {
+    return await this.softDeleteSessions(_scope, ids, deletedAt, 'issue', issueId)
   }
 
   /** Re-expose an issue's tombstoned sessions as honestly exited runtime records. */
   async restoreDeletedForIssue(_scope: WriteScope, issueId: IssueId): Promise<void> {
-    await this.writtenColumns.aside('all', () => restoreSessionsOfIssue(this.db).run({ issueId }))
+    await restoreSessionsOfIssue(this.db).run({ issueId })
     this.rowsWritten()
   }
 
@@ -2407,7 +2608,7 @@ export class SessionsRepository {
    * ref it should now get.
    */
   async detachTombstonesFromIssue(_scope: WriteScope, issueId: IssueId): Promise<void> {
-    await this.writtenColumns.aside('all', () => detachTombstones(this.db).run({ issueId }))
+    await detachTombstones(this.db).run({ issueId })
     this.rowsWritten()
   }
 
@@ -2424,9 +2625,7 @@ export class SessionsRepository {
    * reports what it changed (POD-6601).
    */
   async detachDanglingIssueReferences(): Promise<number> {
-    const result = await this.writtenColumns.aside('all', () =>
-      detachDanglingReferences(this.db).run(),
-    )
+    const result = await detachDanglingReferences(this.db).run()
     this.rowsWritten()
     return Number(result.changes)
   }
@@ -2436,13 +2635,14 @@ export class SessionsRepository {
     await this.writeSessionRows(async () => {
       await deleteCheckpointsOfSession(this.db).run({ id })
       await this.purgeObservationCheckpoint(id)
-      await this.writtenColumns.aside([id], () => deleteSessionRow(this.db).run({ id }))
+      await deleteSessionRow(this.db).run({ id })
       this.rowsWritten()
       await deletePanelPinsOf(this.db).run({ id })
       await deleteDraftOf(this.db).run({ id })
       await deleteSnoozesOf(this.db).run({ id })
       await deleteUserStateOf(this.db).run({ id })
       await deleteOfferOf(this.db).run({ id })
+      await deleteSavedReadingsOfSession(this.db, id)
       await deleteToolTokenOf(this.db).run({ id })
       await this.scrubTabOrders(id)
     })
@@ -2769,6 +2969,85 @@ export class SessionsRepository {
     return cleared.map((row) => row.userId)
   }
 
+  // ---- a person's rows of a live session, by statement (POD-8157) ----
+
+  /**
+   * The owner of a live session: `undefined` when there is no such session or it is a
+   * tombstone. The narrow read of a per-person write's visibility check (the owner only).
+   */
+  async liveSessionOwner(sessionId: SessionId): Promise<UserId | null | undefined> {
+    const row = await liveSessionOwner(this.db).get({ sessionId: asSessionId(sessionId.trim()) })
+    return row === undefined ? undefined : row.owner
+  }
+
+  /**
+   * A person reads a live session, by the mark-read rule (`SessionUserState.markRead`): the
+   * mark is `graceAt` when it is set and the row's `last_active_at` is at or before
+   * `observedAt`, else `observedAt`, and it never moves back. Answers the mark written, or
+   * `undefined` when nothing was written (no live session, or the mark already at or past it).
+   */
+  async markReadByRule(
+    _scope: WriteScope,
+    userId: UserId,
+    sessionId: SessionId,
+    rule: { readonly observedAt: string; readonly graceAt: string | null },
+  ): Promise<string | undefined> {
+    requireUserId(userId)
+    const rows = await upsertReadAtByRule(this.db).all({
+      userId,
+      sessionId: asSessionId(sessionId.trim()),
+      observedAt: rule.observedAt,
+      graceAt: rule.graceAt,
+    })
+    return rows[0]?.readAt ?? undefined
+  }
+
+  /** A person's read mark of a live session set to exactly `readAt`. False: no live session. */
+  async setLiveReadAt(
+    _scope: WriteScope,
+    userId: UserId,
+    sessionId: SessionId,
+    readAt: string,
+  ): Promise<boolean> {
+    requireUserId(userId)
+    const rows = await upsertLiveReadAt(this.db).all({
+      userId,
+      sessionId: asSessionId(sessionId.trim()),
+      readAt,
+    })
+    return rows.length > 0
+  }
+
+  /** A person's read mark of a live session deleted (unread; see {@link markSessionUnread}). */
+  async clearLiveReadAt(_scope: WriteScope, userId: UserId, sessionId: SessionId): Promise<void> {
+    requireUserId(userId)
+    await deleteLiveReadAt(this.db).run({ userId, sessionId: asSessionId(sessionId.trim()) })
+  }
+
+  /** A person's snooze of a live session (see {@link setSnooze}). False: no live session. */
+  async setLiveSnooze(
+    _scope: WriteScope,
+    userId: UserId,
+    sessionId: SessionId,
+    until: string | null,
+    createdAt: string,
+  ): Promise<boolean> {
+    requireUserId(userId)
+    const rows = await upsertLiveSnooze(this.db).all({
+      userId,
+      sessionId: asSessionId(sessionId.trim()),
+      snoozedUntil: until,
+      createdAt,
+    })
+    return rows.length > 0
+  }
+
+  /** A person's snooze of a live session deleted. */
+  async clearLiveSnooze(_scope: WriteScope, userId: UserId, sessionId: SessionId): Promise<void> {
+    requireUserId(userId)
+    await deleteLiveSnooze(this.db).run({ userId, sessionId: asSessionId(sessionId.trim()) })
+  }
+
   // ---- agent action offers ----
   /** Every live offer, keyed by session — replayed onto SessionMeta at boot. A
    *  row with corrupt JSON actions is dropped rather than failing the load. */
@@ -2818,9 +3097,34 @@ export class SessionsRepository {
     return row?.createdAt
   }
 
+  /**
+   * Input at `at` followed the session's offer: hide it, when it was made before `at` and no input
+   * hid it yet. True when this hid it.
+   */
+  async markOfferInputSeen(_scope: WriteScope, sessionId: SessionId, at: string): Promise<boolean> {
+    return (await markOfferInputSeen(this.db).all({ sessionId, at })).length > 0
+  }
+
   /** Remove a session's offer (no-op if none). */
   async clearOffer(_scope: WriteScope, sessionId: SessionId): Promise<void> {
     await deleteOfferOf(this.db).run({ id: asSessionId(sessionId.trim()) })
+  }
+
+  /**
+   * Remove a session's offer only while it is the one made at `createdAt` (POD-8156): one
+   * statement, so an offer made between a person's look and their dismissal stays. True when
+   * it removed one.
+   */
+  async dismissOffer(
+    _scope: WriteScope,
+    sessionId: SessionId,
+    createdAt: string,
+  ): Promise<boolean> {
+    const rows = await deleteOfferStamped(this.db).all({
+      sessionId: asSessionId(sessionId.trim()),
+      createdAt,
+    })
+    return rows.length > 0
   }
 
   // ---- tab order ----
@@ -2882,8 +3186,8 @@ export class SessionsRepository {
   // "input into a text field... should be stored while typing so it's never
   // lost"). Kept in its OWN table, not a column on `sessions`: a draft changes on
   // every keystroke, while a SessionRow is rewritten on every meta change — sharing
-  // a row would make either write clobber the other. The registry debounces the
-  // writes here (see relay.ts) so SQLite isn't hit per keystroke.
+  // a row would make either write clobber the other. The session state service
+  // saves every accepted edit before acknowledging it.
   async loadDrafts(): Promise<Record<SessionId, string>> {
     const rows = await draftTexts(this.db).all()
     const out: Record<string, string> = {}
@@ -2891,48 +3195,27 @@ export class SessionsRepository {
     return out
   }
 
-  /** Draft last-edit times by session — the companion to {@link loadDrafts}, used
-   *  to seed `Session.draftUpdatedAt` at boot so a draft lifts its session in the
-   *  attention ordering after a restart. */
-  async loadDraftTimes(): Promise<Record<string, string>> {
-    const rows = await draftTimes(this.db).all()
-    const out: Record<string, string> = {}
-    for (const r of rows) out[r.sessionId] = r.updatedAt
-    return out
-  }
-
-  /** {@link loadDraftTimes} for a known set of sessions (POD-6160). */
+  /** The LISTED times of these sessions' drafts (POD-8045): the coarse
+   *  `draftUpdatedAt` a session record carries, moved by {@link setDraftDoc}: what
+   *  the session projection reads (`sessionProjectionPass`) for a known set of
+   *  sessions (POD-6160: never every draft). */
   async draftTimesOf(sessionIds: readonly SessionId[]): Promise<Map<SessionId, string>> {
     const out = new Map<SessionId, string>()
     for (const chunk of chunked(sessionIds)) {
       const size = inListSize(chunk.length)
       for (const r of await draftTimesOfIds(this.db, size).all(inListValues(chunk, size))) {
-        out.set(r.sessionId as SessionId, r.updatedAt)
+        if (r.listedAt !== null) out.set(r.sessionId as SessionId, r.listedAt)
       }
     }
     return out
   }
 
-  /** Set (non-empty) or clear (empty/whitespace-only persists as a deleted row) a
-   *  session's draft. Returns the new updated_at when set, or undefined when cleared
-   *  — the registry mirrors it onto `Session.draftUpdatedAt`. */
-  async setDraft(sessionId: SessionId, text: string): Promise<string | undefined> {
-    const id = sessionId.trim()
-    if (!id) return undefined
-    if (text) {
-      const updatedAt = new Date().toISOString()
-      await upsertDraftText(this.db).run({ sessionId: asSessionId(id), text, updatedAt })
-      return updatedAt
-    }
-    await deleteDraftOf(this.db).run({ id: asSessionId(id) })
-    return undefined
-  }
-
   // ---- versioned drafts (POD-859, Draft Sync v2) ----
   // The same `session_drafts` row, read/written with its versioning columns
-  // (`rev`, `origin`, `history`). Used only by the flag-on versioned path; the
-  // legacy `loadDrafts`/`setDraft` above stay byte-for-byte for the flag-off path.
-  // `updatedAt` doubles as the doc's `editedAt`.
+  // (`rev`, `origin`, `history`) and its listed time (`listed_at`, POD-8045).
+  // Clears keep the revision holder (empty text and NULL listed_at); lists and
+  // replay omit it. Only removing the session deletes its revision. `updatedAt`
+  // doubles as the doc's `editedAt`.
   //
   // THESE COLUMNS ARE ASSUMED PRESENT, and until POD-3246 they were not: a
   // `PRAGMA table_info` probe degraded to the legacy shape if `rev` was missing,
@@ -2961,17 +3244,37 @@ export class SessionsRepository {
     return row ? storedDraftDoc(row) : undefined
   }
 
-  /** Upsert (non-empty) or delete (empty text) a versioned draft doc. Empty text
-   *  removes the row just like {@link setDraft}, so a cleared draft never lingers. */
-  async setDraftDoc(sessionId: SessionId, doc: StoredDraftDoc): Promise<void> {
-    // `.trim()` returns a plain `string` — a normalizing method STRIPS the brand.
-    // Re-applied because trimming an id yields the same id, not a different one.
-    const id = asSessionId(sessionId.trim())
-    if (!id) return
-    if (!doc.text) {
-      await deleteDraftOf(this.db).run({ id })
-      return
+  /** One edit's basis and clock, outside the write transaction. */
+  async draftForEdit(sessionId: SessionId): Promise<DraftEditRow> {
+    const [row] = await draftEditRow(this.db).all({ sessionId })
+    if (!row) throw new Error('draft clock returned no row')
+    return {
+      at: new Date(row.now).toISOString(),
+      doc: row.draft ? storedDraftDoc(row.draft) : undefined,
+      listedAt: row.draft?.listedAt ?? undefined,
     }
+  }
+
+  /** A seed/import uses the same revision guard as a client edit. */
+  async setDraftDoc(sessionId: SessionId, doc: StoredDraftDoc): Promise<DraftRowWrite> {
+    const stored = await this.draftDocOf(sessionId)
+    return (
+      (await this.compareDraftDoc(sessionId, stored?.rev ?? null, doc)) ?? {
+        listedAt: undefined,
+        changed: false,
+      }
+    )
+  }
+
+  /** One guarded statement; undefined means a competing write won. Never retry. */
+  async compareDraftDoc(
+    sessionId: SessionId,
+    expectedRev: number | null,
+    doc: StoredDraftDoc,
+  ): Promise<DraftRowWrite | undefined> {
+    const id = asSessionId(sessionId.trim())
+    if (!id) return undefined
+    if (!doc.text && expectedRev === null) return undefined
     const values = {
       sessionId: id,
       text: doc.text,
@@ -2979,8 +3282,44 @@ export class SessionsRepository {
       rev: doc.rev,
       origin: doc.origin,
       history: JSON.stringify(doc.history),
+      listedBefore: new Date(Date.parse(doc.updatedAt) - DRAFT_LISTED_AT_MIN_GAP_MS).toISOString(),
     }
-    await upsertDraftDoc(this.db).run(values)
+    const [row] =
+      expectedRev === null
+        ? await insertDraftDoc(this.db).all(values)
+        : await updateDraftDoc(this.db).all({ ...values, expectedRev })
+    if (!row) return undefined
+    const listedAt = row.listedAt ?? undefined
+    return { listedAt, changed: !doc.text || listedAt === doc.updatedAt }
+  }
+
+  async clearDraftIfText(sessionId: SessionId, text: string): Promise<StoredDraftDoc | undefined> {
+    const [row] = await clearDraftText(this.db).all({ sessionId, text })
+    return row ? storedDraftDoc(row) : undefined
+  }
+
+  async restoreDraftIfEmpty(
+    sessionId: SessionId,
+    text: string,
+    stored: DraftEditRow,
+  ): Promise<StoredDraftDoc | undefined> {
+    if (!text) return undefined
+    if (stored.doc?.text) return undefined
+    const doc: StoredDraftDoc = {
+      text,
+      updatedAt: stored.at,
+      rev: (stored.doc?.rev ?? 0) + 1,
+      origin: 'seed',
+      history: stored.doc?.history ?? [],
+    }
+    if (!stored.doc) return (await this.compareDraftDoc(sessionId, null, doc)) ? doc : undefined
+    const [row] = await restoreDraftText(this.db).all({
+      sessionId,
+      ...doc,
+      history: JSON.stringify(doc.history),
+      expectedRev: stored.doc.rev,
+    })
+    return row ? storedDraftDoc(row) : undefined
   }
 }
 
@@ -2996,9 +3335,10 @@ function storedDraftDoc(r: typeof sessionDrafts.$inferSelect): StoredDraftDoc {
   }
 }
 
-/** One stored offer, or undefined for a row with corrupt JSON actions, which is
- *  dropped rather than failing the read. */
+/** One stored offer; none when input followed it (`input_seen_at`, POD-8050), or for a row
+ *  with corrupt JSON actions, which is dropped rather than failing the read. */
 function offerOfRow(r: typeof offersTable.$inferSelect): OfferMap[string] | undefined {
+  if (r.inputSeenAt !== null) return undefined
   try {
     const actions = JSON.parse(r.actions)
     if (!Array.isArray(actions)) return undefined
@@ -3189,14 +3529,14 @@ function mapSession(r: SessionSelect): SessionRow {
     ...(r.concertmaster ? { concertmaster: true } : {}),
     ...(r.titleLocked ? { titleLocked: true } : {}),
     ...(r.stoppingJson ? stoppingField(r.stoppingJson) : {}),
+    ...(r.startWaitsOn ? { startWaitsOn: r.startWaitsOn } : {}),
+    ...(r.startRunJson ? { startRunJson: r.startRunJson } : {}),
+    ...(r.adoptMoveId ? { adoptMoveId: r.adoptMoveId } : {}),
+    ...(r.pendingConversationMoveJson != null
+      ? { pendingConversationMoveJson: r.pendingConversationMoveJson }
+      : {}),
     workState: r.workState ?? null,
     machineId: r.machineId,
-    lastOutputAt: r.lastOutputAt ?? null,
-    lastInputAt: r.lastInputAt ?? null,
-    // The daemon's last activity report (POD-7679): read back only when it says something.
-    ...(r.lastHumanInputAt != null ? { lastHumanInputAt: r.lastHumanInputAt } : {}),
-    ...(r.active ? { active: true } : {}),
-    ...(r.busy ? { busy: true } : {}),
     lastResumedAt: r.lastResumedAt ?? null,
     spawnedBy: r.spawnedBy ?? null,
     // THE ATTRIBUTION PAIR (POD-1516). BOTH id columns must be present for a
@@ -3221,7 +3561,6 @@ function mapSession(r: SessionSelect): SessionRow {
           },
         }
       : {}),
-    headless: r.headless,
     issueId: r.issueId ?? null,
     refIssueId: r.refIssueId ?? null,
     refLetter: r.refLetter ?? null,
@@ -3243,6 +3582,25 @@ function mapSession(r: SessionSelect): SessionRow {
     deletionSource: (r.deletionSource as SessionDeletionSource | null) ?? null,
     deletedByIssueId: r.deletedByIssueId ?? null,
   }
+}
+
+/**
+ * What one draft row write did to the session record's draft time (POD-8045).
+ * `listedAt` is the listed time now stored (absent once the draft is cleared).
+ * `changed` is whether the record's `draftUpdatedAt` changed: the draft appeared,
+ * its listed time moved, or it was cleared. It is what the DRAFT flip of a session
+ * is decided by, from the database alone. (A rewrite of the same document at the
+ * same edit time also answers `changed`; the record itself is then unchanged.)
+ */
+export interface DraftRowWrite {
+  readonly listedAt: string | undefined
+  readonly changed: boolean
+}
+
+export interface DraftEditRow {
+  readonly at: string
+  readonly doc: StoredDraftDoc | undefined
+  readonly listedAt: string | undefined
 }
 
 /** A persisted versioned draft, as stored in `session_drafts`. */

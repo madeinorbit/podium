@@ -32,8 +32,6 @@ export interface DesktopTopicDeps {
   machineOf(sessionId: string): MachineId | undefined
   /** Whether that machine's daemon is connected. */
   online(machineId: MachineId): boolean
-  /** Whether that machine's daemon runs desktops. */
-  supports(machineId: MachineId): boolean
   send(machineId: MachineId, frame: TopicWatchMessage): void
   publish(sessionId: string, value: DesktopTopicPayload): void
 }
@@ -60,10 +58,6 @@ export const DESKTOP_MACHINE_OFFLINE: DesktopTopicPayload = {
   state: 'unavailable',
   reason: "The session's machine is offline.",
 }
-export const DESKTOP_NEEDS_UPDATE: DesktopTopicPayload = {
-  state: 'unavailable',
-  reason: 'Update Podium on this machine to use a desktop.',
-}
 
 export class DesktopTopic implements TopicProducer {
   private readonly held = new Map<string, Held>()
@@ -81,11 +75,10 @@ export class DesktopTopic implements TopicProducer {
       this.deps.publish(id, DESKTOP_NOT_RUNNING)
       return
     }
-    if (!this.deps.online(machineId) || !this.deps.supports(machineId)) {
+    if (!this.deps.online(machineId)) {
       // Held with its machine, so the machine's return re-starts it.
-      const value = this.deps.online(machineId) ? DESKTOP_NEEDS_UPDATE : DESKTOP_MACHINE_OFFLINE
-      this.held.set(id, { machineId, value })
-      this.deps.publish(id, value)
+      this.held.set(id, { machineId, value: DESKTOP_MACHINE_OFFLINE })
+      this.deps.publish(id, DESKTOP_MACHINE_OFFLINE)
       return
     }
     // A reattach re-starts a held key: keep the value the viewers already have.
@@ -105,7 +98,8 @@ export class DesktopTopic implements TopicProducer {
   stop(id: string): void {
     const held = this.held.get(id)
     this.held.delete(id)
-    if (held?.machineId && this.deps.supports(held.machineId)) {
+    // Only to a machine connected now: a stopped watch is never queued for its next link.
+    if (held?.machineId && this.deps.online(held.machineId)) {
       this.deps.send(held.machineId, {
         type: 'topicWatch',
         key: topicKey('session.desktop', id),

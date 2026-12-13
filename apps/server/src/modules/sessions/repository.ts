@@ -1,4 +1,4 @@
-import type { IssueId, MachineId, SessionId } from '@podium/model'
+import type { MachineId, SessionId } from '@podium/model'
 import { bootStage } from '../../boot-timing'
 
 /**
@@ -24,6 +24,13 @@ import type { WriteScope } from '@podium/sync'
 import { type BaselineFoldPort, StagedOverlay } from '@podium/sync'
 import type { AutoContinueController } from '../../auto-continue'
 import type { SessionRow, SessionStore } from '../../store'
+import { withOwnOperation } from '../../store/executor/operation-scope'
+import {
+  type SessionColumnCondition,
+  type SessionColumnPatch,
+  type SessionColumnValues,
+  sessionColumnValues,
+} from '../../store/sessions'
 import type { WriteFunnel } from '../funnel'
 import type { MemoryService } from '../memory/service'
 import { scheduleAttentionPush } from '../notify/attention-push'
@@ -43,12 +50,39 @@ import { createLogger } from '@podium/logger'
 import type { SessionRecordReads } from './records'
 import { runtimeTranscriptDeltaFromEvent } from './runtime-transcript'
 import { Session, type SessionDurableState, type SessionVolatileField } from './session'
+import { lastActiveAtStop, type SessionActivity } from './session-activity'
+import { type BothColumn, SESSION_COLUMN_OWNER, type SessionsColumn } from './session-columns'
 import { markConversationBound, storedSessionInit } from './session-record'
+import {
+  columnValuesOf,
+  FOLLOWED_COLUMNS,
+  rowDurableState,
+  sameColumns,
+  withColumnsOf,
+} from './session-row-fields'
 import type { SessionStatePrincipal, SessionStateService } from './session-state/service'
-import { storedLastInputAtMs } from './stored-activity'
+import { WorkspaceTranscriptBudget } from './transcript-buffer'
 import type { SessionView } from './view'
 
+/** The fields a row-only stop writes (`stopSessionRows`), all of machine-owned columns. */
+const STOP_FIELDS = [
+  'status',
+  'exitCode',
+  'stoppedAt',
+  'stopReason',
+  'lastActiveAt',
+] as const satisfies readonly (keyof SessionDurableState & SessionsColumn)[]
+
 const log = createLogger('server:sessions')
+
+/** Whether two offers are the same one: its stamp and its content. */
+function sameOffer(
+  a: SessionDurableState['offer'],
+  b: SessionDurableState['offer'] | undefined,
+): boolean {
+  if (a === undefined || b === undefined) return a === b
+  return JSON.stringify(a) === JSON.stringify(b)
+}
 
 /**
  * Overlay a whole-state draft onto live committed fields [POD-3720].
@@ -134,6 +168,12 @@ export interface SessionRepositoryPorts {
    * worked out again (`ParkingFacts.statusChanged`), after the outermost commit.
    */
   onStatusChanged?(sessionId: SessionId): void
+  /**
+   * The session's saved activity (the saved reading `session.activity`, POD-8050), read in the
+   * caller's transaction: the stop rule's input (POD-8055, `lastActiveAtStop`). Absent (unit
+   * tests without saved readings): a stop moves no last-active time.
+   */
+  savedActivity?(sessionId: SessionId): Promise<Pick<SessionActivity, 'activityAt'> | undefined>
   /** Sessions read by a durable key, parked ones from the database (POD-6160). */
   records?: Pick<SessionRecordReads, 'referencingIssues'>
   /** Run `fn` with a session resident, restored from its row when parked. */
@@ -142,6 +182,110 @@ export interface SessionRepositoryPorts {
     reason: string,
     fn: (session: Session | undefined) => Promise<T>,
   ): Promise<T>
+}
+
+/** At most this many own session changes wait for the follower (`SessionRepository.ownChanges`). */
+const OWN_CHANGES_LIMIT = 4096
+
+/** What the follower's install found for one resident session (`SessionRepository.followRows`). */
+export interface FollowedSession {
+  readonly session: Session
+  /** The row is gone, a tombstone, or on another machine: the copy is not this process's. */
+  readonly gone: boolean
+  /** The row is a tombstone: the session was deleted (POD-8066). */
+  readonly deleted?: boolean
+  /** The followed columns whose row value differed from the committed baseline. */
+  readonly moved: readonly SessionsColumn[]
+}
+
+/**
+ * THE MACHINE SIDE'S WRITE ORIGINS (POD-8153): a daemon's reports, the live fields and the
+ * activity flush, the boot restores. Their session writes never name a `request` column
+ * (`session-columns.ts`). `sessions.lifecycle` is not one of them yet: the server's own
+ * account still makes request-like writes through it (the credential switch) until those
+ * requests write their rows themselves (POD-8158). An issue attach and an archive, the boot's
+ * and the auto-archive's included, are row writes (`session-column-writes.ts`, POD-8156).
+ */
+export const MACHINE_WRITE_ORIGINS: ReadonlySet<string> = new Set([
+  'sessions.daemon',
+  'sessions.live',
+  'boot.reconcile',
+])
+
+function isMachineWrite(scope: WriteScope | undefined): boolean {
+  // A stand-in writer of a test may hand no scope: it is no machine's.
+  return scope?.origin === 'system' && MACHINE_WRITE_ORIGINS.has(scope.cause)
+}
+
+/** The row's terminal columns: read from the live terminal, not from a durable field. */
+type TerminalColumns = Pick<SessionColumnValues, 'terminalCols' | 'terminalRows' | 'lastResumedAt'>
+const TERMINAL_COLUMNS: ReadonlySet<string> = new Set([
+  'terminalCols',
+  'terminalRows',
+  'lastResumedAt',
+])
+
+function terminalColumnsOf(values: SessionColumnValues): TerminalColumns {
+  return {
+    terminalCols: values.terminalCols,
+    terminalRows: values.terminalRows,
+    lastResumedAt: values.lastResumedAt,
+  }
+}
+
+function sameValue(a: unknown, b: unknown): boolean {
+  if (Object.is(a, b)) return true
+  if (a === undefined || b === undefined) return false
+  return JSON.stringify(a) === JSON.stringify(b)
+}
+
+/** The `both` columns written together, each group in its own conditioned statement. */
+type BothGroup =
+  | 'placement'
+  | 'handoff'
+  | 'credential'
+  | 'ref'
+  | 'stopping'
+  | 'startWait'
+  | 'conversationMove'
+  | 'adoptMove'
+const BOTH_GROUP: Record<BothColumn, BothGroup> = {
+  machineId: 'placement',
+  cwd: 'placement',
+  handoffTargetMachineId: 'handoff',
+  credentialId: 'credential',
+  refIssueId: 'ref',
+  refLetter: 'ref',
+  refDraft: 'ref',
+  stoppingJson: 'stopping',
+  startWaitsOn: 'startWait',
+  startRunJson: 'startWait',
+  pendingConversationMoveJson: 'conversationMove',
+  adoptMoveId: 'adoptMove',
+}
+const BOTH_GROUP_COLUMNS: Record<BothGroup, SessionsColumn[]> = {
+  placement: ['machineId', 'cwd'],
+  handoff: ['handoffTargetMachineId'],
+  credential: ['credentialId'],
+  ref: ['refIssueId', 'refLetter', 'refDraft'],
+  stopping: ['stoppingJson'],
+  startWait: ['startWaitsOn', 'startRunJson'],
+  // Never in the object (POD-8118): the switch request and the run's end write it.
+  conversationMove: ['pendingConversationMoveJson'],
+  // Never in the object (POD-8072): the move's end and the run's end write it.
+  adoptMove: ['adoptMoveId'],
+}
+/** Each group's condition, from the row the committed baseline describes (`session-columns.ts`). */
+const BOTH_CONDITION: Record<BothGroup, (prev: SessionColumnValues) => SessionColumnCondition> = {
+  placement: (prev) => ({ machineId: prev.machineId }),
+  handoff: (prev) => ({ handoffTargetMachineId: prev.handoffTargetMachineId }),
+  credential: (prev) => ({ credentialId: prev.credentialId }),
+  ref: (prev) => ({ refIssueId: prev.refIssueId, refDraft: prev.refDraft }),
+  stopping: () => ({}),
+  // Never in the object (POD-8115): only the start's own statements write the pair.
+  startWait: (prev) => ({ startWaitsOn: prev.startWaitsOn }),
+  conversationMove: () => ({}),
+  adoptMove: (prev) => ({ adoptMoveId: prev.adoptMoveId }),
 }
 
 export class SessionRepository {
@@ -195,8 +339,8 @@ export class SessionRepository {
    *
    * A SAVEPOINT RELEASE IS NOT A COMMIT. `persist` commits through the ledger,
    * whose `transact` degrades to a savepoint whenever a caller already has a
-   * span open — `IssueAttachOrchestrator` wraps a whole attach in one, and the
-   * write funnel opens one around every `mutateSessionMeta`. Installing the
+   * span open — a machine write inside a caller's unit of work, such as a report
+   * batch's transaction. Installing the
    * draft when that savepoint releases makes memory claim a row the enclosing
    * span can still roll back: `committedDurableState` then reports a state no
    * commit kept, and the next failed persist restores the live object to it —
@@ -257,6 +401,7 @@ export class SessionRepository {
    */
   /** Restored parked sessions whose transcript has not been replayed yet. */
   private readonly unreplayedTranscripts = new Set<SessionId>()
+  private readonly transcriptBudget = new WorkspaceTranscriptBudget()
   private readonly replayingTranscripts = new Map<SessionId, Promise<void>>()
   private readonly liveInstalls = new Map<
     SessionId,
@@ -265,6 +410,14 @@ export class SessionRepository {
       fields: readonly (keyof SessionDurableState)[]
     }[]
   >()
+  /**
+   * THE TERMINAL COLUMNS AS THIS PROCESS LAST WROTE THEM (POD-8153), per resident session: the
+   * terminal's size and its last resume are read from the live terminal, not from a durable
+   * field, so a write compares them with this. Absent: unknown, written with the next write.
+   */
+  private readonly terminalWritten = new Map<SessionId, TerminalColumns>()
+  /** Request columns a machine write changed, already logged (`session\0column`). */
+  private readonly droppedLogged = new Set<string>()
   private volatileSessionCaptureTimer: ReturnType<typeof setTimeout> | null = null
   private static readonly VOLATILE_CAPTURE_RETRY_MS = 1_000
   static readonly VOLATILE_SLICE_MAX_ITEMS = 32
@@ -285,10 +438,17 @@ export class SessionRepository {
 
   private observeSessionLive(session: Session): void {
     session.terminal.setLiveListener(() => this.ports.sessionLiveChanged?.(session.sessionId))
+    session.terminal.setTranscriptBudget(this.transcriptBudget)
+  }
+
+  private unobserveSessionLive(session: Session): void {
+    session.terminal.setLiveListener(undefined)
+    session.terminal.setTranscriptBudget(undefined)
   }
 
   registerSession(session: Session): void {
-    this.sessions.get(session.sessionId)?.terminal.setLiveListener(undefined)
+    const previous = this.sessions.get(session.sessionId)
+    if (previous) this.unobserveSessionLive(previous)
     this.sessions.set(session.sessionId, session)
     this.observeSessionLive(session)
     session.setDurableRepair(() => this.repairRolledBack(session))
@@ -561,6 +721,18 @@ export class SessionRepository {
   /** Central volatile Session-view mutation seam. The latest value is captured
    * once per session by the coalesced broadcast flush, keeping interaction paths
    * free of synchronous SQLite writes. */
+  /**
+   * THE HAND-OFF OVERLAY (POD-337): the move's target, shown while it prepares. A `both` column
+   * this process writes through its resident object (POD-8153: the field is read-only to
+   * session code); the volatile sweep writes it with its compare-and-set condition.
+   */
+  markHandoffTarget(sessionId: SessionId, target: MachineId | undefined): boolean {
+    return this.mutateSessionView(sessionId, (session) => {
+      ;(session as { handoffTargetMachineId: MachineId | undefined }).handoffTargetMachineId =
+        target
+    })
+  }
+
   mutateSessionView(
     sessionId: SessionId,
     mutate: (session: Session) => void,
@@ -661,9 +833,9 @@ export class SessionRepository {
    * write time instead of leaking until the next full broadcast.
    *
    * Change volume: the per-frame path never lands here, and no runtime event
-   * writes the row (POD-7678): the last-active time is the daemon's
-   * `sessionLastActive` report, at most one per gap, and the capture fires only
-   * when a column the record reads changed (POD-6920).
+   * writes the row (POD-7678): the last-active time is written only on events
+   * that matter (POD-8055), and the capture fires only when a column the record
+   * reads changed (POD-6920).
    */
   async persist(
     writer: SessionWriter,
@@ -778,6 +950,237 @@ export class SessionRepository {
   }
 
   /**
+   * THE ROW WRITE OF ONE SESSION, COLUMN BY COLUMN (POD-8153; `session-columns.ts`).
+   *
+   * - NO BASELINE: the session was never written; its row is inserted whole (an existing row
+   *   is an error).
+   * - THE CHANGED COLUMNS are the row this write persists compared with the row of the
+   *   COMMITTED BASELINE, not with the draft's origin: `persist` restates the live object
+   *   with no recorded origin (the activity flush, the volatile sweep, the boot install), and
+   *   the volatile sweep cuts a draft whose origin equals it. The terminal's size and its last
+   *   resume are not durable fields: they are written when they differ from what this process
+   *   last wrote ({@link terminalWritten}).
+   * - A MACHINE WRITE (`isMachineWrite`) never names a `request` column. One the machine code
+   *   changed (it differs from the live object) is DROPPED and logged as an error once per
+   *   session and column, never thrown (the volatile sweep only logs a throw, and then its
+   *   `status` would not be saved); the object keeps the live value. One that differs from the
+   *   baseline only is the baseline being older than the follower's install: not written.
+   * - A `both` column is written in its own statement with its condition (compare-and-set
+   *   against the baseline; `cwd` and `machine_id` on the machine the baseline is on). A
+   *   failed condition installs the row's values of that group into the object AND the
+   *   committed baseline: the own draft is never kept as the baseline while the row disagrees.
+   * - Everything else is one statement. A row that is gone or a tombstone answers `absent`:
+   *   nothing is written, and the follower drops the resident copy.
+   */
+  private async writeColumns(
+    scope: WriteScope,
+    session: Session,
+    persisted: SessionDurableState,
+    machine: boolean,
+  ): Promise<{ state: SessionDurableState; terminal?: TerminalColumns }> {
+    const id = session.sessionId
+    const baseline = this.durableBaselineFor(id)
+    if (!baseline) {
+      const row = session.toRow(persisted)
+      await this.store.sessions.insertSession(scope, row)
+      return { state: persisted, terminal: terminalColumnsOf(sessionColumnValues(row)) }
+    }
+    const next = columnValuesOf(session, persisted)
+    const prev = columnValuesOf(session, baseline)
+    const written = this.terminalWritten.get(id)
+    const live = session.captureDurableState()
+    let state = persisted
+    const plain: SessionColumnPatch = {}
+    const groups = new Map<BothGroup, SessionsColumn[]>()
+    const dropped: SessionsColumn[] = []
+    for (const key of Object.keys(next) as (keyof SessionColumnValues & SessionsColumn)[]) {
+      const owner = SESSION_COLUMN_OWNER[key]
+      if (owner === 'creation' || owner === 'tombstone') continue
+      const before = TERMINAL_COLUMNS.has(key) ? written?.[key as keyof TerminalColumns] : prev[key]
+      if (sameValue(next[key], before)) continue
+      if (owner === 'request' && machine) {
+        if (!sameColumns(persisted, live, [key])) dropped.push(key)
+        state = withColumnsOf(state, live, [key])
+        continue
+      }
+      if (owner === 'both') {
+        const group = BOTH_GROUP[key as BothColumn]
+        groups.set(group, [...(groups.get(group) ?? []), key])
+        continue
+      }
+      ;(plain as Record<string, unknown>)[key] = next[key]
+    }
+    for (const column of dropped) this.logDroppedOnce(id, column)
+    let absent = false
+    for (const [group, columns] of groups) {
+      const patch = Object.fromEntries(
+        columns.map((column) => [column, next[column as keyof SessionColumnValues]]),
+      )
+      const result = await this.store.sessions.updateColumns(
+        scope,
+        id,
+        patch,
+        BOTH_CONDITION[group](prev),
+      )
+      if (result.kind === 'absent') absent = true
+      else if (result.kind === 'condition-failed') {
+        const stored = await this.store.sessions.getSession(id)
+        const from = stored ? rowDurableState(stored, session.ownerUserId) : undefined
+        if (from) state = withColumnsOf(state, from, BOTH_GROUP_COLUMNS[group])
+        log.info('a session write found its row moved on; the row is installed', {
+          sessionId: id,
+          columns: BOTH_GROUP_COLUMNS[group],
+        })
+      }
+    }
+    if (absent || Object.keys(plain).length === 0) {
+      if (absent) log.debug('a session write found no live row', { sessionId: id })
+      return { state }
+    }
+    const result = await this.store.sessions.updateColumns(scope, id, plain)
+    if (result.kind === 'absent') {
+      log.debug('a session write found no live row', { sessionId: id })
+      return { state }
+    }
+    return { state, terminal: terminalColumnsOf(next) }
+  }
+
+  /**
+   * THE LOG ROWS OF THIS PROCESS'S OWN SESSION WRITES (POD-8153), by log number, until the
+   * follower passes them: what such a write committed is what the object installed, so the
+   * follower reads no row for it. Bounded: the oldest goes past {@link OWN_CHANGES_LIMIT}; a
+   * number forgotten early only costs the follower one row read.
+   */
+  private readonly ownChanges = new Set<number>()
+
+  private noteOwnChange(seq: number): void {
+    this.ownChanges.add(seq)
+    if (this.ownChanges.size > OWN_CHANGES_LIMIT)
+      this.ownChanges.delete(this.ownChanges.values().next().value as number)
+  }
+
+  /** Whether log row `seq` is a session change this process's own session write committed. */
+  takeOwnChange(seq: number): boolean {
+    return this.ownChanges.delete(seq)
+  }
+
+  /**
+   * THE SESSION FOLLOWER'S INSTALL (POD-8153, `live/session-follower.ts`): read the rows of
+   * these resident sessions in ONE statement and install their `request` and `both` columns,
+   * on the sessions' write turns, so no write of this process cuts, commits or installs
+   * between the read and the install. A column counts as moved when the row differs from the
+   * committed baseline (the live object may be ahead of it with a volatile change not yet
+   * written; that is not overwritten). A moved column goes into the live object and the
+   * committed baseline. A baseline staged by a span still open elsewhere cannot be reached
+   * from here; when it promotes, the next machine write finds the live value and writes no
+   * request column (`writeColumns`).
+   *
+   * A row that is a tombstone, gone, or on another machine is NOT installed: the answer says
+   * so and the follower's reactions drop the copy. A session with no baseline (not yet
+   * inserted) is left alone.
+   *
+   * THE OFFER (POD-8156) is a row of its own table that a request writes (the agent's
+   * `podium offer`, a dismissal, an issue's close): it is read in a second statement and
+   * installed the same way, so the machine's own clears (the next turn, the person's send) see
+   * the offer a request set.
+   */
+  /**
+   * THE COLUMNS A STOP WROTE BY ROW, INSTALLED BY A RUN'S HAND-OVER (POD-8667). A stop parks the
+   * row by one statement (`stop-rows.ts`), in any process; the follower drops a running copy whose
+   * row was parked, but only at its next pass. A hand-over that finds the row parked while the copy
+   * still runs installs the stop's columns into the copy and its committed baseline first, as that
+   * pass would have read them, so the hand-over's own write is cut against the row: its `starting`
+   * and the stop fields a wake clears (`markResumed`) are written. The caller holds the session's
+   * write turn.
+   */
+  installStoppedRow(session: Session, row: SessionRow): void {
+    const id = session.sessionId
+    const from = rowDurableState(row, session.ownerUserId)
+    if (!from) return
+    const install = (state: SessionDurableState): SessionDurableState => {
+      const next = { ...state } as Record<string, unknown>
+      for (const field of STOP_FIELDS) next[field] = from[field]
+      return next as unknown as SessionDurableState
+    }
+    session.installDurableState(install(session.captureDurableState()))
+    const committed = this.capturedSessionStates.get(id)
+    if (committed) this.capturedSessionStates.set(id, install(committed))
+  }
+
+  async followRows(sessionIds: readonly SessionId[]): Promise<FollowedSession[]> {
+    const resident = sessionIds.filter((id) => this.sessions.has(id))
+    if (resident.length === 0) return []
+    return await this.enqueueSessionsWrite(resident, async () => {
+      const ids = resident.filter((id) => this.sessions.has(id))
+      if (ids.length === 0) return []
+      const rows = await this.store.sessions.getSessions(ids)
+      const offers = await this.store.sessions.offersOf(ids)
+      const out: FollowedSession[] = []
+      for (const id of ids) {
+        const session = this.sessions.get(id)
+        const baseline = this.durableBaselineFor(id)
+        if (!session || !baseline) continue
+        const row = rows.get(id)
+        const from = row && !row.deletedAt ? rowDurableState(row, session.ownerUserId) : undefined
+        if (!from) {
+          // Only a tombstone is a delete: a row that is missing altogether (a seed, a purge long
+          // after the tombstone) only drops the copy, as before.
+          out.push({
+            session,
+            gone: true,
+            deleted: row !== undefined && !!row.deletedAt,
+            moved: [],
+          })
+          continue
+        }
+        // A RUN'S END (POD-8068, `run-end.ts`): a resident copy at `starting` whose row a run's
+        // end moved, in any process. Parked or exited: nothing runs, the copy is dropped and the
+        // row is the truth. `live` (a restart that touched nothing): the status is installed.
+        if (
+          (baseline.status === 'starting' && from.status !== 'starting') ||
+          (baseline.status === 'live' && (from.status === 'hibernated' || from.status === 'exited'))
+        ) {
+          if (from.status !== 'live') {
+            out.push({ session, gone: true, moved: [] })
+            continue
+          }
+          session.installDurableState({ ...session.captureDurableState(), status: from.status })
+          const committed = this.capturedSessionStates.get(id)
+          if (committed) this.capturedSessionStates.set(id, { ...committed, status: from.status })
+        }
+        const moved = FOLLOWED_COLUMNS.filter((column) => !sameColumns(baseline, from, [column]))
+        const offer = offers[id]
+        const offerMoved = !sameOffer(baseline.offer, offer)
+        if (moved.length === 0 && !offerMoved) continue
+        if (moved.includes('machineId')) {
+          out.push({ session, gone: true, moved })
+          continue
+        }
+        const followed = (state: SessionDurableState): SessionDurableState => {
+          const next = withColumnsOf(state, from, moved)
+          return offerMoved ? { ...next, offer: offer ? structuredClone(offer) : undefined } : next
+        }
+        session.installDurableState(followed(session.captureDurableState()))
+        const committed = this.capturedSessionStates.get(id)
+        if (committed) this.capturedSessionStates.set(id, followed(committed))
+        out.push({ session, gone: false, moved })
+      }
+      return out
+    })
+  }
+
+  /** Log a request column a machine write changed, once per session and column. */
+  private logDroppedOnce(sessionId: SessionId, column: SessionsColumn): void {
+    const key = `${sessionId}\u0000${column}`
+    if (this.droppedLogged.has(key)) return
+    this.droppedLogged.add(key)
+    log.error('a machine write changed a request-owned session column; it was not written', {
+      sessionId,
+      column,
+    })
+  }
+
+  /**
    * {@link persistDraftUnlocked} for several sessions in ONE commit [POD-6175]:
    * one row write for all of them, one projection pass and one change append,
    * with the changes in the order of `entries`. Every session's write turn must
@@ -807,6 +1210,7 @@ export class SessionRepository {
     // ever saw.
     const installedVersion = this.volatileSessionMutationVersion
     let toPersist = entries.map(({ draft }) => draft)
+    const terminals = new Map<SessionId, TerminalColumns>()
     let changes: MetadataChange[]
     try {
       const committed = await writer.commit({
@@ -818,9 +1222,29 @@ export class SessionRepository {
           toPersist = entries.map(({ session, draft }) =>
             this.resolvePersistedDraft(session, draft),
           )
-          const rows = entries.map(({ session }, index) => session.toRow(toPersist[index]!))
-          if (rows.length === 1) await this.store.sessions.upsertSession(scope, rows[0]!)
-          else await this.store.sessions.upsertSessions(scope, rows)
+          // THE STOP RULE (POD-8055): a write that takes a session out of the running set moves
+          // its last-active time forward to its saved activity time, read here, in this
+          // transaction. Every stop passes this seam; nothing is held in memory for it.
+          for (const [index, { session }] of entries.entries()) {
+            const draft = toPersist[index]!
+            const before = this.durableBaselineFor(session.sessionId)?.status
+            if (!this.ports.savedActivity || !runningStatus(before) || runningStatus(draft.status))
+              continue
+            const at = lastActiveAtStop(
+              draft.lastActiveAt,
+              await this.ports.savedActivity(session.sessionId),
+            )
+            if (at !== undefined) toPersist[index] = { ...draft, lastActiveAt: at }
+          }
+          // COLUMN BY COLUMN (POD-8153): each session's row gets the columns its draft changed
+          // against the committed baseline, never the whole row, so a column another process
+          // wrote is not put back. A session with no baseline is new: its row is inserted.
+          const machine = isMachineWrite(scope)
+          for (const [index, { session }] of entries.entries()) {
+            const written = await this.writeColumns(scope, session, toPersist[index]!, machine)
+            toPersist[index] = written.state
+            if (written.terminal) terminals.set(session.sessionId, written.terminal)
+          }
           // This reaction needs the previous value. Save its job in the state write's
           // transaction; the deferred in-app event must never be the push's source.
           for (const [index, { session }] of entries.entries()) {
@@ -842,6 +1266,10 @@ export class SessionRepository {
         },
       })
       changes = committed.changes
+      for (const [sessionId, terminal] of terminals) this.terminalWritten.set(sessionId, terminal)
+      const written = new Set<string>(entries.map(({ session }) => session.sessionId))
+      for (const change of changes)
+        if (change.entity === 'session' && written.has(change.id)) this.noteOwnChange(change.seq)
     } catch (err) {
       // A batch restores nothing: one bad row fails the whole commit, and the
       // retry of each session on its own decides which session it was.
@@ -855,7 +1283,10 @@ export class SessionRepository {
         // is the state of a live object that some OTHER path left ahead of the
         // durable row.
         if (captured) session.restoreDurableState(captured, pending[index]?.preserve)
-        else this.sessions.delete(session.sessionId)
+        else if (this.sessions.get(session.sessionId) === session) {
+          this.unobserveSessionLive(session)
+          this.sessions.delete(session.sessionId)
+        }
       })
       throw err
     }
@@ -902,15 +1333,9 @@ export class SessionRepository {
     return changes
   }
 
-  /** Materialize one persisted row without exposing it until the caller installs it.
-   *  Restored tombstones always come back as exited: deletion killed their runtime,
-   *  so retaining a prior live/starting status would claim a PTY that no longer exists. */
-  async sessionFromStoredRow(
-    r: SessionRow,
-    mode: 'boot' | 'restore',
-    hasRuntimeTranscript = true,
-  ): Promise<Session | null> {
-    const init = storedSessionInit(r, mode, r.ownerUserId ?? (await firstAdminMemberId(this.store)))
+  /** Materialize one persisted row without exposing it until the caller installs it. */
+  async sessionFromStoredRow(r: SessionRow, hasRuntimeTranscript = true): Promise<Session | null> {
+    const init = storedSessionInit(r, r.ownerUserId ?? (await firstAdminMemberId(this.store)))
     if (!init) {
       log.warn('skipping a persisted session with an invalid agentKind', {
         sessionId: r.id,
@@ -981,11 +1406,9 @@ export class SessionRepository {
   async prepareStoredSessionInstall(
     session: Session,
     offers: Awaited<ReturnType<SessionStore['sessions']['listOffers']>>,
-  ): Promise<{ writes: boolean; write(scope: WriteScope): Promise<void>; apply(): void }> {
-    const offer = offers[session.sessionId]
-    // The stored last input of the daemon's activity report (POD-7679).
-    const staleOffer = !!offer && storedLastInputAtMs(session) > Date.parse(offer.createdAt)
-    session.offer = staleOffer ? undefined : offer
+  ): Promise<{ apply(): void }> {
+    // An offer input followed is not read (`offers.input_seen_at`, POD-8050): nothing to clear.
+    session.offer = offers[session.sessionId]
     if (session.resume?.value) {
       session.conversationPodiumId = await this.ports.memory.conversationPodiumId(
         { kind: 'system', id: 'session-boot-reconcile' },
@@ -994,14 +1417,11 @@ export class SessionRepository {
       )
     }
     return {
-      writes: staleOffer,
-      write: async (scope: WriteScope) => {
-        if (staleOffer) await this.store.sessions.clearOffer(scope, session.sessionId)
-      },
       apply: () => {
         this.registerSession(session)
-        this.state.installSession(session.sessionId)
         this.commitDurableBaseline(session.sessionId, session.captureDurableState())
+        // Built from its row: the terminal columns are the row's.
+        this.terminalWritten.set(session.sessionId, terminalColumnsOf(columnValuesOf(session)))
       },
     }
   }
@@ -1011,12 +1431,6 @@ export class SessionRepository {
     offers: Awaited<ReturnType<SessionStore['sessions']['listOffers']>>,
   ): Promise<void> {
     const install = await this.prepareStoredSessionInstall(session, offers)
-    // Only a stale offer is written: the boot's own account, in one commit.
-    if (install.writes) {
-      await this.ports.writers.boot.commit({
-        write: async (scope) => await install.write(scope),
-      })
-    }
     install.apply()
   }
 
@@ -1024,9 +1438,9 @@ export class SessionRepository {
    * RESTORE ONE PARKED SESSION FROM ITS ROW AND INSTALL IT (POD-6160 D2f): what
    * the boot load does for a row, with the satellites read for this session
    * alone, so the object a lease gets is the one a restart would have built
-   * (and the one its durable record describes). It writes nothing: a stale
-   * offer is not adopted (the boot load also clears its row; a record reads it
-   * as absent either way), and a parked row's status is the one it restores.
+   * (and the one its durable record describes). It writes nothing: an offer
+   * input followed is read as absent (`offers.input_seen_at`, POD-8050), and a
+   * parked row's status is the one it restores.
    * A session that became resident while this read wins and is returned.
    */
   async materializeStoredSession(r: SessionRow): Promise<Session | undefined> {
@@ -1049,13 +1463,12 @@ export class SessionRepository {
     const ids = rows.map((r) => r.id)
     const offers = await this.store.sessions.offersOf(ids)
     const bound = await this.store.observationCheckpoints.boundOf(ids)
-    await this.state.stageDraftTimes(ids)
     const transcripts = await this.store.events.runtimeTranscriptAvailableOf(ids)
     for (const r of rows) {
       const hasTranscript = transcripts.has(r.id)
       // The transcript items wait for their first reader (ensureTranscript); its
       // availability is what the boot replay would have set.
-      const session = await this.sessionFromStoredRow(r, 'boot', false)
+      const session = await this.sessionFromStoredRow(r, false)
       if (!session) {
         out.set(r.id, undefined)
         continue
@@ -1084,13 +1497,14 @@ export class SessionRepository {
   evictResident(session: Session): void {
     if (this.sessions.get(session.sessionId) !== session) return
     session.terminal.detachAll()
+    this.unobserveSessionLive(session)
     this.sessions.delete(session.sessionId)
-    this.state.evictSession(session.sessionId)
     this.forget(session.sessionId)
   }
 
   /**
-   * One-shot boot backfill (#474): name pre-upgrade historical sessions at a
+   * One-shot backfill (#474), called by `repairOldInstall` (installation.ts) at the start of an
+   * install whose receipt is missing: name pre-upgrade historical sessions at a
    * deliberate point instead of burst-allocating inside the first listSessions.
    * The candidates are read in created_at, id order so allocation is
    * deterministic (POD-6160: from the table, not the map); a parked one is
@@ -1103,6 +1517,12 @@ export class SessionRepository {
    * superset (`ReposRepository.prefixedPlaces`), so each is still asked here.
    */
   async backfillBirthRefs(): Promise<void> {
+    // One operation for the whole pass: each candidate asks the repos registry, which is
+    // memoised per operation and read once here, not once per session (POD-8378).
+    await withOwnOperation(async () => await this.backfillBirthRefsOnce())
+  }
+
+  private async backfillBirthRefsOnce(): Promise<void> {
     const places = await this.store.repos.prefixedPlaces()
     // Logged so a deployment shows whether the fallback ever runs.
     if (places === 'everywhere')
@@ -1127,7 +1547,9 @@ export class SessionRepository {
         // Against the DRAFT [POD-3330]: the allocation assigns the ref inside the
         // transaction, so it has to assign into the state `toRow` reads.
         const draft = this.draft(session)
-        const additionalWrite = await this.view.prepareRefAllocation(draft)
+        const additionalWrite = await this.view.prepareRefAllocation(draft, {
+          sessionId: session.sessionId,
+        })
         if (additionalWrite)
           await this.persistDraft(this.ports.writers.boot, session, draft, additionalWrite)
       }
@@ -1139,39 +1561,30 @@ export class SessionRepository {
 
   /**
    * BOOT RESTORES THE SESSIONS THAT RUN, AND NOTHING ELSE (POD-6160 D2g): the
-   * rows whose status says a process runs or is expected back (and the headless
-   * ones, which stay resident while their row exists), with their
+   * rows whose status says a process runs or is expected back, with their
    * satellites read for those rows alone. A stopped session stays its row
    * until something uses it (`residency.ts`); no draft and no per-user state is
    * loaded here.
    */
   async loadFromStore(): Promise<void> {
     const recoveryStarted = performance.now()
-    // The running rows, and every headless one: a headless session is resident
-    // for as long as its row exists (its thread is driven turn by turn, and a
-    // failed establish, which marks it exited, is retried on machine attach).
+    // Only the running rows are resident at boot.
     const running = await this.store.sessions.sessionsWithStatuses(['starting', 'live'])
-    const runningIds = new Set(running.map((r) => r.id))
-    const storedRows = [
-      ...running,
-      ...(await this.store.sessions.headlessSessions()).filter((r) => !runningIds.has(r.id)),
-    ].sort((a, b) => a.createdAt.localeCompare(b.createdAt) || (a.id < b.id ? -1 : 1))
+    const storedRows = running.sort(
+      (a, b) => a.createdAt.localeCompare(b.createdAt) || (a.id < b.id ? -1 : 1),
+    )
     const ids = storedRows.map((r) => r.id)
     const bound = await this.store.observationCheckpoints.boundOf(ids)
 
     // Shared draft documents hydrate here; viewer rows remain lazy per principal.
-    await this.state.loadFromStore()
     bootStage('sessions draft hydration', recoveryStarted)
     const rowsStarted = performance.now()
     const offers = await this.store.sessions.offersOf(ids)
     let rowReadMs = 0
     let installMs = 0
-    // The DRAFT stamps of the sessions installed below, in one read (POD-6160:
-    // draft documents themselves load when used, never at boot).
-    await this.state.stageDraftTimes(ids)
     for (const r of storedRows) {
       let rowStarted = performance.now()
-      const session = await this.sessionFromStoredRow(r, 'boot')
+      const session = await this.sessionFromStoredRow(r)
       rowReadMs += performance.now() - rowStarted
       rowStarted = performance.now()
       if (!session) continue
@@ -1194,12 +1607,8 @@ export class SessionRepository {
       installMs,
     })
     bootStage('sessions row recovery', rowsStarted)
-    const baselineStarted = performance.now()
-    if (!(await this.store.settings.dataMigrationComplete('session-birth-refs-v1'))) {
-      await this.backfillBirthRefs()
-      await this.store.settings.completeDataMigration('session-birth-refs-v1')
-    }
-    bootStage('sessions ref backfill', baselineStarted)
+    // The birth-ref backfill of sessions from before #474 runs once per start of an install,
+    // never in a load (`repairOldInstall`, installation.ts; POD-8103).
     const queuesStarted = performance.now()
     // Queued rows survive a restart (that's their point) and are counted from
     // the table; delivery re-arms when the daemon reattaches and the sessions
@@ -1241,6 +1650,7 @@ export class SessionRepository {
 
   forget(sessionId: SessionId): void {
     this.liveInstalls.delete(sessionId)
+    this.terminalWritten.delete(sessionId)
     this.unreplayedTranscripts.delete(sessionId)
     this.pendingVolatileSessions.delete(sessionId)
     this.capturedSessionStates.delete(sessionId)
@@ -1254,3 +1664,7 @@ export class SessionRepository {
     if (this.pendingVolatileSessions.size === 0) this.clearVolatileSessionCaptureTimer()
   }
 }
+
+/** A status of the running set: `starting` or `live`. */
+const runningStatus = (status: Session['status'] | undefined): boolean =>
+  status === 'starting' || status === 'live'

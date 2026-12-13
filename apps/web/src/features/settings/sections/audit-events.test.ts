@@ -58,6 +58,17 @@ describe('sentences for security events', () => {
     ['machines.applyUpdate', 'requested an update for build-box'],
     ['machines.moveServer', 'requested moving the server to build-box'],
     ['machines.pairingCode', 'created a machine pairing code'],
+    // POD-8457: hosted audit coverage.
+    ['machines.enroll', 'paired build-box'],
+    ['credentials.add', 'added a credential'],
+    ['credentials.share', 'shared a credential'],
+    ['credentials.unshare', 'stopped sharing a credential'],
+    ['credentials.remove', 'removed a credential'],
+    ['credentials.use', 'started a session with a credential'],
+    ['credentials.vaultReset', 'reset the credential vault'],
+    ['auth.setLoginRequired', 'changed whether sign-in is required'],
+    ['records.instancePreferences.editAccess', 'changed who may get in'],
+    ['support.access', 'opened support access'],
     ['settings.setSecret', 'set the OpenAI API key'],
     ['settings.clearSecret', 'cleared the OpenAI API key'],
     ['accounts.unsend', 'took a key back from build-box'],
@@ -115,10 +126,10 @@ describe('sentences for security events', () => {
     expect(
       auditEventSentence(
         event('settings.setSecret', {
-          target: { kind: 'secret', id: null, name: 'notifications.telegramBotToken' },
+          target: { kind: 'secret', id: null, name: 'integrations.linearApiKey' },
         }),
       ),
-    ).toBe('Mike Wirth set the Telegram bot token')
+    ).toBe('Mike Wirth set the Linear API key')
     expect(auditEventSentence(event('machines.aFutureCommand'))).toBe(
       'Mike Wirth made a security-related change',
     )

@@ -1,13 +1,5 @@
-import { mkdtempSync, rmSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
-import { afterEach, describe, expect, it, vi } from 'vitest'
-import { type GitHubExec, githubCliClone, githubCliList, githubCliStatus } from './github-cli'
-
-const roots: string[] = []
-afterEach(() => {
-  for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true })
-})
+import { describe, expect, it, vi } from 'vitest'
+import { type GitHubExec, githubCliList, githubCliStatus } from './github-cli'
 
 describe('GitHub CLI intake adapter', () => {
   it('distinguishes a missing CLI from a logged-out CLI', async () => {
@@ -88,25 +80,5 @@ describe('GitHub CLI intake adapter', () => {
     const result = await githubCliList(exec)
     expect(result.repositories).toBeUndefined()
     expect(result.error).toMatch(/Could not list GitHub repositories/u)
-  })
-
-  it('clones with fixed argv and terminal prompting disabled', async () => {
-    const root = mkdtempSync(join(tmpdir(), 'podium-gh-intake-'))
-    roots.push(root)
-    const destination = join(root, 'repos', 'hello-world')
-    const exec: GitHubExec = vi.fn(async (args) => {
-      if (args[0] === 'auth' || args.includes('user')) {
-        return { stdout: args.includes('user') ? 'octocat\n' : '', stderr: '' }
-      }
-      return { stdout: '', stderr: '' }
-    })
-
-    const result = await githubCliClone('octocat/hello-world', destination, exec)
-
-    expect(result.path).toBe(destination)
-    expect(exec).toHaveBeenLastCalledWith(
-      ['repo', 'clone', 'octocat/hello-world', destination],
-      expect.objectContaining({ env: expect.objectContaining({ GIT_TERMINAL_PROMPT: '0' }) }),
-    )
   })
 })

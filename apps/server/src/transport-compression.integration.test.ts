@@ -4,7 +4,7 @@ import { createConnection, type Socket } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { constants, gunzipSync, gzipSync, inflateRawSync } from 'node:zlib'
-import { asSessionId } from '@podium/model'
+import { DAEMON_WIRE_VERSION } from '@podium/protocol'
 import { saveConfig } from '@podium/runtime/config'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import type { ServerHandle } from './server'
@@ -376,33 +376,24 @@ describe('transport compression on real Bun wires', () => {
   it('negotiates and selects compression per frame on the authenticated daemon wire', async () => {
     const daemon = await openRawWebSocket(server.port, '/daemon')
     expect(daemon.responseHeaders.get('sec-websocket-extensions')).toContain('permessage-deflate')
-    const machineId = server.registry.modules.machines.hostMachine!.id
+    const machineId = server.registry.live.machines.hostMachine!.id
     daemon.socket.write(
       maskedTextFrame(
         JSON.stringify({
-          type: 'hello',
-          machineId,
-          token: server.machineToken,
-          hostname: 'transport-proof',
+          type: 'peerHello',
+          v: DAEMON_WIRE_VERSION,
+          peerRole: 'machine',
+          caps: [],
+          credential: { kind: 'machineToken', token: server.machineToken, machineHint: machineId },
+          claims: { machineId, hostname: 'transport-proof' },
         }),
       ),
     )
-    const hello = await frameOfType(daemon, 'helloOk')
+    const hello = await frameOfType(daemon, 'peerHelloOk')
     expect(hello.frame.rsv1).toBe(false)
 
     const sendCpuStart = process.cpuUsage()
-    server.registry.modules.machines.toMachine(machineId, {
-      type: 'imageUploadRequest',
-      requestId: 'precompressed-proof',
-      sessionId: asSessionId(randomUUID()),
-      filename: 'proof.png',
-      mimeType: 'image/png',
-      dataBase64: 'A'.repeat(16 * 1024),
-    })
-    const image = await frameOfType(daemon, 'imageUploadRequest')
-    expect(image.frame.rsv1).toBe(false)
-
-    server.registry.modules.machines.toMachine(machineId, {
+    server.registry.live.machines.toMachine(machineId, {
       type: 'serverTransferChunkRequest',
       requestId: 'text-proof',
       transferId: randomUUID(),

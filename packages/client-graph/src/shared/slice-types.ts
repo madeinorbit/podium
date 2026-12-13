@@ -1,5 +1,5 @@
-import type { IssueType } from '@podium/model/browser'
 import type { SessionValues } from '@podium/client-core/session-values'
+import type { IssueType } from '@podium/model/browser'
 /**
  * POD-4442 — the frozen worklist slice all three round-two arms build.
  *
@@ -96,7 +96,8 @@ export interface SliceAgentState {
  * no `issueId` is owned by longest-prefix containment, never orphaned
  * (spec §2 R3).
  */
-export interface SliceSession extends Partial<Pick<SessionValues, 'displayRef' | 'snoozedUntil' | 'readAt' | 'unread'>> {
+export interface SliceSession
+  extends Partial<Pick<SessionValues, 'displayRef' | 'snoozedUntil' | 'readAt' | 'unread'>> {
   sessionId: string
   issueId?: string | null
   cwd: string
@@ -105,7 +106,6 @@ export interface SliceSession extends Partial<Pick<SessionValues, 'displayRef' |
   createdAt?: string
   name?: string | null
   draftUpdatedAt?: string
-  headless?: boolean
   status?: string | null
   /** Runtime activity, independent of the per-user SessionValues companion. */
   busy?: boolean

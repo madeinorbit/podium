@@ -44,7 +44,6 @@ export const ROW = {
   issueCore: id('issue-core'),
   /** The plain fields of an issue (POD-6405, ADR 12 D3): per-field LWW. */
   issuePlainFields: id('issue-plain-fields'),
-  shippingAggregate: id('shipping-aggregate-family'),
   issueDocumentFields: id('issue-document-fields'),
   needsHuman: id('needs-human-group'),
   issueGraph: id('issue-graph'),
@@ -109,7 +108,6 @@ export const ROW = {
   workflowRuns: id('workflow-runs'),
 
   messages: id('messages-substrate'),
-  messagingTopics: id('messaging-issue-topics'),
 
   handoffBundle: id('handoff-bundle'),
 
@@ -124,7 +122,6 @@ export const ROW = {
   perUserClientSession: id('per-user-client-session'),
   grantEdge: id('grant-edge'),
   delegationRecord: id('delegation-record'),
-  telegramChatBinding: id('telegram-chat-binding'),
   perUserStateFamily: id('per-user-state-family'),
   recapWatermark: id('recap-watermark'),
 } as const

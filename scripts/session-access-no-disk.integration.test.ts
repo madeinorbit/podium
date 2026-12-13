@@ -32,21 +32,23 @@ import type { ControlMessage, DaemonMessage } from '@podium/protocol/daemon'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { type AccessMarker, SessionAccessStore } from '../apps/daemon/src/control/access'
 import type { DaemonContext } from '../apps/daemon/src/control/context'
-import { launchTerminalProcess, sessionHandlers } from '../apps/daemon/src/control/session'
+import { launchTerminalProcess, startSessionProcess } from '../apps/daemon/src/control/session'
 import type { SessionRecordStore } from '../apps/daemon/src/db'
 import {
   releaseTestReportStores,
   testSessionRecords,
 } from '../apps/daemon/src/fixtures/report-store'
 import { createFrameGuard } from '../apps/daemon/src/frame-guards'
-import { runtimeHandlers } from '../apps/daemon/src/runtime/handlers'
+import { sendRuntimeTurn } from '../apps/daemon/src/runtime/handlers'
 import { createEngineJournal } from '../apps/daemon/src/session/journal.js'
 import { SessionRegistry as DaemonSessions } from '../apps/daemon/src/session/registry.js'
 import { testTerminalRuntime } from '../apps/daemon/src/session/testing.js'
+import type { SpawnControl } from '../apps/daemon/src/session-observers'
+import { SessionRegistry } from '../apps/server/src/live/relay'
 import { sealCredentialSecret } from '../apps/server/src/modules/credentials/vault'
-import { SessionRegistry } from '../apps/server/src/relay'
 import { attachHostDaemon } from '../apps/server/src/test-support/host-daemon'
 import { openTestStore } from '../apps/server/src/test-support/open-test-store'
+import { runStarted } from '../apps/server/src/test-support/session-run'
 
 /** Obviously fake. */
 const PLANTED = 'sk-FAKE-planted-nothing-on-disk-0007'
@@ -107,6 +109,26 @@ afterAll(() => {
   rmSync(root, { recursive: true, force: true })
 })
 
+/** The credentials the daemon handed over on a pipe (POD-7378), held in memory only. */
+const piped: string[] = []
+
+/**
+ * The direct-pty double, but a piped credential is taken: podium-host hands it to the program
+ * over a pipe (POD-7378), and this double has no host. It keeps the pipe's contents in memory and
+ * starts the program without it.
+ */
+function directPtyTakingPipes(): ReturnType<typeof directPtyDurableForTests> {
+  const direct = directPtyDurableForTests()
+  return {
+    ...direct,
+    spawn: async (opts) => {
+      const { pipe, ...rest } = opts
+      if (pipe) piped.push(pipe.contents)
+      return await direct.spawn(rest)
+    },
+  }
+}
+
 function daemonContext(sent: DaemonMessage[]): DaemonContext {
   const ctx = {
     send: (m: DaemonMessage) => void sent.push(m),
@@ -116,7 +138,7 @@ function daemonContext(sent: DaemonMessage[]): DaemonContext {
     sessions: new DaemonSessions(),
     homeDir: process.env.HOME,
     backend: 'none',
-    durable: directPtyDurableForTests(),
+    durable: directPtyTakingPipes(),
     launch: (kind: string, opts: { cwd: string }) =>
       kind === 'shell'
         ? agentLaunchCommand('shell', opts)
@@ -177,23 +199,33 @@ describe('after a launch with a planted secret, nothing on disk holds it (accept
       const reg = await SessionRegistry.create(store, undefined, { instanceId: 'default' })
       const frames: ControlMessage[] = []
       await attachHostDaemon(reg, (m) => frames.push(m))
-      const { sessionId } = await reg.modules.sessions.createSession({
+      const { sessionId } = await reg.live.sessions.createSession({
         agentKind: 'claude-code',
         cwd: root,
         credentialId: record.id,
       })
+      // The start is a session.run command (POD-7758): the fixture daemon records the process
+      // start, with the start material's access, once the run reaches it.
+      await runStarted(reg, sessionId)
       const spawnFrame = frames.find((m) => m.type === 'spawn' && m.sessionId === sessionId)
       expect(
         spawnFrame && 'access' in spawnFrame ? spawnFrame.access?.credentialId : undefined,
       ).toBe(record.id)
 
-      // THE DAEMON: the frame as the wire carries it, into the real handler.
+      // THE DAEMON: the process start its session.run makes (POD-7758), the spawn fields as the
+      // wire carries them plus the start material's access, into the real start code.
       const sent: DaemonMessage[] = []
       const ctx = daemonContext(sent)
       const wire = SpawnMessage.parse(JSON.parse(JSON.stringify(spawnFrame)))
-      await sessionHandlers.spawn(ctx, wire)
+      const start: SpawnControl = {
+        ...wire,
+        ...(spawnFrame && 'access' in spawnFrame ? { access: spawnFrame.access } : {}),
+      }
+      startSessionProcess(ctx, start)
       await waitFor(() => sent.some((m) => m.type === 'bind' || m.type === 'spawnError'))
       expect(sent.find((m) => m.type === 'spawnError')).toBeUndefined()
+      // The secret reached the program's start in memory, on its pipe.
+      expect(piped).toContain(PLANTED)
       const terminal = ctx.sessions.get(sessionId as SessionId)?.terminal
       if (!terminal) throw new Error('no terminal for the spawned session')
 
@@ -206,21 +238,19 @@ describe('after a launch with a planted secret, nothing on disk holds it (accept
         ...ctx,
         agentRuntime: { handleFor: () => handle },
       } as unknown as DaemonContext
-      runtimeHandlers.runtimeSendRequest(turnCtx, {
-        type: 'runtimeSendRequest',
-        requestId: 'req-no-disk',
+      void sendRuntimeTurn(turnCtx, {
         turnId: 'turn-no-disk',
         sessionId: asSessionId(sessionId),
         text: 'go',
         origin: 'controller',
         delivery: 'when-ready',
-        access: (wire as { access?: never }).access,
+        access: start.access,
       } as never)
       await waitFor(() => vi.mocked(handle.send).mock.calls.length === 1)
 
       // A malformed frame of a carrying type, through the frame guard's warning.
       createFrameGuard(ctx).receive(
-        Buffer.from(JSON.stringify({ ...wire, geometry: { cols: 'wide', rows: 1 } })),
+        Buffer.from(JSON.stringify({ ...start, geometry: { cols: 'wide', rows: 1 } })),
       )
 
       // The canary, logged on purpose.

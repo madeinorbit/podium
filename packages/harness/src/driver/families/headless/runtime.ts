@@ -15,7 +15,6 @@ import {
 } from '@podium/model'
 import {
   DEFAULT_SESSION_POSTURE,
-  type HeadlessTurnEvent,
   type ObservationProvenance,
   PermissionAnswer,
   type SessionPosture,
@@ -83,7 +82,6 @@ import {
 import { HeadlessTurnFailure } from '../turn-error.js'
 import { headlessInstallation } from './invocation.js'
 import {
-  acknowledgeHostedTurn,
   type HostedTurnDeadline,
   type HostedTurnDeps,
   type HostedTurnInput,
@@ -92,9 +90,9 @@ import {
 } from './turn.js'
 import type {
   HeadlessEmit,
+  HeadlessTurnEvent,
   HeadlessTurnHandle,
   HeadlessTurnSpec,
-  HostedTurnIdentity,
 } from './types.js'
 
 const log = createLogger('harness:headless-driver')
@@ -268,12 +266,10 @@ export interface HeadlessRunnerHooks {
  *  (./turn.ts); tests inject fakes that record specs and simulate outcomes. */
 export interface HeadlessDriverRunners {
   runTurn(deps: HostedTurnDeps, input: HostedTurnInput): HeadlessTurnHandle
-  acknowledge(owner: EngineProcessOwner, label: string, identity: HostedTurnIdentity): Promise<void>
 }
 
 const defaultRunners: HeadlessDriverRunners = {
   runTurn: runHostedHeadlessTurn,
-  acknowledge: acknowledgeHostedTurn,
 }
 
 /**
@@ -475,10 +471,6 @@ export interface HeadlessRuntime {
   createWithId(sessionId: SessionId, spec: SessionSpec): Promise<AgentSessionHandle>
   resumeWithId(sessionId: SessionId, ref: ResumeRef, spec: SessionSpec): Promise<AgentSessionHandle>
   adopt(binding: SessionBinding): Promise<AgentSessionHandle>
-  /** Release a turn's host on exact identity match; rejects otherwise and
-   *  retains. The WS ack verb for this is a filed gap — today the legacy
-   *  `headlessTurnAck` frame is the one caller. */
-  acknowledge(identity: HostedTurnIdentity): Promise<void>
   clear(sessionId: SessionId): void
   dispose(): void
 }
@@ -1943,12 +1935,6 @@ export function createHeadlessRuntime(
     createWithId,
     resumeWithId,
     adopt: adoptBinding,
-    acknowledge: (identity) =>
-      runners.acknowledge(
-        host.engines(),
-        sessions.get(identity.sessionId)?.label ?? host.durableLabel(identity.sessionId),
-        identity,
-      ),
     clear: (sessionId) => {
       const session = sessions.get(sessionId)
       if (session) {

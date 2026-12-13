@@ -2,15 +2,18 @@
  * A CONCERTMASTER RAISES ATTENTION (POD-7536).
  *
  * Its person reads the curated chat and should not have to watch it. Two
- * moments are worth a notification, and both go out through the one attention
- * path every session uses (`attention.raised`, which `NotifyService` turns into
- * the in-app `attentionEvent` under the person's web-notification setting, and
- * into their ntfy or Telegram push while no Podium window of theirs is
- * visible):
+ * moments are worth a notification:
  *
- *  - AN ASK OPENS: the agent needs its person. One notice per ask, raised when
- *    the ask's write commits (the bus defers its listeners past the commit).
- *  - A TURN ENDS WITH A SAY: the result of what the person asked for. One
+ *  - AN ASK OPENS: the agent needs its person. The ask is a synced row every
+ *    client of the person has, and a worker reaction on it keeps an inbox
+ *    notice open while the ask is (`ask-attention.ts`, POD-8408, POD-8422),
+ *    in whichever process the ask was written: the notices path pushes it and
+ *    a hidden window raises it as a system notification.
+ *  - A TURN ENDS WITH A SAY: the result of what the person asked for. It goes
+ *    out through the one attention path every session uses (`attention.raised`,
+ *    which `NotifyService` turns into the in-app `attentionEvent` under the
+ *    person's web-notification setting, and into their ntfy push while no
+ *    Podium window of theirs is visible). One
  *    notice per turn, naming the turn's last say; an ack never notifies. A
  *    turn that ended on a question or an approval the transcript shows is
  *    already notified by the agent-state path, so it adds nothing here.
@@ -83,22 +86,6 @@ const notifiedByState = (next: AgentRuntimeState): boolean =>
 
 export class ConcertmasterAttention {
   constructor(private readonly deps: ConcertmasterAttentionDeps) {}
-
-  /** An ask opened: its person is needed. Never fails the ask. */
-  async asked(sessionId: SessionId, ask: { number: number; title: string }): Promise<void> {
-    try {
-      const session = await this.deps.session(sessionId)
-      if (!session?.ownerUserId) return
-      this.deps.raise({
-        sessionId,
-        ownerUserId: session.ownerUserId,
-        title: `${session.name} needs you`,
-        body: noticeLine(ask.title),
-      })
-    } catch (err) {
-      log.warn('concertmaster ask notice failed', { err, sessionId, number: ask.number })
-    }
-  }
 
   /** A session's agent state changed: a turn that ended with a say notifies once. */
   async stateChanged(event: {

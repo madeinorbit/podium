@@ -12,10 +12,12 @@
  */
 import type { SessionId } from '@podium/model'
 import { afterEach, describe, expect, it } from 'vitest'
-import { SessionRegistry } from '../../relay'
+import { SessionRegistry } from '../../live/relay'
 import type { SessionStore } from '../../store'
+import { followed } from '../../test-support/followed-fields'
 import { attachHostDaemon } from '../../test-support/host-daemon'
 import { openTestStore } from '../../test-support/open-test-store'
+import { sessionColumns } from '../../test-support/session-columns'
 import { repositoryWriter } from '../../test-support/session-repository-writer'
 
 const registries: SessionRegistry[] = []
@@ -28,10 +30,29 @@ async function fixture() {
   const reg = await SessionRegistry.create(store, undefined, { instanceId: 'default' })
   registries.push(reg)
   await attachHostDaemon(reg)
-  const sessions = reg.modules.sessions
+  const sessions = reg.live.sessions
   const { sessionId } = await sessions.createSession({ agentKind: 'shell', cwd: '/x' })
-  await sessions.renameSession(sessions.serverWriter, { sessionId, name: 'committed' })
-  return { store, reg, sessions, sessionId }
+  // The fixture daemon ends the first run, so the session is parked: made resident here, as
+  // the person's rename did before it became a row statement (POD-8186).
+  await sessions.residency.ensure(sessionId, 'test fixture')
+  const f = { store, reg, sessions, sessionId }
+  await nameInRepository(f, 'committed')
+  return f
+}
+
+/**
+ * A name written through the repository, as a machine-side persist writes its fields: a
+ * person's rename is a row statement since POD-8186 and installs nothing in the span.
+ */
+async function nameInRepository(
+  f: Pick<Awaited<ReturnType<typeof fixture>>, 'sessions' | 'sessionId'>,
+  name: string,
+) {
+  const session = f.sessions.sessions.get(f.sessionId)
+  if (session === undefined) throw new Error('the fixture session is not resident')
+  await f.sessions.repository.write(f.sessions.serverWriter, session, (draft) => {
+    draft.name = name
+  })
 }
 
 async function rowName(store: SessionStore, sessionId: SessionId) {
@@ -44,7 +65,7 @@ async function renameInRolledBackSpan(
 ) {
   await expect(
     f.store.transact(async () => {
-      await f.sessions.renameSession(f.sessions.serverWriter, { sessionId: f.sessionId, name })
+      await nameInRepository(f, name)
       // Inside the span the write is visible to the span's own code.
       expect(f.sessions.sessions.get(f.sessionId)?.name).toBe(name)
       throw new Error('enclosing span failed')
@@ -57,7 +78,7 @@ describe('a rolled-back span on a live session (POD-6160 D2f)', () => {
     const f = await fixture()
     await renameInRolledBackSpan(f)
     expect(await rowName(f.store, f.sessionId)).toBe('committed')
-    await f.sessions.setWorkState(f.sessions.serverWriter, {
+    await sessionColumns(f.reg).setWorkState(f.sessions.serverWriter, {
       sessionId: f.sessionId,
       workState: 'done',
     } as never)
@@ -76,12 +97,14 @@ describe('a rolled-back span on a live session (POD-6160 D2f)', () => {
       'committed',
     )
     expect((await f.sessions.readSessionFactsById(f.sessionId))?.name).toBe('committed')
-    // The next publication of this session restates the committed name.
+    // The next publication of this session restates the committed name: a machine-side write
+    // (a person's columns are row writes since POD-8156, and publish nothing here).
     published.length = 0
-    await f.sessions.setWorkState(f.sessions.serverWriter, {
-      sessionId: f.sessionId,
-      workState: 'done',
-    } as never)
+    const session = f.sessions.sessions.get(f.sessionId)
+    if (session === undefined) throw new Error('the fixture session is not resident')
+    await f.sessions.repository.write(f.sessions.serverWriter, session, (draft) => {
+      draft.title = 'next publication'
+    })
     expect(published.join('\n')).toContain('"committed"')
     expect(published.join('\n')).not.toContain('rolled back')
     expect(f.sessions.sessions.get(f.sessionId)?.name).toBe('committed')
@@ -103,7 +126,7 @@ describe('a rolled-back span on a live session (POD-6160 D2f)', () => {
           },
         )
         // A volatile change lands after the install, inside the window.
-        session.machineId = moved
+        followed(session).machineId = moved
         f.sessions.repository.markVolatileSessionDirty(f.sessionId, ['machineId'])
         throw new Error('enclosing span failed')
       }),
@@ -115,10 +138,7 @@ describe('a rolled-back span on a live session (POD-6160 D2f)', () => {
   it('keeps what an enclosing span that commits installed', async () => {
     const f = await fixture()
     await f.store.transact(async () => {
-      await f.sessions.renameSession(f.sessions.serverWriter, {
-        sessionId: f.sessionId,
-        name: 'kept',
-      })
+      await nameInRepository(f, 'kept')
     })
     expect((await f.sessions.sessionById(f.sessionId))?.name).toBe('kept')
     expect(await rowName(f.store, f.sessionId)).toBe('kept')

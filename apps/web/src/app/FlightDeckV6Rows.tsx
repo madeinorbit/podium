@@ -2,6 +2,7 @@ import { useCommands } from '@podium/client-core/react'
 import type { SessionView } from '@podium/client-core/session-values'
 import { nativeSubagentRows, treeGuides } from '@podium/client-core/values'
 import { LOADING } from '@podium/client-graph/loading'
+import { here } from '@podium/client-graph/lookup'
 import type { FullDeck, FullDeckTask } from '@podium/client-graph/mission-full-deck'
 import { settled } from '@podium/client-graph/mission-view'
 import type { SessionModel } from '@podium/client-graph/models'
@@ -210,7 +211,10 @@ export const FlightDeckV6Task = observer(function FlightDeckV6Task({
 }) {
   const contentId = useId()
   const dependencies = useFullDependencyInteraction()
-  const ready = settled(() => task.row.drawable && (void task.word, true))
+  // The strip reads the shared record and its word. The older drawable
+  // answer assembles a navigation issue (roster, inverse edges and history),
+  // including for every offscreen placeholder.
+  const ready = settled(() => Boolean(here(task.entity.row)) && (void task.word, true))
   if (ready !== true)
     return (
       <div role="status" aria-label="Loading task">

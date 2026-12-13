@@ -35,6 +35,9 @@ export async function scheduleJob<Payload>(
   kind: JobKindRef<Payload>,
   options: ScheduleJobOptions<Payload>,
 ): Promise<number | null> {
+  if (kind.selfHostedOnly && !database.capabilities.serverUpdates) {
+    throw new Error(`job ${kind.kind} is only available on a self-hosted server`)
+  }
   const parsed = kind.payload.safeParse(options.payload)
   if (!parsed.success) throw new Error(`job ${kind.kind}: the payload does not match its schema`)
   const payloadJson = options.payload === undefined ? null : JSON.stringify(options.payload)

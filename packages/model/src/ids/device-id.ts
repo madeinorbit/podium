@@ -39,7 +39,10 @@ const requirePrefix = (prefix: DeviceIdPrefix): DeviceIdPrefix => {
 /** The schema of a new id for a kind with this prefix (ADR 12 D4's shape check). */
 export function deviceIdSchema(prefix: DeviceIdPrefix): z.ZodString {
   const shape = new RegExp(`^${requirePrefix(prefix)}${UUID_V4}$`)
-  return z.string().regex(shape, `a new id is ${prefix ? `"${prefix}" and ` : ''}a random UUID`)
+  return z
+    .string()
+    .max(4096)
+    .regex(shape, `a new id is ${prefix ? `"${prefix}" and ` : ''}a random UUID`)
 }
 
 /**

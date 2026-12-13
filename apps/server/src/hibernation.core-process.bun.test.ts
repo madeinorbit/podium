@@ -12,6 +12,7 @@
 import { expect, test } from 'bun:test'
 import { setTimeout as delay } from 'node:timers/promises'
 import {
+  CAP_MACHINE_COMMANDS_V1,
   CAP_MACHINE_REPORTS_V1,
   CAP_MACHINE_SESSIONS_HELD_V1,
   CAP_SESSION_AGENT_STATE_V1,
@@ -21,9 +22,10 @@ import {
   MACHINE_SETTINGS_CAPABILITY,
 } from '@podium/protocol/daemon'
 import type WebSocket from 'ws'
+import { startCoreSession } from './test-support/core-session-start'
 import { startCoreTestCluster } from './test-support/core-test-cluster'
 import { fixtureInventory } from './test-support/daemon-inventory'
-import { daemonReportHistory } from './test-support/machine-reports'
+import { daemonReportHistory, inventoryValueItems } from './test-support/machine-reports'
 
 /** The test's daemon: what the server sent it, and a way to answer. */
 function daemonOn(socket: WebSocket) {
@@ -96,7 +98,12 @@ test.each([
   }
 }, 120_000)
 
-const CAPS = [CAP_SESSION_AGENT_STATE_V1, CAP_MACHINE_SESSIONS_HELD_V1, CAP_MACHINE_REPORTS_V1]
+const CAPS = [
+  CAP_MACHINE_COMMANDS_V1,
+  CAP_SESSION_AGENT_STATE_V1,
+  CAP_MACHINE_SESSIONS_HELD_V1,
+  CAP_MACHINE_REPORTS_V1,
+]
 
 interface StoredSession {
   status?: string
@@ -114,11 +121,7 @@ test.each([
     let socket = await cluster.connectDaemon(holder, daemon, CAPS)
     let link = daemonOn(socket)
     await reports.attach(link)
-    link.send({
-      type: 'inventoryReport',
-      machineId: daemon.machineId,
-      inventory: fixtureInventory(),
-    } as DaemonMessage)
+    await reports.send(inventoryValueItems(fixtureInventory()))
     link.send({
       type: 'machineSessionsHeld',
       requestId: (await link.waitFor(isHeldRequest)).requestId,
@@ -141,18 +144,12 @@ test.each([
       }
     }
     const { sessionId } = created
-    await link.waitFor(
-      (frame): frame is Extract<ControlMessage, { type: 'spawn' }> =>
-        frame.type === 'spawn' && frame.sessionId === sessionId,
-    )
-    link.send({
-      type: 'bind',
-      sessionId,
+    await startCoreSession(link, reports, `database-${daemon.machineId}`, sessionId, {
       cmd: 'codex',
       cwd: '/proj',
       agentKind: 'codex',
       geometry: { cols: 80, rows: 24 },
-    } as DaemonMessage)
+    })
     const read = async (index: number) =>
       (await cluster.session(index, { op: 'read', sessionId })) as StoredSession
     const liveBy = Date.now() + 10_000

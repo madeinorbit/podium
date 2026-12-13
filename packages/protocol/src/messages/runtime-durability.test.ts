@@ -1,13 +1,10 @@
 import { asSessionId } from '@podium/model'
 import { describe, expect, it } from 'vitest'
-import { parseControlMessage } from '../daemon'
 import {
   isDurableRuntimeEvent,
-  RuntimeDurableSendRequestMessage,
-  type RuntimeEvent,
+  RuntimeEvent,
   type RuntimeEventBody,
   RuntimeEventMessage,
-  RuntimeSendRequestMessage,
   SessionSnapshot,
   TurnReceipt,
 } from './runtime'
@@ -87,7 +84,7 @@ const bodies = {
   interaction: { t: 'interaction', ev: { ev: 'expired', id: 'ask', at } },
   turn: { t: 'turn', ev: { ev: 'started', turnEpoch: 1, origin: 'human' } },
   process: { t: 'process', ev: { ev: 'exited', code: 0, signal: null, classification: 'clean' } },
-  workspace: { t: 'workspace', ev: { ev: 'cwd-changed', cwd: '/repo' } },
+  workspace: { t: 'workspace', ev: { ev: 'git-activity', commits: ['sha'], touchedFiles: [] } },
   'open-url': { t: 'open-url', ev: { url: 'https://example.com/login', intent: 'login' } },
   'transcript-reset': { t: 'transcript-reset', items: [] },
 } satisfies Record<RuntimeEventBody['t'], RuntimeEventBody>
@@ -117,6 +114,7 @@ describe('runtime event retention contract', () => {
     'turn',
     'process',
     'open-url',
+    'workspace',
   ] as const)('retains %s because loss is not repaired by the next observation', (kind) => {
     expect(isDurableRuntimeEvent(event(bodies[kind]))).toBe(true)
   })
@@ -129,15 +127,17 @@ describe('runtime event retention contract', () => {
     expect(isDurableRuntimeEvent(git)).toBe(true)
   })
 
-  it.each([
-    'state',
-    'workspace',
-  ] as const)('sends %s live without a delivery id, but retains its bootstrap', (kind) => {
-    const live = event(bodies[kind])
+  it('sends state live without a delivery id, but retains its bootstrap', () => {
+    const live = event(bodies.state)
     expect(isDurableRuntimeEvent(live)).toBe(false)
     const frame = { type: 'runtimeEvent', sessionId: asSessionId('session'), event: live }
     expect(RuntimeEventMessage.parse(frame)).toEqual(frame)
-    expect(isDurableRuntimeEvent(event(bodies[kind], 'bootstrap'))).toBe(true)
+    expect(isDurableRuntimeEvent(event(bodies.state, 'bootstrap'))).toBe(true)
+  })
+
+  it('has no cwd-changed workspace event: the folder is the sessionCwd report (POD-8004)', () => {
+    const cwd = { ...event(bodies.state), t: 'workspace', ev: { ev: 'cwd-changed', cwd: '/r' } }
+    expect(RuntimeEvent.safeParse(cwd).success).toBe(false)
   })
 
   it.each([
@@ -208,54 +208,6 @@ describe('delivery failure cause (POD-4802)', () => {
     )
     expect(parsed.event).toMatchObject({ t: 'delivery', outcome: 'failed' })
     expect((parsed.event as { cause?: unknown }).cause).toBeUndefined()
-  })
-})
-
-describe('a send from an older server that still marks coalescable', () => {
-  // The routine-mail digest is gone (operator decision, POD-4720); a server
-  // that predates the removal still sets the flag. The daemon must accept the
-  // frame and deliver the row as its own prompt, so the key is stripped.
-  const send = {
-    type: 'runtimeSendRequest',
-    requestId: 'rpc',
-    sessionId: 'session',
-    turnId: 'row',
-    rowId: 'row',
-    text: 'routine ack',
-    origin: 'mail',
-    delivery: 'when-ready',
-    coalescable: true,
-  }
-
-  it('parses and drops the flag, on the frame schema and on the control plane', () => {
-    const parsed = RuntimeSendRequestMessage.parse(send)
-    expect(parsed).not.toHaveProperty('coalescable')
-    expect(parsed).toMatchObject({ turnId: 'row', rowId: 'row', text: 'routine ack' })
-    const control = parseControlMessage(JSON.stringify(send))
-    expect(control).toMatchObject({ type: 'runtimeSendRequest', turnId: 'row' })
-    expect(control).not.toHaveProperty('coalescable')
-  })
-})
-
-describe('durable admission command', () => {
-  it('requires migration discriminators and cannot parse as a legacy send', () => {
-    const frame = {
-      type: 'runtimeDurableSendRequest',
-      requestId: 'rpc',
-      sessionId: 'session',
-      turnId: 'row',
-      rowId: 'row',
-      deliveryRecovery: true,
-      initialPrompt: true,
-      text: 'create once',
-      origin: 'human',
-      delivery: 'when-ready',
-    }
-    expect(RuntimeDurableSendRequestMessage.parse(frame)).toMatchObject(frame)
-    expect(RuntimeSendRequestMessage.safeParse(frame).success).toBe(false)
-    expect(
-      RuntimeDurableSendRequestMessage.safeParse({ ...frame, deliveryRecovery: undefined }).success,
-    ).toBe(false)
   })
 })
 

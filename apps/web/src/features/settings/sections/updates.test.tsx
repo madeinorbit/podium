@@ -1,3 +1,5 @@
+import { ServerCapabilitiesContext } from '@podium/client-core/react/server-capabilities'
+import { cloudServer } from '@/test-support/auth-capabilities'
 import '@/test-support/mock-pool-store-handle'
 import { asMachineId, type MachineWire } from '@podium/model'
 import { act, cleanup, fireEvent, screen, waitFor } from '@testing-library/react'
@@ -1006,6 +1008,36 @@ describe('a deployment that owns the server binary', () => {
 })
 
 describe('Updates permissions and batch actions', () => {
+  it('hosted keeps machine apply and batch actions without server controls or reads', async () => {
+    developing = true
+    Object.assign(firstMachine, { targetVersion: '0.4.2', online: true, transferable: true })
+    trpc.machines.applyUpdate.mutate.mockResolvedValue({
+      outcome: { result: 'granted', version: '0.4.2' },
+    })
+    render(
+      <ServerCapabilitiesContext.Provider value={cloudServer}>
+        <UpdatesSection />
+      </ServerCapabilitiesContext.Provider>,
+    )
+    expect(screen.getByRole('button', { name: /Apply update to/ })).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Update 1 machine' }))
+    await waitFor(() =>
+      expect(trpc.machines.applyUpdate.mutate).toHaveBeenCalledExactlyOnceWith({
+        id: firstMachine.id,
+      }),
+    )
+    expect(
+      screen.queryByText(
+        /Last checked|Check now|History|Repair this installation|Development release|Server updates/,
+      ),
+    ).toBeNull()
+    expect(trpc.setup.info.query).not.toHaveBeenCalled()
+    expect(screen.getByLabelText(`Update channel for ${firstMachine.name}`)).toBeTruthy()
+    expect(trpc.setup.channel.query).not.toHaveBeenCalled()
+    expect(trpc.updates.fleet.query).not.toHaveBeenCalled()
+    expect(trpc.operations.history.query).not.toHaveBeenCalled()
+  })
+
   function ready() {
     trpc.setup.channel.query.mockResolvedValue({ channel: 'stable', envForced: false })
     trpc.setup.info.query.mockResolvedValue({ appVersion: '0.4.1' })

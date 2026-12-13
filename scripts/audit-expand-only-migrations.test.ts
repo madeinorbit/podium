@@ -9,7 +9,13 @@ import {
   PROBES,
   probeFailures,
   runChecks,
+  stripCommentsAndStringLiterals,
   unadmitted,
+  underWindowRules,
+  WINDOW_PROBES,
+  WINDOW_RULES_FROM,
+  windowFindings,
+  windowProbeKinds,
 } from './audit-expand-only-migrations'
 
 it('admits exactly the preserving tenant feed re-keys', () => {
@@ -276,5 +282,108 @@ ALTER TABLE \`sessions\` DROP COLUMN \`execution_profile_id\`;`
         ),
       ),
     ).toHaveLength(1)
+  })
+})
+
+describe('the schema window rules (POD-8484)', () => {
+  const kinds = (sql: string, admittedContract = false, floorSoFar = 0) =>
+    windowFindings(sql, { admittedContract, floorSoFar, level: 3 }).findings.map((f) => f.kind)
+  const raise = (level: number) =>
+    `INSERT INTO schema_floor (id, floor) VALUES (1, ${level}) ON CONFLICT (id) DO UPDATE SET floor = excluded.floor WHERE schema_floor.floor < excluded.floor;`
+
+  it('plants every window violation, and a contract step, a backfill and a trigger that pass', () => {
+    expect(WINDOW_PROBES.map((probe) => probe.expect)).toEqual([
+      'dml-without-marker',
+      'contract-without-mark',
+      'contract-without-floor',
+      'floor-above-level',
+      'floor-outside-contract',
+      'backfill-without-job',
+      null,
+      null,
+      null,
+    ])
+    for (const probe of WINDOW_PROBES) {
+      const found = windowProbeKinds(probe)
+      if (probe.expect === null) expect(found, probe.name).toEqual([])
+      else expect(found, probe.name).toContain(probe.expect)
+    }
+  })
+
+  it('reads only the migrations from the floor migration on', () => {
+    expect(WINDOW_RULES_FROM).toBe('20261212192806')
+    expect(
+      underWindowRules(
+        'apps/server/src/migrations/drizzle/20261212192806_schema-floor/migration.sql',
+      ),
+    ).toBe(true)
+    expect(
+      underWindowRules(
+        'apps/server/src/migrations/drizzle/20261212182830_automation-fires-on-worker/migration.sql',
+      ),
+    ).toBe(false)
+  })
+
+  it('a contract step names its level: at most this build, never below an earlier one', () => {
+    expect(kinds(`-- podium:contract\n${raise(3)}`)).toEqual([])
+    expect(kinds(`-- podium:contract\n${raise(4)}`)).toEqual(['floor-above-level'])
+    expect(kinds(`-- podium:contract\n${raise(2)}`, false, 3)).toEqual(['floor-lowered'])
+    expect(
+      windowFindings(`-- podium:contract\n${raise(2)}`, {
+        admittedContract: true,
+        floorSoFar: 1,
+        level: 3,
+      }).floor,
+    ).toBe(2)
+    // Another statement on the floor table is not a raise: it could lower it.
+    expect(kinds('-- podium:contract\nUPDATE schema_floor SET floor = 0;')).toEqual([
+      'contract-without-floor',
+    ])
+  })
+
+  it('flags DML on an existing table, not on a table the migration creates, nor a job row', () => {
+    expect(kinds('DELETE FROM issues WHERE stage = 1;')).toEqual(['dml-without-marker'])
+    expect(kinds('INSERT OR IGNORE INTO "issues" (id) SELECT id FROM sessions;')).toEqual([
+      'dml-without-marker',
+    ])
+    expect(
+      kinds('WITH old AS (SELECT id FROM issues) UPDATE issues SET title = 1 FROM old;'),
+    ).toEqual(['dml-without-marker'])
+    expect(
+      kinds('CREATE TABLE fresh (id text);\nINSERT INTO fresh SELECT id FROM issues;'),
+    ).toEqual([])
+    expect(kinds("INSERT INTO jobs (kind) VALUES ('x');")).toEqual([])
+    expect(kinds('-- podium:backfill-job\nUPDATE issues SET title = 1;')).toEqual([
+      'dml-without-marker',
+      'backfill-without-job',
+    ])
+    expect(
+      windowFindings('INSERT INTO meta (key) VALUES (1);', {
+        admittedContract: false,
+        floorSoFar: 0,
+        exemption: { reason: 'a new key', tables: ['meta'] },
+      }).findings,
+    ).toEqual([])
+  })
+
+  it('reads no statement inside a Postgres function body', () => {
+    const body = `CREATE FUNCTION f() RETURNS trigger LANGUAGE plpgsql AS $$
+      BEGIN
+        UPDATE issues SET title = 'x'; DELETE FROM sessions;
+        RETURN NEW;
+      END;
+    $$;`
+    expect(stripCommentsAndStringLiterals(body)).not.toMatch(/UPDATE|DELETE/)
+    expect(kinds(body)).toEqual([])
+    expect(findDestructiveDdl('CREATE FUNCTION g() AS $fn$ DROP TABLE x; $fn$;')).toEqual([])
+  })
+
+  it('scans the Postgres chain, which is clean', () => {
+    const postgres = CHAINS.find((chain) => chain.name === 'postgres') as (typeof CHAINS)[number]
+    expect(postgres.root).toBe('apps/server/src/migrations/pg/drizzle')
+    expect(postgres.window).toBe(true)
+    expect(chainProbeFailures([postgres])).toEqual([])
+    expect(chainFindings(postgres)).toEqual([])
+    expect(CHAINS.find((chain) => chain.name === 'daemon')?.window).toBe(false)
   })
 })

@@ -11,6 +11,7 @@ import {
   asMutationId,
   asSessionId,
   asUserId,
+  EffectRecordWire,
   type IssueUserStateWire,
   issueUserStateRowId,
   sessionUserStateRowId,
@@ -68,6 +69,58 @@ const userState = (over: Partial<IssueUserStateWire> = {}): IssueUserStateWire =
 })
 
 describe('overlayForOutboxEntry projection', () => {
+  it('paints a queued effect pending, then reads the server record as soon as it arrives', () => {
+    const queued = entry('effectCreate', {
+      id: 'eff_free',
+      kind: 'worktree.free',
+      target: { kind: 'issue', id: 'i1' },
+      input: {},
+    })
+    const overlays = overlaysForOutboxEntry(queued, { userId: 'u1' })
+    const painted = foldRowOverlays(undefined, overlays)
+    expect(EffectRecordWire.parse(painted)).toMatchObject({
+      id: 'eff_free',
+      kind: 'worktree.free',
+      target: { kind: 'issue', id: 'i1' },
+      input: {},
+      effect: { status: 'pending', attempts: 0 },
+      cancelRequested: false,
+      createdBy: 'u1',
+      createdAt: new Date(queued.queuedAt).toISOString(),
+      revision: 1,
+    })
+    expect(painted).not.toHaveProperty('machineId')
+    const recorded = {
+      ...painted,
+      effect: { status: 'running', attempts: 1 },
+      machineId: 'build-box',
+    }
+    expect(foldRowOverlays(recorded, overlays)).toBe(recorded)
+  })
+
+  it('a queued dismiss hides its effect until the queue retires it', () => {
+    const record = { id: 'eff_free', effect: { status: 'failed' } }
+    const overlays = overlaysForOutboxEntry(entry('effectDismiss', { id: 'eff_free' }))
+    expect(overlays).toEqual([
+      { op: 'remove', entity: 'effects', id: 'eff_free', key: asMutationId('m-') },
+    ])
+    expect(foldRowOverlays(record, overlays)).toBeUndefined()
+    expect(foldRowOverlays(record, [])).toBe(record)
+  })
+
+  it('leaves start placeholders to launch paint, which distinguishes queued from recorded', () => {
+    expect(
+      overlaysForOutboxEntry(
+        entry('effectCreate', {
+          id: 'eff_launch',
+          kind: 'session.launch',
+          target: { kind: 'session', id: 's1' },
+          input: {},
+        }),
+      ),
+    ).toEqual([])
+  })
+
   // The session's labels are record edits (POD-6406): the parsed edit is the
   // paint, so a rename paints the trimmed name the server stores.
   const sessionEdit = (patch: Parameters<typeof recordEditEntry<'session'>>[1]) =>

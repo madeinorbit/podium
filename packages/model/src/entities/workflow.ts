@@ -30,10 +30,16 @@ export const WorkflowScope = z.enum(['global', 'repository', 'task'])
 export type WorkflowScope = z.infer<typeof WorkflowScope>
 
 export const WorkflowStep = z.object({
-  id: z.string().min(1),
-  title: z.string().min(1),
-  instructions: z.string().default(''),
-  completionGuidance: z.string().default(''),
+  id: z.string().min(1).max(4096),
+  title: z.string().min(1).max(4096),
+  instructions: z
+    .string()
+    .max(256 * 1024)
+    .default(''),
+  completionGuidance: z
+    .string()
+    .max(256 * 1024)
+    .default(''),
   /** The agent profile (name or id) the step's work runs with. A run pins the
    *  profile as it is when the run starts. */
   agentProfile: z.string().min(1).max(256).optional(),
@@ -82,21 +88,30 @@ export const WorkflowRunStepStatus = z.enum(['pending', 'active', 'blocked', 'co
 export type WorkflowRunStepStatus = z.infer<typeof WorkflowRunStepStatus>
 
 export const WorkflowGitObservation = z.object({
-  cwd: z.string(),
-  worktree: z.string().nullable(),
-  branch: z.string().nullable(),
-  head: z.string().nullable(),
+  cwd: z.string().max(4096),
+  worktree: z.string().max(4096).nullable(),
+  branch: z.string().max(4096).nullable(),
+  head: z.string().max(4096).nullable(),
   dirty: z.boolean().nullable(),
   ahead: z.number().int().nonnegative().nullable(),
   behind: z.number().int().nonnegative().nullable(),
-  observedAt: z.string(),
+  observedAt: z.string().max(4096),
 })
 export type WorkflowGitObservation = z.infer<typeof WorkflowGitObservation>
 
 export const WorkflowStepEvidence = z.object({
-  summary: z.string().default(''),
-  tests: z.array(z.string()).default([]),
-  artifacts: z.array(z.string()).default([]),
+  summary: z
+    .string()
+    .max(256 * 1024)
+    .default(''),
+  tests: z
+    .array(z.string().max(256 * 1024))
+    .max(4096)
+    .default([]),
+  artifacts: z
+    .array(z.string().max(256 * 1024))
+    .max(4096)
+    .default([]),
 })
 export type WorkflowStepEvidence = z.infer<typeof WorkflowStepEvidence>
 

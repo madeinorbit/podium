@@ -24,6 +24,7 @@ import {
   heldSignInStillValid,
   invitedMembershipByEmail,
   type MembershipRole,
+  noticeRecipient,
   revokeDeviceSignInsByKind,
   sameMachineFacts,
   signInsOfWorkspace,
@@ -90,7 +91,12 @@ export function workspaceIdentity(
             stale: new Date(now.getTime() - LAST_SEEN_EVERY_MS),
           })
         }
-        if (row.status === 'active' && row.memberId !== null) {
+        // A support grant admits only until it expires (POD-8549); past it, the staff account
+        // is nobody here. Compared now, on every resolution: no job ends a grant on time.
+        const grantLapsed =
+          row.role === 'support' &&
+          (row.grantExpiresAt === null || row.grantExpiresAt.getTime() <= now.getTime())
+        if (row.status === 'active' && row.memberId !== null && !grantLapsed) {
           return {
             kind: 'member',
             memberId: row.memberId,
@@ -103,7 +109,8 @@ export function workspaceIdentity(
         // Signed in, and not a member here. A membership that is only invited
         // names no account yet; it is known by the address it was issued for.
         let membership: 'none' | 'invited' | 'disabled' | 'removed' = 'none'
-        if (row.status === 'disabled' || row.status === 'removed') {
+        if (grantLapsed) membership = 'removed'
+        else if (row.status === 'disabled' || row.status === 'removed') {
           membership = row.status
         } else {
           const invited = await invitedMembershipByEmail(db()).run({
@@ -126,10 +133,18 @@ export function workspaceIdentity(
 
   // A separate identity database announces its changes (section 11.3); member rows in the
   // identity database itself change in the membership's own transaction and need none.
-  const notices = workspace.binding.sameDatabase ? undefined : runtime.config.changeNotices
+  const notices =
+    workspace.binding && !workspace.binding.sameDatabase ? runtime.config.changeNotices : undefined
   return {
+    release: () => workspace.release(),
     workspaceId,
-    membershipStorage: workspace.binding.sameDatabase ? 'shared' : 'separate',
+    ...(workspace.binding
+      ? {
+          membershipStorage: workspace.binding.sameDatabase
+            ? ('shared' as const)
+            : ('separate' as const),
+        }
+      : {}),
     ...(notices
       ? {
           followChanges: (follower) => followWorkspaceChanges(notices, workspaceId, follower),
@@ -138,6 +153,10 @@ export function workspaceIdentity(
       : {}),
     core,
     resolve,
+    async noticeAddress(memberId) {
+      const [row] = await noticeRecipient(db()).run({ workspaceId, memberId })
+      return row?.email
+    },
 
     async revalidate(held) {
       if ('sameMachine' in held) {

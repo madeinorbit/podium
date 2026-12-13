@@ -2,6 +2,7 @@ import { cookieCredentials, watchAccountSwitch } from '@podium/client-core/accou
 import { createSocketLogin, observeLiveConnection } from '@podium/client-core/live-connection'
 import type { ClientPrincipal } from '@podium/client-core/principal'
 import { useSocketHub } from '@podium/client-core/react'
+import { useServerCapabilities } from '@podium/client-core/react/server-capabilities'
 import { parseReplicaNamespaceKey, replicaNamespaceKey } from '@podium/client-core/replica'
 import { observer } from '@podium/client-graph/react'
 import type { JSX } from 'react'
@@ -77,6 +78,7 @@ import { ReplicaFailureShell } from './ReplicaFailureShell'
 import { RightDock } from './RightDock'
 import { RightRail } from './RightRail'
 import { MainViewOutlet } from './routes'
+import { StartupWorkspaceGate } from './StartupWorkspaceGate'
 import { StatusStrip } from './StatusStrip'
 import { SyncLoader } from './SyncLoader'
 import { useShellActions, useShellChrome } from './shell-data'
@@ -95,6 +97,7 @@ import {
 import { startSignInEndedWatch } from './sign-in-ended'
 import { describeWireSkew, reportSkew } from './skew-notice'
 import { type MainView, StoreProvider, useLive } from './store'
+import { useStartupWorklistPool } from './store-worklist-pool'
 import { ToolbarSlotProvider } from './ToolbarSlot'
 import { TopBar } from './TopBar'
 import { TimeZoneReporter } from './time-zone-reporter'
@@ -271,8 +274,10 @@ function SignInEndedObserver({
  * holds the installation key; a transfer frame moves at once.
  */
 function ServerFollowObserver(): null {
+  const { serverTransfer } = useServerCapabilities()
   const hub = useSocketHub()
   useEffect(() => {
+    if (!serverTransfer) return
     let stop: (() => void) | undefined
     let cancelled = false
     void import('./server-follow')
@@ -291,7 +296,7 @@ function ServerFollowObserver(): null {
       cancelled = true
       stop?.()
     }
-  }, [hub])
+  }, [hub, serverTransfer])
   return null
 }
 
@@ -499,10 +504,10 @@ export function AppShell({
   // itself behind the setup decision. An unreachable auth bootstrap is also
   // recovered inside the replica effect, so that check stays parallel too.
   return (
-    <>
+    <SetupGate>
       {registrationTrpc && <ClientRegistrationNotice auth={auth} trpc={registrationTrpc} />}
-      <SetupGate>{shell}</SetupGate>
-    </>
+      {shell}
+    </SetupGate>
   )
 }
 
@@ -516,6 +521,7 @@ function SetupRecoveryReporter(): JSX.Element {
 const writeRightPanel = (panel: RightPanelTab | null): string => panel ?? ''
 
 function AppBodyView({ syncProgress }: { syncProgress: SyncProgressStore }): JSX.Element {
+  const startup = useStartupWorklistPool()
   const { setSelectedIssueId, setPaletteOpen, setView, uiState, trpc } = useShellActions()
   const {
     paletteOpen,
@@ -566,8 +572,12 @@ function AppBodyView({ syncProgress }: { syncProgress: SyncProgressStore }): JSX
   // nothing of anyone else's, and that emptiness sent them into the installer's
   // wizard with no way out. Undefined until the server has answered.
   const adminViewer = useAdminSections()
-  const setsUpServer =
-    adminViewer.status === 'ready' ? adminViewer.capabilities?.setUpServer : undefined
+  const { setupRoutes } = useServerCapabilities()
+  const setsUpServer = !setupRoutes
+    ? false
+    : adminViewer.status === 'ready'
+      ? adminViewer.capabilities?.setUpServer
+      : undefined
   const setupFinished = adminViewer.setupFinished
   const shouldContinueRemoteActivation =
     vpsActivation.ready &&
@@ -607,6 +617,7 @@ function AppBodyView({ syncProgress }: { syncProgress: SyncProgressStore }): JSX
   })
   // Only a window that could open setup waits for the shared viewer read.
   const awaitingSetupViewer =
+    setupRoutes &&
     (setsUpServer === undefined || setupFinished === undefined) &&
     isActivationEligible({ ...activationFacts, loaded: reposLoaded, setsUpServer: true })
   // Setup owns the window outright (POD-1174). There is no exploring mode and no
@@ -734,13 +745,11 @@ function AppBodyView({ syncProgress }: { syncProgress: SyncProgressStore }): JSX
   const commandPaletteEnabled = useFeature('command-palette')
   const gitPanelEnabled = useFeature('git-panel')
   const messagesPanelEnabled = useFeature('messages-panel')
-  const shippingEnabled = useFeature('shipping')
   const concertmasterEnabled = useFeature('concertmaster')
   const panelAllowed = (panel: RightPanelTab | null): boolean =>
     rightPanelAllowed(panel, {
       git: gitPanelEnabled,
       messages: messagesPanelEnabled,
-      shipping: shippingEnabled,
       concertmaster: concertmasterEnabled,
     })
   const visibleRightPanel = panelAllowed(responsiveRightPanel) ? responsiveRightPanel : null
@@ -947,7 +956,7 @@ function AppBodyView({ syncProgress }: { syncProgress: SyncProgressStore }): JSX
   // INSTALL, and shows the detailed sync screen instead of the splash. The
   // repositories are records in that bootstrap (POD-6644), so there is no
   // separate repository read to wait for.
-  if (!reposLoaded || awaitingSetupViewer) {
+  if ((!reposLoaded && !(startup && sync.hasInstalled)) || awaitingSetupViewer) {
     return (
       <>
         {menuHost}
@@ -1011,7 +1020,7 @@ function AppBodyView({ syncProgress }: { syncProgress: SyncProgressStore }): JSX
           the dock closes, and the pointer keeps following the shell meanwhile. */}
       <DockIssueProvider>
         {menuHost}
-        <DockShellLifecycle />
+        {!startup && <DockShellLifecycle />}
         <div className="desktop-shell">
           <TopBar revealing={revealingChrome} />
           <div className="desktop-shell-row">
@@ -1025,7 +1034,7 @@ function AppBodyView({ syncProgress }: { syncProgress: SyncProgressStore }): JSX
               {/* The deck belongs to a task: with no task selected (or only an
                 empty draft) there is no column at all, open or folded. The
                 empty workspace is the composer's alone. */}
-              {workspaceActive && flightDeckShown && (
+              {!startup && workspaceActive && flightDeckShown && (
                 <div
                   ref={flightDeckShellRef}
                   className="flex min-h-0 min-w-0 flex-[0_1_auto] overflow-hidden"
@@ -1062,13 +1071,15 @@ function AppBodyView({ syncProgress }: { syncProgress: SyncProgressStore }): JSX
               )}
               <MainViewOutlet
                 workspace={
-                  <Suspense fallback={<RouteFallback />}>
-                    <Workspace />
-                  </Suspense>
+                  <StartupWorkspaceGate>
+                    <Suspense fallback={<RouteFallback />}>
+                      <Workspace />
+                    </Suspense>
+                  </StartupWorkspaceGate>
                 }
                 view={baseView}
               />
-              {workspaceActive && (
+              {!startup && workspaceActive && (
                 <ResizableColumn
                   storageKey="podium:rightdock:width"
                   min={280}
@@ -1089,7 +1100,7 @@ function AppBodyView({ syncProgress }: { syncProgress: SyncProgressStore }): JSX
                   )}
                 </ResizableColumn>
               )}
-              {workspaceActive && newTaskOpen && (
+              {!startup && workspaceActive && newTaskOpen && (
                 <NewTaskOverlay
                   selectedIssueId={selectedIssueId}
                   view={view}
@@ -1098,11 +1109,11 @@ function AppBodyView({ syncProgress }: { syncProgress: SyncProgressStore }): JSX
                 />
               )}
             </div>
-            {workspaceActive && (
+            {!startup && workspaceActive && (
               <RightRail rightPanel={visibleRightPanel} onPanelChange={setRightPanel} />
             )}
           </div>
-          <StatusStrip syncProgress={syncProgress} />
+          {!startup && <StatusStrip syncProgress={syncProgress} />}
         </div>
         {/* The utility tier (POD-365): an inset sheet over a live shell. The mode
           underneath stays mounted, so closing is instant and the chrome never
@@ -1135,20 +1146,24 @@ function AppBodyView({ syncProgress }: { syncProgress: SyncProgressStore }): JSX
             <UsageView onClose={closeOverlay} />
           </Suspense>
         )}
-        <Suspense fallback={null}>
-          <AutoContinueDialog />
-          <ApprovalDialog />
-        </Suspense>
-        <SetupAgentsDialogHost />
-        {commandPaletteEnabled && <CommandPaletteBoundary />}
-        {/* Ref linkify (#474): keep the known-prefix set fresh and host the single
-          floating miniview. Both render nothing until there's something to show —
-          which is why both are lazy (POD-2730). `fallback={null}` is the same
-          nothing they render once loaded, so the boundary is invisible. */}
-        <Suspense fallback={null}>
-          <RefPrefixSync />
-          <RefMiniviewHost />
-        </Suspense>
+        {!startup && (
+          <>
+            <Suspense fallback={null}>
+              <AutoContinueDialog />
+              <ApprovalDialog />
+            </Suspense>
+            <SetupAgentsDialogHost />
+            {commandPaletteEnabled && <CommandPaletteBoundary />}
+            {/* Ref linkify (#474): keep the known-prefix set fresh and host the single
+              floating miniview. Both render nothing until there's something to show —
+              which is why both are lazy (POD-2730). `fallback={null}` is the same
+              nothing they render once loaded, so the boundary is invisible. */}
+            <Suspense fallback={null}>
+              <RefPrefixSync />
+              <RefMiniviewHost />
+            </Suspense>
+          </>
+        )}
       </DockIssueProvider>
     </OperatorFocusProvider>
   )

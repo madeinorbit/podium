@@ -3,6 +3,7 @@
 import {
   claimMobilePairing as claim,
   type MobilePairingEnvelope,
+  type PreflightPolicy,
   preflightServer as preflight,
 } from '@podium/client-core/accounts/pairing'
 import * as Crypto from 'expo-crypto'
@@ -11,10 +12,15 @@ import { startupTiming } from '../lib/startup-timing'
 
 export * from '@podium/client-core/accounts/pairing'
 
-export function preflightServer(httpOrigin: string, workspaceId?: string) {
+export function preflightServer(
+  httpOrigin: string,
+  workspaceId?: string,
+  savedProfile?: PreflightPolicy['savedProfile'],
+) {
   return startupTiming.measure('profile.preflight', () =>
     preflight(httpOrigin, workspaceId, {
       native: Platform.OS !== 'web',
+      savedProfile,
       allowDevelopmentLan:
         (typeof __DEV__ !== 'undefined' && __DEV__) ||
         process.env.EXPO_PUBLIC_ALLOW_CLEARTEXT === '1',

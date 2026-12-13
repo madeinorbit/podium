@@ -26,6 +26,7 @@ export {
 } from './key'
 export {
   type BlobBody,
+  BlobBusy,
   BlobConditionFailed,
   type BlobCopyOptions,
   type BlobDeleteOptions,

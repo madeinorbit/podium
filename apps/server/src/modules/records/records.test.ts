@@ -88,7 +88,7 @@ describe('each declaration agrees with ADR 1’s ownership matrix', () => {
 
   it('the composed registry serves every declared command', async () => {
     const o = await makeOracle()
-    const names = o.reg.modules.syncWrite.registry.names()
+    const names = o.reg.services.syncWrite.registry.names()
     for (const name of Object.keys(RECORD_CONTRACTS)) expect(names, name).toContain(name)
   })
 })
@@ -119,7 +119,7 @@ async function createIssue(o: Oracle, title = 'generic', id = newIssueId()): Pro
 }
 
 async function meta(o: Oracle, id: IssueId) {
-  const row = await o.reg.modules.issues.reports.getMeta(id)
+  const row = await o.reg.services.issues.reports.getMeta(id)
   if (row === null) throw new Error(`no issue ${id}`)
   return row
 }
@@ -270,7 +270,7 @@ describe('records.issueProjection.edit', () => {
     const o = await makeOracle()
     const id = await createIssue(o)
     const at = (await meta(o, id)).revision ?? undefined
-    const text = async () => (await o.reg.modules.issues.reports.get(id))?.description
+    const text = async () => (await o.reg.services.issues.reports.get(id))?.description
 
     // Another writer's description lands first.
     appliedReply(await submit(o, edit(id, { description: 'theirs' }, at, 'm-theirs')))
@@ -566,7 +566,7 @@ describe('records.issueUserState', () => {
     const admin = await firstAdminMemberId(o.store)
     const principal = await member(o)
 
-    const reply = await o.reg.modules.syncWrite.submit(
+    const reply = await o.reg.services.syncWrite.submit(
       editIssueState(
         issueUserStateRowId(MEMBER, issue),
         { readAt: '2099-01-01T00:00:00.000Z' },
@@ -630,7 +630,7 @@ describe('records.issueUserState', () => {
 // ---------------------------------------------------------------------------
 
 describe('records.userLayout', () => {
-  const snapshot = (o: Oracle) => o.reg.modules.layout.getSnapshot(ME)
+  const snapshot = (o: Oracle) => o.reg.services.layout.getSnapshot(ME)
 
   it('sets one key and forgets it, on the path', async () => {
     const o = await makeOracle()
@@ -686,7 +686,7 @@ describe('a member writes their own per-user rows through sync.submit', () => {
   /** Sessions are private: the member writes markers on their own session. */
   async function memberSession(o: Oracle): Promise<SessionId> {
     return (
-      await o.reg.modules.sessions.createSession({
+      await o.reg.live.sessions.createSession({
         agentKind: 'shell',
         cwd: '/p',
         ownerUserId: MEMBER,
@@ -694,7 +694,7 @@ describe('a member writes their own per-user rows through sync.submit', () => {
     ).sessionId
   }
   const as = (o: Oracle, principal: CommandPrincipal, env: Parameters<typeof submit>[1]) =>
-    o.reg.modules.syncWrite.submit(env, principal, 'trpc')
+    o.reg.services.syncWrite.submit(env, principal, 'trpc')
 
   it('marks a session read, snoozes it, marks an issue read, tucks it and sets a layout key', async () => {
     const o = await makeOracle()
@@ -724,7 +724,7 @@ describe('a member writes their own per-user rows through sync.submit', () => {
     const marks = await o.store.issues.getIssueUserState(MEMBER, issue)
     expect(marks?.readAt).toBe('2099-01-01T00:00:00.000Z')
     expect(marks?.tuckedAt).toEqual(expect.any(String))
-    expect((await o.reg.modules.layout.getSnapshot(MEMBER))['sidebar.section.mine']).toBe('1')
+    expect((await o.reg.services.layout.getSnapshot(MEMBER))['sidebar.section.mine']).toBe('1')
   })
 
   it('the old route a member’s older app sends is applied too (sessions.markRead)', async () => {
@@ -810,7 +810,7 @@ describe('records.session.edit: the labels', () => {
     unset?: string[],
   ) => envelope('records.session.edit', { id, patch, ...(unset === undefined ? {} : { unset }) }, m)
   const revisionOf = async (o: Oracle, id: SessionId) =>
-    (await o.reg.modules.sessions.desiredStateOf(id))?.lifecycle.revision
+    (await o.reg.live.sessions.desiredStateOf(id))?.lifecycle.revision
 
   it('renames (trimmed), archives with the work done, and sets and clears the work state, on the path', async () => {
     const o = await makeOracle()
@@ -906,7 +906,7 @@ async function fixtureKind() {
     // A new note is its title; the server numbers its first revision.
     fresh: { cells: {}, pending: { revision: () => 1 } },
   })
-  registerRecordKind(o.reg.modules.syncWrite.registry, NOTE, {
+  registerRecordKind(o.reg.services.syncWrite.registry, NOTE, {
     target: async () => NO_TARGET,
     read: async (id) => records.get(id),
     create: async (_ctx, id, fields) => {

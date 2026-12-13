@@ -15,6 +15,7 @@ import { deliveryJobs, runDeliveryJobs } from '../../test-support/message-delive
 import { openTestStore } from '../../test-support/open-test-store'
 import { expectReactionsSettle, scheduledReactions } from '../../test-support/reactions'
 import { seedMessage } from '../../test-support/seed-message'
+import { seedSessionRow } from '../../test-support/session-row-seed'
 import { countStatements } from '../../test-support/statement-count'
 import { effectPublication } from '../effects/published-input'
 import { createJobKinds } from '../jobs/kinds'
@@ -135,15 +136,14 @@ describe('waiting mail after a move', () => {
     }
   })
 
-  it('is declared once on lane worker; only the delivery job keeps an allowlist line', () => {
+  it('is declared once on lane worker; no messages kind keeps an allowlist line', () => {
     expect(serverReactions.all()).toContain(messagesRecheckAfterMove)
     expect(messagesRecheckAfterMove.key).toBe('workspace')
+    // Lane worker: the registry gives a flagged kind lane machine-link.
     expect(messagesRecheckAfterMove.jobKind).toMatchObject({ lane: 'worker', maxItems: 1 })
-    expect(messagesRecheckAfterMove.jobKind.needsMachineLink).toBeUndefined()
     expect(MACHINE_LINK_ALLOWLIST.has(messagesRecheckAfterMove.jobKind.kind)).toBe(false)
-    expect([...MACHINE_LINK_ALLOWLIST].filter(([kind]) => kind.includes('messages'))).toEqual([
-      ['messages.deliver', 'POD-7344'],
-    ])
+    // The delivery job left the machine-link lane too (POD-8471).
+    expect([...MACHINE_LINK_ALLOWLIST].filter(([kind]) => kind.includes('messages'))).toEqual([])
   })
 
   it('runs without modules: every target with waiting mail gets its delivery job', async () => {
@@ -155,7 +155,9 @@ describe('waiting mail after a move', () => {
       workspaceId: store.workspaceId,
       store,
       database: store.database,
-      modules: undefined,
+      machine: undefined,
+      services: undefined,
+      machineQueries: undefined,
       identity: undefined,
       payload: {
         recordKind: 'session',
@@ -183,7 +185,7 @@ describe('waiting mail after a move', () => {
     const store = await world()
     if (kind === 'cwd') {
       const row = (await store.sessions.getSession(MAIL_MOVE_SESSION))!
-      await store.sessions.upsertSession(fixtureWriteScope(), { ...row, issueId: null })
+      await seedSessionRow(store, fixtureWriteScope(), { ...row, issueId: null })
       await settle(store)
     }
     await applyMailMove(store, { kind })
@@ -224,7 +226,7 @@ describe('waiting mail after a move', () => {
   it('a rename, agent state change and unchanged routing schedule nothing', async () => {
     const store = await world()
     const row = (await store.sessions.getSession(MAIL_MOVE_SESSION))!
-    await store.sessions.upsertSession(fixtureWriteScope(), {
+    await seedSessionRow(store, fixtureWriteScope(), {
       ...row,
       title: 'Renamed',
       agentState: { phase: 'idle', since: new Date().toISOString(), nativeSubagentCount: 0 },
@@ -251,7 +253,7 @@ describe('waiting mail after a move', () => {
     const store = await world()
     for (let i = 0; i < 50; i++) {
       const session = (await store.sessions.getSession(MAIL_MOVE_SESSION))!
-      await store.sessions.upsertSession(fixtureWriteScope(), {
+      await seedSessionRow(store, fixtureWriteScope(), {
         ...session,
         issueId: i % 2 === 0 ? MAIL_MOVE_B : MAIL_MOVE_A,
       })
@@ -283,7 +285,7 @@ describe('waiting mail after a move', () => {
             worktreePath: '/mail-move/cost',
           })
         } else {
-          await store.sessions.upsertSession(fixtureWriteScope(), {
+          await seedSessionRow(store, fixtureWriteScope(), {
             ...row,
             ...(kind === 'rename' ? { title: 'Rename only' } : {}),
             ...(kind === 'session' ? { issueId: MAIL_MOVE_B } : {}),

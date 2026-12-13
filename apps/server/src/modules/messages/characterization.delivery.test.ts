@@ -343,7 +343,6 @@ describe('characterization: urgency x target state (D3)', () => {
       sessionId: asSessionId('s1'),
       issueId: iss.id,
       phase: 'idle',
-      draftUpdatedAt: '2026-07-20T11:59:00.000Z',
     })
     await h.svc.send(
       messageTestWriter(),

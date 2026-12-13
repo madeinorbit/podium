@@ -185,7 +185,8 @@ export interface RowView extends Readonly<SliceRow> {
   readonly originTick: RowOriginTick | null
 
   /**
-   * Recency anchor, epoch ms: max `lastActiveAt` of own sessions, else own
+   * Recency anchor, epoch ms: max activity time (record or reading, POD-8048)
+   * of own sessions, else own
    * `updatedAt`, else 0 (spec R-BAND, `rows.ts:108-117`). The stamp is a pure
    * function of (`activityAt`, coarseNow) in buckets just now / Nm / Nh / Nd
    * (`relativeTime`, `focus.ts:194-204`). Display only: never sorts.
@@ -352,7 +353,6 @@ type _SplitDisjoint =
   Extract<RowDisplayedField, (typeof ROW_PLACEMENT_FIELDS)[number]> extends never ? true : never
 const _splitDisjoint: _SplitDisjoint = true
 
-
 // -----------------------------------------------------------------------------
 // Seats: which graph members count toward a row (read side)
 // -----------------------------------------------------------------------------
@@ -370,12 +370,11 @@ const _splitDisjoint: _SplitDisjoint = true
  * every archive toggle into a detach/re-attach — a second maintenance path for
  * one edge — and the unread rollup (`issue.unread`) must still see archived
  * seats (explicit members minus shells, archived included). So `schema.ts`
- * filters only `headless`, and each view applies its own seat rule.
+ * keeps the membership, and each view applies its own seat rule.
  *
  * Not here: the time decay of finished runs (`sessionRetainsWorklistRow`'s
  * grace and unread windows, `visibility.ts:44-70`) — an R-VIS rule over
- * coarseNow applied on top of this — and headless, which the graph already
- * drops.
+ * coarseNow applied on top of this.
  */
 export function isRowSeat(session: Pick<SliceSession, 'archived' | 'agentKind'>): boolean {
   return session.archived !== true && session.agentKind !== 'shell'
@@ -383,8 +382,8 @@ export function isRowSeat(session: Pick<SliceSession, 'archived' | 'agentKind'>)
 
 /**
  * Whether a member session can name a draft: the legacy's `draftIssueLabel`
- * takes `sessionsForIssueNav(...)[0]`, which leaves out shells, archived and
- * headless sessions (client-core `session-ownership.ts:282-310`). POD-4572:
+ * takes `sessionsForIssueNav(...)[0]`, which leaves out shells and archived
+ * sessions (client-core `session-ownership.ts`). POD-4572:
  * taking the first member of any kind named three 4x drafts after a shell
  * (`i10142` "New Shell session" against the oracle's "New Codex session");
  * at 1x no draft's first member is a shell, so parity there could not see
@@ -392,16 +391,10 @@ export function isRowSeat(session: Pick<SliceSession, 'archived' | 'agentKind'>)
  * lives here once (round-three trap: one arm-local copy each).
  */
 export function isDraftNameSession(
-  session: Pick<SliceSession, 'archived' | 'agentKind' | 'headless'> | undefined,
+  session: Pick<SliceSession, 'archived' | 'agentKind'> | undefined,
 ): boolean {
-  return (
-    session !== undefined &&
-    session.archived !== true &&
-    session.agentKind !== 'shell' &&
-    session.headless !== true
-  )
+  return session !== undefined && session.archived !== true && session.agentKind !== 'shell'
 }
-
 
 /** The oracle projection of a view: exactly the `SliceRow` fields (spec §7). */
 export function sliceRowOf(view: RowView): SliceRow {

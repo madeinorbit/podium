@@ -17,11 +17,12 @@ import { asSessionId, firstAdminMemberId, type SessionId } from '@podium/model'
 import type { ControlMessage } from '@podium/protocol/daemon'
 import { fixtureWriteScope } from '@podium/sync/testing'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { SessionRegistry } from '../../relay'
+import { SessionRegistry } from '../../live/relay'
 import type { SessionStore } from '../../store'
 import { attachHostDaemon } from '../../test-support/host-daemon'
 import { openTestStore } from '../../test-support/open-test-store'
 import { seedCorpusSessions } from '../../test-support/session-corpus'
+import { seedSessionRow } from '../../test-support/session-row-seed'
 import { runStarted } from '../../test-support/session-run'
 import {
   durableView,
@@ -53,7 +54,7 @@ function fullView(subject: SessionSubject): unknown {
 }
 
 async function parkedSession(reg: SessionRegistry, store: SessionStore): Promise<SessionId> {
-  const { sessionId } = await reg.modules.sessions.createSession({ agentKind: 'shell', cwd: '/x' })
+  const { sessionId } = await reg.live.sessions.createSession({ agentKind: 'shell', cwd: '/x' })
   await runStarted(reg, sessionId)
   await reg.gateway.routeDaemonFrame(store.hostMachine!.id, {
     type: 'agentExit',
@@ -69,16 +70,14 @@ describe('session residency (POD-6160 D2f)', () => {
     await seedCorpusSessions(store)
     const rows = await store.sessions.loadSessions()
     // Running sessions, and headless ones (resident while their row exists).
-    const running = rows
-      .filter((row) => isRunningStatus(row.status) || row.headless)
-      .map((row) => row.id)
+    const running = rows.filter((row) => isRunningStatus(row.status)).map((row) => row.id)
     const ended = rows.filter((row) => !running.includes(row.id)).map((row) => row.id)
     const draftReads = [
       vi.spyOn(store.sessions, 'loadDrafts'),
       vi.spyOn(store.sessions, 'loadDraftDocs'),
     ]
     const reg = await boot(store)
-    const sessions = reg.modules.sessions
+    const sessions = reg.live.sessions
     // Boot intentionally serves while this historical projection drains.
     // Join the owned pass before testing a quiescent residency boundary.
     await sessions.runtimeGateway.replayBoardProjection()
@@ -91,7 +90,6 @@ describe('session residency (POD-6160 D2f)', () => {
           retained.slice(0, 8).map((s) => ({
             id: s.sessionId,
             status: s.status,
-            headless: s.headless,
             reason: sessions.residency.residentBecause(s.sessionId),
           })),
         ),
@@ -126,7 +124,7 @@ describe('session residency (POD-6160 D2f)', () => {
     const store = await openTestStore(':memory:')
     const reg = await boot(store)
     await attachHostDaemon(reg)
-    const sessions = reg.modules.sessions
+    const sessions = reg.live.sessions
     const id = await parkedSession(reg, store)
     // The exit frame held it while it was handled; its release let it go.
     expect(sessions.sessions.has(id)).toBe(false)
@@ -150,7 +148,7 @@ describe('session residency (POD-6160 D2f)', () => {
     const store = await openTestStore(':memory:')
     const reg = await boot(store)
     await attachHostDaemon(reg)
-    const sessions = reg.modules.sessions
+    const sessions = reg.live.sessions
     const id = await parkedSession(reg, store)
     sessions.residency.sweep()
     await store.sessions.softDeleteSessions(
@@ -165,55 +163,11 @@ describe('session residency (POD-6160 D2f)', () => {
     expect(sessions.sessions.has(id)).toBe(false)
   })
 
-  it('keeps a headless session resident while its row exists, even one whose establish failed', async () => {
-    const store = await openTestStore(':memory:')
-    const owner = await firstAdminMemberId(store)
-    const sessionId = asSessionId('headless-establish-failed')
-    // What a failed establish leaves: a headless row marked exited, never bound.
-    await store.sessions.upsertSession(fixtureWriteScope(), {
-      id: sessionId,
-      ownerUserId: owner,
-      agentKind: 'claude-code',
-      cwd: '/r',
-      title: 'thread',
-      name: null,
-      originKind: 'spawn',
-      conversationId: null,
-      resumeKind: null,
-      resumeValue: null,
-      status: 'exited',
-      exitCode: -1,
-      durableLabel: `podium-${sessionId}`,
-      createdAt: '2026-10-16T00:00:00.000Z',
-      lastActiveAt: '2026-10-16T00:00:00.000Z',
-      lastOutputAt: null,
-      lastInputAt: null,
-      lastResumedAt: null,
-      archived: false,
-      workState: null,
-      machineId: store.hostMachine!.id,
-      headless: true,
-      issueId: null,
-      stoppedAt: '2026-10-16T00:00:00.000Z',
-    } as never)
-    // Restored at boot with the running ones, and never evicted.
-    const reg = await boot(store)
-    expect(reg.modules.sessions.sessions.get(sessionId)?.status).toBe('exited')
-    reg.modules.sessions.residency.sweep()
-    expect(reg.modules.sessions.residency.residentBecause(sessionId)).toBe('running')
-    // A machine attach re-sends its establish frame, as before the map shrank.
-    const daemon: ControlMessage[] = []
-    await attachHostDaemon(reg, (m) => daemon.push(m))
-    await vi.waitFor(() =>
-      expect(daemon.some((m) => m.type === 'spawn' && m.sessionId === sessionId)).toBe(true),
-    )
-  })
-
   it('the resident session equals its row after a rolled-back span and after a commit', async () => {
     const store = await openTestStore(':memory:')
     const reg = await boot(store)
     await attachHostDaemon(reg)
-    const sessions = reg.modules.sessions
+    const sessions = reg.live.sessions
     const id = await parkedSession(reg, store)
     sessions.residency.sweep()
     const equalsRow = async (session: Session) => {
@@ -224,15 +178,18 @@ describe('session residency (POD-6160 D2f)', () => {
       await equalsRow(session!)
       await expect(
         store.transact(async () => {
-          await sessions.renameSession(sessions.serverWriter, {
-            sessionId: id,
-            name: 'rolled back',
+          // A repository write installs on the object in the span (a person's rename is a row
+          // statement since POD-8186 and installs nothing here).
+          await sessions.repository.write(sessions.serverWriter, session!, (draft) => {
+            draft.name = 'rolled back'
           })
           throw new Error('enclosing span failed')
         }),
       ).rejects.toThrow('enclosing span failed')
       await equalsRow(session!)
-      await sessions.renameSession(sessions.serverWriter, { sessionId: id, name: 'kept' })
+      await sessions.repository.write(sessions.serverWriter, session!, (draft) => {
+        draft.name = 'kept'
+      })
       expect(session!.name).toBe('kept')
       await equalsRow(session!)
     })

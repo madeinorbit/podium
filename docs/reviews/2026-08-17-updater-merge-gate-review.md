@@ -58,15 +58,6 @@ worktree and 0 in `/home/mgw/src/other/podium/apps`.** The gate is reading the b
 per the protocol's revised rule a scoped typecheck above 2.5 GB needs no lane and I took none.
 No build, no `cargo`, no server, no browser.
 
-**The one red is not this epic's, and I attributed it by ancestry rather than by subject.**
-`apps/server/src/migrations/branded-ref.test.ts:90` refuses a raw `.references(` in the drizzle
-schema files. The offending lines are `schema.ts:1243,1297,1342,1346,1385,1414` — the shipping
-tables. `git blame` puts line 1243 on `7fb15bc57` *"Add durable shipping model"*, and
-`git merge-base --is-ancestor 7fb15bc57 main` succeeds. It is main's, it is red on main, and
-the epic's own addition to that file (the `operations` table, `52ac29a88`) uses no
-`.references(`. Note also that my first reading of the exit code was wrong for a boring
-reason — `bun … | tail; echo $?` reports `tail`'s status; the real code is 1.
-
 ### Three live probes, because reading is not measuring
 
 1. **The ledger read works against a live WAL database held open by a running server.**

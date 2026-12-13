@@ -81,7 +81,6 @@ export function composeHeadlessDeliveryDaemon(input: {
         answerPermission: async () => {},
       }
     },
-    acknowledge: async () => {},
   }
   const durableLabel = (sessionId: SessionId): string => `podium-4827-${sessionId}`
   const host: HeadlessDriverHost = {
@@ -95,7 +94,11 @@ export function composeHeadlessDeliveryDaemon(input: {
       stripEnv: [],
     }),
     assertNativeAccount: () => {},
-    sessionEnv: (session) => ({ HOME: '/tmp', PODIUM_RELAY: session.sessionId, AGENT: session.agent }),
+    sessionEnv: (session) => ({
+      HOME: '/tmp',
+      PODIUM_RELAY: session.sessionId,
+      AGENT: session.agent,
+    }),
     durableLabel,
     bindHeadlessSession: () => {},
     readHistory: async () => ({ items: [], hasMore: false }),

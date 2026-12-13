@@ -14,10 +14,18 @@ import {
   serverMoveEligibilityOf,
 } from '@podium/model'
 import type { MachineConditionPayload } from '@podium/protocol'
+import { compareShallow } from 'mobx'
 import { here } from './lookup'
 import { MachineHarness } from './machine-harness'
-import { EntityModel, type ModelHost, registerModels } from './models'
-import type { FieldSource, ModelSchema } from './shared/schema'
+import {
+  commandRecordsOf,
+  type EffectModel,
+  EntityModel,
+  type ModelHost,
+  type RelationGetters,
+  registerModels,
+} from './models'
+import { type FieldSource, MACHINE_RELATIONS, type ModelSchema } from './shared/schema'
 
 /** Deferred definitions only. Record storage and ingestion stay in the generic
  * pool tables; field access uses the shared schema installer. */
@@ -64,6 +72,15 @@ export class MachineModel extends EntityModel {
    * launch choices. Sessions borrow its values without copying declarations. */
   @lazy get driverCapabilities(): Inventory['driverCapabilities'] {
     return this.inventory?.driverCapabilities
+  }
+
+  /** The machine commands handed to this machine a person sees, newest first (POD-8015). */
+  @lazy({ equals: compareShallow }) get commandStatuses(): readonly EffectModel[] {
+    return commandRecordsOf(this.effects.ready)
+  }
+  /** The newest record of one machine command kind on this machine. */
+  commandStatus(kind: string): EffectModel | undefined {
+    return this.commandStatuses.find((record) => record.kind === kind)
   }
 
   // Live condition
@@ -154,7 +171,8 @@ type MachineLiveFields =
   | 'daemonReadiness'
 export interface MachineModel
   extends Readonly<MachineProjection>,
-    Readonly<Partial<Omit<MachineAccessWire, 'userId' | 'machineId' | MachineLiveFields>>> {}
+    Readonly<Partial<Omit<MachineAccessWire, 'userId' | 'machineId' | MachineLiveFields>>>,
+    RelationGetters<'machine'> {}
 
 /** Stored target, schedule and agent instruction fields are schema-installed. */
 // biome-ignore lint/suspicious/noUnsafeDeclarationMerging: The registered schema installs these readonly record fields.
@@ -230,6 +248,9 @@ const schema = {
       // Execution detail (present only with `use`)
       harnessVersions: { type: 'object', optional: true, source: machineAccess() },
       inventory: { type: 'object', optional: true, source: machineAccess() },
+      machineModels: { type: 'object', optional: true, source: machineAccess() },
+      // Saved plan quota is visible only to the custodian.
+      machineQuota: { type: 'object', optional: true, source: machineAccess() },
       // Build and update authority
       updateChannel: { type: 'enum', optional: true, source: machineProjection() },
       updateChannelOverride: {
@@ -248,7 +269,7 @@ const schema = {
         source: machineProjection(),
       },
     },
-    relations: {},
+    relations: MACHINE_RELATIONS,
   },
   automation: {
     key: 'id',

@@ -13,6 +13,7 @@ import { asMachineId, asSessionId, firstAdminMemberId, type UserId } from '@podi
 import { fixtureWriteScope } from '@podium/sync/testing'
 import type { SessionStore } from '../store'
 import type { SessionRow } from '../store/types'
+import { seedSessionRow } from './session-row-seed'
 
 export async function seedAgentSessions(
   store: SessionStore,
@@ -48,11 +49,9 @@ export async function seedAgentSessions(
       archived: false,
       workState: null,
       machineId: asMachineId(machineId),
-      lastOutputAt: null,
-      lastInputAt: null,
       lastResumedAt: null,
       spawnedBy: placement.spawnedBy ? `session:${placement.spawnedBy}` : null,
     }
-    await store.sessions.upsertSession(fixtureWriteScope(), row)
+    await seedSessionRow(store, fixtureWriteScope(), row)
   }
 }

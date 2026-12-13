@@ -16,8 +16,11 @@ import type { EffectRecordWire } from '@podium/model'
 import type { LedgerWriter } from '@podium/sync'
 import { changeLogCommit } from '../../store/change-log-commit'
 import type { EffectFeedCapture, EffectRow } from '../../store/effects'
-import { SYSTEM_EFFECT_KINDS_OFF_FEED } from './published-input'
-import type { EffectExecutorRegistry } from './registry'
+import {
+  commandRecordInput,
+  type EffectPublication,
+  SYSTEM_EFFECT_KINDS_OFF_FEED,
+} from './published-input'
 
 /**
  * Whether an effect record is on the feed: a person's record, or a kind the
@@ -37,22 +40,21 @@ const iso = (ms: number | undefined): string | undefined =>
  * rule cannot read (not an object, a shape from before the rule) publishes
  * none.
  */
-function publishedInput(row: EffectRow, registry: Pick<EffectExecutorRegistry, 'get'>): unknown {
-  const executor = registry.get(row.kind)
-  if (executor === undefined) return null
-  if (executor.publish === undefined) return row.input ?? null
+function publishedInput(row: EffectRow, registry: EffectPublication): unknown {
+  // A machine command's record (POD-8015): its kind's declaration is in every process.
+  if (row.machineId !== undefined) return commandRecordInput(row.kind, row.input)
+  const publication = registry.get(row.kind)
+  if (publication === undefined) return null
+  if (publication.publish === undefined) return row.input ?? null
   if (row.input === null || typeof row.input !== 'object') return null
   try {
-    return executor.publish(row.input) ?? null
+    return publication.publish(row.input as Record<string, unknown>) ?? null
   } catch {
     return null
   }
 }
 
-export function effectRecordOf(
-  row: EffectRow,
-  registry: Pick<EffectExecutorRegistry, 'get'>,
-): EffectRecordWire {
+export function effectRecordOf(row: EffectRow, registry: EffectPublication): EffectRecordWire {
   const deadline = iso(row.deadlineAt)
   const startedAt = iso(row.startedAt)
   const finishedAt = iso(row.finishedAt)
@@ -68,6 +70,7 @@ export function effectRecordOf(
       ? {}
       : { decision: row.decision === 'awaiting' ? null : row.decision }),
     ...(row.deciders === undefined ? {} : { deciders: [...row.deciders] }),
+    ...(row.machineId === undefined ? {} : { machineId: row.machineId }),
     effect: {
       status: row.status,
       ...(row.error === undefined ? {} : { error: row.error }),

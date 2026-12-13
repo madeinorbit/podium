@@ -98,9 +98,8 @@ describe('applying a picked status', () => {
     expect(issueStatusIntent('cancelled')).toEqual({ kind: 'close', reason: 'cancelled' })
   })
 
-  it('refuses the two statuses a status control does not own', () => {
+  it('refuses the status reserved for the promotion flow', () => {
     expect(issueStatusIntent('proposed')).toBeNull()
-    expect(issueStatusIntent('shipping')).toBeNull()
   })
 
   it('round-trips a menu value', () => {

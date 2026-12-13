@@ -8,6 +8,7 @@ import {
   quotaCreditLabel,
   quotaGroupLabel,
   quotaPoolVerdict,
+  quotaReportedAge,
   quotaWindowShortLabel,
   splitQuotaWindows,
   statusNote,
@@ -18,6 +19,7 @@ import type { QuotaWindowWire } from '@podium/model/browser'
 import type { HarnessDescriptorWire } from '@podium/protocol'
 import type { JSX } from 'react'
 import { agentIconFor } from '@/lib/agent-tone'
+import { useClock } from '@/lib/clock-hooks'
 import { cn } from '@/lib/utils'
 
 const PACE_CHIP: Record<QuotaPace, string> = {
@@ -84,6 +86,7 @@ export function QuotaPanel({
                   </span>
                 )}
               </div>
+              {g.reportedAt && <QuotaReportTime stamp={g.reportedAt} machines={g.machineNames} />}
               {g.credits && (
                 <div className="hp-dim-line" title="Account balance shared across model pools">
                   {quotaCreditLabel(g.credits)}
@@ -109,6 +112,15 @@ export function QuotaPanel({
         })}
       </div>
     </>
+  )
+}
+
+function QuotaReportTime({ stamp, machines }: { stamp: string; machines: readonly string[] }) {
+  const now = useClock(60_000)
+  return (
+    <div className="hp-dim-line" title={stamp}>
+      {machines.join(', ')} · Reported {quotaReportedAge(stamp, now)}
+    </div>
   )
 }
 

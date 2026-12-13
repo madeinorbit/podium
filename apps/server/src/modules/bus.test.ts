@@ -1,4 +1,4 @@
-import { asIssueId, asMachineId, asSessionId, asUserId, firstAdminMemberId } from '@podium/model'
+import { asIssueId, asMachineId, asSessionId } from '@podium/model'
 import { describe, expect, it, vi } from 'vitest'
 import { captureLogs } from '../test-support/capture-logs'
 import { openTestStore } from '../test-support/open-test-store'
@@ -29,24 +29,24 @@ describe('EventBus', () => {
     const bus = new EventBus()
     const a = vi.fn()
     const b = vi.fn()
-    const disposeA = bus.on('issue.closed', a)
-    bus.on('issue.closed', b)
+    const disposeA = bus.on('machine.connected', a)
+    bus.on('machine.connected', b)
     disposeA()
-    bus.off('issue.closed', b)
-    bus.emit('issue.closed', { issueId: asIssueId('iss_1') })
+    bus.off('machine.connected', b)
+    bus.emit('machine.connected', { machineId: asMachineId('m1') })
     expect(a).not.toHaveBeenCalled()
     expect(b).not.toHaveBeenCalled()
-    expect(bus.listenerCount('issue.closed')).toBe(0)
+    expect(bus.listenerCount('machine.connected')).toBe(0)
   })
 
   it('once() fires exactly once', () => {
     const bus = new EventBus()
     const fn = vi.fn()
-    bus.once('issue.reopened', fn)
-    bus.emit('issue.reopened', { issueId: asIssueId('iss_1') })
-    bus.emit('issue.reopened', { issueId: asIssueId('iss_2') })
+    bus.once('machine.disconnected', fn)
+    bus.emit('machine.disconnected', { machineId: asMachineId('m1') })
+    bus.emit('machine.disconnected', { machineId: asMachineId('m2') })
     expect(fn).toHaveBeenCalledTimes(1)
-    expect(fn).toHaveBeenCalledWith({ issueId: 'iss_1' })
+    expect(fn).toHaveBeenCalledWith({ machineId: 'm1' })
   })
 
   it('isolates a throwing listener from its siblings and the emitter', () => {
@@ -90,34 +90,6 @@ describe('EventBus', () => {
     bus.removeAll()
     bus.emit('machine.connected', { machineId: asMachineId('m1') })
     expect(fn).not.toHaveBeenCalled()
-  })
-  it('carries the three cloud-analytics signals', () => {
-    const bus = new EventBus()
-    const login = vi.fn()
-    const created = vi.fn()
-    const crashed = vi.fn()
-    bus.on('auth.login', login)
-    bus.on('issue.created', created)
-    bus.on('client.crashed', crashed)
-
-    bus.emit('auth.login', { userId: firstAdminMemberId(), delivery: 'cookie' })
-    bus.emit('issue.created', {
-      issueId: asIssueId('iss_1'),
-      title: 'a title',
-      ownerUserId: firstAdminMemberId(),
-    })
-    bus.emit('client.crashed', {
-      origin: { role: 'web' },
-      err: { name: 'TypeError', message: 'boom' },
-    })
-
-    expect(login).toHaveBeenCalledWith({ userId: firstAdminMemberId(), delivery: 'cookie' })
-    expect(created).toHaveBeenCalledWith({
-      issueId: 'iss_1',
-      title: 'a title',
-      ownerUserId: firstAdminMemberId(),
-    })
-    expect(crashed).toHaveBeenCalledTimes(1)
   })
 })
 

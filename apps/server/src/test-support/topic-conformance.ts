@@ -56,11 +56,13 @@ import { createDaemonTopicIngress } from '../gateway/topic-ingress'
 import { daemonTopicProducer, type TopicProducers, TopicRouting } from '../gateway/topic-routing'
 import { MurmurLabelTopic } from '../modules/concertmaster/labels/murmur-labels'
 import { DesktopTopic } from '../modules/desktop/topic'
+import { SavedReadings } from '../modules/live-readings'
 import { MachineConditionTopic } from '../modules/machines/condition-topic'
 import { AccountQuotaTopic, AccountUsageTopic } from '../modules/quota-history/quota-topic'
 import { type SessionLiveKind, SessionLiveTopics } from '../modules/sessions/live-topics'
 import { Session } from '../modules/sessions/session'
 import { SELF_HOSTED_WORKSPACE_ID } from '../self-hosted-workspace'
+import type { SavedSessionActivityRow, SavedSessionContextUseRow } from '../store/saved-readings'
 
 export const MACHINE = asMachineId('m-conformance')
 export const OTHER_MACHINE = asMachineId('m-other')
@@ -272,8 +274,8 @@ export interface TopicWorld {
   /** Pre-topics `hostMetricsChanged` broadcasts sent to clients without topics. */
   legacyBroadcasts: number
   /**
-   * The `account.quota` producer over a fake sampler (POD-5798): `quota.samples`
-   * counts fan-outs to the daemons, `quota.produce()` changes the reading and
+   * The `account.quota` producer over saved test readings (POD-5798): `quota.samples`
+   * counts saved reads, `quota.produce()` changes the reading and
    * runs one live pass.
    */
   readonly quota: {
@@ -288,6 +290,14 @@ export interface TopicWorld {
   readonly session: {
     readonly live: SessionLiveTopics
     produce(kind: SessionLiveKind): Promise<void>
+  }
+  /**
+   * The saved reading `session.activity` (POD-8050) over an in-memory table: `produce` saves a
+   * newer value of the running session, as its machine's report does, and sends it on.
+   */
+  readonly activity: {
+    readonly readings: SavedReadings
+    produce(): Promise<void>
   }
   /** The `session.murmurLabel` producer over a fake model: each produce is a new call in flight. */
   readonly murmur: {
@@ -409,12 +419,12 @@ export async function createTopicWorld(
       send: (_machine, frame) => daemon.receive(frame),
       snapshot: (id) => (kind === 'checkout.changed' ? null : latestProcesses.get(id)),
     })
-  // `account.quota` over a fake sampler: MACHINE is in USER's custody, and
+  // `account.quota` over saved test readings: MACHINE is in USER's custody, and
   // every reading names a new percentage so each pass is a new value.
   let quotaReading = 0
   let quotaSamples = 0
   const quotaTopic = new AccountQuotaTopic({
-    sample: async () => {
+    readQuota: async () => {
       quotaSamples += 1
       return [
         {
@@ -440,7 +450,6 @@ export async function createTopicWorld(
         },
       ]
     },
-    custodian: async (machineId) => (machineId === MACHINE ? USER : null),
     publish: (user, value) => topics.publish('account.quota', user, value),
   })
   // `account.usage` over a fake harvest: each read names a new scan time.
@@ -486,11 +495,52 @@ export async function createTopicWorld(
     stop: (id) => sessionLive.stop(kind, asSessionId(id)),
     snapshot: (id) => sessionLive.snapshot(kind, asSessionId(id)),
   })
+  // POD-8050: the saved reading `session.activity` over an in-memory table, live while the
+  // session's machine is attached.
+  const savedActivity = new Map<string, SavedSessionActivityRow>()
+  const savedContext = new Map<string, SavedSessionContextUseRow>()
+  let activityReading = 0
+  const savedReadings = new SavedReadings({
+    repository: {
+      // The activity feed's read (POD-8049) is not part of these topics.
+      runningSessionActivities: async () => [],
+      saveSessionContextUse: async (sessionId, value, observedAt, machineId) => {
+        savedContext.set(sessionId, {
+          sessionId,
+          value,
+          observedAt,
+          machineId,
+          savedAt: 0,
+          session: { status: 'live', machineId: MACHINE, deleted: false },
+          linkHolder: undefined,
+        })
+        return true
+      },
+      sessionContextUses: async (ids) =>
+        new Map(ids.flatMap((id) => (savedContext.has(id) ? [[id, savedContext.get(id)!]] : []))),
+      saveSessionActivity: async (sessionId, value, observedAt, machineId) => {
+        savedActivity.set(sessionId, {
+          sessionId,
+          value,
+          observedAt,
+          machineId,
+          savedAt: 0,
+          session: { status: 'live', machineId: MACHINE, deleted: false },
+          linkHolder: undefined,
+        })
+        return true
+      },
+      sessionActivities: async (ids) =>
+        new Map(ids.flatMap((id) => (savedActivity.has(id) ? [[id, savedActivity.get(id)!]] : []))),
+    },
+    links: { linkedHere: () => daemon.connected, holder: undefined },
+    publish: (topic, id, value) => topics.publish(topic, id, value),
+    defer: (fn) => void Promise.resolve().then(fn),
+  })
   // POD-7526: a session's desktop, produced by the session's machine.
   const desktopTopic = new DesktopTopic({
     machineOf: (id) => (id === SESSION || id === OTHER_SESSION ? MACHINE : undefined),
     online: () => daemon.connected,
-    supports: () => daemon.topics,
     send: (_machine, frame) => daemon.receive(frame),
     publish: (id, value) => topics.publish('session.desktop', id, value),
   })
@@ -525,6 +575,11 @@ export async function createTopicWorld(
       sessionProducer('session.terminalState'),
     ),
     'session.condition': counted('session.condition', sessionProducer('session.condition')),
+    'session.activity': counted('session.activity', savedReadings.producer('session.activity')),
+    'session.contextUse': counted(
+      'session.contextUse',
+      savedReadings.producer('session.contextUse'),
+    ),
     'machine.condition': counted('machine.condition', {
       snapshot: (id) => conditions.snapshot(asMachineId(id)),
     }),
@@ -643,6 +698,43 @@ export async function createTopicWorld(
       async produce() {
         quotaReading += 1
         await quotaTopic.pass()
+      },
+    },
+    activity: {
+      readings: savedReadings,
+      async produce() {
+        activityReading += 1
+        await savedReadings.saveReading(
+          'session.activity',
+          SESSION,
+          {
+            busy: activityReading % 2 === 1,
+            active: true,
+            lastInputAt: new Date(Date.UTC(2026, 10, 10, 0, 0, activityReading)).toISOString(),
+            lastHumanInputAt: null,
+            lastOutputAt: null,
+            activityAt: null,
+            submittedAt: null,
+            personSubmittedAt: null,
+          },
+          new Date(Date.UTC(2026, 10, 10, 0, 0, activityReading)).toISOString(),
+          MACHINE,
+        )
+        await savedReadings.changed('session.activity', SESSION)
+        const at = new Date(Date.UTC(2026, 10, 10, 0, 0, activityReading)).toISOString()
+        await savedReadings.saveReading(
+          'session.contextUse',
+          SESSION,
+          {
+            usedTokens: null,
+            capacityTokens: null,
+            percent: activityReading % 100,
+            measuredAt: at,
+          },
+          at,
+          MACHINE,
+        )
+        await savedReadings.changed('session.contextUse', SESSION)
       },
     },
     murmur: {

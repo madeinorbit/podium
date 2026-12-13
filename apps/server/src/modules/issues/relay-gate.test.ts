@@ -3,9 +3,12 @@ import type { ControlMessage } from '@podium/protocol/daemon'
 import { TRPCError } from '@trpc/server'
 import { describe, expect, it } from 'vitest'
 import type { Capability } from '../../issue-authz'
+import { PlanLimitReached } from '../../plan-limits'
 import { captureLogs } from '../../test-support/capture-logs'
 import { AgentRelayGate } from './relay-gate'
 import { IssueRefusal } from './service/refusal'
+// Declares `worktree.free`, whose command status a person (or an agent) may ask for.
+import './worktree-free-command'
 
 /**
  * What the server KNOWS about a failed agent command [POD-3805, POD-3802 §2].
@@ -22,6 +25,7 @@ const sessionId = asSessionId('s1')
 function gateFor(
   dispatch: () => Promise<unknown>,
   diagnostics?: boolean,
+  role: 'admin' | 'member' = 'member',
 ): {
   gate: AgentRelayGate
   sent: ControlMessage[]
@@ -29,7 +33,7 @@ function gateFor(
   const sent: ControlMessage[] = []
   const gate = new AgentRelayGate({
     dispatch,
-    capabilityForSession: () => ({}) as Capability,
+    capabilityForSession: () => ({ role }) as Capability,
     toMachine: (_machine, msg) => sent.push(msg),
     ...(diagnostics === undefined ? {} : { diagnostics }),
   })
@@ -71,6 +75,26 @@ function wrappedRefusal(): Error {
 }
 
 describe('a relayed agent command that fails', () => {
+  for (const role of ['admin', 'member'] as const)
+    it(`preserves a plan refusal and the ${role}'s upgrade hint`, async () => {
+      const refusal = new PlanLimitReached(
+        'storedBytes',
+        5_000_000_000,
+        4_250_000_000,
+        'https://plans.example/upgrade',
+      )
+      const { gate, sent } = gateFor(
+        () => Promise.reject(new TRPCError({ code: 'FORBIDDEN', cause: refusal })),
+        false,
+        role,
+      )
+      await relay(gate)
+      expect(sent[0]).toMatchObject({
+        ok: false,
+        planLimit: refusal.body(),
+        canUpgrade: role === 'admin',
+      })
+    })
   it('preserves an expected refusal message while logging its diagnostic cause', async () => {
     const logs = captureLogs()
     try {
@@ -253,5 +277,47 @@ describe('a relayed agent command that fails on a production server (POD-7615, P
 
     const reply = sent[0] as Extract<ControlMessage, { type: 'agentRelayResult' }>
     expect(reply.error).toBe('re-run with --outside-scope to confirm')
+  })
+})
+
+describe('an effect record created over the relay (POD-8015)', () => {
+  /** Submit `effects.create` of `kind` over the relay; the gate's answer frame. */
+  const submit = async (kind: string) => {
+    let dispatched = 0
+    const { gate, sent } = gateFor(async () => {
+      dispatched += 1
+      return { outcome: 'applied' }
+    })
+    await gate.run(machineId, {
+      type: 'agentRelayRequest',
+      requestId: 'r1',
+      sessionId,
+      router: 'sync',
+      proc: 'submit',
+      input: {
+        mutationId: 'mut_1',
+        command: 'effects.create',
+        version: 1,
+        input: { id: 'eff_1', kind, target: { kind: 'issue', id: 'iss_1' }, input: {} },
+      },
+    })
+    return { answer: sent.at(-1) as unknown as { ok?: boolean; error?: string }, dispatched }
+  }
+
+  it.each([
+    'session.interrupt',
+    'session.park',
+    'issue.merge',
+    'no.such.kind',
+  ])('refuses %s, whose status a person may not ask for, before any dispatch', async (kind) => {
+    const { answer, dispatched } = await submit(kind)
+    expect(answer).toMatchObject({ ok: false, error: 'effects.create is not permitted via relay' })
+    expect(dispatched).toBe(0)
+  })
+
+  it('lets a worktree removal through to the sync write entry and its checks', async () => {
+    const { answer, dispatched } = await submit('worktree.free')
+    expect(answer).toMatchObject({ ok: true })
+    expect(dispatched).toBe(1)
   })
 })

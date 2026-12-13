@@ -5,6 +5,7 @@ import { describe, expect, it } from 'vitest'
 import type { IssueRow, SessionStore } from './store'
 import { openTestStore } from './test-support/open-test-store'
 import { testStoreEngine } from './test-support/pg-test-database'
+import { seedSessionRow } from './test-support/session-row-seed'
 import { storeSql } from './test-support/store-sql'
 
 /** A store whose host reports `/r`: an issue row resolves its repo only through a machine that REPORTED it (2b803efb5). */
@@ -623,7 +624,7 @@ describe('subscriptions store (Phase B)', () => {
   it('listMatchingSubscriptions reads relationship sources by their anchor subscriber', async () => {
     const store = await openIssueStore()
     const session = (id: string, issueId: string) =>
-      store.sessions.upsertSession(fixtureWriteScope(), {
+      seedSessionRow(store, fixtureWriteScope(), {
         id,
         ownerUserId: firstAdminMemberId(),
         agentKind: 'claude-code',
@@ -639,13 +640,10 @@ describe('subscriptions store (Phase B)', () => {
         durableLabel: `podium-${id}`,
         createdAt: T1,
         lastActiveAt: T1,
-        lastOutputAt: null,
-        lastInputAt: null,
         lastResumedAt: null,
         archived: false,
         workState: null,
         machineId: store.hostMachine!.id,
-        headless: false,
         issueId: asIssueId(issueId),
         stoppedAt: null,
       } as never)

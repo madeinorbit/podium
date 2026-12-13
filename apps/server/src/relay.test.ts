@@ -15,7 +15,6 @@ import {
   firstAdminMemberId,
   type MachineAccessWire,
   machineAccessRowId,
-  resolveTelegramPrincipal,
   type SessionId,
   type SessionMeta,
 } from '@podium/model'
@@ -25,34 +24,45 @@ import {
   CAP_SESSION_ACCESS,
   CLIENT_WIRE_VERSION,
   DriverSelectedMessage,
+  MACHINE_QUERY_KINDS,
   type ServerMessage,
 } from '@podium/protocol'
 import {
   CAP_MACHINE_COMMANDS_V1,
   CAP_MACHINE_SESSIONS_HELD_V1,
   type ControlMessage,
+  type MachineReportBody,
 } from '@podium/protocol/daemon'
 import { afterAll, describe, expect, it, vi } from 'vitest'
 import { createJobKinds } from './modules/jobs/kinds'
 import { defineAttentionPushJob } from './modules/notify/attention-push-job'
 import { memberFacts } from './store/fixtures/test-support'
 import { runJobNow } from './test-support/jobs'
+import { reportFoundConversations } from './test-support/machine-reports'
 import { testStoreRecords } from './test-support/record-writer'
+import { seedSessionRow } from './test-support/session-row-seed'
 import { clientSessionViews } from './test-support/session-views'
 
 /** Every durable session row names a machine (POD-318) — there is no column default. */
 const TEST_MACHINE = asMachineId('machine-under-test')
 
+/** Every test daemon here reads each delivery's text as it is handed over, as a real one does
+ *  (POD-8062): its frame list then holds each delivery with its text. */
+const attachHostDaemon: typeof attachHostDaemonBase = async (registry, transport, opts) =>
+  await attachHostDaemonBase(
+    registry,
+    withDeliveredText(registry, registry.sessionStore.hostMachine!.id, transport ?? (() => {})),
+    opts,
+  )
+
 import { fixtureWriteScope } from '@podium/sync/testing'
 import { userCommandPrincipal } from './command-principal'
 import { feedPrincipalOf } from './gateway/client-principal'
+import { SessionRegistry } from './live/relay'
+import { sessionCommandCtx } from './live/session-command-ctx'
 import { cancelMachineCommand } from './modules/machine-commands'
-import { REPO_ROOT_UNCHECKED } from './modules/machines/refused-send'
-import { sessionCommandCtx } from './modules/sessions/command-ctx'
 import { dispatchSessionCommand } from './modules/sessions/command-plane'
 import { SessionRuntimeGateway } from './modules/sessions/runtime-gateway'
-import { ShippingService } from './modules/shipping/service'
-import { SessionRegistry } from './relay'
 import { SELF_HOSTED_WORKSPACE_ID } from './self-hosted-workspace'
 import type { SessionRow } from './store'
 import { SessionStore } from './store'
@@ -60,12 +70,28 @@ import { permissiveFixturePrincipalAsync } from './test-support/capabilities'
 import { captureLogs } from './test-support/capture-logs'
 import { attachTestClient } from './test-support/client-transport'
 import { attachDaemonWithInventory, fixtureInventory } from './test-support/daemon-inventory'
-import { assignHostMachine, attachHostDaemon } from './test-support/host-daemon'
-import { reportToServer, TEST_DAEMON_DATABASE_ID } from './test-support/machine-reports'
+import {
+  assignHostMachine,
+  attachHostDaemon as attachHostDaemonBase,
+  releaseInProcessLinks,
+} from './test-support/host-daemon'
+import {
+  reportAnyToServer,
+  reportToServer,
+  TEST_DAEMON_DATABASE_ID,
+} from './test-support/machine-reports'
 import { openTestStore } from './test-support/open-test-store'
 import { openParkCommands } from './test-support/park-commands'
 import { relayFeed } from './test-support/relay-feed'
 import { seedRows } from './test-support/seed-rows'
+import { sessionColumns } from './test-support/session-columns'
+import {
+  type DeliveredFrame,
+  deliveredFrames,
+  deliveriesSettled,
+  endDeliver,
+  withDeliveredText,
+} from './test-support/session-deliver'
 import {
   type ProcessStartFrame,
   runEnded,
@@ -91,51 +117,85 @@ function sink() {
   return { send: (m: ServerMessage) => sent.push(m), sent }
 }
 
-it('serves after hydration while recovery passes run, then drains them before disposal', async () => {
+it('joins an in-flight disposal and leaves released ports alone on later calls', async () => {
+  const store = await openTestStore(':memory:')
+  const registry = await SessionRegistry.create(store, undefined, { instanceId: 'default' })
   let release!: () => void
   const held = new Promise<void>((resolve) => {
     release = resolve
   })
-  const passes = [
-    vi.spyOn(SessionRuntimeGateway.prototype, 'replayBoardProjection').mockReturnValue(held),
-    vi.spyOn(ShippingService.prototype, 'reconcile').mockReturnValue(held),
-  ]
-  // 4746fde13f moved credential expiry to a worker job; only the
-  // runtime-board and shipping recovery passes remain owned by this registry.
-  const store = await openTestStore(':memory:')
-  let registry: SessionRegistry | undefined
-  let failure: unknown
-  const creating = SessionRegistry.create(store, undefined, { instanceId: 'startup-ownership' })
-    .then((value) => {
-      registry = value
-    })
-    .catch((error: unknown) => {
-      failure = error
-    })
-  let disposal: Promise<void> | undefined
+  let entered!: () => void
+  const closing = new Promise<void>((resolve) => {
+    entered = resolve
+  })
+  const closeMemberAccess = registry.memberAccess.close.bind(registry.memberAccess)
+  const memberAccess = vi.spyOn(registry.memberAccess, 'close').mockImplementation(async () => {
+    entered()
+    await held
+    await closeMemberAccess()
+  })
+  // The transcript lake's loops are a released port (POD-8163 moved them off the memory service).
+  const memory = vi.spyOn(registry.live.transcriptLake, 'dispose')
   try {
-    await vi.waitFor(
-      () => {
-        expect(failure).toBeUndefined()
-        expect(registry).toBeDefined()
-      },
-      { timeout: 5000 },
-    )
-    for (const pass of passes) expect(pass).toHaveBeenCalledTimes(1)
-    let disposed = false
-    disposal = registry!.dispose().then(() => {
-      disposed = true
+    const first = registry.dispose()
+    await closing
+    let joinedSettled = false
+    const joined = registry.dispose().then(() => {
+      joinedSettled = true
     })
     await Promise.resolve()
-    expect(disposed).toBe(false)
+    expect(joinedSettled).toBe(false)
+    expect(memberAccess).toHaveBeenCalledTimes(1)
+
     release()
-    await disposal
-    expect(disposed).toBe(true)
+    await Promise.all([first, joined])
+    expect(joinedSettled).toBe(true)
+    expect(memory).toHaveBeenCalledTimes(1)
+    await registry.dispose()
+    expect(memory).toHaveBeenCalledTimes(1)
   } finally {
     release()
-    await creating
-    await (disposal ?? registry?.dispose())
-    for (const pass of passes) pass.mockRestore()
+    await registry.dispose()
+    memory.mockRestore()
+    memberAccess.mockRestore()
+    await store.close()
+  }
+})
+
+it('runs no recovery pass at its load; a pass the start asks for runs once and joins', async () => {
+  let release!: () => void
+  const held = new Promise<void>((resolve) => {
+    release = resolve
+  })
+  const replay = vi
+    .spyOn(SessionRuntimeGateway.prototype, 'replayBoardProjection')
+    .mockReturnValue(held)
+  // Since POD-8102 the recovery pass runs on evidence (an unclean end, a record left running),
+  // asked for by the server, which holds the workspace for its run: the registry's load runs
+  // none.
+  const store = await openTestStore(':memory:')
+  const registry = await SessionRegistry.create(store, undefined, {
+    instanceId: 'startup-ownership',
+  })
+  try {
+    expect(replay).not.toHaveBeenCalled()
+    let ended = false
+    const pass = registry.runRecovery().then(() => {
+      ended = true
+    })
+    // A pass asked for during one joins it.
+    const joined = registry.runRecovery()
+    await vi.waitFor(() => expect(replay).toHaveBeenCalledTimes(1), { timeout: 5000 })
+    await Promise.resolve()
+    expect(ended).toBe(false)
+    release()
+    await Promise.all([pass, joined])
+    expect(ended).toBe(true)
+    expect(replay).toHaveBeenCalledTimes(1)
+  } finally {
+    release()
+    await registry.dispose()
+    replay.mockRestore()
     await store.close()
   }
 })
@@ -206,7 +266,7 @@ describe('SessionRegistry', () => {
     const seeded = await SessionStore.open(file, { id: TEST_MACHINE })
     const seededRegistry = await SessionRegistry.create(seeded, undefined, { instanceId: 'seed' })
     await attachHostDaemon(seededRegistry)
-    const { sessionId } = await seededRegistry.modules.sessions.createSession({
+    const { sessionId } = await seededRegistry.live.sessions.createSession({
       agentKind: 'codex',
       cwd: '/project',
     })
@@ -230,7 +290,7 @@ describe('SessionRegistry', () => {
     expect(await queryOnly.conversations.registry.segmentPath(TEST_MACHINE, nativeId)).toBe(
       stalePath,
     )
-    expect(await recovery.modules.sessions.listSessions(undefined, 'rpc')).toEqual([
+    expect(await recovery.live.sessions.listSessions(undefined, 'rpc')).toEqual([
       expect.objectContaining({ sessionId }),
     ])
     // Reads remain available, while recovery may not repair or mutate the row.
@@ -253,7 +313,7 @@ describe('SessionRegistry', () => {
     const reg = await SessionRegistry.create(undefined, undefined, { instanceId: 'default' })
     const daemon: ControlMessage[] = []
     await attachHostDaemon(reg, (m) => daemon.push(m))
-    const { sessionId } = await reg.modules.sessions.createSession({
+    const { sessionId } = await reg.live.sessions.createSession({
       agentKind: 'claude-code',
       cwd: '/proj',
     })
@@ -282,7 +342,7 @@ describe('SessionRegistry', () => {
         },
       }),
     )
-    expect(await reg.modules.sessions.listSessions(undefined, 'rpc')).toMatchObject([
+    expect(await reg.live.sessions.listSessions(undefined, 'rpc')).toMatchObject([
       {
         sessionId,
         status: 'starting',
@@ -299,8 +359,8 @@ describe('SessionRegistry', () => {
     const reg = await SessionRegistry.create(undefined, undefined, { instanceId: 'default' })
     try {
       await attachHostDaemon(reg, () => {}, { repos: ['/proj'] })
-      const issue = await reg.modules.issues.crud.create(
-        reg.modules.issues.reports.store.serverWriter,
+      const issue = await reg.services.issues.crud.create(
+        reg.services.issues.reports.store.serverWriter,
         {
           repoPath: '/proj',
           title: 'Coordinator default',
@@ -310,7 +370,7 @@ describe('SessionRegistry', () => {
       const first = (
         await started(
           reg,
-          reg.modules.sessions.createSession({
+          reg.live.sessions.createSession({
             agentKind: 'codex',
             cwd: '/proj',
             issueId: issue.id,
@@ -318,19 +378,25 @@ describe('SessionRegistry', () => {
         )
       ).sessionId
       await runStarted(reg, first)
-      await reg.modules.issues.crud.claim(reg.modules.issues.reports.store.serverWriter, issue.id, {
-        actorSessionId: first,
-      })
-      expect((await reg.modules.issues.reports.get(issue.id))?.coordinatorSessionId).toBeUndefined()
+      await reg.services.issues.crud.claim(
+        reg.services.issues.reports.store.serverWriter,
+        issue.id,
+        {
+          actorSessionId: first,
+        },
+      )
+      expect(
+        (await reg.services.issues.reports.get(issue.id))?.coordinatorSessionId,
+      ).toBeUndefined()
 
-      await reg.modules.issues.crud.create(reg.modules.issues.reports.store.serverWriter, {
+      await reg.services.issues.crud.create(reg.services.issues.reports.store.serverWriter, {
         repoPath: '/proj',
         title: 'First split',
         startNow: false,
         parentId: issue.id,
         startedBySession: first,
       })
-      expect((await reg.modules.issues.reports.get(issue.id))?.coordinatorSessionId).toBe(first)
+      expect((await reg.services.issues.reports.get(issue.id))?.coordinatorSessionId).toBe(first)
     } finally {
       await reg.dispose()
     }
@@ -370,14 +436,6 @@ describe('SessionRegistry', () => {
     const answerRepoOps =
       (machineId: string, frames: ControlMessage[]) => (message: ControlMessage) => {
         frames.push(message)
-        if (message.type === 'repoOpRequest') {
-          reg.gateway.routeDaemonFrame(machineId, {
-            type: 'repoOpResult',
-            requestId: message.requestId,
-            ok: true,
-            output: '',
-          })
-        }
       }
 
     try {
@@ -395,16 +453,16 @@ describe('SessionRegistry', () => {
         answerRepoOps(store.hostMachine!.id, host),
         inventory,
       )
-      const hostIssue = await reg.modules.issues.crud.create(
-        reg.modules.issues.reports.store.serverWriter,
+      const hostIssue = await reg.services.issues.crud.create(
+        reg.services.issues.reports.store.serverWriter,
         {
           repoPath: '/host/project',
           title: 'Host routed',
           startNow: false,
         },
       )
-      const remoteIssue = await reg.modules.issues.crud.create(
-        reg.modules.issues.reports.store.serverWriter,
+      const remoteIssue = await reg.services.issues.crud.create(
+        reg.services.issues.reports.store.serverWriter,
         {
           repoPath: '/remote/project',
           title: 'Remote routed',
@@ -412,19 +470,14 @@ describe('SessionRegistry', () => {
         },
       )
 
-      const hostStarted = await reg.modules.issues.gitWorkflow.start(hostIssue.id)
-      const remoteStarted = await reg.modules.issues.gitWorkflow.start(remoteIssue.id)
+      const hostStarted = await reg.services.issues.gitWorkflow.start(hostIssue.id)
+      const remoteStarted = await reg.services.issues.gitWorkflow.start(remoteIssue.id)
 
       expect(hostStarted.machineId).toBe(store.hostMachine!.id)
       expect(remoteStarted.machineId).toBe('remote-first')
-      expect(
-        host.filter((message) => message.type === 'repoOpRequest' && message.op === 'worktreeAdd'),
-      ).toHaveLength(1)
-      expect(
-        remote.filter(
-          (message) => message.type === 'repoOpRequest' && message.op === 'worktreeAdd',
-        ),
-      ).toHaveLength(1)
+      // The worktree is planned in rows and made by the run on each machine (POD-8068).
+      expect(hostStarted.worktreePath?.startsWith('/host/project/')).toBe(true)
+      expect(remoteStarted.worktreePath?.startsWith('/remote/project/')).toBe(true)
     } finally {
       await reg.dispose()
     }
@@ -448,15 +501,15 @@ describe('SessionRegistry', () => {
     await assignHostMachine(reg.sessionStore)
     // Boot race: a starter session is requested before the daemon ws has connected.
     await expect(
-      reg.modules.sessions.createSession({ agentKind: 'claude-code', cwd: '/proj' }),
+      reg.live.sessions.createSession({ agentKind: 'claude-code', cwd: '/proj' }),
     ).rejects.toThrow('no assigned and available daemon')
-    expect(await reg.modules.sessions.listSessions(undefined, 'rpc')).toEqual([])
+    expect(await reg.live.sessions.listSessions(undefined, 'rpc')).toEqual([])
     expect(await reg.sessionStore.sessions.loadSessions()).toEqual([])
     const daemon: ControlMessage[] = []
     await attachHostDaemon(reg, (m) => daemon.push(m))
     expect(daemon.filter((m) => m.type === 'spawn')).toEqual([])
     // Once a daemon is attached, the same request places normally.
-    const { sessionId } = await reg.modules.sessions.createSession({
+    const { sessionId } = await reg.live.sessions.createSession({
       agentKind: 'claude-code',
       cwd: '/proj',
     })
@@ -470,7 +523,7 @@ describe('SessionRegistry', () => {
     const reg = await SessionRegistry.create(undefined, undefined, { instanceId: 'default' })
     const daemon: ControlMessage[] = []
     await attachHostDaemon(reg, (m) => daemon.push(m))
-    const { sessionId } = await reg.modules.sessions.createSession({
+    const { sessionId } = await reg.live.sessions.createSession({
       agentKind: 'shell',
       cwd: '/proj',
     })
@@ -478,7 +531,7 @@ describe('SessionRegistry', () => {
     expect(daemon).toContainEqual(
       expect.objectContaining({ type: 'spawn', sessionId, agentKind: 'shell', cwd: '/proj' }),
     )
-    expect(await reg.modules.sessions.listSessions(undefined, 'rpc')).toMatchObject([
+    expect(await reg.live.sessions.listSessions(undefined, 'rpc')).toMatchObject([
       { sessionId, agentKind: 'shell', cwd: '/proj' },
     ])
   })
@@ -488,7 +541,7 @@ describe('SessionRegistry', () => {
     const store = await openTestStore(file, TEST_MACHINE)
     const reg = await SessionRegistry.create(store, undefined, { instanceId: 'default' })
     await attachHostDaemon(reg, () => {})
-    const { sessionId } = await reg.modules.sessions.createSession({
+    const { sessionId } = await reg.live.sessions.createSession({
       agentKind: 'claude-code',
       cwd: '/proj',
       spawnedBy: 'issue:iss_1',
@@ -497,7 +550,7 @@ describe('SessionRegistry', () => {
     const anon = (
       await started(
         reg,
-        reg.modules.sessions.createSession({
+        reg.live.sessions.createSession({
           agentKind: 'claude-code',
           cwd: '/other',
         }),
@@ -505,7 +558,7 @@ describe('SessionRegistry', () => {
     ).sessionId
     await runStarted(reg, anon)
     const metaOf = async (id: string, r: SessionRegistry = reg) =>
-      (await r.modules.sessions.listSessions(undefined, 'rpc')).find((s) => s.sessionId === id)
+      (await r.live.sessions.listSessions(undefined, 'rpc')).find((s) => s.sessionId === id)
     expect((await metaOf(sessionId))?.spawnedBy).toBe('issue:iss_1')
     // No default at the registry layer: an untagged programmatic create stays unknown.
     expect((await metaOf(anon))?.spawnedBy).toBeUndefined()
@@ -524,14 +577,14 @@ describe('SessionRegistry', () => {
     const daemon: ControlMessage[] = []
     await attachHostDaemon(reg, (m) => daemon.push(m))
     const clientId = 'client-picked-id-123'
-    const { sessionId } = await reg.modules.sessions.createSession({
+    const { sessionId } = await reg.live.sessions.createSession({
       agentKind: 'claude-code',
       cwd: '/proj',
       sessionId: asSessionId(clientId),
     })
     await runStarted(reg, sessionId)
     expect(sessionId).toBe(clientId)
-    expect(await reg.modules.sessions.listSessions(undefined, 'rpc')).toMatchObject([
+    expect(await reg.live.sessions.listSessions(undefined, 'rpc')).toMatchObject([
       { sessionId: clientId, cwd: '/proj' },
     ])
     expect(daemon).toContainEqual(expect.objectContaining({ type: 'spawn', sessionId: clientId }))
@@ -540,7 +593,7 @@ describe('SessionRegistry', () => {
   it('createSession mints a random uuid when sessionId is omitted (unchanged default behavior)', async () => {
     const reg = await SessionRegistry.create(undefined, undefined, { instanceId: 'default' })
     await attachHostDaemon(reg, () => {})
-    const { sessionId } = await reg.modules.sessions.createSession({
+    const { sessionId } = await reg.live.sessions.createSession({
       agentKind: 'claude-code',
       cwd: '/proj',
     })
@@ -557,7 +610,7 @@ describe('SessionRegistry', () => {
     const clientId = 'dup-id-xyz'
     await started(
       reg,
-      reg.modules.sessions.createSession({
+      reg.live.sessions.createSession({
         agentKind: 'claude-code',
         cwd: '/proj',
         sessionId: asSessionId(clientId),
@@ -565,63 +618,91 @@ describe('SessionRegistry', () => {
     )
     await runStarted(reg, clientId)
     await expect(
-      reg.modules.sessions.createSession({
+      reg.live.sessions.createSession({
         agentKind: 'claude-code',
         cwd: '/other',
         sessionId: asSessionId(clientId),
       }),
     ).rejects.toThrow()
     // The original session is intact — not overwritten by the second cwd.
-    const mine = (await reg.modules.sessions.listSessions(undefined, 'rpc')).filter(
+    const mine = (await reg.live.sessions.listSessions(undefined, 'rpc')).filter(
       (s) => s.sessionId === clientId,
     )
     expect(mine).toHaveLength(1)
     expect(mine[0]?.cwd).toBe('/proj')
   })
 
+  // ---- the folder a session works in: the daemon's `sessionCwd` report (POD-8004) ----
+
   it('restamps session cwd when the agent moves into a worktree (hook cwd change)', async () => {
     const reg = await SessionRegistry.create(undefined, undefined, { instanceId: 'default' })
     await attachHostDaemon(reg, () => {})
-    const { sessionId } = await reg.modules.sessions.createSession({
+    const { sessionId } = await reg.live.sessions.createSession({
       agentKind: 'claude-code',
       cwd: '/repo',
     })
     await runStarted(reg, sessionId)
-    await reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, {
-      type: 'sessionCwd',
+    await reportToServer(reg, reg.sessionStore.hostMachine!.id, 'sessionCwd', {
       sessionId,
       cwd: '/repo/.worktrees/feat',
+      kind: 'worktree',
     })
     expect(
-      (await reg.modules.sessions.listSessions(undefined, 'rpc')).find(
+      (await reg.live.sessions.listSessions(undefined, 'rpc')).find(
         (s) => s.sessionId === sessionId,
       )?.cwd,
     ).toBe('/repo/.worktrees/feat')
   })
 
-  it('ignores a sessionCwd that is empty or unchanged', async () => {
+  it.each([
+    { name: 'with a driver', agentKind: 'codex' as const, driverId: 'codex-app-server' },
+    { name: 'without a driver', agentKind: 'shell' as const, driverId: undefined },
+  ])('updates the folder of a session $name (6)', async ({ agentKind, driverId }) => {
     const reg = await SessionRegistry.create(undefined, undefined, { instanceId: 'default' })
     await attachHostDaemon(reg, () => {})
-    const { sessionId } = await reg.modules.sessions.createSession({
+    const machineId = reg.sessionStore.hostMachine!.id
+    const { sessionId } = await reg.live.sessions.createSession({ agentKind, cwd: '/repo' })
+    await reg.gateway.routeDaemonFrame(machineId, {
+      type: 'bind',
+      sessionId,
+      cmd: agentKind,
+      cwd: '/repo',
+      agentKind,
+      geometry: { cols: 80, rows: 24 },
+      ...(driverId ? { driverId } : {}),
+    })
+    expect(reg.live.sessions.sessions.get(asSessionId(sessionId))?.hasBoundDriver).toBe(
+      driverId !== undefined,
+    )
+    await reportToServer(reg, machineId, 'sessionCwd', {
+      sessionId,
+      cwd: '/repo/.worktrees/feat',
+      kind: 'worktree',
+      repoRoot: '/repo',
+    })
+    expect((await reg.sessionStore.sessions.getSession(sessionId))?.cwd).toBe(
+      '/repo/.worktrees/feat',
+    )
+  })
+
+  it('refuses an empty folder and writes nothing for an unchanged one', async () => {
+    const reg = await SessionRegistry.create(undefined, undefined, { instanceId: 'default' })
+    await attachHostDaemon(reg, () => {})
+    const { sessionId } = await reg.live.sessions.createSession({
       agentKind: 'claude-code',
       cwd: '/repo',
     })
     await runStarted(reg, sessionId)
+    const machineId = reg.sessionStore.hostMachine!.id
     const cwdOf = async () =>
-      (await reg.modules.sessions.listSessions(undefined, 'rpc')).find(
+      (await reg.live.sessions.listSessions(undefined, 'rpc')).find(
         (s) => s.sessionId === sessionId,
       )?.cwd
-    await reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, {
-      type: 'sessionCwd',
-      sessionId,
-      cwd: '',
-    })
+    expect(
+      await reportAnyToServer(reg, machineId, 'sessionCwd', { sessionId, cwd: '', kind: 'none' }),
+    ).toBe('invalid')
     expect(await cwdOf()).toBe('/repo')
-    await reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, {
-      type: 'sessionCwd',
-      sessionId,
-      cwd: '/repo',
-    })
+    await reportToServer(reg, machineId, 'sessionCwd', { sessionId, cwd: '/repo', kind: 'main' })
     expect(await cwdOf()).toBe('/repo')
   })
 
@@ -630,8 +711,8 @@ describe('SessionRegistry', () => {
   const adopting = async () => {
     const reg = await SessionRegistry.create(undefined, undefined, { instanceId: 'default' })
     await attachHostDaemon(reg, () => {}, { repos: ['/repo'] })
-    const issue = await reg.modules.issues.crud.create(
-      reg.modules.issues.reports.store.serverWriter,
+    const issue = await reg.services.issues.crud.create(
+      reg.services.issues.reports.store.serverWriter,
       {
         repoPath: '/repo',
         title: 'Adopt me',
@@ -640,32 +721,85 @@ describe('SessionRegistry', () => {
     )
     // Born at the repo root, the way every session in POD-664 was: no worktree of
     // its own, so nothing stops the harness from making one.
-    const { sessionId } = await reg.modules.sessions.createSession({
+    const { sessionId } = await reg.live.sessions.createSession({
       agentKind: 'claude-code',
       cwd: '/repo',
       issueId: issue.id,
     })
     await runStarted(reg, sessionId)
-    const cwdMsg = (over: Record<string, unknown>) =>
-      reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, {
-        type: 'sessionCwd',
+    const cwdMsg = (over: Partial<MachineReportBody<'sessionCwd'>>) =>
+      reportToServer(reg, reg.sessionStore.hostMachine!.id, 'sessionCwd', {
         sessionId,
         cwd: '/repo/.claude/worktrees/x',
         kind: 'worktree',
         branch: 'claude/x',
         repoRoot: '/repo',
         ...over,
-      } as never)
-    return { reg, issue, cwdMsg, read: async () => await reg.modules.issues.reports.get(issue.id) }
+      })
+    return {
+      reg,
+      issue,
+      sessionId,
+      cwdMsg,
+      read: async () => await reg.services.issues.reports.get(issue.id),
+    }
   }
 
   it('adopts a worktree the harness made for itself, stamping branch and path together', async () => {
     const { reg, cwdMsg, read } = await adopting()
     await cwdMsg({})
-    await expect.poll(read).toMatchObject({
+    // In the report's own transaction: done when the report is saved.
+    expect(await read()).toMatchObject({
       worktreePath: '/repo/.claude/worktrees/x',
       branch: 'claude/x',
       machineId: reg.sessionStore.hostMachine!.id,
+    })
+  })
+
+  it('a report applied again adopts nothing more', async () => {
+    const { reg, cwdMsg, read } = await adopting()
+    await cwdMsg({})
+    const once = await read()
+    const update = vi.spyOn(reg.services.issues.crud, 'update')
+    await cwdMsg({ declaredAt: '2026-12-09T10:00:00.000Z' })
+    expect(update).not.toHaveBeenCalled()
+    expect(await read()).toMatchObject({ worktreePath: once?.worktreePath, branch: 'claude/x' })
+  })
+
+  it('a declaration hands the folder to an issue attached after the folder was reported', async () => {
+    const reg = await SessionRegistry.create(undefined, undefined, { instanceId: 'default' })
+    await attachHostDaemon(reg, () => {}, { repos: ['/repo'] })
+    const { sessionId } = await reg.live.sessions.createSession({
+      agentKind: 'claude-code',
+      cwd: '/repo',
+    })
+    await runStarted(reg, sessionId)
+    const machineId = reg.sessionStore.hostMachine!.id
+    const folder = {
+      sessionId,
+      cwd: '/repo/.worktrees/late',
+      kind: 'worktree' as const,
+      branch: 'late',
+      repoRoot: '/repo',
+    }
+    await reportToServer(reg, machineId, 'sessionCwd', folder)
+    const issue = await reg.services.issues.crud.create(
+      reg.services.issues.reports.store.serverWriter,
+      { repoPath: '/repo', title: 'Attached later', startNow: false },
+    )
+    await reg.services.issues.attention.attachSession(
+      reg.services.issues.reports.store.serverWriter,
+      { sessionId: asSessionId(sessionId), targetId: issue.id },
+    )
+    // Attaching adopts nothing; the daemon's re-declaration of the folder does.
+    expect(await reg.services.issues.reports.get(issue.id)).toMatchObject({ worktreePath: null })
+    await reportToServer(reg, machineId, 'sessionCwd', {
+      ...folder,
+      declaredAt: '2026-12-09T10:00:00.000Z',
+    })
+    expect(await reg.services.issues.reports.get(issue.id)).toMatchObject({
+      worktreePath: '/repo/.worktrees/late',
+      branch: 'late',
     })
   })
 
@@ -673,105 +807,73 @@ describe('SessionRegistry', () => {
     // An issue owning main would swallow every unattached session.
     const { cwdMsg, read } = await adopting()
     await cwdMsg({ cwd: '/repo', kind: 'main', branch: 'main' })
-    await expect.poll(read).toMatchObject({ worktreePath: null, branch: null })
+    expect(await read()).toMatchObject({ worktreePath: null, branch: null })
   })
 
   it('never adopts a directory outside git', async () => {
     const { cwdMsg, read } = await adopting()
     await cwdMsg({ cwd: '/tmp/scratch', kind: 'none', branch: undefined, repoRoot: undefined })
-    await expect.poll(read).toMatchObject({ worktreePath: null })
+    expect(await read()).toMatchObject({ worktreePath: null })
   })
 
   it('never steals a worktree another issue already owns', async () => {
     // A `cd` into a sibling's workspace to read something must not hand it over.
     const { reg, cwdMsg, read } = await adopting()
-    const sibling = await reg.modules.issues.crud.create(
-      reg.modules.issues.reports.store.serverWriter,
+    const sibling = await reg.services.issues.crud.create(
+      reg.services.issues.reports.store.serverWriter,
       {
         repoPath: '/repo',
         title: 'Sibling',
         startNow: false,
       },
     )
-    await reg.modules.issues.crud.update(
-      reg.modules.issues.reports.store.serverWriter,
+    await reg.services.issues.crud.update(
+      reg.services.issues.reports.store.serverWriter,
       sibling.id,
       { worktreePath: '/repo/.worktrees/sibling' },
     )
     await cwdMsg({ cwd: '/repo/.worktrees/sibling', branch: 'issue/sibling' })
-    await expect.poll(read).toMatchObject({ worktreePath: null })
+    expect(await read()).toMatchObject({ worktreePath: null })
   })
 
   it('never adopts a worktree belonging to a different repo', async () => {
     const { cwdMsg, read } = await adopting()
     await cwdMsg({ cwd: '/other/.worktrees/x', repoRoot: '/other' })
-    await expect.poll(read).toMatchObject({ worktreePath: null })
+    expect(await read()).toMatchObject({ worktreePath: null })
   })
 
   it('leaves an issue that already has a worktree alone', async () => {
     const { reg, issue, cwdMsg, read } = await adopting()
-    await reg.modules.issues.crud.update(reg.modules.issues.reports.store.serverWriter, issue.id, {
-      worktreePath: '/repo/.worktrees/mine',
-      branch: 'mine',
-    })
+    await reg.services.issues.crud.update(
+      reg.services.issues.reports.store.serverWriter,
+      issue.id,
+      {
+        worktreePath: '/repo/.worktrees/mine',
+        branch: 'mine',
+      },
+    )
     await cwdMsg({})
-    await expect.poll(read).toMatchObject({ worktreePath: '/repo/.worktrees/mine', branch: 'mine' })
+    expect(await read()).toMatchObject({ worktreePath: '/repo/.worktrees/mine', branch: 'mine' })
   })
 
   it('takes the worktree but leaves the branch claim alone when HEAD is detached', async () => {
     const { cwdMsg, read } = await adopting()
     await cwdMsg({ branch: undefined })
-    await expect
-      .poll(read)
-      .toMatchObject({ worktreePath: '/repo/.claude/worktrees/x', branch: null })
+    expect(await read()).toMatchObject({ worktreePath: '/repo/.claude/worktrees/x', branch: null })
   })
 
-  it('a daemon too old to classify never adopts, declared or not', async () => {
-    // Only git can tell a worktree from main, so a daemon that cannot say `kind` is
-    // not trusted to stamp anything. It self-heals when its binary updates.
-    const drifted = await adopting()
-    await drifted.cwdMsg({ kind: undefined, branch: undefined, repoRoot: undefined })
-    expect(await drifted.read()).toMatchObject({ worktreePath: null })
-
-    const declared = await adopting()
-    await declared.cwdMsg({
-      kind: undefined,
-      branch: undefined,
-      repoRoot: undefined,
-      explicit: true,
-    })
-    expect(await declared.read()).toMatchObject({ worktreePath: null })
-  })
-
-  it('an old daemon cannot stamp live main by reporting it under a different path', async () => {
-    // THE hole that retired the old daemon's guard, reproduced. That guard identified
-    // main by string-comparing the REGISTERED repo path, but git reports a symlinked
-    // repo by its REAL path — so `repoPath !== cwd` answered "not main" and the issue
-    // swallowed live main, the failure exists to prevent. Verified with
-    // real git: `git -C /link/repo rev-parse --show-toplevel` prints /real/repo.
-    const reg = await SessionRegistry.create(undefined, undefined, { instanceId: 'default' })
-    await attachHostDaemon(reg, () => {}, { repos: ['/link/repo'] })
-    const issue = await reg.modules.issues.crud.create(
-      reg.modules.issues.reports.store.serverWriter,
-      {
-        repoPath: '/link/repo', // registered through a symlink…
-        title: 'Symlinked',
-        startNow: false,
-      },
+  it('a refused adoption still saves the folder', async () => {
+    // The repository root itself, misreported as a linked worktree: the issue refuses it.
+    const { reg, sessionId, cwdMsg, read } = await adopting()
+    await cwdMsg({ cwd: '/repo', kind: 'worktree' })
+    expect(await read()).toMatchObject({ worktreePath: null })
+    expect((await reg.sessionStore.sessions.getSession(sessionId))?.cwd).toBe('/repo')
+    await cwdMsg({ cwd: '/repo/.worktrees/next', kind: 'worktree', branch: 'next' })
+    expect(await read()).toMatchObject({ worktreePath: '/repo/.worktrees/next' })
+    expect((await reg.sessionStore.sessions.getSession(sessionId))?.cwd).toBe(
+      '/repo/.worktrees/next',
     )
-    const { sessionId } = await reg.modules.sessions.createSession({
-      agentKind: 'claude-code',
-      cwd: '/link/repo',
-      issueId: issue.id,
-    })
-    await runStarted(reg, sessionId)
-    await reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, {
-      type: 'sessionCwd',
-      sessionId,
-      cwd: '/real/repo', // …but git resolves it to here, so a path compare says "not main"
-      explicit: true, // the old daemon's one stamping trigger
-    })
-    expect(await reg.modules.issues.reports.get(issue.id)).toMatchObject({ worktreePath: null })
+    expect(reg.machineReports.counters().kinds.sessionCwd?.parked ?? 0).toBe(0)
   })
 
   it('an explicit declaration is not a licence to stamp main', async () => {
@@ -781,16 +883,16 @@ describe('SessionRegistry', () => {
       kind: 'main',
       branch: 'main',
       repoRoot: '/real/repo',
-      explicit: true,
+      declaredAt: '2026-12-09T10:00:00.000Z',
     })
-    await expect.poll(read).toMatchObject({ worktreePath: null })
+    expect(await read()).toMatchObject({ worktreePath: null })
   })
 
   it('passes initialPrompt to the daemon spawn for argv-capable agents (claude/codex/grok)', async () => {
     const reg = await SessionRegistry.create(undefined, undefined, { instanceId: 'default' })
     const daemon: ControlMessage[] = []
     await attachHostDaemon(reg, (m) => daemon.push(m))
-    const { sessionId } = await reg.modules.sessions.createSession({
+    const { sessionId } = await reg.live.sessions.createSession({
       agentKind: 'claude-code',
       cwd: '/w',
       initialPrompt: 'fix the bug',
@@ -807,8 +909,8 @@ describe('SessionRegistry', () => {
 
   it('pins one exact workflow revision without exposing it in the human prompt, and starts a run', async () => {
     const reg = await SessionRegistry.create(undefined, undefined, { instanceId: 'default' })
-    await reg.modules.settings.setSettingsFor(firstAdminMemberId(), {
-      ...(await reg.modules.settings.getSettings()),
+    await reg.services.settings.setSettingsFor(firstAdminMemberId(), {
+      ...(await reg.services.settings.getSettings()),
       // An upgraded install may still have the removed feature's toggle.
       experimental: { workflows: true, specs: true },
     })
@@ -823,7 +925,7 @@ describe('SessionRegistry', () => {
       protectedWrite: true,
     }
     // POD-732: the eleven shims are deleted; every caller enters at `execute`.
-    const created = await reg.modules.workflows.execute(operator, 'create', {
+    const created = await reg.services.workflows.execute(operator, 'create', {
       name: 'Research, plan, implement',
       description: '',
       scope: 'global',
@@ -837,14 +939,14 @@ describe('SessionRegistry', () => {
         },
       ],
     })
-    await reg.modules.workflows.execute(operator, 'publish', { revisionId: created.revision.id })
+    await reg.services.workflows.execute(operator, 'publish', { revisionId: created.revision.id })
     // A binding is the generic edit's record (POD-6676); `assign` runs its checks.
-    await reg.modules.workflows.assign(operator, {
+    await reg.services.workflows.assign(operator, {
       targetKind: 'global',
       targetId: '',
       revisionId: created.revision.id,
     })
-    const { sessionId } = await reg.modules.sessions.createSession({
+    const { sessionId } = await reg.live.sessions.createSession({
       agentKind: 'claude-code',
       cwd: '/w',
       initialPrompt: 'fix the bug',
@@ -869,7 +971,7 @@ describe('SessionRegistry', () => {
     expect(
       hiddenInstructions?.every((instruction) => !instruction.content.includes('fix the bug')),
     ).toBe(true)
-    expect(await reg.modules.workflows.runs({}, operator)).toMatchObject([
+    expect(await reg.services.workflows.runs({}, operator)).toMatchObject([
       { coordinatorSessionId: sessionId, revision: { id: created.revision.id } },
     ])
 
@@ -880,7 +982,7 @@ describe('SessionRegistry', () => {
     const blankSessionId = (
       await started(
         reg,
-        reg.modules.sessions.createSession({
+        reg.live.sessions.createSession({
           agentKind: 'shell',
           cwd: '/w',
         }),
@@ -900,7 +1002,7 @@ describe('SessionRegistry', () => {
     expect(client.sent).not.toContainEqual(
       expect.objectContaining({ type: 'sessionDraftChanged', sessionId: blankSessionId }),
     )
-    expect(await reg.modules.workflows.runs({}, operator)).toEqual(
+    expect(await reg.services.workflows.runs({}, operator)).toEqual(
       expect.arrayContaining([
         expect.objectContaining({
           coordinatorSessionId: blankSessionId,
@@ -917,7 +1019,7 @@ describe('SessionRegistry', () => {
     const coordinator = (
       await started(
         reg,
-        reg.modules.sessions.createSession({
+        reg.live.sessions.createSession({
           agentKind: 'claude-code',
           cwd: '/w',
         }),
@@ -927,7 +1029,7 @@ describe('SessionRegistry', () => {
     const worker = (
       await started(
         reg,
-        reg.modules.sessions.createSession({
+        reg.live.sessions.createSession({
           agentKind: 'codex',
           cwd: '/w',
         }),
@@ -942,7 +1044,7 @@ describe('SessionRegistry', () => {
       onBehalfOf: firstAdminMemberId(),
       protectedWrite: true,
     }
-    const created = await reg.modules.workflows.execute(operator, 'create', {
+    const created = await reg.services.workflows.execute(operator, 'create', {
       name: 'Delegated review',
       description: '',
       scope: 'global',
@@ -956,13 +1058,13 @@ describe('SessionRegistry', () => {
         },
       ],
     })
-    const run = await reg.modules.workflows.startRun({
+    const run = await reg.services.workflows.startRun({
       sessionId: coordinator,
       cwd: '/w',
       revisionId: created.revision.id,
       onBehalfOf: firstAdminMemberId(),
     })
-    const coordinatorCapability = await reg.modules.sessions.capabilityForSession(coordinator)
+    const coordinatorCapability = await reg.live.sessions.capabilityForSession(coordinator)
     const coordinatorCaller = {
       actor: { kind: 'session' as const, id: coordinator },
       capability: coordinatorCapability,
@@ -972,18 +1074,18 @@ describe('SessionRegistry', () => {
         {
           parentSessionOf: () => undefined,
           onBehalfOfFor: async (candidate) =>
-            (await reg.modules.sessions.sessionOwner(candidate))?.owner,
+            (await reg.live.sessions.sessionOwner(candidate))?.owner,
         },
       ),
       onBehalfOf: firstAdminMemberId(),
     }
-    await reg.modules.workflows.execute(coordinatorCaller, 'assignStep', {
+    await reg.services.workflows.execute(coordinatorCaller, 'assignStep', {
       runId: run.id,
       stepId: 'review',
       sessionId: worker,
     })
-    const workerCapability = await reg.modules.sessions.capabilityForSession(worker)
-    await reg.modules.workflows.execute(
+    const workerCapability = await reg.live.sessions.capabilityForSession(worker)
+    await reg.services.workflows.execute(
       {
         actor: { kind: 'session', id: worker },
         capability: workerCapability,
@@ -993,7 +1095,7 @@ describe('SessionRegistry', () => {
           {
             parentSessionOf: () => undefined,
             onBehalfOfFor: async (candidate) =>
-              (await reg.modules.sessions.sessionOwner(candidate))?.owner,
+              (await reg.live.sessions.sessionOwner(candidate))?.owner,
           },
         ),
         onBehalfOf: firstAdminMemberId(),
@@ -1031,7 +1133,7 @@ describe('SessionRegistry', () => {
     ).toMatchObject({ fromKind: 'system', fromName: 'workflow' })
     // Notifications never expect an ack, so #468's settle fallback cannot
     // repeatedly nag the coordinator for workflow notices.
-    expect(await reg.modules.messages.deliveredUnacked(coordinator)).toEqual([])
+    expect(await reg.services.messages.deliveredUnacked(coordinator)).toEqual([])
     await reg.dispose()
   })
 
@@ -1041,7 +1143,7 @@ describe('SessionRegistry', () => {
     await attachHostDaemon(reg, (m) => daemon.push(m))
     const client = sink()
     attachTestClient(reg.clientGateway, client.send)
-    const { sessionId } = await reg.modules.sessions.createSession({
+    const { sessionId } = await reg.live.sessions.createSession({
       agentKind: 'shell',
       cwd: '/w',
       initialPrompt: 'remember this',
@@ -1065,7 +1167,7 @@ describe('SessionRegistry', () => {
     const reg = await SessionRegistry.create(undefined, undefined, { instanceId: 'default' })
     const daemon: ControlMessage[] = []
     await attachHostDaemon(reg, (m) => daemon.push(m))
-    const { sessionId } = await reg.modules.sessions.createSession({
+    const { sessionId } = await reg.live.sessions.createSession({
       agentKind: 'auto' as unknown as 'claude-code',
       cwd: '/proj',
     })
@@ -1073,7 +1175,7 @@ describe('SessionRegistry', () => {
     expect(daemon).toContainEqual(
       expect.objectContaining({ type: 'spawn', sessionId, agentKind: 'claude-code' }),
     )
-    expect((await reg.modules.sessions.listSessions(undefined, 'rpc'))[0]?.agentKind).toBe(
+    expect((await reg.live.sessions.listSessions(undefined, 'rpc'))[0]?.agentKind).toBe(
       'claude-code',
     )
   })
@@ -1083,11 +1185,11 @@ describe('SessionRegistry', () => {
     const daemon: ControlMessage[] = []
     await attachHostDaemon(reg, (m) => daemon.push(m))
     // The seeded `review` starter prefers codex, then claude-code.
-    const review = await reg.modules.agentProfiles.show('review')
+    const review = await reg.services.agentProfiles.show('review')
     const spawnOf = (sessionId: string) =>
       daemon.find((m) => m.type === 'spawn' && m.sessionId === sessionId)
 
-    const fromProfile = await reg.modules.sessions.createSession({
+    const fromProfile = await reg.live.sessions.createSession({
       cwd: '/proj',
       agentProfileId: review.id,
     })
@@ -1097,13 +1199,13 @@ describe('SessionRegistry', () => {
     const instructions = (spawn as ProcessStartFrame | undefined)?.instructions ?? []
     expect(instructions.at(-1)).toMatchObject({ source: 'podium:profile' })
     expect(instructions.at(-1)?.content).toContain('review task')
-    const row = (await reg.modules.sessions.listSessions(undefined, 'rpc')).find(
+    const row = (await reg.live.sessions.listSessions(undefined, 'rpc')).find(
       (s) => s.sessionId === fromProfile.sessionId,
     )
     expect(row).toMatchObject({ agentKind: 'codex', agentProfileId: review.id })
 
     // A harness named by the caller goes ON TOP: it keeps that candidate.
-    const overridden = await reg.modules.sessions.createSession({
+    const overridden = await reg.live.sessions.createSession({
       cwd: '/proj',
       agentKind: 'claude-code',
       agentProfileId: review.id,
@@ -1112,7 +1214,7 @@ describe('SessionRegistry', () => {
     expect(spawnOf(overridden.sessionId)).toMatchObject({ agentKind: 'claude-code' })
 
     // No profile, no profile source.
-    const plain = await reg.modules.sessions.createSession({
+    const plain = await reg.live.sessions.createSession({
       cwd: '/proj',
       agentKind: 'claude-code',
     })
@@ -1127,7 +1229,7 @@ describe('SessionRegistry', () => {
     const reg = await SessionRegistry.create(undefined, undefined, { instanceId: 'default' })
     const daemon: ControlMessage[] = []
     await attachHostDaemon(reg, (m) => daemon.push(m))
-    const { sessionId } = await reg.modules.issueSessionLifecycle.resumeSession({
+    const { sessionId } = await reg.live.issueSessionLifecycle.resumeSession({
       agentKind: 'codex',
       cwd: '/w',
       resume: { kind: 'codex-thread', value: 't9' },
@@ -1145,7 +1247,7 @@ describe('SessionRegistry', () => {
         ]),
       }),
     )
-    expect((await reg.modules.sessions.listSessions(undefined, 'rpc')).at(0)).toMatchObject({
+    expect((await reg.live.sessions.listSessions(undefined, 'rpc')).at(0)).toMatchObject({
       origin: { kind: 'resume', conversationId: 'c9' },
       title: 'old',
     })
@@ -1158,7 +1260,7 @@ describe('SessionRegistry', () => {
     const reg = await SessionRegistry.create(undefined, undefined, { instanceId: 'default' })
     const daemon: ControlMessage[] = []
     await attachHostDaemon(reg, (m) => daemon.push(m))
-    const first = await reg.modules.issueSessionLifecycle.resumeSession({
+    const first = await reg.live.issueSessionLifecycle.resumeSession({
       agentKind: 'codex',
       cwd: '/w',
       resume: { kind: 'codex-thread', value: 't9' },
@@ -1167,7 +1269,7 @@ describe('SessionRegistry', () => {
     await runStarted(reg, first.sessionId)
     await reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, bind(first.sessionId))
     const spawnsBefore = daemon.filter((m) => m.type === 'spawn').length
-    const second = await reg.modules.issueSessionLifecycle.resumeSession({
+    const second = await reg.live.issueSessionLifecycle.resumeSession({
       agentKind: 'codex',
       cwd: '/w',
       resume: { kind: 'codex-thread', value: 't9' },
@@ -1175,7 +1277,7 @@ describe('SessionRegistry', () => {
     })
     await runStarted(reg, second.sessionId)
     expect(second.sessionId).toBe(first.sessionId)
-    expect(await reg.modules.sessions.listSessions(undefined, 'rpc')).toHaveLength(1)
+    expect(await reg.live.sessions.listSessions(undefined, 'rpc')).toHaveLength(1)
     // No second durable master spawned for the same conversation.
     expect(daemon.filter((m) => m.type === 'spawn').length).toBe(spawnsBefore)
   })
@@ -1184,7 +1286,7 @@ describe('SessionRegistry', () => {
     const reg = await SessionRegistry.create(undefined, undefined, { instanceId: 'default' })
     const daemon: ControlMessage[] = []
     await attachHostDaemon(reg, (m) => daemon.push(m))
-    const first = await reg.modules.issueSessionLifecycle.resumeSession({
+    const first = await reg.live.issueSessionLifecycle.resumeSession({
       agentKind: 'codex',
       cwd: '/w',
       resume: { kind: 'codex-thread', value: 't9' },
@@ -1192,8 +1294,8 @@ describe('SessionRegistry', () => {
     })
     await runStarted(reg, first.sessionId)
     await reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, bind(first.sessionId))
-    await reg.modules.sessions.hibernateSession({ sessionId: first.sessionId })
-    const second = await reg.modules.issueSessionLifecycle.resumeSession({
+    await reg.live.sessions.hibernateSession({ sessionId: first.sessionId })
+    const second = await reg.live.issueSessionLifecycle.resumeSession({
       agentKind: 'codex',
       cwd: '/w',
       resume: { kind: 'codex-thread', value: 't9' },
@@ -1202,16 +1304,16 @@ describe('SessionRegistry', () => {
     await runStarted(reg, second.sessionId)
     expect(second.sessionId).toBe(first.sessionId)
     await runStarted(reg, second.sessionId)
-    expect(await reg.modules.sessions.listSessions(undefined, 'rpc')).toHaveLength(1)
+    expect(await reg.live.sessions.listSessions(undefined, 'rpc')).toHaveLength(1)
     // Reusing a parked row resurrects it (respawn under the same id).
-    expect((await reg.modules.sessions.listSessions(undefined, 'rpc'))[0]?.status).toBe('starting')
+    expect((await reg.live.sessions.listSessions(undefined, 'rpc'))[0]?.status).toBe('starting')
   })
 
   it('resume keeps the original provenance on an existing row, stamps its own only on the fresh-spawn fallback (issue #60)', async () => {
     const reg = await SessionRegistry.create(undefined, undefined, { instanceId: 'default' })
     await attachHostDaemon(reg, () => {})
     // An issue-spawned session that later learned its resume ref.
-    const { sessionId } = await reg.modules.sessions.createSession({
+    const { sessionId } = await reg.live.sessions.createSession({
       agentKind: 'claude-code',
       cwd: '/w',
       spawnedBy: 'issue:iss_1',
@@ -1224,7 +1326,7 @@ describe('SessionRegistry', () => {
       resume: { kind: 'claude-session', value: 'r1' },
     })
     // Resuming that conversation reuses the row — the resume's own tag must NOT win.
-    const reused = await reg.modules.issueSessionLifecycle.resumeSession({
+    const reused = await reg.live.issueSessionLifecycle.resumeSession({
       agentKind: 'claude-code',
       cwd: '/w',
       resume: { kind: 'claude-session', value: 'r1' },
@@ -1234,10 +1336,10 @@ describe('SessionRegistry', () => {
     await runStarted(reg, reused.sessionId)
     expect(reused.sessionId).toBe(sessionId)
     const metaOf = async (id: string) =>
-      (await reg.modules.sessions.listSessions(undefined, 'rpc')).find((s) => s.sessionId === id)
+      (await reg.live.sessions.listSessions(undefined, 'rpc')).find((s) => s.sessionId === id)
     expect((await metaOf(sessionId))?.spawnedBy).toBe('issue:iss_1')
     // No existing row for this ref → fresh spawn carries the caller's tag.
-    const fresh = await reg.modules.issueSessionLifecycle.resumeSession({
+    const fresh = await reg.live.issueSessionLifecycle.resumeSession({
       agentKind: 'claude-code',
       cwd: '/w',
       resume: { kind: 'claude-session', value: 'r2' },
@@ -1254,7 +1356,7 @@ describe('SessionRegistry', () => {
     await attachHostDaemon(reg, () => {})
     await started(
       reg,
-      reg.modules.issueSessionLifecycle.resumeSession({
+      reg.live.issueSessionLifecycle.resumeSession({
         agentKind: 'codex',
         cwd: '/w',
         resume: { kind: 'codex-thread', value: 't1' },
@@ -1263,14 +1365,14 @@ describe('SessionRegistry', () => {
     )
     await started(
       reg,
-      reg.modules.issueSessionLifecycle.resumeSession({
+      reg.live.issueSessionLifecycle.resumeSession({
         agentKind: 'codex',
         cwd: '/w',
         resume: { kind: 'codex-thread', value: 't2' },
         conversationId: 'c2',
       }),
     )
-    expect(await reg.modules.sessions.listSessions(undefined, 'rpc')).toHaveLength(2)
+    expect(await reg.live.sessions.listSessions(undefined, 'rpc')).toHaveLength(2)
   })
 
   it('answers a client ping with pong (browser-level keepalive)', async () => {
@@ -1284,9 +1386,9 @@ describe('SessionRegistry', () => {
   it('routes frames only to clients attached to that session (ISOLATION)', async () => {
     const reg = await SessionRegistry.create(undefined, undefined, { instanceId: 'default' })
     await attachHostDaemon(reg, () => {})
-    const s1 = (await reg.modules.sessions.createSession({ agentKind: 'claude-code', cwd: '/a' }))
+    const s1 = (await reg.live.sessions.createSession({ agentKind: 'claude-code', cwd: '/a' }))
       .sessionId
-    const s2 = (await reg.modules.sessions.createSession({ agentKind: 'claude-code', cwd: '/b' }))
+    const s2 = (await reg.live.sessions.createSession({ agentKind: 'claude-code', cwd: '/b' }))
       .sessionId
     await reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, bind(s1))
     await reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, bind(s2))
@@ -1314,7 +1416,7 @@ describe('SessionRegistry', () => {
     const reg = await SessionRegistry.create(undefined, undefined, { instanceId: 'default' })
     const daemon: ControlMessage[] = []
     await attachHostDaemon(reg, (m) => daemon.push(m))
-    const s1 = (await reg.modules.sessions.createSession({ agentKind: 'claude-code', cwd: '/a' }))
+    const s1 = (await reg.live.sessions.createSession({ agentKind: 'claude-code', cwd: '/a' }))
       .sessionId
     await reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, bind(s1))
     const c = sink()
@@ -1336,9 +1438,9 @@ describe('SessionRegistry', () => {
   it('takeover on one session leaves another session epoch untouched', async () => {
     const reg = await SessionRegistry.create(undefined, undefined, { instanceId: 'default' })
     await attachHostDaemon(reg, () => {})
-    const s1 = (await reg.modules.sessions.createSession({ agentKind: 'claude-code', cwd: '/a' }))
+    const s1 = (await reg.live.sessions.createSession({ agentKind: 'claude-code', cwd: '/a' }))
       .sessionId
-    const s2 = (await reg.modules.sessions.createSession({ agentKind: 'claude-code', cwd: '/b' }))
+    const s2 = (await reg.live.sessions.createSession({ agentKind: 'claude-code', cwd: '/b' }))
       .sessionId
     await reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, bind(s1))
     await reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, bind(s2))
@@ -1346,14 +1448,14 @@ describe('SessionRegistry', () => {
     const id = attachTestClient(reg.clientGateway, c.send)
     await reg.clientGateway.routeClientFrame(id, { type: 'attach', sessionId: s1 })
     await reg.clientGateway.routeClientFrame(id, { type: 'requestControl', sessionId: s1 })
-    expect(reg.modules.sessions.sessions.get(s2)?.terminal.epoch).toBe(0)
+    expect(reg.live.sessions.sessions.get(s2)?.terminal.epoch).toBe(0)
   })
 
   it('heals a foreground resize that arrives before its viewState (quarter-size bug)', async () => {
     const reg = await SessionRegistry.create(undefined, undefined, { instanceId: 'default' })
     const daemon: ControlMessage[] = []
     await attachHostDaemon(reg, (m) => daemon.push(m))
-    const s1 = (await reg.modules.sessions.createSession({ agentKind: 'claude-code', cwd: '/a' }))
+    const s1 = (await reg.live.sessions.createSession({ agentKind: 'claude-code', cwd: '/a' }))
       .sessionId
     await reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, bind(s1))
     const c = sink()
@@ -1380,9 +1482,9 @@ describe('SessionRegistry', () => {
     const reg = await SessionRegistry.create(undefined, undefined, { instanceId: 'default' })
     const daemon: ControlMessage[] = []
     await attachHostDaemon(reg, (m) => daemon.push(m))
-    const s1 = (await reg.modules.sessions.createSession({ agentKind: 'claude-code', cwd: '/a' }))
+    const s1 = (await reg.live.sessions.createSession({ agentKind: 'claude-code', cwd: '/a' }))
       .sessionId
-    const s2 = (await reg.modules.sessions.createSession({ agentKind: 'claude-code', cwd: '/b' }))
+    const s2 = (await reg.live.sessions.createSession({ agentKind: 'claude-code', cwd: '/b' }))
       .sessionId
     await reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, bind(s1))
     await reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, bind(s2))
@@ -1408,23 +1510,30 @@ describe('SessionRegistry', () => {
     const reg = await SessionRegistry.create(undefined, undefined, { instanceId: 'default' })
     const daemon: ControlMessage[] = []
     await attachHostDaemon(reg, (m) => daemon.push(m))
-    const s1 = (await reg.modules.sessions.createSession({ agentKind: 'claude-code', cwd: '/a' }))
+    const s1 = (await reg.live.sessions.createSession({ agentKind: 'claude-code', cwd: '/a' }))
       .sessionId
-    await reg.modules.sessions.killSession(reg.modules.sessions.serverWriter, { sessionId: s1 })
-    expect(daemon).toContainEqual({
-      type: 'sessionBindingRetire',
-      sessionId: s1,
-      transitionId: `retire:${s1}`,
-      retiredAt: expect.any(String),
-      durableLabel: `podium-${s1}`,
-    })
-    expect(await reg.modules.sessions.listSessions(undefined, 'rpc')).toHaveLength(0)
+    await reg.live.sessions.killSession(reg.live.sessions.serverWriter, { sessionId: s1 })
+    // One stored `session.remove`, handed to the machine (POD-8066).
+    await vi.waitFor(() =>
+      expect(daemon).toContainEqual(
+        expect.objectContaining({
+          type: 'machineCommand',
+          kind: 'session.remove',
+          body: {
+            sessionId: s1,
+            durableLabel: `podium-${s1}`,
+            retire: { retiredAt: expect.any(String) },
+          },
+        }),
+      ),
+    )
+    expect(await reg.live.sessions.listSessions(undefined, 'rpc')).toHaveLength(0)
   })
 
   it('agentExit marks the session exited but keeps it listed', async () => {
     const reg = await SessionRegistry.create(undefined, undefined, { instanceId: 'default' })
     await attachHostDaemon(reg, () => {})
-    const s1 = (await reg.modules.sessions.createSession({ agentKind: 'claude-code', cwd: '/a' }))
+    const s1 = (await reg.live.sessions.createSession({ agentKind: 'claude-code', cwd: '/a' }))
       .sessionId
     await reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, {
       type: 'agentExit',
@@ -1432,7 +1541,7 @@ describe('SessionRegistry', () => {
       code: 0,
     })
     expect(
-      (await reg.modules.sessions.listSessions(undefined, 'rpc')).find((m) => m.sessionId === s1),
+      (await reg.live.sessions.listSessions(undefined, 'rpc')).find((m) => m.sessionId === s1),
     ).toMatchObject({
       status: 'exited',
       exitCode: 0,
@@ -1459,8 +1568,6 @@ describe('SessionRegistry', () => {
     durableLabel: `podium-${id}`,
     createdAt: '2026-01-01T00:00:00.000Z',
     lastActiveAt: '2026-01-01T00:00:00.000Z',
-    lastOutputAt: null,
-    lastInputAt: null,
     lastResumedAt: null,
     archived: false,
     workState: null,
@@ -1480,7 +1587,8 @@ describe('SessionRegistry', () => {
     await seedRows(
       store,
       async () =>
-        await store.sessions.upsertSession(
+        await seedSessionRow(
+          store,
           fixtureWriteScope(),
           exitedRow(id, { status: 'live', exitCode: null }),
         ),
@@ -1511,7 +1619,7 @@ describe('SessionRegistry', () => {
     const id = 'orphan-1'
     await seedRows(
       store,
-      async () => await store.sessions.upsertSession(fixtureWriteScope(), exitedRow(id)),
+      async () => await seedSessionRow(store, fixtureWriteScope(), exitedRow(id)),
     )
     const reg = await SessionRegistry.create(store, undefined, { instanceId: 'default' })
     const daemon: ControlMessage[] = []
@@ -1534,10 +1642,10 @@ describe('SessionRegistry', () => {
     // The stale exit is cleared. Without the list it would stay 'exited' forever.
     await vi.waitFor(async () =>
       expect(
-        (await reg.modules.sessions.listSessions(undefined, 'rpc')).find((m) => m.sessionId === id),
+        (await reg.live.sessions.listSessions(undefined, 'rpc')).find((m) => m.sessionId === id),
       ).toMatchObject({ status: 'live' }),
     )
-    const healed = (await reg.modules.sessions.listSessions(undefined, 'rpc')).find(
+    const healed = (await reg.live.sessions.listSessions(undefined, 'rpc')).find(
       (m) => m.sessionId === id,
     )
     expect(healed?.exitCode).toBeUndefined()
@@ -1549,7 +1657,7 @@ describe('SessionRegistry', () => {
     const id = 'dead-1'
     await seedRows(
       store,
-      async () => await store.sessions.upsertSession(fixtureWriteScope(), exitedRow(id)),
+      async () => await seedSessionRow(store, fixtureWriteScope(), exitedRow(id)),
     )
     const reg = await SessionRegistry.create(store, undefined, { instanceId: 'default' })
     await attachHostDaemon(reg, () => {})
@@ -1561,7 +1669,7 @@ describe('SessionRegistry', () => {
       reason: 'session not found',
     })
     expect(
-      (await reg.modules.sessions.listSessions(undefined, 'rpc')).find((m) => m.sessionId === id),
+      (await reg.live.sessions.listSessions(undefined, 'rpc')).find((m) => m.sessionId === id),
     ).toMatchObject({
       status: 'exited',
       exitCode: 0,
@@ -1573,10 +1681,7 @@ describe('SessionRegistry', () => {
     await seedRows(
       store,
       async () =>
-        await store.sessions.upsertSession(
-          fixtureWriteScope(),
-          exitedRow('arch-1', { archived: true }),
-        ),
+        await seedSessionRow(store, fixtureWriteScope(), exitedRow('arch-1', { archived: true })),
     )
     const reg = await SessionRegistry.create(store, undefined, { instanceId: 'default' })
     const daemon: ControlMessage[] = []
@@ -1600,7 +1705,7 @@ describe('SessionRegistry', () => {
   it('attachClient welcomes the client without shape tokens, and its HTTP bootstrap carries the session and conversation snapshots', async () => {
     const reg = await SessionRegistry.create(undefined, undefined, { instanceId: 'default' })
     await attachHostDaemon(reg, () => {})
-    const { sessionId } = await reg.modules.sessions.createSession({
+    const { sessionId } = await reg.live.sessions.createSession({
       agentKind: 'claude-code',
       cwd: '/a',
     })
@@ -1610,8 +1715,7 @@ describe('SessionRegistry', () => {
       sessionId,
       resume: { kind: 'codex-thread', value: 'conv-1' },
     })
-    await reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, {
-      type: 'conversationsChanged',
+    await reportFoundConversations(reg, reg.sessionStore.hostMachine!.id, {
       conversations: [{ id: 'conv-1', agentKind: 'codex', providerId: 'codex-jsonl' }],
       diagnostics: [],
     })
@@ -1704,7 +1808,7 @@ describe('SessionRegistry', () => {
     const reg = await SessionRegistry.create(store, undefined, { instanceId: 'default' })
 
     // Each member's machines are their own `machineAccess` rows (POD-6644).
-    const rawIds = (await reg.modules.machines.listMachines()).map((machine) => machine.id).sort()
+    const rawIds = (await reg.live.machines.listMachines()).map((machine) => machine.id).sort()
     const accessOf = async (user: string) =>
       (
         await testStoreRecords(store).build(
@@ -1772,7 +1876,7 @@ describe('SessionRegistry', () => {
   it('broadcasts updated metas when a session gains a resume ref (resumable → hibernate)', async () => {
     const reg = await SessionRegistry.create(undefined, undefined, { instanceId: 'default' })
     await attachHostDaemon(reg, () => {})
-    const { sessionId } = await reg.modules.sessions.createSession({
+    const { sessionId } = await reg.live.sessions.createSession({
       agentKind: 'codex',
       cwd: '/proj',
     })
@@ -1786,7 +1890,7 @@ describe('SessionRegistry', () => {
       sessionId,
       resume: { kind: 'codex-thread', value: 'thread-1' },
     })
-    await reg.modules.sessions.flushBroadcasts() // createSession's broadcast armed the coalescer — run the pending pipeline
+    await reg.live.sessions.flushBroadcasts() // createSession's broadcast armed the coalescer — run the pending pipeline
 
     await expect
       .poll(() => feedValues(c.sent, 'session'))
@@ -1796,12 +1900,12 @@ describe('SessionRegistry', () => {
   it('lets exact Codex identity evidence heal a stale heuristic sibling projection', async () => {
     const reg = await SessionRegistry.create(undefined, undefined, { instanceId: 'default' })
     await attachHostDaemon(reg, () => {})
-    const first = await reg.modules.sessions.createSession({ agentKind: 'codex', cwd: '/proj' })
+    const first = await reg.live.sessions.createSession({ agentKind: 'codex', cwd: '/proj' })
     await runStarted(reg, first.sessionId)
-    const second = await reg.modules.sessions.createSession({ agentKind: 'codex', cwd: '/proj' })
+    const second = await reg.live.sessions.createSession({ agentKind: 'codex', cwd: '/proj' })
     await runStarted(reg, second.sessionId)
     const meta = async (sessionId: string) =>
-      (await reg.modules.sessions.listSessions(undefined, 'rpc')).find(
+      (await reg.live.sessions.listSessions(undefined, 'rpc')).find(
         (session) => session.sessionId === sessionId,
       )
 
@@ -1833,7 +1937,7 @@ describe('SessionRegistry', () => {
   it('broadcasts daemon conversation changes to current clients', async () => {
     const reg = await SessionRegistry.create(undefined, undefined, { instanceId: 'default' })
     await attachHostDaemon(reg, () => {})
-    const { sessionId } = await reg.modules.sessions.createSession({
+    const { sessionId } = await reg.live.sessions.createSession({
       agentKind: 'claude-code',
       cwd: '/a',
     })
@@ -1847,8 +1951,7 @@ describe('SessionRegistry', () => {
     await attachCurrent(reg, c.send)
     c.sent.length = 0
 
-    await reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, {
-      type: 'conversationsChanged',
+    await reportFoundConversations(reg, reg.sessionStore.hostMachine!.id, {
       conversations: [{ id: 'conv-2', agentKind: 'claude-code', providerId: 'claude-code-jsonl' }],
       diagnostics: [],
     })
@@ -1870,11 +1973,11 @@ describe('SessionRegistry', () => {
       )
   })
 
-  it('scanResult updates the latest conversation snapshot and broadcasts it', async () => {
+  it('a found conversation report updates the latest conversation snapshot and broadcasts it', async () => {
     const reg = await SessionRegistry.create(undefined, undefined, { instanceId: 'default' })
     const daemon: ControlMessage[] = []
     await attachHostDaemon(reg, (m) => daemon.push(m))
-    const { sessionId } = await reg.modules.sessions.createSession({
+    const { sessionId } = await reg.live.sessions.createSession({
       agentKind: 'codex',
       cwd: '/a',
     })
@@ -1887,20 +1990,11 @@ describe('SessionRegistry', () => {
     const c = sink()
     await attachCurrent(reg, c.send)
     c.sent.length = 0
-    const p = reg.modules.rpc.scan()
-    await expect.poll(() => daemon.some((m) => m.type === 'scanRequest')).toBe(true)
-    const req = daemon.find((m) => m.type === 'scanRequest') as { requestId: string } | undefined
-    expect(req).toBeDefined()
-    if (!req) throw new Error('scanRequest not sent')
-
-    await reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, {
-      type: 'scanResult',
-      requestId: req.requestId,
+    await reportFoundConversations(reg, reg.sessionStore.hostMachine!.id, {
       conversations: [{ id: 'conv-3', agentKind: 'codex', providerId: 'codex-jsonl' }],
       diagnostics: [],
     })
 
-    await expect(p).resolves.toMatchObject({ conversations: [{ id: 'conv-3' }] })
     await expect
       .poll(() => feedValues(c.sent, 'conversation'))
       .toContainEqual(
@@ -1913,41 +2007,32 @@ describe('SessionRegistry', () => {
       )
   })
 
-  it('scan correlates the daemon scanResult back to the caller', async () => {
+  it('checkout.scan correlates the daemon query answer back to the caller', async () => {
     const reg = await SessionRegistry.create(undefined, undefined, { instanceId: 'default' })
     const daemon: ControlMessage[] = []
     await attachHostDaemon(reg, (m) => daemon.push(m))
-    const p = reg.modules.rpc.scan()
-    await expect.poll(() => daemon.some((m) => m.type === 'scanRequest')).toBe(true)
-    const req = daemon.find((m) => m.type === 'scanRequest') as { requestId: string } | undefined
-    expect(req).toBeDefined()
-    if (!req) throw new Error('scanRequest not sent')
-    await reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, {
-      type: 'scanResult',
-      requestId: req.requestId,
-      conversations: [{ id: 'x', agentKind: 'claude-code', providerId: 'p' }],
-      diagnostics: [],
-    })
-    await expect(p).resolves.toMatchObject({ conversations: [{ id: 'x' }], diagnostics: [] })
-  })
-
-  it('scanRepos correlates the daemon scanReposResult back to the caller', async () => {
-    const reg = await SessionRegistry.create(undefined, undefined, { instanceId: 'default' })
-    const daemon: ControlMessage[] = []
-    await attachHostDaemon(reg, (m) => daemon.push(m))
-    const p = reg.modules.rpc.scanRepos(['/home/u/src'])
-    await expect.poll(() => daemon.some((m) => m.type === 'scanReposRequest')).toBe(true)
-    const req = daemon.find((m) => m.type === 'scanReposRequest') as
-      | { requestId: string; roots: string[] }
+    const p = reg.live.machineQueries.ask(
+      MACHINE_QUERY_KINDS.checkoutScan,
+      reg.sessionStore.hostMachine!.id,
+      { roots: ['/home/u/src'] },
+    )
+    await expect
+      .poll(() => daemon.some((m) => m.type === 'machineQuery' && m.kind === 'checkout.scan'))
+      .toBe(true)
+    const req = daemon.find((m) => m.type === 'machineQuery' && m.kind === 'checkout.scan') as
+      | { id: string; request: { roots: string[] } }
       | undefined
     expect(req).toBeDefined()
-    if (!req) throw new Error('scanReposRequest not sent')
-    expect(req.roots).toEqual(['/home/u/src'])
+    if (!req) throw new Error('checkout.scan not sent')
+    expect(req.request.roots).toEqual(['/home/u/src'])
     await reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, {
-      type: 'scanReposResult',
-      requestId: req.requestId,
-      repositories: [{ path: '/r', kind: 'repository', worktrees: [] }],
-      diagnostics: [],
+      type: 'machineQueryAnswer',
+      id: req.id,
+      ok: true,
+      answer: {
+        repositories: [{ path: '/r', kind: 'repository', worktrees: [] }],
+        diagnostics: [],
+      },
     })
     await expect(p).resolves.toMatchObject({ repositories: [{ path: '/r' }], diagnostics: [] })
   })
@@ -1955,7 +2040,7 @@ describe('SessionRegistry', () => {
   it('a daemon title updates synced session facts without a legacy title push', async () => {
     const reg = await SessionRegistry.create(undefined, undefined, { instanceId: 'default' })
     await attachHostDaemon(reg, () => {})
-    const { sessionId } = await reg.modules.sessions.createSession({
+    const { sessionId } = await reg.live.sessions.createSession({
       agentKind: 'claude-code',
       cwd: '/proj',
     })
@@ -1979,7 +2064,7 @@ describe('SessionRegistry', () => {
     expect(c.sent.map((m) => m.type)).not.toContain('sessionsChanged')
     // Late joiners see it via listSessions() — also without the frame, so the
     // session does not keep whichever one the spinner happened to stop on.
-    expect((await reg.modules.sessions.listSessions(undefined, 'rpc')).at(0)).toMatchObject({
+    expect((await reg.live.sessions.listSessions(undefined, 'rpc')).at(0)).toMatchObject({
       sessionId,
       title: 'rename functionality',
     })
@@ -1988,7 +2073,7 @@ describe('SessionRegistry', () => {
   it('says nothing more while only the spinner frame turns', async () => {
     const reg = await SessionRegistry.create(undefined, undefined, { instanceId: 'default' })
     await attachHostDaemon(reg, () => {})
-    const { sessionId } = await reg.modules.sessions.createSession({
+    const { sessionId } = await reg.live.sessions.createSession({
       agentKind: 'claude-code',
       cwd: '/proj',
     })
@@ -2008,7 +2093,7 @@ describe('SessionRegistry', () => {
     // The stored title remains stable across every spinner frame.
     expect(c.sent.map((m) => m.type)).not.toContain('sessionTitleChanged')
     expect(
-      (await reg.modules.sessions.listSessions(undefined, 'rpc')).find(
+      (await reg.live.sessions.listSessions(undefined, 'rpc')).find(
         (s) => s.sessionId === sessionId,
       )?.title,
     ).toBe('rename functionality')
@@ -2025,7 +2110,7 @@ describe('SessionRegistry', () => {
     const store = await openTestStore(file, TEST_MACHINE)
     const reg = await SessionRegistry.create(store, undefined, { instanceId: 'default' })
     await attachHostDaemon(reg, () => {})
-    const { sessionId } = await reg.modules.sessions.createSession({
+    const { sessionId } = await reg.live.sessions.createSession({
       agentKind: 'claude-code',
       cwd: '/proj',
     })
@@ -2049,7 +2134,7 @@ describe('SessionRegistry', () => {
       items: [{ id: 'u1', role: 'user', text: 'Refactor the transcript reader', cursor: 'c1' }],
       tail: 'c1',
     })
-    const listed = (await reg2.modules.sessions.listSessions(undefined, 'rpc')).find(
+    const listed = (await reg2.live.sessions.listSessions(undefined, 'rpc')).find(
       (s) => s.sessionId === sessionId,
     )
     const row = (await store2.sessions.getSessions([sessionId])).get(sessionId)
@@ -2089,7 +2174,7 @@ describe('SessionRegistry', () => {
     const store = await openTestStore(':memory:', TEST_MACHINE)
     const reg = await SessionRegistry.create(store, undefined, { instanceId: 'default' })
     await attachHostDaemon(reg, () => {})
-    const { sessionId } = await reg.modules.sessions.createSession({
+    const { sessionId } = await reg.live.sessions.createSession({
       agentKind: 'claude-code',
       cwd: '/a',
       title: 't',
@@ -2117,7 +2202,7 @@ describe('SessionRegistry', () => {
       status: 'exited',
       exitCode: 0,
     })
-    await reg.modules.sessions.killSession(reg.modules.sessions.serverWriter, { sessionId })
+    await reg.live.sessions.killSession(reg.live.sessions.serverWriter, { sessionId })
     expect(await store.sessions.loadSessions()).toEqual([])
   })
 
@@ -2125,7 +2210,7 @@ describe('SessionRegistry', () => {
     const store = await openTestStore(':memory:', TEST_MACHINE)
     const reg = await SessionRegistry.create(store, undefined, { instanceId: 'default' })
     await attachHostDaemon(reg, () => {})
-    const { sessionId } = await reg.modules.sessions.createSession({
+    const { sessionId } = await reg.live.sessions.createSession({
       agentKind: 'claude-code',
       cwd: '/a',
     })
@@ -2143,7 +2228,7 @@ describe('SessionRegistry', () => {
     const store = await openTestStore(':memory:', TEST_MACHINE)
     const reg = await SessionRegistry.create(store, undefined, { instanceId: 'default' })
     await attachHostDaemon(reg, () => {})
-    const { sessionId } = await reg.modules.sessions.createSession({
+    const { sessionId } = await reg.live.sessions.createSession({
       agentKind: 'shell',
       cwd: '/a',
     })
@@ -2158,10 +2243,18 @@ describe('SessionRegistry', () => {
       lastInputAt: typedAt,
       lastHumanInputAt: typedAt,
       lastOutputAt: null,
+      activityAt: null,
+      submittedAt: null,
+      personSubmittedAt: null,
+      observedAt: typedAt,
     })
-    expect(reg.modules.sessions.sessions.get(sessionId)?.activity.busy).toBe(true)
+    expect(
+      await reg.live.savedReadings!.readSavedReading('session.activity', sessionId),
+    ).toMatchObject({
+      state: 'live',
+      value: { busy: true, active: true, lastHumanInputAt: typedAt },
+    })
     const row = (await store.sessions.loadSessions()).find((r) => r.id === sessionId)
-    expect(row).toMatchObject({ busy: true, active: true, lastHumanInputAt: typedAt })
     expect(row?.lastActiveAt).toBe(typedAt)
   })
 
@@ -2174,7 +2267,7 @@ describe('SessionRegistry', () => {
       },
     )
     await attachHostDaemon(reg, () => {})
-    const { sessionId } = await reg.modules.sessions.createSession({
+    const { sessionId } = await reg.live.sessions.createSession({
       agentKind: 'claude-code',
       cwd: '/a',
     })
@@ -2187,7 +2280,7 @@ describe('SessionRegistry', () => {
     const store1 = await openTestStore(file, TEST_MACHINE)
     const reg1 = await SessionRegistry.create(store1, undefined, { instanceId: 'default' })
     await attachHostDaemon(reg1, () => {})
-    const { sessionId } = await reg1.modules.issueSessionLifecycle.resumeSession({
+    const { sessionId } = await reg1.live.issueSessionLifecycle.resumeSession({
       agentKind: 'codex',
       cwd: '/w',
       resume: { kind: 'codex-thread', value: 't9' },
@@ -2224,7 +2317,7 @@ describe('SessionRegistry', () => {
     const store2 = await openTestStore(file, TEST_MACHINE)
     const reg2 = await SessionRegistry.create(store2, undefined, { instanceId: 'default' })
     expect(
-      (await reg2.modules.sessions.listSessions(undefined, 'rpc')).find(
+      (await reg2.live.sessions.listSessions(undefined, 'rpc')).find(
         (m) => m.sessionId === sessionId,
       ),
     ).toMatchObject({
@@ -2235,7 +2328,7 @@ describe('SessionRegistry', () => {
     // The size is not a record field (POD-6764): the terminal state topic
     // answers it, from the stored column after the restart.
     expect(
-      await reg2.modules.sessions.liveTopics.snapshot('session.terminalState', sessionId),
+      await reg2.live.sessions.liveTopics.snapshot('session.terminalState', sessionId),
     ).toMatchObject({ geometry: { cols: 173, rows: 47 } })
     // Attaching the daemon fires a reattach for the session awaiting its rebind.
     // A connect asks for the held list and probes nothing (POD-7684). The reattach goes out
@@ -2287,7 +2380,7 @@ describe('SessionRegistry', () => {
     const store1 = await openTestStore(file, TEST_MACHINE)
     const reg1 = await SessionRegistry.create(store1, undefined, { instanceId: 'default' })
     await attachHostDaemon(reg1, () => {})
-    const { sessionId } = await reg1.modules.sessions.createSession({
+    const { sessionId } = await reg1.live.sessions.createSession({
       agentKind: 'claude-code',
       cwd: '/a',
     })
@@ -2299,9 +2392,9 @@ describe('SessionRegistry', () => {
       instanceId: 'default',
     })
     await attachHostDaemon(reg2, () => {})
-    expect((await reg2.modules.sessions.listSessions(undefined, 'rpc')).at(0)?.status).toBe('live')
+    expect((await reg2.live.sessions.listSessions(undefined, 'rpc')).at(0)?.status).toBe('live')
     await reg2.gateway.routeDaemonFrame(reg2.sessionStore.hostMachine!.id, bind(sessionId))
-    expect((await reg2.modules.sessions.listSessions(undefined, 'rpc')).at(0)?.status).toBe('live')
+    expect((await reg2.live.sessions.listSessions(undefined, 'rpc')).at(0)?.status).toBe('live')
   })
 
   /**
@@ -2324,7 +2417,7 @@ describe('SessionRegistry', () => {
     const store1 = await openTestStore(file, TEST_MACHINE)
     const reg1 = await SessionRegistry.create(store1, undefined, { instanceId: 'default' })
     await attachHostDaemon(reg1, () => {})
-    const { sessionId } = await reg1.modules.sessions.createSession({
+    const { sessionId } = await reg1.live.sessions.createSession({
       agentKind: 'opencode',
       cwd: '/a',
     })
@@ -2336,7 +2429,7 @@ describe('SessionRegistry', () => {
       sessionId,
       driverId: 'opencode-server',
     })
-    expect((await reg1.modules.sessions.listSessions(undefined, 'rpc')).at(0)?.driverFamily).toBe(
+    expect((await reg1.live.sessions.listSessions(undefined, 'rpc')).at(0)?.driverFamily).toBe(
       'server',
     )
     await reg1.dispose()
@@ -2346,7 +2439,7 @@ describe('SessionRegistry', () => {
     const reg2 = await SessionRegistry.create(await openTestStore(file, TEST_MACHINE), undefined, {
       instanceId: 'default',
     })
-    const restored = (await reg2.modules.sessions.listSessions(undefined, 'rpc')).at(0)
+    const restored = (await reg2.live.sessions.listSessions(undefined, 'rpc')).at(0)
     // Its stored status, unchanged by the boot (it never bound before the restart).
     expect(restored?.status).toBe('starting')
     expect(restored?.driverFamily).toBe('server')
@@ -2368,10 +2461,10 @@ describe('SessionRegistry', () => {
     const reg = await SessionRegistry.create(store, undefined, { instanceId: 'default' })
     try {
       await attachHostDaemon(reg, () => {})
-      const { sessionId } = await reg.modules.sessions.createSession({ agentKind: 'pi', cwd: '/a' })
+      const { sessionId } = await reg.live.sessions.createSession({ agentKind: 'pi', cwd: '/a' })
       await runStarted(reg, sessionId)
       const meta = async () =>
-        (await reg.modules.sessions.listSessions(undefined, 'rpc')).find(
+        (await reg.live.sessions.listSessions(undefined, 'rpc')).find(
           (s) => s.sessionId === sessionId,
         )
       const decision = { type: 'driverSelected' as const, sessionId, driverId: 'generic-pty' }
@@ -2418,7 +2511,7 @@ describe('SessionRegistry', () => {
     const reg = await SessionRegistry.create(store, undefined, { instanceId: 'default' })
     try {
       await attachHostDaemon(reg, () => {})
-      const { sessionId } = await reg.modules.sessions.createSession({
+      const { sessionId } = await reg.live.sessions.createSession({
         agentKind: 'codex',
         cwd: '/a',
       })
@@ -2444,12 +2537,12 @@ describe('SessionRegistry', () => {
       )
       const row = async () => (await store.sessions.loadSessions()).find((r) => r.id === sessionId)
       const before = await row()
-      const metaBefore = (await reg.modules.sessions.listSessions(undefined, 'rpc')).find(
+      const metaBefore = (await reg.live.sessions.listSessions(undefined, 'rpc')).find(
         (s) => s.sessionId === sessionId,
       )
       await reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, asOldServerReadsIt)
       expect(await row()).toEqual(before)
-      const metaAfter = (await reg.modules.sessions.listSessions(undefined, 'rpc')).find(
+      const metaAfter = (await reg.live.sessions.listSessions(undefined, 'rpc')).find(
         (s) => s.sessionId === sessionId,
       )
       expect(metaAfter?.driverFamily).toBe(metaBefore?.driverFamily)
@@ -2470,13 +2563,13 @@ describe('SessionRegistry', () => {
     const reg = await SessionRegistry.create(store, undefined, { instanceId: 'default' })
     try {
       await attachHostDaemon(reg, () => {})
-      const { sessionId } = await reg.modules.sessions.createSession({
+      const { sessionId } = await reg.live.sessions.createSession({
         agentKind: 'claude-code',
         cwd: '/a',
       })
       await runStarted(reg, sessionId)
       const meta = async () =>
-        (await reg.modules.sessions.listSessions(undefined, 'rpc')).find(
+        (await reg.live.sessions.listSessions(undefined, 'rpc')).find(
           (s) => s.sessionId === sessionId,
         )
       const decision = { type: 'driverSelected' as const, sessionId, driverId: 'generic-pty' }
@@ -2490,11 +2583,9 @@ describe('SessionRegistry', () => {
         source: 'requested',
       })
 
-      await reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, {
-        type: 'agentMode',
+      await reportToServer(reg, reg.sessionStore.hostMachine!.id, 'sessionMode', {
         sessionId,
         mode: 'default',
-        source: 'transcript',
       })
       expect(sessionModeReadout((await meta()) as SessionMeta)).toEqual({
         mode: 'default',
@@ -2514,7 +2605,7 @@ describe('SessionRegistry', () => {
     const store1 = await openTestStore(file, TEST_MACHINE)
     const reg1 = await SessionRegistry.create(store1, undefined, { instanceId: 'default' })
     await attachHostDaemon(reg1, () => {})
-    const { sessionId } = await reg1.modules.sessions.createSession({
+    const { sessionId } = await reg1.live.sessions.createSession({
       agentKind: 'opencode',
       cwd: '/a',
     })
@@ -2530,16 +2621,16 @@ describe('SessionRegistry', () => {
       driverId: 'generic-pty',
       attachKinds: ['engine'],
     })
-    expect((await reg1.modules.sessions.listSessions(undefined, 'rpc')).at(0)?.attachKinds).toEqual(
-      ['engine'],
-    )
+    expect((await reg1.live.sessions.listSessions(undefined, 'rpc')).at(0)?.attachKinds).toEqual([
+      'engine',
+    ])
     await reg1.dispose()
     await store1.close()
 
     const reg2 = await SessionRegistry.create(await openTestStore(file, TEST_MACHINE), undefined, {
       instanceId: 'default',
     })
-    expect((await reg2.modules.sessions.listSessions(undefined, 'rpc')).at(0)?.driverFamily).toBe(
+    expect((await reg2.live.sessions.listSessions(undefined, 'rpc')).at(0)?.driverFamily).toBe(
       'terminal',
     )
   })
@@ -2549,7 +2640,7 @@ describe('SessionRegistry', () => {
     const store1 = await openTestStore(file, TEST_MACHINE)
     const reg1 = await SessionRegistry.create(store1, undefined, { instanceId: 'default' })
     await attachHostDaemon(reg1, () => {})
-    const { sessionId } = await reg1.modules.sessions.createSession({
+    const { sessionId } = await reg1.live.sessions.createSession({
       agentKind: 'codex',
       cwd: '/a',
     })
@@ -2574,7 +2665,7 @@ describe('SessionRegistry', () => {
 
     const store2 = await openTestStore(file, TEST_MACHINE)
     const reg2 = await SessionRegistry.create(store2, undefined, { instanceId: 'default' })
-    const restored = (await reg2.modules.sessions.listSessions(undefined, 'rpc')).at(0)
+    const restored = (await reg2.live.sessions.listSessions(undefined, 'rpc')).at(0)
     expect(restored?.status).toBe('exited')
     expect(restored?.driverFamily).toBeUndefined()
     expect((await store2.sessions.loadSessions()).at(0)?.selectedDriverId).toBeNull()
@@ -2587,7 +2678,7 @@ describe('SessionRegistry', () => {
     const store1 = await openTestStore(file, TEST_MACHINE)
     const reg1 = await SessionRegistry.create(store1, undefined, { instanceId: 'default' })
     await attachHostDaemon(reg1, () => {})
-    const { sessionId } = await reg1.modules.sessions.createSession({
+    const { sessionId } = await reg1.live.sessions.createSession({
       agentKind: 'claude-code',
       cwd: '/a',
     })
@@ -2599,15 +2690,13 @@ describe('SessionRegistry', () => {
       instanceId: 'default',
     })
     await attachHostDaemon(reg2, () => {})
-    expect((await reg2.modules.sessions.listSessions(undefined, 'rpc')).at(0)?.status).toBe('live') // handler must drive the transition
+    expect((await reg2.live.sessions.listSessions(undefined, 'rpc')).at(0)?.status).toBe('live') // handler must drive the transition
     await reg2.gateway.routeDaemonFrame(reg2.sessionStore.hostMachine!.id, {
       type: 'reattachFailed',
       sessionId,
       reason: 'no durable session',
     })
-    expect((await reg2.modules.sessions.listSessions(undefined, 'rpc')).at(0)?.status).toBe(
-      'exited',
-    )
+    expect((await reg2.live.sessions.listSessions(undefined, 'rpc')).at(0)?.status).toBe('exited')
   })
 
   it('skips a persisted session with an invalid agentKind on load', async () => {
@@ -2615,7 +2704,7 @@ describe('SessionRegistry', () => {
     await seedRows(
       store,
       async () =>
-        await store.sessions.upsertSession(fixtureWriteScope(), {
+        await seedSessionRow(store, fixtureWriteScope(), {
           id: asSessionId('good'),
           ownerUserId: firstAdminMemberId(),
           agentKind: 'claude-code',
@@ -2634,18 +2723,16 @@ describe('SessionRegistry', () => {
           durableLabel: 'podium-good',
           createdAt: '2026-06-09T00:00:00.000Z',
           lastActiveAt: '2026-06-09T00:00:00.000Z',
-          lastOutputAt: null,
-          lastInputAt: null,
           lastResumedAt: null,
         }),
     )
-    // upsertSession now refuses an out-of-enum agentKind (write-side guard), so a
+    // insertSession refuses an out-of-enum agentKind (write-side guard), so a
     // legacy/externally-corrupted row is simulated by writing a valid row and then
     // corrupting the persisted agent_kind directly — the exact loadFromStore scenario.
     await seedRows(
       store,
       async () =>
-        await store.sessions.upsertSession(fixtureWriteScope(), {
+        await seedSessionRow(store, fixtureWriteScope(), {
           id: asSessionId('bad'),
           ownerUserId: firstAdminMemberId(),
           agentKind: 'claude-code',
@@ -2664,8 +2751,6 @@ describe('SessionRegistry', () => {
           durableLabel: 'podium-bad',
           createdAt: '2026-06-09T00:00:00.000Z',
           lastActiveAt: '2026-06-09T00:00:00.000Z',
-          lastOutputAt: null,
-          lastInputAt: null,
           lastResumedAt: null,
         }),
     )
@@ -2674,7 +2759,7 @@ describe('SessionRegistry', () => {
       .run()
     const logs = captureLogs()
     const reg = await SessionRegistry.create(store, undefined, { instanceId: 'default' })
-    const ids = (await reg.modules.sessions.listSessions(undefined, 'rpc')).map((m) => m.sessionId)
+    const ids = (await reg.live.sessions.listSessions(undefined, 'rpc')).map((m) => m.sessionId)
     expect(ids).toContain('good')
     expect(ids).not.toContain('bad')
     expect(logs.at('warn')).not.toHaveLength(0)
@@ -2768,23 +2853,30 @@ describe('memory breakdown relay', () => {
     const reg = await SessionRegistry.create(undefined, undefined, { instanceId: 'default' })
     const daemon: ControlMessage[] = []
     await attachHostDaemon(reg, (m) => daemon.push(m))
-    const pending = reg.modules.hosts.memoryBreakdown(['/src/app'])
-    await expect.poll(() => daemon.some((m) => m.type === 'memoryBreakdownRequest')).toBe(true)
-    const req = daemon.find(
-      (m): m is Extract<ControlMessage, { type: 'memoryBreakdownRequest' }> =>
-        m.type === 'memoryBreakdownRequest',
+    await reg.sessionStore.repos.addRepo('/src/app', reg.sessionStore.hostMachine!.id)
+    const pending = reg.live.machineQueries.ask(
+      MACHINE_QUERY_KINDS.hostMemoryBreakdown,
+      reg.sessionStore.hostMachine!.id,
+      {},
     )
-    expect(req?.roots).toEqual(['/src/app'])
+    await expect.poll(() => daemon.some((m) => m.type === 'machineQuery')).toBe(true)
+    const req = daemon.find(
+      (m): m is Extract<ControlMessage, { type: 'machineQuery' }> => m.type === 'machineQuery',
+    )
+    expect(req?.request).toEqual({ roots: ['/src/app'] })
     await reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, {
-      type: 'memoryBreakdownResult',
-      requestId: req?.requestId ?? '',
-      hostname: 'podium-host',
-      sampledAt: '2026-06-11T00:00:00.000Z',
-      supported: true,
-      memory,
-      agents: [{ sessionId: asSessionId('s1'), bytes: 4, processCount: 2 }],
-      projects: [],
-      otherBytes: 12,
+      type: 'machineQueryAnswer',
+      id: req?.id ?? '',
+      ok: true,
+      answer: {
+        hostname: 'podium-host',
+        sampledAt: '2026-06-11T00:00:00.000Z',
+        supported: true,
+        memory,
+        agents: [{ sessionId: asSessionId('s1'), bytes: 4, processCount: 2 }],
+        projects: [],
+        otherBytes: 12,
+      },
     })
     const result = await pending
     expect(result?.hostname).toBe('podium-host')
@@ -2792,15 +2884,17 @@ describe('memory breakdown relay', () => {
     expect(result).not.toHaveProperty('requestId')
   })
 
-  it('resolves undefined when no daemon answers in time', async () => {
+  it('refuses timeout when no daemon answers in time', async () => {
     vi.useFakeTimers()
     try {
       const reg = await SessionRegistry.create(undefined, undefined, { instanceId: 'default' })
       await attachHostDaemon(reg, () => {})
-      const pending = reg.modules.hosts.memoryBreakdown([])
+      const pending = reg.live.machineQueries
+        .ask(MACHINE_QUERY_KINDS.hostMemoryBreakdown, reg.sessionStore.hostMachine!.id, {})
+        .catch((error: unknown) => error)
       // The broker awaits target/build inputs before arming its timeout.
       await vi.advanceTimersByTimeAsync(10_500)
-      await expect(pending).resolves.toBeUndefined()
+      await expect(pending).resolves.toMatchObject({ reason: 'timeout' })
     } finally {
       vi.useRealTimers()
     }
@@ -2818,7 +2912,7 @@ describe('agent state', () => {
   it('agentState from the daemon lands on synced session facts without a legacy push', async () => {
     const reg = await SessionRegistry.create(undefined, undefined, { instanceId: 'default' })
     await attachHostDaemon(reg, () => {})
-    const { sessionId } = await reg.modules.sessions.createSession({
+    const { sessionId } = await reg.live.sessions.createSession({
       agentKind: 'claude-code',
       cwd: '/proj',
     })
@@ -2835,7 +2929,7 @@ describe('agent state', () => {
     expect(client.sent.map((m) => m.type)).not.toContain('sessionsChanged')
     // Late joiners still see the state via listSessions().
     expect(
-      (await reg.modules.sessions.listSessions(undefined, 'rpc')).find(
+      (await reg.live.sessions.listSessions(undefined, 'rpc')).find(
         (s) => s.sessionId === sessionId,
       )?.agentState,
     ).toEqual(STATE)
@@ -2845,7 +2939,7 @@ describe('agent state', () => {
   it('stores the working time total the daemon reports, adding nothing (POD-7682)', async () => {
     const reg = await SessionRegistry.create(undefined, undefined, { instanceId: 'default' })
     await attachHostDaemon(reg, () => {})
-    const { sessionId } = await reg.modules.sessions.createSession({
+    const { sessionId } = await reg.live.sessions.createSession({
       agentKind: 'claude-code',
       cwd: '/proj',
     })
@@ -2878,7 +2972,7 @@ describe('agent state', () => {
 
     expect(client.sent.map((m) => m.type)).not.toContain('sessionAgentStateChanged')
     expect(
-      (await reg.modules.sessions.listSessions(undefined, 'rpc')).find(
+      (await reg.live.sessions.listSessions(undefined, 'rpc')).find(
         (s) => s.sessionId === sessionId,
       )?.agentState,
     ).toMatchObject({ workingMsTotal: 7_000 })
@@ -2893,7 +2987,7 @@ describe('agent state', () => {
   it('stores replayed history without reactions, and reacts to a live change (POD-7682)', async () => {
     const reg = await SessionRegistry.create(undefined, undefined, { instanceId: 'default' })
     await attachHostDaemon(reg, () => {})
-    const { sessionId } = await reg.modules.sessions.createSession({
+    const { sessionId } = await reg.live.sessions.createSession({
       agentKind: 'claude-code',
       cwd: '/proj',
     })
@@ -2919,7 +3013,7 @@ describe('agent state', () => {
       state: errored,
       replayed: true,
     })
-    expect((await reg.modules.sessions.sessionById(sessionId))?.agentState).toMatchObject({
+    expect((await reg.live.sessions.sessionById(sessionId))?.agentState).toMatchObject({
       phase: 'errored',
     })
     expect(reactions).not.toHaveBeenCalled()
@@ -2945,7 +3039,7 @@ describe('agent state', () => {
    * RE-PINNED ON THE CONTRACT (358ad0ffb POD-4427, POD-4279). This used to pin
    * 'continue\r' typed at the PTY. An agent's continue is now a message from
    * system:auto-continue (POD-4846, `autoContinueSender`): one when-ready
-   * `runtimeSendRequest` carrying 'continue' stamped 'auto_continue'. A plain
+   * `session.deliver` carrying 'continue' stamped 'auto_continue'. A plain
    * shell (POD-4278) keeps the raw keystroke. The gate is unchanged on both:
    * only while errored.
    */
@@ -2954,8 +3048,6 @@ describe('agent state', () => {
     try {
       const daemon: ControlMessage[] = []
       await attachHostDaemon(reg, (m) => daemon.push(m))
-      const runtimeSends = (sessionId: SessionId) =>
-        daemon.filter((m) => m.type === 'runtimeSendRequest' && m.sessionId === sessionId)
       const ptyInputs = (sessionId: SessionId) =>
         daemon
           .filter(
@@ -2966,24 +3058,23 @@ describe('agent state', () => {
             inputOrigin: m.inputOrigin,
             data: Buffer.from(m.data, 'base64').toString('utf8'),
           }))
-      const { sessionId } = await reg.modules.sessions.createSession({
+      const { sessionId } = await reg.live.sessions.createSession({
         agentKind: 'claude-code',
         cwd: '/proj',
       })
       await runStarted(reg, sessionId)
       // not errored yet → refused, and nothing is sent
       expect(
-        await reg.modules.sessions.continueSession(reg.modules.sessions.serverWriter, {
+        await reg.live.sessions.continueSession(reg.live.sessions.serverWriter, {
           sessionId,
         }),
       ).toEqual({ ok: false })
-      expect(runtimeSends(sessionId)).toEqual([])
       await reportToServer(reg, reg.sessionStore.hostMachine!.id, 'sessionAgentState', {
         sessionId,
         state: STATE,
       })
       expect(
-        await reg.modules.sessions.continueSession(reg.modules.sessions.serverWriter, {
+        await reg.live.sessions.continueSession(reg.live.sessions.serverWriter, {
           sessionId,
         }),
       ).toEqual({ ok: true })
@@ -2996,10 +3087,9 @@ describe('agent state', () => {
           delivery: 'when-ready',
         }),
       ])
-      expect(runtimeSends(sessionId)).toEqual([])
       expect(ptyInputs(sessionId)).toEqual([])
 
-      const shell = (await reg.modules.sessions.createSession({ agentKind: 'shell', cwd: '/proj' }))
+      const shell = (await reg.live.sessions.createSession({ agentKind: 'shell', cwd: '/proj' }))
         .sessionId
       await reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, {
         ...bind(shell),
@@ -3007,7 +3097,7 @@ describe('agent state', () => {
         agentKind: 'shell',
       })
       expect(
-        await reg.modules.sessions.continueSession(reg.modules.sessions.serverWriter, {
+        await reg.live.sessions.continueSession(reg.live.sessions.serverWriter, {
           sessionId: shell,
         }),
       ).toEqual({
@@ -3018,15 +3108,14 @@ describe('agent state', () => {
         state: STATE,
       })
       expect(
-        await reg.modules.sessions.continueSession(reg.modules.sessions.serverWriter, {
+        await reg.live.sessions.continueSession(reg.live.sessions.serverWriter, {
           sessionId: shell,
         }),
       ).toEqual({ ok: true })
       expect(ptyInputs(shell)).toEqual([{ inputOrigin: 'auto_continue', data: 'continue\r' }])
-      expect(runtimeSends(shell)).toEqual([])
 
       expect(
-        await reg.modules.sessions.continueSession(reg.modules.sessions.serverWriter, {
+        await reg.live.sessions.continueSession(reg.live.sessions.serverWriter, {
           sessionId: asSessionId('ghost'),
         }),
       ).toEqual({
@@ -3039,15 +3128,6 @@ describe('agent state', () => {
 
   it('sends every configured external push target only when no client is visible', async () => {
     const store = await openTestStore(':memory:', TEST_MACHINE)
-    // POD-419: the bot token is a server-owned secret and lives in the keyed
-    // store, not the blob. Written through the repository here for the same
-    // reason the preferences below are: this fixture is arranging state, not
-    // exercising the command surface (`service.commands.test.ts` does that).
-    await store.secrets.set(
-      'notifications.telegramBotToken',
-      '123456:secret',
-      '2026-07-30T00:00:00.000Z',
-    )
     const settings = await store.settings.getSettings()
     await store.settings.setSettings({
       ...settings,
@@ -3056,31 +3136,16 @@ describe('agent state', () => {
         ...settings.notifications,
         web: true,
         ntfyTopic: 'podium-topic',
-        telegramChatId: '-100123',
       },
     })
     const ntfy = vi.fn(async () => {})
-    const telegram = vi.fn(async () => {})
 
     try {
-      const reg = await SessionRegistry.create(store, { ntfy, telegram }, { instanceId: 'default' })
-      const telegramRequest = vi.fn()
-      reg.bus.on('notification.telegramRequested', telegramRequest)
-      await store.telegramBindings.upsert({
-        chatId: '-100123',
-        userId: firstAdminMemberId(),
-        boundAt: '2026-07-30T00:00:00.000Z',
-        boundBy: {
-          actor: { kind: 'user', id: firstAdminMemberId() },
-          onBehalfOf: firstAdminMemberId(),
-        },
-      })
+      const reg = await SessionRegistry.create(store, { ntfy }, { instanceId: 'default' })
       const kinds = createJobKinds()
-      const pushJob = defineAttentionPushJob(kinds, { ntfy, telegram }, async (_store, request) => {
-        telegramRequest(request)
-      })
+      const pushJob = defineAttentionPushJob(kinds, { ntfy })
       await attachHostDaemon(reg, () => {})
-      const { sessionId } = await reg.modules.sessions.createSession({
+      const { sessionId } = await reg.live.sessions.createSession({
         agentKind: 'claude-code',
         cwd: '/proj',
         title: 'keyboard',
@@ -3111,7 +3176,6 @@ describe('agent state', () => {
         })
       // The serving process sent the in-app event and executed no push code.
       expect(ntfy).not.toHaveBeenCalled()
-      expect(telegramRequest).not.toHaveBeenCalled()
       await runJobNow(store.database, kinds, {
         kind: pushJob.kind,
         workspace: store.workspaceId,
@@ -3123,17 +3187,8 @@ describe('agent state', () => {
           title: 'keyboard needs you',
           body: 'SQLite or Postgres?',
         })
-      await expect
-        .poll(() => telegramRequest)
-        .toHaveBeenCalledWith({
-          ownerUserId: firstAdminMemberId(),
-          sessionId,
-          text: 'keyboard needs you\n\nSQLite or Postgres?',
-        })
-      expect(telegram).not.toHaveBeenCalled()
 
       ntfy.mockClear()
-      telegramRequest.mockClear()
       const visible = sink()
       const visibleId = attachTestClient(reg.clientGateway, visible.send)
       await reg.clientGateway.routeClientFrame(visibleId, { type: 'presence', visible: true })
@@ -3153,8 +3208,6 @@ describe('agent state', () => {
         key: sessionId,
       })
       expect(ntfy).not.toHaveBeenCalled()
-      expect(telegramRequest).not.toHaveBeenCalled()
-      expect(telegram).not.toHaveBeenCalled()
     } finally {
       await store.close()
     }
@@ -3164,15 +3217,6 @@ describe('agent state', () => {
     // The subscription "Notify" switch is an explicit standing request — unlike the
     // attention path it must NOT be suppressed by an open browser tab.
     const store = await openTestStore(':memory:', TEST_MACHINE)
-    // POD-419: the bot token is a server-owned secret and lives in the keyed
-    // store, not the blob. Written through the repository here for the same
-    // reason the preferences below are: this fixture is arranging state, not
-    // exercising the command surface (`service.commands.test.ts` does that).
-    await store.secrets.set(
-      'notifications.telegramBotToken',
-      '123456:secret',
-      '2026-07-30T00:00:00.000Z',
-    )
     const settings = await store.settings.getSettings()
     await store.settings.setSettings({
       ...settings,
@@ -3180,192 +3224,19 @@ describe('agent state', () => {
       notifications: {
         ...settings.notifications,
         ntfyTopic: 'podium-topic',
-        telegramChatId: '-100123',
       },
     })
     const ntfy = vi.fn(async () => {})
-    const telegram = vi.fn(async () => {})
     try {
-      const reg = await SessionRegistry.create(store, { ntfy, telegram }, { instanceId: 'default' })
+      const reg = await SessionRegistry.create(store, { ntfy }, { instanceId: 'default' })
       const visible = sink()
       const visibleId = attachTestClient(reg.clientGateway, visible.send)
       await reg.clientGateway.routeClientFrame(visibleId, { type: 'presence', visible: true })
 
       const notice = { title: 'Podium: issue.closed', body: 'issue.closed fired for iss_x' }
-      await reg.modules.notify.notifyExternal(notice)
+      await reg.live.notify.notifyExternal(notice)
 
       expect(ntfy).toHaveBeenCalledWith('podium-topic', notice)
-      expect(telegram).toHaveBeenCalledWith(
-        { botToken: '123456:secret', chatId: '-100123' },
-        notice,
-      )
-    } finally {
-      await store.close()
-    }
-  })
-
-  it('connects Telegram from a start-code update', async () => {
-    const store = await openTestStore(':memory:', TEST_MACHINE)
-    // POD-419: the bot token is a server-owned secret and lives in the keyed
-    // store, not the blob. Written through the repository here for the same
-    // reason the preferences below are: this fixture is arranging state, not
-    // exercising the command surface (`service.commands.test.ts` does that).
-    await store.secrets.set(
-      'notifications.telegramBotToken',
-      '123456:secret',
-      '2026-07-30T00:00:00.000Z',
-    )
-    const settings = await store.settings.getSettings()
-    await store.settings.setSettings({
-      ...settings,
-      notifications: {
-        ...settings.notifications,
-      },
-    })
-    const getMe = vi.fn().mockResolvedValue({ username: 'mwpodium_bot' })
-    vi.spyOn(store.telegramPoll, 'setupUpdates').mockResolvedValue([
-      {
-        update_id: 12,
-        message: {
-          chat: { id: 129784115, type: 'private', title: 'Member' },
-          text: '/start PODIUM123',
-        },
-      },
-    ])
-    const sendMessage = vi.fn().mockResolvedValue(undefined)
-
-    try {
-      const reg = await SessionRegistry.create(
-        store,
-        { ntfy: vi.fn(), telegram: vi.fn() },
-        {
-          instanceId: 'default',
-          telegramSetup: { getMe, sendMessage },
-          generateTelegramSetupCode: () => 'PODIUM123',
-          now: () => 1_000,
-        },
-      )
-
-      const setup = await reg.modules.settings.startTelegramSetup(firstAdminMemberId())
-      expect(setup).toEqual({
-        setupId: expect.any(String),
-        code: 'PODIUM123',
-        botUsername: 'mwpodium_bot',
-        telegramUrl: 'https://t.me/mwpodium_bot?start=PODIUM123',
-        expiresAt: new Date(301_000).toISOString(),
-      })
-
-      const result = await reg.modules.settings.pollTelegramSetup(
-        setup.setupId,
-        firstAdminMemberId(),
-      )
-
-      expect(result.status).toBe('connected')
-      if (result.status !== 'connected') throw new Error('expected setup to connect')
-      expect(result.settings.notifications.telegramChatId).toBe('129784115')
-      expect(sendMessage).toHaveBeenCalledWith(
-        { botToken: '123456:secret', chatId: '129784115' },
-        expect.stringContaining('Telegram notifications are connected'),
-      )
-
-      // POD-1080: the ceremony now writes a BINDING, and this is the only test
-      // that sees it through the real composition root — a real `SessionStore`,
-      // the real `SessionRegistry` wiring, and the real `deviceGradeSoleOwner`
-      // that supplies the minting user. The service-level tests can vary that
-      // user; only this one proves the root actually supplies one.
-      const bindings = await store.telegramBindings.list()
-      expect(bindings).toHaveLength(1)
-      expect(bindings[0]?.chatId).toBe('129784115')
-      expect(bindings[0]?.userId).toBe(firstAdminMemberId())
-      // …and it RESOLVES, which is what the inbound gate will ask. Asserting the
-      // row exists is not the same claim as the chat being usable.
-      expect(resolveTelegramPrincipal(bindings, '129784115')).toEqual({
-        ok: true,
-        userId: firstAdminMemberId(),
-      })
-      // The negative control on the same live table: any OTHER chat still
-      // resolves to nobody, so the ceremony bound one chat rather than opening
-      // the edge.
-      expect(resolveTelegramPrincipal(bindings, '99999').ok).toBe(false)
-    } finally {
-      await store.close()
-    }
-  })
-
-  it('sends a catch-up Telegram push when Telegram is enabled for an existing attention session', async () => {
-    const store = await openTestStore(':memory:', TEST_MACHINE)
-    const ntfy = vi.fn(async () => {})
-    const telegram = vi.fn(async () => {})
-
-    try {
-      const reg = await SessionRegistry.create(store, { ntfy, telegram }, { instanceId: 'default' })
-      const telegramRequest = vi.fn()
-      reg.bus.on('notification.telegramRequested', telegramRequest)
-      await store.telegramBindings.upsert({
-        chatId: '-100123',
-        userId: firstAdminMemberId(),
-        boundAt: '2026-07-30T00:00:00.000Z',
-        boundBy: {
-          actor: { kind: 'user', id: firstAdminMemberId() },
-          onBehalfOf: firstAdminMemberId(),
-        },
-      })
-      await attachHostDaemon(reg, () => {})
-      const { sessionId } = await reg.modules.sessions.createSession({
-        agentKind: 'claude-code',
-        cwd: '/proj',
-        title: 'keyboard',
-      })
-      await runStarted(reg, sessionId)
-      const visible = sink()
-      const visibleId = attachTestClient(reg.clientGateway, visible.send)
-      await reg.clientGateway.routeClientFrame(visibleId, { type: 'presence', visible: true })
-
-      await reportToServer(reg, reg.sessionStore.hostMachine!.id, 'sessionAgentState', {
-        sessionId,
-        state: {
-          phase: 'needs_user',
-          since: '2026-06-12T10:00:00.000Z',
-          nativeSubagentCount: 0,
-          need: { kind: 'question', summary: 'SQLite or Postgres?' },
-        },
-      })
-
-      expect(telegram).not.toHaveBeenCalled()
-
-      // The bot token is a SERVER-OWNED SECRET and no longer rides the blob
-      // write (POD-420): `settings.set` refuses a secret change, so configuring
-      // one goes through the online-sensitive command that exists for it.
-      await reg.modules.settings.setSecret('notifications.telegramBotToken', '123456:secret')
-      const settings = await reg.modules.settings.getSettings()
-      await reg.modules.settings.setSettingsFor(firstAdminMemberId(), {
-        ...settings,
-        experimental: { ...settings.experimental, notifications: true },
-        notifications: {
-          ...settings.notifications,
-          telegramChatId: '-100123',
-        },
-      })
-
-      expect(telegramRequest).toHaveBeenCalledWith({
-        ownerUserId: firstAdminMemberId(),
-        sessionId,
-        text: 'keyboard needs you\n\nSQLite or Postgres?',
-      })
-      expect(telegram).not.toHaveBeenCalled()
-      expect(ntfy).not.toHaveBeenCalled()
-
-      telegramRequest.mockClear()
-      const updated = await reg.modules.settings.getSettings()
-      await reg.modules.settings.setSettingsFor(firstAdminMemberId(), {
-        ...updated,
-        notifications: {
-          ...updated.notifications,
-          web: false,
-        },
-      })
-
-      expect(telegramRequest).not.toHaveBeenCalled()
     } finally {
       await store.close()
     }
@@ -3376,7 +3247,7 @@ describe('structured transcript channel', () => {
   it('replays nothing on an empty subscribe, then streams live deltas', async () => {
     const reg = await SessionRegistry.create(undefined, undefined, { instanceId: 'default' })
     await attachHostDaemon(reg, () => {})
-    const { sessionId } = await reg.modules.sessions.createSession({
+    const { sessionId } = await reg.live.sessions.createSession({
       agentKind: 'claude-code',
       cwd: '/w',
     })
@@ -3421,7 +3292,7 @@ describe('structured transcript channel', () => {
   it('replays only cached items after `since`, and the whole cache when since is unknown', async () => {
     const reg = await SessionRegistry.create(undefined, undefined, { instanceId: 'default' })
     await attachHostDaemon(reg, () => {})
-    const { sessionId } = await reg.modules.sessions.createSession({
+    const { sessionId } = await reg.live.sessions.createSession({
       agentKind: 'claude-code',
       cwd: '/w',
     })
@@ -3475,7 +3346,7 @@ describe('structured transcript channel', () => {
   it('a subscriber needs no PTY attachment, and unsubscribe stops the stream', async () => {
     const reg = await SessionRegistry.create(undefined, undefined, { instanceId: 'default' })
     await attachHostDaemon(reg, () => {})
-    const { sessionId } = await reg.modules.sessions.createSession({
+    const { sessionId } = await reg.live.sessions.createSession({
       agentKind: 'claude-code',
       cwd: '/w',
     })
@@ -3500,7 +3371,7 @@ describe('structured transcript channel', () => {
   it('a daemon transcriptDelta drives the Claude first-prompt title', async () => {
     const reg = await SessionRegistry.create(undefined, undefined, { instanceId: 'default' })
     await attachHostDaemon(reg, () => {})
-    const { sessionId } = await reg.modules.sessions.createSession({
+    const { sessionId } = await reg.live.sessions.createSession({
       agentKind: 'claude-code',
       cwd: '/w',
     })
@@ -3515,7 +3386,7 @@ describe('structured transcript channel', () => {
     })
     // First-prompt fallback names the session from the first user prompt.
     expect(client.sent.map((m) => m.type)).not.toContain('sessionTitleChanged')
-    const titled = (await reg.modules.sessions.listSessions(undefined, 'rpc')).find(
+    const titled = (await reg.live.sessions.listSessions(undefined, 'rpc')).find(
       (s) => s.sessionId === sessionId,
     )
     expect(titled?.title).toContain('Refactor')
@@ -3524,7 +3395,7 @@ describe('structured transcript channel', () => {
   it('a leading slash command never titles the session — the first REAL prompt does', async () => {
     const reg = await SessionRegistry.create(undefined, undefined, { instanceId: 'default' })
     await attachHostDaemon(reg, () => {})
-    const { sessionId } = await reg.modules.sessions.createSession({
+    const { sessionId } = await reg.live.sessions.createSession({
       agentKind: 'claude-code',
       cwd: '/w',
     })
@@ -3556,7 +3427,7 @@ describe('structured transcript channel', () => {
       items: [{ id: 'u2', role: 'user', text: 'Refactor the transcript reader', cursor: 'c2' }],
       tail: 'c2',
     })
-    const titled = (await reg.modules.sessions.listSessions(undefined, 'rpc')).find(
+    const titled = (await reg.live.sessions.listSessions(undefined, 'rpc')).find(
       (s) => s.sessionId === sessionId,
     )
     expect(titled?.title).toContain('Refactor')
@@ -3566,7 +3437,7 @@ describe('structured transcript channel', () => {
   it('refuses a command-wrapper title arriving over the OSC title channel', async () => {
     const reg = await SessionRegistry.create(undefined, undefined, { instanceId: 'default' })
     await attachHostDaemon(reg, () => {})
-    const { sessionId } = await reg.modules.sessions.createSession({
+    const { sessionId } = await reg.live.sessions.createSession({
       agentKind: 'claude-code',
       cwd: '/w',
     })
@@ -3582,7 +3453,14 @@ describe('structured transcript channel', () => {
   })
 })
 
-describe('readTranscript (disk read via daemon — no cache short-circuit)', () => {
+/** The `transcript.read` query the server sent the daemon, once it has. */
+const transcriptQuery = (daemon: ControlMessage[]) =>
+  daemon.find(
+    (m): m is Extract<ControlMessage, { type: 'machineQuery' }> =>
+      m.type === 'machineQuery' && m.kind === 'transcript.read',
+  )
+
+describe('the transcript read (disk read via the daemon — no cache short-circuit)', () => {
   it('a LIVE session with an EMPTY cache still round-trips to the daemon (the bug fix)', async () => {
     const reg = await SessionRegistry.create(undefined, undefined, { instanceId: 'default' })
     const daemon: ControlMessage[] = []
@@ -3590,45 +3468,37 @@ describe('readTranscript (disk read via daemon — no cache short-circuit)', () 
     // A live, bound session whose recent-delta cache is empty (e.g. right after a
     // server restart). The OLD code short-circuited and returned [] without ever
     // asking the daemon — the core bug. The new code MUST round-trip to disk.
-    const { sessionId } = await reg.modules.sessions.createSession({
+    const { sessionId } = await reg.live.sessions.createSession({
       agentKind: 'claude-code',
       cwd: '/w',
     })
     await runStarted(reg, sessionId)
     await reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, bind(sessionId))
 
-    const p = reg.modules.rpc.readTranscript(
+    const p = reg.services.transcripts.read(
       { sessionId, direction: 'before', limit: 50 },
       { kind: 'user', id: firstAdminMemberId() },
     )
-    await expect.poll(() => daemon.some((m) => m.type === 'transcriptRead')).toBe(true)
-    const req = daemon.find((m) => m.type === 'transcriptRead') as
-      | { requestId: string; direction: string; limit: number; sessionId: string }
-      | undefined
-    expect(req).toBeDefined()
-    if (!req) throw new Error('transcriptRead not sent — short-circuit regression')
-    expect(req.direction).toBe('before')
-    expect(req.limit).toBe(50)
-    expect(req.sessionId).toBe(sessionId)
+    await expect.poll(() => transcriptQuery(daemon) !== undefined).toBe(true)
+    const query = transcriptQuery(daemon)
+    if (!query) throw new Error('transcript.read not sent — short-circuit regression')
+    expect(query.request).toMatchObject({ direction: 'before', limit: 50, sessionId })
 
     const items = [{ id: 'd1', role: 'user' as const, text: 'from disk', cursor: 'c1' }]
     await reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, {
-      type: 'transcriptReadResult',
-      requestId: req.requestId,
-      sessionId,
-      items,
-      head: 'c1',
-      tail: 'c1',
-      hasMore: true,
+      type: 'machineQueryAnswer',
+      id: query.id,
+      ok: true,
+      answer: { items, head: 'c1', tail: 'c1', hasMore: true },
     })
     await expect(p).resolves.toEqual({ items, head: 'c1', tail: 'c1', hasMore: true })
   })
 
-  it('passes anchor/direction/limit + agentKind/cwd/resume through to the daemon message', async () => {
+  it('passes anchor/direction/limit + agentKind/cwd/resume through to the daemon query', async () => {
     const reg = await SessionRegistry.create(undefined, undefined, { instanceId: 'default' })
     const daemon: ControlMessage[] = []
     await attachHostDaemon(reg, (m) => daemon.push(m))
-    const { sessionId } = await reg.modules.issueSessionLifecycle.resumeSession({
+    const { sessionId } = await reg.live.issueSessionLifecycle.resumeSession({
       agentKind: 'codex',
       cwd: '/repo',
       resume: { kind: 'codex-rollout', value: '/r/rollout.jsonl' },
@@ -3636,7 +3506,7 @@ describe('readTranscript (disk read via daemon — no cache short-circuit)', () 
     })
     await runStarted(reg, sessionId)
 
-    const p = reg.modules.rpc.readTranscript(
+    const p = reg.services.transcripts.read(
       {
         sessionId,
         anchor: 'c42',
@@ -3645,33 +3515,24 @@ describe('readTranscript (disk read via daemon — no cache short-circuit)', () 
       },
       { kind: 'user', id: firstAdminMemberId() },
     )
-    await expect.poll(() => daemon.some((m) => m.type === 'transcriptRead')).toBe(true)
-    const req = daemon.find((m) => m.type === 'transcriptRead') as
-      | {
-          requestId: string
-          agentKind: string
-          cwd: string
-          resume?: { kind: string; value: string }
-          anchor?: string
-          direction: string
-          limit: number
-        }
-      | undefined
-    expect(req).toBeDefined()
-    if (!req) throw new Error('transcriptRead not sent')
-    expect(req.agentKind).toBe('codex')
-    expect(req.cwd).toBe('/repo')
-    expect(req.resume).toEqual({ kind: 'codex-rollout', value: '/r/rollout.jsonl' })
-    expect(req.anchor).toBe('c42')
-    expect(req.direction).toBe('after')
-    expect(req.limit).toBe(200)
+    await expect.poll(() => transcriptQuery(daemon) !== undefined).toBe(true)
+    const query = transcriptQuery(daemon)
+    if (!query) throw new Error('transcript.read not sent')
+    // The session's address is the server's, from its row (the kind's server fields).
+    expect(query.request).toMatchObject({
+      agentKind: 'codex',
+      cwd: '/repo',
+      resume: { kind: 'codex-rollout', value: '/r/rollout.jsonl' },
+      anchor: 'c42',
+      direction: 'after',
+      limit: 200,
+    })
 
     await reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, {
-      type: 'transcriptReadResult',
-      requestId: req.requestId,
-      sessionId,
-      items: [],
-      hasMore: false,
+      type: 'machineQueryAnswer',
+      id: query.id,
+      ok: true,
+      answer: { items: [], hasMore: false },
     })
     await expect(p).resolves.toEqual({ items: [], hasMore: false })
   })
@@ -3681,12 +3542,12 @@ describe('readTranscript (disk read via daemon — no cache short-circuit)', () 
     const daemon: ControlMessage[] = []
     await attachHostDaemon(reg, (m) => daemon.push(m))
     await expect(
-      reg.modules.rpc.readTranscript(
+      reg.services.transcripts.read(
         { sessionId: asSessionId('nope'), direction: 'before', limit: 10 },
         { kind: 'user', id: firstAdminMemberId() },
       ),
     ).resolves.toEqual({ items: [], hasMore: false })
-    expect(daemon.find((m) => m.type === 'transcriptRead')).toBeUndefined()
+    expect(transcriptQuery(daemon)).toBeUndefined()
   })
 })
 
@@ -3751,7 +3612,7 @@ describe('readTranscript (disk read via daemon — no cache short-circuit)', () 
  *     the replacement prompt on an interrupt delivery"
  *
  * WHAT THE SERVER STILL DOES, pinned here. An agent's send is ONE durable row,
- * handed on at once as ONE `runtimeDurableSendRequest` carrying the text
+ * handed on as ONE `session.deliver` command whose text file carries the text
  * verbatim, whatever the server believes the agent's phase is (cfb9924a7). A
  * plain shell (POD-4278) has no driver, so it keeps raw PTY bytes: the paste
  * and its CR at once, with no timers behind them, and the #473 menu refusal on
@@ -3775,7 +3636,7 @@ describe('sendText (chat send path)', () => {
     ({ ...bind(sessionId), cmd: 'bash', agentKind: 'shell' }) as const
 
   async function liveAgent(reg: SessionRegistry) {
-    const { sessionId } = await reg.modules.sessions.createSession({
+    const { sessionId } = await reg.live.sessions.createSession({
       agentKind: 'claude-code',
       cwd: '/w',
     })
@@ -3784,7 +3645,7 @@ describe('sendText (chat send path)', () => {
     return sessionId
   }
   async function liveShell(reg: SessionRegistry) {
-    const { sessionId } = await reg.modules.sessions.createSession({
+    const { sessionId } = await reg.live.sessions.createSession({
       agentKind: 'shell',
       cwd: '/w',
     })
@@ -3798,7 +3659,7 @@ describe('sendText (chat send path)', () => {
     try {
       const daemon: ControlMessage[] = []
       await attachHostDaemon(reg, (m) => daemon.push(m))
-      const { sessionId } = await reg.modules.sessions.createSession({
+      const { sessionId } = await reg.live.sessions.createSession({
         agentKind: 'grok',
         cwd: '/w',
       })
@@ -3809,8 +3670,8 @@ describe('sendText (chat send path)', () => {
         agentKind: 'grok',
       })
       expect(
-        await reg.modules.sessions.sendText({
-          writer: reg.modules.sessions.serverWriter,
+        await reg.live.sessions.sendText({
+          writer: reg.live.sessions.serverWriter,
           sessionId,
           text: 'start this chat',
         }),
@@ -3843,8 +3704,8 @@ describe('sendText (chat send path)', () => {
       const shell = await liveShell(reg)
 
       expect(
-        await reg.modules.sessions.sendText({
-          writer: reg.modules.sessions.serverWriter,
+        await reg.live.sessions.sendText({
+          writer: reg.live.sessions.serverWriter,
           sessionId: agent,
           text: 'run the tests',
         }),
@@ -3856,22 +3717,12 @@ describe('sendText (chat send path)', () => {
       const [handedOn] = durableSends(daemon, agent)
       expect(handedOn).toMatchObject({ text: 'run the tests', origin: 'controller' })
       // The daemon takes custody, as a real one does at once.
-      await reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, {
-        type: 'runtimeSendResult',
-        requestId: handedOn!.requestId,
-        sessionId: agent,
-        receipt: {
-          outcome: 'queued',
-          position: 1,
-          deliveredAs: 'queue',
-          at: '2026-01-01T00:00:00.000Z',
-        },
-      })
+      await endDeliver(reg, reg.sessionStore.hostMachine!.id, handedOn!)
 
       // The shell's answer is a plain ok: the bytes are on the wire already.
       expect(
-        await reg.modules.sessions.sendText({
-          writer: reg.modules.sessions.serverWriter,
+        await reg.live.sessions.sendText({
+          writer: reg.live.sessions.serverWriter,
           sessionId: shell,
           text: 'run the tests',
         }),
@@ -3900,8 +3751,8 @@ describe('sendText (chat send path)', () => {
       const shell = await liveShell(reg)
 
       expect(
-        await reg.modules.sessions.sendText({
-          writer: reg.modules.sessions.serverWriter,
+        await reg.live.sessions.sendText({
+          writer: reg.live.sessions.serverWriter,
           sessionId: agent,
           text: 'a\nb',
         }),
@@ -3916,8 +3767,8 @@ describe('sendText (chat send path)', () => {
       // half-written message: it stays inside the envelope, and the one CR
       // after it is the submit.
       expect(
-        await reg.modules.sessions.sendText({
-          writer: reg.modules.sessions.serverWriter,
+        await reg.live.sessions.sendText({
+          writer: reg.live.sessions.serverWriter,
           sessionId: shell,
           text: 'a\nb',
         }),
@@ -3949,8 +3800,8 @@ describe('sendText (chat send path)', () => {
       // The shell: the submitting CR would answer the highlighted default, so
       // nothing at all reaches the PTY, and the caller hears "no", not "later".
       expect(
-        await reg.modules.sessions.sendText({
-          writer: reg.modules.sessions.serverWriter,
+        await reg.live.sessions.sendText({
+          writer: reg.live.sessions.serverWriter,
           sessionId: shell,
           text: 'this must NOT submit the menu',
         }),
@@ -3962,8 +3813,8 @@ describe('sendText (chat send path)', () => {
       // does not hold the send on it (cfb9924a7). The row goes to the driver,
       // which owns the menu guard.
       expect(
-        await reg.modules.sessions.sendText({
-          writer: reg.modules.sessions.serverWriter,
+        await reg.live.sessions.sendText({
+          writer: reg.live.sessions.serverWriter,
           sessionId: agent,
           text: 'for the driver',
         }),
@@ -4004,8 +3855,8 @@ describe('sendText (chat send path)', () => {
       )
 
       expect(
-        await reg.modules.sessions.queueText({
-          writer: reg.modules.sessions.serverWriter,
+        await reg.live.sessions.queueText({
+          writer: reg.live.sessions.serverWriter,
           sessionId: shell,
           text: 'queued before the menu',
         }),
@@ -4049,8 +3900,8 @@ describe('sendText (chat send path)', () => {
       )
       expect(
         (
-          await reg.modules.sessions.sendText({
-            writer: reg.modules.sessions.serverWriter,
+          await reg.live.sessions.sendText({
+            writer: reg.live.sessions.serverWriter,
             sessionId: shell,
             text: 'held',
           })
@@ -4066,8 +3917,8 @@ describe('sendText (chat send path)', () => {
       // ACCEPTED now, because the menu is gone — and the refusal above is the
       // proof nothing was swallowed on the way: only this send is typed.
       expect(
-        await reg.modules.sessions.sendText({
-          writer: reg.modules.sessions.serverWriter,
+        await reg.live.sessions.sendText({
+          writer: reg.live.sessions.serverWriter,
           sessionId: shell,
           text: 'now ok',
         }),
@@ -4095,8 +3946,8 @@ describe('sendText (chat send path)', () => {
       daemon.length = 0
 
       expect(
-        await reg.modules.sessions.interruptText({
-          writer: reg.modules.sessions.serverWriter,
+        await reg.live.sessions.interruptText({
+          writer: reg.live.sessions.serverWriter,
           sessionId,
           text: 'stop and read this',
         }),
@@ -4109,7 +3960,9 @@ describe('sendText (chat send path)', () => {
         text: 'stop and read this',
         delivery: 'interrupt',
       })
-      expect(daemon.filter((m) => m.type === 'runtimeInterruptRequest')).toEqual([])
+      expect(
+        daemon.filter((m) => m.type === 'machineCommand' && m.kind === 'session.interrupt'),
+      ).toEqual([])
       expect(readInputs(daemon)).toEqual([])
     } finally {
       await reg.dispose()
@@ -4119,7 +3972,7 @@ describe('sendText (chat send path)', () => {
   it('refuses for exited sessions', async () => {
     const reg = await SessionRegistry.create(undefined, undefined, { instanceId: 'default' })
     await attachHostDaemon(reg, () => {})
-    const { sessionId } = await reg.modules.sessions.createSession({
+    const { sessionId } = await reg.live.sessions.createSession({
       agentKind: 'claude-code',
       cwd: '/w',
     })
@@ -4130,8 +3983,8 @@ describe('sendText (chat send path)', () => {
       code: 0,
     })
     expect(
-      await reg.modules.sessions.sendText({
-        writer: reg.modules.sessions.serverWriter,
+      await reg.live.sessions.sendText({
+        writer: reg.live.sessions.serverWriter,
         sessionId,
         text: 'hello?',
       }),
@@ -4166,7 +4019,7 @@ describe('queueText drain (the server hands rows on at once — no readiness win
     try {
       const daemon: ControlMessage[] = []
       await attachHostDaemon(reg, (m) => daemon.push(m))
-      const { sessionId } = await reg.modules.sessions.createSession({
+      const { sessionId } = await reg.live.sessions.createSession({
         agentKind: 'codex',
         cwd: '/w',
       })
@@ -4181,8 +4034,8 @@ describe('queueText drain (the server hands rows on at once — no readiness win
           data: 'eA==',
         })
       }
-      await reg.modules.sessions.queueText({
-        writer: reg.modules.sessions.serverWriter,
+      await reg.live.sessions.queueText({
+        writer: reg.live.sessions.serverWriter,
         sessionId,
         text: 'deferred-msg',
       })
@@ -4201,21 +4054,19 @@ describe('queueText drain (the server hands rows on at once — no readiness win
     try {
       const daemon: ControlMessage[] = []
       await attachHostDaemon(reg, (m) => daemon.push(m))
-      const { sessionId } = await reg.modules.sessions.createSession({
+      const { sessionId } = await reg.live.sessions.createSession({
         agentKind: 'codex',
         cwd: '/w',
       }) // 'starting'
-      await reg.modules.sessions.queueText({
-        writer: reg.modules.sessions.serverWriter,
+      await reg.live.sessions.queueText({
+        writer: reg.live.sessions.serverWriter,
         sessionId,
         text: 'too-early',
       })
       await vi.advanceTimersByTimeAsync(NO_WINDOW_MS)
       // 4bd403fed: a new session (no transcript yet) forwards from admission;
       // the daemon's delivery queue holds it until the CLI is up.
-      expect((await reg.modules.sessions.listSessions(undefined, 'rpc'))[0]?.status).toBe(
-        'starting',
-      )
+      expect((await reg.live.sessions.listSessions(undefined, 'rpc'))[0]?.status).toBe('starting')
       expect(durableSends(daemon, sessionId).map((send) => send.text)).toEqual(['too-early'])
       expect(ptyInputsWith(daemon, 'too-early')).toEqual([])
     } finally {
@@ -4230,14 +4081,14 @@ describe('queueText drain (the server hands rows on at once — no readiness win
     try {
       const daemon: ControlMessage[] = []
       await attachHostDaemon(reg, (m) => daemon.push(m))
-      const { sessionId } = await reg.modules.sessions.createSession({
+      const { sessionId } = await reg.live.sessions.createSession({
         agentKind: 'codex',
         cwd: '/w',
       })
       await runStarted(reg, sessionId)
       await reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, codexBind(sessionId)) // live, never emits output
-      await reg.modules.sessions.queueText({
-        writer: reg.modules.sessions.serverWriter,
+      await reg.live.sessions.queueText({
+        writer: reg.live.sessions.serverWriter,
         sessionId,
         text: 'silent-msg',
       })
@@ -4253,7 +4104,7 @@ describe('queueText drain (the server hands rows on at once — no readiness win
 
 describe('hibernation', () => {
   async function liveSession(reg: SessionRegistry, daemon: ControlMessage[]) {
-    const { sessionId } = await reg.modules.sessions.createSession({
+    const { sessionId } = await reg.live.sessions.createSession({
       agentKind: 'claude-code',
       cwd: '/w',
     })
@@ -4272,70 +4123,13 @@ describe('hibernation', () => {
    * server's write to defer (POD-7681): the daemon parks by itself and reports it,
    * so a host sample during the fence only updates what people see.
    */
-  it('defers daemon inventory writes across the transfer fence', async () => {
-    // Store shutdown drains workspace wake-ups on setImmediate; keep host turns real.
-    vi.useFakeTimers({
-      toFake: ['Date', 'setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'],
-    })
-    vi.setSystemTime(new Date('2026-08-18T00:00:00.000Z'))
-    const store = await SessionStore.open(':memory:', { id: TEST_MACHINE })
-    const reg = await SessionRegistry.create(store, undefined, { instanceId: 'default' })
-    try {
-      const daemon: ControlMessage[] = []
-      await attachHostDaemon(reg, (message) => daemon.push(message))
-
-      await store.beginTransferFence()
-      await expect(
-        reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, {
-          type: 'inventoryReport',
-          machineId: reg.sessionStore.hostMachine!.id,
-          inventory: {
-            os: 'linux',
-            arch: 'x64',
-            podiumVersion: 'fenced-report',
-            agents: [],
-            tools: [],
-          },
-        }),
-      ).resolves.toBeUndefined()
-      await expect(
-        reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, {
-          type: 'hostMetrics',
-          hostname: 'box',
-          sampledAt: new Date().toISOString(),
-          memory: {
-            totalBytes: 100,
-            availableBytes: 90,
-            swapTotalBytes: 0,
-            swapFreeBytes: 0,
-          },
-        }),
-      ).resolves.toBeUndefined()
-      expect(
-        (await store.machines.getMachine(reg.sessionStore.hostMachine!.id))?.inventory,
-      ).toBeUndefined()
-
-      await store.endTransferFence()
-      await reg.modules.machines.resumeAfterTransferFence()
-      expect(
-        (await store.machines.getMachine(reg.sessionStore.hostMachine!.id))?.inventory,
-      ).toMatchObject({
-        podiumVersion: 'fenced-report',
-      })
-    } finally {
-      await reg.dispose()
-      await store.close()
-      vi.useRealTimers()
-    }
-  })
-
   it('does not write the DB on every output frame — coalesces to the flush', async () => {
     const store = await openTestStore(':memory:', TEST_MACHINE)
     const reg = await SessionRegistry.create(store, undefined, { instanceId: 'default' })
     const daemon: ControlMessage[] = []
     await attachHostDaemon(reg, (m) => daemon.push(m))
     const sessionId = await liveSession(reg, daemon)
-    const spy = vi.spyOn(store.sessions, 'upsertSession')
+    const spy = vi.spyOn(store.sessions, 'updateColumns')
     for (let i = 0; i < 50; i++) {
       await reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, {
         type: 'agentFrame',
@@ -4367,7 +4161,7 @@ describe('hibernation', () => {
       await reg.dispose()
       // Calling dispose twice must be safe (graceful-shutdown path may double-fire).
       await reg.dispose()
-      const spy = vi.spyOn(store.sessions, 'upsertSession')
+      const spy = vi.spyOn(store.sessions, 'updateColumns')
       // Advance well past the 12s flush interval — the timer is cleared, so nothing fires.
       await vi.advanceTimersByTimeAsync(60_000)
       expect(spy).not.toHaveBeenCalled()
@@ -4376,7 +4170,7 @@ describe('hibernation', () => {
     }
   })
 
-  it('seeds the stored activity report from the DB on a fresh registry (survives restart)', async () => {
+  it('reads the saved activity last known on a fresh registry (survives restart)', async () => {
     const store = await openTestStore(':memory:', TEST_MACHINE)
     const reg = await SessionRegistry.create(store, undefined, { instanceId: 'default' })
     const daemon: ControlMessage[] = []
@@ -4390,12 +4184,23 @@ describe('hibernation', () => {
       lastInputAt: null,
       lastHumanInputAt: null,
       lastOutputAt: outputAt,
+      activityAt: null,
+      submittedAt: null,
+      personSubmittedAt: null,
+      observedAt: outputAt,
     })
-    // New registry on the SAME store — simulates a restart.
+    // New registry on the SAME store — simulates a restart. No daemon has linked to it yet,
+    // so the value is the last known one, with its time (POD-8050, acceptance 7). The first
+    // registry's link row goes, as at its stop (POD-8162).
+    await releaseInProcessLinks(store)
     const reg2 = await SessionRegistry.create(store, undefined, { instanceId: 'default' })
-    // biome-ignore lint/suspicious/noExplicitAny: inspect the rehydrated session
-    const seeded = (reg2 as any).modules.sessions.sessions.get(sessionId)
-    expect(seeded.activity).toMatchObject({ lastOutputAt: outputAt, active: true })
+    expect(
+      await reg2.live.savedReadings!.readSavedReading('session.activity', sessionId),
+    ).toMatchObject({
+      state: 'lastKnown',
+      observedAt: outputAt,
+      value: { lastOutputAt: outputAt, active: true },
+    })
   })
 
   /**
@@ -4412,15 +4217,10 @@ describe('hibernation', () => {
     await attachHostDaemon(reg, (m) => daemon.push(m))
     const sessionId = await liveSession(reg, daemon)
 
-    expect(await reg.modules.sessions.hibernateSession({ sessionId })).toEqual({ ok: true })
+    expect(await reg.live.sessions.hibernateSession({ sessionId })).toEqual({ ok: true })
     expect(await openParkCommands(reg.sessionStore, sessionId)).toHaveLength(1)
-    expect(
-      daemon.filter(
-        (m) =>
-          (m.type === 'runtimeLifecycleRequest' || m.type === 'kill') && m.sessionId === sessionId,
-      ),
-    ).toEqual([])
-    expect((await reg.modules.sessions.listSessions(undefined, 'rpc'))[0]).toMatchObject({
+    expect(daemon.filter((m) => m.type === 'kill' && m.sessionId === sessionId)).toEqual([])
+    expect((await reg.live.sessions.listSessions(undefined, 'rpc'))[0]).toMatchObject({
       sessionId,
       status: 'hibernated',
     })
@@ -4430,9 +4230,7 @@ describe('hibernation', () => {
       sessionId,
       code: 0,
     })
-    expect((await reg.modules.sessions.listSessions(undefined, 'rpc'))[0]?.status).toBe(
-      'hibernated',
-    )
+    expect((await reg.live.sessions.listSessions(undefined, 'rpc'))[0]?.status).toBe('hibernated')
   })
 
   // POD-1953. A park flips the row before the kill is on the wire, so 'hibernated'
@@ -4445,10 +4243,8 @@ describe('hibernation', () => {
     const daemon: ControlMessage[] = []
     await attachHostDaemon(reg, (m) => daemon.push(m))
     const sessionId = await liveSession(reg, daemon)
-    expect(await reg.modules.sessions.hibernateSession({ sessionId })).toEqual({ ok: true })
-    expect((await reg.modules.sessions.listSessions(undefined, 'rpc'))[0]?.status).toBe(
-      'hibernated',
-    )
+    expect(await reg.live.sessions.hibernateSession({ sessionId })).toEqual({ ok: true })
+    expect((await reg.live.sessions.listSessions(undefined, 'rpc'))[0]?.status).toBe('hibernated')
 
     daemon.length = 0
     await reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, {
@@ -4461,7 +4257,7 @@ describe('hibernation', () => {
 
     // Live and awaiting a rebind (server-only): the daemon disposed the PTY bridge
     // when it took the kill, so the reattach below binds a new one.
-    expect((await reg.modules.sessions.listSessions(undefined, 'rpc'))[0]?.status).toBe('live')
+    expect((await reg.live.sessions.listSessions(undefined, 'rpc'))[0]?.status).toBe('live')
     expect(daemon.map((m) => m.type)).toContain('reattach')
   })
 
@@ -4474,7 +4270,7 @@ describe('hibernation', () => {
     const reg = await SessionRegistry.create(undefined, undefined, { instanceId: 'default' })
     const daemon: ControlMessage[] = []
     await attachHostDaemon(reg, (m) => daemon.push(m))
-    const { sessionId } = await reg.modules.sessions.createSession({
+    const { sessionId } = await reg.live.sessions.createSession({
       agentKind: 'codex',
       cwd: '/w',
     })
@@ -4490,7 +4286,7 @@ describe('hibernation', () => {
       sessionId,
       resume: { kind: 'codex-thread', value: '019fff94-7326-7032-b90b-3cc7e1805180' },
     })
-    expect(await reg.modules.sessions.hibernateSession({ sessionId })).toEqual({ ok: true })
+    expect(await reg.live.sessions.hibernateSession({ sessionId })).toEqual({ ok: true })
 
     daemon.length = 0
     await reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, {
@@ -4502,9 +4298,7 @@ describe('hibernation', () => {
     })
 
     // Parked, held: no reattach means no adopt means no second codex child.
-    expect((await reg.modules.sessions.listSessions(undefined, 'rpc'))[0]?.status).toBe(
-      'hibernated',
-    )
+    expect((await reg.live.sessions.listSessions(undefined, 'rpc'))[0]?.status).toBe('hibernated')
     expect(daemon.map((m) => m.type)).not.toContain('reattach')
   })
 
@@ -4517,7 +4311,7 @@ describe('hibernation', () => {
     const reg = await SessionRegistry.create(store, undefined, { instanceId: 'default' })
     const daemon: ControlMessage[] = []
     await attachHostDaemon(reg, (m) => daemon.push(m))
-    const { sessionId } = await reg.modules.sessions.createSession({
+    const { sessionId } = await reg.live.sessions.createSession({
       agentKind: 'codex',
       cwd: '/w',
     })
@@ -4533,7 +4327,7 @@ describe('hibernation', () => {
       sessionId,
       resume: { kind: 'codex-thread', value: '019fff94-7326-7032-b90b-3cc7e1805181' },
     })
-    expect(await reg.modules.sessions.hibernateSession({ sessionId })).toEqual({ ok: true })
+    expect(await reg.live.sessions.hibernateSession({ sessionId })).toEqual({ ok: true })
 
     // New registry on the SAME store — the redeploy. The rehydrated row has no
     // driverId (never persisted; hibernated rows are never reattached) but its
@@ -4551,9 +4345,7 @@ describe('hibernation', () => {
       reason: 'the server-driver process is still running',
     })
 
-    expect((await reg2.modules.sessions.listSessions(undefined, 'rpc'))[0]?.status).toBe(
-      'hibernated',
-    )
+    expect((await reg2.live.sessions.listSessions(undefined, 'rpc'))[0]?.status).toBe('hibernated')
     expect(daemon2.map((m) => m.type)).not.toContain('reattach')
   })
 
@@ -4565,7 +4357,7 @@ describe('hibernation', () => {
     const reg = await SessionRegistry.create(undefined, undefined, { instanceId: 'default' })
     const daemon: ControlMessage[] = []
     await attachHostDaemon(reg, (m) => daemon.push(m))
-    const { sessionId } = await reg.modules.sessions.createSession({
+    const { sessionId } = await reg.live.sessions.createSession({
       agentKind: 'codex',
       cwd: '/w',
     })
@@ -4582,11 +4374,11 @@ describe('hibernation', () => {
       sessionId,
       resume: { kind: 'codex-thread', value: '019fff94-7326-7032-b90b-3cc7e1805182' },
     })
-    expect(await reg.modules.sessions.hibernateSession({ sessionId })).toEqual({ ok: true })
+    expect(await reg.live.sessions.hibernateSession({ sessionId })).toEqual({ ok: true })
     // The redeployed shape for the guard too: no live handle (the parked
     // session has left memory) and no bound driver (the bind named none), so
     // the census-vs-receipt split cannot depend on a driver id (POD-6160).
-    expect(reg.modules.sessions.sessions.has(sessionId)).toBe(false)
+    expect(reg.live.sessions.sessions.has(sessionId)).toBe(false)
     // Its park command has ended and the host lives on: an open one would win (POD-7756).
     await endParks(reg, sessionId)
 
@@ -4600,7 +4392,7 @@ describe('hibernation', () => {
       otherDurableLabels: [`podium-${sessionId}`],
     })
 
-    expect((await reg.modules.sessions.listSessions(undefined, 'rpc'))[0]?.status).toBe('live')
+    expect((await reg.live.sessions.listSessions(undefined, 'rpc'))[0]?.status).toBe('live')
     expect(daemon.map((m) => m.type)).toContain('reattach')
   })
 
@@ -4624,7 +4416,7 @@ describe('hibernation', () => {
     bindFields: { driverId?: string },
     resumeValue: string,
   ) => {
-    const { sessionId } = await reg.modules.sessions.createSession({
+    const { sessionId } = await reg.live.sessions.createSession({
       agentKind: 'codex',
       cwd: '/w',
     })
@@ -4640,7 +4432,7 @@ describe('hibernation', () => {
       sessionId,
       resume: { kind: 'codex-thread', value: resumeValue },
     })
-    expect(await reg.modules.sessions.hibernateSession({ sessionId })).toEqual({ ok: true })
+    expect(await reg.live.sessions.hibernateSession({ sessionId })).toEqual({ ok: true })
     return sessionId
   }
 
@@ -4667,18 +4459,14 @@ describe('hibernation', () => {
     daemon.length = 0
     await unconfirmedKill(reg, sessionId, `podium-cx-${sessionId}`)
 
-    expect((await reg.modules.sessions.listSessions(undefined, 'rpc'))[0]?.status).toBe(
-      'hibernated',
-    )
+    expect((await reg.live.sessions.listSessions(undefined, 'rpc'))[0]?.status).toBe('hibernated')
     expect(daemon.map((m) => m.type)).not.toContain('reattach')
 
     // …and once per receipt, unbounded, is the shape that made this a spawn
     // loop rather than a single stray child. Repeat it.
     await unconfirmedKill(reg, sessionId, `podium-cx-${sessionId}`)
     await unconfirmedKill(reg, sessionId, `podium-cx-${sessionId}`)
-    expect((await reg.modules.sessions.listSessions(undefined, 'rpc'))[0]?.status).toBe(
-      'hibernated',
-    )
+    expect((await reg.live.sessions.listSessions(undefined, 'rpc'))[0]?.status).toBe('hibernated')
     expect(daemon.map((m) => m.type)).not.toContain('reattach')
   })
 
@@ -4686,7 +4474,7 @@ describe('hibernation', () => {
     const reg = await SessionRegistry.create(undefined, undefined, { instanceId: 'default' })
     const daemon: ControlMessage[] = []
     await attachHostDaemon(reg, (m) => daemon.push(m))
-    const { sessionId } = await reg.modules.sessions.createSession({
+    const { sessionId } = await reg.live.sessions.createSession({
       agentKind: 'claude-code',
       cwd: '/w',
     })
@@ -4702,14 +4490,12 @@ describe('hibernation', () => {
       sessionId,
       resume: { kind: 'claude-session', value: 'abc-456' },
     })
-    expect(await reg.modules.sessions.hibernateSession({ sessionId })).toEqual({ ok: true })
+    expect(await reg.live.sessions.hibernateSession({ sessionId })).toEqual({ ok: true })
 
     daemon.length = 0
     await unconfirmedKill(reg, sessionId, `podium-${sessionId}`)
 
-    expect((await reg.modules.sessions.listSessions(undefined, 'rpc'))[0]?.status).toBe(
-      'hibernated',
-    )
+    expect((await reg.live.sessions.listSessions(undefined, 'rpc'))[0]?.status).toBe('hibernated')
     expect(daemon.map((m) => m.type)).not.toContain('reattach')
   })
 
@@ -4735,9 +4521,7 @@ describe('hibernation', () => {
     daemon2.length = 0
     await unconfirmedKill(reg2, sessionId, `podium-cx-${sessionId}`)
 
-    expect((await reg2.modules.sessions.listSessions(undefined, 'rpc'))[0]?.status).toBe(
-      'hibernated',
-    )
+    expect((await reg2.live.sessions.listSessions(undefined, 'rpc'))[0]?.status).toBe('hibernated')
     expect(daemon2.map((m) => m.type)).not.toContain('reattach')
   })
 
@@ -4759,7 +4543,7 @@ describe('hibernation', () => {
     daemon.length = 0
     await unconfirmedKill(reg, sessionId, `podium-${sessionId}`)
 
-    expect((await reg.modules.sessions.listSessions(undefined, 'rpc'))[0]?.status).toBe('live')
+    expect((await reg.live.sessions.listSessions(undefined, 'rpc'))[0]?.status).toBe('live')
     expect(daemon.map((m) => m.type)).toContain('reattach')
   })
 
@@ -4788,7 +4572,7 @@ describe('hibernation', () => {
   ]) {
     it(`${name} out of memory and after a restart, as while resident [POD-6160]`, async () => {
       const park = async (reg: SessionRegistry): Promise<SessionId> => {
-        const { sessionId } = await reg.modules.sessions.createSession({ agentKind, cwd: '/w' })
+        const { sessionId } = await reg.live.sessions.createSession({ agentKind, cwd: '/w' })
         await runStarted(reg, sessionId)
         await reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, {
           ...bind(sessionId),
@@ -4801,7 +4585,7 @@ describe('hibernation', () => {
           sessionId,
           resume,
         })
-        expect(await reg.modules.sessions.hibernateSession({ sessionId })).toEqual({ ok: true })
+        expect(await reg.live.sessions.hibernateSession({ sessionId })).toEqual({ ok: true })
         expect((await reg.sessionStore.sessions.getSession(sessionId))?.boundDriverId).toBe(
           driverId,
         )
@@ -4813,7 +4597,7 @@ describe('hibernation', () => {
         daemon.length = 0
         await unconfirmedKill(reg, sessionId, label(sessionId))
         return {
-          status: (await reg.modules.sessions.sessionById(sessionId))?.status,
+          status: (await reg.live.sessions.sessionById(sessionId))?.status,
           reattach: daemon.map((m) => m.type).includes('reattach'),
         }
       }
@@ -4826,7 +4610,7 @@ describe('hibernation', () => {
       )
       await attachHostDaemon(reg)
       const evicted = await park(reg)
-      expect(reg.modules.sessions.sessions.has(evicted)).toBe(false)
+      expect(reg.live.sessions.sessions.has(evicted)).toBe(false)
       expect(await outcome(reg, evicted)).toEqual({ status, reattach })
       await reg.dispose()
 
@@ -4847,7 +4631,7 @@ describe('hibernation', () => {
     const daemon: ControlMessage[] = []
     await attachHostDaemon(reg, (m) => daemon.push(m))
     const sessionId = await liveSession(reg, daemon)
-    expect(await reg.modules.sessions.hibernateSession({ sessionId })).toEqual({ ok: true })
+    expect(await reg.live.sessions.hibernateSession({ sessionId })).toEqual({ ok: true })
 
     daemon.length = 0
     await reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, {
@@ -4856,9 +4640,7 @@ describe('hibernation', () => {
       durableLabel: `podium-${sessionId}`,
       killed: true,
     })
-    expect((await reg.modules.sessions.listSessions(undefined, 'rpc'))[0]?.status).toBe(
-      'hibernated',
-    )
+    expect((await reg.live.sessions.listSessions(undefined, 'rpc'))[0]?.status).toBe('hibernated')
     expect(daemon.map((m) => m.type)).not.toContain('reattach')
   })
 
@@ -4872,8 +4654,8 @@ describe('hibernation', () => {
     await attachHostDaemon(reg, (m) => daemon.push(m))
     const ghost = await liveSession(reg, daemon)
     const reallyParked = await liveSession(reg, daemon)
-    expect(await reg.modules.sessions.hibernateSession({ sessionId: ghost })).toEqual({ ok: true })
-    expect(await reg.modules.sessions.hibernateSession({ sessionId: reallyParked })).toEqual({
+    expect(await reg.live.sessions.hibernateSession({ sessionId: ghost })).toEqual({ ok: true })
+    expect(await reg.live.sessions.hibernateSession({ sessionId: reallyParked })).toEqual({
       ok: true,
     })
     // Both parks ended; the census decides from what the machine runs (POD-7756).
@@ -4891,10 +4673,7 @@ describe('hibernation', () => {
     })
 
     const byId = new Map(
-      (await reg.modules.sessions.listSessions(undefined, 'rpc')).map((s) => [
-        s.sessionId,
-        s.status,
-      ]),
+      (await reg.live.sessions.listSessions(undefined, 'rpc')).map((s) => [s.sessionId, s.status]),
     )
     expect(byId.get(ghost)).toBe('live')
     // Absent from the census = the park told the truth. It must stay parked, or
@@ -4910,13 +4689,13 @@ describe('hibernation', () => {
   it('refuses to hibernate a session with no resume ref (would be a kill)', async () => {
     const reg = await SessionRegistry.create(undefined, undefined, { instanceId: 'default' })
     await attachHostDaemon(reg, () => {})
-    const { sessionId } = await reg.modules.sessions.createSession({
+    const { sessionId } = await reg.live.sessions.createSession({
       agentKind: 'shell',
       cwd: '/w',
     })
     await runStarted(reg, sessionId)
     await reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, bind(sessionId))
-    expect((await reg.modules.sessions.hibernateSession({ sessionId })).ok).toBe(false)
+    expect((await reg.live.sessions.hibernateSession({ sessionId })).ok).toBe(false)
   })
 
   // A wake the authorization gate refuses is CORRECT — revocation must stop a
@@ -4929,7 +4708,7 @@ describe('hibernation', () => {
     const daemon: ControlMessage[] = []
     await attachHostDaemon(reg, (m) => daemon.push(m))
     const sessionId = await liveSession(reg, daemon)
-    await reg.modules.sessions.hibernateSession({ sessionId })
+    await reg.live.sessions.hibernateSession({ sessionId })
     daemon.length = 0
 
     const logs = captureLogs()
@@ -4937,9 +4716,9 @@ describe('hibernation', () => {
     // revoked delegation leaves behind. The gate refuses it, so no spawn may go
     // out; the refusal must still be visible.
     const ghost = 'usr_ghost'
-    const before = await reg.modules.sessions.sessionRun.newestRun(sessionId)
-    await reg.modules.sessions.queueText({
-      writer: reg.modules.sessions.serverWriter,
+    const before = await reg.live.sessions.sessionRun.newestRun(sessionId)
+    await reg.live.sessions.queueText({
+      writer: reg.live.sessions.serverWriter,
       sessionId,
       text: 'waiting for an explicit resume',
       principal: {
@@ -4950,7 +4729,7 @@ describe('hibernation', () => {
     })
 
     expect(daemon.some((m) => m.type === 'spawn')).toBe(false)
-    expect((await reg.modules.sessions.sessionRun.newestRun(sessionId))?.id).toBe(before?.id)
+    expect((await reg.live.sessions.sessionRun.newestRun(sessionId))?.id).toBe(before?.id)
     expect(await reg.sessionStore.sync.listQueuedMessages(sessionId)).toHaveLength(1)
     await expect.poll(() => logs.text()).toContain('wake refused')
     logs.restore()
@@ -4961,10 +4740,10 @@ describe('hibernation', () => {
     const daemon: ControlMessage[] = []
     await attachHostDaemon(reg, (m) => daemon.push(m))
     const sessionId = await liveSession(reg, daemon)
-    await reg.modules.sessions.hibernateSession({ sessionId })
+    await reg.live.sessions.hibernateSession({ sessionId })
     daemon.length = 0
 
-    expect(await reg.modules.issueSessionLifecycle.resurrectSession({ sessionId })).toMatchObject({
+    expect(await reg.live.issueSessionLifecycle.resurrectSession({ sessionId })).toMatchObject({
       ok: true,
     })
     await runStarted(reg, sessionId)
@@ -4978,7 +4757,7 @@ describe('hibernation', () => {
         ]),
       }),
     )
-    expect((await reg.modules.sessions.listSessions(undefined, 'rpc'))[0]?.status).toBe('starting')
+    expect((await reg.live.sessions.listSessions(undefined, 'rpc'))[0]?.status).toBe('starting')
   })
 
   // POD-7678 (24): with the 12-second write gone, a wake is stored by the write that wakes. Both
@@ -4993,7 +4772,7 @@ describe('hibernation', () => {
       (await reg.sessionStore.sessions.getSession(sessionId as SessionId))?.lastResumedAt ?? null
     const before = await stored()
     await new Promise((resolve) => setTimeout(resolve, 5))
-    await reg.modules.issueSessionLifecycle.resumeSession({
+    await reg.live.issueSessionLifecycle.resumeSession({
       agentKind: 'claude-code',
       cwd: '/w',
       resume: { kind: 'claude-session', value: 'abc-123' },
@@ -5002,9 +4781,9 @@ describe('hibernation', () => {
     const reopened = await stored()
     expect(reopened).not.toBeNull()
     expect(reopened).not.toBe(before)
-    await reg.modules.sessions.hibernateSession({ sessionId })
+    await reg.live.sessions.hibernateSession({ sessionId })
     await new Promise((resolve) => setTimeout(resolve, 5))
-    expect(await reg.modules.issueSessionLifecycle.resurrectSession({ sessionId })).toMatchObject({
+    expect(await reg.live.issueSessionLifecycle.resurrectSession({ sessionId })).toMatchObject({
       ok: true,
     })
     // The wake is stamped by the hand-over's one write.
@@ -5020,14 +4799,14 @@ describe('hibernation', () => {
   // not a Concertmaster gets nothing in phase 1, though its person has facts.
   it('relaunches a Concertmaster with its memory section before the profile, and no other session', async () => {
     const reg = await SessionRegistry.create(undefined, undefined, { instanceId: 'default' })
-    await reg.modules.settings.setSettingsFor(firstAdminMemberId(), {
-      ...(await reg.modules.settings.getSettings()),
+    await reg.services.settings.setSettingsFor(firstAdminMemberId(), {
+      ...(await reg.services.settings.getSettings()),
       experimental: { concertmaster: true },
     })
     const daemon: ControlMessage[] = []
     await attachHostDaemon(reg, (m) => daemon.push(m))
-    const review = await reg.modules.agentProfiles.show('review')
-    const { sessionId: marked } = await reg.modules.sessions.createSession({
+    const review = await reg.services.agentProfiles.show('review')
+    const { sessionId: marked } = await reg.live.sessions.createSession({
       agentKind: 'claude-code',
       cwd: '/w',
       agentProfileId: review.id,
@@ -5043,24 +4822,24 @@ describe('hibernation', () => {
     const owner = (await reg.sessionStore.sessions.getSession(marked))?.ownerUserId
     expect(owner).toBeDefined()
     expect((await reg.sessionStore.sessions.getSession(plain))?.ownerUserId).toBe(owner)
-    await reg.modules.personMemory!.write(
+    await reg.services.personMemory!.write(
       { kind: 'person', userId: owner! },
       { text: 'Works late evenings, Berlin time.', tier: 'profile', said: true },
     )
-    await reg.modules.sessions.setConcertmaster(reg.modules.sessions.serverWriter, {
+    await sessionColumns(reg).setConcertmaster(reg.live.sessions.serverWriter, {
       sessionId: marked,
       concertmaster: true,
     })
-    await reg.modules.sessions.hibernateSession({ sessionId: marked })
-    await reg.modules.sessions.hibernateSession({ sessionId: plain })
+    await reg.live.sessions.hibernateSession({ sessionId: marked })
+    await reg.live.sessions.hibernateSession({ sessionId: plain })
     daemon.length = 0
 
     expect(
-      await reg.modules.issueSessionLifecycle.resurrectSession({ sessionId: marked }),
+      await reg.live.issueSessionLifecycle.resurrectSession({ sessionId: marked }),
     ).toMatchObject({ ok: true })
     await runStarted(reg, marked)
     expect(
-      await reg.modules.issueSessionLifecycle.resurrectSession({ sessionId: plain }),
+      await reg.live.issueSessionLifecycle.resurrectSession({ sessionId: plain }),
     ).toMatchObject({
       ok: true,
     })
@@ -5091,10 +4870,10 @@ describe('hibernation', () => {
     const daemon: ControlMessage[] = []
     await attachHostDaemon(reg, (m) => daemon.push(m))
     const sessionId = await liveSession(reg, daemon)
-    await reg.modules.sessions.hibernateSession({ sessionId })
+    await reg.live.sessions.hibernateSession({ sessionId })
     daemon.length = 0
 
-    expect(await reg.modules.issueSessionLifecycle.resurrectSession({ sessionId })).toMatchObject({
+    expect(await reg.live.issueSessionLifecycle.resurrectSession({ sessionId })).toMatchObject({
       ok: true,
     })
     await runStarted(reg, sessionId)
@@ -5117,10 +4896,10 @@ describe('hibernation', () => {
       sessionId,
       code: 0,
     })
-    expect((await reg.modules.sessions.listSessions(undefined, 'rpc'))[0]?.status).toBe('exited')
+    expect((await reg.live.sessions.listSessions(undefined, 'rpc'))[0]?.status).toBe('exited')
     daemon.length = 0
 
-    expect(await reg.modules.issueSessionLifecycle.resurrectSession({ sessionId })).toMatchObject({
+    expect(await reg.live.issueSessionLifecycle.resurrectSession({ sessionId })).toMatchObject({
       ok: true,
     })
     await runStarted(reg, sessionId)
@@ -5131,14 +4910,14 @@ describe('hibernation', () => {
         resume: { kind: 'claude-session', value: 'abc-123' },
       }),
     )
-    expect((await reg.modules.sessions.listSessions(undefined, 'rpc'))[0]?.status).toBe('starting')
+    expect((await reg.live.sessions.listSessions(undefined, 'rpc'))[0]?.status).toBe('starting')
   })
 
   it('rejects a fenced Grok exit when the durable lease is absent', async () => {
     const reg = await SessionRegistry.create(undefined, undefined, { instanceId: 'default' })
     const daemon: ControlMessage[] = []
     await attachHostDaemon(reg, (message) => daemon.push(message))
-    const { sessionId } = await reg.modules.sessions.createSession({
+    const { sessionId } = await reg.live.sessions.createSession({
       agentKind: 'grok',
       cwd: '/w',
     })
@@ -5168,7 +4947,7 @@ describe('hibernation', () => {
       observerGeneration: generation,
     })
 
-    expect((await reg.modules.sessions.listSessions(undefined, 'rpc'))[0]?.status).toBe('live')
+    expect((await reg.live.sessions.listSessions(undefined, 'rpc'))[0]?.status).toBe('live')
     expect(daemon.some((message) => message.type === 'spawn')).toBe(false)
     await reg.dispose()
   })
@@ -5200,7 +4979,7 @@ describe('hibernation', () => {
         assignment: { server: true, agentExecution: true },
       })
       await attachHostDaemon(reg, (message) => daemon.push(message))
-      const { sessionId } = await reg.modules.sessions.createSession({
+      const { sessionId } = await reg.live.sessions.createSession({
         agentKind: 'grok',
         cwd: '/w',
       })
@@ -5222,13 +5001,13 @@ describe('hibernation', () => {
           turnStartedAt: '2026-08-23T00:00:00.000Z',
         },
       })
-      expect(
-        (await reg.modules.sessions.listSessions(undefined, 'rpc'))[0]?.agentState?.phase,
-      ).toBe('working')
+      expect((await reg.live.sessions.listSessions(undefined, 'rpc'))[0]?.agentState?.phase).toBe(
+        'working',
+      )
       daemon.length = 0
 
       const ctx = await sessionCommandCtx(
-        reg.modules,
+        reg,
         userCommandPrincipal(SELF_HOSTED_WORKSPACE_ID, firstAdminMemberId(), 'admin').capability,
       )
       const first = await dispatchSessionCommand(ctx, 'sendText', {
@@ -5245,32 +5024,15 @@ describe('hibernation', () => {
       expect(first).toMatchObject({ ok: true, disposition: 'queued' })
       expect(second).toMatchObject({ ok: true, disposition: 'queued' })
       // Both went to the daemon, in order, with no idle edge seen by the server.
-      const handedOn = () =>
-        daemon
-          .filter(
-            (entry) =>
-              (entry.type === 'runtimeSendRequest' || entry.type === 'runtimeDurableSendRequest') &&
-              entry.sessionId === sessionId,
-          )
-          .map((entry) => JSON.stringify(entry))
-      // The daemon takes custody of each row at once (queued in its delivery
-      // queue); the FIFO forwards the next row after that acknowledgement.
+      const handedOn = () => durableSends(daemon, sessionId).map((entry) => JSON.stringify(entry))
+      // The daemon's delivery queue takes each row at once; the next row's delivery is made
+      // when the one before it ended (POD-8062).
       const acked = new Set<string>()
       await vi.waitFor(async () => {
-        for (const entry of daemon) {
-          if (entry.type !== 'runtimeDurableSendRequest' || acked.has(entry.requestId)) continue
-          acked.add(entry.requestId)
-          await reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, {
-            type: 'runtimeSendResult',
-            requestId: entry.requestId,
-            sessionId,
-            receipt: {
-              outcome: 'queued',
-              position: 1,
-              deliveredAs: 'queue',
-              at: '2026-08-23T00:00:01.000Z',
-            },
-          })
+        for (const entry of durableSends(daemon, sessionId)) {
+          if (acked.has(entry.id)) continue
+          acked.add(entry.id)
+          await endDeliver(reg, reg.sessionStore.hostMachine!.id, entry)
         }
         expect(handedOn()).toHaveLength(2)
       })
@@ -5290,7 +5052,7 @@ describe('hibernation', () => {
       daemon.push(m)
       if (m.type === 'spawn' && m.sessionId === target) lifecycle.push('spawn')
     })
-    const { sessionId } = await reg.modules.sessions.createSession({
+    const { sessionId } = await reg.live.sessions.createSession({
       agentKind: 'grok',
       cwd: '/w',
     })
@@ -5335,8 +5097,8 @@ describe('hibernation', () => {
     })
 
     expect(
-      await reg.modules.sessions.queueText({
-        writer: reg.modules.sessions.serverWriter,
+      await reg.live.sessions.queueText({
+        writer: reg.live.sessions.serverWriter,
         sessionId,
         text: 'accepted before exit projection',
       }),
@@ -5361,7 +5123,7 @@ describe('hibernation', () => {
     const recoveryGeneration = recoverySpawn?.observationGeneration
     expect(recoveryGeneration).toBeGreaterThan(initialGeneration)
     if (recoveryGeneration === undefined) throw new Error('recovery spawn was not fenced')
-    expect((await reg.modules.sessions.listSessions(undefined, 'rpc'))[0]?.status).toBe('starting')
+    expect((await reg.live.sessions.listSessions(undefined, 'rpc'))[0]?.status).toBe('starting')
 
     // The real exit must publish before its synchronous wake mutates the same row.
     expect(lifecycle).toEqual(['exit', 'spawn'])
@@ -5376,7 +5138,7 @@ describe('hibernation', () => {
     })
     expect(lifecycle).toEqual(['exit', 'spawn'])
     expect(daemon.filter((message) => message.type === 'spawn')).toHaveLength(1)
-    expect((await reg.modules.sessions.listSessions(undefined, 'rpc'))[0]?.status).toBe('starting')
+    expect((await reg.live.sessions.listSessions(undefined, 'rpc'))[0]?.status).toBe('starting')
     // The durable process event may arrive after the ordinary exit frame. The
     // recovery above has already advanced the lease, so this same-generation
     // replay must not apply a second exit or spawn another replacement.
@@ -5396,7 +5158,7 @@ describe('hibernation', () => {
     })
     expect(lifecycle).toEqual(['exit', 'spawn'])
     expect(daemon.filter((message) => message.type === 'spawn')).toHaveLength(1)
-    expect((await reg.modules.sessions.listSessions(undefined, 'rpc'))[0]?.status).toBe('starting')
+    expect((await reg.live.sessions.listSessions(undefined, 'rpc'))[0]?.status).toBe('starting')
 
     // The automatic replacement can fail before bind. Its spawnError closes
     // that attempt, while the accepted row remains durable for an authorized
@@ -5406,13 +5168,13 @@ describe('hibernation', () => {
       sessionId,
       message: 'grok session/load timed out',
     })
-    expect((await reg.modules.sessions.listSessions(undefined, 'rpc'))[0]?.status).toBe('exited')
+    expect((await reg.live.sessions.listSessions(undefined, 'rpc'))[0]?.status).toBe('exited')
     expect(await reg.sessionStore.sync.listQueuedMessages(sessionId)).toHaveLength(1)
     await runEnded(reg, sessionId)
 
     daemon.length = 0
     await expect(
-      reg.modules.issueSessionLifecycle.resurrectSession({ sessionId }),
+      reg.live.issueSessionLifecycle.resurrectSession({ sessionId }),
     ).resolves.toMatchObject({
       ok: true,
     })
@@ -5424,7 +5186,7 @@ describe('hibernation', () => {
     const retryGeneration = retrySpawn?.observationGeneration
     expect(retryGeneration).toBeGreaterThan(recoveryGeneration)
     if (retryGeneration === undefined) throw new Error('authorized retry was not fenced')
-    expect((await reg.modules.sessions.listSessions(undefined, 'rpc'))[0]?.status).toBe('starting')
+    expect((await reg.live.sessions.listSessions(undefined, 'rpc'))[0]?.status).toBe('starting')
 
     for (const staleGeneration of [initialGeneration, recoveryGeneration]) {
       await reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, {
@@ -5437,7 +5199,7 @@ describe('hibernation', () => {
     await vi.waitFor(() =>
       expect(daemon.filter((message) => message.type === 'spawn')).toHaveLength(1),
     )
-    expect((await reg.modules.sessions.listSessions(undefined, 'rpc'))[0]?.status).toBe('starting')
+    expect((await reg.live.sessions.listSessions(undefined, 'rpc'))[0]?.status).toBe('starting')
     expect(daemon.filter((message) => message.type === 'spawn')).toHaveLength(1)
 
     await reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, {
@@ -5452,7 +5214,7 @@ describe('hibernation', () => {
       code: 137,
       observerGeneration: recoveryGeneration,
     })
-    expect((await reg.modules.sessions.listSessions(undefined, 'rpc'))[0]?.status).toBe('live')
+    expect((await reg.live.sessions.listSessions(undefined, 'rpc'))[0]?.status).toBe('live')
     expect(daemon.filter((message) => message.type === 'spawn')).toHaveLength(1)
 
     // A matching current-generation exit after bind is the replacement's real
@@ -5466,7 +5228,7 @@ describe('hibernation', () => {
     await vi.waitFor(() =>
       expect(daemon.filter((message) => message.type === 'spawn')).toHaveLength(2),
     )
-    expect((await reg.modules.sessions.listSessions(undefined, 'rpc'))[0]?.status).toBe('starting')
+    expect((await reg.live.sessions.listSessions(undefined, 'rpc'))[0]?.status).toBe('starting')
     const postBindSpawns = daemon.filter(
       (message): message is Extract<ControlMessage, { type: 'spawn' }> =>
         message.type === 'spawn' && message.sessionId === sessionId,
@@ -5482,7 +5244,7 @@ describe('hibernation', () => {
       code: 139,
       observerGeneration: retryGeneration,
     })
-    expect((await reg.modules.sessions.listSessions(undefined, 'rpc'))[0]?.status).toBe('starting')
+    expect((await reg.live.sessions.listSessions(undefined, 'rpc'))[0]?.status).toBe('starting')
     expect(daemon.filter((message) => message.type === 'spawn')).toHaveLength(2)
     expect(await reg.sessionStore.sync.listQueuedMessages(sessionId)).toHaveLength(1)
     await reg.dispose()
@@ -5511,7 +5273,7 @@ describe('hibernation', () => {
         ],
       },
     )
-    const { sessionId } = await reg.modules.sessions.createSession({
+    const { sessionId } = await reg.live.sessions.createSession({
       agentKind: 'grok',
       cwd: '/w',
     })
@@ -5555,8 +5317,8 @@ describe('hibernation', () => {
       },
     })
     expect(
-      await reg.modules.sessions.queueText({
-        writer: reg.modules.sessions.serverWriter,
+      await reg.live.sessions.queueText({
+        writer: reg.live.sessions.serverWriter,
         sessionId,
         text: 'durable process event recovery',
       }),
@@ -5582,7 +5344,7 @@ describe('hibernation', () => {
     expect(daemon.filter((message) => message.type === 'spawn')).toHaveLength(
       spawnCountAfterDurableExit,
     )
-    expect((await reg.modules.sessions.listSessions(undefined, 'rpc'))[0]?.status).toBe('starting')
+    expect((await reg.live.sessions.listSessions(undefined, 'rpc'))[0]?.status).toBe('starting')
 
     await vi.waitFor(() => expect(lifecycle).toEqual(['exit', 'spawn']))
     const recoverySpawn = daemon.find(
@@ -5595,7 +5357,7 @@ describe('hibernation', () => {
       resume: { kind: 'grok-session', value: 'grok-durable-exit-resume' },
     })
     expect(recoverySpawn?.observationGeneration).toBeGreaterThan(initialGeneration)
-    expect((await reg.modules.sessions.listSessions(undefined, 'rpc'))[0]?.status).toBe('starting')
+    expect((await reg.live.sessions.listSessions(undefined, 'rpc'))[0]?.status).toBe('starting')
     expect(lifecycle).toEqual(['exit', 'spawn'])
     // The end report was saved, not refused (POD-7725: the mechanism confirms it by number).
     expect(reg.machineReports.counters().kinds.sessionEnded).toMatchObject({
@@ -5610,7 +5372,7 @@ describe('hibernation', () => {
     const reg = await SessionRegistry.create(undefined, undefined, { instanceId: 'default' })
     const daemon: ControlMessage[] = []
     await attachHostDaemon(reg, (message) => daemon.push(message))
-    const { sessionId } = await reg.modules.sessions.createSession({
+    const { sessionId } = await reg.live.sessions.createSession({
       agentKind: 'grok',
       cwd: '/w',
     })
@@ -5628,8 +5390,8 @@ describe('hibernation', () => {
     })
     daemon.length = 0
     expect(
-      await reg.modules.sessions.queueText({
-        writer: reg.modules.sessions.serverWriter,
+      await reg.live.sessions.queueText({
+        writer: reg.live.sessions.serverWriter,
         sessionId,
         text: 'legacy exit compatibility',
       }),
@@ -5648,7 +5410,7 @@ describe('hibernation', () => {
     await vi.waitFor(() =>
       expect(daemon.filter((message) => message.type === 'spawn')).toHaveLength(1),
     )
-    expect((await reg.modules.sessions.listSessions(undefined, 'rpc'))[0]?.status).toBe('starting')
+    expect((await reg.live.sessions.listSessions(undefined, 'rpc'))[0]?.status).toBe('starting')
     expect(daemon.filter((message) => message.type === 'spawn')).toHaveLength(1)
 
     await reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, {
@@ -5656,12 +5418,12 @@ describe('hibernation', () => {
       sessionId,
       message: 'legacy replacement failed before bind',
     })
-    expect((await reg.modules.sessions.listSessions(undefined, 'rpc'))[0]?.status).toBe('exited')
+    expect((await reg.live.sessions.listSessions(undefined, 'rpc'))[0]?.status).toBe('exited')
     await runEnded(reg, sessionId)
 
     daemon.length = 0
     await expect(
-      reg.modules.issueSessionLifecycle.resurrectSession({ sessionId }),
+      reg.live.issueSessionLifecycle.resurrectSession({ sessionId }),
     ).resolves.toMatchObject({
       ok: true,
     })
@@ -5671,7 +5433,7 @@ describe('hibernation', () => {
       sessionId,
       code: 138,
     })
-    expect((await reg.modules.sessions.listSessions(undefined, 'rpc'))[0]?.status).toBe('exited')
+    expect((await reg.live.sessions.listSessions(undefined, 'rpc'))[0]?.status).toBe('exited')
     expect(daemon.filter((message) => message.type === 'spawn')).toHaveLength(1)
     expect(await reg.sessionStore.sync.listQueuedMessages(sessionId)).toHaveLength(1)
     await reg.dispose()
@@ -5684,14 +5446,14 @@ describe('hibernation', () => {
     const actorSessionId = (
       await started(
         reg,
-        reg.modules.sessions.createSession({
+        reg.live.sessions.createSession({
           agentKind: 'claude-code',
           cwd: '/actor',
         }),
       )
     ).sessionId
     await runStarted(reg, actorSessionId)
-    const { sessionId } = await reg.modules.sessions.createSession({
+    const { sessionId } = await reg.live.sessions.createSession({
       agentKind: 'grok',
       cwd: '/target',
     })
@@ -5717,8 +5479,8 @@ describe('hibernation', () => {
       },
     }
     expect(
-      await reg.modules.sessions.queueText({
-        writer: reg.modules.sessions.serverWriter,
+      await reg.live.sessions.queueText({
+        writer: reg.live.sessions.serverWriter,
         sessionId,
         text: 'delegation revoked before process exit',
         principal,
@@ -5728,7 +5490,7 @@ describe('hibernation', () => {
     // Removing the delegated actor revokes the reference before the target's
     // death applies. Exit recovery must re-resolve it live, refuse the wake,
     // and retain the durable row for an explicit authorized recovery.
-    await reg.modules.sessions.killSession(reg.modules.sessions.serverWriter, {
+    await reg.live.sessions.killSession(reg.live.sessions.serverWriter, {
       sessionId: actorSessionId,
     })
     daemon.length = 0
@@ -5740,7 +5502,7 @@ describe('hibernation', () => {
 
     expect(daemon.some((message) => message.type === 'spawn')).toBe(false)
     expect(
-      (await reg.modules.sessions.listSessions(undefined, 'rpc')).find(
+      (await reg.live.sessions.listSessions(undefined, 'rpc')).find(
         (s) => s.sessionId === sessionId,
       )?.status,
     ).toBe('exited')
@@ -5752,7 +5514,7 @@ describe('hibernation', () => {
     const reg = await SessionRegistry.create(undefined, undefined, { instanceId: 'default' })
     const daemon: ControlMessage[] = []
     await attachHostDaemon(reg, (m) => daemon.push(m))
-    const { sessionId } = await reg.modules.sessions.createSession({
+    const { sessionId } = await reg.live.sessions.createSession({
       agentKind: 'shell',
       cwd: '/w',
     })
@@ -5763,10 +5525,10 @@ describe('hibernation', () => {
       sessionId,
       code: 137,
     })
-    expect((await reg.modules.sessions.listSessions(undefined, 'rpc'))[0]?.status).toBe('exited')
+    expect((await reg.live.sessions.listSessions(undefined, 'rpc'))[0]?.status).toBe('exited')
     daemon.length = 0
 
-    expect(await reg.modules.issueSessionLifecycle.resurrectSession({ sessionId })).toMatchObject({
+    expect(await reg.live.issueSessionLifecycle.resurrectSession({ sessionId })).toMatchObject({
       ok: true,
     })
     await runStarted(reg, sessionId)
@@ -5789,7 +5551,7 @@ describe('hibernation', () => {
     ({ type: 'bind', sessionId, cmd: 'codex', cwd: '/w', agentKind: 'codex', geometry: G }) as const
 
   async function exitedCodex(reg: SessionRegistry, daemon: ControlMessage[]): Promise<SessionId> {
-    const { sessionId } = await reg.modules.sessions.createSession({
+    const { sessionId } = await reg.live.sessions.createSession({
       agentKind: 'codex',
       cwd: '/w',
     })
@@ -5814,26 +5576,26 @@ describe('hibernation', () => {
     const daemon: ControlMessage[] = []
     await attachHostDaemon(reg, (m) => daemon.push(m))
     const sessionId = await exitedCodex(reg, daemon)
-    expect((await reg.modules.sessions.listSessions(undefined, 'rpc'))[0]).toMatchObject({
+    expect((await reg.live.sessions.listSessions(undefined, 'rpc'))[0]).toMatchObject({
       status: 'exited',
       neverBound: true,
     })
 
-    expect(await reg.modules.issueSessionLifecycle.resurrectSession({ sessionId })).toMatchObject({
+    expect(await reg.live.issueSessionLifecycle.resurrectSession({ sessionId })).toMatchObject({
       ok: true,
     })
     await runStarted(reg, sessionId)
     const spawn = daemon.find((m) => m.type === 'spawn')
     expect(spawn).toMatchObject({ sessionId, agentKind: 'codex', cwd: '/w' })
     expect(spawn && 'resume' in spawn ? spawn.resume : undefined).toBeUndefined()
-    expect((await reg.modules.sessions.listSessions(undefined, 'rpc'))[0]?.status).toBe('starting')
+    expect((await reg.live.sessions.listSessions(undefined, 'rpc'))[0]?.status).toBe('starting')
   })
 
   it('still refuses one that HAD a ref and lost it to identity arbitration', async () => {
     const reg = await SessionRegistry.create(undefined, undefined, { instanceId: 'default' })
     const daemon: ControlMessage[] = []
     await attachHostDaemon(reg, (m) => daemon.push(m))
-    const { sessionId } = await reg.modules.sessions.createSession({
+    const { sessionId } = await reg.live.sessions.createSession({
       agentKind: 'codex',
       cwd: '/w',
     })
@@ -5847,7 +5609,7 @@ describe('hibernation', () => {
     })
     // A second session proves it owns that thread exactly, so the first one's
     // ref is taken away — its transcript did not stop existing.
-    const other = (await reg.modules.sessions.createSession({ agentKind: 'codex', cwd: '/w' }))
+    const other = (await reg.live.sessions.createSession({ agentKind: 'codex', cwd: '/w' }))
       .sessionId
     await reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, codexBind(other))
     await reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, {
@@ -5856,7 +5618,7 @@ describe('hibernation', () => {
       resume: { kind: 'codex-thread', value: 'thread-1' },
       confidence: 'exact',
     })
-    const stripped = (await reg.modules.sessions.listSessions(undefined, 'rpc')).find(
+    const stripped = (await reg.live.sessions.listSessions(undefined, 'rpc')).find(
       (s) => s.sessionId === sessionId,
     )
     expect(stripped?.resumable).toBeUndefined()
@@ -5868,7 +5630,7 @@ describe('hibernation', () => {
     })
     daemon.length = 0
 
-    expect(await reg.modules.issueSessionLifecycle.resurrectSession({ sessionId })).toEqual({
+    expect(await reg.live.issueSessionLifecycle.resurrectSession({ sessionId })).toEqual({
       ok: false,
       reason: 'no resume ref',
     })
@@ -5886,7 +5648,7 @@ describe('hibernation', () => {
       instanceId: 'default',
     })
     const frames: ControlMessage[] = []
-    const machineId = (await reg.modules.sessions.listSessions(undefined, 'rpc'))[0]?.machineId
+    const machineId = (await reg.live.sessions.listSessions(undefined, 'rpc'))[0]?.machineId
     if (!machineId) throw new Error('the rebooted registry loaded no placed session')
     await reg.gateway.attachDaemon(
       machineId,
@@ -5918,7 +5680,7 @@ describe('hibernation', () => {
     await seedRows(
       store,
       async () =>
-        await store.sessions.upsertSession(fixtureWriteScope(), {
+        await seedSessionRow(store, fixtureWriteScope(), {
           ...stored,
           conversationBinding: null,
         }),
@@ -5928,9 +5690,9 @@ describe('hibernation', () => {
     await reg.sessionStore.close()
     const { reg: rebooted, frames } = await reboot(file)
     expect(
-      (await rebooted.modules.sessions.listSessions(undefined, 'rpc'))[0]?.neverBound,
+      (await rebooted.live.sessions.listSessions(undefined, 'rpc'))[0]?.neverBound,
     ).toBeUndefined()
-    expect(await rebooted.modules.issueSessionLifecycle.resurrectSession({ sessionId })).toEqual({
+    expect(await rebooted.live.issueSessionLifecycle.resurrectSession({ sessionId })).toEqual({
       ok: false,
       reason: 'no resume ref',
     })
@@ -5949,14 +5711,12 @@ describe('hibernation', () => {
     await reg.dispose()
     await reg.sessionStore.close()
     const { reg: rebooted, frames } = await reboot(file)
-    expect((await rebooted.modules.sessions.listSessions(undefined, 'rpc'))[0]?.neverBound).toBe(
-      true,
+    expect((await rebooted.live.sessions.listSessions(undefined, 'rpc'))[0]?.neverBound).toBe(true)
+    expect(await rebooted.live.issueSessionLifecycle.resurrectSession({ sessionId })).toMatchObject(
+      {
+        ok: true,
+      },
     )
-    expect(
-      await rebooted.modules.issueSessionLifecycle.resurrectSession({ sessionId }),
-    ).toMatchObject({
-      ok: true,
-    })
     await runStarted(rebooted, sessionId)
     expect(frames.find((m) => m.type === 'spawn')).toMatchObject({ agentKind: 'codex' })
   })
@@ -5967,7 +5727,7 @@ describe('hibernation', () => {
     await attachHostDaemon(reg, (m) => daemon.push(m))
     const sessionId = await liveSession(reg, daemon)
     const daemonFrames = daemon.length
-    expect(await reg.modules.issueSessionLifecycle.resurrectSession({ sessionId })).toMatchObject({
+    expect(await reg.live.issueSessionLifecycle.resurrectSession({ sessionId })).toMatchObject({
       ok: true,
     })
     await runStarted(reg, sessionId)
@@ -6008,7 +5768,7 @@ describe('hibernation', () => {
       },
     })
     // biome-ignore lint/suspicious/noExplicitAny: reach into the private map on purpose
-    const internal = (reg as any).modules.sessions.sessions.get(sessionId)
+    const internal = (reg as any).live.sessions.sessions.get(sessionId)
     internal.lastActiveAt = new Date(Date.now() - 3_600_000).toISOString()
     const before = daemon.length
     await reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, {
@@ -6017,7 +5777,7 @@ describe('hibernation', () => {
       sampledAt: new Date().toISOString(),
       memory: { totalBytes: 100, availableBytes: 10, swapTotalBytes: 0, swapFreeBytes: 0 },
     })
-    expect((await reg.modules.sessions.listSessions(undefined, 'rpc'))[0]?.status).toBe('live')
+    expect((await reg.live.sessions.listSessions(undefined, 'rpc'))[0]?.status).toBe('live')
     expect(daemon.slice(before).map((m) => m.type)).not.toContain('stop')
     expect(daemon.slice(before).map((m) => m.type)).not.toContain('kill')
   })
@@ -6030,7 +5790,7 @@ describe('reconnect identity (hello reclaim)', () => {
     const reg = await SessionRegistry.create(undefined, undefined, { instanceId: 'default' })
     const daemon: ControlMessage[] = []
     await attachHostDaemon(reg, (m) => daemon.push(m))
-    const s1 = (await reg.modules.sessions.createSession({ agentKind: 'claude-code', cwd: '/a' }))
+    const s1 = (await reg.live.sessions.createSession({ agentKind: 'claude-code', cwd: '/a' }))
       .sessionId
     await reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, bind(s1))
 
@@ -6114,7 +5874,7 @@ describe('reconnect identity (hello reclaim)', () => {
      */
     const seedSession = async (reg: SessionRegistry): Promise<SessionId> => {
       await attachHostDaemon(reg)
-      return (await reg.modules.sessions.createSession({ agentKind: 'shell', cwd: '/p' })).sessionId
+      return (await reg.live.sessions.createSession({ agentKind: 'shell', cwd: '/p' })).sessionId
     }
     // POD-2045 changed the AUDIENCE: the sender is included now, because it is
     // the only way it learns which rev its edit became. See the flag-off
@@ -6224,47 +5984,41 @@ describe('reconnect identity (hello reclaim)', () => {
       expect(c.filter((m) => m.type === 'sessionDraftChanged')).toEqual([])
     })
 
-    it('persists a draft (debounced) across a server restart and replays it', async () => {
-      vi.useFakeTimers()
-      try {
-        const dir = trackTmp('podium-draft-')
-        const dbPath = join(dir, 'podium.db')
-        const store = await openTestStore(dbPath)
-        const reg = await SessionRegistry.create(store, undefined, { instanceId: 'default' })
-        const sessionId = await seedSession(reg)
-        const idA = attachTestClient(reg.clientGateway, () => {})
-        await reg.clientGateway.routeClientFrame(idA, {
-          type: 'setSessionDraft',
-          sessionId: asSessionId(sessionId),
-          text: 'real work',
-        })
-        // Not written yet — keystrokes coalesce; the row appears once the debounce fires.
-        expect((await store.sessions.loadDrafts())[sessionId]).toBeUndefined()
-        await vi.advanceTimersByTimeAsync(1000)
-        expect((await store.sessions.loadDrafts())[sessionId]).toBe('real work')
-        await reg.dispose()
-        await store.close()
+    it('persists a draft across a server restart and replays it', async () => {
+      const dir = trackTmp('podium-draft-')
+      const dbPath = join(dir, 'podium.db')
+      const store = await openTestStore(dbPath)
+      const reg = await SessionRegistry.create(store, undefined, { instanceId: 'default' })
+      const sessionId = await seedSession(reg)
+      const idA = attachTestClient(reg.clientGateway, () => {})
+      await reg.clientGateway.routeClientFrame(idA, {
+        type: 'setSessionDraft',
+        sessionId: asSessionId(sessionId),
+        text: 'real work',
+      })
+      // Each edit is saved at once, guarded by the row's revision (no debounce timer since
+      // 88b54249e0).
+      expect((await store.sessions.loadDrafts())[sessionId]).toBe('real work')
+      await reg.dispose()
+      await store.close()
 
-        // "Restart": a fresh registry on the same DB replays the persisted draft
-        // to the first client to connect (issue #34: survives a full reload).
-        const store2 = await openTestStore(dbPath)
-        const reg2 = await SessionRegistry.create(store2, undefined, { instanceId: 'default' })
-        const c: ServerMessage[] = []
-        attachTestClient(reg2.clientGateway, (m) => c.push(m))
-        await expect
-          .poll(() => c)
-          .toContainEqual(
-            expect.objectContaining({
-              type: 'sessionDraftChanged',
-              sessionId,
-              text: 'real work',
-            }),
-          )
-        await reg2.dispose()
-        await store2.close()
-      } finally {
-        vi.useRealTimers()
-      }
+      // "Restart": a fresh registry on the same DB replays the persisted draft
+      // to the first client to connect (issue #34: survives a full reload).
+      const store2 = await openTestStore(dbPath)
+      const reg2 = await SessionRegistry.create(store2, undefined, { instanceId: 'default' })
+      const c: ServerMessage[] = []
+      attachTestClient(reg2.clientGateway, (m) => c.push(m))
+      await expect
+        .poll(() => c)
+        .toContainEqual(
+          expect.objectContaining({
+            type: 'sessionDraftChanged',
+            sessionId,
+            text: 'real work',
+          }),
+        )
+      await reg2.dispose()
+      await store2.close()
     })
 
     it('clears the persisted draft immediately when the composer empties (send)', async () => {
@@ -6311,7 +6065,7 @@ describe('session drafts — versioned (POD-859)', () => {
     store ??= await openTestStore(':memory:', TEST_MACHINE)
     const reg = await SessionRegistry.create(store, undefined, { instanceId: 'default' })
     await attachHostDaemon(reg)
-    const { sessionId } = await reg.modules.sessions.createSession({
+    const { sessionId } = await reg.live.sessions.createSession({
       agentKind: 'shell',
       cwd: '/p',
     })
@@ -6409,7 +6163,7 @@ describe('versioned drafts (POD-2045)', () => {
 
   it('stamps a rev on a legacy setSessionDraft frame', async () => {
     const { reg } = await plainReg()
-    const { sessionId } = await reg.modules.sessions.createSession({
+    const { sessionId } = await reg.live.sessions.createSession({
       agentKind: 'shell',
       cwd: '/p',
     })
@@ -6441,7 +6195,7 @@ describe('versioned drafts (POD-2045)', () => {
   // is the cheapest way for it to learn WHERE IN THE SEQUENCE it wrote it.
   it('echoes the accepted document back to the client that sent it', async () => {
     const { reg } = await plainReg()
-    const { sessionId } = await reg.modules.sessions.createSession({
+    const { sessionId } = await reg.live.sessions.createSession({
       agentKind: 'shell',
       cwd: '/p',
     })
@@ -6467,7 +6221,7 @@ describe('versioned drafts (POD-2045)', () => {
 
   it('arbitrates a stale edit instead of taking it last-writer-wins', async () => {
     const { reg } = await plainReg()
-    const { sessionId } = await reg.modules.sessions.createSession({
+    const { sessionId } = await reg.live.sessions.createSession({
       agentKind: 'shell',
       cwd: '/p',
     })
@@ -6501,7 +6255,7 @@ describe('versioned drafts (POD-2045)', () => {
 
   it('replays the versioned document to a freshly connected client', async () => {
     const { reg } = await plainReg()
-    const { sessionId } = await reg.modules.sessions.createSession({
+    const { sessionId } = await reg.live.sessions.createSession({
       agentKind: 'shell',
       cwd: '/p',
     })
@@ -6533,7 +6287,7 @@ describe('versioned drafts (POD-2045)', () => {
     vi.useFakeTimers()
     try {
       const { reg, store } = await plainReg()
-      const { sessionId } = await reg.modules.sessions.createSession({
+      const { sessionId } = await reg.live.sessions.createSession({
         agentKind: 'shell',
         cwd: '/p',
       })
@@ -6555,44 +6309,6 @@ describe('versioned drafts (POD-2045)', () => {
     }
   })
 
-  // The upgrade's other direction: a draft written by the PREVIOUS build has the
-  // text column and nothing else. It must come back as a document, or text that
-  // was on screen before the upgrade is gone after it.
-  it('adopts a pre-upgrade draft row as a versioned document', async () => {
-    const dir = trackTmp('podium-draft-migrate-')
-    const dbPath = join(dir, 'podium.db')
-    const store = await openTestStore(dbPath)
-    const reg = await SessionRegistry.create(store, undefined, { instanceId: 'default' })
-    await attachHostDaemon(reg)
-    const { sessionId } = await reg.modules.sessions.createSession({
-      agentKind: 'shell',
-      cwd: '/p',
-    })
-    await runStarted(reg, sessionId)
-    // Exactly what the old build persisted: text and updated_at, no rev, no
-    // origin, no history.
-    await seedRows(
-      store,
-      async () => await store.sessions.setDraft(sessionId, 'written before the upgrade'),
-    )
-    await reg.dispose()
-    await store.close()
-
-    const store2 = await openTestStore(dbPath)
-    const reg2 = await SessionRegistry.create(store2, undefined, { instanceId: 'default' })
-    const c: ServerMessage[] = []
-    await attachCurrent(reg2, (m) => c.push(m))
-
-    await expect
-      .poll(() => c.find((m) => m.type === 'sessionDraftChanged'))
-      .toMatchObject({
-        sessionId,
-        text: 'written before the upgrade',
-      })
-    await reg2.dispose()
-    await store2.close()
-  })
-
   /**
    * THE ROW MUST NOT FALL ARBITRARILY FAR BEHIND THE REVS ALREADY BROADCAST
    * (POD-1204).
@@ -6609,7 +6325,7 @@ describe('versioned drafts (POD-2045)', () => {
       vi.useFakeTimers()
       try {
         const { reg, store } = await plainReg()
-        const { sessionId } = await reg.modules.sessions.createSession({
+        const { sessionId } = await reg.live.sessions.createSession({
           agentKind: 'shell',
           cwd: '/p',
         })
@@ -6653,7 +6369,7 @@ describe('versioned drafts (POD-2045)', () => {
       vi.useFakeTimers()
       try {
         const { reg, store } = await plainReg()
-        const { sessionId } = await reg.modules.sessions.createSession({
+        const { sessionId } = await reg.live.sessions.createSession({
           agentKind: 'shell',
           cwd: '/p',
         })
@@ -6702,7 +6418,7 @@ describe('SessionRegistry read state (#124)', () => {
     const store = await openTestStore(':memory:', TEST_MACHINE)
     const reg = await SessionRegistry.create(store, undefined, { instanceId: 'default' })
     await attachHostDaemon(reg, () => {})
-    const { sessionId } = await reg.modules.sessions.createSession({
+    const { sessionId } = await reg.live.sessions.createSession({
       agentKind: 'claude-code',
       cwd: '/p',
     })
@@ -6713,8 +6429,8 @@ describe('SessionRegistry read state (#124)', () => {
     expect(before?.readAt).toBeNull()
     expect(before?.unread).toBe(true)
 
-    await reg.modules.sessions.markSessionRead(
-      reg.modules.sessions.serverWriter,
+    await reg.live.sessions.markSessionRead(
+      reg.live.sessions.serverWriter,
       firstAdminMemberId(),
       sessionId,
     )
@@ -6732,7 +6448,7 @@ describe('SessionRegistry read state (#124)', () => {
   it('markSessionRead broadcasts the personal cursor', async () => {
     const reg = await SessionRegistry.create(undefined, undefined, { instanceId: 'default' })
     await attachHostDaemon(reg, () => {})
-    const { sessionId } = await reg.modules.sessions.createSession({
+    const { sessionId } = await reg.live.sessions.createSession({
       agentKind: 'claude-code',
       cwd: '/p',
     })
@@ -6742,12 +6458,12 @@ describe('SessionRegistry read state (#124)', () => {
     await attachCurrent(reg, c.send)
     c.sent.length = 0
 
-    await reg.modules.sessions.markSessionRead(
-      reg.modules.sessions.serverWriter,
+    await reg.live.sessions.markSessionRead(
+      reg.live.sessions.serverWriter,
       firstAdminMemberId(),
       sessionId,
     )
-    await reg.modules.sessions.flushBroadcasts()
+    await reg.live.sessions.flushBroadcasts()
 
     await expect
       .poll(() => feedValues(c.sent, 'sessionUserState'))
@@ -6765,14 +6481,14 @@ describe('SessionRegistry read state (#124)', () => {
     const store = await openTestStore(':memory:', TEST_MACHINE)
     const reg = await SessionRegistry.create(store, undefined, { instanceId: 'default' })
     await attachHostDaemon(reg, () => {})
-    const { sessionId } = await reg.modules.sessions.createSession({
+    const { sessionId } = await reg.live.sessions.createSession({
       agentKind: 'claude-code',
       cwd: '/p',
     })
     await runStarted(reg, sessionId)
     await reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, bind(sessionId))
-    await reg.modules.sessions.markSessionRead(
-      reg.modules.sessions.serverWriter,
+    await reg.live.sessions.markSessionRead(
+      reg.live.sessions.serverWriter,
       firstAdminMemberId(),
       sessionId,
     )
@@ -6781,12 +6497,12 @@ describe('SessionRegistry read state (#124)', () => {
     const c = sink()
     await attachCurrent(reg, c.send)
     c.sent.length = 0
-    await reg.modules.sessions.markSessionUnread(
-      reg.modules.sessions.serverWriter,
+    await reg.live.sessions.markSessionUnread(
+      reg.live.sessions.serverWriter,
       firstAdminMemberId(),
       sessionId,
     )
-    await reg.modules.sessions.flushBroadcasts()
+    await reg.live.sessions.flushBroadcasts()
 
     const after = (await clientSessionViews(reg))[0]
     expect(after?.readAt).toBeNull()
@@ -6819,14 +6535,14 @@ describe('SessionRegistry snooze', () => {
   it('set/list/clear round-trips and shows on the session meta', async () => {
     const reg = await SessionRegistry.create(undefined, undefined, { instanceId: 'default' })
     await attachHostDaemon(reg, () => {})
-    const { sessionId } = await reg.modules.sessions.createSession({
+    const { sessionId } = await reg.live.sessions.createSession({
       agentKind: 'claude-code',
       cwd: '/p',
     })
     await runStarted(reg, sessionId)
     await reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, bind(sessionId))
 
-    await reg.modules.sessions.setSnooze(reg.modules.sessions.serverWriter, {
+    await reg.live.sessions.setSnooze(reg.live.sessions.serverWriter, {
       userId: firstAdminMemberId(),
       sessionId,
       until: null,
@@ -6836,8 +6552,8 @@ describe('SessionRegistry snooze', () => {
     })
     expect((await clientSessionViews(reg))[0]?.snoozedUntil).toBeNull()
 
-    await reg.modules.sessions.clearSnooze(
-      reg.modules.sessions.serverWriter,
+    await reg.live.sessions.clearSnooze(
+      reg.live.sessions.serverWriter,
       firstAdminMemberId(),
       sessionId,
     )
@@ -6848,20 +6564,20 @@ describe('SessionRegistry snooze', () => {
   it('a submitted prompt (sendText) clears the snooze', async () => {
     const reg = await SessionRegistry.create(undefined, undefined, { instanceId: 'default' })
     await attachHostDaemon(reg, () => {})
-    const { sessionId } = await reg.modules.sessions.createSession({
+    const { sessionId } = await reg.live.sessions.createSession({
       agentKind: 'claude-code',
       cwd: '/p',
     })
     await runStarted(reg, sessionId)
     await reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, bind(sessionId))
-    await reg.modules.sessions.setSnooze(reg.modules.sessions.serverWriter, {
+    await reg.live.sessions.setSnooze(reg.live.sessions.serverWriter, {
       userId: firstAdminMemberId(),
       sessionId,
       until: null,
     })
 
-    await reg.modules.sessions.sendText({
-      writer: reg.modules.sessions.serverWriter,
+    await reg.live.sessions.sendText({
+      writer: reg.live.sessions.serverWriter,
       sessionId,
       text: 'hi',
     })
@@ -6871,7 +6587,7 @@ describe('SessionRegistry snooze', () => {
   it('leaving the attention phase clears it; staying in attention keeps it', async () => {
     const reg = await SessionRegistry.create(undefined, undefined, { instanceId: 'default' })
     await attachHostDaemon(reg, () => {})
-    const { sessionId } = await reg.modules.sessions.createSession({
+    const { sessionId } = await reg.live.sessions.createSession({
       agentKind: 'claude-code',
       cwd: '/p',
     })
@@ -6883,7 +6599,7 @@ describe('SessionRegistry snooze', () => {
       'sessionAgentState',
       agentState(sessionId, 'needs_user', { need: { kind: 'question' } }),
     )
-    await reg.modules.sessions.setSnooze(reg.modules.sessions.serverWriter, {
+    await reg.live.sessions.setSnooze(reg.live.sessions.serverWriter, {
       userId: firstAdminMemberId(),
       sessionId,
       until: null,
@@ -6915,7 +6631,7 @@ describe('SessionRegistry snooze', () => {
     await seedRows(
       store,
       async () =>
-        await store.sessions.upsertSession(fixtureWriteScope(), {
+        await seedSessionRow(store, fixtureWriteScope(), {
           id: asSessionId('s1'),
           ownerUserId: firstAdminMemberId(),
           agentKind: 'claude-code',
@@ -6932,8 +6648,6 @@ describe('SessionRegistry snooze', () => {
           durableLabel: 'd',
           createdAt: '2026-06-19T00:00:00.000Z',
           lastActiveAt: '2026-06-19T00:00:00.000Z',
-          lastOutputAt: null,
-          lastInputAt: null,
           lastResumedAt: null,
           archived: false,
           workState: null,
@@ -6957,7 +6671,7 @@ describe('SessionRegistry boot over model rows at feed head 0', () => {
     await seedRows(
       store,
       async () =>
-        await store.sessions.upsertSession(fixtureWriteScope(), {
+        await seedSessionRow(store, fixtureWriteScope(), {
           id: asSessionId('s1'),
           ownerUserId: firstAdminMemberId(),
           agentKind: 'claude-code',
@@ -6974,8 +6688,6 @@ describe('SessionRegistry boot over model rows at feed head 0', () => {
           durableLabel: 'd',
           createdAt: '2026-06-19T00:00:00.000Z',
           lastActiveAt: '2026-06-19T00:00:00.000Z',
-          lastOutputAt: null,
-          lastInputAt: null,
           lastResumedAt: null,
           archived: false,
           workState: null,
@@ -7009,15 +6721,16 @@ describe('SessionRegistry — auto-continue', () => {
   // system:auto-continue (POD-4846) typed in the short frame (POD-4868), and
   // like every agent send a durable row (POD-4795).
   const continueInput = expect.objectContaining({
-    type: 'runtimeDurableSendRequest',
+    type: 'machineCommand',
+    kind: 'session.deliver',
     delivery: 'when-ready',
     text: CONTINUE_IN_SHORT_FRAME,
     origin: 'auto_continue',
   })
 
   async function enableAutoContinue(reg: SessionRegistry) {
-    const s = await reg.modules.settings.getSettings()
-    await reg.modules.settings.setSettingsFor(firstAdminMemberId(), {
+    const s = await reg.services.settings.getSettings()
+    await reg.services.settings.setSettingsFor(firstAdminMemberId(), {
       ...s,
       autoContinue: { enabled: true, promptDismissed: false },
     })
@@ -7027,7 +6740,7 @@ describe('SessionRegistry — auto-continue', () => {
   // does anything — `bind` only marks an already-registered session live, it does not
   // create the row. continueSession's status gate then accepts the live session.
   async function liveSession(reg: SessionRegistry): Promise<string> {
-    const { sessionId } = await reg.modules.sessions.createSession({
+    const { sessionId } = await reg.live.sessions.createSession({
       agentKind: 'claude-code',
       cwd: '/proj',
     })
@@ -7046,8 +6759,8 @@ describe('SessionRegistry — auto-continue', () => {
       state: erroredState,
     })
     expect(daemon).not.toContainEqual(continueInput)
-    await reg.modules.settings.setSettingsFor(firstAdminMemberId(), {
-      ...(await reg.modules.settings.getSettings()),
+    await reg.services.settings.setSettingsFor(firstAdminMemberId(), {
+      ...(await reg.services.settings.getSettings()),
       autoContinue: { enabled: false, promptDismissed: false },
     })
   })
@@ -7064,8 +6777,8 @@ describe('SessionRegistry — auto-continue', () => {
     })
     await expect.poll(() => daemon).toContainEqual(continueInput)
     // Cancel the live loop so no real backoff timer dangles past the test.
-    await reg.modules.settings.setSettingsFor(firstAdminMemberId(), {
-      ...(await reg.modules.settings.getSettings()),
+    await reg.services.settings.setSettingsFor(firstAdminMemberId(), {
+      ...(await reg.services.settings.getSettings()),
       autoContinue: { enabled: false, promptDismissed: false },
     })
   })
@@ -7082,8 +6795,8 @@ describe('SessionRegistry — auto-continue', () => {
     expect(daemon).not.toContainEqual(continueInput) // off → silent so far
     await enableAutoContinue(reg)
     await expect.poll(() => daemon).toContainEqual(continueInput) // flipping on arms the errored session
-    await reg.modules.settings.setSettingsFor(firstAdminMemberId(), {
-      ...(await reg.modules.settings.getSettings()),
+    await reg.services.settings.setSettingsFor(firstAdminMemberId(), {
+      ...(await reg.services.settings.getSettings()),
       autoContinue: { enabled: false, promptDismissed: false },
     })
   })
@@ -7100,7 +6813,7 @@ describe('output-relay priority + frame batch', () => {
     const reg = await SessionRegistry.create(undefined, undefined, { instanceId: 'default' })
     const daemon: ControlMessage[] = []
     await attachHostDaemon(reg, (m) => daemon.push(m))
-    const { sessionId } = await reg.modules.sessions.createSession({
+    const { sessionId } = await reg.live.sessions.createSession({
       agentKind: 'claude-code',
       cwd: '/w',
     })
@@ -7128,7 +6841,7 @@ describe('output-relay priority + frame batch', () => {
     const reg = await SessionRegistry.create(undefined, undefined, { instanceId: 'default' })
     const daemon: ControlMessage[] = []
     await attachHostDaemon(reg, (message) => daemon.push(message))
-    const { sessionId } = await reg.modules.sessions.createSession({
+    const { sessionId } = await reg.live.sessions.createSession({
       agentKind: 'claude-code',
       cwd: '/w',
     })
@@ -7149,7 +6862,7 @@ describe('output-relay priority + frame batch', () => {
       focused: sessionId,
       modes: { [sessionId]: 'chat' },
     })
-    const client = (reg as any).modules.sessions.clients.get(id)
+    const client = (reg as any).live.sessions.clients.get(id)
     expect(client.viewModes).toEqual({ [sessionId]: 'chat' })
     expect(priorities(daemon)).toContainEqual({
       type: 'sessionPriority',
@@ -7163,7 +6876,7 @@ describe('output-relay priority + frame batch', () => {
   it('defaults viewModes to {} when a viewState omits modes (backward compatible)', async () => {
     const reg = await SessionRegistry.create(undefined, undefined, { instanceId: 'default' })
     await attachHostDaemon(reg, () => {})
-    const { sessionId } = await reg.modules.sessions.createSession({
+    const { sessionId } = await reg.live.sessions.createSession({
       agentKind: 'claude-code',
       cwd: '/w',
     })
@@ -7183,7 +6896,7 @@ describe('output-relay priority + frame batch', () => {
       visible: [sessionId],
       focused: sessionId,
     })
-    const client = (reg as any).modules.sessions.clients.get(id)
+    const client = (reg as any).live.sessions.clients.get(id)
     expect(client.viewModes).toEqual({})
   })
 
@@ -7192,7 +6905,7 @@ describe('output-relay priority + frame batch', () => {
     await attachHostDaemon(reg, () => {})
     const c = sink()
     const id = attachTestClient(reg.clientGateway, c.send)
-    expect((reg as any).modules.sessions.clients.get(id).viewModes).toEqual({})
+    expect((reg as any).live.sessions.clients.get(id).viewModes).toEqual({})
   })
 
   it('computes per-session priority across ALL sessions (clients iterable is materialized, not exhausted)', async () => {
@@ -7202,10 +6915,13 @@ describe('output-relay priority + frame batch', () => {
     // Two sessions: the second would wrongly read as tier 3 if the clients iterator
     // were single-use (it exhausts after the first session) — the array-materialize
     // guard is what keeps this correct.
-    const s1 = (await reg.modules.sessions.createSession({ agentKind: 'claude-code', cwd: '/a' }))
+    const s1 = (await reg.live.sessions.createSession({ agentKind: 'claude-code', cwd: '/a' }))
       .sessionId
-    const s2 = (await reg.modules.sessions.createSession({ agentKind: 'claude-code', cwd: '/b' }))
+    const s2 = (await reg.live.sessions.createSession({ agentKind: 'claude-code', cwd: '/b' }))
       .sessionId
+    // Resident from the hand-over of their runs (POD-8068).
+    await runStarted(reg, s1)
+    await runStarted(reg, s2)
     const c = sink()
     const id = attachTestClient(reg.clientGateway, c.send)
     daemon.length = 0
@@ -7236,7 +6952,7 @@ describe('output-relay priority + frame batch', () => {
     const reg = await SessionRegistry.create(undefined, undefined, { instanceId: 'default' })
     const daemon: ControlMessage[] = []
     await attachHostDaemon(reg, (m) => daemon.push(m))
-    const { sessionId } = await reg.modules.sessions.createSession({
+    const { sessionId } = await reg.live.sessions.createSession({
       agentKind: 'claude-code',
       cwd: '/w',
     })
@@ -7262,7 +6978,7 @@ describe('output-relay priority + frame batch', () => {
   it('a fresh daemon (re)connect gets the current priority of every live session', async () => {
     const reg = await SessionRegistry.create(undefined, undefined, { instanceId: 'default' })
     await attachHostDaemon(reg, () => {})
-    const { sessionId } = await reg.modules.sessions.createSession({
+    const { sessionId } = await reg.live.sessions.createSession({
       agentKind: 'claude-code',
       cwd: '/w',
     })
@@ -7292,7 +7008,7 @@ describe('output-relay priority + frame batch', () => {
     const reg = await SessionRegistry.create(undefined, undefined, { instanceId: 'default' })
     const daemon: ControlMessage[] = []
     await attachHostDaemon(reg, (m) => daemon.push(m))
-    const { sessionId } = await reg.modules.sessions.createSession({
+    const { sessionId } = await reg.live.sessions.createSession({
       agentKind: 'claude-code',
       cwd: '/w',
     })
@@ -7335,7 +7051,7 @@ describe('output-relay priority + frame batch', () => {
     const reg = await SessionRegistry.create(undefined, undefined, { instanceId: 'default' })
     const daemon: ControlMessage[] = []
     await attachHostDaemon(reg, (m) => daemon.push(m))
-    const { sessionId } = await reg.modules.sessions.createSession({
+    const { sessionId } = await reg.live.sessions.createSession({
       agentKind: 'claude-code',
       cwd: '/w',
     })
@@ -7362,11 +7078,14 @@ describe('output-relay priority + frame batch', () => {
     const reg = await SessionRegistry.create(undefined, undefined, { instanceId: 'default' })
     await attachHostDaemon(reg, () => {})
     const watchedSession = (
-      await reg.modules.sessions.createSession({ agentKind: 'claude-code', cwd: '/a' })
+      await reg.live.sessions.createSession({ agentKind: 'claude-code', cwd: '/a' })
     ).sessionId
     const unwatchedSession = (
-      await reg.modules.sessions.createSession({ agentKind: 'claude-code', cwd: '/b' })
+      await reg.live.sessions.createSession({ agentKind: 'claude-code', cwd: '/b' })
     ).sessionId
+    // Resident from the hand-over of their runs (POD-8068).
+    await runStarted(reg, watchedSession)
+    await runStarted(reg, unwatchedSession)
     await reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, bind(watchedSession))
     const id = attachTestClient(reg.clientGateway, sink().send)
     await reg.clientGateway.routeClientFrame(id, { type: 'attach', sessionId: watchedSession })
@@ -7384,7 +7103,7 @@ describe('output-relay priority + frame batch', () => {
   it('agentFrameBatch stays coalesced through the client broadcast', async () => {
     const reg = await SessionRegistry.create(undefined, undefined, { instanceId: 'default' })
     await attachHostDaemon(reg, () => {})
-    const { sessionId } = await reg.modules.sessions.createSession({
+    const { sessionId } = await reg.live.sessions.createSession({
       agentKind: 'claude-code',
       cwd: '/w',
     })
@@ -7409,38 +7128,9 @@ describe('output-relay priority + frame batch', () => {
   })
 })
 
-describe('listDir routing', () => {
-  it('routes listDir to the worktree machine and resolves entries', async () => {
-    const reg = await SessionRegistry.create(undefined, undefined, { instanceId: 'default' })
-    const daemon: ControlMessage[] = []
-    await attachHostDaemon(reg, (m) => daemon.push(m))
-    await reg.sessionStore.repos.addRepo('/w', reg.sessionStore.hostMachine!.id)
-
-    const p = reg.modules.rpc.listDir({
-      machineId: reg.sessionStore.hostMachine!.id,
-      root: '/w',
-      path: '/w',
-    })
-    await expect.poll(() => daemon.some((m) => m.type === 'dirListRequest')).toBe(true)
-    const req = daemon.find((m) => m.type === 'dirListRequest') as
-      | { requestId: string; path: string }
-      | undefined
-    expect(req).toBeDefined()
-    if (!req) throw new Error('dirListRequest not sent')
-
-    await reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, {
-      type: 'dirListResult',
-      requestId: req.requestId,
-      ok: true,
-      path: req.path,
-      entries: [{ name: 'src', isDir: true }],
-    })
-
-    const r = await p
-    expect(r.ok).toBe(true)
-    expect(r.entries).toEqual([{ name: 'src', isDir: true }])
-  })
-
+// A folder listing is the `file.list` machine query (POD-8024); the snapshot walk asks it too
+// (POD-8079), so every root-addressed read here is a machine query.
+describe('root-addressed file reads', () => {
   // POD-7501: the daemon realpaths the root and this repository, so a root that is a
   // symlink inside the repository (text match) still cannot leave it on disk.
   it('hands every root-addressed file request the registered repository it matched', async () => {
@@ -7451,15 +7141,25 @@ describe('listDir routing', () => {
     await reg.sessionStore.repos.addRepo('/w', machineId)
     await reg.sessionStore.repos.addRepo('/w/nested', machineId)
     const root = '/w/nested/escape'
-    void reg.modules.rpc.listDir({ machineId, root })
-    void reg.modules.rpc.readFile({ machineId, root, path: `${root}/a` })
-    void reg.modules.rpc.readAsset({ machineId, root, path: 'a.png' })
-    void reg.modules.rpc.writeFile({ machineId, root, path: `${root}/a`, content: 'x' })
-    const types = ['dirListRequest', 'fileReadRequest', 'fileAssetRequest', 'fileWriteRequest']
-    await expect.poll(() => types.every((type) => daemon.some((m) => m.type === type))).toBe(true)
-    for (const type of types) {
-      const frame = daemon.find((m) => m.type === type) as { repoRoot?: string } | undefined
-      expect(frame?.repoRoot, type).toBe('/w/nested')
+    void reg.live.machineQueries
+      .ask(MACHINE_QUERY_KINDS.fileList, machineId, { root, path: root })
+      .catch(() => {})
+    void reg.live.machineQueries
+      .ask(MACHINE_QUERY_KINDS.fileAsset, machineId, {
+        root,
+        path: `${root}/a.png`,
+        offset: 0,
+        length: 1,
+      })
+      .catch(() => {})
+    // A save names its repository in its `file.write` command's body (write-command.test.ts).
+    const asked = (kind: string) =>
+      daemon.find((m) => m.type === 'machineQuery' && m.kind === kind) as
+        | Extract<ControlMessage, { type: 'machineQuery' }>
+        | undefined
+    await expect.poll(() => !!asked('file.list') && !!asked('file.asset')).toBe(true)
+    for (const kind of ['file.list', 'file.asset']) {
+      expect((asked(kind)?.request as { repoRoot?: string }).repoRoot, kind).toBe('/w/nested')
     }
   })
 
@@ -7471,24 +7171,18 @@ describe('listDir routing', () => {
     await reg.sessionStore.repos.addRepo('/w', machineId)
     const root = '/elsewhere'
     const refusal = 'root is not a known repository path'
-    expect(await reg.modules.rpc.listDir({ machineId, root })).toMatchObject({
-      ok: false,
-      error: refusal,
-    })
-    expect(await reg.modules.rpc.readFile({ machineId, root, path: `${root}/a` })).toMatchObject({
-      ok: false,
-      error: refusal,
-    })
-    expect(await reg.modules.rpc.readAsset({ machineId, root, path: `${root}/a` })).toMatchObject({
-      ok: false,
-      error: refusal,
-    })
-    expect(
-      await reg.modules.rpc.writeFile({ machineId, root, path: `${root}/a`, content: 'x' }),
-    ).toMatchObject({ ok: false, error: refusal })
-    expect(daemon.filter((m) => m.type.startsWith('file') || m.type === 'dirListRequest')).toEqual(
-      [],
-    )
+    await expect(
+      reg.live.machineQueries.ask(MACHINE_QUERY_KINDS.fileList, machineId, { root, path: root }),
+    ).rejects.toMatchObject({ reason: 'forbidden', message: refusal })
+    await expect(
+      reg.live.machineQueries.ask(MACHINE_QUERY_KINDS.fileAsset, machineId, {
+        root,
+        path: `${root}/a`,
+        offset: 0,
+        length: 1,
+      }),
+    ).rejects.toMatchObject({ reason: 'forbidden', message: refusal })
+    expect(daemon.filter((m) => m.type.startsWith('file') || m.type === 'machineQuery')).toEqual([])
   })
 
   // POD-7503: the git panel and file search name a folder by the caller's text too.
@@ -7498,15 +7192,43 @@ describe('listDir routing', () => {
     await attachHostDaemon(reg, (m) => daemon.push(m))
     const machineId = reg.sessionStore.hostMachine!.id
     await reg.sessionStore.repos.addRepo('/w', machineId)
-    void reg.modules.rpc.rootRepoOp('lsFiles', '/w/escape', undefined, machineId)
-    void reg.modules.rpc.repoOp('statusProbe', '/worktrees/elsewhere', undefined, machineId)
-    await expect.poll(() => daemon.filter((m) => m.type === 'repoOpRequest').length).toBe(2)
-    const ops = daemon.filter((m) => m.type === 'repoOpRequest')
+    void reg.live.machineQueries
+      .ask(
+        MACHINE_QUERY_KINDS.gitRead,
+        machineId,
+        { op: 'lsFiles', cwd: '/w/escape' },
+        { member: firstAdminMemberId() },
+      )
+      .catch(() => {})
+    void reg.live.machineQueries
+      .ask(MACHINE_QUERY_KINDS.gitRead, machineId, {
+        op: 'statusProbe',
+        cwd: '/worktrees/elsewhere',
+      })
+      .catch(() => {})
+    await expect
+      .poll(() => daemon.filter((m) => m.type === 'machineQuery' && m.kind === 'git.read').length)
+      .toBe(2)
+    const ops = daemon
+      .filter((m) => m.type === 'machineQuery' && m.kind === 'git.read')
+      .map(
+        (m) =>
+          (m as Extract<ControlMessage, { type: 'machineQuery' }>).request as {
+            op: string
+            cwd: string
+            repoRoot?: string
+          },
+      )
     expect(ops.find((m) => m.op === 'lsFiles')).toMatchObject({ cwd: '/w/escape', repoRoot: '/w' })
     expect(ops.find((m) => m.op === 'statusProbe')).not.toHaveProperty('repoRoot')
-    expect(await reg.modules.rpc.rootRepoOp('lsFiles', '/elsewhere', undefined, machineId)).toEqual(
-      { ok: false, output: 'root is not a known repository path' },
-    )
+    await expect(
+      reg.live.machineQueries.ask(
+        MACHINE_QUERY_KINDS.gitRead,
+        machineId,
+        { op: 'lsFiles', cwd: '/elsewhere' },
+        { member: firstAdminMemberId() },
+      ),
+    ).rejects.toMatchObject({ reason: 'forbidden' })
   })
 
   // An older daemon drops `repoRoot` unseen and would follow the link, so nothing
@@ -7518,28 +7240,25 @@ describe('listDir routing', () => {
     const machineId = reg.sessionStore.hostMachine!.id
     await reg.sessionStore.repos.addRepo('/w', machineId)
     const root = '/w'
-    const error = REPO_ROOT_UNCHECKED
-    const rpc = reg.modules.rpc
-    expect(await rpc.listDir({ machineId, root })).toMatchObject({ ok: false, error })
-    expect(await rpc.readFile({ machineId, root, path: '/w/a' })).toMatchObject({
-      ok: false,
-      error,
-    })
-    expect(await rpc.readAsset({ machineId, root, path: 'a.png' })).toMatchObject({
-      ok: false,
-      error,
-    })
-    expect(await rpc.writeFile({ machineId, root, path: '/w/a', content: 'x' })).toMatchObject({
-      ok: false,
-      error,
-    })
-    expect(await rpc.rootRepoOp('logPanel', root, undefined, machineId)).toEqual({
-      ok: false,
-      output: error,
-    })
+    await expect(
+      reg.live.machineQueries.ask(MACHINE_QUERY_KINDS.fileList, machineId, { root, path: root }),
+    ).rejects.toMatchObject({ reason: 'machine-too-old' })
+    await expect(
+      reg.live.machineQueries.ask(MACHINE_QUERY_KINDS.fileAsset, machineId, {
+        root,
+        path: '/w/a.png',
+        offset: 0,
+        length: 1,
+      }),
+    ).rejects.toMatchObject({ reason: 'machine-too-old' })
+    await expect(
+      reg.live.machineQueries.ask(MACHINE_QUERY_KINDS.gitRead, machineId, {
+        op: 'logPanel',
+        cwd: root,
+      }),
+    ).rejects.toMatchObject({ reason: 'machine-too-old' })
     expect(daemon.filter((m) => 'repoRoot' in m)).toEqual([])
-    void rpc.repoOp('statusProbe', root, undefined, machineId)
-    await expect.poll(() => daemon.some((m) => m.type === 'repoOpRequest')).toBe(true)
+    expect(daemon.some((m) => m.type === 'machineQuery')).toBe(false)
   })
 
   it('never parks a root-addressed request for whichever daemon attaches next', async () => {
@@ -7547,14 +7266,18 @@ describe('listDir routing', () => {
     await assignHostMachine(reg.sessionStore)
     const machineId = reg.sessionStore.hostMachine!.id
     await reg.sessionStore.repos.addRepo('/w', machineId)
-    expect(await reg.modules.rpc.listDir({ machineId, root: '/w' })).toMatchObject({
-      ok: false,
-      error: expect.stringMatching(/no daemon is connected/),
-    })
-    expect(await reg.modules.rpc.rootRepoOp('lsFiles', '/w', undefined, machineId)).toMatchObject({
-      ok: false,
-      output: expect.stringMatching(/no daemon is connected/),
-    })
+    await expect(
+      reg.live.machineQueries.ask(MACHINE_QUERY_KINDS.fileList, machineId, {
+        root: '/w',
+        path: '/w',
+      }),
+    ).rejects.toMatchObject({ reason: 'machine-offline' })
+    await expect(
+      reg.live.machineQueries.ask(MACHINE_QUERY_KINDS.gitRead, machineId, {
+        op: 'lsFiles',
+        cwd: '/w',
+      }),
+    ).rejects.toMatchObject({ reason: 'machine-offline' })
     const daemon: ControlMessage[] = []
     await attachHostDaemon(reg, (m) => daemon.push(m), { caps: [CAP_SESSION_ACCESS] })
     expect(daemon.filter((m) => 'repoRoot' in m)).toEqual([])
@@ -7564,32 +7287,24 @@ describe('listDir routing', () => {
 /**
  * THE DURABLE SEND, AS THE DAEMON SEES IT.
  *
- * A queued row leaves the server as ONE `runtimeDurableSendRequest` keyed by
- * the queue row (`rowId` = `turnId` = the row id, 99ef2c33b "Daemon-owned
- * inbox delivery"), handed on asynchronously by the drain's contract branch
- * (`void forwardContractRows`, 358ad0ffb/81460a99b POD-4427/POD-4279). The
- * server never types an agent send and never waits on the agent (cfb9924a7
- * POD-4661): readiness is the daemon's delivery queue. Custody is the
- * `runtimeSendResult`; only the driver's `delivery` runtime event settles the
- * durable row (4bd403fed).
+ * A queued row leaves the server as ONE `session.deliver` machine command keyed
+ * by the queue row (the row id is the turn id, 99ef2c33b "Daemon-owned inbox
+ * delivery"; POD-8062), its text a command file the daemon reads (each test
+ * daemon here reads it as the command arrives: `withDeliveredText`). One
+ * delivery per session is open at a time. The server never types an agent send
+ * and never waits on the agent (cfb9924a7 POD-4661): readiness is the daemon's
+ * delivery queue. Custody is the delivery's end; only the driver's `delivery`
+ * runtime event settles the durable row (4bd403fed).
  */
-type DurableSendRequest = Extract<ControlMessage, { type: 'runtimeDurableSendRequest' }>
+type DurableSendRequest = DeliveredFrame
 const durableSends = (daemon: ControlMessage[], sessionId: SessionId): DurableSendRequest[] =>
-  daemon.filter(
-    (message): message is DurableSendRequest =>
-      message.type === 'runtimeDurableSendRequest' && message.sessionId === sessionId,
-  )
+  deliveredFrames(daemon, sessionId)
 const durableSendsWith = (daemon: ControlMessage[], needle: string): DurableSendRequest[] =>
-  daemon.filter(
-    (message): message is DurableSendRequest =>
-      message.type === 'runtimeDurableSendRequest' && message.text.includes(needle),
-  )
+  deliveredFrames(daemon).filter((send) => send.text.includes(needle))
 /**
  * One durable row handed on: exactly one fresh write, and anything after it the
- * same row as a recovery. The queue insert changes the session record, and the
- * refresh of that record re-arms the drain (POD-7852). This fake daemon never
- * answers a forward, so that re-arm hands the row on again as a recovery, which
- * a real daemon answers by row id without typing it twice.
+ * same row as a recovery (after a fresh bind, POD-8062), which a real daemon
+ * answers by row id without typing it twice.
  */
 const handedOnOnce = (sends: DurableSendRequest[], sessionId: SessionId): void => {
   const fresh = sends.filter((request) => !request.deliveryRecovery)
@@ -7652,7 +7367,7 @@ describe('runtime queue abandonment composition [POD-2202]', () => {
     try {
       const daemon: ControlMessage[] = []
       await attachHostDaemon(registry, (message) => daemon.push(message))
-      const { sessionId } = await registry.modules.sessions.createSession({
+      const { sessionId } = await registry.live.sessions.createSession({
         agentKind: 'claude-code',
         cwd: '/repo',
       })
@@ -7661,8 +7376,8 @@ describe('runtime queue abandonment composition [POD-2202]', () => {
         ...bind(sessionId),
       })
 
-      const sent = await registry.modules.messages.send(
-        registry.modules.sessions.serverWriter,
+      const sent = await registry.services.messages.send(
+        registry.live.sessions.serverWriter,
         {
           kind: 'system',
           name: 'test-mail',
@@ -7685,6 +7400,9 @@ describe('runtime queue abandonment composition [POD-2202]', () => {
         deliveryRecovery: false,
       })
       expect(request!.turnId).toBe(request!.rowId)
+      // The daemon's delivery queue takes the row (custody, not delivery).
+      await endDeliver(registry, registry.sessionStore.hostMachine!.id, request!)
+      await deliveriesSettled(registry, sessionId)
 
       await registry.gateway.routeDaemonFrame(registry.sessionStore.hostMachine!.id, {
         type: 'runtimeQueueDrainAbandoned',
@@ -7701,9 +7419,7 @@ describe('runtime queue abandonment composition [POD-2202]', () => {
       expect(await registry.sessionStore.messages.getMessage(sent.message.id)).toMatchObject({
         deliveryStatus: 'dispatched',
       })
-      expect(await registry.modules.sessions.hasQueuedMessage(sessionId, sent.message.id)).toBe(
-        true,
-      )
+      expect(await registry.live.sessions.hasQueuedMessage(sessionId, sent.message.id)).toBe(true)
 
       // The next owner receives the row again — as a recovery, never a fresh write.
       await registry.gateway.routeDaemonFrame(
@@ -7742,8 +7458,8 @@ describe('codex app-server first-prompt delivery [POD-2291]', () => {
     }) as const
 
   const sendFirstPrompt = async (registry: SessionRegistry, sessionId: SessionId) =>
-    await registry.modules.messages.send(
-      registry.modules.sessions.serverWriter,
+    await registry.services.messages.send(
+      registry.live.sessions.serverWriter,
       { kind: 'operator' },
       { to: { kind: 'session', id: sessionId }, body: 'first prompt', urgency: 'next-turn' },
     )
@@ -7753,7 +7469,7 @@ describe('codex app-server first-prompt delivery [POD-2291]', () => {
     try {
       const daemon: ControlMessage[] = []
       await attachHostDaemon(registry, (message) => daemon.push(message))
-      const { sessionId } = await registry.modules.sessions.createSession({
+      const { sessionId } = await registry.live.sessions.createSession({
         agentKind: 'codex',
         cwd: '/repo',
       })
@@ -7779,17 +7495,7 @@ describe('codex app-server first-prompt delivery [POD-2291]', () => {
 
       // Custody is not delivery: the row stays queued until the driver's
       // delivery event proves the turn landed.
-      await registry.gateway.routeDaemonFrame(registry.sessionStore.hostMachine!.id, {
-        type: 'runtimeSendResult',
-        requestId: request!.requestId,
-        sessionId,
-        receipt: {
-          outcome: 'queued',
-          position: 1,
-          deliveredAs: 'queue',
-          at: '2026-01-01T00:00:00.000Z',
-        },
-      })
+      await endDeliver(registry, registry.sessionStore.hostMachine!.id, request!)
       expect(await registry.sessionStore.messages.getMessage(sent.message.id)).toMatchObject({
         deliveryStatus: 'dispatched',
       })
@@ -7813,7 +7519,7 @@ describe('codex app-server first-prompt delivery [POD-2291]', () => {
     try {
       const daemon: ControlMessage[] = []
       await attachHostDaemon(registry, (message) => daemon.push(message))
-      const { sessionId } = await registry.modules.sessions.createSession({
+      const { sessionId } = await registry.live.sessions.createSession({
         agentKind: 'codex',
         cwd: '/repo',
       })
@@ -7825,10 +7531,9 @@ describe('codex app-server first-prompt delivery [POD-2291]', () => {
       )
       await vi.waitFor(() => expect(durableSends(daemon, sessionId)).toHaveLength(1))
       const [request] = durableSends(daemon, sessionId)
-      await registry.gateway.routeDaemonFrame(registry.sessionStore.hostMachine!.id, {
-        type: 'runtimeSendResult',
-        requestId: request!.requestId,
-        sessionId,
+      await endDeliver(registry, registry.sessionStore.hostMachine!.id, request!, {
+        state: 'failed',
+        reason: 'not_running',
         receipt: {
           outcome: 'refused',
           refusal: { reason: 'not_running', detail: 'the daemon dropped the handle' },
@@ -7843,142 +7548,8 @@ describe('codex app-server first-prompt delivery [POD-2291]', () => {
       expect(await registry.sessionStore.messages.getMessage(sent.message.id)).toMatchObject({
         deliveryStatus: 'dispatched',
       })
-      expect(await registry.modules.sessions.hasQueuedMessage(sessionId, sent.message.id)).toBe(
-        true,
-      )
+      expect(await registry.live.sessions.hasQueuedMessage(sessionId, sent.message.id)).toBe(true)
       expect(ptyInputsWith(daemon, 'first prompt')).toEqual([])
-    } finally {
-      await registry.dispose()
-    }
-  })
-})
-
-/**
- * POD-2792: the same vanish as POD-2291, reached through the STOP BUTTON.
- *
- * `sessions.interrupt` went down the terminal path on every session, so for a
- * server-family one the daemon logged `discarding input bytes for a bridgeless
- * contract session` and the call had already answered `{ ok: true }`. Measured
- * on the opencode and codex headless arms: the turn kept generating (35 and 66
- * preview frames arrived AFTER the stop) while the product said it had worked.
- *
- * THESE ARE WIRING PINS AND THAT IS THE POINT. `inbox.test.ts` proves the branch
- * chooses the contract; only a test that composes the real registry proves the
- * PORT BEHIND IT IS CONNECTED — and an unwired port was the entire defect. Every
- * layer of this existed and passed its own tests: the driver implements
- * `interrupt()`, the daemon has a handler for the frame, the gateway has a
- * method that sends it. Nothing called it.
- */
-describe('the stop button on a session with no terminal [POD-2792]', () => {
-  const codexBind = (sessionId: SessionId) =>
-    ({
-      ...bind(sessionId),
-      cmd: 'codex app-server (codex-app-server)',
-      agentKind: 'codex',
-      driverId: 'codex-app-server',
-    }) as const
-
-  const workingState = (sessionId: SessionId) =>
-    ({
-      sessionId,
-      state: {
-        phase: 'working',
-        since: '2026-01-01T00:00:00.000Z',
-        nativeSubagentCount: 0,
-      },
-    }) as const
-
-  /** The `session.interrupt` machine commands waiting for the host machine (POD-7675). */
-  const stopCommandsOf = async (registry: SessionRegistry, sessionId: SessionId) =>
-    (
-      await registry.sessionStore.machineCommands.waitingAbove(
-        registry.sessionStore.hostMachine!.id,
-        0,
-        64,
-      )
-    ).filter(
-      (row) =>
-        row.kind === 'session.interrupt' &&
-        (JSON.parse(row.bodyJson) as { sessionId?: string }).sessionId === sessionId,
-    )
-
-  it('makes the stop a machine command for the driver, and never types an abort key at a bridge that is not there', async () => {
-    const registry = await SessionRegistry.create(undefined, undefined, { instanceId: 'default' })
-    try {
-      const daemon: ControlMessage[] = []
-      await attachHostDaemon(registry, (message) => daemon.push(message))
-      const { sessionId } = await registry.modules.sessions.createSession({
-        agentKind: 'codex',
-        cwd: '/repo',
-      })
-      await runStarted(registry, sessionId)
-      await registry.gateway.routeDaemonFrame(
-        registry.sessionStore.hostMachine!.id,
-        codexBind(sessionId),
-      )
-      await reportToServer(
-        registry,
-        registry.sessionStore.hostMachine!.id,
-        'sessionAgentState',
-        workingState(sessionId),
-      )
-
-      // `requested`, not `stopped`: the command exists; the daemon judges, stops and waits, and
-      // reports the one result on the command (POD-7675).
-      await expect(registry.modules.sessions.interruptTurn({ sessionId })).resolves.toEqual({
-        ok: true,
-        requested: 'protocol',
-      })
-      const [command] = await stopCommandsOf(registry, sessionId)
-      expect(command).toMatchObject({
-        kind: 'session.interrupt',
-        partition: `session:${sessionId}`,
-      })
-      // NOT AN `input` FRAME. codex's abort key is Ctrl-C; typing it at a session
-      // with no bridge is what the daemon threw away, and what this side called
-      // a success. Nor the old request frame: stopping a turn is the command alone.
-      expect(daemon.filter((message) => message.type === 'input')).toEqual([])
-      expect(daemon.filter((message) => message.type === 'runtimeInterruptRequest')).toEqual([])
-    } finally {
-      await registry.dispose()
-    }
-  })
-
-  // POD-4666: the server's phase view is not the authority on whether a turn is
-  // running — only the daemon knows. A stop that arrives before the server has
-  // seen `working` (a lagging projection, or a turn the server never heard
-  // start) goes to the machine anyway, and the DAEMON's judgement is the result.
-  it('hands the stop to the machine even before the server has seen it working', async () => {
-    const registry = await SessionRegistry.create(undefined, undefined, { instanceId: 'default' })
-    try {
-      // Self-contained placement: the shared fixture registers no host machine
-      // with agent execution, so createSession would refuse to place.
-      await registry.sessionStore.machines.upsertMachine({
-        id: registry.sessionStore.hostMachine!.id,
-        name: 'Host',
-        hostname: 'test',
-        tokenHash: 'token',
-        ownerUserId: firstAdminMemberId(),
-        assignment: { server: true, agentExecution: true },
-      })
-      const daemon: ControlMessage[] = []
-      await attachHostDaemon(registry, (message) => daemon.push(message))
-      const { sessionId } = await registry.modules.sessions.createSession({
-        agentKind: 'codex',
-        cwd: '/repo',
-      })
-      await runStarted(registry, sessionId)
-      await registry.gateway.routeDaemonFrame(
-        registry.sessionStore.hostMachine!.id,
-        codexBind(sessionId),
-      )
-
-      await expect(registry.modules.sessions.interruptTurn({ sessionId })).resolves.toEqual({
-        ok: true,
-        requested: 'protocol',
-      })
-      expect(await stopCommandsOf(registry, sessionId)).toHaveLength(1)
-      expect(daemon.filter((message) => message.type === 'input')).toEqual([])
     } finally {
       await registry.dispose()
     }
@@ -8016,8 +7587,8 @@ describe('binds this build cannot classify fail toward keep-queued [POD-2327]', 
     }) as const
 
   const sendPrompt = async (registry: SessionRegistry, sessionId: SessionId) =>
-    await registry.modules.messages.send(
-      registry.modules.sessions.serverWriter,
+    await registry.services.messages.send(
+      registry.live.sessions.serverWriter,
       { kind: 'operator' },
       { to: { kind: 'session', id: sessionId }, body: 'skewed prompt', urgency: 'next-turn' },
     )
@@ -8027,7 +7598,7 @@ describe('binds this build cannot classify fail toward keep-queued [POD-2327]', 
     try {
       const daemon: ControlMessage[] = []
       await attachHostDaemon(registry, (message) => daemon.push(message))
-      const { sessionId } = await registry.modules.sessions.createSession({
+      const { sessionId } = await registry.live.sessions.createSession({
         agentKind: 'codex',
         cwd: '/repo',
       })
@@ -8061,7 +7632,7 @@ describe('binds this build cannot classify fail toward keep-queued [POD-2327]', 
     try {
       const daemon: ControlMessage[] = []
       await attachHostDaemon(registry, (message) => daemon.push(message))
-      const { sessionId } = await registry.modules.sessions.createSession({
+      const { sessionId } = await registry.live.sessions.createSession({
         agentKind: 'codex',
         cwd: '/repo',
       })
@@ -8073,10 +7644,9 @@ describe('binds this build cannot classify fail toward keep-queued [POD-2327]', 
       )
       await vi.waitFor(() => expect(durableSends(daemon, sessionId)).toHaveLength(1))
       const [request] = durableSends(daemon, sessionId)
-      await registry.gateway.routeDaemonFrame(registry.sessionStore.hostMachine!.id, {
-        type: 'runtimeSendResult',
-        requestId: request!.requestId,
-        sessionId,
+      await endDeliver(registry, registry.sessionStore.hostMachine!.id, request!, {
+        state: 'failed',
+        reason: 'not_running',
         receipt: {
           outcome: 'refused',
           refusal: { reason: 'not_running', detail: 'the daemon dropped the handle' },
@@ -8087,9 +7657,7 @@ describe('binds this build cannot classify fail toward keep-queued [POD-2327]', 
       expect(await registry.sessionStore.messages.getMessage(sent.message.id)).toMatchObject({
         deliveryStatus: 'dispatched',
       })
-      expect(await registry.modules.sessions.hasQueuedMessage(sessionId, sent.message.id)).toBe(
-        true,
-      )
+      expect(await registry.live.sessions.hasQueuedMessage(sessionId, sent.message.id)).toBe(true)
       expect(ptyInputsWith(daemon, 'skewed prompt')).toEqual([])
     } finally {
       await registry.dispose()
@@ -8107,7 +7675,7 @@ describe('binds this build cannot classify fail toward keep-queued [POD-2327]', 
     try {
       const daemon: ControlMessage[] = []
       await attachHostDaemon(registry, (message) => daemon.push(message))
-      const { sessionId } = await registry.modules.sessions.createSession({
+      const { sessionId } = await registry.live.sessions.createSession({
         agentKind: 'codex',
         cwd: '/repo',
       })
@@ -8146,7 +7714,7 @@ describe('binds this build cannot classify fail toward keep-queued [POD-2327]', 
     try {
       const daemon: ControlMessage[] = []
       await attachHostDaemon(reg, (m) => daemon.push(m))
-      const { sessionId } = await reg.modules.sessions.createSession({
+      const { sessionId } = await reg.live.sessions.createSession({
         agentKind: 'codex',
         cwd: '/w',
       })
@@ -8157,8 +7725,8 @@ describe('binds this build cannot classify fail toward keep-queued [POD-2327]', 
       )
 
       expect(
-        await reg.modules.sessions.sendText({
-          writer: reg.modules.sessions.serverWriter,
+        await reg.live.sessions.sendText({
+          writer: reg.live.sessions.serverWriter,
           sessionId,
           text: 'typed at a server session',
         }),
@@ -8177,7 +7745,7 @@ describe('binds this build cannot classify fail toward keep-queued [POD-2327]', 
     try {
       const daemon: ControlMessage[] = []
       await attachHostDaemon(reg, (m) => daemon.push(m))
-      const { sessionId } = await reg.modules.sessions.createSession({
+      const { sessionId } = await reg.live.sessions.createSession({
         agentKind: 'codex',
         cwd: '/w',
       })
@@ -8188,8 +7756,8 @@ describe('binds this build cannot classify fail toward keep-queued [POD-2327]', 
       )
 
       expect(
-        await reg.modules.sessions.sendText({
-          writer: reg.modules.sessions.serverWriter,
+        await reg.live.sessions.sendText({
+          writer: reg.live.sessions.serverWriter,
           sessionId,
           text: 'typed at a skewed session',
         }),
@@ -8232,15 +7800,15 @@ describe('event-driven mail delivery wiring [POD-842]', () => {
         title: 'Mail target',
         startNow: false,
       })
-      const { sessionId } = await registry.modules.sessions.createSession({
+      const { sessionId } = await registry.live.sessions.createSession({
         agentKind: 'claude-code',
         cwd: '/repo',
         issueId: issue.id,
       })
       await runStarted(registry, sessionId)
       vi.useFakeTimers()
-      const sent = await registry.modules.messages.send(
-        registry.modules.sessions.serverWriter,
+      const sent = await registry.services.messages.send(
+        registry.live.sessions.serverWriter,
         {
           kind: 'system',
           name: 'test-mail',
@@ -8282,7 +7850,7 @@ describe('event-driven mail delivery wiring [POD-842]', () => {
     try {
       const daemon: ControlMessage[] = []
       await attachHostDaemon(registry, (message) => daemon.push(message))
-      const { sessionId } = await registry.modules.sessions.createSession({
+      const { sessionId } = await registry.live.sessions.createSession({
         agentKind: 'codex',
         cwd: '/repo',
       })
@@ -8293,8 +7861,8 @@ describe('event-driven mail delivery wiring [POD-842]', () => {
       )
 
       const ghost = 'sess_no_such_session'
-      await registry.modules.sessions.queueText({
-        writer: registry.modules.sessions.serverWriter,
+      await registry.live.sessions.queueText({
+        writer: registry.live.sessions.serverWriter,
         sessionId,
         text: 'from a session that is gone',
         principal: {
@@ -8307,8 +7875,8 @@ describe('event-driven mail delivery wiring [POD-842]', () => {
           },
         },
       })
-      await registry.modules.sessions.queueText({
-        writer: registry.modules.sessions.serverWriter,
+      await registry.live.sessions.queueText({
+        writer: registry.live.sessions.serverWriter,
         sessionId,
         text: 'the row behind it',
         principal: {
@@ -8350,16 +7918,16 @@ describe('event-driven mail delivery wiring [POD-842]', () => {
     try {
       const daemon: ControlMessage[] = []
       await attachHostDaemon(registry, (message) => daemon.push(message), { repos: ['/repo'] })
-      const parent = await registry.modules.issues.crud.create(
-        registry.modules.issues.reports.store.serverWriter,
+      const parent = await registry.services.issues.crud.create(
+        registry.services.issues.reports.store.serverWriter,
         {
           repoPath: '/repo',
           title: 'Epic',
           startNow: false,
         },
       )
-      const child = await registry.modules.issues.crud.create(
-        registry.modules.issues.reports.store.serverWriter,
+      const child = await registry.services.issues.crud.create(
+        registry.services.issues.reports.store.serverWriter,
         {
           repoPath: '/repo',
           title: 'Child',
@@ -8370,7 +7938,7 @@ describe('event-driven mail delivery wiring [POD-842]', () => {
       const coordinator = (
         await started(
           registry,
-          registry.modules.sessions.createSession({
+          registry.live.sessions.createSession({
             agentKind: 'claude-code',
             cwd: '/repo/.worktrees/epic',
             issueId: parent.id,
@@ -8381,7 +7949,7 @@ describe('event-driven mail delivery wiring [POD-842]', () => {
       const worker = (
         await started(
           registry,
-          registry.modules.sessions.createSession({
+          registry.live.sessions.createSession({
             agentKind: 'claude-code',
             cwd: '/repo/.worktrees/child',
             issueId: child.id,
@@ -8396,8 +7964,8 @@ describe('event-driven mail delivery wiring [POD-842]', () => {
       )
 
       vi.useFakeTimers()
-      await registry.modules.sessions.queueText({
-        writer: registry.modules.sessions.serverWriter,
+      await registry.live.sessions.queueText({
+        writer: registry.live.sessions.serverWriter,
         sessionId: coordinator,
         text: 'reply from the child worker',
         principal: {
@@ -8417,40 +7985,6 @@ describe('event-driven mail delivery wiring [POD-842]', () => {
     } finally {
       await registry.dispose()
       vi.useRealTimers()
-    }
-  })
-})
-
-describe('pending interrupt retraction wiring', () => {
-  it('propagates the wired pending cancellation write failure', async () => {
-    const registry = await SessionRegistry.create(undefined, undefined, { instanceId: 'default' })
-    try {
-      await attachHostDaemon(registry, () => {})
-      const { sessionId } = await registry.modules.sessions.createSession({
-        agentKind: 'codex',
-        cwd: '/repo',
-      })
-      await runStarted(registry, sessionId)
-      const cancel = vi
-        .spyOn(registry.modules.messages, 'cancelPendingOperatorMessage')
-        .mockRejectedValueOnce(new Error('wired pending cancellation write failed'))
-      await expect(
-        registry.modules.sessions.interruptTurn({
-          sessionId,
-          principal: {
-            kind: 'agent',
-            principalRef: sessionId,
-            delegation: asDelegationRef(sessionId),
-            attribution: {
-              actor: actorAgent(asAgentIdentityId(sessionId)),
-              onBehalfOf: firstAdminMemberId(),
-            },
-          },
-        }),
-      ).rejects.toThrow('wired pending cancellation write failed')
-      expect(cancel).toHaveBeenCalledWith(expect.anything(), sessionId, undefined)
-    } finally {
-      await registry.dispose()
     }
   })
 })

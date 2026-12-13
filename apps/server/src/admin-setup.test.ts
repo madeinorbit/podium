@@ -8,6 +8,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { registerAdminRoutes } from './admin-routes'
 import type { SessionStore } from './store'
 import { openTestStore } from './test-support/open-test-store'
+import { seedSessionRow } from './test-support/session-row-seed'
 import {
   expectArmed,
   expectConstantStatements,
@@ -30,7 +31,7 @@ async function fixture(path = ':memory:') {
   if (!firstAdmin) throw new Error('Fixture has no installer')
   const admin = asUserId(firstAdmin.id)
   const app = new Hono()
-  registerAdminRoutes(app, {
+  registerAdminRoutes(app, () => ({
     users: store.users,
     settings: store.settings,
     sessions: store.sessions,
@@ -42,7 +43,7 @@ async function fixture(path = ':memory:') {
       return id ? asUserId(id) : undefined
     },
     loginRequired: async () => true,
-  })
+  }))
   const request = (path: string, member: UserId | null = admin, method = 'GET', origin?: string) =>
     app.request(`http://podium.test/auth/admin/${path}`, {
       method,
@@ -54,7 +55,7 @@ async function fixture(path = ':memory:') {
 
 async function seedSessions(f: Awaited<ReturnType<typeof fixture>>, size: number) {
   for (let i = 0; i < size; i++) {
-    await f.store.sessions.upsertSession(fixtureWriteScope(), {
+    await seedSessionRow(f.store, fixtureWriteScope(), {
       id: asSessionId(`setup-session-${i}`),
       ownerUserId: f.admin,
       agentKind: 'codex',
@@ -70,8 +71,6 @@ async function seedSessions(f: Awaited<ReturnType<typeof fixture>>, size: number
       durableLabel: `setup-session-${i}`,
       createdAt: '2026-11-01T00:00:00.000Z',
       lastActiveAt: '2026-11-01T00:00:00.000Z',
-      lastOutputAt: null,
-      lastInputAt: null,
       lastResumedAt: null,
       archived: true,
       workState: null,

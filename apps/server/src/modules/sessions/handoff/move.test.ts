@@ -1,0 +1,253 @@
+/**
+ * MOVING A SESSION IS A SAVED RECORD AND MACHINE COMMANDS (POD-8072), against one real store on
+ * the leg's engine. The roles and the harness: `test-support/session-move.ts`. A new service
+ * between two legs is another process: a server restart. The end-to-end cases of the acceptance
+ * list are `move.end-to-end.test.ts`.
+ */
+import type { SessionRunCommandBody } from '@podium/protocol/daemon'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { asSystemWrite } from '../../../plain-command-scope'
+import {
+  EFFECT,
+  MoveHarness,
+  PACKAGE,
+  SESSION,
+  SHA,
+  SOURCE_CWD,
+  SRC,
+  TARGET_CWD,
+  TARGET_REPO,
+  TGT,
+} from '../../../test-support/session-move'
+import { commandEndedContext } from '../../machine-commands'
+import { runCommandId } from '../run-command'
+import { createRunCommand } from '../run-request'
+import { cancelMove, moveLegId } from './move'
+import { openMove } from './move-open'
+
+let h: MoveHarness
+
+beforeEach(async () => {
+  h = await MoveHarness.open()
+})
+
+afterEach(async () => {
+  await h.close()
+})
+
+const open = async (accountableMember?: Parameters<MoveHarness['open']>[0]) =>
+  await h.open(accountableMember)
+const connect = async (machineId: Parameters<MoveHarness['connect']>[0]) =>
+  await h.connect(machineId)
+const report = async (...args: Parameters<MoveHarness['report']>) => await h.report(...args)
+const restart = async () => await h.restart()
+const moveOf = async () => await h.moveOf()
+const row = async () => await h.row()
+const command = async (id: string) => await h.command(id)
+
+const binding = (moveId: string) => ({
+  transferId: moveId,
+  sessionId: SESSION,
+  agentKind: 'claude-code' as const,
+  fromMachineId: SRC,
+  toMachineId: TGT,
+  observationGeneration: 1,
+  delegation: {
+    actor: SESSION,
+    onBehalfOf: h.admin,
+    grantedScope: { kind: 'all' as const },
+    parentBindingId: null,
+  },
+})
+
+/** Through the import's success, a restart between every two legs: answers the move id. */
+async function throughImport(): Promise<string> {
+  await connect(SRC)
+  await connect(TGT)
+  const opened = await open()
+  expect(opened.kind).toBe('opened')
+  await connect(TGT)
+  const id = opened.move.id
+  expect(opened.move.step).toBe('preparing')
+  const prepare = moveLegId(id, { leg: 'prepare', round: 1 })
+  expect(await command(prepare)).toMatchObject({ machineId: TGT, handedOver: true })
+  await report(TGT, prepare, { state: 'succeeded', result: { have: [SHA(1)] } })
+  await restart()
+  const exportId = moveLegId(id, { leg: 'export', round: 1 })
+  expect(await command(exportId)).toMatchObject({
+    machineId: SRC,
+    body: { basis: [SHA(1)], cwd: SOURCE_CWD },
+  })
+  await h.writePackage(exportId)
+  await report(SRC, exportId, {
+    state: 'succeeded',
+    result: { worktreeName: 'issue-42', sizeBytes: PACKAGE.length, binding: binding(id) },
+  })
+  await restart()
+  const importId = moveLegId(id, { leg: 'import' })
+  expect(await command(importId)).toMatchObject({
+    machineId: TGT,
+    handedOver: true,
+    body: { repoPath: TARGET_REPO, worktreeName: 'issue-42', occupiedWorktreePaths: [] },
+  })
+  await report(TGT, importId, {
+    state: 'succeeded',
+    result: { cwd: TARGET_CWD, worktreeRoot: TARGET_CWD, observationGeneration: 2 },
+  })
+  await restart()
+  return id
+}
+
+describe('a move between two machines', () => {
+  it('ends done across restarts: the row on the target, its launch, the record, no file', async () => {
+    const id = await throughImport()
+    const commitSource = moveLegId(id, { leg: 'commit-source' })
+    await report(SRC, commitSource, { state: 'succeeded' })
+    await restart()
+    const commitTarget = moveLegId(id, { leg: 'commit-target' })
+    expect(commitTarget).not.toBe(commitSource)
+    await report(TGT, commitTarget, { state: 'succeeded' })
+    const ended = await h.store.machineMoves.get(id)
+    expect(ended).toMatchObject({ outcome: 'done', targetCwd: TARGET_CWD })
+    expect(await row()).toMatchObject({ machineId: TGT, cwd: TARGET_CWD })
+    expect((await row()).handoffTargetMachineId ?? null).toBeNull()
+    const launch = await command(runCommandId.forTransition(SESSION, `adopt:${id}:target-launch`))
+    expect(launch).toMatchObject({ machineId: TGT })
+    expect((launch?.body as SessionRunCommandBody).wish.adoptedBinding).toMatchObject({
+      transferId: id,
+      role: 'target',
+    })
+    expect(await h.store.effects.get(EFFECT)).toMatchObject({
+      status: 'succeeded',
+      result: { ok: true, newCwd: TARGET_CWD },
+    })
+    expect(await h.fileRows(id)).toBe(0)
+  })
+
+  it('refuses every start of the session while the move is open', async () => {
+    await connect(SRC)
+    await connect(TGT)
+    await open()
+    await expect(
+      createRunCommand(h.store, {
+        id: runCommandId.fresh(SESSION, 'x'),
+        sessionId: SESSION,
+        machineId: SRC,
+        cwd: SOURCE_CWD,
+        wish: { origin: 'request' },
+      }),
+    ).rejects.toThrow(/handoff-open/)
+  })
+
+  it('a second ask to the same target joins; another target is refused', async () => {
+    await open()
+    expect((await open()).kind).toBe('opened')
+    const other = await openMove(h.store, {
+      sessionId: SESSION,
+      targetMachineId: TGT,
+      effectId: 'eff_other',
+      asker: { requestedBy: `user:${h.admin}`, accountableMember: h.admin },
+    })
+    expect(other.kind).toBe('joined')
+  })
+
+  it('an agent with no accountable member is refused and nothing is written', async () => {
+    await expect(open(null)).rejects.toThrow('no-accountable-member')
+    expect(await moveOf()).toBeNull()
+    expect((await row()).handoffTargetMachineId ?? null).toBeNull()
+  })
+
+  it('a cancel in preparing ends cancelled: the mark is cleared and the prepare cancelled', async () => {
+    const opened = await open()
+    const ctx = commandEndedContext(h.store)
+    const answer = await asSystemWrite(
+      async () =>
+        await ctx.ledger.writes
+          .system('sessions.lifecycle')
+          .commit({ write: async (scope) => await cancelMove(ctx, scope, opened.move) }),
+    )
+    expect(answer.result).toMatchObject({ ok: true })
+    expect(await h.store.machineMoves.get(opened.move.id)).toMatchObject({ outcome: 'cancelled' })
+    expect((await row()).handoffTargetMachineId ?? null).toBeNull()
+    expect(await command(moveLegId(opened.move.id, { leg: 'prepare', round: 1 }))).toMatchObject({
+      state: 'cancelled',
+    })
+    expect((await row()).machineId).toBe(SRC)
+  })
+
+  it('no common base: round 2 asks the target about the source tips', async () => {
+    await connect(SRC)
+    await connect(TGT)
+    const { move } = await open()
+    await report(TGT, moveLegId(move.id, { leg: 'prepare', round: 1 }), {
+      state: 'succeeded',
+      result: { have: [SHA(9)] },
+    })
+    await report(SRC, moveLegId(move.id, { leg: 'export', round: 1 }), {
+      state: 'failed',
+      reason: 'no-common-base',
+      result: { tips: [SHA(1), SHA(2)] },
+    })
+    expect(await command(moveLegId(move.id, { leg: 'prepare', round: 2 }))).toMatchObject({
+      machineId: TGT,
+      body: { round: 2, ask: [SHA(1), SHA(2)] },
+    })
+    expect(await moveOf()).toMatchObject({ step: 'preparing', round: 2 })
+  })
+
+  it('retirement not confirmed: failed with that reason, and no run anywhere', async () => {
+    await connect(SRC)
+    await connect(TGT)
+    const { move } = await open()
+    await report(TGT, moveLegId(move.id, { leg: 'prepare', round: 1 }), {
+      state: 'succeeded',
+      result: { have: [SHA(1)] },
+    })
+    await report(SRC, moveLegId(move.id, { leg: 'export', round: 1 }), {
+      state: 'failed',
+      reason: 'retirement-unconfirmed',
+    })
+    const ended = await h.store.machineMoves.get(move.id)
+    expect(ended?.outcome).not.toBeNull()
+    expect(ended?.reason).toContain('retirement-unconfirmed')
+    for (const machineId of [SRC, TGT]) {
+      expect(await h.store.machineCommands.openOfKind(machineId, 'session.run')).toEqual([])
+    }
+    expect((await row()).handoffTargetMachineId ?? null).toBeNull()
+  })
+
+  it('target-kept: the next run carries the move binding through adopt_move_id', async () => {
+    const id = await throughImport()
+    await report(SRC, moveLegId(id, { leg: 'commit-source' }), { state: 'succeeded' })
+    await report(TGT, moveLegId(id, { leg: 'commit-target' }), {
+      state: 'failed',
+      reason: 'commit-failed',
+    })
+    expect(await h.store.machineMoves.get(id)).toMatchObject({ outcome: 'target-kept' })
+    expect(await row()).toMatchObject({ machineId: TGT, adoptMoveId: id })
+    const later = await createRunCommand(h.store, {
+      id: runCommandId.fresh(SESSION, 'later'),
+      sessionId: SESSION,
+      machineId: TGT,
+      cwd: TARGET_CWD,
+      wish: { origin: 'request' },
+    })
+    expect((later.command.body as SessionRunCommandBody).wish.adoptedBinding).toMatchObject({
+      transferId: id,
+      role: 'target',
+    })
+    expect(await h.fileRows(id)).toBe(0)
+  })
+
+  it('the session deleted in committing-source: removed from both machines', async () => {
+    const id = await throughImport()
+    expect(await moveOf()).toMatchObject({ step: 'committing-source' })
+    await h.deleteSession('session')
+    expect(await h.store.machineMoves.get(id)).toMatchObject({ outcome: 'session-deleted' })
+    for (const machineId of [SRC, TGT]) {
+      const removals = await h.store.machineCommands.openOfKind(machineId, 'session.remove')
+      expect(removals.length).toBeGreaterThan(0)
+    }
+    expect(await h.fileRows(id)).toBe(0)
+  })
+})

@@ -75,13 +75,14 @@ import {
   sessionStateInputs,
 } from '@podium/commands'
 
+import type { SessionId } from '@podium/model'
 import { TRPCError, type TRPCMutationProcedure } from '@trpc/server'
 import type { z } from 'zod'
 import type { SnoozeMap } from '../../store/types'
 import { familyState } from '../derived-family'
 import { plainRoute } from '../write-routes/plain'
 import { syncRoute } from '../write-routes/sync'
-import { sessionCommandCtx } from './command-ctx'
+import { sessionCommandCtxOnRows } from './command-ctx-rows'
 import {
   dispatchSessionCommand,
   type SessionCommandKey,
@@ -95,6 +96,7 @@ import {
   QUEUED_SEND_COMMANDS,
   QUEUED_SESSION_STATE_COMMANDS,
 } from './sync-write'
+import { WISH_PLANE_COMMANDS, type WishPlaneCommand, wishPlaneRoute } from './wish-routes'
 
 // ---------------------------------------------------------------------------
 // Durable session-state class
@@ -334,16 +336,35 @@ function planeProcedure<K extends SessionCommandKey>(key: K): PlaneProcedure<K> 
   if (registration === undefined) {
     throw new Error(`sessions.${key}: no registration serves this plane command's route`)
   }
+  const wish = (WISH_PLANE_COMMANDS as readonly string[]).includes(key)
   const built = syncRoute({
     command: { name: `sessions.${key}`, def: sessionCommandPlane.defs[key] },
     registration,
     input: schema,
-    run: async ({ ctx, input }): Promise<unknown> =>
-      await dispatchSessionCommand(
-        await sessionCommandCtx(familyState(ctx).modules, ctx.capability, ctx.overrideScope),
+    run: async ({ ctx, input }): Promise<unknown> => {
+      // Stop, hibernate and resume by row, in any process (POD-8158).
+      if (wish) {
+        const state = familyState(ctx)
+        return await wishPlaneRoute(
+          { store: state.store, services: state.services },
+          ctx.principal,
+          ctx.overrideScope,
+          key as WishPlaneCommand,
+          input as { sessionId: SessionId; force?: boolean },
+        )
+      }
+      // Every other plane command writes rows and records, in any process (POD-8161).
+      const state = familyState(ctx)
+      return await dispatchSessionCommand(
+        await sessionCommandCtxOnRows(
+          { store: state.store, services: state.services },
+          ctx.capability,
+          ctx.overrideScope,
+        ),
         key,
         input,
-      ),
+      )
+    },
   })
   // The precise type is asserted ONCE, here, from the same tables the runtime uses:
   // `PlaneProcedure<K>` reads its input off `sessionCommandPlaneInputs[K]` and its
@@ -383,7 +404,7 @@ function handoffProcedure(): HandoffProcedure {
     input: sessionHandoffInput,
     run: async ({ ctx, input }): Promise<SessionHandoffOutput> => {
       try {
-        return await handoffThroughEffect(familyState(ctx).modules, ctx.principal, input)
+        return await handoffThroughEffect(familyState(ctx).services, ctx.principal, input)
       } catch (error) {
         const refusal = handoffRefusalOf(error)
         if (!refusal) throw error

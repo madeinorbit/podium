@@ -26,7 +26,6 @@ import { readIssue, readIssueAccess, readIssues } from './modules/issues/issue-r
 
 import {
   asIssueId,
-  canonicalShippingDestination,
   checkoutRowId,
   ISSUE_BODY_KINDS,
   ISSUE_PANEL_KINDS,
@@ -54,11 +53,11 @@ import {
   parseTabOrderRowId,
   parseUserPreferencesRowId,
   parseWorkflowBindingRowId,
-  shipLaneId,
   type UserId,
   withoutHiddenExecutionFields,
 } from '@podium/model'
 import type { MetadataEntityKind } from '@podium/protocol'
+import { commandStatusOf } from '@podium/protocol/command-status'
 import type {
   AnchorRef,
   EntityRef,
@@ -89,12 +88,6 @@ type BootstrapVisibilityPrefetch = {
   readonly issueIds: ReadonlySet<string>
   /** What the sharing rules read of each issue, never its bodies (POD-7153). */
   readonly issues: ReadonlyMap<string, IssueAccessRow>
-  readonly shipOrderIds: ReadonlySet<string>
-  readonly issueIdsByShipOrder: ReadonlyMap<string, string>
-  /** POD-4974 O2: each prefetched lane's member issues, read from the lane's
-   * queued orders after the commit. */
-  readonly shipLaneIds: ReadonlySet<string>
-  readonly issueIdsByShipLane: ReadonlyMap<string, readonly string[]>
   readonly sessionIds: ReadonlySet<string>
   readonly sessions: ReadonlyMap<string, SessionRow>
   readonly resumeValues: ReadonlySet<string>
@@ -123,6 +116,12 @@ type BootstrapVisibilityPrefetch = {
   readonly effectAudiences: ReadonlyMap<string, EffectAudience>
   /** The admins who can act, read only when an instance-wide effect is asked (POD-6358). */
   readonly adminIds: ReadonlySet<string>
+  /**
+   * For the machine of each asked machine command's record on a machine (POD-8060, rule 20 at
+   * row level): the members who may MANAGE it, who read the record with the member who asked.
+   * Absent when the batch holds none; the record's body and result are not split per reader.
+   */
+  readonly commandMachineManagers?: ReadonlyMap<string, ReadonlySet<string>>
   /** The owners the workflow kinds are decided by (POD-6676), every asked id
    *  present when it has a row. */
   readonly workflowFacts: WorkflowVisibilityFacts
@@ -148,16 +147,6 @@ const NO_WORKFLOW_FACTS: WorkflowVisibilityFacts = {
 
 type IssueDepSubject = {
   entity: 'issueDep'
-  entityId: string
-}
-
-type ShipOrderSubject = {
-  entity: 'shipOrder'
-  entityId: string
-}
-
-type ShipLaneSubject = {
-  entity: 'shipLane'
   entityId: string
 }
 
@@ -212,8 +201,8 @@ export interface FeedVisibility {
  * not: every member reads every task (POD-6288, `mayReadIssue` below), so an
  * issue's grant audience is inert history and the edge only re-delivers the
  * issue's companions. Recorded, every write to a once-shared issue would turn
- * its grantees' next refused reconnect into a rescope. The ship order, machine
- * and machine-access edges do move what their audience may read.
+ * its grantees' next refused reconnect into a rescope. Machine and
+ * machine-access edges do move what their audience may read.
  */
 export function edgeMovesAccess(entity: string): boolean {
   return entity !== 'issueProjection'
@@ -352,10 +341,6 @@ export function makeFeedVisibility(deps: FeedVisibilityDeps): FeedVisibility {
           // person who sent it and the owner of the session it went to, both
           // named in its row id — see the `message` arm of `mayRead`.
           entity === 'message' ||
-          entity === 'shipOrder' ||
-          // A delivery lane (POD-4974 O2). `personal`: readable by whoever may
-          // read at least one order in it (decision 2), the `mayRead` arm below.
-          entity === 'shipLane' ||
           entity === 'conversation' ||
           entity === 'automation' ||
           entity === 'automationRun' ||
@@ -403,17 +388,6 @@ export function makeFeedVisibility(deps: FeedVisibilityDeps): FeedVisibility {
         if (ref.entity === 'issueDep') {
           const dep = parseIssueDepId(ref.entityId)
           return dep !== null && mayReadIssueFromSnapshot(userId, dep.fromId, prefetch)
-        }
-        if (ref.entity === 'shipOrder') {
-          if (!prefetch.shipOrderIds.has(ref.entityId)) return false
-          const issueId = prefetch.issueIdsByShipOrder.get(ref.entityId)
-          return issueId !== undefined && mayReadIssueFromSnapshot(userId, issueId, prefetch)
-        }
-        if (ref.entity === 'shipLane') {
-          if (!prefetch.shipLaneIds.has(ref.entityId)) return false
-          return (prefetch.issueIdsByShipLane.get(ref.entityId) ?? []).some((issueId) =>
-            mayReadIssueFromSnapshot(userId, issueId, prefetch),
-          )
         }
         if (ref.entity === 'pendingInteraction') {
           try {
@@ -479,7 +453,8 @@ export function makeFeedVisibility(deps: FeedVisibilityDeps): FeedVisibility {
         }
         if (ref.entity === 'effect') {
           // Its creator, and the readers of what it acts on. A machine target
-          // admits the creator alone until the machine kinds define more.
+          // admits the creator, and for a machine command's record the
+          // machine's managers (below).
           const audience = prefetch.effectAudiences.get(ref.entityId)
           if (audience === undefined) return false
           // An instance-wide effect (a software update, a server move) is every
@@ -493,6 +468,13 @@ export function makeFeedVisibility(deps: FeedVisibilityDeps): FeedVisibility {
             return mayReadIssueFromSnapshot(userId, audience.targetId, prefetch)
           }
           if (audience.targetKind === 'session') return maySeeSession(userId, audience.targetId)
+          // A machine command's record about a machine (a save into a registered repository):
+          // those who may manage the machine read it too (POD-8060).
+          // Only a kind with a command status: another effect on the same machine stays its
+          // creator's.
+          if (audience.targetKind === 'machine' && commandStatusOf(audience.kind) !== undefined) {
+            return prefetch.commandMachineManagers?.get(audience.targetId)?.has(userId) === true
+          }
           return false
         }
         if (ref.entity === 'subscription') {
@@ -619,8 +601,8 @@ export function makeFeedVisibility(deps: FeedVisibilityDeps): FeedVisibility {
    * Read every row one pass of `decide` will reach, in as few queries as the
    * store has batched readers for.
    *
-   * ORDER IS LOAD-BEARING. Ship orders resolve to issue ids and conversations
-   * resolve to session ids, so both must land before the grant read: a grant
+   * ORDER IS LOAD-BEARING. Conversations resolve to session ids,
+   * so they must land before the grant read: a grant
    * list fetched for the ids known at the top of this function would miss
    * exactly the resources the indirection introduced. The synchronous decision
    * pass cannot recover with a live read, so an omitted resource would be denied
@@ -641,8 +623,6 @@ export function makeFeedVisibility(deps: FeedVisibilityDeps): FeedVisibility {
         issueIds.add(record.issueId)
       }
     }
-    const shipOrderIds = new Set<string>()
-    const shipLaneIds = new Set<string>()
     const sessionIds = new Set<string>()
     const resumeValues = new Set<string>()
     const automationIds = new Set<string>()
@@ -684,10 +664,6 @@ export function makeFeedVisibility(deps: FeedVisibilityDeps): FeedVisibility {
         } catch {
           // Unparseable ids are refused by `mayRead`; nothing to prefetch.
         }
-      } else if (ref.entity === 'shipOrder') {
-        shipOrderIds.add(ref.entityId)
-      } else if (ref.entity === 'shipLane') {
-        shipLaneIds.add(ref.entityId)
       } else if (ref.entity === 'session') {
         sessionIds.add(ref.entityId)
       } else if (ref.entity === 'conversation') {
@@ -725,12 +701,17 @@ export function makeFeedVisibility(deps: FeedVisibilityDeps): FeedVisibility {
       }
     }
     // Effects resolve to their targets before the issue, session and grant reads,
-    // for the reason ship orders do (one read for the whole batch).
+    // in one read for the whole batch.
     const effectAudiences: ReadonlyMap<string, EffectAudience> =
       effectIds.size === 0 ? new Map() : await store.effects.audiencesOf([...effectIds])
+    // The machines of machine command records about a machine: their managers read them.
+    const commandMachineIds = new Set<string>()
     for (const audience of effectAudiences.values()) {
       if (audience.targetKind === 'issue') issueIds.add(audience.targetId)
       else if (audience.targetKind === 'session') sessionIds.add(audience.targetId)
+      else if (audience.targetKind === 'machine' && commandStatusOf(audience.kind) !== undefined) {
+        commandMachineIds.add(audience.targetId)
+      }
     }
     // A software update or a server move is every admin's (POD-6358): one read
     // of the admins, and only for a batch that holds one.
@@ -739,18 +720,6 @@ export function makeFeedVisibility(deps: FeedVisibilityDeps): FeedVisibility {
     )
       ? await store.users.activeAdminIds()
       : new Set()
-    const issueIdsByShipOrder =
-      shipOrderIds.size === 0
-        ? new Map<string, string>()
-        : await store.shipping.issueIdsForOrders([...shipOrderIds])
-    for (const issueId of issueIdsByShipOrder.values()) issueIds.add(issueId)
-    // One read for every lane (POD-6149); like ship orders, lanes resolve to
-    // issues before the grant read.
-    const issueIdsByShipLane: ReadonlyMap<string, readonly string[]> =
-      shipLaneIds.size === 0 ? new Map() : await store.shipping.laneMemberIssueIdsMany(shipLaneIds)
-    for (const members of issueIdsByShipLane.values()) {
-      for (const issueId of members) issueIds.add(issueId)
-    }
     const issues =
       issueIds.size === 0
         ? new Map<string, IssueAccessRow>()
@@ -839,6 +808,7 @@ export function makeFeedVisibility(deps: FeedVisibilityDeps): FeedVisibility {
       ...new Set([
         ...[...issues.values()].flatMap((row) => (row.machineId ? [row.machineId] : [])),
         ...checkoutMachineIds,
+        ...commandMachineIds,
       ]),
     ]
     const found: ReadonlyMap<
@@ -880,14 +850,19 @@ export function makeFeedVisibility(deps: FeedVisibilityDeps): FeedVisibility {
       machineUsers.set(machineId, new Set(readers.users))
       machineManagers.set(machineId, new Set(readers.managers))
     }
+    // The admins manage every machine: read once, and only for a batch that holds such a record.
+    const commandMachineManagers = new Map<string, ReadonlySet<string>>()
+    if (commandMachineIds.size > 0) {
+      const admins = adminIds.size > 0 ? adminIds : await store.users.activeAdminIds()
+      for (const machineId of commandMachineIds) {
+        const readers = checkoutReaders(found.get('machine')?.get(machineId) ?? [], admins)
+        commandMachineManagers.set(machineId, readers.managers)
+      }
+    }
     return makeVisibilityState({
       panelParents,
       issueIds,
       issues,
-      shipOrderIds,
-      issueIdsByShipOrder,
-      shipLaneIds,
-      issueIdsByShipLane,
       sessionIds,
       sessions,
       resumeValues,
@@ -900,6 +875,7 @@ export function makeFeedVisibility(deps: FeedVisibilityDeps): FeedVisibility {
       automationRunOwners,
       effectAudiences,
       adminIds,
+      commandMachineManagers,
       workflowFacts,
       workflowReadGrants,
       workflowAdminIds,
@@ -920,10 +896,6 @@ export function makeFeedVisibility(deps: FeedVisibilityDeps): FeedVisibility {
    *   sessions        one indexed read of the issues' live sessions;
    *   dependencies    the issues' edges from the edge table, in its
    *                   (from, to, type) order;
-   *   ship orders     the issues' orders from `idx_ship_orders_issue` (orders
-   *                   are never deleted and never change issue), then their
-   *                   rows by id. A cancelled order has no record; the lane
-   *                   of a queued one comes from its row.
    *   effects         the live records on the issues and on their sessions,
    *                   one read of `idx_effects_target` after the sessions are
    *                   known (POD-6401): an effect is read by whoever reads its
@@ -935,25 +907,20 @@ export function makeFeedVisibility(deps: FeedVisibilityDeps): FeedVisibility {
   const issueEdgeRows = async (issueIds: readonly string[]) => {
     const sessionsByIssue = new Map<string, SessionRow[]>()
     const depsByIssue = new Map<string, IssueDepSubject[]>()
-    const ordersByIssue = new Map<string, ShipOrderSubject[]>()
-    const lanesByIssue = new Map<string, ShipLaneSubject[]>()
     const effectsByIssue = new Map<string, EffectSubject[]>()
 
     if (issueIds.length === 0) {
       return {
         sessionsByIssue,
         depsByIssue,
-        ordersByIssue,
-        lanesByIssue,
         effectsByIssue,
       }
     }
     const wanted = new Set(issueIds)
-    const [sessionRows, depRows, orderIds] = await Promise.all([
+    const [sessionRows, depRows] = await Promise.all([
       store.sessions.findSessionsByIssueIds(issueIds.map((id) => asIssueId(id))),
       // The issues' edges, from the edge table (POD-6770).
       store.issues.depsFromIssues(issueIds),
-      store.shipping.orderIdsForIssues(issueIds),
     ])
     for (const row of sessionRows) {
       if (row.issueId == null) continue
@@ -977,17 +944,11 @@ export function makeFeedVisibility(deps: FeedVisibilityDeps): FeedVisibility {
         placeOfTarget.set(`session\u0000${session.id}`, { issueId, rank: index + 1 })
       }
     }
-    const [orderRows, effectRows] = await Promise.all([
-      orderIds.length === 0
-        ? []
-        : // The orders' own rows (POD-6770); a cancelled order has no record.
-          store.shipping.ordersByIds(orderIds),
-      store.effects.liveOnTargets([
-        ...issueIds.map((id) => ({ kind: 'issue', id })),
-        ...[...sessionsByIssue.values()]
-          .flat()
-          .map((session) => ({ kind: 'session', id: session.id })),
-      ]),
+    const effectRows = await store.effects.liveOnTargets([
+      ...issueIds.map((id) => ({ kind: 'issue', id })),
+      ...[...sessionsByIssue.values()]
+        .flat()
+        .map((session) => ({ kind: 'session', id: session.id })),
     ])
     const placed = effectRows.flatMap((row) => {
       const place = placeOfTarget.get(`${row.targetKind}\u0000${row.targetId}`)
@@ -999,100 +960,11 @@ export function makeFeedVisibility(deps: FeedVisibilityDeps): FeedVisibility {
       subjects.push({ entity: 'effect', entityId: id })
       effectsByIssue.set(issueId, subjects)
     }
-    // In order-id order, which `orderIdsForIssues` answers in.
-    const orderById = new Map(orderRows.map((order) => [order.id as string, order]))
-    for (const orderId of orderIds) {
-      const order = orderById.get(orderId)
-      if (order === undefined || order.state === 'cancelled') continue
-      if (!wanted.has(order.issueId)) continue
-      const subjects = ordersByIssue.get(order.issueId) ?? []
-      subjects.push({ entity: 'shipOrder', entityId: order.id })
-      ordersByIssue.set(order.issueId, subjects)
-      if (order.state === 'queued') {
-        const lanes = lanesByIssue.get(order.issueId) ?? []
-        lanes.push({
-          entity: 'shipLane',
-          entityId: shipLaneId(
-            order.repoId,
-            canonicalShippingDestination(order.destination, order.targetBranch),
-          ),
-        })
-        lanesByIssue.set(order.issueId, lanes)
-      }
-    }
     return {
       sessionsByIssue,
       depsByIssue,
-      ordersByIssue,
-      lanesByIssue,
       effectsByIssue,
     }
-  }
-
-  /**
-   * WHO LOST A LANE when an order left its queue (POD-4974 O2).
-   *
-   * A lane is readable by whoever may read one of its queued orders, so an order
-   * that ships, starts, is held or is cancelled can take the LAST readable
-   * member away from someone. The lane's own change cannot reach them — they no
-   * longer pass `mayRead` — so the order's change anchors an evict for exactly
-   * the people who could read this order and can read no order left in the
-   * lane. Everyone else is left out of the audience: telling them the lane moved
-   * would only re-send a row they already receive.
-   *
-   * Every order of a batch at once, in a fixed number of grouped reads
-   * (POD-6156): the orders, their issues' owners and audiences, every lane's
-   * members, and those members' rows and grants.
-   */
-  const laneDepartureEdges = async (
-    orderIds: readonly string[],
-  ): Promise<Map<string, VisibilityEdge | null>> => {
-    const out = new Map<string, VisibilityEdge | null>(orderIds.map((id) => [id, null]))
-    if (orderIds.length === 0) return out
-    const departed = (await store.shipping.ordersByIds(orderIds)).filter(
-      (order) => order.state !== 'queued',
-    )
-    if (departed.length === 0) return out
-    const departedIssueIds = [...new Set(departed.map((order) => order.issueId))]
-    const [owners, audiences] = await Promise.all([
-      readIssues(store.issues, departedIssueIds),
-      deps.audiencesFor('issue', departedIssueIds),
-    ])
-    const laneOf = new Map(
-      departed.map((order) => [
-        order.id,
-        shipLaneId(
-          order.repoId,
-          canonicalShippingDestination(order.destination, order.targetBranch),
-        ),
-      ]),
-    )
-    const membersByLane = await store.shipping.laneMemberIssueIdsMany(laneOf.values())
-    const memberIds = [...new Set([...membersByLane.values()].flat())]
-    const memberRows =
-      memberIds.length === 0
-        ? new Map<string, IssueRow>()
-        : await readIssues(store.issues, memberIds)
-    for (const order of departed) {
-      const owner = owners.get(order.issueId)?.ownerUserId
-      const candidates = [
-        ...new Set([...(owner ? [owner] : []), ...(audiences.get(order.issueId) ?? [])]),
-      ]
-      if (candidates.length === 0) continue
-      const laneId = laneOf.get(order.id) as string
-      const members = membersByLane.get(laneId) ?? []
-      const audience: string[] = []
-      for (const userId of candidates) {
-        // Every member reads every task (POD-6288), so a lane stays readable
-        // while it holds any task; an empty lane is removed by its own change.
-        const readable = members.some((issueId) => memberRows.has(issueId))
-        if (!readable) audience.push(userId)
-      }
-      if (audience.length > 0) {
-        out.set(order.id, { audience, subjects: [{ entity: 'shipLane', entityId: laneId }] })
-      }
-    }
-    return out
   }
 
   /**
@@ -1189,15 +1061,11 @@ export function makeFeedVisibility(deps: FeedVisibilityDeps): FeedVisibility {
 
   const anchors: VisibilityAnchorPort = {
     visibilityEdges: async (refs) => {
-      // An issue write is the audience-change edge for its normalized companions;
-      // a ship order leaving its queue can take a lane away. Nothing else anchors.
+      // An issue write is the audience-change edge for its normalized companions.
       const issueIds = [
         ...new Set(
           refs.filter((ref) => ref.entity === 'issueProjection').map((ref) => ref.entityId),
         ),
-      ]
-      const orderIds = [
-        ...new Set(refs.filter((ref) => ref.entity === 'shipOrder').map((ref) => ref.entityId)),
       ]
       // A machine's row and its members' access rows are rewritten on every
       // machine report (version, services, harness sign-in). Only a write that
@@ -1227,23 +1095,21 @@ export function makeFeedVisibility(deps: FeedVisibilityDeps): FeedVisibility {
           }),
         ),
       ]
-      const [audiences, departures, custody, checkoutPaths, checkoutReach, checkoutLost] =
-        await Promise.all([
-          issueIds.length === 0
-            ? new Map<string, readonly string[]>()
-            : deps.audiencesFor('issue', issueIds),
-          laneDepartureEdges(orderIds),
-          custodyEdges(machineIds),
-          accessMachines.length === 0
-            ? new Map<string, { path: string; root: boolean }[]>()
-            : store.checkouts.pathsOfMachines(accessMachines as MachineId[]),
-          accessMachines.length === 0
-            ? new Map<string, ReadonlyMap<string, { reach: CheckoutReach }>>()
-            : store.checkouts.reachOfMachines(accessMachines as MachineId[]),
-          accessMachines.length === 0
-            ? new Map<string, ReadonlyMap<string, readonly { path: string; root: boolean }[]>>()
-            : store.checkouts.lostOfMachines(accessMachines as MachineId[]),
-        ])
+      const [audiences, custody, checkoutPaths, checkoutReach, checkoutLost] = await Promise.all([
+        issueIds.length === 0
+          ? new Map<string, readonly string[]>()
+          : deps.audiencesFor('issue', issueIds),
+        custodyEdges(machineIds),
+        accessMachines.length === 0
+          ? new Map<string, { path: string; root: boolean }[]>()
+          : store.checkouts.pathsOfMachines(accessMachines as MachineId[]),
+        accessMachines.length === 0
+          ? new Map<string, ReadonlyMap<string, { reach: CheckoutReach }>>()
+          : store.checkouts.reachOfMachines(accessMachines as MachineId[]),
+        accessMachines.length === 0
+          ? new Map<string, ReadonlyMap<string, readonly { path: string; root: boolean }[]>>()
+          : store.checkouts.lostOfMachines(accessMachines as MachineId[]),
+      ])
       // Only an issue with an audience can produce an edge; read for those only.
       const anchored = issueIds.filter((id) => (audiences.get(id) ?? []).length > 0)
       const rows = await issueEdgeRows(anchored)
@@ -1258,7 +1124,6 @@ export function makeFeedVisibility(deps: FeedVisibilityDeps): FeedVisibility {
       }
       return refs.map((ref, index): VisibilityEdge | null => {
         if (unmoved[index]) return null
-        if (ref.entity === 'shipOrder') return departures.get(ref.entityId) ?? null
         if (ref.entity === 'machine') return custody.get(ref.entityId) ?? null
         if (ref.entity === 'machineAccess') {
           let key: ReturnType<typeof parseMachineAccessRowId>
@@ -1314,10 +1179,8 @@ export function makeFeedVisibility(deps: FeedVisibilityDeps): FeedVisibility {
             // The issue's feed history rides its audience (POD-1772): a grant that
             // hands somebody the issue and none of its events would give them a
             // chat pane that starts at the moment they were let in.
-            ...(rows.ordersByIssue.get(ref.entityId) ?? []),
             // The lanes of its queued orders: a grant can make a lane readable and a
             // revoke can take the last readable order in it away (POD-4974 O2).
-            ...(rows.lanesByIssue.get(ref.entityId) ?? []),
             // Its effect records and its sessions' (POD-6401): a merge's status is
             // read by whoever reads the issue, so a grant hands it over at once.
             ...(rows.effectsByIssue.get(ref.entityId) ?? []),

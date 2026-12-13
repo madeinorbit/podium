@@ -43,12 +43,14 @@ import {
   type TopicKind,
   type TopicRef,
   type TopicServerMessage,
+  type TopicValueState,
   topicKey,
   topicRefFromRoutingKey,
   topicRoutingKey,
   type VisibilityResolver,
 } from '@podium/protocol'
 import type { ClientConn, ClientRegistry } from './client-registry'
+import { RateGate, realTimers, type TopicTimers } from './rate-gate'
 
 const log = createLogger('gateway:topics')
 
@@ -62,6 +64,36 @@ export const TOPIC_RESEND_DELAY_MS = 250
  * with {@link daemonTopicProducer}. Every method is optional: a kind with no
  * lifecycle (machine condition) only answers snapshots.
  */
+/**
+ * A SAVED READING'S VALUE (POD-8050): the payload with its state and the reporting machine's
+ * time of it. A producer of a saved topic answers `snapshot` with one, and publishes one; the
+ * frame carries `state` and `observedAt` beside the payload. Any other value is a memory-only
+ * topic's payload, sent as it is (absent `state` means live).
+ */
+export class TopicReading {
+  constructor(
+    readonly payload: unknown,
+    readonly state: TopicValueState,
+    readonly observedAt: string,
+  ) {}
+}
+
+/** The payload fields of a value frame: a {@link TopicReading} adds its state and time. */
+function valueFields(value: unknown): {
+  payload?: unknown
+  state?: TopicValueState
+  observedAt?: string
+} {
+  if (value instanceof TopicReading) {
+    return {
+      ...(value.payload !== undefined ? { payload: value.payload } : {}),
+      state: value.state,
+      observedAt: value.observedAt,
+    }
+  }
+  return value !== undefined ? { payload: value } : {}
+}
+
 export interface TopicProducer {
   /** Explicit focus/retry on an already held key. */
   refresh?(id: string): void
@@ -82,20 +114,7 @@ export interface TopicProducer {
 
 export type TopicProducers = { readonly [K in TopicKind]: TopicProducer }
 
-/** The clock seam: tests drive rate and resend timers deterministically. */
-export interface TopicTimers {
-  setTimeout(fn: () => void, ms: number): unknown
-  clearTimeout(handle: unknown): void
-}
-
-const realTimers: TopicTimers = {
-  setTimeout: (fn, ms) => {
-    const handle = setTimeout(fn, ms)
-    handle.unref?.()
-    return handle
-  },
-  clearTimeout: (handle) => clearTimeout(handle as ReturnType<typeof setTimeout>),
-}
+export type { TopicTimers }
 
 export interface TopicRoutingDeps {
   readonly subscriptions: SubscriptionRegistry
@@ -122,10 +141,10 @@ interface KeyState {
   readonly key: TopicKey
   readonly epoch: string
   seq: number
-  lastSentAt?: number
+  /** The kind's rate limit: one update per interval, newest wins. */
+  readonly gate: RateGate
   /** A coalesced update waiting for the rate interval to end. */
   pending?: { readonly payload: unknown }
-  timer?: unknown
 }
 
 /** Internal (server-side) holders are registry subscribers with this id prefix. */
@@ -305,20 +324,9 @@ export class TopicRouting {
     const state = this.states.get(topicRoutingKey({ kind, id }))
     if (!state) return
     // While a coalesced update waits for its interval, a newer value only
-    // replaces it: the timer is the one send, even when this publish lands
-    // exactly as the interval ends (two sends in one instant otherwise).
-    if (state.timer !== undefined) {
+    // replaces it: the release is the one send.
+    if (!state.gate.admit()) {
       state.pending = { payload }
-      return
-    }
-    const minInterval = TOPIC_KINDS[kind].minIntervalMs
-    const now = this.now()
-    if (minInterval > 0 && state.lastSentAt !== undefined && now - state.lastSentAt < minInterval) {
-      state.pending = { payload }
-      state.timer = this.timers.setTimeout(
-        () => this.releasePending(state),
-        state.lastSentAt + minInterval - now,
-      )
       return
     }
     this.sendUpdate(state, payload)
@@ -384,14 +392,21 @@ export class TopicRouting {
     const fresh = this.deps.subscriptions.subscribe(key, { subscriberId, principal })
     if (!fresh || this.states.has(key)) return
     this.generation += 1
-    this.states.set(key, {
+    const state: KeyState = {
       ref,
       key: topicKey(ref.kind, ref.id),
       // A key that starts over gets a new epoch, so a client never compares a
       // position from before the gap with one after it (D19).
       epoch: `${this.epochBase}.${this.generation}`,
       seq: 0,
-    })
+      gate: new RateGate({
+        timers: this.timers,
+        now: this.now,
+        minIntervalMs: TOPIC_KINDS[ref.kind].minIntervalMs,
+        release: () => this.releasePending(state),
+      }),
+    }
+    this.states.set(key, state)
     this.producerCall(ref, 'start')
   }
 
@@ -406,7 +421,7 @@ export class TopicRouting {
     if (this.deps.subscriptions.subscribers(key).length > 0) return
     const state = this.states.get(key)
     if (!state) return
-    if (state.timer !== undefined) this.timers.clearTimeout(state.timer)
+    state.gate.dispose()
     this.states.delete(key)
     this.producerCall(state.ref, 'stop')
   }
@@ -424,7 +439,7 @@ export class TopicRouting {
       type: 'topicSnapshot',
       key: state.key,
       position: { epoch: state.epoch, seq: state.seq },
-      ...(payload !== undefined ? { payload } : {}),
+      ...valueFields(payload),
     }
   }
 
@@ -484,13 +499,13 @@ export class TopicRouting {
 
   private sendUpdate(state: KeyState, payload: unknown): void {
     state.seq += 1
-    state.lastSentAt = this.now()
+    state.gate.sent()
     const key = topicRoutingKey(state.ref)
     const outcome = this.router.publish(key, {
       type: 'topicUpdate',
       key: state.key,
       position: { epoch: state.epoch, seq: state.seq },
-      ...(payload !== undefined ? { payload } : {}),
+      ...valueFields(payload),
     })
     // Coalescing by key makes this unreachable at the cap, but the registry was
     // changed by the router itself, so the producer rule still has to run.
@@ -499,7 +514,6 @@ export class TopicRouting {
   }
 
   private releasePending(state: KeyState): void {
-    state.timer = undefined
     const pending = state.pending
     state.pending = undefined
     if (pending && this.states.get(topicRoutingKey(state.ref)) === state) {

@@ -3,7 +3,6 @@ import { Hono } from 'hono'
 import { describe, expect, it } from 'vitest'
 import { type McpCaller, type McpRouteProvider, registerMcpRoute } from './mcp-route'
 
-const TOKEN = 'secret-token'
 /** A session tool token the fixture's resolver knows (POD-7776). */
 const SESSION_TOKEN = 'session-token-s1'
 const S1 = asSessionId('s1')
@@ -26,7 +25,7 @@ const provider: McpRouteProvider = {
 
 function app(): Hono {
   const a = new Hono()
-  registerMcpRoute(a, provider, TOKEN, { resolveSession })
+  registerMcpRoute(a, provider, { resolveSession })
   return a
 }
 
@@ -41,13 +40,12 @@ interface RpcResponse {
   error?: { code: number; message: string }
 }
 
-function rpc(method: string, params?: unknown, token = TOKEN) {
+function rpc(method: string, params?: unknown, token = SESSION_TOKEN) {
   return app().request('/mcp', {
     method: 'POST',
     headers: {
       'content-type': 'application/json',
-      'x-podium-mcp-token': token,
-      'x-podium-mcp-session': SESSION_TOKEN,
+      'x-podium-mcp-session': token,
     },
     body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }),
   })
@@ -56,9 +54,14 @@ function rpc(method: string, params?: unknown, token = TOKEN) {
 const json = async (res: Response): Promise<RpcResponse> => (await res.json()) as RpcResponse
 
 describe('registerMcpRoute', () => {
-  it('rejects a missing/wrong token', async () => {
-    const res = await rpc('tools/list', undefined, 'wrong')
+  it.each(['', 'wrong'])('rejects an empty or unknown session token (%j)', async (token) => {
+    const res = await rpc('tools/list', undefined, token)
     expect(res.status).toBe(401)
+    expect(await res.json()).toEqual({
+      jsonrpc: '2.0',
+      id: null,
+      error: { code: -32001, message: 'unauthorized' },
+    })
   })
 
   it('handles initialize', async () => {
@@ -102,7 +105,6 @@ describe('registerMcpRoute streamable-HTTP handshake', () => {
   it('answers GET /mcp with 405 + Allow: POST so a client falls back to POST', async () => {
     const res = await app().request('/mcp', {
       method: 'GET',
-      headers: { 'x-podium-mcp-token': TOKEN },
     })
     expect(res.status).toBe(405)
     expect(res.headers.get('allow')).toContain('POST')
@@ -111,14 +113,12 @@ describe('registerMcpRoute streamable-HTTP handshake', () => {
   it('answers DELETE /mcp with 405 (no client-driven session termination)', async () => {
     const res = await app().request('/mcp', {
       method: 'DELETE',
-      headers: { 'x-podium-mcp-token': TOKEN },
     })
     expect(res.status).toBe(405)
   })
 })
 
-// per-thread token (issue #67) still names its thread until part 3 of POD-7770's cut; a call
-// that names no known caller is refused with 401 and no tool runs.
+// Only a stored session tool token identifies a caller; an unknown token runs no tool.
 describe('registerMcpRoute caller identity', () => {
   function callerApp() {
     const seen: McpCaller[] = []
@@ -135,7 +135,6 @@ describe('registerMcpRoute caller identity', () => {
           return `ran ${name} as ${caller.sessionId}`
         },
       },
-      TOKEN,
       {
         resolveSession,
       },
@@ -145,7 +144,6 @@ describe('registerMcpRoute caller identity', () => {
         method: 'POST',
         headers: {
           'content-type': 'application/json',
-          'x-podium-mcp-token': TOKEN,
           ...headers,
         },
         body: JSON.stringify({
@@ -159,11 +157,17 @@ describe('registerMcpRoute caller identity', () => {
     return { seen, call, request }
   }
 
-  it('resolves a session tool token and passes the session to the provider', async () => {
+  it.each<Record<string, string>>([
+    { 'x-podium-mcp-session': SESSION_TOKEN },
+    { 'x-podium-mcp-token': SESSION_TOKEN },
+    { authorization: `Bearer ${SESSION_TOKEN}` },
+  ])('resolves the session tool token in %j for both provider methods', async (headers) => {
     const { seen, call, request } = callerApp()
-    const body = await json(await call({ 'x-podium-mcp-session': SESSION_TOKEN }))
+    const response = await call(headers)
+    expect(response.status).toBe(200)
+    const body = await json(response)
     expect(body.result?.content?.[0]?.text).toBe('ran t as s1')
-    await request('tools/list', { 'x-podium-mcp-session': SESSION_TOKEN })
+    expect((await request('tools/list', headers)).status).toBe(200)
     expect(seen).toEqual([{ sessionId: S1 }, { sessionId: S1 }])
   })
 
@@ -172,32 +176,50 @@ describe('registerMcpRoute caller identity', () => {
     const callers: Record<string, string>[] = [
       {},
       { 'x-podium-mcp-session': 'forged' },
+      { 'x-podium-mcp-token': 'forged' },
+      { authorization: 'Bearer forged' },
+      { authorization: SESSION_TOKEN },
+      { authorization: `Basic ${SESSION_TOKEN}` },
       { 'x-podium-mcp-thread': 'forged' },
       // A forged session token is not rescued by a valid thread token.
       { 'x-podium-mcp-session': 'forged', 'x-podium-mcp-thread': 'tok-1' },
     ]
     for (const headers of callers) {
-      expect((await call(headers)).status).toBe(401)
+      const response = await call(headers)
+      expect(response.status).toBe(401)
+      expect(await response.json()).toEqual({
+        jsonrpc: '2.0',
+        id: null,
+        error: { code: -32001, message: 'unauthorized' },
+      })
       expect((await request('tools/list', headers)).status).toBe(401)
       expect((await request('initialize', headers)).status).toBe(401)
     }
     expect(seen).toEqual([])
   })
 
-  it('keeps the server-wide token as the first gate', async () => {
-    const { seen } = callerApp()
+  it('requires a session resolver even when a token is supplied', async () => {
     const a = new Hono()
-    registerMcpRoute(a, provider, TOKEN, { resolveSession })
+    registerMcpRoute(a, provider)
     const res = await a.request('/mcp', {
       method: 'POST',
       headers: {
         'content-type': 'application/json',
-        'x-podium-mcp-token': 'wrong',
         'x-podium-mcp-session': SESSION_TOKEN,
       },
       body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }),
     })
     expect(res.status).toBe(401)
-    expect(seen).toEqual([])
+  })
+
+  it('admits a session token without requiring any other credential to match', async () => {
+    const { seen, call } = callerApp()
+    const res = await call({
+      'x-podium-mcp-session': SESSION_TOKEN,
+      'x-podium-mcp-token': 'unrelated',
+      authorization: 'Bearer unrelated',
+    })
+    expect(res.status).toBe(200)
+    expect(seen).toEqual([{ sessionId: S1 }])
   })
 })

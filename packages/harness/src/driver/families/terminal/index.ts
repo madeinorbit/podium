@@ -92,6 +92,5 @@ export {
   type TerminalRuntimeControl,
   type TerminalSessionRegistration,
   type TerminalStateObservation,
-  type TerminalTitleObservation,
   turnEventForObservation,
 } from './runtime.js'

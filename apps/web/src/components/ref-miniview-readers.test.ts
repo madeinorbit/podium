@@ -1,6 +1,6 @@
 import { MobxPool } from '@podium/client-graph/pool'
-import { sessionForIssue } from '@/lib/ref-miniview.before.test.fixture'
 import { expect, it, vi } from 'vitest'
+import { sessionForIssue } from '@/lib/ref-miniview.before.test.fixture'
 import { readReferenceSession } from './ref-miniview-readers'
 import { readRefMiniview } from './ref-miniview-readers.before.test.fixture'
 
@@ -51,7 +51,6 @@ function fixture(size: number) {
       ].map((value) => ({ kind: 'issue' as const, id: value.id, value })),
       ...[
         session,
-        { ...session, sessionId: 'headless', refLetter: 'B', headless: true },
         { ...session, sessionId: 'dead', refLetter: 'C', status: 'exited' },
         { ...session, sessionId: 'archived', refLetter: 'D', archived: true },
         { ...session, sessionId: 'shell', refLetter: 'E', agentKind: 'shell' },
@@ -94,8 +93,11 @@ it('addresses issue seats and nearest parent on first/repeated opens equally at 
         const card = readRefMiniview(pool, 'POD-1')
         expect(card.loading).toBe(false)
         expect(card.issues.map((issue) => issue.id)).toEqual(['own', 'parent'])
-        expect(card.sessions.map((seat) => seat.sessionId)).toEqual(['headless', 'seat'])
-        expect(sessionForIssue(card.issues[0]!, card.issues, card.sessions)).toMatchObject({ session: { sessionId: 'seat' }, via: { id: 'parent' } })
+        expect(card.sessions.map((seat) => seat.sessionId)).toEqual(['seat'])
+        expect(sessionForIssue(card.issues[0]!, card.issues, card.sessions)).toMatchObject({
+          session: { sessionId: 'seat' },
+          via: { id: 'parent' },
+        })
         expect(
           row.mock.calls.some(([, id]) => id.startsWith('unrelated-') || id.startsWith('other-')),
         ).toBe(false)
@@ -103,9 +105,7 @@ it('addresses issue seats and nearest parent on first/repeated opens equally at 
       }
       row.mockClear()
       expect(readReferenceSession(pool, 'POD-2-A')).toMatchObject({ sessionId: 'seat' })
-      expect(row.mock.calls.filter(([kind]) => kind === 'session')).toEqual([
-        ['session', 'seat'],
-      ])
+      expect(row.mock.calls.filter(([kind]) => kind === 'session')).toEqual([['session', 'seat']])
       expect(readReferenceSession(pool, 'POD-99999-A')).toBeUndefined()
     } finally {
       vi.restoreAllMocks()

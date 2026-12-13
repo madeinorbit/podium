@@ -1,5 +1,6 @@
 export * from './artifact-upload.js'
 export * from './client.js'
+export * from './command-status.js'
 export * from './commands.js'
 export * from './lock-commands.js'
 export * from './send-once.js'

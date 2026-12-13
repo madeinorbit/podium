@@ -1,18 +1,19 @@
 import type { IssueProc, IssueTrpc } from '@podium/issue-client'
 import { makeRelayIssueClient } from '@podium/issue-client'
-import { asIssueId, asSessionId, type IssueId } from '@podium/model'
+import { asIssueId, asMachineId, asSessionId, type IssueId } from '@podium/model'
 import type { ControlMessage, DaemonMessage } from '@podium/protocol/daemon'
 import { describe, expect, it } from 'vitest'
 import { runIssueCli } from '../../cli/src/issue-cli'
 import { createAgentRelayHub, startAgentRelayServer } from '../../daemon/src/agent-relay'
 import { firstAdminMemberId } from './command-principal'
 import { IssueToolProvider } from './issue-mcp'
-import { SessionRegistry } from './relay'
+import { SessionRegistry } from './live/relay'
 import { appRouter } from './router'
 import { SELF_HOSTED_WORKSPACE_ID } from './self-hosted-workspace'
 import { seedAgentSessions } from './test-support/agent-session-rows'
 import { OPERATOR, permissiveFixturePrincipal } from './test-support/capabilities'
-import { confirmingRetirement } from './test-support/host-daemon'
+import { holdInProcessLink } from './test-support/host-daemon'
+import { requestPartsOf } from './test-support/request-parts'
 
 type LifecycleName = 'archive' | 'depRemove' | 'reparent' | 'supersede' | 'duplicate'
 
@@ -111,9 +112,9 @@ describe('lifecycle primitives across all four command transports (#413)', () =>
     try {
       const f = await fixture(registry)
       const caller = appRouter.createCaller({
-        registry,
+        ...requestPartsOf(registry),
         repos: {} as never,
-        
+
         capability: OPERATOR,
         principal: permissiveFixturePrincipal(SELF_HOSTED_WORKSPACE_ID, OPERATOR, {
           parentSessionOf: () => undefined,
@@ -195,17 +196,16 @@ describe('lifecycle primitives across all four command transports (#413)', () =>
       const hub = createAgentRelayHub((msg: DaemonMessage) =>
         registry.gateway.routeDaemonFrame(machineId, msg),
       )
-      await registry.gateway.attachDaemon(
-        machineId,
-        confirmingRetirement(registry, machineId, (msg: ControlMessage) => {
-          if (msg.type === 'agentRelayResult') hub.onResult(msg)
-        }),
-      )
+      await registry.gateway.attachDaemon(machineId, (msg: ControlMessage) => {
+        if (msg.type === 'agentRelayResult') hub.onResult(msg)
+      })
+      // The link's `machine_links` row, which a server writes on attach (POD-8162).
+      await holdInProcessLink(registry, asMachineId(machineId))
       await registry.issues.crud.update(registry.issues.reports.store.serverWriter, f.root.id, {
         worktreePath: '/wt/lifecycle-root',
       })
       const sessionId = (
-        await registry.modules.sessions.createSession({
+        await registry.live.sessions.createSession({
           cwd: '/wt/lifecycle-root',
           agentKind: 'shell',
         })

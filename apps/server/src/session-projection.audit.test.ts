@@ -28,8 +28,9 @@ const walk = (dir: string): string[] =>
  */
 // `view.listInPages` is the same full projection read a page at a time (the
 // boot baseline since POD-6160).
+// `sessionRecords.list` is the same pass from rows, as an api process builds it (POD-8162).
 const FULL_LIST_CALL =
-  /(?<![A-Za-z])(?:listSessions|view\.list|view\.listInPages|listSessionsForBootBaseline)\s*\(/
+  /(?<![A-Za-z])(?:listSessions|view\.list|view\.listInPages|listSessionsForBootBaseline|sessionRecords\.list)\s*\(/
 
 function callsFullProjection(source: string): boolean {
   // A private helper with the same name is a local method, not the session

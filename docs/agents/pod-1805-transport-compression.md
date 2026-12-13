@@ -15,7 +15,6 @@ This matrix audits application-owned network delivery paths and records the comp
 | Agent relay HTTP | Loopback agent RPC requests/results | Dynamic payload remains uncompressed | Local-only hop, 1 MiB request cap, and normal responses are small; the large result’s subsequent daemon/server leg is the compressible network boundary | Audit exclusion |
 | Update artifacts | Prebuilt `.tar.gz`/application-gzip bundles | No additional compression | Already compressed and signature-addressed; recompression wastes CPU and changes signed bytes | Identity `Content-Encoding` audit |
 | Telemetry relay | Cloudflare Worker acknowledgements and error text | No compression work in the Bun server | Responses are empty or tiny, requests are capped at 8 KiB, and this surface runs on Cloudflare rather than Bun | Audit exclusion |
-| Outbound third-party/API fetches | Telegram, telemetry, update downloads, and optional integrations | No server response encoding change | Podium is the client, not the owner of the remote response transport; update downloads are already compressed | Audit exclusion |
 
 ## Security and resource posture
 

@@ -1,7 +1,9 @@
+import { ServerCapabilitiesContext } from '@podium/client-core/react/server-capabilities'
 import { act, cleanup, render, screen } from '@testing-library/react'
 import { StrictMode } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { NativeClientRegistrationStatus, NativeDesktopBridge } from '@/lib/nativeDesktop'
+import { cloudServer } from '@/test-support/auth-capabilities'
 import { ClientRegistrationNotice } from './ClientRegistrationNotice'
 import { ClientRegistration, clientRegistration } from './client-registration'
 import { pairNativeDesktop } from './native-pairing'
@@ -50,12 +52,52 @@ function setup(
 afterEach(() => {
   cleanup()
   vi.restoreAllMocks()
+  vi.unstubAllGlobals()
   vi.useRealTimers()
   delete desktop.__PODIUM_DESKTOP__
   delete desktop.__PODIUM_RESTART__
 })
 
 describe('authenticated native client registration', () => {
+  it('explains a plan-limit refusal while leaving the machine unregistered', async () => {
+    const fixture = setup()
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => Response.json({ sections: ['people'] })),
+    )
+    fixture.mint.mockRejectedValueOnce({
+      data: {
+        planLimit: {
+          code: 'plan_limit_reached',
+          limit: 'machines',
+          allowed: 2,
+          current: 2,
+          upgradeUrl: 'https://plans.example/upgrade',
+        },
+      },
+    })
+    expect(await fixture.registration.start(fixture.bridge, fixture.trpc, 'member')).toEqual({
+      message: "This workspace's plan allows 2 machines. It has 2.",
+      upgradeUrl: 'https://plans.example/upgrade',
+    })
+    expect(fixture.save).not.toHaveBeenCalled()
+    expect(fixture.restart).not.toHaveBeenCalled()
+  })
+  it('leaves Cloud enrollment to the explicit join flow', async () => {
+    const fixture = setup()
+    render(
+      <ServerCapabilitiesContext.Provider value={cloudServer}>
+        <ClientRegistrationNotice
+          trpc={fixture.trpc}
+          auth={{ kind: 'principal', principal: 'member' }}
+        />
+      </ServerCapabilitiesContext.Provider>,
+    )
+    await act(async () => {})
+    expect(fixture.read).not.toHaveBeenCalled()
+    expect(fixture.mint).not.toHaveBeenCalled()
+  })
+
   it('waits for live authentication, then survives StrictMode and authenticated remounts with one mint and restart', async () => {
     const fixture = setup()
     vi.spyOn(clientRegistration, 'start').mockImplementation((...args) =>

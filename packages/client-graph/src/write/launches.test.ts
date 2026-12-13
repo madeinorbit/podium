@@ -208,6 +208,10 @@ function pool(
         rows: [{ kind: entity === 'sessions' ? 'sessions' : 'issueProjections', id } as never],
       })
     },
+    evictSession(id: string) {
+      truth.delete(`sessions:${id}`)
+      addressed({ type: 'update', rows: [{ kind: 'sessions', id }] })
+    },
   }
 }
 
@@ -288,6 +292,35 @@ describe('a draft-agent start as a launch effect (POD-6408)', () => {
     expect(p.painted('sessions', SESSION)).toBe(0)
     expect(p.shown('sessions', SESSION)).toMatchObject({ status: 'live' })
     p.tx.dispose()
+  })
+
+  it('does not replay a succeeded historical launch while its session is cold', () => {
+    const p = pool({ effects: [launchRecord('succeeded')] })
+    try {
+      expect(p.shown('sessions', SESSION)).toBeUndefined()
+      expect(p.painted('issueProjections', ISSUE)).toBe(0)
+      expect(p.tx.spawnPrompts.size).toBe(0)
+      p.row('sessions', SESSION, { sessionId: SESSION, cwd: '/r/actual', status: 'exited' })
+      expect(p.shown('sessions', SESSION)).toMatchObject({ cwd: '/r/actual', status: 'exited' })
+      expect(p.painted('sessions', SESSION)).toBe(0)
+    } finally {
+      p.tx.dispose()
+    }
+  })
+
+  it('does not resurrect a completed session when its row leaves memory', async () => {
+    const p = pool()
+    try {
+      start(p)
+      await Promise.resolve()
+      p.confirmed('succeeded')
+      p.row('sessions', SESSION, { sessionId: SESSION, cwd: '/r/actual', status: 'exited' })
+      p.evictSession(SESSION)
+      expect(p.shown('sessions', SESSION)).toBeUndefined()
+      expect(p.tx.spawnPrompts.size).toBe(0)
+    } finally {
+      p.tx.dispose()
+    }
   })
 
   it('hands over to the real row with no gap when the row lands first', async () => {

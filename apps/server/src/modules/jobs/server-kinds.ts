@@ -3,27 +3,58 @@
  * `jobKinds`. A process that runs jobs loads this first, so its runner knows every kind its
  * build knows. A new kind's module goes here.
  */
-export async function loadServerJobKinds(): Promise<void> {
+import type { PodiumConfig } from '@podium/runtime/config'
+import { jobKinds } from './kinds'
+
+export async function loadServerJobKinds(config?: Pick<PodiumConfig, 'usage'>): Promise<void> {
+  const { defineUsageMeasureJob } = await import('../usage/measure-job')
+  if (!jobKinds.get('usage.measure')) defineUsageMeasureJob(jobKinds, config?.usage)
   await import('../housekeeping/jobs')
-  await import('../messaging/telegram-jobs')
   await import('../machine-commands/sweep-job-kinds')
   await import('../members/access-follow-up-job')
   await import('../notify/attention-push-job')
+  await import('../notify/mail-job')
+  await import('../machines/diagnostic-job')
 
   // Deadline maintenance (POD-7295).
   await import('../credentials/expiry-job')
   await import('../files/cleanup-jobs')
+  await import('../files/blob-deletion-job')
+  await import('../files/upload-move-job')
   await import('../../identity/expiry-job')
+  await import('../limits/expiry-job')
+  // Machine pairing codes (POD-7998).
+  await import('../machines/pairing-code-expiry-job')
+  // ChatGPT sign-in attempts (POD-7999).
+  await import('../credentials/chatgpt-plan/attempt-expiry-job')
+  // Sign-in attempts on a machine: their deadline and their deletion (POD-8117).
+  await import('../credentials/sign-in-expire-job')
+  // ChatGPT sign-in renewal, one call at a time per sign-in (POD-8106).
+  await import('../credentials/chatgpt-plan/renew-job')
+  // Copying a ticked login to another of its owner's machines (POD-8027).
+  await import('../machines/login-copy-job')
+  // A machine leaves the workspace once its uninstall succeeded (POD-8116).
+  await import('../fleet/revoke-after-uninstall-job')
   // A separate identity database's changes and deadlines, lane `identity` (POD-7947).
   await import('../../identity/identity-changes')
 
-  // Telegram retention (POD-7904).
-  await import('../messaging/telegram-retention-job')
   await import('../quota-history/prune-job')
 
   // Queued input retry (POD-7916).
   await import('../sessions/queued-input-job')
 
+  // A merged issue's close (POD-8067).
+  await import('../issues/finish-landing-job')
+
   // Message delivery (POD-7917).
   await import('../messages/delivery-job')
+
+  // A canceled operation's cleanup retry (POD-8127).
+  await import('../operations/cleanup-job')
+
+  // Sealing stored secrets still in plain text (POD-8454).
+  await import('../credentials/secrets-seal-job')
+
+  // A deleted workspace's purge and, a retention window later, its files (POD-8495).
+  await import('../workspace-purge/purge-job')
 }

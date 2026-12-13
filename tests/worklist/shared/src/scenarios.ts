@@ -537,10 +537,8 @@ export function targetRules(corpus: FixtureCorpus): {
       const issue = byId.get(child)
       return sum + (issue ? workingIn(issue) + subtreeWorking(child) : 0)
     }, 0)
-  // The family is every session bound to the issue (`issue.sessions`, the
-  // schema's R2 membership: headless sessions excepted).
-  const familyOf = (id: string): number =>
-    (sessionsOf.get(id) ?? []).filter((s) => (s as { headless?: boolean }).headless !== true).length
+  // The family is every session bound to the issue (`issue.sessions`).
+  const familyOf = (id: string): number => (sessionsOf.get(id) ?? []).length
   const openRoot = (id: string): boolean => {
     const i = byId.get(id)
     return i !== undefined && isOpenHuman(i) && !i.parentId && !i.pinned
@@ -566,9 +564,7 @@ export function targetRules(corpus: FixtureCorpus): {
     },
     phaseSession: (id) => (sessionsOf.get(id) ?? []).find(isLiveWorking),
     heartbeatSession: (id) =>
-      (sessionsOf.get(id) ?? [])
-        .filter((s) => (s as { headless?: boolean }).headless !== true)
-        .sort((a, b) => numericId(a.sessionId) - numericId(b.sessionId))[0],
+      (sessionsOf.get(id) ?? []).sort((a, b) => numericId(a.sessionId) - numericId(b.sessionId))[0],
   }
 }
 

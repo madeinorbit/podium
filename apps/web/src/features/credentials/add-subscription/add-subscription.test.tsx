@@ -14,11 +14,14 @@ import {
   signedInSentence,
 } from './add-subscription'
 
-const STARTED = { credentialId: 'cred_new', terminalSessionId: 'session:signin-terminal' }
+const STARTED = { attemptId: 'signin_1', credentialId: 'cred_new' }
+const TERMINAL = 'session:signin-terminal'
+/** The machine is still making the home: no terminal yet (POD-8117). */
+const ENSURING: SubscriptionSignInStatus = { state: 'waiting', machineId: 'machine:desk' }
 const WAITING: SubscriptionSignInStatus = {
   state: 'waiting',
   machineId: 'machine:desk',
-  terminalSessionId: STARTED.terminalSessionId,
+  terminalSessionId: TERMINAL,
 }
 const SIGNED_IN: SubscriptionSignInStatus = {
   state: 'signed-in',
@@ -80,7 +83,7 @@ describe('Add a subscription', () => {
       type: 'google.antigravity-login',
       machineId: 'machine:desk',
     })
-    expect(openTerminal).toHaveBeenCalledWith(STARTED.terminalSessionId)
+    expect(openTerminal).toHaveBeenCalledWith(TERMINAL)
     expect(screen.getByText(/Paste the authorization code/)).toBeTruthy()
   })
   it('waiting for sign-in: the terminal opens on the chosen machine and the screen says what to do there', async () => {
@@ -100,15 +103,28 @@ describe('Add a subscription', () => {
       machineId: 'machine:laptop',
       label: 'Work ChatGPT',
     })
-    expect(openTerminal).toHaveBeenCalledWith(STARTED.terminalSessionId)
+    expect(openTerminal).toHaveBeenCalledWith(TERMINAL)
     // Codex's device sign-in, and where ChatGPT keeps the device-code switch.
     expect(screen.getByText(/enter the one-time code/)).toBeTruthy()
     expect(screen.getByText(/allow device codes.*Settings › Security/)).toBeTruthy()
     await waitFor(() =>
-      expect(commands.signInStatus.query).toHaveBeenCalledWith({ credentialId: 'cred_new' }),
+      expect(commands.signInStatus.query).toHaveBeenCalledWith({ attemptId: 'signin_1' }),
     )
     fireEvent.click(screen.getByRole('button', { name: 'Open the sign-in terminal' }))
     expect(openTerminal).toHaveBeenCalledTimes(2)
+  })
+
+  it('while the machine makes the home, no terminal opens; it opens once when the server names it', async () => {
+    const commands = fakeServer([ENSURING, ENSURING, WAITING, WAITING, WAITING])
+    const { openTerminal } = show(commands)
+    fireEvent.click(screen.getByRole('button', { name: 'Sign in on Desk' }))
+    expect(await screen.findByText(/Getting Desk ready for the sign-in/)).toBeTruthy()
+    expect(openTerminal).not.toHaveBeenCalled()
+    expect(screen.queryByRole('button', { name: 'Open the sign-in terminal' })).toBeNull()
+    expect(await screen.findByText(/Waiting for you to sign in/)).toBeTruthy()
+    await waitFor(() => expect(commands.signInStatus.query.mock.calls.length).toBeGreaterThan(5))
+    expect(openTerminal).toHaveBeenCalledTimes(1)
+    expect(openTerminal).toHaveBeenCalledWith(TERMINAL)
   })
 
   it('waiting for a Claude sign-in names the paste-code step', async () => {
@@ -125,8 +141,9 @@ describe('Add a subscription', () => {
     const { onDone } = show(commands)
     fireEvent.click(screen.getByRole('button', { name: 'Sign in on Desk' }))
     fireEvent.click(await screen.findByRole('button', { name: 'Cancel sign-in' }))
+    // Cancelled before the machine made the home: the attempt is still the one to give up.
     await waitFor(() => expect(onDone).toHaveBeenCalled())
-    expect(commands.signInCancel.mutate).toHaveBeenCalledWith({ credentialId: 'cred_new' })
+    expect(commands.signInCancel.mutate).toHaveBeenCalledWith({ attemptId: 'signin_1' })
   })
 
   it('signed in as a named account: the account that signed in is named, and the list reloads', async () => {

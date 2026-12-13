@@ -23,7 +23,7 @@ import {
 } from '@podium/model'
 import { type SyncSubmitTransport, submitNow } from '@podium/protocol'
 import { localServerUrl, resolveAgentRelay, resolvePort } from '@podium/runtime/config'
-import { makeOperatorIssueClient } from './operator-client'
+import { makeOperatorIssueClient, workspaceExitCode } from './operator-client'
 
 type Proc = {
   query(input?: unknown): Promise<unknown>
@@ -417,6 +417,6 @@ export async function profileCliMain(argv: string[]): Promise<void> {
     const message = error instanceof Error ? error.message : String(error)
     if (argv.includes('--json')) console.log(JSON.stringify({ ok: false, error: message }))
     else console.error(`podium profile: ${message}`)
-    process.exitCode = 1
+    process.exitCode = workspaceExitCode(error) ?? 1
   }
 }

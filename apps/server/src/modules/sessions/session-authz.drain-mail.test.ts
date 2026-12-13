@@ -23,12 +23,13 @@
  * re-asking can only refuse what was already allowed.
  */
 
-import { firstAdminMemberId,
+import {
   actorAgent,
   asAgentIdentityId,
   asMachineId,
   asSessionId,
   asUserId,
+  firstAdminMemberId,
   type SessionId,
 } from '@podium/model'
 import { asDelegationRef } from '@podium/protocol'
@@ -87,7 +88,23 @@ function harness(issueForCwd: () => Promise<string | null> = async () => null) {
     },
     listSessions: () => ROWS,
     sessionById: get,
-    machines: { ownershipRows: () => [{ id: MACHINE }], grantsForMachine: () => [{ grantee: USER, verb: 'use' }, { grantee: USER, verb: 'manage', custody: true }] },
+    machines: {
+      ownershipRows: () => [{ id: MACHINE }],
+      grantsForMachine: () => [
+        { grantee: USER, verb: 'use' },
+        { grantee: USER, verb: 'manage', custody: true },
+      ],
+      actingGrantsForMachines: async () =>
+        new Map([
+          [
+            MACHINE,
+            [
+              { grantee: USER, verb: 'use' },
+              { grantee: USER, verb: 'manage', custody: true },
+            ],
+          ],
+        ]),
+    },
     sessions: { get },
     // Who each session acts for, off the same rows (POD-6160).
     records: {
@@ -111,7 +128,11 @@ function harness(issueForCwd: () => Promise<string | null> = async () => null) {
       sessions: { loadSession: get },
       users: { get: (id: string) => (id === USER ? { id } : undefined), roleOf: () => 'admin' },
       issues: { getIssue: () => ({ ownerUserId: USER }), getIssues: () => new Map() },
-      grants: { loadForResource: () => [], loadForResourcesOfKinds: () => new Map(), listForResources: () => new Map() },
+      grants: {
+        loadForResource: () => [],
+        loadForResourcesOfKinds: () => new Map(),
+        listForResources: () => new Map(),
+      },
     },
   } as never)
 }
@@ -167,7 +188,6 @@ describe('drain-time authorization of mail rows [POD-3226]', () => {
   })
 })
 
-
 describe('session capability resolves async cwd ownership', () => {
   it('uses the resolved issue ID for a session without an explicit attachment', async () => {
     const authz = harness(async () => CHILD_ISSUE)
@@ -189,9 +209,12 @@ describe('session capability resolves async cwd ownership', () => {
   })
 
   it('prefers the explicit attachment without reading cwd ownership', async () => {
-    const authz = harness(async () => { throw new Error('unexpected cwd lookup') })
+    const authz = harness(async () => {
+      throw new Error('unexpected cwd lookup')
+    })
     expect((await authz.capabilityForSession(WORKER.sessionId)).scope).toEqual({
-      kind: 'subtree', rootId: CHILD_ISSUE,
+      kind: 'subtree',
+      rootId: CHILD_ISSUE,
     })
   })
 })

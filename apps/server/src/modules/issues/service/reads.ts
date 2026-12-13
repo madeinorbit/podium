@@ -18,7 +18,6 @@ import {
   isIssueStage,
   isLabelColorSlot,
   isReadyIssueStage,
-  isSystemOwnedIssueStage,
   issueOverlayOf,
   machinePathKey,
   type OrphanIssue,
@@ -864,10 +863,7 @@ export class IssueReportsModule {
         else omittedChildren++
       }
       omitted += omittedChildren
-      const members =
-        row.deletedAt || (isIssueStage(row.stage) && isSystemOwnedIssueStage(row.stage))
-          ? []
-          : sessionsForIssue(row.worktreePath, sessionList, row.id)
+      const members = row.deletedAt ? [] : sessionsForIssue(row.worktreePath, sessionList, row.id)
       // Filled by the wiring pass after the walk — see `sessionList` above.
       const sessions: IssueTreeSession[] = []
       const built: IssueTreeNode = {
@@ -911,6 +907,7 @@ export class IssueReportsModule {
         )
       ).map((session) => [session.sessionId, session]),
     )
+    const connected = await this.store.deps.connectedMachines?.()
     for (const entry of wiring) {
       for (const member of entry.members) {
         const s = wired.get(member.sessionId)
@@ -920,7 +917,7 @@ export class IssueReportsModule {
         entry.node.sessions.push(
           toIssueTreeSession({
             ...s,
-            machineOnline: s.machineId ? this.store.deps.machineOnline?.(s.machineId) : undefined,
+            machineOnline: s.machineId ? connected?.has(s.machineId) : undefined,
             // OBSERVED beats configured: what the harness is actually running is
             // what a reader of the tree needs (ab75ab1e).
             model: s.observedModel ?? s.model,
@@ -1186,9 +1183,8 @@ export class IssueReportsModule {
       const checkout = JSON.stringify([r.machineId, r.repoPath])
       let log = logs.get(checkout)
       if (log === undefined) {
-        const res = await this.store
-          .resolveWorktreeMachine(r.machineId, r.repoPath)
-          .then((machineId) => this.store.deps.repoOp('log', r.repoPath, undefined, machineId))
+        const res = await this.store.deps
+          .readRepo('log', r.repoPath, undefined, r.machineId ?? undefined)
           .catch(() => ({ ok: false, output: '' }))
         log = res.ok ? res.output : ''
         logs.set(checkout, log)

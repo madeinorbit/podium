@@ -35,7 +35,7 @@ export interface PublisherDeps {
   identity: () => InstallationIdentity
   publicUrl: () => string | undefined
   /** PODIUM_CONNECT, read per tick so a config change lands without a restart. */
-  enabled: () => boolean
+  enabled: () => boolean | Promise<boolean>
   log: {
     info(message: string, fields?: Record<string, unknown>): void
     warn(message: string, fields?: Record<string, unknown>): void
@@ -114,8 +114,8 @@ export class ConnectPublisher {
    * survives this server's address changing. `undefined` while publishing is
    * off — the link would lead nowhere — or without a Connect origin.
    */
-  stableLink(): string | undefined {
-    if (!this.#deps.baseUrl || !this.#deps.enabled()) return undefined
+  async stableLink(): Promise<string | undefined> {
+    if (!this.#deps.baseUrl || !(await this.#deps.enabled())) return undefined
     try {
       return connectStableLink(this.#deps.identity().installationId, this.#deps.baseUrl)
     } catch {
@@ -129,10 +129,10 @@ export class ConnectPublisher {
     this.publicUrlChanged()
   }
 
-  diagnostics(): { enabled: boolean; installationId: string; generation: number } {
+  async diagnostics(): Promise<{ enabled: boolean; installationId: string; generation: number }> {
     const identity = this.#deps.identity()
     return {
-      enabled: this.#deps.enabled(),
+      enabled: await this.#deps.enabled(),
       installationId: identity.installationId,
       generation: identity.generation,
     }
@@ -178,7 +178,7 @@ export class ConnectPublisher {
 
   async #run(): Promise<void> {
     if (this.#state === 'transferred' || this.#state === 'stopped') return
-    if (!this.#deps.enabled()) {
+    if (!(await this.#deps.enabled())) {
       // Off: clear what we published (once), then keep ticking so turning it
       // back on needs no restart either.
       if (this.#registered && this.#publishedUrl !== undefined) {

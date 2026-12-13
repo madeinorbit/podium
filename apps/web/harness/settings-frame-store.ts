@@ -7,6 +7,7 @@ import { createPoolProjection } from '@podium/client-graph/runtime-pool'
 import {
   asUserId,
   INSTANCE_PREFERENCES_ROW_ID,
+  type MemberView,
   resolveInstancePreferences,
   resolveUserPreferences,
 } from '@podium/model'
@@ -15,9 +16,10 @@ import { observable, runInAction } from 'mobx'
 import { useMemo, useSyncExternalStore } from 'react'
 import { headerEntities } from '../../../packages/client-graph/src/header-entities'
 import { liveFixture } from '../../../packages/client-graph/src/live-fixture'
-import { passwordCapabilities } from '../src/test-support/auth-capabilities'
+import { accountCapabilities, passwordCapabilities } from '../src/test-support/auth-capabilities'
 
 const params = new URLSearchParams(location.search)
+export const hosted = params.has('hosted')
 export const member = params.get('as') === 'member'
 const selected = observable.map<string, string | null>([['page', params.get('page')]])
 export const pool = fullDevice(new MobxPool({ selectedIssueId: null, coarseNow: 0 }))
@@ -106,6 +108,18 @@ const setupInfo = {
   }),
 }
 const answers: Record<string, unknown> = {
+  'workspace.limits.query': params.has('limits')
+    ? {
+        limits: {
+          members: 3,
+          machines: 2,
+          storedBytes: 5_000_000_000,
+          upgradeUrl: 'https://plans.example/upgrade',
+        },
+        current: { members: 3, machines: 2, storedBytes: 4_250_000_000 },
+        canUpgrade: !member,
+      }
+    : null,
   'settings.viewer.query': {
     permitted: {
       'records.userPreferences.edit': true,
@@ -113,7 +127,6 @@ const answers: Record<string, unknown> = {
     },
   },
   'settings.secretPresence.query': [],
-  'settings.telegramBotPresence.query': false,
   'credentials.list.query': [],
   'credentials.serverAiStatus.query': undefined,
   'auth.profile.query': { email: member ? 'member@example.com' : 'admin@example.com' },
@@ -140,9 +153,6 @@ const answers: Record<string, unknown> = {
     installId: '49967f2f-f791-481f-910b-709bfa0a07e7',
   },
   'telemetry.preview.query': { version: '0.3.1', os: 'linux', machines: 0 },
-  // The Browser row (POD-7732): the viewer's sign-ins on a machine.
-  'desktop.browser.mutate': { state: 'ready', signedInSites: 4 },
-  'desktop.clearBrowser.mutate': { state: 'ready', signedInSites: 0 },
 }
 const calls: { key: string; input?: unknown }[] = []
 // Reproduce the deployed Connect's 443-only refusal in the real address flow.
@@ -167,6 +177,17 @@ function endpoint(path: string[] = []): unknown {
     },
     apply(_, __, args) {
       const key = path.join('.')
+      if (key === 'machineQueries.ask.query') {
+        calls.push({ key, input: args[0] })
+        return Promise.resolve(
+          args[0].machineId === 'laptop'
+            ? { ok: false, reason: 'machine-offline', message: 'The machine is offline.' }
+            : args[0].kind === 'desktop.sign-in-summary'
+              ? // The Browser row (POD-7732, POD-8075): the viewer's sign-ins on a machine.
+                { ok: true, answer: { state: 'ready', signedInSites: 4 } }
+              : { ok: true, answer: { changed: false } },
+        )
+      }
       calls.push({ key, input: args[0] })
       if (params.get('write') === 'error' && path.at(-1) === 'mutate')
         return Promise.reject(new Error('This change could not be saved. Try again.'))
@@ -196,10 +217,8 @@ function endpoint(path: string[] = []): unknown {
         }
         return Promise.resolve({ ok: true, enabled: input.enabled })
       }
-      if (key === 'desktop.clearBrowser.mutate')
-        answers['desktop.browser.mutate'] = answers['desktop.clearBrowser.mutate']
       if (key === 'setup.setChannel.mutate') return Promise.resolve(answers['setup.channel.query'])
-      return Promise.resolve(answers[key] ?? {})
+      return Promise.resolve(answers[key] === undefined ? {} : answers[key])
     },
   })
 }
@@ -284,10 +303,48 @@ const updates = {
   waitFor: async () => {},
 }
 export const updateStatus = () => updates
-const members = [
-  { id: 'demo', displayName: 'Alex Morgan', email: 'admin@example.com', role: 'admin' },
-  { id: 'member', displayName: 'Sam Lee', email: 'member@example.com', role: 'member' },
+const members: MemberView[] = [
+  {
+    id: 'demo',
+    displayName: 'Alex Morgan',
+    email: 'admin@example.com',
+    role: 'admin',
+    status: 'active',
+  },
+  {
+    id: 'member',
+    displayName: 'Sam Lee',
+    email: 'member@example.com',
+    role: 'member',
+    status: 'active',
+  },
 ]
+if (params.has('member-statuses'))
+  members.push(
+    {
+      id: 'invited',
+      displayName: 'Taylor Reed',
+      email: 'invited@example.com',
+      role: 'member',
+      status: 'invited',
+    },
+    {
+      id: 'disabled',
+      displayName: 'Jordan Blake',
+      email: 'disabled@example.com',
+      role: 'member',
+      status: 'disabled',
+      disabledAt: '2026-11-01T00:00:00Z',
+    },
+    {
+      id: 'removed',
+      displayName: 'Casey Lane',
+      email: 'removed@example.com',
+      role: 'member',
+      status: 'removed',
+      disabledAt: '2026-11-01T00:00:00Z',
+    },
+  )
 const populated = params.has('populated')
 /** An admin the same-machine rule serves, who never set a password (POD-7838). */
 const passwordless = params.has('nopassword')
@@ -297,7 +354,7 @@ const signIns = populated
         id: 'session-browser',
         memberId: 'demo',
         memberName: 'Alex Morgan',
-        kind: 'login',
+        kind: 'browser',
         deviceName: 'Work browser',
         platform: 'linux',
         createdAt: '2026-11-11T08:00:00Z',
@@ -308,7 +365,7 @@ const signIns = populated
         id: 'session-phone',
         memberId: 'member',
         memberName: 'Sam Lee',
-        kind: 'mobile',
+        kind: 'phone',
         deviceName: 'Sam’s phone',
         platform: 'ios',
         createdAt: '2026-11-10T08:00:00Z',
@@ -376,6 +433,18 @@ if (populated) {
       },
     },
   ]
+  answers['updates.checkSpace.query'] = {
+    machines: [
+      {
+        machineId: 'builder',
+        name: 'Build machine',
+        targetVersion: '0.3.2',
+        status: 'enough',
+        checkedAt: Date.now(),
+        volumes: [],
+      },
+    ],
+  }
   const machines = [
     {
       id: 'studio',
@@ -383,7 +452,7 @@ if (populated) {
       custodian: member ? 'member' : 'demo',
       owned: true,
       transferable: true,
-      hostsServer: true,
+      hostsServer: !hosted,
       use: 'granted',
       online: true,
       appVersion: '0.3.1',
@@ -427,13 +496,17 @@ if (populated) {
       value: {
         ...machine,
         hostname: `${machine.id}.example.com`,
+        targetVersion: machine.id === 'builder' ? '0.3.2' : machine.appVersion,
+        versionState: machine.id === 'builder' ? 'behind' : 'current',
         os: 'linux',
         arch: 'x64',
         loggedOutHarnesses: [],
         grants: [],
-        serviceAssignment: { server: machine.id === 'studio', agentExecution: true },
+        serviceAssignment: { server: !hosted && machine.id === 'studio', agentExecution: true },
         services: {
-          server: { policy: 'enabled', state: 'available' },
+          server: hosted
+            ? { policy: 'disabled', state: 'unavailable' }
+            : { policy: 'enabled', state: 'available' },
           agentExecution: { policy: 'enabled', state: 'available' },
         },
         installedAgents: [],
@@ -484,11 +557,23 @@ if (populated) {
 }
 window.fetch = (async (input: RequestInfo | URL) => {
   const path = new URL(String(input), location.href).pathname
+  if (path === '/auth/members/invite' && params.has('limit-refusal'))
+    return Response.json(
+      {
+        code: 'plan_limit_reached',
+        limit: 'members',
+        allowed: 3,
+        current: 3,
+        upgradeUrl: 'https://plans.example/upgrade',
+      },
+      { status: 403 },
+    )
   if (path === '/auth/admin/viewer') {
     if (params.get('viewer') === 'slow') await new Promise((resolve) => setTimeout(resolve, 4000))
     if (params.get('viewer') === 'error')
       return Response.json({ error: 'Unavailable' }, { status: 503 })
     return Response.json({
+      capabilities: { addMachine: true },
       sections: member ? [] : ['people', 'access', 'machines', 'instance', 'audit'],
     })
   }
@@ -512,9 +597,17 @@ window.fetch = (async (input: RequestInfo | URL) => {
           ]
         : [],
     })
-  if (path === '/auth/status' && passwordless)
+  if (path === '/auth/status' && hosted)
     return Response.json({
-      needsAuth: false,
+      capabilities: accountCapabilities,
+      authed: true,
+      needsAuth: true,
+      userId: 'demo',
+      prompt: 'email-password',
+    })
+  if (path === '/auth/status')
+    return Response.json({
+      needsAuth: !passwordless,
       authed: true,
       userId: 'demo',
       memberId: 'demo',
@@ -523,8 +616,13 @@ window.fetch = (async (input: RequestInfo | URL) => {
     })
   if (path === '/auth/admin/sign-ins')
     return Response.json({ signIns, signInsTotal: signIns.length })
+  if (path === '/auth/members/support')
+    return Response.json({ error: 'Not found' }, { status: 404 })
   if (path === '/auth/members/directory')
-    return Response.json({ members, currentMemberId: member ? 'member' : 'demo' })
+    return Response.json({
+      members: members.filter((person) => person.status === 'active'),
+      currentMemberId: member ? 'member' : 'demo',
+    })
   if (path === '/auth/members/list')
     return Response.json({
       members,
@@ -541,7 +639,13 @@ window.fetch = (async (input: RequestInfo | URL) => {
       currentMemberId: 'demo',
       mailAvailable: false,
       hasOwnCredential: !passwordless,
-      actions: { demo: [], member: ['setRole', 'disable', 'remove', 'recovery'] },
+      actions: {
+        demo: [],
+        member: ['setRole', 'disable', 'remove', 'recovery'],
+        invited: ['invite'],
+        disabled: ['enable', 'remove'],
+        removed: ['invite'],
+      },
     })
   if (path === '/auth/admin/access')
     return Response.json({

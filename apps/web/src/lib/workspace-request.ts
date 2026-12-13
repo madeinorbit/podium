@@ -1,3 +1,4 @@
+import { WorkspaceAccess } from '@podium/client-core/live-connection'
 import { workspaceSlug } from '@podium/client-core/router'
 
 export { workspaceSlug } from '@podium/client-core/router'
@@ -22,8 +23,10 @@ export function workspaceRequestInit(
   return { ...init, headers }
 }
 
+export const webWorkspace = new WorkspaceAccess()
+
 export const workspaceFetch: typeof fetch = (input, init) =>
-  fetch(input, workspaceRequestInit(input, init))
+  webWorkspace.observe(fetch(input, workspaceRequestInit(input, init)))
 
 export function workspaceSocketUrl(url: string, pathname: string): string {
   const slug = currentWorkspaceSlug(pathname)

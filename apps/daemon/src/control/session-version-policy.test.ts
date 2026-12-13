@@ -5,7 +5,7 @@ import {
   type DriverId,
   harnessVersionDiagnostic,
 } from '@podium/harness'
-import type { DaemonMessage } from '@podium/protocol/daemon'
+import type { DaemonMessage, MachineDiagnosticReport } from '@podium/protocol/daemon'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   codexAppServerVersionProbe,
@@ -61,9 +61,11 @@ afterEach(() => {
 
 function world(harness: 'codex' | 'opencode' | 'grok') {
   const sent: DaemonMessage[] = []
+  const diagnostics: MachineDiagnosticReport[] = []
   const create = vi.fn(async () => {})
   const ctx = {
     machineId: randomUUID(),
+    machineDiagnosticReport: { set: (body: MachineDiagnosticReport) => diagnostics.push(body) },
     send: (message: DaemonMessage) => {
       sent.push(message)
     },
@@ -90,7 +92,7 @@ function world(harness: 'codex' | 'opencode' | 'grok') {
     },
     access: new SessionAccessStore({ markers: memoryMarkers() }),
   } as unknown as DaemonContext
-  return { ctx, sent, create }
+  return { ctx, sent, create, diagnostics }
 }
 
 describe.each(cases)('$harness floor-only session admission', (row) => {
@@ -99,7 +101,7 @@ describe.each(cases)('$harness floor-only session admission', (row) => {
     'unparseable',
     'timeout',
   ] as const)('starts the full driver for %s without an attention notice', async (scenario) => {
-    const { ctx, sent, create } = world(row.harness)
+    const { ctx, sent, create, diagnostics } = world(row.harness)
     const output =
       scenario === 'newer'
         ? row.newer
@@ -143,12 +145,12 @@ describe.each(cases)('$harness floor-only session admission', (row) => {
         .filter((message) => message.type === 'driverSelected')
         .every((message) => message.driverId === row.driver),
     ).toBe(true)
-    const notices = sent.filter((message) => message.type === 'machineDiagnostic')
+    const notices = diagnostics
     expect(notices).toHaveLength(0)
   })
 
   it('refuses below the floor with the install instruction', async () => {
-    const { ctx, sent, create } = world(row.harness)
+    const { ctx, sent, create, diagnostics } = world(row.harness)
     await launchServerDriverSession(
       ctx,
       {
@@ -191,12 +193,12 @@ it('deduplicates by machine, harness and version, preserving distinct preview ve
   })
   reportHarnessVersionDiagnostic(first.ctx, 'opencode', diagnostic)
   reportHarnessVersionDiagnostic(second.ctx, 'codex', diagnostic)
-  expect(first.sent).toHaveLength(3)
-  expect(second.sent).toHaveLength(1)
+  expect(first.diagnostics).toHaveLength(3)
+  expect(second.diagnostics).toHaveLength(1)
 })
 
 it('keeps unverified and unparseable observations quiet while still sending too-old diagnostics', () => {
-  const { ctx, sent } = world('codex')
+  const { ctx, sent, diagnostics } = world('codex')
   for (const [output, code] of [
     ['0.154.0', 'codex-version-unverified'],
     ['probe timed out', 'codex-version-unparseable'],
@@ -212,5 +214,5 @@ it('keeps unverified and unparseable observations quiet while still sending too-
   expect(tooOld?.code).toBe('codex-version-too-old')
   if (!tooOld) throw new Error('expected an actionable floor diagnostic')
   reportHarnessVersionDiagnostic(ctx, 'codex', tooOld)
-  expect(sent).toEqual([{ type: 'machineDiagnostic', ...tooOld }])
+  expect(diagnostics).toEqual([tooOld])
 })

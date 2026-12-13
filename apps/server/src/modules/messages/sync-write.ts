@@ -34,9 +34,9 @@ import { type AnyCommandContract, type CommandDef, spawnAgentContract } from '@p
 import { asMutationId, isSpawnedBy, type MutationId, SessionIdField } from '@podium/model'
 import type { SyncSubmitRefusal } from '@podium/protocol'
 import { z } from 'zod'
+import type { ApiServices } from '../../api-services'
 import type { CommandPrincipal } from '../../command-principal'
 import { checkIssueAccess } from '../../issue-authz'
-import type { RegistryModules } from '../../relay'
 import { withReadScope } from '../../store/executor/read-scope'
 import type { FrontDoorTransport } from '../front-door'
 import { commandAccess } from '../issues/command-ctx'
@@ -54,7 +54,7 @@ import {
   type SyncWriteTarget,
 } from '../sync-write/registry'
 import { refusalAsTrpcError } from '../sync-write/route-adapter'
-import type { MessageGateDeps, SpawnRecordPort } from './gate'
+import type { MessageGateDeps } from './gate'
 import { type AskSent, askAnswer, askSend } from './handlers/ask'
 import type { MailHandlerContext } from './handlers/context'
 import { inboxConsumeHandler } from './handlers/inbox-consume'
@@ -144,7 +144,7 @@ export const MAIL_SYNC_FAMILY: SyncFamily<MailWriteService, typeof MAIL_WRITE_CO
   family: 'messages',
   service: (state) => ({
     context: async () =>
-      await state.modules.messageGate.handlerContext(
+      await state.services.messageGate.handlerContext(
         state.principal,
         state.confirmed,
         true,
@@ -161,7 +161,7 @@ export const MAIL_SYNC_FAMILY: SyncFamily<MailWriteService, typeof MAIL_WRITE_CO
   rolledBack: async (_contract, _input, error, ctx) => {
     const cause = error instanceof SyncWriteRefused ? error.cause : error
     if (!(cause instanceof SpawnBudgetExhausted)) return
-    const gate = ctx.modules.messageGate
+    const gate = ctx.services.messageGate
     await gate.recordSpawnRefusal(cause)
   },
 }
@@ -185,10 +185,10 @@ async function spawnTarget(
   if (!request.issue || request.newTitle) return NO_TARGET
   const { principal } = ctx
   if (principal.kind === 'system') return undefined
-  const mail = await ctx.modules.messageGate.handlerContext(principal, ctx.confirmed)
+  const mail = await ctx.services.messageGate.handlerContext(principal, ctx.confirmed)
   const resolved = await mail.access.resolveIssueAddress(request.issue)
   if (resolved.kind !== 'issue') return NO_TARGET
-  const access = commandAccess(ctx.modules.issues)
+  const access = commandAccess(ctx.services.issues)
   try {
     await checkIssueAccess(mail.caller, access, 'agent.spawn', 'write', resolved.id)
   } catch (error) {
@@ -245,15 +245,17 @@ export async function submitMailWrite(
  * the write's recorded result. The relay, an older CLI and the shipped mobile
  * app read these shapes; removing this breaks their mail.
  *
- *  - a send or a reply: the hand-on's outcome after the commit, as the inline
- *    send answered it (delivered, queued with its position, held, a late dead
- *    letter); a replay, or a dead letter answered in the write, as recorded;
+ *  - a send or a reply: the current saved delivery status and queue position,
+ *    including on a replay served by another process; a dead letter answered
+ *    in the write keeps its recorded reason;
  *  - an ask: the bounded wait for the answer, and the target's status;
- *  - a retract: the row once the machine answered;
- *  - anything else: the recorded result.
+ *  - a retract: its current row, including a request still waiting for the machine;
+ *  - anything else, a spawn included: the recorded result. A spawn's names its
+ *    start's `session.launch` record (`effectId`), which waits for its machine
+ *    and is never waited on here (POD-8365).
  */
 export async function answerAsBefore(
-  deps: Pick<MessageGateDeps, 'messages' | 'spawnRecord'>,
+  deps: Pick<MessageGateDeps, 'messages'>,
   contextOf: () => Promise<MailHandlerContext>,
   proc: MailWriteProc,
   input: unknown,
@@ -273,32 +275,8 @@ export async function answerAsBefore(
       const ctx = await contextOf()
       return await withReadScope(async () => await ctx.access.wire(row))
     }
-    case 'spawnAgent':
-      return await withSpawn(deps.spawnRecord, result)
     default:
       return result
-  }
-}
-
-/**
- * A spawn's answer once its record settled: the child as the start answered
- * it (its agent, model, effort, machine, its task's message), or the start's
- * refusal thrown. A replay waits on the same record: one child per request id.
- */
-async function withSpawn(record: SpawnRecordPort | undefined, result: unknown): Promise<unknown> {
-  const recorded = result as Record<string, unknown> | null
-  const effectId = recorded?.effectId
-  if (record === undefined || recorded === null || typeof effectId !== 'string') return result
-  const spawned = await record.settled(effectId)
-  const { effectId: _effectId, ...rest } = recorded
-  return {
-    ...rest,
-    agentId: spawned.agentId ?? rest.sessionId,
-    harness: spawned.harness ?? rest.harness,
-    model: spawned.model === undefined ? rest.model : (spawned.model ?? null),
-    effort: spawned.effort === undefined ? rest.effort : (spawned.effort ?? null),
-    machine: spawned.machine ?? spawned.machineId ?? rest.machine,
-    ...(spawned.promptMessageId ? { promptMessageId: spawned.promptMessageId } : {}),
   }
 }
 
@@ -309,6 +287,7 @@ async function withHandOn(messages: MessageDeliveryService, result: unknown): Pr
   const recorded = result as Record<string, unknown> | null
   const id = recorded?.id
   if (recorded === null || typeof id !== 'string') return result
+  if (recorded.disposition === 'dead_letter') return result
   const outcome = await messages.handOnOf(id)
   if (outcome === undefined) return result
   const rest = Object.fromEntries(
@@ -369,17 +348,21 @@ const awaitObservedDef = {
 export const parentNudgeFactKey = (child: string): string =>
   `sessionparentnudge:phase-reported:${child}`
 
+/**
+ * Served from the database services in every process (POD-8164): the child's provenance is its
+ * row, and the claim is a row of `notification_facts`.
+ */
 export function registerMailAwaitObserved(
   registry: SyncWriteRegistry,
-  deps: { modules(): RegistryModules },
+  deps: { services(): Pick<ApiServices, 'sessionRecords' | 'messageGate'> },
 ): void {
   registry.register({
     name: MAIL_AWAIT_OBSERVED,
     def: awaitObservedDef,
     target: async (input, { principal }) => {
       if (principal.kind !== 'agent') return undefined
-      const child = await deps.modules().sessions.sessionById(input.sessionId)
-      return isSpawnedBy(child?.spawnedBy, { kind: 'session', id: principal.agentSessionId })
+      const spawnedBy = await deps.services().sessionRecords.spawnedByOf(input.sessionId)
+      return isSpawnedBy(spawnedBy, { kind: 'session', id: principal.agentSessionId })
         ? NO_TARGET
         : undefined
     },
@@ -388,7 +371,7 @@ export function registerMailAwaitObserved(
       if (principal.kind !== 'agent')
         throw new Error('mail.awaitObserved reached its handler without an agent')
       await deps
-        .modules()
+        .services()
         .messageGate.retireParentNudge(
           parentNudgeFactKey(input.sessionId),
           principal.agentSessionId,

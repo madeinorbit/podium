@@ -54,7 +54,7 @@ import type {
  * reads them; restating every map and enum here would be a second vocabulary.
  */
 const layoutValuesPatch = z
-  .record(z.string(), z.unknown())
+  .record(z.string().max(4096), z.unknown())
   .superRefine((values: Record<string, unknown>, ctx: z.RefinementCtx) => {
     const keys = Object.keys(values)
     if (keys.length === 0) {
@@ -85,7 +85,8 @@ export type LayoutSetInput = z.infer<typeof layoutSetInput>
 /** Forget one or more layout keys (reset to client default). Empty refused. */
 export const layoutClearInput = z.object({
   keys: z
-    .array(z.string())
+    .array(z.string().max(4096))
+    .max(4096)
     .min(1)
     .superRefine((keys: string[], ctx: z.RefinementCtx) => {
       for (const [i, key] of keys.entries()) {

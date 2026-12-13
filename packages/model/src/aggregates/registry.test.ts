@@ -359,7 +359,6 @@ const SESSION_AGGREGATE_KEYS = [
   'durableLabel',
   'effort',
   'exitCode',
-  'headless',
   'issueId',
   'lastActiveAt',
   'lastInputAt',

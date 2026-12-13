@@ -198,9 +198,8 @@ describe('e2e harness: a daemon in its own process', () => {
         // that crossed a socket.
         await waitFor(
           async () =>
-            (await srv.registry.modules.machines.listMachines()).find(
-              (m) => m.id === hostMachineId(),
-            )?.online === true,
+            (await srv.registry.live.machines.listMachines()).find((m) => m.id === hostMachineId())
+              ?.online === true,
           60_000,
           'machine online',
         )
@@ -241,7 +240,7 @@ describe.skipIf(!live)('e2e: an opencode session outlives its daemon', () => {
       agentRelay: { port: 0 },
     }
 
-    const sessions = srv.registry.modules.sessions
+    const sessions = srv.registry.live.sessions
     const gateway = sessions.runtimeGateway
 
     const daemon = await startDaemonProcess({
@@ -269,7 +268,7 @@ describe.skipIf(!live)('e2e: an opencode session outlives its daemon', () => {
     try {
       await waitFor(
         async () =>
-          (await srv.registry.modules.machines.listMachines()).find((m) => m.id === hostMachineId())
+          (await srv.registry.live.machines.listMachines()).find((m) => m.id === hostMachineId())
             ?.online === true,
         60_000,
         'machine online',
@@ -393,7 +392,7 @@ describe.skipIf(!live)('e2e: an opencode session outlives its daemon', () => {
       expect(daemon.pid).not.toBe(deadPid)
       await waitFor(
         async () =>
-          (await srv.registry.modules.machines.listMachines()).find((m) => m.id === hostMachineId())
+          (await srv.registry.live.machines.listMachines()).find((m) => m.id === hostMachineId())
             ?.online === true,
         60_000,
         'machine online after restart',
@@ -523,7 +522,7 @@ describe.skipIf(!live)('e2e: an opencode session outlives its daemon', () => {
       // edges*, and the two halves fail differently: a second snapshot is a
       // double fold, whereas a retroactive LIVE edge is history being replayed
       // as if it had just happened. Only the second one wakes a parent, emits
-      // `session.phase`, fires a Telegram notification and advances live
+      // `session.phase`, fires an external notification and advances live
       // recency — which is why the design names those effects specifically.
       //
       // Counting `adopted` events cannot see either failure. Everything below

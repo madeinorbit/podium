@@ -9,10 +9,11 @@ import { fixtureWriteScope } from '@podium/sync/testing'
 import { describe, expect, it } from 'vitest'
 import type { SessionStore } from '../store'
 import { openTestStore } from '../test-support/open-test-store'
+import { seedSessionRow } from '../test-support/session-row-seed'
 import { countStatements } from '../test-support/statement-count'
 import { withOperation } from './executor/operation-scope'
 import { withReadScope } from './executor/read-scope'
-import type { LegacyWorkspaceQueries } from './executor/sync-drizzle'
+import type { WorkspaceQueries } from './executor/sync-drizzle'
 import { memberFacts } from './fixtures/test-support'
 import { type GrantRow, GrantsRepository } from './grants'
 import type { SessionRow } from './types'
@@ -54,8 +55,6 @@ const session = (id: string, spawnedBy: string | null = null): SessionRow => ({
   archived: false,
   workState: null,
   machineId: asMachineId('machine-1'),
-  lastOutputAt: null,
-  lastInputAt: null,
   lastResumedAt: null,
   spawnedBy,
 })
@@ -331,7 +330,7 @@ describe('GrantsRepository.loadForResource for a whole operation', () => {
       // Written through a SECOND repository over the same database, whose
       // invalidation does not reach the store's loader: a reused answer would
       // still say "no grants".
-      const queries = (store as unknown as { queries: LegacyWorkspaceQueries }).queries
+      const queries = (store as unknown as { queries: WorkspaceQueries }).queries
       await new GrantsRepository(queries).upsert(grant('iss_a', 'mallory'))
       await withOperation(async () =>
         expect(grantees(await store.grants.loadForResource('issue', 'iss_a'))).toEqual(['mallory']),
@@ -343,8 +342,8 @@ describe('GrantsRepository.loadForResource for a whole operation', () => {
 describe('SessionsRepository.loadSession', () => {
   it('one query for a tick of loads, reuse within the operation, none across operations', async () => {
     await withStore(async (store) => {
-      await store.sessions.upsertSession(fixtureWriteScope(), session('s1'))
-      await store.sessions.upsertSession(fixtureWriteScope(), session('s2'))
+      await seedSessionRow(store, fixtureWriteScope(), session('s1'))
+      await seedSessionRow(store, fixtureWriteScope(), session('s2'))
       const loads = () =>
         Promise.all(['s1', 's2', 'absent'].map((id) => store.sessions.loadSession(asSessionId(id))))
       await withReadScope(async () => {
@@ -367,9 +366,9 @@ describe('SessionsRepository.loadSession', () => {
     await withStore(async (store) => {
       await withReadScope(async () => {
         expect(await store.sessions.loadSession(asSessionId('s1'))).toBeUndefined()
-        await store.sessions.upsertSession(fixtureWriteScope(), session('s1'))
+        await seedSessionRow(store, fixtureWriteScope(), session('s1'))
         expect((await store.sessions.loadSession(asSessionId('s1')))?.spawnedBy ?? null).toBeNull()
-        await store.sessions.upsertSession(fixtureWriteScope(), session('s1', 'session:parent'))
+        await seedSessionRow(store, fixtureWriteScope(), session('s1', 'session:parent'))
         expect((await store.sessions.loadSession(asSessionId('s1')))?.spawnedBy).toBe(
           'session:parent',
         )
@@ -385,8 +384,8 @@ describe('SessionsRepository.loadSession', () => {
   // hung until the store closed ("scheduler is draining").
   it('a root load and a span load of the same tick neither share a batch nor deadlock', async () => {
     await withStore(async (store) => {
-      await store.sessions.upsertSession(fixtureWriteScope(), session('s1'))
-      await store.sessions.upsertSession(fixtureWriteScope(), session('s2'))
+      await seedSessionRow(store, fixtureWriteScope(), session('s1'))
+      await seedSessionRow(store, fixtureWriteScope(), session('s2'))
       const loads = withReadScope(
         async () =>
           await Promise.all([

@@ -1,5 +1,5 @@
 import type { SessionStore } from '../store'
-import { inWorkspace, legacyWorkspaceQueries, preparedFamily } from '../store/executor/sync-drizzle'
+import { inWorkspace, preparedFamily, workspaceQueries } from '../store/executor/sync-drizzle'
 
 type StorageTable =
   | 'vaultKey'
@@ -14,6 +14,6 @@ const rows = preparedFamily((db, tables, table: StorageTable) =>
 /** Inspect the stored bytes below the vault on either engine, in this
  * fixture's workspace. Tests prove a secret canary is absent from these rows. */
 export async function credentialStorageRows(store: SessionStore, table: StorageTable) {
-  const queries = legacyWorkspaceQueries(store.database.queries, store.workspaceId)
+  const queries = workspaceQueries(store.database.queries, store.workspaceId)
   return await rows(queries.db, table).all()
 }

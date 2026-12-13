@@ -6,6 +6,7 @@ import type { IssueViewModel, IssueWithBodies } from '@/app/store'
 import { useMemberRoster } from '@/lib/member-roster'
 import { IssueLoadingBlock } from './IssueLoadingBlock'
 import { IssueCloseDialog, type IssueCloseReason, useIssueCloseGuard } from './issue-lifecycle'
+import { CommandStatusStrip } from './issue-page/CommandStatusStrip'
 import { CommentComposer, IssueActivitySection, MailSection } from './issue-page/IssueActivity'
 import { IssueAgentActivity } from './issue-page/IssueAgentActivity'
 import { IssueBanners } from './issue-page/IssueBanners'
@@ -192,6 +193,8 @@ export const IssuePageBody = observer(function IssuePageBody({
               <IssueTitle issue={issue} busy={busy || !mayEdit} edit={titleEdit} />
 
               <StatusStrip issue={issue} />
+
+              <CommandStatusStrip issue={issue} />
 
               <IssueLoadingBlock key={issue.id} contentClassName="block">
                 {/* What is true right now: live agents, and where the branch is.

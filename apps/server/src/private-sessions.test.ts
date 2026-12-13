@@ -27,6 +27,7 @@ import { userCommandPrincipal } from './command-principal'
 import { inboxPrincipalFromCommand } from './modules/sessions/inbox'
 import { SELF_HOSTED_WORKSPACE_ID } from './self-hosted-workspace'
 import { attachTestClient } from './test-support/client-transport'
+import { accepted, endOfStart, followStart } from './test-support/session-run'
 import {
   MEMBERS,
   snapshotIds,
@@ -41,7 +42,7 @@ beforeAll(async () => {
   // Without it, the machine gate alone would refuse Alice on most drive paths
   // and these tests could not tell that the SESSION gate holds: a `use` grant
   // never gives access to another person's sessions.
-  await f.handle.registry.modules.machines.shareMachine(f.machines.bob, MEMBERS.alice.id, 'use', {
+  await f.handle.registry.live.machines.shareMachine(f.machines.bob, MEMBERS.alice.id, 'use', {
     actor: MEMBERS.bob.id,
     onBehalfOf: MEMBERS.bob.id,
   })
@@ -50,7 +51,7 @@ afterAll(async () => {
   await f?.close()
 })
 
-const sessions = () => f.handle.registry.modules.sessions
+const sessions = () => f.handle.registry.live.sessions
 // The tRPC client is typed per procedure; these tests address many of them by
 // the same shape, so they go through one loosely typed handle.
 // biome-ignore lint/suspicious/noExplicitAny: see above
@@ -86,7 +87,8 @@ describe('MU-07: Bob’s agent on Alice’s task belongs to Bob', () => {
       cwd: '/wt/bob-on-alice-shell',
       machineId: f.machines.bob,
       issueId: f.tasks.alice,
-    })) as { sessionId: SessionId }
+    })) as { sessionId: SessionId; effectId?: string }
+    await followStart(f.handle.registry, created)
     expect((await sessions().sessionOwner(created.sessionId))?.owner).toBe(MEMBERS.bob.id)
   })
 })
@@ -258,14 +260,17 @@ describe('MU-07: admin Alice cannot drive Bob’s session; Bob can', () => {
       resume,
       conversationId: resume.value,
     }
-    await expect((await trpc('alice')).sessions.resume.mutate(input)).rejects.toThrow(
-      'session not found',
-    )
-    expect(
-      await (await trpc('bob')).sessions.resume.mutate({ ...input, machineId: f.machines.bob }),
-    ).toEqual({
-      sessionId: target(),
+    // A resume answers at once with its record (POD-8365); Alice's ends refused, reattaching nothing.
+    const refused = accepted(await (await trpc('alice')).sessions.resume.mutate(input))
+    expect(await endOfStart(f.handle.registry, refused.effectId)).toMatchObject({
+      status: 'failed',
+      error: { message: expect.stringContaining('session not found') },
     })
+    const bobs = await (await trpc('bob')).sessions.resume.mutate({
+      ...input,
+      machineId: f.machines.bob,
+    })
+    expect((await followStart(f.handle.registry, bobs)).sessionId).toBe(target())
   })
 
   it('her input queued for it is refused when it is applied; Bob’s is admitted', async () => {
@@ -361,17 +366,20 @@ describe('MU-07: an agent acting for Alice cannot read, send to or drive Bob’s
     // A use grant permits Bob to run on Alice's machine, never Alice to read
     // Bob's session. Same-machine fetch returns the cwd without daemon RPCs,
     // so this exercises the real read without a mocked export or a timeout.
-    await f.handle.registry.modules.machines.shareMachine(f.machines.alice, MEMBERS.bob.id, 'use', {
+    await f.handle.registry.live.machines.shareMachine(f.machines.alice, MEMBERS.bob.id, 'use', {
       actor: MEMBERS.alice.id,
       onBehalfOf: MEMBERS.alice.id,
     })
     const privateCwd = '/wt/bob-private-peer'
-    const peer = await (await trpc('bob')).sessions.create.mutate({
-      agentKind: 'shell',
-      cwd: privateCwd,
-      machineId: f.machines.alice,
-      issueId: f.tasks.alice,
-    })
+    const peer = await followStart(
+      f.handle.registry,
+      await (await trpc('bob')).sessions.create.mutate({
+        agentKind: 'shell',
+        cwd: privateCwd,
+        machineId: f.machines.alice,
+        issueId: f.tasks.alice,
+      }),
+    )
     expect((await sessions().sessionOwner(peer.sessionId))?.owner).toBe(MEMBERS.bob.id)
     // Bob's source is on Alice's own task, so the task scope gate permits it.
     for (const outsideScope of [false, true]) {

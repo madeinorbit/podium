@@ -21,15 +21,18 @@ import { CONVERSATION_COMMANDS_TRPC } from './registry'
 
 /** The reader-scoped memory view: the conversations this caller may see. */
 export const selectConversationReader = (
-  state: Pick<SyncFamilyState, 'modules' | 'caller'>,
+  state: Pick<SyncFamilyState, 'services' | 'caller'>,
 ): MemoryReaderView =>
-  state.modules.memory.forReader({ kind: 'user', id: asUserId(state.caller.userId) })
+  state.services.memory.forReader({ kind: 'user', id: asUserId(state.caller.userId) })
 
 /** The command side: the caller's view, with the command's own writer. */
 export const selectConversationCommands = (
-  state: Pick<SyncFamilyState, 'modules' | 'caller' | 'writer'>,
+  state: Pick<SyncFamilyState, 'services' | 'caller' | 'writer'>,
 ): MemoryCommandView =>
-  state.modules.memory.forCommand({ kind: 'user', id: asUserId(state.caller.userId) }, state.writer)
+  state.services.memory.forCommand(
+    { kind: 'user', id: asUserId(state.caller.userId) },
+    state.writer,
+  )
 
 export const CONVERSATION_SYNC_FAMILY: SyncFamily<
   MemoryCommandView,

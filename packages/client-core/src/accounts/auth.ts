@@ -1,5 +1,5 @@
 import type { Capabilities } from '@podium/identity'
-import { UserId } from '@podium/model'
+import { isServerReadiness, type ServerReadiness, UserId } from '@podium/model'
 import {
   httpsRequiredRefusal,
   NativeClientLoginResponse,
@@ -22,6 +22,7 @@ export interface AuthStatus {
   userId: UserId | null
   syncBoundaryId?: string
   memberId?: string
+  server?: ServerReadiness['server']
   capabilities?: AuthCapabilities
   prompt?: SignInPrompt
   denied?: 'not_workspace_member'
@@ -36,7 +37,7 @@ const capabilitiesSchema: z.ZodType<AuthCapabilities> = z.object({
   providers: z.array(z.enum(['google', 'github'])),
   selfSignUp: z.boolean(),
   invitationDelivery: z.enum(['link', 'mail']),
-  passwordReset: z.enum(['admin-link', 'mail']),
+  passwordReset: z.enum(['admin-link', 'mail', 'none']),
   emailVerification: z.boolean(),
   organisations: z.boolean(),
   sameMachineSignIn: z.boolean(),
@@ -170,6 +171,9 @@ function projectAuthStatus(row: Record<string, unknown>): AuthStatus {
     needsAuth: row.needsAuth === true,
     authed: row.authed === true,
     userId: typeof row.userId === 'string' ? UserId.parse(row.userId) : null,
+    ...(isServerReadiness(row.readiness) && row.readiness.server
+      ? { server: row.readiness.server }
+      : {}),
     ...(row.capabilities === undefined ? {} : { capabilities: readCapabilities(row.capabilities) }),
     ...(row.prompt === 'password' || row.prompt === 'email-password' ? { prompt: row.prompt } : {}),
     ...(typeof row.syncBoundaryId === 'string' && row.syncBoundaryId
@@ -253,7 +257,7 @@ export async function resolveAccountPrincipal(args: {
   } catch {
     return resolveOfflinePrincipal(args.inspectNamespaces())
   }
-  if (!response.ok) await throwHttpsRequired(response)
+  if (!response.ok) await readAuthRefusal(response)
   if (!response.ok)
     throw new ReplicaGateError(
       'authenticated account is unavailable',
@@ -311,10 +315,29 @@ export function createAuthClient(options: {
     )
   }
 
+  // A workspace 404 carries no account details. Read just the public sign-in
+  // options for account switching, without a workspace selector or a credential.
+  async function signInOptions(origin: string) {
+    try {
+      const response = await request(origin + '/platform/sign-in-options', {
+        credentials: 'omit',
+        signal: timeoutSignal(options.timeoutMs ?? 10_000),
+      })
+      if (response.ok) {
+        const { capabilities, prompt } = await response.json()
+        return { capabilities: readCapabilities(capabilities), prompt }
+      }
+    } catch {
+      // The refusal remains authoritative even if sign-in options are unavailable.
+    }
+    return {}
+  }
+
   async function fetchStatusBody(
     origin: string,
     bearer: string | null = null,
     workspaceId?: string,
+    includeOptions = true,
   ): Promise<unknown> {
     let response: Response
     try {
@@ -336,14 +359,27 @@ export function createAuthClient(options: {
       }
       throw cause
     }
-    if (!response.ok) await throwHttpsRequired(response)
-    if (!response.ok)
+    if (!response.ok) {
+      const body = await readAuthRefusal(response)
+      if (response.status === 404 && body?.error === 'workspace_not_found') {
+        // A live 404 must first be confirmed against the hosted account list.
+        // It must not enter ordinary sign-in expiry, which erases immediately.
+        if (!includeOptions)
+          throw new ReplicaGateError('workspace not found', { kind: 'auth-refused', status: 404 })
+        return {
+          needsAuth: true,
+          authed: false,
+          denied: 'not_workspace_member',
+          ...(includeOptions ? await signInOptions(origin) : {}),
+        }
+      }
       throw new ReplicaGateError(
         'auth status failed: ' + response.status,
         response.status === 400
           ? { kind: 'auth-insecure' }
           : { kind: 'auth-refused', status: response.status },
       )
+    }
     if (bearer && !origin.startsWith('https://'))
       throw new ReplicaGateError(httpsRequiredRefusal().message, {
         kind: 'auth-insecure',
@@ -394,7 +430,7 @@ export function createAuthClient(options: {
     workspaceId?: string,
   ): Promise<LiveAuthCheck> {
     try {
-      const status = await fetchAuthStatus(origin, bearer, workspaceId)
+      const status = parseAuthStatus(await fetchStatusBody(origin, bearer, workspaceId, false))
       return status.needsAuth && !status.authed
         ? { kind: 'expired', status }
         : { kind: 'valid', status }
@@ -479,10 +515,61 @@ export function createAuthClient(options: {
     if (!response.ok) throw new Error(`logout failed: ${response.status}`)
   }
 
-  return { fetchAuthStatus, probeAuth, checkLiveAuth, login, logout }
+  async function accountWorkspaces(origin: string, bearer: string | null): Promise<unknown> {
+    const path = '/platform/workspaces'
+    const response = await request(
+      origin + path,
+      init(origin, path, bearer, {}, { cache: 'no-store' }),
+    )
+    return response.ok ? response.json() : undefined
+  }
+
+  /** Workspace membership and organisation ownership are separate. A suspended
+   * workspace cannot serve its own settings, so use the hosted account endpoints. */
+  async function workspaceSettingsUrl(
+    origin: string,
+    bearer: string | null,
+    selector: WorkspaceSelector,
+  ): Promise<string | undefined> {
+    if (!selector.workspaceId && !selector.workspaceSlug) return
+    const platform = async (path: string) => {
+      const response = await request(
+        origin + path,
+        init(origin, path, bearer, {}, { cache: 'no-store' }),
+      )
+      return response.ok ? response.json() : undefined
+    }
+    const rows = await platform('/platform/workspaces')
+    if (!Array.isArray(rows)) return
+    const row = rows.find((workspace) =>
+      selector.workspaceId
+        ? workspace?.id === selector.workspaceId
+        : workspace?.slug === selector.workspaceSlug,
+    )
+    if (typeof row?.organizationId !== 'string' || !row.organizationId) return
+    const member = await platform(
+      '/platform/auth/organization/get-active-member-role?organizationId=' +
+        encodeURIComponent(row.organizationId),
+    )
+    if (typeof member?.role !== 'string' || !member.role.split(',').includes('owner')) return
+    const { capabilities } = await signInOptions(origin)
+    return capabilities && accountPageUrl(capabilities, 'workspaces')
+  }
+
+  return {
+    fetchAuthStatus,
+    probeAuth,
+    checkLiveAuth,
+    login,
+    logout,
+    workspaceSettingsUrl,
+    accountWorkspaces,
+  }
 }
 
-async function throwHttpsRequired(response: Response): Promise<void> {
-  const guidance = readHttpsRequiredRefusal(await response.json().catch(() => null))
+async function readAuthRefusal(response: Response): Promise<{ error?: unknown } | null> {
+  const body = await response.json().catch(() => null)
+  const guidance = readHttpsRequiredRefusal(body)
   if (guidance) throw new ReplicaGateError(guidance.message, { kind: 'auth-insecure', guidance })
+  return body
 }

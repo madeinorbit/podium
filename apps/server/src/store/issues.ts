@@ -1392,6 +1392,7 @@ const UPSERT_ISSUE_SET_COLUMNS = [
   'brief',
   'stage',
   'worktreePath',
+  'worktreePendingSince',
   'branch',
   'parentBranch',
   'defaultAgent',
@@ -1531,6 +1532,29 @@ function issueRefRows(
         ]
       : [],
   )
+}
+
+/**
+ * The issue columns a machine command's end may write, each only where it still holds the value
+ * the end expects: a planned worktree's (POD-8068) and an issue git action's (POD-8067: the
+ * landing stamp, the pull request).
+ */
+export const WORKTREE_END_COLUMNS = [
+  'worktreePath',
+  'worktreePendingSince',
+  'branch',
+  'machineId',
+  'repoPath',
+  'stage',
+  'landedAt',
+  'landedSha',
+  'prUrl',
+] as const
+export type WorktreeEndColumn = (typeof WORKTREE_END_COLUMNS)[number]
+
+/** Per column: the value the start wrote, and what the end puts there if it still holds it. */
+export type WorktreeEndWrite = {
+  readonly [K in WorktreeEndColumn]?: { readonly wrote: string | null; readonly to: string | null }
 }
 
 export interface WorktreeOwnerRow {
@@ -1691,11 +1715,11 @@ export class IssuesRepository {
    */
   private readonly issueWrites: {
     upsert?: (db: WorkspaceDb, shape: string) => IssueRowsWrite
-    shippingStage?: (db: WorkspaceDb) => IssueRowsWrite
     remove?: (db: WorkspaceDb) => IssueRowsWrite
     seq?: (db: WorkspaceDb) => IssueRowsWrite
     repoIdAndSeq?: (db: WorkspaceDb) => IssueRowsWrite
     legacyMachine?: (db: WorkspaceDb) => IssueRowsWrite
+    worktreeEnd?: (db: WorkspaceDb, shape: string) => IssueRowsWrite
   } = {}
 
   constructor(
@@ -1887,6 +1911,7 @@ export class IssuesRepository {
       brief: row.brief ?? null,
       stage: row.stage,
       worktreePath: row.worktreePath,
+      worktreePendingSince: row.worktreePendingSince ?? null,
       branch: row.branch,
       parentBranch: row.parentBranch,
       defaultAgent: row.defaultAgent,
@@ -2000,57 +2025,82 @@ export class IssuesRepository {
     if (written.changes === 0 && current) row.revision = current.revision ?? undefined
   }
 
-  /** Internal Shipping custody seam. Ordinary issue CRUD never calls this.
-   * Callers bind it to ship-order create/settlement with SessionStore.transact;
-   * the expected-stage predicate is the admission/settlement CAS. */
-  async transitionShippingStage(
+  /**
+   * THE END OF A PLANNED WORKTREE (POD-8068): ONE statement on the issue, in the transaction that
+   * ended the command which made (or failed to make) the folder. Each column in `write` is set to
+   * its `to` only WHERE it still holds `wrote`, the value the start wrote: a person who moved the
+   * stage, rehomed the issue or added a session since wins, and the column is answered in
+   * `movedOn`. A column whose `to` equals its `wrote` is not written. The revision is bumped only
+   * when some column still held its `wrote` value, so a second call of the same end changes
+   * nothing. `absent`: no such issue, or a tombstone. Never throws for either.
+   */
+  async applyWorktreeEnd(
     id: IssueId,
-    expectedStage: Extract<IssueStage, 'review' | 'shipping'>,
-    nextStage: Extract<IssueStage, 'shipping' | 'review' | 'done'>,
+    write: WorktreeEndWrite,
     updatedAt: string,
-  ): Promise<IssueRow> {
-    const legal =
-      (expectedStage === 'review' && nextStage === 'shipping') ||
-      (expectedStage === 'shipping' && (nextStage === 'review' || nextStage === 'done'))
-    if (!legal) {
-      throw new Error(`illegal shipping issue-stage transition ${expectedStage} → ${nextStage}`)
-    }
-    await this.invalidateRowCache()
-    // ONE statement, and it stays one: the fence (`stage = expectedStage` plus
-    // `deleted_at IS NULL`) and the write are the compare-and-swap. Splitting the
-    // read out would turn the CAS into a race. `revision` is bumped from its own
-    // stored value, so the expression references the column rather than a bound
-    // parameter.
-    const transition = (this.issueWrites.shippingStage ??= prepared((db, t) =>
-      captureWrite(
-        db
-          .update(t.issues)
-          .set({
-            stage: sql.placeholder('nextStage'),
-            updatedAt: sql.placeholder('updatedAt'),
-            revision: sql`COALESCE(${t.issues.revision}, 0) + 1`,
-          })
-          .where(
-            inWorkspace(
-              t.issues,
-              eq(t.issues.id, param(t.issues.id, 'id')),
-              eq(t.issues.stage, param(t.issues.stage, 'expectedStage')),
-              isNull(t.issues.deletedAt),
-            ),
-          )
-          .returning(),
-      ).prepare(),
-    ))
-    const result = await this.writeRows(
-      async () => await transition(this.db).all({ id, expectedStage, nextStage, updatedAt }),
-      'upsert',
-    )
-    if (result.changes !== 1) {
-      throw new Error(`issue ${id} shipping stage fence failed: expected ${expectedStage}`)
+  ): Promise<
+    | { readonly kind: 'absent' }
+    | {
+        readonly kind: 'written' | 'unchanged'
+        readonly row: IssueRow
+        readonly movedOn: readonly WorktreeEndColumn[]
+      }
+  > {
+    const changing = WORKTREE_END_COLUMNS.filter((column) => {
+      const term = write[column]
+      return term !== undefined && term.wrote !== term.to
+    })
+    let saved: (typeof issues.$inferSelect)[] = []
+    if (changing.length > 0) {
+      await this.invalidateRowCache()
+      const statement = (this.issueWrites.worktreeEnd ??= preparedFamily((db, t, key: string) => {
+        const columns = key.split(',') as WorktreeEndColumn[]
+        const pg = dialectOf(db) === 'pg'
+        const same = (column: WorktreeEndColumn) => {
+          const stored = t.issues[column]
+          const wrote = param(stored, `w_${column}`)
+          return pg ? sql`${stored} IS NOT DISTINCT FROM ${wrote}` : sql`${stored} IS ${wrote}`
+        }
+        const set: Record<string, unknown> = {
+          updatedAt: sql.placeholder('updatedAt'),
+          revision: sql`COALESCE(${t.issues.revision}, 0) + 1`,
+        }
+        for (const column of columns) {
+          set[column] =
+            sql`CASE WHEN ${same(column)} THEN ${param(t.issues[column], `t_${column}`)} ELSE ${t.issues[column]} END`
+        }
+        return captureWrite(
+          db
+            .update(t.issues)
+            .set(set as Partial<typeof issues.$inferInsert>)
+            .where(
+              inWorkspace(
+                t.issues,
+                eq(t.issues.id, param(t.issues.id, 'id')),
+                isNull(t.issues.deletedAt),
+                // Parenthesized by `or`: `and` does not wrap its terms.
+                or(...columns.map(same)),
+              ),
+            )
+            .returning(),
+        ).prepare()
+      }))
+      const params: Record<string, unknown> = { id, updatedAt }
+      for (const column of changing) {
+        params[`w_${column}`] = write[column]?.wrote ?? null
+        params[`t_${column}`] = write[column]?.to ?? null
+      }
+      await this.writeRows(async () => {
+        saved = await statement(this.db, changing.join(',')).all(params)
+        return saved
+      }, 'upsert')
     }
     const row = await this.getIssue(id)
-    if (!row) throw new Error(`issue ${id} disappeared after shipping transition`)
-    return row
+    if (!row || row.deletedAt) return { kind: 'absent' }
+    const movedOn = changing.filter(
+      (column) => (row[column] ?? null) !== (write[column]?.to ?? null),
+    )
+    return { kind: saved.length > 0 ? 'written' : 'unchanged', row, movedOn }
   }
 
   async getIssue(id: string): Promise<IssueRow | null> {
@@ -3409,6 +3459,7 @@ export function issueFromRow(r: typeof issues.$inferSelect): IssueRow {
     brief: r.brief,
     stage: r.stage,
     worktreePath: r.worktreePath,
+    worktreePendingSince: r.worktreePendingSince ?? null,
     branch: r.branch,
     parentBranch: r.parentBranch,
     defaultAgent: r.defaultAgent,

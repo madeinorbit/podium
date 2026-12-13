@@ -54,12 +54,7 @@ describe('reaction registry totality', () => {
 
   it('pins post-freeze reactions and their multi-user invariants', () => {
     const ids = new Set<string>(REACTIONS.map((reaction) => reaction.id))
-    for (const id of [
-      'messaging.telegram-outbound',
-      'messaging.ambient-typing',
-      'messaging.topic-entry-recap',
-      'automations.scheduled-runs',
-    ]) {
+    for (const id of ['automations.scheduled-runs']) {
       expect(ids.has(id), id).toBe(true)
     }
 

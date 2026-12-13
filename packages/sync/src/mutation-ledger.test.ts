@@ -14,9 +14,13 @@ import { describe, expect, it, vi } from 'vitest'
 import {
   type AppliedMutationStore,
   MutationLedger,
+  type MutationUnitOfWork,
   RECEIPT_RESULT_INLINE_MAX,
   type ReceiptCompaction,
 } from './mutation-ledger'
+
+/** A unit with no transaction: the body runs as it is. Ordering tests use a real one. */
+const direct: MutationUnitOfWork = async (fn) => await fn()
 
 function fakeStore(): AppliedMutationStore & {
   rows: Map<string, { proc: string; result: string }>
@@ -34,7 +38,7 @@ function fakeStore(): AppliedMutationStore & {
 
 function ledger(): { led: MutationLedger; store: ReturnType<typeof fakeStore> } {
   const store = fakeStore()
-  return { led: new MutationLedger(store, () => 1_000), store }
+  return { led: new MutationLedger(store, () => 1_000, direct), store }
 }
 
 describe('MutationLedger', () => {
@@ -124,30 +128,37 @@ describe('MutationLedger', () => {
     expect(store.rows.get(asMutationId('m-async'))?.result).toBe('{"id":"issue-1","title":"once"}')
   })
 
-  it('a replay arriving BEFORE the original resolves joins the same promise', async () => {
-    // The shipped case: both calls in one tRPC HTTP batch. Nothing is recorded yet
-    // when the second arrives, so only the in-flight map can catch it.
-    const { led } = ledger()
+  it('applyUnfenced orders nothing: two deliveries together both run; a later retry replays', async () => {
+    // POD-7832: no in-process join. A caller's "once" is a row of its own (a
+    // send's queue row, a start's record); the receipt only answers a retry
+    // that comes after it, and the first receipt stands.
+    const { led, store } = ledger()
     let runs = 0
-    let release: (v: string) => void = () => {}
-    const body = () => {
+    let release: () => void = () => {}
+    const gate = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    const body = async () => {
       runs += 1
-      return new Promise<string>((resolve) => {
-        release = resolve
-      })
+      const run = runs
+      await gate
+      return `run ${run}`
     }
 
-    const aPending = led.apply(asMutationId('m-batch'), 'issues.create', body)
-    const bPending = led.apply(asMutationId('m-batch'), 'issues.create', body)
-    await Promise.resolve()
-    expect(runs).toBe(1)
+    const aPending = led.applyUnfenced(asMutationId('m-batch'), 'sessions.sendText', body)
+    const bPending = led.applyUnfenced(asMutationId('m-batch'), 'sessions.sendText', body)
+    await new Promise<void>((resolve) => setImmediate(resolve))
+    expect(runs).toBe(2)
 
-    release('done')
-    const a = await aPending
-    const b = await bPending
-    expect(b.outcome).toBe('replayed')
-    expect(a.value).toBe('done')
-    expect(b.value).toBe('done')
+    release()
+    expect((await aPending).outcome).toBe('applied')
+    expect((await bPending).outcome).toBe('applied')
+    expect(store.rows.get(asMutationId('m-batch'))?.result).toBe('"run 1"')
+    expect(await led.applyUnfenced(asMutationId('m-batch'), 'sessions.sendText', body)).toEqual({
+      outcome: 'replayed',
+      value: 'run 1',
+    })
+    expect(runs).toBe(2)
   })
 
   it('a REJECTED async body records nothing, so the mutation stays retryable', async () => {
@@ -171,8 +182,8 @@ describe('MutationLedger', () => {
     expect(runs).toBe(2)
   })
 
-  describe.each(['lookup', 'body', 'record'] as const)('%s failure', (stage) => {
-    it.each([false, true])('propagates and permits retry (joiner: %s)', async (withJoiner) => {
+  describe.each(['lookup', 'body', 'record'] as const)('applyUnfenced: %s failure', (stage) => {
+    it('propagates and permits retry', async () => {
       const store = fakeStore()
       const failure = new Error(`${stage} unavailable`)
       let enter!: () => void
@@ -210,31 +221,27 @@ describe('MutationLedger', () => {
           recordAppliedMutation: record,
         },
         () => 1_000,
+        direct,
       )
       const id = asMutationId('m-failure')
-      const owner = led.apply(id, 'sessions.create', body)
+      const owner = led.applyUnfenced(id, 'sessions.create', body)
       await entered
       const joinerBody = vi.fn(() => 'must not run')
-      const pending = [owner]
-      if (withJoiner) pending.push(led.apply(id, 'sessions.create', joinerBody))
-      // Observe every caller before triggering rejection. Leave the ledger's
-      // internal promise alone so Vitest detects an orphaned rejection itself.
-      const settled = Promise.allSettled(pending)
+      const settled = Promise.allSettled([owner])
       reject(failure)
-      expect(await settled).toEqual(pending.map(() => ({ status: 'rejected', reason: failure })))
+      expect(await settled).toEqual([{ status: 'rejected', reason: failure }])
       await new Promise<void>((resolve) => setImmediate(resolve))
-      expect(joinerBody).not.toHaveBeenCalled()
       expect(lookup).toHaveBeenCalledTimes(1)
       expect(body).toHaveBeenCalledTimes(stage === 'lookup' ? 0 : 1)
       expect(record).toHaveBeenCalledTimes(stage === 'record' ? 1 : 0)
       expect(store.rows.size).toBe(0)
 
-      await expect(led.apply(id, 'sessions.create', body)).resolves.toEqual({
+      await expect(led.applyUnfenced(id, 'sessions.create', body)).resolves.toEqual({
         outcome: 'applied',
         value: 'done',
       })
       expect(store.rows.get(id)?.result).toBe('"done"')
-      await expect(led.apply(id, 'sessions.create', joinerBody)).resolves.toEqual({
+      await expect(led.applyUnfenced(id, 'sessions.create', joinerBody)).resolves.toEqual({
         outcome: 'replayed',
         value: 'done',
       })
@@ -248,7 +255,11 @@ describe('MutationLedger', () => {
     const now = vi.fn(() => 4_242)
     const store = fakeStore()
     const record = vi.spyOn(store, 'recordAppliedMutation')
-    await new MutationLedger(store, now).once(asMutationId('m-clock'), 'sessions.rename', () => 'x')
+    await new MutationLedger(store, now, direct).once(
+      asMutationId('m-clock'),
+      'sessions.rename',
+      () => 'x',
+    )
     expect(record).toHaveBeenCalledWith(asMutationId('m-clock'), 'sessions.rename', '"x"', 4_242)
   })
 
@@ -272,93 +283,31 @@ describe('MutationLedger', () => {
   })
 })
 
-/** Each gate is an actual suspension in the check-run-record pass. The replay
- * enters before releasing the owner, never Promise.all([await a, await b]). */
-describe('MutationLedger async suspension admission', () => {
-  it.each([
-    'lookup',
-    'body',
-    'record',
-  ] as const)('joins a replay while the original is suspended at %s', async (stage) => {
-    let release = () => {}
-    const blocked = new Promise<void>((resolve) => {
-      release = resolve
-    })
-    let entered = () => {}
-    const atGate = new Promise<void>((resolve) => {
-      entered = resolve
-    })
-    const pause = async () => {
-      entered()
-      await blocked
-    }
-    const rows = new Map<MutationId, string>()
-    let lookups = 0
-    let runs = 0
-    let records = 0
-    const store: AppliedMutationStore = {
-      getAppliedMutation: async (id) => {
-        lookups += 1
-        const prior = rows.get(id)
-        if (stage === 'lookup') await pause()
-        return prior
-      },
-      recordAppliedMutation: async (id, _proc, result) => {
-        records += 1
-        if (stage === 'record') await pause()
-        if (!rows.has(id)) rows.set(id, result)
-      },
-    }
-    const led = new MutationLedger(store, () => 1_000)
-    const id = asMutationId(`suspended-${stage}`)
-    // Lookup and recording cases deliberately use a synchronous body: it is
-    // the store's awaits, not just an async handler, that need admission.
-    const body = () => {
-      runs += 1
-      const value = { run: runs }
-      return stage === 'body' ? pause().then(() => value) : value
-    }
-    const original = led.apply(id, 'issues.create', body)
-    await atGate
-    const replay = led.apply(id, 'issues.create', body)
-    const lookupsWhileBlocked = lookups
-    release()
-    const [first, second] = await Promise.all([original, replay])
-
-    expect(lookupsWhileBlocked, 'replay must join before a second durable lookup').toBe(1)
-    expect(runs, 'one mutation body despite concurrent delivery').toBe(1)
-    expect(records, 'one durable receipt').toBe(1)
-    expect(first).toEqual({ outcome: 'applied', value: { run: 1 } })
-    expect(second).toEqual({ outcome: 'replayed', value: { run: 1 } })
-    expect(rows.get(id)).toBe('{"run":1}')
-    // Cleanup of the reservation must hand the next replay to durable storage.
-    expect(await led.apply(id, 'issues.create', body)).toEqual(second)
-    expect(lookups).toBe(2)
-    expect(runs).toBe(1)
-  })
-})
-
 /**
- * THE DEDUP RECORD INSIDE THE UNIT OF WORK (ADR 12 D2 step 7, POD-6273).
+ * THE DECISION INSIDE THE UNIT OF WORK (ADR 12 D2 step 7, POD-6273, POD-8100).
  *
- * Without a `unit`, the body commits and THEN the record is written: a crash or a
- * failed insert between the two leaves a write that applied with nothing to say
- * so, and the retry applies it again. With a `unit`, body and record run inside
- * one unit of work, so they commit or roll back together.
+ * The receipt read, the body and the receipt run inside one unit of work: they
+ * commit or roll back together, and the read sees every commit made before the
+ * unit began. The order of two deliveries is the unit's (the workspace write
+ * lock), not the ledger's.
  */
 describe('MutationLedger with a unit of work', () => {
   /** A unit double that stages the store's records and keeps them only on commit. */
   function transactionalStore() {
     const committed = new Map<string, string>()
     let staged: Map<string, string> | undefined
+    const events: string[] = []
     const store: AppliedMutationStore = {
-      getAppliedMutation: (id) => staged?.get(id) ?? committed.get(id),
+      getAppliedMutation: (id) => {
+        events.push('lookup')
+        return staged?.get(id) ?? committed.get(id)
+      },
       recordAppliedMutation: (id, _proc, result) => {
+        events.push('record')
         const target = staged ?? committed
         if (!target.has(id)) target.set(id, result)
       },
     }
-    const events: string[] = []
     const unit = async <T>(fn: () => Promise<T>): Promise<T> => {
       staged = new Map()
       events.push('open')
@@ -379,7 +328,7 @@ describe('MutationLedger with a unit of work', () => {
 
   it('records the result inside the unit, before it commits', async () => {
     const { store, committed, unit, events } = transactionalStore()
-    const led = new MutationLedger(store, () => 1_000)
+    const led = new MutationLedger(store, () => 1_000, unit)
     const seenInside: Array<string | undefined> = []
     const wrapped = async <T>(fn: () => Promise<T>): Promise<T> =>
       await unit(async () => {
@@ -395,13 +344,13 @@ describe('MutationLedger with a unit of work', () => {
 
     expect(applied).toEqual({ outcome: 'applied', value: 'ok' })
     expect(seenInside).toEqual([JSON.stringify('ok')])
-    expect(events).toEqual(['open', 'commit'])
+    expect(events).toEqual(['open', 'lookup', 'record', 'lookup', 'commit'])
     expect(committed.get(asMutationId('m-u'))).toBe(JSON.stringify('ok'))
   })
 
   it('a unit that rolls back after the record keeps nothing, so a retry runs again', async () => {
     const { store, committed, unit } = transactionalStore()
-    const led = new MutationLedger(store, () => 1_000)
+    const led = new MutationLedger(store, () => 1_000, unit)
     const failing = async <T>(fn: () => Promise<T>): Promise<T> =>
       await unit(async () => {
         await fn()
@@ -417,9 +366,22 @@ describe('MutationLedger with a unit of work', () => {
     expect(retry).toEqual({ outcome: 'applied', value: 'second' })
   })
 
-  it('a recorded id replays without opening the unit', async () => {
+  it('reads the receipt as the first statement of the unit, never before it', async () => {
     const { store, unit, events } = transactionalStore()
-    const led = new MutationLedger(store, () => 1_000)
+    const led = new MutationLedger(store, () => 1_000, unit)
+
+    await led.apply(asMutationId('m-first'), 'test.write', async () => {
+      events.push('body')
+      return 1
+    })
+
+    // The ledger's own unit, with no `unit` option: the store's transaction.
+    expect(events).toEqual(['open', 'lookup', 'body', 'record', 'commit'])
+  })
+
+  it('a recorded id replays in ONE unit that runs no body and records nothing', async () => {
+    const { store, unit, events } = transactionalStore()
+    const led = new MutationLedger(store, () => 1_000, unit)
     await led.apply(asMutationId('m-p'), 'test.write', async () => 1, { unit })
     events.length = 0
     const body = vi.fn(async () => 2)
@@ -428,12 +390,42 @@ describe('MutationLedger with a unit of work', () => {
 
     expect(replay).toEqual({ outcome: 'replayed', value: 1 })
     expect(body).not.toHaveBeenCalled()
-    expect(events).toEqual([])
+    expect(events).toEqual(['open', 'lookup', 'commit'])
+  })
+
+  it("two deliveries at once are ordered by the unit: the second replays the first's answer", async () => {
+    // The unit double holds one lock, as the workspace write lock does: the
+    // second unit begins only after the first committed. No in-process join.
+    const { store, committed, unit } = transactionalStore()
+    let tail: Promise<unknown> = Promise.resolve()
+    const locked: MutationUnitOfWork = async (fn) => {
+      const run = tail.then(async () => await unit(fn))
+      tail = run.catch(() => undefined)
+      return await run
+    }
+    const a = new MutationLedger(store, () => 1_000, locked)
+    const b = new MutationLedger(store, () => 1_000, locked)
+    let runs = 0
+    const body = async () => {
+      runs += 1
+      await new Promise<void>((resolve) => setImmediate(resolve))
+      return { run: runs }
+    }
+
+    const [first, second] = await Promise.all([
+      a.apply(asMutationId('m-race'), 'test.write', body),
+      b.apply(asMutationId('m-race'), 'test.write', body),
+    ])
+
+    expect(runs).toBe(1)
+    expect(first).toEqual({ outcome: 'applied', value: { run: 1 } })
+    expect(second).toEqual({ outcome: 'replayed', value: { run: 1 } })
+    expect(committed.get(asMutationId('m-race'))).toBe('{"run":1}')
   })
 
   it('without a mutationId the body still runs inside the unit and nothing is recorded', async () => {
     const { store, committed, unit, events } = transactionalStore()
-    const led = new MutationLedger(store, () => 1_000)
+    const led = new MutationLedger(store, () => 1_000, unit)
 
     const applied = await led.apply(undefined, 'test.write', async () => 'x', { unit })
 

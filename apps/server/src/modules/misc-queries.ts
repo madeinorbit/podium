@@ -3,31 +3,21 @@ import {
   asUserId,
   IssueIdField,
   type MachineId,
-  MachineIdField,
   type SessionId,
   type TaskCostComparisonWire,
 } from '@podium/model'
+import { MACHINE_QUERY_KINDS } from '@podium/protocol'
 import { loadConfig } from '@podium/runtime/config'
 import { TRPCError } from '@trpc/server'
 import { z } from 'zod'
 import { getFeatureStates } from '../features'
 import type { FamilyState } from './derived-family'
-import { assertReadableRoot } from './files/registry'
 import { defineQuery } from './query-table'
-import { QUOTA_HISTORY_DEFAULT_DAYS, recordQuotaSamples } from './quota-history/service'
+import { QUOTA_HISTORY_DEFAULT_DAYS } from './quota-history/service'
 import { readUsageSummary, UsageAttributionUnavailable } from './usage-summary'
 
 const q = defineQuery<FamilyState>()
 const noInput = z.object({}).passthrough().optional()
-
-/** The file family's state shape, built from the bundle so `git` runs the
- *  IDENTICAL allowlist rather than a second copy of it. */
-const fileState = (s: FamilyState) => ({
-  rpc: s.modules.rpc,
-  artifacts: s.modules.issueArtifacts,
-  repos: s.repos,
-  access: s.privateAccess,
-})
 
 // ---------------------------------------------------------------------------
 // search
@@ -43,78 +33,8 @@ export const SEARCH_QUERIES = {
       limit: z.number().int().positive().max(100).optional(),
     }),
     async (s, input) =>
-      await s.modules.memory.search({ kind: 'user', id: asUserId(s.caller.userId) }, input),
+      await s.services.memory.search({ kind: 'user', id: asUserId(s.caller.userId) }, input),
   ),
-} as const
-
-// ---------------------------------------------------------------------------
-// git — read-only checkout inspection for the web RightDock [POD-114]
-// ---------------------------------------------------------------------------
-
-/** Working-tree status, recent commits, one file's diff. Same repo-root
- *  allowlist gate as `files`; each query maps to a fixed lock-free daemon repo
- *  op (never a shell string). */
-type GitPanelOp = 'statusProbe' | 'logPanel' | 'diffFile' | 'commitFiles' | 'commitDiffFile'
-
-/** Which extra arguments each op forwards to the daemon — one table rather than
- *  a chain of per-op conditionals, so adding the commit ops [POD-1289] states
- *  what they need instead of restating the branching twice. */
-const REPO_OP_ARGS: Record<GitPanelOp, ReadonlyArray<'path' | 'sha'>> = {
-  statusProbe: [],
-  logPanel: [],
-  diffFile: ['path'],
-  commitFiles: ['sha'],
-  commitDiffFile: ['sha', 'path'],
-}
-
-const repoOp = (op: GitPanelOp) => {
-  const needs = REPO_OP_ARGS[op]
-  return q(
-    z.object({
-      machineId: MachineIdField.optional(),
-      root: z.string(),
-      ...(needs.includes('path') ? { path: z.string() } : {}),
-      // A sha is an object name, never a user-typed ref: hex only, so nothing
-      // that could parse as a git OPTION reaches the daemon's argv (which
-      // guards it a second time — this is the outer of the two gates).
-      ...(needs.includes('sha') ? { sha: z.string().regex(/^[0-9a-f]{7,40}$/) } : {}),
-      // Five ops, one schema, so the shape is asserted rather than inferred. The
-      // INPUT parameter is spelled out and stays a bare `string`: a zod brand is
-      // an OUTPUT-side type, and tRPC types a procedure's argument as `z.input`.
-      // Collapsing this to the one-parameter form would publish `MachineId` as
-      // what a CALLER must pass, which no caller can construct — and `store.tsx`
-      // says so, since apps/web constrains the live client to `PodiumClientApi`.
-    }) as z.ZodType<
-      { machineId?: MachineId | undefined; root: string; path?: string; sha?: string },
-      z.ZodTypeDef,
-      { machineId?: MachineId | undefined; root: string; path?: string; sha?: string }
-    >,
-    async (s, input) => {
-      // A checkout is private to the people who may run on its machine (POD-6284).
-      const machineId = input.machineId ?? (await s.modules.rpc.answeringMachineId(input.root))
-      await assertReadableRoot(fileState(s), input.root, machineId)
-      const args: Record<string, string> = {}
-      if (needs.includes('path')) args.path = input.path as string
-      if (needs.includes('sha')) args.sha = input.sha as string
-      // The root is the caller's text: the daemon checks it against the matched
-      // repository on disk (POD-7503).
-      return await s.modules.rpc.rootRepoOp(
-        op,
-        input.root,
-        needs.length > 0 ? args : undefined,
-        machineId,
-      )
-    },
-  )
-}
-
-export const GIT_QUERIES = {
-  status: repoOp('statusProbe'),
-  log: repoOp('logPanel'),
-  diffFile: repoOp('diffFile'),
-  /** Unfolding a commit row [POD-1289]: its files, then one file's diff. */
-  commitFiles: repoOp('commitFiles'),
-  commitDiffFile: repoOp('commitDiffFile'),
 } as const
 
 // ---------------------------------------------------------------------------
@@ -123,15 +43,16 @@ export const GIT_QUERIES = {
 
 export const USAGE_QUERIES = {
   /** Hour×model token buckets for the last 7 days, harvested from harness
-   *  transcripts on the dev machine. Window math (5h/weekly/cost) is
-   *  client-side.
+   *  transcripts on the dev machine (the `usage.read` machine query, POD-8163).
+   *  Window math (5h/weekly/cost) is client-side.
    *
    *  Also folds per-task cost on the way out; see `usage-summary.ts`. Clients
    *  with topics get the same answer pushed on `account.quota` (POD-5798). */
   summary: q(noInput, async (s) => {
     try {
       return await readUsageSummary({
-        rpc: s.modules.rpc,
+        queries: s.services.machineQueries,
+        linkedHere: (machineId) => s.services.sessionRecordLive.linkedHere(machineId),
         store: s.store,
         privateAccess: s.privateAccess,
         userId: s.caller.userId,
@@ -174,7 +95,7 @@ export const COST_QUERIES = {
    *  presence is a bounded daemon metadata check; no transcript content is read. */
   task: q(
     z.object({ issueId: IssueIdField }),
-    async (s, input) => await ownSessionCostsOnly(s, await s.modules.costs.task(input.issueId)),
+    async (s, input) => await ownSessionCostsOnly(s, await s.services.costs.task(input.issueId)),
   ),
   /** One task total plus its all-time own-cost comparison, on request. */
   taskComparison: q(
@@ -183,7 +104,7 @@ export const COST_QUERIES = {
       includeSessions: z.boolean().optional(),
     }),
     async (s, input): Promise<TaskCostComparisonWire> => {
-      const comparison = await s.modules.costs.taskComparison(input.issueId, input.includeSessions)
+      const comparison = await s.services.costs.taskComparison(input.issueId, input.includeSessions)
       return { ...comparison, task: await ownSessionCostsOnly(s, comparison.task) }
     },
   ),
@@ -191,7 +112,7 @@ export const COST_QUERIES = {
    *  the "×median" rate is computed against. OWN cost per task, not rolled up:
    *  a rolled-up parent beside its own children counts the same money twice
    *  down one column. */
-  tasks: q(noInput, async (s) => await s.modules.costs.tasks()),
+  tasks: q(noInput, async (s) => await s.services.costs.tasks()),
 } as const
 
 /** The machines the caller looks after: their native logins are the caller's. */
@@ -201,34 +122,26 @@ async function custodyMachines(s: FamilyState): Promise<ReadonlySet<MachineId>> 
 }
 
 export const QUOTA_QUERIES = {
-  /** Per-agent plan-quota (5h/weekly % used + reset times), read live on the
-   *  daemon host from each agent's own usage endpoint. Fans out to every online
-   *  machine (each runs its agents under its own account) — one entry per
-   *  machine. Distinct from `usage`, which is transcript-harvested token-cost
-   *  analytics.
-   *
-   *  ALSO WRITES (POD-1571), and deliberately: every reading served here is
-   *  folded into the window ledger on the way out, so an open tab adds
-   *  resolution the 15-minute sampler alone would miss. It stays a `query`
-   *  because the write is a fold of what was just read — no caller input reaches
-   *  it, nothing is created, and the same fold runs whether or not anyone asks.
-   *  Best-effort: a failed fold never fails the read. */
-  summary: q(noInput, async (s) => {
-    const machines = await s.modules.rpc.agentQuotaAll()
-    await recordQuotaSamples(
-      s.store.quotaHistory,
-      machines,
-      undefined,
-      async (machineId) => await s.store.machines.custodian(machineId),
+  /** Explicit recheck: ask only the machines in the person's custody. */
+  refresh: q(noInput, async (s) => {
+    const member = asUserId(s.caller.userId)
+    return await Promise.all(
+      [...(await custodyMachines(s))].map(async (machineId) => ({
+        machineId,
+        ...(await s.services.machineQueries.ask(
+          MACHINE_QUERY_KINDS.machineRefresh,
+          machineId,
+          { what: ['quota'] },
+          { member },
+        )),
+      })),
     )
-    // A machine's plan quota is the quota of its native logins, and those
-    // belong to the person who looks after the machine (POD-6300; design
-    // §4.6). Every reading is folded into the ledger above, but the caller is
-    // shown only the machines in its own custody: a `use` grant on someone
-    // else's machine does not make that person's plan the caller's.
-    const custody = await custodyMachines(s)
-    return machines.filter((machine) => custody.has(machine.machineId))
   }),
+  /** Last reported quota of the caller's machines, including offline machines. */
+  summary: q(
+    noInput,
+    async (s) => await s.store.quotaHistory.readings([...(await custodyMachines(s))]),
+  ),
   /** The window ledger: one entry per run of a plan window, oldest first, over
    *  the requested lookback. `peakPercent` is what a window came to before it
    *  reset — the whole point of the series. See `viewmodels/quota-history`. */
@@ -253,7 +166,7 @@ export const QUOTA_QUERIES = {
 export const FEATURE_QUERIES = {
   /** Experimental feature flags — the CLI's read; the apps resolve flags from welcome and the instance record. */
   state: q(noInput, async (s) =>
-    getFeatureStates(await s.modules.settings.getSettings(), loadConfig()),
+    getFeatureStates(await s.services.settings.getSettings(), loadConfig()),
   ),
 } as const
 
@@ -264,14 +177,17 @@ export const FEATURE_QUERIES = {
 /** POD-735 derived the four automation writes; these two reads stayed
  *  hand-written for the same reason. */
 export const AUTOMATION_QUERIES = {
-  list: q(noInput, async (s) => await s.modules.automations.listForUser(asUserId(s.caller.userId))),
+  list: q(
+    noInput,
+    async (s) => await s.services.automations.listForUser(asUserId(s.caller.userId)),
+  ),
   runs: q(
     z.object({
-      automationId: z.string().min(1).pipe(AutomationIdField),
+      automationId: z.string().min(1).max(4096).pipe(AutomationIdField),
       limit: z.number().int().optional(),
     }),
     async (s, input) =>
-      await s.modules.automations.runsForUser(
+      await s.services.automations.runsForUser(
         asUserId(s.caller.userId),
         input.automationId,
         input.limit,

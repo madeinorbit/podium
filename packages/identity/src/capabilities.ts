@@ -13,7 +13,7 @@ export function capabilitiesOf(config: IdentityConfig): Capabilities {
     providers,
     selfSignUp: config.selfSignUp,
     invitationDelivery: mails ? 'mail' : 'link',
-    passwordReset: mails ? 'mail' : 'admin-link',
+    passwordReset: mails ? 'mail' : local ? 'admin-link' : 'none',
     emailVerification: mails,
     organisations: (config.libraryRoutes?.extensions ?? []).some(
       (extension) => extension.id === 'organization',

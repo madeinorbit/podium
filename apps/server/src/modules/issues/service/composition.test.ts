@@ -35,7 +35,7 @@ describe('issue tracker capability composition', () => {
         sessionId: asSessionId('composition-test'),
         machine: 'machine-under-test',
       }),
-      repoOp: async () => ({ ok: true, output: '' }),
+      readRepo: async () => ({ ok: true, output: '' }),
       ...issueTestPlumbing(undefined, { store }),
     }
     const tracker = await IssueService.create(deps)

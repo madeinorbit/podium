@@ -15,6 +15,7 @@ const machines: MachineQuotaWire[] = [
     machineId: asMachineId('m1'),
     machineName: 'workstation',
     hostname: 'devbox',
+    reportedAt: '2026-07-29T09:00:00.000Z',
     agents: [
       {
         agent: 'antigravity',
@@ -91,6 +92,7 @@ describe('podium quota', () => {
     const output = await runQuotaCli([], client(), NOW)
 
     expect(output).toContain('workstation (devbox)')
+    expect(output).toContain('Reported 2026-07-29T09:00:00.000Z')
     expect(output).toContain('Antigravity (person@example.com)')
     expect(output).toContain('Gemini Models · 5-hour: 100% used · 0% left')
     expect(output).toContain('Claude and GPT models · 5-hour: 20% used · 80% left')
@@ -111,8 +113,8 @@ describe('podium quota', () => {
     expect(JSON.parse(output)).toEqual({ command: 'quota', ok: true, data: machines })
   })
 
-  it('explains an empty online-machine result', () => {
-    expect(renderQuota([], NOW)).toBe('No online Podium daemons reported usage limits.')
+  it('explains a machine fleet with no saved readings', () => {
+    expect(renderQuota([], NOW)).toBe('No machines have reported usage limits.')
   })
 
   it('renders help without querying quota', async () => {

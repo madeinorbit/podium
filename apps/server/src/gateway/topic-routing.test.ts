@@ -37,6 +37,8 @@ function fixture(use = true) {
     'machine.processes': {},
     'session.terminalState': {},
     'session.condition': {},
+    'session.activity': {},
+    'session.contextUse': {},
     'session.desktop': {},
     'session.murmurLabel': {},
   }
@@ -304,6 +306,8 @@ describe('revocation', () => {
         'machine.processes': {},
         'session.terminalState': {},
         'session.condition': {},
+        'session.activity': {},
+        'session.contextUse': {},
         'session.desktop': {},
         'session.murmurLabel': {},
       },

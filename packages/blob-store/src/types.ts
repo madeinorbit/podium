@@ -91,9 +91,10 @@ export interface BlobStore {
   /**
    * Every key strictly under `prefix/`, in ascending order of key bytes (what
    * S3's ListObjectsV2 returns). For sweeps, audits and conversion checks only;
-   * no request path lists.
+   * no request path lists. Omit the prefix to list the entire workspace (local disk: its
+   * configured blob roots, excluding the installation's other files).
    */
-  list(prefix: BlobKey, options?: BlobListOptions): AsyncIterable<BlobListEntry>
+  list(prefix?: BlobKey, options?: BlobListOptions): AsyncIterable<BlobListEntry>
   /**
    * Replace `to` with the bytes of `from` (server-side on S3, a file copy on
    * disk). A missing `from` throws {@link BlobNotFound}.
@@ -101,6 +102,14 @@ export interface BlobStore {
   copy(from: BlobKey, to: BlobKey, opts?: BlobCopyOptions): Promise<void>
   /** The adapter honours `ifAbsent` and `ifMatch`. */
   readonly conditionalWrites: boolean
+  /**
+   * Abort every upload of the workspace that was begun and never completed, and answer how many
+   * (POD-8495). An object store keeps the parts of an unfinished multipart upload, unlisted, until
+   * it is aborted (S3's ListObjectsV2 never shows them), so deleting a workspace's files needs
+   * this beside `list` and `delete`. An adapter whose puts leave nothing unfinished behind (local
+   * disk, memory) has none; a wrapper around a store must pass it on.
+   */
+  abortUnfinishedUploads?(): Promise<number>
 }
 
 export interface BlobStorage {
@@ -115,6 +124,21 @@ export class BlobConditionFailed extends Error {
     readonly condition: 'ifAbsent' | 'ifMatch',
   ) {
     super(`blob ${condition} condition failed for ${key}`)
+  }
+}
+
+/**
+ * A write could not take its turn on `key` in time: on local disk, another
+ * process held the key's lock file (or, on Windows, kept a file of the key open)
+ * for the whole wait. Nothing was written; the caller may try the step again.
+ */
+export class BlobBusy extends Error {
+  override readonly name = 'BlobBusy'
+  constructor(
+    readonly key: BlobKey,
+    readonly reason: string,
+  ) {
+    super(`blob ${key} is busy: ${reason}`)
   }
 }
 

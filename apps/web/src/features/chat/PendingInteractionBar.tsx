@@ -113,11 +113,11 @@ const InteractionBarBody = observer(function InteractionBarBody({
                           setSending(key)
                           setError(null)
                           try {
-                            // The ROW DISAPPEARS on success: the feed carries the
-                            // open set only, so a resolved ask is removed and this
-                            // bar unmounts. There is nothing optimistic to draw.
-                            // A `session.answer` record (POD-6415): its result
-                            // is the delivery's reply.
+                            // On success the card turns into "Answer sent, waiting for
+                            // <machine>" while the answer's command is out (POD-8064), and
+                            // leaves when it ends. There is nothing optimistic to draw.
+                            // A `session.answer` record (POD-6415): its result is what
+                            // the question's row says once the command ended.
                             const sent = await answerSession(sessionId, {
                               via: 'interaction',
                               interactionId: card.id,

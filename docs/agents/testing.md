@@ -238,6 +238,55 @@ for a test. Close the cluster in `finally` to stop the
 remaining children before dropping the database. `close()` reports unrequested exits with
 the Core process output.
 
+### The api-alone harness
+
+`apps/server/src/api-alone.core-process.bun.test.ts` (POD-8185; harness in
+`apps/server/src/test-support/api-alone.ts`) runs, on both engines, a process A with only the
+`api` role, a process M with only the `machine` role holding the workspace with a daemon linked,
+a second api process B on the same database (a write in it must wake a wait on A), and a
+combined reference process C on a copy of the database (copied once, after the fixtures are
+seeded). Every row of `API_SURFACE` (`apps/server/src/api-surface.ts`) in the driven set
+`API_DRIVEN` is sent to A and to C with the same input. The row fails when A's live census
+(`/version` `process.liveCensus`) shows a live constructor built or a `live/` timer armed before
+or after it, or when A's and C's answers, the rows each wrote or their change-log entries differ after normalization (times, `seq`, and ids
+each world minted, named by creation order so a later case's read of a started session or task
+compares too). Before it compares, the harness waits for the effect records the request wrote to
+run: on M for A's world, in C for C's. Tables the processes write on their own are named in `BACKGROUND_TABLES`; in a
+table a request also writes, a process's own rows (a job's) are named in `BACKGROUND_ROWS` and
+its own stamps (a sign-in's last use) in `BACKGROUND_COLUMNS`. A tRPC write that takes a
+`mutationId` gets one in its cases: the route mints its own per process otherwise.
+
+After the driven set, the harness sweeps every query procedure of the served router (input
+from its schema) and every `GET` route of `API_SURFACE` through A and C (`sweepEveryRead`): a
+5xx or no answer on A that C did not give too fails, as does a route with verdict e that A
+serves, and A's census must still show nothing live. It sends no mutation: without its inputs
+it would run.
+
+```bash
+bun run test:file -- apps/server/src/api-alone.core-process.bun.test.ts
+```
+
+**Adding a row** is done by the task that converts the entry point, in the same commit:
+
+1. Add the entry to `API_DRIVEN` in `api-surface.ts` (one line). A tRPC query needs nothing
+   more: the harness builds its input from the procedure's input schema and the fixtures
+   (`sampleOf`: required keys only; `sessionId`, `machineId`, `workspaceId` get the fixtures').
+2. A write (a mutation or a `sync:` registration) also gets its cases in
+   `apps/server/src/test-support/api-alone-inputs.ts`: one per branch that changes what it
+   reaches (`startNow`, `archived: true`, a parent-branch change, a credential with running
+   sessions, a repository on an online machine), not only a minimal input. An answer that holds
+   the answering process's own values (`perf.*`: its rings, counters, id and roles) names those
+   keys in the case's `perProcess`, with the reason; the harness compares everything else.
+   A branch both processes could break the same way (the same 500) names what each must show in
+   the case's `expect`: given its answer and its added rows, it returns what is missing.
+3. Run the file. A failing row is reported by entry and case with every difference; fix the
+   conversion, never the row's mark. `api-surface.census.test.ts` fails when a driven write has
+   no case, or a case names an entry that is not driven.
+
+`api-surface.census.test.ts` also fails when a procedure, a `sync.submit` registration, a route
+or a socket has no row in `API_SURFACE`, or a row names none; a new entry point gets its row
+(verdict a to f, owner for b to f) in the commit that adds it.
+
 ### Server package shards
 
 The generated `apps/server/test-shards.json` is the authoritative file roster. Each shard is
@@ -451,6 +500,166 @@ a three-sentence prose contract despite successful start, turn, and resume; that
 is stochastic instruction compliance, not evidence that the CLI transport works.
 The lexical response-contract behavior remains protected by deterministic tests.
 
+### The many-workspace harness
+
+`apps/server/src/test-support/many-workspaces/` (POD-8183) is a script, not a test file. It
+starts the hosted deployment shape on one Postgres database: `machine` processes, `api`
+processes, a Sync process and a worker-only process, with a test router in front (`router.ts`,
+the reference for the platform's router). Then it drives N provisioned workspaces through it,
+each with a fake daemon and a client. It prints `PASS`/`FAIL` lines and `NUMBER` lines, and it
+writes `<out>/result.json`. Run it only on an agent VM: at 50 workspaces it takes about seven
+minutes and eight server processes.
+
+```bash
+PODIUM_DEVELOPMENT=1 bun --no-env-file --conditions=@podium/source \
+  apps/server/src/test-support/many-workspaces/run.ts hosted --workspaces=50 --out=/tmp/mw-out
+# The self-hosted control (one ordinary server, SQLite, one workspace):
+PODIUM_DEVELOPMENT=1 bun --no-env-file --conditions=@podium/source \
+  apps/server/src/test-support/many-workspaces/run.ts self-hosted --out=/tmp/mw-out-m
+```
+
+Options are `--machines=2`, `--apis=2`, `--commands=20` and `--idle-ms=<the servers' idle
+time>`. A failed run keeps its process logs and names their folder. Run with
+`--workspaces=200`, the restart step is the thundering start (scenario i of POD-8096): the load
+gate, live loads per workspace and the event-loop stalls.
+
+`proof.ts pairing` exercises first enrollment on hosted Postgres. Use at least two workspaces.
+Even-numbered drivers use a code minted before the servers start, bound to the database's
+installation ID. Odd-numbered drivers sign in and request a code from the API. Each daemon
+pairs through the router and reconnects with its key. The API builds no live registry.
+The load and restart scenarios still start with enrolled machines so their timings exclude pairing.
+
+`proof.ts <scenario>` (POD-8096) runs one isolation or failure scenario on the same shape:
+`c` cross use with ids the caller lacks, `d` the same ids in several workspaces, `f` a held
+write, `g` a deploy (SIGTERM) and a move back by drain, `h` kill -9, `j` 600 dials with a
+wrong machine key, `k` noisy neighbours on one process, `l` two machine processes on one
+workspace. Each starts its own deployment; `--workspaces=N` and `--out=<folder>` apply. The
+order of holder marks and link rows comes from a `harness.audit` table that the run installs with
+triggers in its own database.
+
+`pools.ts <scenario>` (POD-8487) runs the same shape with pools: 2 api, 2 machine, 3 Sync and
+3 worker-only processes, 50 workspaces. The router spreads `/feed` over the Sync pool.
+
+```bash
+PODIUM_DEVELOPMENT=1 bun --no-env-file --conditions=@podium/source \
+  apps/server/src/test-support/many-workspaces/pools.ts a --out=/tmp/pools-a
+```
+
+The scenarios:
+
+- `a`: delivery across Sync processes. Every workspace has one feed on each Sync process, and
+  every feed must carry every change of the log in order.
+- `b`: member access. A disable and a role change through api process 1 reach every Sync
+  process: with the member-access signal, without it, and for the disable with every wake-up
+  dropped, so only the polls remain.
+- `c`: one Sync process is killed and one is stopped. Their feeds must resume elsewhere by their
+  position, healing over `/sync/delta` at each reconnect as a client app does.
+- `d`: 1,000 mixed jobs, a recurring kind among them. Each must run once per due time.
+- `e`: a worker is killed, paused, and stopped both within its stop grace and past it, in the
+  middle of a run.
+- `f`: lane `identity` runs on two workers with identity seams.
+- `g`: the access re-reads of POD-6954-sync-service.md section 9 are counted with several writer
+  processes.
+
+Jobs are counted by a run ledger in the database: a `harness.job_events` trigger and one mark row
+per finished run (`ledger-jobs.ts`). Each run takes one to five minutes on an agent VM.
+
+`lifecycle.ts` (POD-8501) runs the life of one workspace beside another on one `machine`, one
+`api`, one Sync and one worker-only process with S3 storage (the in-process fake): suspend, lift,
+then delete and purge. It checks the closes, the answers, the jobs, the daemon's saved reports,
+a stale command, the purge (A's rows down to the tombstone, its objects gone, the platform hook
+called once) and the refusal to provision A again, and B's rows in every table that carries
+`workspace_id` (the list comes from the table manifest). Run it on an agent VM with
+`bun run test:workspace-lifecycle`; a run takes about 20 seconds.
+
+### The api process proof
+
+The proof that an `api` process holds no session, terminal or machine connection (POD-8169).
+**Run it for release validation and for any change to what `apps/server/src/live/` may be
+reached from** (the boundary in `scripts/api-boundary.ts`, the roots it walks, a request
+handler that starts to need a live object). Run it only on an agent VM, one command at a time.
+
+```bash
+bun run test:api-process-proof -- --out=/tmp/api-proof
+```
+
+The command first compares the harness sender with the real daemon sender and its SQLite
+outbox: one batch in flight, replay of unconfirmed reports and newest-value coalescing.
+The surface and scenarios run on Postgres, then SQLite. C0's isolated TCP fixture and
+100 KiB/s reader run alongside the correctness checks; they use no database or workspace
+server. C0 must pass and finish before C6/C7's timing probes: the command asserts that
+barrier and fails if it misses. Every C0 byte, rate and disconnect check is retained.
+`run.json` records the overlap, barrier, each part's start/finish and its own duration.
+The command fails if a part fails or the total exceeds 30 minutes. PostgreSQL C1–5 results are in
+`scenarios-pg/result.json`, C6/C7 in `scenarios-pg-latency/result.json`.
+`--engine=pg` or `--engine=sqlite`
+runs a diagnostic subset and marks the report incomplete. Real-daemon and fresh-installer
+evidence, and the deliberately broken boundary fixture, are recorded separately on the issue.
+
+1. **The surface run**, `apps/server/src/api-process-proof.core-process.bun.test.ts`. It skips
+   unless `API_PROCESS_PROOF=1`. It starts the api-alone processes (two api processes A and B
+   on Postgres, one on SQLite, a machine process M, the reference C) with the test router in front, and
+   sends at least one real request to **every** row of `API_SURFACE`: the driven rows with their
+   api-alone cases, the other tRPC and `sync.submit` rows with an input sampled from their
+   schema, each HTTP row with a request of its own, each socket by dialling it. Agent-only
+   commands use the fixture agent's private relay control and are labelled `agent-control`;
+   their logical responses are counted separately from routed HTTP responses. A generated
+   input must get a successful application answer: equal validation refusals do not establish
+   coverage. Procedures with a deliberate product refusal have an explicit fixture asserting
+   the exact status and message against an existing record. Each answer is
+   compared with C's. A verdict-d row is sent again with M stopped and must answer its refusal.
+   A verdict-e path must be served through the router and refused by each api itself. After
+   the run, every api's private IPC census must show nothing built, zero loaded live
+   compositions, and their heaps no `Session`,
+   `SessionRegistry`, `DaemonMux` or `ClientMux`. A row it cannot drive is listed, with its
+   reason, in `SURFACE_EXCEPTIONS` (`test-support/api-process-proof/surface-rows.ts`). A row with
+   neither a request nor an exception fails the run.
+
+   This fixture simulates the daemon, including its utility-command results; it proves API
+   routing, saved commands and database equivalence. Actual agent execution, file writes and
+   repository operations need the separately recorded real-daemon lab proof.
+   A second paired fixture machine receives the five handoff commands, reads back the exported
+   fixture package and starts the simulated target PTY; it owns the later uninstall command.
+   The updater checks the source-checkout outcome. After the offline phase, M and C both
+   restart and restate their daemon inventories before the final differential writes.
+
+   ```bash
+   API_PROCESS_PROOF=1 API_PROCESS_PROOF_OUT=/tmp/api-proof \
+     bun run test:file -- apps/server/src/api-process-proof.core-process.bun.test.ts
+   ```
+
+   `API_PROCESS_PROOF_ROWS=<entry>,<entry>` drives only those rows, to repeat a family after
+   its fix. `API_PROCESS_PROOF_ENGINE=pg|sqlite` selects one engine. The run prints a `ROW`
+   line per row, checkpoints `surface-<engine>.partial.json` after each row, and writes
+   `surface-<engine>.json` when the run finishes.
+
+2. **The scenarios**, `apps/server/src/test-support/api-process-proof/scenarios.ts`, a script
+   on the many-workspace deployment. It runs scenarios 1 to 7: lost updates, mixed load against
+   a serial replay, killing an api process, killing a machine process, restarting every
+   process, a stop's time to the daemon, and the session list for 222 sessions. Scenarios 1, 2
+   and 5 run on the self-hosted shape on SQLite too. After each scenario every api process is
+   checked as in step 1.
+
+   Scenario 1 offers twenty agent-state changes per second for sixty seconds, with the real
+   daemon's sending shape: one batch in flight and only the newest waiting value per session.
+   Every rename must survive, the newest state must be saved within the acknowledgment
+   deadline, and no values may remain pending. The report records offered and coalesced
+   changes, sent and saved values, maximum acknowledgment time and final drain time.
+
+   ```bash
+   PODIUM_DEVELOPMENT=1 bun --no-env-file --conditions=@podium/source \
+     apps/server/src/test-support/api-process-proof/scenarios.ts all --out=/tmp/api-proof
+   ```
+
+   A single scenario is `scenarios.ts 4` (Postgres) or `scenarios.ts 1 --engine=sqlite`.
+
+3. **C0's slow reader**, `test-support/api-process-proof/slow-reader.ts`. The production
+   send pump runs in a separate TCP machine fixture process, and the deployment router sends
+   its 50 MiB bootstrap to a raw client that reads at 100 KiB/s. It checks every chunk in
+   order and no disconnect, and writes `slow-reader.json`. This isolates the transport;
+   the fixture generates bootstrap data and runs no database or ClientMux. `--smoke` uses
+   4 MiB at 512 KiB/s for diagnosis and marks that result outside the acceptance shape.
+
 
 ## The `@podium/server` lane is generated — regenerate it when you add a test
 
@@ -488,6 +697,27 @@ Two mechanisms underneath that lane change how a server test behaves:
 Measurements and rationale: [POD-520 cache shards](pod-520-server-test-cache-shards.md),
 [POD-523 pre-migrated store fixture](pod-523-pre-migrated-store-fixture.md),
 [POD-527 runner reuse](pod-527-runner-reuse.md).
+
+## Two builds on one database
+
+The schema window (POD-8484; `docs/agents/server-data.md`, "The schema window") has one test
+per surface two consecutive builds share. Run the ones a change touches; a change to a surface's
+shape (a new job kind, command kind, pipe field, wake-up signal, record kind) or to a migration's
+class runs its test:
+
+| Surface | Test | Lane |
+|---|---|---|
+| Schema floor, boot check, ledger class, migrate lock timeout (Postgres) | `apps/server/src/migrations/pg/runner.test.ts`, "the schema window" | `bun run test:lane -- server-store-pg apps/server/src/migrations/pg/runner.test.ts` |
+| Schema floor (SQLite) | `apps/server/src/migrations/schema-window.test.ts` | `bun run test:file -- <path>` |
+| Contract and data-migration marks | `scripts/audit-expand-only-migrations.test.ts`, and `bun run audit:expand-only --probe` | `bun run test:file -- <path>` |
+| Job kinds | `apps/server/src/store/jobs.test.ts`, "two consecutive builds on one jobs table" | `bun run test:file -- <path>` (both engines) |
+| Machine command kinds and bodies | `apps/server/src/modules/machine-commands/machine-commands.test.ts`, "two consecutive builds" | `bun run test:file -- <path>` |
+| The pipe between processes | `apps/server/src/modules/machine-queries/pipe.test.ts`, "two consecutive builds" | `bun run test:file -- <path>` |
+| Wake-up signals | `apps/server/src/store/wake-up-two-builds.test.ts` | `bun run test:file -- <path>` |
+| Change-log record kinds and fields | `packages/sync/src/change-log.test.ts`, "rows written by the next build" | `bun run test:file -- <path>` |
+
+`audit:expand-only` runs in CI (with `migration:check`), not in the lean gate; run it on a
+migration change.
 
 ## Shared-host resource guard
 

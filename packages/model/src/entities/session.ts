@@ -1,4 +1,5 @@
 import { SessionDelegation } from '../identity/delegation'
+
 /**
  * The session aggregate and its value objects — relocated verbatim from
  * `@podium/protocol`'s `messages/runtime-state.ts` and `messages/terminal.ts`
@@ -52,6 +53,7 @@ import {
   SessionIdField,
 } from '../ids'
 import { SESSION_FLAT_PROVENANCE_SHAPE } from '../provenance/envelope'
+import { boundedArray, WIRE_FRAME_LIST_MAX, WIRE_SHORT_LIST_MAX } from '../wire-bounds'
 import { AgentKind, DriverFamilyWire } from './agent'
 
 // ---------------------------------------------------------------------------
@@ -80,7 +82,7 @@ export type Geometry = z.infer<typeof Geometry>
 export const GeometryState = z.enum(['current', 'unknown', 'absent'])
 export type GeometryState = z.infer<typeof GeometryState>
 
-export const ResumeRef = z.object({ kind: z.string(), value: z.string() })
+export const ResumeRef = z.object({ kind: z.string().max(4096), value: z.string().max(256 * 1024) })
 export type ResumeRef = z.infer<typeof ResumeRef>
 
 /**
@@ -113,7 +115,7 @@ export type SessionDesired = z.infer<typeof SessionDesired>
  */
 export const SessionLifecycleFailure = z.object({
   revision: z.number().int().positive(),
-  reason: z.string(),
+  reason: z.string().max(256 * 1024),
 })
 export type SessionLifecycleFailure = z.infer<typeof SessionLifecycleFailure>
 
@@ -209,12 +211,12 @@ export const AgentInterviewQuestion = z.object({
   /** The tool's own ≤12-character chip; the card's tab name. */
   header: z.string().optional(),
   multiSelect: z.boolean().optional(),
-  options: z.array(AgentInterviewOption),
+  options: boundedArray(AgentInterviewOption, WIRE_SHORT_LIST_MAX),
 })
 export type AgentInterviewQuestion = z.infer<typeof AgentInterviewQuestion>
 
 export const AgentInterview = z.object({
-  questions: z.array(AgentInterviewQuestion),
+  questions: boundedArray(AgentInterviewQuestion, WIRE_SHORT_LIST_MAX),
 })
 export type AgentInterview = z.infer<typeof AgentInterview>
 
@@ -312,7 +314,7 @@ export const AgentRuntimeState = z.object({
   /** Active native subagents with harness identity (agent_id + optional type).
    *  Additive/optional for back-compat; when present, length matches
    *  nativeSubagentCount for identity-tracked spawns. M6 consumes for naming. */
-  nativeSubagents: z.array(NativeSubagent).optional(),
+  nativeSubagents: boundedArray(NativeSubagent, WIRE_FRAME_LIST_MAX).optional(),
   /** True when turn_completed already fired but idle was deferred because
    *  native subagents were still running. Cleared on genuine work / settle /
    *  terminal phases. Optional for back-compat with older daemons/rows. */
@@ -324,10 +326,13 @@ export const AgentRuntimeState = z.object({
   /** A harness explicitly reported that its normal state channel is unavailable.
    *  Present only with phase=unknown; this is observed uncertainty, not idle. */
   observationGap: z.object({ reason: z.enum(['transcript_disabled']) }).optional(),
-  /** Winning daemon observation provenance; never a user or provider-account identity. */
+  /**
+   * The observation channel of the last real change of this state (POD-8052); never a user or
+   * provider-account identity. A later observation of the same state by another channel does not
+   * change it. How sure the machine is of the state and when it last observed it stay on the
+   * machine (`ObservedAgentState` of the harness package).
+   */
   stateSource: z.enum(['hook', 'poll', 'classifier']).optional(),
-  stateConfidence: z.number().min(0).max(1).optional(),
-  stateObservedAt: z.string().optional(),
   /**
    * THE TURN MARKER (POD-6397, ADR 12 D5 E2): which turn this state belongs
    * to, so a client can NAME the turn it asks to interrupt. It is the time the
@@ -387,15 +392,12 @@ function opensTurn(prev: AgentRuntimeState | undefined, next: AgentRuntimeState)
  * the turn before it, so "turn T, now idle" stays nameable. Returns `next`
  * itself when the marker is already right.
  */
-export function withTurnMarker(
-  prev: AgentRuntimeState | undefined,
-  next: AgentRuntimeState,
-): AgentRuntimeState {
+export function withTurnMarker<S extends AgentRuntimeState>(prev: S | undefined, next: S): S {
   const marker = opensTurn(prev, next) ? next.since : prev?.turnStartedAt
   if (marker === next.turnStartedAt) return next
   if (marker === undefined) {
     const { turnStartedAt: _dropped, ...rest } = next
-    return rest
+    return rest as S
   }
   return { ...next, turnStartedAt: marker }
 }
@@ -506,7 +508,10 @@ export const PostureRequirementSchema = z.enum(POSTURE_REQUIREMENTS)
  */
 export const LaunchPostureReport = z.object({
   requestedMode: z.string().nullable(),
-  unmet: z.array(z.object({ requirement: PostureRequirementSchema, reason: z.string() })),
+  unmet: boundedArray(
+    z.object({ requirement: PostureRequirementSchema, reason: z.string() }),
+    WIRE_SHORT_LIST_MAX,
+  ),
 })
 export type LaunchPostureReport = z.infer<typeof LaunchPostureReport>
 
@@ -559,6 +564,10 @@ export const SessionMetaEntity = z.object({
   spawnFailure: z.string().optional(),
   /** Being stopped for access (POD-7880); absent: not. */
   stopping: SessionStopping.optional(),
+  /** What a `starting` session's start waits on before its run exists: `cloning`, its
+   *  repository's clone onto its machine (POD-8115); `branch-tips`, `branch-export`,
+   *  `branch-import`, a leg of its issue's branch transfer (POD-8071). Absent: nothing. */
+  startWait: z.enum(['cloning', 'branch-tips', 'branch-export', 'branch-import']).optional(),
   // NOT HERE (POD-6764): who controls the terminal and its size, how many
   // clients watch, whether it is busy, its gated requests, last input time and
   // context use. A saved copy of any of them would be wrong tomorrow, so they
@@ -720,8 +729,8 @@ export const SessionMetaEntity = z.object({
    * reading absent as empty hides it on every session during a rolling upgrade,
    * which is the failure this comment exists to prevent.
    */
-  configureFields: z.array(z.string().min(1)).optional(),
-  attachKinds: z.array(z.enum(['engine', 'client'])).optional(),
+  configureFields: boundedArray(z.string().min(1), WIRE_SHORT_LIST_MAX).optional(),
+  attachKinds: boundedArray(z.enum(['engine', 'client']), WIRE_SHORT_LIST_MAX).optional(),
   /** Number of durable server-held messages waiting to be typed into this agent
    *  once it is back (docs/spec/outbox-write-path.md §2.2). Absent = none. Like
    *  draftUpdatedAt this is pending USER intent, orthogonal to the
@@ -799,12 +808,6 @@ export const SessionMetaEntity = z.object({
   /** Reference inputs independent of birth-issue visibility. Prefix joins by id. */
   refRepoId: RepoIdField.optional(),
   refSeq: z.number().int().optional(),
-  /** True for a headless harness session: a persistent
-   *  harness session driven turn-by-turn by the daemon with NO PTY. It renders
-   *  via the normal transcript pipeline but has no terminal to attach to; the
-   *  web hides it from the ordinary session lists (Phase C). Additive: absent =
-   *  a normal PTY session. */
-  headless: z.boolean().optional(),
   /** This session is a CONCERTMASTER (POD-7211): its person talks to it through
    *  a curated chat, which shows what the agent sends with `podium concertmaster
    *  say`, the person's own messages and the agent's asks, and never the

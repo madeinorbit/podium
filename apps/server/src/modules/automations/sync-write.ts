@@ -25,7 +25,7 @@ import { AUTOMATION_COMMANDS, type AutomationState } from './registry'
 import { AutomationRefusal } from './service'
 
 export const selectAutomationState = (state: SyncFamilyState): AutomationState => ({
-  automations: state.modules.automations,
+  automations: state.services.automations,
   principal: state.principal,
   writer: state.writer,
 })

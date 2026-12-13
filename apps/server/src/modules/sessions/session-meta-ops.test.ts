@@ -1,8 +1,8 @@
-import { asIssueId, asSessionId, firstAdminMemberId } from '@podium/model'
+import { asSessionId, firstAdminMemberId } from '@podium/model'
 import { fixtureCommitWriter, fixtureWriteScope } from '@podium/sync/testing'
 import { sql } from 'drizzle-orm'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { messageTestWriter, messageTestWriters } from '../../test-support/message-writer'
+import { messageTestWriter } from '../../test-support/message-writer'
 import { openTestStore } from '../../test-support/open-test-store'
 import { testStoreEngine } from '../../test-support/pg-test-database'
 import { storeSql } from '../../test-support/store-sql'
@@ -15,7 +15,6 @@ const writer = { ...fixtureCommitWriter(), capture: async () => [] }
 const stamp = '2026-09-01T12:00:00.000Z'
 const offer = { message: 'Ready to review', actions: [], createdAt: stamp }
 const sessionId = asSessionId('offer-session')
-const issueId = asIssueId('offer-issue')
 const cleanups: (() => void)[] = []
 afterEach(() => {
   vi.restoreAllMocks()
@@ -48,47 +47,18 @@ async function fixture() {
         live.installDurableState(draft)
       },
     ),
-    sessionFromStoredRow: vi.fn<SessionMetaOpsPorts['repository']['sessionFromStoredRow']>(
-      async () => session,
-    ),
-    prepareStoredSessionInstall: vi.fn<
-      SessionMetaOpsPorts['repository']['prepareStoredSessionInstall']
-    >(async (restored, offers) => {
-      restored.offer = offers[restored.sessionId]
-      return {
-        writes: false,
-        write: async () => {},
-        apply: () => {
-          sessions.set(restored.sessionId, restored)
-        },
-      }
-    }),
-    draft: vi.fn((live) => live.captureDurableState()),
-    persistDraft: vi.fn(async (_writer, live, draft, write) => {
-      await write?.(fixtureWriteScope())
-      live.installDurableState(draft)
-    }),
-    publishSessionProjection: vi.fn(),
   } satisfies SessionMetaOpsPorts['repository']
   const ports: SessionMetaOpsPorts = {
     store,
     repository,
     sessions,
     broadcastSessions: vi.fn(),
-    funnel: { run: async (op) => op.write() },
     now: () => Date.parse(stamp),
-    prepareSessionRuntimeRemoval: vi.fn(async () => vi.fn()),
-    failMessagesToRemovedSessions: vi.fn(async () => {}),
-    sessionTeardown: { tryAutoArchiveStoppedObserved: vi.fn() },
-    state: {
-      prepareStoredDrafts: vi.fn(async () => vi.fn()),
-      setSnooze: vi.fn(),
-      clearSnooze: vi.fn(),
+    userState: {
       markRead: vi.fn(),
       markUnread: vi.fn(),
-      setWorkState: vi.fn(),
-      setConcertmaster: vi.fn(),
-      setArchived: vi.fn(),
+      setSnooze: vi.fn(),
+      clearSnooze: vi.fn(),
       clearAllSnoozes: vi.fn(),
     },
     toPtyInput: vi.fn(),
@@ -96,7 +66,6 @@ async function fixture() {
     view: {
       buildProjectionPass: async () => ({}) as never,
       principalForTrustedUser: vi.fn(),
-      prepareRefAllocation: vi.fn(),
       overlay: vi.fn(),
       wire: vi.fn((s: Session) => s.toMeta()),
     },
@@ -105,18 +74,21 @@ async function fixture() {
 }
 
 describe('async offer persistence', () => {
-  it('dismisses the named offer when the session has left memory, returning true', async () => {
-    const { store, ops } = await fixture()
+  // The dismissal is one statement on the offer's stamp (POD-8156), in any process.
+  it('dismisses the named offer by its stamp, returning true once', async () => {
+    const { store } = await fixture()
     await store.sessions.setOffer(fixtureWriteScope(), sessionId, offer)
-    expect(await ops.dismissOffer(writer, sessionId, stamp)).toBe(true)
+    expect(await store.sessions.dismissOffer(fixtureWriteScope(), sessionId, stamp)).toBe(true)
     expect(await store.sessions.offerCreatedAt(sessionId)).toBeUndefined()
-    expect(await ops.dismissOffer(writer, sessionId, stamp)).toBe(false)
+    expect(await store.sessions.dismissOffer(fixtureWriteScope(), sessionId, stamp)).toBe(false)
   })
 
   it('leaves a replacement offer intact when an old stamp is dismissed', async () => {
-    const { store, ops } = await fixture()
+    const { store } = await fixture()
     await store.sessions.setOffer(fixtureWriteScope(), sessionId, offer)
-    expect(await ops.dismissOffer(writer, sessionId, 'old-stamp')).toBe(false)
+    expect(await store.sessions.dismissOffer(fixtureWriteScope(), sessionId, 'old-stamp')).toBe(
+      false,
+    )
     expect(await store.sessions.offerCreatedAt(sessionId)).toBe(stamp)
   })
 
@@ -145,107 +117,6 @@ describe('async offer persistence', () => {
       expect(repository.write).toHaveBeenCalledOnce()
     },
   )
-
-  it('waits for a durable clear and propagates its failure instead of reporting dismissal', async () => {
-    const { store, ops } = await fixture()
-    await store.sessions.setOffer(fixtureWriteScope(), sessionId, offer)
-    let fail!: (error: Error) => void
-    const pending = new Promise<void>((_resolve, reject) => {
-      fail = reject
-    })
-    const clear = vi.spyOn(store.sessions, 'clearOffer').mockReturnValue(pending)
-    const dismissal = ops.dismissOffer(writer, sessionId, stamp)
-    const assertion = expect(dismissal).rejects.toThrow('offer deletion refused')
-    // Fail the clear once it is awaited: on Postgres the dismissal reaches it after its own
-    // reads, and a rejection nobody awaits yet is reported as unhandled.
-    await vi.waitFor(() => expect(clear).toHaveBeenCalled())
-    fail(new Error('offer deletion refused'))
-    await assertion
-    expect(await store.sessions.offerCreatedAt(sessionId)).toBe(stamp)
-  })
-
-  it('publishes a resident offer only after the repository write has settled', async () => {
-    const { ops, repository, ports, sessions, session } = await fixture()
-    sessions.set(sessionId, session)
-    let finish!: () => void
-    repository.write.mockImplementationOnce(
-      () =>
-        new Promise<void>((resolve) => {
-          finish = resolve
-        }),
-    )
-    const setting = ops.setOffer(writer, { sessionId, message: offer.message, actions: [] })
-    expect(ports.broadcastSessions).not.toHaveBeenCalled()
-    finish()
-    await setting
-    expect(ports.broadcastSessions).toHaveBeenCalledOnce()
-  })
-
-  it('restores materialized sessions and their settled offer map with a synchronous apply', async () => {
-    const { store, ops, session, sessions, repository } = await fixture()
-    await store.sessions.upsertSession(fixtureWriteScope(), session.toRow())
-    await store.sessions.setOffer(fixtureWriteScope(), sessionId, offer)
-    await store.sessions.softDeleteForIssue(fixtureWriteScope(), [sessionId], issueId, stamp)
-    // The offers of the restored sessions only (POD-6160), in one read.
-    const listOffers = vi.spyOn(store.sessions, 'offersOf')
-    const plan = await ops.prepareIssueSessionRestore(issueId)
-    expect(plan.sessionIds).toEqual([sessionId])
-    expect(listOffers).toHaveBeenCalledOnce()
-    expect(sessions.size).toBe(0)
-    await plan.write(fixtureWriteScope())
-    expect(plan.apply([], 0)).toBeUndefined()
-    expect(listOffers).toHaveBeenCalledOnce()
-    expect(repository.prepareStoredSessionInstall).toHaveBeenCalledWith(session, {
-      [sessionId]: offer,
-    })
-    expect(sessions.get(sessionId)?.offer).toEqual(offer)
-    expect(await store.sessions.loadDeletedSessionsForIssue(issueId)).toEqual([])
-  })
-
-  it('waits for row materialization and excludes an invalid restored session', async () => {
-    const { store, ops, session, repository } = await fixture()
-    await store.sessions.upsertSession(fixtureWriteScope(), session.toRow())
-    await store.sessions.softDeleteForIssue(fixtureWriteScope(), [sessionId], issueId, stamp)
-    repository.sessionFromStoredRow.mockResolvedValueOnce(null)
-    const plan = await ops.prepareIssueSessionRestore(issueId)
-    expect(plan.sessionIds).toEqual([])
-  })
-})
-
-describe('issue deletion runtime preparation', () => {
-  it('awaits teardown preparation and applies removal synchronously before publishing', async () => {
-    const { ops, ports, sessions, session, repository } = await fixture()
-    session.issueId = issueId
-    sessions.set(sessionId, session)
-    vi.mocked(ports.view.overlay).mockResolvedValue({ readAt: null, snoozedUntil: null })
-    let finish!: (remove: () => void) => void
-    const pending = new Promise<() => void>((resolve) => {
-      finish = resolve
-    })
-    vi.mocked(ports.prepareSessionRuntimeRemoval).mockReturnValueOnce(pending)
-    let prepared = false
-    const preparation = ops.prepareIssueSessionDelete(issueId, null).then((plan) => {
-      prepared = true
-      return plan
-    })
-    await vi.waitFor(() =>
-      expect(ports.prepareSessionRuntimeRemoval).toHaveBeenCalledWith(sessionId),
-    )
-    expect(prepared).toBe(false)
-    expect(repository.publishSessionProjection).not.toHaveBeenCalled()
-    const remove = vi.fn(() => {
-      sessions.delete(sessionId)
-    })
-    finish(remove)
-    const plan = await preparation
-    expect(remove).not.toHaveBeenCalled()
-    repository.publishSessionProjection.mockImplementationOnce(() => {
-      expect(sessions.has(sessionId)).toBe(false)
-    })
-    expect(plan.apply([], 12)).toBeUndefined()
-    expect(remove).toHaveBeenCalledOnce()
-    expect(repository.publishSessionProjection).toHaveBeenCalledWith([], 12)
-  })
 })
 
 describe('continueSession contract routing', () => {

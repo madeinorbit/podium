@@ -1,10 +1,9 @@
 /**
  * Background jobs across Core processes (POD-7291; POD-6954 design 4.7). Every process is a
  * real server over one database (Postgres, or one SQLite file whose other writers are second
- * writers, POD-7704). A worker-only Core runs lane `worker` itself; a Core with no role list
- * that asks for a `child` starts and supervises one background worker child, as a self-hosted
- * server does. The test kinds (`test-support/core-test-job-kinds.ts`) record every run as a
- * marker row `<key>|<pid>|<attempt>` in the transaction that finishes the run.
+ * writers, POD-7704). API and machine roles run separately. A worker-only Core runs lane
+ * `worker` itself; an API Core that asks for a `child` supervises one background worker child.
+ * The test kinds (`test-support/core-test-job-kinds.ts`) record every run as a marker row `<key>|<pid>|<attempt>` in the transaction that finishes the run.
  */
 import { expect, test } from 'bun:test'
 import { randomUUID } from 'node:crypto'
@@ -27,18 +26,8 @@ import {
   type MachineCommandMessage,
 } from '@podium/protocol/daemon'
 import WebSocket from 'ws'
-import {
-  TELEGRAM_POLL,
-  TELEGRAM_REPLIES,
-  telegramChatJobKey,
-} from './modules/messaging/telegram-job-refs'
-import {
-  TELEGRAM_POLL_HOLD_MS,
-  TELEGRAM_UPDATE_MAX_AGE_MS,
-} from './modules/messaging/telegram-jobs'
 import { noticePushReaction } from './modules/notices/reactions'
 import { ATTENTION_PUSH } from './modules/notify/attention-push'
-import { telegramBotId } from './store/telegram-poll'
 import type { CoreAttentionPush } from './test-support/core-test-attention-push'
 import { type CoreTestRoute, startCoreTestCluster } from './test-support/core-test-cluster'
 import {
@@ -48,8 +37,9 @@ import {
   TEST_REACTION,
   TEST_REACTION_SESSION_PREFIX,
 } from './test-support/core-test-job-kinds'
+import { enrollCoreTestMachine } from './test-support/core-test-machine'
 import { fixtureInventory } from './test-support/daemon-inventory'
-import { daemonReportHistory } from './test-support/machine-reports'
+import { daemonReportHistory, inventoryValueItems } from './test-support/machine-reports'
 
 type Cluster = Awaited<ReturnType<typeof startCoreTestCluster>>
 
@@ -79,194 +69,12 @@ const alive = (pid: number): boolean => {
   }
 }
 
-/** Fake Telegram enforces the real API's single-consumer rule, including long polls. */
-function fakeTelegram() {
-  const updates: {
-    update_id: number
-    message: { date: number; text: string; chat: { id: string; type: string } }
-  }[] = []
-  const replies: { text?: string; chat_id?: string }[] = []
-  const polls: { pid: number; offset: number }[] = []
-  let active = 0
-  let conflicts = 0
-  const server = Bun.serve({
-    hostname: '127.0.0.1',
-    port: 0,
-    async fetch(request) {
-      const method = new URL(request.url).pathname.split('/').at(-1)
-      const body = (await request.json().catch(() => ({}))) as {
-        offset?: number
-        text?: string
-        chat_id?: string
-      }
-      if (method === 'getUpdates') {
-        if (active) {
-          conflicts++
-          return Response.json({ ok: false, description: 'another consumer' }, { status: 409 })
-        }
-        active++
-        polls.push({ pid: Number(request.headers.get('x-test-process')), offset: body.offset ?? 0 })
-        try {
-          // A short real long poll lets SIGKILL close its socket well before the hold expires.
-          if (!updates.some((update) => update.update_id >= (body.offset ?? 0)))
-            await delay(150, undefined, { signal: request.signal }).catch(() => {})
-          return Response.json({
-            ok: true,
-            result: updates.filter((update) => update.update_id >= (body.offset ?? 0)),
-          })
-        } finally {
-          active--
-        }
-      }
-      if (method === 'sendMessage') replies.push(body)
-      return Response.json({
-        ok: true,
-        result: method === 'getMe' ? { username: 'test_bot' } : true,
-      })
-    },
-  })
-  return {
-    origin: server.url.origin,
-    replies,
-    polls,
-    get conflicts() {
-      return conflicts
-    },
-    get active() {
-      return active
-    },
-    add(id: number, text: string, ageMs = 0, chatId = '42') {
-      updates.push({
-        update_id: id,
-        message: {
-          date: Math.floor((Date.now() - ageMs) / 1000),
-          text,
-          chat: { id: chatId, type: 'private' },
-        },
-      })
-    },
-    close() {
-      server.stop(true)
-    },
-  }
-}
-
-test.each([
-  'pg',
-  'sqlite',
-] as const)('telegram: one holder, durable failover, age cap, pairing and token lifecycle (%s)', async (engine) => {
-  const api = fakeTelegram()
-  const env = { PODIUM_CORE_TEST_TELEGRAM_API: api.origin }
-  const cluster = await startCoreTestCluster(engine, {
-    postgresProcesses: 3,
-    sqliteProcesses: 3,
-    roles: { 0: 'api,machine', 1: 'worker', 2: 'worker' },
-    env: { 0: env, 1: env, 2: env },
-    jobPollMs: 100,
-  })
-  try {
-    await delay(250)
-    expect(await cluster.jobRow(0, TELEGRAM_POLL.kind, '')).toBeNull()
-    expect(api.polls).toHaveLength(0)
-    const { memberId: userId } = await cluster.addMember(0, {
-      name: 'Telegram member',
-      role: 'member',
-    })
-    await cluster.memoryRefresh(0, { op: 'telegramRoute', memberId: userId, chatId: '42' })
-    await cluster.memoryRefresh(0, { op: 'secret', token: 'test:token' })
-    await until('Telegram holder polls', () => api.polls.length > 0)
-    api.add(1, '/help')
-    api.add(2, '/help', TELEGRAM_UPDATE_MAX_AGE_MS + 5_000)
-    await until('fresh update answered', () => api.replies.length === 1)
-    await until(
-      'both updates committed',
-      async () =>
-        ((await cluster.memoryRefresh(0, { op: 'telegramState' })) as { nextOffset: number })
-          ?.nextOffset === 3,
-    )
-    // The fake records an HTTP reply before the reply job commits and releases its own
-    // hold. Finish that job before killing the poll holder: this case times poll failover.
-    await until(
-      'the initial reply job finished',
-      async () =>
-        (await cluster.jobRow(
-          0,
-          TELEGRAM_REPLIES.kind,
-          telegramChatJobKey(telegramBotId('test:token'), '42'),
-        )) === null,
-    )
-
-    const held = await cluster.jobRow(0, TELEGRAM_POLL.kind, '')
-    const holder = [1, 2].find((index) => held?.holder?.includes(`:${cluster.route(index).pid}:`))
-    expect(holder).toBeDefined()
-    const killedAt = Date.now()
-    await cluster.kill(holder!)
-    api.add(3, '/help')
-    await until(
-      'another holder answers the gap update',
-      () => api.replies.length === 2,
-      TELEGRAM_POLL_HOLD_MS + 2_000,
-    )
-    expect(Date.now() - killedAt).toBeLessThan(TELEGRAM_POLL_HOLD_MS + 1_000)
-    const next = await cluster.jobRow(0, TELEGRAM_POLL.kind, '')
-    expect(next?.holder).not.toBe(held?.holder)
-
-    // Settings reads the job's inbox while the bot's sole long poll keeps running.
-    const setup = (await cluster.memoryRefresh(0, { op: 'telegramSetupStart', userId })) as {
-      setupId: string
-      code: string
-    }
-    api.add(4, `/start ${setup.code}`, 0, '43')
-    await until(
-      'pairing code is in the inbox',
-      async () =>
-        ((await cluster.memoryRefresh(0, { op: 'telegramState' })) as { nextOffset: number })
-          ?.nextOffset === 5,
-    )
-    expect(
-      await cluster.memoryRefresh(0, { op: 'telegramSetupPoll', setupId: setup.setupId, userId }),
-    ).toMatchObject({ status: 'connected', chatId: '43' })
-    expect(api.conflicts).toBe(0)
-    await delay(250)
-    expect(api.replies.filter((reply) => reply.chat_id === '42')).toHaveLength(2)
-
-    await cluster.memoryRefresh(0, { op: 'secret', token: '' })
-    expect(await cluster.jobRow(0, TELEGRAM_POLL.kind, '')).toBeNull()
-    expect(await cluster.memoryRefresh(0, { op: 'telegramState' })).toBeNull()
-    await until(
-      'clearing the token stops its long poll',
-      () => api.active === 0,
-      TELEGRAM_POLL_HOLD_MS,
-    )
-    const count = api.polls.length
-    await delay(300)
-    expect(api.polls).toHaveLength(count)
-  } catch (error) {
-    console.error('Telegram process test failed', {
-      engine,
-      polls: api.polls.slice(-10),
-      replies: api.replies,
-      poll: await cluster.jobRow(0, TELEGRAM_POLL.kind, ''),
-      reply: await cluster.jobRow(
-        0,
-        TELEGRAM_REPLIES.kind,
-        telegramChatJobKey(telegramBotId('test:token'), '42'),
-      ),
-      processes: Array.from({ length: cluster.size }, (_, index) => cluster.output(index)),
-    })
-    throw error
-  } finally {
-    await cluster.close()
-    api.close()
-  }
-}, 180_000)
-
 test.each([
   0, 1,
 ])('notice push: committed on process %s, survives ingress death and sends only on the Postgres worker', async (via) => {
   const cluster = await startCoreTestCluster('pg', {
     postgresProcesses: 3,
-    roles: { 0: 'api,machine', 1: 'api,machine', 2: 'worker' },
+    roles: { 0: 'machine', 1: 'machine', 2: 'worker' },
     jobPollMs: 200,
     env: {
       0: { PODIUM_CORE_TEST_ATTENTION_PUSH: '1' },
@@ -330,56 +138,6 @@ test.each([
     }
   } finally {
     await cluster.close()
-  }
-}, 180_000)
-
-test.each([
-  'pg',
-  'sqlite',
-] as const)('telegram: death after offset commit leaves the update for dispatch (%s)', async (engine) => {
-  const api = fakeTelegram()
-  const env = { PODIUM_CORE_TEST_TELEGRAM_API: api.origin }
-  const cluster = await startCoreTestCluster(engine, {
-    postgresProcesses: 2,
-    sqliteProcesses: 2,
-    roles: { 0: 'api,machine', 1: 'worker' },
-    env: { 0: env, 1: env },
-    jobPollMs: 100,
-  })
-  try {
-    const { memberId } = await cluster.addMember(0, { name: 'Telegram member', role: 'member' })
-    await cluster.memoryRefresh(0, {
-      op: 'telegramRoute',
-      memberId,
-      chatId: '42',
-    })
-    await cluster.memoryRefresh(0, { op: 'secret', token: 'test:token' })
-    await until('the worker is polling', () => api.polls.length > 0)
-    await cluster.kill(0)
-    api.add(1, '/help')
-    await until(
-      'the inbox and cursor committed without a dispatcher',
-      async () =>
-        ((await cluster.memoryRefresh(1, { op: 'telegramState' })) as { nextOffset: number })
-          ?.nextOffset === 2,
-    )
-    expect(api.replies).toHaveLength(0)
-    await cluster.kill(1)
-    await cluster.start(0)
-    await cluster.start(1)
-    await until('the durable update was dispatched', () => api.replies.length === 1)
-    await until(
-      'the restarted holder resumes at the committed offset',
-      () => api.polls.some((poll) => poll.pid === cluster.route(1).pid && poll.offset === 2),
-      TELEGRAM_POLL_HOLD_MS + 2_000,
-    )
-    await delay(500)
-    expect(api.replies).toHaveLength(1)
-    expect(api.polls.some((poll) => poll.offset === 2)).toBe(true)
-    expect(api.conflicts).toBe(0)
-  } finally {
-    await cluster.close()
-    api.close()
   }
 }, 180_000)
 
@@ -453,7 +211,7 @@ test.each([
 test('a worker that dies holding a job: another runs it after the hold, with a higher attempt', async () => {
   const cluster = await startCoreTestCluster('pg', {
     postgresProcesses: 3,
-    roles: { 0: 'api,machine', 1: 'worker', 2: 'worker' },
+    roles: { 0: 'api', 1: 'worker', 2: 'worker' },
     jobPollMs: 200,
   })
   try {
@@ -482,7 +240,7 @@ test('a job scheduled on A starts on B, the only worker, within the wake-up; los
   const pollMs = 2_000
   const cluster = await startCoreTestCluster('pg', {
     postgresProcesses: 2,
-    roles: { 0: 'api,machine', 1: 'worker' },
+    roles: { 0: 'api', 1: 'worker' },
     jobPollMs: pollMs,
   })
   try {
@@ -513,14 +271,14 @@ test.each([
   async (engine, size) => {
     const pollMs = 2_000
     const cluster = await startCoreTestCluster(engine, {
-      postgresProcesses: size,
-      sqliteProcesses: size,
-      roles: { 0: 'api,machine', 1: 'worker' },
+      postgresProcesses: size + 1,
+      sqliteProcesses: size + 1,
+      roles: { 0: 'api', 1: 'worker', 2: 'machine' },
       jobPollMs: pollMs,
       reactions: true,
     })
     try {
-      const daemon = await cluster.enrollDaemon(0)
+      const daemon = await enrollCoreTestMachine(cluster, 2)
       const insert = async (sessionId: string) =>
         await cluster.sessionRow(0, {
           op: 'seed',
@@ -566,13 +324,13 @@ test.each([
 
 test('a reaction whose writer is killed right after its commit still runs, in the worker started after', async () => {
   const cluster = await startCoreTestCluster('pg', {
-    postgresProcesses: 2,
-    roles: { 0: 'api,machine', 1: 'worker' },
+    postgresProcesses: 3,
+    roles: { 0: 'api', 1: 'worker', 2: 'machine' },
     jobPollMs: 200,
     reactions: true,
   })
   try {
-    const daemon = await cluster.enrollDaemon(0)
+    const daemon = await enrollCoreTestMachine(cluster, 2)
     // No worker runs while the write commits.
     await cluster.kill(1)
     const sessionId = `${TEST_REACTION_SESSION_PREFIX}orphan`
@@ -593,9 +351,10 @@ test('a reaction whose writer is killed right after its commit still runs, in th
   }
 }, 180_000)
 
-test('self-hosted: a reaction to a write on the server runs in its background worker child', async () => {
+test('a reaction to a write on the API process runs in its background worker child', async () => {
   const cluster = await startCoreTestCluster('sqlite', {
-    sqliteProcesses: 1,
+    sqliteProcesses: 2,
+    roles: { 0: 'api,worker', 1: 'machine' },
     backgroundWorker: { 0: 'child' },
     jobPollMs: 200,
     reactions: true,
@@ -605,7 +364,7 @@ test('self-hosted: a reaction to a write on the server runs in its background wo
       const status = (await cluster.jobDiagnostics(0)).backgroundWorker
       return status?.state === 'running' && status.pid ? status : undefined
     })
-    const daemon = await cluster.enrollDaemon(0)
+    const daemon = await enrollCoreTestMachine(cluster, 1)
     const sessionId = `${TEST_REACTION_SESSION_PREFIX}self-hosted`
     await cluster.sessionRow(0, {
       op: 'seed',
@@ -668,13 +427,13 @@ test.each([
   ['sqlite'],
 ] as const)('a write by a job in the worker reaches a device on the Sync process (%s)', async (engine) => {
   const cluster = await startCoreTestCluster(engine, {
-    postgresProcesses: 3,
-    sqliteProcesses: 3,
-    roles: { 0: 'api,machine', 1: 'worker', 2: 'sync' },
+    postgresProcesses: 4,
+    sqliteProcesses: 4,
+    roles: { 0: 'api', 1: 'worker', 2: 'sync', 3: 'machine' },
     jobPollMs: 200,
   })
   try {
-    const daemon = await cluster.enrollDaemon(0)
+    const daemon = await enrollCoreTestMachine(cluster, 3)
     const device = await openDevice(cluster.route(2))
     const sessionId = `sess-job-${mintDeviceId('jb_')}`
     const at = Date.now()
@@ -702,13 +461,14 @@ test.each([
 test('the sweep runs as jobs: a command past start_by expires with no machine and no device', async () => {
   const pollMs = 500
   const cluster = await startCoreTestCluster('pg', {
-    postgresProcesses: 2,
-    roles: { 0: 'api,machine', 1: 'worker' },
+    postgresProcesses: 3,
+    roles: { 0: 'api', 1: 'worker', 2: 'machine' },
     jobPollMs: pollMs,
   })
   try {
     // A machine of the workspace that never connects.
-    const daemon = await cluster.enrollDaemon(0)
+    const daemon = await enrollCoreTestMachine(cluster, 2)
+    await cluster.stop(2)
     const startBy = Date.now() + 1_000
     await cluster.machineCommand(0, {
       op: 'create',
@@ -735,9 +495,10 @@ test('the sweep runs as jobs: a command past start_by expires with no machine an
   }
 }, 180_000)
 
-test('self-hosted: one worker child runs the jobs, and the server answers while it computes', async () => {
+test('one API worker child runs the jobs, and the server answers while it computes', async () => {
   const cluster = await startCoreTestCluster('sqlite', {
-    sqliteProcesses: 1,
+    sqliteProcesses: 2,
+    roles: { 0: 'api,worker', 1: 'machine' },
     backgroundWorker: { 0: 'child' },
     jobPollMs: 200,
   })
@@ -760,7 +521,7 @@ test('self-hosted: one worker child runs the jobs, and the server answers while 
     })
 
     // The sweep runs in the child.
-    const daemon = await cluster.enrollDaemon(0)
+    const daemon = await enrollCoreTestMachine(cluster, 1)
     await cluster.machineCommand(0, {
       op: 'create',
       command: {
@@ -811,6 +572,7 @@ test('a killed or stalled worker child restarts and the job is retried; a killed
   const stallMs = 1_500
   const cluster = await startCoreTestCluster('sqlite', {
     sqliteProcesses: 1,
+    roles: { 0: 'api,worker' },
     backgroundWorker: { 0: 'child' },
     jobPollMs: 200,
     workerStallMs: stallMs,
@@ -889,9 +651,8 @@ test('a killed or stalled worker child restarts and the job is retried; a killed
 test('shutdown ends within its bound with a job running, and the job runs again after the restart; an explicit role list starts no child', async () => {
   const cluster = await startCoreTestCluster('sqlite', {
     sqliteProcesses: 2,
-    // Process 0 names its roles, all of them: it starts no child. Process 1 names none and
-    // starts one, as a self-hosted server does.
-    roles: { 0: 'api,machine,worker' },
+    // Both API processes name their roles; only process 1 is asked to supervise a child.
+    roles: { 0: 'api,worker', 1: 'api,worker' },
     backgroundWorker: { 1: 'child' },
     jobPollMs: 200,
   })
@@ -930,7 +691,7 @@ test('shutdown ends within its bound with a job running, and the job runs again 
  * pressed. Returns the record once it ended, and when Stop was pressed.
  */
 async function stopOnOfflineMachine(cluster: Cluster, via: number, workerOf: number) {
-  const daemon = await cluster.enrollDaemon(via)
+  const daemon = await enrollCoreTestMachine(cluster, via)
   const socket = await cluster.connectDaemon(via, daemon, [
     CAP_MACHINE_COMMANDS_V1,
     CAP_MACHINE_SESSIONS_HELD_V1,
@@ -948,11 +709,7 @@ async function stopOnOfflineMachine(cluster: Cluster, via: number, workerOf: num
     waitFor: (matches, timeoutMs) =>
       until('a daemon control frame', () => frames.find(matches), timeoutMs),
   })
-  send({
-    type: 'inventoryReport',
-    machineId: daemon.machineId,
-    inventory: fixtureInventory(),
-  } as DaemonMessage)
+  await reports.send(inventoryValueItems(fixtureInventory()))
   send({ type: 'machineCommandsReceived', databaseId, epoch: 0, mark: 0 })
   const held = await until('the sessions-held request', () =>
     frames.find(
@@ -1039,7 +796,7 @@ async function stopOnOfflineMachine(cluster: Cluster, via: number, workerOf: num
   socket.terminate()
   const effectId = mintDeviceId('eff_')
   const pressedAt = Date.now()
-  const reply = await cluster.client(via).sync.submit.mutate({
+  const reply = await cluster.client(0).sync.submit.mutate({
     mutationId: asMutationId(`mut_stop_${randomUUID()}`),
     command: 'effects.create',
     version: 1,
@@ -1078,23 +835,18 @@ async function stopOnOfflineMachine(cluster: Cluster, via: number, workerOf: num
 
 test("an offline machine's Stop fails 'unreachable' when the worker's sweep expires it, not at the last bound", async () => {
   const cluster = await startCoreTestCluster('pg', {
-    postgresProcesses: 2,
-    // 0 serves, holds the daemon and runs the Stop's record (its effect runner wakes on its own
-    // commits); being no worker-only process, it runs no background job. 1 is worker-only: the
-    // jobs, so the sweep, and with them the command's ended handler.
-    roles: { 0: 'api,machine,worker', 1: 'worker' },
-    // The legacy Stop executor uses a resident session: only process 0 runs it. Process 1
-    // still runs the expiry job and its command-ended handler, which is this case's boundary.
-    env: { 1: { PODIUM_CORE_TEST_EFFECTS: 'observe' } },
+    postgresProcesses: 3,
+    // API 0 saves the stop, machine 1 runs the effect, worker 2 expires the command.
+    roles: { 0: 'api', 1: 'machine', 2: 'worker' },
     jobPollMs: 500,
   })
   try {
-    const { record, pressedAt, effectId } = await stopOnOfflineMachine(cluster, 0, 1)
+    const { record, pressedAt, effectId } = await stopOnOfflineMachine(cluster, 1, 2)
     expect(record).toMatchObject({ status: 'failed', error: { code: 'unreachable' } })
     // Start-by (5 s), the poll and a run: far inside the last bound (30 s deadline + 5 s).
     expect(Date.now() - pressedAt).toBeLessThan(15_000)
     // The worker's sweep expired it; the serving process runs no job of lane `worker`.
-    const worker = (await cluster.jobDiagnostics(1)).runners.find((r) => r.lane === 'worker')
+    const worker = (await cluster.jobDiagnostics(2)).runners.find((r) => r.lane === 'worker')
     expect(worker?.kinds['machine-commands.expire']?.runs ?? 0).toBeGreaterThanOrEqual(1)
     expect((await cluster.jobDiagnostics(0)).runners.map((r) => r.lane)).not.toContain('worker')
     expect(
@@ -1116,38 +868,38 @@ async function residentMb(pid: number): Promise<number | undefined> {
   }
 }
 
-// POD-7755: the self-hosted background worker child composes its store's ledger
-// (`ledger-composition.ts`), so the Stop settler runs there when its sweep expires the command.
+// POD-8395: the production worker child loads session.interrupt's store-only status through
+// its ledger composition, so expiring the command also settles the Stop record.
 test.each([
   ['pg'],
   ['sqlite'],
-] as const)("self-hosted: in the background worker child, an offline machine's Stop fails 'unreachable' when the child's sweep expires it (%s)", async (engine) => {
+] as const)("in the machine worker child, an offline machine's Stop fails 'unreachable' when the child's sweep expires it (%s)", async (engine) => {
   const cluster = await startCoreTestCluster(engine, {
-    postgresProcesses: 1,
-    sqliteProcesses: 1,
-    // No role list: the server serves, holds the daemon and runs the record; its one child runs
-    // the jobs, so the sweep and the command's ended handler.
-    backgroundWorker: { 0: 'child' },
+    postgresProcesses: 2,
+    sqliteProcesses: 2,
+    // API 0 saves the request; machine 1 runs the stop and supervises its worker child.
+    roles: { 0: 'api', 1: 'machine,worker' },
+    backgroundWorker: { 1: 'child' },
     jobPollMs: 500,
   })
   try {
     const child = await until('the background worker is running', async () => {
-      const status = (await cluster.jobDiagnostics(0)).backgroundWorker
+      const status = (await cluster.jobDiagnostics(1)).backgroundWorker
       return status?.state === 'running' ? status : undefined
     })
-    const { record, pressedAt, effectId } = await stopOnOfflineMachine(cluster, 0, 0)
+    const { record, pressedAt, effectId } = await stopOnOfflineMachine(cluster, 1, 1)
     expect(record).toMatchObject({ status: 'failed', error: { code: 'unreachable' } })
     // Start-by (5 s), the poll and a run: far inside the last bound (30 s deadline + 5 s).
     expect(Date.now() - pressedAt).toBeLessThan(15_000)
     // The child expired it: the serving process has no runner of lane `worker`.
     expect(
-      (await cluster.jobDiagnostics(0)).runners.filter((runner) => runner.lane === 'worker'),
+      (await cluster.jobDiagnostics(1)).runners.filter((runner) => runner.lane === 'worker'),
     ).toEqual([])
     expect(
       await cluster.machineCommand(0, { op: 'get', commandId: `effect:${effectId}` }),
-    ).toMatchObject({ state: 'expired' })
+    ).toMatchObject({ state: 'expired', reason: 'start-by-passed' })
     // Still the same child: it did not restart on the way.
-    expect((await cluster.jobDiagnostics(0)).backgroundWorker?.pid).toBe(child.pid)
+    expect((await cluster.jobDiagnostics(1)).backgroundWorker?.pid).toBe(child.pid)
   } finally {
     await cluster.close()
   }
@@ -1156,13 +908,13 @@ test.each([
 test.each([
   ['pg'],
   ['sqlite'],
-] as const)('self-hosted: a write by a job in the background worker child reaches a device on the server (%s)', async (engine) => {
+] as const)('a write by a job in the API worker child reaches a device on the Sync process (%s)', async (engine) => {
   const cluster = await startCoreTestCluster(engine, {
-    postgresProcesses: 1,
-    sqliteProcesses: 1,
+    postgresProcesses: 3,
+    sqliteProcesses: 3,
+    roles: { 0: 'api,worker', 1: 'machine', 2: 'sync' },
     backgroundWorker: { 0: 'child' },
-    // The device's `/feed` is relayed to the Sync child, as a self-hosted server does.
-    syncChild: { 0: true },
+    // Named hosted roles use a separate Sync process, rather than a Sync child.
     jobPollMs: 200,
   })
   try {
@@ -1170,8 +922,8 @@ test.each([
       const status = (await cluster.jobDiagnostics(0)).backgroundWorker
       return status?.state === 'running' ? status : undefined
     })
-    const daemon = await cluster.enrollDaemon(0)
-    const device = await openDevice(cluster.route(0))
+    const daemon = await enrollCoreTestMachine(cluster, 1)
+    const device = await openDevice(cluster.route(2))
     const sessionId = `sess-child-${mintDeviceId('jb_')}`
     const at = Date.now()
     await cluster.scheduleTestJob(0, {
@@ -1228,7 +980,7 @@ async function openAttentionDevice(route: CoreTestRoute) {
 }
 
 async function attentionSession(cluster: Cluster, via: number) {
-  const daemon = await cluster.enrollDaemon(via)
+  const daemon = await enrollCoreTestMachine(cluster, via)
   const sessionId = `attention-${randomUUID()}`
   // This task observes a running agent. Starting a new process is a separate boundary.
   await cluster.sessionRow(via, {
@@ -1243,12 +995,6 @@ async function attentionSession(cluster: Cluster, via: number) {
   ])
   const frames: ControlMessage[] = []
   const send = (msg: DaemonMessage) => socket.send(JSON.stringify(msg))
-  const inventory = () =>
-    send({
-      type: 'inventoryReport',
-      machineId: daemon.machineId,
-      inventory: fixtureInventory(),
-    } as DaemonMessage)
   const bind = {
     cmd: 'claude',
     cwd: '/core-test',
@@ -1259,7 +1005,6 @@ async function attentionSession(cluster: Cluster, via: number) {
     if (binary) return
     const frame = JSON.parse(raw.toString()) as ControlMessage
     frames.push(frame)
-    if (frame.type === 'inventoryRequest') inventory()
     if (frame.type === 'machineSessionsHeldRequest')
       send({
         type: 'machineSessionsHeld',
@@ -1274,7 +1019,7 @@ async function attentionSession(cluster: Cluster, via: number) {
     waitFor: async <T extends ControlMessage>(matches: (frame: ControlMessage) => frame is T) =>
       await until('the daemon control frame', () => frames.find(matches)),
   })
-  inventory()
+  await reports.send(inventoryValueItems(fixtureInventory()))
   send({ type: 'machineCommandsReceived', databaseId: 'core-test-daemon-db', epoch: 0, mark: 0 })
   send({ type: 'bind', sessionId, ...bind } as DaemonMessage)
   let tick = 0
@@ -1302,24 +1047,24 @@ async function attentionSession(cluster: Cluster, via: number) {
 }
 
 test.each([
-  0, 1,
+  1, 2,
 ])('attention push: ingress on process %s, shared visibility and separate Postgres worker', async (via) => {
   const cluster = await startCoreTestCluster('pg', {
-    postgresProcesses: 3,
-    roles: { 0: 'api,machine', 1: 'api,machine', 2: 'worker' },
+    postgresProcesses: 4,
+    roles: { 0: 'api', 1: 'machine', 2: 'machine', 3: 'worker' },
     jobPollMs: 200,
     env: {
-      0: { PODIUM_CORE_TEST_ATTENTION_PUSH: '1' },
       1: { PODIUM_CORE_TEST_ATTENTION_PUSH: '1' },
       2: { PODIUM_CORE_TEST_ATTENTION_PUSH: '1' },
+      3: { PODIUM_CORE_TEST_ATTENTION_PUSH: '1' },
     },
   })
   try {
-    await cluster.attentionPush(0, { action: 'configure' })
+    await cluster.attentionPush(1, { action: 'configure' })
     const session = await attentionSession(cluster, via)
-    const senderPid = cluster.route(2).pid
+    const senderPid = cluster.route(3).pid
     const pushes = async () =>
-      (await cluster.attentionPush(0, { action: 'pushes' })) as CoreAttentionPush[]
+      (await cluster.attentionPush(1, { action: 'pushes' })) as CoreAttentionPush[]
     const expectCount = async (count: number) => {
       await until(`${count} attention pushes`, async () => (await pushes()).length === count)
       await delay(250)
@@ -1340,12 +1085,12 @@ test.each([
     await expectCount(1)
 
     // The device is connected to the OTHER serving process, never the state ingress.
-    const other = 1 - via
+    const other = 3 - via
     const device = await openAttentionDevice(cluster.route(other))
     device.socket.send(JSON.stringify({ type: 'presence', visible: true }))
     await until(
       'the other edge stored visible',
-      async () => (await cluster.attentionPush(0, { action: 'visible' })) === true,
+      async () => (await cluster.attentionPush(1, { action: 'visible' })) === true,
     )
     await session.state('errored')
     await finished()
@@ -1357,14 +1102,14 @@ test.each([
     alsoVisible.socket.send(JSON.stringify({ type: 'ping' }))
     await delay(250)
     device.socket.send(JSON.stringify({ type: 'presence', visible: false }))
-    expect(await cluster.attentionPush(0, { action: 'visible' })).toBe(true)
+    expect(await cluster.attentionPush(1, { action: 'visible' })).toBe(true)
     await session.state('needs_user')
     await finished()
     await expectCount(1)
     await alsoVisible.close()
     await until(
       'all windows hidden',
-      async () => (await cluster.attentionPush(0, { action: 'visible' })) === false,
+      async () => (await cluster.attentionPush(1, { action: 'visible' })) === false,
     )
     await session.state('errored')
     await expectCount(2)
@@ -1372,7 +1117,7 @@ test.each([
     device.socket.send(JSON.stringify({ type: 'presence', visible: true }))
     await until(
       'the other edge renewed visible',
-      async () => (await cluster.attentionPush(0, { action: 'visible' })) === true,
+      async () => (await cluster.attentionPush(1, { action: 'visible' })) === true,
     )
     await session.state('needs_user')
     await finished()
@@ -1382,16 +1127,16 @@ test.each([
     await expectCount(3)
 
     // The row is committed while the worker is down, then undone before its first claim.
-    await cluster.stop(2)
+    await cluster.stop(3)
     await session.state('working')
     await session.state('needs_user')
     expect(await cluster.jobRow(0, ATTENTION_PUSH.kind, session.sessionId)).not.toBeNull()
     await session.state('working')
-    await cluster.start(2)
+    await cluster.start(3)
     await finished()
     await expectCount(3)
     // Machine edges may run temporary daemon-link jobs, but attention belongs to the worker.
-    for (const index of [0, 1]) {
+    for (const index of [1, 2]) {
       const { runners } = await cluster.jobDiagnostics(index)
       expect(runners.every((runner) => runner.lane === 'machine-link')).toBe(true)
       expect(runners.flatMap((runner) => Object.keys(runner.kinds))).not.toContain(

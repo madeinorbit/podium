@@ -14,6 +14,7 @@
  * switch back to A, which must find every piece where A left it.
  */
 
+import { createAccountEraser, eraseGoneWorkspace } from '@podium/client-core/accounts'
 import type { PodiumClientApi } from '@podium/client-core/api'
 import { DraftStore } from '@podium/client-core/conversation'
 import type { NoticeSink } from '@podium/client-core/notices'
@@ -94,6 +95,57 @@ async function signOut(session: Awaited<ReturnType<typeof signIn>>) {
 }
 
 describe('web: signing in to workspace A, then B, on one browser', () => {
+  it.each([
+    'deleted',
+    'not-found',
+  ] as const)("a deleted workspace's local replica is erased (%s), including transcripts and only its member namespace", async (reason) => {
+    const device = new IDBFactory()
+    const a = await signIn(device, 'ws-a')
+    const b = await signIn(device, 'ws-b')
+    for (const [session, id] of [
+      [a, 'issue-a'],
+      [b, 'issue-b'],
+    ] as const) {
+      session.assembly.store.viewFor(session.principal).cache.applyAtomic({
+        operations: [
+          {
+            kind: 'upsert',
+            entity: 'issueProjection',
+            entityId: id,
+            value: { id, title: id, status: 'open' },
+            provenance: { seq: 1, originId: 'o', causationId: 'c', mutationId: asMutationId(id) },
+          },
+        ],
+        cursor: { feedId: 'feed', epoch: 'e1', seq: 1 },
+      })
+      openLegacyDeviceKeys(session.replica.deviceStorage()).set(DRAFT_KEY, id)
+      await session.transcripts.put('s1', {
+        upsert: [{ id, seq: 0, json: JSON.stringify({ id, role: 'user', text: id }) }],
+      })
+    }
+    const eraser = createAccountEraser(async () => {
+      throw new Error('mounted owner expected')
+    })
+    const owner = eraser.register(a.principal, a.assembly)
+    expect(
+      await eraseGoneWorkspace({
+        reason,
+        principal: a.principal,
+        workspaces: async () => [{ id: 'ws-b' }],
+        erase: eraser.erase,
+      }),
+    ).toBe(true)
+    await owner.dispose()
+    opened.splice(opened.indexOf(a.assembly), 1)
+    const again = await signIn(device, 'ws-a')
+    expect(again.replica.rows('issueProjections')).toEqual([])
+    expect(openLegacyDeviceKeys(again.replica.deviceStorage()).get(DRAFT_KEY)).toBeNull()
+    expect((await again.transcripts.readNewest('s1', 50)).messages).toEqual([])
+    expect(b.replica.rows('issueProjections').map((row) => row.id)).toEqual(['issue-b'])
+    expect(openLegacyDeviceKeys(b.replica.deviceStorage()).get(DRAFT_KEY)).toBe('issue-b')
+    expect((await b.transcripts.readNewest('s1', 50)).messages).toHaveLength(1)
+  })
+
   it.each([
     'writes',
     'drafts',

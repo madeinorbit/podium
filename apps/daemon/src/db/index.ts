@@ -5,6 +5,8 @@
  */
 export {
   type AgentStateStore,
+  type DaemonAgentStateStore,
+  isWorthReporting,
   openAgentStateStore,
   SESSION_AGENT_STATE,
 } from './agent-state'
@@ -33,11 +35,14 @@ export {
   type DeclaredReportKind,
   type MachineReportPosition,
   type MachineReportStore,
+  nextObservedAt,
   openMachineReportStore,
   type ReportEvent,
   type ReportEventOptions,
   type ReportValue,
+  type ReportValueInput,
   type ReportValueOptions,
+  type ReportValueSource,
   reportValueKey,
 } from './machine-reports'
 export {
@@ -72,13 +77,19 @@ export {
   openDaemonDatabase,
   SLOW_MIGRATION_MS,
 } from './open'
-export { type DaemonReportKinds, type DaemonReports, machineReportsOf } from './report-kinds'
+export {
+  type DaemonReportKinds,
+  type DaemonReports,
+  machineReportsOf,
+  reportedAgentState,
+} from './report-kinds'
 export {
   type DeliveryRecordRow,
   type DurableMessage,
   isDiskFull,
   type NumberedReport,
   openReportStore,
+  type ReportMark,
   type ReportStore,
   type StoredReport,
 } from './reports'

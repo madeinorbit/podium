@@ -33,13 +33,9 @@
  * created ends `failed` (`interrupted`): nothing ran.
  */
 
-import type { EffectTarget } from '@podium/model'
 import type { Operation } from '@podium/protocol'
-import type { z } from 'zod'
-import type { CommandPrincipal } from '../../command-principal'
 import type { EffectRow } from '../../store/effects'
 import type { EffectExecutor, EffectOutcome, EffectRunContext } from '../effects/registry'
-import type { SyncWriteTarget } from '../sync-write/registry'
 import type { OperationEngine } from './engine'
 import type { OperationRow } from './store'
 
@@ -69,16 +65,16 @@ export type OperationStartPlan<Ctx> =
   | { readonly context: Ctx; readonly createdBy?: string }
   | { readonly refused: { readonly code: string; readonly message: string } }
 
+/**
+ * The run half of an operation kind (POD-8161): its request half (target, input, deadline) is
+ * an {@link import('../effects/kinds').EffectKind} in the static table, built with
+ * {@link OPERATION_EFFECT_DEADLINE_MS}.
+ */
 export interface OperationEffectKind<In, Ctx> {
   /** The effect kind (`server.update`). */
   readonly kind: string
   /** The engine kind it starts (`update`). */
   readonly operationKind: string
-  readonly input: z.ZodType<In, z.ZodTypeDef, unknown>
-  readonly deadlineMs?: number
-  target(target: EffectTarget, principal: CommandPrincipal): Promise<SyncWriteTarget>
-  admit?: EffectExecutor<In>['admit']
-  publish?(input: In): unknown
   /** Whether the kind can start this record now (its server ports are known). */
   ready?(record: EffectRow): boolean
   prepare(record: EffectRow, input: In): Promise<OperationStartPlan<Ctx>>
@@ -92,11 +88,6 @@ export function operationEffectExecutor<In, Ctx>(
 ): EffectExecutor<In> {
   return {
     kind: def.kind,
-    input: def.input,
-    target: async (target, principal) => await def.target(target, principal),
-    ...(def.admit ? { admit: def.admit } : {}),
-    deadlineMs: def.deadlineMs ?? OPERATION_EFFECT_DEADLINE_MS,
-    ...(def.publish ? { publish: def.publish } : {}),
     ...(def.ready ? { ready: (record: EffectRow) => def.ready?.(record) ?? true } : {}),
     run: async (ctx) => {
       const own = operationIdForEffect(ctx.record.id)

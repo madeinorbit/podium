@@ -43,7 +43,7 @@ async function harness(
       sessionId: asSessionId('s1'),
       machine: 'machine-under-test',
     })),
-    repoOp: vi.fn(async () => ({ ok: true, output: '' })),
+    readRepo: vi.fn(async () => ({ ok: true, output: '' })),
     ...issueTestPlumbing(undefined, { store }),
     now: () => '2026-07-14T00:00:00.000Z',
   }
@@ -55,20 +55,6 @@ async function harness(
     issues: svc,
     // These commands run outside sync.submit here, under the service's writer.
     directWriter: svc.reports.store.serverWriter,
-    shipping: {
-      enqueueCurrent: async () => {
-        throw new Error('not used')
-      },
-      resolveHold: async () => {
-        throw new Error('not used')
-      },
-      cancel: async () => {
-        throw new Error('not used')
-      },
-      deliveryReceipt: () => {
-        throw new Error('not used')
-      },
-    },
     arbitration: { run: (_input, operation) => operation() },
     executionFacts: executionFactsOf(store),
     deleteIssue: () => undefined,
@@ -81,6 +67,7 @@ async function harness(
     mutations: new MutationLedger(
       { getAppliedMutation: () => undefined, recordAppliedMutation: () => {} },
       () => 0,
+      async (fn) => await fn(),
     ),
     sessionById: async () => undefined,
     listSessionsForIssue: async () => [],

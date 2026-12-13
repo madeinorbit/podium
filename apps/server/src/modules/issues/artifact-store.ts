@@ -1,5 +1,6 @@
 import { randomBytes } from 'node:crypto'
 import {
+  BlobBusy,
   BlobConditionFailed,
   type BlobKey,
   BlobNotFound,
@@ -25,15 +26,19 @@ import {
   normalizeMachinePath,
   resolveMachinePath,
 } from '@podium/model'
+import { ASSET_SLICE_BYTES, assetTypeForExtension } from '@podium/protocol'
 import { TRPCError } from '@trpc/server'
 import type { ArtifactUploadsRepository } from '../../store/artifact-uploads'
+import type { AssetSlice } from '../files/asset-query'
+import { type BlobDeletions, immediateBlobDeletions } from '../files/immediate-blob-deletions'
+import { putUpload, type UploadBytes } from '../files/stored-bytes'
 
 /**
  * Permanent artifact snapshot store (#441), on the workspace's
  * blob store (POD-6963 design 2.4).
  *
  * At `artifact-add` time the server pulls the file bytes from the owning daemon
- * (existing readAsset RPC, chunked for large files) and stores each member at
+ * (the `file.asset` machine query, in slices for large files) and stores each member at
  * `artifacts/<issueId>/<artifactId>/<relpath...>`, so artifacts survive tmp
  * cleanup / worktree deletion / the machine going offline. On local disk that
  * key is the path under the state directory it always was. The stored copy is
@@ -55,51 +60,13 @@ import type { ArtifactUploadsRepository } from '../../store/artifact-uploads'
  * (design 2.8); this store does not call the fence.
  */
 
-/** Per-round-trip pull size — must stay under the daemon's MAX_ASSET_BYTES slice clamp. */
-const PULL_CHUNK_BYTES = 4 * 1024 * 1024
-
-const CONTENT_TYPES: Record<string, string> = {
-  png: 'image/png',
-  jpg: 'image/jpeg',
-  jpeg: 'image/jpeg',
-  gif: 'image/gif',
-  webp: 'image/webp',
-  svg: 'image/svg+xml',
-  avif: 'image/avif',
-  bmp: 'image/bmp',
-  ico: 'image/x-icon',
-  css: 'text/css; charset=utf-8',
-  js: 'text/javascript; charset=utf-8',
-  mjs: 'text/javascript; charset=utf-8',
-  json: 'application/json; charset=utf-8',
-  map: 'application/json; charset=utf-8',
-  txt: 'text/plain; charset=utf-8',
-  md: 'text/markdown; charset=utf-8',
-  html: 'text/html; charset=utf-8',
-  htm: 'text/html; charset=utf-8',
-  csv: 'text/csv; charset=utf-8',
-  tsv: 'text/tab-separated-values; charset=utf-8',
-  woff: 'font/woff',
-  woff2: 'font/woff2',
-  ttf: 'font/ttf',
-  otf: 'font/otf',
-  mp4: 'video/mp4',
-  webm: 'video/webm',
-  mov: 'video/quicktime',
-  m4v: 'video/x-m4v',
-  ogv: 'video/ogg',
-  mp3: 'audio/mpeg',
-  wav: 'audio/wav',
-  ogg: 'audio/ogg',
-  m4a: 'audio/mp4',
-  aac: 'audio/aac',
-  flac: 'audio/flac',
-  pdf: 'application/pdf',
-}
+/** Per-round-trip pull size: the `file.asset` query's largest slice (POD-8194). */
+const PULL_CHUNK_BYTES = ASSET_SLICE_BYTES
 
 export function artifactContentType(relPath: string): string {
   const ext = relPath.split('.').pop()?.toLowerCase() ?? ''
-  return CONTENT_TYPES[ext] ?? 'application/octet-stream'
+  if (ext === 'md') return 'text/markdown; charset=utf-8'
+  return assetTypeForExtension(ext) ?? 'application/octet-stream'
 }
 
 export interface ArtifactManifestFile {
@@ -116,6 +83,8 @@ export interface ArtifactSnapshot {
 }
 
 export interface ArtifactSnapshotInput {
+  /** Trusted caller intent; a running agent's output is never limited. */
+  memberStarted?: boolean
   issueId: IssueId
   root: string
   machineId?: MachineId
@@ -137,27 +106,23 @@ export interface PublishedUpload {
 }
 
 export interface ArtifactUploadInput {
+  memberStarted?: boolean
   issueId: IssueId
   filename: string
   dataBase64: string
 }
 
-/** The two daemon RPCs the snapshotter rides (DaemonRpcService, structurally). */
+/**
+ * How the snapshotter reaches a machine: a slice of a file's bytes through the `file.asset`
+ * machine query (POD-8194, `files/asset-query.ts`), and the daemon's sandboxed listing.
+ */
 export interface ArtifactRpc {
-  readAsset(input: {
-    machineId?: MachineId
-    root: string
-    path: string
-    offset?: number
-    length?: number
-  }): Promise<{
-    ok: boolean
-    dataBase64?: string
-    contentType?: string
-    tooLarge?: boolean
-    size?: number
-    error?: string
-  }>
+  /** At most {@link ASSET_SLICE_BYTES} bytes at `offset`; `size` is the whole file's. */
+  readSlice(
+    target: { machineId?: MachineId; root: string; path: string },
+    offset: number,
+    length: number,
+  ): Promise<AssetSlice>
   listDir(input: { machineId?: MachineId; root: string; path?: string }): Promise<{
     ok: boolean
     path: string
@@ -177,7 +142,14 @@ export interface IssueArtifactStoreOptions {
   files: BlobStore
   /** This workspace's `artifact_uploads` rows. */
   uploads: ArtifactUploadState
-  rpc: ArtifactRpc
+  deletions?: BlobDeletions
+  uploadBytes?: UploadBytes
+  /**
+   * How a snapshot reaches a machine. Absent in a store that only reads and stages (the read
+   * route of an `api` process, the upload move job): adding an artifact from a machine path
+   * refuses there.
+   */
+  rpc?: ArtifactRpc
   now?: () => number
 }
 
@@ -332,14 +304,29 @@ function parseBegin(json: string): BeginPacket {
 export class IssueArtifactStore {
   private readonly files: BlobStore
   private readonly uploads: ArtifactUploadState
-  private readonly rpc: ArtifactRpc
+  private readonly rpc: ArtifactRpc | undefined
   private readonly now: () => number
+  private readonly deletions: BlobDeletions
+  private readonly uploadBytes: UploadBytes | undefined
 
   constructor(options: IssueArtifactStoreOptions) {
     this.files = options.files
     this.uploads = options.uploads
     this.rpc = options.rpc
     this.now = options.now ?? Date.now
+    this.deletions = options.deletions ?? immediateBlobDeletions(options.files)
+    this.uploadBytes = options.uploadBytes
+  }
+
+  /** The machine side of a snapshot; a store built without one refuses to add from a machine. */
+  private machineRpc(): ArtifactRpc {
+    if (this.rpc === undefined) {
+      throw new TRPCError({
+        code: 'PRECONDITION_FAILED',
+        message: 'this server process reaches no machine to read the artifact from',
+      })
+    }
+    return this.rpc
   }
 
   /** Bounded packets let CLI files cross the agent relay without lifting its
@@ -347,6 +334,7 @@ export class IssueArtifactStore {
   async transfer(
     issueId: IssueId,
     raw: ArtifactUploadPacket,
+    memberStarted = true,
   ): Promise<{ snapshot: ArtifactSnapshot; path: string; title?: string } | undefined> {
     const packet = ArtifactUploadPacket.parse(raw)
     if (!ID_RE.test(issueId)) throw new TRPCError({ code: 'BAD_REQUEST', message: 'bad issue ref' })
@@ -358,7 +346,7 @@ export class IssueArtifactStore {
         await this.beginUpload(issueId, packet)
         return
       case 'chunk':
-        await this.acceptChunk(issueId, packet)
+        await this.acceptChunk(issueId, packet, memberStarted)
         return
       case 'commit': {
         const row = await this.uploads.get(issueId, packet.uploadId)
@@ -402,6 +390,7 @@ export class IssueArtifactStore {
   private async acceptChunk(
     issueId: IssueId,
     packet: Extract<ArtifactUploadPacket, { action: 'chunk' }>,
+    memberStarted: boolean,
   ): Promise<void> {
     const bytes = Buffer.from(packet.dataBase64, 'base64')
     if (
@@ -434,7 +423,7 @@ export class IssueArtifactStore {
         return
       }
       if (bytes.length === 0) return
-      await this.putChunk(key, bytes)
+      await this.putChunk(key, bytes, memberStarted)
       const next = [...row.received]
       next[member] = packet.offset + bytes.length
       if (await this.uploads.advance(issueId, packet.uploadId, row.received, next)) return
@@ -446,15 +435,27 @@ export class IssueArtifactStore {
     })
   }
 
-  private async putChunk(key: BlobKey, bytes: Buffer): Promise<void> {
+  private async putChunk(key: BlobKey, bytes: Buffer, memberStarted: boolean): Promise<void> {
+    // A replay at the limit needs no room and makes no second reservation.
+    if (await this.files.head(key)) {
+      await this.assertSameChunk(key, bytes)
+      return
+    }
     if (!this.files.conditionalWrites) {
-      if (await this.files.head(key)) await this.assertSameChunk(key, bytes)
-      else await this.files.put(key, bytes)
+      await putUpload(this.files, this.uploadBytes, key, bytes, undefined, memberStarted)
       return
     }
     try {
-      await this.files.put(key, bytes, { ifAbsent: true })
+      await putUpload(this.files, this.uploadBytes, key, bytes, { ifAbsent: true }, memberStarted)
     } catch (error) {
+      // Another process kept the chunk's key busy past the store's wait: nothing
+      // was written, so the packet is sent again, as after a lost row advance.
+      if (error instanceof BlobBusy) {
+        throw new TRPCError({
+          code: 'CONFLICT',
+          message: 'artifact upload is busy; send the packet again',
+        })
+      }
       if (!(error instanceof BlobConditionFailed)) throw error
       // Written by a replay of this packet, or a crash before its row advanced.
       await this.assertSameChunk(key, bytes)
@@ -520,8 +521,10 @@ export class IssueArtifactStore {
       await this.deletePrefix(prefix).catch(() => {})
       throw error
     }
-    await this.deletePrefix(uploadPrefix(issueId, uploadId))
-    await this.uploads.delete(issueId, uploadId)
+    await this.deletions.transact(async () => {
+      await this.uploads.delete(issueId, uploadId)
+      await this.deletePrefix(uploadPrefix(issueId, uploadId))
+    })
     return {
       path: meta.path,
       ...(meta.title !== undefined ? { title: meta.title } : {}),
@@ -586,8 +589,11 @@ export class IssueArtifactStore {
 
   /** Delete an upload's staging, then its row. */
   private async discardUpload(issueId: IssueId, uploadId: string): Promise<void> {
-    await this.deletePrefix(uploadPrefix(issueId, uploadId))
-    await this.uploads.delete(issueId, uploadId)
+    await this.deletions.transact(async () => {
+      const bytes = await this.uploads.delete(issueId, uploadId)
+      await this.deletePrefix(uploadPrefix(issueId, uploadId))
+      await this.uploadBytes?.releaseUploadBytes(bytes)
+    })
   }
 
   /**
@@ -599,17 +605,19 @@ export class IssueArtifactStore {
   async snapshot(o: ArtifactSnapshotInput): Promise<ArtifactSnapshot> {
     // MINT SITE for an ArtifactId — generated here, so the brand is applied here.
     const artifactId = o.artifactId ?? asArtifactId(randomBytes(6).toString('hex'))
+    const rpc = this.machineRpc()
     const prefix = artifactPrefix(o.issueId, artifactId)
     // A keyed id may hold what an earlier, crashed run of the same record left.
     if (o.artifactId) await this.deletePrefix(prefix)
     const machine = o.machineId ? { machineId: o.machineId } : {}
     const abs = (p: string) => resolveMachinePath(o.root, p)
+    let bundleBytes = 0
     try {
       // Resolve the pull plan: [absolute source path, relpath inside the bundle].
       let plan: Array<{ src: string; rel: string; sourcePath: string }>
-      const listed = await this.rpc.listDir({ ...machine, root: o.root, path: abs(o.sourcePath) })
+      const listed = await rpc.listDir({ ...machine, root: o.root, path: abs(o.sourcePath) })
       if (listed.ok) {
-        plan = (await this.walkDir(o.root, o.machineId, listed.path)).map((file) => ({
+        plan = (await this.walkDir(o.root, o.machineId, listed)).map((file) => ({
           ...file,
           sourcePath: normalizeMachinePath(
             o.sourcePath + machinePathSeparator(o.root) + file.rel,
@@ -635,7 +643,6 @@ export class IssueArtifactStore {
           message: `artifact bundle has ${plan.length} files (cap ${ARTIFACT_FILE_COUNT_CAP})`,
         })
       }
-      let bundleBytes = 0
       const files: ArtifactManifestFile[] = []
       for (const { src, rel } of plan) {
         const size = await this.pullFile(
@@ -643,6 +650,7 @@ export class IssueArtifactStore {
           src,
           storableMemberKey(o.issueId, artifactId, rel),
           rel,
+          o.memberStarted,
         )
         bundleBytes += size
         if (bundleBytes > ARTIFACT_BUNDLE_CAP_BYTES) {
@@ -661,6 +669,7 @@ export class IssueArtifactStore {
       }
     } catch (err) {
       await this.deletePrefix(prefix).catch(() => {})
+      await this.uploadBytes?.releaseUploadBytes(bundleBytes)
       throw err
     }
   }
@@ -689,9 +698,16 @@ export class IssueArtifactStore {
       })
     }
     const artifactId = asArtifactId(randomBytes(6).toString('hex'))
-    await this.files.put(storableMemberKey(o.issueId, artifactId, o.filename), bytes, {
-      contentType: artifactContentType(o.filename),
-    })
+    await putUpload(
+      this.files,
+      this.uploadBytes,
+      storableMemberKey(o.issueId, artifactId, o.filename),
+      bytes,
+      {
+        contentType: artifactContentType(o.filename),
+      },
+      o.memberStarted,
+    )
     return {
       artifactId,
       entry: o.filename,
@@ -700,14 +716,9 @@ export class IssueArtifactStore {
     }
   }
 
-  /**
-   * Take a pending chat upload's file as this artifact's member (POD-2148): its
-   * bytes are copied from `from`, the upload's key, to the artifact key, then
-   * the source is deleted (design 2.5, copy then delete). Idempotent per
-   * `artifactId`: a retried claim whose copy already happened finds the
-   * artifact in place and only deletes what is left of the source.
-   */
-  async adopt(o: {
+  /** Copy a chat upload into its stable artifact key. Repeated copies in one direction
+   * keep the existing artifact. Only the worker may follow this with adoptDelete. */
+  async adoptCopy(o: {
     issueId: IssueId
     artifactId: ArtifactId
     from: BlobKey
@@ -726,7 +737,6 @@ export class IssueArtifactStore {
       }
       size = (await this.files.head(key))?.size ?? 0
     }
-    await this.files.delete(o.from)
     return {
       artifactId: o.artifactId,
       entry: o.entry,
@@ -735,15 +745,27 @@ export class IssueArtifactStore {
     }
   }
 
-  /** Copy a chat upload's artifact back to `to`, its pending key, and delete the
-   *  artifact (the reverse of {@link adopt}): a chat upload whose task failed to
+  /** The worker re-reads the move row and its hold after copying, before deleting. */
+  async adoptDelete(from: BlobKey): Promise<void> {
+    await this.deletions.delete([from])
+  }
+
+  /** Copy a chat upload's artifact back to `to`, its pending key
+   *  (deletion is a separate worker step) (the reverse of {@link adoptCopy}): a chat upload whose task failed to
    *  launch returns to pending (POD-2148). Nothing to move is left as it is; a
    *  source already back in place (a crash after the copy) is kept, and only the
    *  artifact goes. */
-  async relinquish(o: { issueId: IssueId; artifactId: ArtifactId; to: BlobKey }): Promise<void> {
+  async relinquishCopy(o: {
+    issueId: IssueId
+    artifactId: ArtifactId
+    to: BlobKey
+  }): Promise<void> {
     const prefix = artifactPrefix(o.issueId, o.artifactId)
     const keys = await this.keysUnder(prefix)
-    if (keys.length === 0) return
+    if (keys.length === 0) {
+      if ((await this.files.head(o.to)) === undefined) throw new BlobNotFound(o.to)
+      return
+    }
     const [member] = keys
     if (keys.length !== 1 || member === undefined) {
       throw new TRPCError({
@@ -752,22 +774,31 @@ export class IssueArtifactStore {
       })
     }
     if ((await this.files.head(o.to)) === undefined) await this.files.copy(member, o.to)
-    await this.deletePrefix(prefix)
   }
 
-  /** Recursive sandboxed walk rooted at `dirAbs`; relpaths are relative to it. */
+  /** Called only after the worker has re-read the move row and checked its hold. */
+  async relinquishDelete(issueId: IssueId, artifactId: ArtifactId): Promise<void> {
+    await this.deletePrefix(artifactPrefix(issueId, artifactId))
+  }
+
+  /**
+   * Recursive sandboxed walk of a listed folder; relpaths are relative to it. The folder's own
+   * listing is the one the snapshot already has, so it is not asked for again.
+   */
   private async walkDir(
     root: string,
     machineId: MachineId | undefined,
-    dirAbs: string,
+    top: Awaited<ReturnType<ArtifactRpc['listDir']>>,
   ): Promise<Array<{ src: string; rel: string }>> {
     const machine = machineId ? { machineId } : {}
+    const rpc = this.machineRpc()
+    const dirAbs = top.path
     const out: Array<{ src: string; rel: string }> = []
     const pending: string[] = ['']
     while (pending.length) {
       const relDir = pending.shift() as string
       const absDir = relDir ? joinMachinePath(dirAbs, relDir) : dirAbs
-      const r = await this.rpc.listDir({ ...machine, root, path: absDir })
+      const r = relDir ? await rpc.listDir({ ...machine, root, path: absDir }) : top
       if (!r.ok)
         throw new TRPCError({
           code: 'PRECONDITION_FAILED',
@@ -798,8 +829,9 @@ export class IssueArtifactStore {
     srcAbs: string,
     key: BlobKey,
     rel: string,
+    memberStarted = true,
   ): Promise<number> {
-    const rpc = this.rpc
+    const rpc = this.machineRpc()
     let offset = 0
     let total: number | undefined
     const body = new ReadableStream<Uint8Array>({
@@ -808,13 +840,13 @@ export class IssueArtifactStore {
           controller.close()
           return
         }
-        const r = await rpc.readAsset({ ...target, path: srcAbs, offset, length: PULL_CHUNK_BYTES })
-        if (!r.ok || r.dataBase64 == null) {
-          controller.error(new Error(`cannot read ${srcAbs}: ${r.error ?? 'read failed'}`))
+        const r = await rpc.readSlice({ ...target, path: srcAbs }, offset, PULL_CHUNK_BYTES)
+        if (!r.ok) {
+          controller.error(new Error(`cannot read ${srcAbs}: ${r.error}`))
           return
         }
-        const buf = Buffer.from(r.dataBase64, 'base64')
-        total = r.size ?? buf.length
+        const buf = r.bytes
+        total = r.size
         if (total > ARTIFACT_FILE_CAP_BYTES) {
           controller.error(
             new Error(
@@ -832,7 +864,14 @@ export class IssueArtifactStore {
         if (offset >= total) controller.close()
       },
     })
-    const written = await this.files.put(key, body, { contentType: artifactContentType(rel) })
+    const written = await putUpload(
+      this.files,
+      this.uploadBytes,
+      key,
+      body,
+      { contentType: artifactContentType(rel) },
+      memberStarted,
+    )
     return written.size
   }
 
@@ -863,16 +902,20 @@ export class IssueArtifactStore {
   }
 
   /** Delete one snapshot (artifact-remove / post-replace cleanup): a prefix delete. */
-  async remove(issueId: IssueId, artifactId: ArtifactId): Promise<void> {
+  async remove(issueId: IssueId, artifactId: ArtifactId, abandonedBytes?: number): Promise<void> {
     await this.deletePrefix(artifactPrefix(issueId, artifactId))
+    if (abandonedBytes !== undefined) await this.uploadBytes?.releaseUploadBytes(abandonedBytes)
   }
 
   /** Delete every snapshot and staged upload of an issue (hard issue deletion). */
   async removeIssue(issueId: IssueId): Promise<void> {
     if (!ID_RE.test(issueId)) return
-    await this.deletePrefix(joinKey(ARTIFACTS, issueId))
-    await this.deletePrefix(uploadsPrefix(issueId))
-    await this.uploads.deleteIssue(issueId)
+    await this.deletions.transact(async () => {
+      const bytes = await this.uploads.deleteIssue(issueId)
+      await this.deletePrefix(joinKey(ARTIFACTS, issueId))
+      await this.deletePrefix(uploadsPrefix(issueId))
+      await this.uploadBytes?.releaseUploadBytes(bytes)
+    })
   }
 
   private async keysUnder(prefix: BlobKey): Promise<BlobKey[]> {
@@ -881,8 +924,8 @@ export class IssueArtifactStore {
     return keys
   }
 
-  /** List, then delete: a listing is never walked while it is being deleted. */
+  /** Queue the prefix in the caller's transaction; storage follows the commit. */
   private async deletePrefix(prefix: BlobKey): Promise<void> {
-    for (const key of await this.keysUnder(prefix)) await this.files.delete(key)
+    await this.deletions.delete({ prefix })
   }
 }

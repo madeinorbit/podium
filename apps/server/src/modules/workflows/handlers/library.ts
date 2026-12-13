@@ -20,6 +20,24 @@ import { asIssueId, asSessionId, asUserId } from '@podium/model'
 import type { z } from 'zod'
 import { unknownRevision, type WorkflowHandlerContext, WorkflowRefusal } from './context'
 
+/** Drizzle wraps the driver error; only this index means the active name is taken. */
+function activeNameConflict(error: unknown): boolean {
+  for (let cause = error; cause instanceof Error; cause = cause.cause) {
+    if (
+      'code' in cause &&
+      cause.code === '23505' &&
+      'constraint_name' in cause &&
+      cause.constraint_name === 'workflows_scope_name_active'
+    ) {
+      return true
+    }
+    if (cause.message === "UNIQUE constraint failed: index 'workflows_scope_name_active'") {
+      return true
+    }
+  }
+  return false
+}
+
 export async function createHandler(
   ctx: WorkflowHandlerContext,
   input: ContractInput<typeof workflowCreateContract>,
@@ -29,16 +47,25 @@ export async function createHandler(
   await access.assertCreateScope(caller, input.scope, scopeRef)
   const now = deps.now()
   const workflowId = `wf_${randomUUID()}`
-  await deps.store.insertWorkflow({
-    id: workflowId,
-    name: input.name,
-    description: input.description,
-    scope: input.scope,
-    scopeRef,
-    actor: engine.actor(caller),
-    ownerUserId: asUserId(access.owner(caller)),
-    now,
-  })
+  try {
+    await deps.store.insertWorkflow({
+      id: workflowId,
+      name: input.name,
+      description: input.description,
+      scope: input.scope,
+      scopeRef,
+      actor: engine.actor(caller),
+      ownerUserId: asUserId(access.owner(caller)),
+      now,
+    })
+  } catch (error) {
+    if (!activeNameConflict(error)) throw error
+    // Throw out of the write unit: PostgreSQL's failed transaction must roll back.
+    throw new WorkflowRefusal(
+      'conflict',
+      `an active workflow named '${input.name}' already exists in this scope`,
+    )
+  }
   const revision = await deps.store.insertRevision({
     id: `wfr_${randomUUID()}`,
     workflowId,

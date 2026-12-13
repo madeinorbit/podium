@@ -85,12 +85,11 @@ const THIRTY_DAYS_MS = 30 * 24 * 60 * 60 * 1000
 /**
  * Old keys a state directory from before the credential vault holds in plain
  * text (credential management plan Task 21), all obviously fake: the fixture's
- * `accounts` key, plus an `apiKeys.*` secret and the Linear and Telegram secrets.
+ * `accounts` key, plus an `apiKeys.*` secret and the Linear secret.
  */
 const OLD_KEYS = {
   'apiKeys.openai': 'FAKE-sk-openai-rehearsal-0201',
   'integrations.linearApiKey': 'FAKE-lin_api_rehearsal_0202',
-  'notifications.telegramBotToken': 'FAKE-123456:telegram-rehearsal-0203',
 } as const
 const ACCOUNT_KEY = 'fixture-only-provider-key'
 

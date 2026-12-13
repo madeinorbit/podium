@@ -72,6 +72,7 @@ export function captureDetachedDriver(driver: StoreDriver<QueryClient>): Capture
     const atRoot = (statements: readonly Statement[]): boolean =>
       !open && !attached && statements.some((statement) => statement.intent === 'write')
     return {
+      ...(session.onWriteTimeout ? { onWriteTimeout: session.onWriteTimeout } : {}),
       async execute(statement) {
         if (atRoot([statement])) {
           const [result] = await session.executeBatch([statement, DROP_OWN_CAPTURE])

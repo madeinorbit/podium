@@ -3,6 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { asSessionId, type SessionId } from '@podium/model'
+import type { SessionCwdReport } from '@podium/protocol/daemon'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import {
   createCwdResolver,
@@ -10,9 +11,22 @@ import {
   gitBranch,
   gitWorktree,
   parseWorktreeInfo,
-  type SessionCwdUpdate,
+  type SessionCwdValues,
   type WorktreeInfo,
 } from './worktree-resolve'
+
+type SessionCwdUpdate = SessionCwdReport
+
+/** A `sessionCwd` value kind that hands every value set to `report`, and holds nothing. */
+const reportTo = (report: (body: SessionCwdReport) => unknown): SessionCwdValues => ({
+  set: (body) => {
+    report(body)
+    return 1
+  },
+  remove: () => false,
+  retain: () => 0,
+  values: () => [],
+})
 
 describe('createCwdResolver', () => {
   it('resolves a cwd to its git worktree', async () => {
@@ -67,7 +81,10 @@ describe('parseWorktreeInfo', () => {
       repoRoot: '/repo',
     })
     expect(
-      parseWorktreeInfo('/repo/.worktrees/feat', '/repo/.worktrees/feat\n/repo/.git/worktrees/feat\n/repo/.git'),
+      parseWorktreeInfo(
+        '/repo/.worktrees/feat',
+        '/repo/.worktrees/feat\n/repo/.git/worktrees/feat\n/repo/.git',
+      ),
     ).toEqual({ root: '/repo/.worktrees/feat', kind: 'worktree', repoRoot: '/repo' })
   })
 
@@ -143,14 +160,13 @@ describe('gitWorktree (real git)', () => {
   })
 })
 
-
 describe('createSessionCwdTracker', () => {
   const make = (lookup: (cwd: string) => Promise<WorktreeInfo | null>) => {
     const sent: Array<{ sessionId: SessionId; cwd: string }> = []
     const tracker = createSessionCwdTracker({
       resolver: createCwdResolver({ lookup }),
       branch: async (root) => (root.endsWith('feat') ? 'feat' : 'other'),
-      send: ({ sessionId, cwd }) => sent.push({ sessionId, cwd }),
+      values: reportTo(({ sessionId, cwd }) => sent.push({ sessionId, cwd })),
     })
     return { sent, tracker }
   }
@@ -290,7 +306,7 @@ describe('createSessionCwdTracker', () => {
     const tracker = createSessionCwdTracker({
       resolver: createCwdResolver({ lookup: inRepo }),
       branch: async () => 'feat',
-      send: (u) => sent.push(u),
+      values: reportTo((u) => sent.push(u)),
     })
     await tracker.setLaunchCwd(asSessionId('s1'), `${FEAT}/apps/web`)
     expect(sent).toEqual([
@@ -361,7 +377,7 @@ describe('createSessionCwdTracker', () => {
             : inRepo(cwd),
       }),
       branch: async () => null,
-      send: (u) => sent.push(u),
+      values: reportTo((u) => sent.push(u)),
     })
     const launch = tracker.setLaunchCwd(asSessionId('s1'), FEAT)
     tracker.clear(asSessionId('s1'))
@@ -384,7 +400,7 @@ describe('createSessionCwdTracker', () => {
     const tracker = createSessionCwdTracker({
       resolver: createCwdResolver({ lookup: inRepo }),
       branch: async () => 'issue/665-born-pinned',
-      send: (update) => sent.push(update),
+      values: reportTo((update) => sent.push(update)),
     })
     await tracker.onHookCwd(asSessionId('s1'), `${FEAT}/apps`)
     expect(sent).toEqual([
@@ -403,7 +419,7 @@ describe('createSessionCwdTracker', () => {
     const tracker = createSessionCwdTracker({
       resolver: createCwdResolver({ lookup: inRepo }),
       branch: async () => null,
-      send: (update) => sent.push(update),
+      values: reportTo((update) => sent.push(update)),
     })
     await tracker.onHookCwd(asSessionId('s1'), FEAT)
     expect(sent).toEqual([{ sessionId: 's1', cwd: FEAT, kind: 'worktree', repoRoot: '/repo' }])
@@ -418,7 +434,7 @@ describe('createSessionCwdTracker', () => {
         lookups++
         return 'nope'
       },
-      send: (update) => sent.push(update),
+      values: reportTo((update) => sent.push(update)),
     })
     await tracker.onHookCwd(asSessionId('s1'), '/tmp/scratch')
     expect(sent).toEqual([{ sessionId: 's1', cwd: '/tmp/scratch', kind: 'none' }])
@@ -432,7 +448,7 @@ describe('createSessionCwdTracker', () => {
       branch: async () => {
         throw new Error('git exploded')
       },
-      send: (update) => sent.push(update),
+      values: reportTo((update) => sent.push(update)),
     })
     await tracker.onHookCwd(asSessionId('s1'), FEAT)
     expect(sent).toEqual([{ sessionId: 's1', cwd: FEAT, kind: 'worktree', repoRoot: '/repo' }])
@@ -453,7 +469,7 @@ describe('createSessionCwdTracker', () => {
             : Promise.resolve({ root: '/fast', kind: 'worktree' }),
       }),
       branch: async () => null,
-      send: ({ sessionId, cwd }) => sent.push({ sessionId, cwd }),
+      values: reportTo(({ sessionId, cwd }) => sent.push({ sessionId, cwd })),
     })
     const first = tracker.onHookCwd(asSessionId('s1'), '/slow/sub')
     await tracker.onHookCwd(asSessionId('s1'), '/fast/sub')
@@ -473,7 +489,7 @@ describe('createSessionCwdTracker', () => {
               releaseBranch = resolve
             })
           : Promise.resolve('other'),
-      send: ({ sessionId, cwd }) => sent.push({ sessionId, cwd }),
+      values: reportTo(({ sessionId, cwd }) => sent.push({ sessionId, cwd })),
     })
     const first = tracker.onHookCwd(asSessionId('s1'), FEAT)
     await tracker.onHookCwd(asSessionId('s1'), OTHER)
@@ -492,7 +508,7 @@ describe('createSessionCwdTracker', () => {
         },
       }),
       branch: async () => null,
-      send: () => {},
+      values: reportTo(() => {}),
     })
     await tracker.onHookCwd(asSessionId('s1'), `${FEAT}/a`)
     await tracker.onHookCwd(asSessionId('s1'), `${FEAT}/a`)
@@ -579,7 +595,7 @@ describe('createSessionCwdTracker', () => {
             : Promise.resolve({ root: '/explicit', kind: 'worktree' }),
       }),
       branch: async () => null,
-      send: ({ sessionId, cwd }) => sent.push({ sessionId, cwd }),
+      values: reportTo(({ sessionId, cwd }) => sent.push({ sessionId, cwd })),
     })
     const hook = tracker.onHookCwd(asSessionId('s1'), '/slow/sub')
     await tracker.setExplicit(asSessionId('s1'), '/explicit/dir')
@@ -603,7 +619,7 @@ describe('createSessionCwdTracker', () => {
             : Promise.resolve({ root: OTHER, kind: 'worktree', repoRoot: '/repo' }),
       }),
       branch: async () => null,
-      send: (u) => sent.push(u),
+      values: reportTo((u) => sent.push(u)),
     })
     const slow = tracker.setExplicit(asSessionId('s1'), FEAT)
     await tracker.setExplicit(asSessionId('s1'), OTHER)
@@ -613,13 +629,15 @@ describe('createSessionCwdTracker', () => {
     expect(sent.map((u) => u.cwd)).toEqual([OTHER])
   })
 
-  it('setExplicit marks its send explicit and re-sends even for an unchanged root', async () => {
-    const sent: Array<{ sessionId: SessionId; cwd: string; explicit?: boolean }> = []
+  it('setExplicit stamps its value with the declaration time and reports even an unchanged root', async () => {
+    const sent: Array<{ sessionId: SessionId; cwd: string; declaredAt?: string }> = []
     const tracker = createSessionCwdTracker({
       resolver: createCwdResolver({ lookup: inRepo }),
       branch: async () => null,
-      send: ({ sessionId, cwd, explicit }) =>
-        sent.push({ sessionId, cwd, ...(explicit ? { explicit } : {}) }),
+      values: reportTo(({ sessionId, cwd, declaredAt }) =>
+        sent.push({ sessionId, cwd, ...(declaredAt ? { declaredAt } : {}) }),
+      ),
+      now: () => Date.parse('2026-12-09T10:00:00.000Z'),
     })
     // Hook already grouped the session under the root; the explicit declaration
     // must STILL send (the server stamps the attached issue's worktree from it).
@@ -627,7 +645,7 @@ describe('createSessionCwdTracker', () => {
     await tracker.setExplicit(asSessionId('s1'), FEAT)
     expect(sent).toEqual([
       { sessionId: 's1', cwd: FEAT },
-      { sessionId: 's1', cwd: FEAT, explicit: true },
+      { sessionId: 's1', cwd: FEAT, declaredAt: '2026-12-09T10:00:00.000Z' },
     ])
   })
 
@@ -651,7 +669,12 @@ it.each([
 
 it('machine paths: cwd resolver shares Windows spelling variants', async () => {
   const calls: string[] = []
-  const resolver = createCwdResolver({ lookup: async cwd => { calls.push(cwd); return { root: cwd, kind: 'main' } } })
+  const resolver = createCwdResolver({
+    lookup: async (cwd) => {
+      calls.push(cwd)
+      return { root: cwd, kind: 'main' }
+    },
+  })
   await resolver.resolve('C:\\repo')
   await resolver.resolve('c:/REPO')
   expect(calls).toEqual(['C:\\repo'])

@@ -21,6 +21,8 @@ import { type MemberSignInsAnswer, MembersPage, memberRoleLabel } from './member
 import { InviteMember, type MemberLinkReceipt } from './members-invite'
 import { MemberLinkResult } from './members-link-result'
 import { MemberPerson } from './members-person'
+import { readSupport, SupportAccess } from './members-support'
+import { PlanAndLimits } from './plan-limits'
 import { ConfirmInline, EntityRow, Section } from './shared'
 
 const createPage = (pool: import('@podium/client-graph/pool').MobxPool) => new MembersPage(pool)
@@ -44,7 +46,10 @@ export const MembersSection = observer(function MembersSection() {
         return { ...directory, capabilities: status.capabilities }
       }),
       ...(admin
-        ? [data.devices.load(() => authRequest<MemberSignInsAnswer>(origin, 'admin/sign-ins'))]
+        ? [
+            data.devices.load(() => authRequest<MemberSignInsAnswer>(origin, 'admin/sign-ins')),
+            data.support.load(() => readSupport(origin)),
+          ]
         : []),
     ])
   }, [admin, data, origin, viewer.status])
@@ -74,6 +79,7 @@ export const MembersSection = observer(function MembersSection() {
 
   return (
     <>
+      <PlanAndLimits />
       {admin && (
         <SettingsPageActions>
           <Button
@@ -133,6 +139,7 @@ export const MembersSection = observer(function MembersSection() {
           <p className="settings-list-note settings-prose">No members.</p>
         )}
       </Section>
+      {admin && <SupportAccess data={data} origin={origin} reload={reload} />}
       {admin && (
         <Section id={settingsSectionId('pending-invites')} title="Pending invites" list>
           {data.invites.length ? (
@@ -176,7 +183,11 @@ const MemberListRow = observer(function MemberListRow({
       pills={
         <>
           {person.self && <Badge variant="outline">You</Badge>}
-          {admin && member.disabledAt && <Badge variant="destructive">Disabled</Badge>}
+          {admin && member.membershipStatus !== 'active' && (
+            <Badge variant={member.membershipStatus === 'invited' ? 'outline' : 'destructive'}>
+              {member.statusLabel}
+            </Badge>
+          )}
         </>
       }
       subtitle={

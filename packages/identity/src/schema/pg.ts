@@ -10,6 +10,7 @@
  */
 import { sql } from 'drizzle-orm'
 import {
+  type AnyPgColumn,
   bigint,
   boolean,
   index,
@@ -63,8 +64,18 @@ export const session = pgTable(
     platform: text('platform'),
     lastSeenAt: timestamp('last_seen_at'),
     fixedExpiry: boolean('fixed_expiry').notNull().default(false),
+    // When the person last proved who they are for this sign-in. NULL: unknown,
+    // so never a fresh sign-in.
+    authenticatedAt: timestamp('authenticated_at'),
+    // The sign-in this one was handed over from; it ends with that one.
+    sourceSignInId: text('source_sign_in_id').references((): AnyPgColumn => session.id, {
+      onDelete: 'cascade',
+    }),
   },
-  (table) => [index('session_userId_idx').on(table.userId)],
+  (table) => [
+    index('session_userId_idx').on(table.userId),
+    index('session_source_sign_in_idx').on(table.sourceSignInId),
+  ],
 )
 
 /** A login method of an account: a password or a provider. */
@@ -121,6 +132,24 @@ export const rateLimit = pgTable('rate_limit', {
   lastRequest: bigint('last_request', { mode: 'number' }).notNull(),
 })
 
+/** Durable account and pairing budgets. A window starts at the first counted attempt. */
+export const countedLimits = pgTable(
+  'counted_limits',
+  {
+    scope: text('scope').notNull(),
+    key: text('key').notNull(),
+    windowStart: bigint('window_start', { mode: 'number' }).notNull(),
+    count: bigint('count', { mode: 'number' }).notNull(),
+    lockedUntil: bigint('locked_until', { mode: 'number' }).notNull(),
+    due: bigint('due', { mode: 'number' }),
+  },
+  (table) => [
+    primaryKey({ columns: [table.scope, table.key] }),
+    index('counted_limits_due_idx').on(table.due),
+    index('counted_limits_scope_due_idx').on(table.scope, table.due),
+  ],
+)
+
 /** A short-lived, single-use secret that becomes a device sign-in or a new password. */
 export const identityOneTimeCode = pgTable(
   'identity_one_time_code',
@@ -171,6 +200,16 @@ export const identityMembership = pgTable(
     createdBy: text('created_by'),
     createdAt: timestamp('created_at').notNull(),
     updatedAt: timestamp('updated_at').notNull(),
+    /**
+     * A SUPPORT GRANT (POD-8549), set only on a membership with role `support`: when it stops
+     * admitting (required for such a row), who granted it (`member:<id>` of the consenting
+     * admin, `operator:<id>` for break-glass), the operator's reason (break-glass), and when it
+     * was ended early. Null on every other membership.
+     */
+    expiresAt: timestamp('support_expires_at'),
+    grantedBy: text('support_granted_by'),
+    reason: text('support_reason'),
+    endedAt: timestamp('support_ended_at'),
   },
   (table) => [
     primaryKey({ columns: [table.workspaceId, table.memberId] }),
@@ -204,6 +243,9 @@ export const identityMembershipEvent = pgTable(
     status: text('status').notNull(),
     authorizationVersion: integer('authorization_version').notNull(),
     invitedEmail: text('invited_email'),
+    // Who made THIS change, as `encodeChangeActor` writes it (`member:<id>`, `system:<name>`):
+    // the catch-up in another process attributes the change by it (POD-8457). Rows written
+    // before that hold the membership's creator, which the decoder does not read as an actor.
     createdBy: text('created_by'),
   },
   (table) => [primaryKey({ columns: [table.workspaceId, table.version] })],
@@ -236,6 +278,7 @@ export const identityInvitation = pgTable(
 
 /** The tables this package reads and writes, by one name in both dialects. */
 export const pgIdentityTables = {
+  countedLimits,
   user,
   account,
   session,

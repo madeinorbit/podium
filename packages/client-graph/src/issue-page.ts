@@ -66,7 +66,7 @@ function createIssueDetailLists(issue: PageIssue, pool: MobxPool) {
   }
   const seats = (
     name: string,
-    relation: 'pageSessions' | 'missionSessions' | 'bornSessions',
+    relation: 'pageSessions' | 'sessions' | 'bornSessions',
     archived: boolean | undefined,
     keep: (session: SessionModel) => boolean,
     order?: (session: SessionModel) => string,
@@ -125,9 +125,16 @@ function createIssueDetailLists(issue: PageIssue, pool: MobxPool) {
                     changed(row.id)
               })
             : undefined
+        // An open seat's activity reading moves its place (POD-8048) without a row change.
+        const stopActivity = order
+          ? pool.queries.onActivity((id) => {
+              if (pool.queries.hasMember('issue', issue.id, relation, id)) changed(id)
+            })
+          : undefined
         return () => {
           stopMembers()
           stopRows?.()
+          stopActivity?.()
         }
       },
     })
@@ -144,38 +151,40 @@ function createIssueDetailLists(issue: PageIssue, pool: MobxPool) {
   }
   const members = seats('members', 'pageSessions', undefined, () => true)
   const liveMembers = seats('live-members', 'pageSessions', false, () => true)
+  // Open seats order by attention, the coordinator, then the activity time (POD-8048): a
+  // session in a long turn stays first while its reading moves.
   const active = seats(
     'active',
     'pageSessions',
     false,
     (session) => session.open,
     (session) =>
-      `${session.attention ? '0' : '1'}|${session.sessionId === issue.coordinatorSessionId ? '0' : '1'}|${String(9e15 - (session.activityMs ?? 0)).padStart(16, '0')}`,
+      `${session.attention ? '0' : '1'}|${session.sessionId === issue.coordinatorSessionId ? '0' : '1'}|${String(9e15 - (session.activityTimeMs ?? 0)).padStart(16, '0')}`,
   )
   const retired = seats('retired', 'pageSessions', undefined, (session) => !session.open)
   // The dock includes explicitly attached shells; raw page membership excludes them.
   const dockActive = seats(
     'dock-active',
-    'missionSessions',
+    'sessions',
     false,
     (session) => session.open,
     (session) =>
-      `${session.attention ? '0' : '1'}|${session.sessionId === issue.coordinatorSessionId ? '0' : '1'}|${String(9e15 - (session.activityMs ?? 0)).padStart(16, '0')}`,
+      `${session.attention ? '0' : '1'}|${session.sessionId === issue.coordinatorSessionId ? '0' : '1'}|${String(9e15 - (session.activityTimeMs ?? 0)).padStart(16, '0')}`,
   )
   // A sub-task row in the dock shows only what runs now: its open seats,
   // behind the tree its parent already holds, never its whole history.
   const dockOpen = seats(
     'dock-open',
-    'missionSessions',
+    'sessions',
     false,
     (session) => session.open,
     (session) =>
-      `${session.attention ? '0' : '1'}|${session.sessionId === issue.coordinatorSessionId ? '0' : '1'}|${String(9e15 - (session.activityMs ?? 0)).padStart(16, '0')}`,
+      `${session.attention ? '0' : '1'}|${session.sessionId === issue.coordinatorSessionId ? '0' : '1'}|${String(9e15 - (session.activityTimeMs ?? 0)).padStart(16, '0')}`,
     'tree',
   )
   const dockRetired = seats(
     'dock-retired',
-    'missionSessions',
+    'sessions',
     undefined,
     (session) => !session.open,
     (session) => pool.queries.orderKey(session.sessionId),
@@ -189,18 +198,18 @@ function createIssueDetailLists(issue: PageIssue, pool: MobxPool) {
   )
   const phone = seats(
     'phone',
-    'missionSessions',
+    'sessions',
     false,
     () => true,
     (session) => pool.queries.orderKey(session.sessionId),
   )
   const inspector = seats(
     'inspector',
-    'missionSessions',
+    'sessions',
     false,
     (session) => session.agentKind !== 'shell',
     (session) =>
-      `${session.attention ? '0' : '1'}|${String(9e15 - (session.activityMs ?? 0)).padStart(16, '0')}`,
+      `${session.attention ? '0' : '1'}|${String(9e15 - (session.activityTimeMs ?? 0)).padStart(16, '0')}`,
   )
   return {
     children: child,
@@ -236,7 +245,7 @@ function createIssueDetailLists(issue: PageIssue, pool: MobxPool) {
 /** The instance each session relation's holding read holds, from the declarations. */
 const SESSION_HOLDS = {
   pageSessions: holdingInstanceOf(SCHEMA, 'issue', 'pageSessions'),
-  missionSessions: holdingInstanceOf(SCHEMA, 'issue', 'missionSessions'),
+  sessions: holdingInstanceOf(SCHEMA, 'issue', 'sessions'),
   bornSessions: holdingInstanceOf(SCHEMA, 'issue', 'bornSessions'),
 }
 
@@ -277,7 +286,7 @@ function sessionsHolding(
  * The open seats of an issue, without its archived history: the issue's tree
  * (held from its top-level issue, one instance for the whole chain) comes
  * with every session the flight deck shows (`DECK_SESSION_WHERE`: not
- * archived, not headless, not a shell), and `session.live` (a policy
+ * archived, not a shell), and `session.live` (a policy
  * collection) holds every starting or live one, shells included. A hibernated
  * shell is the one open seat neither brings.
  */
@@ -484,13 +493,13 @@ export class IssuePageRow {
   /** The displayed roster collapses resume twins; raw action membership does not.
    *  Every agent session over history, through the holding read (POD-7579). */
   get rosterCount(): Loaded<number> {
-    if (!sessionsHeld(this.pool, this.issue.id, 'missionSessions')) return LOADING
-    return this.pool.graph.subsetSize('issue', this.issue.id, 'missionSessions', 'agents')
+    if (!sessionsHeld(this.pool, this.issue.id, 'sessions')) return LOADING
+    return this.pool.graph.subsetSize('issue', this.issue.id, 'sessions', 'agents')
   }
   /** Every retired explicit session, shells included, behind the holding read. */
   get retiredCount(): Loaded<number> {
-    if (!sessionsHeld(this.pool, this.issue.id, 'missionSessions')) return LOADING
-    return this.pool.graph.subsetSize('issue', this.issue.id, 'missionSessions', 'retired')
+    if (!sessionsHeld(this.pool, this.issue.id, 'sessions')) return LOADING
+    return this.pool.graph.subsetSize('issue', this.issue.id, 'sessions', 'retired')
   }
   dispose() {
     this.lists.dispose()
@@ -524,8 +533,8 @@ export function createIssuePageViews(pool: MobxPool) {
     return row && row !== LOADING ? { ...row } : row
   }
   function attachedSessions(id: string): Loaded<SessionView[]> {
-    if (disposed || !sessionsHeld(pool, id, 'missionSessions')) return LOADING
-    return roster(id, 'missionSessions').get()
+    if (disposed || !sessionsHeld(pool, id, 'sessions')) return LOADING
+    return roster(id, 'sessions').get()
   }
   function memberSessions(id: string): Loaded<SessionView[]> {
     if (disposed || !sessionsHeld(pool, id, 'pageSessions')) return LOADING
@@ -533,7 +542,7 @@ export function createIssuePageViews(pool: MobxPool) {
   }
   function roster(
     id: string,
-    relation: 'pageSessions' | 'missionSessions' | 'bornSessions',
+    relation: 'pageSessions' | 'sessions' | 'bornSessions',
     excluded: readonly string[] = [],
   ) {
     const key = `${relation}:${id}:${JSON.stringify(excluded)}`
@@ -550,7 +559,7 @@ export function createIssuePageViews(pool: MobxPool) {
           const value = session(sid)
           if (!value || value === LOADING) return value
           // Keep born/current membership disjoint as sessions move owners.
-          // missionSessions is the declared, unfiltered explicit issueId relation.
+          // sessions is the declared, unfiltered explicit issueId relation.
           return value.issueId && excluded.includes(value.issueId) ? undefined : value
         },
         subscribe: (changed) => pool.queries.onMembers('issue', id, relation, changed),

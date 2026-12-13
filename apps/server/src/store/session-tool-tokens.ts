@@ -3,7 +3,7 @@
  * The tool token of each session (POD-7776): its salt and the SHA-256 of its clear text, never the
  * clear text. Pure persistence; the token is made and derived in
  * `modules/sessions/session-tool-tokens.ts`. The row goes with the session row
- * (`SessionsRepository.purgeSession`).
+ * (`SessionsRepository.purgeSession`), and every row with the token key at a vault reset.
  */
 
 import type { SessionId } from '@podium/model'
@@ -61,6 +61,14 @@ const insertTokenIfAbsent = prepared((db, t) =>
     .prepare(),
 )
 
+/** Every token of the workspace: they derive from the key a vault reset deletes. */
+const deleteAllTokens = prepared((db, t) =>
+  db
+    .delete(tokens(t))
+    .where(inWorkspace(tokens(t)))
+    .prepare(),
+)
+
 export class SessionToolTokensRepository {
   private readonly scope: WorkspaceDb
   protected readonly createOrJoinTransaction: TransactionRunner
@@ -83,6 +91,15 @@ export class SessionToolTokensRepository {
   /** The session whose token hashes to this, or `undefined`. */
   async sessionOf(tokenHash: string): Promise<SessionId | undefined> {
     return (await sessionOfHash(this.db).get({ tokenHash }))?.sessionId ?? undefined
+  }
+
+  /**
+   * Vault reset (POD-8454): the workspace's token key is sealed, so it goes with the data key,
+   * and every stored token, which only that key derives, goes with it. A session's next start
+   * makes its token anew under the next key.
+   */
+  async clearAll(): Promise<void> {
+    await deleteAllTokens(this.db).run()
   }
 
   /**

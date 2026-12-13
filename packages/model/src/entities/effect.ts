@@ -46,13 +46,16 @@ export type EffectStatus = z.infer<typeof EffectStatus>
  *    so a second trigger finds nothing to claim). It may also end without a
  *    run: `expired` past its deadline, `cancelled` on request, `failed` when no
  *    executor can take it, `succeeded` when the work is found already done.
+ *    A record whose machine command was handed over and never reported a start
+ *    becomes `unknown` when its machine is deleted or replaced its database
+ *    (POD-8015): the machine may or may not have done the work.
  *  - `running` ends, or becomes `unknown` when the executor lost track.
  *  - `unknown` is settled later by a check (or a person's cancel).
  */
 export const EffectLifecycle = defineMachine('effect', {
   states: EFFECT_STATUSES,
   edges: {
-    pending: ['running', 'succeeded', 'failed', 'cancelled', 'expired'],
+    pending: ['running', 'succeeded', 'failed', 'cancelled', 'expired', 'unknown'],
     running: ['succeeded', 'failed', 'cancelled', 'unknown'],
     unknown: ['succeeded', 'failed', 'cancelled'],
     succeeded: [],
@@ -105,10 +108,10 @@ export const EFFECT_TARGET_KINDS = ['issue', 'session', 'machine'] as const
 export const EffectTargetKind = z.enum(EFFECT_TARGET_KINDS)
 export type EffectTargetKind = z.infer<typeof EffectTargetKind>
 
-export const EffectTarget = z.object({ kind: EffectTargetKind, id: z.string().min(1) })
+export const EffectTarget = z.object({ kind: EffectTargetKind, id: z.string().min(1).max(4096) })
 export type EffectTarget = z.infer<typeof EffectTarget>
 
-export const EffectIdField = z.string().min(1).brand<'EffectId'>()
+export const EffectIdField = z.string().min(1).max(4096).brand<'EffectId'>()
 export type EffectId = z.infer<typeof EffectIdField>
 
 /**
@@ -161,6 +164,12 @@ export const EffectRecordWire = z.object({
    */
   deciders: z.array(z.string()).optional(),
   effect: EffectGroup,
+  /**
+   * The machine whose machine command does the work (POD-8015): the record is that command's
+   * status. Absent: a server executor does it. A client app derives "waiting for <machine>
+   * (offline)" from this machine's online value while the record is `pending`.
+   */
+  machineId: z.string().optional(),
   createdBy: z.string().nullable(),
   createdAt: z.string(),
   updatedAt: z.string(),

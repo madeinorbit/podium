@@ -1,5 +1,6 @@
 /**
- * `@podium/logger/node` — the sinks that need a filesystem or a real stdout.
+ * `@podium/logger/node` — the sinks that need a filesystem or a real stdout, and the call
+ * context of a record (`runWithLogContext`), which needs `node:async_hooks` (POD-8104).
  *
  * ```ts
  * import { createLogger } from '@podium/logger'
@@ -22,5 +23,6 @@
  * upstairs would stop compiling before any audit had to notice.
  */
 
+export * from './context'
 export * from './file-sink'
 export * from './stdout-sink'

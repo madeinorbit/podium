@@ -68,17 +68,14 @@ are caused by Turso**, in 17 files:
 | 20 s test timeouts | 4 | `modules/messages/service` 2, `store.lifecycle` (rule 67 snapshot proof) 2 | not isolated. On bun:sqlite the same four tests take 0.28 s, 0.21 s, 6.2 s and 0.60 s. The two snapshot-proof tests park a proof that goes through the `VACUUM INTO` path above, so they are probably downstream of it. The two message-delivery tests ("more than 2000 distinct restart targets", "500 unrelated wakes") are either more than 3× and 33× slower or stuck. A rerun with a 300 s timeout was queued behind a 100-minute benchmark hold on the VM and withdrawn |
 | Spike harness: these tests count statements by spying on `SqlDatabase.prepare`, but the Turso driver issues them through the async facade | 4 | `store/messages-golden` 3, `migrations/drop-legacy-message-status` 1 | not an engine gap |
 | Backup and restore find twice the expected files | 3 | `migrations/backup` 2, `migrations/restore` 1 | not isolated. The tests count files matching each backup's name and find 6 where 3 are expected, so each backup has a companion file under Turso. The WAL probe (checkpoint, close, reopen) behaved the same on both engines, so the extra file comes from elsewhere in `migrations/backup.ts` / `restore.ts`; `backup-files.ts` on the spike branch lists it when run |
-| Turso rewrites the schema SQL it stores and reports declared types in lower case (`TEXT` becomes `text`) | 2 | `migrations/accepted-delivery-status` 1, `migrations/drop-legacy-message-status` 1 | anything that reads `sqlite_master.sql` or `table_xinfo` types: `migrations/repair.ts:66`, `migrations/index.ts:158`, the shape checks in `store/shipping.ts:816` |
-| Planner does not use the partial index together with `json_each` (`SCAN ship_orders`) | 1 | `store/shipping-lane-reads` | `store/shipping.ts:819` |
+| Turso rewrites the schema SQL it stores and reports declared types in lower case (`TEXT` becomes `text`) | 2 | `migrations/accepted-delivery-status` 1, `migrations/drop-legacy-message-status` 1 | anything that reads `sqlite_master.sql` or `table_xinfo` types: `migrations/repair.ts:66`, `migrations/index.ts:158` |
 
 **A hazard the first driver exposed (63 tests).** Turso's async `Statement.get/run/all` binds the
 parameters *before* awaiting its own execution lock (`database-common/dist/promise.js`, the
 `bindParams(...)` before `await this.execLock.acquire()`). Two overlapping calls on one prepared
 statement therefore both run with the second call's parameters. Repro
 (`repro/concurrent-bind.mjs`): `Promise.all([st.get(1), st.get(2)])` returns `[two, two]`. Our
-repositories do overlap calls inside a body (`store/shipping.ts:1189` and `:1221`, `Promise.all`
-over order and issue lookups), so the first driver failed 63 more tests, mostly with "ship train
-source branches must be unique". Queuing every call per connection in the driver fixed all 63. Any
+repository calls overlapped inside one operation, so the first driver failed 63 more tests. Queuing every call per connection in the driver fixed all 63. Any
 real Turso driver must do the same, which also rules out running statements on one connection
 concurrently.
 
@@ -137,7 +134,7 @@ migrated through our real chain, and from the repro scripts in `repro/`. All wer
 |---|---|---|
 | FTS5 | **missing** (`no such module: fts5`). Turso's own full-text index (`CREATE INDEX … USING fts`, `fts_match`, `fts_score`, `fts_highlight`) works only with `experimental: ['index_method']`, and its syntax differs: no virtual table, no external-content table, no `'rebuild'` or `'delete'` commands, no `snippet`/`bm25` | `store/conversations/index.ts:103`, `:276`; `store/conversations/transcript-index.ts:48`, `:187-192`; readers in `modules/memory/search.ts`, `modules/memory/transcript-indexer.ts`, `modules/conversations/queries.ts` |
 | `WITH RECURSIVE` | **works** (contrary to COMPAT.md going in) | none in production code |
-| `json_each` IN-list | works, same rows | `packages/sync/src/adapters/sqlite/sync-repository.ts:653`; `store/conversations/index.ts:195`; `store/user-layout.ts:373`; `store/shipping.ts:819` (but see the planner row below) |
+| `json_each` IN-list | works, same rows | `packages/sync/src/adapters/sqlite/sync-repository.ts:653`; `store/conversations/index.ts:195`; `store/user-layout.ts:373` |
 | partial indexes | created (all 7 of ours) and used by the planner | 7 in the migrations |
 | `AUTOINCREMENT` + `sqlite_sequence` | works, rollback included; adds 6 visible internal tables | `changes` and five other tables; `sync-repository.ts:309` (`maxChangeSeq`) |
 | savepoints (nested, `ROLLBACK TO`, `RELEASE`, outside a transaction) | works | `store/executor/executor.ts:876`; the batch boundary in the driver |

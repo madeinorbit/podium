@@ -26,21 +26,17 @@ import { WorkGlyph } from './WorkGlyph'
 export function previewMembers(props: TranscriptFeedProps): TurnMember[] {
   if (props.chat?.view.previewMembers) return props.chat.view.previewMembers
   const preview = props.chat ? props.chat.view.preview : props.turnPreview
-  const overlay = props.chat ? props.chat.view.overlay : props.overlay
-  return buildTurnPreviewMembers(props.sessionId, preview, overlay)
+  return buildTurnPreviewMembers(preview)
 }
 
 export function turnTail(props: TranscriptFeedProps, model?: PresentedTurn) {
   const view = props.chat?.view
   const activity = view ? view.activity : props.activity
-  const overlayStatus = props.chat ? view?.overlayStatus : props.overlay?.status
   const session = view?.session ?? props.session
   const preview = previewMembers(props)
   const tailActivity = props.resumeTimedOut
     ? null
-    : overlayStatus
-      ? { tone: 'working' as const, label: overlayStatus }
-      : (activity ?? (preview.length ? { tone: 'working' as const, label: 'Working' } : null))
+    : (activity ?? (preview.length ? { tone: 'working' as const, label: 'Working' } : null))
   const tool =
     preview.findLast((member) => member.block.item.role === 'tool')?.block ?? model?.currentTool
   const lastRow = tool

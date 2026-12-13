@@ -86,15 +86,6 @@ describe('formatIssueEvent', () => {
     })
   })
 
-  it('labels issue.integration, surfacing a blocked stop', () => {
-    expect(formatIssueEvent(ev({ kind: 'issue.integration', payload: { integrated: 3 } }))).toEqual(
-      { icon: 'integration', text: 'integration ran' },
-    )
-    expect(formatIssueEvent(ev({ kind: 'issue.integration', payload: { blockedAt: 12 } }))).toEqual(
-      { icon: 'integration', text: 'integration blocked at #12' },
-    )
-  })
-
   it('hides UI-sync and per-user read bookkeeping events', () => {
     for (const kind of ['issue.state', 'issue.panel', 'issue.read', 'issue.unread']) {
       expect(formatIssueEvent(ev({ kind })), kind).toBeNull()
@@ -158,7 +149,6 @@ describe('formatIssueEvent', () => {
       'issue.needs_human',
       'issue.needs_human_cleared',
       'issue.ready',
-      'issue.integration',
       'issue.pinned',
       'issue.archived',
       'issue.auto_archived',

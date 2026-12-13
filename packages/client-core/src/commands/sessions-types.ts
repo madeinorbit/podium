@@ -22,7 +22,7 @@ export interface SessionEndResult {
   ok: boolean
   reason?: string
   /** True when the issue worktree was released (the branch is always kept). */
-  worktreeFreed?: boolean
+  worktreeFreed?: boolean | 'asked'
 }
 
 export interface SessionsCommands<_TApi extends PodiumClientApi = PodiumClientApi> {
@@ -115,8 +115,8 @@ export interface SessionsCommands<_TApi extends PodiumClientApi = PodiumClientAp
    */
   startIssueSession: StartIssueSession
   /**
-   * Stop, clean up, ship or refresh the assistant of an issue (POD-6526): its
-   * `issue.stop`, `issue.cleanup`, `issue.ship` or `issue.assistant` effect
+   * Stop, clean up or refresh the assistant of an issue (POD-6526): its
+   * `issue.stop`, `issue.cleanup` or `issue.assistant` effect
    * record. Resolves once it is durably queued, with its id; the issue model
    * reads its progress (`workAction`) from the record, on every device, and a
    * caller that says how it ended waits for it (`awaitEffect`).
@@ -127,6 +127,14 @@ export interface SessionsCommands<_TApi extends PodiumClientApi = PodiumClientAp
     opts?: { force?: boolean },
   ) => Promise<string>
 
+  /**
+   * Ask for a closed issue's worktree to be removed (POD-8015): a `worktree.free` machine
+   * command and its effect record, created at once. Resolves with the record's id; rejects with
+   * the server's reason when it is not asked for now (a session still runs there, …).
+   */
+  removeWorktree: (issueId: IssueId) => Promise<string>
+  /** Cancel a machine command while its kind allows it (`effects.cancel`). Online-only. */
+  cancelEffect: (id: string) => Promise<void>
   /** Take an ended effect record off the feed (`effects.dismiss`). */
   dismissEffect: (id: string) => Promise<void>
   rename: (sessionId: SessionId, name: string) => Promise<void>

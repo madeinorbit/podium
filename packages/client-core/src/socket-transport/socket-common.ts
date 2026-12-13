@@ -6,6 +6,7 @@
  */
 import { getProcessContext } from '@podium/logger'
 import { asMachineId, type MachineId } from '@podium/model'
+import { SERVICE_RESTART_CLOSE, SERVICE_RESTART_REDIAL_MAX_MS } from '@podium/protocol'
 
 export interface WebSocketLike {
   /** Browser sockets expose this; native bridges may omit it and stay on base64. */
@@ -115,6 +116,18 @@ export const RECONNECT_MAX_MS = 10_000
  */
 export function jitteredReconnectMs(base: number): number {
   return Math.floor(base / 2 + Math.random() * (base / 2))
+}
+
+/** A stopping router or Sync process releases sockets in batches. Spread each batch's redials. */
+export function reconnectDelayMs(
+  base: number,
+  retryNotBefore: number,
+  cause?: SocketCloseCause,
+  random = Math.random,
+): number {
+  if (cause?.cause === 'close-event' && cause.code === SERVICE_RESTART_CLOSE.code)
+    return Math.floor(random() * SERVICE_RESTART_REDIAL_MAX_MS)
+  return Math.max(0, retryNotBefore - Date.now()) || jitteredReconnectMs(base)
 }
 
 /** The backoff step after `base`. */

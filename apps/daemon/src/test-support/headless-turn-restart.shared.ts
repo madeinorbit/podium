@@ -5,8 +5,14 @@
  * stand-in, and one hosted turn through the session layer's engine hold with
  * the daemon's own env composition.
  */
+
+import {
+  harnessContext,
+  type ResolvedHarnessInventory,
+  registerTestManifest,
+} from '@podium/harness'
 import { fixtureManifest } from '@podium/harness/adapters/fixture'
-import { harnessContext, registerTestManifest, type ResolvedHarnessInventory } from '@podium/harness'
+import type { HeadlessTurnEvent } from '@podium/harness/driver/host'
 import {
   type HeadlessTurnSpec,
   type HostedTurnIdentity,
@@ -14,7 +20,7 @@ import {
 } from '@podium/harness/driver/host'
 import { testTurnPosture } from '@podium/harness/driver/testing'
 import { asAccountId, asSessionId, type HarnessAgent } from '@podium/model'
-import type { BuiltinHarnessKind, HeadlessTurnEvent } from '@podium/protocol'
+import type { BuiltinHarnessKind } from '@podium/protocol'
 import { headlessTurnChildEnv } from '../control/session-env.js'
 import type { SessionEngineScope } from '../session/engines.js'
 import { testHarnessSnapshot } from './harness-snapshot.js'

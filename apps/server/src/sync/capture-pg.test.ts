@@ -393,12 +393,8 @@ const OTHER_WORKSPACE = 'ws_capture_b'
 /** Rows each source table holds in the corpus: one per workspace. */
 const ROWS_PER_TABLE = 2
 
-/**
- * Rows a table gets: {@link ROWS_PER_TABLE}, one per workspace, except `ship_orders`, which
- * gets two per workspace so a stack edge can join two orders of one workspace.
- */
-const rowsOfTable = (name: string): number =>
-  name === 'ship_orders' ? 2 * ROWS_PER_TABLE : ROWS_PER_TABLE
+/** Rows a source table gets: one per workspace. */
+const rowsOfTable = (_name: string): number => ROWS_PER_TABLE
 
 /** Values a CHECK constraint lists for a column (`col IN ('a', 'b')`), by table and column. */
 function checkedValues(table: SQLiteTable): Map<string, readonly unknown[]> {
@@ -465,6 +461,14 @@ function overrides(
         resource_id: rowOf('machines', 'id'),
       }
     case 'meta':
+      // `meta` is one per install (its key alone is unique); the machine records read its
+      // server move row.
+      return { key: two('machines.server-move.v1', 'other'), value: 'false' }
+    case 'user_layout':
+      return { key: 'dockTab', updated_at: AT }
+    case 'workspace_meta':
+      // The machine records' update rows (POD-8192): the checkpoint's derived value is
+      // the part each engine computes in its own SQL.
       return two(
         {
           key: 'updates.execution.v1',
@@ -477,10 +481,6 @@ function overrides(
         },
         { key: 'machines.fleet-channel.v1', value: 'stable' },
       )
-    case 'user_layout':
-      return { key: 'dockTab', updated_at: AT }
-    case 'workspace_meta':
-      return { key: two('settings', 'other') }
     case 'podium_events':
       return two(
         { kind: 'issue.created', subject: rowOf('issues', 'id'), payload: '{"t":"x"}' },
@@ -531,23 +531,6 @@ function overrides(
     case 'session_drafts':
     case 'queued_messages':
       return { session_id: rowOf('sessions', 'id') }
-    case 'ship_orders':
-      // Two orders per workspace (see rowsOfTable): the second of each is cancelled, so the
-      // one-active-order-per-issue index holds.
-      return {
-        state: i < ROWS_PER_TABLE ? 'queued' : 'cancelled',
-        hold_code: null,
-        requested_by_actor_kind: 'user',
-      }
-    case 'ship_order_stack_edges':
-      // An edge joins two orders of its own workspace: the key is (workspace_id, order) on
-      // both sides since the keys migration (POD-7024), so order i stacks on order i + 2.
-      return {
-        upper_order_id: rowOf('ship_orders', 'id', i),
-        lower_order_id: rowOf('ship_orders', 'id', i + ROWS_PER_TABLE),
-      }
-    case 'ship_holds':
-      return { resolved_at: null, resolution: null }
     case 'workflow_runs':
       return { supersedes_run_id: null, status: two('active', 'complete') }
     case 'automation_runs':
@@ -610,7 +593,7 @@ async function sqliteCorpus(): Promise<{ store: SessionStore; unseeded: string[]
   } as never)
   primeFirstAdminMember(await firstAdminMemberId(store))
   await store.database.provisionWorkspace(asWorkspaceId(OTHER_WORKSPACE))
-  const db = (store as unknown as { queries: { rootDb: StoreDrizzle } }).queries.rootDb
+  const db = store.database.queries.rootDb
   const rowsOf = new Map<string, Record<string, unknown>[]>()
   const unseeded: string[] = []
   let current = 0
@@ -763,7 +746,7 @@ function reordered(value: unknown): string | undefined {
 
 /** The corpus writes on the first `perTable` rows of every source table. */
 async function corpusWrites(store: SessionStore, perTable: number): Promise<CorpusWrite[]> {
-  const db = (store as unknown as { queries: { rootDb: StoreDrizzle } }).queries.rootDb
+  const db = store.database.queries.rootDb
   const out: CorpusWrite[] = []
   for (const name of [...sourcesByTable().keys()].sort()) {
     const sqliteTable = SQLITE_TABLES[
@@ -873,7 +856,7 @@ async function corpusWrites(store: SessionStore, perTable: number): Promise<Corp
 
 /** A write's outcome on SQLite: the triggers' capture rows, read before the rollback. */
 async function onSqlite(store: SessionStore, write: CorpusWrite): Promise<Outcome> {
-  const db = (store as unknown as { queries: { rootDb: StoreDrizzle } }).queries.rootDb
+  const db = store.database.queries.rootDb
   let outcome: Outcome | undefined
   try {
     await store.transact(async () => {
@@ -951,7 +934,7 @@ async function copyInto(
   executor: RootStoreExecutor<QueryClient>,
   relations: ReadonlySet<string>,
 ): Promise<void> {
-  const from = (store as unknown as { queries: { rootDb: StoreDrizzle } }).queries.rootDb
+  const from = store.database.queries.rootDb
   const to = executor.queries.rootDb
   // Read SQLite first: a statement of the SQLite store issued inside the Postgres
   // transaction would follow that transaction (the ambient one), not its own store.
@@ -1046,7 +1029,7 @@ describe.runIf(ENGINE === 'pg')('the cross-engine corpus (Postgres leg)', () => 
   })
 
   it('holds rows of every source table, in both workspaces', async () => {
-    const db = (store as unknown as { queries: { rootDb: StoreDrizzle } }).queries.rootDb
+    const db = store.database.queries.rootDb
     const short: string[] = []
     for (const name of sourcesByTable().keys()) {
       const table = SQLITE_TABLES[
@@ -1069,7 +1052,7 @@ describe.runIf(ENGINE === 'pg')('the cross-engine corpus (Postgres leg)', () => 
       const sqlite = await onSqlite(store, write)
       const pg = await onPostgres(executor, write, differences)
       if ('refused' in sqlite && 'refused' in pg) {
-        // A shipping guard's refusal is the same rule on both, so the same message; a
+        // An append-only guard's refusal is the same rule on both, so the same message; a
         // constraint's wording is each engine's own.
         if (GUARD_TEXTS.has(sqlite.refused) || GUARD_TEXTS.has(pg.refused)) {
           if (sqlite.refused !== pg.refused) {
@@ -1100,7 +1083,7 @@ describe.runIf(ENGINE === 'pg')('the cross-engine corpus (Postgres leg)', () => 
       else differences.push(line)
     }
     console.log(
-      `corpus: ${writes.length} writes, ${compared} compared, ${accepted.length} accepted differences, ${guarded} refused by the shipping guards on both engines`,
+      `corpus: ${writes.length} writes, ${compared} compared, ${accepted.length} accepted differences, ${guarded} refused by the receipt guard on both engines`,
     )
     expect(differences).toEqual([])
     expect(compared).toBeGreaterThan(500)

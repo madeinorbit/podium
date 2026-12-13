@@ -69,7 +69,7 @@ function harness(opts: { phase?: string; needKind?: string; items?: TranscriptIt
         : undefined,
     sessions: { answerAskUserQuestion },
     messages: { send: send as never },
-    rpc: { readTranscript: async () => ({ items: opts.items ?? [] }) },
+    transcripts: { read: async () => ({ items: opts.items ?? [], hasMore: false }) },
   }
   return { deps, answerAskUserQuestion, send }
 }

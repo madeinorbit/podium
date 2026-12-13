@@ -7,7 +7,7 @@
  * rows and the bytes of the database file and its sidecars.
  */
 
-import { randomUUID } from 'node:crypto'
+import { randomBytes, randomUUID } from 'node:crypto'
 import { copyFileSync, existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -39,7 +39,6 @@ const API_KEYS = {
   'apiKeys.openrouter': 'FAKE-sk-or-destroy-workspace-0005',
 } as const
 const LINEAR = 'FAKE-lin_api_destroy_0006'
-const TELEGRAM = 'FAKE-123456:telegram-destroy-0007'
 /** A login file as an old propagation parked it (`PortableCredentialBundle`). */
 const LOGIN_FILE_BASE64 = Buffer.from(
   JSON.stringify({ tokens: { refresh_token: 'FAKE-refresh-destroy-login-file-0008' } }),
@@ -57,7 +56,6 @@ const PLANTED = [
   CLAUDE_TOKEN,
   ...Object.values(API_KEYS),
   LINEAR,
-  TELEGRAM,
   LOGIN_FILE_BASE64,
   FREED,
 ]
@@ -152,7 +150,7 @@ describe('the old plaintext keys after the move into the vault', () => {
   /**
    * A database as a version before the vault left it: an API-key row and a
    * Claude-token row of the first admin, a member's key, the three `apiKeys.*`
-   * secrets, the Linear key and Telegram token in plain text, and a native
+   * secrets, the Linear key in plain text, and a native
    * login transfer row. The schema is made by a first start; the rows are
    * written raw, and the step's state row is removed, as before this release.
    */
@@ -216,7 +214,6 @@ describe('the old plaintext keys after the move into the vault', () => {
       for (const [key, value] of Object.entries(API_KEYS))
         secret.run(key, value, '2026-01-01T00:00:00.000Z')
       secret.run('integrations.linearApiKey', LINEAR, '2026-01-01T00:00:00.000Z')
-      secret.run('notifications.telegramBotToken', TELEGRAM, '2026-01-01T00:00:00.000Z')
       db.exec('PRAGMA secure_delete = OFF')
       secret.run(
         'native-login-transfer:freed',
@@ -396,6 +393,34 @@ describe('the old plaintext keys after the move into the vault', () => {
     expect(stages.length).toBe(seen)
   })
 
+  it('seals the internal keys and the install secrets before it compacts, leaving none of their plain bytes (POD-8454)', async () => {
+    const { dbPath, keyPath } = place()
+    await plantOldDatabase(dbPath, keyPath)
+    const fingerprint = randomBytes(32).toString('hex')
+    const toolKey = randomBytes(32).toString('hex')
+    const identitySecret = 'FAKE-identity-signing-secret-destroy-0014'
+    sql(dbPath, (db) => {
+      const secret = db.prepare(
+        `INSERT OR REPLACE INTO workspace_secrets (workspace_id, key, value, updated_at) VALUES ('${SELF_HOSTED_WORKSPACE_ID}', ?, ?, ?)`,
+      )
+      secret.run('settings.fingerprintKey', fingerprint, '2026-01-01T00:00:00.000Z')
+      secret.run('sessionTools.tokenKey', toolKey, '2026-01-01T00:00:00.000Z')
+      db.prepare(
+        'INSERT OR REPLACE INTO server_secrets (key, value, updated_at) VALUES (?, ?, ?)',
+      ).run('identity.signingSecret', identitySecret, '2026-01-01T00:00:00.000Z')
+    })
+    const held = (value: string) => databaseBytes(dbPath).includes(Buffer.from(value))
+    // The canary: each is there in plain text before the step.
+    for (const value of [fingerprint, toolKey, identitySecret]) expect(held(value)).toBe(true)
+
+    const store = await openAt(dbPath, keyPath)
+    expect(store.legacyPlaintextReport).toMatchObject({ ran: true, compaction: 'clean' })
+    for (const value of [fingerprint, toolKey, identitySecret]) expect(held(value)).toBe(false)
+    expect((await store.secrets.fingerprintKey()).toString('hex')).toBe(fingerprint)
+    expect((await store.secrets.sessionToolTokenKey()).toString('hex')).toBe(toolKey)
+    expect(await store.secrets.identitySigningSecret({ create: false })).toBe(identitySecret)
+  })
+
   it('every moved key still opens from the vault after the step', async () => {
     const { dbPath, keyPath } = place()
     const admin = await plantOldDatabase(dbPath, keyPath)
@@ -419,7 +444,6 @@ describe('the old plaintext keys after the move into the vault', () => {
       [ACCOUNT_KEY, CLAUDE_TOKEN, MEMBER_KEY, ...Object.values(API_KEYS)].sort(),
     )
     expect(await store.secrets.get('integrations.linearApiKey')).toBe(LINEAR)
-    expect(await store.secrets.get('notifications.telegramBotToken')).toBe(TELEGRAM)
   })
 
   it('destroys an old value only after its credential opens to the same value', async () => {

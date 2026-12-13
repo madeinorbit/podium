@@ -4,6 +4,8 @@ import { SessionPostureSchema } from './posture'
 export { NativeBindingReceipt } from './native-binding'
 
 import {
+  boundedArray,
+  boundedRecord,
   CONTEXT_MAX_ROWS,
   ContextCausalIdentity,
   ContextDetailResult,
@@ -19,13 +21,12 @@ import {
   sameContextSample,
   TranscriptItem,
   TranscriptItemRef,
+  WIRE_ANSWER_LIST_MAX,
+  WIRE_FRAME_LIST_MAX,
+  WIRE_RECORD_KEYS_MAX,
 } from '@podium/model'
 import { z } from 'zod'
-import {
-  InteractionAnswerOutcome,
-  InteractionEvent,
-  PendingInteraction,
-} from './runtime-interactions'
+import { InteractionEvent, PendingInteraction } from './runtime-interactions'
 import { ObservationInputOrigin, ObservationProvenance, ProviderCursor } from './runtime-state'
 import { AccessField } from './session-access'
 
@@ -88,7 +89,7 @@ export * from './runtime-interactions'
  *
  *   - every `runtime*Request` and its `*Result` → `control.command`. They are
  *     correlated request/reply over a live path, exactly like `spawn`,
- *     `memoryBreakdownRequest` and every other session verb. A lost one is a
+ *     `machineQuery` and every other session verb. A lost one is a
  *     failed RPC the caller already has to handle, not a durability hole.
  *   - `runtimeEvent` → `control.entity`. POD-2411 makes coarse events
  *     the sole board/recency input after readiness, so the daemon fsync-retains
@@ -331,9 +332,6 @@ export type CausalEnvelope = z.infer<typeof CausalEnvelope>
  * New frames/event arms must be capability gated; don't send them to old peers.
  */
 export const CAP_CONTEXT_OBSERVATION_V1 = 'context.observation.v1'
-/** Explicit cheap summary / potentially token-counting breakdown reads, with
- * cancellation. Observation support alone does not promise these frames. */
-export const CAP_CONTEXT_READ_V1 = 'context.read.v1'
 function refineContextCausality(
   value: CausalEnvelope,
   context: ContextSummary,
@@ -448,24 +446,6 @@ export const SessionContextReadInput = z.object({
 })
 export type SessionContextReadInput = z.infer<typeof SessionContextReadInput>
 
-export const RuntimeContextReadRequestMessage = SessionContextReadInput.extend({
-  type: z.literal('runtimeContextReadRequest'),
-  requestId: z.string().min(1).max(256),
-})
-export type RuntimeContextReadRequestMessage = z.infer<typeof RuntimeContextReadRequestMessage>
-export const RuntimeContextReadCancelMessage = z.object({
-  type: z.literal('runtimeContextReadCancel'),
-  requestId: z.string().min(1).max(256),
-  sessionId: SessionContextReadInput.shape.sessionId,
-})
-export const RuntimeContextReadResultMessage = z.object({
-  type: z.literal('runtimeContextReadResult'),
-  requestId: z.string().min(1).max(256),
-  sessionId: SessionContextReadInput.shape.sessionId,
-  result: ContextReadResult,
-})
-export type RuntimeContextReadResultMessage = z.infer<typeof RuntimeContextReadResultMessage>
-
 export const TranscriptItemDelta = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('complete'), item: TranscriptItem }),
   z.object({
@@ -480,26 +460,13 @@ export const TranscriptItemDelta = z.discriminatedUnion('kind', [
 ])
 export type TranscriptItemDelta = z.infer<typeof TranscriptItemDelta>
 
-export const CwdChanged = z.object({
-  ev: z.literal('cwd-changed'),
-  cwd: z.string().min(1),
-  // Full native worktree facts from the daemon's git classification (the only
-  // side that can run git here). Mirrors SessionCwdMessage so the contract-only
-  // projection can update the session row and adopt the issue worktree without
-  // the legacy frame. All optional for rolling upgrades: absent means "cwd only",
-  // which degrades to prior grouping without adoption.
-  kind: z.enum(['main', 'worktree', 'none']).optional(),
-  branch: z.string().optional(),
-  repoRoot: z.string().optional(),
-  explicit: z.boolean().optional(),
-})
 export const GitActivity = z.object({
   ev: z.literal('git-activity'),
   /** READONLY on the wire as well as in the contract: these are observations,
    *  and a consumer that mutates the list it was handed corrupts every other
    *  consumer of the same fanned-out frame. */
-  commits: z.array(z.string()).readonly(),
-  touchedFiles: z.array(z.string()).readonly(),
+  commits: boundedArray(z.string(), WIRE_FRAME_LIST_MAX).readonly(),
+  touchedFiles: boundedArray(z.string(), WIRE_FRAME_LIST_MAX).readonly(),
 })
 
 /**
@@ -511,16 +478,11 @@ export const GitActivity = z.object({
  * below — the same directional constraint that put these schemas here in the
  * first place. the driver contract re-narrows it to `AgentStateEvent` at its
  * own boundary, where the import is legal.
+ *
+ * The title, model and colour are machine reports (`sessionTitle`, `sessionModel`,
+ * `sessionColor`; POD-7671, POD-8002), not metadata on this stream.
  */
 export const SessionMetadataChange = z.discriminatedUnion('kind', [
-  z.object({ kind: z.literal('title'), source: z.enum(['osc', 'native']), title: z.string() }),
-  z.object({
-    kind: z.literal('model'),
-    source: z.enum(['transcript', 'native']),
-    model: z.string(),
-    effort: z.string().optional(),
-  }),
-  z.object({ kind: z.literal('color'), source: z.literal('transcript'), color: z.string() }),
   z.object({ kind: z.literal('context'), source: z.literal('transcript'), percent: z.number() }),
   z.object({
     kind: z.literal('context-observation'),
@@ -667,17 +629,20 @@ export const RuntimeEventBody = z.discriminatedUnion('t', [
     transcriptItem: TranscriptItemRef.optional(),
     harnessRef: HarnessRefWire,
   }),
-  z.object({ t: z.literal('state'), change: z.record(z.string(), z.unknown()) }),
+  z.object({
+    t: z.literal('state'),
+    change: boundedRecord(z.string(), z.unknown(), WIRE_RECORD_KEYS_MAX),
+  }),
   z.object({ t: z.literal('item'), item: TranscriptItemDelta }),
   z.object({
     t: z.literal('transcript-reset'),
-    items: z.array(TranscriptItem).readonly(),
+    items: boundedArray(TranscriptItem, WIRE_FRAME_LIST_MAX).readonly(),
     tail: z.string().optional(),
   }),
   z.object({ t: z.literal('interaction'), ev: InteractionEvent }),
   z.object({ t: z.literal('turn'), ev: TurnEvent }),
   z.object({ t: z.literal('process'), ev: ProcessEvent }),
-  z.object({ t: z.literal('workspace'), ev: z.union([CwdChanged, GitActivity]) }),
+  z.object({ t: z.literal('workspace'), ev: GitActivity }),
   z.object({
     t: z.literal('open-url'),
     // Full native browser-open identity. A URL-only event cannot replace the
@@ -714,17 +679,15 @@ export type RuntimeEvent = z.infer<typeof RuntimeEvent>
 
 /**
  * Daemon retention, independent of the server's coarse-event projection path.
- * State and cwd-changed workspace observations are superseded by later
- * observations: send them live, without a delivery id, fsync, retry or
- * acknowledgement. They can be lost across a link drop. Fine item fragments
- * remain live-only too.
+ * State observations are superseded by later observations: send them live,
+ * without a delivery id, fsync, retry or acknowledgement. They can be lost
+ * across a link drop. Fine item fragments remain live-only too.
  *
- * Git-activity is the workspace exception: commits are additive, not
- * superseded — a dropped git-activity is a lost commit attribution no later
- * observation repairs. It is retained like any other one-shot effect so late
- * Git results survive a link drop as well as a turn boundary. Cwd-changed
- * stays live-only: the next move supersedes it, and the snapshot/bootstrap
- * carries the current workdir for reconnect.
+ * Git-activity, the one workspace event, is retained: commits are additive,
+ * not superseded — a dropped git-activity is a lost commit attribution no later
+ * observation repairs, so late Git results must survive a link drop as well as
+ * a turn boundary. The session's folder is not on this stream: it is the
+ * `sessionCwd` machine report (POD-8004).
  *
  * Bootstrap overrides the coarse kind: the server needs it to admit a replacement
  * observer generation, so losing it can strand later durable events as well.
@@ -744,9 +707,8 @@ export function isDurableRuntimeEvent(event: RuntimeEvent): boolean {
     case 'state':
       return false
     case 'workspace':
-      // Git-activity is additive (one lost event is one lost commit ledger);
-      // cwd-changed is superseded (the next move replaces it).
-      return event.ev.ev === 'git-activity'
+      // Git-activity is additive: one lost event is one lost commit ledger.
+      return true
     case 'delivery':
       // `accepted` is live-only: see CAP_DELIVERY_ACCEPTED. Every settlement
       // is retained until acknowledged.
@@ -801,10 +763,10 @@ export type RuntimeFineEvent = z.infer<typeof RuntimeFineEvent>
  * every stored or queued ref that predates it still parses.
  */
 export const RuntimeAttachmentRef = z.object({
-  id: z.string().min(1),
-  path: z.string().min(1).optional(),
-  filename: z.string().min(1),
-  mediaType: z.string().min(1),
+  id: z.string().min(1).max(4096),
+  path: z.string().min(1).max(4096).optional(),
+  filename: z.string().min(1).max(4096),
+  mediaType: z.string().min(1).max(4096),
   kind: z.enum(['image', 'file']),
 })
 export type RuntimeAttachmentRef = z.infer<typeof RuntimeAttachmentRef>
@@ -812,17 +774,6 @@ export type RuntimeAttachmentRef = z.infer<typeof RuntimeAttachmentRef>
 /** A ref staged on the session's machine: what a daemon is handed and answers. */
 export const StagedAttachmentRef = RuntimeAttachmentRef.required({ path: true })
 export type StagedAttachmentRef = z.infer<typeof StagedAttachmentRef>
-
-export const RuntimeAttachmentSource = z.object({
-  dataBase64: z.string().max(10 * 1024 * 1024),
-  filename: z.string().min(1),
-  mediaType: z.string().min(1),
-  /** The id to stage under (POD-2148): a chat upload keeps its own id, so a
-   *  re-forward lands on the same path. Absent = the daemon mints one; a daemon
-   *  that predates the field mints one too, which the server detects. */
-  id: z.string().uuid().optional(),
-})
-export type RuntimeAttachmentSource = z.infer<typeof RuntimeAttachmentSource>
 
 /**
  * WHICH PLANE AN EVENT BELONGS ON — asked in ONE place (POD-2293).
@@ -849,15 +800,17 @@ export function isRuntimeFineEvent(event: RuntimeEvent): event is RuntimeFineEve
 // because `ControlMessage`/`DaemonMessage` are `z.discriminatedUnion`s over
 // member schemas — a nested union cannot be an arm of one.
 
-/** server → daemon: deliver one turn through the contract. */
-export const RuntimeSendRequestMessage = z.object({
-  type: z.literal('runtimeSendRequest'),
+/**
+ * ONE TURN FOR A SESSION'S DRIVER: what a `session.deliver` machine command hands the daemon's
+ * `sendRuntimeTurn` (POD-8062). Not a frame: the server's direct send request and its result
+ * frame are gone (POD-8079); a turn reaches a machine only as a machine command.
+ */
+export const RuntimeTurnRequest = z.object({
   rowId: z.string().min(1).optional(),
   deliveryRecovery: z.boolean().optional(),
   initialPrompt: z.boolean().optional(),
-  requestId: z.string(),
   /**
-   * Stable delivery identity, distinct from the one-shot RPC correlation id.
+   * Stable delivery identity.
    *
    * `.min(1)` because the EMPTY STRING is not an identity (POD-2297 review, 5).
    * A driver that loses this turn reports it by id, and the abandonment frame
@@ -943,101 +896,7 @@ export const RuntimeSendRequestMessage = z.object({
    */
   deliveryJournal: z.string().min(1).optional(),
 })
-export type RuntimeSendRequestMessage = z.infer<typeof RuntimeSendRequestMessage>
-
-/** A distinct command prevents old daemons from stripping recovery metadata
- * and treating a migration import as permission to type again. */
-export const RuntimeDurableSendRequestMessage = RuntimeSendRequestMessage.extend({
-  type: z.literal('runtimeDurableSendRequest'),
-  rowId: z.string().min(1),
-  deliveryRecovery: z.boolean(),
-  initialPrompt: z.boolean(),
-})
-export type RuntimeDurableSendRequestMessage = z.infer<typeof RuntimeDurableSendRequestMessage>
-
-export const RuntimeStageAttachmentRequestMessage = z.object({
-  type: z.literal('runtimeStageAttachmentRequest'),
-  requestId: z.string(),
-  sessionId: z.string().min(1).pipe(SessionIdField),
-  source: RuntimeAttachmentSource,
-})
-export type RuntimeStageAttachmentRequestMessage = z.infer<
-  typeof RuntimeStageAttachmentRequestMessage
->
-
-/**
- * server → daemon: pull a daemon-held delivery back before it is typed (`cancelRowId`), without
- * stopping any turn. Stopping a turn is the `session.interrupt` machine command (POD-7675); this
- * frame stays until sends are redesigned.
- */
-export const RuntimeInterruptRequestMessage = z.object({
-  type: z.literal('runtimeInterruptRequest'),
-  cancelRowId: z.string().min(1),
-  requestId: z.string(),
-  sessionId: z.string().min(1).pipe(SessionIdField),
-})
-export type RuntimeInterruptRequestMessage = z.infer<typeof RuntimeInterruptRequestMessage>
-
-/**
- * server → daemon: compact the session's context now (POD-7657), the way the
- * harness's own compaction command would. Answered by
- * {@link RuntimeLifecycleResultMessage}: accepted, or a typed refusal
- * (`unsupported` for a driver that cannot, `busy` while a turn runs). The
- * compaction itself is observed on the causal stream. Sent only to a daemon
- * that accepted {@link CAP_RUNTIME_COMPACT}.
- */
-export const CAP_RUNTIME_COMPACT = 'runtime.compact.v1'
-export const RuntimeCompactRequestMessage = z.object({
-  type: z.literal('runtimeCompactRequest'),
-  requestId: z.string(),
-  sessionId: z.string().min(1).pipe(SessionIdField),
-})
-export type RuntimeCompactRequestMessage = z.infer<typeof RuntimeCompactRequestMessage>
-
-export const RuntimeAnswerRequestMessage = z.object({
-  type: z.literal('runtimeAnswerRequest'),
-  requestId: z.string(),
-  sessionId: z.string().min(1).pipe(SessionIdField),
-  interactionId: z.string().min(1),
-  principal: z.object({ kind: z.enum(['user', 'agent', 'system']), ref: z.string() }).optional(),
-  answer: z.record(z.string(), z.unknown()),
-})
-export type RuntimeAnswerRequestMessage = z.infer<typeof RuntimeAnswerRequestMessage>
-
-export const RuntimeLifecycleRequestMessage = z.object({
-  type: z.literal('runtimeLifecycleRequest'),
-  requestId: z.string(),
-  sessionId: z.string().min(1).pipe(SessionIdField),
-  verb: z.enum(['stop', 'hibernate', 'kill']),
-})
-export type RuntimeLifecycleRequestMessage = z.infer<typeof RuntimeLifecycleRequestMessage>
-
-/**
- * server → daemon: change a RUNNING session's sticky settings (POD-3081).
- *
- * ONE FIELD AT A TIME IS NOT REQUIRED, and every field is optional, because the
- * contract's `ConfigureRequest` is a PATCH: naming only `effort` must leave the
- * model alone. A frame that carried the whole policy would make "change the
- * effort" indistinguishable from "set the model to whatever the server last
- * believed it was", and the server's belief can be stale — the daemon is the
- * side that owns the live session.
- *
- * `permissionMode` rides the same frame as the other two even though no driver
- * on the product path accepts it today, because leaving it out would mean a new
- * frame the day one does — and grok's `session/set_mode` already implements it
- * behind the contract. The daemon forwards whatever it is given and the DRIVER
- * decides; a frame that filtered fields would be a second, staler copy of every
- * driver's capability declaration.
- */
-export const RuntimeConfigureRequestMessage = z.object({
-  type: z.literal('runtimeConfigureRequest'),
-  requestId: z.string(),
-  sessionId: z.string().min(1).pipe(SessionIdField),
-  model: z.string().min(1).optional(),
-  effort: z.string().min(1).optional(),
-  permissionMode: z.string().min(1).optional(),
-})
-export type RuntimeConfigureRequestMessage = z.infer<typeof RuntimeConfigureRequestMessage>
+export type RuntimeTurnRequest = z.infer<typeof RuntimeTurnRequest>
 
 /**
  * ATTACH STILL HAS NO FRAME. SNAPSHOT NOW DOES (POD-2023, discharging the W5
@@ -1101,7 +960,7 @@ export const SessionSnapshot = z.object({
   /** The folded projection. An open record for the same directional reason
    *  `RuntimeEventBody.change` is: `AgentRuntimeState` is `@podium/model`'s and
    *  is re-narrowed at the driver contract boundary. */
-  state: z.record(z.string(), z.unknown()),
+  state: boundedRecord(z.string(), z.unknown(), WIRE_RECORD_KEYS_MAX),
   cursor: ProviderCursor,
   /** NON-NEGATIVE, matching the contract type exactly (POD-2023 review, 6a).
    *  It was `positive()`, which made the wire NARROWER than the type it
@@ -1109,9 +968,9 @@ export const SessionSnapshot = z.object({
    *  did once it existed. */
   observerGeneration: z.number().int().nonnegative(),
   turnEpoch: z.number().int().nonnegative(),
-  interactions: z.array(PendingInteraction).readonly(),
+  interactions: boundedArray(PendingInteraction, WIRE_FRAME_LIST_MAX).readonly(),
   title: z.string().optional(),
-  metadata: z.array(SessionMetadataObservation).readonly().optional(),
+  metadata: boundedArray(SessionMetadataObservation, WIRE_FRAME_LIST_MAX).readonly().optional(),
   context: ContextObservation.optional(),
   at: z.string().datetime(),
 })
@@ -1131,47 +990,12 @@ export const RuntimeHistoryRange = z.object({
 })
 export type RuntimeHistoryRange = z.infer<typeof RuntimeHistoryRange>
 export const RuntimeHistoryPage = z.object({
-  items: z.array(TranscriptItem).readonly(),
+  items: boundedArray(TranscriptItem, WIRE_ANSWER_LIST_MAX).readonly(),
   head: ProviderCursor.optional(),
   tail: ProviderCursor.optional(),
   hasMore: z.boolean(),
 })
 export type RuntimeHistoryPage = z.infer<typeof RuntimeHistoryPage>
-export const RuntimeHistoryRequestMessage = z.object({
-  type: z.literal('runtimeHistoryRequest'),
-  requestId: z.string(),
-  sessionId: z.string().min(1).pipe(SessionIdField),
-  range: RuntimeHistoryRange,
-})
-export type RuntimeHistoryRequestMessage = z.infer<typeof RuntimeHistoryRequestMessage>
-export const RuntimeHistoryResultMessage = z.object({
-  type: z.literal('runtimeHistoryResult'),
-  requestId: z.string(),
-  sessionId: z.string().min(1).pipe(SessionIdField),
-  result: z.union([z.object({ page: RuntimeHistoryPage }), Refusal]),
-})
-export type RuntimeHistoryResultMessage = z.infer<typeof RuntimeHistoryResultMessage>
-
-/** server → daemon: give me this session's observation bootstrap, so I can
- *  resume the stream from its cursor rather than from nothing. */
-export const RuntimeSnapshotRequestMessage = z.object({
-  type: z.literal('runtimeSnapshotRequest'),
-  requestId: z.string(),
-  sessionId: z.string().min(1).pipe(SessionIdField),
-})
-export type RuntimeSnapshotRequestMessage = z.infer<typeof RuntimeSnapshotRequestMessage>
-
-/** daemon → server: the bootstrap, or a typed refusal for a session that is not
- *  behind the contract. A refusal is an OUTCOME here exactly as it is on the
- *  lifecycle path — `not_running` is the honest answer, not an error. */
-export const RuntimeSnapshotResultMessage = z.object({
-  type: z.literal('runtimeSnapshotResult'),
-  requestId: z.string(),
-  sessionId: z.string().min(1).pipe(SessionIdField),
-  result: z.union([z.object({ snapshot: SessionSnapshot }), Refusal]),
-})
-export type RuntimeSnapshotResultMessage = z.infer<typeof RuntimeSnapshotResultMessage>
-
 /** server → daemon: the named abandonment report has reached its durable
  *  terminal-row consumer. A lost ack is harmless: the daemon replays the report,
  *  the consumer dedupes its turn ids, and the server acknowledges it again. */
@@ -1236,65 +1060,11 @@ export const RuntimeWatchMessage = z.object({
 export type RuntimeWatchMessage = z.infer<typeof RuntimeWatchMessage>
 
 export const RuntimeCommandMessage = z.discriminatedUnion('type', [
-  RuntimeStageAttachmentRequestMessage,
-  RuntimeSendRequestMessage,
-  RuntimeInterruptRequestMessage,
-  RuntimeAnswerRequestMessage,
-  RuntimeLifecycleRequestMessage,
-  RuntimeSnapshotRequestMessage,
-  RuntimeHistoryRequestMessage,
   RuntimeQueueDrainAbandonedAckMessage,
   RuntimeEventAckMessage,
   RuntimeWatchMessage,
-  // APPENDED, and the position matters: the golden corpus samples union arms by
-  // index, so a new arm at the END leaves every existing sample byte-identical
-  // while one inserted mid-list re-indexes the ones after it.
-  RuntimeConfigureRequestMessage,
-  RuntimeDurableSendRequestMessage,
-  RuntimeContextReadRequestMessage,
-  RuntimeContextReadCancelMessage,
-  RuntimeCompactRequestMessage,
 ])
 export type RuntimeCommandMessage = z.infer<typeof RuntimeCommandMessage>
-
-/**
- * daemon → server: the outcome of one `runtimeSendRequest`.
- *
- * THE OUTCOME IS NOT ALWAYS AN ANSWER, and the consumer of this frame is the
- * party that has to cope with that (POD-2297 review, E1). `unverified` — and an
- * RPC window that closes with no daemon reply at all — means UNKNOWN, not "did
- * not arrive": the server keeps its row queued and the next bind, reconnect or
- * enqueue re-sends it under the SAME `turnId`. THE WRITE PATH IS THEREFORE
- * AT-LEAST-ONCE, deliberately, because under a two-generals gap a duplicate
- * prompt is recoverable by a reader and a vanished one is not.
- *
- * WHAT THAT OBLIGES OF WHOEVER HANDLES THIS FRAME: be IDEMPOTENT UNDER REPEATS,
- * keyed on `turnId`. Idempotent, not necessarily deduplicating — a guarded
- * `delivery_status` move is already safe however often it is replayed,
- * and append-only observation events may legitimately fire once per receipt.
- * The same rule, stated the same way, governs `RuntimeQueueDrainAbandonedMessage`,
- * whose replay-until-acknowledged transport makes repeats routine rather than
- * exceptional. Neither rule reaches the duplicate the AGENT sees — two identical
- * user turns in its provider transcript carry provider ids and no `turnId`, so
- * no consumer here can pair them; that residual is POD-2497's.
- */
-export const RuntimeSendResultMessage = z.object({
-  type: z.literal('runtimeSendResult'),
-  requestId: z.string(),
-  sessionId: z.string().min(1).pipe(SessionIdField),
-  receipt: TurnReceipt,
-})
-export type RuntimeSendResultMessage = z.infer<typeof RuntimeSendResultMessage>
-
-export const RuntimeStageAttachmentResultMessage = z.object({
-  type: z.literal('runtimeStageAttachmentResult'),
-  requestId: z.string(),
-  sessionId: z.string().min(1).pipe(SessionIdField),
-  result: z.union([StagedAttachmentRef, Refusal]),
-})
-export type RuntimeStageAttachmentResultMessage = z.infer<
-  typeof RuntimeStageAttachmentResultMessage
->
 
 /**
  * WHY A DRIVER QUEUE GAVE UP ON TURNS IT HAD ALREADY ACCEPTED.
@@ -1349,8 +1119,7 @@ export type MessageFailedCause = QueueDrainAbandonedReason | NotInConversationCa
  * and across daemon restarts, and retires it only after the server acknowledges
  * the durable correction. THE DELIVERY it reports on is not retried by anybody.
  * Consumers must therefore be IDEMPOTENT UNDER REPEATS, keyed on turn id, so
- * hearing a replay corrects the same receipt once — the same rule, in the same
- * words, as `RuntimeSendResultMessage`. Idempotent rather than deduplicating:
+ * hearing a replay corrects the same receipt once. Idempotent rather than deduplicating:
  * a guarded `delivery_status` move is already safe however often it is
  * replayed, and append-only observation events may legitimately fire once per
  * report.
@@ -1361,68 +1130,10 @@ export const RuntimeQueueDrainAbandonedMessage = z.object({
    *  server can still accept the pre-outbox frame during a rolling upgrade. */
   reportId: z.string().min(1).optional(),
   sessionId: z.string().min(1).pipe(SessionIdField),
-  turnIds: z.array(z.string().min(1)).min(1),
+  turnIds: boundedArray(z.string().min(1), WIRE_FRAME_LIST_MAX, { min: 1 }),
   reason: QueueDrainAbandonedReason,
 })
 export type RuntimeQueueDrainAbandonedMessage = z.infer<typeof RuntimeQueueDrainAbandonedMessage>
-
-export const RuntimeLifecycleResultMessage = z.object({
-  type: z.literal('runtimeLifecycleResult'),
-  requestId: z.string(),
-  sessionId: z.string().min(1).pipe(SessionIdField),
-  /** A refusal is an OUTCOME, not an error: `hibernate` without a resume ref
-   *  is expected and the caller handles it. */
-  // Optional for older peers: ok alone acknowledges the verb, not process death.
-  // `tooLate` answers a `cancelRowId` request only (POD-4776); older servers strip it.
-  result: z.union([
-    z.object({ ok: z.literal(true), retirement: z.literal('confirmed').optional() }),
-    Refusal.extend({ tooLate: RetractTooLate.optional() }),
-  ]),
-})
-export type RuntimeLifecycleResultMessage = z.infer<typeof RuntimeLifecycleResultMessage>
-
-/**
- * daemon → server: the outcome of one {@link RuntimeConfigureRequestMessage}.
- *
- * ITS OWN FRAME RATHER THAN A REUSE OF THE LIFECYCLE RESULT, which is what
- * `runtimeInterruptRequest` does. The lifecycle result is right for interrupt
- * because both frames answer the same tiny question — accepted, or refused — and
- * correlating on `requestId` is enough. This one carries `effective`, which no
- * lifecycle verb has: the server has to tell a person whether the model they
- * picked is in force NOW or from their next message, and it cannot know that
- * without the driver's answer. Folding a second shape into the lifecycle result
- * would make every existing reader parse a field that means nothing for stop or
- * hibernate.
- *
- * A refusal is an OUTCOME, not an error. `unsupported` is a terminal session
- * saying its model is an argv fact; `invalid_value` is a real control given a
- * value this harness cannot take. A caller retries exactly one of them, which is
- * the whole reason the reason is typed.
- */
-export const RuntimeConfigureResultMessage = z.object({
-  type: z.literal('runtimeConfigureResult'),
-  requestId: z.string(),
-  sessionId: z.string().min(1).pipe(SessionIdField),
-  result: z.union([
-    z.object({
-      ok: z.literal(true),
-      /** WHEN it bites, straight from the driver's capability. The three headless
-       *  drivers carry the policy on their next request and say `next-turn`;
-       *  grok's `session/set_mode` returns having already done it. */
-      effective: z.enum(['immediate', 'next-turn']),
-    }),
-    Refusal,
-  ]),
-})
-export type RuntimeConfigureResultMessage = z.infer<typeof RuntimeConfigureResultMessage>
-
-export const RuntimeAnswerResultMessage = z.object({
-  type: z.literal('runtimeAnswerResult'),
-  requestId: z.string(),
-  sessionId: z.string().min(1).pipe(SessionIdField),
-  outcome: InteractionAnswerOutcome,
-})
-export type RuntimeAnswerResultMessage = z.infer<typeof RuntimeAnswerResultMessage>
 
 /**
  * daemon → server: the ask that opens an interaction's durable life.
@@ -1463,20 +1174,10 @@ export type RuntimeFineEventMessage = z.infer<typeof RuntimeFineEventMessage>
 
 /** daemon → server: receipts, results, and the causal event stream. */
 export const RuntimeDaemonMessage = z.discriminatedUnion('type', [
-  RuntimeStageAttachmentResultMessage,
-  RuntimeSendResultMessage,
   RuntimeQueueDrainAbandonedMessage,
-  RuntimeLifecycleResultMessage,
-  RuntimeAnswerResultMessage,
   RuntimeInteractionAskedMessage,
-  RuntimeSnapshotResultMessage,
-  RuntimeHistoryResultMessage,
   RuntimeEventMessage,
   RuntimeFineEventMessage,
-  // APPENDED for the same reason as the command union's last arm: the golden
-  // corpus samples by index, so the end is the one position that costs nothing.
-  RuntimeConfigureResultMessage,
-  RuntimeContextReadResultMessage,
 ])
 export type RuntimeDaemonMessage = z.infer<typeof RuntimeDaemonMessage>
 
@@ -1496,33 +1197,13 @@ export type RuntimeMessage = z.infer<typeof RuntimeMessage>
  * `extends never` check fails to compile otherwise.
  */
 export const RUNTIME_FRAME_TYPES = [
-  'runtimeStageAttachmentRequest',
-  'runtimeSendRequest',
-  'runtimeDurableSendRequest',
-  'runtimeInterruptRequest',
-  'runtimeAnswerRequest',
-  'runtimeLifecycleRequest',
-  'runtimeConfigureRequest',
-  'runtimeSnapshotRequest',
-  'runtimeHistoryRequest',
   'runtimeQueueDrainAbandonedAck',
   'runtimeEventAck',
   'runtimeWatch',
-  'runtimeStageAttachmentResult',
-  'runtimeSendResult',
   'runtimeQueueDrainAbandoned',
-  'runtimeLifecycleResult',
-  'runtimeConfigureResult',
-  'runtimeAnswerResult',
   'runtimeInteractionAsked',
-  'runtimeSnapshotResult',
-  'runtimeHistoryResult',
   'runtimeEvent',
   'runtimeFineEvent',
-  'runtimeContextReadRequest',
-  'runtimeContextReadCancel',
-  'runtimeContextReadResult',
-  'runtimeCompactRequest',
 ] as const satisfies readonly RuntimeMessage['type'][]
 
 /** Frames in the union that {@link RUNTIME_FRAME_TYPES} forgot. `never` when the

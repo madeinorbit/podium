@@ -1,12 +1,14 @@
 /** Test-only effect executor and control port for real Core processes. */
 import { fixtureCommitWriter, fixtureWriteScope } from '@podium/sync/testing'
 import { z } from 'zod'
+import { EffectsRunner } from '../live/effects-runner'
+import type { SessionRegistry } from '../live/relay'
 import { awaitEffectSettled } from '../modules/effects/await'
+import { effectKinds } from '../modules/effects/kind-table'
+import { defineEffectKind, type EffectKind } from '../modules/effects/kinds'
 import { EffectExecutorRegistry } from '../modules/effects/registry'
-import { EffectsRunner } from '../modules/effects/runner'
 import { localRefreshOf } from '../modules/local-refresh'
 import { NO_TARGET } from '../modules/sync-write/registry'
-import type { SessionRegistry } from '../relay'
 import type { SessionStore } from '../store'
 
 export const TEST_EFFECT_KIND = 'test.core-effect'
@@ -48,7 +50,7 @@ export async function createCoreTestEffect(
  */
 export async function coreTestEffects(registry: SessionRegistry, execute: boolean) {
   const store = registry.sessionStore
-  await registry.modules.effects?.runner.stop()
+  await registry.live.effects?.runner.stop()
   const refreshed: string[] = []
   const offRefresh = localRefreshOf(store).on(['effect'], (change) => {
     if (!('all' in change)) refreshed.push(...change.ids)
@@ -57,12 +59,21 @@ export async function coreTestEffects(registry: SessionRegistry, execute: boolea
   const aborted: string[] = []
   let waiting = 0
   const executors = new EffectExecutorRegistry()
-  for (const kind of [TEST_EFFECT_KIND, 'machine.scan'])
-    executors.register({
+  // The test kinds' request halves: the input the runner parses before a run.
+  const testKinds = new Map<string, EffectKind>(
+    [TEST_EFFECT_KIND, 'machine.scan'].map((kind) => [
       kind,
-      input: z.object({ waitForCancel: z.boolean() }),
-      target: async () => NO_TARGET,
-      deadlineMs: 60_000,
+      defineEffectKind({
+        kind,
+        input: z.object({ waitForCancel: z.boolean() }),
+        target: async () => NO_TARGET,
+        deadlineMs: 60_000,
+      }) as EffectKind,
+    ]),
+  )
+  for (const kind of testKinds.keys())
+    executors.register<{ waitForCancel: boolean }>({
+      kind,
       run: async (ctx) => {
         runs.push(ctx.record.id)
         if (ctx.input.waitForCancel) {
@@ -83,6 +94,7 @@ export async function coreTestEffects(registry: SessionRegistry, execute: boolea
     localRefresh,
     writer: fixtureCommitWriter(),
     registry: executors,
+    kinds: { get: (kind) => testKinds.get(kind) ?? effectKinds.get(kind) },
     now: Date.now,
   })
   if (execute) runner.start()

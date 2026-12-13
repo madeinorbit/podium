@@ -3,8 +3,8 @@ import { randomUUID } from 'node:crypto'
 import { asMutationId, type EffectTarget, mintDeviceId } from '@podium/model'
 import { TRPCError } from '@trpc/server'
 import type { CommandPrincipal } from '../../command-principal'
-import type { RegistryModules } from '../../relay'
 import type { EffectRow } from '../../store/effects'
+import type { RecordServices } from '../effects/record-services'
 import type { SessionAnswerInput } from './answer-effect'
 
 export const SESSION_ANSWER_KIND = 'session.answer'
@@ -21,14 +21,14 @@ export type AnswerSettled =
  * its own reply shape off the result.
  */
 export async function answerThroughEffect(
-  modules: RegistryModules,
+  /** The api services: the record is created and read on rows, in any process (POD-8161). */
+  modules: RecordServices,
   principal: CommandPrincipal,
   target: EffectTarget,
   input: SessionAnswerInput,
   opts: { mutationId?: string; confirmed?: boolean } = {},
 ): Promise<AnswerSettled> {
   const effects = modules.effects
-  if (effects === undefined) throw new Error('answers: no effects module is composed')
   const id = mintDeviceId('eff_')
   const { reply, cause } = await modules.syncWrite.submitDetailed(
     {

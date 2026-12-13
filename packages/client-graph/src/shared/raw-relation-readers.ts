@@ -35,7 +35,7 @@ export const RAW_RELATION_READERS: readonly RawRelationReader[] = [
   // (the loader widens per-row demand).
   ...reader(
     'Mission@*.members',
-    ['issue.missionSessions', 'session.missionStartedIssues'],
+    ['issue.sessions', 'session.missionStartedIssues'],
     'POD-7580',
     'mission.ts',
     "const members = cachedKey('Mission', 'members',",
@@ -47,8 +47,8 @@ export const RAW_RELATION_READERS: readonly RawRelationReader[] = [
   // (policy-relation-readers.ts, POD-7581); the issue page holds its own
   // rosters (issue-page.ts, POD-7579).
   ...reader(
-    'Seats.missionSessions@*.partition',
-    ['issue.missionSessions'],
+    'Seats.sessions@*.partition',
+    ['issue.sessions'],
     'POD-7580',
     'session-seats.ts',
     "'partition', (issueId)",

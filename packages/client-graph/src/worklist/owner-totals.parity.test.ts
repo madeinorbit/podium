@@ -25,7 +25,6 @@ const fixtures = [
   session('waiting', { agentState: { phase: 'needs_user', since: stamp } }),
   session('offer', { offer: { createdAt: '2026-10-09T06:00:00Z' } }),
   session('archived', { archived: true }),
-  session('headless', { headless: true }),
   session('parked', {
     status: 'hibernated',
     agentState: { phase: 'working', nativeSubagentCount: 3 },

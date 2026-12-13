@@ -21,10 +21,11 @@ import {
 } from '@podium/runtime/machine-update-control'
 import { openDatabase } from '@podium/runtime/sqlite'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { HTTP_IDLE_TIMEOUT_S } from '../../gateway/ws-server'
+import { HTTP_IDLE_TIMEOUT_S } from '../../live/gateway/ws-server'
 import { runDrizzleMigrations } from '../../migrations'
 import { DRIZZLE_MIGRATIONS } from '../../migrations/drizzle-manifest.generated'
 import { selfHostedQueriesOver } from '../../test-support/self-hosted-queries'
+import { updatesWithTargets } from '../../test-support/updates-service'
 import {
   DEFAULT_WAITING_GRACE_MS,
   type OperationClock,
@@ -71,7 +72,7 @@ import {
 import { updateOperationObserver } from './operation-observer'
 import { UpdateReconciler } from './reconciler'
 import { UpdateRecoveryStore } from './recovery-store'
-import { type UpdatesDeps, UpdatesService } from './service'
+import type { UpdatesDeps, UpdatesService } from './service'
 import { refreshTargetsOnBoot } from './target-refresh'
 import { updateStartability } from './trpc'
 import { offeredDeliveries, type WaveMachine, type WaveRound } from './wave'
@@ -119,11 +120,11 @@ function identityTarget(): UpdateTarget {
 /**
  * A daemon running from SOURCE. It reports no delivery capability at all now:
  * it has no install directory, so a feed artifact is bytes it could verify and
- * then have nowhere to put. Keeping the shipping-train cap makes the point that
+ * then have nowhere to put. Keeping the query capability makes the point that
  * this is about DELIVERY and not about the machine being mute.
  */
-const SOURCE_CAPS = ['podium.shipping-train']
-const FEED_CAPS = ['update.delivery.feed', 'podium.shipping-train']
+const SOURCE_CAPS = ['machine.queries.v1']
+const FEED_CAPS = ['update.delivery.feed', 'machine.queries.v1']
 
 /** The same dev target once a release has been built and published for it. */
 function packedTarget(): UpdateTarget {
@@ -599,7 +600,7 @@ describe('planUpdateOperation', () => {
     const plan = planUpdateOperation(
       planInput({
         target: packedTarget(),
-        fleet: [machine({ id: 'src', deliveryCaps: ['podium.shipping-train'] })],
+        fleet: [machine({ id: 'src', deliveryCaps: ['machine.queries.v1'] })],
       }),
     )
     expect(stepIds(plan)).not.toContain(UPDATE_STEP_MACHINES)
@@ -1425,7 +1426,7 @@ async function harness(options: HarnessOptions = {}) {
   ) => {
     const initialTarget = seedProvided ? seed : (options.target ?? devTarget())
     const savedRecovery = options.durableRecovery ? await recoveryStore.read() : undefined
-    const service = new UpdatesService({
+    const service = updatesWithTargets({
       machines: async () => fleet,
       send: (machineId, message) => sent.push({ machineId, message }),
       now: () => clock.clock.now(),
@@ -1455,7 +1456,7 @@ async function harness(options: HarnessOptions = {}) {
         await settled
       },
     })
-    if (initialTarget) await service.setTarget('dev', initialTarget)
+    if (initialTarget) await service.targets.setTarget('dev', initialTarget)
     return service
   }
   const updates = await newUpdatesService(() => engine)
@@ -2481,7 +2482,7 @@ describe('the step runners', () => {
     expect((await h.read()).state).toBe('running')
     fleet.push(machine({ id: 'podium', name: 'podium' }))
 
-    await boot.updates.setTargetFromProducer('dev', target)
+    await boot.updates.targets.setTargetFromProducer('dev', target)
     await h.settleTargetChanges()
     await boot.engine.whenSettled('op_1')
 
@@ -3043,7 +3044,7 @@ describe('surviving the coordinator restart', () => {
       servedWebDigest: () => WEB_DIGEST,
       appVersion: 'dev+abc1234',
       requestDestBundle: async () => {
-        await publisher?.setTargetFromProducer('dev', packed)
+        await publisher?.targets.setTargetFromProducer('dev', packed)
       },
     })
     publisher = h.updates
@@ -3072,7 +3073,7 @@ describe('surviving the coordinator restart', () => {
     // The package the adopted operation was waiting for is PUBLISHED, not
     // parked behind it…
     expect(boot.updates.target('dev')?.artifacts.headless).toBeDefined()
-    expect(boot.updates.nextTarget('dev')).toBeUndefined()
+    expect(boot.updates.targets.nextTarget('dev')).toBeUndefined()
     // …the step it was blocking got its grant…
     expect(stepState(await h.read(), UPDATE_STEP_PREPARE)).toBe('done')
     expect(h.sent.length).toBeGreaterThan(sentBefore)
@@ -3088,7 +3089,7 @@ describe('surviving the coordinator restart', () => {
 describe('a version published mid-operation', () => {
   function service(active: () => boolean, deliveringVersion?: () => string | undefined) {
     const sent: string[] = []
-    const updates = new UpdatesService({
+    const updates = updatesWithTargets({
       machines: async () => [machine({ id: 'vmi' })],
       send: (machineId) => sent.push(machineId),
       now: () => 0,
@@ -3109,32 +3110,32 @@ describe('a version published mid-operation', () => {
   it('queues a NEW version instead of mutating the running wave', async () => {
     let running = false
     const { updates } = service(() => running)
-    await updates.setTargetFromProducer('dev', devTarget({ version: '0.4.3' }))
+    await updates.targets.setTargetFromProducer('dev', devTarget({ version: '0.4.3' }))
     expect(updates.target('dev')?.version).toBe('0.4.3')
 
     await updates.authorize('dev')
     running = true
-    await updates.setTargetFromProducer('dev', devTarget({ version: '0.4.4' }))
+    await updates.targets.setTargetFromProducer('dev', devTarget({ version: '0.4.4' }))
     // The running wave is untouched…
     expect(updates.target('dev')?.version).toBe('0.4.3')
     // …and the newcomer is waiting its turn, visibly.
-    expect(updates.nextTarget('dev')?.version).toBe('0.4.4')
+    expect(updates.targets.nextTarget('dev')?.version).toBe('0.4.4')
   })
 
   it('publishes the queued version when the operation terminates, as an OFFER', async () => {
     let running = false
     const { updates, sent } = service(() => running)
-    await updates.setTargetFromProducer('dev', devTarget({ version: '0.4.3' }))
+    await updates.targets.setTargetFromProducer('dev', devTarget({ version: '0.4.3' }))
     await updates.authorize('dev')
     const grantsBefore = sent.length
 
     running = true
-    await updates.setTargetFromProducer('dev', devTarget({ version: '0.4.4' }))
+    await updates.targets.setTargetFromProducer('dev', devTarget({ version: '0.4.4' }))
     running = false
-    expect(await updates.publishNextTargets()).toEqual(['dev'])
+    expect(await updates.targets.publishNextTargets()).toEqual(['dev'])
 
     expect(updates.target('dev')?.version).toBe('0.4.4')
-    expect(updates.nextTarget('dev')).toBeUndefined()
+    expect(updates.targets.nextTarget('dev')).toBeUndefined()
     // An offer, not an operation: nothing was granted by the publication.
     expect(sent.length).toBe(grantsBefore)
   })
@@ -3147,11 +3148,11 @@ describe('a version published mid-operation', () => {
   it('lets the same version gain its packed artifact mid-operation', async () => {
     let running = false
     const { updates } = service(() => running)
-    await updates.setTargetFromProducer('dev', devTarget())
+    await updates.targets.setTargetFromProducer('dev', devTarget())
     running = true
-    await updates.setTargetFromProducer('dev', packedTarget())
+    await updates.targets.setTargetFromProducer('dev', packedTarget())
     expect(updates.target('dev')?.artifacts.headless).toBeDefined()
-    expect(updates.nextTarget('dev')).toBeUndefined()
+    expect(updates.targets.nextTarget('dev')).toBeUndefined()
   })
 
   /**
@@ -3170,9 +3171,9 @@ describe('a version published mid-operation', () => {
       () => 'dev+abc1234',
     )
     expect(updates.target('dev')).toBeUndefined()
-    await updates.setTargetFromProducer('dev', packedTarget())
+    await updates.targets.setTargetFromProducer('dev', packedTarget())
     expect(updates.target('dev')?.artifacts.headless).toBeDefined()
-    expect(updates.nextTarget('dev')).toBeUndefined()
+    expect(updates.targets.nextTarget('dev')).toBeUndefined()
   })
 
   /** …and a version the running operation is NOT delivering is still queued. */
@@ -3181,9 +3182,9 @@ describe('a version published mid-operation', () => {
       () => true,
       () => 'dev+abc1234',
     )
-    await updates.setTargetFromProducer('dev', devTarget({ version: '0.4.4' }))
+    await updates.targets.setTargetFromProducer('dev', devTarget({ version: '0.4.4' }))
     expect(updates.target('dev')).toBeUndefined()
-    expect(updates.nextTarget('dev')?.version).toBe('0.4.4')
+    expect(updates.targets.nextTarget('dev')?.version).toBe('0.4.4')
   })
 
   /**
@@ -3193,20 +3194,20 @@ describe('a version published mid-operation', () => {
    */
   it('does not grant anything just because a descriptor was re-published', async () => {
     const { updates, sent } = service(() => false)
-    await updates.setTargetFromProducer('dev', devTarget())
+    await updates.targets.setTargetFromProducer('dev', devTarget())
     await updates.markAuthorized('dev')
     const before = sent.length
-    await updates.setTargetFromProducer('dev', packedTarget())
+    await updates.targets.setTargetFromProducer('dev', packedTarget())
     expect(sent.length).toBe(before)
   })
 
   it('drops a queued version for a channel that can no longer advertise one', async () => {
     const { updates } = service(() => true)
-    await updates.setTargetFromProducer('dev', devTarget({ version: '0.4.3' }))
-    await updates.setTargetFromProducer('dev', devTarget({ version: '0.4.4' }))
-    expect(updates.nextTarget('dev')).toBeDefined()
-    await updates.setTargetUnavailable('dev', 'nothing published for this commit')
-    expect(updates.nextTarget('dev')).toBeUndefined()
+    await updates.targets.setTargetFromProducer('dev', devTarget({ version: '0.4.3' }))
+    await updates.targets.setTargetFromProducer('dev', devTarget({ version: '0.4.4' }))
+    expect(updates.targets.nextTarget('dev')).toBeDefined()
+    await updates.targets.setTargetUnavailable('dev', 'nothing published for this commit')
+    expect(updates.targets.nextTarget('dev')).toBeUndefined()
   })
 })
 
@@ -3526,7 +3527,10 @@ describe('the fleet bridge', () => {
 
     // A newer release is published while it was away, and retention will sweep
     // the one this operation planned.
-    await h.updates.setTargetFromProducer('dev', { ...packedTarget(), version: 'dev+def5678' })
+    await h.updates.targets.setTargetFromProducer('dev', {
+      ...packedTarget(),
+      version: 'dev+def5678',
+    })
 
     expect(await admissibleDeferredPlaces(operation, details, h.updates)).toEqual([])
     expect(supersededDeferredPlaces(operation, details, h.updates)).toEqual([
@@ -3537,7 +3541,10 @@ describe('the fleet bridge', () => {
   it('restates a superseded deferred reason once, not on every fleet event', async () => {
     const h = await harness({ machines: [machine({ id: 'laptop' })], target: packedTarget() })
     const details = { target: packedTarget(), channel: 'dev' as const }
-    await h.updates.setTargetFromProducer('dev', { ...packedTarget(), version: 'dev+def5678' })
+    await h.updates.targets.setTargetFromProducer('dev', {
+      ...packedTarget(),
+      version: 'dev+def5678',
+    })
     const restated = {
       id: 'op_1',
       kind: UPDATE_OPERATION_KIND,
@@ -3590,7 +3597,10 @@ describe('the fleet bridge', () => {
     ])
 
     // The next build's feed refresh must not inherit the blocked old queue.
-    await h.updates.setTargetFromProducer('dev', { ...packedTarget(), version: 'dev+def5678' })
+    await h.updates.targets.setTargetFromProducer('dev', {
+      ...packedTarget(),
+      version: 'dev+def5678',
+    })
     await h.settleTargetChanges()
     expect(h.updates.target('dev')?.version).toBe('dev+def5678')
   }, 2_000)
@@ -3620,7 +3630,10 @@ describe('the fleet bridge', () => {
     h.setTargetChanged(() => bridge.onTargetChanged())
 
     // Retention will sweep this operation's tarballs under the ordinary window.
-    await h.updates.setTargetFromProducer('dev', { ...packedTarget(), version: 'dev+def5678' })
+    await h.updates.targets.setTargetFromProducer('dev', {
+      ...packedTarget(),
+      version: 'dev+def5678',
+    })
     await h.settleTargetChanges()
     await h.engine.whenSettled('op_1')
 
@@ -3686,7 +3699,10 @@ describe('the fleet bridge', () => {
     h.setTargetChanged(() => bridge.onTargetChanged())
 
     h.clock.advance(5_000)
-    await h.updates.setTargetFromProducer('dev', { ...packedTarget(), version: 'dev+def5678' })
+    await h.updates.targets.setTargetFromProducer('dev', {
+      ...packedTarget(),
+      version: 'dev+def5678',
+    })
     await h.settleTargetChanges()
     await h.engine.whenSettled('op_1')
     await h.engine.whenSettled('op_2')
@@ -3720,7 +3736,7 @@ describe('the fleet bridge', () => {
     })
     h.setTargetChanged(() => bridge.onTargetChanged())
 
-    await h.updates.setTargetUnavailable('dev', 'the source checkout moved')
+    await h.updates.targets.setTargetUnavailable('dev', 'the source checkout moved')
     await h.settleTargetChanges()
     await h.engine.whenSettled('op_1')
 
@@ -3750,7 +3766,7 @@ describe('the fleet bridge', () => {
 
     // A re-resolve of the SAME version also fires the target hook. The machine
     // really will update when it reconnects, so the note must not be touched.
-    await h.updates.setTargetFromProducer('dev', packedTarget())
+    await h.updates.targets.setTargetFromProducer('dev', packedTarget())
     await h.settleTargetChanges()
     await h.engine.whenSettled('op_1')
 
@@ -3768,7 +3784,7 @@ describe('the fleet bridge', () => {
     } as Operation
     const details = { target: packedTarget(), channel: 'dev' as const }
 
-    await h.updates.setTargetUnavailable('dev', 'the source checkout moved')
+    await h.updates.targets.setTargetUnavailable('dev', 'the source checkout moved')
 
     expect(await admissibleDeferredPlaces(operation, details, h.updates)).toEqual([])
     expect(supersededDeferredPlaces(operation, details, h.updates)).toEqual([
@@ -5211,7 +5227,7 @@ describe('coordinator backup preflight activation boundary', () => {
     const target = releaseFor(['linux-x64'])
     const fleet: WaveMachine[] = []
     const send = vi.fn()
-    const service = new UpdatesService({
+    const service = updatesWithTargets({
       machines: async () => fleet,
       send,
       now: () => 1,
@@ -5220,7 +5236,7 @@ describe('coordinator backup preflight activation boundary', () => {
       fleetChannel: () => 'dev',
       approvedTarget: async () => target,
     })
-    await service.setTarget('dev', target)
+    await service.targets.setTarget('dev', target)
     await service.markAuthorized('dev')
     await service.tick('dev')
     fleet.push(
@@ -5294,7 +5310,7 @@ describe('boot target hydration observation boundary (POD-4257)', () => {
       await successor.engine.whenSettled('op_1')
       expect(stepState(await h.read(), UPDATE_STEP_MACHINES)).toBe('running')
       if (scenario === 'withdrawn channel') {
-        await successor.updates.withdrawFailedTarget('dev', target, 'test withdrawal')
+        await successor.updates.targets.withdrawFailedTarget('dev', target, 'test withdrawal')
       }
       const bridge = createUpdateFleetBridge({
         engine: successor.engine,
@@ -5318,7 +5334,7 @@ describe('boot target hydration observation boundary (POD-4257)', () => {
         operation.steps?.map(({ id, state }) => ({ id, state }))
       await refreshTargetsOnBoot({
         channels: ['dev'],
-        refresh: (channel) => successor.updates.refreshTarget(channel),
+        refresh: (channel) => successor.updates.targets.refreshTarget(channel),
       })
       await h.settleTargetChanges()
       await reconciler.onBoot()
@@ -5400,7 +5416,7 @@ describe('boot target hydration observation boundary (POD-4257)', () => {
     try {
       await refreshTargetsOnBoot({
         channels: ['dev'],
-        refresh: (channel) => h.updates.refreshTarget(channel),
+        refresh: (channel) => h.updates.targets.refreshTarget(channel),
       })
       await h.settleTargetChanges()
       await reconciler.onBoot()

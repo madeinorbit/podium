@@ -33,18 +33,19 @@
  * grant decides nothing (design §2.2, §4.1), so `issues.update` reads no grant
  * either (1 -> 0).
  */
+
 import { asUserId, firstAdminMemberId, type IssueId, type SessionId } from '@podium/model'
 import { describe, expect, it } from 'vitest'
 import { userCommandPrincipal } from './command-principal'
-import { SessionRegistry } from './relay'
-import { RepoRegistry } from './repo-registry'
+import { SessionRegistry } from './live/relay'
 import { appRouter } from './router'
 import { SELF_HOSTED_WORKSPACE_ID } from './self-hosted-workspace'
 import type { SessionStore } from './store'
 import { OPERATOR } from './test-support/capabilities'
 import { attachHostDaemon } from './test-support/host-daemon'
-import { reportToServer } from './test-support/machine-reports'
+import { reportHandshake, reportToServer } from './test-support/machine-reports'
 import { openTestStore } from './test-support/open-test-store'
+import { requestPartsOf } from './test-support/request-parts'
 import {
   expectConstantStatements,
   type PinnedCounts,
@@ -66,7 +67,7 @@ const reader = asUserId('reader')
 
 async function settle(reg: SessionRegistry): Promise<void> {
   for (let i = 0; i < 20; i++) await new Promise((resolve) => setImmediate(resolve))
-  await reg.modules.sessions.flushBroadcasts()
+  await reg.live.sessions.flushBroadcasts()
   await new Promise((resolve) => setTimeout(resolve, 20))
   for (let i = 0; i < 20; i++) await new Promise((resolve) => setImmediate(resolve))
 }
@@ -84,7 +85,7 @@ async function fixture(size: number): Promise<Fixture> {
     startNow: false,
   })
   const start = async (cwd: string, issueId?: IssueId): Promise<SessionId> => {
-    const { sessionId } = await reg.modules.sessions.createSession({
+    const { sessionId } = await reg.live.sessions.createSession({
       agentKind: 'codex',
       cwd,
       ...(issueId ? { issueId } : {}),
@@ -119,10 +120,12 @@ async function fixture(size: number): Promise<Fixture> {
       onBehalfOf: null,
     })
   }
-  const repos = new RepoRegistry(reg, reg.sessionStore)
-  
+  // POD-7725 (f65d60f897): the connect handshake is setup, not part of each state report.
+  await reportHandshake(reg, reg.sessionStore.hostMachine!.id)
+  const repos = reg.services.repos
+
   const call = appRouter.createCaller({
-    registry: reg,
+    ...requestPartsOf(reg),
     repos,
     capability: OPERATOR,
     principal: userCommandPrincipal(SELF_HOSTED_WORKSPACE_ID, owner, 'admin'),
@@ -207,7 +210,7 @@ describe('grant reads per change, a running session on an issue: pinned at 5 and
             state: idle,
           } as never),
         async (f) =>
-          expect(f.reg.modules.sessions.sessions.get(f.sessionId)?.agentState?.phase).toBe('idle'),
+          expect(f.reg.live.sessions.sessions.get(f.sessionId)?.agentState?.phase).toBe('idle'),
       ),
       AGENT_STATE,
     )
@@ -235,10 +238,14 @@ const RENAME = 19
 // shared issue records none: still 58.
 // POD-7682: the session record no longer reads runtime_event_checkpoints for asks_user: 58 -> 57.
 // POD-7843: the mail re-check after a saved change is a local refresh now, outside the counted operation: 57 -> 55.
-const ISSUE_UPDATE = 55
+// POD-7964 (83d9189aaa): removing the issue-event feed removes its capture and publication: 55 -> 51.
+const ISSUE_UPDATE = 51
 // POD-6920: derived change capture: 24 -> 17.
 // POD-7682: the frame is the daemon's sessionAgentState report, not an observation. Stored
 // as told and followed by the state reactions (the queued-message tallies, the pending
 // interactions and the user preference read of the notice); no grant read: 17 -> 24.
 // POD-7288: the write no longer evaluates the device principal's feed slice in the commit; the log tail reads it once per wake-up, only on a process holding sockets: 24 -> 23.
-const AGENT_STATE = 23
+// POD-7725 (f65d60f897): report-batch bookkeeping adds four fixed statements: 23 -> 27.
+// POD-7843 (627dc517d6): the mail re-check leaves the counted operation: 27 -> 25.
+// POD-8045 (a97808d0d8): the three projection passes read draft times from SQL: 25 -> 28.
+const AGENT_STATE = 28

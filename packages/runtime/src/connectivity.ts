@@ -23,6 +23,9 @@ import { isAlive, type KillFn } from './run-registry'
  */
 export const DAEMON_BLOCKED_EXIT_CODE = 78
 
+/** A suspended workspace keeps both the daemon and supervisor links, probing every ten minutes. */
+export const WORKSPACE_LINK_RETRY_MS = 10 * 60_000
+
 export const ConnectivityStatus = z.object({
   /** connecting = opening the socket; awaiting-ack = hello sent but not acknowledged;
    *  connected = helloOk seen on the live socket; disconnected = retrying with backoff;
@@ -33,6 +36,8 @@ export const ConnectivityStatus = z.object({
     'awaiting-ack',
     'connected',
     'disconnected',
+    'suspended',
+    'deleted',
     'unauthorized',
     'blocked',
   ]),

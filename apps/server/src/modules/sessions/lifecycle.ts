@@ -58,25 +58,19 @@ import type {
 } from '../../gateway/client-registry'
 import type { SessionsDaemonFrame } from '../../gateway/daemon-frame-routing'
 import type { Capability } from '../../issue-authz'
-import { ownershipSnapshotFromMachines } from '../../machine-access'
 import type { SessionStore } from '../../store'
-import { NO_LIFECYCLE } from '../../store/types'
 import type { EventBus } from '../bus'
 import { credentialIdForRef } from '../credentials/credential-ref'
 import type { WriteFunnel } from '../funnel'
-import type { DaemonRpcService } from '../machines/rpc'
 import type { MachinesService, MachineUseResolver } from '../machines/service'
 import { resolveShellOwningIssue } from '../shells/service'
-import type { HeadlessService } from '../sessions/headless'
 import type { SessionClientControl } from './client-control'
 import type { ReportAfterCommit, SessionDaemonLifecycle } from './daemon-lifecycle'
 import type { SessionDaemonProjection } from './daemon-projection'
 import { type SessionFacts, SessionFactsReader, type SessionSeatFacts } from './facts'
-import { machineUseGateFor } from './handoff/access'
-import type { AssertMachineUse, HandoffCaller } from './handoff/ports'
 import type { AnswerChoice, InboxPrincipalReference, SessionInbox } from './inbox'
 import type { SessionIssueWorkflowPort } from './issue-workflow-port'
-import type { LifecycleSnapshot } from './lifecycle-controller'
+import { type LifecycleSnapshot, snapshotOf } from './lifecycle-wish'
 import type { ReceiptSender, ReceiptSendInput, ReceiptSendVia } from './receipt-send'
 import type { RuntimeEventGate } from './runtime-event-gate'
 import type { SessionRuntimeGateway } from './runtime-gateway'
@@ -94,12 +88,11 @@ export type { SessionSpawnResult }
 // it at a re-export is what went stale after the extraction.
 export { DEFAULT_GEOMETRY }
 
-import type { SessionActivityHistory, SessionActivityHistoryResult } from './activity-history'
-import type { AgentConcurrencyHistory, AgentConcurrencyHistoryResult } from './concurrency-history'
+import type { SessionActivityHistory } from './activity-history'
+import type { AgentConcurrencyHistory } from './concurrency-history'
 import type { SessionLaunchConfig } from './launch-config'
 import type { SessionLiveTopics } from './live-topics'
 import type { SessionMachineReconciler } from './machine-reconciler'
-import type { SessionNaming } from './naming'
 import type { ParkedRuntimeEvent } from './projection-failure'
 import type { SessionBroadcastCoordinator } from './publication/broadcast'
 import type { SeatFactsQuery, SessionRecords } from './records'
@@ -110,9 +103,11 @@ import type {
 } from './repository'
 import type { SessionResidency } from './residency'
 import type { Session } from './session'
+import { shellActivityInputs } from './session-activity'
 import type { SessionAuthz } from './session-authz'
 import type { SessionBindingReceipts } from './session-binding'
 import type { SessionClientPlane } from './session-client-plane'
+import { emitSessionExited } from './session-exited'
 import type { SessionKill } from './session-kill'
 import type { SessionWriter } from './session-lifecycle-types'
 import type { SessionMetaOps } from './session-meta-ops'
@@ -121,22 +116,20 @@ import type { SessionStart } from './session-start'
 import { SessionStateRegistry } from './session-state/registry'
 import type { SessionStatePrincipal, SessionStateService } from './session-state/service'
 import type { SessionTeardown } from './session-teardown'
+import type { SessionUserState } from './session-user-state'
 import { wireSessionLifecycle } from './session-wiring'
-import { shellActivityInputs } from './stored-activity'
 import type { SessionListCaller, SessionView } from './view'
 import type { SessionWorkspace } from './workspace'
 
 /** Composition types — live in session-lifecycle-types.ts (POD-1396). */
 export type {
-  SessionDeletePlan,
   SessionLedger,
   SessionLifecycleDeps,
-  SessionRestorePlan,
   SessionWriter,
   SessionWriters,
 } from './session-lifecycle-types'
 
-import type { SessionLifecycleDeps, SessionRestorePlan } from './session-lifecycle-types'
+import type { SessionLifecycleDeps } from './session-lifecycle-types'
 
 /** Daemon frames that may concern a parked session (POD-6160 D2f). */
 const DAEMON_FRAMES_FOR_PARKED: ReadonlySet<string> = new Set([
@@ -145,8 +138,6 @@ const DAEMON_FRAMES_FOR_PARKED: ReadonlySet<string> = new Set([
   'bind',
   'reattachFailed',
   'sessionKillResult',
-  // What the harness said it authenticated with may land as a session parks.
-  'sessionAuth',
 ])
 
 /** Session lifecycle runtime + composition boundary (POD-1396 facade). */
@@ -191,11 +182,35 @@ export interface SessionMachineReports {
     body: MachineReportBody<'sessionEnded'>,
   ): Promise<ReportAfterCommit | undefined>
   title(machineId: MachineId, body: MachineReportBody<'sessionTitle'>): Promise<undefined>
+  /** The model, mode and colour (POD-8002): written only when moved; broadcast after commit. */
+  model(
+    machineId: MachineId,
+    body: MachineReportBody<'sessionModel'>,
+  ): Promise<ReportAfterCommit | undefined>
+  mode(
+    machineId: MachineId,
+    body: MachineReportBody<'sessionMode'>,
+  ): Promise<ReportAfterCommit | undefined>
+  color(
+    machineId: MachineId,
+    body: MachineReportBody<'sessionColor'>,
+  ): Promise<ReportAfterCommit | undefined>
+  /** The sign-in reading (POD-8003): judgement stays here; broadcast after a changed row. */
+  auth(
+    machineId: MachineId,
+    body: MachineReportBody<'sessionAuth'>,
+  ): Promise<ReportAfterCommit | undefined>
+  /** The folder (POD-8004): saved when moved, adopted by the issue in the same transaction. */
+  cwd(
+    machineId: MachineId,
+    body: MachineReportBody<'sessionCwd'>,
+  ): Promise<ReportAfterCommit | undefined>
+  /** `rowStatus`: the session's status as the batch's ownership read found it in the row. */
   activity(
     machineId: MachineId,
     body: MachineReportBody<'sessionActivity'>,
+    rowStatus?: Session['status'],
   ): Promise<ReportAfterCommit | undefined>
-  lastActive(machineId: MachineId, body: MachineReportBody<'sessionLastActive'>): Promise<undefined>
 }
 
 export class SessionLifecycle {
@@ -207,7 +222,6 @@ export class SessionLifecycle {
   /** Daemon presence reconciliation for one machine (POD-1396). */
   private readonly machineReconciler!: SessionMachineReconciler
   /** The curated name slot and its provenance rule (POD-1396). */
-  private readonly naming!: SessionNaming
   /** Model/effort/credential resolution for a spawn frame (POD-1396). */
   private readonly launchConfig!: SessionLaunchConfig
   /** Request resolution + spawn-frame construction (POD-1396). */
@@ -226,12 +240,13 @@ export class SessionLifecycle {
   private readonly machines!: MachinesService
   private readonly toMachine = (machineId: MachineId, msg: ControlMessage): Promise<void> =>
     this.machines.toMachine(machineId, msg)
-  private readonly rpc!: DaemonRpcService
   private readonly toPtyInput = (machineId: MachineId, input: DaemonPtyInputBatch): void =>
     this.machines.toPtyInput(machineId, input)
-  readonly headless!: HeadlessService
-  /** Durable viewer/shared-surface state, isolated behind explicit ports. */
+  /** The live half of the viewer state (priorities, held and watched) and the shared
+   *  session facts, isolated behind explicit ports. */
   readonly state!: SessionStateService
+  /** A person's read marks and snoozes, by row (POD-8157): the api services' member. */
+  readonly userState!: SessionUserState
   /** Backend auto-continue loop — re-arms retryable errored agents. */
   private readonly autoContinue!: AutoContinueController
   private readonly autoContinueSettings!: import('./settings-refresh').AutoContinueSettingsRefresh
@@ -239,12 +254,8 @@ export class SessionLifecycle {
   readonly inbox!: SessionInbox
   readonly sendText!: SessionInbox['sendText']
   readonly interruptText!: SessionInbox['interruptText']
-  readonly interruptTurn!: SessionInbox['interruptTurn']
-  readonly configureSession!: SessionInbox['configureSession']
   readonly queueText!: SessionInbox['queueText']
-  readonly retractQueuedMessage!: SessionInbox['retract']
   readonly hasQueuedMessage!: SessionInbox['hasQueuedMessage']
-  readonly queuedMessagePosition!: SessionInbox['queuedMessagePosition']
   readonly resumeAndSend!: SessionInbox['resumeAndSend']
   readonly answerAskUserQuestion!: (input: {
     /** Whose write the answer's admission is (POD-6602). */
@@ -367,7 +378,6 @@ export class SessionLifecycle {
   private readonly bindingReceipts!: SessionBindingReceipts
   /** Durable 12-hour fleet-concurrency read model for the global status strip. */
   private readonly concurrencyHistory!: AgentConcurrencyHistory
-  readonly contextReads!: import('./context-reads').SessionContextReads
   /** Durable per-session phase-transition log for the waterfall's segments. */
   private readonly activityHistory!: SessionActivityHistory
   /**
@@ -378,6 +388,11 @@ export class SessionLifecycle {
   get serverWriter(): SessionWriter {
     return this.deps.writers.lifecycle
   }
+  /** The saved reading `session.activity`'s value, whatever its state (POD-8050). */
+  private async sessionActivity(sessionId: SessionId) {
+    return (await this.deps.savedReadings.readSavedReading('session.activity', sessionId))?.value
+  }
+
   constructor(private readonly deps: SessionLifecycleDeps) {
     // ORDER UNCHANGED — body lives in session-wiring.ts as a verbatim move.
     // scripts/server-construction-order.ts walks that interior (POD-1411).
@@ -405,7 +420,6 @@ export class SessionLifecycle {
     // the next bind re-drains it.
     this.inbox.dispose()
     this.concurrencyHistory.dispose()
-    this.contextReads.dispose()
     this.activityHistory.dispose()
     this.autoContinueSettings.close()
     this.autoContinue.dispose()
@@ -443,12 +457,6 @@ export class SessionLifecycle {
   onMachineDetached(...args: any[]): void {
     ;(this.sessionClientPlane as any).onMachineDetached(...args)
   }
-  private rebindHeadless(...args: any[]): void {
-    ;(this.sessionClientPlane as any).rebindHeadless(...args)
-  }
-  private reestablishHeadless(...args: any[]): void {
-    ;(this.sessionClientPlane as any).reestablishHeadless(...args)
-  }
   private pushPriorities(): void {
     this.state.pushPriorities()
   }
@@ -462,14 +470,6 @@ export class SessionLifecycle {
     caller: SessionListCaller,
   ): Promise<SessionMeta[]> {
     return await this.view.list(forPrincipal, caller)
-  }
-  async agentConcurrencyHistory(): Promise<AgentConcurrencyHistoryResult> {
-    return await this.concurrencyHistory.history()
-  }
-  async sessionActivityHistory(
-    sessionIds: readonly SessionId[],
-  ): Promise<SessionActivityHistoryResult> {
-    return await this.activityHistory.history(sessionIds)
   }
   /** The member sessions of ONE issue, without wiring the rest [POD-1639].
    *  Same set and same fields as `sessionsForIssue(path, listSessions(), id)`;
@@ -513,7 +513,7 @@ export class SessionLifecycle {
    * always resident. For the readers that only ever act on running sessions
    * (nudge targets, worktree guards, live counts).
    */
-  runningSessionFacts(): SessionFacts[] {
+  residentRunningFacts(): SessionFacts[] {
     return this.facts.running()
   }
 
@@ -552,10 +552,6 @@ export class SessionLifecycle {
     return await this.facts.readByWorktree(worktreePath)
   }
 
-  async readSessionFactsByMachine(machineId: MachineId): Promise<SessionFacts[]> {
-    return await this.facts.readByMachine(machineId)
-  }
-
   /** Sessions in one of these statuses, from the database (POD-6160). */
   async readSessionFactsWithStatuses(
     statuses: readonly SessionFacts['status'][],
@@ -590,7 +586,11 @@ export class SessionLifecycle {
    *  initializer here would capture `undefined`. */
   private factsReader: SessionFactsReader | undefined
   private get facts(): SessionFactsReader {
-    this.factsReader ??= new SessionFactsReader(this.sessions, this.records)
+    this.factsReader ??= new SessionFactsReader(
+      this.sessions,
+      this.records,
+      this.deps.savedReadings,
+    )
     return this.factsReader
   }
   // RETIRED at POD-309 (ADR 5 D8): the hub-mirror apply path lived here —
@@ -603,18 +603,15 @@ export class SessionLifecycle {
   // here: authority/feed identity (packages/sync/src/feed), the change envelope's
   // origin/causation/mutation identity (packages/model/src/provenance), and the
   // reserved node-peer capabilities (packages/protocol/src/handshake).
+  // A person's rows (POD-8157): no lease, no resident session.
   setSnooze(
     writer: SessionWriter,
     input: { userId: UserId; sessionId: SessionId; until: string | null },
   ): Promise<void> {
-    return this.leased(input.sessionId, 'setSnooze', () =>
-      this.sessionMetaOps.setSnooze(writer, input),
-    )
+    return this.sessionMetaOps.setSnooze(writer, input)
   }
   clearSnooze(writer: SessionWriter, userId: UserId, sessionId: SessionId): Promise<void> {
-    return this.leased(sessionId, 'clearSnooze', () =>
-      this.sessionMetaOps.clearSnooze(writer, userId, sessionId),
-    )
+    return this.sessionMetaOps.clearSnooze(writer, userId, sessionId)
   }
   /**
    * SPELLED OUT, NOT `(...args: any[]): any` [POD-3507].
@@ -654,21 +651,9 @@ export class SessionLifecycle {
   authorizeClientDrive(principal: ClientPrincipal, sessionId: SessionId): Promise<boolean> {
     return this.sessionAuthz.authorizeClientDrive(principal, sessionId)
   }
-  setOffer(...args: Parameters<SessionMetaOps['setOffer']>): Promise<void> {
-    return this.leased(args[1].sessionId, 'setOffer', () => this.sessionMetaOps.setOffer(...args))
-  }
   clearOffer(writer: SessionWriter, sessionId: SessionId): Promise<void> {
     return this.leased(sessionId, 'clearOffer', () =>
       this.sessionMetaOps.clearOffer(writer, sessionId),
-    )
-  }
-  dismissOffer(
-    writer: SessionWriter,
-    sessionId: SessionId,
-    offerCreatedAt: string,
-  ): Promise<boolean> {
-    return this.leased(sessionId, 'dismissOffer', () =>
-      this.sessionMetaOps.dismissOffer(writer, sessionId, offerCreatedAt),
     )
   }
   /**
@@ -755,8 +740,10 @@ export class SessionLifecycle {
   private sessionStateEnvelope(): SessionStateRegistry {
     this.sessionStateRegistry ??= new SessionStateRegistry(
       {
-        sessions: this,
+        sessionOwner: (sessionId) => this.sessionOwner(sessionId),
+        columns: this.deps.columns,
         state: this.state,
+        userState: this.userState,
         mutations: this.mutations,
       },
       this.deps.writers.live,
@@ -766,92 +753,25 @@ export class SessionLifecycle {
   private readonly mutations!: MutationLedgerPort
   /** Idempotency is MutationLedger's (POD-382); not re-exposed here. */
   /** The write funnel's session-metadata face: apply the field write, persist the */
-  private mutateSessionMeta(
-    ...args: Parameters<SessionMetaOps['mutateSessionMeta']>
-  ): Promise<void> {
-    return this.leased(args[1], 'mutateSessionMeta', () =>
-      this.sessionMetaOps.mutateSessionMeta(...args),
-    )
-  }
-  renameSession(
-    writer: SessionWriter,
-    input: { sessionId: SessionId; name: string },
-  ): Promise<void> {
-    return this.leased(input.sessionId, 'rename', () => this.naming.rename(writer, input))
-  }
-  /** The AGENT names its own session; refused against a user-set name. */
-  setAgentName(
-    writer: SessionWriter,
-    input: { sessionId: SessionId; name: string },
-  ): ReturnType<SessionNaming['setAgentName']> {
-    return this.leased(input.sessionId, 'setAgentName', () =>
-      this.naming.setAgentName(writer, input),
-    )
-  }
-  setArchived(...args: Parameters<SessionMetaOps['setArchived']>): Promise<void> {
-    return this.leased(args[1].sessionId, 'setArchived', () =>
-      this.sessionMetaOps.setArchived(...args),
-    )
-  }
   private parkArchivedSession(writer: SessionWriter, sessionId: SessionId): Promise<void> {
     return this.sessionTeardown.parkArchivedSession(writer, sessionId)
   }
   private retireArchivedSurvivor(sessionId: SessionId): Promise<void> {
     return this.sessionTeardown.retireArchivedSurvivor(sessionId)
   }
-  tryAutoArchiveStoppedObserved(
-    ...args: Parameters<SessionMetaOps['tryAutoArchiveStoppedObserved']>
-  ): ReturnType<SessionMetaOps['tryAutoArchiveStoppedObserved']> {
-    return this.leased(args[0].sessionId, 'autoArchive', () =>
-      this.sessionMetaOps.tryAutoArchiveStoppedObserved(...args),
-    )
-  }
+  // A person's rows, not the session's (POD-8157): no lease, no resident session.
   markSessionRead(writer: SessionWriter, userId: UserId, sessionId: SessionId): Promise<void> {
-    return this.leased(sessionId, 'markRead', () =>
-      this.sessionMetaOps.markSessionRead(writer, userId, sessionId),
-    )
+    return this.sessionMetaOps.markSessionRead(writer, userId, sessionId)
   }
   markSessionUnread(writer: SessionWriter, userId: UserId, sessionId: SessionId): Promise<void> {
-    return this.leased(sessionId, 'markUnread', () =>
-      this.sessionMetaOps.markSessionUnread(writer, userId, sessionId),
-    )
+    return this.sessionMetaOps.markSessionUnread(writer, userId, sessionId)
   }
   private async rearmUnread(writer: SessionWriter, sessionId: SessionId): Promise<void> {
-    await this.state.rearmUnreadForAll(writer, sessionId)
-  }
-  setSessionIssueId(...args: Parameters<SessionMetaOps['setSessionIssueId']>): Promise<void> {
-    return this.leased(args[1], 'setSessionIssueId', () =>
-      this.sessionMetaOps.setSessionIssueId(...args),
-    )
-  }
-  /** A session's explicit issue, running or parked (POD-6160: from its row
-   *  where it is not resident). */
-  async readSessionIssueId(sessionId: SessionId): Promise<IssueId | null> {
-    return (await this.records.ownershipOf(sessionId, 'sessionIssueId'))?.issueId ?? null
-  }
-  setSessionCwd(...args: Parameters<SessionMetaOps['setSessionCwd']>): Promise<void> {
-    return this.leased(args[1], 'setSessionCwd', () => this.sessionMetaOps.setSessionCwd(...args))
-  }
-  setWorkState(...args: Parameters<SessionMetaOps['setWorkState']>): Promise<void> {
-    return this.leased(args[1].sessionId, 'setWorkState', () =>
-      this.sessionMetaOps.setWorkState(...args),
-    )
-  }
-  setConcertmaster(...args: Parameters<SessionMetaOps['setConcertmaster']>): Promise<void> {
-    return this.leased(args[1].sessionId, 'setConcertmaster', () =>
-      this.sessionMetaOps.setConcertmaster(...args),
-    )
+    await this.userState.rearmUnreadForAll(writer, sessionId)
   }
   /** Whether any row, deleted ones included, holds this id (POD-6398). */
   async sessionRowExists(sessionId: SessionId): Promise<boolean> {
     return (await this.store.sessions.getSession(sessionId)) !== undefined
-  }
-  /**
-   * A first start's run ended before the daemon held the session (POD-7758): the row ends as a
-   * failed start, as a `start-failed` report ends it. The caller holds the session resident.
-   */
-  async startFailed(sessionId: SessionId, reason: string): Promise<void> {
-    await this.daemonLifecycle.applySpawnFailed(sessionId, reason)
   }
   /**
    * A session's lifecycle as its ROW holds it (POD-6356), what the lifecycle
@@ -859,74 +779,40 @@ export class SessionLifecycle {
    * session has none.
    */
   async desiredStateOf(sessionId: SessionId): Promise<LifecycleSnapshot | undefined> {
-    const row = await this.store.sessions.getSession(sessionId)
-    if (!row || row.deletedAt) return undefined
-    return {
-      sessionId,
-      machineId: row.machineId,
-      status: row.status,
-      lifecycle: row.lifecycle ?? NO_LIFECYCLE,
-    }
+    return snapshotOf(await this.store.sessions.getSession(sessionId))
   }
   /**
-   * EDIT WHAT THE SESSION SHOULD BE (ADR 12 D5 E1, POD-6356): the spec half of
-   * its lifecycle, one spec revision further. `force` qualifies a `stopped`
-   * edit only, and an edit that omits it clears it, so a force never outlives
-   * the stop it was given for. The previous refusal goes: it answered the
-   * revision this edit supersedes. Runs inside the caller's unit of work (the
-   * entry point's); the controller acts after it commits. `writer` is recorded
-   * with the revision: before it STARTS anything for it, the controller
-   * re-checks that this writer may still use the machine. Returns the new
-   * revision, or undefined when the session is gone.
+   * The controller's acknowledgement of one revision (POD-6356): done, or refused with
+   * `failure`. ONE STATEMENT (POD-8158), with no read of the row or the object: it writes WHERE
+   * the row's `revision` is still the one acted on, on the machine it was acted on, and not
+   * already acknowledged. A newer wish (from any process, whether or not this process has seen
+   * it yet) leaves it `condition-failed`: that newer revision is what the controller acts on
+   * next. The first acknowledgement of a revision stands.
    */
-  editDesiredState(
+  async acknowledgeDesiredState(
     writer: SessionWriter,
     sessionId: SessionId,
-    desired: SessionDesired,
-    force: boolean,
-    by: { readonly user: UserId | null; readonly agent: SessionId | null },
-  ): Promise<number | undefined> {
-    return this.leased(sessionId, 'editDesiredState', async () => {
-      if (!this.sessions.has(sessionId)) return undefined
-      let revision: number | undefined
-      await this.sessionMetaOps.mutateSessionMeta(writer, sessionId, (draft) => {
-        revision = draft.lifecycle.revision + 1
-        draft.lifecycle = {
-          desired,
-          force: desired === 'stopped' && force,
-          revision,
-          observedRevision: draft.lifecycle.observedRevision,
-          failure: null,
-          byUser: by.user,
-          byAgent: by.agent,
-        }
-      })
-      return revision
+    ack: {
+      readonly revision: number
+      readonly machineId: MachineId
+      readonly failure?: string
+    },
+  ): Promise<'acknowledged' | 'moved'> {
+    const { revision, machineId, failure } = ack
+    const written = await writer.commit({
+      write: async (scope) =>
+        await this.store.sessions.updateColumns(
+          scope,
+          sessionId,
+          {
+            observedRevision: revision,
+            lifecycleFailure:
+              failure === undefined ? null : JSON.stringify({ revision, reason: failure }),
+          },
+          { revision, machineId, observedRevision: { not: revision } },
+        ),
     })
-  }
-  /**
-   * The controller's acknowledgement of one revision (POD-6356): done, or
-   * refused with `failure`. Nothing is written when the record has moved past
-   * `revision` (a newer edit is what the controller answers next) or already
-   * says this.
-   */
-  acknowledgeDesiredState(
-    writer: SessionWriter,
-    sessionId: SessionId,
-    revision: number,
-    failure?: string,
-  ): Promise<void> {
-    return this.leased(sessionId, 'acknowledgeDesiredState', async () => {
-      const current = this.sessions.get(sessionId)?.lifecycle
-      if (!current || current.revision !== revision) return
-      const nextFailure = failure === undefined ? null : { revision, reason: failure }
-      if (current.observedRevision === revision && current.failure?.reason === nextFailure?.reason)
-        return
-      await this.sessionMetaOps.mutateSessionMeta(writer, sessionId, (draft) => {
-        if (draft.lifecycle.revision !== revision) return
-        draft.lifecycle = { ...draft.lifecycle, observedRevision: revision, failure: nextFailure }
-      })
-    })
+    return written.result.kind === 'updated' ? 'acknowledged' : 'moved'
   }
   async stopSession(
     input: {
@@ -936,25 +822,26 @@ export class SessionLifecycle {
       closing?: boolean
       stopReason?: 'self' | 'parent' | 'forced'
       principal?: CommandPrincipal
+      /** Who asked, when it is not `principal` (the lifecycle controller: the wish's author). */
+      askedBy?: { actor: string; onBehalfOf: UserId | null }
       keepWorktree?: boolean
       notifyOwner?: boolean
       processEnded?: boolean
+      /** The lifecycle revision the controller acts on (POD-7832; `stopSessionRows`). */
+      atRevision?: number
     },
     issues: SessionIssueWorkflowPort,
   ): Promise<{
     ok: boolean
     reason?: string
-    worktreeFreed?: boolean
+    worktreeFreed?: boolean | 'asked'
     deferredKill?: boolean
+    moved?: true
   }> {
-    return await this.leased(input.sessionId, 'stop', () =>
-      this.sessionTeardown.stopSession(input, issues),
-    )
+    return await this.sessionTeardown.stopSession(input, issues)
   }
   finalizeDeferredStopKill(sessionId: SessionId): Promise<void> {
-    return this.leased(sessionId, 'deferredStopKill', () =>
-      this.sessionTeardown.finalizeDeferredStopKill(sessionId),
-    )
+    return this.sessionTeardown.finalizeDeferredStopKill(sessionId)
   }
   async stopIssue(
     input: {
@@ -971,15 +858,16 @@ export class SessionLifecycle {
     ok: boolean
     reason?: string
     stopped: string[]
-    worktreeFreed: boolean
+    worktreeFreed: boolean | 'asked'
     deferredKill?: boolean
   }> {
     return await this.sessionTeardown.stopIssue(input, issues)
   }
   /** Park a live session: kill process, keep row/transcript/resume ref. */
-  async hibernateSession(input: { sessionId: SessionId }): Promise<{
+  async hibernateSession(input: { sessionId: SessionId; atRevision?: number }): Promise<{
     ok: boolean
     reason?: string
+    moved?: true
   }> {
     return await this.leased(input.sessionId, 'hibernate', () =>
       this.sessionTeardown.hibernateSession(input),
@@ -1020,11 +908,12 @@ export class SessionLifecycle {
     )
     const issue = ownerIssueId ? await this.deps.issueAccess.getMeta(ownerIssueId) : undefined
     const lastHeld = this.state.lastHeldAtMs(sessionId)
+    const activity = await this.sessionActivity(sessionId)
     const decision = decideShellLifetime(
       buildShellLifetimeInputs({
         purpose: session.loginHarness !== undefined ? 'login' : 'shell',
-        // The stored activity report (POD-7679): an input ever reported, and the quiet time.
-        ...shellActivityInputs(this.now(), session),
+        // The saved activity report (POD-7679, POD-8050): an input ever reported, the quiet time.
+        ...shellActivityInputs(this.now(), session, activity),
         heldByTab: this.state.isHeld(sessionId, reporterClientId),
         watched: this.state.isWatched(sessionId, reporterClientId),
         lastTabReleased: true,
@@ -1039,22 +928,6 @@ export class SessionLifecycle {
     log.info('tab release retired an untouched shell', { sessionId, reason: decision.reason })
     await this.sessionKill.killSession(this.deps.writers.lifecycle, { sessionId })
   }
-  /** Move one resumable worktree session to another machine. */
-  async handoffSession(
-    input: { sessionId: SessionId; machineId: MachineId },
-    caller: HandoffCaller,
-    issues: SessionIssueWorkflowPort,
-  ): Promise<{ ok: true; newCwd: string }> {
-    return await this.leased(input.sessionId, 'handoff', () =>
-      this.sessionRevival.handoffSession(input, caller, issues),
-    )
-  }
-  /** HOW A CALLER'S `use` RIGHTS ON A MACHINE ARE RESOLVED — the seam, deliberately */
-  machineUseGate: (caller: HandoffCaller) => Promise<AssertMachineUse> = async (caller) =>
-    machineUseGateFor({
-      principal: await this.principalFor(caller.capability),
-      ownership: await ownershipSnapshotFromMachines(this.machines),
-    })
   /** Wake a hibernated/exited session under the same id. */
   async resurrectSession(
     input: Parameters<SessionRevival['resurrectSession']>[0],
@@ -1069,22 +942,12 @@ export class SessionLifecycle {
     return this.sessionRevival.run
   }
 
-  prepareIssueSessionDelete(
-    ...args: Parameters<SessionMetaOps['prepareIssueSessionDelete']>
-  ): ReturnType<SessionMetaOps['prepareIssueSessionDelete']> {
-    return this.sessionMetaOps.prepareIssueSessionDelete(...args)
-  }
-  prepareIssueSessionRestore(issueId: IssueId): Promise<SessionRestorePlan> {
-    return this.sessionMetaOps.prepareIssueSessionRestore(issueId)
-  }
-  private async removeSessionRuntime(
-    sessionId: SessionId,
-    terminalRetirement?: { retiredAt: string },
-  ): Promise<void> {
-    await this.sessionKill.removeSessionRuntime(sessionId, terminalRetirement)
-  }
+  /**
+   * Delete a session: rows only, no resident copy is read or held (POD-8066); the machine
+   * process's follower tears its copy down from the tombstone.
+   */
   async killSession(writer: SessionWriter, input: { sessionId: SessionId }): Promise<void> {
-    await this.leased(input.sessionId, 'kill', () => this.sessionKill.killSession(writer, input))
+    await this.sessionKill.killSession(writer, input)
   }
   private async emitSessionExited(
     sessionId: SessionId,
@@ -1092,7 +955,22 @@ export class SessionLifecycle {
     spawnedBy?: string | null,
     turnHadEnded?: boolean,
   ): Promise<void> {
-    await this.sessionKill.emitSessionExited(sessionId, code, spawnedBy, turnHadEnded)
+    await emitSessionExited(
+      { bus: this.bus, store: this.store, now: () => this.now() },
+      sessionId,
+      code,
+      spawnedBy,
+      turnHadEnded,
+    )
+  }
+  /**
+   * A deleted session's resident copy leaves this process (POD-8066): the session follower's
+   * reaction to its tombstone. The working-agent count is taken again without it (the delete
+   * emits no in-process exit any more).
+   */
+  async tearDownDeleted(session: Session): Promise<void> {
+    this.sessionKill.tearDownResident(session)
+    await this.concurrencyHistory.capture()
   }
   private async spawn(input: Parameters<SessionStart['spawn']>[0]): Promise<SessionSpawnResult> {
     return await this.sessionStart.spawn(input)
@@ -1196,8 +1074,13 @@ export class SessionLifecycle {
       this.daemonLifecycle.reportProviderRebound(machineId, body),
     sessionEnded: (machineId, body) => this.daemonLifecycle.reportSessionEnded(machineId, body),
     title: (machineId, body) => this.daemonLifecycle.reportTitle(machineId, body),
-    activity: (machineId, body) => this.daemonLifecycle.reportActivity(machineId, body),
-    lastActive: (machineId, body) => this.daemonLifecycle.reportLastActive(machineId, body),
+    model: (machineId, body) => this.daemonLifecycle.reportModel(machineId, body),
+    mode: (machineId, body) => this.daemonLifecycle.reportMode(machineId, body),
+    color: (machineId, body) => this.daemonLifecycle.reportColor(machineId, body),
+    auth: (machineId, body) => this.daemonLifecycle.reportAuth(machineId, body),
+    cwd: (machineId, body) => this.daemonLifecycle.reportCwd(machineId, body),
+    activity: (machineId, body, rowStatus) =>
+      this.daemonLifecycle.reportActivity(machineId, body, rowStatus),
   }
   /** A parked row that is exited, not deleted, and has no queued input. */
   private async exitedWithNothingQueued(sessionId: SessionId): Promise<boolean> {

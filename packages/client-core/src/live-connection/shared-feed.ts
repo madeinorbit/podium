@@ -511,9 +511,12 @@ export class SharedFeedLink implements FeedLink {
     this.heard += 1
     if (message.type === 'link') {
       if (message.health.status === 'up') this.follow(message.kindTokens)
-      else if (this.following) {
-        this.unfollow()
-        this.opts.reports.link('lost')
+      else {
+        if (this.following) {
+          this.unfollow()
+          if (message.health.reason === undefined) this.opts.reports.link('lost')
+        }
+        this.setHealth('down', message.health.reason)
       }
       return
     }
@@ -541,12 +544,13 @@ export class SharedFeedLink implements FeedLink {
     this.opts.sink.disconnected()
   }
 
-  private setHealth(status: 'up' | 'down'): void {
-    if (this.healthValue.status === status) return
+  private setHealth(status: 'up' | 'down', reason?: FeedSocketHealth['reason']): void {
+    if (this.healthValue.status === status && this.healthValue.reason === reason) return
     this.healthValue = {
       status,
       since: Date.now(),
       everUp: this.healthValue.everUp || status === 'up',
+      ...(reason !== undefined ? { reason } : {}),
     }
     this.opts.onHealth(this.healthValue)
   }

@@ -6,12 +6,11 @@ import type {
   MessageRecordWire,
   RepoProjection,
   SessionId,
-  ShipLaneProjection,
-  ShipOrderProjection,
   SlimIssueProjection,
   TranscriptItem,
 } from '@podium/model'
 import {
+  type ActivityFeedClientMessage,
   CAP_SYNC_HTTP_V1,
   CAP_TERMINAL_INPUT_BINARY_V1,
   CAP_TERMINAL_OUTPUT_BINARY_V1,
@@ -23,7 +22,6 @@ import {
   decodeBinaryEnvelope,
   encode,
   encodeBinaryEnvelope,
-  type HeadlessActivityEvent,
   isTopicKind,
   MIN_CLIENT_WIRE_VERSION,
   type PendingInteractionWire,
@@ -48,8 +46,16 @@ import {
   type TopicServerMessage,
   type TurnPreviewMessage,
 } from '@podium/protocol'
+import {
+  WORKSPACE_CONNECTION_LIMIT_RETRY_MS,
+  WORKSPACE_RATE_LIMITED_RETRY_MS,
+  WORKSPACE_SUSPENDED_RETRY_MS,
+  type WorkspaceClose,
+  workspaceCloseOf,
+} from '../live-connection/workspace-close'
 import { applyServerLogLevel } from '../logging/level-command'
 import { clientRecoveryId } from '../logging/recovery'
+import { type ActivityFeedListener, ActivityFeedSubscription } from './activity-feed-subscription'
 import { type EchoLatencyStats, EchoLatencyTracker } from './echo-latency'
 import type { FeedServerFrame, FeedSkewDrop } from './feed-socket'
 import {
@@ -59,9 +65,9 @@ import {
   HEARTBEAT_TIMEOUT_MS,
   helloViewport,
   interactionNow,
-  jitteredReconnectMs,
   nextReconnectBase,
   RECONNECT_MIN_MS,
+  reconnectDelayMs,
   type SocketCloseCause,
   type WebSocketLike,
 } from './socket-common'
@@ -144,6 +150,8 @@ export interface SessionCallbacks {
 export interface SocketHubOptions {
   url: string
   makeSocket?: (url: string) => WebSocketLike
+  /** The random source for the redial delay after a 1012 close. */
+  random?: () => number
   onError?: (message: string, event?: unknown) => void
   /**
    * Hold the durable feed key in the subscription registry (its mode flag). Saved
@@ -281,6 +289,7 @@ export type ConnectionHealthStatus = 'ok' | 'degraded' | 'down'
 
 export interface ConnectionHealth {
   status: ConnectionHealthStatus
+  reason?: WorkspaceClose
   /** Latest measured ping round-trip. Null until the first pong (or while disconnected). */
   rttMs: number | null
   /** Epoch ms when the current status began — lets the UI say "down for 12s". */
@@ -343,9 +352,6 @@ export interface HubEvents {
   /** People's chat message records after any change (POD-4764, entity kind
    *  `message`), matched on the composite id the Authority logs. */
   messageRecords: [records: MessageRecordWire[]]
-  /** Compact shipping read rows, joined to issues by `issueId`. */
-  shipOrders: [orders: ShipOrderProjection[]]
-  shipLanes: [lanes: ShipLaneProjection[]]
   /**
    * Per-user layout rows after any change (POD-1350, entity kind `userLayout`).
    * Feed demux only — POD-403's ui-state module is the hydrate/write owner; this
@@ -373,7 +379,6 @@ export interface HubEvents {
    *  history (see subscribeTranscript, which also manages the server-side
    *  subscription these frames depend on). */
   transcriptDelta: [sessionId: SessionId, items: TranscriptItem[], meta: { reset: boolean }]
-  headlessActivity: [sessionId: SessionId, event: HeadlessActivityEvent]
   /** The in-progress half of a turn (POD-2293): a SNAPSHOT of everything the
    *  agent is producing right now, superseded row by row as the durable items
    *  land on `transcriptDelta`. Frames are subscriber-scoped — the server sends
@@ -428,6 +433,8 @@ export class SocketHub {
   private serverUrl: string
   private readonly makeSocket: (url: string) => WebSocketLike
   private readonly subscriptionRegistry: ClientSubscriptionRegistry
+  /** The activity feed of running sessions (POD-8049): one subscription per hub. */
+  private readonly activityFeed = new ActivityFeedSubscription()
   /** The feed socket that follows this hub's lifecycle (POD-7768), if any. */
   private readonly companion: CompanionSocket | undefined
   private socket: WebSocketLike | undefined
@@ -455,8 +462,6 @@ export class SocketHub {
 
   private pendingInteractionList: PendingInteractionWire[] = []
   private messageRecordList: MessageRecordWire[] = []
-  private shipOrderList: ShipOrderProjection[] = []
-  private shipLaneList: ShipLaneProjection[] = []
   /** Per-user layout rows (POD-1350). Empty until the feed carries userLayout. */
   private userLayoutList: LayoutWire[] = []
   private intentionalClose = false
@@ -478,6 +483,8 @@ export class SocketHub {
   /** The jittered delay the pending reconnect timer was armed with, so the close
    *  log and the attempt log report the same number. */
   private pendingRetryMs = RECONNECT_MIN_MS
+  private workspaceClose: WorkspaceClose | undefined
+  private retryNotBefore = 0
   /** Whether the CURRENT socket has delivered anything. Resets per connection:
    *  it is what licenses the backoff reset (see `markAlive`). */
   private sawTraffic = false
@@ -528,11 +535,6 @@ export class SocketHub {
       off: () => void
     }
   >()
-  // Per-session headless-activity registrations, keyed by callback.
-  private readonly headlessSubs = new Map<
-    string,
-    Map<(e: HeadlessActivityEvent) => void, () => void>
-  >()
   /** THE subscription seam: one handler Set per event kind (see HubEvents). */
   private readonly eventObservers = new Map<HubEventKind, Set<AnyHubEventHandler>>()
   private lastVisible = true
@@ -571,6 +573,7 @@ export class SocketHub {
     // asked again, and it decides as it always does. It keeps no refusals.
     opts.onAccessMoved?.(() => {
       this.subscriptionRegistry.forgetClosedTopicAsks()
+      this.activityFeed.accessMoved()
       this.askTopics()
     })
     this.makeSocket = opts.makeSocket ?? ((url) => new WebSocket(url) as unknown as WebSocketLike)
@@ -616,6 +619,16 @@ export class SocketHub {
   /** Dial this socket and its companion. */
   connect(): void {
     this.companion?.connect()
+    this.dialWhenAllowed()
+  }
+
+  /** All retry and lifecycle callers honor the workspace's admission cooldown. */
+  private dialWhenAllowed(): void {
+    if (this.workspaceClose === 'deleted') return
+    if (Date.now() < this.retryNotBefore) {
+      this.scheduleReconnect()
+      return
+    }
     this.dial()
   }
 
@@ -773,12 +786,19 @@ export class SocketHub {
       // as a real WebSocket does: by then a successor may be the hub's socket,
       // and this teardown would be its.
       if (this.socket !== socket) return
-      if (!this.intentionalClose && !opened && !reportedError && !this.everConnected) {
+      const cause = closeEventCause(ev)
+      if (
+        !this.intentionalClose &&
+        !opened &&
+        !reportedError &&
+        !this.everConnected &&
+        workspaceCloseOf(cause) === undefined
+      ) {
         this.opts.onError?.('WebSocket connection closed before connecting')
       }
       // The CloseEvent is the only place the wire says WHY it ended — a server
       // 1006 vs a clean 1000 vs a proxy 1011 are three different diagnoses.
-      this.onSocketClosed(closeEventCause(ev))
+      this.onSocketClosed(cause)
     }
   }
 
@@ -789,6 +809,16 @@ export class SocketHub {
     this.socket = undefined
     this.inputBinaryTransport = false
     this.inputBinaryAcknowledged = false
+    if (!this.intentionalClose) {
+      this.workspaceClose = workspaceCloseOf(cause)
+      if (this.workspaceClose === 'suspended')
+        this.retryNotBefore = Date.now() + WORKSPACE_SUSPENDED_RETRY_MS
+      if (this.workspaceClose === 'connection-limit')
+        this.retryNotBefore = Date.now() + WORKSPACE_CONNECTION_LIMIT_RETRY_MS
+      if (this.workspaceClose === 'rate-limited')
+        this.retryNotBefore = Date.now() + WORKSPACE_RATE_LIMITED_RETRY_MS
+      if (this.workspaceClose === 'redial-now') this.reconnectDelay = RECONNECT_MIN_MS
+    }
     this.notifyConnections()
     if (!this.intentionalClose) this.evaluateHealth(true)
     // A wake tears a possibly-dead socket down only to dial again at once: that
@@ -796,8 +826,8 @@ export class SocketHub {
     if (!this.intentionalClose && cause?.cause !== 'wake' && cause?.cause !== 'server-relocation') {
       this.emit('link', 'lost', cause)
     }
-    if (!this.intentionalClose) {
-      const retryInMs = this.scheduleReconnect()
+    if (!this.intentionalClose && this.workspaceClose !== 'deleted') {
+      const retryInMs = this.scheduleReconnect(cause)
       // `warn`, so it forwards at the client's default threshold: a client that
       // keeps losing its socket is the thing an operator most wants to see from
       // the outside, and it is invisible in the server's own logs. Logged AFTER
@@ -805,24 +835,28 @@ export class SocketHub {
       // The cause fields turn a reconnect storm into a one-log diagnosis:
       // heartbeat-timeout points at a wedged server loop, close code/reason at
       // the server or the path between.
-      log.warn('socket closed — reconnecting', { retryInMs, code: null, ...cause })
+      if (this.workspaceClose === 'redial-now')
+        log.info('workspace moved — reconnecting', { retryInMs, ...cause })
+      else if (this.workspaceClose === 'rate-limited')
+        log.info('socket over its rate limit — reconnecting', { retryInMs, ...cause })
+      else log.warn('socket closed — reconnecting', { retryInMs, code: null, ...cause })
     }
   }
 
   /** Arms the next attempt and returns the delay it will fire after (the
    *  already-pending one when a timer is armed — this is called from every close
    *  path, including a force-close that lands on top of a scheduled retry). */
-  private scheduleReconnect(): number {
+  private scheduleReconnect(cause?: SocketCloseCause): number {
     if (this.reconnectTimer !== undefined) return this.pendingRetryMs
     const base = this.reconnectDelay
-    const jittered = jitteredReconnectMs(base)
+    const jittered = reconnectDelayMs(base, this.retryNotBefore, cause, this.opts.random)
     this.pendingRetryMs = jittered
     this.reconnectTimer = setTimeout(() => {
       this.reconnectTimer = undefined
       // `debug`: one line per attempt is flight-recorder context, not something
       // an operator wants forwarded during an hour-long outage.
       log.debug('reconnecting', { afterMs: jittered })
-      this.dial()
+      this.dialWhenAllowed()
     }, jittered)
     this.reconnectDelay = nextReconnectBase(base)
     return jittered
@@ -847,12 +881,17 @@ export class SocketHub {
     // one that is down.
     this.companion?.connectNow()
     if (this.socket !== undefined || this.disposed) return
+    if (this.workspaceClose === 'deleted') return
+    if (Date.now() < this.retryNotBefore) {
+      this.scheduleReconnect()
+      return
+    }
     if (this.reconnectTimer !== undefined) {
       clearTimeout(this.reconnectTimer)
       this.reconnectTimer = undefined
     }
     this.reconnectDelay = RECONNECT_MIN_MS
-    this.dial()
+    this.dialWhenAllowed()
   }
 
   /** `handshakeMs`: how long the socket took to open, the link's first round trip. */
@@ -972,7 +1011,7 @@ export class SocketHub {
   wake(): void {
     this.companion?.wake()
     if (this.socket !== undefined) this.forceClose({ cause: 'wake' })
-    this.dial()
+    this.dialWhenAllowed()
   }
 
   /**
@@ -986,7 +1025,7 @@ export class SocketHub {
    *
    * Ordering is the caller's, and it matters: whatever the client wants the
    * server to KNOW about going away — above all `setVisible(false)`, which is
-   * what un-suppresses ntfy/Telegram push for this person — must be sent before
+   * what un-suppresses ntfy push for this person — must be sent before
    * this runs, because this closes the socket those frames would have left on.
    */
   suspend(): void {
@@ -1119,6 +1158,24 @@ export class SocketHub {
     if (wanted.size > 0) this.askTopics()
   }
 
+  /**
+   * HOLD THE ACTIVITY FEED (POD-8049): every running session this connection may see, with its
+   * activity time and busy flag. Reference-counted: the first holder asks, the last release sends
+   * `activityFeedUnsubscribe`; asked again on each new socket and after each declared loss, with
+   * the topics. A consumer is a service (the live feed), never a component.
+   */
+  subscribeActivityFeed(listener: ActivityFeedListener): () => void {
+    if (this.activityFeed.acquire(listener)) this.askTopics()
+    let released = false
+    return () => {
+      if (released) return
+      released = true
+      if (this.activityFeed.release(listener)) {
+        this.sendTopicFrame({ type: 'activityFeedUnsubscribe' })
+      }
+    }
+  }
+
   /** Ask a held producer for a fresh snapshot (focus fallback, never a timer). */
   refreshTopic(kind: TopicKind, id: string): void {
     const entry = this.subscriptionRegistry.topic(kind, id)
@@ -1166,8 +1223,6 @@ export class SocketHub {
     issueProjections?: SlimIssueProjection[]
     issueDeps?: IssueDepProjection[]
     repos?: RepoProjection[]
-    shipOrders?: ShipOrderProjection[]
-    shipLanes?: ShipLaneProjection[]
   }): void {
     // The three POD-796/POD-822 kinds [POD-822]: seed the hub's in-memory lists
     // from the persisted replica so a warm-reload DELTA applies onto them rather
@@ -1176,8 +1231,6 @@ export class SocketHub {
     this.issueProjectionList = seed.issueProjections ?? []
     this.issueDepList = seed.issueDeps ?? []
     this.repoList = seed.repos ?? []
-    this.shipOrderList = seed.shipOrders ?? []
-    this.shipLaneList = seed.shipLanes ?? []
     // Emit-only-when-non-empty, unlike sessions/issues above: consumers default
     // these three kinds to empty, so an empty seed emit is a no-op — and after a
     // server-side flag rollback a stale persisted replica gets its emptying
@@ -1185,8 +1238,6 @@ export class SocketHub {
     if (this.issueProjectionList.length > 0) this.emit('issueProjections', this.issueProjectionList)
     if (this.issueDepList.length > 0) this.emit('issueDeps', this.issueDepList)
     if (this.repoList.length > 0) this.emit('repos', this.repoList)
-    if (this.shipOrderList.length > 0) this.emit('shipOrders', this.shipOrderList)
-    if (this.shipLaneList.length > 0) this.emit('shipLanes', this.shipLaneList)
   }
 
   /**
@@ -1260,40 +1311,6 @@ export class SocketHub {
         if (this.connectedFlag) this.sendRaw({ type: 'transcriptUnsubscribe', sessionId })
       }
     }
-  }
-
-  /**
-   * Observe live turn activity for a HEADLESS session (partial assistant text,
-   * status, turn boundaries). Frames are server-broadcast to all clients, so this
-   * is a local fan-out only — mirrors subscribeTranscript's shape without the
-   * server subscription. Returns an unsubscribe.
-   * @deprecated Use `on('headlessActivity', cb)` and filter by sessionId.
-   */
-  subscribeHeadless(sessionId: SessionId, cb: (e: HeadlessActivityEvent) => void): () => void {
-    // Dedup by the CALLER's callback per session (the old per-session Set
-    // semantics): re-registering the same cb must not double-deliver, and the
-    // one registration has one unsubscribe. A fresh wrapper closure per call
-    // would defeat the seam Set's identity dedup.
-    let subs = this.headlessSubs.get(sessionId)
-    if (!subs) {
-      subs = new Map()
-      this.headlessSubs.set(sessionId, subs)
-    }
-    const existing = subs.get(cb)
-    if (existing) return existing
-    const off = this.on('headlessActivity', (sid, event) => {
-      if (sid === sessionId) cb(event)
-    })
-    const unsubscribe = () => {
-      const current = this.headlessSubs.get(sessionId)
-      if (current?.get(cb) === unsubscribe) {
-        current.delete(cb)
-        if (current.size === 0) this.headlessSubs.delete(sessionId)
-        off()
-      }
-    }
-    subs.set(cb, unsubscribe)
-    return unsubscribe
   }
 
   /**
@@ -1496,7 +1513,12 @@ export class SocketHub {
 
   private evaluateHealth(publishUnchanged = false): void {
     const next = this.computeHealth()
-    if (!publishUnchanged && next.status === this.health.status && next.rttMs === this.health.rttMs)
+    if (
+      !publishUnchanged &&
+      next.status === this.health.status &&
+      next.rttMs === this.health.rttMs &&
+      next.reason === this.health.reason
+    )
       return
     // A status that merely re-confirms keeps its start time — `since` marks the
     // transition, not the latest re-evaluation.
@@ -1511,6 +1533,7 @@ export class SocketHub {
       for (const entry of this.subscriptionRegistry.markTopicsUnknown(this.health.since)) {
         this.notifyTopic(entry)
       }
+      this.activityFeed.lost()
     }
     this.askTopics()
     this.emit('connectionHealth', this.health)
@@ -1518,6 +1541,8 @@ export class SocketHub {
 
   private computeHealth(): ConnectionHealth {
     const since = Date.now()
+    if (this.workspaceClose !== undefined)
+      return { status: 'down', rttMs: null, since, reason: this.workspaceClose }
     if (!this.connectedFlag) {
       // Before the first connection the fatal-error page owns the messaging; a red
       // dot on top of it (or during the initial load) would be noise.
@@ -1576,7 +1601,6 @@ export class SocketHub {
     this.subscriptionRegistry.clearForPrincipalChange()
     for (const entry of this.transcripts.values()) entry.off()
     this.transcripts.clear()
-    this.headlessSubs.clear()
     this.connections.clear()
     this.terminalAttachDenials.clear()
     this.clientIdValue = ''
@@ -1708,7 +1732,18 @@ export class SocketHub {
         this.evaluateHealth()
       }
     },
+    // POD-8459: the server dropped frames past this socket's rate (at most one notice a second).
+    // Advisory: a socket that stays over is closed with 4431 and redials after a pause.
+    rateLimited: (msg) => {
+      log.info('the server dropped frames over this socket’s rate limit', {
+        limit: msg.limit,
+        retryAfterMs: msg.retryAfterMs,
+      })
+    },
     welcome: (msg) => {
+      this.workspaceClose = undefined
+      this.retryNotBefore = 0
+      this.evaluateHealth(true)
       this.clientIdValue = msg.clientId
       this.inputBinaryAcknowledged =
         this.inputBinaryTransport && msg.caps?.includes(CAP_TERMINAL_INPUT_BINARY_V1) === true
@@ -1750,6 +1785,10 @@ export class SocketHub {
     topicUpdate: (msg) => this.applyTopicFrame(msg),
     topicEvent: (msg) => this.applyTopicFrame(msg),
     topicClosed: (msg) => this.applyTopicFrame(msg),
+    // The activity feed (POD-8049): applied here, on the control path, like topic frames.
+    activityFeedSnapshot: (msg) => this.activityFeed.apply(msg),
+    activityFeedUpdate: (msg) => this.activityFeed.apply(msg),
+    activityFeedClosed: (msg) => this.activityFeed.apply(msg),
     attentionEvent: (msg) => {
       this.emit('attention', { sessionId: msg.sessionId, title: msg.title, body: msg.body })
     },
@@ -1784,9 +1823,6 @@ export class SocketHub {
     },
     sessionOpenUrlResult: (msg) => {
       this.emit('openUrlResult', msg)
-    },
-    headlessActivity: (msg) => {
-      this.emit('headlessActivity', msg.sessionId, msg.event)
     },
     turnPreview: (msg) => {
       // A pure forward: no cursor to track and nothing to accumulate, because
@@ -1848,13 +1884,15 @@ export class SocketHub {
     for (const frame of this.subscriptionRegistry.topicsToAsk(socket)) {
       socket.send(JSON.stringify(frame))
     }
+    const feed = this.activityFeed.toAsk(socket)
+    if (feed) socket.send(JSON.stringify(feed))
   }
 
   /**
    * A topic release goes out only on an open socket and is never queued: a
    * socket that never carried the key holds nothing to release.
    */
-  private sendTopicFrame(frame: TopicClientMessage): void {
+  private sendTopicFrame(frame: TopicClientMessage | ActivityFeedClientMessage): void {
     const socket = this.socket
     if (!this.connectedFlag || socket === undefined || this.invalidSockets.has(socket)) return
     socket.send(JSON.stringify(frame))
@@ -1873,13 +1911,13 @@ export class SocketHub {
     switch (msg.type) {
       case 'topicSnapshot': {
         const payload = this.topicPayload(entry, msg.payload)
-        this.subscriptionRegistry.applyTopicSnapshot(entry, msg.position, payload)
+        this.subscriptionRegistry.applyTopicSnapshot(entry, msg.position, payload, msg)
         this.notifyTopic(entry)
         return
       }
       case 'topicUpdate': {
         const payload = this.topicPayload(entry, msg.payload)
-        if (this.subscriptionRegistry.applyTopicUpdate(entry, msg.position, payload)) {
+        if (this.subscriptionRegistry.applyTopicUpdate(entry, msg.position, payload, msg)) {
           this.notifyTopic(entry)
         }
         return

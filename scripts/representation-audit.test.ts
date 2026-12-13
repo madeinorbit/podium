@@ -616,7 +616,9 @@ describe('the detector’s two judgement calls are pinned', () => {
     // SOURCE ADDRESS (inventory §2.3 / §6.5 rule 2), the category the L1 transport
     // frames already occupy, and it owes §6.4 rule 1 as POD-308 wire work exactly
     // as they do. The accompanying change took `router-triple-access` 54 -> 6.
-    expect(NOT_A_REPRESENTATION.length).toBe(39)
+    // 39 -> 37: POD-8072 removed the handoff frames, so `HandoffExportRequestMessage`'s
+    // exclusion went with them; one other exclusion had already gone without its bump.
+    expect(NOT_A_REPRESENTATION.length).toBe(37)
     for (const e of NOT_A_REPRESENTATION) {
       expect(e.file, e.symbol).toMatch(/^(apps|packages)\/.*\.tsx?$/)
       expect(e.symbol, e.file).toMatch(/^\w+$/)

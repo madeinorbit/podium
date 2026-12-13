@@ -17,7 +17,7 @@ import type { WorkspaceId } from '@podium/model'
 import type { SqlDatabase } from '@podium/runtime/sqlite'
 import { SyncRepository } from '@podium/sync/adapters/sqlite/sync-repository'
 import { syncServerTables } from '../migrations/sync-server-tables'
-import type { EffectExecutorRegistry } from '../modules/effects/registry'
+import type { EffectPublication } from '../modules/effects/published-input'
 import { AgentProfilesRepository } from '../store/agent-profiles'
 import { AutomationsRepository } from '../store/automations'
 import { CheckoutsRepository } from '../store/checkouts'
@@ -26,7 +26,7 @@ import { ConversationsRepository } from '../store/conversations'
 import { EffectsRepository } from '../store/effects'
 import { EventsRepository } from '../store/events'
 import { createBunStoreExecutor } from '../store/executor/bun-driver'
-import { type GlobalQueries, legacyWorkspaceQueries } from '../store/executor/sync-drizzle'
+import { type GlobalQueries, workspaceQueries } from '../store/executor/sync-drizzle'
 import { GrantsRepository } from '../store/grants'
 import { InteractionsRepository } from '../store/interactions'
 import { IssuesRepository } from '../store/issues'
@@ -35,10 +35,10 @@ import { MessagesRepository } from '../store/messages'
 import { NoticesRepository } from '../store/notices'
 import { ObservationCheckpointsRepository } from '../store/observation-checkpoints'
 import { PersonMemoryRepository } from '../store/person-memory'
+import { QuotaHistoryRepository } from '../store/quota-history'
 import { ReposRepository } from '../store/repos'
 import { SessionsRepository } from '../store/sessions'
 import { SettingsRepository } from '../store/settings'
-import { ShippingRepository } from '../store/shipping'
 import { TableWrites } from '../store/table-writes'
 import { UserLayoutRepository } from '../store/user-layout'
 
@@ -52,7 +52,7 @@ const unsupported = (): never => {
 
 /** What the reads are for: the explicitly bound workspace, effects and the clock. */
 export interface RecordReadsOptions {
-  readonly effectExecutors: Pick<EffectExecutorRegistry, 'get'>
+  readonly effectExecutors: EffectPublication
   readonly now?: () => number
   readonly workspaceId: WorkspaceId
 }
@@ -62,16 +62,16 @@ export function recordReadsOf(base: GlobalQueries, options: RecordReadsOptions):
   // One handle for every repository: a definition's bound view is cached per handle.
   const workspaceId = options.workspaceId
   if (!workspaceId) throw new Error('record reads require an explicit workspace')
-  const q = legacyWorkspaceQueries(base, workspaceId)
+  const q = workspaceQueries(base, workspaceId)
   return {
     store: {
       issues: new IssuesRepository(q, unsupported),
       machines: new MachinesRepository(q),
+      quotaHistory: new QuotaHistoryRepository(q),
       grants: new GrantsRepository(q),
       conversations: new ConversationsRepository(q),
       sessions: new SessionsRepository(q),
       users: new UsersRepository(q),
-      shipping: new ShippingRepository(q),
       automations: new AutomationsRepository(q),
       layout: new UserLayoutRepository(q),
 

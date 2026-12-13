@@ -39,6 +39,8 @@ const EVENT_KINDS = [
   { value: 'machines', label: 'Machines' },
   { value: 'credentials', label: 'Credentials' },
   { value: 'comments', label: 'Comments' },
+  { value: 'access', label: 'Access' },
+  { value: 'support', label: 'Support access' },
   { value: 'refused', label: 'Refused only' },
 ]
 

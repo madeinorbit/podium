@@ -24,30 +24,43 @@
  * {@link DeviceQueries}, never a map.
  */
 
-import type { EntityName, ModelSchema } from './schema'
-import type { RowRecord, RowSourceEvent } from './source'
-import { createReaderIndex, type IssueScopeFacts, type ReaderQuestion } from './reader-questions'
+import {
+  createIssueIdentities,
+  type IssueIdentities,
+  type IssueIdentityFact,
+} from './issue-identities'
 import {
   createIssueQuestions,
   type IssueQuestionFacts,
   type IssueQuestions,
 } from './issue-questions'
-import {
-  createIssueIdentities,
-  type IssueIdentityFact,
-  type IssueIdentities,
-} from './issue-identities'
+import { createReaderIndex, type IssueScopeFacts, type ReaderQuestion } from './reader-questions'
+import { createRelationIndex, type RelationDelta, type RelationQueries } from './relation-index'
+import type { EntityName, ModelSchema } from './schema'
 import type { SessionActivityQuestion } from './session-activity'
 import {
   createSessionQuestions,
   type MachineSession,
-  type TriageSession,
-  type SessionQuestions,
   type SessionQuestionFacts,
+  type SessionQuestions,
+  type TriageSession,
 } from './session-questions'
-import { createRelationIndex, type RelationDelta, type RelationQueries } from './relation-index'
+import type { RowRecord, RowSourceEvent } from './source'
 
 type Row = Readonly<Record<string, unknown>>
+
+export type IssueQuestionReader = Pick<IssueQuestions, 'fact' | 'childCounts' | 'containingIssueId'>
+export type IssueIdentityReader = Pick<
+  IssueIdentities,
+  | 'fact'
+  | 'repoIds'
+  | 'repoPrefix'
+  | 'resolve'
+  | 'referenceId'
+  | 'hasPrefix'
+  | 'aliasKeys'
+  | 'factAlias'
+>
 
 /** The questions the device index answers. The only surface readers get. */
 export interface DeviceQueries {
@@ -67,8 +80,11 @@ export interface DeviceQueries {
   issueRepoPathRevision(path: string): number
   issueScope(id: string): IssueScopeFacts | undefined
   forkIssueQuestions(): IssueQuestions
+  /** Current read-only roots; a caller must fork before keeping a shadow. */
+  borrowIssueQuestions(): IssueQuestionReader
   issueQuestionFact(id: string): IssueQuestionFacts | undefined
   forkIssueIdentities(): IssueIdentities
+  borrowIssueIdentities(): IssueIdentityReader
   issueIdentityFact(id: string): IssueIdentityFact | undefined
   issueIdentityRepoPrefix(id: string): string | undefined
   issueIdentityRepoChanges(event: RowSourceEvent): ReadonlySet<string>
@@ -157,7 +173,12 @@ export function createDeviceIndex(schema: ModelSchema): DeviceIndex {
   const pendingFlips = new Set<string>()
   const pendingOrders = new Set<string>()
   function sessions(): SessionQuestions {
-    if (!pendingReplace && pendingRows.size === 0 && pendingFlips.size === 0 && pendingOrders.size === 0)
+    if (
+      !pendingReplace &&
+      pendingRows.size === 0 &&
+      pendingFlips.size === 0 &&
+      pendingOrders.size === 0
+    )
       return filedSessions
     const replace = pendingReplace
     const rows = [...pendingRows]
@@ -270,8 +291,10 @@ export function createDeviceIndex(schema: ModelSchema): DeviceIndex {
     issueRepoPathRevision: (path) => readers.repoPathRevision(path),
     issueScope: (id) => readers.issueScope(id),
     forkIssueQuestions: () => issueQuestions.fork(),
+    borrowIssueQuestions: () => issueQuestions,
     issueQuestionFact: (id) => issueQuestions.fact(id),
     forkIssueIdentities: () => issueIdentities.fork(),
+    borrowIssueIdentities: () => issueIdentities,
     issueIdentityFact: (id) => issueIdentities.fact(id),
     issueIdentityRepoPrefix: (id) => issueIdentities.repoPrefix(id),
     issueIdentityRepoChanges: (event) =>
@@ -319,9 +342,13 @@ export function createDeviceIndex(schema: ModelSchema): DeviceIndex {
         if (record.kind !== 'session') continue
         if (record.value === undefined) {
           if (positions.delete(record.id)) positionVersion += 1
-        } else if (!positions.has(record.id)) {
-          positions.set(record.id, ++positionSeq)
-          positionVersion += 1
+        } else {
+          const position = record.sourcePosition ?? positions.get(record.id) ?? positionSeq + 1
+          if (positions.get(record.id) !== position) {
+            positions.set(record.id, position)
+            positionVersion += 1
+          }
+          positionSeq = Math.max(positionSeq, position)
         }
       }
       relations.begin()

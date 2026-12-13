@@ -1,4 +1,3 @@
-import type { LogOrigin } from '@podium/commands'
 import { createLogger } from '@podium/logger'
 import type {
   AgentKind,
@@ -7,7 +6,6 @@ import type {
   HarnessAgent,
   HostMetricsWire,
   IssueId,
-  IssueProjection,
   MachineId,
   SessionId,
   ThreadId,
@@ -20,7 +18,7 @@ import type {
   SessionOpenUrlMessage,
   TopicPayload,
 } from '@podium/protocol'
-import type { DaemonMessage } from '@podium/protocol/daemon'
+import type { SessionCwdReport } from '@podium/protocol/daemon'
 import { runAtRoot } from '../store/executor/context'
 import { afterCommit } from '../store/executor/executor'
 import { holdOperation } from '../store/executor/operation-scope'
@@ -41,12 +39,6 @@ const log = createLogger('server:bus')
  *   down the mutation path that emitted).
  */
 export interface EventMap {
-  /**
-   * A human client authenticated (POST /auth/login, either delivery shape).
-   * Emitted AFTER the session row is written, so a login that failed to persist
-   * is never reported as one.
-   */
-  'auth.login': { userId: UserId; delivery: 'cookie' | 'native'; platform?: string }
   /** A session's agent runtime state changed (daemon agentState message). */
   'session.stateChanged': {
     sessionId: SessionId
@@ -57,9 +49,9 @@ export interface EventMap {
     /** Present only for a v1 accepted causal live transition. */
     observation?: AgentObservation
   }
-  /** A session was created by an operator/programmatic caller (createSession —
-   *  the one funnel for fresh spawns; resumes and reattaches do not fire it). */
-  'session.created': { sessionId: SessionId; agentKind: AgentKind; issueId?: IssueId }
+  /** A new session's first run was handed to its machine (POD-8068), in the machine process,
+   *  after the hand-over's commit. Resumes and reattaches do not fire it. */
+  'session.startHandedOver': { sessionId: SessionId; agentKind: AgentKind; issueId?: IssueId }
   /** A session's process ended (agentExit / reattachFailed death). */
   'session.exited': { sessionId: SessionId; code: number }
   /**
@@ -73,22 +65,17 @@ export interface EventMap {
   /** System derived-field maintenance driven by committed/live session facts. */
   'issue.sessionDerived':
     | {
-        kind: 'gitActivity'
-        sessionId: SessionId
-        eventId?: number
-        commits?: string[]
-        touched?: string[]
-      }
-    | {
         kind: 'activity' | 'attention' | 'turnEnd'
         sessionId: SessionId
         eventId?: number
       }
     | {
+        /** The session's `sessionCwd` report (POD-8004), in its batch's transaction: emitted
+         *  with `emitDurable`, so the adoption commits with the report or not at all. */
         kind: 'adoptWorktree'
         issueId: IssueId
         machineId: MachineId
-        message: Extract<DaemonMessage, { type: 'sessionCwd' }>
+        folder: SessionCwdReport
       }
   /** Oplog-replayed board/recency vertical slice; every input has a durable id. */
   'issue.runtimeDerived':
@@ -106,19 +93,6 @@ export interface EventMap {
       }
   /** A remote session asked its host to open a browser URL. */
   'session.openUrl': SessionOpenUrlMessage
-  /**
-   * An issue was created by the create funnel — NOT any later mutation. The
-   * in-process twin of the `issue.created` row `crud.ts` already appends to the
-   * durable event log, emitted from the same line, so the two can never disagree
-   * about when an issue came into existence.
-   */
-  'issue.created': { issueId: IssueId; title: string; ownerUserId: UserId }
-  /** One issue changed and was published (single-issue fast path, issue #22). */
-  'issue.updated': { issue: IssueProjection }
-  /** An issue reached the closed stage. */
-  'issue.closed': { issueId: IssueId }
-  /** A closed issue was reopened. */
-  'issue.reopened': { issueId: IssueId }
   /** New transcript items were applied to a session's live delta buffer. */
   'transcript.delta': { sessionId: SessionId; items: TranscriptItem[]; reset?: boolean }
   /** A machine's daemon socket attached. */
@@ -129,18 +103,9 @@ export interface EventMap {
   'machine.processesChanged': { id: string; value: TopicPayload<'machine.processes'> | undefined }
   /** A machine's daemon socket detached. */
   'machine.disconnected': { machineId: MachineId }
-  /** Durable machine metadata changed; session machine-name projections recapture.
-   * `inventory` distinguishes a fresh daemon report from rename/grant changes. */
-  'machine.metadataChanged': { machineId: MachineId; inventory?: true }
-  /** Host integration degradation, scoped from the authenticated daemon principal. */
-  'machine.diagnostic': {
-    machineId: MachineId
-    code: string
-    title: string
-    body: string
-    description?: string
-    observedVersion?: string
-  }
+  /** A machine's report saved a changed inventory, in the machine process that holds its link.
+   * A rename or a revoke is rows only: a process that follows machines uses a local refresh. */
+  'machine.metadataChanged': { machineId: MachineId }
   /** A host reported a fresh metrics sample. */
   'host.metrics': { sample: HostMetricsWire }
   /** An agent needs attention (the attention-notice seam notify consumes). */
@@ -149,12 +114,6 @@ export interface EventMap {
     ownerUserId: UserId
     title: string
     body: string
-  }
-  /** Per-user Telegram delivery requested after notification policy decides to push. */
-  'notification.telegramRequested': {
-    ownerUserId: UserId
-    text: string
-    sessionId?: SessionId
   }
   /** Settings were replaced via setSettings (previous → next). */
   'settings.changed': {
@@ -190,15 +149,6 @@ export interface EventMap {
   /** The hub-reachability flag flipped (spec §2.3) — the conversation and issue
    *  mirrors rebroadcast their stale overlays on this. */
   'upstream.staleChanged': { stale: boolean }
-  /**
-   * A client crash was stored (modules/logs/service.ts).
-   *
-   * Carries the serialized error AS IT ARRIVED and deliberately NOT
-   * `input.snapshot`: the snapshot is the client's whole log ring buffer, which
-   * is what makes the durable crash event useful to support and exactly what a
-   * subscriber that only needs the error has no business forwarding anywhere.
-   */
-  'client.crashed': { origin: LogOrigin; err: unknown; crashId?: string }
 }
 
 export type EventName = keyof EventMap

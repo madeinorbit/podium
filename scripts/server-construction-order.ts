@@ -4,7 +4,7 @@ import ts from 'typescript'
 import { isTestFile } from './architecture-manifest'
 
 const REPO = resolve(import.meta.dirname, '..')
-const ROOT = resolve(REPO, 'apps/server/src/relay.ts')
+const ROOT = resolve(REPO, 'apps/server/src/live/relay.ts')
 const OUTPUT = resolve(REPO, 'docs/architecture/server-construction-order.md')
 const SERVER_SRC = resolve(REPO, 'apps/server/src')
 
@@ -42,7 +42,7 @@ export interface CompositionSite {
 export const SITES: CompositionSite[] = [
   {
     id: 'relay-root',
-    file: 'apps/server/src/relay.ts',
+    file: 'apps/server/src/live/relay.ts',
     kind: 'constructor',
     container: 'SessionRegistry',
     banDeferredClosures: true,
@@ -52,14 +52,21 @@ export const SITES: CompositionSite[] = [
     id: 'start-server',
     file: 'apps/server/src/server.ts',
     kind: 'constructor',
-    container: 'startServer',
+    container: 'bootServer',
     note: 'Process boot. Its own comments call the order load-bearing ("Order matters between these two"), and nothing was checking it.',
+  },
+  {
+    id: 'api-services',
+    file: 'apps/server/src/api-services.ts',
+    kind: 'constructor',
+    container: 'composeApiServices',
+    note: "A workspace's api services, in every process (POD-8186, POD-8190): the data composition's services, built in dependency order on its ledger.",
   },
   {
     id: 'start-sync-process',
     file: 'apps/server/src/sync-process.ts',
     kind: 'constructor',
-    container: 'startSyncProcess',
+    container: 'bootSyncProcess',
     note: 'The Sync process assembles its read-only store, workspace admission, feed listener and heartbeat in startup order.',
   },
   {
@@ -226,7 +233,7 @@ function auditConstructorBody(
   const steps: AssemblyStep[] = declarations.map((declaration, index) => {
     const dependencies = new Set<string>()
     const deferredServiceClosures = new Set<string>()
-    const visit = (node: ts.Node): void => {
+    const visit = (node: ts.Node, deferred: boolean): void => {
       if (ts.isTypeNode(node)) return
       if (
         ts.isArrowFunction(node) &&
@@ -237,11 +244,17 @@ function auditConstructorBody(
         deferredServiceClosures.add(node.body.text)
       }
       if (ts.isIdentifier(node) && !isPropertyName(node) && positions.has(node.text)) {
-        dependencies.add(node.text)
+        // Where thunks are allowed, a LATER declaration read inside a closure or getter is
+        // late-bound on purpose (bootServer's `serverProcess.children` getter, whose
+        // InstallationChildren takes serverProcess): it runs after the whole body, so it
+        // is no wiring-time dependency. An earlier one is listed as before.
+        const later = (positions.get(node.text) ?? -1) > index
+        if (!(deferred && later && !banDeferredClosures)) dependencies.add(node.text)
       }
-      ts.forEachChild(node, visit)
+      const nowDeferred = deferred || isDeferringFunction(node)
+      ts.forEachChild(node, (child) => visit(child, nowDeferred))
     }
-    if (declaration.node.initializer) visit(declaration.node.initializer)
+    if (declaration.node.initializer) visit(declaration.node.initializer, false)
     dependencies.delete(declaration.name)
     const future = [...dependencies].filter(
       (dependency) => (positions.get(dependency) ?? -1) > index,

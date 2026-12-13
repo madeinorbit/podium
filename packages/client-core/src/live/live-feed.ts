@@ -4,10 +4,8 @@
  * It owns every subscription behind the store's readings and is the only
  * writer of its topic and connection fields. Screens never see it.
  *
- * - `account.quota:<me>` and `machine.condition:<id>` for every machine the
- *   replica holds a record of (POD-6644) are held for the runtime's whole life (ADR 7 Amendment 2 D18:
- *   "the runtime root simply subscribes to machine condition and quota for its
- *   lifetime").
+ * - `machine.condition:<id>` for every machine the replica holds a record of
+ *   is held for the runtime's whole life. Quota arrives on the synced access record.
  * - `machine.metrics:<id>` is held only while a reader watches that machine's
  *   metrics (the store's demand hook), so a daemon samples only then.
  * - `account.usage:<me>` is held only while a usage reader watches
@@ -15,6 +13,9 @@
  * - `session.condition:<id>` and `session.terminalState:<id>` are held only
  *   while a reader watches that session's reading (POD-6764), so the keys this
  *   connection holds follow what is on screen.
+ * - THE ACTIVITY FEED (POD-8049) is held while any reader watches any entry of
+ *   it: one subscription for every running session I may see, whatever is on
+ *   screen. In practice the sidebar holds it for the app's life.
  *
  * The connection condition is the connection service's and the outbox counts
  * the outbox service's (runtime-root/, POD-6681); all three write through the
@@ -30,9 +31,11 @@
 
 import type { RecordLiveTopicKind } from '@podium/model'
 import type { TopicKind, TopicPayload } from '@podium/protocol'
+import type { ActivityFeedListener } from '../socket-transport/activity-feed-subscription'
 import type { TopicListener, TopicState } from '../socket-transport/subscriptions'
 import { LiveFrameQueue, type LiveFrameScheduler } from './frame-queue'
 import {
+  type ActivityFeedFrame,
   knownReading,
   type LiveStore,
   type LiveTopicKind,
@@ -49,6 +52,8 @@ export interface LiveFeedHub {
     id: string,
     listener: TopicListener<TopicPayload<K>>,
   ): () => void
+  /** Hold the activity feed; answers the release. */
+  subscribeActivityFeed(listener: ActivityFeedListener): () => void
 }
 
 /** The machines whose condition the feed holds: the `machine` records the
@@ -63,7 +68,7 @@ export interface LiveFeedOptions {
   readonly hub: LiveFeedHub
   readonly machines: LiveFeedMachines
   readonly live: LiveStore
-  /** The signed-in account: `account.quota:<userId>`. */
+  /** The signed-in account: `account.usage:<userId>`. */
   readonly userId: string
   readonly now?: () => number
   /** The runtime root's frame queue, shared with the connection and outbox
@@ -77,11 +82,13 @@ export interface LiveFeedOptions {
 export function readingOfTopic<T>(state: TopicState<T>, now: number): Reading<T> {
   switch (state.status) {
     case 'value':
-      return knownReading(state.value, now)
+      // A saved reading's value carries its observation time (POD-8050); the disk cache keeps it.
+      return knownReading(state.value, now, state.at)
     case 'unknown':
-      return unknownReading(state.since, state.last)
+      // A saved reading the server answers last known lands here, with its time (POD-8050).
+      return unknownReading(state.since, state.last, state.lastAt)
     case 'closed':
-      return unknownReading(now, state.last)
+      return unknownReading(now, state.last, state.lastAt)
     case 'pending':
       return unknownReading(now)
   }
@@ -99,8 +106,10 @@ export class LiveFeed {
   /** All held record live parts, as `kind:id`. */
   private readonly readings = new Map<string, () => void>()
   private offs: Array<() => void> = []
-  private releaseQuota: (() => void) | undefined
   private releaseUsage: (() => void) | undefined
+  private releaseActivityFeed: (() => void) | undefined
+  /** The activity feed's frames since the last animation frame, applied in order then. */
+  private activityFeedFrames: ActivityFeedFrame[] = []
   private started = false
   private disposed = false
 
@@ -116,14 +125,12 @@ export class LiveFeed {
   start(): void {
     if (this.started || this.disposed) return
     this.started = true
-    this.releaseQuota = this.hub.subscribeTopic('account.quota', this.options.userId, {
-      onState: (state) => this.queueTopic('account.quota', this.options.userId, state),
-    })
     const machines = this.options.machines
     this.offs.push(machines.subscribe(() => this.followMachines(machines.ids())))
     this.followMachines(machines.ids())
     for (const { kind, id } of this.live.watchedRecords()) this.watchRecord(kind, id, true)
     if (this.live.usageWatched) this.watchUsage(true)
+    if (this.live.activityFeedWatched) this.watchActivityFeed(true)
   }
 
   /** Release every subscription. The readings stay until {@link dispose}. */
@@ -131,13 +138,16 @@ export class LiveFeed {
     if (!this.started) return
     this.started = false
     for (const off of this.offs.splice(0)) off()
-    this.releaseQuota?.()
-    this.releaseQuota = undefined
     this.machineIds.clear()
     for (const release of this.readings.values()) release()
     this.readings.clear()
     this.releaseUsage?.()
     this.releaseUsage = undefined
+    if (this.releaseActivityFeed) {
+      this.releaseActivityFeed()
+      this.releaseActivityFeed = undefined
+      this.queueActivityFeed({ kind: 'unknown' })
+    }
   }
 
   /** Sign-out. */
@@ -169,6 +179,27 @@ export class LiveFeed {
     if (!this.started || this.releaseUsage) return
     this.releaseUsage = this.hub.subscribeTopic('account.usage', id, {
       onState: (state) => this.queueTopic('account.usage', id, state),
+    })
+  }
+
+  /**
+   * The store's activity feed demand: a reader of any entry mounted, or the last one left.
+   * Released, every entry goes unknown, keeping its value as `last`.
+   */
+  watchActivityFeed(watched: boolean): void {
+    if (this.disposed) return
+    if (!watched) {
+      if (!this.releaseActivityFeed) return
+      this.releaseActivityFeed()
+      this.releaseActivityFeed = undefined
+      this.queueActivityFeed({ kind: 'unknown' })
+      return
+    }
+    if (!this.started || this.releaseActivityFeed) return
+    this.releaseActivityFeed = this.hub.subscribeActivityFeed({
+      onSnapshot: (entries) => this.queueActivityFeed({ kind: 'snapshot', entries }),
+      onUpdate: (changed, removed) => this.queueActivityFeed({ kind: 'update', changed, removed }),
+      onUnknown: () => this.queueActivityFeed({ kind: 'unknown' }),
     })
   }
 
@@ -210,6 +241,18 @@ export class LiveFeed {
   private queueTopic(kind: LiveTopicKind, id: string, state: TopicState<unknown>): void {
     const reading = readingOfTopic(state, this.now())
     this.queue(`${kind}:${id}`, () => this.live.applyTopic(kind, id, reading))
+  }
+
+  /** One store write per animation frame for every feed frame since the last (a snapshot resets). */
+  private queueActivityFeed(frame: ActivityFeedFrame): void {
+    if (this.disposed) return
+    if (frame.kind === 'snapshot') this.activityFeedFrames = [frame]
+    else this.activityFeedFrames.push(frame)
+    this.queue('activityFeed', () => {
+      const frames = this.activityFeedFrames
+      this.activityFeedFrames = []
+      if (frames.length > 0) this.live.applyActivityFeed(frames)
+    })
   }
 
   private queue(key: string, write: () => void): void {

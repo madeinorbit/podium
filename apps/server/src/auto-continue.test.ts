@@ -1,5 +1,5 @@
-import { asSessionId } from '@podium/model'
 import type { AgentRuntimeState } from '@podium/model'
+import { asSessionId } from '@podium/model'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { AutoContinueController, type AutoContinueDeps } from './auto-continue'
 
@@ -21,14 +21,19 @@ function harness(initial: { live?: boolean; state?: AgentRuntimeState; enabled?:
   let live = initial.live ?? true
   let state = initial.state
   let enabled = initial.enabled ?? true
+  const reads = { switch: 0 }
   const deps: AutoContinueDeps = {
-    isEnabled: async () => enabled,
+    isEnabled: async () => {
+      reads.switch += 1
+      return enabled
+    },
     sendContinue: (id) => sent.push(id),
     getSession: (id) => (id === sessionId ? { live, state } : undefined),
   }
   return {
     c: new AutoContinueController(deps),
     sent,
+    reads,
     sessionId,
     setState: (s: AgentRuntimeState | undefined) => {
       state = s
@@ -121,6 +126,23 @@ describe('AutoContinueController', () => {
     await h.c.onStateChange(h.sessionId, errored(false))
     expect(h.c.isActive(h.sessionId)).toBe(false)
     expect(h.sent).toEqual([])
+  })
+
+  it("reads the owner's switch only for a retryable error (POD-8659)", async () => {
+    // Every agent-state report reaches onStateChange: the switch is a database read, and a
+    // state that is not a retryable error needs none to stop the loop.
+    const h = harness({ state: errored() })
+    await h.c.onStateChange(h.sessionId, working())
+    await h.c.onStateChange(h.sessionId, errored(false))
+    expect(h.reads.switch).toBe(0)
+    await h.c.onStateChange(h.sessionId, errored())
+    expect(h.reads.switch).toBeGreaterThan(0)
+    expect(h.c.isActive(h.sessionId)).toBe(true)
+    const before = h.reads.switch
+    h.setState(working())
+    await h.c.onStateChange(h.sessionId, working())
+    expect(h.reads.switch).toBe(before)
+    expect(h.c.isActive(h.sessionId)).toBe(false)
   })
 
   it('never sends into a non-live session', async () => {

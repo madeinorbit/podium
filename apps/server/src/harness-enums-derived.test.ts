@@ -13,15 +13,10 @@ import {
   HANDOFF_HARNESS_KINDS,
   HarnessAgent,
 } from '@podium/model'
-import {
-  SHIPWRIGHT_EVAL_SUPPORTED_HARNESS,
-  SHIPWRIGHT_EVAL_UNSUPPORTED_HARNESS,
-} from '@podium/runtime'
 import { describe, expect, it } from 'vitest'
-import { harnessSupportsNoTools } from './harness-manifest'
 
 describe('POD-4539 derived harness enums — wire identity', () => {
-  it('keeps the full closed set byte-identical (machines/rpc harnessExec, shipwright find)', () => {
+  it('keeps the full closed set byte-identical (harness identities)', () => {
     expect([...HarnessAgent.options]).toEqual([
       'claude-code',
       'codex',
@@ -29,6 +24,7 @@ describe('POD-4539 derived harness enums — wire identity', () => {
       'opencode',
       'cursor',
       'pi',
+      'antigravity',
     ])
     expect([...BUILTIN_HARNESS_KINDS]).toEqual([...HarnessAgent.options])
   })
@@ -41,19 +37,13 @@ describe('POD-4539 derived harness enums — wire identity', () => {
       'opencode',
       'cursor',
       'pi',
+      'antigravity',
       'shell',
     ])
   })
 
-  it('keeps the two-member subsets byte-identical (cloud-runtime, machines/rpc handoffExport)', () => {
+  it('keeps the two-member subsets byte-identical (cloud-runtime, session handoff)', () => {
     expect([...CLOUD_HARNESS_KINDS]).toEqual(['claude-code', 'codex'])
     expect([...HANDOFF_HARNESS_KINDS]).toEqual(['claude-code', 'codex'])
-  })
-
-  it('keeps the shipwright eval harness policy on a no-tools / no-no-tools pair', () => {
-    expect(SHIPWRIGHT_EVAL_SUPPORTED_HARNESS).toBe('claude-code')
-    expect(SHIPWRIGHT_EVAL_UNSUPPORTED_HARNESS).toBe('grok')
-    expect(harnessSupportsNoTools(SHIPWRIGHT_EVAL_SUPPORTED_HARNESS)).toBe(true)
-    expect(harnessSupportsNoTools(SHIPWRIGHT_EVAL_UNSUPPORTED_HARNESS)).toBe(false)
   })
 })

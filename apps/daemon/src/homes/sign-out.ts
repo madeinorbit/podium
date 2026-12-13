@@ -8,10 +8,10 @@
  * the home and nowhere else; the harness's own directory is never a target
  * (the registry refuses `default` before this is reached).
  *
- * The server asks for it per removal (`homeRemoveRequest.signOut`) and keeps
- * that switch off until the scope of a vendor sign-out is measured: a sign-out
- * that also ended other logins of the same account would sign a person out of
- * a login Podium did not make.
+ * No removal runs it yet: a `home.remove` command (POD-8075) deletes the
+ * home's files only, until the scope of a vendor sign-out is measured: a
+ * sign-out that also ended other logins of the same account would sign a
+ * person out of a login Podium did not make.
  */
 
 import {
@@ -24,8 +24,8 @@ import {
   type ResolvedHarnessInventory,
   withHarnessHome,
 } from '@podium/harness'
-import { defaultRunChild } from '../buffered-harness'
 import type { DaemonContext } from '../control/context'
+import { defaultRunChild } from '../harness-child'
 import { resolveManagementCredentialHome } from '../harness-management'
 import type { HarnessHome } from './registry'
 

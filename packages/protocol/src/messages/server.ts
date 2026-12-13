@@ -1,6 +1,11 @@
 import { SessionIdField } from '@podium/model'
 import { z } from 'zod'
 import {
+  ActivityFeedClosedMessage,
+  ActivityFeedSnapshotMessage,
+  ActivityFeedUpdateMessage,
+} from '../planes/activity-feed'
+import {
   PresenceRoomClosedMessage,
   PresenceRoomDeltaMessage,
   PresenceRoomStateMessage,
@@ -18,7 +23,6 @@ import {
   FeedResumeMessage,
   FeedResyncRequiredMessage,
 } from './feed'
-import { HeadlessActivityMessage } from './headless'
 import { AttentionEventMessage, HostMetricsChangedMessage } from './host'
 import { SetLogLevelMessage } from './logs'
 import { ServerRelocationMessage } from './server-transfer'
@@ -29,6 +33,7 @@ import {
   GeometryMessage,
   OutputFrameMessage,
   PongMessage,
+  RateLimitedMessage,
   TerminalOutcomeMessage,
   WelcomeMessage,
 } from './terminal'
@@ -50,7 +55,6 @@ export const SessionDraftChangedMessage = z.object({
 export type SessionDraftChangedMessage = z.infer<typeof SessionDraftChangedMessage>
 
 export const ServerMessage = z.discriminatedUnion('type', [
-  HeadlessActivityMessage,
   WelcomeMessage,
   AttachedMessage,
   TerminalOutcomeMessage,
@@ -61,6 +65,7 @@ export const ServerMessage = z.discriminatedUnion('type', [
   SessionDraftChangedMessage,
   HostMetricsChangedMessage,
   PongMessage,
+  RateLimitedMessage,
   AttentionEventMessage,
   TranscriptDeltaMessage,
   TurnPreviewMessage,
@@ -79,5 +84,8 @@ export const ServerMessage = z.discriminatedUnion('type', [
   TopicUpdateMessage,
   TopicEventMessage,
   TopicClosedMessage,
+  ActivityFeedSnapshotMessage,
+  ActivityFeedUpdateMessage,
+  ActivityFeedClosedMessage,
 ])
 export type ServerMessage = z.infer<typeof ServerMessage>

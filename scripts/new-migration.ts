@@ -23,6 +23,15 @@
  *
  * Finally it regenerates the bundled manifests the runtime appliers read.
  *
+ * THE SCHEMA WINDOW (POD-8484; docs/agents/server-data.md, "The schema window"). The build
+ * before yours must still run on the database after your migration (a rolling deploy, a
+ * rollback). Additive changes need nothing more. A contract step (a drop, a rename, a rebuild)
+ * ships a release after the code that stopped using what it removes: that earlier release raises
+ * `SCHEMA_LEVEL` (apps/server/src/migrations/schema-window.ts), and the migration carries the
+ * line `-- podium:contract` and `schemaFloorRaise(<that level>)`'s statement, in both chains. A
+ * data migration on an existing table is a contract step, or it schedules a backfill job and
+ * carries `-- podium:backfill-job`. `bun run audit:expand-only` checks all of it.
+ *
  * Why drizzle and not MAX+1: Podium runs many agents on parallel branches by
  * design. drizzle-kit names each folder with a UTC-timestamp prefix (collision-
  * free — the same reason #485 switched away from sequential numbers), and its
@@ -52,6 +61,7 @@ import { spawnSync } from 'node:child_process'
 import { readdirSync, renameSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import { PG_BASELINE_FROZEN } from '../apps/server/src/migrations/pg/chain'
+import { BACKFILL_JOB_MARK, CONTRACT_MARK } from '../apps/server/src/migrations/schema-window'
 
 const REPO = join(import.meta.dir, '..')
 const DRIZZLE_KIT = join(REPO, 'node_modules', '.bin', 'drizzle-kit')
@@ -158,6 +168,17 @@ run('bun', ['run', 'scripts/build-drizzle-manifest.ts'])
 
 console.log(`\nAuthored migration '${name}'.`)
 console.log(`Review the generated SQL under apps/server/src/migrations/drizzle/`)
-console.log(`and apps/server/src/migrations/pg/drizzle/, then:`)
+console.log(`and apps/server/src/migrations/pg/drizzle/. The build before this one must still`)
+console.log(`run on the migrated database (a rolling deploy, a rollback):`)
+console.log(`  - additive only (new tables, columns with defaults, indexes) needs nothing more;`)
+console.log(`  - a drop, rename or rebuild is a CONTRACT step: it ships a release after the code`)
+console.log(`    that stopped using what it removes (that release raised SCHEMA_LEVEL in`)
+console.log(`    apps/server/src/migrations/schema-window.ts). Put the line \`${CONTRACT_MARK}\``)
+console.log(`    and the statement schemaFloorRaise(<that level>) writes in BOTH chains' SQL;`)
+console.log(`  - an INSERT/UPDATE/DELETE on an existing table is a contract step, or it moves to a`)
+console.log(`    job: the migration only schedules the job (INSERT INTO jobs) and carries`)
+console.log(`    \`${BACKFILL_JOB_MARK}\`. See docs/agents/server-data.md, "The schema window".`)
+console.log(`Then:`)
+console.log(`  - \`bun run audit:expand-only\` (the window's rules and the expand-only gate),`)
 console.log(`  - \`bun run migration:check\` to confirm no cross-branch conflict, and`)
 console.log(`  - \`bun run typecheck\` before committing.`)

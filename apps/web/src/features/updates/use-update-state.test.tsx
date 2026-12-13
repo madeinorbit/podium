@@ -29,7 +29,6 @@ const mocks = vi.hoisted(() => ({
   active: vi.fn(),
   history: vi.fn(),
   fleet: vi.fn(),
-  converge: vi.fn(),
   start: vi.fn(),
   retry: vi.fn(),
   cancel: vi.fn(),
@@ -182,7 +181,6 @@ function setupTransport(
     },
     updates: {
       fleet: { query: mocks.fleet },
-      converge: { mutate: mocks.converge },
       start: { mutate: mocks.start },
       retry: { mutate: mocks.retry },
       checkNow: { mutate: mocks.checkNow },
@@ -1183,7 +1181,6 @@ describe('update mutation observations', () => {
     'id-only',
     'unparseable',
     'cut',
-    'legacy',
   ] as const)('keeps %s disabled through failed reads and recovers', async (mode) => {
     setupTransport()
     mocks.active.mockResolvedValue(null)
@@ -1193,10 +1190,7 @@ describe('update mutation observations', () => {
     vi.useFakeTimers()
     mocks.active.mockRejectedValue(new ServerUnavailableError())
     if (mode === 'cut') mocks.start.mockRejectedValue(new ServerUnavailableError())
-    else if (mode === 'legacy') {
-      mocks.start.mockRejectedValue(notFound('updates.start'))
-      mocks.converge.mockResolvedValue({})
-    } else
+    else
       mocks.start.mockResolvedValue({
         operationId: running.id,
         operation: mode === 'unparseable' ? { nonsense: true } : undefined,
@@ -1342,7 +1336,6 @@ describe('useUpdateState — dispatching actions', () => {
 
     await results.at(-1)?.run('start')
     expect(mocks.start).toHaveBeenCalledTimes(1)
-    expect(mocks.converge).not.toHaveBeenCalled()
   })
 
   it('lets an update-owned restart advance through operation progress without an action error', async () => {
@@ -1367,22 +1360,21 @@ describe('useUpdateState — dispatching actions', () => {
   })
 
   /**
-   * A server older than the operation verbs is a REAL case, not scaffolding:
-   * the bundle is swapped during the very update it is driving (P8).
+   * NO FALLBACK (POD-8127): every released server has `updates.start`, so a server that does
+   * not know it answers an ordinary failure, and nothing else is called.
    */
-  it('falls back to converge when the server has never heard of updates.start', async () => {
+  it('surfaces a missing updates.start as a failure', async () => {
     setupTransport()
     mocks.active.mockResolvedValue(null)
     mocks.start.mockRejectedValue(notFound('updates.start'))
-    mocks.converge.mockResolvedValue({ fleet: { total: 1, behind: 0, converging: 1, failed: 0 } })
     const results: UpdateStateResult[] = []
 
     render(<Probe onResult={(result) => results.push(result)} />)
     await waitFor(() => expect(results.at(-1)?.view.state).toBe('offer'))
 
     await results.at(-1)?.run('start')
-    expect(mocks.converge).toHaveBeenCalledTimes(1)
-    expect(results.at(-1)?.view.state).toBe('offer')
+    await waitFor(() => expect(results.at(-1)?.view.state).toBe('failed'))
+    expect(mocks.retry).not.toHaveBeenCalled()
   })
 
   /**

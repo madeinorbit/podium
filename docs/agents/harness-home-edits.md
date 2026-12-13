@@ -50,13 +50,13 @@ Two callers use the hook, and both are uninstalling Podium from the machine:
   It refuses, with no override, while the desktop app runs the instance
   (`<state>/desktop-supervised`, kept by the run registry): the person
   uninstalls the app instead.
-- The machine menu's "Uninstall Podium" (`machines.uninstall`, a
-  `machine.uninstall` effect record) sends `machineUninstallRequest` to the
-  daemon (`apps/daemon/src/control/uninstall.ts`). The daemon runs the hook,
-  answers with the outcomes, and starts `podium uninstall --yes` outside its own
-  service; the server then revokes the machine. It is refused for the machine
-  that runs the server, a desktop-supervised daemon, and a daemon that does not
-  offer `machine.uninstall.v1`.
+- The machine menu's "Uninstall Podium" (`machines.uninstall`, an adapter over
+  the machine command `machine.uninstall`) is stored and handed to the daemon
+  when it is connected (`apps/daemon/src/machine-commands/uninstall.ts`). The
+  daemon runs the hook, schedules `podium uninstall --yes` outside its own
+  service, and reports the outcomes; once the command succeeded, a background
+  job revokes the machine. It is refused for the machine that runs the server;
+  a desktop-supervised daemon and a server-mode instance answer it as failed.
 
 Ordinary daemon shutdown, restart, managed-binary removal, repository removal
 and the Settings "Remove machine" revoke must never call this hook. The install-request

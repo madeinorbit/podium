@@ -3,25 +3,25 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { firstAdminMemberId } from '@podium/model'
 import type { AgentObservation } from '@podium/protocol'
-import type { DaemonMessage } from '@podium/protocol/daemon'
-import { describe, expect, it } from 'vitest'
+import { type DaemonMessage, SessionAnswerCommandBody } from '@podium/protocol/daemon'
+import { describe, expect, it, vi } from 'vitest'
 import { createAgentStateOwner } from '../../../daemon/src/agent-state/owner'
-import type { DaemonContext } from '../../../daemon/src/control/context'
 import { openAgentStateStore } from '../../../daemon/src/db'
 import { closeTestReportStore, testReportStore } from '../../../daemon/src/fixtures/report-store'
 import { createFrameSink } from '../../../daemon/src/frame-sink'
-import { runtimeHandlers } from '../../../daemon/src/runtime/handlers'
+import { sessionAnswerCommand } from '../../../daemon/src/runtime/answer-command'
 import { createTerminalRuntime, type TerminalHostPorts } from '../../../daemon/src/runtime/host'
 import { terminalProfileFor } from '../../../daemon/src/runtime/registry'
 import { driverSlotsOver } from '../../../daemon/src/session/driver-slots.js'
 import { SessionRegistry as DaemonSessionRegistry } from '../../../daemon/src/session/registry.js'
 import { userCommandPrincipal } from '../command-principal'
+import { SessionRegistry } from '../live/relay'
+import { sessionCommandCtx } from '../live/session-command-ctx'
 import { deliverAnswerToSession } from '../modules/interactions/answer-delivery'
-import { sessionCommandCtx } from '../modules/sessions/command-ctx'
 import { dispatchSessionCommand } from '../modules/sessions/command-plane'
 import { inboxPrincipalFromCommand } from '../modules/sessions/inbox'
-import { SessionRegistry } from '../relay'
 import { SELF_HOSTED_WORKSPACE_ID } from '../self-hosted-workspace'
+import { attachCommandDaemon } from '../test-support/host-daemon'
 import { reportToServer } from '../test-support/machine-reports'
 import { messageTestWriter } from '../test-support/message-writer'
 import { openTestStore } from '../test-support/open-test-store'
@@ -47,9 +47,12 @@ describe('production terminal answer identity', () => {
         read: (sessionId) => states.read(sessionId),
         write: (sessionId, state, replayed) => {
           const body = states.write(sessionId, state, replayed)
-          ingress = ingress.then(async () => {
-            await reportToServer(registry, store.hostMachine!.id, 'sessionAgentState', body)
-          })
+          // A state that only observed the same thing again is stored, not reported (POD-8033).
+          if (body) {
+            ingress = ingress.then(async () => {
+              await reportToServer(registry, store.hostMachine!.id, 'sessionAgentState', body)
+            })
+          }
           return body
         },
       },
@@ -85,7 +88,7 @@ describe('production terminal answer identity', () => {
       undefined,
       driverSlotsOver(new DaemonSessionRegistry()),
     )
-    const daemon = { agentRuntime: runtime, send } as unknown as DaemonContext
+    let answering = Promise.resolve()
     try {
       await store.machines.upsertMachine({
         id: store.hostMachine!.id,
@@ -95,10 +98,34 @@ describe('production terminal answer identity', () => {
         ownerUserId: firstAdminMemberId(),
         assignment: { server: true, agentExecution: true },
       })
-      await registry.gateway.attachDaemon(store.hostMachine!.id, (msg) => {
-        if (msg.type === 'runtimeAnswerRequest') runtimeHandlers.runtimeAnswerRequest(daemon, msg)
+      // The daemon's `session.answer` kind (POD-8064) over this runtime: each answer the server
+      // orders is run by the driver and its result reported, in order.
+      const answerKind = sessionAnswerCommand({ handle: (id) => runtime.handleFor(id) })
+      /** The answer's command ended and its end wrote the question row. */
+      const answerEnded = async (rowId: string) => {
+        await vi.waitFor(async () => {
+          await answering
+          expect((await store.interactions.get(rowId))?.deliveredVia).not.toBe('ordered')
+        })
+        await ingress
+      }
+      await attachCommandDaemon(registry, store.hostMachine!.id, (msg) => {
+        if (msg.type !== 'machineCommand' || msg.kind !== 'session.answer') return
+        answering = answering.then(async () => {
+          const outcome = await answerKind.run(SessionAnswerCommandBody.parse(msg.body), {
+            commandId: msg.id,
+            partition: msg.partition,
+            signal: new AbortController().signal,
+            repeated: false,
+          } as never)
+          await reportToServer(registry, store.hostMachine!.id, 'machineCommandResult', {
+            epoch: msg.epoch,
+            id: msg.id,
+            ...outcome,
+          } as never)
+        })
       })
-      const { sessionId } = await registry.modules.sessions.createSession({
+      const { sessionId } = await registry.live.sessions.createSession({
         agentKind: 'claude-code',
         cwd: '/project',
       })
@@ -159,11 +186,11 @@ describe('production terminal answer identity', () => {
       const observe = async (id: string) => {
         runtime.observe({ type: 'terminalObservation', observation: observation(id) })
         await ingress
-        await registry.modules.sessions.runtimeEventGate.replayBoardProjection()
+        await registry.live.sessions.runtimeEventGate.replayBoardProjection()
       }
       await observe('first')
       const first = (await handle.interactions())[0]!
-      const open = await registry.modules.interactions.listOpen(sessionId)
+      const open = await registry.services.interactions.listOpen(sessionId)
       expect(open).toHaveLength(1)
       expect(open[0]).toMatchObject({
         id: first.id,
@@ -175,24 +202,25 @@ describe('production terminal answer identity', () => {
           f.type === 'runtimeEvent' && f.event.t === 'interaction' && f.event.ev.ev === 'asked',
       )!
       await registry.gateway.routeDaemonFrame(store.hostMachine!.id, askFrame)
-      expect(await registry.modules.interactions.listOpen(sessionId)).toHaveLength(1)
+      expect(await registry.services.interactions.listOpen(sessionId)).toHaveLength(1)
       const principal = userCommandPrincipal(
         SELF_HOSTED_WORKSPACE_ID,
         firstAdminMemberId(),
         'admin',
       )
-      const ctx = await sessionCommandCtx(registry.modules, principal.capability)
+      const ctx = await sessionCommandCtx(registry, principal.capability)
       expect(
         await dispatchSessionCommand(ctx, 'answerAskUserQuestion', {
           sessionId,
           interactionId: first.id,
           choices: [{ optionIndices: [1], previewLayout: true }],
         }),
-      ).toEqual({ ok: true })
+      ).toMatchObject({ ok: true })
+      await answerEnded(first.id)
       await ingress
       expect(writes).toEqual(['1', '\r'])
-      expect(await registry.modules.interactions.listOpen(sessionId)).toEqual([])
-      const settled = (await registry.modules.interactions.listForSession(sessionId)).find(
+      expect(await registry.services.interactions.listOpen(sessionId)).toEqual([])
+      const settled = (await registry.services.interactions.listForSession(sessionId)).find(
         (row) => row.id === first.id,
       )
       expect(settled).toMatchObject({
@@ -214,7 +242,7 @@ describe('production terminal answer identity', () => {
       await observe('second')
       const second = (await handle.interactions())[0]!
       await observe('third')
-      expect(await registry.modules.interactions.listOpen(sessionId)).toHaveLength(1)
+      expect(await registry.services.interactions.listOpen(sessionId)).toHaveLength(1)
       expect(
         await dispatchSessionCommand(ctx, 'answerAskUserQuestion', {
           sessionId,
@@ -232,12 +260,12 @@ describe('production terminal answer identity', () => {
 
       const result = await deliverAnswerToSession(
         {
-          getSession: (id) => registry.modules.sessions.sessionById(id),
-          sessions: registry.modules.sessions,
-          messages: registry.modules.messages,
+          getSession: (id) => registry.live.sessions.sessionById(id),
+          sessions: registry.live.sessions,
+          messages: registry.services.messages,
           writer: messageTestWriter(),
-          rpc: {
-            readTranscript: async () => {
+          transcripts: {
+            read: async () => {
               throw new Error('must read the authoritative row')
             },
           },
@@ -245,7 +273,12 @@ describe('production terminal answer identity', () => {
         { sessionId, answer: 'Two', principal: inboxPrincipalFromCommand(principal) },
       )
       expect(result).toMatchObject({ ok: true, via: 'menu' })
-      expect(writes).toEqual(['1', '\r', '2', '\r'])
+      // Ordered (POD-8064): the driver presses it when its command runs.
+      await vi.waitFor(async () => {
+        await answering
+        expect(writes).toEqual(['1', '\r', '2', '\r'])
+      })
+      await ingress
       host.readHistory = async () => ({
         items: [
           {
@@ -272,13 +305,13 @@ describe('production terminal answer identity', () => {
       runtime.observe({ type: 'terminalObservation', observation: enrichedObservation })
       await Promise.resolve()
       await ingress
-      await registry.modules.sessions.runtimeEventGate.replayBoardProjection()
+      await registry.live.sessions.runtimeEventGate.replayBoardProjection()
       const enriched = (await handle.interactions())[0]!
       expect(enriched).toMatchObject({
         kind: 'question',
         payload: { questions: [{ multiSelect: true }] },
       })
-      expect(await registry.modules.interactions.listOpen(sessionId)).toMatchObject([
+      expect(await registry.services.interactions.listOpen(sessionId)).toMatchObject([
         { id: enriched.id, payload: enriched.payload },
       ])
       expect(
@@ -287,7 +320,8 @@ describe('production terminal answer identity', () => {
           interactionId: enriched.id,
           choices: [{ optionIndices: [1, 2], multiSelect: true }],
         }),
-      ).toEqual({ ok: true })
+      ).toMatchObject({ ok: true })
+      await answerEnded(enriched.id)
       expect(writes.slice(-4)).toEqual(['1', '2', '\t', '\r'])
       await observe('skip')
       const skipped = (await handle.interactions())[0]!
@@ -297,7 +331,8 @@ describe('production terminal answer identity', () => {
           interactionId: skipped.id,
           skip: true,
         }),
-      ).toEqual({ ok: true })
+      ).toMatchObject({ ok: true })
+      await answerEnded(skipped.id)
       expect(writes.at(-1)).toBe('\x1b')
       // The older matching transcript is multi-select; it must not overwrite
       // a replacement menu whose current observation says preview layout.
@@ -309,9 +344,11 @@ describe('production terminal answer identity', () => {
           interactionId: notes.id,
           choices: [{ freeText: 'Custom note', otherIndex: 3, previewLayout: true }],
         }),
-      ).toEqual({ ok: true })
+      ).toMatchObject({ ok: true })
+      await answerEnded(notes.id)
       expect(writes.slice(-3)).toEqual(['n', 'Custom note', '\r'])
     } finally {
+      await answering
       runtime.dispose()
       await ingress
       await registry.dispose()

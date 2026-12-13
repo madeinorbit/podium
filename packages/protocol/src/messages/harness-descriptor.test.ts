@@ -1,7 +1,6 @@
-import { asMachineId } from '@podium/model'
 import { describe, expect, it } from 'vitest'
-import { encodeDaemonMessage as encode, parseDaemonMessage } from '../daemon'
-import { HarnessDescriptorWire } from './inventory'
+import { MACHINE_REPORT_KINDS } from '../daemon'
+import { HarnessDescriptorWire, MachineHarnessDescriptorsReport } from './inventory'
 
 /**
  * Wire descriptor versioning (POD-4475): the schema widens the parser first,
@@ -59,7 +58,11 @@ describe('harness descriptor wire (POD-4475)', () => {
   })
 
   it('ignores an extra field from a newer daemon', () => {
-    const parsed = HarnessDescriptorWire.parse({ ...descriptor, futureFlag: true, nested: { x: 1 } })
+    const parsed = HarnessDescriptorWire.parse({
+      ...descriptor,
+      futureFlag: true,
+      nested: { x: 1 },
+    })
     expect('futureFlag' in parsed).toBe(false)
     expect('nested' in parsed).toBe(false)
     expect(parsed.label).toBe('Future CLI')
@@ -69,7 +72,14 @@ describe('harness descriptor wire (POD-4475)', () => {
 
   it('renders when every optional field is missing', () => {
     // Cast to an open record: the point is that these keys MAY be absent.
-    const { brand: _b, login: _l, defaults: _d, available: _a, sections: _s, ...minimal } = {
+    const {
+      brand: _b,
+      login: _l,
+      defaults: _d,
+      available: _a,
+      sections: _s,
+      ...minimal
+    } = {
       ...descriptor,
     } as Record<string, unknown>
     void _b
@@ -90,20 +100,11 @@ describe('harness descriptor wire (POD-4475)', () => {
     expect(parsed.label).toBe('Future CLI')
   })
 
-  it('round-trips descriptors inside inventoryReport', () => {
-    const inventory = {
-      os: 'linux' as const,
-      arch: 'x64' as const,
-      agents: [],
-      tools: [],
-    }
-    const msg = {
-      type: 'inventoryReport' as const,
-      machineId: asMachineId('m1'),
-      inventory,
-      descriptors: [{ ...descriptor, accepts: [] }],
-    }
-    expect(parseDaemonMessage(encode(msg))).toEqual(msg)
+  it('round-trips descriptors inside the machineHarnessDescriptors report', () => {
+    const report = { descriptors: [{ ...descriptor, accepts: [] }] }
+    expect(
+      MACHINE_REPORT_KINDS.machineHarnessDescriptors.body.parse(JSON.parse(JSON.stringify(report))),
+    ).toEqual(report)
   })
 
   it('an older daemon frame without provider parses and falls back to kind', () => {
@@ -120,25 +121,11 @@ describe('harness descriptor wire (POD-4475)', () => {
     expect(parsed.provider ?? parsed.kind).toBe('future-cli')
   })
 
-  it('an older daemon inventoryReport without provider parses end to end', () => {
+  it('a report naming a descriptor without provider parses end to end', () => {
     const { provider: _p, ...older } = descriptor
     void _p
-    const msg = {
-      type: 'inventoryReport' as const,
-      machineId: asMachineId('m1'),
-      inventory: { os: 'linux' as const, arch: 'x64' as const, agents: [], tools: [] },
-      descriptors: [older],
-    }
-    const parsed = parseDaemonMessage(encode(msg as never))
-    expect(parsed.type).toBe('inventoryReport')
-  })
-  it('an older daemon that sends no descriptors still parses', () => {
-    const msg = {
-      type: 'inventoryReport' as const,
-      machineId: asMachineId('m1'),
-      inventory: { os: 'linux' as const, arch: 'x64' as const, agents: [], tools: [] },
-    }
-    expect(parseDaemonMessage(encode(msg))).toEqual(msg)
+    const parsed = MachineHarnessDescriptorsReport.parse({ descriptors: [older] })
+    expect(parsed.descriptors[0]?.kind).toBe('future-cli')
   })
 
   it('parses the headed panel intent and tolerates a missing or newer spelling', () => {

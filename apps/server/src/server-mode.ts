@@ -23,6 +23,7 @@ export const SERVER_MODES: readonly ServerMode[] = ['self-hosted', 'hosted']
 /** What a server may do, given its mode and whether it has a machine of its own. */
 export interface ServerCapabilities {
   readonly mode: ServerMode
+  readonly noticeEmail?: true
   /**
    * The server belongs to a fleet machine of its own (POD-7225). A hosted
    * server never has one; a self-hosted server has one unless its root says
@@ -63,6 +64,19 @@ export interface ServerCapabilities {
   /** Publishing development releases from this server's source checkout. */
   readonly devUpdateFeed: boolean
   /**
+   * Server updates and their rollout to the fleet: the update panel's fleet, a check for a new
+   * version and the fleet's channel (POD-8160, operator option c; POD-8408). They run only on a
+   * self-hosted server; a hosted installation is updated by its deployment and refuses them with
+   * `SELF_HOSTED_ONLY_MESSAGE`.
+   */
+  readonly serverUpdates: boolean
+  /** Replacing or restarting this process's own installation. */
+  readonly selfUpdate: boolean
+  /** Reading, minting and advertising an installation update signing key. */
+  readonly instanceSigningKey: boolean
+  /** Moving server authority and recovering from its portable transfer journal. */
+  readonly serverTransfer: boolean
+  /**
    * The installation holds exactly one workspace, so the installation's id can
    * name that workspace to devices (identity/replica-boundary.ts). A hosted
    * installation holds many, and only the request's bound workspace names one.
@@ -75,13 +89,18 @@ export interface ServerCapabilities {
  * without a machine of its own; hosted implies it.
  */
 export function serverCapabilities(
-  input: { mode?: ServerMode | undefined; hostMachine?: false | undefined } = {},
+  input: {
+    noticeEmail?: boolean
+    mode?: ServerMode | undefined
+    hostMachine?: false | undefined
+  } = {},
 ): ServerCapabilities {
   const mode = input.mode ?? 'self-hosted'
   if (!SERVER_MODES.includes(mode)) throw new Error(`unknown server mode '${String(mode)}'`)
   if (mode === 'hosted') {
     return {
       mode,
+      ...(input.noticeEmail ? { noticeEmail: true as const } : {}),
       hostMachine: false,
       sameMachineTrust: false,
       controlSocket: false,
@@ -91,6 +110,10 @@ export function serverCapabilities(
       setupRoutes: false,
       hostSetup: false,
       devUpdateFeed: false,
+      serverUpdates: false,
+      selfUpdate: false,
+      instanceSigningKey: false,
+      serverTransfer: false,
       installationNamesWorkspace: false,
     }
   }
@@ -106,6 +129,10 @@ export function serverCapabilities(
     setupRoutes: true,
     hostSetup: true,
     devUpdateFeed: hostMachine,
+    serverUpdates: true,
+    selfUpdate: true,
+    instanceSigningKey: true,
+    serverTransfer: true,
     installationNamesWorkspace: true,
   }
 }
@@ -136,4 +163,31 @@ export class HostedModeRefusal extends TRPCError {
     this.name = 'HostedModeRefusal'
     this.feature = feature
   }
+}
+
+/**
+ * A HOSTED PROCESS THAT LOADS WORKSPACES NEEDS ITS IDENTITY SEAM (POD-8454). Without
+ * `workspaces.identity`, each workspace it loads would build the self-hosted identity core on
+ * its own database and mint a sign-in signing secret of its own: hosted keeps sign-in in the
+ * shared identity core. Such a start is refused, unless a test asks for it explicitly with
+ * `identityWithoutSeamForTests`, itself refused outside `NODE_ENV=test`.
+ */
+export function assertHostedIdentitySeam(input: {
+  hosted: boolean
+  /** The process loads workspace compositions (api, machine or Sync). */
+  composes: boolean
+  seam: boolean
+  withoutSeamForTests: true | undefined
+}): void {
+  if (input.withoutSeamForTests !== undefined && process.env.NODE_ENV !== 'test') {
+    throw new Error(
+      'identityWithoutSeamForTests is for tests only: it is refused outside NODE_ENV=test',
+    )
+  }
+  if (!input.hosted || !input.composes || input.seam || input.withoutSeamForTests) return
+  throw new Error(
+    'a hosted server needs its identity seam (start option workspaces.identity) and has none: ' +
+      'refusing to start, since without it each workspace would build a self-hosted identity ' +
+      'core and mint its own sign-in secret',
+  )
 }

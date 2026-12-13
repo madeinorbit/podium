@@ -61,7 +61,7 @@ async function world(enrolled = true) {
     },
     'unused',
   )
-  const pairing = new PairingManager({ installationId: 'installation-a' })
+  const pairing = new PairingManager({ store, installationId: 'installation-a' })
   const machines = new MachinesService({
     instanceId: 'test',
     installationId: 'installation-a',
@@ -193,7 +193,7 @@ describe('machine nonce authentication', () => {
 describe('keypair enrollment', () => {
   it('records and acknowledges only the public key, then authenticates by nonce', async () => {
     const { machines, acceptor, store } = await world(false)
-    const code = machines.mintPairingCode({ ownerUserId: member })
+    const code = await machines.mintPairingCode({ ownerUserId: member })
     const result = await prepareDaemonFrame(
       acceptor(),
       hello({ kind: 'pairCode', code, publicKey }),
@@ -215,7 +215,7 @@ describe('keypair enrollment', () => {
   })
   it('rechecks member eligibility when redeeming a previously valid code', async () => {
     const { machines, acceptor, store } = await world(false)
-    const code = machines.mintPairingCode({ ownerUserId: member })
+    const code = await machines.mintPairingCode({ ownerUserId: member })
     await memberFacts(store).disable(member, new Date().toISOString())
     expect(
       (await prepareDaemonFrame(acceptor(), hello({ kind: 'pairCode', code, publicKey }))).outcome
@@ -225,12 +225,12 @@ describe('keypair enrollment', () => {
   })
   it('refuses a code with the wrong installation and a missing public key', async () => {
     const { pairing, acceptor, store } = await world(false)
-    const code = pairing.mint({ ownerUserId: member })
+    const code = await pairing.mint({ ownerUserId: member })
     expect(
       (await prepareDaemonFrame(acceptor(), hello({ kind: 'pairCode', code }))).outcome.kind,
     ).toBe('rejected')
     expect(await store.machines.getMachine(machineId)).toBeUndefined()
-    const foreign = new PairingManager({ installationId: 'installation-b' })
+    const foreign = new PairingManager({ store, installationId: 'installation-b' })
     const machines = new MachinesService({
       instanceId: 'test',
       installationId: 'installation-a',
@@ -238,7 +238,7 @@ describe('keypair enrollment', () => {
       hostMachine: { id: store.hostMachine!.id },
       pairing: foreign,
     })
-    const foreignCode = machines.mintPairingCode({ ownerUserId: member })
+    const foreignCode = await machines.mintPairingCode({ ownerUserId: member })
     expect(
       (
         await prepareDaemonFrame(

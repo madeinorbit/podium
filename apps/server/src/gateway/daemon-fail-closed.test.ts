@@ -12,11 +12,11 @@
  * instrument can say YES: a good hello on the same fixture must attach and route.
  */
 
-import { firstAdminMemberId, asUserId, asSessionId } from '@podium/model'
 import { createHash } from 'node:crypto'
+import { asSessionId, asUserId, firstAdminMemberId } from '@podium/model'
 import { describe, expect, it, vi } from 'vitest'
-import { SessionRegistry } from '../relay'
-import { wireDaemonSocket } from './daemon-socket'
+import { wireDaemonSocket } from '../live/gateway/daemon-socket'
+import { SessionRegistry } from '../live/relay'
 import { openTestStore } from '../test-support/open-test-store'
 
 const sha256 = (s: string): string => createHash('sha256').update(s).digest('hex')
@@ -80,7 +80,10 @@ describe('the instrument', () => {
     // Without this, every refusal below could be a socket that routes nothing at
     // all — a refusal-only suite that would pass against a broken wiring.
     const h = await harness([{ id: 'm1', token: 'tok' }])
-    await h.ws.emit('message', frame({ type: 'hello', machineId: 'm1', token: 'tok', hostname: 'm1' }))
+    await h.ws.emit(
+      'message',
+      frame({ type: 'hello', machineId: 'm1', token: 'tok', hostname: 'm1' }),
+    )
     expect(h.attach).toHaveBeenCalledTimes(1)
     await h.ws.emit('message', frame(A_ROUTABLE_FRAME))
     expect(h.route).toHaveBeenCalledTimes(1)
@@ -110,7 +113,10 @@ describe('a daemon that cannot prove who it is', () => {
       tokenHash: sha256('rotated'),
       ownerUserId: firstAdminMemberId(),
     })
-    await h.ws.emit('message', frame({ type: 'hello', machineId: 'm1', token: 'old', hostname: 'm1' }))
+    await h.ws.emit(
+      'message',
+      frame({ type: 'hello', machineId: 'm1', token: 'old', hostname: 'm1' }),
+    )
     expect(h.attach).not.toHaveBeenCalled()
     expect(h.ws.sent.some((s) => s.includes('helloRejected'))).toBe(true)
   })
@@ -120,17 +126,26 @@ describe('a daemon that cannot prove who it is', () => {
       { id: 'm1', token: 'tok1' },
       { id: 'm2', token: 'tok2' },
     ])
-    await h.ws.emit('message', frame({ type: 'hello', machineId: 'm2', token: 'tok1', hostname: 'm2' }))
+    await h.ws.emit(
+      'message',
+      frame({ type: 'hello', machineId: 'm2', token: 'tok1', hostname: 'm2' }),
+    )
     expect(h.attach).not.toHaveBeenCalled()
   })
 
   it('keeps a REJECTED socket rejected: later frames reach no feature port', async () => {
     const h = await harness([{ id: 'm1', token: 'tok' }])
-    await h.ws.emit('message', frame({ type: 'hello', machineId: 'm1', token: 'wrong', hostname: 'm1' }))
+    await h.ws.emit(
+      'message',
+      frame({ type: 'hello', machineId: 'm1', token: 'wrong', hostname: 'm1' }),
+    )
     expect(h.attach).not.toHaveBeenCalled()
     // A retry with the CORRECT token on the same socket must not succeed — a
     // socket that can retry into a usable connection is an oracle for guessing.
-    await h.ws.emit('message', frame({ type: 'hello', machineId: 'm1', token: 'tok', hostname: 'm1' }))
+    await h.ws.emit(
+      'message',
+      frame({ type: 'hello', machineId: 'm1', token: 'tok', hostname: 'm1' }),
+    )
     expect(h.attach).not.toHaveBeenCalled()
     // And application traffic never routes.
     await h.ws.emit('message', frame(A_ROUTABLE_FRAME))

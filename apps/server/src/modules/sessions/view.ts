@@ -6,14 +6,17 @@ import type {
   SessionUserOverlay,
   UserId,
 } from '@podium/model'
+import type { WriteScope } from '@podium/sync'
 import { TRPCError } from '@trpc/server'
 import { userCommandPrincipal } from '../../command-principal'
 import { harnessCapabilitiesFor } from '../../harness-manifest'
 import type { SessionStore } from '../../store'
 import type { OpenAsks } from '../../store/concertmaster'
 import type { IssueRow } from '../../store/types'
+import { branchStepOf } from '../issues/branch-transfer-ids'
 import { readIssue, readIssues } from '../issues/issue-reader'
 import { DEPLOYMENT, perf } from '../perf/registry'
+import { isCloneOfStart } from '../repos/clone-follow-ups'
 import { isResident, type SessionRecordReads, type SessionSubject } from './records'
 import type { Session, SessionDurableFields } from './session'
 import { projectSessionMeta, type SessionIdentity, type SessionRecord } from './session-record'
@@ -23,10 +26,14 @@ import type {
   SessionStatePrincipal,
   SessionStateService,
 } from './session-state/service'
+import type { SessionUserState } from './session-user-state'
 
 /** Immutable inputs for one projection. No live service is reachable by wireSession. */
 export interface ProjectionPass {
   queuedMessageCounts: ReadonlyMap<SessionId, number>
+  /** Each session's draft time, the listed time of its draft row (POD-8045):
+   *  read from the table, never from a session object; absent = no draft. */
+  draftTimes?: ReadonlyMap<SessionId, string>
   /** Each Concertmaster's open asks: when the oldest was opened (POD-7536) and
    *  how many (POD-7705); absent = none open. */
   concertmasterAsks?: ReadonlyMap<SessionId, OpenAsks>
@@ -41,6 +48,8 @@ export interface SessionViewPorts {
   records: Pick<SessionRecordReads, 'all' | 'issueMembers' | 'resolve' | 'page'>
   store: SessionStore
   state: SessionStateService
+  /** A person's read marks and snoozes, by row (POD-8157). */
+  userState: Pick<SessionUserState, 'overlay'>
 }
 
 export type SessionListCaller = 'bootstrap' | 'rpc' | 'listAllTool'
@@ -250,7 +259,7 @@ export class SessionView {
   /** `userId`'s personal state on one session. Sessions are private, so the
    *  only person with state worth reading is the owner (POD-6285). */
   async overlay(userId: UserId, sessionId: SessionId): Promise<SessionUserOverlay> {
-    return await this.ports.state.overlay(userId, sessionId)
+    return await this.ports.userState.overlay(userId, sessionId)
   }
 
   /**
@@ -263,16 +272,31 @@ export class SessionView {
    * The boot backfill reads only the ref-less rows this can say yes to (an
    * existing issue, or `ReposRepository.prefixedPlaces`, POD-6222): a new way
    * to get a ref here has to be added there too.
+   *
+   * ONE REF PER SESSION, ACROSS PROCESSES (POD-8153). For a session whose row
+   * exists (`sessionId` given), the write first claims the row in the same
+   * transaction (`SessionsRepository.claimRef`: a statement that matches only
+   * while `ref_issue_id` and `ref_draft` are both NULL, and holds the row until
+   * the commit). The letter or draft number is taken only after the claim
+   * matched; a claim that did not match (another process allocated it) takes
+   * nothing and assigns nothing. The draft's ref columns are then written with
+   * the same condition by the session write that persists the draft. A new
+   * session (no row yet) cannot race and takes its ref directly.
    */
   async prepareRefAllocation(
     session: SessionDurableFields,
-  ): Promise<(() => Promise<void>) | undefined> {
+    existing?: { readonly sessionId: SessionId },
+  ): Promise<((scope: WriteScope) => Promise<void>) | undefined> {
     if (session.refIssueId || session.refDraft != null) return
+    const claim = async (scope: WriteScope): Promise<boolean> =>
+      existing === undefined ||
+      (await this.ports.store.sessions.claimRef(scope, existing.sessionId))
     const birthIssueId = session.issueId ?? null
     if (birthIssueId) {
       const issue = await readIssue(this.ports.store.issues, birthIssueId)
       if (issue) {
-        return async () => {
+        return async (scope) => {
+          if (!(await claim(scope))) return
           session.refLetter = await this.ports.store.issues.allocateSessionLetter(birthIssueId)
           session.refIssueId = birthIssueId
         }
@@ -280,7 +304,8 @@ export class SessionView {
     }
     const repoId = await this.ports.store.repos.resolveRepoIdForPath(session.cwd, session.machineId)
     if ((await this.ports.store.repos.prefixForRepoId(repoId)) === null) return
-    return async () => {
+    return async (scope) => {
+      if (!(await claim(scope))) return
       session.refDraft = await this.ports.store.repos.nextDraftSeq(repoId)
     }
   }
@@ -289,7 +314,7 @@ export class SessionView {
 /** What a projection pass reads: issues, the repo registry and the message queue. */
 export type SessionProjectionStore = Pick<
   SessionStore,
-  'issues' | 'repos' | 'sync' | 'concertmaster'
+  'issues' | 'repos' | 'sync' | 'concertmaster' | 'sessions'
 >
 
 /**
@@ -324,6 +349,7 @@ export async function sessionProjectionPass(
     for (const path of paths) refRepoIds.set(path, repoIdForPath(path) ?? undefined)
   }
   const queuedMessageCounts = await store.sync.queuedMessageCounts(ids)
+  const draftTimes = await store.sessions.draftTimesOf(ids)
   // Only a marked session has asks worth reading (POD-7536).
   const marked = sessions.filter((s) => s.concertmaster).map((s) => s.sessionId)
   const concertmasterAsks = marked.length
@@ -340,9 +366,17 @@ export async function sessionProjectionPass(
     issues,
     refRepoIds,
     queuedMessageCounts,
+    draftTimes,
     concertmasterAsks,
     sessions: owners,
   }
+}
+
+/** What a start waits on, by the kind of the command its row names. */
+function startWaitOf(commandId: string): SessionMeta['startWait'] {
+  if (isCloneOfStart(commandId)) return 'cloning'
+  const leg = branchStepOf(commandId)
+  return leg ? (`branch-${leg}` as const) : undefined
 }
 
 /** Pure projection: only the session, its optional durable draft, and captured facts. */
@@ -356,7 +390,11 @@ export function wireSession(
 
 /** {@link wireSession} for a durable record read from the database (POD-6160). */
 export function wireRecord(record: SessionRecord, pass: ProjectionPass): SessionMeta {
-  const meta = wireProjected(record, projectSessionMeta(record, record), record, pass)
+  const projected = wireProjected(record, projectSessionMeta(record, record), record, pass)
+  // A start that waits for its repository's clone (POD-8115) or a leg of its branch's transfer
+  // (POD-8071): what it waits on, by its kind.
+  const startWait = record.startWaitsOn ? startWaitOf(record.startWaitsOn) : undefined
+  const meta = startWait ? { ...projected, startWait } : projected
   if (!record.stopping) return meta
   // Being stopped for access (POD-7880): what a client app shows, not which command or for whom.
   const { when, by } = record.stopping
@@ -377,6 +415,7 @@ function wireProjected(
   pass: ProjectionPass,
 ): SessionMeta {
   const queuedMessageCount = pass.queuedMessageCounts.get(session.sessionId) ?? 0
+  const draftUpdatedAt = pass.draftTimes?.get(session.sessionId)
   // An open ask of a Concertmaster: the session waits for its person (POD-7536).
   const asks = d.concertmaster ? pass.concertmasterAsks?.get(session.sessionId) : undefined
   const harnessCapabilities = harnessCapabilitiesFor(session.agentKind)
@@ -392,6 +431,7 @@ function wireProjected(
   return {
     ...meta,
     ...(queuedMessageCount > 0 ? { queuedMessageCount } : {}),
+    ...(draftUpdatedAt !== undefined ? { draftUpdatedAt } : {}),
     ...(asks ? { concertmasterAskedAt: asks.since, concertmasterAskCount: asks.count } : {}),
     ...(harnessCapabilities
       ? {

@@ -37,6 +37,7 @@ import {
   secondWriterKeyPrefix,
   writeLayoutKeys,
 } from '../test-support/second-writer/host'
+import { seedSessionRow } from '../test-support/session-row-seed'
 import { session } from '../test-support/workspace-seeds/sessions'
 import type { SessionRow } from './types'
 
@@ -586,15 +587,15 @@ describe('6: caches that assumed one writer drop what the other writer changed',
     })
     // The server writes the row: its hint now holds status 'live'.
     await onServer.ledger.commit(onServer.scope, {
-      write: async (scope) => await server.sessions.upsertSession(scope, row('live')),
+      write: async (scope) => await seedSessionRow(server, scope, row('live')),
     })
     // The other writer changes it.
     await onWriter.ledger.commit(onWriter.scope, {
-      write: async (scope) => await writer.sessions.upsertSession(scope, row('exited')),
+      write: async (scope) => await seedSessionRow(writer, scope, row('exited')),
     })
     // The server writes 'live' again. A stale hint would leave the status column out.
     await onServer.ledger.commit(onServer.scope, {
-      write: async (scope) => await server.sessions.upsertSession(scope, row('live')),
+      write: async (scope) => await seedSessionRow(server, scope, row('live')),
     })
     expect((await server.sessions.getSession(asSessionId('s-hint')))?.status).toBe('live')
   })
@@ -610,9 +611,9 @@ describe('6: caches that assumed one writer drop what the other writer changed',
     expect(await server.repos.listRepoPaths(machineId)).toEqual(['/repo/one'])
   })
 
-  test('the settings snapshot: a value the other writer set is read again', async () => {
+  test('the settings: a value the other writer set is served at the next read', async () => {
     const { server, writer } = await pair()
-    expect(server.settings.layeredSettings().updateChannel).toBeUndefined()
+    expect((await server.settings.layered()).updateChannel).toBeUndefined()
     const onWriter = ledgerOver(writer, 'second-writer.writer')
     const before = await writer.settings.getSettings()
     await onWriter.ledger.commit(onWriter.scope, {
@@ -622,21 +623,8 @@ describe('6: caches that assumed one writer drop what the other writer changed',
           deployment: { ...before.deployment, updateChannel: 'edge' },
         }),
     })
-    // The server's next lease or the notice of that commit is where the server sees it; the
-    // snapshot is read again right after, outside that lease. Here the lease is a WRITE
-    // transaction, the case where a read joining the lease's scope would fail.
-    const onServer = ledgerOver(server, 'second-writer.server')
-    await writeLayoutKeys(server, onServer.ledger, onServer.scope, {
-      userId: 'settings',
-      prefix: secondWriterKeyPrefix('settings'),
-      count: 1,
-      batch: 1,
-    })
-    const until = performance.now() + 2_000
-    while (server.settings.layeredSettings().updateChannel !== 'edge') {
-      if (performance.now() > until) throw new Error('the server still serves the old settings')
-      await new Promise((resolve) => setTimeout(resolve, 10))
-    }
+    // Nothing is held between reads (POD-8387): the server's next read is the file's.
+    expect((await server.settings.layered()).updateChannel).toBe('edge')
   })
 })
 
@@ -663,7 +651,7 @@ describe.skipIf(process.env.PODIUM_SECOND_WRITER_MEASURE !== '1')(
           await ledger.commit(scope, {
             write: async (writeScope) => {
               for (let n = from; n < from + 500; n++) {
-                await server.sessions.upsertSession(writeScope, {
+                await seedSessionRow(server, writeScope, {
                   ...session('a', 1),
                   id: asSessionId(`seed-${n}`),
                   durableLabel: `seed-${n}`,

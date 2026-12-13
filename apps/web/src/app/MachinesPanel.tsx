@@ -1,3 +1,4 @@
+import { useServerCapabilities } from '@podium/client-core/react/server-capabilities'
 import { useEffect, useMemo } from 'react'
 import type { FailureReason } from '@/features/updates/MachineFailureReason'
 import { updateStatus } from '@/lib/update-status'
@@ -25,9 +26,10 @@ export function useFleetConvergence(): {
   rows: ReadonlyMap<string, MachineConvergence>
   refresh: () => void
 } {
-  const status = updateStatus()
-  useEffect(() => status.watch(), [status])
-  const fleet = status.fleet
+  const { serverUpdates } = useServerCapabilities()
+  const status = serverUpdates ? updateStatus() : null
+  useEffect(() => status?.watch(), [status])
+  const fleet = status?.fleet
   // Rebuilt only when a new fleet reading lands, so rows redraw on news alone.
   const rows = useMemo(() => {
     const next = new Map<string, MachineConvergence>()
@@ -40,5 +42,5 @@ export function useFleetConvergence(): {
     }
     return next
   }, [fleet])
-  return { rows, refresh: () => void status.refresh() }
+  return { rows, refresh: () => void status?.refresh() }
 }

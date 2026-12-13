@@ -4686,7 +4686,6 @@
           "settings.sessions": 56,
           "settings.setup": 56,
           "chat.references": 118,
-          "shell.shipping": 17,
           "shell.close": 1
         },
         "inclusiveMs": {
@@ -4698,7 +4697,6 @@
           "settings.sessions": 807.5000023841858,
           "settings.setup": 353.800000667572,
           "chat.references": 2368.6000003814697,
-          "shell.shipping": 0,
           "shell.close": 0
         },
         "perSecond": {
@@ -4719,7 +4717,6 @@
           "settings.sessions": 0.933,
           "settings.setup": 0.933,
           "chat.references": 1.966,
-          "shell.shipping": 0.283,
           "shell.close": 0.017
         }
       },
@@ -5343,8 +5340,7 @@
           "settings.sessions": 42,
           "settings.setup": 42,
           "chat.references": 90,
-          "shell.close": 2,
-          "shell.shipping": 12
+          "shell.close": 2
         },
         "inclusiveMs": {
           "index": 22.79999828338623,
@@ -5354,8 +5350,7 @@
           "settings.sessions": 475.8000011444092,
           "settings.setup": 229.49999904632568,
           "chat.references": 2057.6999979019165,
-          "shell.close": 0.09999990463256836,
-          "shell.shipping": 0.19999980926513672
+          "shell.close": 0.09999990463256836
         },
         "perSecond": {
           "poolApplications": 0.75,
@@ -5374,8 +5369,7 @@
           "settings.sessions": 0.7,
           "settings.setup": 0.7,
           "chat.references": 1.5,
-          "shell.close": 0.033,
-          "shell.shipping": 0.2
+          "shell.close": 0.033
         }
       },
       "store": {
@@ -5993,7 +5987,6 @@
           "settings.sessions": 41,
           "settings.setup": 41,
           "chat.references": 94,
-          "shell.shipping": 15,
           "shell.close": 1
         },
         "inclusiveMs": {
@@ -6005,7 +5998,6 @@
           "settings.sessions": 474.4999990463257,
           "settings.setup": 221.89999914169312,
           "chat.references": 1834.4000029563904,
-          "shell.shipping": 0.19999980926513672,
           "shell.close": 0
         },
         "perSecond": {
@@ -6026,7 +6018,6 @@
           "settings.sessions": 0.683,
           "settings.setup": 0.683,
           "chat.references": 1.567,
-          "shell.shipping": 0.25,
           "shell.close": 0.017
         }
       },
@@ -6650,7 +6641,6 @@
           "projectionRefresh": 177,
           "settings.sessions": 39,
           "settings.setup": 39,
-          "shell.shipping": 15,
           "shell.close": 1
         },
         "inclusiveMs": {
@@ -6661,7 +6651,6 @@
           "shell.chrome": 2.2999987602233887,
           "settings.sessions": 408.7000002861023,
           "settings.setup": 201.40000009536743,
-          "shell.shipping": 0.10000038146972656,
           "shell.close": 0.09999990463256836
         },
         "perSecond": {
@@ -6681,7 +6670,6 @@
           "projectionRefresh": 2.95,
           "settings.sessions": 0.65,
           "settings.setup": 0.65,
-          "shell.shipping": 0.25,
           "shell.close": 0.017
         }
       },
@@ -7295,7 +7283,6 @@
           "shell.sessions": 47,
           "shell.dock": 45,
           "shell.issues": 44,
-          "shell.shipping": 15,
           "shell.chrome": 45,
           "projectionRefresh": 322,
           "settings.sessions": 44,
@@ -7308,7 +7295,6 @@
           "shell.sessions": 932.199999332428,
           "shell.issues": 1684.6999988555908,
           "shell.dock": 2421.6000003814697,
-          "shell.shipping": 0,
           "shell.chrome": 2.5999999046325684,
           "settings.sessions": 456.9999990463257,
           "settings.setup": 214.69999933242798,
@@ -7328,7 +7314,6 @@
           "shell.sessions": 0.783,
           "shell.dock": 0.75,
           "shell.issues": 0.733,
-          "shell.shipping": 0.25,
           "shell.chrome": 0.75,
           "projectionRefresh": 5.366,
           "settings.sessions": 0.733,
@@ -7956,8 +7941,7 @@
           "shell.issues": 71,
           "shell.chrome": 63,
           "chat.references": 144,
-          "shell.close": 1,
-          "shell.shipping": 25
+          "shell.close": 1
         },
         "inclusiveMs": {
           "index": 35.10000133514404,
@@ -7966,8 +7950,7 @@
           "shell.dock": 3690.7999987602234,
           "shell.chrome": 6.100000858306885,
           "chat.references": 2768.2000007629395,
-          "shell.close": 0.09999990463256836,
-          "shell.shipping": 0.09999990463256836
+          "shell.close": 0.09999990463256836
         },
         "perSecond": {
           "reactionRuns": 38.015,
@@ -7985,8 +7968,7 @@
           "shell.issues": 1.183,
           "shell.chrome": 1.05,
           "chat.references": 2.4,
-          "shell.close": 0.017,
-          "shell.shipping": 0.417
+          "shell.close": 0.017
         }
       },
       "store": {
@@ -8604,7 +8586,6 @@
           "chat.references": 70,
           "settings.sessions": 32,
           "settings.setup": 32,
-          "shell.shipping": 20,
           "shell.close": 1
         },
         "inclusiveMs": {
@@ -8616,7 +8597,6 @@
           "chat.references": 1243.5000019073486,
           "settings.sessions": 344.00000381469727,
           "settings.setup": 169.30000066757202,
-          "shell.shipping": 0.19999980926513672,
           "shell.close": 0
         },
         "perSecond": {
@@ -8637,7 +8617,6 @@
           "chat.references": 1.167,
           "settings.sessions": 0.533,
           "settings.setup": 0.533,
-          "shell.shipping": 0.333,
           "shell.close": 0.017
         }
       },
@@ -9260,7 +9239,6 @@
           "settings.sessions": 62,
           "settings.setup": 62,
           "shell.dock": 5,
-          "shell.shipping": 4,
           "shell.repositories": 1,
           "shell.chrome": 2,
           "shell.worktrees": 1,
@@ -9274,7 +9252,6 @@
           "settings.sessions": 644.800000667572,
           "settings.setup": 331.50000190734863,
           "shell.dock": 7.3000006675720215,
-          "shell.shipping": 0,
           "shell.repositories": 0.19999980926513672,
           "shell.chrome": 0.09999990463256836,
           "shell.worktrees": 0.3000001907348633,
@@ -9296,7 +9273,6 @@
           "settings.sessions": 1.033,
           "settings.setup": 1.033,
           "shell.dock": 0.083,
-          "shell.shipping": 0.067,
           "shell.repositories": 0.017,
           "shell.chrome": 0.033,
           "shell.worktrees": 0.017,
@@ -9919,7 +9895,6 @@
           "shell.sessions": 37,
           "shell.dock": 50,
           "shell.issues": 50,
-          "shell.shipping": 24,
           "chat.references": 74,
           "settings.sessions": 34,
           "settings.setup": 34,
@@ -9931,7 +9906,6 @@
           "shell.sessions": 757.4999995231628,
           "shell.issues": 2264.100001335144,
           "shell.dock": 1925.5999989509583,
-          "shell.shipping": 0.5000009536743164,
           "chat.references": 1332.300000667572,
           "settings.sessions": 349.300000667572,
           "settings.setup": 172.9000005722046,
@@ -9952,7 +9926,6 @@
           "shell.sessions": 0.617,
           "shell.dock": 0.833,
           "shell.issues": 0.833,
-          "shell.shipping": 0.4,
           "chat.references": 1.233,
           "settings.sessions": 0.567,
           "settings.setup": 0.567,
@@ -10579,8 +10552,7 @@
           "settings.sessions": 30,
           "settings.setup": 30,
           "shell.chrome": 31,
-          "shell.close": 1,
-          "shell.shipping": 9
+          "shell.close": 1
         },
         "inclusiveMs": {
           "shell.sessions": 733.4000000953674,
@@ -10590,8 +10562,7 @@
           "settings.sessions": 316.79999923706055,
           "settings.setup": 168.19999933242798,
           "shell.chrome": 2.4000000953674316,
-          "shell.close": 0,
-          "shell.shipping": 0.09999990463256836
+          "shell.close": 0
         },
         "perSecond": {
           "reactionRuns": 9.85,
@@ -10609,8 +10580,7 @@
           "settings.sessions": 0.5,
           "settings.setup": 0.5,
           "shell.chrome": 0.517,
-          "shell.close": 0.017,
-          "shell.shipping": 0.15
+          "shell.close": 0.017
         }
       },
       "store": {
@@ -11222,7 +11192,6 @@
           "shell.sessions": 42,
           "shell.dock": 39,
           "shell.issues": 38,
-          "shell.shipping": 14,
           "index": 40,
           "indexKeys": 40,
           "chat.references": 84,
@@ -11235,7 +11204,6 @@
           "shell.sessions": 864.4000010490417,
           "shell.issues": 1573.0999999046326,
           "shell.dock": 2245.1000003814697,
-          "shell.shipping": 0.3000001907348633,
           "index": 26.100000858306885,
           "chat.references": 1632.500002861023,
           "settings.sessions": 414.3999981880188,
@@ -11255,7 +11223,6 @@
           "shell.sessions": 0.7,
           "shell.dock": 0.65,
           "shell.issues": 0.633,
-          "shell.shipping": 0.233,
           "index": 0.667,
           "indexKeys": 0.667,
           "chat.references": 1.4,
@@ -11886,7 +11853,6 @@
           "settings.sessions": 40,
           "settings.setup": 40,
           "shell.chrome": 41,
-          "shell.shipping": 12,
           "shell.close": 1
         },
         "inclusiveMs": {
@@ -11898,7 +11864,6 @@
           "settings.sessions": 409.3999996185303,
           "settings.setup": 224.7999987602234,
           "shell.chrome": 5.19999885559082,
-          "shell.shipping": 0.09999990463256836,
           "shell.close": 0.09999990463256836
         },
         "perSecond": {
@@ -11919,7 +11884,6 @@
           "settings.sessions": 0.667,
           "settings.setup": 0.667,
           "shell.chrome": 0.683,
-          "shell.shipping": 0.2,
           "shell.close": 0.017
         }
       },
@@ -12540,7 +12504,6 @@
           "settings.sessions": 48,
           "settings.setup": 48,
           "shell.chrome": 49,
-          "shell.shipping": 11,
           "shell.close": 1
         },
         "inclusiveMs": {
@@ -12552,7 +12515,6 @@
           "settings.sessions": 487.4000005722046,
           "settings.setup": 253.5,
           "shell.chrome": 3.799999237060547,
-          "shell.shipping": 0.10000038146972656,
           "shell.close": 0
         },
         "perSecond": {
@@ -12573,7 +12535,6 @@
           "settings.sessions": 0.8,
           "settings.setup": 0.8,
           "shell.chrome": 0.817,
-          "shell.shipping": 0.183,
           "shell.close": 0.017
         }
       },
@@ -13786,7 +13747,6 @@
           "shell.sessions": 69,
           "shell.dock": 65,
           "shell.issues": 64,
-          "shell.shipping": 21,
           "index": 359,
           "indexKeys": 359,
           "projectionRefresh": 450,
@@ -13800,7 +13760,6 @@
           "shell.sessions": 1383.6999959945679,
           "shell.issues": 2691.599998474121,
           "shell.dock": 3758.1999979019165,
-          "shell.shipping": 0.2999997138977051,
           "index": 232.7000060081482,
           "shell.chrome": 4.40000057220459,
           "settings.sessions": 675.9999966621399,
@@ -13819,7 +13778,6 @@
           "shell.sessions": 1.15,
           "shell.dock": 1.083,
           "shell.issues": 1.067,
-          "shell.shipping": 0.35,
           "index": 5.983,
           "indexKeys": 5.983,
           "projectionRefresh": 7.5,
@@ -14447,7 +14405,6 @@
           "computedRuns": 13499,
           "shell.issues": 75,
           "shell.dock": 78,
-          "shell.shipping": 23,
           "index": 5154,
           "indexKeys": 5154,
           "poolRows_session": 78,
@@ -14467,7 +14424,6 @@
         "inclusiveMs": {
           "shell.issues": 3050.7000002861023,
           "shell.dock": 3983.899998664856,
-          "shell.shipping": 0.2999997138977051,
           "index": 1643.6999878883362,
           "shell.sessions": 1738.299997329712,
           "shell.chrome": 4.600001335144043,
@@ -14488,7 +14444,6 @@
           "computedRuns": 224.976,
           "shell.issues": 1.25,
           "shell.dock": 1.3,
-          "shell.shipping": 0.383,
           "index": 85.897,
           "indexKeys": 85.897,
           "poolRows_session": 1.3,
@@ -19869,7 +19824,6 @@
           "shell.sessions": 41,
           "shell.dock": 38,
           "shell.issues": 38,
-          "shell.shipping": 16,
           "index": 42,
           "indexKeys": 42,
           "shell.chrome": 38,
@@ -19882,7 +19836,6 @@
           "shell.sessions": 748.2999968528748,
           "shell.issues": 1398.0999970436096,
           "shell.dock": 1952.0000019073486,
-          "shell.shipping": 0,
           "index": 18.199998378753662,
           "shell.chrome": 3.200000762939453,
           "settings.sessions": 383.8000011444092,
@@ -19902,7 +19855,6 @@
           "shell.sessions": 0.683,
           "shell.dock": 0.633,
           "shell.issues": 0.633,
-          "shell.shipping": 0.267,
           "index": 0.7,
           "indexKeys": 0.7,
           "shell.chrome": 0.633,
@@ -20146,7 +20098,6 @@
           "shell.chrome": 1,
           "shell.close": 1,
           "shell.dock": 1,
-          "shell.shipping": 1,
           "index": 35,
           "indexKeys": 35
         },
@@ -20156,7 +20107,6 @@
           "shell.chrome": 0,
           "shell.close": 0.09999990463256836,
           "shell.dock": 2.0999999046325684,
-          "shell.shipping": 0,
           "index": 15.300002098083496
         },
         "perSecond": {
@@ -20173,7 +20123,6 @@
           "shell.chrome": 0.017,
           "shell.close": 0.017,
           "shell.dock": 0.017,
-          "shell.shipping": 0.017,
           "index": 0.583,
           "indexKeys": 0.583
         }
@@ -20416,7 +20365,6 @@
           "shell.chrome": 55,
           "settings.sessions": 53,
           "settings.setup": 53,
-          "shell.shipping": 17,
           "shell.close": 1
         },
         "inclusiveMs": {
@@ -20428,7 +20376,6 @@
           "shell.chrome": 4.69999885559082,
           "settings.sessions": 573.5999999046326,
           "settings.setup": 286.40000104904175,
-          "shell.shipping": 0.3000001907348633,
           "shell.close": 0.09999990463256836
         },
         "perSecond": {
@@ -20449,7 +20396,6 @@
           "shell.chrome": 0.917,
           "settings.sessions": 0.883,
           "settings.setup": 0.883,
-          "shell.shipping": 0.283,
           "shell.close": 0.017
         }
       },
@@ -20687,7 +20633,6 @@
           "shell.sessions": 62,
           "shell.dock": 54,
           "shell.issues": 55,
-          "shell.shipping": 21,
           "index": 72,
           "indexKeys": 72,
           "shell.chrome": 51,
@@ -20699,7 +20644,6 @@
           "shell.sessions": 1322.7999997138977,
           "shell.issues": 2357.199998855591,
           "shell.dock": 2955.099997520447,
-          "shell.shipping": 0.19999980926513672,
           "index": 33.19999885559082,
           "shell.chrome": 3.9000000953674316,
           "settings.sessions": 545.5000009536743,
@@ -20718,7 +20662,6 @@
           "shell.sessions": 1.033,
           "shell.dock": 0.9,
           "shell.issues": 0.917,
-          "shell.shipping": 0.35,
           "index": 1.2,
           "indexKeys": 1.2,
           "shell.chrome": 0.85,
@@ -20968,7 +20911,6 @@
           "settings.sessions": 55,
           "settings.setup": 55,
           "chat.references": 130,
-          "shell.shipping": 11,
           "shell.close": 1
         },
         "inclusiveMs": {
@@ -20980,7 +20922,6 @@
           "settings.sessions": 601.7999987602234,
           "settings.setup": 295.6000008583069,
           "chat.references": 2534.5000009536743,
-          "shell.shipping": 0,
           "shell.close": 0.09999990463256836
         },
         "perSecond": {
@@ -21001,7 +20942,6 @@
           "settings.sessions": 0.917,
           "settings.setup": 0.917,
           "chat.references": 2.167,
-          "shell.shipping": 0.183,
           "shell.close": 0.017
         }
       },
@@ -21241,7 +21181,6 @@
           "settings.sessions": 55,
           "settings.setup": 55,
           "chat.references": 112,
-          "shell.shipping": 23,
           "shell.close": 1
         },
         "inclusiveMs": {
@@ -21252,7 +21191,6 @@
           "settings.sessions": 600.7999997138977,
           "settings.setup": 298.99999952316284,
           "chat.references": 1976.9000005722046,
-          "shell.shipping": 0.10000038146972656,
           "shell.close": 0
         },
         "perSecond": {
@@ -21271,7 +21209,6 @@
           "settings.sessions": 0.917,
           "settings.setup": 0.917,
           "chat.references": 1.867,
-          "shell.shipping": 0.383,
           "shell.close": 0.017
         }
       },
@@ -21513,7 +21450,6 @@
           "settings.sessions": 39,
           "settings.setup": 39,
           "chat.references": 82,
-          "shell.shipping": 12,
           "shell.close": 1
         },
         "inclusiveMs": {
@@ -21525,7 +21461,6 @@
           "settings.sessions": 409.199999332428,
           "settings.setup": 209.0000023841858,
           "chat.references": 1507.8000020980835,
-          "shell.shipping": 0.19999980926513672,
           "shell.close": 0
         },
         "perSecond": {
@@ -21546,7 +21481,6 @@
           "settings.sessions": 0.65,
           "settings.setup": 0.65,
           "chat.references": 1.367,
-          "shell.shipping": 0.2,
           "shell.close": 0.017
         }
       },
@@ -21785,7 +21719,6 @@
           "shell.sessions": 115,
           "shell.chrome": 113,
           "shell.dock": 113,
-          "shell.shipping": 34,
           "settings.sessions": 112,
           "settings.setup": 112,
           "chat.references": 230,
@@ -21796,7 +21729,6 @@
           "shell.sessions": 2093.8000020980835,
           "shell.chrome": 9.79999828338623,
           "shell.dock": 163.80000400543213,
-          "shell.shipping": 0.09999990463256836,
           "settings.sessions": 1091.199999332428,
           "settings.setup": 563.5000019073486,
           "chat.references": 4112.700000286102,
@@ -21816,7 +21748,6 @@
           "shell.sessions": 1.916,
           "shell.chrome": 1.883,
           "shell.dock": 1.883,
-          "shell.shipping": 0.567,
           "settings.sessions": 1.866,
           "settings.setup": 1.866,
           "chat.references": 3.833,
@@ -22063,7 +21994,6 @@
           "settings.sessions": 49,
           "settings.setup": 49,
           "chat.references": 114,
-          "shell.shipping": 13,
           "shell.close": 1
         },
         "inclusiveMs": {
@@ -22075,7 +22005,6 @@
           "settings.sessions": 534.5000019073486,
           "settings.setup": 255.9000005722046,
           "chat.references": 2091.600001811981,
-          "shell.shipping": 0.09999990463256836,
           "shell.close": 0
         },
         "perSecond": {
@@ -22096,7 +22025,6 @@
           "settings.sessions": 0.817,
           "settings.setup": 0.817,
           "chat.references": 1.9,
-          "shell.shipping": 0.217,
           "shell.close": 0.017
         }
       },
@@ -24251,7 +24179,6 @@
           "settings.setup": 59,
           "poolRows_issue": 63,
           "shell.issues": 62,
-          "shell.shipping": 16,
           "shell.close": 1
         },
         "inclusiveMs": {
@@ -24263,7 +24190,6 @@
           "settings.sessions": 749.300000667572,
           "settings.setup": 347.19999980926514,
           "shell.issues": 2560.699999809265,
-          "shell.shipping": 0.09999990463256836,
           "shell.close": 0.19999980926513672
         },
         "perSecond": {
@@ -24287,7 +24213,6 @@
           "settings.setup": 0.983,
           "poolRows_issue": 1.05,
           "shell.issues": 1.033,
-          "shell.shipping": 0.267,
           "shell.close": 0.017
         }
       },
@@ -24535,8 +24460,7 @@
           "shell.close": 7,
           "shell.dock": 77,
           "shell.chrome": 73,
-          "shell.issues": 75,
-          "shell.shipping": 5
+          "shell.issues": 75
         },
         "inclusiveMs": {
           "shell.sessions": 1786.8000025749207,
@@ -24545,8 +24469,7 @@
           "shell.close": 0.2999997138977051,
           "shell.dock": 3827.5000014305115,
           "shell.chrome": 13.599999904632568,
-          "shell.issues": 3027.100001335144,
-          "shell.shipping": 0
+          "shell.issues": 3027.100001335144
         },
         "perSecond": {
           "reactionRuns": 152.664,
@@ -24567,8 +24490,7 @@
           "shell.close": 0.117,
           "shell.dock": 1.283,
           "shell.chrome": 1.217,
-          "shell.issues": 1.25,
-          "shell.shipping": 0.083
+          "shell.issues": 1.25
         }
       },
       "store": {
@@ -24847,8 +24769,7 @@
           "projectionRefresh": 429,
           "shell.chrome": 41,
           "chat.references": 90,
-          "shell.close": 1,
-          "shell.shipping": 1
+          "shell.close": 1
         },
         "inclusiveMs": {
           "shell.sessions": 1004.7000012397766,
@@ -24857,8 +24778,7 @@
           "index": 21.299999237060547,
           "shell.chrome": 2.59999942779541,
           "chat.references": 1829.6999988555908,
-          "shell.close": 0,
-          "shell.shipping": 0
+          "shell.close": 0
         },
         "perSecond": {
           "poolApplications": 0.767,
@@ -24876,8 +24796,7 @@
           "projectionRefresh": 7.15,
           "shell.chrome": 0.683,
           "chat.references": 1.5,
-          "shell.close": 0.017,
-          "shell.shipping": 0.017
+          "shell.close": 0.017
         }
       },
       "store": {
@@ -25121,7 +25040,6 @@
           "settings.sessions": 53,
           "settings.setup": 53,
           "chat.references": 120,
-          "shell.shipping": 18,
           "shell.close": 1
         },
         "inclusiveMs": {
@@ -25133,7 +25051,6 @@
           "settings.sessions": 668.899998664856,
           "settings.setup": 304.4999990463257,
           "chat.references": 2616.5000014305115,
-          "shell.shipping": 0.20000028610229492,
           "shell.close": 0
         },
         "perSecond": {
@@ -25154,7 +25071,6 @@
           "settings.sessions": 0.883,
           "settings.setup": 0.883,
           "chat.references": 1.999,
-          "shell.shipping": 0.3,
           "shell.close": 0.017
         }
       },
@@ -25392,7 +25308,6 @@
           "shell.sessions": 64,
           "shell.dock": 56,
           "shell.issues": 52,
-          "shell.shipping": 5,
           "index": 1636,
           "indexKeys": 1636,
           "shell.chrome": 56,
@@ -25408,7 +25323,6 @@
           "shell.sessions": 1748.7999987602234,
           "shell.issues": 3516.800001144409,
           "shell.dock": 3508.8999996185303,
-          "shell.shipping": 0.10000038146972656,
           "index": 789.2000002861023,
           "shell.chrome": 11.599998950958252,
           "settings.sessions": 96.99999952316284,
@@ -25428,7 +25342,6 @@
           "shell.sessions": 1.067,
           "shell.dock": 0.933,
           "shell.issues": 0.867,
-          "shell.shipping": 0.083,
           "index": 27.265,
           "indexKeys": 27.265,
           "shell.chrome": 0.933,
@@ -25716,8 +25629,7 @@
           "shell.chrome": 63,
           "projectionRefresh": 595,
           "chat.references": 132,
-          "shell.close": 1,
-          "shell.shipping": 1
+          "shell.close": 1
         },
         "inclusiveMs": {
           "shell.sessions": 1453.6000003814697,
@@ -25726,8 +25638,7 @@
           "index": 41.5,
           "shell.chrome": 3.799999713897705,
           "chat.references": 2854.2000007629395,
-          "shell.close": 0,
-          "shell.shipping": 0
+          "shell.close": 0
         },
         "perSecond": {
           "poolApplications": 1.1,
@@ -25745,8 +25656,7 @@
           "shell.chrome": 1.05,
           "projectionRefresh": 9.915,
           "chat.references": 2.2,
-          "shell.close": 0.017,
-          "shell.shipping": 0.017
+          "shell.close": 0.017
         }
       },
       "store": {
@@ -26443,7 +26353,6 @@
           "shell.sessions": 72,
           "shell.dock": 71,
           "shell.issues": 71,
-          "shell.shipping": 33,
           "index": 78,
           "indexKeys": 78,
           "shell.chrome": 67,
@@ -26456,7 +26365,6 @@
           "shell.sessions": 1551.0999975204468,
           "shell.issues": 3094.9999990463257,
           "shell.dock": 4176.799997329712,
-          "shell.shipping": 0.09999990463256836,
           "index": 34.00000047683716,
           "shell.chrome": 6.399999141693115,
           "settings.sessions": 897.2000002861023,
@@ -26476,7 +26384,6 @@
           "shell.sessions": 1.2,
           "shell.dock": 1.183,
           "shell.issues": 1.183,
-          "shell.shipping": 0.55,
           "index": 1.3,
           "indexKeys": 1.3,
           "shell.chrome": 1.117,
@@ -26732,8 +26639,7 @@
           "activity_commandRootActivity": 39962,
           "shell.issues": 60,
           "index": 1639,
-          "indexKeys": 1639,
-          "shell.shipping": 5
+          "indexKeys": 1639
         },
         "inclusiveMs": {
           "shell.sessions": 1474.2999992370605,
@@ -26743,8 +26649,7 @@
           "shell.chrome": 9.700000762939453,
           "reader.activity": 11676.600000858307,
           "shell.issues": 2409.999997615814,
-          "index": 570.8000020980835,
-          "shell.shipping": 0.09999990463256836
+          "index": 570.8000020980835
         },
         "perSecond": {
           "reactionRuns": 170.028,
@@ -26768,8 +26673,7 @@
           "activity_commandRootActivity": 666.011,
           "shell.issues": 1,
           "index": 27.316,
-          "indexKeys": 27.316,
-          "shell.shipping": 0.083
+          "indexKeys": 27.316
         }
       },
       "store": {
@@ -27053,7 +26957,6 @@
           "activity_commandRootActivity": 53938,
           "projectionCreated": 22,
           "projectionSubscriptions": 22,
-          "shell.shipping": 12,
           "shell.close": 1,
           "projectionUnsubscriptions": 4,
           "shell.repositories": 1,
@@ -27068,7 +26971,6 @@
           "shell.chrome": 6.399999141693115,
           "chat.references": 4024.400002002716,
           "reader.activity": 17339.59999704361,
-          "shell.shipping": 0.19999980926513672,
           "shell.close": 0,
           "shell.repositories": 0.19999980926513672,
           "shell.worktrees": 1.5
@@ -27094,7 +26996,6 @@
           "activity_commandRootActivity": 898.937,
           "projectionCreated": 0.367,
           "projectionSubscriptions": 0.367,
-          "shell.shipping": 0.2,
           "shell.close": 0.017,
           "projectionUnsubscriptions": 0.067,
           "shell.repositories": 0.017,
@@ -27350,7 +27251,6 @@
           "indexKeys": 114,
           "shell.chrome": 92,
           "chat.references": 192,
-          "shell.shipping": 18,
           "projectionCreated": 10,
           "projectionSubscriptions": 10,
           "shell.close": 1
@@ -27362,7 +27262,6 @@
           "index": 42.60000038146973,
           "shell.chrome": 6.799998760223389,
           "chat.references": 4202.3999972343445,
-          "shell.shipping": 0.20000028610229492,
           "shell.close": 0.09999990463256836
         },
         "perSecond": {
@@ -27381,7 +27280,6 @@
           "indexKeys": 1.9,
           "shell.chrome": 1.533,
           "chat.references": 3.2,
-          "shell.shipping": 0.3,
           "projectionCreated": 0.167,
           "projectionSubscriptions": 0.167,
           "shell.close": 0.017
@@ -27633,7 +27531,6 @@
           "reader.activity": 63500,
           "activityResidentVisits": 98171000,
           "activity_commandRootActivity": 63500,
-          "shell.shipping": 18,
           "projectionCreated": 14,
           "projectionSubscriptions": 14,
           "shell.close": 1
@@ -27646,7 +27543,6 @@
           "shell.chrome": 6.399999618530273,
           "chat.references": 3891.8000016212463,
           "reader.activity": 20052.599978923798,
-          "shell.shipping": 0.20000028610229492,
           "shell.close": 0.09999990463256836
         },
         "perSecond": {
@@ -27668,7 +27564,6 @@
           "reader.activity": 1058.316,
           "activityResidentVisits": 1636156.064,
           "activity_commandRootActivity": 1058.316,
-          "shell.shipping": 0.3,
           "projectionCreated": 0.233,
           "projectionSubscriptions": 0.233,
           "shell.close": 0.017

@@ -15,8 +15,8 @@ import {
   type HeldSessionEntry,
   type MachineSessionsHeldMessage,
 } from '@podium/protocol/daemon'
-import { afterEach, describe, expect, it } from 'vitest'
-import { SessionRegistry } from '../../relay'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { SessionRegistry } from '../../live/relay'
 import { TRIGGER_RULES } from '../../steward'
 import { attachHostDaemon } from '../../test-support/host-daemon'
 import { reportToServer } from '../../test-support/machine-reports'
@@ -73,7 +73,7 @@ const BIND = { cmd: 'claude', agentKind: 'claude-code', geometry: { cols: 100, r
 
 /** A session the daemon started and bound. */
 async function bound(f: Server, cwd: string, played?: ControlMessage[]): Promise<SessionId> {
-  const { sessionId } = await f.reg.modules.sessions.createSession({
+  const { sessionId } = await f.reg.live.sessions.createSession({
     agentKind: 'claude-code',
     cwd,
   })
@@ -89,7 +89,7 @@ async function bound(f: Server, cwd: string, played?: ControlMessage[]): Promise
 }
 
 function running(f: Server, sessionId: SessionId): HeldSessionEntry {
-  const s = f.reg.modules.sessions.sessions.get(sessionId)!
+  const s = f.reg.live.sessions.sessions.get(sessionId)!
   return {
     sessionId,
     durableLabel: s.durableLabel,
@@ -138,7 +138,7 @@ describe('a daemon connect', () => {
     })
     f.reg.gateway.detachDaemon(f.machine)
     // A frame queued while the machine is away goes out before the request.
-    await f.reg.modules.machines.toMachine(f.machine, { type: 'kill', sessionId: id } as never)
+    await f.reg.live.machines.toMachine(f.machine, { type: 'kill', sessionId: id } as never)
     const before = await leases(f, [id, exited])
     const { sent } = await connect(f)
     const types = sent.map((m) => m.type)
@@ -176,7 +176,7 @@ describe('the held list on the store', () => {
 
     const first = await connect(f)
     await answer(f, first.requestId, [running(f, held), parkedEntry])
-    const sessions = f.reg.modules.sessions
+    const sessions = f.reg.live.sessions
     expect(sessions.sessions.get(held)?.status).toBe('live')
     // b. A wrongly exited row the daemon runs is live again.
     expect(sessions.sessions.get(parked)?.status).toBe('live')
@@ -203,17 +203,17 @@ describe('the held list on the store', () => {
     const f = await server()
     const first = await connect(f, { runSessionRuns: false })
     // Sent after the request: the answer cannot name it.
-    const { sessionId } = await f.reg.modules.sessions.createSession({
+    const { sessionId } = await f.reg.live.sessions.createSession({
       agentKind: 'claude-code',
       cwd: '/r/late',
     })
     expect(await nextRunCommand(first.sent, sessionId)).toMatchObject({ kind: 'session.run' })
     await answer(f, first.requestId, [])
-    expect(f.reg.modules.sessions.sessions.get(sessionId)?.status).toBe('starting')
+    expect(f.reg.live.sessions.sessions.get(sessionId)?.status).toBe('starting')
     // A start the daemon received before the request is in its list, as starting.
     f.reg.gateway.detachDaemon(f.machine)
     const second = await connect(f, { runSessionRuns: false })
-    const s = f.reg.modules.sessions.sessions.get(sessionId)!
+    const s = f.reg.live.sessions.sessions.get(sessionId)!
     await answer(f, second.requestId, [
       { sessionId, durableLabel: s.durableLabel, state: 'starting' },
     ])
@@ -227,7 +227,7 @@ describe('the held list on the store', () => {
     f.reg.gateway.detachDaemon(f.machine)
     await connect(f)
     await answer(f, first.requestId, [])
-    expect(f.reg.modules.sessions.sessions.get(id)?.status).toBe('live')
+    expect(f.reg.live.sessions.sessions.get(id)?.status).toBe('live')
   })
 
   it("the pass's statements do not grow with the machine's exited rows", async () => {
@@ -246,7 +246,7 @@ describe('the held list on the store', () => {
       await quietBackgroundWork(f.reg)
       f.reg.gateway.detachDaemon(f.machine)
       const { requestId } = await connect(f)
-      // Every connect starts a shipping reconcile (`machine.connected`); let it finish outside
+      // Let background machine connection recovery finish outside
       // the counted window.
       await quietBackgroundWork(f.reg)
       await new Promise((resolve) => setTimeout(resolve, 50))
@@ -311,7 +311,7 @@ describe('a durable end report', () => {
   it('ends a failed start and a failed recovery with their reason', async () => {
     const f = await server()
     const { sent } = await connect(f, { runSessionRuns: false })
-    const { sessionId: start } = await f.reg.modules.sessions.createSession({
+    const { sessionId: start } = await f.reg.live.sessions.createSession({
       agentKind: 'claude-code',
       cwd: '/r/start',
     })
@@ -341,8 +341,8 @@ describe('a durable end report', () => {
  * Neither sends the machine anything, and both drop the session's parking facts.
  */
 describe('a parked or retired end report', () => {
-  /** What would end a process on the machine: a stop, a kill, or a lifecycle request. */
-  const ENDING: readonly string[] = ['stop', 'kill', 'runtimeLifecycleRequest']
+  /** What would end a process on the machine: a stop or a kill. */
+  const ENDING: readonly string[] = ['stop', 'kill']
   const toMachine = (sent: ControlMessage[], from: number) =>
     sent.slice(from).filter((m) => ENDING.includes(m.type))
 
@@ -365,7 +365,7 @@ describe('a parked or retired end report', () => {
   it('retired: the row is removed as a kill removes it, and no kill is sent', async () => {
     const f = await server()
     const { sent } = await connect(f)
-    const { sessionId: id } = await f.reg.modules.sessions.createSession({
+    const { sessionId: id } = await f.reg.live.sessions.createSession({
       agentKind: 'shell',
       cwd: '/r/retired',
     })
@@ -383,8 +383,13 @@ describe('a parked or retired end report', () => {
       sessionId: id,
       end: { kind: 'retired', because: 'shell-owner-gone' },
     })
-    const listed = await f.reg.modules.sessions.listSessions(undefined, 'rpc')
-    expect(listed.some((s) => s.sessionId === id)).toBe(false)
+    expect((await f.store.sessions.getSession(id))?.deletedAt).toBeTruthy()
+    // The resident copy goes once the follower read the tombstone (POD-8066), and the machine
+    // is asked nothing: its process is already gone.
+    await vi.waitFor(async () => {
+      const listed = await f.reg.live.sessions.listSessions(undefined, 'rpc')
+      expect(listed.some((s) => s.sessionId === id)).toBe(false)
+    })
     expect(toMachine(sent, before)).toEqual([])
     await expect.poll(async () => await f.store.parkingFacts.get(id)).toBeUndefined()
   })
@@ -399,7 +404,7 @@ describe('a parked or retired end report', () => {
       sessions: [],
       otherDurableLabels: [],
     })
-    const { sessionId: id } = await f.reg.modules.sessions.createSession({
+    const { sessionId: id } = await f.reg.live.sessions.createSession({
       agentKind: 'shell',
       cwd: '/r/queued',
     })
@@ -420,7 +425,7 @@ describe('a parked or retired end report', () => {
       end: { kind: 'parked', because: 'shell-idle' },
     })
     await expect
-      .poll(async () => (await f.reg.modules.sessions.sessionRun.newestRun(id))?.body)
+      .poll(async () => (await f.reg.live.sessions.sessionRun.newestRun(id))?.body)
       .toMatchObject({
         sessionId: id,
         wish: { origin: 'queued-message' },

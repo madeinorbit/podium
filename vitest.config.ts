@@ -201,6 +201,13 @@ export const sharedVitestConfig = {
         find: /^@podium\/protocol$/,
         replacement: fileURLToPath(new URL('./packages/protocol/src/index.ts', import.meta.url)),
       },
+      // What a person reads about a machine command (POD-8015): its own entry, outside the barrel.
+      {
+        find: /^@podium\/protocol\/command-status$/,
+        replacement: fileURLToPath(
+          new URL('./packages/protocol/src/command-status/index.ts', import.meta.url),
+        ),
+      },
       {
         find: /^@podium\/protocol\/daemon$/,
         replacement: fileURLToPath(new URL('./packages/protocol/src/daemon.ts', import.meta.url)),

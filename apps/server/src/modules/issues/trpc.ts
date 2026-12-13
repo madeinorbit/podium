@@ -24,7 +24,7 @@ import { runsAsEffectRecord } from './work-effects'
  * `def.target` from the DEFINITION (the old issueCapabilityGuard parsed the
  * middleware path string to find the proc, so renaming a proc silently changed
  * its permissions). The resolver runs the same handler the relay/MCP dispatch
- * runs (via familyState(ctx).modules.issueCommands), so the four surfaces cannot drift.
+ * runs (via familyState(ctx).services.issueCommands), so the four surfaces cannot drift.
  */
 
 /** The precise procedure type one definition derives to — what keeps AppRouter
@@ -54,7 +54,7 @@ function guardFor(name: string, def: AnyIssueCommandDef) {
   return t.middleware(async ({ ctx, next, getRawInput }) => {
     await guardIssueCommand(
       issueCaller(ctx),
-      commandAccess(familyState(ctx).modules.issues),
+      commandAccess(familyState(ctx).services.issues),
       name,
       def,
       await getRawInput(),
@@ -108,8 +108,8 @@ function rethrowAsTrpc(err: unknown): never {
  * that asked to start starts after its commit (`startAfterCreate`).
  */
 async function throughEntry(ctx: Context, name: string, input: unknown): Promise<unknown> {
-  const modules = familyState(ctx).modules
-  const { reply, cause } = await submitIssueWrite(modules.syncWrite, {
+  const services = familyState(ctx).services
+  const { reply, cause } = await submitIssueWrite(services.syncWrite, {
     principal: ctx.principal,
     transport: 'trpc',
     name,
@@ -122,15 +122,21 @@ async function throughEntry(ctx: Context, name: string, input: unknown): Promise
   }
   if (name === 'mailSend') {
     return await answerMailSendAsBefore(
-      async (id) => await modules.messages.handOnOf(id),
+      async (id) => await services.messages.handOnOf(id),
       reply.result,
     )
   }
   if (name !== 'create') return reply.result
   try {
-    return await modules.issueCommands.visibleResult(
+    return await services.issueCommands.visibleResult(
       issueCaller(ctx),
-      await startAfterCreate(modules.issues, issueCaller(ctx), input, reply.result, modules.issueCommands),
+      await startAfterCreate(
+        services.issues,
+        issueCaller(ctx),
+        input,
+        reply.result,
+        services.issueCommands,
+      ),
     )
   } catch (err) {
     return rethrowAsTrpc(err)
@@ -143,15 +149,16 @@ export function routerFromCommands<T extends Record<string, AnyIssueCommandDef>>
   const record: Record<string, unknown> = {}
   for (const [name, def] of Object.entries<AnyIssueCommandDef>(registry.defs)) {
     const guard = guardFor(name, def)
-    // Check-run-record can yield even for a synchronous handler. MutationLedger
-    // reserves the mutation id before its durable lookup yields and keeps that
-    // join point through receipt recording, so same-batch replays join the owner.
+    // Two deliveries of one mutation id (one tRPC batch, or two server
+    // processes) are ordered by the workspace write lock: MutationLedger reads
+    // the receipt inside the write transaction (POD-8100), so the second one
+    // replays the first one's answer.
     // The resolver awaits dispatch here so its rejection is mapped to tRPC once.
     const resolve = async (opts: { ctx: Context; input: unknown }) => {
       if (writesThroughEntry(name, opts.input))
         return await throughEntry(opts.ctx, name, opts.input)
       try {
-        return await familyState(opts.ctx).modules.issueCommands.run(
+        return await familyState(opts.ctx).services.issueCommands.run(
           issueCaller(opts.ctx),
           name,
           def,

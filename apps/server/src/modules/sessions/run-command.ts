@@ -9,26 +9,23 @@
  *   the hand-over; when not, the command ends `failed` with `access-ended` and is not sent.
  * - `prepare`: at the hand-over the server adds the setup (the row's data of that moment) and
  *   writes the row `starting`, in the hand-over's transaction. It is done by the handlers the
- *   serving process registers for its store ({@link registerSessionRunHandlers}): the hand-over
- *   happens only in a process that holds the machine's socket, and that process serves.
- * - The end: a handler runs in the transaction that ended the command and schedules the
- *   session's settle after the commit. A process that holds no handlers for the store (a
- *   background worker) settles nothing: the lifecycle controller's next pass for the session
- *   settles it from the stored command.
- *
+ *   machine process registers for its store ({@link registerSessionRunHandlers}): the hand-over
+ *   happens only in a process that holds the machine's socket. A first start's resident session
+ *   is built there, from the row (POD-8068).
+ * - The end (POD-8068): `run-end.ts`, registered here at module load, in every role
+ *   (`ledger-composition.ts` imports this file), writes the session's columns in the transaction
+ *   that ended the command, wherever it ended. Nothing settles a run after the commit.
+
  * No latest start time: a run for an offline machine waits until the machine connects.
  *
  * A first start (POD-7758) is the same kind: the new row and its run are written in one
  * transaction (`session-start.ts`), and the wish says it is a first start.
  */
-import { createLogger, describeError } from '@podium/logger'
 import type { SessionId } from '@podium/model'
 import { SessionRunCommandBody } from '@podium/protocol/daemon'
 import type { SessionStore } from '../../store'
-import { afterCommit } from '../../store/executor/executor'
 import { defineCommandKind, type MachineCommandView, onCommandEnded } from '../machine-commands'
-
-const log = createLogger('server:session-run')
+import { endSessionRun } from './run-end'
 
 export const SESSION_RUN_KIND = 'session.run' as const
 
@@ -50,12 +47,10 @@ export const runCommandId = {
   forFirstStart: (sessionId: SessionId): string => `session-run:${sessionId}:first-start`,
 }
 
-/** What the serving process does with a store's `session.run` commands. */
+/** What the machine process does with a store's `session.run` commands at the hand-over. */
 export interface SessionRunHandlers {
   /** Build the body to send: the wish and the setup. A `PrepareRefusal` ends it `failed`. */
   handOver(command: MachineCommandView): Promise<unknown>
-  /** Settle the session after the command ended, after the commit. Idempotent. */
-  settle(command: MachineCommandView): Promise<void>
 }
 
 const handlers = new WeakMap<SessionStore, SessionRunHandlers>()
@@ -83,16 +78,5 @@ defineCommandKind<SessionRunCommandBody>({
   },
 })
 
-// The session is settled after the commit that ended its command, where it ended.
-onCommandEnded(SESSION_RUN_KIND, async (command, store) => {
-  const h = handlers.get(store)
-  if (!h) return
-  afterCommit(async () => {
-    try {
-      await h.settle(command)
-    } catch (error) {
-      // The lifecycle controller's next pass settles it from the stored command.
-      log.warn('a session run could not be settled', { id: command.id, err: describeError(error) })
-    }
-  }, 'session-run.settle')
-})
+// The session's columns are written in the transaction that ended its command, where it ended.
+onCommandEnded(SESSION_RUN_KIND, async (command, ctx) => await endSessionRun(command, ctx))

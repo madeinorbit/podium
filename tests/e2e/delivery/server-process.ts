@@ -43,6 +43,7 @@ addSink(createConsoleSink())
 // worker child, which runs the jobs a self-hosted server runs, the queued input retry among
 // them (POD-7916): without it a row whose forward ended early would wait for its next bind.
 const server = await startServer({
+  apiAndMachineInOneProcessForTests: true,
   port: config.port,
   host: '127.0.0.1',
   syncChild: 'child',
@@ -50,12 +51,9 @@ const server = await startServer({
 })
 // The transport fixture's enrollment (`enrolled-server.ts`), inlined because
 // the token must be the SAME one across restarts, not a fresh uuid.
-await server.registry.modules.machines.ensureHostMachine(
-  'delivery-outage-host',
-  config.machineToken,
-)
+await server.registry.live.machines.ensureHostMachine('delivery-outage-host', config.machineToken)
 // Enrolled as a server only; the agents run here too.
-await server.registry.modules.machines.changeAssignment(
+await server.registry.live.machines.changeAssignment(
   asMachineId(readOrCreateLocalMachineId()),
   { server: true, agentExecution: true },
   'delivery-outage-lane',

@@ -27,11 +27,14 @@
  * row existed) and no former status (the row was `starting` from its creation).
  *
  * A RESTART IS THE SAME COMMAND (POD-7759 part C): the wish says `replace` (a process may run for
- * this session: stop it first), and for a credential switch it carries the move (the account
- * the conversation leaves, the model provider to record). The daemon refuses a restart while a
- * turn runs (`in-turn`, nothing touched), stops the old process as for a park, and goes on with
- * the steps above; a switch's conversation that cannot be placed ends the command. The result
- * says whether the old process was stopped (`oldStopped`).
+ * this session: stop it first). The daemon refuses a restart while a turn runs (`in-turn`,
+ * nothing touched), stops the old process as for a park, and goes on with the steps above. The
+ * result says whether the old process was stopped (`oldStopped`).
+ *
+ * A CREDENTIAL SWITCH saved on the session (POD-8118) is read at the hand-over: the conversation
+ * plan then names the account the conversation leaves (`fromAccount`) and the model provider to
+ * record. A restart whose plan names `fromAccount` must place it: a placement that fails ends
+ * the command, where a plain resume goes on.
  *
  * The partition is the session (`session:<id>`), as `session.interrupt` spells it.
  */
@@ -41,10 +44,9 @@ import {
   IssueIdField,
   ResumeRef,
   SessionIdField,
-  UserIdField,
 } from '@podium/model'
 import { z } from 'zod'
-import { ConversationPlacement, ConversationPrepareRequestMessage } from './conversation'
+import { ConversationPlacement, ConversationPlan } from './conversation'
 import { AccessField } from './session-access'
 import {
   AgentInstruction,
@@ -79,6 +81,55 @@ const PathText = z.string().min(1).max(4096)
 export const FIRST_START_PROMPT_MAX_BYTES = 16 * 1024
 
 /**
+ * AN ISSUE'S WORK FOLDER AS A START PLANS IT (POD-8068): made or adopted by the daemon's one
+ * work-folder function (POD-8176) as the first step of the run that starts the session, or by a
+ * `worktree.ensure` for an issue that has sessions already. `create` lets the daemon make the
+ * branch from `startPoint` (`HEAD` when absent): a fresh start. Without it the branch must exist
+ * (an issue whose worktree was freed): a missing one is `missing-branch`, naming `commit`.
+ */
+export const IssueWorkFolderPlan = z.object({
+  issueId: IssueIdField,
+  /** The repository's path on the machine. */
+  repoPath: PathText,
+  path: PathText,
+  branch: Text,
+  create: z.object({ startPoint: Text.optional() }).optional(),
+  /** The commit the branch was last known at, named in a `missing-branch` failure. */
+  commit: z.string().min(1).max(128).optional(),
+})
+export type IssueWorkFolderPlan = z.infer<typeof IssueWorkFolderPlan>
+
+/** The issue columns a start writes and the end of its work folder may put back (POD-8068). */
+export const IssueWorktreeColumns = z.object({
+  worktreePath: z.string().max(4096).nullable(),
+  /** `worktree_pending_since`: set while the folder at `worktreePath` is planned, not made. */
+  pendingSince: z.string().max(64).nullable(),
+  branch: z.string().max(1024).nullable(),
+  machineId: z.string().max(256).nullable(),
+  repoPath: z.string().max(4096),
+  stage: z.string().max(64),
+})
+export type IssueWorktreeColumns = z.infer<typeof IssueWorktreeColumns>
+
+/**
+ * WHAT A START DID TO ITS ISSUE (POD-8068): the columns as they were (`before`) and as this start
+ * wrote them (`wrote`). The end handler of the command that makes the folder writes the issue
+ * from these: each column only while it still holds its `wrote` value. Equal for a run that
+ * wrote nothing at its start (a resume).
+ */
+export const IssueWorktreeWrite = z.object({
+  issueId: IssueIdField,
+  before: IssueWorktreeColumns,
+  wrote: IssueWorktreeColumns,
+  /**
+   * The issue's own start wrote these (stage, branch, machine): a failure before the folder was
+   * made may put them back. Absent: an added session, a resume or an ensure, which keep them.
+   */
+  issueStart: z.literal(true).optional(),
+})
+export type IssueWorktreeWrite = z.infer<typeof IssueWorktreeWrite>
+
+/**
  * What a first start starts (POD-7758), fixed when the row and its command are written. The
  * secret and the instructions are not here: they come by the start material, from the row.
  */
@@ -108,23 +159,10 @@ export const SessionRunFirstStart = z.object({
   initialPrompt: z.string().min(1).optional(),
   /** The workflow revision whose instructions the session starts with (not on the row). */
   workflowRevisionId: z.string().min(1).max(256).optional(),
+  /** An issue session's work folder (POD-8068): made or adopted before the process starts. */
+  workFolder: IssueWorkFolderPlan.optional(),
 })
 export type SessionRunFirstStart = z.infer<typeof SessionRunFirstStart>
-
-/**
- * A CREDENTIAL SWITCH's move of the conversation (POD-7759), fixed when the restart is created.
- * Its presence means the conversation MUST be placed in the new credential's home: a placement
- * that fails ends the command `failed`, where a plain resume goes on.
- */
-export const SessionRunMove = z.object({
-  /** The account the conversation leaves (`none`: the harness's own login). */
-  fromAccount: z.string().min(1).max(256),
-  /** The model provider the conversation must record, when the switch changes it (Codex). */
-  modelProvider: z.string().min(1).max(256).optional(),
-  /** The person who asked for the switch, named by its events (a hand-off's included). */
-  by: UserIdField.optional(),
-})
-export type SessionRunMove = z.infer<typeof SessionRunMove>
 
 /** The reason a restart ends with when the daemon finds a turn running: nothing was touched. */
 export const SESSION_RUN_IN_TURN = 'in-turn'
@@ -144,8 +182,13 @@ export const SessionRunWish = z.object({
   firstStart: SessionRunFirstStart.optional(),
   /** A restart (POD-7759): a process may run for this session; stop it first. */
   replace: z.literal(true).optional(),
-  /** A restart for a credential switch (POD-7759): the conversation's move. */
-  move: SessionRunMove.optional(),
+  /** What the start wrote to its issue, for the end of its work folder (POD-8068). */
+  issueWorktree: IssueWorktreeWrite.optional(),
+  /**
+   * This run follows a branch transfer (POD-8071): a `missing-branch` end is final, and no second
+   * transfer is started for it. The loop guard: at most one transfer per start.
+   */
+  afterTransfer: z.literal(true).optional(),
 })
 export type SessionRunWish = z.infer<typeof SessionRunWish>
 
@@ -171,11 +214,12 @@ export const SessionRunCredential = z.object({
 export type SessionRunCredential = z.infer<typeof SessionRunCredential>
 
 /**
- * THE WORK FOLDER, as the server's stored data names it on this machine. The daemon: the path is
- * a worktree on `branch`: use it. Else add a worktree for the existing branch. Git says the path
- * exists and a status there shows the branch: adopt it. Else create the fallback branch from
- * the first start point that exists (attach it when Git says that branch exists already). Else
- * the command fails with Git's message.
+ * THE WORK FOLDER, as the server's stored data names it on this machine. The daemon, under the
+ * repository's lock (POD-8176): the path is a worktree of the repository on `branch`: use it.
+ * A worktree on another branch, or a folder that is not a worktree, is `path-in-use` and is
+ * never adopted. Else add a worktree for the existing branch. Else create the fallback branch
+ * from the first start point that exists (attach it when that branch exists already). Else the
+ * command fails with a named `reason` (`WORK_FOLDER_FAILURE_REASONS`).
  */
 export const SessionRunWorkFolderPlan = z.object({
   issueId: IssueIdField,
@@ -192,12 +236,8 @@ export const SessionRunWorkFolderPlan = z.object({
 })
 export type SessionRunWorkFolderPlan = z.infer<typeof SessionRunWorkFolderPlan>
 
-/** Where the conversation goes before the resume; `cwd` is the work folder's. */
-export const SessionRunConversationPlan = ConversationPrepareRequestMessage.omit({
-  type: true,
-  requestId: true,
-  cwd: true,
-})
+/** Where the conversation goes before the resume; the folder is the work folder's. */
+export const SessionRunConversationPlan = ConversationPlan
 export type SessionRunConversationPlan = z.infer<typeof SessionRunConversationPlan>
 
 /** The part of the body the server adds once, when it hands the command over. */
@@ -205,6 +245,8 @@ export const SessionRunSetup = z.object({
   spawn: SessionRunSpawn,
   credential: SessionRunCredential,
   workFolder: SessionRunWorkFolderPlan.optional(),
+  /** A resume's issue columns at the hand-over, for the end of its work folder (POD-8068). */
+  issueWorktree: IssueWorktreeWrite.optional(),
   conversation: SessionRunConversationPlan.optional(),
   /**
    * The status the row had before the hand-over made it `starting`. Absent for a first start:
@@ -242,6 +284,55 @@ export const SESSION_RUN_STEPS = [
 ] as const
 export type SessionRunStep = (typeof SESSION_RUN_STEPS)[number]
 
+/**
+ * WHY A WORK FOLDER WAS NOT MADE (POD-8176), named in a failed run's result beside
+ * `step: 'work-folder'`. The daemon's one work-folder function decides them:
+ * - `missing-repository`: the plan's repository is not a git repository on this machine;
+ * - `path-in-use`: the path is a worktree on another branch, or a folder that is not a worktree
+ *   of the repository (never adopted, never touched);
+ * - `missing-parent-branch`: none of the start points of a new branch exists;
+ * - `missing-branch`: the branch is gone and the plan may not make it;
+ * - `branch-in-use`: git refuses the branch because another worktree has it checked out;
+ * - `git-locked`: a git lock file stayed through the retries (the detail names it; it is never
+ *   deleted);
+ * - `repo-busy`: another command held the repository for longer than the wait (60 s);
+ * - `git-failed`: git failed otherwise (its last 32 KB of output are in the detail).
+ */
+export const WORK_FOLDER_FAILURE_REASONS = [
+  'missing-repository',
+  'path-in-use',
+  'missing-parent-branch',
+  'missing-branch',
+  'branch-in-use',
+  'git-locked',
+  'repo-busy',
+  'git-failed',
+] as const
+export type WorkFolderFailureReason = (typeof WORK_FOLDER_FAILURE_REASONS)[number]
+
+/** What a work-folder failure is about. No file contents, only names and git's own words. */
+export const WorkFolderFailureDetail = z.object({
+  issueId: z.string().max(256).optional(),
+  repoPath: z.string().max(4096).optional(),
+  path: z.string().max(4096).optional(),
+  branch: z.string().max(4096).optional(),
+  /** `path-in-use`: the branch the worktree at the path is on; absent for a detached HEAD. */
+  foundBranch: z.string().max(4096).optional(),
+  /** `missing-parent-branch`: the start points that were tried. */
+  startPoints: z.array(z.string().max(4096)).max(8).optional(),
+  /** `missing-branch`: the commit the branch was last known at, when the plan names one. */
+  commit: z.string().max(128).optional(),
+  /** `git-locked`: the lock file git named. */
+  lockFile: z.string().max(4096).optional(),
+  /** Git's output, its last 32 KB. */
+  output: z
+    .string()
+    .max(40 * 1024)
+    .optional(),
+  truncated: z.literal(true).optional(),
+})
+export type WorkFolderFailureDetail = z.infer<typeof WorkFolderFailureDetail>
+
 /** The result of a `session.run` command. No secret and no instruction text. */
 export const SessionRunCommandResult = z.object({
   /** The folder the process runs in. */
@@ -268,6 +359,10 @@ export const SessionRunCommandResult = z.object({
     .optional(),
   /** A failed run: the step that failed. */
   step: z.enum(SESSION_RUN_STEPS).optional(),
+  /** A failed work-folder step (POD-8176): why, by name. */
+  reason: z.enum(WORK_FOLDER_FAILURE_REASONS).optional(),
+  /** A failed work-folder step: what the reason is about. */
+  detail: WorkFolderFailureDetail.optional(),
   /** A failed run: whether this daemon holds the session (from step d on it does). */
   held: z.boolean().optional(),
   /**

@@ -5,12 +5,13 @@ import { TRPCError } from '@trpc/server'
 import { fetchRequestHandler } from '@trpc/server/adapters/fetch'
 import { describe, expect, it, vi } from 'vitest'
 import { z } from 'zod'
+import { SessionRegistry } from './live/relay'
 import { IssueRevisionConflict } from './modules/issues/conflict'
 import { type AnyIssueCommandDef, issueRegistry } from './modules/issues/registry'
-import { SessionRegistry } from './relay'
 import { appRouter } from './router'
 import { SELF_HOSTED_WORKSPACE_ID } from './self-hosted-workspace'
 import { OPERATOR, permissiveFixturePrincipal } from './test-support/capabilities'
+import { requestPartsOf } from './test-support/request-parts'
 
 /**
  * The Issues-seed command envelope (POD-793): `expectedRevision` refused when
@@ -27,9 +28,9 @@ function fieldsOf(schema: z.ZodTypeAny): string[] {
 
 function callerFor(registry: SessionRegistry) {
   return appRouter.createCaller({
-    registry,
+    ...requestPartsOf(registry),
     repos: {} as never,
-    
+
     capability: OPERATOR,
     principal: permissiveFixturePrincipal(SELF_HOSTED_WORKSPACE_ID, OPERATOR, {
       parentSessionOf: () => undefined,
@@ -353,7 +354,7 @@ describe('the conflict reaches a real client over HTTP (ADR 3 D13.3)', () => {
           ({
             registry,
             repos: {} as never,
-            
+
             capability: OPERATOR,
             principal: permissiveFixturePrincipal(SELF_HOSTED_WORKSPACE_ID, OPERATOR, {
               parentSessionOf: () => undefined,

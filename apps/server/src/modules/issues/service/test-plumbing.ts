@@ -1,3 +1,4 @@
+import { probeGitState } from '@podium/model'
 import type { MetadataChange } from '@podium/protocol'
 import { Ledger, type LedgerDeps, type StoredChangeRow } from '@podium/sync'
 import { ModelRecords, testLedgerWriter } from '@podium/sync/testing'
@@ -5,6 +6,22 @@ import type { SessionStore } from '../../../store'
 import { installChangeLogHooks } from '../../../test-support/change-log-hooks'
 import { testStoreRecords } from '../../../test-support/record-writer'
 import type { IssueDeps } from './types'
+
+/**
+ * The git state of isolated service tests, probed over the test's own scripted `readRepo`;
+ * production always asks a machine.
+ */
+export function issueGitTestPorts(): Pick<IssueDeps, 'gitState'> {
+  return {
+    async gitState(this: IssueDeps, target, machineId, now) {
+      return await probeGitState(
+        { repoOp: (op, cwd, args) => this.readRepo(op as never, cwd, args, machineId) },
+        target,
+        now,
+      )
+    },
+  }
+}
 
 /**
  * TEST-ONLY funnel/ledger/publish plumbing for IssueDeps (issues #190, #255):
@@ -48,7 +65,7 @@ export function issueTestPlumbing(
      */
     store?: SessionStore
   } = {},
-): Pick<IssueDeps, 'funnel' | 'ledger'> & {
+): Pick<IssueDeps, 'funnel' | 'ledger' | 'gitState'> & {
   /** The real Ledger behind `ledger`, for a test that reads the log back. */
   readonly changeLog: Ledger
 } {
@@ -77,6 +94,8 @@ export function issueTestPlumbing(
   // The store's own write funnels commit on this Ledger, as relay.ts wires them.
   if (store !== undefined) installChangeLogHooks(store, testLedgerWriter(ledger))
   return {
+    ...issueGitTestPorts(),
+
     funnel: {
       run: async (op) => {
         op.authorize?.()

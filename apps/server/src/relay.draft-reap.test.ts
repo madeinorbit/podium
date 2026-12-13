@@ -4,10 +4,12 @@ import { join } from 'node:path'
 import type { SessionId } from '@podium/model'
 import { fixtureWriteScope } from '@podium/sync/testing'
 import { describe, expect, it, onTestFinished } from 'vitest'
-import { SessionRegistry } from './relay'
+import { SessionRegistry } from './live/relay'
 import type { SessionStore } from './store'
 import { attachHostDaemon } from './test-support/host-daemon'
 import { openTestStore } from './test-support/open-test-store'
+import { rowIssueId, sessionColumns } from './test-support/session-columns'
+import { seedSessionRow } from './test-support/session-row-seed'
 
 // Draft cleanup is tied to an explicit rehome, never inferred from process or
 // session liveness. Exited drafts remain the route to resume/remove in sidebar.
@@ -76,7 +78,7 @@ async function draftWithSession(reg: SessionRegistry, repo = '/repo') {
     repo,
     'codex',
   )
-  const { sessionId } = await reg.modules.sessions.createSession({
+  const { sessionId } = await reg.live.sessions.createSession({
     agentKind: 'codex',
     cwd: repo,
     issueId: draft.id,
@@ -89,21 +91,21 @@ describe('draft retention on session death', () => {
     const reg = await regWithDaemon()
     const { draft, sessionId } = await draftWithSession(reg)
     expect(await reg.issues.reports.get(draft.id)).not.toBeNull()
-    await reg.modules.sessions.killSession(reg.modules.sessions.serverWriter, { sessionId })
+    await reg.live.sessions.killSession(reg.live.sessions.serverWriter, { sessionId })
     expect(await reg.issues.reports.get(draft.id)).not.toBeNull()
-    expect(await reg.modules.sessions.listSessions(undefined, 'rpc')).toHaveLength(0)
+    expect(await reg.live.sessions.listSessions(undefined, 'rpc')).toHaveLength(0)
     expect((await reg.sessionStore.sessions.getSession(sessionId))?.issueId).toBe(draft.id)
   })
 
   it('archiving the last attached session keeps its draft attachment', async () => {
     const reg = await regWithDaemon()
     const { draft, sessionId } = await draftWithSession(reg)
-    await reg.modules.sessions.setArchived(reg.modules.sessions.serverWriter, {
+    await sessionColumns(reg).setArchived(reg.live.sessions.serverWriter, {
       sessionId,
       archived: true,
     })
     expect(await reg.issues.reports.get(draft.id)).not.toBeNull()
-    expect(await reg.modules.sessions.readSessionIssueId(sessionId)).toBe(draft.id)
+    expect(await rowIssueId(reg, sessionId)).toBe(draft.id)
   })
 
   it('keeps a fresh Codex draft attached after an updater exit, including across boot', async () => {
@@ -121,8 +123,8 @@ describe('draft retention on session death', () => {
     })
 
     expect(await reg.issues.reports.get(draft.id)).not.toBeNull()
-    expect(await reg.modules.sessions.readSessionIssueId(sessionId)).toBe(draft.id)
-    expect(await reg.modules.sessions.listSessions(undefined, 'rpc')).toContainEqual(
+    expect(await rowIssueId(reg, sessionId)).toBe(draft.id)
+    expect(await reg.live.sessions.listSessions(undefined, 'rpc')).toContainEqual(
       expect.objectContaining({ sessionId, status: 'exited', issueId: draft.id }),
     )
 
@@ -130,8 +132,8 @@ describe('draft retention on session death', () => {
       instanceId: 'default',
     })
     expect(await restarted.issues.reports.get(draft.id)).not.toBeNull()
-    expect(await restarted.modules.sessions.readSessionIssueId(sessionId)).toBe(draft.id)
-    expect(await restarted.modules.sessions.listSessions(undefined, 'rpc')).toContainEqual(
+    expect(await rowIssueId(restarted, sessionId)).toBe(draft.id)
+    expect(await restarted.live.sessions.listSessions(undefined, 'rpc')).toContainEqual(
       expect.objectContaining({ sessionId, status: 'exited', issueId: draft.id }),
     )
   })
@@ -145,7 +147,7 @@ describe('draft retention on session death', () => {
       sessionId,
       resume: { kind: 'claude', value: 'conv-1' },
     })
-    const r = await reg.modules.sessions.hibernateSession({ sessionId })
+    const r = await reg.live.sessions.hibernateSession({ sessionId })
     expect(r.ok).toBe(true)
     // The hibernate kill produces an agentExit like any death — still no reap.
     await reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, {
@@ -154,23 +156,23 @@ describe('draft retention on session death', () => {
       code: 0,
     })
     expect(await reg.issues.reports.get(draft.id)).not.toBeNull()
-    expect(await reg.modules.sessions.readSessionIssueId(sessionId)).toBe(draft.id)
+    expect(await rowIssueId(reg, sessionId)).toBe(draft.id)
   })
 
   it('draft with a second live session is kept when one dies', async () => {
     const reg = await regWithDaemon()
     const { draft, sessionId } = await draftWithSession(reg)
     const second = (
-      await reg.modules.sessions.createSession({
+      await reg.live.sessions.createSession({
         agentKind: 'claude-code',
         cwd: '/repo',
         issueId: draft.id,
       })
     ).sessionId
     await reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, bind(second))
-    await reg.modules.sessions.killSession(reg.modules.sessions.serverWriter, { sessionId })
+    await reg.live.sessions.killSession(reg.live.sessions.serverWriter, { sessionId })
     expect(await reg.issues.reports.get(draft.id)).not.toBeNull()
-    expect(await reg.modules.sessions.readSessionIssueId(second)).toBe(draft.id)
+    expect(await rowIssueId(reg, second)).toBe(draft.id)
   })
 
   it('non-draft issue is never reaped', async () => {
@@ -180,12 +182,12 @@ describe('draft retention on session death', () => {
       title: 'Real work',
       startNow: false,
     })
-    const { sessionId } = await reg.modules.sessions.createSession({
+    const { sessionId } = await reg.live.sessions.createSession({
       agentKind: 'claude-code',
       cwd: '/repo',
       issueId: issue.id,
     })
-    await reg.modules.sessions.killSession(reg.modules.sessions.serverWriter, { sessionId })
+    await reg.live.sessions.killSession(reg.live.sessions.serverWriter, { sessionId })
     expect(await reg.issues.reports.get(issue.id)).not.toBeNull()
   })
 
@@ -196,7 +198,7 @@ describe('draft retention on session death', () => {
       worktreePath: '/repo/.claude/worktrees/wt',
     })
     expect((await reg.issues.reports.get(draft.id))?.draft).toBe(true) // worktree does not clear draft
-    await reg.modules.sessions.killSession(reg.modules.sessions.serverWriter, { sessionId })
+    await reg.live.sessions.killSession(reg.live.sessions.serverWriter, { sessionId })
     expect(await reg.issues.reports.get(draft.id)).not.toBeNull()
   })
 })
@@ -217,7 +219,7 @@ describe('explicit rehome draft cleanup', () => {
     })
 
     expect(await reg.issues.reports.get(draft.id)).toBeNull()
-    expect(await reg.modules.sessions.readSessionIssueId(sessionId)).toBe(target.id)
+    expect(await rowIssueId(reg, sessionId)).toBe(target.id)
   })
 
   it('keeps the draft and exited sibling attached when its live session is rehomed', async () => {
@@ -230,7 +232,7 @@ describe('explicit rehome draft cleanup', () => {
       code: 0,
     })
     const liveSessionId = (
-      await reg.modules.sessions.createSession({
+      await reg.live.sessions.createSession({
         agentKind: 'codex',
         cwd: '/repo',
         issueId: exited.draft.id,
@@ -248,15 +250,15 @@ describe('explicit rehome draft cleanup', () => {
     })
 
     expect(await reg.issues.reports.get(exited.draft.id)).not.toBeNull()
-    expect(await reg.modules.sessions.readSessionIssueId(exited.sessionId)).toBe(exited.draft.id)
-    expect(await reg.modules.sessions.listSessions(undefined, 'rpc')).toContainEqual(
+    expect(await rowIssueId(reg, exited.sessionId)).toBe(exited.draft.id)
+    expect(await reg.live.sessions.listSessions(undefined, 'rpc')).toContainEqual(
       expect.objectContaining({
         sessionId: exited.sessionId,
         status: 'exited',
         issueId: exited.draft.id,
       }),
     )
-    expect(await reg.modules.sessions.readSessionIssueId(liveSessionId)).toBe(target.id)
+    expect(await rowIssueId(reg, liveSessionId)).toBe(target.id)
   })
 })
 
@@ -287,7 +289,7 @@ describe('boot-time draft retention', () => {
     // Force-persist the row as exited behind the reaper's back (leaked state).
     const row = (await store.sessions.loadSessions()).find((r) => r.id === sessionId)
     if (!row) throw new Error('session row missing')
-    await store.sessions.upsertSession(fixtureWriteScope(), { ...row, status: 'exited' })
+    await seedSessionRow(store, fixtureWriteScope(), { ...row, status: 'exited' })
     // A restart gives up the old writer before opening the replacement store.
     await reg1.dispose()
     await store.close()
@@ -295,7 +297,7 @@ describe('boot-time draft retention', () => {
       instanceId: 'default',
     })
     expect(await reg2.issues.reports.get(draft.id)).not.toBeNull()
-    expect(await reg2.modules.sessions.readSessionIssueId(sessionId)).toBe(draft.id)
+    expect(await rowIssueId(reg2, sessionId)).toBe(draft.id)
   })
 
   it('keeps drafts with live (awaiting a rebind) or hibernated sessions across boot', async () => {
@@ -313,9 +315,7 @@ describe('boot-time draft retention', () => {
       sessionId: hib.sessionId,
       resume: { kind: 'claude', value: 'conv-h' },
     })
-    expect((await reg1.modules.sessions.hibernateSession({ sessionId: hib.sessionId })).ok).toBe(
-      true,
-    )
+    expect((await reg1.live.sessions.hibernateSession({ sessionId: hib.sessionId })).ok).toBe(true)
     await fixture.stopRegistry(reg1)
     const reg2 = await fixture.createRegistry()
     expect(await reg2.issues.reports.get(live.draft.id)).not.toBeNull()
@@ -347,7 +347,7 @@ describe('purge of an empty draft detaches tombstoned sessions (POD-1926)', () =
     await attachHostDaemon(reg1, () => {})
     const { draft, sessionId } = await draftWithSession(reg1)
     const activeSessionId = (
-      await reg1.modules.sessions.createSession({
+      await reg1.live.sessions.createSession({
         agentKind: 'codex',
         cwd: '/repo',
         issueId: draft.id,

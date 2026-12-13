@@ -491,6 +491,11 @@ export class Authority implements AuthorityPort {
    */
   async committedAfter(from: number, limit: number): Promise<CommittedPage> {
     const rows = await this.deps.store.changesInRange(from, Number.MAX_SAFE_INTEGER, limit)
+    let oldestCommittedAt: number | undefined
+    for (const row of rows) {
+      if (row.eventTime !== undefined)
+        oldestCommittedAt = Math.min(oldestCommittedAt ?? row.eventTime, row.eventTime)
+    }
     const firstSeq = rows[0]?.seq
     const missing =
       firstSeq !== undefined &&
@@ -500,6 +505,7 @@ export class Authority implements AuthorityPort {
       firstSeq,
       throughSeq: rows[rows.length - 1]?.seq ?? from,
       rowsRead: rows.length,
+      ...(oldestCommittedAt === undefined ? {} : { oldestCommittedAt }),
       ...(missing ? { missing: true as const } : {}),
     }
     try {

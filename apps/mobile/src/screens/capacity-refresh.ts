@@ -1,7 +1,5 @@
-import type {
-  MachineCapacityReading,
-  MachineCapacityReadings,
-} from '@podium/client-core/values'
+import { isMachineQueryError } from '@podium/client-core/machine-queries'
+import type { MachineCapacityReading, MachineCapacityReadings } from '@podium/client-core/values'
 import type { MachineId } from '@podium/model'
 import type { HostMemoryBreakdown } from '@podium/protocol'
 
@@ -72,6 +70,7 @@ export function isCapacityAuthorizationFailure(reason: unknown): boolean {
   const codes = [error?.code, data?.code, shapeData?.code]
   const statuses = [error?.status, data?.httpStatus, shapeData?.httpStatus, response?.status]
   return (
+    error?.reason === 'forbidden' ||
     codes.some((code) => code === 'FORBIDDEN' || code === 'UNAUTHORIZED') ||
     statuses.some((status) => status === 401 || status === 403)
   )
@@ -105,11 +104,14 @@ export function settleCapacityRefresh(
       continue
     }
     const previous = started[machineId]?.value
+    const error = isMachineQueryError(result.reason)
+      ? { error: { reason: result.reason.reason, message: result.reason.message } }
+      : {}
     next[machineId] = isCapacityAuthorizationFailure(result.reason)
-      ? { state: 'unavailable', value: null }
+      ? { state: 'unavailable', value: null, ...error }
       : previous
-        ? { state: 'stale', value: previous }
-        : { state: 'unavailable', value: null }
+        ? { state: 'stale', value: previous, ...error }
+        : { state: 'unavailable', value: null, ...error }
   }
   return next
 }

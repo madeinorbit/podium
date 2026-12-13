@@ -2,8 +2,7 @@
  * THE MESSAGE AND MESSAGING STORE GROUP ON THE TEST RUN'S ENGINE [POD-6985, POD-6958
  * design 2.10].
  *
- * The group's repositories (messages, messaging topics, messaging session attachments,
- * Telegram bindings, notification facts) built as `store.ts` builds them, over the
+ * The group's repositories (messages and notification facts) built as `store.ts` builds them, over the
  * two-engine slice's store (`openSliceStore`): a migrated in-memory SQLite database on
  * the store shard, a clone of the run's Postgres template on the `server-store-pg`
  * lane. Their tests open this instead of a whole `SessionStore`, which cannot boot on
@@ -28,12 +27,10 @@ import { attachLaneIntentAudit } from '../store/executor/lane-intent-audit'
 import { createPgStoreDriver } from '../store/executor/pg-driver'
 import { pgQueryLayer } from '../store/executor/pg-drizzle'
 import { instrumentDriver, statementProbeHubFor } from '../store/executor/statement-probe'
-import { type GlobalQueries, legacyWorkspaceQueries } from '../store/executor/sync-drizzle'
+import { type GlobalQueries, workspaceQueries } from '../store/executor/sync-drizzle'
 import { MessagesRepository } from '../store/messages'
-import { MessagingSessionAttachmentsRepository } from '../store/messaging-session-attachments'
 import { NotificationFactsRepository } from '../store/notification-facts'
 import { SessionsRepository } from '../store/sessions'
-import { TelegramBindingsRepository } from '../store/telegram-bindings'
 import { drainedRepository, drainedWrite } from './drained-repository'
 import { openMigratedTestDatabase } from './migrated-database'
 import { openSliceStore, PG_SLICE_TABLES, type SliceStore } from './pg-slice-tables'
@@ -44,9 +41,6 @@ import { stageASeam } from './stage-a-seam'
 export interface MessageStoreSlice {
   readonly engine: TestStoreEngine
   readonly messages: MessagesRepository
-
-  readonly messagingSessionAttachments: MessagingSessionAttachmentsRepository
-  readonly telegramBindings: TelegramBindingsRepository
   readonly notificationFacts: NotificationFactsRepository
   /** The sessions repository, for the session rows the group's reads join. */
   readonly sessions: SessionsRepository
@@ -57,7 +51,6 @@ export interface MessageStoreSlice {
    */
   readonly undrained: {
     readonly messages: MessagesRepository
-    readonly messagingSessionAttachments: MessagingSessionAttachmentsRepository
   }
   /** What `countStatements` attaches to: the store's driver, on either engine. */
   readonly probeTarget: { readonly db: object }
@@ -78,26 +71,22 @@ function sliceOver(slice: SliceStore): MessageStoreSlice {
   return {
     engine: slice.engine,
     messages: drained(new MessagesRepository(queries)),
-
-    messagingSessionAttachments: drained(new MessagingSessionAttachmentsRepository(queries)),
-    telegramBindings: drained(new TelegramBindingsRepository(queries)),
     notificationFacts: drained(new NotificationFactsRepository(queries)),
     sessions: drained(new SessionsRepository(queries)),
     undrained: {
       messages: new MessagesRepository(queries),
-      messagingSessionAttachments: new MessagingSessionAttachmentsRepository(queries),
     },
     probeTarget: slice.probeTarget,
     run: async (statement: SQL): Promise<void> => {
       await drainedWrite(slice, async () => {
         await queries.createOrJoinTransaction(async () => {
-          await queries.rootDb.run(statement)
+          await queries.db.drizzle.run(statement)
         })
       })
     },
     all: async <T>(statement: SQL): Promise<T[]> =>
       (await queries.createOrJoinTransaction(
-        async () => await queries.rootDb.all(statement),
+        async () => await queries.db.drizzle.all(statement),
       )) as T[],
     close: async () => await slice.close(),
   }
@@ -158,7 +147,7 @@ export async function openMessageStoreSlices<const Ids extends readonly [string,
       }
     })
     const slices = ids.map((id) => {
-      const queries = legacyWorkspaceQueries(base, asWorkspaceId(id))
+      const queries = workspaceQueries(base, asWorkspaceId(id))
       const slice: SliceStore = { engine, queries, probeTarget, close }
       return { ...sliceOver(slice), workspaceId: id }
     })

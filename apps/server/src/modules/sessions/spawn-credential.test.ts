@@ -29,15 +29,17 @@ import {
 } from '@podium/model'
 import { CAP_MACHINE_COMMANDS_V1, type ControlMessage } from '@podium/protocol/daemon'
 import { openDatabase } from '@podium/runtime/sqlite'
+import { fixtureWriteScope } from '@podium/sync/testing'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { type DaemonLink, daemonLinkFactsOf } from '../../gateway/daemon-link-kind'
+import { SessionRegistry } from '../../live/relay'
 import { failureNoticeId, spawnPromptMessageId } from '../../message-ids'
 import { withPlainCommand } from '../../plain-command-scope'
-import { SessionRegistry } from '../../relay'
 import { SELF_HOSTED_WORKSPACE_ID } from '../../self-hosted-workspace'
 import { resolveTrustedProxyHops } from '../../server'
 import type { SessionStore } from '../../store'
 import { memberFacts } from '../../store/fixtures/test-support'
+import { fixtureInventory } from '../../test-support/daemon-inventory'
 import {
   answerHeldAsSurvivors,
   attachHostDaemon,
@@ -49,6 +51,7 @@ import { openTestStore } from '../../test-support/open-test-store'
 import { openParkCommands } from '../../test-support/park-commands'
 import { seedMessage } from '../../test-support/seed-message'
 import { seedRows } from '../../test-support/seed-rows'
+import { deliverCommandsSent } from '../../test-support/session-deliver'
 import {
   completeRun,
   endFirstStart,
@@ -62,6 +65,8 @@ import {
 import { ACCESS_REFUSAL_MESSAGES, resolveSessionAccess } from '../credentials/access'
 import type { ChatgptTokenSet } from '../credentials/chatgpt-plan/openai'
 import { CREDENTIAL_COMMANDS_TRPC } from '../credentials/commands'
+import { DurableStops } from '../credentials/durable-stops'
+import { recordCredentialEvent } from '../credentials/events'
 import { CREDENTIAL_RESOURCE_KIND, mayUse } from '../credentials/may-use'
 import { sealCredentialSecret } from '../credentials/vault'
 import { createJobKinds } from '../jobs/kinds'
@@ -83,7 +88,6 @@ async function drainMemberAccess(reg: SessionRegistry): Promise<void> {
     kinds,
     // A background worker's lane: no modules, no machine link (POD-7880).
     lane: 'worker',
-    workspace: store.workspaceId,
   })
   try {
     for (const row of await store.database.jobs.ofKind(
@@ -196,18 +200,23 @@ async function reportLogins(
   store: SessionStore,
   logins: { kind: AgentKind; fingerprint: string }[],
 ) {
+  // The attached daemon's inventory (every harness installed), with these logins' identities:
+  // the saved inventory is what a start checks the harness against (fa669d2898).
   await store.machines.setMachineInventory(
     store.hostMachine!.id,
-    JSON.stringify({
-      os: 'linux',
-      arch: 'x64',
-      tools: [],
-      agents: logins.map((l) => ({
-        kind: l.kind,
-        installed: true,
-        login: { state: 'in', identity: { fingerprint: l.fingerprint } },
-      })),
-    }),
+    JSON.stringify(
+      fixtureInventory({
+        agents: fixtureInventory().agents.map((agent) => {
+          const login = logins.find((l) => l.kind === agent.kind)
+          return login
+            ? {
+                ...agent,
+                login: { state: 'in' as const, identity: { fingerprint: login.fingerprint } },
+              }
+            : agent
+        }),
+      }),
+    ),
   )
 }
 
@@ -242,7 +251,7 @@ async function hibernated(
   agentKind: 'claude-code' | 'codex',
   played?: ControlMessage[],
 ): Promise<SessionId> {
-  const { sessionId } = await reg.modules.issueSessionLifecycle.resumeSession({
+  const { sessionId } = await reg.live.issueSessionLifecycle.resumeSession({
     agentKind,
     cwd: '/proj',
     resume: RESUME[agentKind],
@@ -262,13 +271,13 @@ async function hibernated(
   // The first start ends once the session is bound (POD-7758).
   if (played) await endFirstStart(reg, reg.sessionStore.hostMachine!.id, played, sessionId)
   else await runEnded(reg, sessionId)
-  expect(await reg.modules.sessions.hibernateSession({ sessionId })).toEqual({ ok: true })
+  expect(await reg.live.sessions.hibernateSession({ sessionId })).toEqual({ ok: true })
   return sessionId
 }
 
 async function wake(reg: SessionRegistry, daemon: ControlMessage[], sessionId: SessionId) {
   const before = spawns(daemon).length
-  const result = await reg.modules.issueSessionLifecycle.resurrectSession({ sessionId })
+  const result = await reg.live.issueSessionLifecycle.resurrectSession({ sessionId })
   await runStarted(reg, sessionId)
   return { result, frames: spawns(daemon).slice(before) }
 }
@@ -279,7 +288,7 @@ describe('a new session', () => {
     const { reg, daemon } = await makeRegistry(store)
     const credentialId = 'cred_00000000-0000-4000-8000-0000000000c1' as CredentialId
     const open = vi.spyOn(store.vault, 'open')
-    const spawned = await reg.modules.sessions.createSession({
+    const spawned = await reg.live.sessions.createSession({
       agentKind: 'shell',
       cwd: '/p',
       loginHarness: 'claude-code',
@@ -304,7 +313,7 @@ describe('a new session', () => {
     const { reg } = await makeRegistry(store)
     const credentialId = 'cred_00000000-0000-4000-8000-0000000000c2' as CredentialId
     await expect(
-      reg.modules.sessions.createSession({
+      reg.live.sessions.createSession({
         agentKind: 'shell',
         cwd: '/p',
         loginHome: { credentialId, homeId: `${credentialId}:claude-code` },
@@ -317,7 +326,7 @@ describe('a new session', () => {
     const id = await credential(store, { type: 'anthropic.api-key', secret: FAKE_A })
     await setDefault(store, 'claude-code', id)
     const { reg, daemon } = await makeRegistry(store)
-    const spawned = await reg.modules.sessions.createSession({
+    const spawned = await reg.live.sessions.createSession({
       agentKind: 'claude-code',
       cwd: '/p',
     })
@@ -328,13 +337,42 @@ describe('a new session', () => {
   })
 
   // Acceptance 8: named beats default beats none.
+  // POD-8457, acceptance 6: no audit row holds a secret value or the text of a prompt.
+  it('writes the trail without the secret or the prompt it started with', async () => {
+    const SECRET_CANARY = 'sk-FAKE-audit-canary-secret-7f3a'
+    const PROMPT_CANARY = 'audit canary prompt 91c2: please read the payroll file'
+    const store = await openTestStore(':memory:')
+    const id = await credential(store, { type: 'anthropic.api-key', secret: SECRET_CANARY })
+    await setDefault(store, 'claude-code', id)
+    const { reg, daemon } = await makeRegistry(store)
+    const spawned = await reg.live.sessions.createSession({
+      agentKind: 'claude-code',
+      cwd: '/p',
+      initialPrompt: PROMPT_CANARY,
+    })
+    await runStarted(reg, spawned.sessionId)
+    // The secret canary really went where a leak would come from.
+    expect(delivered(spawns(daemon).at(-1))).toEqual({ ANTHROPIC_API_KEY: SECRET_CANARY })
+    const owner = await firstAdminMemberId(store)
+    for (const kind of ['add', 'share', 'unshare', 'remove'] as const)
+      await recordCredentialEvent(store, { kind, credentialId: id, actorUserId: owner })
+    const rows = await store.settingsAudit.list(10_000)
+    expect(rows.map((row) => row.command)).toEqual(
+      expect.arrayContaining(['credentials.use', 'credentials.deliver', 'credentials.add']),
+    )
+    const trail = JSON.stringify(rows)
+    expect(trail).not.toContain(SECRET_CANARY)
+    expect(trail).not.toContain(PROMPT_CANARY)
+    expect(trail).not.toContain('payroll')
+  })
+
   it('takes the credential the launch names over the default', async () => {
     const store = await openTestStore(':memory:')
     const a = await credential(store, { type: 'anthropic.api-key', secret: FAKE_A })
     const b = await credential(store, { type: 'anthropic.api-key', secret: FAKE_B })
     await setDefault(store, 'claude-code', a)
     const { reg, daemon } = await makeRegistry(store)
-    const spawned = await reg.modules.sessions.createSession({
+    const spawned = await reg.live.sessions.createSession({
       agentKind: 'claude-code',
       cwd: '/p',
       credentialId: b,
@@ -349,7 +387,7 @@ describe('a new session', () => {
     const a = await credential(store, { type: 'anthropic.api-key', secret: FAKE_A })
     await setDefault(store, 'claude-code', a)
     const { reg, daemon } = await makeRegistry(store)
-    const spawned = await reg.modules.sessions.createSession({
+    const spawned = await reg.live.sessions.createSession({
       agentKind: 'claude-code',
       cwd: '/p',
       credentialId: null,
@@ -363,7 +401,7 @@ describe('a new session', () => {
   it('runs on no credential when neither is set: no access field', async () => {
     const store = await openTestStore(':memory:')
     const { reg, daemon } = await makeRegistry(store)
-    const spawned = await reg.modules.sessions.createSession({
+    const spawned = await reg.live.sessions.createSession({
       agentKind: 'claude-code',
       cwd: '/p',
     })
@@ -378,7 +416,7 @@ describe('a new session', () => {
     const id = await credential(store, { type: 'anthropic.api-key', secret: FAKE_A })
     await setDefault(store, 'claude-code', id)
     const { reg, daemon } = await makeRegistry(store)
-    await started(reg, reg.modules.sessions.createSession({ agentKind: 'shell', cwd: '/p' }))
+    await started(reg, reg.live.sessions.createSession({ agentKind: 'shell', cwd: '/p' }))
     const frame = spawns(daemon).at(-1)
     expect(frame?.agentKind).toBe('shell')
     expect(JSON.stringify(daemon)).not.toContain(FAKE_A)
@@ -416,7 +454,7 @@ describe('a ChatGPT plan signed in to Podium (epic Task 15, acceptance 2)', () =
     const store = await openTestStore(':memory:')
     const id = await planCredential(store)
     const { reg, daemon } = await makeRegistry(store)
-    const spawned = await reg.modules.sessions.createSession({
+    const spawned = await reg.live.sessions.createSession({
       agentKind: 'codex',
       cwd: '/p',
       credentialId: id,
@@ -437,7 +475,7 @@ describe('a ChatGPT plan signed in to Podium (epic Task 15, acceptance 2)', () =
     const { reg, daemon } = await makeRegistry(store)
     const terminal = harnessTerminalDriverId('codex')
     expect(terminal).toBeDefined()
-    const refused = await reg.modules.sessions
+    const refused = await reg.live.sessions
       .createSession({
         agentKind: 'codex',
         cwd: '/p',
@@ -461,7 +499,7 @@ describe('refusals send nothing (no fallback)', () => {
     await setDefault(store, 'claude-code', id)
     const { reg, daemon } = await makeRegistry(store)
     const sessionsBefore = (await store.sessions.loadSessions()).length
-    const launch = reg.modules.sessions.createSession({ agentKind: 'claude-code', cwd: '/p' })
+    const launch = reg.live.sessions.createSession({ agentKind: 'claude-code', cwd: '/p' })
     await expect(launch).rejects.toBeInstanceOf(CredentialRefusal)
     await expect(launch).rejects.toThrow(ACCESS_REFUSAL_MESSAGES['needs-attention'])
     expect(spawns(daemon)).toEqual([])
@@ -483,7 +521,7 @@ describe('refusals send nothing (no fallback)', () => {
     await setDefault(store, 'claude-code', id)
     const { reg, daemon } = await makeRegistry(store)
     await expect(
-      reg.modules.sessions.createSession({ agentKind: 'claude-code', cwd: '/p' }),
+      reg.live.sessions.createSession({ agentKind: 'claude-code', cwd: '/p' }),
     ).rejects.toThrow(ACCESS_REFUSAL_MESSAGES['needs-attention'])
     expect(spawns(daemon)).toEqual([])
   })
@@ -493,7 +531,7 @@ describe('refusals send nothing (no fallback)', () => {
     const key = await credential(store, { type: 'anthropic.api-key', secret: FAKE_A })
     const { reg, daemon } = await makeRegistry(store)
     await expect(
-      reg.modules.sessions.createSession({ agentKind: 'codex', cwd: '/p', credentialId: key }),
+      reg.live.sessions.createSession({ agentKind: 'codex', cwd: '/p', credentialId: key }),
     ).rejects.toThrow(ACCESS_REFUSAL_MESSAGES['wrong-type'])
     expect(spawns(daemon)).toEqual([])
   })
@@ -504,7 +542,7 @@ describe('refusals send nothing (no fallback)', () => {
     await setDefault(store, 'codex', key)
     const { reg, daemon } = await makeRegistry(store)
     await expect(
-      reg.modules.sessions.createSession({ agentKind: 'codex', cwd: '/p' }),
+      reg.live.sessions.createSession({ agentKind: 'codex', cwd: '/p' }),
     ).rejects.toThrow(ACCESS_REFUSAL_MESSAGES['wrong-type'])
     expect(spawns(daemon)).toEqual([])
   })
@@ -514,7 +552,7 @@ describe('refusals send nothing (no fallback)', () => {
     await setLegacyRole(store, 'managed:openai')
     const { reg, daemon } = await makeRegistry(store)
     await expect(
-      reg.modules.sessions.createSession({ agentKind: 'codex', cwd: '/p' }),
+      reg.live.sessions.createSession({ agentKind: 'codex', cwd: '/p' }),
     ).rejects.toThrow(ACCESS_REFUSAL_MESSAGES['not-found'])
     expect(spawns(daemon)).toEqual([])
   })
@@ -529,7 +567,7 @@ describe('refusals send nothing (no fallback)', () => {
     )
     const { reg, daemon } = await makeRegistry(store)
     // The host's custodian is the first admin (setup enrollment's row).
-    const own = await reg.modules.sessions.createSession({
+    const own = await reg.live.sessions.createSession({
       agentKind: 'claude-code',
       cwd: '/p',
       ownerUserId: await firstAdminMemberId(store),
@@ -537,7 +575,7 @@ describe('refusals send nothing (no fallback)', () => {
     await runStarted(reg, own.sessionId)
     expect(own.credentialId).toBeNull()
     const sent = spawns(daemon).length
-    const theirs = reg.modules.sessions.createSession({
+    const theirs = reg.live.sessions.createSession({
       agentKind: 'claude-code',
       cwd: '/p',
       ownerUserId: bob,
@@ -565,7 +603,7 @@ describe('a wake', () => {
     // the daemon's server call; the stored run command holds neither, before or after its end.
     const instructions = (frames[0] as { instructions?: { content: string }[] }).instructions ?? []
     expect(instructions.some((entry) => entry.content.includes(ISSUE_SYSTEM_POINTER))).toBe(true)
-    const run = await reg.modules.sessions.sessionRun.newestRun(sessionId)
+    const run = await reg.live.sessions.sessionRun.newestRun(sessionId)
     const row = await store.machineCommands.get(run!.id)
     const stored = `${row?.bodyJson ?? ''}${row?.resultJson ?? ''}`
     expect(stored).not.toContain(FAKE_A)
@@ -594,7 +632,7 @@ describe('a wake', () => {
     const sessionId = await hibernated(reg, 'codex', daemon)
     const machineId = store.hostMachine!.id
     reg.gateway.detachDaemon(machineId)
-    const answer = await reg.modules.issueSessionLifecycle.resurrectSession({ sessionId })
+    const answer = await reg.live.issueSessionLifecycle.resurrectSession({ sessionId })
     expect(answer).toMatchObject({ ok: true, requested: true, offline: true })
     await store.credentials.remove(a)
     daemon.length = 0
@@ -608,7 +646,42 @@ describe('a wake', () => {
     )
     expect(runCommandsSent(daemon, sessionId)).toEqual([])
     expect(JSON.stringify(daemon)).not.toContain(FAKE_A)
-    expect((await reg.modules.sessions.desiredStateOf(sessionId))?.status).toBe('hibernated')
+    expect((await reg.live.sessions.desiredStateOf(sessionId))?.status).toBe('hibernated')
+  })
+
+  // POD-8161 acceptance 5a: an api process switches the credential on the row; the run's
+  // hand-over meets it before the follower does (here the follower is never told: the write
+  // leaves no change). The run reads the row's credential, never the resident copy's.
+  it('a credential written on the row before the follower learns it is the one each run starts on, 20 of 20', async () => {
+    const store = await openTestStore(':memory:')
+    const a = await credential(store, { type: 'openai.api-key', secret: FAKE_A })
+    const b = await credential(store, { type: 'openai.api-key', secret: FAKE_B })
+    await setDefault(store, 'codex', a)
+    const { reg, daemon } = await makeRegistry(store)
+    const sessionId = await hibernated(reg, 'codex')
+    const machineId = store.hostMachine!.id
+    for (let run = 0; run < 20; run++) {
+      const [credentialId, secret] = run % 2 === 0 ? [b, FAKE_B] : [a, FAKE_A]
+      await seedRows(
+        store,
+        async () =>
+          await store.sessions.updateColumns(fixtureWriteScope(), sessionId, { credentialId }, {}),
+      )
+      const { result, frames } = await wake(reg, daemon, sessionId)
+      expect(result).toMatchObject({ ok: true })
+      expect(frames).toHaveLength(1)
+      expect(delivered(frames[0])).toEqual({ OPENAI_API_KEY: secret })
+      await reg.gateway.routeDaemonFrame(machineId, {
+        type: 'bind',
+        sessionId,
+        cmd: 'codex',
+        cwd: '/proj',
+        agentKind: 'codex',
+        geometry: { cols: 80, rows: 24 },
+      })
+      await runEnded(reg, sessionId)
+      expect(await reg.live.sessions.hibernateSession({ sessionId })).toEqual({ ok: true })
+    }
   })
 
   it('a credential removed after the hand-over refuses the start material, and its key is never sent', async () => {
@@ -618,14 +691,14 @@ describe('a wake', () => {
     const { reg, daemon } = await makeRegistry(store, { runSessionRuns: false })
     const sessionId = await hibernated(reg, 'codex', daemon)
     daemon.length = 0
-    await reg.modules.issueSessionLifecycle.resurrectSession({ sessionId })
+    await reg.live.issueSessionLifecycle.resurrectSession({ sessionId })
     const command = await nextRunCommand(daemon, sessionId)
     await store.credentials.remove(a)
 
     const run = await completeRun(reg, store.hostMachine!.id, daemon, command)
     expect(run.material).toMatchObject({ ok: false, reason: ACCESS_REFUSAL_MESSAGES.revoked })
     await vi.waitFor(async () =>
-      expect((await reg.modules.sessions.desiredStateOf(sessionId))?.status).toBe('hibernated'),
+      expect((await reg.live.sessions.desiredStateOf(sessionId))?.status).toBe('hibernated'),
     )
     expect(JSON.stringify(daemon)).not.toContain(FAKE_A)
   })
@@ -694,7 +767,7 @@ describe('old account ids', () => {
       const { reg, daemon } = await makeRegistry(store)
       const seeded = await seedLegacy(store, row)
       await setLegacyRole(store, row.value)
-      const spawned = await reg.modules.sessions.createSession({
+      const spawned = await reg.live.sessions.createSession({
         agentKind: row.harness,
         cwd: '/p',
       })
@@ -825,7 +898,7 @@ describe('an old account id and a key another member shared', () => {
   const launchAsBob = (reg: SessionRegistry) =>
     started(
       reg,
-      reg.modules.sessions.createSession({ agentKind: 'claude-code', cwd: '/p', ownerUserId: BOB }),
+      reg.live.sessions.createSession({ agentKind: 'claude-code', cwd: '/p', ownerUserId: BOB }),
     )
 
   describe('from settings', () => {
@@ -834,6 +907,56 @@ describe('an old account id and a key another member shared', () => {
       const spawned = await launchAsBob(reg)
       expect(spawned.credentialId).toBe(aliceKey)
       expect(delivered(spawns(daemon).at(-1))).toEqual({ ANTHROPIC_API_KEY: FAKE_A })
+    })
+
+    // POD-8457, acceptance 3: the use of a shared credential is on the trail once per start,
+    // naming the session and the credential; the session's next turn adds nothing.
+    it("records one use of Alice's shared key per start, and none for a later turn", async () => {
+      const { store, reg, daemon, aliceKey } = await upgraded(false)
+      // A start that can be woken again later: a resume of Bob's conversation.
+      const spawned = await reg.live.issueSessionLifecycle.resumeSession({
+        agentKind: 'claude-code',
+        cwd: '/p',
+        resume: RESUME['claude-code'],
+        conversationId: 'c1',
+        ownerUserId: BOB,
+      })
+      await runStarted(reg, spawned.sessionId)
+      expect(delivered(spawns(daemon).at(-1))).toEqual({ ANTHROPIC_API_KEY: FAKE_A })
+      const uses = async () =>
+        (await store.settingsAudit.list(1000)).filter((row) => row.command === 'credentials.use')
+      expect(await uses()).toEqual([
+        expect.objectContaining({
+          outcome: 'applied',
+          actorKind: 'user',
+          actorId: BOB,
+          onBehalfOf: BOB,
+          detail: {
+            credentialId: aliceKey,
+            sessionId: spawned.sessionId,
+            machineId: store.hostMachine!.id,
+          },
+        }),
+      ])
+      // The next turn of the same session: bound, hibernated and woken on the same key.
+      await reg.gateway.routeDaemonFrame(store.hostMachine!.id, {
+        type: 'bind',
+        sessionId: spawned.sessionId,
+        cmd: 'claude',
+        cwd: '/p',
+        agentKind: 'claude-code',
+        geometry: { cols: 80, rows: 24 },
+      })
+      await runEnded(reg, spawned.sessionId)
+      expect(await reg.live.sessions.hibernateSession({ sessionId: spawned.sessionId })).toEqual(
+        { ok: true },
+      )
+      const { result, frames } = await wake(reg, daemon, spawned.sessionId)
+      expect(result).toMatchObject({ ok: true })
+      expect(delivered(frames[0])).toEqual({ ANTHROPIC_API_KEY: FAKE_A })
+      expect(await uses()).toHaveLength(1)
+      // The trail never holds the key itself.
+      expect(JSON.stringify(await store.settingsAudit.list(1000))).not.toContain(FAKE_A)
     })
 
     it('is refused not-found once Alice unshares, and her key is never sent', async () => {
@@ -908,7 +1031,7 @@ describe('delivery to the daemon (Task 5)', () => {
     const { reg, daemon } = await makeRegistry(store, { caps: [] })
     const open = vi.spyOn(store.vault, 'open')
     const sessionsBefore = (await store.sessions.loadSessions()).length
-    const launch = reg.modules.sessions.createSession({ agentKind: 'claude-code', cwd: '/p' })
+    const launch = reg.live.sessions.createSession({ agentKind: 'claude-code', cwd: '/p' })
     await expect(launch).rejects.toBeInstanceOf(CredentialRefusal)
     await expect(launch).rejects.toThrow(ACCESS_REFUSAL_MESSAGES['daemon-too-old'])
     expect(spawns(daemon)).toEqual([])
@@ -923,7 +1046,7 @@ describe('delivery to the daemon (Task 5)', () => {
     await setDefault(store, 'claude-code', id)
     const { reg, daemon } = await makeRegistry(store, { link: PLAIN_LINK })
     const open = vi.spyOn(store.vault, 'open')
-    const launch = reg.modules.sessions.createSession({ agentKind: 'claude-code', cwd: '/p' })
+    const launch = reg.live.sessions.createSession({ agentKind: 'claude-code', cwd: '/p' })
     await expect(launch).rejects.toThrow(ACCESS_REFUSAL_MESSAGES['connection-not-encrypted'])
     expect(spawns(daemon)).toEqual([])
     expect(open).not.toHaveBeenCalled()
@@ -940,12 +1063,12 @@ describe('delivery to the daemon (Task 5)', () => {
     reg.gateway.detachDaemon(machineId)
     const daemon: ControlMessage[] = []
     await attachHostDaemon(reg, (m) => daemon.push(m), { link: PLAIN_LINK, runSessionRuns: false })
-    const result = await reg.modules.issueSessionLifecycle.resurrectSession({ sessionId })
+    const result = await reg.live.issueSessionLifecycle.resurrectSession({ sessionId })
     const refusal = ACCESS_REFUSAL_MESSAGES['connection-not-encrypted']
     if (result.ok) {
       // Asked for: the run ends at its hand-over, or its start material is refused.
       await vi.waitFor(async () => {
-        const run = await reg.modules.sessions.sessionRun.newestRun(sessionId)
+        const run = await reg.live.sessions.sessionRun.newestRun(sessionId)
         const material = daemon.find((m) => m.type === 'sessionStartMaterial')
         if (run?.state === 'failed') expect(run.reason).toBe(refusal)
         else {
@@ -990,7 +1113,7 @@ describe('delivery to the daemon (Task 5)', () => {
       link: viaProxy('http://podium.example/daemon'),
     })
     const open = vi.spyOn(store.vault, 'open')
-    const launch = reg.modules.sessions.createSession({ agentKind: 'claude-code', cwd: '/p' })
+    const launch = reg.live.sessions.createSession({ agentKind: 'claude-code', cwd: '/p' })
     await expect(launch).rejects.toThrow(ACCESS_REFUSAL_MESSAGES['connection-not-encrypted'])
     expect(spawns(daemon)).toEqual([])
     expect(open).not.toHaveBeenCalled()
@@ -1003,7 +1126,7 @@ describe('delivery to the daemon (Task 5)', () => {
     const local = await makeRegistry(direct, { link: viaProxy('http://127.0.0.1:18787/daemon') })
     await started(
       local.reg,
-      local.reg.modules.sessions.createSession({ agentKind: 'claude-code', cwd: '/p' }),
+      local.reg.live.sessions.createSession({ agentKind: 'claude-code', cwd: '/p' }),
     )
     expect(delivered(spawns(local.daemon)[0])).toEqual({ ANTHROPIC_API_KEY: FAKE_A })
   })
@@ -1014,7 +1137,7 @@ describe('delivery to the daemon (Task 5)', () => {
     for (const host of [{ caps: [CAP_MACHINE_COMMANDS_V1] }, { link: PLAIN_LINK }]) {
       const store = await openTestStore(':memory:')
       const { reg, daemon } = await makeRegistry(store, host)
-      const spawned = await reg.modules.sessions.createSession({
+      const spawned = await reg.live.sessions.createSession({
         agentKind: 'claude-code',
         cwd: '/p',
       })
@@ -1053,7 +1176,7 @@ describe('delivery to the daemon (Task 5)', () => {
       const { reg, daemon } = await makeRegistry(store)
       await started(
         reg,
-        reg.modules.sessions.createSession({
+        reg.live.sessions.createSession({
           agentKind: harness,
           cwd: '/p',
           credentialId: id,
@@ -1078,7 +1201,7 @@ describe('after the daemon reconnects (Task 5)', () => {
     reg: SessionRegistry,
     credentialId: CredentialId | null,
   ): Promise<SessionId> {
-    const { sessionId } = await reg.modules.sessions.createSession({
+    const { sessionId } = await reg.live.sessions.createSession({
       agentKind: 'claude-code',
       cwd: '/p',
       credentialId,
@@ -1199,7 +1322,7 @@ describe('after the daemon reconnects (Task 5)', () => {
     const host = store.hostMachine!.id
     const exited: SessionId[] = []
     for (const driverId of ['generic-pty', undefined]) {
-      const { sessionId } = await reg.modules.sessions.createSession({
+      const { sessionId } = await reg.live.sessions.createSession({
         agentKind: 'claude-code',
         cwd: '/p',
         credentialId: id,
@@ -1265,17 +1388,15 @@ describe('after the daemon reconnects (Task 5)', () => {
       // The stop is a saved park command with a stop part (POD-7756, POD-7880): no stop request
       // follows on the socket. It holds the input until the daemon ends the process.
       await vi.waitFor(async () => expect(await stopsOf(store, keyed)).toHaveLength(1))
-      expect(
-        after.filter((m) => m.type === 'runtimeLifecycleRequest' && m.sessionId === keyed),
-      ).toEqual([])
-      await vi.waitFor(() => expect(reg.modules.credentialHealth.holdsInput(keyed, id)).toBe(true))
+      expect(after.filter((m) => m.type === 'kill' && m.sessionId === keyed)).toEqual([])
+      await vi.waitFor(() => expect(reg.live.credentialHealth.holdsInput(keyed, id)).toBe(true))
       // Flagged with the reason as the machine takes it, the worktree untouched.
       await vi.waitFor(async () =>
         expect(await flags(store, keyed, 'anthropic.api-key')).toHaveLength(1),
       )
       await vi.waitFor(async () => expect(await endStopsAsDaemon(reg, after, keyed)).toBe(1))
       await vi.waitFor(async () => expect(await statusOf(store, keyed)).not.toBe('live'))
-      await vi.waitFor(() => expect(reg.modules.credentialHealth.holdsInput(keyed, id)).toBe(false))
+      await vi.waitFor(() => expect(reg.live.credentialHealth.holdsInput(keyed, id)).toBe(false))
       expect(await refuses(store, keyed)).toHaveLength(1)
       expect(JSON.stringify(after)).not.toContain(FAKE_A)
     })
@@ -1300,9 +1421,15 @@ describe('after the daemon reconnects (Task 5)', () => {
       // Bob's sessions run on Alice's host: he uses it (POD-7758).
       await grantMachineUse(store, host, BOB, alice)
       const as = (callerUserId: UserId) =>
-        ({ store, callerUserId, health: reg.modules.credentialHealth }) as const
+        ({
+          store,
+          callerUserId,
+          health: reg.live.credentialHealth,
+          renewal: reg.services.credentialRenewal,
+          stops: new DurableStops({ store }),
+        }) as const
       const sessionOf = async (ownerUserId: UserId, credentialId: CredentialId) => {
-        const { sessionId } = await reg.modules.sessions.createSession({
+        const { sessionId } = await reg.live.sessions.createSession({
           agentKind: 'claude-code',
           cwd: '/p',
           credentialId,
@@ -1357,7 +1484,10 @@ describe('after the daemon reconnects (Task 5)', () => {
       // when the daemon says the process ended.
       for (const sessionId of [idle, busy]) {
         expect(await stopsOf(store, sessionId)).toHaveLength(1)
-        expect(reg.modules.credentialHealth.holdsInput(sessionId, id)).toBe(true)
+        // Held by the process holding the machine's link once it reads the saved stop.
+        await vi.waitFor(() =>
+          expect(reg.live.credentialHealth.holdsInput(sessionId, id)).toBe(true),
+        )
         await vi.waitFor(async () =>
           expect(await flags(store, sessionId, 'anthropic.api-key')).toHaveLength(1),
         )
@@ -1365,7 +1495,7 @@ describe('after the daemon reconnects (Task 5)', () => {
         await vi.waitFor(async () => expect(await endStopsAsDaemon(reg, daemon, sessionId)).toBe(1))
         await vi.waitFor(async () => expect(await statusOf(store, sessionId)).not.toBe('live'))
         await vi.waitFor(() =>
-          expect(reg.modules.credentialHealth.holdsInput(sessionId, id)).toBe(false),
+          expect(reg.live.credentialHealth.holdsInput(sessionId, id)).toBe(false),
         )
       }
       expect(await stopsOf(store, alices)).toHaveLength(0)
@@ -1403,7 +1533,7 @@ describe('after the daemon reconnects (Task 5)', () => {
           expect(await flags(store, sessionId, 'was disabled')).toHaveLength(1),
         )
         await vi.waitFor(() =>
-          expect(reg.modules.credentialHealth.holdsInput(sessionId, id)).toBe(true),
+          expect(reg.live.credentialHealth.holdsInput(sessionId, id)).toBe(true),
         )
       }
       // The row stays running until the machine says the process ended.
@@ -1413,7 +1543,10 @@ describe('after the daemon reconnects (Task 5)', () => {
         expect(await endStopsAsDaemon(reg, daemon, sessionId)).toBe(1)
         await vi.waitFor(async () => expect(await statusOf(store, sessionId)).not.toBe('live'))
         expect(await stopsOf(store, sessionId)).toHaveLength(0)
-        expect(reg.modules.credentialHealth.holdsInput(sessionId, id)).toBe(false)
+        // The holds are a cache the local refresh updates after the stop's end commits.
+        await vi.waitFor(() =>
+          expect(reg.live.credentialHealth.holdsInput(sessionId, id)).toBe(false),
+        )
       }
       expect(await stopsOf(store, alices)).toHaveLength(0)
       expect(await statusOf(store, alices)).toBe('live')
@@ -1437,7 +1570,7 @@ describe('after the daemon reconnects (Task 5)', () => {
       })
       const bobs = await bobsSession(id)
       // A shell runs on no credential at all; it stops too (security review F1).
-      const { sessionId: shell } = await reg.modules.sessions.createSession({
+      const { sessionId: shell } = await reg.live.sessions.createSession({
         agentKind: 'shell',
         cwd: '/p',
         ownerUserId: BOB,
@@ -1506,18 +1639,15 @@ describe('after the daemon reconnects (Task 5)', () => {
       await phase(busy, 'working', '2999-01-01T00:00:00.000Z')
       await memberFacts(store).disable(BOB, AT, alice)
       await drainMemberAccess(reg)
-      await vi.waitFor(() => expect(reg.modules.credentialHealth.holdsInput(busy, id)).toBe(true), {
+      await vi.waitFor(() => expect(reg.live.credentialHealth.holdsInput(busy, id)).toBe(true), {
         timeout: 5000,
       })
       await vi.waitFor(async () => expect(await flags(store, busy, 'was disabled')).toHaveLength(1))
       await memberFacts(store).enable(BOB, AT, alice)
       await drainMemberAccess(reg)
-      await vi.waitFor(
-        () => expect(reg.modules.credentialHealth.holdsInput(busy, id)).toBe(false),
-        {
-          timeout: 5000,
-        },
-      )
+      await vi.waitFor(() => expect(reg.live.credentialHealth.holdsInput(busy, id)).toBe(false), {
+        timeout: 5000,
+      })
       await vi.waitFor(async () => expect(await flags(store, busy, 'was disabled')).toHaveLength(0))
       // The handed-over stop is cancelled at the machine, which answers; nothing is left open.
       await vi.waitFor(() =>
@@ -1563,7 +1693,7 @@ describe('after the daemon reconnects (Task 5)', () => {
         })
       })
       const bobs = await bobsSession(id)
-      const { sessionId: carols } = await reg.modules.sessions.createSession({
+      const { sessionId: carols } = await reg.live.sessions.createSession({
         agentKind: 'claude-code',
         cwd: '/p',
         credentialId: id,
@@ -1632,7 +1762,7 @@ describe('after the daemon reconnects (Task 5)', () => {
         return await latestSecret(credentialId)
       }
       await expect(
-        reg.modules.sessions.createSession({
+        reg.live.sessions.createSession({
           agentKind: 'claude-code',
           cwd: '/p',
           credentialId: id,
@@ -1641,39 +1771,6 @@ describe('after the daemon reconnects (Task 5)', () => {
       ).rejects.toThrow(ACCESS_REFUSAL_MESSAGES['not-yours'])
       expect(removed).toBe(true)
       expect(JSON.stringify(daemon)).not.toContain(FAKE_A)
-    })
-
-    // POD-7594, review F5: a headless session keeps its credential in its account.
-    it('unshare cuts the turn of a headless session that runs on the key as its account', async () => {
-      const { store, alice, reg, host, as } = await twoMembers()
-      const id = await credential(store, { type: 'anthropic.api-key', secret: FAKE_A })
-      await withPlainCommand('credentials.share', async () => {
-        await CREDENTIAL_COMMANDS_TRPC.share.handler(as(alice), {
-          credentialId: id,
-          grantee: { userId: BOB },
-          verb: 'use',
-          acknowledgeDisclosure: true,
-        })
-      })
-      const { sessionId } = await reg.modules.sessions.headless.createHeadlessSession(
-        reg.modules.sessions.serverWriter,
-        { ownerUserId: BOB, agentKind: 'claude-code', cwd: '/p', accountId: asAccountId(id) },
-      )
-      expect((await store.sessions.getSession(sessionId))?.credentialId).toBeUndefined()
-      await withPlainCommand('credentials.unshare', async () => {
-        await CREDENTIAL_COMMANDS_TRPC.unshare.handler(as(alice), {
-          credentialId: id,
-          grantee: { userId: BOB },
-          verb: 'use',
-        })
-      })
-      // The turn in flight is cut by a saved interrupt (POD-7880); the row lives on with its
-      // thread, and its next turn is judged and refused.
-      const interrupts = await store.machineCommands.openOfKind(host, 'session.interrupt')
-      expect(interrupts.map((command) => command.partition)).toEqual([`session:${sessionId}`])
-      expect(await stopsOf(store, sessionId)).toHaveLength(0)
-      expect(await refuses(store, sessionId)).toHaveLength(1)
-      expect(reg.modules.credentialHealth.holdsInput(sessionId, id)).toBe(false)
     })
 
     // The final review's nit: the owner's own task, still queued when a stop
@@ -1691,7 +1788,7 @@ describe('after the daemon reconnects (Task 5)', () => {
       })
       // It reported no resume ref, so a stop parks it as exited, and the task
       // Bob started it with is still waiting for it.
-      const { sessionId } = await reg.modules.sessions.createSession({
+      const { sessionId } = await reg.live.sessions.createSession({
         agentKind: 'claude-code',
         cwd: '/p',
         credentialId: id,
@@ -1775,24 +1872,19 @@ describe('after the daemon reconnects (Task 5)', () => {
       })
       // A saved stop for the end of the turn (POD-7880), flagged as the machine takes it.
       expect(await stopsOf(store, busy)).toHaveLength(1)
-      expect(reg.modules.credentialHealth.holdsInput(busy, id)).toBe(true)
+      await vi.waitFor(() => expect(reg.live.credentialHealth.holdsInput(busy, id)).toBe(true))
       await vi.waitFor(async () =>
         expect(await flags(store, busy, 'anthropic.api-key')).toHaveLength(1),
       )
       // Input sent now reaches nothing, and stays queued (review F6).
       expect(
-        await reg.modules.sessions.queueText({
-          writer: reg.modules.sessions.serverWriter,
+        await reg.live.sessions.queueText({
+          writer: reg.live.sessions.serverWriter,
           sessionId: busy,
           text: 'unsent work',
         }),
       ).toMatchObject({ ok: true, queued: true })
-      const handedOn = () =>
-        daemon.filter(
-          (m) =>
-            (m.type === 'runtimeDurableSendRequest' || m.type === 'runtimeSendRequest') &&
-            m.sessionId === busy,
-        )
+      const handedOn = () => deliverCommandsSent(daemon, busy)
       const queued = async () => (await store.sync.listQueuedMessages(busy)).length
       await vi.waitFor(async () => expect(await queued()).toBe(1))
       expect(handedOn()).toHaveLength(0)
@@ -1801,7 +1893,7 @@ describe('after the daemon reconnects (Task 5)', () => {
       expect(handedOn()).toHaveLength(0)
       await vi.waitFor(async () => expect(await endStopsAsDaemon(reg, daemon, busy)).toBe(1))
       await vi.waitFor(async () => expect(await statusOf(store, busy)).not.toBe('live'))
-      await vi.waitFor(() => expect(reg.modules.credentialHealth.holdsInput(busy, id)).toBe(false))
+      await vi.waitFor(() => expect(reg.live.credentialHealth.holdsInput(busy, id)).toBe(false))
       expect(await stopsOf(store, busy)).toHaveLength(0)
       // Stopped, not delivered and not deleted: it goes out when the session runs again.
       expect(handedOn()).toHaveLength(0)

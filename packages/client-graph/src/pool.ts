@@ -399,7 +399,9 @@ export class MobxPool {
   @observableRef accessor live: LiveStore | undefined = undefined
   @action bindLive(live: LiveStore): void {
     if (this.live && this.live !== live) throw new Error('The LiveStore already has an owner')
+    if (this.live === live) return
     this.live = live
+    this.queries.bindActivity(live)
   }
   @observableRef accessor sessionDrafts: import('./models').SessionDrafts | undefined = undefined
   @action bindSessionDrafts(drafts: import('./models').SessionDrafts): void {
@@ -649,8 +651,8 @@ export class MobxPool {
       links,
       issue: (id) => inMemory(omitGone(this.row('issue', id))) as SliceIssue | undefined,
       session: (id) => inMemory(omitGone(this.row('session', id))) as SliceSession | undefined,
-      // The member's cached stamp (its object's): no row read.
-      sessionActivity: (id) => (this.object('session', id) as SessionModel).activityMs,
+      // The member's cached activity time (its object's, POD-8048): no row read.
+      sessionActivityTime: (id) => (this.object('session', id) as SessionModel).activityTimeMs,
       repo: (id) => inMemory(omitGone(this.row('repo', id))) as RepoRow | undefined,
       // An issue answers from its object's cached in-memory read (no table
       // probe per run); other entities from the table.
@@ -676,13 +678,7 @@ export class MobxPool {
       issueSessionFact: (id, field) => {
         const issue = this.issueObject(id)
         return (
-          field === 'replicaActivityAt'
-            ? issue.lastActivityAt
-            : field === 'tipActivityAt'
-              ? issue.tipActivityAt
-              : field === 'headlessStaffed'
-                ? issue.headlessStaffed
-                : issue.headlessOccupied
+          field === 'replicaActivityAt' ? issue.lastActivityAt : issue.tipActivityAt
         ) as IssueSessionFacts[typeof field]
       },
       // Visibility uses resident rows only. A disk-only peek can still answer
@@ -1149,7 +1145,7 @@ export class MobxPool {
    * reseeds every table. The relation reader reports what the index's delta
    * moved.
    */
-  apply(event: RowSourceEvent): void {
+  apply(event: RowSourceEvent, options?: { readonly bootstrap?: boolean }): void {
     if (this.disposed) return
     const out = ingestOut()
     runInAction(() => {
@@ -1173,7 +1169,6 @@ export class MobxPool {
             previous.agentState?.idle?.kind === current.agentState?.idle?.kind &&
             previous.agentState?.need?.kind === current.agentState?.need?.kind &&
             previous.agentKind === current.agentKind &&
-            previous.headless === current.headless &&
             previous.archived === current.archived
           )
             continue
@@ -1195,8 +1190,9 @@ export class MobxPool {
       if (machineRows.length) headerEntities(this).apply(machineRows as never)
       const tableRows = event.rows
       const reseedRows = event.rows
-      this.queries.beginPublication(event)
+      this.queries.beginPublication(event, options)
       this.ownIndex?.apply(event)
+      this.queries.adoptBootstrapIssues()
       const index = this.deviceIndex()
       if (event.type === 'replace') {
         referenceViewIfPresent(this)?.resetUnresolved()
@@ -1248,11 +1244,13 @@ export class MobxPool {
    * table), so they arrive here like any other change.
    */
   private followTable(type: 'add' | 'update' | 'delete', id: string): void {
+    // Candidate maintenance reads stored fields only. Creating the joined
+    // display facade here copied every historical issue before any view read it.
     const row =
-      type === 'delete'
+      type === 'delete' || this.residency?.removed('issue', id)
         ? undefined
-        : (omitGone(this.row('issue', id, 'mark')) as Loaded<SliceIssue>)
-    if (row !== undefined && row !== LOADING && (isSidebarCandidate(row) || this.keepers.has(id))) {
+        : (this.tables.issue.get(id) as SliceIssue | undefined)
+    if (row !== undefined && (isSidebarCandidate(row) || this.keepers.has(id))) {
       this.worklist.track(id)
     } else {
       this.worklist.untrack(id)

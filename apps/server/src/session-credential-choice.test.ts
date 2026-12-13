@@ -11,6 +11,7 @@
  */
 
 import {
+  asMachineId,
   asUserId,
   type CredentialId,
   firstAdminMemberId,
@@ -18,23 +19,25 @@ import {
   type SessionId,
   type UserId,
 } from '@podium/model'
-import type { ControlMessage } from '@podium/protocol/daemon'
-import { TRPCError } from '@trpc/server'
+import type { ControlMessage, MachineReportBody } from '@podium/protocol/daemon'
 import { afterEach, describe, expect, it } from 'vitest'
+import { SessionRegistry } from './live/relay'
 import { ACCESS_REFUSAL_MESSAGES } from './modules/credentials/access'
 import { sealCredentialSecret } from './modules/credentials/vault'
-import { SessionRegistry } from './relay'
-import { appRouter } from './router'
+import type { appRouter } from './router'
 import { SELF_HOSTED_WORKSPACE_ID } from './self-hosted-workspace'
 import type { SessionStore } from './store'
 import { memberFacts } from './store/fixtures/test-support'
 import { OPERATOR, permissiveFixturePrincipal } from './test-support/capabilities'
+import { reportInventoryToServer } from './test-support/daemon-inventory'
+import { followingCaller } from './test-support/following-caller'
 import { attachHostDaemon } from './test-support/host-daemon'
+import { reportToServer } from './test-support/machine-reports'
 import { openTestStore } from './test-support/open-test-store'
+import { requestPartsOf } from './test-support/request-parts'
 import { seedRows } from './test-support/seed-rows'
 import type { ProcessStartFrame } from './test-support/session-run'
-import { machineRunsStarted, runStarted } from './test-support/session-run'
-import { errorShapeWithCause } from './trpc'
+import { accepted, followStart, machineRunsStarted, runStarted } from './test-support/session-run'
 
 const AT = '2026-11-13T00:00:00.000Z'
 const FAKE_WORK = 'sk-FAKE-work-key-0001'
@@ -56,7 +59,6 @@ interface Fixture {
   spawns(): SpawnFrame[]
   /** The process starts, once every run on the host reached its start (POD-7758). */
   started(): Promise<SpawnFrame[]>
-  worktreeAdds(): number
   caller(): ReturnType<typeof appRouter.createCaller>
   credential(label: string, secret: string, owner?: UserId): Promise<CredentialId>
   issue(title: string): Promise<IssueId>
@@ -79,18 +81,21 @@ async function fixture(): Promise<Fixture> {
     reg,
     (message) => {
       daemon.push(message)
-      if (message.type === 'repoOpRequest') {
+      if (message.type === 'machineQuery' && message.kind === 'git.read') {
         void reg.gateway.routeDaemonFrame(machineId, {
-          type: 'repoOpResult',
-          requestId: message.requestId,
+          type: 'machineQueryAnswer',
+          id: message.id,
           ok: true,
-          output: message.op === 'revParseVerify' ? 'deadbeef' : '',
+          answer: {
+            ok: true,
+            output: (message.request as { op: string }).op === 'revParseVerify' ? 'deadbeef' : '',
+          },
         })
       }
     },
     { repos: ['/r'] },
   )
-  await reg.modules.machines.recordInventory(machineId, {
+  await reportInventoryToServer(reg, machineId, {
     os: 'linux',
     arch: 'x64',
     tools: [],
@@ -109,13 +114,11 @@ async function fixture(): Promise<Fixture> {
     admin,
     spawns,
     started,
-    worktreeAdds: () =>
-      daemon.filter((m) => m.type === 'repoOpRequest' && m.op === 'worktreeAdd').length,
     caller: () =>
-      appRouter.createCaller({
-        registry: reg,
+      followingCaller({
+        ...requestPartsOf(reg),
         repos: {} as never,
-        
+
         capability: OPERATOR,
         principal: permissiveFixturePrincipal(SELF_HOSTED_WORKSPACE_ID, OPERATOR, {
           parentSessionOf: () => undefined,
@@ -171,7 +174,7 @@ async function setDefault(f: Fixture, id: CredentialId): Promise<void> {
 
 /** The agent capability production mints for a session (the relay path). */
 async function agentOf(f: Fixture, issueId: IssueId) {
-  const parent = await f.reg.modules.sessions.createSession({
+  const parent = await f.reg.live.sessions.createSession({
     agentKind: 'claude-code',
     cwd: '/r',
     issueId,
@@ -179,16 +182,26 @@ async function agentOf(f: Fixture, issueId: IssueId) {
     credentialId: null,
   })
   await runStarted(f.reg, parent.sessionId)
-  return await f.reg.modules.sessions.capabilityForSession(parent.sessionId)
+  return await f.reg.live.sessions.capabilityForSession(parent.sessionId)
 }
 
+/** An agent's spawn, followed to its start (it answers before the start runs, POD-8365). */
 const spawnAs = async (f: Fixture, capability: unknown, input: Record<string, unknown>) =>
-  (await f.reg.modules.messageGate.dispatch(
-    capability as never,
-    undefined,
-    'spawnAgent',
-    input as never,
-  )) as { sessionId: SessionId }
+  await followStart(
+    f.reg,
+    (await f.reg.services.messageGate.dispatch(
+      capability as never,
+      undefined,
+      'spawnAgent',
+      input as never,
+    )) as { sessionId: SessionId; effectId?: string },
+  )
+
+/** How a start ended, from its record: a start answers at once and refuses in its record. */
+const startEnd = async <A extends object>(f: Fixture, answer: A) => {
+  const record = await f.store.effects.get(accepted(answer).effectId)
+  return { status: record?.status, error: record?.error }
+}
 
 describe('acceptance 1: each launch path stores the chosen credential', () => {
   it('sessions.create', async () => {
@@ -246,22 +259,23 @@ describe('acceptance 2: a reference that names nothing creates nothing', () => {
     await expect(f.caller().issues.start({ id: issueId, credential: 'Nope' })).rejects.toThrow(
       'No credential you can use is labelled "Nope".',
     )
-    expect(f.worktreeAdds()).toBe(0)
     expect(await f.sessionsOf(issueId)).toEqual([])
     expect(f.spawns()).toEqual([])
     expect((await f.reg.issues.reports.getMeta(issueId))?.worktreePath ?? null).toBeNull()
   })
 
-  it('an unknown id on sessions.create: no session row, no spawn', async () => {
+  it('an unknown id on sessions.create: its start ends refused; no session row, no spawn', async () => {
     const f = await fixture()
     const before = (await f.store.sessions.loadSessions()).length
-    await expect(
-      f.caller().sessions.create({
-        agentKind: 'claude-code',
-        cwd: '/r',
-        credentialId: 'cred_00000000-0000-4000-8000-000000000000' as CredentialId,
-      }),
-    ).rejects.toThrow('This credential no longer exists.')
+    const answer = await f.caller().sessions.create({
+      agentKind: 'claude-code',
+      cwd: '/r',
+      credentialId: 'cred_00000000-0000-4000-8000-000000000000' as CredentialId,
+    })
+    expect(await startEnd(f, answer)).toMatchObject({
+      status: 'failed',
+      error: { message: 'This credential no longer exists.' },
+    })
     expect((await f.store.sessions.loadSessions()).length).toBe(before)
     expect(f.spawns()).toEqual([])
   })
@@ -270,7 +284,8 @@ describe('acceptance 2: a reference that names nothing creates nothing', () => {
     const f = await fixture()
     const issueId = await f.issue('One session only')
     await f.caller().issues.start({ id: issueId, credential: 'none' })
-    const spawned = f.spawns().length
+    // The start's run is delivered after the call returns: count once it has started.
+    const spawned = (await f.started()).length
     await expect(f.caller().issues.addSession({ id: issueId, credential: 'Nope' })).rejects.toThrow(
       'No credential you can use is labelled "Nope".',
     )
@@ -297,20 +312,9 @@ describe('acceptance 2: a reference that names nothing creates nothing', () => {
   })
 })
 
-/** What a refused call answers: the tRPC error, and the code its shape carries. */
-async function refusalOf(call: Promise<unknown>) {
-  const error = await call.then(
-    () => undefined,
-    (thrown: unknown) => thrown,
-  )
-  expect(error).toBeInstanceOf(TRPCError)
-  const trpc = error as TRPCError
-  const shape = errorShapeWithCause({ message: trpc.message, data: {} }, trpc)
-  return { code: trpc.code, message: trpc.message, data: shape.data }
-}
-
+// A start answers at once (POD-8365): its record carries the refusal, by its code, never a fault.
 describe('a credential refusal answers as a refusal, not a 500 (POD-7066)', () => {
-  it('a named credential the vault cannot hand over: PRECONDITION_FAILED with its code', async () => {
+  it('a named credential the vault cannot hand over: refused with its code', async () => {
     const f = await fixture()
     // Healthy by its record, but no secret was ever stored: the start refuses
     // it (`CredentialRefusal`) after the reference resolved.
@@ -320,32 +324,33 @@ describe('a credential refusal answers as a refusal, not a 500 (POD-7066)', () =
       type: 'anthropic.api-key',
     })
     const before = (await f.store.sessions.loadSessions()).length
-    const refused = await refusalOf(
-      f.caller().sessions.create({ agentKind: 'claude-code', cwd: '/r', credentialId: record.id }),
-    )
-    expect(refused).toEqual({
-      code: 'PRECONDITION_FAILED',
-      message: ACCESS_REFUSAL_MESSAGES['needs-attention'],
-      data: { refusalCode: 'credential:needs-attention' },
+    const answer = await f.caller().sessions.create({
+      agentKind: 'claude-code',
+      cwd: '/r',
+      credentialId: record.id,
+    })
+    expect(await startEnd(f, answer)).toEqual({
+      status: 'failed',
+      error: {
+        code: 'credential:needs-attention',
+        message: ACCESS_REFUSAL_MESSAGES['needs-attention'],
+      },
     })
     expect((await f.store.sessions.loadSessions()).length).toBe(before)
     expect(f.spawns()).toEqual([])
   })
 
-  it('an id that names nothing: PRECONDITION_FAILED with not-found', async () => {
+  it('an id that names nothing: refused with not-found', async () => {
     const f = await fixture()
     // Refused while the reference resolves (`CredentialRefError`).
-    const refused = await refusalOf(
-      f.caller().sessions.create({
-        agentKind: 'claude-code',
-        cwd: '/r',
-        credentialId: 'cred_00000000-0000-4000-8000-000000000000' as CredentialId,
-      }),
-    )
-    expect(refused).toEqual({
-      code: 'PRECONDITION_FAILED',
-      message: ACCESS_REFUSAL_MESSAGES['not-found'],
-      data: { refusalCode: 'credential:not-found' },
+    const answer = await f.caller().sessions.create({
+      agentKind: 'claude-code',
+      cwd: '/r',
+      credentialId: 'cred_00000000-0000-4000-8000-000000000000' as CredentialId,
+    })
+    expect(await startEnd(f, answer)).toEqual({
+      status: 'failed',
+      error: { code: 'credential:not-found', message: ACCESS_REFUSAL_MESSAGES['not-found'] },
     })
   })
 })
@@ -428,7 +433,7 @@ describe('acceptance 5 and 7: the session records what the harness said', () => 
       identity: { fingerprint: 'fp-work' },
     })
     expect(await sealCredentialSecret(f.store, record, FAKE_WORK, 0)).toBe(1)
-    const created = await f.reg.modules.sessions.createSession({
+    const created = await f.reg.live.sessions.createSession({
       agentKind: 'claude-code',
       cwd: '/r',
       ownerUserId: f.admin,
@@ -456,19 +461,9 @@ describe('acceptance 5 and 7: the session records what the harness said', () => 
   const report = async (
     f: Fixture,
     sessionId: SessionId,
-    frame: Record<string, unknown>,
-    machineId: string = f.store.hostMachine!.id,
+    reading: Omit<MachineReportBody<'sessionAuth'>, 'sessionId'>,
   ) => {
-    await f.reg.gateway.routeDaemonFrame(
-      machineId as never,
-      {
-        type: 'sessionAuth',
-        sessionId,
-        ...frame,
-      } as never,
-    )
-    // Routing is delivered, not answered: let the projection's write land.
-    for (let i = 0; i < 20; i++) await new Promise((resolve) => setTimeout(resolve, 5))
+    await reportToServer(f.reg, f.store.hostMachine!.id, 'sessionAuth', { sessionId, ...reading })
     return await f.store.sessions.getSession(sessionId)
   }
 
@@ -500,12 +495,12 @@ describe('acceptance 5 and 7: the session records what the harness said', () => 
       },
     })
     // The flag is on the client's view of the session too.
-    const meta = await f.reg.modules.sessions.sessionById(sessionId)
+    const meta = await f.reg.live.sessions.sessionById(sessionId)
     expect(meta?.credentialMismatch?.chosen.credentialId).toBe(credentialId)
 
     // A restart: parked, woken, and this time the harness answers as chosen.
-    expect(await f.reg.modules.sessions.hibernateSession({ sessionId })).toEqual({ ok: true })
-    await f.reg.modules.issueSessionLifecycle.resurrectSession({ sessionId })
+    expect(await f.reg.live.sessions.hibernateSession({ sessionId })).toEqual({ ok: true })
+    await f.reg.live.issueSessionLifecycle.resurrectSession({ sessionId })
     const cleared = await report(f, sessionId, {
       method: 'api-key',
       source: 'ANTHROPIC_API_KEY',
@@ -515,15 +510,26 @@ describe('acceptance 5 and 7: the session records what the harness said', () => 
     expect(cleared?.effectiveAuth).toEqual({ method: 'api-key', fingerprint: 'fp-work' })
   })
 
-  it('ignores a report from a machine the session does not run on', async () => {
+  it('refuses a report from a machine the session does not run on', async () => {
     const f = await fixture()
     const { sessionId } = await onKey(f)
-    const row = await report(
-      f,
-      sessionId,
-      { method: 'subscription', identity: { fingerprint: 'fp-forged' } },
-      'machine-elsewhere',
-    )
+    const other = asMachineId('machine-elsewhere')
+    await f.store.machines.upsertMachine({
+      id: other,
+      name: 'other',
+      hostname: 'other',
+      tokenHash: 'other-token-hash',
+      ownerUserId: f.admin,
+      assignment: { server: false, agentExecution: true },
+    })
+    expect(
+      await reportToServer(f.reg, other, 'sessionAuth', {
+        sessionId,
+        method: 'subscription',
+        identity: { fingerprint: 'fp-forged' },
+      }),
+    ).toBe('not-yours')
+    const row = await f.store.sessions.getSession(sessionId)
     expect(row?.effectiveAuth ?? undefined).toBeUndefined()
   })
 })

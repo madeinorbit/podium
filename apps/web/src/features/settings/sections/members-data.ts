@@ -6,6 +6,7 @@ import { companion, lazy } from '@podium/mobx-helpers'
 import type { DeviceSignInView } from '@podium/protocol'
 import { compareShallow } from 'mobx'
 import { SettingsMachines } from '../settings-machine-readers'
+import type { SupportAnswer } from './members-support'
 
 /** Public device sign-ins from `/auth/admin/sign-ins`, each with its member; never credentials. */
 export interface MemberSignInsAnswer {
@@ -15,6 +16,8 @@ export interface MemberSignInsAnswer {
 
 export class MembersPage extends MemberDirectory {
   readonly devices = new RequestAnswer<MemberSignInsAnswer>()
+  /** Podium support's grants (POD-8549); null where the server offers no support. */
+  readonly support = new RequestAnswer<SupportAnswer | null>()
   readonly machines: SettingsMachines
   readonly person = companion((member: MemberModel) => new SettingsPerson(member, this))
 
@@ -30,6 +33,7 @@ export class MembersPage extends MemberDirectory {
 
   override dispose(): void {
     this.devices.close()
+    this.support.close()
     super.dispose()
   }
 }
@@ -75,7 +79,8 @@ export const MEMBER_ROLE_OPTIONS = [
   { value: 'admin', label: 'Admin' },
 ] as const
 
-export const memberRoleLabel = (role: string): string => (role === 'admin' ? 'Admin' : 'Member')
+export const memberRoleLabel = (role: string): string =>
+  role === 'admin' ? 'Admin' : role === 'support' ? 'Podium support' : 'Member'
 
 export const deviceLabel = (device: MemberSignInsAnswer['signIns'][number]): string =>
   device.deviceName ||

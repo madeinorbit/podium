@@ -19,8 +19,8 @@ import type { ClientPrincipal } from '../../gateway/client-principal'
 import type { ClientConn } from '../../gateway/client-registry'
 import { machineUseDecision, ownershipSnapshotFromMachines } from '../../machine-access'
 import type { ObservationLeaseRecord } from '../../store/types'
-import type { DaemonRpcService } from '../machines/rpc'
 import type { MachinesService } from '../machines/service'
+import type { MemoryService } from '../memory/service'
 import { authorReattachBinding } from './binding-mint'
 import type { SessionMachineReconciler } from './machine-reconciler'
 import type { SessionObserverIdentity } from './observer-identity'
@@ -34,11 +34,11 @@ export interface SessionClientPlanePorts {
   browserOpen: any
   clientControl: import('./client-control').SessionClientControl
   clients: any
-  headless: any
   machineReconciler: SessionMachineReconciler
   machines: Pick<MachinesService, 'ownershipRows' | 'grantsForMachine' | 'toMachine'>
   repository: any
-  rpc: Pick<DaemonRpcService, 'transcriptPathHint'>
+  /** The recorded segment path a reattach carries, read from rows (POD-8079 moved it here). */
+  memory: Pick<MemoryService, 'transcriptPathHint'>
   state: any
   observerIdentity: Pick<SessionObserverIdentity, 'fence' | 'fenceMany'>
 }
@@ -49,7 +49,7 @@ export class SessionClientPlane {
   /**
    * A machine's daemon became reachable / went away — the SESSION half of
    * attach/detach. Delegated to {@link SessionMachineReconciler}; the gateway
-   * (`gateway/daemon-mux.ts`) owns the transport half and calls these.
+   * (`live/gateway/daemon-mux.ts`) owns the transport half and calls these.
    */
   onMachineAttached(principal: MachinePrincipal): Promise<void> {
     return this.ports.machineReconciler.onAttached(principal)
@@ -93,7 +93,7 @@ export class SessionClientPlane {
     observationLease: ObservationLeaseRecord | undefined,
     recoveryMachineAccess: 'allowed' | 'denied',
   ): Promise<ControlMessage> {
-    const transcriptHint = await this.ports.rpc.transcriptPathHint(
+    const transcriptHint = await this.ports.memory.transcriptPathHint(
       { kind: 'system', id: 'session-attach' },
       {
         id: session.sessionId,
@@ -110,7 +110,7 @@ export class SessionClientPlane {
       durableLabel: session.durableLabel,
       agentKind: session.agentKind,
       cwd: session.cwd,
-      ...(session.headless || driverRequest === 'headless'
+      ...(driverRequest === 'headless'
         ? {
             model: session.requestedModel ?? session.model,
             effort: session.requestedEffort ?? session.effort,
@@ -158,51 +158,6 @@ export class SessionClientPlane {
     } as ControlMessage
   }
 
-  /**
-   * Re-establish a headless session's daemon-side transcript tail.
-   *
-   * DELIBERATELY NOT AWAITED, exactly as before the move. It is re-issued on
-   * every daemon connect, so a missed bind self-heals on the next attach; making
-   * it awaited here would serialise the rebind loop behind daemon round-trips.
-   */
-  rebindHeadless(session: Session): void {
-    if (!session.resume?.value) return
-    void this.ports.headless
-      .headlessBind({
-        sessionId: session.sessionId,
-        agentKind: session.agentKind,
-        cwd: session.cwd,
-        resumeValue: session.resume.value,
-      })
-      .then((r: { ok: boolean; error?: string }) => {
-        if (!r.ok) {
-          log.warn('headless bind failed', {
-            sessionId: session.sessionId,
-            reason: r.error ?? 'unknown',
-          })
-        }
-      })
-  }
-
-  /**
-   * Re-send a NEVER-BOUND headless session's establish frame (POD-4827
-   * review 2) — the attach-time half the turn path must not do itself.
-   *
-   * DELIBERATELY NOT AWAITED, like `rebindHeadless` above: re-issued on
-   * every daemon connect, so a missed establish self-heals on the next
-   * attach. Bound sessions never reach here; the reconciler routes them to
-   * the rebind arm instead.
-   */
-  reestablishHeadless(session: Session): void {
-    if (!session.headless || session.resume?.value) return
-    void this.ports.headless.reestablishHeadless(session.sessionId).catch((error: unknown) => {
-      log.warn('headless re-establish failed', {
-        sessionId: session.sessionId,
-        reason: error instanceof Error ? error.message : String(error),
-      })
-    })
-  }
-
   /** Route a control message to the daemon that owns `machineId` (modules/machines);
    *  queued if that machine is briefly offline. Kept as a property so Session
    *  toDaemon closures and every internal call site bind through one seam. */
@@ -221,10 +176,10 @@ export class SessionClientPlane {
   /**
    * A machine's daemon became reachable / went away — the SESSION half of
    * attach/detach. Delegated to {@link SessionMachineReconciler}; the gateway
-   * (`gateway/daemon-mux.ts`) owns the transport half and calls these.
+   * (`live/gateway/daemon-mux.ts`) owns the transport half and calls these.
    */
 
-  // ---- the sessions FEATURE PORT for client frames (gateway/client-mux.ts) ----
+  // ---- the sessions FEATURE PORT for client frames (live/gateway/client-mux.ts) ----
   /**
    * A client connection was admitted: send it the world it is owed.
    *
@@ -348,7 +303,7 @@ export class SessionClientPlane {
    *  the guards below decide, and `explicit` only buys a send the daemon would otherwise
    *  dedup away. Both answer the same question — is the session working in a worktree
    *  its issue doesn't know about? */
-  // ---- the sessions FEATURE PORT for daemon frames (gateway/daemon-mux.ts) ----
+  // ---- the sessions FEATURE PORT for daemon frames (live/gateway/daemon-mux.ts) ----
   /**
    * One SESSION-OWNED daemon frame, attributed to the machine that sent it.
    *

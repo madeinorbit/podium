@@ -4,9 +4,10 @@ import {
   type ConversationCacheOptions,
   DraftStore,
 } from '@podium/client-core/conversation'
+import { MachineQueryError } from '@podium/client-core/machine-queries'
 import { withKeyedInputs } from '@podium/client-core/test-support/keyed-inputs'
 import { headerEntities } from '@podium/client-graph/header-entities'
-import { seedFixtureMachines } from '@podium/client-graph/live-fixture'
+import { liveFixture, seedFixtureMachines } from '@podium/client-graph/live-fixture'
 import { omitGone } from '@podium/client-graph/lookup'
 import { observer } from '@podium/client-graph/react'
 import { createPoolTransactions } from '@podium/client-graph/write/transactions'
@@ -385,6 +386,142 @@ it('uses the same wake action and parked shell without resolving a replacement',
     sessions.find((row) => row.agentKind === 'shell' && row.status === 'hibernated')!.sessionId,
   )
   expect(f.resolveShell).not.toHaveBeenCalled()
+})
+
+function updateDockShell(patch: Partial<SessionView> = {}): SessionView {
+  const cached = sessions.find((row) => row.sessionId === 'pane-19')
+  if (!cached) throw new Error('Missing dock shell fixture')
+  const row = { ...cached, status: 'starting' as const, ...patch }
+  act(() =>
+    f.pool!.apply({
+      type: 'update',
+      rows: [{ kind: 'session', id: row.sessionId, value: row as never }],
+    }),
+  )
+  return row
+}
+
+it('shows the Files offline reason and recovery guidance instead of starting forever', async () => {
+  updateDockShell()
+  liveFixture(f.pool!).online('machine-a', false)
+  f.resolveShell.mockRejectedValueOnce(new Error('Machine is offline'))
+  const shell = render(<DockShellPanel cwd="/synthetic/w19" machineId={'machine-a' as never} />)
+
+  expect(shell.getByRole('alert').textContent).toContain(
+    'Host is offline. Start Podium on it and try again.',
+  )
+  expect(shell.getByRole('alert').textContent).toContain('connect automatically')
+  expect(shell.queryByText('Starting shell…')).toBeNull()
+  await waitFor(() =>
+    expect(shell.getByRole('button', { name: 'Try again' }).hasAttribute('disabled')).toBe(false),
+  )
+  expect(f.resolveShell).toHaveBeenCalledTimes(1)
+})
+
+it('retries a failed offline start when the pushed machine condition returns online', async () => {
+  updateDockShell()
+  const live = liveFixture(f.pool!)
+  live.online('machine-a', false)
+  f.resolveShell.mockRejectedValueOnce(new Error('Machine is offline'))
+  const shell = render(<DockShellPanel cwd="/synthetic/w19" machineId={'machine-a' as never} />)
+  await waitFor(() =>
+    expect(shell.getByRole('button', { name: 'Try again' }).hasAttribute('disabled')).toBe(false),
+  )
+
+  act(() => live.online('machine-a', true))
+  await waitFor(() => expect(f.resolveShell).toHaveBeenCalledTimes(2))
+  updateDockShell({ status: 'live' })
+  await waitFor(() => expect(shell.container.querySelector('.term')).not.toBeNull())
+  expect(shell.queryByRole('alert')).toBeNull()
+  expect(shell.queryByText('Starting shell…')).toBeNull()
+  expect(f.resolveShell).toHaveBeenCalledTimes(2)
+})
+
+it('replaces a failed start with its reason and lets Try again start the shell', async () => {
+  updateDockShell()
+  f.resolveShell.mockRejectedValueOnce(new Error('Shell start refused'))
+  const shell = render(<DockShellPanel cwd="/synthetic/w19" machineId={'machine-a' as never} />)
+  await shell.findByText('Shell start refused')
+  expect(shell.queryByText('Starting shell…')).toBeNull()
+  // An unrelated session delta never spins on a refused start.
+  act(() =>
+    f.pool!.apply({
+      type: 'update',
+      rows: [
+        {
+          kind: 'session',
+          id: sessions[0]!.sessionId,
+          value: { ...sessions[0]!, title: 'Unrelated edit' } as never,
+        },
+      ],
+    }),
+  )
+  expect(f.resolveShell).toHaveBeenCalledTimes(1)
+
+  fireEvent.click(shell.getByRole('button', { name: 'Try again' }))
+  await waitFor(() => expect(f.resolveShell).toHaveBeenCalledTimes(2))
+  updateDockShell({ status: 'live' })
+  await waitFor(() => expect(shell.container.querySelector('.term')).not.toBeNull())
+  expect(shell.queryByRole('alert')).toBeNull()
+})
+
+it.each([
+  new Error(''),
+  new MachineQueryError('cancelled', ''),
+])('shows a retryable failure even when a failed start has no displayed reason: %s', async (cause) => {
+  updateDockShell()
+  liveFixture(f.pool!).online('machine-a', undefined)
+  f.resolveShell.mockRejectedValueOnce(cause)
+  const shell = render(<DockShellPanel cwd="/synthetic/w19" machineId={'machine-a' as never} />)
+  expect((await shell.findByRole('alert')).textContent).toContain(
+    'Could not start shell. Try again.',
+  )
+  expect(shell.queryByText('Starting shell…')).toBeNull()
+  expect(shell.getByRole('alert').textContent).not.toContain('is offline')
+  expect(shell.getByRole('button', { name: 'Try again' }).hasAttribute('disabled')).toBe(false)
+})
+
+it('keeps a cached terminal visible when reconciliation fails and offers a retry', async () => {
+  updateDockShell({ status: 'live' })
+  f.resolveShell.mockRejectedValueOnce(new Error('Could not reconcile shell'))
+  const shell = render(<DockShellPanel cwd="/synthetic/w19" machineId={'machine-a' as never} />)
+  await shell.findByText('Could not reconcile shell')
+  expect(shell.container.querySelector('.term')).not.toBeNull()
+  expect(f.state.setDockVisibleSession).toHaveBeenCalledWith('pane-19')
+  expect(shell.getByRole('button', { name: 'Try again' })).toBeTruthy()
+})
+
+it('shows a cached shell as offline and restores its terminal when the daemon returns', async () => {
+  updateDockShell({ status: 'live' })
+  const shell = render(<DockShellPanel cwd="/synthetic/w19" machineId={'machine-a' as never} />)
+  await waitFor(() => expect(f.resolveShell).toHaveBeenCalledTimes(1))
+  await act(async () => {})
+  const live = liveFixture(f.pool!)
+  act(() => live.online('machine-a', false))
+  expect(shell.getByRole('alert').textContent).toContain('Host is offline.')
+  expect(shell.container.querySelector('.term')).toBeNull()
+
+  act(() => live.online('machine-a', true))
+  await waitFor(() => expect(shell.container.querySelector('.term')).not.toBeNull())
+  expect(f.resolveShell).toHaveBeenCalledTimes(1)
+})
+
+it('ignores a late shell answer after the target machine changes', async () => {
+  updateDockShell()
+  let finish!: (answer: { sessionId: string }) => void
+  f.resolveShell.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        finish = resolve
+      }),
+  )
+  const shell = render(<DockShellPanel cwd="/synthetic/w19" machineId={'machine-a' as never} />)
+  await waitFor(() => expect(f.resolveShell).toHaveBeenCalledTimes(1))
+  shell.rerender(<DockShellPanel cwd="/synthetic/w19" machineId={'machine-b' as never} />)
+  await waitFor(() => expect(f.resolveShell).toHaveBeenCalledTimes(2))
+  await act(async () => finish({ sessionId: 'stale-shell' }))
+  expect(f.state.setDockShell).not.toHaveBeenCalled()
+  expect(shell.getByRole('alert').textContent).toContain('Offline host is offline.')
 })
 
 it('has zero legacy pane derivations while mounted and after an unrelated session delta', () => {

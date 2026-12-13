@@ -35,7 +35,7 @@ interface IssueAttentionWorktreePort {
   releaseWorktreeIfIdle(
     id: IssueId,
     principal: CommandPrincipal,
-  ): Promise<{ freed: boolean; reason?: string }>
+  ): Promise<{ asked: boolean; reason?: string }>
 }
 
 /**
@@ -225,7 +225,7 @@ export class IssueAttentionModule {
         // Last session leaving is hopscotch: the origin becomes a signpost and
         // maybeTakeOriginWorktree will take a pending checkout. 878's
         // replacement-coordinator rule applies only when someone stays.
-        const others = (await this.store.sessionsFor(prev)).filter(
+        const others = (await this.store.memberRows(prev)).filter(
           (session) =>
             session.sessionId !== opts.sessionId &&
             !session.archived &&
@@ -492,7 +492,7 @@ export class IssueAttentionModule {
       if (cached.merged === true) return false
     }
     if (!origin.worktreePath) return false
-    const status = await this.store.d.repoOp(
+    const status = await this.store.d.readRepo(
       'status',
       origin.worktreePath,
       undefined,
@@ -504,11 +504,11 @@ export class IssueAttentionModule {
       .some((line) => line.trim() !== '' && !line.startsWith('## '))
     if (dirty) return true
     if (!origin.branch) return true
-    const merged = await this.store.d.repoOp(
+    const merged = await this.store.d.readRepo(
       'isMergedInto',
       origin.repoPath,
       { branch: origin.branch, parentBranch: origin.parentBranch },
-      await this.store.resolveWorktreeMachine(origin.machineId, origin.repoPath),
+      origin.machineId ?? undefined,
     )
     return !merged.ok
   }
@@ -521,7 +521,7 @@ export class IssueAttentionModule {
     const row = await this.store.row(id)
     if (!row || row.deletedAt || !row.draft || row.worktreePath) return
     if ((await this.store.childRows(id)).length > 0) return
-    if ((await this.store.sessionsFor(row)).some((session) => session.issueId === id)) return
+    if ((await this.store.memberRows(row)).some((session) => session.issueId === id)) return
     await this.crud().purgeEmptyDraft(id)
   }
 
@@ -836,10 +836,8 @@ export class IssueAttentionModule {
    * since*, which is the strongest "a person has seen this and moved on" signal
    * the system has. Do not add a `done` trigger.
    *
-   * Fire-and-forget: the free is a round trip to the issue's machine, and every
-   * archive caller here is synchronous and returns the wire. It is safe to lose —
-   * the worktree simply stays, exactly as it did before this existed, and the GC
-   * sweep (POD-564) will offer it again.
+   * Store the free in the archive transaction. The command waits for its machine;
+   * no continuation in the serving process is needed to create it.
    */
   public async onIssueArchived(
     writer: IssueWriter,
@@ -847,38 +845,18 @@ export class IssueAttentionModule {
     archivedBy?: UserId,
   ): Promise<void> {
     await this.cascadeArchiveSessions(writer, row, archivedBy)
-    // THE FREE IS AN EXTERNAL EFFECT and waits for the commit [POD-3260, spec
-    // §3.3 mechanism 3]. The auto-archive sweep reaches this from inside
-    // `MaintenanceService`'s span (its `write()` wraps every pure job in
-    // `funnel.run` -> `store.transact`), so the round trip to the issue's
-    // machine used to START inside the open transaction: a worktree freed for an
-    // archive the span could still roll back, and — once the store awaits — a
-    // remote call holding the write connection for its own duration. The
-    // fire-and-forget shape and its `catch` are unchanged; only the moment it
-    // begins moves, and with no span open it begins exactly where it did.
-    //
-    // `cascadeArchiveSessions` deliberately stays in the span: it is durable
-    // session writes plus in-process live-session state, which is POD-3259's
-    // category (mutable process-owned objects), not this one's.
-    const issueId = row.id
-    afterCommit(async () => {
-      void this.gitWorkflow()
-        .releaseWorktreeIfIdle(
-          issueId,
-          systemPrincipal(this.store.deps.store.workspaceId, 'archive'),
-        )
-        .catch((err: unknown) => {
-          log.warn('archive could not free the worktree', { err, issueId })
-        })
-    }, 'archive-worktree-free')
+    await this.gitWorkflow().releaseWorktreeIfIdle(
+      row.id,
+      systemPrincipal(this.store.deps.store.workspaceId, 'archive'),
+    )
   }
 
   /** Cascade an issue archive onto its member sessions (issue #133). Archiving an
    *  issue must not leave its sessions live — that orphans a bare WORKTREE row in
    *  the sidebar where the issue used to be. Fires only on archive→true (manual,
    *  context-menu, and the S5 auto-archive sweep); un-archiving does NOT restore
-   *  sessions. Reuses the session registry's own archive path (setSessionArchived →
-   *  relay.setArchived) so each archived session persists + broadcasts. Skips
+   *  sessions. Each archive is the session's row write (setSessionArchived, POD-8156),
+   *  in the issue archive's transaction; a running session is parked with it. Skips
    *  already-archived sessions so a re-archive is a no-op with no redundant
    *  broadcast.
    *
@@ -896,10 +874,10 @@ export class IssueAttentionModule {
   ): Promise<void> {
     const setArchived = this.store.deps.setSessionArchived
     if (!setArchived) return
-    for (const s of await this.store.sessionsFor(row)) {
+    for (const s of await this.store.memberRows(row)) {
       if (s.archived) continue
       // The human the session acts for, as the server wrote it at start: no read.
-      const owner = s.delegation?.onBehalfOf ?? s.createdBy?.onBehalfOf
+      const owner = s.actsFor
       if (archivedBy && owner != null && owner !== archivedBy) continue
       await setArchived(writer, s.sessionId, true)
     }
@@ -915,8 +893,8 @@ export class IssueAttentionModule {
   public async retireIssueOffers(writer: IssueWriter, row: IssueRow): Promise<void> {
     const clearOffer = this.store.deps.clearSessionOffer
     if (!clearOffer) return
-    for (const s of await this.store.sessionsFor(row)) {
-      if (!s.offer) continue
+    for (const s of await this.store.memberRows(row)) {
+      if (!s.hasOffer) continue
       await clearOffer(writer, s.sessionId)
     }
   }

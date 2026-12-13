@@ -459,19 +459,22 @@ export class MessageMailbox {
    *  nothing past the server ever held it (POD-6525: after a write's commit). */
   async finishRetract(writer: MessageWriter, message: MessageRow): Promise<MessageRow> {
     const outcome = await this.deps.retractQueuedInput(message)
-    if (outcome === 'not-queued') {
-      const moveFromStored = await commitMessages(
-        writer,
-        async (scope) =>
-          await this.deps.messages.markCancelled(scope, message.id, { onlyFrom: 'stored' }),
-      )
-      if (moved(moveFromStored)) {
-        const cancelled = (await this.deps.messages.getMessage(message.id)) ?? message
-        await this.deps.emitTransition(cancelled, 'message.cancelled')
-        return cancelled
-      }
-    }
+    if (outcome === 'not-queued') return await this.cancelStoredRetract(writer, message)
     return (await this.deps.messages.getMessage(message.id)) ?? message
+  }
+
+  /** Nothing past the server held a still-stored row: its retract is a guarded row move. */
+  async cancelStoredRetract(writer: MessageWriter, message: MessageRow): Promise<MessageRow> {
+    const outcome = await commitMessages(
+      writer,
+      async (scope) =>
+        await this.deps.messages.markCancelled(scope, message.id, { onlyFrom: 'stored' }),
+    )
+    const current = (await this.deps.messages.getMessage(message.id)) ?? message
+    if (moved(outcome)) {
+      await this.deps.emitTransition(current, 'message.cancelled')
+    }
+    return current
   }
 
   private async retireNotificationFact(message: MessageRow, at: string): Promise<void> {

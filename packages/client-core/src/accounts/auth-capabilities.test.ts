@@ -36,6 +36,16 @@ test('refuses an invalid capability list instead of guessing sign-in controls', 
     }),
   ).toThrow()
 })
+test('accepts shared accounts with no password recovery channel', () => {
+  const status = parseAuthStatus({
+    needsAuth: true,
+    authed: false,
+    capabilities: { ...capabilities, passwordReset: 'none', emailVerification: false },
+    prompt: 'email-password',
+  })
+  expect(status.capabilities?.passwordReset).toBe('none')
+  expect(decideAccount(status).kind).toBe('login')
+})
 test('recognises membership denial from the shared identity envelope', () => {
   const status = parseAuthStatus({
     needsAuth: true,

@@ -13,9 +13,10 @@
 
 import { describe, expect, it, vi } from 'vitest'
 import {
-  OrderedSendBudget,
   OrderedClientSend,
+  OrderedSendBudget,
   type SendSequenceSource,
+  workspaceSendBudget,
 } from './ordered-client-send'
 import type { SendSocket } from './ws-send'
 
@@ -75,6 +76,19 @@ function sequenceOf(messages: Array<ReturnType<typeof welcome>>): SendSequenceSo
 }
 
 describe('send pump: native results and drain', () => {
+  it('a drain sends everything queued behind the pause, not one prepared batch (POD-8168)', async () => {
+    // Every write after the drain is accepted whole, so no later drain comes: the pump must
+    // carry on by itself until the queue is empty.
+    const { ws, sent } = scriptedSocket([10, -1])
+    const sink = new OrderedClientSend(ws, limits)
+    const all = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h']
+    for (const id of all) sink.send(welcome(id))
+    expect(ids(sent)).toEqual(['a', 'b'])
+    await ws.drain()
+    expect(ids(sent)).toEqual(all)
+    expect(sink.stats().queuedFrames).toBe(0)
+  })
+
   it('advances once on -1, sends nothing while paused, resumes exactly once on drain', async () => {
     const { ws, sent } = scriptedSocket([10, -1, 10, 10])
     const sink = new OrderedClientSend(ws, limits)
@@ -325,5 +339,61 @@ describe('send pump: lazy sequences', () => {
     await expect(outcome).resolves.toEqual({ ok: true })
     expect(ids(sent)).toEqual(['s0', 's1'])
     expect(budget.bytes).toBe(0)
+  })
+})
+
+describe("one workspace's share of the process budget (POD-8093)", () => {
+  it('a workspace over its quarter ends its own sockets only; another workspace keeps sending', () => {
+    // A frame is charged twice its length: 'x' × 2,000 in a welcome is 4,096 bytes.
+    const whole = new OrderedSendBudget(40_000)
+    const shareOfA = workspaceSendBudget(false, whole)
+    const shareOfB = workspaceSendBudget(false, whole)
+    expect(shareOfA.maxBytes).toBe(10_000)
+    // A's slow sockets: each holds what it cannot write.
+    const slowA = [scriptedSocket([-1]), scriptedSocket([-1])]
+    const sinksA = slowA.map(({ ws }) => new OrderedClientSend(ws, limits, shareOfA))
+    for (const sink of sinksA) {
+      sink.send(welcome('a'))
+      sink.send(welcome('x'.repeat(2_000)))
+    }
+    // The next reliable frame of A cannot reserve inside A's share: its socket ends.
+    sinksA[0]?.send(welcome('y'.repeat(2_000)))
+    expect(slowA[0]?.ws.terminate).toHaveBeenCalledOnce()
+    expect(sinksA[0]?.stats().failure).toBe('shared-memory-limit')
+    expect(slowA[1]?.ws.terminate).not.toHaveBeenCalled()
+    expect(whole.bytes).toBeLessThanOrEqual(10_000)
+    // B, in the same process, is not ended for it.
+    const slowB = scriptedSocket([-1])
+    const sinkB = new OrderedClientSend(slowB.ws, limits, shareOfB)
+    sinkB.send(welcome('b'))
+    sinkB.send(welcome('z'.repeat(2_000)))
+    expect(slowB.ws.terminate).not.toHaveBeenCalled()
+    expect(shareOfB.bytes).toBe(4_096)
+    for (const sink of [...sinksA, sinkB]) sink.dispose()
+    expect(whole.bytes).toBe(0)
+    expect(shareOfA.bytes).toBe(0)
+  })
+
+  it("a self-hosted server's one workspace keeps the whole budget", () => {
+    const whole = new OrderedSendBudget(40_000)
+    expect(workspaceSendBudget(true, whole)).toBe(whole)
+  })
+
+  it("a lazy sequence waiting on its workspace's share wakes when the share frees", async () => {
+    const whole = new OrderedSendBudget(40_000)
+    const share = workspaceSendBudget(false, whole)
+    const holder = new OrderedClientSend(scriptedSocket([-1]).ws, limits, share)
+    holder.send(welcome('a'))
+    // 9,956 bytes of the share's 10,000: a 100-byte frame no longer fits.
+    holder.send(welcome('x'.repeat(4_930)))
+    const { ws, sent } = scriptedSocket()
+    const sink = new OrderedClientSend(ws, limits, share)
+    const outcome = sink.sendSequence(sequenceOf([welcome('s0'), welcome('s1')]))
+    await tick()
+    expect(sent).toEqual([])
+    holder.dispose()
+    await tick()
+    await expect(outcome).resolves.toEqual({ ok: true })
+    expect(ids(sent)).toEqual(['s0', 's1'])
   })
 })

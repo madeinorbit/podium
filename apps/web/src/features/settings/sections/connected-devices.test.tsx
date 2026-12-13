@@ -1,3 +1,5 @@
+import { ServerCapabilitiesContext } from '@podium/client-core/react/server-capabilities'
+import { cloudServer } from '@/test-support/auth-capabilities'
 import '@/test-support/mock-request-pool.test.fixture'
 import type {
   DeviceSignInView,
@@ -207,6 +209,17 @@ describe('mobile pairing REST adapter', () => {
 })
 
 describe('ConnectedDevicesSection', () => {
+  it('hosted phone pairing does not direct members to network settings', async () => {
+    render(
+      <ServerCapabilitiesContext.Provider value={cloudServer}>
+        <ConnectedDevicesSection api={pairingApi(openStart())} onOpenAccess={vi.fn()} />
+      </ServerCapabilitiesContext.Provider>,
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Pair a phone' }))
+    expect(await screen.findByText(/pairing is temporarily unavailable/)).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Open Access settings' })).toBeNull()
+  })
+
   it('uses the server canonical origin and readiness for the credential QR', async () => {
     const api = pairingApi()
     const writeText = vi.fn().mockResolvedValue(undefined)

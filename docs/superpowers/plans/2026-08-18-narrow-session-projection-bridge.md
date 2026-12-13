@@ -323,7 +323,6 @@ EOF
 **Files:**
 - Modify: `apps/server/src/modules/issues/relay-dispatch.ts` (~line 116, `sessionTitlePrime`)
 - Modify: `apps/server/src/modules/sessions/command-plane.ts` (~line 229)
-- Modify: `apps/server/src/modules/messaging/service.ts` (~lines 375, 385)
 - Modify: `apps/server/src/modules/sessions/session-wiring.ts` (~line 599, mail-nudge selection)
 - Test: each module's existing test file; run after each edit.
 
@@ -341,12 +340,12 @@ EOF
 
 - [ ] **Step 5: Run the touched modules' tests:**
 
-Run: `cd apps/server && bun --bun vitest run src/modules/issues src/modules/sessions/command-plane.test.ts src/modules/messaging 2>/dev/null` (adjust to actual test file paths; run whatever exists for each touched file). Expected: PASS.
+Run: `cd apps/server && bun --bun vitest run src/modules/issues src/modules/sessions/command-plane.test.ts 2>/dev/null` (adjust to actual test file paths; run whatever exists for each touched file). Expected: PASS.
 
 - [ ] **Step 6: Commit**
 
 ```bash
-git add apps/server/src/modules/issues/relay-dispatch.ts apps/server/src/modules/sessions/command-plane.ts apps/server/src/modules/messaging/service.ts apps/server/src/modules/sessions/session-wiring.ts
+git add apps/server/src/modules/issues/relay-dispatch.ts apps/server/src/modules/sessions/command-plane.ts apps/server/src/modules/sessions/session-wiring.ts
 git commit -F - <<'EOF'
 perf: migrate relay, command, messaging, nudge session reads
 
@@ -591,7 +590,7 @@ EOF
 
 ```bash
 cd apps/server && bun --bun vitest run \
-  src/modules/sessions src/modules/messages src/modules/messaging \
+  src/modules/sessions src/modules/messages \
   src/modules/issues src/session-projection.audit.test.ts
 ```
 

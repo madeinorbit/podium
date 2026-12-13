@@ -31,17 +31,16 @@ export function publicSignIn(signIn: DeviceSignIn) {
 
 export function registerSignInRoutes(
   app: Hono,
-  opts: {
+  deps: (request: Request) => {
     identity: WorkspaceIdentity
     memberOfRequest: MemberOfRequest
     audit: SettingsAuditRepository
-    onDeviceSignInEnded?: (id: string, accountId: string | null) => void
+    onDeviceSignInEnded?: (id: string, accountId: string | null) => void | Promise<void>
     allowedOrigins?: ReadonlySet<string>
   },
 ): void {
-  const { identity, memberOfRequest } = opts
-  const { core } = identity
   const rejectForeignOrigin = (c: Context) => {
+    const opts = deps(c.req.raw)
     c.header('cache-control', 'no-store')
     const origin = c.req.header('origin')
     return (
@@ -50,6 +49,7 @@ export function registerSignInRoutes(
     )
   }
   const callerWithDevice = async (c: Context) => {
+    const { memberOfRequest } = deps(c.req.raw)
     const caller = await memberOfRequest(c.req.raw)
     if (caller.kind !== 'member') {
       const refusal = refusalAnswer(caller)
@@ -60,6 +60,7 @@ export function registerSignInRoutes(
   }
 
   app.get('/auth/client-sessions', async (c) => {
+    const { core } = deps(c.req.raw).identity
     if (rejectForeignOrigin(c)) return c.json({ error: 'Origin refused' }, 403)
     const caller = await callerWithDevice(c)
     if (caller instanceof Response) return caller
@@ -68,6 +69,11 @@ export function registerSignInRoutes(
   })
 
   app.post('/auth/client-sessions/revoke', async (c) => {
+    const opts = deps(c.req.raw)
+    const {
+      memberOfRequest,
+      identity: { core },
+    } = opts
     if (rejectForeignOrigin(c)) return c.json({ error: 'Origin refused' }, 403)
     const caller = await callerWithDevice(c)
     if (caller instanceof Response) return caller
@@ -76,7 +82,7 @@ export function registerSignInRoutes(
     const { id } = input.data
     const { revoked } = await core.deviceSignIns.revoke(id, { byAccount: caller.accountId })
     if (!revoked) return c.json({ error: 'session not found' }, 404)
-    opts.onDeviceSignInEnded?.(id, caller.accountId)
+    await opts.onDeviceSignInEnded?.(id, caller.accountId)
     // A cookie caller that signs this device out should also clear its cookie.
     // A bearer caller may carry a different cookie, which must be left alone.
     if (id === caller.deviceSignInId && !c.req.header('authorization')) {
@@ -87,6 +93,7 @@ export function registerSignInRoutes(
   })
 
   app.get('/auth/admin/sign-ins', async (c) => {
+    const { identity, memberOfRequest } = deps(c.req.raw)
     if (rejectForeignOrigin(c)) return c.json({ error: 'Origin refused' }, 403)
     const caller = await memberOfRequest(c.req.raw)
     if (caller.kind !== 'member' || caller.role !== 'admin') {
@@ -104,6 +111,9 @@ export function registerSignInRoutes(
   })
 
   app.post('/auth/admin/sign-ins/revoke', async (c) => {
+    const opts = deps(c.req.raw)
+    const { identity, memberOfRequest } = opts
+    const { core } = identity
     if (rejectForeignOrigin(c)) return c.json({ error: 'Origin refused' }, 403)
     const caller = await memberOfRequest(c.req.raw)
     if (
@@ -142,7 +152,7 @@ export function registerSignInRoutes(
     })
     if (result === 'refused') return c.json({ error: 'Administrator access required' }, 403)
     if (result === 'missing') return c.json({ error: 'session not found' }, 404)
-    opts.onDeviceSignInEnded?.(id, result.accountId)
+    await opts.onDeviceSignInEnded?.(id, result.accountId)
     return c.json({ ok: true })
   })
 }

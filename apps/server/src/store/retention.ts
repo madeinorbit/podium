@@ -53,26 +53,37 @@ export const TABLE_RETENTION: Readonly<Record<string, TableRetention>> = {
     'The change-log-prune job: per tenant, the newest 500k rows and 30 days at most (CHANGE_KEEP_ROWS, CHANGE_MAX_AGE_MS).',
   ),
   effects: pruned(
-    "The effect runner's sweep: finished records past their window and soft-deleted tombstones are purged in batches (modules/effects/runner.ts).",
+    "The effect runner's sweep: finished records past their window and soft-deleted tombstones are purged in batches (live/effects-runner.ts).",
   ),
   machine_commands: pruned(
     'The machine-command removal job (modules/machine-commands/sweep-jobs.ts), due when the earliest ended command is 7 days old (MACHINE_COMMAND_RETENTION_MS), in batches; at most 500 wait per machine.',
   ),
-  telegram_inbox: pruned(
-    'The deadline-driven telegram.prune job: handled updates at seven days, at most 100 per run. Unhandled updates and inbox rows with pending or ambiguous replies are kept.',
+  machine_command_files: pruned(
+    'Deleted in the transaction that ends its command (or its flow, `deleteCommandFiles`), and with its command by the machine-command removal job (modules/machine-commands/command-files.ts).',
   ),
-  telegram_replies: pruned(
-    'The deadline-driven telegram.prune job: sent replies whose dispatch is seven days old, at most 100 per run. Pending and sending replies are kept with their inbox row.',
+  machine_moves: pruned(
+    'The machine-command removal job deletes an ended move once it has been ended for 7 days (MACHINE_COMMAND_RETENTION_MS), with its legs (POD-8072).',
   ),
-  telegram_setups: pruned(
-    'The deadline-driven telegram.prune job: pairing setups at their stored 24-hour expiry, at most 100 per run.',
+  chatgpt_sign_in_attempts: pruned(
+    'The deadline-driven credentials.chatgpt-attempt-expiry job deletes each attempt ten minutes after it ended or expired, at most 100 per run (POD-7999).',
   ),
-  telegram_poll_state: bounded('One current bot and poll cursor per configured workspace.'),
+  credential_sign_in_attempts: pruned(
+    'Each attempt has its own credentials.sign-in-expire job: it ends the open attempt at its deadline and deletes the row 15 minutes after it ended (SIGN_IN_KEEP_MS, POD-8117).',
+  ),
+  machine_pairing_codes: pruned(
+    'A redeem deletes its code; the deadline-driven machines.pairing-code-expiry job deletes the rest at their ten-minute expiry, at most 100 per run (POD-7998).',
+  ),
   machine_command_heads: bounded('One row per machine that ever had a command.'),
   jobs: bounded(
     'The background job queue (POD-7291): one row per workspace, kind and key; a finished job leaves, a parked one stays until its reason is scheduled again.',
   ),
   machine_nudges: bounded('One counter per machine and topic.'),
+  machine_links: bounded(
+    'One row per machine with a live link; its holder deletes it when the link ends or the holder stops (POD-8030).',
+  ),
+  machine_quota_readings: bounded(
+    "One row per machine that ever reported its quota; each report replaces the machine's row.",
+  ),
   git_watch_lists: bounded('One row per machine that ever watched a ref.'),
   git_ref_tips: bounded(
     "One row per ref a machine watches now; a ref leaves with the machine's list (POD-7677).",
@@ -160,6 +171,9 @@ export const TABLE_RETENTION: Readonly<Record<string, TableRetention>> = {
   grant_audiences: bounded('The audiences of the grants people make by hand.'),
   accounts: bounded('Provider accounts the operator configures by hand.'),
   account_machine_sends: bounded('One row per account per machine it was sent to.'),
+  native_login_attempts: bounded(
+    'One row per person per harness, replaced by their next login (POD-8117).',
+  ),
   native_login_opt_ins: bounded('One row per person per provider.'),
   native_login_transfers: bounded(
     'One row per person, harness, credential and machine it was moved to.',
@@ -189,7 +203,6 @@ export const TABLE_RETENTION: Readonly<Record<string, TableRetention>> = {
   memory_fact_evidence: bounded(
     'One row per write that made or kept a fact; deleted with its fact.',
   ),
-  telegram_chat_bindings: bounded('One row per person who bound a chat.'),
   machines: bounded('The fleet: one row per enrolled machine.'),
   repos: bounded('One row per repository checkout per machine.'),
   repo_prefixes: bounded('One row per repository.'),
@@ -203,8 +216,8 @@ export const TABLE_RETENTION: Readonly<Record<string, TableRetention>> = {
   workflow_bindings: bounded('One binding per workflow target, set by hand.'),
   agent_profiles: bounded('Agent profiles people define by hand.'),
   automations: bounded('Schedules people define by hand.'),
-  settings_audit_events: unbounded(
-    'The settings audit trail: one row per change a person makes by hand.',
+  settings_audit_events: pruned(
+    'The event-log-prune job removes rows older than 400 days, oldest first through settings_audit_events_created (SETTINGS_AUDIT_MAX_AGE_DAYS, POD-8457); nothing else updates or deletes a row but the removal of the workspace.',
   ),
   user_preferences: bounded('One row per person per preference.'),
   user_layout: bounded('One layout per person.'),
@@ -215,9 +228,6 @@ export const TABLE_RETENTION: Readonly<Record<string, TableRetention>> = {
   machine_setting_state: bounded(
     'One row per setting per machine; dropped with the setting when its scope is gone.',
   ),
-  messaging_session_attachments: bounded(
-    'One attachment per session bound to a chat; deleted when unbound.',
-  ),
 
   // ---- sessions and their per-session state ---------------------------------------
   sessions: unbounded(
@@ -225,6 +235,10 @@ export const TABLE_RETENTION: Readonly<Record<string, TableRetention>> = {
   ),
   session_user_state: bounded("Per person per session; deleted with the session's purge."),
   session_drafts: bounded('At most one draft per session.'),
+  session_context_use: bounded('One last measurement per session; purgeSession removes it.'),
+  session_activity: bounded(
+    "One saved activity row per session that ever reported; deleted with the session's purge.",
+  ),
   pins: bounded('Pins people set by hand.'),
   snoozes: bounded('Snoozes people set by hand; cleared when they end.'),
   session_observation_checkpoints: bounded(
@@ -246,10 +260,6 @@ export const TABLE_RETENTION: Readonly<Record<string, TableRetention>> = {
   conversation_segment_incarnations: unbounded('A few per conversation segment ever mirrored.'),
   transcript_costs: unbounded(
     'One cost row per transcript segment: the usage history people read back.',
-  ),
-
-  delivery_receipts: unbounded(
-    'One receipt per delivered message, which the delivery ledger reads back; grows with messages.',
   ),
 
   // ---- issues and their per-issue state ---------------------------------------------
@@ -278,9 +288,6 @@ export const TABLE_RETENTION: Readonly<Record<string, TableRetention>> = {
   approval_requests: unbounded(
     'One row per approval asked for: the approval history people read back.',
   ),
-  root_integration_receipts: unbounded(
-    'One receipt per integration of a task branch: the landing history.',
-  ),
 
   // ---- unified messages -------------------------------------------------------------
   messages: unbounded(
@@ -298,24 +305,6 @@ export const TABLE_RETENTION: Readonly<Record<string, TableRetention>> = {
   ),
   member_window_presence: bounded(
     'One row per member with a window open on some edge: its window leases are pruned on each update.',
-  ),
-
-  // ---- shipping ---------------------------------------------------------------------
-  ship_orders: unbounded('Every ship order: the landing history of each task.'),
-  ship_attempts: unbounded('Every attempt of every ship order: the landing history.'),
-  ship_steps: unbounded('Every step of every ship attempt: the landing history.'),
-  ship_evidence: unbounded('The evidence each landing recorded.'),
-  ship_effect_envelopes: unbounded('The proofs each landing step recorded.'),
-  ship_order_stack_edges: unbounded('The stacking of every ship order.'),
-  ship_lane_revisions: bounded('One revision counter per lane.'),
-  ship_recovery_revision: bounded('One revision counter.'),
-  ship_recovery_work: bounded('Recovery work in flight; deleted when done.'),
-  ship_repair_candidates: unbounded('Repair candidates the landing found, kept with its history.'),
-  ship_train_manifests: unbounded('Every train manifest: the landing history.'),
-  ship_train_members: unbounded('The members of every train: the landing history.'),
-  ship_train_active_claims: bounded('Claims of open trains; deleted when released.'),
-  ship_holds: unbounded(
-    'Every hold placed on a landing, resolved ones included: the landing history.',
   ),
 
   // ---- workflows and automations runs ---------------------------------------------------

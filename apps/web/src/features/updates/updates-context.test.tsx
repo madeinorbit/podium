@@ -1,3 +1,4 @@
+import { ServerCapabilitiesContext } from '@podium/client-core/react/server-capabilities'
 /**
  * THE DEFERRED ENGINE STILL ARRIVES (POD-2190).
  *
@@ -16,10 +17,11 @@
  * dynamic import away would leave exactly the failure this file exists to catch —
  * a boundary that never resolves — invisible.
  */
-import { cleanup, render, screen } from '@testing-library/react'
+import { cleanup, render, screen, waitFor } from '@testing-library/react'
 import type { JSX } from 'react'
 import { useEffect, useRef } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { cloudServer } from '@/test-support/auth-capabilities'
 import type { UpdatePanelView } from './operation-view'
 
 const mocks = vi.hoisted(() => ({
@@ -120,6 +122,21 @@ afterEach(() => {
 })
 
 describe('UpdatesProvider', () => {
+  it('keeps the hosted app without mounting the server poller, panel or indicator', async () => {
+    render(
+      <ServerCapabilitiesContext.Provider value={cloudServer}>
+        <UpdatesProvider>
+          <Child onMount={() => {}} />
+        </UpdatesProvider>
+      </ServerCapabilitiesContext.Provider>,
+    )
+    await waitFor(() => expect(mocks.useRegisterSW).toHaveBeenCalled())
+    expect(screen.getByTestId('child')).toBeTruthy()
+    expect(screen.queryByTestId('update-panel')).toBeNull()
+    expect(screen.queryByTestId('update-indicator')).toBeNull()
+    expect(mocks.useUpdateState).not.toHaveBeenCalled()
+  })
+
   it('loads the engine on mount, so the offered update reaches both halves', async () => {
     render(
       <UpdatesProvider httpOrigin="http://podium.test">

@@ -1,3 +1,5 @@
+import { ServerCapabilitiesContext } from '@podium/client-core/react/server-capabilities'
+import { cloudServer } from '@/test-support/auth-capabilities'
 import '@/test-support/mock-core-store-handle'
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
@@ -132,6 +134,23 @@ afterEach(() => {
 })
 
 describe('Access', () => {
+  it('hosted keeps signed-in devices without network, local login or recovery controls', async () => {
+    serve()
+    render(
+      <ServerCapabilitiesContext.Provider value={cloudServer}>
+        <AccessSection />
+      </ServerCapabilitiesContext.Provider>,
+    )
+    expect(await screen.findByText('Phone device')).toBeTruthy()
+    expect(
+      screen.queryByText(
+        /host recovery|recovery device|require sign-in|podium address|reachable from outside|advanced/i,
+      ),
+    ).toBeNull()
+    expect(fixture.trpc.setup.info.query).not.toHaveBeenCalled()
+    expect(fixture.trpc.auth.status.query).not.toHaveBeenCalled()
+  })
+
   it('maps phones and host recovery sign-ins without losing other sign-in kinds', () => {
     const rows = [
       signIn('a', 'browser'),

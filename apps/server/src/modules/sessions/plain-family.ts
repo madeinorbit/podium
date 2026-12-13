@@ -4,17 +4,36 @@
  * `sessions.uploadImage` puts bytes where the session will read them: held on
  * the server for an agent's next message (or a task not created yet), staged on
  * a headless agent's machine, or written to the session's machine by its
- * daemon. None of those is a synced row, so the upload is a plain command: the
- * front door, then the plane's own handler with its machine `use` gate, as the
- * caller. Its route keeps its schema and its answers (`trpc.ts`); the daemon's
- * TIMEOUT and INTERNAL_SERVER_ERROR shapes are the handler's, as POD-379 pins.
+ * daemon. The plain front door keeps its routing checks. The shell arm submits
+ * `effects.create` through `asSyncCommand` as the caller, then waits on the saved
+ * `upload.place` record. Its failures are attachment refusals with a useful sentence.
  */
 
 import { sessionCommandPlane } from '@podium/commands'
-import type { SessionId } from '@podium/model'
-import { type PlainDefRegistration, trpcRequest } from '../plain-command/registry'
-import { sessionCommandCtx } from './command-ctx'
-import { dispatchSessionCommand, SESSION_COMMAND_HANDLERS } from './command-plane'
+import type { PlainContext } from '../../write-contexts'
+import { familyState } from '../derived-family'
+import {
+  type PlainCallSource,
+  type PlainDefRegistration,
+  trpcRequest,
+} from '../plain-command/registry'
+import { sessionCommandCtxOnRows } from './command-ctx-rows'
+import {
+  dispatchSessionCommand,
+  SESSION_COMMAND_HANDLERS,
+  type SessionCommandCtx,
+} from './command-plane'
+
+/** The plane's context of a tRPC call, on rows: no session object, in any process (POD-8161). */
+async function planeOnRows(ctx: PlainContext, source: PlainCallSource): Promise<SessionCommandCtx> {
+  const request = trpcRequest(ctx, source)
+  const state = familyState(request)
+  return await sessionCommandCtxOnRows(
+    { store: state.store, services: state.services },
+    request.capability,
+    request.overrideScope,
+  )
+}
 
 const UPLOAD = 'sessions.uploadImage'
 const SWITCH = 'sessions.switchCredential'
@@ -24,20 +43,8 @@ export const SESSION_PLAIN_REGISTRATIONS: readonly PlainDefRegistration[] = [
     name: UPLOAD,
     def: sessionCommandPlane.defs.uploadImage,
     handle: async (ctx, raw, source) => {
-      const request = trpcRequest(ctx, source)
       const input = raw as Parameters<(typeof SESSION_COMMAND_HANDLERS)['uploadImage']>[1]
-      const plane = await sessionCommandCtx(
-        source.modules,
-        request.capability,
-        request.overrideScope,
-      )
-      const run = async () => await SESSION_COMMAND_HANDLERS.uploadImage(plane, input)
-      // The session is resident while its bytes are placed (POD-6160 D2f): the
-      // headless arm stages on the machine its live session names.
-      const residency = source.modules.sessions.residency
-      return residency
-        ? await residency.withSession(input.sessionId as SessionId, UPLOAD, run)
-        : await run()
+      return await SESSION_COMMAND_HANDLERS.uploadImage(await planeOnRows(ctx, source), input)
     },
   },
   // Another credential for a session's conversation (credential management §9):
@@ -47,14 +54,7 @@ export const SESSION_PLAIN_REGISTRATIONS: readonly PlainDefRegistration[] = [
   {
     name: SWITCH,
     def: sessionCommandPlane.defs.switchCredential,
-    handle: async (ctx, raw, source) => {
-      const request = trpcRequest(ctx, source)
-      const plane = await sessionCommandCtx(
-        source.modules,
-        request.capability,
-        request.overrideScope,
-      )
-      return await dispatchSessionCommand(plane, 'switchCredential', raw)
-    },
+    handle: async (ctx, raw, source) =>
+      await dispatchSessionCommand(await planeOnRows(ctx, source), 'switchCredential', raw),
   },
 ]

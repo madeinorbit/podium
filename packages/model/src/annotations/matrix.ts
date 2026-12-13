@@ -351,11 +351,7 @@ const IDENTITY_ROWS: readonly MatrixRow[] = [
     id: ROW.pairingToken,
     section: 'identity-and-deployment-scope',
     title: 'Pairing token / client session token',
-    sites: [
-      '`machines.token_hash`',
-      '`client_sessions.token_hash`',
-      'Telegram claim code (`TelegramClaimCode.code`, POD-1080) — a third preimage of the same kind, added to this row rather than given its own: every cell here is already the right answer for it (server-minted, hashed or held server-side, never replicated, never queued, no owner because a secret has none), and a second row would be a second place to keep those five answers in sync.',
-    ],
+    sites: ['`machines.token_hash`', '`client_sessions.token_hash`'],
     home: 'server',
     idMinting: 'Server mints at pair / login; hashed at rest',
     writers: ['system'],
@@ -586,7 +582,7 @@ const SESSION_ROWS: readonly MatrixRow[] = [
     id: ROW.sessionPlacement,
     section: 'sessions',
     title:
-      'Session placement (`cwd`, `machineId`, `issueId`, `agentKind`, origin, headless, workflow pass-through ids)',
+      'Session placement (`cwd`, `machineId`, `issueId`, `agentKind`, origin, workflow pass-through ids)',
     sites: ['packages/model/src/entities/session.ts'],
     home: 'server',
     idMinting: 'n/a',
@@ -944,7 +940,7 @@ const SESSION_ROWS: readonly MatrixRow[] = [
     sites: [
       '`offers` — keyed `session_id`, at most one live offer per session',
       'apps/server/src/store/sessions.ts',
-      'apps/server/src/relay.ts',
+      'apps/server/src/live/relay.ts',
     ],
     home: 'server',
     idMinting: 'Key `session_id` — the session IS the id',
@@ -1176,48 +1172,6 @@ const ISSUE_ROWS: readonly MatrixRow[] = [
     open: [],
   },
   {
-    id: ROW.shippingAggregate,
-    section: 'issues-and-tracker',
-    title: 'Shipping aggregate family (orders, attempts, steps, holds, delivery receipts)',
-    sites: [
-      'packages/model/src/shipping.ts',
-      'apps/server/src/migrations/schema.ts',
-      'apps/server/src/store/shipping.ts',
-    ],
-    home: 'server',
-    idMinting:
-      'Branded UUID ids per normalized entity; every child is joined through orderId to the owning issue',
-    writers: ['system'],
-    replication: 'server-to-clients',
-    replicationNote:
-      'Only the compact ShipOrderProjection replicates; attempts, steps, holds, and receipts remain independently addressable server records.',
-    conflict: 'cmd',
-    conflictNote:
-      'Admission, state transitions, generation fences, append-only journal events, and receipt completion are invariant-bearing service commands.',
-    tombstone: 'never-delete',
-    tombstoneNote:
-      'Terminal orders and their proof records are immutable audit evidence; issue deletion is restricted while they exist.',
-    offline: 'observe-only',
-    secret: 'public',
-    owner: { kind: 'inherits', from: ROW.issueCore, note: 'Resolved through ShipOrder.issueId.' },
-    visibility: 'personal',
-    grants: { kind: 'inherits', from: ROW.issueCore },
-    attribution: {
-      actor: 'required',
-      onBehalfOf: 'required',
-      note: 'The order records request attribution; later system journal rows inherit that accountable request through orderId.',
-    },
-    systemWriter: 'may-write',
-    systemWriterRule: SYSTEM_WRITER_RULE,
-    inheritanceOnCreate: { kind: 'parent', from: ROW.issueCore },
-    visibilityMutability: {
-      mutable: true,
-      verbs: ['share', 'unshare', 'revoke'],
-      note: 'No independent grant surface: visibility follows the issue for the entire family.',
-    },
-    open: [],
-  },
-  {
     id: ROW.issueDocumentFields,
     section: 'issues-and-tracker',
     title: 'Issue document field (`description`)',
@@ -1416,7 +1370,7 @@ const ISSUE_ROWS: readonly MatrixRow[] = [
     section: 'issues-and-tracker',
     title: 'Artifacts (snapshotted files)',
     sites: [
-      '`<stateDir>/artifacts` — IssueArtifactStore (apps/server/src/relay.ts)',
+      '`<stateDir>/artifacts` — IssueArtifactStore (apps/server/src/live/relay.ts)',
       'apps/server (artifact storage)',
     ],
     home: 'server',
@@ -1912,18 +1866,15 @@ const SETTINGS_ROWS: readonly MatrixRow[] = [
   perUserState({
     id: ROW.preferencesPersonal,
     section: 'settings-secrets-accounts',
-    title:
-      'Preferences — PERSONAL keys (session defaults, sidebar, autoContinue, `telegramChatId`, ntfy topic, …)',
+    title: 'Preferences — PERSONAL keys (session defaults, sidebar, autoContinue, ntfy topic, …)',
     sites: [
       'packages/model/src/settings/preferences.ts (`PersonalPreferences` — keyed `(userId)`, POD-418)',
       "`user_preferences` — the VALUES at rest, keyed `(user_id, key)` (POD-1213). They were members of the instance-wide `meta['settings']` blob until then, which is why this row read as a claim about a shape rather than about storage.",
       'packages/runtime/src/settings.ts (`PodiumSettings` — the blob the wire still uses, COMPOSED from the split groups; its personal members are resolved PER READER and no longer stored on it)',
     ],
-    conflictNote:
-      'Moved out of field-LWW by Amendment 1 D10. `notifications.telegramChatId` moves here explicitly (ADR 9 D8 S4): it is ROUTING CONFIG, not a secret, and classifying it as a secret would break the per-user notification routing S3 depends on.',
+    conflictNote: 'Moved out of field-LWW by Amendment 1 D10.',
     secret: 'preference',
-    secretNote:
-      'NON-OBVIOUS CONSEQUENCE, recorded because it is easy to skip: per-user routing makes the INBOUND Telegram edge an AUTHENTICATION surface. An arriving message must resolve to a USER before anything acts on it, which needs a real binding ceremony (a claim code, the shape of machine pairing). UNKNOWN CHATS MUST FAIL CLOSED and must never fall back to an operator identity. The ceremony is ADR 3 / ADR 9 territory; this row only records that the fallback is forbidden.',
+    secretNote: 'Notification routing is a personal preference.',
   }),
   {
     id: ROW.preferencesInstance,
@@ -1968,8 +1919,7 @@ const SETTINGS_ROWS: readonly MatrixRow[] = [
   {
     id: ROW.serverSecrets,
     section: 'settings-secrets-accounts',
-    title:
-      'Server-owned secrets (`apiKeys.*`, `integrations.linearApiKey`, `notifications.telegramBotToken`)',
+    title: 'Server-owned secrets (`apiKeys.*`, `integrations.linearApiKey`)',
     sites: [
       '`server_secrets`',
       'packages/model/src/settings/secrets.ts (`ServerSecret` at rest; `SecretPresenceWire` on the wire, POD-418)',
@@ -2722,38 +2672,6 @@ const MESSAGING_ROWS: readonly MatrixRow[] = [
     },
     open: [],
   },
-  {
-    id: ROW.messagingTopics,
-    section: 'messaging',
-    title: 'Messaging issue topics',
-    sites: ['`messaging_issue_topics`', 'the Telegram / bridge topic mapping'],
-    home: 'server',
-    idMinting: 'Composite keys',
-    writers: ['system'],
-    replication: 'server-to-clients',
-    conflict: 'exp-rev',
-    tombstone: 'remove',
-    tombstoneNote: 'Delete the mapping.',
-    offline: 'online-only',
-    secret: 'public',
-    owner: { kind: 'inherits', from: ROW.issueCore },
-    visibility: 'personal',
-    grants: { kind: 'inherits', from: ROW.issueCore },
-    attribution: {
-      actor: 'required',
-      onBehalfOf: 'none-representable',
-      note: 'Bridge writes are `system`.',
-    },
-    systemWriter: 'may-write',
-    systemWriterRule: SYSTEM_WRITER_RULE,
-    inheritanceOnCreate: { kind: 'parent', from: ROW.issueCore },
-    visibilityMutability: {
-      mutable: true,
-      verbs: ['share', 'unshare', 'revoke'],
-      note: 'PHASE 2 MUST HANDLE: follows the issue.',
-    },
-    open: [],
-  },
 ]
 
 // ---------------------------------------------------------------------------
@@ -3184,23 +3102,6 @@ const MULTI_USER_ROWS: readonly MatrixRow[] = [
       'O3: subtree scope is dynamic, so `reparent` widens a working agent’s visibility with nobody having decided it.',
   },
   perUserState({
-    id: ROW.telegramChatBinding,
-    section: 'multi-user-classes',
-    title: 'Telegram chat binding (`chatId → UserId`)',
-    sites: [
-      '`telegram_chat_bindings`',
-      'packages/runtime/src/settings.ts (`notifications.telegramChatId` — one instance-wide string today)',
-      '`messaging_session_attachments` — which of the binding user’s own sessions a bound chat or topic is attached to (POD-6212)',
-    ],
-    idMinting: 'Keyed `(userId, chatId)` — this is where D10’s move of `telegramChatId` lands',
-    conflictNote:
-      'A binding CEREMONY, not a preference write: a claim code issued in the web UI and presented to the bot, the same shape as machine pairing. Content-based routing would be PAYLOAD IDENTITY, which ADR 3 D7 declares inert.',
-    secret: 'preference',
-    secretNote:
-      'The BOT TOKEN stays `secret` (D15). The chat id is routing config. UNKNOWN CHATS MUST FAIL CLOSED — never fall back to an operator identity, which would turn knowledge of the bot handle into an unauthenticated write path against the whole instance.',
-    offline: 'online-only',
-  }),
-  perUserState({
     id: ROW.recapWatermark,
     section: 'multi-user-classes',
     title: 'Recap watermark (`recap_watermarks`) — per-READER transcript cursor',
@@ -3365,11 +3266,6 @@ export const PER_USER_WRITER_EXCEPTIONS: readonly {
     row: ROW.perUserClientSession,
     reason:
       'Minted by the server at LOGIN, before there is an authenticated session to write through — the row is what makes the user authenticated. `system` writes it and it is attributed as `system`; no other person may write it.',
-  },
-  {
-    row: ROW.telegramChatBinding,
-    reason:
-      'Created by the binding CEREMONY (a claim code presented to the bot), so the server completes the row from the bot side after the user initiates it in the web UI. Unknown chats fail closed rather than resolving to anyone.',
   },
   {
     row: ROW.clientOutbox,

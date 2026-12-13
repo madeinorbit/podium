@@ -68,9 +68,6 @@ const INVENTORY: Record<string, Sink> = {
     'file handle',
   'server-transfer.ts: const result = await handle.write(data, written, data.length - written, offset + written)':
     'file handle',
-  'shipping/journal.ts: return this.write({ request, result })': 'journal',
-  'shipping/journal.ts: return this.write({': 'journal',
-  'shipping/journal.ts: return this.write({ ...existing, acknowledgedAt: at })': 'journal',
   'session/engines.ts: journal.write({ ...facts, ...(address !== undefined ? { address } : {}) })':
     'journal',
   // A session's credential marker (id and delivery kind, never the secret),

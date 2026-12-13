@@ -30,7 +30,7 @@ import {
   testEngineTerms,
   testHarnessContext,
 } from '@podium/harness/driver/testing'
-import type { ConversationDiagnosticWire, ConversationSummaryWire } from '@podium/model'
+import type { ConversationDiagnosticWire, ConversationSummaryWire, Inventory } from '@podium/model'
 import {
   asAgentIdentityId,
   asMachineId,
@@ -44,6 +44,7 @@ import {
   CAP_TOPICS_V1,
   checkoutTopicId,
   DAEMON_WIRE_VERSION,
+  MACHINE_QUERY_KINDS,
   type PeerHelloReply,
   parseTopicKey,
   topicKey,
@@ -107,7 +108,7 @@ import {
   fakeReportServerState,
   type ReceivedFrame,
 } from './fixtures/report-server'
-import { handleFor, runtimeHandlers } from './runtime/handlers'
+import { handleFor, sendRuntimeTurn } from './runtime/handlers'
 import { createDaemonMachineRuntime } from './runtime/machine-runtime'
 import {
   codexAppServerVersionProbe,
@@ -226,7 +227,7 @@ function fakeDeltaWorkerClient(delta: ConversationDelta): DiscoveryWorkerClient 
 
 /**
  * Like fakeDeltaWorkerClient but RECORDS the `full` flag of every `indexRefresh`
- * input, so a test can assert the connect-time + on-demand scans request a full
+ * input, so a test can assert the epoch restatement requests a full
  * snapshot (`full: true`) while the periodic loop forwards only the delta (`full`
  * falsy). Returns the recorder array alongside the client.
  */
@@ -553,7 +554,7 @@ describe('daemon multi-bridge', () => {
     expect(launchOpts.at(-1)?.newSessionId).toBeUndefined()
   })
 
-  it('forwards a changed cwd from the hook payload as sessionCwd (de-duped)', async () => {
+  it('reports a changed cwd from the hook payload as the sessionCwd value (de-duped)', async () => {
     send({ type: 'spawn', sessionId: 's1', agentKind: 'claude-code', cwd: '/tmp', geometry: G })
     await waitFor(() => received.some((m) => m.type === 'bind' && m.sessionId === 's1'))
 
@@ -571,7 +572,7 @@ describe('daemon multi-bridge', () => {
       ),
     )
 
-    // A second hook with the SAME cwd forwards nothing further (daemon de-dup).
+    // A second hook with the SAME cwd reports nothing further (daemon de-dup).
     const count = (): number => received.filter((m) => m.type === 'sessionCwd').length
     const before = count()
     await post('/repo/.worktrees/feat')
@@ -629,7 +630,7 @@ describe('daemon multi-bridge', () => {
   it('session.setWorktree on the loopback relay restamps the session worktree locally', async () => {
     // The agent-initiated channel: `podium worktree <path>` POSTs to the agent-relay
     // loopback; the daemon handles session.setWorktree itself (never forwarded to
-    // the server's tracker relay) — validate, resolve to git toplevel, sessionCwd.
+    // the server's tracker relay) — validate, resolve to git toplevel, report sessionCwd.
     const repo = join(trackTmp('podium-setwt-'), 'repo')
     mkdirSync(join(repo, 'sub'), { recursive: true })
     execFileSync('git', ['-C', repo, 'init', '-q'])
@@ -651,7 +652,7 @@ describe('daemon multi-bridge', () => {
       received.some((m) => m.type === 'sessionCwd' && m.sessionId === 'sWt' && m.cwd === repo),
     )
 
-    // Relative and nonexistent paths are rejected without a sessionCwd send.
+    // Relative and nonexistent paths are rejected without a sessionCwd report.
     const rel = (await (await post({ path: 'sub' })).json()) as { ok: boolean }
     expect(rel.ok).toBe(false)
     const gone = (await (await post({ path: join(repo, 'nope') })).json()) as { ok: boolean }
@@ -806,74 +807,7 @@ describe('daemon multi-bridge', () => {
     expect(identities().slice(first)).toHaveLength(1)
   }, 15000)
 
-  it('scanRequest forwards the worker delta as a wire-valid scanResult', async () => {
-    // The scan now runs on the worker and returns a delta; the on-demand scanResult
-    // carries the same delta fields (changed → `conversations`, plus `removed`),
-    // tagged with the requestId. Node-based vitest can't spawn the real `.ts` worker,
-    // so a fake worker client (injected via the daemon's workerClient seam) returns a
-    // known delta. parseDaemonMessage (beforeEach) schema-validates every received
-    // message, so a malformed wire summary would fail at parse.
-    const changed: ConversationSummaryWire[] = [
-      {
-        id: 'sess-9',
-        agentKind: 'claude-code',
-        providerId: 'claude-code-jsonl',
-        resume: { kind: 'claude-session', value: 'sess-9' },
-        createdAt: '2026-06-01T00:00:00.000Z',
-      },
-    ]
-    const wss = new WebSocketServer({ port: 0 })
-    await new Promise<void>((r) => wss.once('listening', () => r()))
-    const port = (wss.address() as { port: number }).port
-    const received: ReceivedFrame[] = []
-    let serverWs: WS | undefined
-    const connected = new Promise<void>((r) => {
-      wss.once('connection', (ws) => {
-        serverWs = ws
-        handshakeAndCollect(ws, received)
-        r()
-      })
-    })
-    const daemon = await startDaemon({
-      serverUrl: `ws://localhost:${port}`,
-      machineToken: 'test',
-      hooks: { port: 0, settingsDir: trackTmp('podium-hooks-') },
-      agentRelay: { port: 0 },
-      backend: 'none',
-      durable: directPtyDurableForTests(),
-      discovery: { background: false, cachePath: ':memory:' },
-      metrics: { background: false },
-      workerClient: fakeDeltaWorkerClient({ changed, removed: ['gone-1'], diagnostics: [] }),
-      launch: (_kind, opts) =>
-        shellCommand({ cmd: process.execPath, args: [FIXTURE], cwd: opts.cwd }),
-    })
-    await connected
-    try {
-      serverWs?.send(encode({ type: 'scanRequest', requestId: 'req-1' } as never))
-      const start = Date.now()
-      while (!received.some((m) => m.type === 'scanResult')) {
-        if (Date.now() - start > 5000) throw new Error('scanResult timed out')
-        await new Promise((r) => setTimeout(r, 20))
-      }
-    } finally {
-      await daemon.close()
-      await new Promise<void>((r) => wss.close(() => r()))
-    }
-    const result = received.find(
-      (m): m is Extract<DaemonMessage, { type: 'scanResult' }> => m.type === 'scanResult',
-    )
-    expect(result?.requestId).toBe('req-1')
-    expect(result?.removed).toEqual(['gone-1'])
-    const conv = result?.conversations.find((c) => c.id === 'sess-9')
-    expect(conv).toMatchObject({
-      agentKind: 'claude-code',
-      providerId: 'claude-code-jsonl',
-      resume: { kind: 'claude-session', value: 'sess-9' },
-    })
-    expect(typeof conv?.createdAt).toBe('string')
-  })
-
-  it('scanReposRequest returns a wire-valid repository for a seeded repo root', async () => {
+  it('checkout.scan returns a wire-valid repository for a seeded repo root', async () => {
     // Hand-build a minimal git repo (mirrors packages/harness git scanner fixtures).
     const root = trackTmp('podium-repos-')
     const repo = join(root, 'app')
@@ -882,13 +816,24 @@ describe('daemon multi-bridge', () => {
     await writeFile(join(gitDir, 'HEAD'), 'ref: refs/heads/main\n')
     await writeFile(join(gitDir, 'refs', 'heads', 'main'), `${'1'.repeat(40)}\n`)
 
-    send({ type: 'scanReposRequest', requestId: 'rr-1', roots: [root], includeHome: false })
-    await waitFor(() => received.some((m) => m.type === 'scanReposResult'))
-
-    const result = received.find(
-      (m): m is Extract<DaemonMessage, { type: 'scanReposResult' }> => m.type === 'scanReposResult',
+    send({
+      type: 'machineQuery',
+      id: '00000000-0000-4000-8000-000000000001',
+      kind: 'checkout.scan',
+      timeoutMs: 10_000,
+      request: { roots: [root], includeHome: false },
+    })
+    await waitFor(() =>
+      received.some(
+        (m) => m.type === 'machineQueryAnswer' && m.id === '00000000-0000-4000-8000-000000000001',
+      ),
     )
-    expect(result?.requestId).toBe('rr-1')
+
+    const frame = received.find(
+      (m): m is Extract<DaemonMessage, { type: 'machineQueryAnswer' }> =>
+        m.type === 'machineQueryAnswer' && m.id === '00000000-0000-4000-8000-000000000001',
+    )
+    const result = MACHINE_QUERY_KINDS.checkoutScan.answer.parse(frame?.answer)
     expect(result?.repositories.map((r) => r.path)).toContain(repo)
     const found = result?.repositories.find((r) => r.path === repo)
     expect(found?.branch).toBe('main')
@@ -923,10 +868,11 @@ describe('daemon multi-bridge', () => {
             ws.send(JSON.stringify(ok))
             ws.send(
               encode({
-                type: 'dirListRequest',
-                requestId: 'dl-immediate',
-                root,
-                path: root,
+                type: 'machineQuery',
+                id: '00000000-0000-4000-8000-0000000000d1',
+                kind: 'file.list',
+                timeoutMs: 10_000,
+                request: { root, path: root, repoRoot: root },
               }),
             )
             r()
@@ -951,8 +897,8 @@ describe('daemon multi-bridge', () => {
     await connected
     try {
       const start = Date.now()
-      while (!received.some((m) => m.type === 'dirListResult')) {
-        if (Date.now() - start > 1000) throw new Error('dirListResult timed out')
+      while (!received.some((m) => m.type === 'machineQueryAnswer')) {
+        if (Date.now() - start > 1000) throw new Error('the file.list answer timed out')
         await new Promise((r) => setTimeout(r, 20))
       }
     } finally {
@@ -961,20 +907,19 @@ describe('daemon multi-bridge', () => {
       warnSpy.mockRestore()
     }
     expect(malformedControlWarnings).toEqual([])
-    const result = received.find(
-      (m): m is Extract<DaemonMessage, { type: 'dirListResult' }> => m.type === 'dirListResult',
+    const frame = received.find(
+      (m): m is Extract<DaemonMessage, { type: 'machineQueryAnswer' }> =>
+        m.type === 'machineQueryAnswer',
     )
+    expect(frame?.id).toBe('00000000-0000-4000-8000-0000000000d1')
+    const result = MACHINE_QUERY_KINDS.fileList.answer.parse(frame?.answer)
     // The listing's own error first, so a refusal says why.
-    expect(result?.error).toBeUndefined()
-    expect(result).toMatchObject({
-      requestId: 'dl-immediate',
-      ok: true,
-      path: root,
-    })
-    expect(result?.entries.some((e) => e.name === 'file.txt')).toBe(true)
+    expect(result.error).toBeUndefined()
+    expect(result).toMatchObject({ ok: true, path: root })
+    expect(result.entries.some((e) => e.name === 'file.txt')).toBe(true)
   })
 
-  it('scanReposRequest with no roots discovers repositories under HOME', async () => {
+  it('checkout.scan with no roots discovers repositories under HOME', async () => {
     const home = trackTmp('podium-home-repos-')
     const repo = join(home, 'src', 'app')
     const gitDir = join(repo, '.git')
@@ -985,22 +930,31 @@ describe('daemon multi-bridge', () => {
     const prevHome = process.env.HOME
     process.env.HOME = home
     try {
-      send({ type: 'scanReposRequest', requestId: 'rr-home', roots: [] })
+      send({
+        type: 'machineQuery',
+        id: '00000000-0000-4000-8000-000000000002',
+        kind: 'checkout.scan',
+        timeoutMs: 10_000,
+        request: { roots: [] },
+      })
       await waitFor(() =>
-        received.some((m) => m.type === 'scanReposResult' && m.requestId === 'rr-home'),
+        received.some(
+          (m) => m.type === 'machineQueryAnswer' && m.id === '00000000-0000-4000-8000-000000000002',
+        ),
       )
     } finally {
       process.env.HOME = prevHome
     }
 
-    const result = received.find(
-      (m): m is Extract<DaemonMessage, { type: 'scanReposResult' }> =>
-        m.type === 'scanReposResult' && m.requestId === 'rr-home',
+    const frame = received.find(
+      (m): m is Extract<DaemonMessage, { type: 'machineQueryAnswer' }> =>
+        m.type === 'machineQueryAnswer' && m.id === '00000000-0000-4000-8000-000000000002',
     )
+    const result = MACHINE_QUERY_KINDS.checkoutScan.answer.parse(frame?.answer)
     expect(result?.repositories.map((r) => r.path)).toContain(repo)
   })
 
-  it('scanReposRequest includes HOME discovery alongside explicit roots', async () => {
+  it('checkout.scan includes HOME discovery alongside explicit roots', async () => {
     const home = trackTmp('podium-home-plus-roots-')
     const homeRepo = join(home, 'src', 'home-app')
     const extraRoot = trackTmp('podium-extra-root-')
@@ -1015,22 +969,31 @@ describe('daemon multi-bridge', () => {
     const prevHome = process.env.HOME
     process.env.HOME = home
     try {
-      send({ type: 'scanReposRequest', requestId: 'rr-home-plus-root', roots: [extraRoot] })
+      send({
+        type: 'machineQuery',
+        id: '00000000-0000-4000-8000-000000000003',
+        kind: 'checkout.scan',
+        timeoutMs: 10_000,
+        request: { roots: [extraRoot] },
+      })
       await waitFor(() =>
-        received.some((m) => m.type === 'scanReposResult' && m.requestId === 'rr-home-plus-root'),
+        received.some(
+          (m) => m.type === 'machineQueryAnswer' && m.id === '00000000-0000-4000-8000-000000000003',
+        ),
       )
     } finally {
       process.env.HOME = prevHome
     }
 
-    const result = received.find(
-      (m): m is Extract<DaemonMessage, { type: 'scanReposResult' }> =>
-        m.type === 'scanReposResult' && m.requestId === 'rr-home-plus-root',
+    const frame = received.find(
+      (m): m is Extract<DaemonMessage, { type: 'machineQueryAnswer' }> =>
+        m.type === 'machineQueryAnswer' && m.id === '00000000-0000-4000-8000-000000000003',
     )
+    const result = MACHINE_QUERY_KINDS.checkoutScan.answer.parse(frame?.answer)
     expect(result?.repositories.map((r) => r.path).sort()).toEqual([extraRepo, homeRepo].sort())
   })
 
-  it('scanReposRequest isolates a bad root: good repo returned, diagnostic for the bad one', async () => {
+  it('checkout.scan isolates a bad root: good repo returned, diagnostic for the bad one', async () => {
     const root = trackTmp('podium-repos-ok-')
     const repo = join(root, 'app')
     const gitDir = join(repo, '.git')
@@ -1041,15 +1004,24 @@ describe('daemon multi-bridge', () => {
 
     // includeHome:false keeps the scan scoped to these temp roots (this test is about
     // isolating a bad root, not about home inclusion) — fast and deterministic.
-    send({ type: 'scanReposRequest', requestId: 'rr-2', roots: [bad, repo], includeHome: false })
+    send({
+      type: 'machineQuery',
+      id: '00000000-0000-4000-8000-000000000004',
+      kind: 'checkout.scan',
+      timeoutMs: 10_000,
+      request: { roots: [bad, repo], includeHome: false },
+    })
     await waitFor(() =>
-      received.some((m) => m.type === 'scanReposResult' && m.requestId === 'rr-2'),
+      received.some(
+        (m) => m.type === 'machineQueryAnswer' && m.id === '00000000-0000-4000-8000-000000000004',
+      ),
     )
 
-    const result = received.find(
-      (m): m is Extract<DaemonMessage, { type: 'scanReposResult' }> =>
-        m.type === 'scanReposResult' && m.requestId === 'rr-2',
+    const frame = received.find(
+      (m): m is Extract<DaemonMessage, { type: 'machineQueryAnswer' }> =>
+        m.type === 'machineQueryAnswer' && m.id === '00000000-0000-4000-8000-000000000004',
     )
+    const result = MACHINE_QUERY_KINDS.checkoutScan.answer.parse(frame?.answer)
     expect(result?.repositories.map((r) => r.path)).toContain(repo)
     expect(result?.diagnostics.length ?? 0).toBeGreaterThan(0)
   })
@@ -1396,11 +1368,6 @@ describe('default server-driver spawn integration', () => {
     const sent: DaemonMessage[] = []
     const runtime = defaultCodexRuntime(sent)
     const ctx = defaultServerSpawnContext(sent, { codexRuntime: runtime })
-    const sendResults = () =>
-      sent.filter(
-        (msg): msg is Extract<DaemonMessage, { type: 'runtimeSendResult' }> =>
-          msg.type === 'runtimeSendResult',
-      )
     sessionHandlers.spawn(
       ctx,
       withTestBindingInstruction({
@@ -1418,39 +1385,27 @@ describe('default server-driver spawn integration', () => {
       // Inside the readiness window: the spawn is dispatched but the launch has
       // not registered a handle yet. The answer is a refusal the server can act
       // on — never silence, never a fake acceptance.
-      runtimeHandlers.runtimeSendRequest(ctx, {
-        type: 'runtimeSendRequest',
-        requestId: 'req-early',
+      const early = await sendRuntimeTurn(ctx, {
         turnId: 'turn-early',
-        sessionId: 'readiness-codex',
+        sessionId: asSessionId('readiness-codex'),
         text: 'sent before the thread exists',
         origin: 'controller',
         delivery: 'when-ready',
-      } as never)
-      await vi.waitFor(() =>
-        expect(sendResults().some((msg) => msg.requestId === 'req-early')).toBe(true),
-      )
-      expect(sendResults().find((msg) => msg.requestId === 'req-early')?.receipt).toMatchObject({
+      })
+      expect(early).toMatchObject({
         outcome: 'refused',
         refusal: { reason: 'not_running' },
       })
 
       await waitForDefaultServerBind(sent, 'readiness-codex')
-      runtimeHandlers.runtimeSendRequest(ctx, {
-        type: 'runtimeSendRequest',
-        requestId: 'req-after-bind',
+      const afterBind = await sendRuntimeTurn(ctx, {
         turnId: 'turn-after-bind',
-        sessionId: 'readiness-codex',
+        sessionId: asSessionId('readiness-codex'),
         text: 'sent after the thread exists',
         origin: 'controller',
         delivery: 'when-ready',
-      } as never)
-      await vi.waitFor(() =>
-        expect(sendResults().some((msg) => msg.requestId === 'req-after-bind')).toBe(true),
-      )
-      expect(
-        sendResults().find((msg) => msg.requestId === 'req-after-bind')?.receipt,
-      ).toMatchObject({
+      })
+      expect(afterBind).toMatchObject({
         outcome: 'accepted',
         provenBy: 'protocol-ack',
       })
@@ -1519,52 +1474,6 @@ describe('default server-driver spawn integration', () => {
     }
   })
 
-  it('stages attachment bytes through the correlated runtime handler', async () => {
-    const sent: DaemonMessage[] = []
-    const runtime = defaultCodexRuntime(sent)
-    const ctx = defaultServerSpawnContext(sent, { codexRuntime: runtime })
-    sessionHandlers.spawn(
-      ctx,
-      withTestBindingInstruction({
-        type: 'spawn',
-        sessionId: 'staging-codex',
-        agentKind: 'codex',
-        cwd: '/tmp',
-        geometry: G,
-        // Explicit: attachment staging is exercised against the server handle.
-        requestedDriverId: 'codex-app-server',
-      }) as never,
-    )
-    try {
-      await waitForDefaultServerBind(sent, 'staging-codex')
-      runtimeHandlers.runtimeStageAttachmentRequest(ctx, {
-        type: 'runtimeStageAttachmentRequest',
-        requestId: 'stage-1',
-        sessionId: 'staging-codex',
-        source: {
-          dataBase64: Buffer.from('image-bytes').toString('base64'),
-          filename: 'diagram.png',
-          mediaType: 'image/png',
-        },
-      } as never)
-      await vi.waitFor(() =>
-        expect(
-          sent.some(
-            (msg) => msg.type === 'runtimeStageAttachmentResult' && msg.requestId === 'stage-1',
-          ),
-        ).toBe(true),
-      )
-      const result = sent.find(
-        (msg) => msg.type === 'runtimeStageAttachmentResult' && msg.requestId === 'stage-1',
-      )
-      expect(result).toMatchObject({
-        result: { filename: 'diagram.png', mediaType: 'image/png', kind: 'image' },
-      })
-    } finally {
-      runtime.dispose()
-    }
-  })
-
   it('reads Codex login from the same home inventory publishes', async () => {
     const inventoryHome = trackTmp('podium-codex-login-home-')
     const ambientHome = trackTmp('podium-codex-ambient-home-')
@@ -1620,18 +1529,19 @@ describe('default server-driver spawn integration', () => {
           shellCommand({ cmd: process.execPath, args: [FIXTURE], cwd: opts.cwd }),
       })
       await connected
-      serverSocket?.send(encode({ type: 'inventoryRequest' }))
-      await vi.waitFor(
-        () => expect(sent.some((message) => message.type === 'inventoryReport')).toBe(true),
-        { timeout: 5_000 },
+      // The probe at connect sets the inventory, which arrives as a machine report (POD-8005).
+      const inventoryOf = (): Inventory | undefined => {
+        for (const message of sent) {
+          if (message.type !== 'machineReports') continue
+          const item = message.items.find((candidate) => candidate.kind === 'machineInventory')
+          if (item) return item.body as Inventory
+        }
+        return undefined
+      }
+      await vi.waitFor(() => expect(inventoryOf()).toBeDefined(), { timeout: 5_000 })
+      expect(inventoryOf()?.agents.find((agent) => agent.kind === 'codex')?.login.state).toBe(
+        'unknown',
       )
-      const inventoryReport = sent.find(
-        (message): message is Extract<DaemonMessage, { type: 'inventoryReport' }> =>
-          message.type === 'inventoryReport',
-      )
-      expect(
-        inventoryReport?.inventory.agents.find((agent) => agent.kind === 'codex')?.login.state,
-      ).toBe('unknown')
       // Boot inventory legitimately version-probes installed CLIs. Admission
       // must add no SECOND Codex probe once that same home's grace fact has
       // already selected the interactive path.
@@ -2600,6 +2510,9 @@ describe.skipIf(!isHostAvailable())('daemon podium-host survival', () => {
           cwd,
           lastKnownGeometry: G,
           resume: { kind: 'claude-session', value: resumeValue },
+          observationGeneration: 2,
+          observationBindingVersion: 1,
+          observationProviderSessionId: resumeValue,
         })
         await waitFor(() => b.received.some((m) => m.type === 'bind' && m.sessionId === sessionId))
         // The fix: the reattaching daemon tails the seeded transcript and streams it
@@ -2952,8 +2865,8 @@ describe.skipIf(!hasLegacyAbduco)('daemon adopts a running abduco session', () =
 })
 
 describe('daemon conversation discovery', () => {
-  it('background quick scan pushes the worker delta as conversationsChanged', async () => {
-    // The periodic scan runs on the worker and emits a delta; conversationsChanged
+  it('background quick scan stores changed and removed conversation reports', async () => {
+    // The periodic scan runs on the worker and emits a delta; reports
     // now carries `conversations`=changed + `removed`. A fake worker client supplies
     // the delta (Node vitest can't spawn the real `.ts` worker that owns discovery.db).
     const changed: ConversationSummaryWire[] = [
@@ -2992,30 +2905,23 @@ describe('daemon conversation discovery', () => {
     try {
       const start = Date.now()
       while (
-        !received.some(
-          (m) =>
-            m.type === 'conversationsChanged' &&
-            m.conversations.some((conversation) => conversation.id === 'sess-bg'),
-        )
+        !received.some((m) => m.type === 'foundConversation' && 'id' in m && m.id === 'sess-bg')
       ) {
-        if (Date.now() - start > 5000) throw new Error('conversationsChanged timed out')
+        if (Date.now() - start > 5000) throw new Error('conversation report timed out')
         await new Promise((r) => setTimeout(r, 20))
       }
-      const delta = received.find(
-        (m): m is Extract<DaemonMessage, { type: 'conversationsChanged' }> =>
-          m.type === 'conversationsChanged',
+      expect(received).toContainEqual(
+        expect.objectContaining({ type: 'foundConversation', id: 'sess-old', removed: true }),
       )
-      // The broadcast carries the delta — changed in `conversations`, pruned ids in `removed`.
-      expect(delta?.removed).toEqual(['sess-old'])
     } finally {
       await daemon.close()
       await new Promise<void>((r) => wss.close(() => r()))
     }
   })
 
-  it('an all-empty worker delta produces NO conversationsChanged broadcast', async () => {
+  it('an all-empty worker delta produces no conversation value report', async () => {
     // The common case every 15s: nothing moved. An empty delta must not fan a
-    // pointless conversationsChanged frame out to every client.
+    // pointless conversation report out to every client.
     const wss = new WebSocketServer({ port: 0 })
     await new Promise<void>((r) => wss.once('listening', () => r()))
     const port = (wss.address() as { port: number }).port
@@ -3045,19 +2951,16 @@ describe('daemon conversation discovery', () => {
     try {
       // Let several scan ticks fire (interval 20ms); each returns an empty delta.
       await new Promise((r) => setTimeout(r, 200))
-      expect(received.some((m) => m.type === 'conversationsChanged')).toBe(false)
+      expect(received.some((m) => m.type === 'foundConversation' && 'id' in m)).toBe(false)
     } finally {
       await daemon.close()
       await new Promise<void>((r) => wss.close(() => r()))
     }
   })
 
-  it('connect-time kickoff requests a FULL snapshot; periodic ticks request a delta', async () => {
-    // Regression guard for the cold-server-index bug: the connect-time scan MUST
-    // request a full snapshot (full: true) so a fresh/reset server index gets
-    // repopulated even off a warm discovery cache. The periodic loop must keep
-    // requesting deltas (full falsy) so it doesn't re-broadcast the whole list every
-    // tick. We record the `full` flag of each indexRefresh job to prove both.
+  it('only epoch restatement requests a full snapshot; background ticks request deltas', async () => {
+    // A cold server gets one paged restatement from the report handshake. Ordinary startup
+    // and periodic scans ask only for a delta; reconnecting in that epoch owes no full scan.
     const changed: ConversationSummaryWire[] = [
       {
         id: 'sess-full',
@@ -3098,13 +3001,10 @@ describe('daemon conversation discovery', () => {
     await connected
 
     try {
-      // Wait for the connect-time scan to land its full-list conversationsChanged.
+      // Wait for the connect-time scan to land its paged conversation reports.
       const start = Date.now()
       while (
-        !received.some(
-          (m) =>
-            m.type === 'conversationsChanged' && m.conversations.some((c) => c.id === 'sess-full'),
-        )
+        !received.some((m) => m.type === 'foundConversation' && 'id' in m && m.id === 'sess-full')
       ) {
         if (Date.now() - start > 5000) throw new Error('connect-time snapshot timed out')
         await new Promise((r) => setTimeout(r, 20))
@@ -3116,71 +3016,11 @@ describe('daemon conversation discovery', () => {
       await new Promise<void>((r) => wss.close(() => r()))
     }
 
-    // The very first indexRefresh (connect-time) requested a full snapshot.
-    expect(fullFlags[0]).toBe(true)
+    // Only the new report epoch requested a full snapshot.
+    expect(fullFlags.filter(Boolean)).toHaveLength(1)
     // Periodic ticks that followed requested deltas (full falsy), never another full.
     expect(fullFlags.length).toBeGreaterThan(1)
-    expect(fullFlags.slice(1).every((f) => !f)).toBe(true)
-  })
-
-  it('on-demand scanRequest requests a FULL snapshot (cold-index recovery)', async () => {
-    // A user-triggered rescan must be able to recover a cold/reset server index, so
-    // the on-demand path also requests full: true (not just whatever moved).
-    const changed: ConversationSummaryWire[] = [
-      {
-        id: 'sess-ondemand',
-        agentKind: 'claude-code',
-        providerId: 'claude-code-jsonl',
-        title: 'On-demand session',
-      },
-    ]
-    const { client, fullFlags } = recordingDeltaWorkerClient({
-      changed,
-      removed: [],
-      diagnostics: [],
-    })
-    const wss = new WebSocketServer({ port: 0 })
-    await new Promise<void>((r) => wss.once('listening', () => r()))
-    const port = (wss.address() as { port: number }).port
-    const received: ReceivedFrame[] = []
-    let serverWs: WS | undefined
-    const connected = new Promise<void>((r) => {
-      wss.once('connection', (ws) => {
-        serverWs = ws
-        handshakeAndCollect(ws, received)
-        r()
-      })
-    })
-
-    const daemon = await startDaemon({
-      serverUrl: `ws://localhost:${port}`,
-      machineToken: 'test',
-      hooks: { port: 0, settingsDir: trackTmp('podium-hooks-') },
-      agentRelay: { port: 0 },
-      backend: 'none',
-      durable: directPtyDurableForTests(),
-      launch: (_kind, opts) =>
-        shellCommand({ cmd: process.execPath, args: [FIXTURE], cwd: opts.cwd }),
-      metrics: { background: false },
-      // No background loop, so the ONLY indexRefresh job is the on-demand scan.
-      discovery: { background: false, cachePath: ':memory:' },
-      workerClient: client,
-    })
-    await connected
-
-    try {
-      serverWs?.send(encode({ type: 'scanRequest', requestId: 'req-full' } as never))
-      const start = Date.now()
-      while (!received.some((m) => m.type === 'scanResult')) {
-        if (Date.now() - start > 5000) throw new Error('scanResult timed out')
-        await new Promise((r) => setTimeout(r, 20))
-      }
-    } finally {
-      await daemon.close()
-      await new Promise<void>((r) => wss.close(() => r()))
-    }
-
-    expect(fullFlags).toEqual([true])
+    expect(fullFlags.filter((f) => !f).length).toBeGreaterThan(1)
   })
 })
 
@@ -3494,18 +3334,27 @@ describe('daemon memory breakdown', () => {
           }),
         )
         await waitFor(() => received.some((m) => m.type === 'bind' && m.sessionId === 'sb1'))
-        serverWs?.send(encode({ type: 'memoryBreakdownRequest', requestId: 'mb1', roots: [] }))
-        await waitFor(() => received.some((m) => m.type === 'memoryBreakdownResult'))
-        const result = received.find(
-          (m): m is Extract<DaemonMessage, { type: 'memoryBreakdownResult' }> =>
-            m.type === 'memoryBreakdownResult',
+        serverWs?.send(
+          encode({
+            type: 'machineQuery',
+            id: '00000000-0000-4000-8000-000000000001',
+            kind: 'host.memory-breakdown',
+            request: { roots: [] },
+            timeoutMs: 10_000,
+          }),
         )
-        expect(result?.requestId).toBe('mb1')
-        expect(result?.supported).toBe(true)
-        const agent = result?.agents.find((a) => a.sessionId === 'sb1')
+        await waitFor(() => received.some((m) => m.type === 'machineQueryAnswer'))
+        const result = received.find(
+          (m): m is Extract<DaemonMessage, { type: 'machineQueryAnswer' }> =>
+            m.type === 'machineQueryAnswer',
+        )
+        expect(result?.ok).toBe(true)
+        const breakdown = MACHINE_QUERY_KINDS.hostMemoryBreakdown.answer.parse(result?.answer)
+        expect(breakdown.supported).toBe(true)
+        const agent = breakdown.agents.find((a) => a.sessionId === 'sb1')
         expect(agent?.bytes).toBeGreaterThan(0)
         expect(agent?.processCount).toBeGreaterThan(0)
-        expect(result?.otherBytes).toBeGreaterThan(0)
+        expect(breakdown.otherBytes).toBeGreaterThan(0)
       } finally {
         await daemon.close()
         await new Promise<void>((r) => wss.close(() => r()))
@@ -4122,7 +3971,19 @@ describe('daemon transcript read + delta (cursor protocol)', () => {
     for (const s of servers.splice(0)) await new Promise<void>((r) => s.wss.close(() => r()))
   })
 
-  it('serves a claude transcriptRead: newest window (no anchor), cursor-stamped, then pages older', async () => {
+  /** Ask the daemon `transcript.read` over the socket, as the server does, and parse the page. */
+  async function readPage(srv: TestServer, id: string, request: Record<string, unknown>) {
+    srv.send({ type: 'machineQuery', id, kind: 'transcript.read', timeoutMs: 10_000, request })
+    await waitFor(() => srv.received.some((m) => m.type === 'machineQueryAnswer' && m.id === id))
+    const frame = srv.received.find(
+      (m): m is Extract<DaemonMessage, { type: 'machineQueryAnswer' }> =>
+        m.type === 'machineQueryAnswer' && m.id === id,
+    )
+    expect(frame?.ok).toBe(true)
+    return MACHINE_QUERY_KINDS.transcriptRead.answer.parse(frame?.answer)
+  }
+
+  it('serves a claude transcript.read: newest window (no anchor), cursor-stamped, then pages older', async () => {
     const home = trackTmp('podium-trx-home-')
     const cwd = '/work/repo'
     const resumeValue = 'conv-read-1'
@@ -4132,16 +3993,8 @@ describe('daemon transcript read + delta (cursor protocol)', () => {
     await startTestDaemon(srv, home)
     await srv.ready
 
-    const results = () =>
-      srv.received.filter(
-        (m): m is Extract<DaemonMessage, { type: 'transcriptReadResult' }> =>
-          m.type === 'transcriptReadResult',
-      )
-
     // No anchor + before → newest window of 3.
-    srv.send({
-      type: 'transcriptRead',
-      requestId: 'r-newest',
+    const newest = await readPage(srv, '00000000-0000-4000-8000-0000000000a1', {
       sessionId: 's-read',
       agentKind: 'claude-code',
       cwd,
@@ -4149,36 +4002,30 @@ describe('daemon transcript read + delta (cursor protocol)', () => {
       direction: 'before',
       limit: 3,
     })
-    await waitFor(() => results().some((m) => m.requestId === 'r-newest'))
-    const newest = results().find((m) => m.requestId === 'r-newest')
-    expect(newest?.items.map((i) => i.text)).toEqual(['m2', 'm3', 'm4'])
-    expect(newest?.hasMore).toBe(true)
+    expect(newest.items.map((i) => i.text)).toEqual(['m2', 'm3', 'm4'])
+    expect(newest.hasMore).toBe(true)
     // Every served item carries a cursor (interoperates with live deltas).
-    expect(newest?.items.every((i) => typeof i.cursor === 'string' && i.cursor.length > 0)).toBe(
+    expect(newest.items.every((i) => typeof i.cursor === 'string' && i.cursor.length > 0)).toBe(
       true,
     )
-    expect(newest?.head).toBe(newest?.items[0]?.cursor)
-    expect(newest?.tail).toBe(newest?.items.at(-1)?.cursor)
+    expect(newest.head).toBe(newest.items[0]?.cursor)
+    expect(newest.tail).toBe(newest.items.at(-1)?.cursor)
 
     // Page older: anchor on the head of the newest window, before → m0,m1 (head reached).
-    srv.send({
-      type: 'transcriptRead',
-      requestId: 'r-older',
+    const older = await readPage(srv, '00000000-0000-4000-8000-0000000000a2', {
       sessionId: 's-read',
       agentKind: 'claude-code',
       cwd,
       resume: { kind: 'claude-session', value: resumeValue },
-      anchor: newest?.head,
+      anchor: newest.head,
       direction: 'before',
       limit: 3,
     })
-    await waitFor(() => results().some((m) => m.requestId === 'r-older'))
-    const older = results().find((m) => m.requestId === 'r-older')
-    expect(older?.items.map((i) => i.text)).toEqual(['m0', 'm1'])
-    expect(older?.hasMore).toBe(false)
+    expect(older.items.map((i) => i.text)).toEqual(['m0', 'm1'])
+    expect(older.hasMore).toBe(false)
   })
 
-  it('serves and pages an opencode transcriptRead from the SQLite store', async () => {
+  it('serves and pages an opencode transcript.read from the SQLite store', async () => {
     const home = trackTmp('podium-trx-oc-home-')
     const sid = 'oc-ses-read'
     seedOpencodeDb(home, asSessionId(sid), ['o0', 'o1', 'o2'])
@@ -4187,9 +4034,7 @@ describe('daemon transcript read + delta (cursor protocol)', () => {
     await startTestDaemon(srv, home)
     await srv.ready
 
-    srv.send({
-      type: 'transcriptRead',
-      requestId: 'r-oc',
+    const res = await readPage(srv, '00000000-0000-4000-8000-0000000000b1', {
       sessionId: 's-oc',
       agentKind: 'opencode',
       cwd: '/repo/oc',
@@ -4197,37 +4042,21 @@ describe('daemon transcript read + delta (cursor protocol)', () => {
       direction: 'before',
       limit: 2,
     })
-    await waitFor(() =>
-      srv.received.some((m) => m.type === 'transcriptReadResult' && m.requestId === 'r-oc'),
-    )
-    const res = srv.received.find(
-      (m): m is Extract<DaemonMessage, { type: 'transcriptReadResult' }> =>
-        m.type === 'transcriptReadResult' && m.requestId === 'r-oc',
-    )
-    expect(res?.items.map((i) => i.text)).toEqual(['o1', 'o2'])
-    expect(res?.hasMore).toBe(true)
-    expect(res?.items.every((i) => i.cursor?.startsWith('') ?? false)).toBe(true)
+    expect(res.items.map((i) => i.text)).toEqual(['o1', 'o2'])
+    expect(res.hasMore).toBe(true)
+    expect(res.items.every((i) => i.cursor?.startsWith('') ?? false)).toBe(true)
 
-    srv.send({
-      type: 'transcriptRead',
-      requestId: 'r-oc-older',
+    const older = await readPage(srv, '00000000-0000-4000-8000-0000000000b2', {
       sessionId: 's-oc',
       agentKind: 'opencode',
       cwd: '/repo/oc',
       resume: { kind: 'opencode-session', value: sid },
-      anchor: res?.head,
+      anchor: res.head,
       direction: 'before',
       limit: 2,
     })
-    await waitFor(() =>
-      srv.received.some((m) => m.type === 'transcriptReadResult' && m.requestId === 'r-oc-older'),
-    )
-    const older = srv.received.find(
-      (m): m is Extract<DaemonMessage, { type: 'transcriptReadResult' }> =>
-        m.type === 'transcriptReadResult' && m.requestId === 'r-oc-older',
-    )
-    expect(older?.items.map((i) => i.text)).toEqual(['o0'])
-    expect(older?.hasMore).toBe(false)
+    expect(older.items.map((i) => i.text)).toEqual(['o0'])
+    expect(older.hasMore).toBe(false)
   })
 
   it('a live claude file tail emits transcriptDelta (with a tail cursor), not transcriptAppend', async () => {

@@ -5,4 +5,5 @@
  * holds one copy of it (specification, section 3).
  */
 export type { BetterAuthPlugin } from 'better-auth'
+export { APIError, createAuthMiddleware, getSessionFromCtx } from 'better-auth/api'
 export { organization } from 'better-auth/plugins/organization'

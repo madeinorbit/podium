@@ -36,11 +36,19 @@ const fixture = defineRecord({
 const values = {
   'machine.condition': { online: true, since: 'now', lastSeenAt: 'later' },
   'machine.metrics': { machineId: 'm1', hostname: 'host', sampledAt: 'now' },
-  'session.condition': {
+  'session.condition': { requestsGated: 2, contextUsagePercent: 47 },
+  'session.contextUse': {
+    usedTokens: null,
+    capacityTokens: null,
+    percent: 42,
+    measuredAt: '2026-12-10T12:00:00.000Z',
+  },
+  'session.activity': {
     busy: true,
-    requestsGated: 2,
+    active: true,
     lastInputAt: 'now',
-    contextUsagePercent: 47,
+    lastOutputAt: null,
+    activityAt: null,
   },
   'session.terminalState': {
     controller: null,
@@ -53,9 +61,11 @@ const values = {
 } satisfies Record<LiveTopicKind, unknown>
 
 /** The kinds the store held before declarations drove it: the parity fixture's set.
- *  Kinds declared since (`session.murmurLabel`, POD-7528) have no legacy twin. */
+ *  Kinds declared since (`session.murmurLabel`, POD-7528; `session.activity`, POD-8050) have
+ *  no legacy twin. */
 const LEGACY_KINDS = (Object.keys(values) as LiveTopicKind[]).filter(
-  (kind): kind is LiveTopicKind & LegacyLiveTopicKind => kind !== 'session.murmurLabel',
+  (kind): kind is LiveTopicKind & LegacyLiveTopicKind =>
+    kind !== 'session.murmurLabel' && kind !== 'session.activity',
 )
 
 type Store = LiveStore | LegacyLiveStore
@@ -160,7 +170,7 @@ describe('declaration-driven live parts', () => {
       store.dispose()
       stop()
       store.recordReading('session.condition', 'a')
-      store.applyTopic('session.condition', 'a', knownReading({ busy: true, requestsGated: 0 }, 1))
+      store.applyTopic('session.condition', 'a', knownReading({ requestsGated: 0 }, 1))
       expect(demand).toHaveLength(before)
       expect(store.readingsOf('session.condition').size).toBe(0)
     } finally {
@@ -219,7 +229,7 @@ describe('old/new live-store answer parity', () => {
       }
       sameAnswers(old, next)
       // Prove the parity check fails if the replacement gives a wrong answer.
-      next.applyTopic('session.condition', 'b', knownReading({ busy: false, requestsGated: 0 }, 6))
+      next.applyTopic('session.condition', 'b', knownReading({ requestsGated: 0 }, 6))
       expect(() => sameAnswers(old, next)).toThrow()
       next.applyTopic('session.condition', 'b', knownReading(values['session.condition'], 6))
       sameAnswers(old, next)

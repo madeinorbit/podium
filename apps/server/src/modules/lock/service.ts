@@ -78,10 +78,10 @@ export interface LockServiceDeps {
    * burns a full TTL and the queue behind it never drains — one waiter parked
    * since the previous day kept the `test:heavy` queue cycling. A parked
    * waiter is dropped like an exited one and re-queues itself when it wakes.
-   * Same key type, and the same sentinel rules, as `sessionAlive`. Synchronous:
-   * a running session is always resident (POD-6160), so this asks memory.
+   * Same key type, and the same sentinel rules, as `sessionAlive`. The session row's
+   * `status`, read in the lock's transaction (POD-8187: an api process holds no session).
    */
-  sessionRunning(sessionId: LockHolderId): boolean
+  sessionRunning(sessionId: LockHolderId): Promise<boolean>
   /**
    * Live session workspace root (cwd) for addressability + co-location refuse.
    * Unknown / exited / sentinels → null. Same key type as sessionAlive. Async:
@@ -144,8 +144,8 @@ export class LockService {
 
   /** Can this principal actually take a grant? What a WAITER is judged by, so
    *  hibernated and exited are pruned alike (POD-3807). */
-  private isRunning(sessionId: LockHolderId | null): boolean {
-    return this.nonSessionLiveness(sessionId) ?? this.deps.sessionRunning(sessionId!)
+  private async isRunning(sessionId: LockHolderId | null): Promise<boolean> {
+    return this.nonSessionLiveness(sessionId) ?? (await this.deps.sessionRunning(sessionId!))
   }
 
   private async workspaceOf(sessionId: LockHolderId | null): Promise<string | null> {
@@ -172,7 +172,7 @@ export class LockService {
       sessionId,
       issueId,
       label,
-      alive: role === 'holder' ? await this.isAlive(sessionId) : this.isRunning(sessionId),
+      alive: role === 'holder' ? await this.isAlive(sessionId) : await this.isRunning(sessionId),
       workspace: await this.workspaceOf(sessionId),
     }
   }
@@ -337,7 +337,7 @@ export class LockService {
       this.deps.locks,
       repoId,
       name,
-      (waiter) => this.isRunning(waiter.sessionId),
+      async (waiter) => await this.isRunning(waiter.sessionId),
       async (waiter) =>
         await this.grantTo(
           repoId,

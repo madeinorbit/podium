@@ -21,6 +21,7 @@ import type { SessionRow } from '../../store/types'
 import { assignHostMachine } from '../../test-support/host-daemon'
 import { endCommandAsMachine } from '../../test-support/machine-command-end'
 import { openTestStore } from '../../test-support/open-test-store'
+import { seedSessionRow } from '../../test-support/session-row-seed'
 import type { LocalRefreshChange } from '../local-refresh'
 import { cancelAccessStops, openAccessStopsOf, orderAccessStop } from './access-stop-command'
 import { AccessStopHolds } from './access-stop-holds'
@@ -112,8 +113,6 @@ async function session(id: string, owner: UserId = BOB): Promise<SessionId> {
         archived: false,
         workState: null,
         machineId: asMachineId(store.hostMachine!.id),
-        lastOutputAt: null,
-        lastInputAt: null,
         lastResumedAt: null,
         spawnedBy: null,
         credentialId: KEY,
@@ -122,8 +121,7 @@ async function session(id: string, owner: UserId = BOB): Promise<SessionId> {
   return sessionId
 }
 
-const upsert = async (row: SessionRow) =>
-  await store.sessions.upsertSession(fixtureWriteScope(), row)
+const upsert = async (row: SessionRow) => await seedSessionRow(store, fixtureWriteScope(), row)
 
 const target = (sessionId: SessionId) => ({
   sessionId,

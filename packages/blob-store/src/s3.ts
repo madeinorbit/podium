@@ -18,6 +18,7 @@
  * | `put` | PutObject, with `If-None-Match: *` / `If-Match` for the conditions |
  * | streamed `put` | PutObject when the stream fits in one part, else CreateMultipartUpload, UploadPart, CompleteMultipartUpload; AbortMultipartUpload when the source or an upload fails |
  * | `copy` | CopyObject |
+ * | `abortUnfinishedUploads` | ListMultipartUploads pages under the workspace's prefix, AbortMultipartUpload each |
  *
  * Multipart is written here rather than through `@aws-sdk/lib-storage`: the
  * adapter needs one fixed part size, an abort on a failed source and the
@@ -281,8 +282,8 @@ class S3BlobStore implements BlobStore {
     )
   }
 
-  async *list(prefix: BlobKey, options: BlobListOptions = {}): AsyncIterable<BlobListEntry> {
-    const under = `${this.name(prefix)}/`
+  async *list(prefix?: BlobKey, options: BlobListOptions = {}): AsyncIterable<BlobListEntry> {
+    const under = prefix === undefined ? this.prefix : `${this.name(prefix)}/`
     const sdk = await this.storage.sdk()
     let continuationToken: string | undefined
     let previous = options.after === undefined ? undefined : this.name(options.after)
@@ -323,6 +324,48 @@ class S3BlobStore implements BlobStore {
       }
       continuationToken = page.IsTruncated ? page.NextContinuationToken : undefined
     } while (continuationToken !== undefined)
+  }
+
+  async abortUnfinishedUploads(): Promise<number> {
+    const sdk = await this.storage.sdk()
+    const bucket = this.storage.bucket
+    let aborted = 0
+    let keyMarker: string | undefined
+    let uploadIdMarker: string | undefined
+    for (;;) {
+      const page = await sdk.client.send(
+        new sdk.module.ListMultipartUploadsCommand({
+          Bucket: bucket,
+          Prefix: this.prefix,
+          MaxUploads: this.storage.listPageSize,
+          ...(keyMarker === undefined ? {} : { KeyMarker: keyMarker }),
+          ...(uploadIdMarker === undefined ? {} : { UploadIdMarker: uploadIdMarker }),
+        }),
+      )
+      for (const upload of page.Uploads ?? []) {
+        const name = upload.Key
+        // Never another workspace's: the prefix is the workspace's own first segment.
+        if (name === undefined || upload.UploadId === undefined || !name.startsWith(this.prefix))
+          continue
+        try {
+          await sdk.client.send(
+            new sdk.module.AbortMultipartUploadCommand({
+              Bucket: bucket,
+              Key: name,
+              UploadId: upload.UploadId,
+            }),
+          )
+          aborted++
+        } catch (error) {
+          // Completed or aborted since the listing: nothing is left of it either way.
+          if (providerError(error).code !== 'NoSuchUpload') throw error
+        }
+      }
+      if (!page.IsTruncated) return aborted
+      keyMarker = page.NextKeyMarker
+      uploadIdMarker = page.NextUploadIdMarker
+      if (keyMarker === undefined) return aborted
+    }
   }
 
   async copy(from: BlobKey, to: BlobKey, _opts?: BlobCopyOptions): Promise<void> {

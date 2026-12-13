@@ -45,8 +45,6 @@ const HAND_WRITTEN_TABLE: Readonly<Record<string, ReplicaKind>> = {
 
   pendingInteraction: 'pendingInteractions',
   message: 'messageRecords',
-  shipOrder: 'shipOrders',
-  shipLane: 'shipLanes',
   conversation: 'conversations',
   automation: 'automations',
   automationRun: 'automationRuns',

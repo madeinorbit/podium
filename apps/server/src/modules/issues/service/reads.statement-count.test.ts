@@ -27,7 +27,7 @@ async function setup(size: number): Promise<Fixture> {
     ...sessionReadPorts(() => []),
     getSettings: async () => normalizeSettings({}),
     spawnSession: vi.fn(),
-    repoOp: vi.fn(async () => ({ ok: true, output: '' })),
+    readRepo: vi.fn(async () => ({ ok: true, output: '' })),
     ...issueTestPlumbing(undefined, { store }),
   })
   const ids: IssueId[] = []

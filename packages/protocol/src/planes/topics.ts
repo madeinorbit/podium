@@ -13,7 +13,7 @@ import {
 import { z } from 'zod'
 import { SessionOpenUrlMessage, SessionOpenUrlResultMessage } from '../messages/browser-open'
 import { DesktopTopicPayload, DesktopTopicPublish } from '../messages/desktop'
-import { AttentionEventMessage, MemoryBreakdownResultMessage } from '../messages/host'
+import { AttentionEventMessage, HostMemoryBreakdown } from '../messages/host'
 import { SetLogLevelMessage } from '../messages/logs'
 import { ServerRelocationMessage } from '../messages/server-transfer'
 import type { RoutingKey } from './routing'
@@ -59,6 +59,8 @@ export const MachineConditionPayload = recordOf('machine').liveReadings['machine
 export type MachineConditionPayload = z.infer<typeof MachineConditionPayload>
 export const SessionConditionPayload = recordOf('session').liveReadings['session.condition']
 export type SessionConditionPayload = z.infer<typeof SessionConditionPayload>
+export const SessionActivityPayload = recordOf('session').liveReadings['session.activity'].schema
+export type SessionActivityPayload = z.infer<typeof SessionActivityPayload>
 export const SessionTerminalStatePayload = recordOf('session').liveReadings['session.terminalState']
 export type SessionTerminalStatePayload = z.infer<typeof SessionTerminalStatePayload>
 export const SessionMurmurLabelPayload = recordOf('session').liveReadings['session.murmurLabel']
@@ -126,10 +128,7 @@ export const parseCheckoutTopicId = (
   }
 }
 
-export const HostProcessBreakdown = MemoryBreakdownResultMessage.omit({
-  type: true,
-  requestId: true,
-})
+export const HostProcessBreakdown = HostMemoryBreakdown
 export const ReclaimInventoryPayload = z.object({
   candidates: z.array(
     z.object({
@@ -264,6 +263,28 @@ export const TOPIC_KINDS = {
     minIntervalMs: 1_000,
     id: SessionId,
     payload: SessionConditionPayload,
+  },
+  /** The machine's last context measurement, live or last known with its observation time. */
+  'session.contextUse': {
+    style: 'value',
+    producer: 'server',
+    visibility: 'session',
+    minIntervalMs: 1_000,
+    id: SessionId,
+    payload: recordOf('session').liveReadings['session.contextUse'].schema,
+  },
+  /**
+   * A session's terminal activity (POD-8050), a SAVED reading: busy, active and the last input
+   * and output times as the daemon last reported them. Its frames say whether the value is live
+   * or last known, with the reporting machine's observation time.
+   */
+  'session.activity': {
+    style: 'value',
+    producer: 'server',
+    visibility: 'session',
+    minIntervalMs: 1_000,
+    id: SessionId,
+    payload: SessionActivityPayload,
   },
   /**
    * A Concertmaster's activity label (POD-7528): a lightweight model's phrase
@@ -431,11 +452,23 @@ export const TopicUnsubscribeMessage = z.object({
  * The first frame for every subscription. For a value kind an ABSENT payload
  * is the valid snapshot `unknown` (D20); an empty notice is a present payload.
  */
+/**
+ * Whether a value frame's payload is current (POD-8050). `lastKnown`: the last value the server
+ * saved of a reading whose source is not connected now. Absent: live, which is every frame of a
+ * kind that is not saved.
+ */
+export const TopicValueState = z.enum(['live', 'lastKnown'])
+export type TopicValueState = z.infer<typeof TopicValueState>
+
 export const TopicSnapshotMessage = z.object({
   type: z.literal('topicSnapshot'),
   key: TopicKeyField,
   position: TopicPosition,
   payload: z.unknown().optional(),
+  /** A saved reading's value: live or last known (absent: live). */
+  state: TopicValueState.optional(),
+  /** A saved reading's value: when its machine observed it (ISO 8601, the machine's clock). */
+  observedAt: z.string().optional(),
   /** Log kinds: this window does not continue the subscriber's position. */
   reset: z.boolean().optional(),
   /** Log kinds: entries older than this window exist (bulk read). */
@@ -448,6 +481,9 @@ export const TopicUpdateMessage = z.object({
   key: TopicKeyField,
   position: TopicPosition,
   payload: z.unknown().optional(),
+  /** As {@link TopicSnapshotMessage}'s. */
+  state: TopicValueState.optional(),
+  observedAt: z.string().optional(),
 })
 
 /** A one-off notice to whoever holds the key now. */

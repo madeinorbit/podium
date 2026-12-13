@@ -11,7 +11,9 @@ import type { JSX } from 'react'
  * `session.interrupt` effect naming the turn on screen; this reads the
  * session's latest one, the same on every device:
  *
- *  - on its way: "Interrupting…", until the agent has actually stopped;
+ *  - on its way: "Interrupting…", until the agent has actually stopped, with
+ *    the command's shared words (POD-8016): queued on the machine, waiting for
+ *    it while it is offline, or waiting for the agent to stop;
  *  - failed, expired or lost track while that turn still runs: "Not stopped",
  *    with Kill (end the session, discarding unsaved work) and Dismiss.
  *
@@ -27,12 +29,13 @@ export const InterruptNotice = observer(function InterruptNotice({
     dismissEffect: useCommands<Trpc>().sessions.dismissEffect,
   }
   if (session.interrupting) {
+    const line = session.interrupt?.statusText?.line
     return (
       <div className="composer-notices">
         <div className="composer-notice" data-notice="interrupting" role="status">
           <LoaderCircle size={12} className="animate-spin" aria-hidden="true" />
           <strong>Interrupting…</strong>
-          <span>waiting for the agent to stop</span>
+          <span className="min-w-0 truncate">{line ?? 'Waiting for the agent to stop'}</span>
         </div>
       </div>
     )

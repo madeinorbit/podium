@@ -1,6 +1,5 @@
 import type { ScreenState } from '@podium/client-core/ui'
 import type { GitRepositoryWire } from '@podium/model/browser'
-import type { ShipOrderProjection } from '@podium/model/shipping-projection'
 import type { PoolRows } from './pool'
 
 /** Header source declarations. Machine storage is the shared schema table.
@@ -12,14 +11,9 @@ export interface HeaderRows {
   machine: Pick<PoolRows['machine'], 'id' | 'name'> & Partial<PoolRows['machine']>
   /** A registered repository and its worktrees, from the checkout records. */
   repository: GitRepositoryWire
-  shipOrder: ShipOrderProjection
   window: Pick<ScreenState, 'view' | 'paneA' | 'fileTabs'>
 }
 export type HeaderEntity = keyof HeaderRows
-export interface ShippingCounts {
-  readonly unfinishedCount: number
-  readonly decisionCount: number
-}
 export interface HeaderRecord<E extends HeaderEntity = HeaderEntity> {
   kind: E
   id: string
@@ -34,17 +28,6 @@ export const HEADER_SCHEMA = {
     model: 'GitRepositoryWire',
     cold: 'never',
     revisionFields: { paths: 'path' },
-  },
-  shipOrder: {
-    key: 'id',
-    source: 'replica:shipOrders',
-    model: 'ShipOrderProjection',
-    cold: 'never',
-    counts: {
-      by: 'repoId',
-      unfinished: ['needs_you', 'in_progress', 'waiting'],
-      decision: 'needs_you',
-    },
   },
   window: {
     key: 'window',

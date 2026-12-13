@@ -10,7 +10,7 @@
  * to both.
  *
  * So this drives the real chain: the operator's level director produces the real
- * control frame; the real daemon-side forwarding module applies it and emits a
+ * saved setting; the daemon-side forwarding module applies it and emits a
  * batch; the batch goes through `parseDaemonMessage`, which is the same
  * validation the socket performs; the real `DaemonMux` routes it under a machine
  * principal resolved from the (here, injected) authenticated transport; and the
@@ -26,18 +26,27 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { clearSinks, createLogger, resetLevels, setLogLevel } from '@podium/logger'
-import { asMachineId, type MachineId } from '@podium/model'
+import { asMachineId, asWorkspaceId, type MachineId } from '@podium/model'
 import { asCapabilityRef, asDeviceId, type MachinePrincipal } from '@podium/protocol'
 import type { ControlMessage } from '@podium/protocol/daemon'
-import { encodeDaemonMessage, parseDaemonMessage } from '@podium/protocol/daemon'
+import {
+  DAEMON_LOG_LEVEL_SETTING_KEY,
+  DaemonLogLevelSettingValue,
+  encodeDaemonMessage,
+  parseDaemonMessage,
+} from '@podium/protocol/daemon'
 import { installDaemonLogForwarding } from '@podium/runtime/log-forward'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { DaemonMux } from '../../gateway/daemon-mux'
 import type { DaemonFeaturePorts } from '../../gateway/daemon-ports'
-import { FleetLogLevelDirector } from './fleet-director'
+import { DaemonMux } from '../../live/gateway/daemon-mux'
+import { openTestStore } from '../../test-support/open-test-store'
+import { MachineSettingsRegistry, MachineSettingsService } from '../machine-settings'
+import { daemonLogLevelSetting, FleetLogLevelDirector } from './fleet-director'
 import { FleetLogStore } from './fleet-store'
 
 const FLATBLOCK = asMachineId('flatblock')
+/** The workspace whose folder the records land in (POD-8104). */
+const WORKSPACE = asWorkspaceId('ws_roundtrip')
 
 const principalFor = (machine: MachineId): MachinePrincipal => ({
   kind: 'machine',
@@ -62,7 +71,7 @@ afterEach(() => {
 })
 
 const read = (file: string): Record<string, unknown>[] =>
-  readFileSync(join(dir, file), 'utf8')
+  readFileSync(join(dir, WORKSPACE, file), 'utf8')
     .split('\n')
     .filter((line) => line.length > 0)
     .map((line) => JSON.parse(line) as Record<string, unknown>)
@@ -98,13 +107,16 @@ function host(
   })
   return {
     forwarding,
-    /** What `apps/daemon/src/control/logs.ts` does with the frame, verbatim. */
+    /** The log-level setting reaches the forwarding sink as a remaining duration. */
     apply: (msg: ControlMessage) => {
-      if (msg.type !== 'setDaemonLogLevel') throw new Error(`not for this handler: ${msg.type}`)
-      forwarding.raise({
-        level: msg.level,
-        ...(msg.ttlMs !== undefined ? { ttlMs: msg.ttlMs } : {}),
-      })
+      if (msg.type !== 'machineSettingSet' || msg.key !== DAEMON_LOG_LEVEL_SETTING_KEY) {
+        throw new Error(`not a log-level setting: ${msg.type}`)
+      }
+      const value = DaemonLogLevelSettingValue.parse(msg.value)
+      const ttlMs = value.until - Date.now()
+      forwarding.raise(
+        value.level === null || ttlMs <= 0 ? { level: null } : { level: value.level, ttlMs },
+      )
     },
   }
 }
@@ -114,8 +126,11 @@ function host(
 function server(store: FleetLogStore) {
   const ports = {
     logs: {
-      onDaemonLogBatch: (machineId: MachineId, msg: { records: never[]; dropped?: number; v?: string }) => {
-        store.append(machineId, msg)
+      onDaemonLogBatch: (
+        machineId: MachineId,
+        msg: { records: never[]; dropped?: number; v?: string },
+      ) => {
+        store.append(WORKSPACE, machineId, msg)
       },
     },
   } as unknown as DaemonFeaturePorts
@@ -137,17 +152,52 @@ describe('raising a remote daemon and reading its records centrally', () => {
 
     // The operator, on Ludovico, raises exactly that machine.
     const sent: ControlMessage[] = []
-    const director = new FleetLogLevelDirector({
-      onlineMachineIds: () => [FLATBLOCK],
-      machineName: () => 'Flatblock',
-      toMachine: (_id, msg) => void sent.push(msg),
-    })
-    const reply = await director.setLevel({
-      level: 'debug',
-      ttlMs: 60_000,
-      target: { machineId: FLATBLOCK },
-    })
-    expect(reply.daemons).toEqual([{ machineId: 'flatblock', name: 'Flatblock' }])
+    const machineStore = await openTestStore(':memory:', null)
+    let reply: Awaited<ReturnType<FleetLogLevelDirector['setLevel']>>
+    try {
+      await machineStore.machines.enrollMachine({
+        id: FLATBLOCK,
+        name: 'Flatblock',
+        hostname: 'example-host',
+        tokenHash: 'test-hash',
+        ownerUserId: null,
+        podiumManaged: false,
+        assignment: { server: false, agentExecution: true },
+        assignmentEvidence: { version: 1, source: 'test', requestId: 'test' },
+      })
+      await machineStore.machines.setAvailability(FLATBLOCK, {
+        epoch: 'test',
+        server: false,
+        daemon: true,
+        supervisor: false,
+      })
+      const registry = new MachineSettingsRegistry()
+      registry.define(daemonLogLevelSetting)
+      const settings = new MachineSettingsService({
+        store: machineStore,
+        registry,
+        link: {
+          connected: () => true,
+          supports: () => true,
+          send: (_id, msg) => void sent.push(msg),
+        },
+      })
+      const director = new FleetLogLevelDirector({
+        store: machineStore,
+        settingChanged: async (id) =>
+          await settings.changed('machine', id, DAEMON_LOG_LEVEL_SETTING_KEY),
+      })
+      reply = await director.setLevel({
+        level: 'debug',
+        ttlMs: 60_000,
+        target: { machineId: FLATBLOCK },
+      })
+      expect(reply.daemons).toEqual([
+        { machineId: 'flatblock', name: 'Flatblock', connected: true },
+      ])
+    } finally {
+      await machineStore.close()
+    }
 
     // Flatblock's daemon applies it.
     for (const msg of sent) flatblock.apply(msg)

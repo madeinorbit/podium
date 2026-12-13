@@ -273,27 +273,17 @@ describe('answerable questions and the last answer', () => {
 })
 
 describe('composer, queue, offer and activity', () => {
-  it('delivers on live, on resumable-parked, and on headless between turns', () => {
-    expect(
-      composerState({ session: session(), headless: false, turnRunning: false, compact: false })
-        .deliverable,
-    ).toBe(true)
+  it('delivers on live and resumable-parked sessions', () => {
+    expect(composerState({ session: session(), compact: false }).deliverable).toBe(true)
     expect(
       composerState({
         session: session({ status: 'exited', resumable: true }),
-        headless: false,
-        turnRunning: false,
         compact: false,
       }),
     ).toMatchObject({ deliverable: true, sendable: false, canResume: true })
     expect(
-      composerState({ session: session(), headless: true, turnRunning: true, compact: false }),
-    ).toMatchObject({ deliverable: false, placeholder: 'Agent is working. Stop it to interject…' })
-    expect(
       composerState({
         session: session({ status: 'exited', resumable: false }),
-        headless: false,
-        turnRunning: false,
         compact: false,
       }),
     ).toMatchObject({ deliverable: false, placeholder: 'Session is not running.' })
@@ -303,9 +293,11 @@ describe('composer, queue, offer and activity', () => {
   // that has not arrived stays undeliverable, and the composer keeps typing
   // open regardless.
   it('is not deliverable while the session is unknown', () => {
-    expect(
-      composerState({ session: undefined, headless: false, turnRunning: false, compact: false }),
-    ).toMatchObject({ deliverable: false, sendable: false, canResume: false })
+    expect(composerState({ session: undefined, compact: false })).toMatchObject({
+      deliverable: false,
+      sendable: false,
+      canResume: false,
+    })
   })
 
   // POD-4800. A machine being briefly UNREACHABLE is transport state: the
@@ -318,8 +310,6 @@ describe('composer, queue, offer and activity', () => {
   it('stays sendable while the session is reconnecting', () => {
     const composer = composerState({
       session: session({ status: 'live' }),
-      headless: false,
-      turnRunning: false,
       compact: false,
     })
     expect(composer).toMatchObject({ deliverable: true, sendable: true, canResume: false })
@@ -334,8 +324,6 @@ describe('composer, queue, offer and activity', () => {
   it('treats an archived resume ref as history, not a send route', () => {
     const composer = composerState({
       session: session({ status: 'hibernated', resumable: true, archived: true }),
-      headless: false,
-      turnRunning: false,
       compact: false,
     })
     expect(composer).toMatchObject({
@@ -364,8 +352,6 @@ describe('composer, queue, offer and activity', () => {
     } as Partial<SessionView>)
     const composer = composerState({
       session: blocked,
-      headless: false,
-      turnRunning: false,
       compact: false,
     })
     expect(composer).toMatchObject({
@@ -401,8 +387,6 @@ describe('composer, queue, offer and activity', () => {
     expect(
       composerState({
         session: blocked,
-        headless: false,
-        turnRunning: false,
         compact: false,
       }).placeholder,
     ).toBe(
@@ -422,8 +406,6 @@ describe('composer, queue, offer and activity', () => {
       expect(
         composerState({
           session: parkedWithQueue,
-          headless: false,
-          turnRunning: false,
           compact: false,
         }),
       ).toMatchObject({
@@ -435,8 +417,6 @@ describe('composer, queue, offer and activity', () => {
       expect(
         composerState({
           session: session({ status: 'hibernated' }),
-          headless: false,
-          turnRunning: false,
           compact: false,
         }).placeholder,
       ).toBe('Message the agent to resume it…')
@@ -446,8 +426,6 @@ describe('composer, queue, offer and activity', () => {
       expect(
         chatActivityState({
           session: session({ status: 'starting', queuedMessageCount: 2 } as Partial<SessionView>),
-          headless: false,
-          turnRunning: false,
           justSent: false,
         }),
       ).toEqual({ label: 'Waking the agent…', tone: 'working' })
@@ -455,8 +433,6 @@ describe('composer, queue, offer and activity', () => {
       expect(
         chatActivityState({
           session: session({ status: 'starting' }),
-          headless: false,
-          turnRunning: false,
           justSent: false,
         }),
       ).toBeNull()
@@ -466,8 +442,6 @@ describe('composer, queue, offer and activity', () => {
       expect(
         chatActivityState({
           session: session({ status: 'hibernated' }),
-          headless: false,
-          turnRunning: false,
           justSent: true,
         }),
       ).toEqual({ label: 'Waking the agent…', tone: 'working' })
@@ -475,8 +449,6 @@ describe('composer, queue, offer and activity', () => {
       expect(
         chatActivityState({
           session: session(),
-          headless: false,
-          turnRunning: false,
           justSent: true,
         }),
       ).toEqual({ label: 'Sending', tone: 'idle', transient: 'just-sent' })
@@ -492,8 +464,6 @@ describe('composer, queue, offer and activity', () => {
       })
       const input = {
         session: before,
-        headless: false,
-        turnRunning: false,
         justSent: true,
         compact: false,
         phoneWakeRequestedAt: wakeRequestedAt,
@@ -513,8 +483,6 @@ describe('composer, queue, offer and activity', () => {
     it('on the phone, fails safe to exited recovery without authoritative message or stop timing', () => {
       const input = {
         session: session({ status: 'exited', resumable: true, queuedMessageCount: 2 }),
-        headless: false,
-        turnRunning: false,
         justSent: true,
         compact: false,
         phoneWakeRequestedAt: undefined,
@@ -535,8 +503,6 @@ describe('composer, queue, offer and activity', () => {
       } as Partial<SessionView>)
       const activity = chatActivityState({
         session: failed,
-        headless: false,
-        turnRunning: false,
         justSent: false,
         phoneWakeRequestedAt: undefined,
       })
@@ -545,8 +511,6 @@ describe('composer, queue, offer and activity', () => {
       expect(
         composerState({
           session: failed,
-          headless: false,
-          turnRunning: false,
           compact: false,
           phoneWakeRequestedAt: undefined,
         }).placeholder,
@@ -557,33 +521,14 @@ describe('composer, queue, offer and activity', () => {
   it('hides the offer optimistically by createdAt, and always for headless', () => {
     const offer = { createdAt: 'T1', message: 'm', actions: [] }
     const withOffer = session({ offer } as unknown as Partial<SessionView>)
-    expect(visibleOffer({ session: withOffer, headless: false, dismissedOfferAt: null })).toBe(
-      offer,
-    )
-    expect(visibleOffer({ session: withOffer, headless: false, dismissedOfferAt: 'T1' })).toBeNull()
-    expect(visibleOffer({ session: withOffer, headless: true, dismissedOfferAt: null })).toBeNull()
+    expect(visibleOffer({ session: withOffer, dismissedOfferAt: null })).toBe(offer)
+    expect(visibleOffer({ session: withOffer, dismissedOfferAt: 'T1' })).toBeNull()
   })
 
-  it('follows turn boundaries when headless, and agent state otherwise', () => {
-    expect(
-      chatActivityState({ session: session(), headless: true, turnRunning: true, justSent: false }),
-    ).toEqual({ label: 'Working…', tone: 'working' })
-    expect(
-      chatActivityState({ session: session(), headless: true, turnRunning: false, justSent: true }),
-    ).toEqual({ label: 'Sending', tone: 'idle', transient: 'just-sent' })
+  it('follows agent activity state', () => {
     expect(
       chatActivityState({
         session: session(),
-        headless: true,
-        turnRunning: false,
-        justSent: false,
-      }),
-    ).toBeNull()
-    expect(
-      chatActivityState({
-        session: session(),
-        headless: false,
-        turnRunning: false,
         justSent: true,
       }),
     ).toEqual({ label: 'Sending', tone: 'idle', transient: 'just-sent' })
@@ -593,8 +538,6 @@ describe('composer, queue, offer and activity', () => {
         session: session({
           agentState: { phase: 'idle', idle: { kind: 'interrupted' } },
         } as Partial<SessionView>),
-        headless: false,
-        turnRunning: false,
         justSent: false,
       }),
     ).toEqual({ label: 'interrupted', tone: 'idle' })
@@ -603,8 +546,6 @@ describe('composer, queue, offer and activity', () => {
         session: session({
           agentState: { phase: 'errored', error: { class: 'rate_limit', retryable: true } },
         } as Partial<SessionView>),
-        headless: false,
-        turnRunning: false,
         justSent: false,
       }),
     ).toEqual({ label: 'rate limited', tone: 'error' })

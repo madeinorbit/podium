@@ -20,7 +20,12 @@ describe('metadata oplog e2e (live server)', () => {
     stateDir = mkdtempSync(join(tmpdir(), 'podium-sync-e2e-'))
     process.env.PODIUM_STATE_DIR = stateDir
     saveConfig({ mode: 'all-in-one' })
-    server = await startServer({ skipSyncWorkerForTests: true, port: 0 })
+    // The deployed shape (POD-8168): `/client` is the machine child's, through the parent's pipe.
+    server = await startServer({
+      machineChild: 'child',
+      skipSyncWorkerForTests: true,
+      port: 0,
+    })
   })
   afterAll(async () => {
     for (const s of sockets) s.close()
@@ -70,13 +75,9 @@ describe('metadata oplog e2e (live server)', () => {
     expect(client.inbox.filter((m) => m.type === 'feedResume')).toHaveLength(1)
     expect(
       client.inbox.filter((m) =>
-        [
-          'feedBootstrap',
-          'issuesChanged',
-          'conversationsChanged',
-          'automationsChanged',
-          'automationRunsChanged',
-        ].includes(m.type),
+        ['feedBootstrap', 'issuesChanged', 'automationsChanged', 'automationRunsChanged'].includes(
+          m.type,
+        ),
       ),
     ).toEqual([])
   })

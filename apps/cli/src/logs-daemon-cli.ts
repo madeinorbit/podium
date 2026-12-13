@@ -1,58 +1,14 @@
 /**
- * `podium logs daemons` / `podium logs daemon-level` — THE OPERATOR'S KNOB OVER
- * THE FLEET, FROM A SHELL ON THE COORDINATING SERVER (POD-3156).
- *
- * The sibling of `./logs-level-cli.ts`, and deliberately its twin: same verbs in
- * the same order, same "listing IS a reset" property, same `--for` grammar, same
- * "a raise that reached nothing exits non-zero" rule. An operator who has used
- * one has used the other.
- *
- * ---------------------------------------------------------------------------
- * THE FLOW IT IS SHAPED FOR
- * ---------------------------------------------------------------------------
- * An operator on Ludovico, diagnosing Flatblock without an SSH session:
- *
- *   podium logs daemons                        # which machines have a live daemon
- *   podium logs daemon-level debug --machine <flatblock> --for 30m
- *   …reproduce…
- *   podium logs fleet-<flatblock>              # read what it sent
- *   podium logs daemon-level reset --machine <flatblock>
- *
- * Every step but the third is one call to `logs.setDaemonLevel`.
- *
- * ---------------------------------------------------------------------------
- * WHY THE LISTING IS ALSO A RESET
- * ---------------------------------------------------------------------------
- * Same reason as the client verb, and it matters more here. There is no "list
- * daemons" query in this family: the server answers "who is connected" only by
- * replying to a level command, and `level: null` is the one that is safe to send
- * before you know what you are talking to — it puts daemons BACK to their boot
- * default and stops them forwarding. An operator who lists mid-investigation has
- * ended their own raise, and is told so rather than left to discover it.
- *
- * (`podium machines` lists machines without touching anything. It is the right
- * command when the question is "what machines exist"; this one answers "which
- * daemons would a raise reach right now", which is a different question and is
- * only answerable by asking.)
- *
- * ---------------------------------------------------------------------------
- * NOTHING IS FORWARDED UNTIL YOU RAISE IT
- * ---------------------------------------------------------------------------
- * Unlike a browser — which forwards `warn`+ to its own server as a matter of
- * course — a daemon ships nothing until this command turns it on, because its
- * records are a DIFFERENT HOST'S contents crossing a network. The help text says
- * so, because an operator who assumes the client behaviour will otherwise read
- * an empty file as a broken pipeline.
- *
- * The raise does carry the recent past: the daemon keeps a flight recorder in
- * memory at all times and ships it as the first batch, so what lands centrally
- * starts BEFORE the moment you typed the command.
+ * The CLI for expiring daemon log-level settings. Every command saves a value for the selected
+ * registered machines; the reply includes each daemon's saved connection status. Listing is
+ * still a reset. Offline delivery and restarts keep the original deadline.
  */
 
-import { asMachineId, type MachineId } from '@podium/model'
+import { asMachineId, type MachineId, SELF_HOSTED_WORKSPACE_ID } from '@podium/model'
 import { localServerUrl, resolvePort } from '@podium/runtime/config'
-import { LogsLevelCliError, formatDuration, parseRaiseDuration } from './logs-level-cli'
-import { makeOperatorIssueClient } from './operator-client'
+import { fleetLogFile } from '@podium/runtime/forwarded-log-files'
+import { formatDuration, LogsLevelCliError, parseRaiseDuration } from './logs-level-cli'
+import { makeOperatorIssueClient, workspaceExitCode } from './operator-client'
 
 /** The levels, restated for `logs-level-cli.ts`'s reason: this package depends
  *  on neither `@podium/commands` nor `@podium/logger`, the enum has been five
@@ -69,14 +25,12 @@ const DAEMON_DEFAULT_TTL_MS = 30 * 60 * 1000
 export interface RaisedDaemonWire {
   machineId: MachineId
   name: string
-  /** Records this machine reported dropping since the server booted. */
-  dropped?: number
-  /** Records the SERVER dropped under its own ingestion backpressure. */
-  serverDropped?: number
+  connected: boolean
 }
 
 export interface SetDaemonLevelReply {
   level: string | null
+  until: number
   daemons: RaisedDaemonWire[]
 }
 
@@ -111,37 +65,32 @@ export function logsDaemonHelpText(): string {
     '',
     'Turn up what a REMOTE MACHINE’s daemon records, and keep those records here,',
     'so a host that is misbehaving can be diagnosed without an SSH session on it.',
-    'The raised daemon forwards to this server, into logs/fleet/<machine>.ndjson —',
-    'read it with `podium logs fleet-<machine>`.',
+    'The raised daemon forwards to this server, into',
+    'logs/fleet/<workspace>/<machine>.ndjson — read it with `podium logs fleet-<machine>`',
+    '(add `--workspace <id>` on a host that serves more than its own workspace).',
     '',
-    'A daemon forwards NOTHING until it is raised. That is deliberate: its records',
-    'are another host’s paths, branches and command output crossing a network, so',
-    'the default is closed and every raise expires. The first batch after a raise',
-    'is the daemon’s in-memory flight recorder, so you also get the minute before',
-    'you typed the command.',
+    'Remote daemons forward warnings and errors normally. A raise adds detail and',
+    'starts with the flight recorder, including the minute before the command.',
     '',
     'Verbs:',
-    '  daemons               List the machines with a live daemon. This is a RESET:',
-    '                        it also puts every daemon back to its boot default and',
-    '                        stops it forwarding, because the server reports what is',
-    '                        connected only by answering a level command.',
-    `  daemon-level <level>  Raise the matching daemons. One of: ${LEVELS.join(', ')}.`,
-    '  daemon-level reset    Put the matching daemons back to their boot default.',
+    '  daemons               List registered machines that run agents. This is a RESET:',
+    '                        it saves their boot default, including offline machines.',
+    `  daemon-level <level>  Save a raised level. One of: ${LEVELS.join(', ')}.`,
+    '  daemon-level reset    Save the matching daemons’ boot default.',
     '',
     'Selector:',
-    '  --machine <id>        One machine. Absent means every daemon online right now.',
+    '  --machine <id>        One registered machine. Absent selects all that run agents.',
     '',
     'Duration:',
-    '  --for <30s|30m|2h>    How long the raise lasts. Default 30 minutes (the',
-    '                        daemon’s own), maximum 24h. The daemon holds the timer',
-    '                        and puts itself back; nothing is persisted on either',
-    '                        side, so a daemon that reconnects is at its default.',
+    '  --for <30s|30m|2h>    Default 30 minutes, maximum 24h. The setting is saved with',
+    '                        an absolute end time. The daemon applies only the time',
+    '                        remaining after a reconnect or restart and expires it itself.',
     '',
     '  --json                Print the server’s reply verbatim.',
     '  --help                Show this help.',
     '',
-    'The reply lists what it reached. A raise that matched no online daemon exits',
-    'non-zero rather than reporting success.',
+    'The reply lists every saved target and whether its daemon is connected. A raise',
+    'that matched no registered machine exits non-zero.',
   ].join('\n')
 }
 
@@ -185,7 +134,9 @@ export function parseLogsDaemonArgs(argv: string[]): LogsDaemonPlan {
       continue
     }
     if (arg.startsWith('-')) {
-      throw new LogsLevelCliError(`unknown option '${arg}' (see \`podium logs daemon-level --help\`)`)
+      throw new LogsLevelCliError(
+        `unknown option '${arg}' (see \`podium logs daemon-level --help\`)`,
+      )
     }
     positional.push(arg)
   }
@@ -240,31 +191,24 @@ export function parseLogsDaemonArgs(argv: string[]): LogsDaemonPlan {
 }
 
 /**
- * PURE: the file a reached daemon's records land in — the same name
- * `machineFileKey` derives server-side, so an operator goes straight from "I
- * raised this" to "here is its file" without an `ls` in between.
+ * PURE: the file a reached daemon's records land in — built by the same function the
+ * server's fleet store files them with (`fleetLogFile`), so an operator goes straight
+ * from "I raised this" to "here is its file" without an `ls` in between. Kept per
+ * workspace (POD-8104): this host's own unless the operator names another.
  */
-export function fleetFileFor(daemon: RaisedDaemonWire): string {
-  const safe = daemon.machineId
-    .toLowerCase()
-    .replace(/[^a-z0-9._-]+/g, '_')
-    .replace(/^[._-]+/, '')
-    .slice(0, 48)
-  return `logs/fleet/${safe.length > 0 ? safe : 'unknown'}.ndjson`
+export function fleetFileFor(
+  daemon: RaisedDaemonWire,
+  workspaceId: string = SELF_HOSTED_WORKSPACE_ID,
+): string {
+  return `logs/${fleetLogFile(workspaceId, daemon.machineId)}`
 }
 
 function describe(daemon: RaisedDaemonWire): string {
   // The machine id is what the next call is typed against (`--machine …`), so it
   // sits alone in its own column rather than in the run of key=values.
-  const meta = [`name=${daemon.name}`]
-  // A drop count is the difference between "this daemon went quiet" and "this
-  // daemon's queue overflowed", which are opposite diagnoses — so it is on the
-  // line the operator reads BEFORE they go looking at the file. The two counts
-  // are named apart because they have different fixes: `dropped` is a lossy link
-  // or a daemon louder than its socket, `serverDropped` is this server unable to
-  // keep up with what it accepted.
-  if (daemon.dropped !== undefined) meta.push(`dropped=${daemon.dropped}`)
-  if (daemon.serverDropped !== undefined) meta.push(`serverDropped=${daemon.serverDropped}`)
+  // Drops are in the machine's log file, where the server writes each batch's count: any
+  // process may answer this command, and none holds another's counters (POD-8164).
+  const meta = [`name=${daemon.name}`, `connected=${daemon.connected}`]
   return `  ${daemon.machineId}  ${meta.join(' ')}`.trimEnd()
 }
 
@@ -281,19 +225,20 @@ export function renderSetDaemonLevelReply(
   if (kind === 'raise') {
     if (daemons.length === 0) {
       return [
-        'No online daemon matched. Nothing was raised.',
-        'Run `podium logs daemons` to see which machines have a live daemon right now.',
+        'No registered machine matched. No setting was saved.',
+        'Run `podium machines` to see the registered machines.',
       ].join('\n')
     }
     const window = opts.ttlMs
       ? formatDuration(opts.ttlMs)
-      : `${formatDuration(DAEMON_DEFAULT_TTL_MS)} (the daemon default)`
+      : `${formatDuration(DAEMON_DEFAULT_TTL_MS)} (the default)`
     return [
-      `Raised ${plural(daemons.length, 'daemon')} to ${reply.level} for ${window}:`,
+      `Saved ${reply.level} for ${plural(daemons.length, 'daemon')} for ${window}:`,
       ...daemons.map(describe),
+      `Expires at ${new Date(reply.until).toISOString()}; offline daemons apply only the remaining time.`,
       '',
       'Reproduce the problem, then read:',
-      ...[...new Set(daemons.map(fleetFileFor))].map((f) => `  ${f}`),
+      ...[...new Set(daemons.map((daemon) => fleetFileFor(daemon)))].map((f) => `  ${f}`),
       'The first batch is the daemon’s flight recorder, so the file starts before now.',
       'It turns itself back down when the window expires; `podium logs daemon-level reset`',
       'is sooner.',
@@ -301,26 +246,25 @@ export function renderSetDaemonLevelReply(
   }
   if (kind === 'reset') {
     if (daemons.length === 0) {
-      return 'No online daemon matched — a daemon that is gone is already at its default.'
+      return 'No registered machine matched. No reset was saved.'
     }
     return [
-      `Restored ${plural(daemons.length, 'daemon')} to its boot default; forwarding is off:`,
+      `Saved the boot default for ${plural(daemons.length, 'daemon')}; connected daemons reset now:`,
       ...daemons.map(describe),
     ].join('\n')
   }
   if (daemons.length === 0) {
     return [
-      'No daemons connected.',
-      '`podium machines` lists the machines that exist; this lists the ones a raise',
-      'would reach right now.',
+      'No registered machines run agents.',
+      '`podium machines` lists all registered machines.',
     ].join('\n')
   }
   return [
-    `${plural(daemons.length, 'daemon')} connected, now at ${daemons.length === 1 ? 'its' : 'their'} boot default:`,
+    `Saved the boot default for ${plural(daemons.length, 'daemon')}:`,
     ...daemons.map(describe),
     '',
-    'Listing IS a reset — the server reports what is connected only by answering a',
-    'level command, and `level: null` is the safe one to send blind.',
+    'Listing IS a reset — it saves the default for every registered machine that runs',
+    'agents, including offline machines when they reconnect.',
     'Raise one with `podium logs daemon-level debug --machine <id>`.',
   ].join('\n')
 }
@@ -356,10 +300,10 @@ export async function runLogsDaemonCli(
 /** The `podium logs daemons` / `podium logs daemon-level` entry point. */
 export async function logsDaemonCliMain(argv: string[]): Promise<void> {
   const json = argv.includes('--json')
-  const fail = (message: string): void => {
+  const fail = (message: string, exitCode = 1): void => {
     if (json) console.log(JSON.stringify({ command: `logs ${argv[0]}`, ok: false, error: message }))
     else console.error(`podium logs ${argv[0]}: ${message}`)
-    process.exitCode = 1
+    process.exitCode = exitCode
   }
   if (isHelp(argv)) {
     console.log(logsDaemonHelpText())
@@ -374,6 +318,8 @@ export async function logsDaemonCliMain(argv: string[]): Promise<void> {
     if (!result.ok) process.exitCode = 1
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error)
+    const code = workspaceExitCode(error)
+    if (code) return fail(message, code)
     fail(
       error instanceof LogsLevelCliError
         ? message

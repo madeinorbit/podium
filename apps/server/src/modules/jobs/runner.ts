@@ -1,12 +1,13 @@
 /**
  * THE JOB RUNNER (POD-7291; POD-6954 design 4.7): finds due jobs, takes them, runs them.
  *
- * ONE READ PER POLL. Every poll interval (with jitter, so the runners of many processes spread
- * out) and on every job wake-up, the runner reads the next due rows of its lane in ONE bounded
- * statement (`JobsRepository.due`), shuffles them so two runners do not race for the same row
- * first, and claims as many as it has room for, each with one guarded update. A claim another
- * runner won returns nothing; the database lets exactly one win. A process with nothing due
- * issues that read and nothing else: no statement names an idle workspace.
+ * TWO BOUNDED READS PER POLL. Every poll interval (with jitter, so runners spread out) and on
+ * every job wake-up, the runner reads the next due rows of its lane in one bounded statement
+ * (`JobsRepository.due`), plus one per-kind lag aggregate (including full pools). It shuffles
+ * the due rows so two runners do not race for the same row first, and claims as many as it has
+ * room for, each with one guarded update. A claim another runner won returns nothing; the
+ * database lets exactly one win. With nothing due, only those two reads run: no statement
+ * names an idle workspace.
  *
  * A RUN gets the job's workspace store, the parsed payload, an abort signal and `commit`: the
  * handler's last write transaction, which also finishes the row. A run that returns without
@@ -26,17 +27,25 @@
  * statement per tick renews every held run of this runner (`jobs.renewMany`); a run the
  * statement leaves out lost its hold, and its signal fires. Each run keeps its own deadline.
  *
- * LANES. A background worker process runs lane `worker`. A process with daemon links runs lane
- * `machine-link` on its main loop, the kinds flagged `needsMachineLink`, one at a time, and the
- * runner measures how long each run blocks the loop against `loopBudgetMs`. The process that
- * holds a workspace's identity seam over a separate identity database runs lane `identity`,
- * the kinds flagged `needsIdentity`, with that seam as `ctx.identity` (POD-7947).
+ * LANES. A background worker process runs lane `worker`, over every workspace of the database: a
+ * run opens the job's workspace store, and a kind that asks gets the workspace's api services
+ * (`ctx.services`: database writes, machine commands and machine queries; POD-8471), never a
+ * live composition. A process with the `machine`
+ * role runs ONE runner on lane `machine-link` on its main loop, the kinds flagged
+ * `needsMachineLink`, one at a time per workspace (a few workspaces at once, so one workspace's
+ * slow run holds up no other workspace's), and
+ * the runner measures how long each run blocks the loop against `loopBudgetMs`. Lane `identity`, the kinds flagged `needsIdentity`, runs where the
+ * identity seams are (the background worker): a run gets the seam of its job's workspace,
+ * opened for that run (`identityOf`), as `ctx.identity` (POD-7947, POD-8092).
  *
- * ONE WORKSPACE ON LANE `machine-link` (POD-7886). A process's modules and daemon links serve the
- * one workspace it loaded, so a machine-link runner is bound to that workspace: its due scan
- * reads only that workspace's rows, and a row of any other workspace (or an install-level row)
- * is refused and handed back, never run with another workspace's modules. A hosted database
- * holds many workspaces; each one's flagged jobs wait for a process that serves it.
+ * A SET OF WORKSPACES (POD-8092). A runner given `workspaces` serves exactly the workspaces that
+ * function names at each scan: its due scan reads only their rows (one statement for the whole
+ * set; none for an empty set), it ignores a job wake-up of any other workspace, and a row whose
+ * workspace left the set before its turn (or an install-level row) is handed back, never run.
+ * The machine-link runner's set is the workspaces live in its process with a daemon link (or
+ * held permanently); a run holds its workspace's live composition (`machineOf`) for as long as
+ * it runs and gets that composition's services as `ctx.machine`. A due row of a workspace no
+ * machine of which is connected waits: nothing here loads a workspace.
  *
  * DIAGNOSTICS. Per kind: runs, outcomes, failures, lost holds, the longest loop block, and for a
  * reaction the rows its writes saved past the depth limit (`loopBraked`); the kinds
@@ -48,9 +57,14 @@ import { randomUUID } from 'node:crypto'
 import type { WorkspaceIdentity } from '@podium/identity'
 import { createLogger, describeError } from '@podium/logger'
 import type { WorkspaceId } from '@podium/model'
-import type { RegistryModules } from '../../relay'
+import type { ApiServices } from '../../api-services'
+import { countLiveConstruction } from '../../live/live-census'
+import type { JobLagFigures } from '../../runtime-health'
+import type { ReportServerError } from '../../server-errors'
 import type { SessionStore, StoreDatabase } from '../../store'
-import { GLOBAL_CONTEXT } from '../../store/executor/transaction-context'
+import { workspaceSuspendedIn } from '../../store/executor/errors'
+import { runWithQueryRoute } from '../../store/executor/query-tags'
+import { GLOBAL_CONTEXT, workspaceContext } from '../../store/executor/transaction-context'
 import {
   type ClaimedJob,
   type DueJob,
@@ -62,15 +76,36 @@ import {
   type JobLane,
   type ParkedJobs,
 } from '../../store/jobs'
+import { recordWorkspaceEntry } from '../../workspace-activity'
+import {
+  runInWorkspaceLog,
+  runOutsideLogContext,
+  runWithWorkLog,
+} from '../../workspace-log-context'
+import type { MachineQueryService } from '../machine-queries/service'
+import type { WorkerMail } from '../notify/mail'
 import {
   isReactionKind,
   type ReactionScope,
   runInsideReaction,
   runOutsideReaction,
 } from '../reactions/depth'
-import { backoffMs, type JobKind, type JobKinds, type JobOutcome, jobKinds } from './kinds'
+import {
+  backoffMs,
+  type JobKind,
+  type JobKinds,
+  type JobMachineParts,
+  type JobOutcome,
+  jobKinds,
+} from './kinds'
 
 const log = createLogger('server:jobs')
+
+/**
+ * How long a stopping runner waits for the runs it aborted to unwind before it lets their stores
+ * go (POD-8483). A run that heeds its signal ends within a statement.
+ */
+export const ABORTED_RUN_SETTLE_MS = 250
 
 /** The default poll: as the wake-up hub's, so a lost wake-up costs at most this. */
 export const DEFAULT_JOB_POLL_MS = 3_000
@@ -91,7 +126,7 @@ export function jobPollMsFromEnvironment(
 }
 /** Rows one scan reads. */
 export const DEFAULT_JOB_SCAN_LIMIT = 32
-/** Runs at once on lane `worker`. Lane `machine-link` runs one at a time. */
+/** Runs at once. Lane `machine-link` runs at most one of them per workspace. */
 export const DEFAULT_JOB_CONCURRENCY = 4
 /**
  * Runs of held kinds at once, beside the ordinary ones (POD-7905). A held run is a long poll:
@@ -126,31 +161,45 @@ export interface JobRunnerOptions {
   readonly kinds?: JobKinds
   /** This runner's name in the `holder` column. Default: lane, pid and a random suffix. */
   readonly holder?: string
-  /** A workspace's store, as a request builds it. Default: `database.workspace(id)`. */
-  readonly workspaceStore?: (workspaceId: WorkspaceId) => Promise<SessionStore>
   /**
-   * The process's module registry, handed to a run on lane `machine-link` as `ctx.modules`
-   * (POD-7842). Lane `worker` hands none.
+   * A hold on a workspace's store, as a request builds it: taken when a run of the workspace
+   * starts, released when it ends (POD-8296), so the process keeps no store for a workspace
+   * whose jobs are done. Default: `database.workspace(id)`, kept, with nothing to release.
    */
-  readonly modules?: RegistryModules
+  readonly mail?: (workspaceId: WorkspaceId) => WorkerMail
+  readonly workspaceStore?: (workspaceId: WorkspaceId) => Promise<JobStoreHold>
   /**
-   * The workspace's identity seam, handed to a run on lane `identity` as `ctx.identity`
-   * (POD-7947). Required on that lane; no other lane hands one.
+   * A workspace's machine queries, handed to a run as `ctx.machineQueries` (POD-8030). Absent:
+   * a run gets none.
    */
-  readonly identity?: WorkspaceIdentity
+  readonly machineQueries?: (
+    workspaceId: WorkspaceId,
+    store: SessionStore,
+  ) => Pick<MachineQueryService, 'ask'>
   /**
-   * The one workspace this runner serves: it scans, claims and runs only that workspace's rows.
-   * Required on lane `machine-link`, whose runs reach the process's modules and daemon links,
-   * which are this workspace's only (POD-7886), and on lane `identity`, whose runs reach the
-   * workspace's identity seam (POD-7947).
+   * The workspaces this runner serves, asked at each scan, wake-up and run (POD-8092): it scans,
+   * claims and runs only their rows. Absent: every workspace, install-level rows included.
+   * Required on lane `machine-link`.
    */
-  readonly workspace?: WorkspaceId
+  readonly workspaces?: () => readonly WorkspaceId[]
+  /**
+   * Lane `machine-link` (required there, refused elsewhere): a hold on the live composition of
+   * the job's workspace, taken only if it is live in this process, never loading it; `undefined`
+   * when it is not. A run holds it while it runs and gets its services as `ctx.machine`.
+   */
+  readonly machineOf?: (workspaceId: WorkspaceId) => JobMachineHold | undefined
+  /**
+   * Lane `identity` (required there, refused elsewhere): the identity seam of the job's
+   * workspace, held for one run and handed to it as `ctx.identity` (POD-7947, POD-8092).
+   * Its hold ends before the store's, on success, failure and abort.
+   */
+  readonly identityOf?: (workspaceId: WorkspaceId, store: SessionStore) => Promise<JobIdentityHold>
   readonly pollMs?: number
   /**
-   * A runner bound to one `workspace` only (POD-7947): instead of polling every `pollMs`, sleep
-   * until that workspace's next due row of this lane (one read after a scan that left the runner
-   * idle) or a job wake-up of that workspace; `pollMs` only caps the sleep. With no row at all, an
-   * idle runner issues no statement until a wake-up or the cap.
+   * Instead of polling every `pollMs`, sleep until the next due row of this lane among the
+   * workspaces it serves (one read after a scan that left the runner idle) or a job wake-up of
+   * one of them; `pollMs` only caps the sleep. With no row at all, an idle runner issues no
+   * statement until a wake-up or the cap (POD-7947).
    */
   readonly sleepUntilDue?: boolean
   readonly scanLimit?: number
@@ -162,7 +211,75 @@ export interface JobRunnerOptions {
   readonly onRun?: (result: JobRunResult) => void
   /** Called after every scan that read the database (POD-7947: it answers again). */
   readonly afterScan?: () => void
+  /** Process totals, on the runner's existing minute summary cadence. */
+  readonly onSummary?: () => void
+  /** Sanitized diagnostics supplied by this process's composition root. */
+  readonly reportError?: ReportServerError
   readonly random?: () => number
+}
+
+/** A run's hold on its workspace's store (POD-8296). */
+export interface JobStoreHold {
+  readonly store: SessionStore
+  /**
+   * The workspace's api services, kept with the store (POD-8471): the run's `ctx.services`.
+   * Absent: the run gets none.
+   */
+  readonly services?: () => Promise<ApiServices>
+  /**
+   * End the hold: when the run ends (also on a throw and on an abort), or when the runner's
+   * close gives up waiting for it. Idempotent.
+   */
+  release(): void
+}
+
+/** What holds a workspace's store: the data host, or the background worker's own host. */
+export interface JobStoreHost<Workspace extends { readonly store: SessionStore }> {
+  acquire(
+    workspaceId: WorkspaceId,
+    why: 'job' | 'permanent',
+  ): Promise<{
+    readonly workspace: Workspace
+    release(): void
+  }>
+}
+
+/**
+ * {@link JobRunnerOptions.workspaceStore} over `host`: each run holds its workspace for its time.
+ * `servicesOf`: the held workspace's api services, the run's `ctx.services` (POD-8471).
+ */
+export function heldJobStores<Workspace extends { readonly store: SessionStore }>(
+  host: JobStoreHost<Workspace>,
+  servicesOf?: (workspace: Workspace) => Promise<ApiServices>,
+): (workspaceId: WorkspaceId) => Promise<JobStoreHold> {
+  return async (workspaceId) => {
+    const hold = await host.acquire(workspaceId, 'job')
+    const { workspace } = hold
+    return {
+      store: workspace.store,
+      ...(servicesOf ? { services: async () => await servicesOf(workspace) } : {}),
+      release: () => hold.release(),
+    }
+  }
+}
+
+/** {@link JobRunnerOptions.workspaceStore} for a runner of one store its caller keeps open. */
+export function keptJobStore(store: SessionStore): () => Promise<JobStoreHold> {
+  return async () => ({ store, release: () => undefined })
+}
+
+/** A machine-link run's hold on its workspace's live composition (POD-8092). */
+export interface JobMachineHold {
+  /** The live composition's services: the run's `ctx.machine`. */
+  readonly machine: JobMachineParts
+  /** End the hold: called once, when the run ends (also on a throw and on an abort). */
+  release(): void
+}
+
+/** An identity run's hold on the member-row binding of its workspace's current load. */
+export interface JobIdentityHold {
+  readonly identity: WorkspaceIdentity
+  release(): void
 }
 
 /** What one run came to. */
@@ -210,14 +327,16 @@ export interface JobKindStats {
 export interface JobRunnerDiagnostics {
   readonly holder: string
   readonly lane: JobLane
-  /** The one workspace this runner serves, when bound (lane `machine-link`). */
-  readonly workspace?: WorkspaceId
+  /** How many workspaces it serves now, for a runner that serves a set (lane `machine-link`). */
+  readonly workspaces?: number
   readonly running: number
   /** Of `running`, the runs of held kinds (their own pool, POD-7905). */
   readonly runningHeld: number
   readonly scans: number
   /** Renewal statements of the held runs, one per tick (POD-7905). */
   readonly renewals: number
+  /** Per kind on this lane, at the most recent scan; no workspace ids. */
+  readonly lag: readonly JobLagFigures[]
   readonly kinds: Readonly<Record<string, JobKindStats>>
   /** Due rows of kinds this process does not know (an older binary). */
   readonly unknownKinds: readonly string[]
@@ -228,6 +347,8 @@ export interface JobRunnerDiagnostics {
 interface ActiveRun {
   readonly hold: JobHold
   readonly held: boolean
+  /** The kind's {@link JobKindDefinition.keepHoldAtStop}. */
+  readonly keepHoldAtStop: boolean
   readonly abort: AbortController
   readonly settled: Promise<void>
 }
@@ -249,8 +370,6 @@ interface HeldWatch {
 export class JobRunner {
   readonly holder: string
   readonly lane: JobLane
-  /** The one workspace this runner serves; `undefined`: every workspace (lane `worker`). */
-  readonly workspace: WorkspaceId | undefined
   private readonly database: StoreDatabase
   private readonly kinds: JobKinds
   private readonly pollMs: number
@@ -260,8 +379,13 @@ export class JobRunner {
   private readonly loopBudgetMs: number
   private readonly random: () => number
   private readonly active = new Set<ActiveRun>()
+  /** Each run's hold on its workspace's store, by its job hold, while the run has it (POD-8296). */
+  private readonly storeHolds = new Map<JobHold, JobStoreHold>()
+  private readonly identityHolds = new Map<JobHold, JobIdentityHold>()
   /** Runs of held kinds among `active`. */
   private activeHeld = 0
+  /** Lane `machine-link`: the workspaces with a run now, which run nothing else meanwhile. */
+  private readonly busy = new Map<string, number>()
   /** The held runs the renewal tick renews, by hold id. */
   private readonly heldWatches = new Map<string, HeldWatch>()
   private renewTimer: ReturnType<typeof setInterval> | undefined
@@ -280,61 +404,60 @@ export class JobRunner {
   private unsubscribe: (() => void) | undefined
   private started = false
   private closing: Promise<void> | undefined
+  /** The runs a stopping runner hands back in one statement, and that statement (POD-8483). */
+  private readonly handedBack = new Set<JobHold>()
+  private stopRelease: Promise<Set<string>> | undefined
+  /** Called by a handed-back run that has stopped and waits for the stop's statement. */
+  private readonly atRelease = new Map<JobHold, () => void>()
   private ranSinceSummary = false
+  private lastLag: readonly JobLagFigures[] = []
 
   constructor(private readonly options: JobRunnerOptions) {
     this.database = options.database
     this.lane = options.lane
-    this.workspace = options.workspace
-    if (options.lane === 'machine-link' && !options.workspace) {
-      // Its runs reach this process's modules and links: one workspace's (POD-7886).
-      throw new Error('a machine-link job runner serves one workspace: pass `workspace`')
-    }
-    if (options.lane === 'identity') {
-      // Its runs reach one workspace's identity seam (POD-7947).
-      // The seam's own workspace id may differ from the store's (a per-tenant machine serves
-      // `local` with the cloud's id); the runner is bound to the store's.
-      if (!options.identity || !options.workspace) {
-        throw new Error(
-          'an identity job runner serves one workspace: pass `identity` and `workspace`',
-        )
+    if (options.lane === 'machine-link') {
+      // Its runs reach the live composition of their workspace: only where it is live (POD-8092).
+      if (!options.workspaces || !options.machineOf) {
+        throw new Error('a machine-link job runner needs `workspaces` and `machineOf`')
       }
-    } else if (options.identity) {
-      throw new Error(`a job runner on lane ${options.lane} is handed no identity`)
+    } else if (options.machineOf) {
+      throw new Error(`a job runner on lane ${options.lane} is handed no modules`)
     }
-    if (options.modules && options.modules.workspaceId !== options.workspace) {
-      // A run gets these modules: they must be the bound workspace's (POD-7886).
-      throw new Error(
-        `a job runner's modules serve workspace '${options.modules.workspaceId}', ` +
-          `not its own '${options.workspace ?? 'every workspace'}'`,
-      )
+    if (options.lane === 'machine-link') countLiveConstruction('machineLinkJobLane')
+    if (options.lane === 'identity') {
+      if (!options.identityOf) throw new Error('an identity job runner needs `identityOf`')
+    } else if (options.identityOf) {
+      throw new Error(`a job runner on lane ${options.lane} is handed no identity`)
     }
     this.kinds = options.kinds ?? jobKinds
     this.holder = options.holder ?? `${options.lane}:${process.pid}:${randomUUID().slice(0, 8)}`
     this.pollMs = options.pollMs ?? DEFAULT_JOB_POLL_MS
     this.scanLimit = options.scanLimit ?? DEFAULT_JOB_SCAN_LIMIT
-    this.concurrency =
-      options.lane === 'machine-link' ? 1 : (options.concurrency ?? DEFAULT_JOB_CONCURRENCY)
+    this.concurrency = options.concurrency ?? DEFAULT_JOB_CONCURRENCY
     this.heldConcurrency = options.heldConcurrency ?? DEFAULT_JOB_HELD_CONCURRENCY
     if (!(this.concurrency >= 1) || !(this.heldConcurrency >= 1)) {
       throw new Error('a job runner needs room for at least one run in each pool')
     }
     this.loopBudgetMs = options.loopBudgetMs ?? DEFAULT_LOOP_BUDGET_MS
     this.random = options.random ?? Math.random
-    if (options.sleepUntilDue && !options.workspace) {
-      throw new Error('only a job runner bound to one workspace sleeps until its next due row')
-    }
   }
 
-  /** Start polling and listening for job wake-ups. */
+  /**
+   * Start polling and listening for job wake-ups. The scan loop is the process's, not any
+   * workspace's (POD-8104): its subscription, timers and scans run outside every log context,
+   * whoever started the runner; each run enters its job's workspace.
+   */
   start(): void {
+    runOutsideLogContext(() => this.startOutside())
+  }
+
+  private startOutside(): void {
     if (this.started || this.closing) return
     this.started = true
     this.unsubscribe = this.database.wakeUps.subscribeJobs((workspace) => {
-      // A sleeping runner wakes for its own workspace only (`undefined`: the transport came back).
-      if (!this.options.sleepUntilDue || workspace === undefined || workspace === this.workspace) {
-        this.kick()
-      }
+      // A wake-up of a workspace this runner does not serve costs nothing (`undefined`: the
+      // transport came back, and anything may be due).
+      if (workspace === undefined || this.serves(workspace)) this.kick()
     })
     this.summaryTimer = setInterval(() => this.logSummary(), SUMMARY_MS)
     this.summaryTimer.unref?.()
@@ -348,17 +471,19 @@ export class JobRunner {
       this.rescan = true
       return
     }
-    this.scanning = this.scanAndRun()
-      .catch((error) => log.warn('job scan failed', { holder: this.holder, err: error }))
-      .finally(() => {
-        this.scanning = undefined
-        if (this.rescan && !this.closing) {
-          this.rescan = false
-          this.kick()
-        } else {
-          this.schedulePoll()
-        }
-      })
+    this.scanning = runOutsideLogContext(() =>
+      this.scanAndRun()
+        .catch((error) => log.warn('job scan failed', { holder: this.holder, err: error }))
+        .finally(() => {
+          this.scanning = undefined
+          if (this.rescan && !this.closing) {
+            this.rescan = false
+            this.kick()
+          } else {
+            this.schedulePoll()
+          }
+        }),
+    )
   }
 
   /** One scan now, awaited: what every poll does (tests count its statements). */
@@ -381,11 +506,17 @@ export class JobRunner {
     if (this.pollTimer) clearTimeout(this.pollTimer)
     // A fifth either way, so many runners do not poll in step.
     const delay = Math.round(this.pollMs * (0.8 + this.random() * 0.4))
-    if (this.options.sleepUntilDue && this.workspace !== undefined) {
+    if (this.options.sleepUntilDue) {
       // A run in progress kicks a scan when it ends; only an idle runner looks ahead.
       if (this.active.size > 0) return
+      const set = this.options.workspaces?.()
+      // Serving nothing now: nothing to look ahead to before a wake-up or the cap.
+      if (set?.length === 0) {
+        this.armPoll(delay)
+        return
+      }
       const sleeping = ++this.sleeps
-      void this.database.jobs.nextDue(this.lane, this.workspace).then(
+      void this.database.jobs.nextDue(this.lane, set, this.kindsWhileSuspended()).then(
         ({ dueAt, now }) => {
           if (sleeping !== this.sleeps || this.closing || this.scanning) return
           // A row already due that the scan left (a kind this build does not know, a hold of
@@ -407,10 +538,12 @@ export class JobRunner {
 
   private armPoll(delay: number): void {
     if (this.pollTimer) clearTimeout(this.pollTimer)
-    this.pollTimer = setTimeout(() => {
-      this.pollTimer = undefined
-      this.kick()
-    }, delay)
+    this.pollTimer = runOutsideLogContext(() =>
+      setTimeout(() => {
+        this.pollTimer = undefined
+        this.kick()
+      }, delay),
+    )
     this.pollTimer.unref?.()
   }
 
@@ -419,6 +552,18 @@ export class JobRunner {
     return held
       ? this.activeHeld < this.heldConcurrency
       : this.active.size - this.activeHeld < this.concurrency
+  }
+
+  /**
+   * The kinds of this lane flagged `runsWhileSuspended` (POD-8491): the only rows of a suspended
+   * workspace its scan and its look-ahead see.
+   */
+  private kindsWhileSuspended(): string[] {
+    return this.kinds
+      .all()
+      .filter((kind) => kind.lane === this.lane && kind.runsWhileSuspended === true)
+      .map((kind) => kind.kind)
+      .sort()
   }
 
   /** The kinds of this lane whose pool is full: the scan skips them (POD-7905). */
@@ -434,14 +579,28 @@ export class JobRunner {
   }
 
   private async scanAndRun(): Promise<void> {
+    this.lastLag = await this.lag()
     if (!this.hasRoom(true) && !this.hasRoom(false)) return
+    // Lane `machine-link` runs one job of a workspace at a time: a workspace with a run is left
+    // out of the scan, so its due rows neither run beside it nor fill the bound.
+    const set =
+      this.lane === 'machine-link'
+        ? this.options.workspaces?.().filter((id) => !this.busy.has(id))
+        : this.options.workspaces?.()
+    // Serving no workspace now: no statement names one.
+    if (set?.length === 0) return
     this.scans += 1
+    // Rows of the kinds it has no room for, and of the kinds it met and does not know (the next
+    // build's, in a rolling deploy or after a rollback, POD-8484), are passed over in the
+    // statement: they would otherwise fill the scan's limit and keep this runner's own due rows
+    // out of every scan.
     const due = shuffle(
       await this.database.jobs.due(
         this.lane,
         this.scanLimit,
-        this.workspace,
-        this.kindsWithoutRoom(),
+        set,
+        [...this.kindsWithoutRoom(), ...this.unknownKinds],
+        this.kindsWhileSuspended(),
       ),
       this.random,
     )
@@ -460,10 +619,21 @@ export class JobRunner {
         continue
       }
       if (kind.lane !== this.lane) continue
+      // A second row of a workspace this scan already started a run of: a later scan.
+      if (this.lane === 'machine-link' && this.busy.has(row.workspaceId)) continue
       // Its pool filled during this scan: leave it for a later one.
       if (!this.hasRoom(kind.held === true)) continue
       await this.claimAndStart(kind, row)
     }
+  }
+
+  /** Fresh oldest-due figures, including kinds and workspaces at capacity. */
+  async lag(): Promise<JobLagFigures[]> {
+    return await this.database.jobs.lag(
+      this.lane,
+      this.options.workspaces?.(),
+      this.kindsWhileSuspended(),
+    )
   }
 
   private async claimAndStart(kind: JobKind, row: DueJob): Promise<void> {
@@ -492,9 +662,7 @@ export class JobRunner {
     const kind = this.kinds.get(kindName)
     if (!kind) throw new Error(`unknown job kind '${kindName}'`)
     if (!this.serves(workspace)) {
-      throw new Error(
-        `this job runner serves workspace '${this.workspace}', not '${workspace || 'install'}'`,
-      )
+      throw new Error(`this job runner does not serve workspace '${workspace || 'install'}'`)
     }
     const requestedAt = performance.now()
     const claimed = await this.database.jobs.claim({
@@ -530,13 +698,19 @@ export class JobRunner {
     const run: ActiveRun = {
       hold,
       held,
+      keepHoldAtStop: kind.keepHoldAtStop === true,
       abort,
       // An in-process wake-up can arrive inside a reaction. Neither this run nor its
       // settlement belongs to it; a reaction job opens its own handler scope in run().
       settled: runOutsideReaction(() =>
-        this.run(kind, claimed, hold, abort, claimRequestedAt).then((r) => {
+        this.runLogged(kind, claimed, hold, abort, claimRequestedAt).then((r) => {
           this.active.delete(run)
           if (held) this.activeHeld -= 1
+          if (this.lane === 'machine-link') {
+            const left = (this.busy.get(hold.workspaceId) ?? 1) - 1
+            if (left > 0) this.busy.set(hold.workspaceId, left)
+            else this.busy.delete(hold.workspaceId)
+          }
           this.record(r)
           resolveResult(r)
           // There may be more due, or this run left work for itself.
@@ -546,7 +720,38 @@ export class JobRunner {
     }
     this.active.add(run)
     if (held) this.activeHeld += 1
+    if (this.lane === 'machine-link') {
+      this.busy.set(hold.workspaceId, (this.busy.get(hold.workspaceId) ?? 0) + 1)
+    }
     return result
+  }
+
+  /**
+   * THE RUN IS ITS WORKSPACE'S WORK (POD-8104): its records name the job's workspace, in every
+   * lane and in the background worker, and its wall time counts toward the workspace's job
+   * runs. An install-level job (no workspace) runs outside any workspace's context. The
+   * continuation that settles it is attached outside, so the scan it kicks names none.
+   */
+  private runLogged(
+    kind: JobKind,
+    claimed: ClaimedJob,
+    hold: JobHold,
+    abort: AbortController,
+    claimRequestedAt: number,
+  ): Promise<JobRunResult> {
+    const workspace = hold.workspaceId
+    // A JOB RUN IS THE SYSTEM'S WORK (POD-8545): its records name the `system` principal, and its
+    // statements the `worker` role and the job's kind (store/executor/query-tags.ts).
+    const run = () =>
+      runWithQueryRoute('worker', `job.${kind.kind}`, () =>
+        this.run(kind, claimed, hold, abort, claimRequestedAt),
+      )
+    if (workspace === INSTALL_JOB_SCOPE)
+      return runOutsideLogContext(() => runWithWorkLog({ principal: 'system' }, run))
+    return runInWorkspaceLog(workspace, run, { principal: 'system' }).then((result) => {
+      recordWorkspaceEntry(workspace, 'job', result.elapsedMs)
+      return result
+    })
   }
 
   private async run(
@@ -561,6 +766,11 @@ export class JobRunner {
     const stopHoldWatch = this.watchHold(kind, hold, abort, claimRequestedAt)
     let committed = false
     let finished: JobRunResult['outcome'] | undefined
+    /** Lane `machine-link`: the run's hold on its workspace's live composition. */
+    let live: JobMachineHold | undefined
+    /** The run's hold on its workspace's store, ended with the run (POD-8296). */
+    let storeHold: JobStoreHold | undefined
+    let identity: JobIdentityHold | undefined
     // A reaction's handler runs inside its depth scope (POD-7842, design D11).
     let reaction: ReactionScope | undefined
     const result = (outcome: JobRunResult['outcome'], error?: string): JobRunResult => ({
@@ -577,19 +787,32 @@ export class JobRunner {
     try {
       // The response can arrive after the conservative deadline: never start held HTTP then.
       if (abort.signal.aborted) return result(await this.releaseAfterAbort(hold))
-      if (!this.serves(hold.workspaceId)) {
-        // Never run with another workspace's modules and links: hand the row back for a
-        // process that serves its workspace (POD-7886).
-        log.warn('a job runner refused a job of a workspace it does not serve', {
+      if (this.lane === 'machine-link' && this.serves(hold.workspaceId)) {
+        // Held for the whole run, and only if it is live here: this never loads it (POD-8092).
+        live = this.options.machineOf?.(hold.workspaceId as WorkspaceId)
+      }
+      if (!this.serves(hold.workspaceId) || (this.lane === 'machine-link' && !live)) {
+        // Its workspace left the set before the row's turn: hand the row back for a process
+        // that serves it (POD-8092).
+        log.info('a job runner handed back a job of a workspace it does not serve now', {
           kind: kind.kind,
           workspace: hold.workspaceId,
-          serves: this.workspace,
         })
         await this.database.jobs.release(hold)
-        return result('refused', `this runner serves workspace '${this.workspace}'`)
+        return result('refused', `this runner does not serve workspace '${hold.workspaceId}'`)
+      }
+      if (live && live.machine.workspaceId !== hold.workspaceId) {
+        // Never run with another workspace's services and links.
+        throw new Error(
+          `the live composition handed for workspace '${hold.workspaceId}' is ` +
+            `'${live.machine.workspaceId}'`,
+        )
       }
       const payload = kind.payload.safeParse(parsePayload(claimed.payloadJson))
       if (!payload.success) {
+        this.options.reportError?.('job-failed', new Error('job payload schema mismatch'), {
+          jobKind: kind.kind,
+        })
         return result(await this.failAtLimit(kind, hold, 'the payload does not match its schema'))
       }
       const workspaceId =
@@ -597,12 +820,32 @@ export class JobRunner {
           ? undefined
           : // A stored workspace id: the row was scheduled by that workspace's own store.
             (hold.workspaceId as WorkspaceId)
-      const store =
-        workspaceId === undefined
+      // Identity catch-up needs a store to bind the member rows. Other system jobs
+      // use the database directly and never ask a host to serve a suspended workspace.
+      storeHold =
+        workspaceId === undefined || (kind.runsWhileSuspended && !kind.needsIdentity)
           ? undefined
-          : await (this.options.workspaceStore ?? ((id) => this.database.workspace(id)))(
-              workspaceId,
-            )
+          : this.options.workspaceStore
+            ? await this.options.workspaceStore(workspaceId)
+            : { store: await this.database.workspace(workspaceId), release: () => undefined }
+      if (storeHold) this.storeHolds.set(hold, storeHold)
+      const store = storeHold?.store
+      if (this.lane === 'identity' && workspaceId !== undefined && store !== undefined) {
+        const opened = await this.options.identityOf?.(workspaceId, store)
+        if (opened) {
+          let released = false
+          identity = {
+            identity: opened.identity,
+            release: () => {
+              if (released) return
+              released = true
+              opened.release()
+            },
+          }
+          this.identityHolds.set(hold, identity)
+        }
+        if (abort.signal.aborted) return result(await this.releaseAfterAbort(hold))
+      }
       if (isReactionKind(kind.kind)) {
         const depth = (payload.data as { depth?: unknown } | undefined)?.depth
         reaction = { reaction: kind.kind, depth: typeof depth === 'number' ? depth : 0, braked: 0 }
@@ -616,8 +859,16 @@ export class JobRunner {
         workspaceId,
         store,
         database: this.database,
-        modules: this.lane === 'machine-link' ? this.options.modules : undefined,
-        identity: this.lane === 'identity' ? this.options.identity : undefined,
+        machine: live?.machine,
+        services: storeHold?.services,
+        ...(workspaceId && store && this.options.mail
+          ? { mail: this.options.mail(workspaceId) }
+          : {}),
+        machineQueries:
+          workspaceId === undefined || store === undefined
+            ? undefined
+            : this.options.machineQueries?.(workspaceId, store),
+        identity: identity?.identity,
         payload: payload.data,
         attempt: hold.attempt,
         maxItems: kind.maxItems,
@@ -642,7 +893,12 @@ export class JobRunner {
           if (committed) throw new Error(`job ${kind.kind}: ctx.commit runs once per run`)
           committed = true
           const transact = <R>(fn: () => Promise<R>) =>
-            store ? store.transact(fn) : this.database.transactFor(GLOBAL_CONTEXT, fn)
+            store
+              ? store.transact(fn)
+              : this.database.transactFor(
+                  workspaceId === undefined ? GLOBAL_CONTEXT : workspaceContext(workspaceId),
+                  fn,
+                )
           await transact(async () => {
             const value = await write()
             const outcome = typeof how === 'function' ? how(value) : how
@@ -666,6 +922,27 @@ export class JobRunner {
         return result(await this.releaseAfterAbort(hold), describeError(error))
       }
       const message = describeError(error)
+      // ITS WORKSPACE WAS SUSPENDED DURING THE RUN (POD-8491): the lock refused its write. Not a
+      // fault: the row backs off with its attempts kept whole, never parks, and the scan passes
+      // it over until the lift.
+      if (workspaceSuspendedIn(error) !== undefined) {
+        try {
+          await this.database.jobs.finish(hold, {
+            kind: 'again',
+            delayMs: backoffMs(kind, hold.attempt, this.random),
+            lastError: message,
+          })
+          return result('failed', message)
+        } catch (finishError) {
+          if (finishError instanceof JobHoldLostError) return result('lost', message)
+          log.warn('a job refused by its suspended workspace could not be backed off', {
+            kind: kind.kind,
+            err: finishError,
+          })
+          return result('failed', message)
+        }
+      }
+      this.options.reportError?.('job-failed', error, { jobKind: kind.kind })
       try {
         return result(await this.failed(kind, hold, message), message)
       } catch (finishError) {
@@ -677,14 +954,20 @@ export class JobRunner {
         return result('failed', message)
       }
     } finally {
+      this.identityHolds.delete(hold)
+      identity?.release()
+      live?.release()
+      this.storeHolds.delete(hold)
+      storeHold?.release()
       stopHoldWatch()
       probe.stop()
     }
   }
 
-  /** Whether this runner takes rows of `workspace` (a stored id; '' for install-level). */
+  /** Whether this runner takes rows of `workspace` now (a stored id; '' for install-level). */
   private serves(workspace: string): boolean {
-    return this.workspace === undefined || workspace === this.workspace
+    const set = this.options.workspaces?.()
+    return set === undefined || set.includes(workspace as WorkspaceId)
   }
 
   /** A run's outcome as the row's finish. */
@@ -751,6 +1034,12 @@ export class JobRunner {
   }
 
   private async releaseAfterAbort(hold: JobHold): Promise<JobRunResult['outcome']> {
+    // Handed back by the stop's one statement: its answer is this run's.
+    if (this.handedBack.has(hold) && this.stopRelease) {
+      this.atRelease.get(hold)?.()
+      const released = await this.stopRelease
+      return released.has(holdId(hold.workspaceId, hold.kind, hold.key)) ? 'released' : 'lost'
+    }
     try {
       return (await this.database.jobs.release(hold)) ? 'released' : 'lost'
     } catch (error) {
@@ -829,7 +1118,8 @@ export class JobRunner {
     if (this.renewTimer && this.renewEvery === every) return
     if (this.renewTimer) clearInterval(this.renewTimer)
     this.renewEvery = every
-    this.renewTimer = setInterval(() => void this.renewHeld(), every)
+    // One tick renews every held run of this runner: outside the run that armed it (POD-8104).
+    this.renewTimer = runOutsideLogContext(() => setInterval(() => void this.renewHeld(), every))
     this.renewTimer.unref?.()
   }
 
@@ -934,11 +1224,12 @@ export class JobRunner {
     return {
       holder: this.holder,
       lane: this.lane,
-      ...(this.workspace === undefined ? {} : { workspace: this.workspace }),
+      ...(this.options.workspaces ? { workspaces: this.options.workspaces().length } : {}),
       running: this.active.size,
       runningHeld: this.activeHeld,
       scans: this.scans,
       renewals: this.renewals,
+      lag: this.lastLag.map((row) => ({ ...row })),
       kinds: Object.fromEntries([...this.stats].map(([kind, s]) => [kind, { ...s }])),
       unknownKinds: [...this.unknownKinds],
       notTakenHere,
@@ -951,6 +1242,7 @@ export class JobRunner {
   }
 
   private logSummary(): void {
+    this.options.onSummary?.()
     if (!this.ranSinceSummary) return
     this.ranSinceSummary = false
     const kinds = [...this.stats]
@@ -965,39 +1257,91 @@ export class JobRunner {
   }
 
   /**
-   * Stop: no new claims; running jobs get their abort signal and `boundMs` to settle. A run
-   * still going then is handed back (its row due now), and its late finish changes nothing.
+   * Stop (POD-8483): no new claims, and the runs in flight get `graceMs` to finish. The runs still
+   * going then are aborted and get `settleMs` to reach their stopping point (a held kind's page
+   * in progress commits), so the row stays theirs while they still write. Then their rows are
+   * handed back in ONE statement, each due at once for another runner; a run still going by then
+   * is handed back all the same, and its late finish changes nothing, since every finish is
+   * guarded by holder and attempt. A kind with `keepHoldAtStop` is aborted but not handed back:
+   * its row stays held until the hold lapses, as after a crash, because an effect it already sent
+   * may still land (POD-8106). A run still going after the stop keeps no store (POD-8296).
    */
-  close(boundMs = 5_000): Promise<void> {
+  close(graceMs = 0, settleMs = ABORTED_RUN_SETTLE_MS): Promise<void> {
     if (this.closing) return this.closing
     this.closing = (async () => {
       this.unsubscribe?.()
       if (this.pollTimer) clearTimeout(this.pollTimer)
       if (this.summaryTimer) clearInterval(this.summaryTimer)
       this.logSummary()
-      const runs = [...this.active]
-      for (const run of runs) run.abort.abort(new Error('the process is stopping'))
-      let timer: ReturnType<typeof setTimeout> | undefined
-      const bound = new Promise<void>((resolve) => {
-        timer = setTimeout(resolve, boundMs)
+      // A scan in progress may still claim a row it had read: that run joins the wait. Even
+      // with no grace the claim in flight lands first, so its run is handed back below.
+      const deadline = performance.now() + graceMs
+      await within(this.scanning ?? Promise.resolve(), Math.max(graceMs, settleMs))
+      await within(this.settled(), deadline - performance.now())
+      const rest = [...this.active]
+      if (rest.length === 0) return
+      const handBack = rest.filter((run) => !run.keepHoldAtStop)
+      let answer: (released: Set<string>) => void = () => undefined
+      this.stopRelease = new Promise<Set<string>>((resolve) => {
+        answer = resolve
       })
-      await Promise.race([
-        Promise.all([this.scanning, ...runs.map((r) => r.settled)]).then(() => undefined),
-        bound,
-      ])
-      if (timer) clearTimeout(timer)
-      await Promise.all(
-        [...this.active].map((run) =>
-          this.database.jobs.release(run.hold).catch((error: unknown) => {
-            log.warn('a running job could not be handed back at shutdown', {
-              kind: run.hold.kind,
-              err: error,
-            })
-          }),
-        ),
-      )
+      const stopped = rest.map((run) => {
+        if (run.keepHoldAtStop) return run.settled
+        this.handedBack.add(run.hold)
+        return new Promise<void>((resolve) => {
+          this.atRelease.set(run.hold, resolve)
+          void run.settled.then(resolve, resolve)
+        })
+      })
+      for (const run of rest) run.abort.abort(new Error('the process is stopping'))
+      await within(Promise.all(stopped), settleMs)
+      const released = await this.database.jobs
+        .releaseMany(
+          this.holder,
+          handBack.map((run) => run.hold),
+        )
+        .catch((error: unknown) => {
+          log.warn('the running jobs could not be handed back at shutdown', {
+            holder: this.holder,
+            runs: handBack.length,
+            err: error,
+          })
+          return new Set<string>()
+        })
+      answer(released)
+      log.info('a stopping job runner handed back its running jobs', {
+        holder: this.holder,
+        running: rest.length,
+        handedBack: released.size,
+        graceMs,
+      })
+      // The handed-back runs answer from the statement now; give them a moment to record it.
+      await within(Promise.all(rest.map((run) => run.settled)), settleMs)
+      for (const run of this.active) {
+        this.identityHolds.get(run.hold)?.release()
+        this.storeHolds.get(run.hold)?.release()
+      }
     })()
     return this.closing
+  }
+}
+
+/** `work`, or nothing once `ms` has passed: a bounded wait of the stop. */
+async function within(work: Promise<unknown>, ms: number): Promise<void> {
+  if (ms <= 0) return
+  let timer: ReturnType<typeof setTimeout> | undefined
+  try {
+    await Promise.race([
+      work.then(
+        () => undefined,
+        () => undefined,
+      ),
+      new Promise<void>((resolve) => {
+        timer = setTimeout(resolve, ms)
+      }),
+    ])
+  } finally {
+    if (timer !== undefined) clearTimeout(timer)
   }
 }
 

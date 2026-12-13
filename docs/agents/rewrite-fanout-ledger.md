@@ -2123,12 +2123,6 @@ only against the over-count reports the under-count as clean.
 
 ### A UI predicate over a RELOCATED field does not fail — it INVERTS
 
-POD-419 moved the Telegram bot token out of the settings blob into the keyed
-store. `startTelegramSetup` still gated on
-`settings.notifications.telegramBotToken` being non-blank. That member is now
-always `''`, so the guard would have refused **every** ceremony on **every**
-instance — including ones with a token perfectly well configured — and told the
-user to paste one into a field the same commit had removed.
 
 It kept typechecking. It kept rendering. It just started answering "no" to a
 question it used to answer correctly. Nothing was deleted, so nothing was a
@@ -2239,10 +2233,6 @@ contract, not to a test. Sixteen properties, over five transport legs
 | 15 | An invisible target fails BYTE-IDENTICALLY to a nonexistent one, for mail and for machines | D20 |
 | 16 | Single-user parity: the capabilities the transports actually mint today still read everything | AC |
 
-Telegram (D22) is covered by POD-1080's `scripts/audit-telegram-binding.test.ts`
-("REFUSES an unbound chat") and is deliberately not duplicated here: D14.4 makes
-Telegram an INGRESS that produces a principal, not a D3 exposure tag, so it has
-no leg in a transport matrix.
 
 ### Two findings worth carrying
 
@@ -2492,10 +2482,6 @@ POD-1213's `user_preferences` looked like the same shape — per-user, sensitive
 default-closed instinct says take the strictest class available. It is the
 inverse, and the difference is REPLICATION:
 
-  - `personal` is GRANTABLE. "Share my sidebar order and my Telegram chat id"
-    is a verb that must not exist, so `personal` is wrong in the dangerous
-    direction — the same reason POD-1211's brief flagged the three
-    per-user-state-shaped classes as its sharpest cases.
   - `secret` is wrong in the opposite direction. A preference row MUST
     replicate, to the owning user's own replicas, or the settings screen cannot
     load offline. The very refusal that made `secret` right for the trail breaks

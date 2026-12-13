@@ -18,14 +18,13 @@
  *   - an update, delete or upsert in one workspace leaves the other's rows unchanged, both for
  *     the ids the two share and for an id only the other holds (purge, tombstone, clear,
  *     remove), which must find nothing to change;
- *   - the written-columns hint stays per repository, so a write in A forgets nothing in B.
  */
 
 import { asSessionId } from '@podium/model'
 import { sql } from 'drizzle-orm'
 import { afterEach, describe, expect, it } from 'vitest'
 import type { SessionStore } from '../store'
-import { testStoreEngine } from '../test-support/pg-test-database'
+import { seedSessionRow, seedSessionRows } from '../test-support/session-row-seed'
 import { storeSql } from '../test-support/store-sql'
 import {
   ALICE,
@@ -148,7 +147,6 @@ describe('the sessions repository reads only its own workspace', () => {
       expect(ids(await s.sessionsWithIdPrefix('only-'), tag)).toEqual([only(tag)])
       expect(ids(await s.sessionsWithIdPrefix('s'), tag)).toEqual(shared)
       expect(ids(await s.sessionsWithStatuses(['live', 'hibernated']), tag)).toEqual(live)
-      expect(ids(await s.headlessSessions(), tag)).toEqual([sid(3)])
       expect(await s.issueIdsWithSeq(1)).toEqual([iss(1)])
       expect(await s.issueIdsWithSeq(9)).toEqual([heldBy(tag)])
       expect(ids(await s.sessionsReferencingIssues([iss(1), heldBy(tag)]), tag)).toEqual([sid(2)])
@@ -251,8 +249,10 @@ describe('the sessions repository reads only its own workspace', () => {
       expect(Object.keys(drafts).sort()).toEqual([sid(1), sid(2)])
       expect(drafts[sid(1)]).toBe(`${tag} draft`)
       onlyOwn(drafts, tag)
-      expect(Object.keys(await s.loadDraftTimes()).sort()).toEqual([sid(1), sid(2)])
-      expect([...(await s.draftTimesOf([sid(1), only(o)])).keys()]).toEqual([sid(1)])
+      expect([...(await s.draftTimesOf([sid(1), sid(2), only(o)])).keys()].sort()).toEqual([
+        sid(1),
+        sid(2),
+      ])
       const docs = await s.loadDraftDocs()
       expect(Object.keys(docs).sort()).toEqual([sid(1), sid(2)])
       onlyOwn(docs, tag)
@@ -317,8 +317,15 @@ describe("a write in one workspace leaves the other's rows unchanged", () => {
     const ONLY_B = only('b')
 
     // Upserts of the ids both hold, and a new one.
-    await s.upsertSession(scope, session('a', 1, { title: 'a renamed', status: 'exited' }))
-    await s.upsertSessions(scope, [session('a', 2, { title: 'a renamed' }), session('a', 6)])
+    await seedSessionRow(
+      { sessions: s },
+      scope,
+      session('a', 1, { title: 'a renamed', status: 'exited' }),
+    )
+    await seedSessionRows({ sessions: s }, scope, [
+      session('a', 2, { title: 'a renamed' }),
+      session('a', 6),
+    ])
     // Updates and deletes aimed at ids only B holds: nothing in A matches them.
     await s.softDeleteSessions(scope, [ONLY_B], AT, 'standalone')
     await s.softDeleteForIssue(scope, [ONLY_B], heldBy('b'), AT)
@@ -332,7 +339,6 @@ describe("a write in one workspace leaves the other's rows unchanged", () => {
     await s.clearAllSnoozes(scope, ONLY_B)
     await s.clearSnooze(scope, BOB, ONLY_B)
     await s.clearOffer(scope, ONLY_B)
-    await s.setDraft(ONLY_B, '')
     await s.setDraftDoc(ONLY_B, { text: '', updatedAt: AT, rev: 9, origin: null, history: [] })
     // The boot heal: in A, s5 points at an issue only B holds, so A detaches it; B's s5,
     // which points at an issue only A holds, is not A's to judge.
@@ -348,8 +354,9 @@ describe("a write in one workspace leaves the other's rows unchanged", () => {
     await s.setOffer(scope, sid(2), { message: 'a more', actions: [], createdAt: AT })
     await s.setTabOrder(ALICE, ROOT, [sid(3)])
     await s.setTabOrder(ALICE, `${ROOT}/other`, [sid(1)])
-    await s.setDraft(sid(1), 'a typed')
-    await s.setDraft(sid(3), 'a typed')
+    for (const id of [sid(1), sid(3)]) {
+      await s.setDraftDoc(id, { text: 'a typed', updatedAt: AT, rev: 2, origin: null, history: [] })
+    }
     await s.setDraftDoc(sid(2), {
       text: 'a doc 2',
       updatedAt: AT,
@@ -386,7 +393,7 @@ describe("a write in one workspace leaves the other's rows unchanged", () => {
     expect(await s.clearAllSnoozes(scope, sid(2))).toEqual([ALICE])
     await s.clearOffer(scope, sid(1))
     await s.setTabOrder(ALICE, ROOT, [])
-    await s.setDraft(sid(2), '')
+    await s.setDraftDoc(sid(2), { text: '', updatedAt: AT, rev: 9, origin: null, history: [] })
     expect(await rowsOf(a, 'b')).toEqual(before)
     expect(await s.getSession(sid(1))).toBeUndefined()
     expect((await s.getSession(sid(4)))?.deletedAt).toBeNull()
@@ -429,38 +436,6 @@ describe("a write in one workspace leaves the other's rows unchanged", () => {
   })
 })
 
-// SQLite only: on Postgres the store builds the hint off (`WrittenColumns.forDialect`), so it
-// records nothing in either workspace and there is no per-workspace hint to keep apart.
-describe.skipIf(testStoreEngine() === 'pg')('the written-columns hint is per workspace', () => {
-  type Hint = { get(id: string): unknown }
-  const hintOf = (store: SessionStore): Hint =>
-    (store.sessions as unknown as { writtenColumns: Hint }).writtenColumns
-  const inSpan = async <T>(store: SessionStore, fn: () => Promise<T>): Promise<T> =>
-    await (
-      store.sessions as unknown as {
-        createOrJoinTransaction: <R>(run: () => Promise<R>) => Promise<R>
-      }
-    ).createOrJoinTransaction(fn)
-
-  it("keeps B's hint of an id when A forgets the same id, named or all", async () => {
-    const [a, b] = await twoSeeded()
-    expect(hintOf(a)).not.toBe(hintOf(b))
-    // A read outside a span records what B's row holds.
-    await b.sessions.getSession(sid(1))
-    expect(await inSpan(b, async () => hintOf(b).get(sid(1)))).toBeDefined()
-
-    // A's writes that forget: a tombstone of the same id, and two that forget every row.
-    await a.sessions.softDeleteSessions(scope, [sid(1)], AT, 'standalone')
-    await a.sessions.restoreDeletedForIssue(scope, iss(2))
-    await a.sessions.detachDanglingIssueReferences()
-    await a.sessions.getSession(sid(1))
-    await a.sessions.purgeSession(scope, sid(1))
-
-    expect(await inSpan(b, async () => hintOf(b).get(sid(1)))).toBeDefined()
-    expect(await inSpan(a, async () => hintOf(a).get(sid(1)))).toBeUndefined()
-  })
-})
-
 /**
  * THE SAME ID UPSERTED FIRST IN THE OTHER WORKSPACE (POD-7024): every ON CONFLICT target leads with workspace_id,
  * so an upsert in A of an id B already holds makes A its own row, B's row stays byte for byte
@@ -475,12 +450,12 @@ describe('the same id in both workspaces, upserted through the repository (POD-7
     const SAME = asSessionId('same-session')
     const [a, b] = await twoSeeded()
     opened = a
-    await b.sessions.upsertSession(scope, session('b', 6, { id: SAME }))
+    await seedSessionRow(b, scope, session('b', 6, { id: SAME }))
     const before = await rowsIn(b, WS.b)
-    await a.sessions.upsertSession(scope, session('a', 6, { id: SAME }))
+    await seedSessionRow(a, scope, session('a', 6, { id: SAME }))
     expect(await rowsIn(a, WS.a)).toHaveLength(1)
     expect(await rowsIn(b, WS.b)).toEqual(before)
-    await a.sessions.upsertSession(scope, session('a', 6, { id: SAME, title: 'a retitled' }))
+    await seedSessionRow(a, scope, session('a', 6, { id: SAME, title: 'a retitled' }))
     expect((await a.sessions.getSession(SAME))?.title).toBe('a retitled')
     expect((await b.sessions.getSession(SAME))?.title).toBe('b session 6')
     expect(await rowsIn(b, WS.b)).toEqual(before)

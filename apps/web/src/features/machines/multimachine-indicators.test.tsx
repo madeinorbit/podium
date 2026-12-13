@@ -155,7 +155,6 @@ vi.mock('@/app/store', () => {
     trpc: {
       quota: { summary: { query: quotaSummary } },
       hosts: {
-        memoryBreakdown: { mutate: memoryBreakdown },
         reclaimInventory: { mutate: reclaimInventory },
       },
       settings: { get: { query: settingsGet } },

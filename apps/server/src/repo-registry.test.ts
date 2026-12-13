@@ -3,8 +3,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { asMachineId, asRepoId } from '@podium/model'
 import { describe, expect, it, vi } from 'vitest'
-import { SessionRegistry } from './relay'
-import { inferRepoFromRoots, RepoRegistry } from './repo-registry'
+import { SessionRegistry } from './live/relay'
+import { inferRepoFromRoots, RepoRegistry, type RepoRegistryDeps } from './repo-registry'
 import type { SessionStore } from './store'
 import { normalizeRepoPath } from './store'
 import { attachHostDaemon } from './test-support/host-daemon'
@@ -16,11 +16,14 @@ import { openTestStore } from './test-support/open-test-store'
 async function singleMachineRepos(store: SessionStore): Promise<RepoRegistry> {
   const registry = await SessionRegistry.create(store, undefined, { instanceId: 'default' })
   await attachHostDaemon(registry, () => {})
-  vi.spyOn(registry.modules.rpc, 'scanRepos').mockResolvedValue({
-    repositories: [],
-    diagnostics: [],
-  })
-  return new RepoRegistry(registry, store)
+  const actualQueryAsk = registry.live.machineQueries.ask.bind(registry.live.machineQueries)
+  vi.spyOn(registry.live.machineQueries, 'ask').mockImplementation(
+    async (kind, machineId, request, options) =>
+      kind.kind === 'checkout.scan'
+        ? { repositories: [], diagnostics: [] }
+        : await actualQueryAsk(kind, machineId, request, options),
+  )
+  return registry.services.repos
 }
 
 describe('RepoRegistry', () => {
@@ -43,8 +46,13 @@ describe('RepoRegistry', () => {
   it('persists across instances on the same db file', async () => {
     const dir = await mkdtemp(join(tmpdir(), 'podium-reporeg-'))
     const file = join(dir, 'podium.db')
-    const a = await singleMachineRepos(await openTestStore(file))
+    const first = await openTestStore(file)
+    const a = await singleMachineRepos(first)
     await a.add(a.serverWriter, '/abs/one')
+    // The second store opens in this process and waits for the file's lock synchronously: the
+    // first one's post-commit effects (its records' delivery) settle before it does, as a
+    // restart would let them.
+    await first.effectsSettled()
     const b = await singleMachineRepos(await openTestStore(file))
     expect(await b.list()).toEqual(['/abs/one'])
   })
@@ -87,32 +95,27 @@ describe('republishing the logical repo row', () => {
       prefix: 'POD',
       originUrl: stored,
     }
-    const registry = new RepoRegistry(
-      {
-        modules: {
-          machines: { onlineMachineIds: () => [machineId], defaultMachine: async () => machineId },
-          checkouts: { registrationsChanged: async () => {}, rescanSoon: () => {} },
-          rpc: {
-            scanRepos: async () => ({
-              repositories: scanned.map((r) => ({ ...r, kind: 'repository', worktrees: [] })),
-              diagnostics: [],
-            }),
-          },
-          issues: {
-            reports: {
-              store: {
-                publishRepos: async () => void published.push(1),
-                commitRepoWrite: async <T>(_writer: unknown, write: () => Promise<T>) => {
-                  const value = await write()
-                  published.push(1)
-                  return value
-                },
-              },
-            },
-          },
+    const registry = new RepoRegistry({
+      machines: {
+        listMachines: async () => [],
+        defaultMachine: async () => machineId,
+      },
+      machineQueries: {
+        ask: async () => ({
+          repositories: scanned.map((r) => ({ ...r, kind: 'repository', worktrees: [] })),
+          diagnostics: [],
+        }),
+      } as unknown as RepoRegistryDeps['machineQueries'],
+      readRepo: async () => ({ ok: true, output: '' }),
+      repoWrites: {
+        serverWriter: {} as RepoRegistryDeps['repoWrites']['serverWriter'],
+        commitRepoWrite: async <T>(_writer: unknown, write: () => Promise<T>) => {
+          const value = await write()
+          published.push(1)
+          return value
         },
-      } as unknown as SessionRegistry,
-      {
+      },
+      store: {
         repos: {
           listRepos: async () => [row],
           listRepoPaths: async () => [root],
@@ -120,8 +123,13 @@ describe('republishing the logical repo row', () => {
             void updates.push(`${path} ${url}`),
           removeRepo: async () => {},
         },
+        checkouts: { ofMachine: async () => [], apply: async () => {} },
+        machineNudges: { raise: async () => {} },
+        transact: async <T>(fn: () => Promise<T>) => await fn(),
+        database: { wakeUps: { publishMachineNudge: async () => {} } },
+        workspaceId: 'ws',
       } as unknown as SessionStore,
-    )
+    })
     return { registry, published, updates }
   }
 

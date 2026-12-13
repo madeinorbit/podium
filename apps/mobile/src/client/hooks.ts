@@ -102,6 +102,12 @@ export function useConnected(): boolean {
 const isLinkUp = (live: LiveStore): boolean =>
   live.connection.state === 'online' || live.connection.state === 'degraded'
 
+export function useConnectionReason(): LiveStore['connection']['reason'] {
+  return useLiveValue(connectionReasonOf)
+}
+
+const connectionReasonOf = (live: LiveStore) => live.connection.reason
+
 /** The server's build, from the newest `welcome` (LiveStore, POD-5798). */
 export function useServerBuild(): string | undefined {
   return useLiveValue(serverBuildOf)

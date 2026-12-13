@@ -96,6 +96,8 @@ export const LAYOUT_EXACT_KEYS = [
   'onboarding.vps',
   /** The mobile-handoff promo card, dismissed for good (POD-1320). */
   'mobile.promoDismissed',
+  /** The empty workspace's getting-started checklist, dismissed by this person. */
+  'onboarding.checklistDismissed',
   /** Last launched model/effort per machine and harness. */
   'launch.lastPick',
 ] as const
@@ -161,6 +163,7 @@ export const LAYOUT_KEY_FROM_LEGACY: Readonly<Record<string, LayoutExactKey>> = 
   'podium.jsonmode': 'jsonmode',
   'podium.onboarding.vps': 'onboarding.vps',
   'podium.mobile.promoDismissed': 'mobile.promoDismissed',
+  'podium.onboarding.checklistDismissed': 'onboarding.checklistDismissed',
   'podium.launch.lastPick': 'launch.lastPick',
 }
 
@@ -231,16 +234,19 @@ export const THEME_UI_KEYS = ['podium.theme.mode'] as const
  * model boundary so a free-form or device-local key cannot parse as durable
  * state even when the command schema is bypassed (POD-402 review gap 3).
  */
-export const LayoutKeyField = z.string().superRefine((key, ctx) => {
-  if (!isLayoutKey(key)) {
-    ctx.addIssue({
-      code: z.ZodIssueCode.custom,
-      message:
-        `'${key}' is not a replicated layout key (isLayoutKey) — device-local ` +
-        'route/selection/geometry keys have no durable row',
-    })
-  }
-})
+export const LayoutKeyField = z
+  .string()
+  .max(4096)
+  .superRefine((key, ctx) => {
+    if (!isLayoutKey(key)) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message:
+          `'${key}' is not a replicated layout key (isLayoutKey) — device-local ` +
+          'route/selection/geometry keys have no durable row',
+      })
+    }
+  })
 
 /**
  * ONE PERSON'S VALUE FOR ONE LAYOUT KEY — `(userId, entityId)` where

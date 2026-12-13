@@ -1,4 +1,3 @@
-import { createLogger } from '@podium/logger'
 import {
   asIssueId,
   type Instant,
@@ -14,7 +13,6 @@ import {
   isIssueDeferred,
   isIssueStage,
   isReadyIssueStage,
-  isSystemOwnedIssueStage,
   issueOverlayOf,
   type MachineId,
   machinePathHasSuffix,
@@ -30,12 +28,9 @@ import type { IssueRow, StoredIssueUserState } from '../../../store'
 import type { SessionFacts } from '../../sessions/facts'
 import { normalizeBlankIssueText } from '../blank-text'
 import { issueProjectionRows, issueRowToProjection } from '../projection'
-import { cancelIssueWorktreeFrees } from '../worktree-free-command'
 import { IssueNotFound } from './not-found'
 import { IssueRefusal } from './refusal'
-import type { IssueDeps, IssueWriter } from './types'
-
-const log = createLogger('server:issues')
+import type { IssueDeps, IssueMemberRow, IssueWriter } from './types'
 
 /** The columns a repository-scope test reads off a row. */
 type IssueScopeRow = Pick<IssueRow, 'repoId' | 'repoPath' | 'machineId'>
@@ -99,8 +94,8 @@ export class IssueStore {
   }
 
   /**
-   * Freeze the machine choice an implicit operation would otherwise make inside
-   * DaemonRpcService. Explicit pins already bypass that resolver and keep winning.
+   * Freeze the machine choice an implicit operation would otherwise make from the
+   * machines' rows. Explicit pins already bypass that resolver and keep winning.
    */
   async resolveWorktreeMachine(
     machineId: MachineId | null | undefined,
@@ -149,7 +144,6 @@ export class IssueStore {
    * {@link factsFor} instead.
    */
   async sessionsFor(row: Pick<IssueRow, 'id' | 'worktreePath' | 'stage'>): Promise<SessionMeta[]> {
-    if (isIssueStage(row.stage) && isSystemOwnedIssueStage(row.stage)) return []
     return await this.deps.listSessionsForIssue(row.worktreePath, row.id)
   }
 
@@ -157,8 +151,29 @@ export class IssueStore {
    *  visibility check and no wire fields; read from the database since
    *  POD-6160, so it answers for sessions that are not resident. */
   async factsFor(row: Pick<IssueRow, 'id' | 'worktreePath' | 'stage'>): Promise<SessionFacts[]> {
-    if (isIssueStage(row.stage) && isSystemOwnedIssueStage(row.stage)) return []
     return await this.deps.readSessionFactsByIssue(row.worktreePath, row.id)
+  }
+
+  /**
+   * The issue's member sessions as their rows hold them (POD-8156): what an issue write that
+   * changes them reads, in any process. Without the rows port (test deps), from the session
+   * list: the same members.
+   */
+  async memberRows(
+    row: Pick<IssueRow, 'id' | 'worktreePath' | 'stage'>,
+  ): Promise<IssueMemberRow[]> {
+    if (this.deps.issueMemberRows) return await this.deps.issueMemberRows(row.worktreePath, row.id)
+    return (await this.sessionsFor(row)).map((s) => {
+      const actsFor = s.delegation?.onBehalfOf ?? s.createdBy?.onBehalfOf
+      return {
+        sessionId: s.sessionId,
+        ...(s.issueId ? { issueId: s.issueId } : {}),
+        status: s.status,
+        archived: s.archived === true,
+        hasOffer: s.offer !== undefined,
+        ...(actsFor ? { actsFor } : {}),
+      }
+    })
   }
 
   /**
@@ -721,9 +736,8 @@ export class IssueStore {
           const repo = await lookup
           if (!repo) return { ref, id: null }
           const legacy = atSeq.some((row) => row.repoId === null)
-          const resolve = legacy
-            ? await (resolver ??= this.deps.store.repos.issueRepoIdResolver())
-            : undefined
+          if (legacy) resolver ??= this.deps.store.repos.issueRepoIdResolver()
+          const resolve = legacy ? await resolver : undefined
           return { ref, id: referenceInRepoOf(atSeq, repo.repoId, resolve) }
         }
         return { ref, id: atSeq.length === 1 ? (atSeq[0]?.id ?? null) : null }
@@ -821,7 +835,8 @@ export class IssueStore {
       const labels = await this.deps.store.issues.labelsOfIssues(page.map((row) => row.id))
       const projections = issueProjectionRows(page, (id) => labels.get(id) ?? [])
       if (!projections) return undefined
-      projections.forEach((projection, index) => projected.push({ row: page[index]!, projection }))
+      for (const [index, projection] of projections.entries())
+        projected.push({ row: page[index]!, projection })
     }
     return inRepositoryOrder(projected, (entry) => entry.row).map((entry) => entry.projection)
   }
@@ -867,22 +882,6 @@ export class IssueStore {
         payload,
       })
     } catch {}
-    // A REOPEN CANCELS THE FREE of its worktree (POD-7674): every reopen path logs here. A free
-    // still waiting on the server is never sent; one handed over is stopped before the removal.
-    if (kind === 'issue.reopened') {
-      try {
-        await cancelIssueWorktreeFrees(this.deps.store, asIssueId(subject))
-      } catch (error) {
-        log.warn('a reopen could not cancel its worktree’s free', { issueId: subject, err: error })
-      }
-    }
-    // The closed-predicate flips, in process (POD-7681): every close and reopen path logs here.
-    if (kind === 'issue.closed' || kind === 'issue.reopened') {
-      this.deps.onIssueClosedChanged?.({
-        issueId: asIssueId(subject),
-        closed: kind === 'issue.closed',
-      })
-    }
   }
   /** Persist one row and publish only its normalized data. */
   async persist(
@@ -965,8 +964,8 @@ export class IssueStore {
   }
 
   /** Multi-row variant: every affected issue row, its normalized write, and
-   * every declared projection change share ONE ledger commit. Built for
-   * shipping; also the seam a sort-scope compaction writes through, which is why
+   * every declared projection change share ONE ledger commit. This is the seam
+   * a sort-scope compaction writes through, which is why
    * `touch` is an option — see {@link persist} for what `false` means, and
    * POD-1102 for why a scope repair must not mark a whole repo unread. */
   async persistManyWith<T>(

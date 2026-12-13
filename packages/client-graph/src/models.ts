@@ -1,5 +1,5 @@
-import type { Reading, SessionCondition } from '@podium/client-core/live'
-import { type LiveStore, lastValue } from '@podium/client-core/live'
+import type { Reading, SessionCondition, SessionFeedActivity } from '@podium/client-core/live'
+import { type LiveStore, lastObservedAt, lastValue } from '@podium/client-core/live'
 import {
   type IssueNavigationModel,
   issuePendingDecision,
@@ -51,6 +51,14 @@ import {
   OFFLINE_FEATURE_FACTS,
   resolveFeatureStates,
 } from '@podium/protocol'
+import {
+  type AnyCommandStatus,
+  type CommandStatusText,
+  commandStatusOf,
+  commandStatusText,
+  worktreeFreeStatus,
+  worktreeRemoveStatus,
+} from '@podium/protocol/command-status'
 import { type PodiumSettings, resolveRole } from '@podium/runtime'
 import { featureEnabled } from './instance-preferences'
 import { here, isGone, type Lookup, omitGone } from './lookup'
@@ -728,27 +736,57 @@ export class IssueModel extends EntityModel {
     }
     return latest
   }
+  /** The machine commands about this issue a person sees, newest first (POD-8015). */
+  @lazy({ equals: compareShallow }) get commandStatuses(): readonly EffectModel[] {
+    return commandStripRecordsOf(this.effects.ready)
+  }
+  /** The newest record of one machine command kind about this issue (`worktree.free`). */
+  commandStatus(kind: string): EffectModel | undefined {
+    return commandRecordsOf(this.effects.ready).find((record) => record.kind === kind)
+  }
+  /** A closed issue's own worktree can be removed; the repository's folder cannot. */
+  @lazy get canRemoveWorktree(): boolean {
+    return (
+      isFinished(this) &&
+      !this.deletedAt &&
+      this.worktreePath != null &&
+      this.worktreePath !== this.repoPath
+    )
+  }
+  /** A removal is already waiting or running, including a locally queued ask. */
+  @lazy get removingWorktree(): boolean {
+    return this.commandStatuses.some(
+      (record) =>
+        (record.kind === worktreeFreeStatus.kind || record.kind === worktreeRemoveStatus.kind) &&
+        record.inFlight,
+    )
+  }
   /** The kind of the issue action still on its way (`issue.stop`, …), if any. */
   @lazy get workPending(): string | undefined {
     const action = this.workAction
     return action?.inFlight === true ? action.kind : undefined
   }
 
-  // Activity and headless presence: raw ownership maxima/counters from the
+  // Activity: raw ownership maxima from the
   // feed's session facts; they never replace the stored issue record.
   @lazy get lastActivityAt(): string | undefined {
     return this.host.issueSessionFact(this.id, 'replicaActivityAt')
   }
+  /**
+   * The latest ACTIVITY time of its unarchived sessions (POD-8048): what picks the most recent
+   * spin-off tip. The feed's maximum of their records, raised by the activity time of each one in
+   * memory: only a running session has a reading that can be newer, and the policy holds every
+   * live one (as `missionWorking` reads them).
+   */
   @lazy get tipActivityAt(): string | undefined {
-    return this.host.issueSessionFact(this.id, 'tipActivityAt')
+    let latest = this.host.issueSessionFact(this.id, 'tipActivityAt')
+    for (const session of this.sessions.ready) {
+      if (session.archived) continue
+      const at = session.activityAt
+      if (at && (latest === undefined || at > latest)) latest = at
+    }
+    return latest
   }
-  @lazy get headlessStaffed(): boolean {
-    return this.host.issueSessionFact(this.id, 'headlessStaffed')
-  }
-  @lazy get headlessOccupied(): boolean {
-    return this.host.issueSessionFact(this.id, 'headlessOccupied')
-  }
-
   // Links: exit evidence is an addressed source read, never a neighbour map.
   @lazy get exitKind(): ReferentExit | undefined {
     return this.host.issueExitKind(this.id)
@@ -927,7 +965,7 @@ export class IssueModel extends EntityModel {
 
   @lazy
   get live(): boolean {
-    const sessions = this.missionSessions
+    const sessions = this.sessions
     let live = false,
       pending = sessions.loading > 0
     for (const session of sessions.ready) {
@@ -948,7 +986,7 @@ export class IssueModel extends EntityModel {
     if (row === LOADING) throw LOADING
     const id = (row as { coordinatorSessionId?: string } | undefined)?.coordinatorSessionId
     if (!id) return false
-    for (const member of this.host.relations.many('issue', this.id, 'missionSessions')) {
+    for (const member of this.host.relations.many('issue', this.id, 'sessions')) {
       if (member === id) {
         const session = this.host.sessionObject(id)
         return session.onRoster && session.open
@@ -964,8 +1002,7 @@ export class IssueModel extends EntityModel {
       this.worktreePath ||
       this.stage === 'planning' ||
       this.stage === 'in_progress' ||
-      this.stage === 'review' ||
-      this.stage === 'shipping'
+      this.stage === 'review'
     )
       return true
     const ids = this.host.sessionSeatIds('pageSessions', this.id, false)
@@ -986,7 +1023,7 @@ export class IssueModel extends EntityModel {
   // Session target: where "go to session" lands for this task.
   /** This task's own visible live seat, in the dock roster's contract order:
    * the coordinator when it is one of them, else the most recently active
-   * (ties keep the collapse order). Headless seats cannot be opened; a seat
+   * (ties keep the collapse order). A seat
    * still loading is skipped until it lands. Undefined without a visible seat.
    * LOADING until the device holds the issue's tree: held from its top-level
    * issue, one instance for the whole parent chain, it comes with every
@@ -1003,9 +1040,9 @@ export class IssueModel extends EntityModel {
       const session = this.host.sessionObject(id)
       let at: string
       try {
-        if (session.headless || session.status === 'exited') continue
+        if (session.status === 'exited') continue
         if (id === coordinator) return id
-        at = session.lastActiveAt ?? ''
+        at = session.activityAt
       } catch (error) {
         if (error !== LOADING) throw error
         continue
@@ -1040,7 +1077,7 @@ export class IssueModel extends EntityModel {
     return null
   }
 
-  // Links: raw page membership includes headless, history and resume twins.
+  // Links: raw page membership includes history and resume twins.
   get memberCount(): number {
     return this.host.relations.size('issue', this.id, 'pageSessions')
   }
@@ -1187,7 +1224,7 @@ export class IssueModel extends EntityModel {
    * policy (`session.live`) holds every live one, so the sessions in memory
    * (`ready`) answer it without holding the issue's history (POD-7580). */
   @lazy get missionWorking(): boolean {
-    for (const session of this.missionSessions.ready) if (session.workingFact) return true
+    for (const session of this.sessions.ready) if (session.workingFact) return true
     return false
   }
 
@@ -1199,7 +1236,7 @@ export class IssueModel extends EntityModel {
     return missionTaskBucket(
       this,
       this.host.relations.size('issue', this.id, 'bornSessions') > 0 ||
-        this.host.relations.size('issue', this.id, 'missionSessions') > 0,
+        this.host.relations.size('issue', this.id, 'sessions') > 0,
       this.missionWorking,
     )
   }
@@ -1465,14 +1502,20 @@ export class SessionModel extends EntityModel {
   @lazy get turnStartedAt(): string | undefined {
     return this.agentState?.turnStartedAt
   }
-  /** The Stop asked for most recently on this session, as its effect record (POD-6397). */
+  /**
+   * The Stop asked for most recently on this session: its `session.interrupt` command's record
+   * (POD-6397, POD-8016), whose words are the shared declaration's (`statusText`).
+   */
   @lazy get interrupt(): EffectModel | undefined {
-    let latest: EffectModel | undefined
-    for (const effect of this.effects.ready) {
-      if (effect.kind !== SESSION_INTERRUPT_KIND) continue
-      if (latest === undefined || effect.createdAt > latest.createdAt) latest = effect
-    }
-    return latest
+    return this.commandStatus(SESSION_INTERRUPT_KIND)
+  }
+  /** The machine commands about this session a person sees, newest first (POD-8015). */
+  @lazy({ equals: compareShallow }) get commandStatuses(): readonly EffectModel[] {
+    return commandStripRecordsOf(this.effects.ready)
+  }
+  /** The newest record of one machine command kind about this session. */
+  commandStatus(kind: string): EffectModel | undefined {
+    return commandRecordsOf(this.effects.ready).find((record) => record.kind === kind)
   }
   /** A Stop is on its way: waiting to start, or waiting for its turn to end. */
   @lazy get interrupting(): boolean {
@@ -1595,21 +1638,69 @@ export class SessionModel extends EntityModel {
   @lazy private get liveReadings(): LiveStore | undefined {
     return this.host.spawnPlaceholders()?.has(this.id) ? undefined : this.host.live
   }
+  /**
+   * This session's activity reading (POD-8049): its entry of the activity feed, which reading
+   * holds the feed (one subscription for every running session); else the per-session
+   * `session.activity` reading when something else watches it (read without adding demand). A
+   * known one wins over an unknown one. Undefined while nothing has arrived.
+   */
+  @lazy get activityReading(): Reading<SessionFeedActivity> | undefined {
+    const live = this.liveReadings
+    if (!live) return undefined
+    const feed = live.sessionActivityOf(this.id)
+    if (feed?.known) return feed
+    const topic: Reading<SessionFeedActivity> | undefined = live
+      .readingsOf('session.activity')
+      .get(this.id)
+    if (topic?.known) return topic
+    return feed ?? topic
+  }
+  /**
+   * When this session was last active (epoch ms): the newer of the record's `lastActiveAt` and
+   * the activity reading's time, live or last known, so it never goes back because a reading
+   * went unknown. A newer live value replaces an older last one, so it may step back once, never
+   * below the record's time. Null when neither parses.
+   */
+  @lazy get activityTimeMs(): number | null {
+    const times = [this.lastActiveAt, lastValue(this.activityReading)?.activityAt]
+      .map((stamp) => Date.parse(stamp ?? ''))
+      .filter(Number.isFinite)
+    return times.length > 0 ? Math.max(...times) : null
+  }
+  /**
+   * {@link activityTimeMs} as ISO 8601 (POD-8048): what every list order, "most recent" pick and
+   * shown age reads (`sessionActivityAt`). The record's own string while it is the newer, so a
+   * reading at or behind it changes nothing; else the reading's time, written as `toISOString`
+   * so it compares as a string with every other session's. `''` when neither parses. The record's
+   * time alone (`lastActiveAt`, {@link activityMs}) stays what unread, markRead and retention read.
+   */
+  @lazy get activityAt(): string {
+    const ms = this.activityTimeMs
+    const record = this.lastActiveAt ?? ''
+    if (ms === null) return record
+    return Date.parse(record) === ms ? record : new Date(ms).toISOString()
+  }
   /** Writing to its terminal now. Only a running session is asked: a stopped
-   *  one is not busy, so a list of finished sessions holds no topic. */
+   *  one is not busy. Busy only from a KNOWN activity reading (POD-8049: the
+   *  feed's entry, else a watched `session.activity`): while the machine is
+   *  offline the last value is last known, and busy is undefined. A list of
+   *  running sessions holds the one feed, no per-session topic. */
   @lazy get busy(): boolean | undefined {
     const status = this.status
     if (status !== 'live' && status !== 'starting') return false
-    const reading = this.liveReadings?.sessionConditionOf(this.id)
+    const reading = this.activityReading
     return reading?.known ? reading.value.busy : undefined
   }
-  /** The last human input into the session (ISO 8601). */
+  /** The last input into the session (ISO 8601), live or last known. */
   @lazy get lastInputAt(): string | undefined {
-    return lastValue(this.liveReadings?.sessionConditionOf(this.id))?.lastInputAt
+    return (
+      lastValue(this.liveReadings?.recordReading('session.activity', this.id))?.lastInputAt ??
+      undefined
+    )
   }
-  /** Compatibility only: normalized context wins, including explicit clears
-   * and over-capacity percentages that the old wire cannot represent. */
+  /** A known rich reading wins; the coarse saved reading is historical display only. */
   @lazy get contextUsagePercent(): number | undefined {
+    if (this.contextUsingSaved) return this.savedContextUse?.percent
     return this.context === undefined
       ? lastValue(this.contextReading)?.contextUsagePercent
       : contextUsagePercentOf(this.context)
@@ -1624,6 +1715,38 @@ export class SessionModel extends EntityModel {
   @lazy private get contextReading(): Reading<SessionCondition> | undefined {
     return this.contextRecordState === 'here'
       ? this.liveReadings?.sessionConditionOf(this.id)
+      : undefined
+  }
+  @lazy private get contextUseReading() {
+    return this.contextRecordState === 'here'
+      ? this.liveReadings?.recordReading('session.contextUse', this.id)
+      : undefined
+  }
+  @lazy private get savedContextUse() {
+    return lastValue(this.contextUseReading)
+  }
+  @lazy private get contextUsingSaved(): boolean {
+    const condition = this.contextReading
+    const percent =
+      condition?.known && !this.contextSessionUnavailable
+        ? condition.value.context?.status === 'available' ||
+          condition.value.context?.status === 'stale'
+          ? condition.value.context.occupancy.percent?.value
+          : condition.value.contextUsagePercent
+        : undefined
+    return percent === undefined && this.savedContextUse !== undefined
+  }
+  /** The saved source's observation time, used only to label historical output. */
+  @lazy get contextLastAt(): number | undefined {
+    if (!this.contextUsingSaved) return undefined
+    // The observation time, never when this client app received it (POD-8047).
+    return lastObservedAt(this.contextUseReading)
+  }
+  @lazy get contextMeasuredAt(): string | undefined {
+    if (this.contextUsingSaved) return this.savedContextUse?.measuredAt
+    const context = this.context
+    return context?.status === 'available' || context?.status === 'stale'
+      ? context.sample.at
       : undefined
   }
   /** Original observation, including identity, model, accuracy and event time.
@@ -1662,13 +1785,15 @@ export class SessionModel extends EntityModel {
       ? 'unsupported'
       : 'supported'
   }
-  @lazy get contextProvenance(): 'normalized' | 'legacy-percent' | undefined {
+  @lazy get contextProvenance(): 'normalized' | 'legacy-percent' | 'saved-measurement' | undefined {
+    if (this.contextUsingSaved) return 'saved-measurement'
     if (this.context !== undefined) return 'normalized'
     return lastValue(this.contextReading)?.contextUsagePercent !== undefined
       ? 'legacy-percent'
       : undefined
   }
   @lazy get contextOccupancy(): ContextOccupancy | undefined {
+    if (this.contextUsingSaved) return undefined
     const context = this.context
     return context?.status === 'available' || context?.status === 'stale'
       ? context.occupancy
@@ -1677,6 +1802,7 @@ export class SessionModel extends EntityModel {
   /** Untruncated adapter percentage. Legacy peers supply only a percentage,
    * with no sample identity, token counts, capacity or rich detail. */
   @lazy get contextPercent(): number | undefined {
+    if (this.contextUsingSaved) return this.savedContextUse?.percent
     return this.context === undefined
       ? lastValue(this.contextReading)?.contextUsagePercent
       : this.contextOccupancy?.percent?.value
@@ -1689,6 +1815,7 @@ export class SessionModel extends EntityModel {
     return this.contextOccupancy?.remainingTokens?.value
   }
   @lazy get contextCapacity(): ContextCapacity | undefined {
+    if (this.contextUsingSaved) return undefined
     const context = this.context
     return context?.status === 'unsupported' ? undefined : context?.effectiveCapacity
   }
@@ -1696,6 +1823,7 @@ export class SessionModel extends EntityModel {
     return this.contextCapacity?.basis
   }
   @lazy get contextObservedModel(): ContextModelIdentity | undefined {
+    if (this.contextUsingSaved) return undefined
     const context = this.context
     return context?.status === 'unsupported' ? undefined : context?.model
   }
@@ -1714,6 +1842,7 @@ export class SessionModel extends EntityModel {
     if (this.contextRecordState === 'loading') return 'unknown'
     if (this.contextRecordState === 'gone' || isGone(this.contextImplementation))
       return 'unavailable'
+    if (this.contextUsingSaved) return 'stale'
     const context = this.context
     if (this.contextOccupancy !== undefined || this.contextProvenance === 'legacy-percent')
       return context?.status === 'stale' || !this.contextCurrent ? 'stale' : 'available'
@@ -1730,6 +1859,8 @@ export class SessionModel extends EntityModel {
       return { code: 'session-gone', message: 'This session is no longer available' }
     if (isGone(this.contextImplementation))
       return { code: 'machine-gone', message: 'This session’s machine is no longer available' }
+    if (this.contextUsingSaved)
+      return { code: 'last-known', message: 'Last context measurement made by the machine' }
     const context = this.context
     if (context && context.status !== 'available') return context.reason
     if (this.contextState === 'stale')
@@ -1838,7 +1969,7 @@ export class SessionModel extends EntityModel {
 
   @lazy
   get rosterEligible(): boolean {
-    return this.exists && !this.headless && this.agentKind !== 'shell'
+    return this.exists && this.agentKind !== 'shell'
   }
 
   @lazy get workingFact(): boolean {
@@ -1987,7 +2118,10 @@ export class SessionModel extends EntityModel {
   get computingDeadline(): number | undefined {
     if (this.reconnecting) return undefined
     const row = this.declaredRow
-    return computingDeadlineOf(row === LOADING ? undefined : (row as SessionView | undefined))
+    return computingDeadlineOf(
+      row === LOADING ? undefined : (row as SessionView | undefined),
+      lastValue(this.activityReading)?.activityAt,
+    )
   }
 
   @lazy
@@ -1995,10 +2129,10 @@ export class SessionModel extends EntityModel {
     return this.computingDeadline !== undefined && !this.host.inputs.passed(this.computingDeadline)
   }
 
-  /** Formal task progress counts confirmed non-shell, non-headless agents. */
+  /** Formal task progress counts confirmed non-shell agents. */
   @lazy
   get confirmedWorking(): boolean {
-    return !this.headless && this.agentKind !== 'shell' && this.computingFresh
+    return this.agentKind !== 'shell' && this.computingFresh
   }
 
   // History: one scalar per question, shared by navigation and every mission.
@@ -2056,7 +2190,9 @@ export class SessionModel extends EntityModel {
     )
   }
 
-  // Activity: the same timestamp answers activityMs and raw member history.
+  // Activity: the RECORD's time (`lastActiveAt`), epoch ms: what unread, the read cursor's
+  // cover and retention compare (POD-8048). An order or a "most recent" pick reads
+  // `activityTimeMs` / `activityAt` instead, which a running session's reading moves.
   @lazy
   get activityMs(): number | null {
     return activityMsOf({ lastActiveAt: this.lastActivity } as SliceSession)
@@ -2136,6 +2272,84 @@ export class EffectModel extends EntityModel {
     return this.status === 'failed' || this.status === 'expired' || this.status === 'unknown'
   }
 
+  // A machine command's status (POD-8015)
+  /** A machine command handed to a machine, whose status a person sees: not run by the server. */
+  @lazy get isCommand(): boolean {
+    // Its kind declares a command status. A person's ask paints at once from the queued
+    // create, before the server named the machine (`machineId` arrives with its record).
+    return this.machineId !== undefined || commandStatusOf(this.kind) !== undefined
+  }
+  /** What the command's kind declares for a person: its title, texts and cancel rule. */
+  @lazy get commandView(): AnyCommandStatus | undefined {
+    return this.isCommand ? commandStatusOf(this.kind) : undefined
+  }
+  /** The command's machine, once its record is here. */
+  @lazy private get commandMachine(): ModelOf['machine'] | undefined {
+    const machine = this.machine
+    return machine === null || machine === LOADING ? undefined : machine
+  }
+  /** The command's machine name, when its record is available. */
+  @lazy get commandMachineName(): string | undefined {
+    return this.commandMachine?.name
+  }
+  /** An ended command can be put away, as on the web app. */
+  @lazy get canDismiss(): boolean {
+    return !this.inFlight
+  }
+  /** Whether the command's machine is online now; `undefined` while that is not known. */
+  @lazy private get machineOnline(): boolean | undefined {
+    const machine = this.commandMachine
+    return machine?.onlineKnown === true ? machine.online : undefined
+  }
+  /**
+   * What a command not yet started waits for: its machine, which is offline, or its turn in
+   * the machine's queue. `undefined` once it has started or ended, or while the machine's state
+   * is not known.
+   */
+  @lazy get waitingFor(): 'machine' | 'queue' | undefined {
+    if (!this.isCommand || this.status !== 'pending') return undefined
+    const online = this.machineOnline
+    return online === undefined ? undefined : online ? 'queue' : 'machine'
+  }
+  /** A cancel was asked for and the command has not ended yet. */
+  @lazy get cancelling(): boolean {
+    return this.cancelRequested && this.inFlight
+  }
+  /**
+   * Whether a person may cancel the command now, by its kind's cancel rule. Under `abandon`
+   * (POD-8060) a started command may be given up while its machine is offline ("Stop waiting");
+   * the server refuses it while the machine is online and decides for one it has handed over.
+   */
+  @lazy get canCancel(): boolean {
+    const rule = this.commandView?.cancel
+    if (rule === undefined || rule === 'never' || !this.inFlight || this.cancelRequested) {
+      return false
+    }
+    if (rule === 'abandon') return this.status === 'pending' || this.machineOnline === false
+    return rule === 'any-time' || this.status === 'pending'
+  }
+  /** The cancel's words: "Stop waiting" for a started command its machine may still finish. */
+  @lazy get cancelLabel(): 'Cancel' | 'Stop waiting' {
+    return this.commandView?.cancel === 'abandon' && this.status === 'running'
+      ? 'Stop waiting'
+      : 'Cancel'
+  }
+  /** The command's status in words: a title, one line, its tone, and any detail. */
+  @lazy({ equals: compareStructural }) get statusText(): CommandStatusText | undefined {
+    if (!this.isCommand) return undefined
+    return commandStatusText(this.commandView, {
+      kind: this.kind,
+      status: this.status,
+      stage: this.stage,
+      error: this.error,
+      result: this.result,
+      cancelRequested: this.cancelRequested,
+      deadline: this.effect?.deadline,
+      machineOnline: this.machineOnline,
+      machineName: this.commandMachine?.name,
+    })
+  }
+
   // A human gate (POD-6674)
   /** An agent's request for a management operation, which waits for its person. */
   @lazy get isApproval(): boolean {
@@ -2162,6 +2376,26 @@ export class EffectModel extends EntityModel {
       issueId: typeof input.issueId === 'string' ? input.issueId : null,
     }
   }
+}
+
+/**
+ * The machine command records among an owner's effects, newest first (POD-8015). Commands
+ * awaiting an answer need ended records too; strip visibility is a separate shared rule.
+ */
+export function commandRecordsOf(effects: Iterable<EffectModel>): EffectModel[] {
+  return [...effects]
+    .filter((effect) => effect.isCommand)
+    .sort((a, b) => (a.createdAt < b.createdAt ? 1 : a.createdAt > b.createdAt ? -1 : 0))
+}
+
+/** Issue and session strips show the newest per kind; success hides itself and older trouble. */
+export function commandStripRecordsOf(effects: Iterable<EffectModel>): EffectModel[] {
+  const seen = new Set<string>()
+  return commandRecordsOf(effects).filter((record) => {
+    if (seen.has(record.kind)) return false
+    seen.add(record.kind)
+    return record.status !== 'succeeded'
+  })
 }
 
 /** What an approval record asks for (`ApprovalEffectInput`, read structurally). */

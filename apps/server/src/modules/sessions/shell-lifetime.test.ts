@@ -15,7 +15,7 @@ import type { ServerMessage } from '@podium/protocol'
 import type { ControlMessage } from '@podium/protocol/daemon'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { ClientConn } from '../../gateway/client-registry'
-import { SessionRegistry } from '../../relay'
+import { SessionRegistry } from '../../live/relay'
 import { SELF_HOSTED_WORKSPACE_ID } from '../../self-hosted-workspace'
 import { testClientPrincipal } from '../../test-support/client-principal'
 import { attachHostDaemon } from '../../test-support/host-daemon'
@@ -51,29 +51,11 @@ async function makeRegistry(): Promise<{ reg: SessionRegistry; daemon: ControlMe
     reg.sessionStore.hostMachine!.id,
     'git@github.com:example/r.git',
   )
-  const rpc = (
-    reg.modules.sessions as unknown as {
-      rpc: {
-        runtimeLifecycle: (
-          input: { sessionId: string; verb: 'stop' | 'hibernate' | 'kill' },
-          machineId: string,
-        ) => Promise<{ sessionId: string; result: { ok: true; retirement?: 'confirmed' } }>
-      }
-    }
-  ).rpc
-  rpc.runtimeLifecycle = async (input) => {
-    daemon.push({
-      type: 'runtimeLifecycleRequest',
-      requestId: 'fixture',
-      ...input,
-    } as ControlMessage)
-    return { sessionId: input.sessionId, result: { ok: true, retirement: 'confirmed' } }
-  }
   return { reg, daemon }
 }
 
 function lifecycleOf(reg: SessionRegistry): SessionLifecycle {
-  return reg.modules.sessions as unknown as SessionLifecycle
+  return reg.live.sessions as unknown as SessionLifecycle
 }
 
 function liveSession(reg: SessionRegistry, sessionId: SessionId): Session {
@@ -112,25 +94,27 @@ async function typeInto(reg: SessionRegistry, sessionId: SessionId, clientId: st
 }
 
 async function liveIds(reg: SessionRegistry): Promise<SessionId[]> {
-  return (await reg.modules.sessions.listSessions(undefined, 'rpc')).map((s) => s.sessionId)
+  return (await reg.live.sessions.listSessions(undefined, 'rpc')).map((s) => s.sessionId)
 }
 
 describe('releaseShellTab (tab-release trigger)', () => {
   it('kills an untouched shell: the row is tombstoned, not parked', async () => {
     const { reg } = await makeRegistry()
-    const { sessionId } = await reg.modules.sessions.createSession({
+    const { sessionId } = await reg.live.sessions.createSession({
       agentKind: 'shell',
       cwd: '/proj',
     })
 
     await lifecycleOf(reg).releaseShellTab(sessionId, 'c-reporter')
 
-    expect(await liveIds(reg)).not.toContain(sessionId)
+    expect((await reg.sessionStore.sessions.getSession(sessionId))?.deletedAt).toBeTruthy()
+    // The resident copy goes once the follower read the tombstone (POD-8066).
+    await vi.waitFor(async () => expect(await liveIds(reg)).not.toContain(sessionId))
   })
 
   it('keeps a touched shell live, with its scrollback intact', async () => {
     const { reg } = await makeRegistry()
-    const { sessionId } = await reg.modules.sessions.createSession({
+    const { sessionId } = await reg.live.sessions.createSession({
       agentKind: 'shell',
       cwd: '/proj',
     })
@@ -144,7 +128,7 @@ describe('releaseShellTab (tab-release trigger)', () => {
 
   it('keeps an untouched shell another client still holds: no cross-client kill', async () => {
     const { reg } = await makeRegistry()
-    const { sessionId } = await reg.modules.sessions.createSession({
+    const { sessionId } = await reg.live.sessions.createSession({
       agentKind: 'shell',
       cwd: '/proj',
     })
@@ -159,7 +143,7 @@ describe('releaseShellTab (tab-release trigger)', () => {
 
   it('ignores non-shell sessions and unknown ids', async () => {
     const { reg } = await makeRegistry()
-    const { sessionId } = await reg.modules.sessions.createSession({
+    const { sessionId } = await reg.live.sessions.createSession({
       agentKind: 'claude-code',
       cwd: '/proj',
     })
@@ -174,24 +158,28 @@ describe('releaseShellTab (tab-release trigger)', () => {
 describe('stopSession shell upgrade (issue-close / worktree-free trigger)', () => {
   it('tombstones an untouched, unheld shell on a closed issue instead of parking it', async () => {
     const { reg } = await makeRegistry()
-    const issue = await reg.modules.issues.crud.create(
-      reg.modules.issues.reports.store.serverWriter,
+    const issue = await reg.services.issues.crud.create(
+      reg.services.issues.reports.store.serverWriter,
       {
         repoPath: '/r',
         title: 'Closed work',
         startNow: false,
       },
     )
-    await reg.modules.issues.crud.update(reg.modules.issues.reports.store.serverWriter, issue.id, {
-      stage: 'done',
-    })
-    const { sessionId } = await reg.modules.sessions.createSession({
+    await reg.services.issues.crud.update(
+      reg.services.issues.reports.store.serverWriter,
+      issue.id,
+      {
+        stage: 'done',
+      },
+    )
+    const { sessionId } = await reg.live.sessions.createSession({
       agentKind: 'shell',
       cwd: '/r',
       issueId: issue.id,
     })
 
-    const r = await reg.modules.issueSessionLifecycle.stopSession({ sessionId })
+    const r = await reg.live.issueSessionLifecycle.stopSession({ sessionId })
 
     expect(r.ok).toBe(true)
     expect(await liveIds(reg)).not.toContain(sessionId)
@@ -199,28 +187,32 @@ describe('stopSession shell upgrade (issue-close / worktree-free trigger)', () =
 
   it('still parks a touched shell on a closed issue', async () => {
     const { reg } = await makeRegistry()
-    const issue = await reg.modules.issues.crud.create(
-      reg.modules.issues.reports.store.serverWriter,
+    const issue = await reg.services.issues.crud.create(
+      reg.services.issues.reports.store.serverWriter,
       {
         repoPath: '/r',
         title: 'Closed work',
         startNow: false,
       },
     )
-    await reg.modules.issues.crud.update(reg.modules.issues.reports.store.serverWriter, issue.id, {
-      stage: 'done',
-    })
-    const { sessionId } = await reg.modules.sessions.createSession({
+    await reg.services.issues.crud.update(
+      reg.services.issues.reports.store.serverWriter,
+      issue.id,
+      {
+        stage: 'done',
+      },
+    )
+    const { sessionId } = await reg.live.sessions.createSession({
       agentKind: 'shell',
       cwd: '/r',
       issueId: issue.id,
     })
     await typeInto(reg, sessionId, 'c-typer')
 
-    const r = await reg.modules.issueSessionLifecycle.stopSession({ sessionId })
+    const r = await reg.live.issueSessionLifecycle.stopSession({ sessionId })
 
     expect(r.ok).toBe(true)
-    const meta = (await reg.modules.sessions.listSessions(undefined, 'rpc')).find(
+    const meta = (await reg.live.sessions.listSessions(undefined, 'rpc')).find(
       (s) => s.sessionId === sessionId,
     )
     expect(meta?.status).toBe('hibernated')
@@ -228,15 +220,15 @@ describe('stopSession shell upgrade (issue-close / worktree-free trigger)', () =
 
   it('still parks an untouched shell whose issue is open (owner not gone)', async () => {
     const { reg } = await makeRegistry()
-    const { sessionId } = await reg.modules.sessions.createSession({
+    const { sessionId } = await reg.live.sessions.createSession({
       agentKind: 'shell',
       cwd: '/proj',
     })
 
-    const r = await reg.modules.issueSessionLifecycle.stopSession({ sessionId })
+    const r = await reg.live.issueSessionLifecycle.stopSession({ sessionId })
 
     expect(r.ok).toBe(true)
-    const meta = (await reg.modules.sessions.listSessions(undefined, 'rpc')).find(
+    const meta = (await reg.live.sessions.listSessions(undefined, 'rpc')).find(
       (s) => s.sessionId === sessionId,
     )
     expect(meta?.status).toBe('hibernated')
@@ -269,7 +261,7 @@ describe('tabRelease client frame', () => {
 
   it('forwards an authorized release to the policy trigger', async () => {
     const { reg } = await makeRegistry()
-    const { sessionId } = await reg.modules.sessions.createSession({
+    const { sessionId } = await reg.live.sessions.createSession({
       agentKind: 'shell',
       cwd: '/proj',
     })
@@ -286,7 +278,7 @@ describe('tabRelease client frame', () => {
 
   it('stays silent for a session the caller cannot see', async () => {
     const { reg } = await makeRegistry()
-    const { sessionId } = await reg.modules.sessions.createSession({
+    const { sessionId } = await reg.live.sessions.createSession({
       agentKind: 'shell',
       cwd: '/proj',
     })

@@ -40,9 +40,11 @@ export class AutoContinueController {
   }
 
   /** Relay calls this on every agent-state transition. Arms on a retryable error,
-   *  stops (resetting backoff) the instant the agent is no longer in one. */
+   *  stops (resetting backoff) the instant the agent is no longer in one. The owner's
+   *  switch is a database read, so it is read only for a retryable error: every saved
+   *  agent-state report comes through here, in its machine's report turn (POD-8659). */
   async onStateChange(sessionId: SessionId, next: AgentRuntimeState): Promise<void> {
-    if ((await this.deps.isEnabled(sessionId)) && isRetryableErrored(next))
+    if (isRetryableErrored(next) && (await this.deps.isEnabled(sessionId)))
       await this.arm(sessionId)
     else this.stop(sessionId)
   }

@@ -12,7 +12,7 @@
 import { readdirSync, readFileSync, statSync } from 'node:fs'
 import { join, relative } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { SessionRegistry } from '../../relay'
+import { SessionRegistry } from '../../live/relay'
 import { attachHostDaemon } from '../../test-support/host-daemon'
 import { openTestStore } from '../../test-support/open-test-store'
 
@@ -22,8 +22,6 @@ const SERVER_SRC = join(import.meta.dirname, '..', '..')
 const ALLOWED = new Set([
   // The migration that rewrites stored values to `live`, and its bundled copy.
   'migrations/drizzle-manifest.generated.ts',
-  // The chat bridge's display word, derived from the machine's link.
-  'modules/messaging/session-attachment.ts',
   // A machine's link state as a placement refusal (fd65f289b0): the machine is reconnecting,
   // so work is not routed to it. Read from the link, never a session status.
   'modules/machines/service.ts',
@@ -52,7 +50,7 @@ describe('reconnecting is not stored', () => {
     try {
       await attachHostDaemon(registry)
       const host = registry.sessionStore.hostMachine!.id
-      const { sessionId } = await registry.modules.sessions.createSession({
+      const { sessionId } = await registry.live.sessions.createSession({
         agentKind: 'claude-code',
         cwd: '/p',
       })
@@ -65,7 +63,7 @@ describe('reconnecting is not stored', () => {
         geometry: { cols: 80, rows: 24 },
       }
       await registry.gateway.routeDaemonFrame(host, bind)
-      const session = registry.modules.sessions.sessions.get(sessionId)!
+      const session = registry.live.sessions.sessions.get(sessionId)!
 
       registry.gateway.detachDaemon(host)
       expect(session.status).toBe('live')

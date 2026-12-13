@@ -63,50 +63,68 @@ describe('OperationStore round-trip', () => {
 
   it('preserves unknown fields across two writes from snapshots without them', async () => {
     const s = store()
-    await s.insert({ ...op(), future: { value: ['keep', null] }, steps: [
-      { id: 'first', state: 'running', futureStep: 42, detail: 'clear me',
-        progress: { done: 0, total: 3, futureProgress: true } },
-    ] })
+    await s.insert({
+      ...op(),
+      future: { value: ['keep', null] },
+      steps: [
+        {
+          id: 'first',
+          state: 'running',
+          futureStep: 42,
+          detail: 'clear me',
+          progress: { done: 0, total: 3, futureProgress: true },
+        },
+      ],
+    })
     for (const done of [1, 2]) {
-      await s.update(op({ updatedAt: 1000 + done, steps: [
-        { id: 'first', state: 'running', progress: { done, total: 3 } },
-      ] }))
+      await s.update(
+        op({
+          updatedAt: 1000 + done,
+          steps: [{ id: 'first', state: 'running', progress: { done, total: 3 } }],
+        }),
+      )
       const payload = JSON.parse((await s.get('op_1'))!.payload)
       expect(payload.future).toEqual({ value: ['keep', null] })
-      expect(payload.steps[0]).toEqual({ id: 'first', state: 'running', futureStep: 42,
-        progress: { done, total: 3, futureProgress: true } })
+      expect(payload.steps[0]).toEqual({
+        id: 'first',
+        state: 'running',
+        futureStep: 42,
+        progress: { done, total: 3, futureProgress: true },
+      })
     }
   })
 
   it('matches nested unknown fields by id while removing known array members', async () => {
     const s = store()
-    await s.insert(op({ steps: [
-      { id: 'first', state: 'running', future: 'first' },
-      { id: 'second', state: 'pending', future: 'second' },
-    ] }))
+    await s.insert(
+      op({
+        steps: [
+          { id: 'first', state: 'running', future: 'first' },
+          { id: 'second', state: 'pending', future: 'second' },
+        ],
+      }),
+    )
     await s.update(op({ steps: [{ id: 'second', state: 'running' }] }))
     expect(JSON.parse((await s.get('op_1'))!.payload).steps).toEqual([
       { id: 'second', state: 'running', future: 'second' },
     ])
   })
 
-  it.each(['not JSON', '{ "id":"op_1", "kind":"test", "state":"future" }'])(
-    'updates columns without touching an unreadable payload: %s', async (payload) => {
-      const [s, db] = storeWithHandle()
-      await s.insert(op())
-      db.prepare('UPDATE operations SET payload = ? WHERE id = ?').run(payload, 'op_1')
-      await s.update(op({ state: 'done', finishedAt: 2000, updatedAt: 2000 }))
-      expect(await s.get('op_1')).toMatchObject({ payload, state: 'done', finishedAt: 2000 })
-    },
-  )
+  it.each([
+    'not JSON',
+    '{ "id":"op_1", "kind":"test", "state":"future" }',
+  ])('updates columns without touching an unreadable payload: %s', async (payload) => {
+    const [s, db] = storeWithHandle()
+    await s.insert(op())
+    db.prepare('UPDATE operations SET payload = ? WHERE id = ?').run(payload, 'op_1')
+    await s.update(op({ state: 'done', finishedAt: 2000, updatedAt: 2000 }))
+    expect(await s.get('op_1')).toMatchObject({ payload, state: 'done', finishedAt: 2000 })
+  })
 
   it('serializes competing payload additions without losing either', async () => {
     const s = store()
     await s.insert(op())
-    await Promise.all([
-      s.update({ ...op(), futureA: 'a' }),
-      s.update({ ...op(), futureB: 'b' }),
-    ])
+    await Promise.all([s.update({ ...op(), futureA: 'a' }), s.update({ ...op(), futureB: 'b' })])
     expect(JSON.parse((await s.get('op_1'))!.payload)).toMatchObject({ futureA: 'a', futureB: 'b' })
   })
 
@@ -116,12 +134,14 @@ describe('OperationStore round-trip', () => {
     const s = new OperationStore(queries)
     await s.insert({ ...op(), future: 'keep' })
     const before = await s.get('op_1')
-    await expect(queries.createOrJoinTransaction(async () => {
-      await s.update(op({ updatedAt: 2000 }))
-      expect(JSON.parse((await s.get('op_1'))!.payload).future).toBe('keep')
-      await s.update(op({ state: 'done', finishedAt: 3000 }))
-      throw new Error('rollback')
-    })).rejects.toThrow('rollback')
+    await expect(
+      queries.createOrJoinTransaction(async () => {
+        await s.update(op({ updatedAt: 2000 }))
+        expect(JSON.parse((await s.get('op_1'))!.payload).future).toBe('keep')
+        await s.update(op({ state: 'done', finishedAt: 3000 }))
+        throw new Error('rollback')
+      }),
+    ).rejects.toThrow('rollback')
     expect(await s.get('op_1')).toEqual(before)
   })
 
@@ -466,10 +486,14 @@ describe('durable update approvals', () => {
       await s.insert(approval('a', 'A', 1))
       await s.insert(approval('b', 'B', 2, 'running'))
       await s.sweepRetention('update', 0)
-      expect((await new OperationStore(selfHostedQueriesOver(db)).approvedTarget('dev'))?.version).toBe('B')
+      expect(
+        (await new OperationStore(selfHostedQueriesOver(db)).approvedTarget('dev'))?.version,
+      ).toBe('B')
       await s.update(approval('b', 'B', 2, 'canceled'))
       await s.sweepRetention('update', 0)
-      expect((await new OperationStore(selfHostedQueriesOver(db)).approvedTarget('dev'))?.version).toBe('A')
+      expect(
+        (await new OperationStore(selfHostedQueriesOver(db)).approvedTarget('dev'))?.version,
+      ).toBe('A')
       expect(await s.approvedTarget('edge')).toBeUndefined()
       await s.insert({ ...approval('system', 'C', 3), createdBy: 'system' })
       expect((await s.approvedTarget('dev'))?.version).toBe('A')
@@ -480,5 +504,40 @@ describe('durable update approvals', () => {
     } finally {
       db.close()
     }
+  })
+})
+
+/**
+ * THE CLEANUP RETRY IS A JOB (POD-8127, `cleanup.ts`): the store schedules it in the write that
+ * first marks a terminal row's cleanup pending, and its run answers `again` while one is left.
+ */
+describe('operations.cleanup', () => {
+  const pending = {
+    status: 'pending',
+    pending: [{ what: 'operation cleanup', retryable: true }],
+  }
+  const canceled = (updatedAt: number, cleanup: unknown) =>
+    op({ state: 'canceled', finishedAt: 2000, updatedAt, details: { cleanup } })
+
+  it('is scheduled once, by the write that first marks a terminal row cleanup-pending', async () => {
+    const db = openDatabase(':memory:')
+    runDrizzleMigrations(db, DRIZZLE_MIGRATIONS)
+    let scheduled = 0
+    const s = new OperationStore(selfHostedQueriesOver(db), async () => {
+      scheduled++
+    })
+    await s.insert(op())
+    // A live row's details say nothing yet: no job.
+    await s.update(op({ updatedAt: 1500, details: { cleanup: pending } }))
+    expect(scheduled).toBe(0)
+    await s.update(canceled(2000, pending))
+    expect(scheduled).toBe(1)
+    expect((await s.pendingCleanup()).map((row) => row.id)).toEqual(['op_1'])
+    // A retry that leaves it pending schedules nothing: the run answers its own `again`.
+    await s.update(canceled(2100, pending))
+    expect(scheduled).toBe(1)
+    await s.update(canceled(2200, { status: 'complete' }))
+    expect(scheduled).toBe(1)
+    expect(await s.pendingCleanup()).toEqual([])
   })
 })

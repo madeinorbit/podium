@@ -211,17 +211,18 @@ class Coordinator {
     process.env.PODIUM_STATE_DIR = stateDir
     try {
       const handle = await startServer({
+        apiAndMachineInOneProcessForTests: true,
         skipSyncWorkerForTests: true,
         port: 0,
       })
       servers.push(handle)
-      const existing = (await handle.registry.modules.machines.listMachines()) as unknown as {
+      const existing = (await handle.registry.live.machines.listMachines()) as unknown as {
         id: string
       }[]
       return new Coordinator(
         handle,
         `http://127.0.0.1:${handle.port}`,
-        new Set([handle.registry.modules.machines.hostMachine!.id, ...existing.map((r) => r.id)]),
+        new Set([handle.registry.live.machines.hostMachine!.id, ...existing.map((r) => r.id)]),
       )
     } finally {
       if (previous === undefined) delete process.env.PODIUM_STATE_DIR
@@ -230,12 +231,12 @@ class Coordinator {
   }
 
   get machines() {
-    return this.handle.registry.modules.machines
+    return this.handle.registry.live.machines
   }
 
   async pairCode(): Promise<string> {
     const ownerUserId = await firstAdminMemberId(this.handle.registry.sessionStore)
-    return this.machines.mintPairingCode({
+    return await this.machines.mintPairingCode({
       ownerUserId,
       ownerAuthzGeneration: await this.machines.ownerAuthzGeneration(ownerUserId),
     })

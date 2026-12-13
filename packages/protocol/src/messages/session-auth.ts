@@ -2,7 +2,7 @@
  * WHAT THE HARNESS SAYS IT AUTHENTICATED WITH (credential management §9
  * "Launching", epic plan Task 10).
  *
- * Daemon → server, once after a harness process for a session started: the
+ * A saved value report, once after a harness process for a session started: the
  * harness's own answer to "which login are you on", read with the session's
  * exact environment. The server records it on the session (`effectiveAuth`)
  * and compares it with the credential the session was given.
@@ -16,8 +16,7 @@
 import { EffectiveAuthMethod, SessionIdField } from '@podium/model'
 import { z } from 'zod'
 
-export const SessionAuthMessage = z.object({
-  type: z.literal('sessionAuth'),
+export const SessionAuthReport = z.object({
   sessionId: SessionIdField,
   method: EffectiveAuthMethod,
   /** Where the harness says it took the credential from (an env variable's
@@ -33,4 +32,4 @@ export const SessionAuthMessage = z.object({
     })
     .optional(),
 })
-export type SessionAuthMessage = z.infer<typeof SessionAuthMessage>
+export type SessionAuthReport = z.infer<typeof SessionAuthReport>

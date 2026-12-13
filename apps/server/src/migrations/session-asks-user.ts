@@ -4,7 +4,9 @@
  * The shipping SQLite schema is frozen in 20261117220206_session-asks-user, its
  * workspace rebuild, 20261118101338_workspace-keys, and the agent-state rewrite
  * 20261202022625_session-asks-user-row-only (POD-7682: the session row holds the one agent state the
- * daemon reported, so no checkpoint overrides it). This declaration renders that
+ * daemon reported, so no checkpoint overrides it), and the saved-readings migration (POD-8050: an
+ * offer is hidden by `offers.input_seen_at`, not by the session's last input, which left the
+ * session row). This declaration renders that
  * complete view and trigger set; the census compares it with the installed schema.
  * Postgres uses the same inputs and expression in captureWrite, without triggers.
  */
@@ -16,14 +18,14 @@ export const ASKING_INPUTS = [
     table: 'sessions',
     trigger: 'sessions',
     sessionKey: 'id',
-    columns: ['agent_state_json', 'last_input_at', 'archived', 'deleted_at'],
+    columns: ['agent_state_json', 'archived', 'deleted_at'],
     delete: false,
   },
   {
     table: 'offers',
     trigger: 'offers',
     sessionKey: 'session_id',
-    columns: ['session_id', 'created_at'],
+    columns: ['session_id', 'created_at', 'input_seen_at'],
     delete: true,
   },
 ] as const
@@ -81,7 +83,7 @@ export function askingSelect(
       SELECT ${row('workspace_id')}, ${row('id')} AS session_id, ${row('deleted_at')}, ${row('archived')},
         EXISTS (SELECT 1 FROM ${relation('offers')} AS o
           WHERE ${same('o')} AND o.created_at <> ${d.timestampFloor}
-            AND (${row('last_input_at')} IS NULL OR NOT (${row('last_input_at')} > o.created_at))) AS offered,
+            AND o.input_seen_at IS NULL) AS offered,
         ${d.jsonObject(row('agent_state_json'))} AS agent_state
       FROM `)}${from}${sql.raw(d.name === 'pg' ? ') AS __asks_state' : ')')}`
 }

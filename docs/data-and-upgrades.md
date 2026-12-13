@@ -11,7 +11,7 @@ Podium keeps all of its state in one directory: **`~/.podium`** by default, or
 | Path | What it is |
 |---|---|
 | `podium.db` | The SQLite database (WAL mode — `podium.db-wal` / `podium.db-shm` sidecars appear alongside it). Sessions, repos, issues, conversations, machines, settings — all server state. |
-| `wake-up/`, `sync/` | Owner-only (0700) folders of local sockets beside the database: `wake-up/podium.db.sock` wakes the server's processes after a commit, `sync/podium.db.sock` is the private socket of the server's Sync child, which the server relays `/feed` to (see [configuration](configuration.md#the-sync-child-of-a-self-hosted-server-pod-7767)). Recreated at every start; nothing to back up. |
+| `wake-up/`, `sync/`, `machine/` | Owner-only (0700) folders of local sockets beside the database: `wake-up/podium.db.sock` wakes the server's processes after a commit, `sync/podium.db.sock` is the private socket of the server's Sync child, which the server relays `/feed` to (see [configuration](configuration.md#the-sync-child-of-a-self-hosted-server-pod-7767)), and `machine/podium.db.sock` its machine child's, which it relays the live sockets to (see [configuration](configuration.md#the-machine-child-of-a-self-hosted-server-pod-8168)). Recreated at every start; nothing to back up. |
 | `config.json` | Install config: deployment mode (`all-in-one` / `daemon` / `client` / `server`), port, server URL, update channel, persistence choice, upstream hub sync. |
 | `run/` | The run registry — one pidfile per role (`server.pid`, `daemon.pid`, …) recording pid, port, launch mode, and start time, so `podium status` / `podium stop` can find and manage running components. |
 | `logs/` | stdout/stderr of components launched in detached mode. |
@@ -34,8 +34,9 @@ below, which is kept outside it on purpose.
 
 ### The vault key
 
-The API keys, tokens and other secrets Podium stores (provider keys, the Linear key,
-the Telegram bot token) are encrypted in `podium.db`. The key that opens them is
+The API keys, tokens and other secrets Podium stores (provider keys and the Linear key) are encrypted in `podium.db`, and so are the server's own secrets: the
+installation's identity key, the key that signs this server's daemon updates, the sign-in
+signing secret, the key of session tool tokens and the key of secret fingerprints. The key that opens them is
 **not** in the state directory. It is a file:
 
 `$PODIUM_VAULT_KEY_FILE`, else `$XDG_CONFIG_HOME/podium/vault-<instance>.key`, else
@@ -59,14 +60,17 @@ What this does not reach:
   copies of the state directory you made yourself and any machine backups. Podium cannot
   clean them.
 - **Restoring one of Podium's snapshots with the previous version means adding the keys
-  again** (provider keys, the Linear key and the Telegram bot token): the snapshots no
+  again** (provider keys, the Linear key): the snapshots no
   longer hold them, and the previous version cannot read the vault.
 - **If an old backup cannot be trusted** (lost, shared, kept somewhere others can read),
   replace the key at its provider: revoke it there, create a new one, and add the new
   one to Podium. Deleting the backup does not undo a copy someone already has.
 
-**Back the key file up separately from the state directory.** A backup that holds
-both is as sensitive as the keys themselves.
+**Back the key file up separately from the state directory, and every time you back up
+the database.** A backup that holds both is as sensitive as the keys themselves. A
+database backup without its key file cannot be used on its own: losing the key file
+loses the installation's identity and its update signing key, not only the stored
+credentials.
 
 **Moving the server.** Podium's own server transfer moves the key for you. It
 copies the database to the new machine, then hands the vault's key over in the
@@ -89,13 +93,18 @@ copy of the key file. A database that arrives without its key file starts locked
 as described next.
 
 If the server starts without its key (a database restored on another machine, a
-lost file), it still starts. `podium vault status` shows the vault as **locked**
-and names the path where it expects the file. Stored credentials read "needs
-attention", the Linear and Telegram integrations act as not configured, and
-nothing new can be stored; no new key replaces the old one by itself. Put the
-file back and restart. If it is lost for good, `podium vault reset --confirm` (an
-admin only) deletes the stored secrets so that they can be added again; nothing
-else is lost.
+lost file), the start fails once the installation's identity key is sealed: the
+error names the key file it expected and tells you to restore it from your backup.
+No new key replaces the old one by itself. Put the file back and restart.
+
+A database whose server secrets are not sealed yet (the first start after the upgrade
+seals them in the background) still starts without the key: `podium vault status`
+shows the vault as **locked** and names the path where it expects the file. Stored
+credentials read "needs attention", the Linear integration acts as not configured,
+and nothing new can be stored. `podium vault reset --confirm` (an admin only)
+deletes the workspace's stored secrets so that they can be added again; it cannot
+bring back the installation's identity key or its update signing key, and machines
+and clients that trust this installation would have to be joined again.
 
 ## What `podium update` does
 
@@ -459,7 +468,7 @@ to the installer.
    `--version` takes precedence and accepts an optional `v` prefix. This selects
    the installed version only: `--channel` still chooses future updates and
    defaults to `stable`.
-6. Add your provider keys, the Linear key and the Telegram bot token again: the
+6. Add your provider keys, the Linear key again: the
    snapshot no longer holds them. Attachments you had not sent yet in a message
    box must be attached again.
 

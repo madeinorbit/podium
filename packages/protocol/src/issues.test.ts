@@ -41,20 +41,14 @@ describe('issue protocol types', () => {
   // (old payloads/hubs may still send it); `commentCount` is the additive
   // replacement, also optional so pre-#175 payloads keep parsing (wire v1).
 
-  it('accepts the new write RepoOps', () => {
-    expect(RepoOp.parse('clone')).toBe('clone')
-    expect(RepoOp.parse('rebase')).toBe('rebase')
-    expect(RepoOp.parse('mergeFfOnly')).toBe('mergeFfOnly')
-    expect(RepoOp.parse('prCreate')).toBe('prCreate')
-  })
-
   it('accepts the cleanup RepoOps (issue #71)', () => {
     expect(RepoOp.parse('worktreeRemove')).toBe('worktreeRemove')
     expect(RepoOp.parse('branchDelete')).toBe('branchDelete')
     expect(RepoOp.parse('isMergedInto')).toBe('isMergedInto')
   })
 
-  it('accepts worktreeAddExisting for stop→resume', () => {
-    expect(RepoOp.parse('worktreeAddExisting')).toBe('worktreeAddExisting')
+  it('no longer carries the git actions, which are machine commands (POD-8067)', () => {
+    for (const op of ['rebase', 'mergeFfOnly', 'prCreate', 'worktreeAdd', 'worktreeAddExisting'])
+      expect(RepoOp.safeParse(op).success).toBe(false)
   })
 })

@@ -49,7 +49,7 @@ describe('the relay census', () => {
 
   it('every registration an arm names exists on the path it says', async () => {
     const o = await makeOracle()
-    const sync = o.reg.modules.syncWrite.registry
+    const sync = o.reg.services.syncWrite.registry
     const missing: string[] = []
     for (const [name, arm] of Object.entries(RELAY_ARMS)) {
       if (arm.kind === 'entry' && arm.registration !== '*') {
@@ -76,7 +76,7 @@ describe('the relay census', () => {
 describe('the routers the relay opens whole', () => {
   it('every issue write is a sync registration or an effect record', async () => {
     const o = await makeOracle()
-    const sync = o.reg.modules.syncWrite.registry
+    const sync = o.reg.services.syncWrite.registry
     const unregistered = Object.entries(issueRegistry.defs)
       .filter(([, def]) => def.kind === 'mutation')
       .map(([proc]) => proc)
@@ -95,7 +95,7 @@ describe('the routers the relay opens whole', () => {
 
   it('every workflow write on the relay is a sync registration', async () => {
     const o = await makeOracle()
-    const sync = o.reg.modules.syncWrite.registry
+    const sync = o.reg.services.syncWrite.registry
     const missing = Object.values(WORKFLOW_COMMANDS)
       .map(({ contract }) => contract)
       .filter((contract) => contract.exposure.includes('relay'))

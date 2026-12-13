@@ -32,9 +32,7 @@ const ACCOUNT_KEY = 'FAKE-sk-ant-snapshot-account-0101'
 const CLAUDE_TOKEN = 'FAKE-sk-ant-oat01-snapshot-token-0102'
 const API_KEY = 'FAKE-sk-openai-snapshot-workspace-0103'
 const LINEAR = 'FAKE-lin_api_snapshot_0104'
-const TELEGRAM = 'FAKE-123456:telegram-snapshot-0105'
 const BLOB_KEY = 'FAKE-sk-or-snapshot-blob-0106'
-const BLOB_TELEGRAM = 'FAKE-654321:telegram-snapshot-blob-0107'
 const LOGIN_FILE_BASE64 = Buffer.from(
   JSON.stringify({ tokens: { refresh_token: 'FAKE-refresh-snapshot-0108', pad: 'x'.repeat(400) } }),
 ).toString('base64')
@@ -83,7 +81,6 @@ function vaultEraSnapshot(path: string): void {
     const secret = db.prepare("INSERT INTO server_secrets VALUES (?, ?, '2026-01-01T00:00:00Z')")
     secret.run('apiKeys.openai', API_KEY)
     secret.run('integrations.linearApiKey', LINEAR)
-    secret.run('notifications.telegramBotToken', TELEGRAM)
     secret.run(
       `native-login-transfer:${randomUUID()}`,
       JSON.stringify({ kind: 'codex', contentBase64: LOGIN_FILE_BASE64 }),
@@ -105,7 +102,7 @@ function blobEraSnapshot(path: string): void {
     db.prepare("INSERT INTO meta VALUES ('settings', ?)").run(
       JSON.stringify({
         apiKeys: { anthropic: '', openai: '', openrouter: BLOB_KEY },
-        notifications: { telegramBotToken: BLOB_TELEGRAM, telegramChatId: '42' },
+        notifications: { ntfyTopic: 'topic' },
         theme: 'dark',
       }),
     )
@@ -117,9 +114,7 @@ const PLANTED = [
   CLAUDE_TOKEN,
   API_KEY,
   LINEAR,
-  TELEGRAM,
   BLOB_KEY,
-  BLOB_TELEGRAM,
   LOGIN_FILE_BASE64.slice(0, 48),
 ]
 
@@ -181,12 +176,12 @@ describe('scrubbing the old keys out of retained snapshots', () => {
       ),
     ).toEqual({
       apiKeys: { anthropic: '', openai: '', openrouter: '' },
-      notifications: { telegramBotToken: '', telegramChatId: '42' },
+      notifications: { ntfyTopic: 'topic' },
       theme: 'dark',
     })
   })
 
-  it('keeps a sealed Linear key and Telegram token', () => {
+  it('keeps a sealed Linear key', () => {
     const { dbPath } = place()
     const snapshot = `${dbPath}.backup-vdrizzle-41-2026-11-02T00-00-00-000Z`
     vaultEraSnapshot(snapshot)

@@ -23,7 +23,7 @@ function state(answer: SessionIdentifierResolution): FamilyState {
       ownsSession: async (id: SessionId) => owners[id] === 'u1',
       mayReadMachineFiles: async () => false,
     },
-    modules: {
+    services: {
       readToolkit: { resolveIdentifier: async () => answer },
     },
   } as unknown as FamilyState

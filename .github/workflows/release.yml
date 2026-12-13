@@ -85,7 +85,7 @@ jobs:
             echo "stable dispatches are build-only; publish a stable release by pushing its version tag" >&2
             exit 1
           fi
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       # zig links the Rust binaries (cargo-zigbuild).
       # rcodesign re-signs Darwin Mach-Os with
       # Bun's JIT entitlements — it does not add the signature (Bun already did).
@@ -94,7 +94,7 @@ jobs:
       # build time; scripts/parallel-gzip.ts falls back to gzip if it is missing).
       - name: Install release toolchain (attempt 1 of 3)
         id: mise_setup_0
-        uses: jdx/mise-action@v2
+        uses: jdx/mise-action@c37c93293d6b742fc901e1406b8f764f6fb19dac # v2
         continue-on-error: true
       - name: Wait before tool download attempt 2
         if: steps.mise_setup_0.outcome == 'failure'
@@ -103,7 +103,7 @@ jobs:
       - name: Install release toolchain (attempt 2 of 3, alternate bootstrap host)
         id: mise_setup_0_fallback
         if: steps.mise_setup_0.outcome == 'failure'
-        uses: jdx/mise-action@v2
+        uses: jdx/mise-action@c37c93293d6b742fc901e1406b8f764f6fb19dac # v2
         continue-on-error: true
         with:
           fetch_from_github: false
@@ -114,7 +114,7 @@ jobs:
       - name: Install release toolchain (attempt 3 of 3, alternate bootstrap host)
         id: mise_setup_0_final
         if: steps.mise_setup_0_fallback.outcome == 'failure'
-        uses: jdx/mise-action@v2
+        uses: jdx/mise-action@c37c93293d6b742fc901e1406b8f764f6fb19dac # v2
         with:
           fetch_from_github: false
       # The Rust host owns a newer Rust pin than podium-tunnel. Install from its
@@ -129,7 +129,7 @@ jobs:
       # back inside the checkout: locally the defaults are durable per-repository paths
       # outside it (POD-3162), which buy nothing on an ephemeral runner and cannot be named
       # by an actions/cache `path`.
-      - uses: actions/cache@v4
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: dist-bun/rust-host-cache
           key: rust-host-cross-${{ hashFiles('mise.toml', 'scripts/rust-host-cross.ts', 'packages/pty/vendor/podium-host/**') }}
@@ -142,7 +142,7 @@ jobs:
       # as the ci.yml typecheck lane, with its own task suffix so the two never evict
       # each other, and the same fall-back ladder: this SHA, then any build entry on
       # this ref, then any entry for this lockfile.
-      - uses: actions/cache@v4
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: /tmp/podium-cache/podium/turbo
           key: turbo-${{ runner.os }}-bun-${{ hashFiles('mise.toml') }}-${{ hashFiles('bun.lock') }}-${{ github.ref_name }}-build-${{ github.sha }}
@@ -197,7 +197,7 @@ jobs:
           bash scripts/prove-headless-assertions-can-fail.sh \
             dist-bun/release/podium-headless-darwin-arm64.tar.gz \
             dist-bun/release/podium-headless-linux-x64.tar.gz
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: headless-cross
           path: dist-bun/release/*
@@ -214,10 +214,10 @@ jobs:
       AWS_ACCESS_KEY_ID: ${{ secrets.PODIUM_RELEASE_R2_ACCESS_KEY_ID }}
       AWS_SECRET_ACCESS_KEY: ${{ secrets.PODIUM_RELEASE_R2_SECRET_ACCESS_KEY }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - name: Install Bun (attempt 1 of 3)
         id: mise_setup_1
-        uses: jdx/mise-action@v2
+        uses: jdx/mise-action@c37c93293d6b742fc901e1406b8f764f6fb19dac # v2
         continue-on-error: true
         with:
           install_args: bun
@@ -228,7 +228,7 @@ jobs:
       - name: Install Bun (attempt 2 of 3, alternate bootstrap host)
         id: mise_setup_1_fallback
         if: steps.mise_setup_1.outcome == 'failure'
-        uses: jdx/mise-action@v2
+        uses: jdx/mise-action@c37c93293d6b742fc901e1406b8f764f6fb19dac # v2
         continue-on-error: true
         with:
           fetch_from_github: false
@@ -240,7 +240,7 @@ jobs:
       - name: Install Bun (attempt 3 of 3, alternate bootstrap host)
         id: mise_setup_1_final
         if: steps.mise_setup_1_fallback.outcome == 'failure'
-        uses: jdx/mise-action@v2
+        uses: jdx/mise-action@c37c93293d6b742fc901e1406b8f764f6fb19dac # v2
         with:
           fetch_from_github: false
           install_args: bun
@@ -250,7 +250,7 @@ jobs:
       # toolchain. Edge never executes these setup steps or the proof.
       - name: Install release toolchain (attempt 1 of 3)
         id: mise_setup_2
-        uses: jdx/mise-action@v2
+        uses: jdx/mise-action@c37c93293d6b742fc901e1406b8f764f6fb19dac # v2
         continue-on-error: true
         if: env.PODIUM_RELEASE_CHANNEL == 'stable'
       - name: Wait before tool download attempt 2
@@ -260,7 +260,7 @@ jobs:
       - name: Install release toolchain (attempt 2 of 3, alternate bootstrap host)
         id: mise_setup_2_fallback
         if: steps.mise_setup_2.outcome == 'failure'
-        uses: jdx/mise-action@v2
+        uses: jdx/mise-action@c37c93293d6b742fc901e1406b8f764f6fb19dac # v2
         continue-on-error: true
         with:
           fetch_from_github: false
@@ -271,10 +271,10 @@ jobs:
       - name: Install release toolchain (attempt 3 of 3, alternate bootstrap host)
         id: mise_setup_2_final
         if: steps.mise_setup_2_fallback.outcome == 'failure'
-        uses: jdx/mise-action@v2
+        uses: jdx/mise-action@c37c93293d6b742fc901e1406b8f764f6fb19dac # v2
         with:
           fetch_from_github: false
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         if: env.PODIUM_RELEASE_CHANNEL == 'stable'
       # EVERY CHANNEL, not just stable (POD-4507). This step used to be the stable
       # proof's prerequisite and carried that `if:`. But the publish step below is
@@ -294,7 +294,7 @@ jobs:
         run: >-
           cargo build --release --locked
           --manifest-path scripts/stable-candidate-minisign/Cargo.toml
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: headless-cross
           path: dist-bun/release
@@ -349,7 +349,7 @@ jobs:
             bash scripts/docker-update-e2e.sh
       - name: Preserve stable bridge proof evidence
         if: always() && env.PODIUM_RELEASE_CHANNEL == 'stable' && env.PODIUM_STABLE_BRIDGE_PROOF == 'on'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: stable-bridge-proof
           path: ${{ runner.temp }}/stable-bridge-evidence
@@ -376,10 +376,10 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - name: Install Bun (attempt 1 of 3)
         id: mise_setup_3
-        uses: jdx/mise-action@v2
+        uses: jdx/mise-action@c37c93293d6b742fc901e1406b8f764f6fb19dac # v2
         continue-on-error: true
         with:
           install_args: bun
@@ -390,7 +390,7 @@ jobs:
       - name: Install Bun (attempt 2 of 3, alternate bootstrap host)
         id: mise_setup_3_fallback
         if: steps.mise_setup_3.outcome == 'failure'
-        uses: jdx/mise-action@v2
+        uses: jdx/mise-action@c37c93293d6b742fc901e1406b8f764f6fb19dac # v2
         continue-on-error: true
         with:
           fetch_from_github: false
@@ -402,7 +402,7 @@ jobs:
       - name: Install Bun (attempt 3 of 3, alternate bootstrap host)
         id: mise_setup_3_final
         if: steps.mise_setup_3_fallback.outcome == 'failure'
-        uses: jdx/mise-action@v2
+        uses: jdx/mise-action@c37c93293d6b742fc901e1406b8f764f6fb19dac # v2
         with:
           fetch_from_github: false
           install_args: bun
@@ -410,7 +410,7 @@ jobs:
       # Mach-O signature reader for the published Darwin binaries.
       - name: Install release toolchain (attempt 1 of 3)
         id: mise_setup_4
-        uses: jdx/mise-action@v2
+        uses: jdx/mise-action@c37c93293d6b742fc901e1406b8f764f6fb19dac # v2
         continue-on-error: true
       - name: Wait before tool download attempt 2
         if: steps.mise_setup_4.outcome == 'failure'
@@ -419,7 +419,7 @@ jobs:
       - name: Install release toolchain (attempt 2 of 3, alternate bootstrap host)
         id: mise_setup_4_fallback
         if: steps.mise_setup_4.outcome == 'failure'
-        uses: jdx/mise-action@v2
+        uses: jdx/mise-action@c37c93293d6b742fc901e1406b8f764f6fb19dac # v2
         continue-on-error: true
         with:
           fetch_from_github: false
@@ -430,7 +430,7 @@ jobs:
       - name: Install release toolchain (attempt 3 of 3, alternate bootstrap host)
         id: mise_setup_4_final
         if: steps.mise_setup_4_fallback.outcome == 'failure'
-        uses: jdx/mise-action@v2
+        uses: jdx/mise-action@c37c93293d6b742fc901e1406b8f764f6fb19dac # v2
         with:
           fetch_from_github: false
       - run: bun install --frozen-lockfile --ignore-scripts
@@ -460,11 +460,11 @@ jobs:
       BACKFILL_CHANNELS: ${{ inputs.mirror_backfill }}
       PODIUM_MIRROR_DESKTOP_VERIFIER: ${{ github.workspace }}/scripts/stable-candidate-minisign/target/release/podium-stable-candidate-minisign
     steps:
-      - uses: actions/checkout@v4
-      - uses: jdx/mise-action@v2
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: jdx/mise-action@c37c93293d6b742fc901e1406b8f764f6fb19dac # v2
         with:
           install_args: bun
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
       - run: bun install --frozen-lockfile --ignore-scripts
       - name: Prepare mirror publishing client
         run: bash scripts/setup-release-mirror.sh
@@ -476,7 +476,7 @@ jobs:
         run: bun --conditions=@podium/source scripts/verify-live-release-mirror.ts --report "$RUNNER_TEMP/release-mirror-backfill.json"
       - name: Retain mirror publication evidence
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: release-mirror-backfill
           path: ${{ runner.temp }}/release-mirror-backfill.json

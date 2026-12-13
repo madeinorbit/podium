@@ -1,4 +1,4 @@
-import { asUserId, type WorkspaceId } from '@podium/model'
+import { asUserId } from '@podium/model'
 import {
   CHANGE_LOG_OBSERVER,
   type GrantEdgeVisibilityPolicy,
@@ -9,8 +9,75 @@ import { FEED_RESCOPE_THRESHOLD } from '@podium/sync/bootstrap-worker'
 import { composedLedgerOf, registerComposedLedger } from './composed-ledger'
 import { edgeMovesAccess, type FeedVisibility } from './feed-visibility'
 import { makeConcertmasterFeedCapture } from './modules/concertmaster/records'
+import { withDeclaredPublication } from './modules/effects/declared-kinds'
 import { makeEffectFeedCapture } from './modules/effects/feed'
+import { effectPublication, SERVED_EFFECT_KINDS } from './modules/effects/published-input'
+import { EffectExecutorRegistry } from './modules/effects/registry'
 import { InteractionFeedPublisher } from './modules/interactions/feed'
+import { registerCommandStatusWriter } from './modules/machine-commands/command-status'
+// Machine command kinds whose ends any role may run (POD-8060): the background worker's expiry
+// deletes a save's file rows, so its kind is known wherever a store is composed. A clone's end
+// registers the repository in whichever process ended it (POD-8082).
+import './modules/files/write-command'
+// Uninstalling Podium from a machine (POD-8116): created by an api process, ended by the machine
+// process (or a machine's removal, a cancel, the worker's expiry), each of which runs its end.
+import './modules/fleet/uninstall-command'
+// The harness machine command kinds (POD-8074), in every role that composes a ledger: their
+// commands are created by an api process, ended by a machine process and expired by the
+// background worker.
+import './modules/machines/harness-commands'
+import './modules/repos/clone-command'
+import './modules/fleet/folder-commands'
+// An approved operation on a machine (POD-8076): its end settles the approval record wherever
+// the command ends, the background worker's expiry and an api process's withdrawal included.
+import './modules/approvals/machine-operations'
+import './modules/sessions/upload-command'
+import './modules/sessions/model-commands'
+// A look at another session's work folder (POD-8073): the request in an api process creates the
+// first leg; each leg's end, in whichever role ended it, creates the next one or ends the record.
+import './modules/sessions/workspace-peek'
+// Removing a copied login and a home, and clearing a person's browser sign-ins (POD-8075): a
+// removal is created by an api process or the background worker, and ended by whichever role
+// ended its command; the sign-ins summary is a machine query any api process passes on.
+import './modules/credentials/removal-commands'
+import './modules/desktop/sign-ins'
+// A desktop action (POD-8123): the live control kind `desktop.act`, acted from any role's process
+// and sent by the one that holds the machine's link.
+import './modules/desktop/live-control'
+// A sign-in on a machine and its home (POD-8117): started by an api process, its `home.ensure`
+// ended by the machine's report, a cancel or the worker's expiry, wherever that is.
+import './modules/credentials/sign-in-attempts'
+// A ChatGPT sign-in's listener on a machine (POD-8189): created with the attempt by an api
+// process, ended by the machine's report, a paste's cancel or the worker's expiry, wherever that is.
+import './modules/credentials/chatgpt-plan/listen-command'
+// An issue's worktree made for the sessions it has (POD-8068): created by whichever process
+// starts the issue, ended by the machine's report, a cancel or the worker's expiry.
+import './modules/issues/worktree-ensure-command'
+import './modules/issues/worktree-remove-command'
+// An issue's git actions as machine commands (POD-8067).
+import './modules/issues/issue-git-commands'
+// A session's run (POD-8068): created by any process that starts or wakes a session, its end
+// written wherever it ended.
+import './modules/sessions/run-command'
+// A person's Stop (POD-8395): its record ends when the worker expires an offline machine's
+// command, without loading a live session.
+import './modules/sessions/interrupt-command'
+// A queued message's delivery and withdraw (POD-8062): created by any role (the api queues, the
+// background worker retries), handed over and ended by the machine process.
+import './modules/sessions/deliver-command'
+// An answer to an agent's question applied by the session's driver (POD-8064): created with the
+// question's claim by any process that answers, ended wherever its end arrives.
+import './modules/interactions/answer-command'
+// A deleted session's end on its machine (POD-8066): created by whichever process deletes the
+// session (an api request, the machine's own report, a sign-in's end), ended wherever it ends.
+import './modules/sessions/session-remove-command'
+// Bringing an issue's branch to another machine (POD-8071): the first leg is created by the
+// process that starts the issue or ends the failed run; each leg's end, in whichever role ended
+// it (the worker's expiry included), creates the next one or finishes the start.
+import './modules/issues/branch-transfer'
+// Moving a session to another machine (POD-8072): the opening is a request; each leg's end, in
+// whichever role ended it (the worker's expiry included), moves the record and creates the next.
+import './modules/sessions/handoff/move'
 import { makeMachineRecordCompare, storeCheckoutReach } from './modules/machines/records'
 import { MessageFeedPublisher } from './modules/message-feed/feed'
 import { makeNoticeFeedCapture } from './modules/notices/records'
@@ -18,14 +85,15 @@ import { makePersonMemoryFeedCapture } from './modules/person-memory/records'
 import type { ReactionRegistry } from './modules/reactions/define'
 import { reactionScheduler } from './modules/reactions/schedule'
 import { serverReactions } from './modules/reactions/server-reactions'
-import { registerSessionInterruptSettler } from './modules/sessions/session-interrupt-settler'
 import { makeInstancePreferencesFeedCapture } from './modules/settings/instance-record'
 import { asSystemWrite, syncedWriteProvenance } from './plain-command-scope'
 import { composeReading, type LedgerCompositionOptions as ReadingOptions } from './read-composition'
 import type { SessionStore, StoreDatabase } from './store'
 import { changeLogCommit } from './store/change-log-commit'
 import { applyAfterCommit, spanOpen } from './store/executor/executor'
+import { resolveAboveDatabase } from './store/settings'
 import { installSessionSourceWrites } from './sync/session-source-writes'
+import { type Hosted, WorkspaceHost } from './workspace-host'
 import { WriteContexts } from './write-contexts'
 
 export { composedLedgerOf } from './composed-ledger'
@@ -130,12 +198,9 @@ export function composeLedger(
   // origin (`write-contexts.ts`).
   const writes = new WriteContexts(ledger, ledger.takeScopeMint())
   installStoreWriteHooks(store, writes, now)
-  // A Stop's record ends in the transaction that ended its command, in this process (POD-7675).
-  registerSessionInterruptSettler({
-    store,
-    writer: writes.system('effects.session-interrupt'),
-    now,
-  })
+  // A machine command's effect record is written and moved in the command's transaction, in
+  // this process (POD-8015).
+  registerCommandStatusWriter({ store, writer: writes.system('effects.command-status'), now })
   const composition: LedgerComposition = {
     store,
     records,
@@ -149,36 +214,87 @@ export function composeLedger(
   return composition
 }
 
-/** The workspaces' stores a job runner runs its jobs on, each with its ledger composition. */
-export interface RecordWritingStores {
-  /**
-   * `workspaceId`'s store, its change capture attached and its ledger composed (the one the
-   * process already has, else a new one): a job's write, and every handler it runs, writes
-   * records as a serving process does. The job runner's `workspaceStore`.
-   */
-  store(workspaceId: WorkspaceId): Promise<SessionStore>
-  /** Raise the access-move mark of every composition handed out (bounded), before the close. */
-  flush(): Promise<void>
+/**
+ * HOW THIS PROCESS WRITES ONE WORKSPACE'S RECORDS: its ledger composition, and the one effect
+ * executor registry of that workspace in this process. Only the machine process's live part
+ * registers executors on it (`live/effect-executors.ts`); every other process leaves it empty.
+ * An effect's input is published by the rule of the kinds the server serves
+ * (`effectPublication`), the same in every process, never by an executor (POD-8161).
+ */
+export interface WorkspaceLedger {
+  readonly ledger: LedgerComposition
+  readonly effectExecutors: EffectExecutorRegistry
 }
 
-/** {@link RecordWritingStores} over `database`, composing with `options` where none exists. */
-export function recordWritingStores(
-  database: Pick<StoreDatabase, 'workspace'>,
-  options: LedgerCompositionOptions,
-): RecordWritingStores {
-  const used = new Set<LedgerComposition>()
+/**
+ * Compose {@link WorkspaceLedger} for `store`, in place of any made before: a new executor
+ * registry and the ledger composition on it. Composition only, as {@link composeLedger}; the
+ * caller attaches the store's change capture first. The data composition calls it once per
+ * workspace (`workspace-composition.ts`); a registry built without one calls it for itself.
+ */
+export function composeWorkspaceLedger(
+  store: SessionStore,
+  options: { readonly now: () => number },
+): WorkspaceLedger {
   return {
-    store: async (workspaceId) => {
-      const store = await database.workspace(workspaceId)
-      // The Ledger drains the store's change capture (POD-6920); once per database.
-      await store.attachChangeLog()
-      used.add(ledgerFor(store, options))
-      return store
-    },
-    flush: async () => {
-      await Promise.all([...used].map(async (composition) => await composition.flush()))
-    },
+    // Every process publishes an effect's input by the same data (POD-8161).
+    ledger: composeLedger(store, {
+      effectExecutors: withDeclaredPublication(effectPublication(SERVED_EFFECT_KINDS)),
+      now: options.now,
+    }),
+    effectExecutors: new EffectExecutorRegistry(),
   }
+}
+
+/**
+ * A workspace's store as a job runner holds it (POD-8296): its change capture attached and its
+ * ledger composed, so a job's write, and every handler it runs, writes records as a serving
+ * process does. Its close raises the access-move mark and releases the store.
+ */
+export interface RecordWritingStore extends Hosted {
+  readonly store: SessionStore
+}
+
+/**
+ * THE STORES OF A PROCESS THAT RUNS JOBS AND HAS NO DATA HOST (the background worker): a
+ * workspace's store opens on its first job's hold and is released when the last hold ended and
+ * the host's idle time passed (`heldJobStores`), so the process keeps no store, no ledger
+ * composition and no change capture of a workspace whose jobs are done. Its `close` closes
+ * every one, before the database closes. A process with a data host holds its jobs' stores
+ * there instead. `host.idleDropMs`: the host's idle time (a test's 0 drops at once).
+ */
+export function recordWritingStores(
+  database: Pick<StoreDatabase, 'workspace' | 'releaseWorkspace'>,
+  options: LedgerCompositionOptions,
+  host: { readonly idleDropMs?: number } = {},
+): WorkspaceHost<RecordWritingStore> {
+  return new WorkspaceHost<RecordWritingStore>({
+    ...host,
+    compose: async (id) => {
+      const store = await database.workspace(id)
+      try {
+        // The Ledger drains the store's change capture (POD-6920); once per database.
+        await store.attachChangeLog()
+        const composition = ledgerFor(store, options)
+        return {
+          id,
+          store,
+          close: async () => {
+            try {
+              await composition.flush()
+            } finally {
+              await database.releaseWorkspace(id)
+            }
+          },
+        }
+      } catch (error) {
+        await database.releaseWorkspace(id)
+        throw error
+      }
+    },
+    // A job row names the workspace whose store scheduled it.
+    exists: async () => true,
+  })
 }
 
 /**
@@ -227,8 +343,8 @@ function installStoreWriteHooks(
   // publishes the fact (or its removal) to its owner's devices inside its own transaction. A
   // removed member's memory goes in the removal's.
   store.personMemory.setFeedCapture(makePersonMemoryFeedCapture(writes.system('feed.personMemory')))
-  store.users.setMemberRemoved(async (userId) => {
-    await asSystemWrite(async () => await store.personMemory.deleteOwner(userId))
+  store.users.setMemberRemoved(async (userId, deleted) => {
+    await asSystemWrite(async () => await store.removeMemberData(userId, deleted))
   })
   // ONE HOOK ON THE SETTINGS BLOB WRITE (POD-6677): every write of `meta['settings']`
   // publishes the instance settings record to every member inside its own transaction.
@@ -237,7 +353,7 @@ function installStoreWriteHooks(
   )
   // Configuration above the database is resolved at boot. A settings write supplies its own
   // stored channel inside the transaction.
-  const channelAboveSettings = store.settings.resolve('updateChannel', undefined, {})
+  const channelAboveSettings = resolveAboveDatabase('updateChannel')
   const fixedFleetChannel =
     channelAboveSettings.source === 'default' ? undefined : channelAboveSettings.value
   store.settings.setInstanceFeedCapture(async (write, next) => {

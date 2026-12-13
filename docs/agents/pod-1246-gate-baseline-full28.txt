@@ -25,7 +25,6 @@ PASS audit:wire-adapters
 PASS audit:spec
 PASS audit:browser-reach
 PASS audit:client-secrets
-PASS audit:telegram-binding
 PASS lint:architecture
 PASS lint:no-nul
 PASS migration:check

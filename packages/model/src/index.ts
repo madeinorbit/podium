@@ -93,6 +93,7 @@ export * from './entities/loop'
 // everything that is a fact ABOUT a machine inherits that machine's scoping
 // (docs/multi-user-readiness.md §3.1.1/§3.1.4) — see the file header.
 export * from './entities/machine'
+export * from './entities/machine-models'
 export * from './entities/machine-projection'
 // Person memory: facts about the person and the fading numbers (POD-7745).
 export * from './entities/memory-fact'
@@ -152,7 +153,6 @@ export * from './identity/git-identity'
 export * from './identity/grant'
 export * from './identity/presence'
 export * from './identity/session-identity'
-export * from './identity/telegram-binding'
 export * from './identity/user'
 export * from './identity/worktree'
 // Branded entity ids and the composite-key helpers (POD-361) — re-homed from
@@ -240,8 +240,6 @@ export * from './settings/secrets'
 // `fields/README.md` for the four rules that keep them useful, in particular
 // rule 2: leave room for principal-dependent projection, do not build it.
 export * from './shape'
-export * from './shipping'
-export * from './shipwright'
 // The declared state-machine helper every persisted lifecycle builds on (POD-4765).
 export * from './state-machine'
 // The per-user state family itself (POD-1076). Keyed `(userId, entityId)` over
@@ -258,3 +256,6 @@ export * from './user-state/preference-state'
 
 export * from './user-state/session-state'
 export * from './user-state/synced-records'
+// Caps that refuse an oversized wire array or record before it is walked, and the
+// pre-authentication value budget (POD-8679).
+export * from './wire-bounds'

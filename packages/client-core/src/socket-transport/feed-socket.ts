@@ -24,6 +24,13 @@ import {
   type ServerMessageLenient,
   type SyncKindTokens,
 } from '@podium/protocol'
+import {
+  WORKSPACE_CONNECTION_LIMIT_RETRY_MS,
+  WORKSPACE_RATE_LIMITED_RETRY_MS,
+  WORKSPACE_SUSPENDED_RETRY_MS,
+  type WorkspaceClose,
+  workspaceCloseOf,
+} from '../live-connection/workspace-close'
 import { clientRecoveryId } from '../logging/recovery'
 import type { FeedHelloFields } from './feed-hello'
 import { createFeedTaskScheduler, type FeedTaskScheduler } from './feed-scheduler'
@@ -34,9 +41,9 @@ import {
   HEARTBEAT_TIMEOUT_MS,
   helloViewport,
   interactionNow,
-  jitteredReconnectMs,
   nextReconnectBase,
   RECONNECT_MIN_MS,
+  reconnectDelayMs,
   type SocketCloseCause,
   type WebSocketLike,
 } from './socket-common'
@@ -154,6 +161,7 @@ export interface FeedSocketHealth {
   readonly status: 'up' | 'down'
   readonly since: number
   readonly everUp: boolean
+  readonly reason?: WorkspaceClose
 }
 
 /** What one unreadable frame cost: a quarantined row or a refused frame. */
@@ -188,6 +196,8 @@ export interface FeedSocketOptions {
   onHealth?: (health: FeedSocketHealth) => void
   /** One yielded feed task, for long-task and interactability budget telemetry. */
   onFeedTask?: (timing: FeedTaskTiming) => void
+  /** The random source of the redial delay after a 1012 close (tests inject one). */
+  random?: () => number
 }
 
 /**
@@ -246,6 +256,8 @@ export class FeedSocket {
   private reconnectDelay = RECONNECT_MIN_MS
   private reconnectTimer: ReturnType<typeof setTimeout> | undefined
   private pendingRetryMs = RECONNECT_MIN_MS
+  private workspaceClose: WorkspaceClose | undefined
+  private retryNotBefore = 0
   /** Whether the CURRENT socket has delivered anything: what licenses the backoff reset. */
   private sawTraffic = false
   private heartbeatTimer: ReturnType<typeof setInterval> | undefined
@@ -307,6 +319,11 @@ export class FeedSocket {
 
   connect(): void {
     if (this.socket !== undefined) return
+    if (this.workspaceClose === 'deleted') return
+    if (Date.now() < this.retryNotBefore) {
+      this.scheduleReconnect()
+      return
+    }
     if (this.reconnectTimer !== undefined) {
       clearTimeout(this.reconnectTimer)
       this.reconnectTimer = undefined
@@ -384,6 +401,11 @@ export class FeedSocket {
   /** Skip the remaining backoff and dial now (the network or the screen came back). */
   connectNow(): void {
     if (this.socket !== undefined || this.disposed) return
+    if (this.workspaceClose === 'deleted') return
+    if (Date.now() < this.retryNotBefore) {
+      this.scheduleReconnect()
+      return
+    }
     if (this.reconnectTimer !== undefined) {
       clearTimeout(this.reconnectTimer)
       this.reconnectTimer = undefined
@@ -436,18 +458,36 @@ export class FeedSocket {
     this.clearFeedIngress()
     // D7 stale-visible: told here, at the instant the frames stop.
     this.opts.sink.disconnected()
+    if (!this.intentionalClose) {
+      this.workspaceClose = workspaceCloseOf(cause)
+      if (this.workspaceClose === 'suspended')
+        this.retryNotBefore = Date.now() + WORKSPACE_SUSPENDED_RETRY_MS
+      if (this.workspaceClose === 'connection-limit')
+        this.retryNotBefore = Date.now() + WORKSPACE_CONNECTION_LIMIT_RETRY_MS
+      if (this.workspaceClose === 'rate-limited')
+        this.retryNotBefore = Date.now() + WORKSPACE_RATE_LIMITED_RETRY_MS
+      if (this.workspaceClose === 'redial-now') this.reconnectDelay = RECONNECT_MIN_MS
+    }
     this.setWelcomed(false)
     if (this.intentionalClose) return
     if (cause.cause !== 'wake' && cause.cause !== 'server-relocation') {
       this.opts.onLink?.('lost', cause)
     }
-    const retryInMs = this.scheduleReconnect()
-    log.warn('feed socket closed — reconnecting', { retryInMs, ...cause })
+    if (this.workspaceClose === 'deleted') return
+    const retryInMs = this.scheduleReconnect(cause)
+    if (this.workspaceClose === 'redial-now')
+      log.info('workspace moved — reconnecting feed', { retryInMs, ...cause })
+    else log.warn('feed socket closed — reconnecting', { retryInMs, ...cause })
   }
 
-  private scheduleReconnect(): number {
+  private scheduleReconnect(cause?: SocketCloseCause): number {
     if (this.reconnectTimer !== undefined) return this.pendingRetryMs
-    const jittered = jitteredReconnectMs(this.reconnectDelay)
+    const jittered = reconnectDelayMs(
+      this.reconnectDelay,
+      this.retryNotBefore,
+      cause,
+      this.opts.random,
+    )
     this.pendingRetryMs = jittered
     this.reconnectTimer = setTimeout(() => {
       this.reconnectTimer = undefined
@@ -514,12 +554,17 @@ export class FeedSocket {
   }
 
   private setWelcomed(welcomed: boolean): void {
-    if (this.welcomedFlag === welcomed) return
+    if (welcomed) {
+      this.workspaceClose = undefined
+      this.retryNotBefore = 0
+    }
+    if (this.welcomedFlag === welcomed && this.healthValue.reason === this.workspaceClose) return
     this.welcomedFlag = welcomed
     this.healthValue = {
       status: welcomed ? 'up' : 'down',
       since: Date.now(),
       everUp: this.healthValue.everUp || welcomed,
+      ...(this.workspaceClose !== undefined ? { reason: this.workspaceClose } : {}),
     }
     this.opts.onHealth?.(this.healthValue)
   }

@@ -2,7 +2,7 @@ import type { AgentKind } from '@podium/model'
 import { asAccountId, firstAdminMemberId } from '@podium/model'
 import type { ControlMessage } from '@podium/protocol/daemon'
 import { afterEach, expect, it } from 'vitest'
-import { SessionRegistry } from '../../relay'
+import { SessionRegistry } from '../../live/relay'
 import type { SessionStore } from '../../store'
 import { attachHostDaemon } from '../../test-support/host-daemon'
 import { openTestStore } from '../../test-support/open-test-store'
@@ -58,7 +58,7 @@ async function createFrame(
   const { registry, daemon } = await makeRegistry(await storeWithClaudeDefaults())
   await started(
     registry,
-    registry.modules.sessions.createSession({ agentKind, cwd: '/proj', ...override }),
+    registry.live.sessions.createSession({ agentKind, cwd: '/proj', ...override }),
   )
   return latestSpawn(daemon)
 }
@@ -69,7 +69,7 @@ async function resurrectFrame(agentKind: 'claude-code' | 'codex') {
     agentKind === 'codex'
       ? ({ kind: 'codex-thread', value: 'thread-1' } as const)
       : ({ kind: 'claude-session', value: 'session-1' } as const)
-  const { sessionId } = await registry.modules.issueSessionLifecycle.resumeSession({
+  const { sessionId } = await registry.live.issueSessionLifecycle.resumeSession({
     agentKind,
     cwd: '/proj',
     resume,
@@ -84,10 +84,8 @@ async function resurrectFrame(agentKind: 'claude-code' | 'codex') {
     agentKind,
     geometry: { cols: 80, rows: 24 },
   })
-  expect(await registry.modules.sessions.hibernateSession({ sessionId })).toEqual({ ok: true })
-  expect(
-    await registry.modules.issueSessionLifecycle.resurrectSession({ sessionId }),
-  ).toMatchObject({
+  expect(await registry.live.sessions.hibernateSession({ sessionId })).toEqual({ ok: true })
+  expect(await registry.live.issueSessionLifecycle.resurrectSession({ sessionId })).toMatchObject({
     ok: true,
   })
   await runStarted(registry, sessionId)
@@ -114,7 +112,7 @@ it('omits configured model and effort when another harness is selected', async (
 
 it('an omitted role account for another harness means no credential', async () => {
   const { registry } = await makeRegistry(await storeWithClaudeDefaults())
-  const { sessionId } = await registry.modules.sessions.createSession({
+  const { sessionId } = await registry.live.sessions.createSession({
     agentKind: 'opencode',
     cwd: '/proj',
   })
@@ -126,7 +124,7 @@ it('an omitted role account for another harness means no credential', async () =
 
 it('a colliding native harness prefix in the role names no credential', async () => {
   const { registry } = await makeRegistry(await storeWithClaudeDefaults('native:opencodeevil'))
-  const { sessionId } = await registry.modules.sessions.createSession({
+  const { sessionId } = await registry.live.sessions.createSession({
     agentKind: 'opencode',
     cwd: '/proj',
   })
@@ -145,7 +143,7 @@ it('keeps the credential the launch names, and the requested driver', async () =
   })
   expect(await sealCredentialSecret(store, named, 'sk-FAKE-openrouter-0003', 0)).toBe(1)
   const { registry, daemon } = await makeRegistry(store)
-  const { sessionId } = await registry.modules.sessions.createSession({
+  const { sessionId } = await registry.live.sessions.createSession({
     agentKind: 'opencode',
     cwd: '/proj',
     credentialId: named.id,

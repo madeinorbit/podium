@@ -24,7 +24,6 @@ import type { SessionToolMountContext } from './tool-mounts'
 afterEach(() => disposeOracles())
 
 const RESUME = { kind: 'claude-session', value: 'native-1' } as const
-const SERVER_TOKEN = 'server-wide-token'
 
 /** A test provider mounting a fake MCP server, sending the session tool token. */
 function registerTestProvider(o: Oracle) {
@@ -34,12 +33,11 @@ function registerTestProvider(o: Oracle) {
     return {
       url: 'http://127.0.0.1:4100/mcp',
       headers: {
-        'x-podium-mcp-token': SERVER_TOKEN,
         'x-podium-mcp-session': await context.sessionToolToken(),
       },
     }
   })
-  o.reg.modules.sessionToolMounts.register({
+  o.reg.live.sessionToolMounts.register({
     source: 'test:tools',
     mountName: 'test-tools',
     mount,
@@ -104,12 +102,12 @@ describe('tool mounts at a session start', () => {
       {
         name: 'test-tools',
         url: 'http://127.0.0.1:4100/mcp',
-        headers: { 'x-podium-mcp-token': SERVER_TOKEN, 'x-podium-mcp-session': expect.any(String) },
+        headers: { 'x-podium-mcp-session': expect.any(String) },
       },
     ])
     const token = run.material.toolMounts?.[0]?.headers['x-podium-mcp-session'] ?? ''
     // The route knows the calling session from the token alone.
-    expect(await o.reg.modules.sessionToolTokens.sessionOf(token)).toBe(sessionId)
+    expect(await o.reg.live.sessionToolTokens.sessionOf(token)).toBe(sessionId)
     // The provider got the instruction context plus the owner, once.
     expect(mount).toHaveBeenCalledTimes(1)
     expect(seen[0]).toMatchObject({ sessionId, cwd: '/p', agentKind: 'claude-code' })
@@ -140,8 +138,7 @@ describe('tool mounts at a session start', () => {
           return name
         },
       },
-      SERVER_TOKEN,
-      { resolveSession: (token) => o.reg.modules.sessionToolTokens.sessionOf(token) },
+      { resolveSession: (token) => o.reg.live.sessionToolTokens.sessionOf(token) },
     )
     // The agent calls the mount's URL with the mount's headers, nothing else.
     const call = (headers: Record<string, string>) =>
@@ -172,7 +169,7 @@ describe('tool mounts at a session start', () => {
     await park(o, sessionId)
     expect(mount).toHaveBeenCalledTimes(1)
 
-    await o.reg.modules.issueSessionLifecycle.resurrectSession({ sessionId })
+    await o.reg.live.issueSessionLifecycle.resurrectSession({ sessionId })
     const command = await nextRunCommand(o.daemon, sessionId)
     const run = await completeRun(o.reg, o.machineId, o.daemon, command)
     expect(run.material.ok).toBe(true)
@@ -183,7 +180,7 @@ describe('tool mounts at a session start', () => {
       {
         name: 'test-tools',
         url: 'http://127.0.0.1:4100/mcp',
-        headers: { 'x-podium-mcp-token': SERVER_TOKEN, 'x-podium-mcp-session': firstToken },
+        headers: { 'x-podium-mcp-session': firstToken },
       },
     ])
     await expectNoMountIn(o, command, firstToken)

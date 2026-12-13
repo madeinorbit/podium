@@ -132,6 +132,10 @@ async function candidateFiles(
         db.prepare(
           "INSERT INTO vault_key (id, key_id, wrapped_data_key, created_at, workspace_id) VALUES (1, ?, ?, ?, 'ws_self')",
         ).run(vault.keyId, vault.wrapped, 'then')
+      // The install vault's key row (POD-8454); a hand-over that carries no install key leaves it.
+      db.exec(`CREATE TABLE install_vault_key (
+        id integer NOT NULL PRIMARY KEY CHECK (id = 1), key_id text NOT NULL,
+        wrapped_data_key text NOT NULL, created_at text NOT NULL)`)
     }
   } finally {
     db.close()
@@ -1276,6 +1280,53 @@ describe('server transfer target daemon', () => {
       })
       expect(vaultRowCount()).toBe(1)
       expect(liveVaultRow()).toEqual(row)
+    })
+
+    it("wraps the install vault's data key under its own key file too (POD-8454)", async () => {
+      const { transferId, promoteInput } = await prepareAndValidateCandidate(sourceRow)
+      // Obviously fake: a fixed pattern, never a real key.
+      const installKey = Buffer.alloc(32, 0x6b)
+      const promoted = await invoke(
+        'serverTransferPromoteRequest',
+        {
+          ...withKey(promoteInput, transferId),
+          installVaultDataKey: installKey.toString('base64'),
+          installVaultCheck: vaultCheckValue(installKey, transferId),
+        },
+        async (e) => e,
+      )
+      expect(promoted, promoted.error).toMatchObject({ ok: true, state: 'promoted' })
+      const target = await fileKeyProvider(targetKeyPath)
+      const db = openDatabase(join(stateRoot, 'podium.db'))
+      try {
+        const row = db
+          .prepare('SELECT key_id, wrapped_data_key FROM install_vault_key WHERE id = 1')
+          .get() as { key_id: string; wrapped_data_key: string } | undefined
+        expect(row?.key_id).toBe(target.keyId)
+        expect(await target.unwrap(Buffer.from(row?.wrapped_data_key ?? '', 'base64'))).toEqual(
+          installKey,
+        )
+      } finally {
+        db.close()
+      }
+      expect(await filesHolding(stateRoot, installKey)).toEqual([])
+    })
+
+    it('refuses an install vault key that does not match its check before changing anything (POD-8454)', async () => {
+      const { transferId, promoteInput } = await prepareAndValidateCandidate(sourceRow)
+      await writeFile(join(stateRoot, 'podium.db'), 'original-target-db')
+      const refused = await invoke(
+        'serverTransferPromoteRequest',
+        {
+          ...withKey(promoteInput, transferId),
+          installVaultDataKey: Buffer.alloc(32, 0x6b).toString('base64'),
+          installVaultCheck: vaultCheckValue(Buffer.alloc(32, 0x6c), transferId),
+        },
+        async (e) => e,
+      )
+      expect(refused).toMatchObject({ ok: false, state: 'validated', errorCode: 'refused' })
+      expect(await readFile(join(stateRoot, 'podium.db'), 'utf8')).toBe('original-target-db')
+      expect(await stat(targetKeyPath).catch(() => undefined)).toBeUndefined()
     })
 
     it('keeps the key out of the stage: no raw, hex or base64 copy, and the search finds a canary', async () => {

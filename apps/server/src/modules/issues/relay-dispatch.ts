@@ -1,3 +1,4 @@
+import { MACHINE_QUERY_KINDS } from '@podium/protocol'
 import { TRPCError } from '@trpc/server'
 import { commandAccess } from './command-ctx'
 /**
@@ -39,36 +40,37 @@ import {
   asSessionId,
   isPersonCapability,
   isSpawnedBy,
+  type MachineQuotaWire,
   type SessionId,
   type SessionMeta,
+  type UserId,
   type WorkspaceId,
 } from '@podium/model'
 import { DesktopAction, SyncSubmitInput, sessionTitleRule } from '@podium/protocol'
+import type { ApiServices } from '../../api-services'
 import { capabilityActsInOrReport, foreignPrincipalRefusal } from '../../command-principal'
 import type { getFeatureStates, isFeatureEnabled } from '../../features'
 import { type Capability, checkIssueAccess } from '../../issue-authz'
-import type { RegistryModules } from '../../relay'
+import type { LiveServices, MachineServices } from '../../live/live-services'
+import {
+  fleetViewFor,
+  machineLifecycleEditParts,
+  sessionCommandCtx,
+  visibleMachinesFor,
+} from '../../live/session-command-ctx'
+import type { SessionStore } from '../../store'
 import { isGenericClaudeTitle, isTransientTitle } from '../../title-filter'
 import type { ApprovalService } from '../approvals/service'
-import {
-  ConcertmasterRefusal,
-  CONCERTMASTER_NOT_SERVED as NOT_SERVED,
-} from '../concertmaster/service'
 import { DesktopRefusal } from '../desktop/service'
+import { EffectsListInput, EffectsWaitInput } from '../effects/queries'
 import type { LockCommandDispatcher } from '../lock/registry'
 import type { MessageGate } from '../messages/gate'
 import { memoryRelayRead } from '../person-memory/relay-reads'
-import { MemoryRefusal } from '../person-memory/service'
-import { PERSON_MEMORY_NOT_SERVED } from '../person-memory/sync-write'
-import {
-  fleetViewFor,
-  lifecycleEditsFor,
-  sessionCommandCtx,
-  visibleMachinesFor,
-} from '../sessions/command-ctx'
 import type { SessionLifecycle } from '../sessions/lifecycle'
+import { lifecycleEditsFor } from '../sessions/lifecycle-edits'
 import type { SessionReadToolkit } from '../sessions/read-toolkit'
 import { handoffThroughEffect } from '../sessions/session-handoff-effect'
+import { requestWorkspaceClean, requestWorkspacePeek } from '../sessions/workspace-peek'
 import { dispatchWorkflowRpc, workflowRelayWrite } from '../workflows/rpc'
 import type { WorkflowCaller, WorkflowService } from '../workflows/service'
 import { NOT_A_RELAY_WRITE, relayPlainWrite, relaySyncWrite } from '../write-routes/relay'
@@ -100,9 +102,15 @@ export interface AgentRelayDispatchDeps {
     | Promise<Parameters<typeof fleetViewFor>[2]>
   readonly lockCommands: LockCommandDispatcher
   readonly messageGate: MessageGate
-  readonly modules: () => RegistryModules
+  /** The machine process's live services, read per call (built after this arm). */
+  readonly live: () => LiveServices
+  /** The workspace's database services (`api-services.ts`). */
+  readonly services: ApiServices
+  readonly quotaFor: (user: UserId) => Promise<MachineQuotaWire[]>
   readonly readToolkit: SessionReadToolkit
   readonly sessionsSvc: SessionLifecycle
+  /** The workspace's store: `workspace.fetch` and `workspace.clean` read and write rows. */
+  readonly store: SessionStore
   readonly workflowCallerForCapability: (
     capability: Capability,
     overrideScope?: boolean,
@@ -183,13 +191,16 @@ export function makeAgentRelayDispatch(
     listRepos,
     lockCommands,
     messageGate,
-    modules,
+    live,
     readToolkit,
+    quotaFor,
     sessionsSvc,
+    store,
     workflowCallerForCapability,
     workflows,
   } = deps
 
+  const parts = (): MachineServices => ({ services: deps.services, live: live() })
   return async (capability, overrideScope, router, proc, input) => {
     // The capability names the workspace its daemon's socket was bound to
     // (POD-7558, stamped by `capabilityForSession`): a relayed call carrying
@@ -208,7 +219,7 @@ export function makeAgentRelayDispatch(
       proc,
       input,
       caller: { capability, ...(overrideScope ? { overrideScope } : {}) },
-      modules: modules(),
+      services: deps.services,
       workspaceId,
       principal: relayPrincipal,
     }
@@ -220,17 +231,34 @@ export function makeAgentRelayDispatch(
       if (proc !== 'submit') return NO_SUCH_PROCEDURE
       const envelope = SyncSubmitInput.parse(input)
       const principal = await relayPrincipal()
-      return await modules().syncWrite.submit(
+      return await deps.services.syncWrite.submit(
         overrideScope === true ? { ...envelope, confirmed: true } : envelope,
         principal,
         'relay',
       )
     }
+    // A machine command's record (POD-8015): the reads of `podium command`. Its writes came
+    // through `sync.submit` above.
+    if (router === 'effects') {
+      const records = deps.services.effects.commandRecords
+      if (proc === 'wait')
+        return await records.wait(await relayPrincipal(), EffectsWaitInput.parse(input))
+      if (proc === 'list')
+        return await records.list(await relayPrincipal(), EffectsListInput.parse(input))
+      return NO_SUCH_PROCEDURE
+    }
     if (router === 'features' && proc === 'state') {
       return await Promise.resolve(featureStates())
     }
     if (router === 'quota' && proc === 'summary') {
-      return await modules().rpc.agentQuotaAll()
+      const principal = await relayPrincipal()
+      const user =
+        principal.kind === 'user'
+          ? principal.user
+          : principal.kind === 'agent'
+            ? principal.onBehalfOf
+            : undefined
+      return user ? await quotaFor(user) : []
     }
     /**
      * `machines.list` for agents (POD-1386) — "what can I run on?".
@@ -265,21 +293,17 @@ export function makeAgentRelayDispatch(
      * resolves names over whichever transport it has). The repo join is a
      * SECOND proc rather than a wider `list`.
      */
-    if (router === 'harnessInstalls') {
-      const written = await relayPlainWrite(writeCall)
-      if (written !== NOT_A_RELAY_WRITE) return written
-    }
     if (router === 'machines' && proc === 'list') {
-      return await Promise.resolve(await visibleMachinesFor(modules(), capability))
+      return await Promise.resolve(await visibleMachinesFor(live(), capability))
     }
     if (router === 'machines' && proc === 'listWithRepos') {
-      return await fleetViewFor(modules(), capability, await listRepos())
+      return await fleetViewFor(live(), capability, await listRepos())
     }
     if (router === 'machines' && proc === 'reprobe') {
       const raw = (input ?? {}) as Record<string, unknown>
       if (typeof raw.id !== 'string' || !raw.id)
         throw new TRPCError({ code: 'BAD_REQUEST', message: 'machine id is required' })
-      const machine = (await visibleMachinesFor(modules(), capability)).find(
+      const machine = (await visibleMachinesFor(live(), capability)).find(
         (candidate) => candidate.id === raw.id,
       )
       if (!machine)
@@ -293,13 +317,20 @@ export function makeAgentRelayDispatch(
           message: `you do not have access to re-probe machine '${machine.name}'`,
         })
       }
-      if (!machine.online)
-        throw new TRPCError({
-          code: 'SERVICE_UNAVAILABLE',
-          message: `machine '${machine.name}' is offline`,
-        })
-      modules().machines.toMachine(asMachineId(machine.id), { type: 'inventoryRequest' })
-      return await Promise.resolve({ machineId: machine.id, requested: true })
+      const principal = await relayPrincipal()
+      const onBehalfOf =
+        principal.kind === 'user'
+          ? principal.user
+          : principal.kind === 'agent'
+            ? principal.onBehalfOf
+            : undefined
+      const answer = await live().machineQueries.ask(
+        MACHINE_QUERY_KINDS.machineRefresh,
+        asMachineId(machine.id),
+        { what: ['inventory'] },
+        { member: onBehalfOf },
+      )
+      return { machineId: machine.id, ...answer }
     }
     // Advisory lease locks: the caller's session identity is
     // stamped server-side via the capability (actorSessionId), never from input.
@@ -336,14 +367,15 @@ export function makeAgentRelayDispatch(
         input,
         'relay',
         // A write goes onto the sync write entry point (POD-6418).
-        workflowRelayWrite(modules().syncWrite, relayPrincipal, overrideScope === true),
+        workflowRelayWrite(deps.services.syncWrite, relayPrincipal, overrideScope === true),
       )
     }
     // Lazy cross-machine workspace fetch [POD-658]: materialize another
     // session's working state on the CALLER's machine (fetch), or remove
     // what fetch materialized (clean). Fetch is scope-gated against the
     // TARGET's issue exactly like sessions.status — seeing a peer's dirty
-    // tree is a read of that peer.
+    // tree is a read of that peer. Both are machine commands (POD-8073):
+    // the request reads and writes rows, then waits on the saved record.
     if (router === 'workspace') {
       const actorSessionId = capability.actorSessionId
       if (!actorSessionId) {
@@ -353,7 +385,9 @@ export function makeAgentRelayDispatch(
         })
       }
       if (proc === 'clean') {
-        return await sessionsSvc.workspace.cleanPeeks({
+        return await requestWorkspaceClean({
+          store,
+          principal: await relayPrincipal(),
           callerSessionId: actorSessionId,
         })
       }
@@ -381,7 +415,9 @@ export function makeAgentRelayDispatch(
             targetIssueId,
           )
         }
-        return await sessionsSvc.workspace.fetch({
+        return await requestWorkspacePeek({
+          store,
+          principal: await relayPrincipal(),
           sourceSessionId: target.sessionId,
           callerSessionId: actorSessionId,
         })
@@ -409,8 +445,7 @@ export function makeAgentRelayDispatch(
         })
       // The service's refusal reaches the agent in its own sentence: the gate
       // answers a branded refusal with its message (POD-7617).
-      const service = modules().concertmaster
-      if (service === undefined) throw new ConcertmasterRefusal('unauthorized', NOT_SERVED)
+      const service = live().concertmaster
       return await service.list(actor, concertmasterListInput.parse(input ?? {}))
     }
     // Person memory (POD-7746): `podium memory recall | show` read the CALLING
@@ -423,10 +458,9 @@ export function makeAgentRelayDispatch(
           message: '`podium memory` is only callable by an agent session',
         })
       // The service's refusal reaches the agent in its own sentence (POD-7617).
-      const service = modules().personMemory
-      if (service === undefined) throw new MemoryRefusal('unauthorized', PERSON_MEMORY_NOT_SERVED)
+      const service = deps.services.personMemory
       return (
-        (await memoryRelayRead(service, modules().memoryPrompt, actor, proc, input)) ??
+        (await memoryRelayRead(service, deps.services.memoryPrompt, actor, proc, input)) ??
         NO_SUCH_PROCEDURE
       )
     }
@@ -436,8 +470,8 @@ export function makeAgentRelayDispatch(
       if (proc !== 'act') return NO_SUCH_PROCEDURE
       const actor = capability.actorSessionId
       if (!actor) throw new Error('`podium desktop` is only callable by an agent session')
-      const service = modules().desktop
-      if (service === undefined) throw new Error('Desktop control is not available on this server.')
+      // The api services' own (POD-8123): rows, and the action as live control.
+      const service = deps.services.desktop
       const parsed = DesktopAction.safeParse((input as { action?: unknown } | undefined)?.action)
       if (!parsed.success) {
         throw new Error(`invalid desktop action: ${parsed.error.issues[0]?.message ?? 'malformed'}`)
@@ -509,7 +543,7 @@ export function makeAgentRelayDispatch(
           // Tier 3 — server-side recap since a watermark (#237)
           // delta-priced repeated check-ins.
           if (proc === 'recap') {
-            return await readToolkit.recap(
+            return await deps.services.transcriptReads.recap(
               {
                 sessionId: target.sessionId,
                 ...(typeof raw.since === 'string' && raw.since ? { since: raw.since } : {}),
@@ -518,7 +552,7 @@ export function makeAgentRelayDispatch(
             )
           }
           const turns = raw.turns != null ? Number(raw.turns) : undefined
-          return await readToolkit.read(
+          return await deps.services.transcriptReads.read(
             {
               sessionId: target.sessionId,
               ...(turns != null && Number.isFinite(turns) ? { turns } : {}),
@@ -539,12 +573,12 @@ export function makeAgentRelayDispatch(
       // No id → self-stop (the calling session). Outside subtree needs
       // --outside-scope; self / same-issue siblings / subtree are free.
       //
-      // BY DESIRED STATE (POD-6422): the arm keeps its scope gates and its
-      // answer, and writes `desired: stopped` through `records.session.edit` as
-      // the agent; the lifecycle controller acts after the commit and the arm
-      // answers with what it did. A self-stop is the agent's own revision, so the
-      // controller parks and frees but leaves the process alive, and the
-      // relay's after-reply hook ends it once this answer is on the wire.
+      // BY DESIRED STATE (POD-6422, POD-8158): the arm keeps its scope gates and
+      // writes `desired: stopped` through `records.session.edit` as the agent; this
+      // machine process's lifecycle controller acts on the nudge, and the arm
+      // answers from the row. A self-stop takes the controller's mark first, so no
+      // pass acts on it, and answers `deferredKill`: the relay's after-reply hook
+      // hands the revision to the controller once this answer is on the wire.
       if (proc === 'stop') {
         return await (async () => {
           const raw = (input ?? {}) as Record<string, unknown>
@@ -592,17 +626,12 @@ export function makeAgentRelayDispatch(
               }
             }
           }
-          const { principal } = await sessionCommandCtx(
-            modules(),
-            capability,
+          const { principal } = await sessionCommandCtx(parts(), capability, overrideScope, 'relay')
+          const r = await lifecycleEditsFor(
+            machineLifecycleEditParts(parts()),
+            principal,
             overrideScope,
-            'relay',
-          )
-          const r = await lifecycleEditsFor(modules(), principal, overrideScope).desire(
-            sessionId,
-            'stopped',
-            raw.force === true,
-          )
+          ).desire(sessionId, 'stopped', raw.force === true)
           if (!r.ok)
             throw new TRPCError({
               code: 'PRECONDITION_FAILED',
@@ -650,8 +679,8 @@ export function makeAgentRelayDispatch(
        */
       if (proc === 'handoff') {
         const parsed = sessionHandoffInput.parse(input)
-        const { principal } = await sessionCommandCtx(modules(), capability, overrideScope, 'relay')
-        return await handoffThroughEffect(modules(), principal, parsed)
+        const { principal } = await sessionCommandCtx(parts(), capability, overrideScope, 'relay')
+        return await handoffThroughEffect(deps.services, principal, parsed)
       }
       // `continue` (POD-6416) and the chat sends (POD-6591) are on the sync
       // write entry point: this arm is their relay adapter, and the agent's
@@ -660,7 +689,7 @@ export function makeAgentRelayDispatch(
       // LEGACY(remove-after: 2027-03): the CLI's `podium session send` (and an
       // older CLI's `podium session continue`) call it; removing it breaks them.
       if (proc === 'continue' || proc === 'sendText' || proc === 'resumeAndSend') {
-        const ctx = await sessionCommandCtx(modules(), capability, overrideScope, 'relay')
+        const ctx = await sessionCommandCtx(parts(), capability, overrideScope, 'relay')
         return await relaySyncWrite(writeCall, ctx.principal)
       }
       return NO_SUCH_PROCEDURE
@@ -672,7 +701,7 @@ export function makeAgentRelayDispatch(
       if (proc === 'request') {
         return await relaySyncWrite({ ...writeCall, input: input ?? {} }, await relayPrincipal())
       }
-      if (proc === 'get') return await Promise.resolve(await approvals.getFromAgent(input))
+      if (proc === 'get') return await Promise.resolve(await approvals.get(input))
       return NO_SUCH_PROCEDURE
     }
     const result = await issueCommands.dispatch(
@@ -694,10 +723,10 @@ export function makeAgentRelayDispatch(
         const titlePrime = await sessionTitlePrime(sessionsSvc, issues, actorSessionId)
         // A Concertmaster's rules (POD-7211), for a fresh or compacted context:
         // its person reads only what it sends, so it must not learn that late.
-        const concertmaster = (await modules().concertmaster?.rulesFor(actorSessionId)) ?? ''
+        const concertmaster = (await live().concertmaster.rulesFor(actorSessionId)) ?? ''
         // The memory section (POD-7747, design G1): a harness's prompt is fixed at
         // start, so a fresh or compacted context reads the person's facts as of now.
-        const memory = (await modules().memoryPrompt?.forSession(actorSessionId)) ?? ''
+        const memory = (await deps.services.memoryPrompt.forSession(actorSessionId)) ?? ''
         return [String(issuePrime), workflowPrime, titlePrime, concertmaster, memory]
           .filter(Boolean)
           .join('\n\n')

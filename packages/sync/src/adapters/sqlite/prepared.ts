@@ -248,9 +248,10 @@ export interface QueryHandle<D> {
   readonly context: HandleContext
   readonly openContext: () => HandleContext | undefined
   /**
-   * How a workspace statement runs when no transaction is open, if the engine needs
-   * to know its workspace there [POD-6979]: Postgres takes the workspace's lock in
-   * the root write's own pipeline. Absent (SQLite), the statement just runs.
+   * How a workspace statement runs when no transaction is open, so the store knows its
+   * workspace there [POD-6979, POD-8089]: Postgres takes the workspace's lock in the
+   * root write's own pipeline, and the server's executor refuses a statement of an
+   * unhealthy workspace. Absent, the statement just runs.
    */
   readonly runAtRoot?: RootRunner
 }

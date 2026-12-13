@@ -66,6 +66,8 @@ export const SERVER_PLANE_CLASS = {
   // and connection-scoped — not durable, not fan-out.
   terminalOutcome: 'stream.live',
   pong: 'stream.live',
+  // POD-8459: the socket's frames were over its rate. Advisory and connection-scoped.
+  rateLimited: 'stream.live',
 
   // Ephemeral per-session streams: the durable truth lands in the next
   // sync feed / transcript lake read; these only keep open views hot.
@@ -76,7 +78,6 @@ export const SERVER_PLANE_CLASS = {
   agentExit: 'stream.live',
   // ADR 7 D5: keystroke volume; durable recovery via the entity path.
   sessionDraftChanged: 'stream.live',
-  headlessActivity: 'stream.live',
   /**
    * The in-progress half of a turn (POD-2293). `stream.live` by the same
    * argument as `transcriptDelta` and more strongly: this frame is a SNAPSHOT of
@@ -105,6 +106,11 @@ export const SERVER_PLANE_CLASS = {
   topicUpdate: 'stream.live',
   topicEvent: 'stream.live',
   topicClosed: 'stream.live',
+  // THE ACTIVITY FEED (POD-8049): stream · live like topics. It dies with the connection and
+  // is asked again on reconnect, from its last position.
+  activityFeedSnapshot: 'stream.live',
+  activityFeedUpdate: 'stream.live',
+  activityFeedClosed: 'stream.live',
   // Operator log-level control (POD-1920). LIVE, and the classification is the
   // feature's safety property rather than a formality: a raise is scoped to the
   // connection it lands on and must NEVER be queued or replayed. Delivered to a
@@ -158,6 +164,8 @@ export const CLIENT_PLANE_CLASS = {
   presenceUpdate: 'stream.live',
   topicSubscribe: 'stream.live',
   topicUnsubscribe: 'stream.live',
+  activityFeedSubscribe: 'stream.live',
+  activityFeedUnsubscribe: 'stream.live',
 } as const satisfies Record<ClientMessage['type'], PlaneClass>
 
 /**
@@ -167,52 +175,10 @@ export const CLIENT_PLANE_CLASS = {
  * a standing paged channel (ADR 7 D6.3).
  */
 export const CONTROL_PLANE_CLASS = {
-  credentialExportRequest: 'control.command',
-  credentialInstallRequest: 'control.command',
-  oauthLoopbackRequest: 'control.command',
-  oauthLoopbackCancel: 'control.command',
-  credentialRemoveRequest: 'control.command',
-  homeEnsureRequest: 'control.command',
-  harnessHomeInfoRequest: 'control.command',
-  harnessHomeRemoveRequest: 'control.command',
-  harnessInstallRequest: 'control.command',
-  harnessCheckRequest: 'control.command',
-  harnessBackRequest: 'control.command',
-  harnessPauseRequest: 'control.command',
-  harnessResumeRequest: 'control.command',
-  harnessTakeSettingsRequest: 'control.command',
-  harnessRemoveChangesRequest: 'control.command',
-  harnessChangesRequest: 'control.command',
-  harnessRemoveRequest: 'control.command',
-  harnessCancelInstallRequest: 'control.command',
-  desktopRequest: 'control.command',
-  desktopHomeRequest: 'control.command',
-  homeRemoveRequest: 'control.command',
-  conversationPrepareRequest: 'control.command',
-  machineUninstallRequest: 'control.command',
-  repoOpRequest: 'control.command',
-  // Handoff family (ADR 7 D7): bulk MECHANICS on the chunk frames, command
-  // CLASS throughout — one correlated export/import state machine.
-  handoffExportRequest: 'control.command',
-  handoffChunkReadRequest: 'control.command',
-  handoffImportChunk: 'control.command',
-  handoffImportRequest: 'control.command',
-  handoffBindingFinalizeRequest: 'control.command',
-  workspaceExportRequest: 'control.command',
-  workspaceImportRequest: 'control.command',
-  workspaceCleanRequest: 'control.command',
+  // The machine process applied a relayed ChatGPT sign-in return (POD-8189).
+  oauthLoopbackCallbackAck: 'control.command',
   // AGENT RELAY ONLY (ADR 7 D2 / port-rule.ts).
   agentRelayResult: 'control.command',
-  harnessExecRequest: 'control.command',
-  headlessTurnRequest: 'control.command',
-  headlessInterrupt: 'control.command',
-  headlessTurnAck: 'control.command',
-  headlessBind: 'control.command',
-  usageRequest: 'control.command',
-  agentQuotaRequest: 'control.command',
-  quotaHistoryRequest: 'control.command',
-  modelProbeRequest: 'control.command',
-  imageUploadRequest: 'control.command',
   spawn: 'control.command',
   // A live session's access after a reconnect (credential management §8).
   sessionAccessRefresh: 'control.command',
@@ -220,33 +186,13 @@ export const CONTROL_PLANE_CLASS = {
   kill: 'control.command',
   // Deliberate writer-lease takeover (POD-4434): one frame that changes what
   // the daemon does, and it carries no records.
-  stealWriter: 'control.command',
-  sessionBindingRetire: 'control.command',
   sessionResumeRefAck: 'control.command',
   sessionResumeRefConflict: 'control.command',
-  transcriptMirrorRead: 'bulk.bulk',
-  transcriptPathsRequest: 'control.command',
-  transcriptContextRequest: 'control.command',
   sessionPriority: 'control.command',
-  scanRequest: 'control.command',
-  scanReposRequest: 'control.command',
-  browseDirsRequest: 'control.command',
-  dirOpRequest: 'control.command',
-  githubCliRequest: 'control.command',
   input: 'control.command',
   resize: 'control.command',
   redraw: 'control.command',
-  memoryBreakdownRequest: 'control.command',
-  reclaimDiskEstimateRequest: 'control.command',
-  inventoryRequest: 'control.command',
-  devArtifactProbeRequest: 'control.command',
   updateGrant: 'control.command',
-  transcriptRead: 'bulk.bulk',
-  fileReadRequest: 'control.command',
-  fileAssetRequest: 'control.command',
-  fileWriteRequest: 'control.command',
-  dirListRequest: 'control.command',
-  approvalExecRequest: 'control.command',
   sessionOpenUrlCallback: 'control.command',
   sessionOpenUrlDismiss: 'control.command',
   serverTransferPrepareRequest: 'control.command',
@@ -259,23 +205,10 @@ export const CONTROL_PLANE_CLASS = {
   serverEndpointCommitRequest: 'control.command',
   serverEndpointResumeRequest: 'control.command',
   serverTransferAcknowledgeRequest: 'control.command',
-  shippingJobRequest: 'control.command',
-  shippingEvidenceRequest: 'control.command',
-  shippingRepairApplyRequest: 'control.command',
-  // AGENT RUNTIME CONTRACT (POD-1761 W3). Correlated request/reply over a live
-  // path, exactly like `spawn` and every other session verb — see the argument
-  // in `./runtime.ts`'s header.
-  runtimeStageAttachmentRequest: 'control.command',
-  runtimeSendRequest: 'control.command',
-  runtimeDurableSendRequest: 'control.command',
-  runtimeInterruptRequest: 'control.command',
-  runtimeAnswerRequest: 'control.command',
-  runtimeLifecycleRequest: 'control.command',
   /** Sticky model/effort on a running session (POD-3081). A correlated
    *  request/reply like every other session verb: a lost one is a failed RPC the
    *  caller already handles, and it is safe to repeat — configuring a session to
    *  the model it is already on is a no-op. */
-  runtimeConfigureRequest: 'control.command',
   // Receipt for a durable-synced daemon report. It is safe to repeat and only
   // retires the daemon outbox record whose reportId it names.
   runtimeQueueDrainAbandonedAck: 'control.command',
@@ -283,11 +216,6 @@ export const CONTROL_PLANE_CLASS = {
   /** The observation bootstrap request (POD-2023) — a correlated round-trip
    *  like every other session verb, so the same class for the same reason: a
    *  lost one is a failed RPC the caller already handles. */
-  runtimeSnapshotRequest: 'control.command',
-  runtimeContextReadRequest: 'control.command',
-  runtimeContextReadCancel: 'control.command',
-  runtimeCompactRequest: 'control.command',
-  runtimeHistoryRequest: 'control.command',
   /**
    * The desired watch level (POD-2293). `control.command` like every other
    * session verb, though it correlates no reply: it is a command about a
@@ -300,11 +228,6 @@ export const CONTROL_PLANE_CLASS = {
   runtimeWatch: 'control.command',
   // FLEET DAEMON LOG CAPTURE (POD-3156). A command, not a stream: it is one
   // frame that changes what the daemon does, and it carries no records.
-  setDaemonLogLevel: 'control.command',
-  // SERVER-SIDE LLM OVER A CATALOG CODEX LOGIN (POD-4750). A correlated
-  // request/reply like every other daemon verb: a lost one is a failed RPC
-  // the caller already handles.
-  codexCompleteRequest: 'control.command',
   // Topic demand (ADR 7 Amendment 2 D21): a desired state the daemon ACTS on,
   // so control · command for the same reason as runtimeWatch above.
   topicWatch: 'control.command',
@@ -328,76 +251,33 @@ export const CONTROL_PLANE_CLASS = {
   // is answered again after the next connect: control · command, like runtimeEventAck.
   machineReportsResume: 'control.command',
   machineReportsSaved: 'control.command',
-  // GIT STATE IN ONE QUESTION (POD-7677). A machine query: it changes nothing, its answer is
-  // useless once nobody waits for it, and asking again is free: control · command, like
-  // repoOpRequest.
-  gitStateProbeRequest: 'control.command',
+  // MACHINE QUERIES (POD-8022). A question the daemon answers once, and its cancel: never queued,
+  // because a query to a machine with no link is refused at once and asked again by its caller.
+  machineQuery: 'control.command',
+  machineQueryCancel: 'control.command',
   // THE START MATERIAL OF A RUN (POD-7680). The answer to a server call the daemon made, settled
   // by request id; never saved, asked again after a reconnect: control · command.
   sessionStartMaterial: 'control.command',
+  // A CHUNK OF A COMMAND'S FILE (POD-8060). The answer to a server call the daemon made, settled
+  // by request id; never saved, asked again after a reconnect: control · command.
+  machineCommandFileData: 'control.command',
+  machineCommandFileWritten: 'control.command',
 } as const satisfies Record<ControlMessage['type'], PlaneClass>
 
 /**
  * Daemon→server. PTY/agent-runtime streams are stream·live (mirroring the
  * ServerMessage classification for the same shared types — agentExit,
  * transcriptDelta); RPC replies are control·command; transcript paging/mirroring
- * is bulk; conversationsChanged is control·entity (the daemon's discovery push
- * feeds the same durable conversation registry).
+ * is bulk; machineReports is control·entity (saved daemon facts, including disk discoveries).
  */
 export const DAEMON_PLANE_CLASS = {
-  credentialExportResult: 'control.command',
-  credentialInstallResult: 'control.command',
-  oauthLoopbackResult: 'control.command',
   oauthLoopbackCallback: 'control.command',
-  credentialRemoveResult: 'control.command',
-  homeEnsureResult: 'control.command',
-  harnessHomeInfoResult: 'control.command',
-  harnessHomeRemoveResult: 'control.command',
-  harnessInstallResult: 'control.command',
-  harnessCheckResult: 'control.command',
-  harnessBackResult: 'control.command',
-  harnessPauseResult: 'control.command',
-  harnessResumeResult: 'control.command',
-  harnessTakeSettingsResult: 'control.command',
-  harnessRemoveChangesResult: 'control.command',
-  harnessChangesResult: 'control.command',
-  harnessRemoveResult: 'control.command',
-  harnessCancelInstallResult: 'control.command',
-  desktopResult: 'control.command',
-  desktopHomeResult: 'control.command',
-  homeRemoveResult: 'control.command',
-  conversationPrepareResult: 'control.command',
-  machineUninstallResult: 'control.command',
-  repoOpResult: 'control.command',
-  handoffExportResult: 'control.command',
-  handoffChunkReadResult: 'control.command',
-  handoffImportChunkResult: 'control.command',
-  handoffImportResult: 'control.command',
-  handoffBindingFinalizeResult: 'control.command',
-  workspaceExportResult: 'control.command',
-  workspaceImportResult: 'control.command',
-  workspaceCleanResult: 'control.command',
   // AGENT RELAY ONLY (ADR 7 D2 / port-rule.ts).
   agentRelayRequest: 'control.command',
-  harnessExecResult: 'control.command',
-  headlessTurnEvent: 'control.command',
-  headlessTurnResult: 'control.command',
-  headlessBindResult: 'control.command',
-  usageResult: 'control.command',
-  agentQuotaResult: 'control.command',
-  quotaHistoryResult: 'control.command',
-  modelProbeResult: 'control.command',
-  imageUploadResult: 'control.command',
   // Pairs with sessionResumeRefAck — host channel (ADR 7 D2).
   sessionResumeRef: 'control.command',
-  sessionCwd: 'control.command',
-  sessionGitActivity: 'control.command',
-  devArtifactProbeResult: 'control.command',
   updateStatus: 'control.command',
-  inventoryReport: 'control.command',
   // Host-local configuration warning, durably routed to the machine owner/admins.
-  machineDiagnostic: 'control.command',
-  machineHarnessVersion: 'control.command',
   // The driver decision, ahead of the launch it describes (POD-2290). Same
   // class as the `bind` that supersedes it: a lost one costs a client the early
   // answer and nothing else, because `bind` carries the same fact behind it.
@@ -413,47 +293,21 @@ export const DAEMON_PLANE_CLASS = {
   spawnError: 'control.command',
   reattachFailed: 'control.command',
   sessionKillResult: 'control.command',
-  agentColor: 'stream.live',
   // Harness-reported context-window usage (POD-1262): a runtime observation on the
-  // same stream as agentState/agentModel, not a durable fact about the session.
+  // same stream as agentState, not a durable fact about the session. The model, mode and
+  // colour are machine reports since POD-8002.
   agentContext: 'stream.live',
-  agentModel: 'stream.live',
-  agentMode: 'stream.live',
-  scanResult: 'control.command',
-  conversationsChanged: 'control.entity',
-  scanReposResult: 'control.command',
-  browseDirsResult: 'control.command',
-  dirOpResult: 'control.command',
-  githubCliResult: 'control.command',
-  transcriptMirrorResult: 'bulk.bulk',
-  transcriptPathsResult: 'control.command',
   hostMetrics: 'stream.live',
-  memoryBreakdownResult: 'control.command',
-  reclaimDiskEstimateResult: 'control.command',
   transcriptDelta: 'stream.live',
-  transcriptReadResult: 'bulk.bulk',
-  fileReadResult: 'control.command',
-  fileAssetResult: 'control.command',
-  fileWriteResult: 'control.command',
-  dirListResult: 'control.command',
-  approvalExecResult: 'control.command',
   sessionOpenUrl: 'stream.live',
   sessionOpenUrlResult: 'stream.live',
   serverTransferResult: 'control.command',
   serverEndpointResult: 'control.command',
-  shippingJobResult: 'control.command',
-  shippingEvidenceResult: 'control.command',
-  shippingRepairApplyResult: 'control.command',
-  // Agent Runtime receipts are correlated replies. Coarse events are retained
-  // until their durable server commit; fine token deltas have a separate live frame.
-  runtimeStageAttachmentResult: 'control.command',
-  runtimeSendResult: 'control.command',
+  // Agent Runtime coarse events are retained until their durable server commit;
+  // fine token deltas have a separate live frame.
   // A dropped report would leave durable sender state claiming only `queued`,
   // so this correction is entity truth rather than a lossy live-stream hint.
   runtimeQueueDrainAbandoned: 'control.entity',
-  runtimeLifecycleResult: 'control.command',
-  runtimeConfigureResult: 'control.command',
-  runtimeAnswerResult: 'control.command',
   /**
    * DURABLE-SYNCED, and W1's argument for it is now backed by a durable row
    * (POD-2023). "A blocking ask nobody recovers is exactly the stuck session §4
@@ -466,9 +320,6 @@ export const DAEMON_PLANE_CLASS = {
   /** The correlated reply to a snapshot request — the same class as every other
    *  session verb's reply, for the same reason: a lost one is a failed RPC the
    *  caller already has to handle. */
-  runtimeSnapshotResult: 'control.command',
-  runtimeContextReadResult: 'control.command',
-  runtimeHistoryResult: 'control.command',
   runtimeEvent: 'control.entity',
   runtimeFineEvent: 'stream.live',
   // FLEET DAEMON LOG CAPTURE (POD-3156). `control.command` rather than
@@ -477,19 +328,11 @@ export const DAEMON_PLANE_CLASS = {
   // dropped and says how many on the next batch, so a transport that silently
   // shed frames would put a second, invisible drop point behind the counted one.
   daemonLogBatch: 'control.command',
-  // SERVER-SIDE LLM OVER A CATALOG CODEX LOGIN (POD-4750). The correlated
-  // reply to a codexCompleteRequest — the same class for the same reason as
-  // every other verb's reply.
-  codexCompleteResult: 'control.command',
   // A daemon-produced topic value (ADR 7 Amendment 2 D21): live like hostMetrics,
   // which it replaces on a topics.v1 link; a lost one is superseded by the next.
   topicPublish: 'stream.live',
-  // WHAT A HARNESS SAID IT AUTHENTICATED WITH (credential management §9, epic
-  // Task 10). An entity fact, not a hint: a dropped one would leave a session
-  // on the wrong login looking as if nothing were wrong.
-  sessionAuth: 'control.entity',
   // SETTINGS HELD BY THE DAEMON (POD-7689). The acted-on revisions are durable facts the
-  // server stores, as sessionAuth is; a lost list is sent again after the next connect.
+  // server stores; a lost list is sent again after the next connect.
   machineSettingsHeld: 'control.entity',
   // MACHINE COMMANDS (POD-7688). The mark is restated after every connect and every stored
   // command, so a lost one costs nothing: control · command. Its reports are machine reports.
@@ -504,11 +347,16 @@ export const DAEMON_PLANE_CLASS = {
   // of a held session (POD-7684) and the machine command reports (POD-7688).
   machineReportsState: 'control.command',
   machineReports: 'control.entity',
-  // The answer to gitStateProbeRequest (POD-7677), settled by request id like repoOpResult.
-  gitStateProbeResult: 'control.command',
   // A SERVER CALL of a `session.run` command (POD-7680): the daemon asks for the start material
   // and waits; neither side saves it: control · command, like agentRelayRequest.
   sessionStartMaterialRequest: 'control.command',
+  // The one answer to a machine query (POD-8022): matched to its query by id, and lost with the
+  // link, which ends the query: control · command.
+  machineQueryAnswer: 'control.command',
+  // A SERVER CALL of a running machine command (POD-8060): a chunk of one of its files. Neither
+  // side saves it; a lost one is asked again after the next connect: control · command.
+  machineCommandFileRead: 'control.command',
+  machineCommandFileWrite: 'control.command',
 } as const satisfies Record<DaemonMessage['type'], PlaneClass>
 
 // ---- Derived legacy vocabulary (ADR 7 D1 bridge; one migration window) ------

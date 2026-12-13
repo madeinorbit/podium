@@ -65,7 +65,7 @@ export function lockRouterFromCommands<T extends Record<string, AnyLockCommandDe
     }
     const proc = t.procedure.use(guardFor(def)).input(def.input)
     record[name] = proc.query((opts: { ctx: Context; input: unknown }) =>
-      familyState(opts.ctx).modules.lockCommands.run(issueCaller(opts.ctx), name, def, opts.input),
+      familyState(opts.ctx).services.lockCommands.run(issueCaller(opts.ctx), name, def, opts.input),
     )
   }
   return t.router(record as ProceduresFor<T>)

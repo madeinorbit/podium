@@ -22,6 +22,8 @@ export const CLOUD_PATHS: readonly string[] = ['cloud/']
 export const COMPOSITION_ROOTS: ReadonlySet<string> = new Set([
   'index.ts',
   'server.ts',
+  // A workspace's live composition (POD-8101): it builds the registry with the hub's pairing.
+  'live/live-composition.ts',
   'router.ts',
 ])
 

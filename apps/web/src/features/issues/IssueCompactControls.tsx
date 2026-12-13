@@ -67,8 +67,6 @@ const PoolSessionContextMenu = lazy(() =>
     default: module.PoolSessionContextMenu,
   })),
 )
-
-const isSystemOwnedIssueStage = (stage: IssueStage): boolean => stage === 'shipping'
 const NO_SESSIONS: SessionView[] = []
 
 /**
@@ -85,8 +83,8 @@ export const DOCK_ROW = 'text-[12px] leading-[1.4]'
  *  the facts a row parks on its right edge. */
 export const DOCK_STAMP = 'font-mono shell-type-micro leading-none'
 
-/** The status pill: a quiet 24px tag on the card fill, the same object whether
- *  it opens the status menu or (shipping) is held by the service. */
+/** The status pill: a quiet 24px tag on the card fill, the same object when
+ *  it opens the status menu. */
 const STATUS_PILL =
   'h-6 flex-none gap-1.5 rounded-[6px] border border-border bg-card px-[9px] text-[12px] font-normal text-foreground'
 
@@ -589,25 +587,6 @@ export const IssueCompactControls = observer(function IssueCompactControls({
     const source = edgeIssue(resolve(origin))
     return discoveredPlacement(issue, source ? new Map([[source.id, source]]) : undefined)
   }, [action?.kind, issue, resolve])
-
-  if (isSystemOwnedIssueStage(issue.stage)) {
-    return (
-      <div className="flex items-center gap-2">
-        <Button
-          type="button"
-          variant="ghost"
-          size="sm"
-          disabled
-          aria-label="Shipping controls are managed by the shipping service"
-          className={STATUS_PILL}
-        >
-          <CalmStatusMark status={issue.stage} size={10} decorative />
-          {statusLabel}
-        </Button>
-        {meta}
-      </div>
-    )
-  }
 
   /** The one way this panel asks for a close (POD-1278) — the Done button and
    *  the context menu land here; the status menu picks through the same apply. */

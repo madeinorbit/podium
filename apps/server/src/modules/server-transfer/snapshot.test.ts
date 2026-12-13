@@ -1,17 +1,21 @@
-import { mintUpdateSigningKey, readOrCreateUpdateSigningKey } from '@podium/runtime/update-signing-key'
 import { existsSync } from 'node:fs'
-import {
-  bumpInstallationGeneration,
-  mintInstallationIdentity,
-} from '@podium/runtime/installation-identity'
-import { openDatabase } from '@podium/runtime/sqlite'
-import { openTestStore } from '../../test-support/open-test-store'
 import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { asMachineId } from '@podium/model'
 import { canonicalServerTransferManifest, type ServerTransferManifest } from '@podium/protocol'
+import {
+  bumpInstallationGeneration,
+  mintInstallationIdentity,
+} from '@podium/runtime/installation-identity'
+import { openDatabase } from '@podium/runtime/sqlite'
+import {
+  instanceInstallSecrets,
+  mintUpdateSigningKey,
+  readOrCreateUpdateSigningKey,
+} from '@podium/runtime/update-signing-key'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { openTestStore } from '../../test-support/open-test-store'
 import {
   createPortableSnapshot,
   isSafeRelativePath,
@@ -81,7 +85,8 @@ describe('portable server snapshot', () => {
         targetMachineId: asMachineId('target'),
         sourceFeedId: 'feed',
         sourceFeedEpoch: 'epoch',
-        sourceApplicationVersion: 'test',        sourceSchemaVersion: 'test',
+        sourceApplicationVersion: 'test',
+        sourceSchemaVersion: 'test',
         checkpoint: () => source.checkpointForTransfer(),
       })
       expect(snapshot.files.map((file) => file.path)).toEqual(
@@ -133,7 +138,12 @@ describe('portable server snapshot', () => {
       expect(snapshot.files.map((file) => file.path)).toContain('podium.db')
       expect(snapshot.files.map((file) => file.path)).not.toContain('installation.json')
       expect(snapshot.files.map((file) => file.path)).not.toContain('update-signing-key.json')
-      expect(readOrCreateUpdateSigningKey(targetRoot, { allowCreate: false })).toEqual(signingKey)
+      expect(
+        readOrCreateUpdateSigningKey(targetRoot, {
+          allowCreate: false,
+          secrets: instanceInstallSecrets,
+        }),
+      ).toEqual(signingKey)
       const promotedDb = openDatabase(join(targetRoot, 'podium.db'))
       try {
         bumpInstallationGeneration(promotedDb)

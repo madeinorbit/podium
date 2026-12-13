@@ -113,7 +113,7 @@ import type { ServerMessage } from '@podium/protocol'
 // TYPE-ONLY, and erased at runtime — the values are imported dynamically inside
 // {@link buildFixture} and {@link executionSeamQueryProbe} so `--baseline` can
 // read a report on a checkout whose server does not construct.
-import type { SessionRegistry } from '../apps/server/src/relay'
+import type { SessionRegistry } from '../apps/server/src/live/relay'
 import type { SessionStore } from '../apps/server/src/store'
 import type { StatementProbeHolder } from '../apps/server/src/store/executor'
 import type { RelayFeed } from '../apps/server/src/test-support/relay-feed'
@@ -263,7 +263,7 @@ const bindFrame = (sessionId: SessionId, cwd: string) => ({
  */
 async function buildFixture(): Promise<Fixture> {
   const { asMachineId, asUserId, firstAdminMemberId } = await model()
-  const { SessionRegistry } = await import('../apps/server/src/relay')
+  const { SessionRegistry } = await import('../apps/server/src/live/relay')
   const { SessionStore } = await import('../apps/server/src/store')
   // No change capture until the registry attaches its change log, as the test fixtures
   // open a store (`test-support/open-test-store.ts`): the machines below are written first.
@@ -282,19 +282,22 @@ async function buildFixture(): Promise<Fixture> {
   }
   const registry = await SessionRegistry.create(store, undefined, { instanceId: 'default' })
   // The host's daemon reports `/repo`, as the pin fixtures attach it: an issue is created
-  // only in a repository a machine reports. It answers the connect scan; the Shipping
-  // scheduler is stopped, so its tick never lands inside a measured window.
+  // only in a repository a machine reports. It answers the connect scan.
   const { attachHostDaemon } = await import('../apps/server/src/test-support/host-daemon')
   const { quietBackgroundWork } = await import('../apps/server/src/test-support/statement-count')
   await attachHostDaemon(
     registry,
     (message) => {
-      if (message.type !== 'scanReposRequest') return
+      if (message.type !== 'machineQuery' || message.kind !== 'checkout.scan') return
+      const request = message.request as { roots: string[] }
       void registry.gateway.routeDaemonFrame(registry.sessionStore.hostMachine!.id, {
-        type: 'scanReposResult',
-        requestId: message.requestId,
-        repositories: message.roots.map((path) => ({ path, kind: 'repository', worktrees: [] })),
-        diagnostics: [],
+        type: 'machineQueryAnswer',
+        id: message.id,
+        ok: true,
+        answer: {
+          repositories: request.roots.map((path) => ({ path, kind: 'repository', worktrees: [] })),
+          diagnostics: [],
+        },
       })
     },
     { repos: ['/repo'] },
@@ -322,7 +325,7 @@ async function buildFixture(): Promise<Fixture> {
     // daemon that can run an agent. The two machines stay in the fleet the reads walk.
     const machineId = store.hostMachine!.id
     const cwd = `/repo/w${index}`
-    const { sessionId } = await registry.modules.sessions.createSession({
+    const { sessionId } = await registry.live.sessions.createSession({
       agentKind: 'shell',
       cwd,
       machineId: asMachineId(machineId),
@@ -331,7 +334,7 @@ async function buildFixture(): Promise<Fixture> {
   }
   // Settle the fixture's own broadcasts BEFORE any window opens. Letting setup
   // into the window is how a bench reports its own construction as hot-path cost.
-  registry.modules.sessions.flushBroadcasts()
+  registry.live.sessions.flushBroadcasts()
   const inbox: ServerMessage[] = []
   const { relayFeed } = await import('../apps/server/src/test-support/relay-feed')
   return {
@@ -359,7 +362,7 @@ function attachClient(fixture: Fixture, sink: (message: ServerMessage) => void):
  *  the feed has sent every row the log holds, so nothing is left pending in the report. */
 async function settle(fixture: Fixture): Promise<void> {
   await new Promise((resolve) => setTimeout(resolve, 0))
-  fixture.registry.modules.sessions.flushBroadcasts()
+  fixture.registry.live.sessions.flushBroadcasts()
   await fixture.feed.flush()
 }
 
@@ -545,12 +548,11 @@ async function measureRoundTrips(latencyMs: number, repeat: number): Promise<Rou
     '../apps/server/src/store/executor/statement-probe'
   )
   const { appRouter } = await import('../apps/server/src/router')
-  const { RepoRegistry } = await import('../apps/server/src/repo-registry')
   const { userCommandPrincipal } = await import('../apps/server/src/command-principal')
   const fixture = await buildFixture()
   const holder = fixture.store as unknown as StatementProbeHolder
   const owner = fixture.ownerUserId
-  const repos = new RepoRegistry(fixture.registry, fixture.store)
+  const repos = fixture.registry.services.repos
   const call = appRouter.createCaller({
     registry: fixture.registry,
     repos,
@@ -573,7 +575,7 @@ async function measureRoundTrips(latencyMs: number, repeat: number): Promise<Rou
   let made = 0
   const operations: Record<string, () => Promise<unknown>> = {
     'sessions.createSession (in process, a draft in a repo)': async () =>
-      await fixture.registry.modules.sessions.createSession({
+      await fixture.registry.live.sessions.createSession({
         agentKind: 'shell',
         cwd: `/repo/new${made++}`,
       }),

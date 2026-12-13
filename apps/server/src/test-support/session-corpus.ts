@@ -3,6 +3,7 @@ import { asIssueId, asSessionId, asUserId, firstAdminMemberId } from '@podium/mo
 import { fixtureWriteScope } from '@podium/sync/testing'
 import type { SessionStore } from '../store'
 import { RUNTIME_EVENT_LOG_KIND } from '../store/events'
+import { seedSessionRow } from './session-row-seed'
 
 /**
  * THE BENCHMARK CORPUS'S SESSIONS, SEEDED INTO A STORE (POD-6160). Shared by the
@@ -19,7 +20,6 @@ export interface CorpusSession {
   createdAt: string
   lastActiveAt: string
   issueId: string | null
-  headless: boolean
   resumeKind: string | null
   resumeValue: string | null
   stoppedAt: string | null
@@ -63,7 +63,13 @@ export async function plantSatellites(
       offers += 1
     }
     if (index % 7 === 0) {
-      await store.sessions.setDraft(id, `draft ${index}`)
+      await store.sessions.setDraftDoc(id, {
+        text: `draft ${index}`,
+        updatedAt: at(index),
+        rev: 1,
+        origin: null,
+        history: [],
+      })
       drafts += 1
     }
     // The causal envelope every stored runtime event carries (the boot replay
@@ -142,7 +148,7 @@ export async function seedCorpusSessions(store: SessionStore) {
   await store.transact(async () => {
     for (const [index, s] of corpus.sessions.entries()) {
       if (s.resumeValue) resumes.set(s.id, s.resumeValue)
-      await store.sessions.upsertSession(fixtureWriteScope(), {
+      await seedSessionRow(store, fixtureWriteScope(), {
         id: asSessionId(s.id),
         ownerUserId: index % 6 === 0 ? asUserId('user:other') : admin,
         agentKind: s.agentKind,
@@ -159,13 +165,10 @@ export async function seedCorpusSessions(store: SessionStore) {
         durableLabel: `podium-${s.id}`,
         createdAt: s.createdAt,
         lastActiveAt: s.lastActiveAt,
-        lastOutputAt: null,
-        lastInputAt: index % 10 === 0 ? '2026-09-01T00:00:00.000Z' : null,
         lastResumedAt: null,
         archived: s.archived,
         workState: index % 9 === 0 ? 'done' : null,
         machineId: store.hostMachine!.id,
-        headless: s.headless,
         issueId: s.issueId === null ? null : asIssueId(s.issueId),
         stoppedAt: s.stoppedAt,
         ...(s.stoppedAt ? { stopReason: 'self' as const } : {}),

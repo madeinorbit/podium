@@ -34,7 +34,7 @@ export function createMissionViews(pool: MobxPool): MissionViews {
   })
   const parents = cachedKey('Mission', 'parent', (id): Loaded<string> => {
     const row = rootRow(id)
-    return row === LOADING ? LOADING : row?.parentId ?? undefined
+    return row === LOADING ? LOADING : (row?.parentId ?? undefined)
   })
 
   const roots = cachedKey('Mission', 'root', (id): Loaded<string> => {
@@ -56,37 +56,45 @@ export function createMissionViews(pool: MobxPool): MissionViews {
     return current
   })
 
-  const members = cachedKey('Mission', 'members', (rootId): ReadonlySet<string> | typeof LOADING => {
-    stats.members++
-    // A cold root is answered by its declared summary, or explicitly waits
-    // for the batched loader. An unknown root still names itself in legacy.
-    if (hidden(rootId) === LOADING) return LOADING
-    const ids = new Set<string>()
-    const stack = [rootId]
-    while (stack.length) {
-      const id = stack.pop()!
-      if (ids.has(id)) continue
-      ids.add(id)
-      // The children the device holds now, through the relation that holds
-      // their tree (POD-7580). This walk holds nothing itself: the flight
-      // deck reads it behind its root's tree (MissionDeckModel.members reads
-      // treeHeld), which brings every child, and its counts wait for it. A
-      // gesture (a click, no observer) must not ask for one subtree per node.
-      for (const child of pool.issueObject(id)[MISSION_SCHEMA.members.children].ready)
-        stack.push(child.id)
-    }
-    // Only sessions of admitted members can supply provenance. The declared
-    // relation includes archived/headless senders and applies resume collapse.
-    // Never recurse through formal children of a provenance-only member.
-    for (const id of ids) {
-      for (const sessionId of pool.graph.many('issue', id, MISSION_SCHEMA.members.sessions)) {
-        for (const candidate of pool.graph.many('session', sessionId, MISSION_SCHEMA.members.started)) {
-          ids.add(candidate)
+  const members = cachedKey(
+    'Mission',
+    'members',
+    (rootId): ReadonlySet<string> | typeof LOADING => {
+      stats.members++
+      // A cold root is answered by its declared summary, or explicitly waits
+      // for the batched loader. An unknown root still names itself in legacy.
+      if (hidden(rootId) === LOADING) return LOADING
+      const ids = new Set<string>()
+      const stack = [rootId]
+      while (stack.length) {
+        const id = stack.pop()!
+        if (ids.has(id)) continue
+        ids.add(id)
+        // The children the device holds now, through the relation that holds
+        // their tree (POD-7580). This walk holds nothing itself: the flight
+        // deck reads it behind its root's tree (MissionDeckModel.members reads
+        // treeHeld), which brings every child, and its counts wait for it. A
+        // gesture (a click, no observer) must not ask for one subtree per node.
+        for (const child of pool.issueObject(id)[MISSION_SCHEMA.members.children].ready)
+          stack.push(child.id)
+      }
+      // Only sessions of admitted members can supply provenance. The declared
+      // relation includes archived senders and applies resume collapse.
+      // Never recurse through formal children of a provenance-only member.
+      for (const id of ids) {
+        for (const sessionId of pool.graph.many('issue', id, MISSION_SCHEMA.members.sessions)) {
+          for (const candidate of pool.graph.many(
+            'session',
+            sessionId,
+            MISSION_SCHEMA.members.started,
+          )) {
+            ids.add(candidate)
+          }
         }
       }
-    }
-    return ids
-  })
+      return ids
+    },
+  )
 
   function rootFor(id: string | null): Loaded<string> {
     if (disposed) return LOADING

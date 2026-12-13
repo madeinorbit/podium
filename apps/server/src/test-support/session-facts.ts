@@ -2,7 +2,6 @@ import {
   asMachineId,
   firstAdminMemberId,
   type IssueId,
-  type MachineId,
   type SessionId,
   type SessionMeta,
 } from '@podium/model'
@@ -26,8 +25,9 @@ import type { SeatFactsQuery } from '../modules/sessions/records'
  * WIRED read and should keep using one.
  */
 export function metaAsFacts(
-  // A fixture may state the two readings only a running process has (POD-6764):
-  // they are facts of a resident session, never record fields.
+  // A fixture may state the reading only a running process has (POD-6764): a fact of a
+  // resident session, never a record field. (A shell's busy is the saved reading
+  // `session.activity`, POD-8050: `sessionReadPorts().liveBusy` answers it.)
   meta: SessionMeta & { busy?: boolean; contextUsagePercent?: number },
 ): SessionFacts {
   return {
@@ -44,7 +44,6 @@ export function metaAsFacts(
     machineId: meta.machineId ?? asMachineId('local'),
     status: meta.status,
     archived: meta.archived === true,
-    headless: meta.headless === true,
     title: meta.title,
     name: meta.name ?? '',
     ...(meta.spawnedBy ? { spawnedBy: meta.spawnedBy } : {}),
@@ -53,7 +52,6 @@ export function metaAsFacts(
     ...(meta.stoppedAt ? { stoppedAt: meta.stoppedAt } : {}),
     ...(meta.exitCode !== undefined ? { exitCode: meta.exitCode } : {}),
     ...(meta.agentState ? { agentState: meta.agentState } : {}),
-    busy: meta.busy === true,
     ...(meta.resume ? { resume: meta.resume } : {}),
     ...(meta.workState ? { workState: meta.workState } : {}),
     ...(meta.model ? { model: meta.model } : {}),
@@ -67,7 +65,6 @@ export function metaAsFacts(
     ...(meta.contextUsagePercent !== undefined
       ? { contextUsagePercent: meta.contextUsagePercent }
       : {}),
-    ...(meta.draftUpdatedAt !== undefined ? { draftUpdatedAt: meta.draftUpdatedAt } : {}),
     refIssueId: meta.refIssueId ?? null,
     refLetter: meta.refLetter ?? null,
     refDraft: meta.refDraft ?? null,
@@ -86,36 +83,52 @@ export const metasAsFacts = (metas: readonly SessionMeta[]): SessionFacts[] =>
  * `listSessions` port gave a fixture for free and what a hand-written stub of
  * many ports can silently lose.
  *
- * `sessionFacts` and `runningSessionFacts` are synchronous because the
+ * `sessionFacts` and `residentRunningFacts` are synchronous because the
  * production reads are: they touch the resident map and return. The `read*`
  * facts reads are asynchronous because production answers them from the
  * database (POD-6160). A fixture that wants to observe reads can still wrap the
  * supplier.
  */
 export function sessionReadPorts(source: () => readonly SessionMeta[]): {
-  runningSessionFacts(): SessionFacts[]
+  residentRunningFacts(): SessionFacts[]
   readSessionFacts(): Promise<SessionFacts[]>
   readSessionFactsByIds(sessionIds: Iterable<SessionId>): Promise<SessionFacts[]>
   readSessionFactsById(sessionId: SessionId): Promise<SessionFacts | undefined>
   readSessionSeatFacts(query: SeatFactsQuery): Promise<SessionFacts[]>
-  readSessionFactsByIssue(worktreePath: string | null, issueId: IssueId | undefined): Promise<SessionFacts[]>
+  readSessionFactsByIssue(
+    worktreePath: string | null,
+    issueId: IssueId | undefined,
+  ): Promise<SessionFacts[]>
   readSessionFactsByIssues(
     issues: readonly { worktreePath: string | null; issueId: IssueId }[],
   ): Promise<Map<IssueId, SessionFacts[]>>
   readSessionFactsByWorktree(worktreePath: string | null): Promise<SessionFacts[]>
-  readSessionFactsByMachine(machineId: MachineId): Promise<SessionFacts[]>
   readSessionFactsWithStatuses(statuses: readonly SessionFacts['status'][]): Promise<SessionFacts[]>
   readSessionFactsByIdPrefix(prefix: string): Promise<SessionFacts[]>
-  readSessionFactsByBirthRef(ref: { seq: number; letter: string } | { draft: number }): Promise<SessionFacts[]>
+  readSessionFactsByBirthRef(
+    ref: { seq: number; letter: string } | { draft: number },
+  ): Promise<SessionFacts[]>
   readSessionFactsSpawnedBy(parentIds: readonly SessionId[]): Promise<SessionFacts[]>
   sessionById(sessionId: SessionId): Promise<SessionMeta | undefined>
   listSessionsForIssue(worktreePath: string | null, issueId: IssueId): Promise<SessionMeta[]>
   sessionsById(sessionIds: Iterable<SessionId>): Promise<SessionMeta[]>
+  liveBusy(sessionIds: readonly SessionId[]): Promise<ReadonlySet<SessionId>>
 } {
   const facts = () => metasAsFacts(source())
   const running = (s: SessionFacts) => s.status === 'live' || s.status === 'starting'
   return {
-    runningSessionFacts: () => facts().filter(running),
+    // A fixture's `busy` stands for a LIVE saved busy (POD-8050).
+    liveBusy: async (sessionIds) => {
+      const wanted = new Set(sessionIds)
+      return new Set(
+        source()
+          .filter(
+            (meta) => wanted.has(meta.sessionId) && (meta as { busy?: boolean }).busy === true,
+          )
+          .map((meta) => meta.sessionId),
+      )
+    },
+    residentRunningFacts: () => facts().filter(running),
     readSessionFacts: async () => facts(),
     readSessionFactsByIds: async (sessionIds) => {
       const byId = new Map(facts().map((s) => [s.sessionId, s]))
@@ -136,16 +149,25 @@ export function sessionReadPorts(source: () => readonly SessionMeta[]): {
           resumes.some((r) => s.resume?.kind === r.kind && s.resume.value === r.value),
       )
     },
-    readSessionFactsByIssue: async (worktreePath, issueId) => sessionsForIssue(worktreePath, facts(), issueId),
+    readSessionFactsByIssue: async (worktreePath, issueId) =>
+      sessionsForIssue(worktreePath, facts(), issueId),
     readSessionFactsByIssues: async (issues) =>
-      new Map(issues.map((issue) => [issue.issueId, sessionsForIssue(issue.worktreePath, facts(), issue.issueId)])),
+      new Map(
+        issues.map((issue) => [
+          issue.issueId,
+          sessionsForIssue(issue.worktreePath, facts(), issue.issueId),
+        ]),
+      ),
     readSessionFactsByWorktree: async (worktreePath) =>
       worktreePath ? facts().filter((s) => isMemberCwd(worktreePath, s.cwd)) : [],
-    readSessionFactsByMachine: async (machineId) => facts().filter((s) => s.machineId === machineId),
-    readSessionFactsWithStatuses: async (statuses) => facts().filter((s) => statuses.includes(s.status)),
-    readSessionFactsByIdPrefix: async (prefix) => (prefix ? facts().filter((s) => s.sessionId.startsWith(prefix)) : []),
+    readSessionFactsWithStatuses: async (statuses) =>
+      facts().filter((s) => statuses.includes(s.status)),
+    readSessionFactsByIdPrefix: async (prefix) =>
+      prefix ? facts().filter((s) => s.sessionId.startsWith(prefix)) : [],
     readSessionFactsByBirthRef: async (ref) =>
-      facts().filter((s) => ('draft' in ref ? s.refDraft === ref.draft : s.refLetter === ref.letter)),
+      facts().filter((s) =>
+        'draft' in ref ? s.refDraft === ref.draft : s.refLetter === ref.letter,
+      ),
     readSessionFactsSpawnedBy: async (parentIds) => {
       const values = new Set(parentIds.map((id) => `session:${id}`))
       return facts().filter((s) => s.spawnedBy !== undefined && values.has(s.spawnedBy))

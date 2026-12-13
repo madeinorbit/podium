@@ -52,12 +52,15 @@ import {
   authorize,
   type IssueId,
   type SessionId,
+  type UserId,
+  type WorkState,
 } from '@podium/model'
 
 import type { MutationLedgerPort } from '@podium/sync'
 import { actsInOrReport, type CommandPrincipal } from '../../../command-principal'
-import type { SessionLifecycle } from '../lifecycle'
+import type { SessionColumnWrites } from '../session-column-writes'
 import type { SessionWriter } from '../session-lifecycle-types'
+import type { SessionUserState } from '../session-user-state'
 import type { SessionStatePrincipal, SessionStateService } from './service'
 
 export type { SessionStatePrincipal } from './service'
@@ -121,9 +124,30 @@ export interface SessionStateResult {
   value?: unknown
 }
 
-export interface SessionStateDeps {
-  sessions: Pick<SessionLifecycle, 'setSessionIssueId' | 'sessionOwner' | 'dismissOffer'> &
-    Partial<Pick<SessionLifecycle, 'residency'>>
+/**
+ * What the per-person commands need (POD-8157): the rows only, so the api services serve them
+ * with no session service (`session-user-state-sync-write.ts`).
+ */
+export interface SessionUserStateDeps {
+  userState: Pick<
+    SessionUserState,
+    'mayRead' | 'markRead' | 'markUnread' | 'setSnooze' | 'clearSnooze' | 'listSnoozes'
+  >
+}
+
+/**
+ * What the commands on an owned session's columns need (POD-8156): the session's owner and the
+ * column writes, both rows only, so the api services serve them with no session service
+ * (`session-column-sync-write.ts`).
+ */
+export interface SessionColumnDeps {
+  /** The session's owner, from its row; undefined: no such session (or a tombstone). */
+  sessionOwner(sessionId: SessionId): Promise<{ readonly owner: UserId } | undefined>
+  columns: Pick<SessionColumnWrites, 'setArchived' | 'setWorkState' | 'setIssue' | 'dismissOffer'>
+}
+
+/** What the draft command needs besides: the session-state service (POD-8113). */
+export interface SessionStateDeps extends SessionColumnDeps {
   state: SessionStateService
   /**
    * FRAMEWORK IDEMPOTENCY (POD-382) — `@podium/sync`'s `MutationLedger`, the ONE
@@ -142,10 +166,10 @@ export interface SessionStateDeps {
  * principal that has ALREADY been authorized — a handler never re-checks policy,
  * because a second check is a second place for the two to disagree.
  */
-type SessionStateHandler = (
+type SessionStateHandler<D = SessionStateDeps> = (
   input: Record<string, unknown>,
   principal: SessionStatePrincipal,
-  deps: SessionStateDeps,
+  deps: D,
   /** The writer of the command that asked (ADR 12 D9, POD-6601). */
   writer: SessionWriter,
 ) => unknown
@@ -156,16 +180,19 @@ type SessionStateHandler = (
  * equivalence is §3.1.5's consistent-error rule expressed as one code path rather
  * than as two branches a later edit could pull apart.
  */
-type TargetResolver = (
+type TargetResolver<D = SessionStateDeps> = (
   input: Record<string, unknown>,
   principal: SessionStatePrincipal,
-  deps: SessionStateDeps,
+  deps: D,
 ) => Promise<AuthTarget | undefined>
 
-interface Registration {
-  handler: SessionStateHandler
-  target: TargetResolver
+interface Registration<D = SessionStateDeps> {
+  handler: SessionStateHandler<D>
+  target: TargetResolver<D>
 }
+
+/** The envelope's deps: both kinds of command run through it. */
+export type SessionStateEnvelopeDeps = SessionStateDeps & SessionUserStateDeps
 
 // ---------------------------------------------------------------------------
 // Target resolvers
@@ -183,12 +210,12 @@ interface Registration {
  * makes today's not-found behaviour and tomorrow's invisible-session behaviour the
  * same code path.
  */
-const ownedSession: TargetResolver = async (input, _principal, deps) => {
+const ownedSession: TargetResolver<SessionColumnDeps> = async (input, _principal, deps) => {
   // Same decode edge as `sessionIdOf` below; kept inline because the empty-string
   // case returns EARLY here rather than being handed on.
   const sessionId = typeof input.sessionId === 'string' ? asSessionId(input.sessionId) : ''
   if (!sessionId) return undefined
-  const owner = await deps.sessions.sessionOwner(sessionId)
+  const owner = await deps.sessionOwner(sessionId)
   if (owner === undefined) return undefined
   // Private class (design §4.1, POD-6283): owner only, admin scope included.
   return { kind: 'private', id: sessionId, owner: owner.owner }
@@ -202,9 +229,14 @@ const ownPerUserRow: TargetResolver = async (_input, principal) => ({
   userId: principal.userId,
 })
 
-const ownPerUserSessionRow: TargetResolver = async (input, principal, deps) => {
+/** The caller's own row of a session it may read: the session's row says so (POD-8157). */
+const ownPerUserSessionRow: TargetResolver<SessionUserStateDeps> = async (
+  input,
+  principal,
+  deps,
+) => {
   const sessionId = typeof input.sessionId === 'string' ? asSessionId(input.sessionId) : undefined
-  if (!sessionId || !(await deps.state.canReadSession(principal, sessionId))) return undefined
+  if (!sessionId || !(await deps.userState.mayRead(principal, sessionId))) return undefined
   return { kind: 'per-user-row', userId: principal.userId }
 }
 
@@ -228,27 +260,96 @@ const str = (v: unknown): string => (typeof v === 'string' ? v : '')
 const sessionIdOf = (v: unknown): SessionId => asSessionId(str(v))
 const issueIdOrNull = (v: unknown): IssueId | null => (typeof v === 'string' ? asIssueId(v) : null)
 
-const REGISTRATIONS: Record<string, Registration> = {
+/**
+ * THE PER-PERSON COMMANDS (POD-8157): a person's read mark and snooze, rows only. Served by
+ * the api services in every process (`session-user-state-sync-write.ts`), and by this
+ * envelope for its in-process callers.
+ */
+export const SESSION_USER_STATE_COMMANDS = [
+  'sessions.markRead',
+  'sessions.markUnread',
+  'snoozes.set',
+  'snoozes.clear',
+] as const
+export type SessionUserStateCommand = (typeof SESSION_USER_STATE_COMMANDS)[number]
+
+const USER_STATE_REGISTRATIONS: Record<
+  SessionUserStateCommand,
+  Registration<SessionUserStateDeps>
+> = {
+  'sessions.markRead': {
+    // PER-USER state by contract: the caller's own `session_user_state` row.
+    target: ownPerUserSessionRow,
+    handler: async (input, principal, deps, writer) => {
+      await deps.userState.markRead(
+        writer,
+        principal,
+        sessionIdOf(input.sessionId),
+        input.readAt as string | undefined,
+      )
+    },
+  },
+  'sessions.markUnread': {
+    target: ownPerUserSessionRow,
+    handler: async (input, principal, deps, writer) => {
+      await deps.userState.markUnread(writer, principal, sessionIdOf(input.sessionId))
+    },
+  },
+  'snoozes.set': {
+    target: ownPerUserSessionRow,
+    handler: async (input, principal, deps, writer) => {
+      await deps.userState.setSnooze(
+        writer,
+        principal,
+        sessionIdOf(input.sessionId),
+        typeof input.until === 'string' ? input.until : null,
+      )
+      return await deps.userState.listSnoozes(principal)
+    },
+  },
+  'snoozes.clear': {
+    target: ownPerUserSessionRow,
+    handler: async (input, principal, deps, writer) => {
+      await deps.userState.clearSnooze(writer, principal, sessionIdOf(input.sessionId))
+      return await deps.userState.listSnoozes(principal)
+    },
+  },
+}
+
+/**
+ * THE COMMANDS ON AN OWNED SESSION'S COLUMNS (POD-8156): archive, work state, issue and offer
+ * dismissal, one row statement each with no session object. Served by the api services in every
+ * process (`session-column-sync-write.ts`).
+ */
+export const SESSION_COLUMN_COMMANDS = [
+  'sessions.setArchived',
+  'sessions.setWorkState',
+  'sessions.setIssueId',
+  'sessions.dismissOffer',
+] as const
+export type SessionColumnCommand = (typeof SESSION_COLUMN_COMMANDS)[number]
+
+const COLUMN_REGISTRATIONS: Record<SessionColumnCommand, Registration<SessionColumnDeps>> = {
   'sessions.setArchived': {
     target: ownedSession,
-    handler: (input, _principal, deps, writer) => {
-      return deps.state.setArchived(writer, sessionIdOf(input.sessionId), input.archived === true)
+    handler: async (input, _principal, deps, writer) => {
+      await deps.columns.setArchived(writer, sessionIdOf(input.sessionId), input.archived === true)
     },
   },
   'sessions.setWorkState': {
     target: ownedSession,
-    handler: (input, _principal, deps, writer) => {
-      return deps.state.setWorkState(
+    handler: async (input, _principal, deps, writer) => {
+      await deps.columns.setWorkState(
         writer,
         sessionIdOf(input.sessionId),
-        (input.workState ?? null) as never,
+        (input.workState ?? null) as WorkState | null,
       )
     },
   },
   'sessions.setIssueId': {
     target: ownedSession,
-    handler: (input, _principal, deps, writer) => {
-      return deps.sessions.setSessionIssueId(
+    handler: async (input, _principal, deps, writer) => {
+      await deps.columns.setIssue(
         writer,
         sessionIdOf(input.sessionId),
         issueIdOrNull(input.issueId),
@@ -261,54 +362,17 @@ const REGISTRATIONS: Record<string, Registration> = {
       // The stale-stamp case returns false and writes nothing — see the contract:
       // a dismissal names ONE offer, so a click aimed at a replaced offer must not
       // clear the one that replaced it.
-      await deps.sessions.dismissOffer(
+      await deps.columns.dismissOffer(
         writer,
         sessionIdOf(input.sessionId),
         str(input.offerCreatedAt),
       )
     },
   },
-  'sessions.markRead': {
-    // PER-USER state by contract. The row it writes is still the session's
-    // `read_at` column until POD-1076 moves it (see
-    // packages/model/src/user-state/session-state.ts for why that move waits on
-    // POD-1077's scoped feed) — but the POLICY is already self-scoped, so the
-    // move is storage-only and needs no contract or wire change.
-    target: ownPerUserSessionRow,
-    handler: async (input, principal, deps, writer) => {
-      await deps.state.markRead(
-        writer,
-        principal,
-        sessionIdOf(input.sessionId),
-        input.readAt as string | undefined,
-      )
-    },
-  },
-  'sessions.markUnread': {
-    target: ownPerUserSessionRow,
-    handler: async (input, principal, deps, writer) => {
-      await deps.state.markUnread(writer, principal, sessionIdOf(input.sessionId))
-    },
-  },
-  'snoozes.set': {
-    target: ownPerUserSessionRow,
-    handler: async (input, principal, deps, writer) => {
-      await deps.state.setSnooze(
-        writer,
-        principal,
-        sessionIdOf(input.sessionId),
-        typeof input.until === 'string' ? input.until : null,
-      )
-      return await deps.state.listSnoozes(principal)
-    },
-  },
-  'snoozes.clear': {
-    target: ownPerUserSessionRow,
-    handler: async (input, principal, deps, writer) => {
-      await deps.state.clearSnooze(writer, principal, sessionIdOf(input.sessionId))
-      return await deps.state.listSnoozes(principal)
-    },
-  },
+}
+
+const OWNED_REGISTRATIONS: Record<string, Registration> = {
+  ...COLUMN_REGISTRATIONS,
   'sessions.setDraft': {
     target: ownedSession,
     handler: async (input, principal, deps) => {
@@ -316,22 +380,25 @@ const REGISTRATIONS: Record<string, Registration> = {
       // The op-stream RESERVATION's one enforced rule (see the contract): a stale
       // baseRevision is REJECTED rather than applied, so a second writer's text is
       // never silently overwritten. Absent baseRevision = today's unconditional
-      // write, byte-for-byte.
+      // write, byte-for-byte. The check is the draft row's own (POD-8153): the
+      // write reads the stored revision and writes on condition that it held.
       const baseRevision = typeof input.baseRevision === 'number' ? input.baseRevision : undefined
-      if (baseRevision !== undefined) {
-        const current = await deps.state.draftRevision(sessionIdOf(input.sessionId))
-        if (current !== undefined && current !== baseRevision) {
-          return { ok: false, reason: 'stale-revision', revision: current }
-        }
-      }
       // `clientId` is what suppresses the echo to the author (see SessionStatePrincipal).
-      await deps.state.setDraft(
-        { sessionId: sessionIdOf(input.sessionId), text: edit.text },
+      const stale = await deps.state.setDraft(
+        { sessionId: sessionIdOf(input.sessionId), text: edit.text, baseRevision },
         principal.clientId,
       )
-      return undefined
+      return stale === undefined
+        ? undefined
+        : { ok: false, reason: 'stale-revision', revision: stale.staleRevision }
     },
   },
+}
+
+/** Every command the envelope runs. */
+const REGISTRATIONS: Record<string, Registration<SessionStateEnvelopeDeps>> = {
+  ...OWNED_REGISTRATIONS,
+  ...USER_STATE_REGISTRATIONS,
 }
 
 // ---------------------------------------------------------------------------
@@ -345,7 +412,7 @@ export class SessionStateRegistry {
    * service's live writer.
    */
   constructor(
-    private readonly deps: SessionStateDeps,
+    private readonly deps: SessionStateEnvelopeDeps,
     private readonly writer: SessionWriter,
   ) {}
 
@@ -402,19 +469,15 @@ export class SessionStateRegistry {
       await this.deps.mutations.apply(mutationId, name, () =>
         registration.handler(input, principal, this.deps, this.writer),
       )
-    // The command's session is resident while it runs (POD-6160 D2f): a parked
-    // one is restored from its row and may leave memory once the command settles.
-    const residency = this.deps.sessions.residency
-    const applied =
-      typeof input.sessionId === 'string' && residency
-        ? await residency.withSession(asSessionId(input.sessionId), name, run)
-        : await run()
+    // No session is made resident for the command (POD-8153, POD-8156): the per-user rows, the
+    // draft and the session's columns are written by row.
+    const applied = await run()
     return { outcome: applied.outcome, value: applied.value }
   }
 
   private async authorizeOrDeny(
     contract: CommandDef,
-    registration: Registration,
+    registration: Registration<SessionStateEnvelopeDeps>,
     input: Record<string, unknown>,
     principal: SessionStatePrincipal,
   ): Promise<typeof DENIED | 'allow'> {
@@ -432,12 +495,12 @@ export class SessionStateRegistry {
  * envelope, and the sync write entry point's resolver (POD-6350), which runs
  * `authorize` itself.
  */
-async function targetFor(
+async function targetFor<D>(
   contract: CommandDef,
-  registration: Registration,
+  registration: Registration<D>,
   input: Record<string, unknown>,
   principal: SessionStatePrincipal,
-  deps: SessionStateDeps,
+  deps: D,
 ): Promise<AuthTarget | undefined> {
   if (principal.onBehalfOf !== undefined && principal.onBehalfOf !== principal.userId) {
     return undefined
@@ -471,35 +534,53 @@ async function targetFor(
  * envelope's dedup: the entry point has already deduplicated by the envelope's
  * mutationId, and a second `apply` under the same id would wait on itself.
  */
-export function sessionStateCommandForSync(name: string):
-  | {
-      readonly def: CommandDef
-      target(
-        input: Record<string, unknown>,
-        principal: SessionStatePrincipal,
-        deps: SessionStateDeps,
-      ): Promise<AuthTarget | undefined>
-      handle(
-        input: Record<string, unknown>,
-        principal: SessionStatePrincipal,
-        deps: SessionStateDeps,
-        writer: SessionWriter,
-      ): Promise<unknown>
-    }
-  | undefined {
+/** One command of a table as the sync write entry point runs it (see below). */
+export interface SessionStateSyncCommand<D> {
+  readonly def: CommandDef
+  target(
+    input: Record<string, unknown>,
+    principal: SessionStatePrincipal,
+    deps: D,
+  ): Promise<AuthTarget | undefined>
+  handle(
+    input: Record<string, unknown>,
+    principal: SessionStatePrincipal,
+    deps: D,
+    writer: SessionWriter,
+  ): Promise<unknown>
+}
+
+function commandForSync<D>(
+  table: Readonly<Record<string, Registration<D>>>,
+  name: string,
+): SessionStateSyncCommand<D> | undefined {
   const def = sessionStateCommand(name)
-  const registration = Object.hasOwn(REGISTRATIONS, name) ? REGISTRATIONS[name] : undefined
+  const registration = Object.hasOwn(table, name) ? table[name] : undefined
   if (!def || !registration) return undefined
   return {
     def,
     target: async (input, principal, deps) =>
       await targetFor(def, registration, input, principal, deps),
     handle: async (input, principal, deps, writer) => {
-      const run = async () => await registration.handler(input, principal, deps, writer)
-      const residency = deps.sessions.residency
-      return typeof input.sessionId === 'string' && residency
-        ? await residency.withSession(asSessionId(input.sessionId), name, run)
-        : await run()
+      return await registration.handler(input, principal, deps, writer)
     },
   }
+}
+
+/** A command on an owned session's columns (POD-8156): archive, work state, issue, offer. */
+export function sessionColumnCommandForSync(
+  name: SessionColumnCommand,
+): SessionStateSyncCommand<SessionColumnDeps> {
+  const command = commandForSync(COLUMN_REGISTRATIONS, name)
+  if (command === undefined) throw new Error(`no session column command named ${name}`)
+  return command
+}
+
+/** A per-person command (POD-8157): the read mark and the snooze, rows only. */
+export function sessionUserStateCommandForSync(
+  name: SessionUserStateCommand,
+): SessionStateSyncCommand<SessionUserStateDeps> {
+  const command = commandForSync(USER_STATE_REGISTRATIONS, name)
+  if (command === undefined) throw new Error(`no per-person session command named ${name}`)
+  return command
 }

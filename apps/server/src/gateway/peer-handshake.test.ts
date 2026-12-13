@@ -1,5 +1,6 @@
 import { mintSigningKeyPair, publicKeyWire } from '@podium/runtime/signing'
 import { memberFacts } from '../store/fixtures/test-support'
+import { seedSessionRow } from '../test-support/session-row-seed'
 /**
  * THE GATEWAY END, THROUGH THE REAL SOCKET PATH. `wsServer.daemon.test.ts` already
  * pins today's daemon behaviour and still passes unchanged over the new framing;
@@ -15,6 +16,7 @@ import { join } from 'node:path'
 import { asMachineId, asSessionId, asUserId, firstAdminMemberId } from '@podium/model'
 import {
   BINARY_ENVELOPE_MAX_MESSAGE_BYTES,
+  CAP_SESSION_ACCESS,
   CAP_TERMINAL_INPUT_BINARY_V1,
   CAP_TERMINAL_OUTPUT_BINARY_V1,
   CAP_TERMINAL_PICTURE_V1,
@@ -31,11 +33,11 @@ import { fixtureWriteScope } from '@podium/sync/testing'
 import { afterAll, describe, expect, it, vi } from 'vitest'
 import { mintPairingToken, openEnrollmentLedger } from '../enrollment-ledger'
 import { PairingManager } from '../hub/pairing'
+import { wireDaemonSocket } from '../live/gateway/daemon-socket'
+import { SessionRegistry } from '../live/relay'
 import { MachinesService } from '../modules/machines/service'
-import { SessionRegistry } from '../relay'
 import { SessionStore } from '../store'
 import { openTestStore } from '../test-support/open-test-store'
-import { wireDaemonSocket } from './daemon-socket'
 import {
   createMachineDirectory,
   type MachineAuthenticator,
@@ -165,7 +167,7 @@ const enrollmentHandshakeWorld = async (options: EnrollmentHandshakeWorldOptions
       changeCapture: 'whenLogAttaches',
     },
   )
-  const pairing = new PairingManager({ installationId: 'installation-test' })
+  const pairing = new PairingManager({ store, installationId: 'installation-test' })
   const machines = new MachinesService({
     instanceId: 'verify-only-test',
     installationId: 'installation-test',
@@ -241,21 +243,21 @@ describe('the daemon socket speaks the permanent envelope', () => {
       })
     const negotiated = await receiveDaemonFrame(
       createDaemonAcceptor({
-        machines: reg.modules.machines,
+        machines: reg.live.machines,
         connectionId: 'caps-negotiated',
       }),
-      hello([CAP_TERMINAL_OUTPUT_BINARY_V1, 'future.daemon.cap']),
+      hello([CAP_TERMINAL_OUTPUT_BINARY_V1, CAP_SESSION_ACCESS, 'future.daemon.cap']),
     )
     expect(negotiated).toMatchObject({
       kind: 'established',
-      offeredCaps: [CAP_TERMINAL_OUTPUT_BINARY_V1, 'future.daemon.cap'],
-      acceptedCaps: [CAP_TERMINAL_OUTPUT_BINARY_V1],
-      reply: { caps: [CAP_TERMINAL_OUTPUT_BINARY_V1] },
+      offeredCaps: [CAP_TERMINAL_OUTPUT_BINARY_V1, CAP_SESSION_ACCESS, 'future.daemon.cap'],
+      acceptedCaps: [CAP_TERMINAL_OUTPUT_BINARY_V1, CAP_SESSION_ACCESS],
+      reply: { caps: [CAP_TERMINAL_OUTPUT_BINARY_V1, CAP_SESSION_ACCESS] },
     })
 
     const unoffered = await receiveDaemonFrame(
       createDaemonAcceptor({
-        machines: reg.modules.machines,
+        machines: reg.live.machines,
         connectionId: 'caps-unoffered',
       }),
       hello([]),
@@ -271,7 +273,7 @@ describe('the daemon socket speaks the permanent envelope', () => {
   it('accepts the delivery-accepted capability, so a daemon may report `accepted` (POD-4886)', async () => {
     const reg = await registryWithMachine()
     const negotiated = await receiveDaemonFrame(
-      createDaemonAcceptor({ machines: reg.modules.machines, connectionId: 'caps-accepted' }),
+      createDaemonAcceptor({ machines: reg.live.machines, connectionId: 'caps-accepted' }),
       frame({
         type: 'peerHello',
         v: DAEMON_WIRE_VERSION,
@@ -459,12 +461,12 @@ describe('the daemon socket speaks the permanent envelope', () => {
   it('bounds the unauthenticated queue to one frame behind credential preparation', async () => {
     const reg = await registryWithMachine()
     const attach = vi.spyOn(reg.gateway, 'attachDaemon')
-    const authenticate = reg.modules.machines.authenticateDaemon.bind(reg.modules.machines)
+    const authenticate = reg.live.machines.authenticateDaemon.bind(reg.live.machines)
     let release!: () => void
     const blocked = new Promise<void>((resolve) => {
       release = resolve
     })
-    vi.spyOn(reg.modules.machines, 'authenticateDaemon').mockImplementation(async (request) => {
+    vi.spyOn(reg.live.machines, 'authenticateDaemon').mockImplementation(async (request) => {
       await blocked
       return await authenticate(request)
     })
@@ -793,7 +795,7 @@ describe('recovery-only daemon handshake verification', () => {
         },
         'hash',
       )
-    const code = world.machines.mintPairingCode({ ownerUserId: firstAdminMemberId() })
+    const code = await world.machines.mintPairingCode({ ownerUserId: firstAdminMemberId() })
     const machineId = asMachineId('new-machine')
     try {
       const outcome = receiveDaemonFrame(
@@ -844,7 +846,7 @@ describe('recovery-only daemon handshake verification', () => {
 describe('payload identity is inert at the real MachinesService', () => {
   it('a valid token presented under another machine id is refused, not rebound', async () => {
     const reg = await registryWithMachine('m1', 'tok')
-    await reg.modules.machines.listMachines() // warm the cache; irrelevant to the assertion
+    await reg.live.machines.listMachines() // warm the cache; irrelevant to the assertion
     const attach = vi.spyOn(reg.gateway, 'attachDaemon')
     const ws = fakeWs()
     wireDaemonSocket(ws as never, reg, reg.workspaceId)
@@ -858,13 +860,13 @@ describe('payload identity is inert at the real MachinesService', () => {
 
   it('a token with no machine hint fails closed rather than scanning', async () => {
     const reg = await registryWithMachine()
-    const directory = createMachineDirectory(reg.modules.machines)
+    const directory = createMachineDirectory(reg.live.machines)
     expect(await directory.verifyMachineToken('tok')).toBeNull()
   })
 
   it('pairing passes the peer name through and records a public key once', async () => {
     const store = await openTestStore(':memory:')
-    const pairing = new PairingManager({ installationId: 'installation-test' })
+    const pairing = new PairingManager({ store, installationId: 'installation-test' })
     const reg = await SessionRegistry.create(store, undefined, {
       instanceId: 'default',
       installationId: 'installation-test',
@@ -882,8 +884,8 @@ describe('payload identity is inert at the real MachinesService', () => {
       },
       'hash',
     )
-    const code = pairing.mint({ ownerUserId: owner })
-    const directory = createMachineDirectory(reg.modules.machines)
+    const code = await pairing.mint({ ownerUserId: owner })
+    const directory = createMachineDirectory(reg.live.machines)
     const paired = await directory.redeemPairCode(code, {
       publicKey: publicKeyWire(mintSigningKeyPair()),
       machineId: asMachineId('m-new'),
@@ -927,13 +929,13 @@ describe('payload identity is inert at the real MachinesService', () => {
       tokenHash: sha256('unowned-tok'),
       ownerUserId: null,
     })
-    const pairing = new PairingManager({ installationId: 'installation-test' })
+    const pairing = new PairingManager({ store, installationId: 'installation-test' })
     const reg = await SessionRegistry.create(store, undefined, {
       instanceId: 'default',
       installationId: 'installation-test',
       pairing,
     })
-    const machines = reg.modules.machines
+    const machines = reg.live.machines
     // Mint via the service so ownerUserId is stamped (hub PairingGrant is a narrower type).
     await memberFacts(store).create(
       {
@@ -945,7 +947,7 @@ describe('payload identity is inert at the real MachinesService', () => {
       },
       'hash',
     )
-    const code = machines.mintPairingCode({ ownerUserId: asUserId('user:attacker') })
+    const code = await machines.mintPairingCode({ ownerUserId: asUserId('user:attacker') })
 
     // SECOND machine (attacker) attempts rebind under admin-laptop's id.
     const attackOwned = await machines.authenticateDaemon({
@@ -1015,7 +1017,7 @@ describe('payload identity is inert at the real MachinesService', () => {
 describe('the machine principal carries owner and grants, and fails closed without them', () => {
   it('an existing machine row has no owner yet, so it grants `use` to nobody', async () => {
     const reg = await registryWithMachine()
-    const directory = createMachineDirectory(reg.modules.machines)
+    const directory = createMachineDirectory(reg.live.machines)
     const resolved = await directory.verifyMachineToken('tok', 'm1', { hostname: 'box' })
     expect(resolved).toMatchObject({ machine: 'm1', owner: null, grants: [] })
     // The all-in-one guard: authenticating to the server confers no execute on the
@@ -1037,7 +1039,7 @@ describe('legacy binding ownership handoff', () => {
         tokenHash: sha256('tok'),
         ownerUserId: owner,
       })
-      await store.sessions.upsertSession(fixtureWriteScope(), {
+      await seedSessionRow(store, fixtureWriteScope(), {
         id: asSessionId(`legacy-${machineId}`),
         ownerUserId: owner,
         agentKind: 'codex',
@@ -1055,12 +1057,9 @@ describe('legacy binding ownership handoff', () => {
         durableLabel: `podium-legacy-${machineId}`,
         createdAt: '2026-07-01T00:00:00.000Z',
         lastActiveAt: '2026-07-01T00:00:00.000Z',
-        lastOutputAt: null,
-        lastInputAt: null,
         lastResumedAt: null,
         spawnedBy: null,
         machineId: asMachineId(machineId),
-        headless: false,
         issueId: null,
       })
     }

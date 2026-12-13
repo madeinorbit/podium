@@ -1,7 +1,7 @@
 /**
  * Bun child of the Core test cluster that runs the SYNC PROCESS (POD-7766): `PODIUM_SERVER_ROLES`
- * is `sync`. It starts through the production hand-over (`startServerProcess`), hosted on loopback
- * behind the fixture's trusted proxy hop as every other Core, and answers the cluster's commands a
+ * is `sync`. It starts through the production hand-over (`startServerProcess`), on loopback in
+ * the cluster's mode behind its trusted proxy hop, and answers the cluster's commands a
  * Sync process can: dropping wake-up signals, the statements it executed, a write attempted
  * through its own store connection, and its log tail (`feedTail`).
  */
@@ -18,7 +18,7 @@ addSink(createConsoleSink({ minLevel: 'info' }))
 
 const handle = (await startServerProcess({
   port: 0,
-  mode: 'hosted',
+  mode: process.env.PODIUM_CORE_TEST_SELF_HOSTED === '1' ? 'self-hosted' : 'hosted',
   trustedProxyHops: 1,
   roles: ['sync'],
 })) as SyncProcessHandle

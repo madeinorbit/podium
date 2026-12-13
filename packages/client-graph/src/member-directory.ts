@@ -37,7 +37,7 @@ export class MemberDirectory extends RequestAnswer<Directory> {
       const memberIds = full
         ? ingestRequested(this.pool, 'member', members, (row) => row.id)
         : ingestMemberRoster(this.pool, members)
-      // `/list` includes disabled members and owns complete row replacement
+      // `/list` includes inactive members and owns complete row replacement
       // (including cleared optional fields) and removal. `/directory` owns
       // only its public fields and active membership.
       if (full) {
@@ -53,9 +53,9 @@ export class MemberDirectory extends RequestAnswer<Directory> {
       // without fetching a second, narrower directory answer over these rows.
       rosterFacts(this.pool).accept(
         full
-          ? members
-              .filter((member) => !('disabledAt' in member) || !member.disabledAt)
-              .map((member) => member.id)
+          ? memberIds.filter(
+              (id) => here(this.pool.model('member', id))?.membershipStatus === 'active',
+            )
           : memberIds,
         answer.currentMemberId,
       )

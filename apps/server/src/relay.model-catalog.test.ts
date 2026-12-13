@@ -1,133 +1,132 @@
-import { asMachineId } from '@podium/model'
-import { describe, expect, it, vi } from 'vitest'
-import { SessionRegistry } from './relay'
+import { asMachineId, firstAdminMemberId, machineAccessRowId } from '@podium/model'
+import type { ControlMessage } from '@podium/protocol/daemon'
+import { afterEach, describe, expect, it } from 'vitest'
+import { SessionRegistry } from './live/relay'
+import { MODEL_CATALOG_VERSION } from './model-catalog'
+import { serverRecordBuilders } from './sync/record-builders'
+import { assignHostMachine, attachHostDaemon } from './test-support/host-daemon'
+import { loggedRows } from './test-support/logged-rows'
+import { reportToServer } from './test-support/machine-reports'
 import { openTestStore } from './test-support/open-test-store'
+import { countStatements, quietBackgroundWork } from './test-support/statement-count'
 
-describe('SessionRegistry model catalog wiring', () => {
-  it('defaults to an empty catalog and never shells out when no probe is injected', async () => {
-    const registry = await SessionRegistry.create(undefined, undefined, { instanceId: 'default' })
-    const machineId = registry.sessionStore.hostMachine!.id
-    // No modelProbe → empty snapshot, and get() must not throw (default no-op probe).
-    expect(await registry.modules.settings.getModelCatalog(machineId)).toEqual({
+const closers: Array<() => Promise<unknown>> = []
+afterEach(async () => {
+  for (const close of closers.splice(0).reverse()) await close()
+})
+const report = {
+  byAgent: { codex: [{ value: 'reported', label: 'Reported', efforts: ['high', 'max'] }] },
+  byHome: { home: { codex: [{ value: 'home', label: 'Home' }] } },
+  probedAt: 1,
+}
+async function fixture() {
+  const store = await openTestStore(':memory:')
+  closers.push(() => store.close())
+  await assignHostMachine(store)
+  const registry = await SessionRegistry.create(store, undefined, { instanceId: 'default' })
+  closers.push(() => registry.dispose())
+  const frames: ControlMessage[] = []
+  await attachHostDaemon(registry, (frame) => frames.push(frame))
+  await quietBackgroundWork(registry)
+  const machineId = store.hostMachine!.id
+  return { store, registry, machineId, frames }
+}
+
+describe('saved machine model list wiring', () => {
+  it('serves an empty saved answer without asking any machine', async () => {
+    const { registry, machineId, frames } = await fixture()
+    expect(await registry.services.settings.getModelCatalog(machineId)).toEqual({
       machineId,
       byAgent: {},
       fetchedAt: 0,
     })
-    await registry.dispose()
+    expect(frames.some((frame) => frame.type === 'machineQuery')).toBe(false)
   })
 
-  it('serves the injected probe result via refreshModelCatalog + getModelCatalog', async () => {
-    const modelProbe = vi.fn(async () => ({
-      grok: [{ value: 'grok-build', label: 'grok-build' }],
-      cursor: [{ value: 'composer-2.5', label: 'Composer 2.5' }],
-    }))
-    const registry = await SessionRegistry.create(undefined, undefined, {
-      instanceId: 'default',
-      modelProbe,
-    })
-    const machineId = registry.sessionStore.hostMachine!.id
-    const snapshot = await registry.modules.settings.refreshModelCatalog(machineId)
-    expect(snapshot.machineId).toBe(machineId)
-    expect(snapshot.byAgent.grok?.[0]?.value).toBe('grok-build')
+  it('saves a report in the batch transaction and publishes models at USE access', async () => {
+    const { store, registry, machineId } = await fixture()
+    expect(await reportToServer(registry, machineId, 'machineModels', report)).toBeUndefined()
+    expect(await store.machineReports.parkedOfKind('machineModels', 10)).toEqual([])
+    expect(registry.machineReports.counters().kinds.machineModels?.applied).toBe(1)
+    const snapshot = {
+      machineId,
+      byAgent: report.byAgent,
+      byHome: report.byHome,
+      fetchedAt: report.probedAt,
+      version: MODEL_CATALOG_VERSION,
+    }
+    expect(await store.settings.getModelCatalog(machineId)).toEqual(snapshot)
+    expect(await registry.services.settings.getModelCatalog(machineId)).toEqual(snapshot)
+    const owner = await firstAdminMemberId(store)
+    const access = await serverRecordBuilders().build(
+      { store, now: Date.now, effectExecutors: registry.live.effects.executors },
+      'machineAccess',
+      [machineAccessRowId(owner, machineId)],
+    )
+    expect(access).toHaveLength(1)
+    expect(access[0]?.value).toMatchObject({ machineModels: snapshot })
+    // The metadata write itself published the machine access record; no after-commit refresh
+    // or live registry is responsible for sending the changed models to a client app.
+    const changes = await loggedRows(store, 'machineAccess')
     expect(
-      (await registry.modules.settings.getModelCatalog(machineId)).byAgent.cursor?.[0]?.value,
-    ).toBe('composer-2.5')
-    expect(modelProbe).toHaveBeenCalledWith(machineId)
-    expect(modelProbe).toHaveBeenCalledTimes(1)
-    await registry.dispose()
+      changes.some(
+        (row) => JSON.parse(row.payload!).machineModels?.byAgent.codex?.[0]?.value === 'reported',
+      ),
+    ).toBe(true)
   })
 
-  it('persists the catalog so a restart serves it instantly without re-probing', async () => {
+  it('a restart reads the saved list immediately with no daemon attached', async () => {
+    const { store, registry, machineId } = await fixture()
+    await reportToServer(registry, machineId, 'machineModels', report)
+    await registry.dispose()
+    const second = await SessionRegistry.create(store, undefined, { instanceId: 'default' })
+    closers.push(() => second.dispose())
+    expect((await second.services.settings.getModelCatalog(machineId)).byAgent).toEqual(
+      report.byAgent,
+    )
+    expect(second.live.machineQueries.inFlight).toBe(0)
+  })
+
+  it('every read sees a later report, and different machines keep separate snapshots', async () => {
+    const { store, registry, machineId } = await fixture()
+    const other = asMachineId('other-machine')
+    await store.machines.upsertMachine({
+      id: other,
+      name: 'Other',
+      hostname: 'other',
+      tokenHash: 'hash',
+      ownerUserId: await firstAdminMemberId(store),
+    })
+    await reportToServer(registry, machineId, 'machineModels', report)
+    await store.transact(() =>
+      registry.live.machines.applyModelsReport(other, { byAgent: { codex: [] }, probedAt: 2 }),
+    )
+    expect((await registry.services.settings.getModelCatalog(machineId)).byAgent).toEqual(
+      report.byAgent,
+    )
+    expect((await registry.services.settings.getModelCatalog(other)).byAgent).toEqual({ codex: [] })
+    await reportToServer(registry, machineId, 'machineModels', {
+      byAgent: { grok: [] },
+      probedAt: 3,
+    })
+    expect((await registry.services.settings.getModelCatalog(machineId)).byAgent).toEqual({
+      grok: [],
+    })
+  })
+
+  it('catalog reads are one statement, including a batch for many machines', async () => {
     const store = await openTestStore(':memory:')
+    closers.push(() => store.close())
     const machineId = store.hostMachine!.id
-    const probe = vi.fn(async () => ({ grok: [{ value: 'grok-build', label: 'grok-build' }] }))
-
-    // First "boot": probe once, which persists to the shared store under this machine.
-    const first = await SessionRegistry.create(store, undefined, {
-      instanceId: 'default',
-      modelProbe: probe,
-    })
-    await first.modules.settings.refreshModelCatalog(machineId)
-    await first.dispose()
-
-    // Second boot hydrates persistence in the background without another probe.
-    const probe2 = vi.fn(async () => ({}))
-    const second = await SessionRegistry.create(store, undefined, {
-      instanceId: 'default',
-      modelProbe: probe2,
-    })
-    await expect
-      .poll(
-        async () =>
-          (await second.modules.settings.getModelCatalog(machineId)).byAgent.grok?.[0]?.value,
+    const one = await countStatements(store, () => store.settings.getModelCatalog(machineId))
+    expect(one.statements).toBe(1)
+    for (const size of [5, 200]) {
+      const many = await countStatements(store, () =>
+        store.settings.getModelCatalogs(
+          Array.from({ length: size }, (_, i) => asMachineId(`machine-${i}`)),
+        ),
       )
-      .toBe('grok-build')
-    expect(probe2).not.toHaveBeenCalled()
-    await second.dispose()
-  })
-
-  /**
-   * THE multi-machine property through the settings seam + durable store.
-   * Two machines refresh different catalogs; neither get() may return the
-   * other's models, and a restart must still keep them separate in meta.
-   */
-  it('two machines keep distinct catalogs through settings+store — neither sees the other', async () => {
-    const store = await openTestStore(':memory:')
-    const host = store.hostMachine!.id
-    const other = 'other-machine'
-    const probe = vi.fn(async (machineId: string) =>
-      machineId === host
-        ? { grok: [{ value: 'host-model', label: 'host-model' }] }
-        : { grok: [{ value: 'other-model', label: 'other-model' }] },
-    )
-    const registry = await SessionRegistry.create(store, undefined, {
-      instanceId: 'default',
-      modelProbe: probe,
-    })
-    await registry.modules.settings.refreshModelCatalog(host)
-    await registry.modules.settings.refreshModelCatalog(asMachineId(other))
-    const hostSnap = await registry.modules.settings.getModelCatalog(host)
-    const otherSnap = await registry.modules.settings.getModelCatalog(asMachineId(other))
-    expect(hostSnap.machineId, `host snapshot.machineId=${hostSnap.machineId}`).toBe(host)
-    expect(otherSnap.machineId, `other snapshot.machineId=${otherSnap.machineId}`).toBe(other)
-    expect(
-      hostSnap.byAgent.grok?.map((m) => m.value),
-      `host models=${JSON.stringify(hostSnap.byAgent.grok)}`,
-    ).toEqual(['host-model'])
-    expect(
-      otherSnap.byAgent.grok?.map((m) => m.value),
-      `other models=${JSON.stringify(otherSnap.byAgent.grok)}`,
-    ).toEqual(['other-model'])
-    expect(hostSnap.byAgent.grok?.some((m) => m.value === 'other-model')).toBe(false)
-    expect(otherSnap.byAgent.grok?.some((m) => m.value === 'host-model')).toBe(false)
-    // Durable store rows are keyed separately — a global meta key would collapse them.
-    expect((await store.settings.getModelCatalog(host))?.byAgent.grok?.[0]?.value).toBe(
-      'host-model',
-    )
-    expect(
-      (await store.settings.getModelCatalog(asMachineId(other)))?.byAgent.grok?.[0]?.value,
-    ).toBe('other-model')
-    await registry.dispose()
-
-    // Restart: each machine still reads its own persisted catalog, not the other's.
-    const probe2 = vi.fn(async () => ({}))
-    const second = await SessionRegistry.create(store, undefined, {
-      instanceId: 'default',
-      modelProbe: probe2,
-    })
-    await expect
-      .poll(
-        async () => (await second.modules.settings.getModelCatalog(host)).byAgent.grok?.[0]?.value,
-      )
-      .toBe('host-model')
-    await expect
-      .poll(
-        async () =>
-          (await second.modules.settings.getModelCatalog(asMachineId(other))).byAgent.grok?.[0]
-            ?.value,
-      )
-      .toBe('other-model')
-    expect(probe2).not.toHaveBeenCalled()
-    await second.dispose()
+      expect(many.statements).toBe(1)
+    }
   })
 })

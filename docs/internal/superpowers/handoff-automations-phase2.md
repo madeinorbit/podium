@@ -19,7 +19,7 @@ Commits `a15b89f`, `db3653c`, `84cc509` on main. Spec:
 - A fired automation spawns a session via `SessionsService.createSession` and delivers the
   prompt via `queueText` (NEVER `initialPrompt` — it is argv-only and silently dropped on
   opencode/cursor).
-- The steward's `deliverNotify` now calls the real ntfy/Telegram notifier, and
+- The steward's `deliverNotify` now calls the real ntfy notifier, and
   `settings.steward.enabled` defaults to true.
 - UI: `apps/web/src/features/automations/` — `AutomationsView` (shell), `TriggersSection`
   (event subscriptions, real), `ScheduledSection` (real cron cards), `NewAutomationDialog`,

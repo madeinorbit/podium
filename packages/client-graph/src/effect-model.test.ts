@@ -333,3 +333,49 @@ it('a start refused for its credential names the refusal by its code, never by i
     f.dispose()
   }
 })
+
+it('a queued "Remove worktree" is on the issue at once, pending, before the server named its machine (POD-8015)', () => {
+  const f = fixture([])
+  try {
+    const task = requireHere(f.pool.model('issue', 'task')) as IssueModel
+    expect(task.commandStatuses).toEqual([])
+    // The queued create paints the record from its input: no `machineId` until the server's.
+    f.publish(
+      'eff_free',
+      effect('eff_free', 'pending', {
+        kind: 'worktree.free',
+        target: { kind: 'issue', id: 'task' },
+      }),
+    )
+    const [record] = task.commandStatuses
+    expect(record?.id).toBe('eff_free')
+    expect(record?.statusText).toMatchObject({
+      title: 'Remove worktree',
+      line: 'Waiting for the machine',
+      tone: 'waiting',
+    })
+    expect(task.commandStatus('worktree.free')?.inFlight).toBe(true)
+  } finally {
+    f.dispose()
+  }
+})
+
+it('a save may be cancelled while it waits; once its machine has it, only "Stop waiting" while the machine is offline (POD-8060)', () => {
+  const f = fixture([effect('eff_save', 'pending', { kind: 'file.write' })])
+  try {
+    const save = requireHere(f.pool.model('effect', 'eff_save')) as EffectModel
+    expect(save.canCancel).toBe(true)
+    expect(save.cancelLabel).toBe('Cancel')
+    expect(save.statusText).toMatchObject({ title: 'Save file' })
+    // Handed over: the machine has it. Its state is not known here, so nothing is offered: the
+    // server refuses a cancel while the machine is online.
+    f.publish('eff_save', effect('eff_save', 'running', { kind: 'file.write' }))
+    expect(save.canCancel).toBe(false)
+    expect(save.cancelLabel).toBe('Stop waiting')
+    f.publish('eff_save', effect('eff_save', 'succeeded', { kind: 'file.write' }))
+    expect(save.canCancel).toBe(false)
+    expect(save.cancelLabel).toBe('Cancel')
+  } finally {
+    f.dispose()
+  }
+})

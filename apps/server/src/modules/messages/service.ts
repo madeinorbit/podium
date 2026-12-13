@@ -167,6 +167,9 @@ interface DeliveryOutcome {
   disposition: SendDisposition
 }
 
+/** A wake's spawn found its message no longer waiting: its record rolls back with the hand-off. */
+class MessageEndedBeforeSpawn extends Error {}
+
 /**
  * THE MEMBERS OF EACH ISSUE A DELIVERY PASS ATTEMPTS, READ ONCE [POD-6229].
  *
@@ -208,12 +211,12 @@ class PassIssueMembers {
   }
 }
 
-/** Spawn-on-unresumable-wake seam. Actual agent
- *  spawning is wired in a later stage (TODO: wire to SessionLifecycle.spawn with
- *  the message as the first prompt after prime); the default (absent) marks the
- *  ledger and surfaces needs-attention instead. */
+/** Spawn-on-unresumable-wake seam (`spawn.ts`): creates the spawn's
+ *  `session.launch` record in `writer`'s unit and answers the session id it
+ *  targets (POD-8388); the default (absent) marks the ledger and surfaces
+ *  needs-attention instead. */
 export interface SpawnOnWake {
-  spawn(input: { issueId: IssueId | null; message: MessageRow }): Promise<{
+  spawn(input: { writer: MessageWriter; issueId: IssueId | null; message: MessageRow }): Promise<{
     ok: boolean
     sessionId?: SessionId
     reason?: string
@@ -347,8 +350,6 @@ export interface MessageDeliveryDeps {
       | { ok: boolean; queued?: boolean; reason?: string; position?: number }
       | Promise<{ ok: boolean; queued?: boolean; reason?: string; position?: number }>
   }
-  /** Server-only taxonomy fact: true for agent sessions (driver path). It is not part of the client session projection. */
-  isAgentDriven?(sessionId: SessionId): boolean
   /**
    * Legacy mailbox mirror (store.issues.addIssueMessage) — issue-addressed
    * sends dual-write so inbox/claim/pending keep working (drop with the table).
@@ -590,8 +591,6 @@ export type SendFailure =
 
 const SESSION_GONE: SendFailure = { kind: 'session-gone' }
 
-/** How many after-commit follow-ups are kept for an adapter to wait on. */
-const RECENT_FOLLOW_UPS = 256
 /** Typed, about to be, taken by the program, or lost track of: past the point
  *  where "not delivered" can be claimed. */
 const MAY_HAVE_ARRIVED: ReadonlySet<MessageDeliveryStatus> = new Set([
@@ -661,20 +660,6 @@ function notInConversationWords(cause: NotInConversationCause): FailureWords {
 }
 
 export class MessageDeliveryService {
-  /** The send in progress per sender-supplied message id (POD-4763). A sender
-   *  that gave up waiting repeats its attempt while the first may still be
-   *  running; the repeat waits for it and then answers from the stored row. */
-  private readonly sending = new Map<string, Promise<unknown>>()
-  /**
-   * The work a write left for after its commit, per message (POD-6525): a
-   * send's hand-on, a retract's request to the machine. A write on the sync
-   * write entry point answers at its commit, before that work; the old routes
-   * and the agent relay answered with its outcome, so their adapters wait for
-   * it here ({@link handOnOf}, {@link retractOf}). Bounded: an entry nobody
-   * waits for is dropped once newer ones push it out.
-   */
-  private readonly followUps = new Map<string, Promise<unknown>>()
-
   private readonly notificationArbiter: NotificationArbiter
   /** Envelope/pointer rendering and the confirmation mode that follows from it
    *  (POD-1397). Holds no state; owned rather than injected because its deps are
@@ -1035,10 +1020,7 @@ export class MessageDeliveryService {
     from: MessageSender,
     input: MessageSendInput,
   ): Promise<MessageSendResult> {
-    return await this.withMessageId(
-      input.messageId,
-      async (id) => await this.sendUnder(writer, id, from, input),
-    )
+    return await this.sendUnder(writer, input.messageId ?? `msg_${randomUUID()}`, from, input)
   }
 
   /** Save a notice in its cause's transaction; terminal checks and delivery wait for commit. */
@@ -1048,41 +1030,21 @@ export class MessageDeliveryService {
     input: Omit<MessageSendInput, 'terminalInUnit'>,
   ): Promise<MessageSendResult> {
     if (!spanOpen()) throw new Error('transactional message send requires an open write span')
-    return await this.withMessageId(input.messageId, async (id) => {
-      const saved = await this.saveUnder(writer, id, from, input)
-      if (saved.repeated) {
-        await this.verifyRepeat(saved.message, from, input)
-        return {
-          message: saved.message,
-          ...(saved.message.deliveryStatus === 'stored' && saved.message.deliveredTo === null
-            ? this.deliverAfterCommit(saved.message)
-            : await this.standingOf(saved.message)),
-        }
-      }
+    const id = input.messageId ?? `msg_${randomUUID()}`
+    const saved = await this.saveUnder(writer, id, from, input)
+    if (saved.repeated) {
+      await this.verifyRepeat(saved.message, from, input)
       return {
-        message: (await this.deps.messages.getMessage(id)) ?? saved.message,
-        ...this.deliverAfterCommit(saved.message, saved.cooldowns),
-        legacy: saved.legacy,
+        message: saved.message,
+        ...(saved.message.deliveryStatus === 'stored' && saved.message.deliveredTo === null
+          ? this.deliverAfterCommit(saved.message)
+          : await this.standingOf(saved.message)),
       }
-    })
-  }
-
-  private async withMessageId(
-    messageId: string | undefined,
-    perform: (id: string) => Promise<MessageSendResult>,
-  ): Promise<MessageSendResult> {
-    if (messageId === undefined) return await perform(`msg_${randomUUID()}`)
-    // ONE ATTEMPT AT A TIME PER ID, shared by both entry points.
-    const before = this.sending.get(messageId)
-    const attempt = (async () => {
-      await before?.catch(() => undefined)
-      return await perform(messageId)
-    })()
-    this.sending.set(messageId, attempt)
-    try {
-      return await attempt
-    } finally {
-      if (this.sending.get(messageId) === attempt) this.sending.delete(messageId)
+    }
+    return {
+      message: (await this.deps.messages.getMessage(id)) ?? saved.message,
+      ...this.deliverAfterCommit(saved.message, saved.cooldowns),
+      legacy: saved.legacy,
     }
   }
 
@@ -1476,63 +1438,36 @@ export class MessageDeliveryService {
     afterCommit(
       () =>
         outsideWriteProvenance(async () => {
-          const attempt = this.handOn(message, cooldowns)
-          this.rememberFollowUp(`send:${message.id}`, attempt)
-          await attempt
+          await this.handOn(message, cooldowns)
         }),
       'message-delivery',
     )
     return { ok: true, queued: true, disposition: 'queued' }
   }
 
-  /** One hand-on after a commit, answered as an inline send answers (with its
-   *  queue position); `undefined` when the attempt failed and the row waits. */
-  private async handOn(
-    message: MessageRow,
-    cooldowns?: Map<string, number>,
-  ): Promise<DeliveryOutcome | undefined> {
+  /** One hand-on after a commit; a failed attempt leaves its row to the delivery job. */
+  private async handOn(message: MessageRow, cooldowns?: Map<string, number>): Promise<void> {
     try {
-      const outcome = await this.attemptDelivery(this.deps.writers.delivery, message, {
+      await this.attemptDelivery(this.deps.writers.delivery, message, {
         viaSweep: true,
         cooldowns,
       })
-      const position =
-        outcome.position ??
-        (outcome.queued ? await this.queuePositionForMessage(message) : undefined)
-      return { ...outcome, ...(position !== undefined ? { position } : {}) }
     } catch (error) {
       log.warn('message delivery after commit failed; the stored row waits for the next pass', {
         err: error,
         messageId: message.id,
       })
-      return undefined
     }
-  }
-
-  private rememberFollowUp(key: string, work: Promise<unknown>): void {
-    this.followUps.delete(key)
-    this.followUps.set(key, work)
-    if (this.followUps.size > RECENT_FOLLOW_UPS) {
-      const oldest = this.followUps.keys().next().value
-      if (oldest !== undefined) this.followUps.delete(oldest)
-    }
-  }
-
-  private async followUpOf(key: string): Promise<unknown> {
-    const work = this.followUps.get(key)
-    if (work === undefined) return undefined
-    this.followUps.delete(key)
-    return await work
   }
 
   /**
-   * THE OUTCOME OF THE HAND-ON a send started after its commit (POD-6525), for
-   * an adapter that answers as the send did before it was a write: what the
-   * attempt found, or `undefined` when no attempt of this process is known
-   * (a replay, a dead letter answered in the write, an attempt that failed).
+   * The saved outcome of a send (POD-7808), readable in any process and after a restart.
+   * A hand-on still in progress is pending until its row changes; reading never starts
+   * another attempt or consumes an outcome.
    */
   async handOnOf(messageId: string): Promise<DeliveryOutcome | undefined> {
-    return (await this.followUpOf(`send:${messageId}`)) as DeliveryOutcome | undefined
+    const message = await this.deps.messages.getMessage(messageId)
+    return message ? await this.standingOf(message) : undefined
   }
 
   /**
@@ -1618,7 +1553,10 @@ export class MessageDeliveryService {
           ok: true,
           queued: true,
           ...(position !== undefined ? { position } : {}),
-          disposition: message.deliveryStatus === 'stored' ? 'held' : 'queued',
+          disposition:
+            message.deliveryStatus === 'stored' && message.toKind !== 'operator'
+              ? 'held'
+              : 'queued',
         }
       }
     }
@@ -2185,6 +2123,22 @@ export class MessageDeliveryService {
     )
   }
 
+  /**
+   * An automation run's prompt, under its own id, already handed to the new session.
+   * The start queues it as the first turn ({@link handOnToSpawned}) in the same commit.
+   * A repeat stores nothing new.
+   */
+  async recordForLaunch(
+    writer: MessageWriter,
+    from: MessageSender,
+    input: { id: string; sessionId: SessionId; text: string; lifecycle: MessageLifecycle },
+  ): Promise<string> {
+    return await this.recordPrompt(writer, from, input.sessionId, input.text, undefined, {
+      id: input.id,
+      lifecycle: input.lifecycle,
+    })
+  }
+
   /** Store a session's task prompt from `from`, ALREADY handed to the session:
    *  the start path queues it itself, so the sweep must never push it again. */
   private async recordPrompt(
@@ -2193,8 +2147,12 @@ export class MessageDeliveryService {
     sessionId: SessionId,
     text: string,
     attachments?: readonly RuntimeAttachmentRef[],
+    as: { id: string; lifecycle: MessageLifecycle } = {
+      id: spawnPromptMessageId(sessionId),
+      lifecycle: 'wait',
+    },
   ): Promise<string> {
-    const id = spawnPromptMessageId(sessionId)
+    const { id } = as
     const authority = await this.authorityOf(from)
     const at = this.deps.now()
     const prompt: MessageRow = {
@@ -2211,7 +2169,7 @@ export class MessageDeliveryService {
       toId: sessionId,
       kind: 'message',
       urgency: 'next-turn',
-      lifecycle: 'wait',
+      lifecycle: as.lifecycle,
       body: text,
       ...(attachments?.length ? { attachments } : {}),
       expiresAt: null,
@@ -2272,7 +2230,7 @@ export class MessageDeliveryService {
     message: MessageRow,
   ): Promise<boolean> {
     if (message.deliveryStatus !== 'stored' || !message.retractRequestedAt) return false
-    await this.mailbox.finishRetract(writer, message)
+    await this.mailbox.cancelStoredRetract(writer, message)
     return true
   }
 
@@ -2561,6 +2519,48 @@ export class MessageDeliveryService {
     }
   }
 
+  /**
+   * THE MESSAGE THAT WOKE A SPAWN, QUEUED FOR IT (POD-8388). The spawn's record
+   * handed the message to the session it targets; its start calls this in its
+   * own commit, after the session's row is written, and the message becomes the
+   * session's first turn, rendered for it with its context, as any hand-on.
+   * A message handed elsewhere or ended meanwhile is left alone. Answers why the
+   * queue refused it, or undefined.
+   */
+  async handOnToSpawned(messageId: string, sessionId: SessionId): Promise<string | undefined> {
+    const message = await this.deps.messages.getMessage(messageId)
+    if (message?.deliveryStatus !== 'dispatched' || message.deliveredTo !== sessionId) return
+    const outcome = await this.injectAndMark(
+      this.deps.writers.delivery,
+      'queue',
+      message,
+      sessionId,
+      'spawning',
+    )
+    return outcome.ok ? undefined : (outcome.reason ?? 'the message could not be queued')
+  }
+
+  /**
+   * THE SPAWN A WAKE ASKED FOR DID NOT START (POD-8388): its record ended
+   * failed. The message was handed to a session that will never exist, so it
+   * fails, its sender is told it was never typed, and its people get the
+   * attention the in-request spawn's failure raised. A message no longer
+   * handed to that session is left alone.
+   */
+  async onWakeSpawnFailed(messageId: string, sessionId: SessionId, reason: string): Promise<void> {
+    const message = await this.deps.messages.getMessage(messageId)
+    if (message?.deliveryStatus !== 'dispatched' || message.deliveredTo !== sessionId) return
+    await this.needsAttention(message, `spawn-on-wake failed: ${reason}`)
+    await this.deadLetter(this.deps.writers.delivery, message, 'spawn-on-wake failed', {
+      notifySender: true,
+      failure: {
+        kind: 'never-typed',
+        cause: 'delivery-failed',
+        detail: `the agent started to take it could not start (${reason})`,
+      },
+    })
+  }
+
   /** Brake 2 + the spawn seam: unresumable wake → spawn a fresh agent on the
    *  target issue (deferred wiring) within the per-issue daily budget; no seam
    *  or budget exhausted → ledger + needs-attention, row stays queued. */
@@ -2622,19 +2622,32 @@ export class MessageDeliveryService {
       await this.notificationArbiter.retire(spawnFactKey, 'spawn')
       return { ok: true, queued: true, reason: 'wake cooldown', disposition: 'held' }
     }
-    let r: Awaited<ReturnType<NonNullable<MessageDeliveryDeps['spawnOnWake']>['spawn']>>
+    const spawnOnWake = this.deps.spawnOnWake
+    let r: Awaited<ReturnType<SpawnOnWake['spawn']>>
     try {
-      r = await this.deps.spawnOnWake.spawn({ issueId, message })
+      // THE SPAWN AND THE HAND-OFF, ONE COMMIT (POD-8388): the launch record and the
+      // message's move to the session it targets. The row leaves the server's queue, so no
+      // retry spawns twice while the record waits for its machine; the start queues it with the
+      // session's row (`handOnToSpawned`). A message that ended meanwhile starts nothing.
+      r = await this.deps.transact(async () => {
+        const spawned = await spawnOnWake.spawn({ writer, issueId, message })
+        if (!spawned.ok || !spawned.sessionId) return spawned
+        if (!(await this.markDispatched(writer, message, spawned.sessionId))) {
+          throw new MessageEndedBeforeSpawn()
+        }
+        return spawned
+      })
     } catch (error) {
       await this.notificationArbiter.retire(spawnFactKey, 'spawn')
+      if (error instanceof MessageEndedBeforeSpawn) {
+        return await this.standingOf((await this.deps.messages.getMessage(message.id)) ?? message)
+      }
       throw error
     }
     if (r.ok && r.sessionId) {
       // Keep the resolved issue in the audit record for session-addressed wakes.
       await this.emitTransition(message, 'message.spawned', { spawnIssue: key })
-      const injected = await this.injectAndMark(writer, 'queue', message, r.sessionId, 'spawning')
-      if (injected.ok) return injected
-      return injected
+      return { ok: true, queued: true, disposition: 'spawning' }
     }
     await this.notificationArbiter.retire(spawnFactKey, 'spawn')
     await this.needsAttention(message, `spawn-on-wake failed: ${r.reason ?? 'unknown'}`)
@@ -2816,7 +2829,7 @@ export class MessageDeliveryService {
    * The sender retracts a pending message ({@link MessageMailbox.cancel}).
    * Inside a unit of work (POD-6525) the write is the request: the stamp on
    * the row, in the unit. Asking the machine that holds it to withdraw it is a
-   * round trip, so it follows the commit; {@link retractOf} waits for it.
+   * follow-up after the commit; {@link retractOf} reads its saved state.
    */
   async cancel(writer: MessageWriter, messageId: string): Promise<MessageRow> {
     if (!spanOpen()) return await this.mailbox.cancel(writer, messageId)
@@ -2824,7 +2837,7 @@ export class MessageDeliveryService {
     afterCommit(
       () =>
         outsideWriteProvenance(async () => {
-          const retract = this.mailbox
+          await this.mailbox
             .finishRetract(this.deps.writers.delivery, stamped)
             .catch((error: unknown) => {
               log.warn('message retract after commit failed; the stamp stays on the row', {
@@ -2833,18 +2846,16 @@ export class MessageDeliveryService {
               })
               return undefined
             })
-          this.rememberFollowUp(`retract:${messageId}`, retract)
-          await retract
         }),
       'message-retract',
     )
     return stamped
   }
 
-  /** The row a retract left after its commit (POD-6525); `undefined` when no
-   *  retract of this process is known. */
+  /** The saved retract state, including a pending request, in any process (POD-7808). */
   async retractOf(messageId: string): Promise<MessageRow | undefined> {
-    return (await this.followUpOf(`retract:${messageId}`)) as MessageRow | undefined
+    const message = await this.deps.messages.getMessage(messageId)
+    return message?.retractRequestedAt ? message : undefined
   }
 
   /**
@@ -3056,11 +3067,12 @@ export class MessageDeliveryService {
    *  claiming the agent saw it [POD-834]. The receipt, the daemon's settlement,
    *  the transcript echo or an inbox read makes the honest claim later; nothing
    *  pushes a dispatched row again. */
+  /** → dispatched toward `sessionId`; false when the row did not move (it already was, or ended). */
   private async markDispatched(
     writer: MessageWriter,
     message: MessageRow,
     sessionId: SessionId,
-  ): Promise<void> {
+  ): Promise<boolean> {
     const at = this.deps.now()
     const outcome = await commitMessages(writer, async (scope) => {
       const outcome = await this.deps.messages.markDispatched(scope, message.id, sessionId, at)
@@ -3075,6 +3087,7 @@ export class MessageDeliveryService {
         'message.injected',
       )
     }
+    return moved(outcome)
   }
 
   /** → typed: the bytes crossed into `sessionId`'s CLI (POD-1242). */

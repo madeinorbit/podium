@@ -1,7 +1,7 @@
 /** The hop row ends in the same transaction as the agent's non-replayed idle edge. */
 import { asMachineId, asSessionId } from '@podium/model'
 import { describe, expect, it, vi } from 'vitest'
-import { SessionRegistry } from '../../relay'
+import { SessionRegistry } from '../../live/relay'
 import { applySessionAgentState } from '../../test-support/machine-reports'
 import {
   countHopStatements,
@@ -14,6 +14,7 @@ import {
   seedMessageHop,
 } from '../../test-support/message-hop'
 import { openTestStore } from '../../test-support/open-test-store'
+import { seedSessionRow } from '../../test-support/session-row-seed'
 import { expectConstantStatements, quietBackgroundWork } from '../../test-support/statement-count'
 
 const MACHINE = asMachineId('message-hop-machine')
@@ -38,7 +39,7 @@ async function fixture() {
 describe('the state report ends a message-triggered turn', () => {
   it('rolls back the idle state and the hop delete together, then commits both', async () => {
     const f = await fixture()
-    const reports = f.registry.modules.sessions.machineReports
+    const reports = f.registry.live.sessions.machineReports
     try {
       await expect(
         reports.hold(
@@ -97,7 +98,7 @@ describe('the state report ends a message-triggered turn', () => {
               if (!row) throw new Error('hop session is missing')
               await hopWriter(f.store).commit({
                 write: async (scope) =>
-                  await f.store.sessions.upsertSession(scope, { ...row, status: 'hibernated' }),
+                  await seedSessionRow(f.store, scope, { ...row, status: 'hibernated' }),
               })
             }
             return f
@@ -136,11 +137,7 @@ describe('the state report ends a message-triggered turn', () => {
   it('removing the session deletes its hop row', async () => {
     const f = await fixture()
     try {
-      vi.spyOn(f.registry.modules.rpc, 'runtimeLifecycle').mockImplementation(async (input) => ({
-        sessionId: input.sessionId,
-        result: { ok: true, retirement: 'confirmed' },
-      }))
-      await f.registry.modules.sessions.killSession(hopWriter(f.store), { sessionId: HOP_SESSION })
+      await f.registry.live.sessions.killSession(hopWriter(f.store), { sessionId: HOP_SESSION })
       expect((await f.store.sessions.loadSession(HOP_SESSION))?.deletedAt).toBeTruthy()
       expect(await f.store.messages.turnHopOf(HOP_SESSION)).toBeUndefined()
     } finally {

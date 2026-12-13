@@ -16,6 +16,7 @@ import {
 import { createTRPCClient, httpBatchLink, TRPCClientError } from '@trpc/client'
 import { Platform } from 'react-native'
 import { MobileAuthExpiredError } from './auth'
+import { mobileWorkspace } from './workspace-access'
 
 export type MobileTrpc = ReturnType<typeof createTRPCClient<AppRouter>>
 export type TranscriptPage = RouterOutputs['sessions']['transcriptRead']
@@ -145,11 +146,13 @@ export async function fetchMobileTransport(
   onAuthExpired?: (error: MobileAuthExpiredError) => void,
   selector?: WorkspaceSelector,
 ): Promise<Response> {
-  const response = await fetch(input, {
-    ...init,
-    credentials: Platform.OS === 'web' ? 'include' : 'omit',
-    headers: bearerHeaders(bearer, init?.headers, selector),
-  })
+  const response = await mobileWorkspace.observe(
+    fetch(input, {
+      ...init,
+      credentials: Platform.OS === 'web' ? 'include' : 'omit',
+      headers: bearerHeaders(bearer, init?.headers, selector),
+    }),
+  )
   if (bearer && response.status === 401) {
     onAuthExpired?.(new MobileAuthExpiredError())
   }

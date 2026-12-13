@@ -149,11 +149,16 @@ describe('search index gate', () => {
 
     forceFeature('command-palette', true)
     const first = await open(path)
+    await first.conversations.registry.ensure({
+      machineId,
+      nativeId: 'native-a',
+      providerId: 'claude-code-jsonl',
+    })
     await first.conversations.transcriptIndex.append(
       machineId,
       'native-a',
       [{ content: 'the flux capacitor drifts under load' }],
-      512,
+      { from: 0, to: 512 },
     )
     expect(await first.conversations.transcriptIndex.searchCandidates('capacitor')).toHaveLength(1)
     await first.close()
@@ -168,7 +173,7 @@ describe('search index gate', () => {
       machineId,
       'native-a',
       [{ content: 'not indexed while off' }],
-      1024,
+      { from: 512, to: 1024 },
     )
     await off.close()
     stores.pop()

@@ -63,19 +63,16 @@ describe('renderStatus', () => {
       ]),
     )
   })
-  it('a host (all-in-one) box reports the split — server + janitor + daemon', () => {
+  it('a host (all-in-one) box reports the split — server + daemon', () => {
     const out = renderStatus({
-      live: [
-        rec({ role: 'server', pid: 42, port: 18787 }),
-        rec({ role: 'janitor', pid: 44 }),
-        rec({ role: 'daemon', pid: 43 }),
-      ],
+      live: [rec({ role: 'server', pid: 42, port: 18787 }), rec({ role: 'daemon', pid: 43 })],
       config: { mode: 'all-in-one', persistence: 'detached', port: 18787 },
       nowMs: T0 + 90_000,
     })
     expect(out).toContain('● server  up :18787  pid 42')
-    expect(out).toContain('● janitor  up  pid 44')
     expect(out).toContain('● daemon  up  pid 43')
+    // The server owns its background worker: no janitor line (3074f7fd7a).
+    expect(out).not.toContain('janitor')
   })
 
   it('an in-process all-in-one record (desktop sidecar) is surfaced directly', () => {
@@ -107,7 +104,7 @@ describe('renderStatus', () => {
       nowMs: T0,
     })
     expect(out).toContain('○ server  down')
-    expect(out).toContain('○ janitor  down')
+    expect(out).not.toContain('janitor')
   })
 
   it('reports a healthy server when its advisory run record is missing', () => {
@@ -155,6 +152,23 @@ describe('renderStatus', () => {
       expect(out).toContain('wss://relay.example')
       expect(out).toContain('retrying every ~5s')
       expect(out).toContain('last contact 1m ago')
+    })
+
+    it.each([
+      ['deleted', 'This workspace was deleted.'],
+      ['suspended', 'This workspace is suspended. Retrying every 10 minutes.'],
+    ] as const)('reports a %s workspace without asking to re-pair', (state, message) => {
+      const out = renderStatus({
+        live: [],
+        config: { mode: 'daemon' },
+        nowMs: T0,
+        connectivity: {
+          status: { state, updatedAt: new Date(T0).toISOString() },
+          identityVerified: true,
+        },
+      })
+      expect(out).toContain(message)
+      expect(out).not.toContain('Re-pair')
     })
 
     it('a blocked daemon explains the rejection and the re-pair recovery path', () => {
@@ -318,14 +332,38 @@ describe('podium logs', () => {
     it('a NAMED component also finds a forwarded client’s per-origin file (POD-1947)', () => {
       const dir = mkdtempSync(join(tmpdir(), 'podium-logs-'))
       try {
-        mkdirSync(join(dir, 'clients'))
-        writeFileSync(join(dir, 'clients', 'web-m2.ndjson'), '')
+        mkdirSync(join(dir, 'clients', 'local'), { recursive: true })
+        writeFileSync(join(dir, 'clients', 'local', 'web-m2.ndjson'), '')
         writeFileSync(join(dir, 'server.ndjson'), '')
         // The origin `podium logs level` just printed is what a reader types next.
-        expect(logFilesFor(['web-m2'], dir)).toEqual([join(dir, 'clients', 'web-m2.ndjson')])
+        expect(logFilesFor(['web-m2'], dir)).toEqual([
+          join(dir, 'clients', 'local', 'web-m2.ndjson'),
+        ])
         // …but the bare command still means THIS host's processes. A default that
         // swept in every client that ever forwarded would bury the server's own.
         expect(logFilesFor([], dir)).toEqual([join(dir, 'server.ndjson')])
+      } finally {
+        rmSync(dir, { recursive: true, force: true })
+      }
+    })
+
+    it('reads the forwarded files of the workspace the operator names (POD-8104)', () => {
+      const dir = mkdtempSync(join(tmpdir(), 'podium-logs-'))
+      try {
+        for (const workspace of ['local', 'ws_a']) {
+          mkdirSync(join(dir, 'fleet', workspace), { recursive: true })
+          writeFileSync(join(dir, 'fleet', workspace, 'flatblock.ndjson'), '')
+        }
+        expect(logFilesFor(['fleet-flatblock'], dir)).toEqual([
+          join(dir, 'fleet', 'local', 'flatblock.ndjson'),
+        ])
+        expect(logFilesFor(['fleet-flatblock'], dir, 'ws_a')).toEqual([
+          join(dir, 'fleet', 'ws_a', 'flatblock.ndjson'),
+        ])
+        expect(parseLogsArgs(['fleet-flatblock', '--workspace', 'ws_a'])).toMatchObject({
+          components: ['fleet-flatblock'],
+          workspace: 'ws_a',
+        })
       } finally {
         rmSync(dir, { recursive: true, force: true })
       }

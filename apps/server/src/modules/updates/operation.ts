@@ -720,6 +720,8 @@ export interface UpdateOperationDetails {
    * renamed: operation details are a persisted contract.
    */
   coordinatorSnapshotGrantId?: string
+  /** Written before asking the supervisor to prepare, so a worker can check release proof. */
+  coordinatorPreparationGrantId?: string
   /**
    * EVERY ROUND OF GRANTS THIS OPERATION'S WAVE ISSUED (POD-2754), oldest
    * first — see {@link WaveRound} for why a record and not an observation.
@@ -1666,6 +1668,16 @@ export const UPDATE_STEP_DEADLINES: Record<string, StepDeadlines> = {
   [UPDATE_STEP_WEB]: { silenceMs: 2 * 60_000, totalMs: 15 * 60_000 },
 }
 
+/*
+ * ONE INSTALLATION'S OPERATIONS, NOT ONE WORKSPACE'S (POD-8148). The maps below are module-level
+ * and keyed by operation id alone, which is right only because every operation id that reaches
+ * them is one installation's: they are filled by the `update` kind's runners and its cancel,
+ * and that kind is registered only by the installation's services (installation-services.ts),
+ * which exist only under `capabilities.hostMachine`, on a self-hosted server with one workspace.
+ * A process without a machine of its own (hosted, many workspaces) registers no `update` kind,
+ * so nothing writes here. A kind that ran per workspace could not share them.
+ */
+
 /** In-flight preparation, per operation: `ensure()` twice must be one build. */
 const preparing = new Map<string, Promise<unknown>>()
 const heldCoordinatorUpdates = new Map<string, PreparedCoordinatorUpdate>()
@@ -2491,6 +2503,9 @@ async function runCoordinatorReplacement(
   let prepared: PreparedCoordinatorUpdate | void = undefined
   if (context.prepareCoordinatorUpdate) {
     try {
+      if (grant) {
+        await recordOperationDetails(operation.id, { coordinatorPreparationGrantId: grant.grantId })
+      }
       prepared = await context.prepareCoordinatorUpdate(details.target, grant)
       if (prepared) heldCoordinatorUpdates.set(operation.id, prepared)
     } catch (error) {
@@ -3104,7 +3119,7 @@ export async function admissibleDeferredPlaces(
     if (!machine?.online) continue
     if (!isPackagedRolloutTarget(machine)) continue
     if (machine.version === details.target.version) continue
-    if (updates.channelOf(machine) !== details.channel) continue
+    if ((await updates.channelOf(machine)) !== details.channel) continue
     if (!machineCanUseTargetTrust(machine, published.trust)) continue
     if (deliveries.length > 0 && !machineCanTakeDelivery(machine, deliveries)) continue
     admitted.push({
@@ -3197,11 +3212,19 @@ export async function planInputFrom(context: UpdateOperationContext): Promise<Up
       code: 'PRECONDITION_FAILED',
       message: `no ${context.channel} update target is published`,
     })
+  const fleet = await context.updates.fleet()
+  // Each machine's channel, resolved once for the plan: the planner asks synchronously.
+  const channels = new Map<string, UpdateChannel>()
+  for (const machine of fleet) channels.set(machine.id, await context.updates.channelOf(machine))
   return {
     target,
     channel: context.channel,
-    fleet: await context.updates.fleet(),
-    channelOf: (machine) => context.updates.channelOf(machine),
+    fleet,
+    channelOf: (machine) => {
+      const channel = channels.get(machine.id)
+      if (channel === undefined) throw new Error(`update plan: ${machine.id} is not in its fleet`)
+      return channel
+    },
     appVersion: context.appVersion(),
     sourceDigest: context.sourceDigest?.(),
     ...(context.serverInstallKind ? { serverInstallKind: context.serverInstallKind } : {}),

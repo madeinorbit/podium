@@ -62,7 +62,11 @@ describe('setting a password on a live server does not block it [POD-2766]', () 
     )
     process.env.PODIUM_STATE_DIR = stateDir
     parent = installSetupEnrollmentParent(stateDir)
-    handle = await startServer({ skipSyncWorkerForTests: true, port: 0 })
+    handle = await startServer({
+      apiAndMachineInOneProcessForTests: true,
+      skipSyncWorkerForTests: true,
+      port: 0,
+    })
     trpc = createTRPCClient<AppRouter>({ links: [httpBatchLink({ url: url('/trpc') })] })
   })
 
@@ -132,7 +136,11 @@ describe('an operator can recover a genuinely stale server [POD-2766]', () => {
     )
     process.env.PODIUM_STATE_DIR = stateDir
     parent = installSetupEnrollmentParent(stateDir)
-    handle = await startServer({ skipSyncWorkerForTests: true, port: 0 })
+    handle = await startServer({
+      apiAndMachineInOneProcessForTests: true,
+      skipSyncWorkerForTests: true,
+      port: 0,
+    })
     trpc = createTRPCClient<AppRouter>({ links: [httpBatchLink({ url: url('/trpc') })] })
     // A credential first, while the instance is still open — this is the account
     // the operator will need on the far side of the block.

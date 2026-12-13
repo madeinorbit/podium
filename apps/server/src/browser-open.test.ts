@@ -9,7 +9,7 @@ import {
 import type { ServerMessage } from '@podium/protocol'
 import type { ControlMessage } from '@podium/protocol/daemon'
 import { afterEach, describe, expect, it } from 'vitest'
-import { SessionRegistry } from './relay'
+import { SessionRegistry } from './live/relay'
 import { attachTestClient } from './test-support/client-transport'
 import { attachDaemonWithInventory, fixtureInventory } from './test-support/daemon-inventory'
 import { openTestStore } from './test-support/open-test-store'
@@ -51,7 +51,7 @@ async function setup() {
   await attachDaemonWithInventory(registry, 'm1', (message) => m1.push(message), inventory)
   await attachDaemonWithInventory(registry, 'm2', (message) => m2.push(message), inventory)
   const sessionId = (
-    await registry.modules.sessions.createSession({
+    await registry.live.sessions.createSession({
       agentKind: 'codex',
       cwd: '/repo',
       machineId: asMachineId('m1'),
@@ -280,6 +280,43 @@ describe('remote browser-open routing', () => {
       status: 'dismissed',
       resolvedBy: RESOLVER,
     })
+  })
+
+  it('a sign-in callback for an offline machine fails at once and is never sent later (POD-8023)', async () => {
+    const { registry, sessionId, m1 } = await setup()
+    const messages: ServerMessage[] = []
+    const clientId = attachTestClient(registry.clientGateway, (message) => messages.push(message))
+    await registry.clientGateway.routeClientFrame(clientId, {
+      type: 'presenceSubscribe',
+      room: { kind: 'session', id: sessionId },
+    })
+    registry.gateway.routeDaemonFrame('m1', request(sessionId, 'open-offline'))
+    registry.gateway.detachDaemon('m1')
+    messages.length = 0
+
+    await registry.clientGateway.routeClientFrame(clientId, {
+      type: 'sessionOpenUrlCallback',
+      sessionId,
+      requestId: 'open-offline',
+      url: 'http://localhost:1455/callback?code=x',
+    })
+    expect(messages).toContainEqual(
+      expect.objectContaining({
+        type: 'sessionOpenUrlResult',
+        requestId: 'open-offline',
+        status: 'failed',
+        error: expect.stringContaining('offline'),
+      }),
+    )
+
+    const after: ControlMessage[] = []
+    await attachDaemonWithInventory(
+      registry,
+      'm1',
+      (message) => after.push(message),
+      fixtureInventory({ agents: [{ kind: 'codex', installed: true, login: { state: 'in' } }] }),
+    )
+    expect([...m1, ...after].filter((m) => m.type === 'sessionOpenUrlCallback')).toEqual([])
   })
 
   it('lets the owner dismiss from outside the session room, and only the owner', async () => {

@@ -11,16 +11,16 @@
  *    wait for the ack. Its authz is the MessageGate's session-target gate, the
  *    same containment the relay send arm applies, which is why it is the one
  *    sessions mutation whose tRPC surface and relay surface share a code path.
- *  - `uploadImage` — a pure daemon round-trip: bytes in, an absolute path on the
+ *  - `uploadImage` — a saved machine command: staged bytes in, an absolute path on the
  *    session's machine out. It carries no mutationId, is absent from the relay
- *    allowlist, and turns both daemon failure modes into TRPCErrors.
+ *    allowlist, and answers failures as attachment refusals.
  */
 
-import { asMachineId, asSessionId, BUILTIN_HARNESS_KINDS } from '@podium/model'
-import type { ControlMessage } from '@podium/protocol/daemon'
+import { asMachineId, asSessionId } from '@podium/model'
+import { type ControlMessage, UploadPlaceCommandBody } from '@podium/protocol/daemon'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { attachHostDaemon } from '../../test-support/host-daemon'
-import { reportToServer } from '../../test-support/machine-reports'
+import { attachCommandDaemon } from '../../test-support/host-daemon'
+import { reportToServer, TEST_DAEMON_DATABASE_ID } from '../../test-support/machine-reports'
 import {
   disposeOracles,
   MUST_NOT_CHANGE,
@@ -29,6 +29,7 @@ import {
   waitFor,
   willChange,
 } from './oracle-support'
+import { shellImageUploads } from './upload-submit'
 
 afterEach(() => disposeOracles())
 
@@ -38,65 +39,59 @@ const AGENT_ONLY = willChange(
   'agent-capability path only — there is no human-vs-human authz today',
 )
 
-/** Answer the daemon's image-upload round-trip with a scripted result. Returns
- *  the requests THAT machine received, so routing can be asserted per machine. */
-function answerUploads(
+/** A daemon that stores an upload command and reports its one result. */
+async function answerUploads(
   o: Awaited<ReturnType<typeof makeOracle>>,
-  reply: (msg: Extract<ControlMessage, { type: 'imageUploadRequest' }>) => {
-    path: string
-    error?: string
-  },
+  reply: (body: UploadPlaceCommandBody) => { path: string; error?: string },
   machineId = o.store.hostMachine!.id,
-): ControlMessage[] {
+): Promise<ControlMessage[]> {
   const seen: ControlMessage[] = []
-  const svc = o.reg.gateway
-  svc.attachDaemon(machineId, (msg) => {
+  const answered = new Set<string>()
+  // The fake link holder stores the same row a machine process stores on attach.
+  await o.store.machineLinks.hold(machineId, 'test-machine-process', 'test-pipe', Date.now())
+  await attachCommandDaemon(o.reg, machineId, (msg) => {
     seen.push(msg)
     if (machineId === o.store.hostMachine!.id) o.daemon.push(msg)
-    if (msg.type === 'inventoryRequest') {
-      svc.routeDaemonFrame(machineId, {
-        type: 'inventoryReport',
-        machineId,
-        inventory: {
-          os: 'linux',
-          arch: 'x64',
-          agents: BUILTIN_HARNESS_KINDS.map((kind) => ({
-            kind,
-            installed: true,
-            login: { state: 'in' as const },
-          })),
-          tools: [],
-        },
-      })
-    }
-    if (msg.type === 'imageUploadRequest') {
-      const r = reply(msg)
-      svc.routeDaemonFrame(machineId, {
-        type: 'imageUploadResult',
-        requestId: msg.requestId,
-        path: r.path,
-        ...(r.error !== undefined ? { error: r.error } : {}),
-      })
-    }
-    // An AGENT session's upload stages through its driver (see the describe
-    // block below); this machine stages it the way a daemon does, under its
-    // own name so a test can tell which machine answered.
-    if (msg.type === 'runtimeStageAttachmentRequest') {
-      svc.routeDaemonFrame(machineId, {
-        type: 'runtimeStageAttachmentResult',
-        requestId: msg.requestId,
-        sessionId: msg.sessionId,
-        result: {
-          id: `staged-on-${machineId}`,
-          path: `/staged/${machineId}/${msg.source.filename}`,
-          filename: msg.source.filename,
-          mediaType: msg.source.mediaType,
-          kind: 'image' as const,
-        },
-      })
+    if (msg.type === 'machineCommand' && msg.kind === 'upload.place' && !answered.has(msg.id)) {
+      answered.add(msg.id)
+      const result = reply(UploadPlaceCommandBody.parse(msg.body))
+      void (async () => {
+        const heads = await o.store.machineCommands.heads(machineId, Date.now())
+        await o.reg.gateway.routeDaemonFrame(machineId, {
+          type: 'machineCommandsReceived',
+          databaseId: heads.databaseId ?? TEST_DAEMON_DATABASE_ID,
+          epoch: msg.epoch,
+          mark: msg.seq,
+        })
+        await reportToServer(o.reg, machineId, 'machineCommandResult', {
+          epoch: msg.epoch,
+          id: msg.id,
+          state: result.error ? 'failed' : 'succeeded',
+          ...(result.error
+            ? { reason: 'write-failed', result: { error: result.error } }
+            : { result: { path: result.path } }),
+        })
+      })()
     }
   })
   return seen
+}
+
+const uploads = (frames: readonly ControlMessage[]): UploadPlaceCommandBody[] =>
+  frames.flatMap((frame) =>
+    frame.type === 'machineCommand' && frame.kind === 'upload.place'
+      ? [UploadPlaceCommandBody.parse(frame.body)]
+      : [],
+  )
+
+function shortenUploadWait(o: Awaited<ReturnType<typeof makeOracle>>) {
+  // The api services' uploader: every request reaches it there (POD-8161).
+  ;(o.reg.services as { shellImageUploads: unknown }).shellImageUploads = shellImageUploads({
+    store: o.store,
+    waitMs: 25,
+    submit: async (principal, input) =>
+      await o.reg.services.syncWrite.submitDetailed(input, principal, 'trpc'),
+  })
 }
 
 /** A live idle claude-code session the seance can address. */
@@ -174,7 +169,7 @@ describe('oracle: sessions.ask (the seance)', () => {
     await o.reg.issues.crud.update(o.reg.issues.reports.store.serverWriter, issue.id, {
       worktreePath: '/r/.worktrees/a',
     })
-    const target = await o.reg.modules.sessions.createSession({
+    const target = await o.reg.live.sessions.createSession({
       agentKind: 'claude-code',
       cwd: '/r/.worktrees/a',
       issueId: issue.id,
@@ -272,11 +267,11 @@ describe('oracle: sessions.ask (the seance)', () => {
     await o.reg.issues.crud.update(o.reg.issues.reports.store.serverWriter, a.id, {
       worktreePath: '/r/.worktrees/a',
     })
-    const agent = await o.reg.modules.sessions.createSession({
+    const agent = await o.reg.live.sessions.createSession({
       agentKind: 'shell',
       cwd: '/r/.worktrees/a',
     })
-    const peer = await o.reg.modules.sessions.createSession({
+    const peer = await o.reg.live.sessions.createSession({
       agentKind: 'shell',
       cwd: '/r/.worktrees/a',
       issueId: a.id,
@@ -303,22 +298,7 @@ describe('oracle: sessions.ask (the seance)', () => {
   })
 })
 
-/**
- * TWO UPLOAD PATHS, AND WHICH SESSIONS TAKE WHICH (577eb857a, 358ad0ffb).
- *
- * 577eb857a ("deliver staged attachments") routed an upload for a session
- * driven through the runtime contract to the driver (`stageAttachment` →
- * `runtimeStageAttachmentRequest`), returning a typed attachment ref or a typed
- * refusal. Since 358ad0ffb (POD-4427) EVERY agent session is contract-driven —
- * `isAgentDriven` is "known and not a shell" — so an agent's upload never takes
- * the `imageUploadRequest` RPC any more. That RPC, and the path/error/TIMEOUT
- * shapes these oracles pin, now carry plain SHELL sessions (POD-4278) and
- * sessions that do not exist yet. The oracles below that pinned the RPC shapes
- * on a claude-code session are re-pinned on a shell, where they still hold
- * verbatim; routing, which holds on BOTH paths, is pinned on both; the agent
- * path's payload and typed refusal are pinned by "routes a live runtime session
- * through staged refs".
- */
+/** Shell uploads use saved commands; agent composer uploads stay held on the server. */
 describe('oracle: sessions.uploadImage', () => {
   // NAME AUDIT: this used to be called "carries the bytes to the SESSION's
   // machine" while running on a one-machine fixture, so it passed with the
@@ -328,7 +308,9 @@ describe('oracle: sessions.uploadImage', () => {
     const o = await makeOracle()
     // A shell: an agent session stages through its driver instead (see above).
     const { sessionId } = await o.call.sessions.create({ agentKind: 'shell', cwd: '/p' })
-    answerUploads(o, (msg) => ({ path: `/home/agent/.podium/uploads/${msg.sessionId}/x.png` }))
+    await answerUploads(o, (msg) => ({
+      path: `/home/agent/.podium/uploads/${msg.sessionId}/x.png`,
+    }))
 
     const result = await o.call.sessions.uploadImage({
       sessionId,
@@ -338,13 +320,12 @@ describe('oracle: sessions.uploadImage', () => {
     })
 
     expect(result).toEqual({ path: `/home/agent/.podium/uploads/${sessionId}/x.png` })
-    expect(o.daemon).toContainEqual(
+    expect(uploads(o.daemon)).toContainEqual(
       expect.objectContaining({
-        type: 'imageUploadRequest',
         sessionId,
         filename: 'shot.png',
         mimeType: 'image/png',
-        dataBase64: Buffer.from('bytes').toString('base64'),
+        size: 5,
       }),
     )
   })
@@ -380,55 +361,47 @@ describe('oracle: sessions.uploadImage', () => {
       },
     })
     const id = 'attachment' in held && held.attachment ? held.attachment.id : ''
-    expect(await o.reg.modules.pendingUploads.meta(id)).toMatchObject({
+    expect(await o.reg.services.pendingUploads.meta(id)).toMatchObject({
       filename: 'shot.png',
       mediaType: 'image/png',
       size: 5,
     })
     // The bytes reach the agent's machine with the message, not now.
     expect(
-      o.daemon.filter(
-        (msg) => msg.type === 'runtimeStageAttachmentRequest' || msg.type === 'imageUploadRequest',
-      ),
+      o.daemon.filter((msg) => msg.type === 'machineCommand' && msg.kind === 'upload.place'),
     ).toEqual([])
   })
 
-  it(`${MUST_NOT_CHANGE}: a daemon-reported failure surfaces as INTERNAL_SERVER_ERROR carrying the daemon's own message`, async () => {
+  it(`${MUST_NOT_CHANGE}: a write failure is an attachment refusal with its useful sentence`, async () => {
     const o = await makeOracle()
-    // A shell: the RPC path's error shape (an agent gets a typed refusal).
     const { sessionId } = await o.call.sessions.create({ agentKind: 'shell', cwd: '/p' })
-    answerUploads(o, () => ({ path: '', error: 'disk full' }))
-
+    await answerUploads(o, () => ({ path: '', error: 'disk full' }))
     expect(
-      await messageOf(() =>
-        o.call.sessions.uploadImage({
-          sessionId,
-          filename: 'shot.png',
-          mimeType: 'image/png',
-          dataBase64: 'AA==',
-        }),
-      ),
-    ).toBe('disk full')
+      await o.call.sessions.uploadImage({
+        sessionId,
+        filename: 'shot.png',
+        mimeType: 'image/png',
+        dataBase64: 'AA==',
+      }),
+    ).toMatchObject({
+      refusal: { detail: expect.stringContaining('could not write the image') },
+    })
   })
 
-  it(`${MUST_NOT_CHANGE}: an answer with no path is treated as NOBODY ANSWERING — a TIMEOUT, not a silent success`, async () => {
+  it(`${MUST_NOT_CHANGE}: a success report without a path is refused`, async () => {
     const o = await makeOracle()
-    // A shell: the RPC path's timeout shape (an agent gets a typed refusal).
     const { sessionId } = await o.call.sessions.create({ agentKind: 'shell', cwd: '/p' })
-    // The same empty-path value the RPC layer synthesizes when the 30s round-trip
-    // expires, driven here directly so the shape is pinned without the wait.
-    answerUploads(o, () => ({ path: '' }))
-
+    await answerUploads(o, () => ({ path: '' }))
     expect(
-      await messageOf(() =>
-        o.call.sessions.uploadImage({
-          sessionId,
-          filename: 'shot.png',
-          mimeType: 'image/png',
-          dataBase64: 'AA==',
-        }),
-      ),
-    ).toBe('no daemon answered the image upload request')
+      await o.call.sessions.uploadImage({
+        sessionId,
+        filename: 'shot.png',
+        mimeType: 'image/png',
+        dataBase64: 'AA==',
+      }),
+    ).toMatchObject({
+      refusal: { detail: expect.stringContaining('did not confirm an image path') },
+    })
   })
 
   it(`${MUST_NOT_CHANGE}: an upload is routed to the SESSION's machine, not the default one — on both upload paths`, async () => {
@@ -438,7 +411,11 @@ describe('oracle: sessions.uploadImage', () => {
     // side effects, and a handler swap is exactly the kind of ordering
     // dependence that makes a test flake instead of characterize.
     const o = await makeOracle({ offlineMachines: [{ id: asMachineId('other'), name: 'other' }] })
-    const otherSeen = answerUploads(o, () => ({ path: '/on/other/x.png' }), asMachineId('other'))
+    const otherSeen = await answerUploads(
+      o,
+      () => ({ path: '/on/other/x.png' }),
+      asMachineId('other'),
+    )
     const { sessionId } = await o.call.sessions.create({
       agentKind: 'shell',
       cwd: '/p',
@@ -469,16 +446,15 @@ describe('oracle: sessions.uploadImage', () => {
     // work regresses routing, the red test must not be dismissible as "expected".
     // The ambient-authorization half is the separate characterization below.
     expect(result).toEqual({ path: '/on/other/x.png' })
-    expect(otherSeen.filter((m) => m.type === 'imageUploadRequest')).toEqual([
+    expect(uploads(otherSeen)).toEqual([
       expect.objectContaining({
-        type: 'imageUploadRequest',
         sessionId,
         filename: 'shot.png',
         mimeType: 'image/png',
-        dataBase64: Buffer.from('bytes').toString('base64'),
+        size: 5,
       }),
     ])
-    expect(o.daemon.filter((m) => m.type === 'imageUploadRequest')).toEqual([])
+    expect(uploads(o.daemon)).toEqual([])
 
     // AN AGENT'S UPLOAD IS HELD ON THE SERVER (POD-2148): no machine is
     // written at upload. The routing invariant moves to delivery, where the
@@ -493,12 +469,9 @@ describe('oracle: sessions.uploadImage', () => {
       path: '',
       attachment: expect.objectContaining({ filename: 'shot.png' }),
     })
-    expect(otherSeen.filter((m) => m.type === 'runtimeStageAttachmentRequest')).toEqual([])
-    expect(otherSeen.filter((m) => m.type === 'imageUploadRequest')).toHaveLength(1)
+    expect(uploads(otherSeen)).toHaveLength(1)
     expect(
-      o.daemon.filter(
-        (m) => m.type === 'imageUploadRequest' || m.type === 'runtimeStageAttachmentRequest',
-      ),
+      o.daemon.filter((m) => m.type === 'machineCommand' && m.kind === 'upload.place'),
     ).toEqual([])
   })
 
@@ -511,7 +484,7 @@ describe('oracle: sessions.uploadImage', () => {
     const o = await makeOracle({
       offlineMachines: [{ id: asMachineId('someones-laptop'), name: 'Personal Mac' }],
     })
-    const seen = answerUploads(
+    const seen = await answerUploads(
       o,
       () => ({ path: '/Users/someone/.podium/uploads/x.png' }),
       asMachineId('someones-laptop'),
@@ -534,12 +507,12 @@ describe('oracle: sessions.uploadImage', () => {
 
     // Accepted, with no capability, grant or ownership consulted anywhere.
     expect(result).toEqual({ path: '/Users/someone/.podium/uploads/x.png' })
-    expect(seen.filter((m) => m.type === 'imageUploadRequest')).toHaveLength(1)
+    expect(uploads(seen)).toHaveLength(1)
   })
 
   it(`${willChange('POD-1073', 'invisible must later fail identically to nonexistent — §3.1.5')}: an upload for an UNKNOWN session is dispatched anyway, to the default machine`, async () => {
     const o = await makeOracle()
-    answerUploads(o, () => ({ path: '/home/agent/.podium/uploads/ghost/x.png' }))
+    await answerUploads(o, () => ({ path: '/home/agent/.podium/uploads/ghost/x.png' }))
 
     // No existence gate at all: the write is routed to the default machine and
     // lands. This is the session-existence behaviour §3.1.5 has to close, NOT the
@@ -553,8 +526,8 @@ describe('oracle: sessions.uploadImage', () => {
         dataBase64: 'AA==',
       }),
     ).toEqual({ path: '/home/agent/.podium/uploads/ghost/x.png' })
-    expect(o.daemon).toContainEqual(
-      expect.objectContaining({ type: 'imageUploadRequest', sessionId: GHOST }),
+    expect(uploads(o.daemon)).toContainEqual(
+      expect.objectContaining({ size: 1, filename: 'shot.png' }),
     )
   })
 
@@ -564,7 +537,11 @@ describe('oracle: sessions.uploadImage', () => {
    * the routing question the missing session cannot. */
   it(`${MUST_NOT_CHANGE}: routes an upload for a session that does not exist yet to the machine the caller named`, async () => {
     const o = await makeOracle({ offlineMachines: [{ id: asMachineId('other'), name: 'other' }] })
-    const otherSeen = answerUploads(o, () => ({ path: '/on/other/x.png' }), asMachineId('other'))
+    const otherSeen = await answerUploads(
+      o,
+      () => ({ path: '/on/other/x.png' }),
+      asMachineId('other'),
+    )
 
     const result = await o.call.sessions.uploadImage({
       sessionId: GHOST,
@@ -575,9 +552,9 @@ describe('oracle: sessions.uploadImage', () => {
     })
 
     expect(result).toEqual({ path: '/on/other/x.png' })
-    expect(otherSeen.filter((m) => m.type === 'imageUploadRequest')).toHaveLength(1)
+    expect(uploads(otherSeen)).toHaveLength(1)
     // Not the default machine, which is where it would have gone without it.
-    expect(o.daemon.filter((m) => m.type === 'imageUploadRequest')).toEqual([])
+    expect(uploads(o.daemon)).toEqual([])
   })
 
   /* The routing invariant above is not weakened by the new field: when the
@@ -586,7 +563,11 @@ describe('oracle: sessions.uploadImage', () => {
    * does not have. */
   it(`${MUST_NOT_CHANGE}: a KNOWN session's machine still wins over a caller-named one`, async () => {
     const o = await makeOracle({ offlineMachines: [{ id: asMachineId('other'), name: 'other' }] })
-    const otherSeen = answerUploads(o, () => ({ path: '/on/other/x.png' }), asMachineId('other'))
+    const otherSeen = await answerUploads(
+      o,
+      () => ({ path: '/on/other/x.png' }),
+      asMachineId('other'),
+    )
     // A shell, on the RPC path: the one path that reads `input.machineId` at
     // all (the agent stage path routes by the session alone).
     const { sessionId } = await o.call.sessions.create({
@@ -606,112 +587,60 @@ describe('oracle: sessions.uploadImage', () => {
     })
 
     expect(result).toEqual({ path: '/on/other/x.png' })
-    expect(otherSeen.filter((m) => m.type === 'imageUploadRequest')).toHaveLength(1)
-    expect(o.daemon.filter((m) => m.type === 'imageUploadRequest')).toEqual([])
+    expect(uploads(otherSeen)).toHaveLength(1)
+    expect(uploads(o.daemon)).toEqual([])
   })
 
-  it(`${MUST_NOT_CHANGE}: an upload to a DETACHED (offline) machine times out after the RPC budget and surfaces as TIMEOUT`, async () => {
-    vi.useFakeTimers()
-    try {
-      const o = await makeOracle()
-      // A shell: the RPC path is the one with this TIMEOUT shape (an agent's
-      // stage gets a typed refusal instead — see the ONLINE case below).
-      const { sessionId } = await o.call.sessions.create({ agentKind: 'shell', cwd: '/p' })
-      // AWAITED: since 2a19e9c05 the bind's live flip is a queued session
-      // write, so an un-awaited bind lands after the detach below and paints
-      // the row live again (the same fixture race oracle-errors documents).
-      await o.reg.gateway.routeDaemonFrame(o.reg.sessionStore.hostMachine!.id, {
-        type: 'bind',
-        sessionId,
-        cmd: 'bash',
-        cwd: '/p',
-        agentKind: 'shell',
-        geometry: { cols: 80, rows: 24 },
-      })
-
-      // The REAL offline state: the daemon socket is gone, so the registry knows
-      // the machine is not there. A deaf-but-attached daemon is a different state
-      // (below) and would let a future "refuse immediately when offline" change
-      // land while this test stayed green.
-      o.reg.gateway.detachDaemon(o.reg.sessionStore.hostMachine!.id)
-      expect((await o.meta(sessionId)).status).toBe('live')
-      expect(o.reg.modules.machines.onlineMachineIds()).toEqual([])
-      o.daemon.length = 0
-
-      const settled = o.call.sessions
-        .uploadImage({
-          sessionId,
-          filename: 'shot.png',
-          mimeType: 'image/png',
-          dataBase64: 'AA==',
-        })
-        .then(
-          () => 'resolved',
-          (e: unknown) => (e instanceof Error ? e.message : String(e)),
-        )
-
-      // Today there is NO early offline check: the request is dispatched into the
-      // void and the caller waits out the whole 30s RPC budget.
-      await vi.advanceTimersByTimeAsync(30_000)
-
-      expect(await settled).toBe('no daemon answered the image upload request')
-      // Nothing reached any daemon — the detached machine received no frame.
-      expect(o.daemon.filter((m) => m.type === 'imageUploadRequest')).toEqual([])
-    } finally {
-      vi.useRealTimers()
-    }
+  it(`${MUST_NOT_CHANGE}: an offline shell upload waits on its record and answers the offline sentence`, async () => {
+    const o = await makeOracle()
+    const { sessionId } = await o.call.sessions.create({ agentKind: 'shell', cwd: '/p' })
+    await o.reg.gateway.routeDaemonFrame(o.store.hostMachine!.id, {
+      type: 'bind',
+      sessionId,
+      cmd: 'bash',
+      cwd: '/p',
+      agentKind: 'shell',
+      geometry: { cols: 80, rows: 24 },
+    })
+    o.reg.gateway.detachDaemon(o.store.hostMachine!.id)
+    shortenUploadWait(o)
+    o.daemon.length = 0
+    const result = await o.call.sessions.uploadImage({
+      sessionId,
+      filename: 'shot.png',
+      mimeType: 'image/png',
+      dataBase64: 'AA==',
+    })
+    expect(result).toMatchObject({
+      refusal: { detail: expect.stringContaining('is offline; the image was not uploaded') },
+    })
+    expect(uploads(o.daemon)).toEqual([])
   })
 
-  it(`${MUST_NOT_CHANGE}: an ONLINE but unresponsive machine is indistinguishable from an offline one — same TIMEOUT, after the same budget`, async () => {
-    vi.useFakeTimers()
-    try {
-      const o = await makeOracle()
-      // A shell: the RPC path's TIMEOUT (the agent path is the second arm).
-      const { sessionId } = await o.call.sessions.create({ agentKind: 'shell', cwd: '/p' })
-      const agent = await o.call.sessions.create({ agentKind: 'claude-code', cwd: '/p' })
-      // Attached and considered ONLINE, but never answers. Kept as its own
-      // characterization because the two states are genuinely different inputs
-      // that today produce the same output — which is the fact worth pinning.
-      await attachHostDaemon(o.reg, (msg) => o.daemon.push(msg))
-      expect(o.reg.modules.machines.onlineMachineIds()).toEqual([o.store.hostMachine!.id])
-
-      const settled = o.call.sessions
-        .uploadImage({
-          sessionId,
-          filename: 'shot.png',
-          mimeType: 'image/png',
-          dataBase64: 'AA==',
-        })
-        .then(
-          () => 'resolved',
-          (e: unknown) => (e instanceof Error ? e.message : String(e)),
-        )
-      await vi.advanceTimersByTimeAsync(30_000)
-
-      expect(await settled).toBe('no daemon answered the image upload request')
-      // Unlike the detached case, the frame WAS sent — it just went unanswered.
-      expect(o.daemon).toContainEqual(
-        expect.objectContaining({ type: 'imageUploadRequest', sessionId }),
-      )
-
-      // AN AGENT'S UPLOAD NEEDS NO ANSWER AT ALL (POD-2148): it is held on the
-      // server, so an unresponsive machine cannot stall or refuse it.
-      const held = await o.call.sessions.uploadImage({
-        sessionId: agent.sessionId,
-        filename: 'shot.png',
-        mimeType: 'image/png',
-        dataBase64: 'AA==',
-      })
-      expect(held).toEqual({ path: '', attachment: expect.objectContaining({ kind: 'image' }) })
-      expect(o.daemon).not.toContainEqual(
-        expect.objectContaining({
-          type: 'runtimeStageAttachmentRequest',
-          sessionId: agent.sessionId,
-        }),
-      )
-    } finally {
-      vi.useRealTimers()
-    }
+  it(`${MUST_NOT_CHANGE}: a handed-over shell upload that loses its answer is abandoned at the wait bound`, async () => {
+    const o = await makeOracle()
+    const { sessionId } = await o.call.sessions.create({ agentKind: 'shell', cwd: '/p' })
+    await attachCommandDaemon(o.reg, o.store.hostMachine!.id, (msg) => o.daemon.push(msg))
+    shortenUploadWait(o)
+    const result = await o.call.sessions.uploadImage({
+      sessionId,
+      filename: 'shot.png',
+      mimeType: 'image/png',
+      dataBase64: 'AA==',
+    })
+    expect(result).toMatchObject({
+      refusal: { detail: 'The image was not uploaded. Try attaching it again.' },
+    })
+    expect(uploads(o.daemon)).toHaveLength(1)
+    const command = o.daemon.find(
+      (frame) => frame.type === 'machineCommand' && frame.kind === 'upload.place',
+    )
+    if (command?.type !== 'machineCommand') throw new Error('upload was not handed over')
+    expect(await o.store.machineCommands.get(command.id)).toMatchObject({
+      state: 'unknown',
+      reason: 'not-uploaded',
+    })
+    expect(await o.store.machineCommandFiles.get(command.id, 'bytes')).toBeUndefined()
   })
 
   it(`${AGENT_ONLY}: uploadImage is NOT relay-reachable — an agent writes files with its own tools, never through the server`, async () => {
@@ -730,13 +659,13 @@ describe('oracle: sessions.uploadImage', () => {
     expect(reply.error).toBe('sessions.uploadImage is not permitted via relay')
   })
 
-  it(`${MUST_NOT_CHANGE}: uploadImage carries no mutationId — two uploads are two daemon round-trips, never deduped`, async () => {
+  it(`${MUST_NOT_CHANGE}: uploadImage carries no mutationId — two uploads are two saved commands, never deduped`, async () => {
     const o = await makeOracle()
     // A shell, on the RPC path (the agent stage path carries no mutationId
     // either; the routing test above sends it one stage per upload).
     const { sessionId } = await o.call.sessions.create({ agentKind: 'shell', cwd: '/p' })
     let served = 0
-    answerUploads(o, () => {
+    await answerUploads(o, () => {
       served += 1
       return { path: `/uploads/${served}.png` }
     })
@@ -754,8 +683,8 @@ describe('oracle: sessions.uploadImage', () => {
       dataBase64: 'AA==',
     })
 
-    expect([first.path, second.path]).toEqual(['/uploads/1.png', '/uploads/2.png'])
-    expect(o.daemon.filter((m) => m.type === 'imageUploadRequest')).toHaveLength(2)
+    expect([first, second]).toEqual([{ path: '/uploads/1.png' }, { path: '/uploads/2.png' }])
+    expect(uploads(o.daemon)).toHaveLength(2)
   })
 
   it(`${MUST_NOT_CHANGE}: rejects forged local-file refs from both chat and mail before crossing to the daemon`, async () => {
@@ -788,7 +717,7 @@ describe('oracle: sessions.uploadImage', () => {
     // attempt that refuses the forged reference runs after the commit
     // (POD-6349). The property this pins is unchanged: the attempt refuses the
     // reference, and nothing crosses to the daemon (asserted at the end).
-    const messages = o.reg.modules.messages as unknown as {
+    const messages = o.reg.services.messages as unknown as {
       attemptDelivery: (...args: unknown[]) => Promise<unknown>
     }
     const attempts = vi.spyOn(messages, 'attemptDelivery')
@@ -812,6 +741,10 @@ describe('oracle: sessions.uploadImage', () => {
       ok: false,
       reason: expect.stringContaining('file attachment reference was not staged for this session'),
     })
-    expect(o.daemon.filter((message) => message.type === 'runtimeSendRequest')).toEqual([])
+    expect(
+      o.daemon.filter(
+        (message) => message.type === 'machineCommand' && message.kind === 'session.deliver',
+      ),
+    ).toEqual([])
   })
 })

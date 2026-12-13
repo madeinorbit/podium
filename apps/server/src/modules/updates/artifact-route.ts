@@ -74,7 +74,7 @@ export interface DevFeedRouteDeps {
  * `Bun.file`, or nothing off Bun.
  *
  * Typed off `globalThis` the way the gateway types `Bun.serve`
- * (gateway/ws-server.ts): this package deliberately carries no Bun type
+ * (live/gateway/ws-server.ts): this package deliberately carries no Bun type
  * definitions, and one narrow declaration at the single point of use is cheaper
  * than adopting them for a two-line call.
  */
@@ -279,7 +279,9 @@ export function registerDevFeedRoutes(app: Hono, deps: DevFeedRouteDeps): void {
 
   // Kept for a daemon still holding a URL minted before one build published several
   // platforms. It serves the host's bundle, which is what that URL always meant.
-  app.on(['GET', 'HEAD'], `${DEV_FEED_ROUTE}/${DEV_FEED_ARTIFACT_SEGMENT}/:version`, async (c) =>
-    await serve(c, decodeURIComponent(c.req.param('version')), undefined),
+  app.on(
+    ['GET', 'HEAD'],
+    `${DEV_FEED_ROUTE}/${DEV_FEED_ARTIFACT_SEGMENT}/:version`,
+    async (c) => await serve(c, decodeURIComponent(c.req.param('version')), undefined),
   )
 }

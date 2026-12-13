@@ -1,7 +1,7 @@
 import type { LogLevel } from '../levels'
 import type { LogRecord, SerializedError } from '../record'
 import { RESERVED_KEYS, toNdjson } from '../record'
-import type { Sink } from '../sinks'
+import { type Sink, scrubForSink } from '../sinks'
 
 /** The console methods this sink uses. Narrow on purpose, so it can be faked. */
 export interface ConsoleLike {
@@ -48,7 +48,8 @@ export function createConsoleSink(options: ConsoleSinkOptions = {}): Sink {
   return {
     name: 'console',
     ...(options.minLevel ? { minLevel: options.minLevel } : {}),
-    write(record: LogRecord): void {
+    write(input: LogRecord): void {
+      const record = scrubForSink(input)
       const method = METHOD[record.level]
       if (!pretty) {
         // The trailing newline belongs to a file or a stream; the console adds

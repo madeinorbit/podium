@@ -2,8 +2,8 @@ import { asMachineId } from '@podium/model'
 import { SERVER_MOVE_CAPABILITY, wireSchemaDigest } from '@podium/protocol'
 import { sql } from 'drizzle-orm'
 import { afterEach, expect, it } from 'vitest'
+import { SessionRegistry } from '../live/relay'
 import { storedMachineRecordFacts } from '../modules/machines/record-facts'
-import { SessionRegistry } from '../relay'
 import type { SessionStore } from '../store'
 import { recordReadsOf } from '../sync-worker/record-reads'
 import { openTestStore } from '../test-support/open-test-store'
@@ -84,10 +84,9 @@ it('publishes the changed capability to machine-access records', async () => {
 
 it('sets install capability without parsing an unrelated update checkpoint', async () => {
   store = await openTestStore(':memory:', null)
-  await storeSql(
-    store,
-  ).run(sql`INSERT INTO meta (key, value) VALUES ('updates.execution.v1', 'unreadable-checkpoint')
-    ON CONFLICT (key) DO UPDATE SET value = excluded.value`)
+  await storeSql(store).run(sql`INSERT INTO workspace_meta (workspace_id, key, value)
+    VALUES ('local', 'updates.execution.v1', 'unreadable-checkpoint')
+    ON CONFLICT (workspace_id, key) DO UPDATE SET value = excluded.value`)
   expect(await store.machines.recordContext.setServerMoveAvailable(true)).toBe(false)
   expect(await store.machines.recordContext.setServerMoveAvailable(false)).toBe(true)
 })

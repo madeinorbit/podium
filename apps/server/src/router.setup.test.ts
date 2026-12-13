@@ -9,15 +9,15 @@ import { loadSupervisorState } from '@podium/runtime/machine-supervisor'
 import { type ParentRequest, setParentControlLink } from '@podium/runtime/parent-control'
 import { confirmSetupEnrollment, prepareSetupEnrollment } from '@podium/runtime/setup-enrollment'
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { SessionRegistry } from './live/relay'
 import { desktopUpdaterEndpoint, InstanceService } from './modules/instance/service'
-import { SessionRegistry } from './relay'
-import { RepoRegistry } from './repo-registry'
 import { appRouter } from './router'
 import { SELF_HOSTED_WORKSPACE_ID } from './self-hosted-workspace'
 import { HostedModeRefusal, type ServerMode, serverCapabilities } from './server-mode'
 import { createServerReadiness } from './server-readiness'
 import { OPERATOR, permissiveFixturePrincipal } from './test-support/capabilities'
 import { openTestStore } from './test-support/open-test-store'
+import { requestPartsOf } from './test-support/request-parts'
 import { openTestIdentity } from './test-support/test-identity'
 
 /**
@@ -84,8 +84,8 @@ async function makeHarness(
   })
   opened.push(registry)
   if (store.hostMachine) registry.gateway.attachDaemon(store.hostMachine.id, () => {})
-  const repos = new RepoRegistry(registry, registry.sessionStore)
-  
+  const repos = registry.services.repos
+
   const users = registry.sessionStore.users
   return {
     registry,
@@ -93,7 +93,7 @@ async function makeHarness(
     credentials,
     settings: registry.sessionStore.settings,
     caller: appRouter.createCaller({
-      registry,
+      ...requestPartsOf(registry),
       repos,
       users,
       capability: OPERATOR,
@@ -130,11 +130,11 @@ async function activationHarness(opts: {
   })
   opened.push(registry)
   registry.gateway.attachDaemon(registry.sessionStore.hostMachine!.id, () => {})
-  const repos = new RepoRegistry(registry, registry.sessionStore)
-  
+  const repos = registry.services.repos
+
   const users = registry.sessionStore.users
   return appRouter.createCaller({
-    registry,
+    ...requestPartsOf(registry),
     repos,
     users,
     capability: OPERATOR,
@@ -205,7 +205,7 @@ describe('setup tRPC', () => {
 
   it('has no host row before setup and confirms the enrolled key only after completion', async () => {
     const api = await caller()
-    const machines = harness!.registry.modules.machines
+    const machines = harness!.registry.live.machines
     expect(
       await harness!.registry.sessionStore.machines.getMachine(machines.hostMachine!.id),
     ).toBeUndefined()
@@ -224,7 +224,7 @@ describe('setup tRPC', () => {
    */
   it('connect to a host mode enrolls this machine and grants it to the caller', async () => {
     const api = await caller()
-    const machines = harness!.registry.modules.machines
+    const machines = harness!.registry.live.machines
     await api.setup.connect({ mode: 'all-in-one' })
     expect(loadSupervisorState(dir).enrolledPublicKey).toBeTruthy()
     expect(await harness!.registry.sessionStore.machines.custodian(machines.hostMachine!.id)).toBe(
@@ -290,11 +290,11 @@ describe('setup tRPC', () => {
     })
     opened.push(registry)
     registry.gateway.attachDaemon(registry.sessionStore.hostMachine!.id, () => {})
-    const repos = new RepoRegistry(registry, registry.sessionStore)
-    
+    const repos = registry.services.repos
+
     const publicUrlChanged = vi.fn()
     const api = appRouter.createCaller({
-      registry,
+      ...requestPartsOf(registry),
       repos,
       users: registry.sessionStore.users,
       capability: OPERATOR,
@@ -639,7 +639,7 @@ describe('setup tRPC', () => {
       const beforeOther = await other.settings.getSettings()
       const beforeConfig = readFileSync(join(dir, 'config.json'), 'utf8')
       const refresh = vi
-        .spyOn(harness!.registry.modules.updates, 'refreshTarget')
+        .spyOn(harness!.registry.live.updates.targets, 'refreshTarget')
         .mockResolvedValue(true)
       vi.stubEnv('PODIUM_UPDATE_CHANNEL', 'dev')
       expect(await harness!.caller.setup.setChannel({ channel: 'edge' })).toEqual({
@@ -652,7 +652,9 @@ describe('setup tRPC', () => {
       expect((await harness!.settings.getSettings()).deployment.updateChannel).toBe('edge')
       expect(await other.settings.getSettings()).toEqual(beforeOther)
       expect(readFileSync(join(dir, 'config.json'), 'utf8')).toBe(beforeConfig)
-      expect(refresh).toHaveBeenCalledExactlyOnceWith('edge')
+      // A hosted workspace's channel is its own row: rollout runs only on a self-hosted server, so
+      // no update target follows it (POD-8160 option c; POD-8408).
+      expect(refresh).not.toHaveBeenCalled()
     })
 
     it('keeps the static setup.options and setup.commandFor helpers available', async () => {
@@ -957,7 +959,7 @@ describe('fleet default channel refresh ordering', () => {
         onFleetChannelChanged,
       })
 
-      expect(service.channel()).toMatchObject({ channel: 'dev', envForced: true })
+      expect(await service.channel()).toMatchObject({ channel: 'dev', envForced: true })
       await expect(service.setChannel('stable')).rejects.toThrow(/PODIUM_UPDATE_CHANNEL/)
       // A refused write must not have re-broadcast anything either.
       expect(onFleetChannelChanged).not.toHaveBeenCalled()
@@ -978,32 +980,32 @@ describe('instance provenance', () => {
     vi.unstubAllEnvs()
   })
 
-  it('names a layer for every layered key', () => {
-    const provenance = new InstanceService({}).provenance()
+  it('names a layer for every layered key', async () => {
+    const provenance = await new InstanceService({}).provenance()
     for (const key of LAYERED_KEYS) {
       expect(provenance[key]).toBeDefined()
       expect(['env', 'file', 'default']).toContain(provenance[key]?.source)
     }
   })
 
-  it('reports env AND the variable to unset when one is set', () => {
+  it('reports env AND the variable to unset when one is set', async () => {
     vi.stubEnv('PODIUM_UPDATE_CHANNEL', 'edge')
     vi.stubEnv('PODIUM_MODE', 'server')
-    const provenance = new InstanceService({}).provenance()
+    const provenance = await new InstanceService({}).provenance()
     expect(provenance.updateChannel).toEqual({ source: 'env', env: 'PODIUM_UPDATE_CHANNEL' })
     expect(provenance.mode).toEqual({ source: 'env', env: 'PODIUM_MODE' })
   })
 
-  it('reports file when config.json answered, and never leaks the value', () => {
+  it('reports file when config.json answered, and never leaks the value', async () => {
     saveConfig({ ...loadConfig(), updateChannel: 'edge' })
-    const provenance = new InstanceService({}).provenance()
+    const provenance = await new InstanceService({}).provenance()
     expect(provenance.updateChannel).toEqual({ source: 'file' })
   })
 
-  it('channel() derives envForced from file provenance and reports the update scope', () => {
+  it('channel() derives envForced from file provenance and reports the update scope', async () => {
     saveConfig({ ...loadConfig(), updateChannel: 'edge' })
     vi.stubEnv('PODIUM_UPDATE_SCOPE', 'fleet-only')
-    expect(new InstanceService({}).channel()).toMatchObject({
+    expect(await new InstanceService({}).channel()).toMatchObject({
       envForced: true,
       channelSource: 'file',
       updateScope: 'fleet-only',

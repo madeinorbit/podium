@@ -1,4 +1,5 @@
 import { memberFacts } from '../../store/fixtures/test-support'
+import { endCommandAsMachine } from '../../test-support/machine-command-end'
 /**
  * THE FLEET'S WRITES ON THE ONE WRITE PATH (POD-6417, plan Task 16).
  *
@@ -30,6 +31,7 @@ import { userCommandPrincipal } from '../../command-principal'
 import { appRouter } from '../../router'
 import { SELF_HOSTED_WORKSPACE_ID } from '../../self-hosted-workspace'
 import { spanOpen } from '../../store/executor/executor'
+import { MACHINE_SETTINGS_NUDGE } from '../machine-settings/service'
 import { disposeOracles, makeOracle, type Oracle } from '../sessions/oracle-support'
 import { envelope, expectAppliedOnPath, rowsOf, submit } from '../sync-write/outbox-test-support'
 import { isTargetRefused } from '../sync-write/registry'
@@ -52,7 +54,13 @@ const settle = () => new Promise((resolve) => setTimeout(resolve, 50))
 /** The fixture, once its own attach-time work (inventory, broadcasts) has settled. */
 const oracle = async () => {
   const o = await makeOracle({ offlineMachines: [{ id: OFFLINE, name: 'offline-6417' }] })
-  vi.spyOn(o.reg.modules.rpc, 'scanRepos').mockResolvedValue({ repositories: [], diagnostics: [] })
+  const actualQueryAsk = o.reg.live.machineQueries.ask.bind(o.reg.live.machineQueries)
+  vi.spyOn(o.reg.live.machineQueries, 'ask').mockImplementation(
+    async (kind, machineId, request, options) =>
+      kind.kind === 'checkout.scan'
+        ? { repositories: [], diagnostics: [] }
+        : await actualQueryAsk(kind, machineId, request, options),
+  )
   await settle()
   return o
 }
@@ -88,7 +96,7 @@ async function grantManage(o: Oracle, machineId: MachineId, grantee: UserId) {
 }
 
 const submitAs = async (o: Oracle, user: UserId, env: ReturnType<typeof envelope>) =>
-  await o.reg.modules.syncWrite.submitDetailed(
+  await o.reg.services.syncWrite.submitDetailed(
     env,
     userCommandPrincipal(SELF_HOSTED_WORKSPACE_ID, user, 'member'),
     'trpc',
@@ -96,7 +104,8 @@ const submitAs = async (o: Oracle, user: UserId, env: ReturnType<typeof envelope
 
 /** Make the handler's last read throw once its write has run: the unit rolls back. */
 function failAfter(o: Oracle, method: 'renameMachine' | 'revokeMachine' | 'setUpdateChannel') {
-  const machines = o.reg.modules.machines
+  // The writes run in the api services' machines (POD-8188).
+  const machines = o.reg.services.machines
   let wrote = false
   const original = machines[method].bind(machines) as (...args: unknown[]) => Promise<void>
   vi.spyOn(machines, method).mockImplementation((async (...args: unknown[]) => {
@@ -109,7 +118,7 @@ function failAfter(o: Oracle, method: 'renameMachine' | 'revokeMachine' | 'setUp
 describe('the fleet writes are on the sync write entry point', () => {
   it('registers every listed command', async () => {
     const o = await oracle()
-    const names = o.reg.modules.syncWrite.registry.names()
+    const names = o.reg.services.syncWrite.registry.names()
     for (const name of FLEET_SYNC_COMMANDS) expect(names, name).toContain(name)
     // The effects and the plain commands are not synced writes of their own.
     for (const name of [
@@ -132,7 +141,7 @@ describe('the fleet writes are on the sync write entry point', () => {
 
   it('a machine rename (records.machine.edit) arrives through sync.submit with provenance and a receipt; a replay runs nothing', async () => {
     const o = await oracle()
-    const rename = vi.spyOn(o.reg.modules.machines, 'renameMachine')
+    const rename = vi.spyOn(o.reg.services.machines, 'renameMachine')
     const { result } = await expectAppliedOnPath(
       o,
       envelope(
@@ -214,7 +223,7 @@ describe('the fleet writes are on the sync write entry point', () => {
     const o = await oracle()
     const host = o.store.hostMachine!.id
     const before = await o.reg.changeLedger.cursor()
-    const issues = o.reg.modules.issues.reports.store
+    const issues = o.reg.services.issues.reports.store
     await issues.commitRepoWrite(
       issues.serverWriter,
       async () => await o.store.repos.addRepo('/abs/repo-scan-6524', host, undefined, 'SCN'),
@@ -254,24 +263,40 @@ describe('the fleet writes are on the sync write entry point', () => {
     const path = '/abs/origin-before-write'
     const originUrl = 'https://example.test/team/project.git'
     const asked: boolean[] = []
-    const rescanned: boolean[] = []
-    vi.spyOn(o.reg.modules.checkouts, 'rescanSoon').mockImplementation(() => {
-      rescanned.push(spanOpen())
-    })
-    const scan = vi.spyOn(o.reg.modules.rpc, 'scanRepos').mockImplementation(async (roots) => {
-      asked.push(spanOpen())
-      return {
-        repositories: roots.map((path) => ({ path, originUrl, kind: 'repository', worktrees: [] })),
-        diagnostics: [],
-      }
-    })
+    const settingsNudge = async () =>
+      (await o.store.machineNudges.ofMachines([machineId])).find(
+        (row) => row.topic === MACHINE_SETTINGS_NUDGE,
+      )?.version ?? 0
+    const nudgedBefore = await settingsNudge()
+    const scan = vi
+      .spyOn(o.reg.live.machineQueries, 'ask')
+      .mockImplementation(async (_kind, _mid, request) => {
+        const { roots } = request as { roots: string[] }
+        asked.push(spanOpen())
+        return {
+          repositories: roots.map((path) => ({
+            path,
+            originUrl,
+            kind: 'repository',
+            worktrees: [],
+          })),
+          diagnostics: [],
+        }
+      })
     const insert = vi.spyOn(o.store.repos, 'addRepo')
     const input = command === 'repos.add' ? { path, machineId } : { paths: [path], machineId }
     const reply = await submit(o, envelope(command, input, `m-origin-${command}`))
     expect(reply.outcome).toBe('applied')
     expect(asked).toEqual([false])
-    expect(rescanned).toEqual([false])
-    expect(scan).toHaveBeenCalledWith([path], { includeHome: false, maxDepth: 0 }, machineId)
+    // The changed registered repositories reach the daemon from a nudge row the write raised
+    // (POD-8196): the process holding the machine's link sends them.
+    expect(await settingsNudge()).toBeGreaterThan(nudgedBefore)
+    expect(scan).toHaveBeenCalledWith(
+      expect.objectContaining({ kind: 'checkout.scan' }),
+      machineId,
+      { roots: [path], includeHome: false, maxDepth: 0 },
+      undefined,
+    )
     expect(insert).toHaveBeenCalledWith(path, machineId, originUrl, undefined)
     expect(
       (await o.store.repos.listRepos(machineId)).find((repo) => repo.path === path)?.originUrl,
@@ -280,7 +305,7 @@ describe('the fleet writes are on the sync write entry point', () => {
 
   it('the kept routes are adapters onto submit, as the tRPC transport', async () => {
     const o = await oracle()
-    const entry = vi.spyOn(o.reg.modules.syncWrite, 'submitDetailed')
+    const entry = vi.spyOn(o.reg.services.syncWrite, 'submitDetailed')
     const rows = await o.call.machines.revoke({ id: OFFLINE })
     expect(rows.find((m) => m.id === OFFLINE)?.revokedAt).toEqual(expect.any(String))
     expect(entry).toHaveBeenCalledWith(
@@ -311,7 +336,7 @@ describe('the target check is the fleet gate, before the handler', () => {
   it('a member who cannot see the machine is refused as if it were absent, and nothing runs', async () => {
     const o = await oracle()
     const user = await member(o)
-    const rename = vi.spyOn(o.reg.modules.machines, 'renameMachine')
+    const rename = vi.spyOn(o.reg.services.machines, 'renameMachine')
     const { reply } = await submitAs(
       o,
       user,
@@ -346,7 +371,7 @@ describe('the target check is the fleet gate, before the handler', () => {
     const o = await oracle()
     const user = await member(o)
     await grantManage(o, OFFLINE, user)
-    const rename = vi.spyOn(o.reg.modules.machines, 'renameMachine')
+    const rename = vi.spyOn(o.reg.services.machines, 'renameMachine')
     const env = envelope(
       'records.machine.edit',
       { id: OFFLINE, patch: { name: 'by-member' } },
@@ -365,7 +390,7 @@ describe('the target check is the fleet gate, before the handler', () => {
   it('a hub-only command is refused on a server that does not run the hub role', async () => {
     const o = await oracle()
     const deps: FleetSyncDeps = {
-      modules: () => o.reg.modules,
+      machines: () => o.reg.services.machines,
       roleOf: async (user) => await o.store.users.roleOf(user),
       repos: () => {
         throw new Error('not asked')
@@ -388,7 +413,9 @@ describe('the target check is the fleet gate, before the handler', () => {
 })
 
 describe('work outside the database runs once after the commit, never after a rollback', () => {
-  it('rename: the bus hears it once after the commit, and a rollback leaves no record', async () => {
+  // POD-8188: a rename is rows only, in any process. No listener of this process's bus follows
+  // a rename (the telemetry count and the inventory logins do not change), so none is told.
+  it('rename: a rollback leaves no record, a commit leaves one, and no bus work follows', async () => {
     const o = await oracle()
     const heard: unknown[] = []
     o.reg.bus.on('machine.metadataChanged', (e) => heard.push(e))
@@ -408,14 +435,15 @@ describe('work outside the database runs once after the commit, never after a ro
     vi.restoreAllMocks()
     await submit(o, rename('committed', 'm-fleet-rb-2'))
     await settle()
-    expect(heard).toHaveLength(1)
+    expect(heard).toEqual([])
+    expect((await o.store.machines.getMachine(OFFLINE))?.name).toBe('committed')
     // The machine record's change carries the command's provenance.
     expect((await rowsOf(o, 'm-fleet-rb-2')).some((row) => row.entity === 'machine')).toBe(true)
   })
 
   it('revoke: the machine is retired once after the commit, not after a rollback', async () => {
     const o = await oracle()
-    const retire = vi.spyOn(o.reg.modules.machines, 'retireIncarnation')
+    const retire = vi.spyOn(o.reg.live.machines, 'retireIncarnation')
 
     failAfter(o, 'revokeMachine')
     await expect(
@@ -426,7 +454,7 @@ describe('work outside the database runs once after the commit, never after a ro
     expect((await o.store.machines.getMachine(OFFLINE))?.revokedAt).toBeNull()
 
     vi.restoreAllMocks()
-    const retireAgain = vi.spyOn(o.reg.modules.machines, 'retireIncarnation')
+    const retireAgain = vi.spyOn(o.reg.live.machines, 'retireIncarnation')
     await submit(o, envelope('machines.revoke', { id: OFFLINE }, 'm-fleet-rv-2'))
     await settle()
     expect(retireAgain).toHaveBeenCalledTimes(1)
@@ -436,7 +464,7 @@ describe('work outside the database runs once after the commit, never after a ro
 
   it('setUpdateChannel: the release feed is asked once after the commit, not after a rollback', async () => {
     const o = await oracle()
-    const refresh = vi.spyOn(o.reg.modules.updates, 'refreshTarget').mockResolvedValue(true)
+    const refresh = vi.spyOn(o.reg.live.updates.targets, 'refreshTarget').mockResolvedValue(true)
 
     failAfter(o, 'setUpdateChannel')
     await expect(
@@ -453,7 +481,9 @@ describe('work outside the database runs once after the commit, never after a ro
     expect(refresh).not.toHaveBeenCalled()
 
     vi.restoreAllMocks()
-    const refreshAgain = vi.spyOn(o.reg.modules.updates, 'refreshTarget').mockResolvedValue(true)
+    const refreshAgain = vi
+      .spyOn(o.reg.live.updates.targets, 'refreshTarget')
+      .mockResolvedValue(true)
     await submit(
       o,
       envelope(
@@ -472,14 +502,14 @@ describe('work outside the database runs once after the commit, never after a ro
     await o.store.repos.addRepo('/abs/branches-6417', host)
     const store = vi.spyOn(o.store.repos, 'setRepoDefaultParentBranch')
     const asked: boolean[] = []
-    vi.spyOn(o.reg.modules.rpc, 'repoOp').mockImplementation((async (
-      _op: string,
-      _path: string,
-      input: { ref?: string },
-    ) => {
-      asked.push(spanOpen())
-      return { ok: input.ref !== 'refs/heads/missing', output: '' }
-    }) as never)
+    vi.mocked(o.reg.live.machineQueries.ask).mockImplementation(
+      async (kind, _machineId, request) => {
+        if (kind.kind === 'checkout.scan') return { repositories: [], diagnostics: [] }
+        const input = request as { args?: { ref?: string } }
+        asked.push(spanOpen())
+        return { ok: input.args?.ref !== 'refs/heads/missing', output: '' }
+      },
+    )
 
     const refused = await submit(
       o,
@@ -514,35 +544,49 @@ describe('the folder picker and apply-update are effect records', () => {
     const o = await oracle()
     const host = o.store.hostMachine!.id
     const created: string[] = []
-    const entry = vi.spyOn(o.reg.modules.syncWrite, 'submitDetailed')
-    const inSpan: boolean[] = []
-    vi.spyOn(o.reg.modules.rpc, 'dirOp').mockImplementation((async (
-      op: string,
-      _machine: MachineId,
-      input: { parentPath: string; name: string },
-    ) => {
-      inSpan.push(spanOpen())
-      created.push(op)
-      return { path: `${input.parentPath}/${input.name}` }
-    }) as never)
-
+    const entry = vi.spyOn(o.reg.services.syncWrite, 'submitDetailed')
+    const answer = async <T>(kind: string, call: () => Promise<T>, path: string): Promise<T> => {
+      const pending = call()
+      let id: string | undefined
+      await vi.waitFor(async () => {
+        id = (await o.store.machineCommands.openOfKind(host, kind))[0]?.id
+        expect(id).toBeDefined()
+      })
+      created.push(kind)
+      await endCommandAsMachine(o.store, id!, { state: 'succeeded', result: { path } })
+      return await pending
+    }
     expect(
-      await o.call.repos.createFolder({ machineId: host, parentPath: '/abs/f', name: 'new' }),
+      await answer(
+        FOLDER_CREATE_KIND,
+        () => o.call.repos.createFolder({ machineId: host, parentPath: '/abs/f', name: 'new' }),
+        '/abs/f/new',
+      ),
     ).toEqual({ path: '/abs/f/new' })
     expect(
-      (await o.call.repos.createRepo({ machineId: host, parentPath: '/abs/f', name: 'repo' })).path,
+      (
+        await answer(
+          REPO_CREATE_KIND,
+          () => o.call.repos.createRepo({ machineId: host, parentPath: '/abs/f', name: 'repo' }),
+          '/abs/f/repo',
+        )
+      ).path,
     ).toBe('/abs/f/repo')
     expect(
-      await o.call.repos.renameFolder({
-        machineId: host,
-        parentPath: '/abs/f',
-        currentName: 'new',
-        name: 'renamed',
-      }),
+      await answer(
+        FOLDER_RENAME_KIND,
+        () =>
+          o.call.repos.renameFolder({
+            machineId: host,
+            parentPath: '/abs/f',
+            currentName: 'new',
+            name: 'renamed',
+          }),
+        '/abs/f/renamed',
+      ),
     ).toEqual({ path: '/abs/f/renamed' })
 
-    expect(created).toEqual(['createFolder', 'createRepo', 'renameFolder'])
-    expect(inSpan.every((open) => !open)).toBe(true)
+    expect(created).toEqual([FOLDER_CREATE_KIND, REPO_CREATE_KIND, FOLDER_RENAME_KIND])
     const kinds = entry.mock.calls
       .filter(([env]) => env.command === 'effects.create')
       .map(([env]) => (env.input as { kind: string }).kind)
@@ -555,30 +599,28 @@ describe('the folder picker and apply-update are effect records', () => {
     const o = await oracle()
     const host = o.store.hostMachine!.id
     await o.store.repos.addRepo('/abs/g/kept', host)
-    const dirOp = vi.spyOn(o.reg.modules.rpc, 'dirOp')
+    const before = await o.store.machineCommands.openOfKind(host, FOLDER_RENAME_KIND)
     const error = await o.call.repos
       .renameFolder({ machineId: host, parentPath: '/abs/g', currentName: 'kept', name: 'moved' })
       .catch((e: unknown) => e)
     expect(error).toBeInstanceOf(TRPCError)
     expect((error as TRPCError).code).toBe('PRECONDITION_FAILED')
     expect((error as TRPCError).message).toContain('is registered in Podium')
-    expect(dirOp).not.toHaveBeenCalled()
+    expect(await o.store.machineCommands.openOfKind(host, FOLDER_RENAME_KIND)).toEqual(before)
   })
 
   it('applyUpdate is a machine.update record: the feed and the grant run from it, outside the unit', async () => {
     const o = await oracle()
-    const entry = vi.spyOn(o.reg.modules.syncWrite, 'submitDetailed')
+    const entry = vi.spyOn(o.reg.services.syncWrite, 'submitDetailed')
     const inSpan: boolean[] = []
-    vi.spyOn(o.reg.modules.updates, 'refreshTarget').mockImplementation(async () => {
+    vi.spyOn(o.reg.live.updates.targets, 'refreshTarget').mockImplementation(async () => {
       inSpan.push(spanOpen())
       return true
     })
-    const grant = vi
-      .spyOn(o.reg.modules.updates, 'authorizeMachine')
-      .mockImplementation((async () => {
-        inSpan.push(spanOpen())
-        return { result: 'offline' }
-      }) as never)
+    const grant = vi.spyOn(o.reg.live.updates, 'authorizeMachine').mockImplementation((async () => {
+      inSpan.push(spanOpen())
+      return { result: 'offline' }
+    }) as never)
 
     const answer = await o.call.machines.applyUpdate({ id: OFFLINE })
     expect(answer.outcome).toEqual({ result: 'offline' })
@@ -602,7 +644,7 @@ describe('cloud and the repository refresh are plain commands', () => {
 
   it("refreshRepos answers its scans' diagnostics through the plain entry, no machine list", async () => {
     const o = await oracle()
-    const entry = vi.spyOn(o.reg.modules.syncWrite, 'submitDetailed')
+    const entry = vi.spyOn(o.reg.services.syncWrite, 'submitDetailed')
     const answer = await o.call.discovery.refreshRepos()
     expect(Array.isArray(answer.diagnostics)).toBe(true)
     expect(answer).not.toHaveProperty('machines')

@@ -1,38 +1,38 @@
-import { NOT_VISIBLE, omitGone, requireHere } from '@podium/client-graph/lookup'
-import type { IssueViewInput } from '../../diagnostics/reference/issue-views'
-import { afterEach, describe, expect, it, vi } from 'vitest'
-import { reaction, runInAction } from 'mobx'
-import { dedupeSessions } from '../../diagnostics/reference-state'
-import { type IssueViewModel } from '@podium/client-core/replica'
-import {
-  deriveIssueViews,
-  deriveIssueRollups,
-  sessionRollupPhase,
-} from '../../diagnostics/reference/issue-views'
+import type { IssueViewModel } from '@podium/client-core/replica'
 import type { SessionView } from '@podium/client-core/session-values'
 import {
   deckDestinationFor,
-  issueForPanel,
   issueDisplayTitle,
+  issueForPanel,
   presenceNote,
 } from '@podium/client-core/values'
-import { asIssueId, asSessionId } from '@podium/model/browser'
-import { asUserId, type IssueProjection, pinRowId } from '@podium/model'
-import { MobxPool } from '@podium/client-graph/pool'
+import { LOADING, type RowRecord } from '@podium/client-graph'
+import { fullDevice } from '@podium/client-graph/full-device-fixture'
 import { issuePages } from '@podium/client-graph/issue-page'
+import { NOT_VISIBLE, omitGone, requireHere } from '@podium/client-graph/lookup'
+import { MobxPool } from '@podium/client-graph/pool'
 import { relationLinks } from '@podium/client-graph/shared/links'
+import type { SliceIssue, SliceSession } from '@podium/client-graph/shared/slice-types'
+import { asUserId, type IssueProjection, pinRowId } from '@podium/model'
+import { asIssueId, asSessionId } from '@podium/model/browser'
+import { reaction, runInAction } from 'mobx'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   checkIssuePages,
   compareIssuePageSnapshots,
   issuePageFirstDifference,
   poolIssuePageFields,
 } from '../../diagnostics/issue-page-check'
-import { LOADING, type RowRecord } from '@podium/client-graph'
-import type { SliceIssue, SliceSession } from '@podium/client-graph/shared/slice-types'
-import { diffRelations } from './adapters/mobx-rebuild'
+import type { IssueViewInput } from '../../diagnostics/reference/issue-views'
+import {
+  deriveIssueRollups,
+  deriveIssueViews,
+  sessionRollupPhase,
+} from '../../diagnostics/reference/issue-views'
+import { dedupeSessions } from '../../diagnostics/reference-state'
 import { tracked } from './adapters/mobx-pool'
+import { diffRelations } from './adapters/mobx-rebuild'
 import { installMobxWarnTrap } from './mobx-trap'
-import { fullDevice } from '@podium/client-graph/full-device-fixture'
 
 installMobxWarnTrap({ errors: true })
 const NOW = Date.parse('2026-10-01T12:00:00Z'),
@@ -206,11 +206,13 @@ function open(issues: PageInput[], seats: SliceSession[] = [], lazy = false) {
     patch,
     settle,
     load,
-    check: () => tracked(() => {
-      const result = checkIssuePages(pool, world(), visible())
-      if (result.differences) console.info('issue page diagnostic mismatch', JSON.stringify(result))
-      return result
-    }),
+    check: () =>
+      tracked(() => {
+        const result = checkIssuePages(pool, world(), visible())
+        if (result.differences)
+          console.info('issue page diagnostic mismatch', JSON.stringify(result))
+        return result
+      }),
   }
 }
 
@@ -327,7 +329,10 @@ describe('declared issue page', () => {
     try {
       ctx.patch('issue', 'root', task('root', { readAt: STAMP }))
       expect(tracked(() => omitGone(ctx.pool.row('issue', 'root')))).toBe(payload)
-      expect(tracked(() => poolIssuePageFields(ctx.pool, 'root'))).toMatchObject({ readAt: STAMP, unread: false })
+      expect(tracked(() => poolIssuePageFields(ctx.pool, 'root'))).toMatchObject({
+        readAt: STAMP,
+        unread: false,
+      })
       expect(ctx.check()).toMatchObject({ differences: 0 })
     } finally {
       stop()
@@ -335,27 +340,35 @@ describe('declared issue page', () => {
   })
   it('expires a defer at the exact coarse-clock deadline', () => {
     const ctx = open([task('root', { deferUntil: new Date(NOW).toISOString() })])
-    expect(tracked(() => poolIssuePageFields(ctx.pool, 'root'))).toMatchObject({ ready: true, deferred: false })
+    expect(tracked(() => poolIssuePageFields(ctx.pool, 'root'))).toMatchObject({
+      ready: true,
+      deferred: false,
+    })
     expect(tracked(() => ctx.views.summary('root'))).toMatchObject({ ready: true, deferred: false })
     expect(ctx.check()).toMatchObject({ differences: 0 })
   })
-  it.each([false, true])('summary and shared model agree on deferral (archived=%s)', cold => {
+  it.each([false, true])('summary and shared model agree on deferral (archived=%s)', (cold) => {
     const deadline = NOW + 1000
-    const ctx = open([
-      task('next-message', { archived: cold, deferUntil: 'next-message' }),
-      task('dated', { archived: cold, deferUntil: new Date(deadline).toISOString() }),
-      task('none', { archived: cold, deferUntil: null }),
-    ], [], cold)
+    const ctx = open(
+      [
+        task('next-message', { archived: cold, deferUntil: 'next-message' }),
+        task('dated', { archived: cold, deferUntil: new Date(deadline).toISOString() }),
+        task('none', { archived: cold, deferUntil: null }),
+      ],
+      [],
+      cold,
+    )
     const reached = vi.spyOn(ctx.pool.clock, 'reached')
-    const read = (id: string) => tracked(() => {
-      const model = ctx.pool.issueObject(id)
-      const summary = ctx.views.summary(id)
-      if (!summary || summary === LOADING) throw new Error('Missing deferral summary')
-      return {
-        model: { deferred: model.deferred, ready: model.ready },
-        summary: { deferred: summary.deferred, ready: summary.ready },
-      }
-    })
+    const read = (id: string) =>
+      tracked(() => {
+        const model = ctx.pool.issueObject(id)
+        const summary = ctx.views.summary(id)
+        if (!summary || summary === LOADING) throw new Error('Missing deferral summary')
+        return {
+          model: { deferred: model.deferred, ready: model.ready },
+          summary: { deferred: summary.deferred, ready: summary.ready },
+        }
+      })
     const expectAgreement = (id: string, deferred: boolean) => {
       const expected = { deferred, ready: !deferred }
       expect(read(id)).toEqual({ model: expected, summary: expected })
@@ -376,7 +389,10 @@ describe('declared issue page', () => {
     // `next-message` is a recognized defer sentinel, not an invalid date.
     const ctx = open([task('root', { deferUntil: 'not-a-date' })])
     const reached = vi.spyOn(ctx.pool.clock, 'reached')
-    expect(tracked(() => poolIssuePageFields(ctx.pool, 'root'))).toMatchObject({ ready: true, deferred: false })
+    expect(tracked(() => poolIssuePageFields(ctx.pool, 'root'))).toMatchObject({
+      ready: true,
+      deferred: false,
+    })
     expect(tracked(() => ctx.views.summary('root'))).toMatchObject({ ready: true, deferred: false })
     expect(ctx.check()).toMatchObject({ differences: 0 })
     expect(reached).not.toHaveBeenCalled()
@@ -446,7 +462,7 @@ describe('declared issue page', () => {
     const ctx = open(rows, [
       seat('worker', 'root', { name: 'Visible name', agentState: { phase: 'working' } }),
       seat('shell', 'root', { agentKind: 'shell' }),
-      seat('headless', 'root', { headless: true, agentState: { phase: 'waiting' } }),
+      seat('waiting', 'root', { agentState: { phase: 'waiting' } }),
       seat('twin-a', 'root', {
         status: 'hibernated',
         resume: { kind: 'codex-thread', value: 'same' },
@@ -460,16 +476,20 @@ describe('declared issue page', () => {
       total: 4,
       byPhase: { waiting: 1, unknown: 2, working: 1 },
     })
-    expect(tracked(() => page.children !== LOADING ? page.children.map((row) => row.id) : LOADING)).toEqual([
-      'child-a',
-      'child-b',
-    ])
     expect(
-      tracked(() => page.memberSessions !== LOADING
-        ? page.memberSessions.some((row) => row.sessionId === 'shell')
-        : LOADING),
+      tracked(() => (page.children !== LOADING ? page.children.map((row) => row.id) : LOADING)),
+    ).toEqual(['child-a', 'child-b'])
+    expect(
+      tracked(() =>
+        page.memberSessions !== LOADING
+          ? page.memberSessions.some((row) => row.sessionId === 'shell')
+          : LOADING,
+      ),
     ).toBe(false)
-    expect(tracked(() => page.issue.dependents.map((row) => row.type))).toEqual(['blocked-by', 'custom-edge'])
+    expect(tracked(() => page.issue.dependents.map((row) => row.type))).toEqual([
+      'blocked-by',
+      'custom-edge',
+    ])
     expect(tracked(() => page.title)).toBe(
       issueDisplayTitle(ctx.world().find((row) => row.id === 'root')!, ctx.visible(), [
         '/synthetic',
@@ -531,9 +551,9 @@ describe('declared issue page', () => {
       ],
     })
     expect(tracked(() => [...links.issue.pageDependents.ids('a')])).toEqual(['owner'])
-    expect(() => runInAction(() => ctx.pool.graph.one('issue', 'owner', 'pageDependencies'))).toThrow(
-      /is a collection/,
-    )
+    expect(() =>
+      runInAction(() => ctx.pool.graph.one('issue', 'owner', 'pageDependencies')),
+    ).toThrow(/is a collection/)
   })
 
   it('matches explicit, session, containment and mission destinations without a legacy lookup', () => {

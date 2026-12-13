@@ -13,25 +13,49 @@ import type { SyncSubmitReply } from '@podium/protocol'
 import { fixtureCommitWriter, fixtureWriteScope } from '@podium/sync/testing'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { z } from 'zod'
-import type { EffectsModule } from '../../relay'
+import type { ApiServices } from '../../api-services'
+import {
+  EFFECT_RETENTION_MS,
+  EffectsRunner,
+  SYSTEM_EFFECT_RETENTION_MS,
+} from '../../live/effects-runner'
+import type { LiveServices } from '../../live/live-services'
 import type { SessionStore } from '../../store'
 import { settledEffects } from '../../test-support/effects'
 import { localRefreshOf } from '../local-refresh'
 import { disposeOracles, makeOracle, type Oracle } from '../sessions/oracle-support'
 import { appliedReply, changeRows, envelope, submit } from '../sync-write/outbox-test-support'
 import { NO_TARGET } from '../sync-write/registry'
+import { declareEffectKind } from './declared-kinds'
 import type { EffectExecutor, EffectOutcome, EffectRunContext } from './registry'
-import { EFFECT_RETENTION_MS, EffectsRunner, SYSTEM_EFFECT_RETENTION_MS } from './runner'
 
 afterEach(() => disposeOracles())
 
 const KIND = 'test.echo'
+const READY_KIND = 'test.ready'
 const Input = z.object({ text: z.string() })
 type Input = z.infer<typeof Input>
 
+// The test's kinds, declared beside the static table (`declared-kinds.ts`): their request half.
+declareEffectKind<Input>({
+  kind: KIND,
+  input: Input,
+  target: async () => NO_TARGET,
+  deadlineMs: 60_000,
+  publish: (input) => ({ length: input.text.length }),
+})
+declareEffectKind<Input>({
+  kind: READY_KIND,
+  input: Input,
+  target: async () => NO_TARGET,
+  deadlineMs: 60_000,
+})
+
 interface Harness {
   readonly o: Oracle
-  readonly effects: EffectsModule
+  readonly effects: ApiServices['effects']
+  /** The machine process's executors and runner. */
+  readonly live: LiveServices['effects']
   readonly runs: string[]
   readonly recovers: string[]
   clock: number
@@ -49,14 +73,11 @@ async function harness(): Promise<Harness> {
     recover: undefined as Harness['recover'],
   } as Partial<Harness> & Pick<Harness, 'runs' | 'recovers' | 'clock' | 'outcome' | 'recover'>
   const o = await makeOracle({ now: () => h.clock })
-  const effects = o.reg.modules.effects
+  const effects = o.reg.services.effects
+  const liveEffects = o.reg.live.effects
   if (effects === undefined) throw new Error('the composed server has no effects module')
   const executor: EffectExecutor<Input> = {
     kind: KIND,
-    input: Input,
-    target: async () => NO_TARGET,
-    deadlineMs: 60_000,
-    publish: (input) => ({ length: input.text.length }),
     run: async (ctx) => {
       h.runs.push(ctx.record.id)
       return await h.outcome(ctx)
@@ -67,18 +88,18 @@ async function harness(): Promise<Harness> {
       return await h.recover(ctx)
     },
   }
-  effects.executors.register(executor)
-  return Object.assign(h, { o, effects }) as Harness
+  liveEffects.executors.register(executor)
+  return Object.assign(h, { o, effects, live: liveEffects }) as Harness
 }
 
 /** The server's own runner stopped, and a fresh one the test drives. */
 async function manualRunner(h: Harness): Promise<EffectsRunner> {
-  await h.effects.runner.stop()
+  await h.live.runner.stop()
   return new EffectsRunner({
     writer: fixtureCommitWriter(),
     repo: h.o.store.effects,
     localRefresh: localRefreshOf(h.o.store),
-    registry: h.effects.executors,
+    registry: h.live.executors,
     now: () => h.clock,
     every: () => () => undefined,
   })
@@ -116,7 +137,7 @@ describe('creating an effect record', () => {
     // Transport settlement means sent, not received by the PG listener.
     // Observe the fast path's completed dispatch before checking its log rows.
     await vi.waitFor(async () => {
-      await settledEffects(h.o.store, h.effects.runner)
+      await settledEffects(h.o.store, h.live.runner)
       expect(h.runs).toEqual([id])
       const row = await h.o.store.effects.get(id)
       expect(row?.status).toBe('succeeded')
@@ -148,7 +169,7 @@ describe('creating an effect record', () => {
     const env = createEnv(id)
     appliedReply(await submit(h.o, env))
     expect(appliedReply(await submit(h.o, env)).replayed).toBe(true)
-    await settledEffects(h.o.store, h.effects.runner)
+    await settledEffects(h.o.store, h.live.runner)
     expect(h.runs).toEqual([id])
   })
 
@@ -191,7 +212,7 @@ describe('creating an effect record', () => {
         throw new Error('roll back')
       }),
     ).rejects.toThrow('roll back')
-    await settledEffects(h.o.store, h.effects.runner)
+    await settledEffects(h.o.store, h.live.runner)
     expect(seen).toEqual([])
     expect(h.runs).toEqual([])
     expect(await h.o.store.effects.get(id)).toBeUndefined()
@@ -200,7 +221,7 @@ describe('creating an effect record', () => {
     appliedReply(await submit(h.o, createEnv(committed)))
     // The Postgres sender can settle before its notification reaches this process.
     await vi.waitFor(() => expect(seen).toContain(committed))
-    await settledEffects(h.o.store, h.effects.runner)
+    await settledEffects(h.o.store, h.live.runner)
     expect(seen).toContain(committed)
     expect(h.runs).toEqual([committed])
   })
@@ -214,7 +235,7 @@ describe('the trigger runs a record exactly once', () => {
       writer: fixtureCommitWriter(),
       repo: h.o.store.effects,
       localRefresh: localRefreshOf(h.o.store),
-      registry: h.effects.executors,
+      registry: h.live.executors,
       now: () => h.clock,
       every: () => () => undefined,
     })
@@ -225,6 +246,58 @@ describe('the trigger runs a record exactly once', () => {
     await Promise.all([a.idle(), b.idle()])
     expect(h.runs).toEqual([id])
     expect(await statusOf(h, id)).toBe('succeeded')
+  })
+})
+
+describe('runNow (POD-8400)', () => {
+  it('runs a pending record and resolves once it settled', async () => {
+    const h = await harness()
+    const runner = await manualRunner(h)
+    const id = newId()
+    appliedReply(await submit(h.o, createEnv(id)))
+    await runner.runNow(id)
+    expect(h.runs).toEqual([id])
+    expect(await statusOf(h, id)).toBe('succeeded')
+  })
+
+  it('joins the dispatch already under way: one run, and it resolves after that run settled', async () => {
+    const h = await harness()
+    const runner = await manualRunner(h)
+    const id = newId()
+    appliedReply(await submit(h.o, createEnv(id)))
+    let finish: () => void = () => undefined
+    const held = new Promise<void>((resolve) => {
+      finish = resolve
+    })
+    h.outcome = async () => {
+      await held
+      return { status: 'succeeded', result: { ok: 1 } }
+    }
+    const swept = runner.sweep()
+    await expect.poll(() => h.runs.length).toBe(1)
+    let joined = false
+    const now = runner.runNow(id).then(() => {
+      joined = true
+    })
+    // A runNow that did not join would have returned by now: the run is still held.
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    expect(joined).toBe(false)
+    finish()
+    await now
+    expect(await statusOf(h, id)).toBe('succeeded')
+    await swept
+    await runner.idle()
+    expect(h.runs).toEqual([id])
+  })
+
+  it('a record that already ended is not run again', async () => {
+    const h = await harness()
+    const runner = await manualRunner(h)
+    const id = newId()
+    appliedReply(await submit(h.o, createEnv(id)))
+    await runner.runNow(id)
+    await runner.runNow(id)
+    expect(h.runs).toEqual([id])
   })
 })
 
@@ -461,7 +534,7 @@ describe('cancel and dismiss', () => {
     appliedReply(await submit(h.o, createEnv(id)))
     await running
     appliedReply(await submit(h.o, envelope('effects.cancel', { id }, 'c-2')))
-    await settledEffects(h.o.store, h.effects.runner)
+    await settledEffects(h.o.store, h.live.runner)
     expect(await statusOf(h, id)).toBe('cancelled')
   })
 
@@ -489,28 +562,23 @@ describe('an executor that throws', () => {
     const id = newId()
     appliedReply(await submit(h.o, createEnv(id)))
     await vi.waitFor(async () => {
-      await settledEffects(h.o.store, h.effects.runner)
+      await settledEffects(h.o.store, h.live.runner)
       const row = await h.o.store.effects.get(id)
       expect(row?.status).toBe('unknown')
       expect(row?.error?.code).toBe('executor-error')
     })
-    await h.effects.runner.sweep()
-    await settledEffects(h.o.store, h.effects.runner)
+    await h.live.runner.sweep()
+    await settledEffects(h.o.store, h.live.runner)
     expect(h.runs).toEqual([id])
   })
 })
 
 describe('an executor that is not ready yet (POD-6398)', () => {
-  const READY_KIND = 'test.ready'
-
   async function readyHarness() {
     const h = await harness()
     const state = { ready: false, runs: [] as string[] }
-    h.effects.executors.register<Input>({
+    h.live.executors.register<Input>({
       kind: READY_KIND,
-      input: Input,
-      target: async () => NO_TARGET,
-      deadlineMs: 60_000,
       ready: () => state.ready,
       run: async (ctx) => {
         state.runs.push(ctx.record.id)
@@ -589,7 +657,7 @@ describe('an executor whose work outlives its run (POD-6358)', () => {
     expect(onFeed.effect).toMatchObject({ status: 'running', stage: 'first' })
     expect(onFeed.result).toEqual({ operationId: 'op_1' })
     release()
-    await settledEffects(h.o.store, h.effects.runner)
+    await settledEffects(h.o.store, h.live.runner)
     const row = await h.o.store.effects.get(id)
     // A stage without a result keeps the result it had.
     expect(row?.result).toEqual({ operationId: 'op_1', done: true })
@@ -613,7 +681,7 @@ describe('an executor whose work outlives its run (POD-6358)', () => {
     const id = newId()
     appliedReply(await submit(h.o, createEnv(id)))
     await running
-    await h.effects.runner.stop()
+    await h.live.runner.stop()
     const left = await h.o.store.effects.get(id)
     expect(left?.status).toBe('running')
     expect(left?.finishedAt).toBeUndefined()
@@ -628,7 +696,7 @@ describe('an executor whose work outlives its run (POD-6358)', () => {
       writer: fixtureCommitWriter(),
       repo: h.o.store.effects,
       localRefresh: localRefreshOf(h.o.store),
-      registry: h.effects.executors,
+      registry: h.live.executors,
       now: () => h.clock,
       every: () => () => undefined,
     })
@@ -666,10 +734,10 @@ describe('an effect write that changes nothing logs nothing (POD-6769)', () => {
     const id = newId()
     appliedReply(await submit(h.o, createEnv(id)))
     await vi.waitFor(async () => {
-      await settledEffects(h.o.store, h.effects.runner)
+      await settledEffects(h.o.store, h.live.runner)
       expect(await statusOf(h, id)).toBe('succeeded')
     })
-    await h.effects.runner.stop()
+    await h.live.runner.stop()
     expect(await statusOf(h, id)).toBe('succeeded')
 
     const repo = h.o.store.effects

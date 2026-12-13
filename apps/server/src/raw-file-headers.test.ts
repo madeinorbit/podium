@@ -3,32 +3,47 @@ import { describe, expect, it } from 'vitest'
 import { downloadName, rawFileHeaders } from './raw-file-headers'
 
 describe('rawFileHeaders', () => {
-  it('sandboxes HTML into an opaque origin while leaving it scriptable', () => {
-    const csp =
-      rawFileHeaders({ contentType: 'text/html; charset=utf-8', cacheControl: 'no-cache' })[
-        'content-security-policy'
-      ] ?? ''
-    expect(csp).toContain('sandbox')
-    expect(csp).toContain('allow-scripts')
-    expect(csp).not.toContain('allow-same-origin')
+  it.each([
+    'text/html; charset=utf-8',
+    ' text/html',
+    'TEXT/HTML',
+    ' Text/Html ; charset=other',
+  ])('keeps %s interactive only inside an opaque origin', (contentType) => {
+    const h = rawFileHeaders({ contentType, cacheControl: 'no-cache' })
+    expect(h['content-type']).toBe('text/html; charset=utf-8')
+    expect(h['content-security-policy']).toMatch(/^sandbox allow-scripts/)
+    expect(h['content-security-policy']).not.toContain('allow-same-origin')
+    expect(h['x-content-type-options']).toBe('nosniff')
   })
 
-  it('sandboxes anything the browser loads as a top-level document (SVG)', () => {
-    const h = rawFileHeaders({
-      contentType: 'image/svg+xml',
-      cacheControl: 'no-cache',
-      secFetchDest: 'document',
-    })
-    expect(h['content-security-policy']).toContain('sandbox')
+  it.each([
+    ['image/svg+xml', 'image/svg+xml'],
+    [' IMAGE/SVG+XML ; charset=utf-8', 'image/svg+xml'],
+    ['application/xhtml+xml', 'text/plain; charset=utf-8'],
+    ['application/xml', 'text/plain; charset=utf-8'],
+    ['image/unknown', 'text/plain; charset=utf-8'],
+    ['image/png, text/html', 'text/plain; charset=utf-8'],
+    ['text/javascript', 'text/javascript; charset=utf-8'],
+  ])('blocks scripts for %s without needing fetch metadata', (contentType, expected) => {
+    const h = rawFileHeaders({ contentType, cacheControl: 'no-cache' })
+    expect(h['content-type']).toBe(expected)
+    expect(h['content-security-policy']).toBe('sandbox')
+    expect(h['x-content-type-options']).toBe('nosniff')
   })
 
-  it('leaves subresource loads alone so the markdown preview still embeds SVG', () => {
+  it.each([
+    'application/pdf',
+    'audio/mpeg',
+    'video/mp4',
+    'image/png',
+  ])('preserves native viewing for %s with only canonical parameters', (type) => {
     const h = rawFileHeaders({
-      contentType: 'image/svg+xml',
-      cacheControl: 'no-cache',
-      secFetchDest: 'image',
+      contentType: ` ${type.toUpperCase()}; extra=bad`,
+      cacheControl: 'private',
     })
+    expect(h['content-type']).toBe(type)
     expect(h['content-security-policy']).toBeUndefined()
+    expect(h['x-content-type-options']).toBe('nosniff')
   })
 
   it('always pins the type and forbids sniffing', () => {
@@ -38,15 +53,14 @@ describe('rawFileHeaders', () => {
     expect(h['x-content-type-options']).toBe('nosniff')
   })
 
-  it('marks a download as an attachment named after the file, and drops the page sandbox', () => {
+  it('marks a download as an attachment named after the file, and keeps a strict sandbox', () => {
     const h = rawFileHeaders({
       contentType: 'text/html; charset=utf-8',
       cacheControl: 'no-cache',
-      secFetchDest: 'document',
       download: 'mock "v2".html',
     })
     expect(h['content-disposition']).toBe('attachment; filename="mock \\"v2\\".html"')
-    expect(h['content-security-policy']).toBeUndefined()
+    expect(h['content-security-policy']).toBe('sandbox')
     expect(h['content-type']).toBe('text/html; charset=utf-8')
   })
 
@@ -56,11 +70,18 @@ describe('rawFileHeaders', () => {
   })
 })
 
-
-it.each(['/repo/site/index.html', String.raw`C:\repo\site\index.html`, 'C:/repo/site/index.html'])('machine paths: download uses the file basename for %s', path => {
+it.each([
+  '/repo/site/index.html',
+  String.raw`C:\repo\site\index.html`,
+  'C:/repo/site/index.html',
+])('machine paths: download uses the file basename for %s', (path) => {
   expect(downloadName('1', path)).toBe('index.html')
   expect(downloadName('false', path)).toBeUndefined()
 })
-it.each(['', '/repo/', 'C:\\repo\\'])('machine paths: empty download basename falls back for %s', path => {
+it.each([
+  '',
+  '/repo/',
+  'C:\\repo\\',
+])('machine paths: empty download basename falls back for %s', (path) => {
   expect(downloadName('1', path)).toBe('download')
 })

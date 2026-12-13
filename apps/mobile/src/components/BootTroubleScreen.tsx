@@ -1,3 +1,4 @@
+import { useServerCapabilities } from '@podium/client-core/react/server-capabilities'
 import { type ReplicaFailure, replicaBootCopy } from '@podium/client-core/replica-assembly'
 import { httpsRequiredRefusal } from '@podium/protocol'
 import { Linking, Platform, StyleSheet, Text, View } from 'react-native'
@@ -38,17 +39,25 @@ export function BootTroubleScreen(
       }
     | { kind: 'version-mismatch'; notice: MobileVersionNotice; onRetry: () => void },
 ) {
+  const { hosted } = useServerCapabilities()
   if (props.kind === 'version-mismatch') {
+    const cloudMismatch = hosted && props.notice.update === 'server'
     const reload = props.notice.update === 'app' && Platform.OS === 'web'
     return (
       <View style={styles.root}>
-        <Text style={styles.label}>UPDATE REQUIRED</Text>
+        <Text style={styles.label}>{cloudMismatch ? 'PODIUM CLOUD' : 'UPDATE REQUIRED'}</Text>
         <Text style={styles.headline}>
-          {props.notice.update === 'server'
-            ? 'Your server is behind this app. Update your server to continue.'
-            : 'This app needs an update to continue.'}
+          {cloudMismatch
+            ? 'Workspace temporarily unavailable'
+            : props.notice.update === 'server'
+              ? 'Your server is behind this app. Update your server to continue.'
+              : 'This app needs an update to continue.'}
         </Text>
-        <Text style={styles.body}>{props.notice.message}</Text>
+        <Text style={styles.body}>
+          {cloudMismatch
+            ? 'Please try connecting to Podium Cloud again later.'
+            : props.notice.message}
+        </Text>
         <PressableScale
           onPress={reload ? refreshToServedBuild : props.onRetry}
           style={styles.button}

@@ -6,7 +6,7 @@ import { createLogger, type LogLevel } from '@podium/logger'
  * Everything a client can be asked about an update — what it thought it was
  * running, what the browser told it about a service worker, what a Reload click
  * actually did, why it navigated — is asked AFTER the fact, by an operator, from
- * `~/.podium/logs/clients/<origin>.ndjson`. That is a different reader from the
+ * `~/.podium/logs/clients/<workspace>/<origin>.ndjson`. That is a different reader from the
  * one every other `web:*` namespace is written for, and it needs a different
  * default: a client boots at `warn`, so before this the whole trace was written
  * at `info` into a console nobody was watching and forwarded nowhere.

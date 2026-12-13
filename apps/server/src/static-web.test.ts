@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, sep } from 'node:path'
@@ -45,6 +46,69 @@ describe('registerWebStatic', () => {
     expect(res.status).toBe(200)
     expect(res.headers.get('content-type')).toContain('text/html')
     expect(await res.text()).toContain('Podium')
+  })
+  it('enforces the shell policy on direct, fallback and mobile entry paths', async () => {
+    const hosted = new Hono()
+    const policy = { hosted: true, allowedOrigins: new Set(['https://app.example.com:8443']) }
+    registerWebStatic(hosted, dir, {
+      ...policy,
+      basePath: '/mobile',
+      networkEntryPath: MOBILE_WEB_RELOAD_PATH,
+    })
+    registerDesktopWebStatic(hosted, dir, policy)
+    for (const path of [
+      '/',
+      '/index.html',
+      '/settings/machines',
+      '/mobile/',
+      MOBILE_WEB_RELOAD_PATH,
+    ]) {
+      for (const client of [app, hosted]) {
+        const res = await client.request(`https://web.example.com${path}`)
+        const csp = res.headers.get('content-security-policy')
+        expect(csp).toContain("default-src 'self'")
+        expect(csp).toContain("object-src 'none'")
+        expect(csp).toContain("base-uri 'none'")
+        expect(csp).toContain("frame-ancestors 'self' tauri://localhost http://tauri.localhost")
+        expect(csp).toContain("connect-src 'self' wss://web.example.com")
+        expect(csp?.includes('https://app.example.com:8443 wss://app.example.com:8443')).toBe(
+          client === hosted,
+        )
+        expect(res.headers.get('strict-transport-security')).toBe(
+          client === hosted ? 'max-age=31536000; includeSubDomains' : null,
+        )
+        expect(res.headers.get('referrer-policy')).toBe('same-origin')
+        expect(res.headers.get('x-content-type-options')).toBe('nosniff')
+      }
+    }
+  })
+  it('hashes the served startup scripts without enabling arbitrary inline JS', async () => {
+    const shell = mkdtempSync(join(tmpdir(), 'podium-csp-'))
+    try {
+      const web = new Hono()
+      registerDesktopWebStatic(web, shell)
+      for (const js of ['start()', 'updated()']) {
+        writeFileSync(
+          join(shell, 'index.html'),
+          `<script>
+${js}
+</script>`,
+        )
+        const csp = (await web.request('/')).headers.get('content-security-policy')!
+        expect(csp).toContain(
+          `'sha256-${createHash('sha256')
+            .update(`
+${js}
+`)
+            .digest('base64')}'`,
+        )
+        expect(csp.split('; ').find((d) => d.startsWith('script-src '))).not.toContain(
+          "'unsafe-inline'",
+        )
+      }
+    } finally {
+      rmSync(shell, { recursive: true, force: true })
+    }
   })
   it('serves a hashed asset with the right content-type', async () => {
     const res = await app.request('/assets/app.js')

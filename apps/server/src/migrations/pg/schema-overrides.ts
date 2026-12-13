@@ -47,26 +47,8 @@ export interface PgOverride {
   readonly reason: string
 }
 
-const GLOB =
-  'SQLite checks the digest with GLOB, which Postgres lacks. translate() deletes every ' +
-  'lowercase hex digit, so an empty result means the value had no other character: the ' +
-  'same rule without a regular expression (design 1.1, "GLOB checks").'
-
 /** Check constraints, keyed `table.check_name`. */
-export const PG_CHECK_OVERRIDES: Readonly<Record<string, PgOverride>> = {
-  'ship_evidence.ship_evidence_custody_digest_check': {
-    sql: "length(custody_digest) = 64 AND translate(custody_digest, '0123456789abcdef', '') = ''",
-    reason: GLOB,
-  },
-  'ship_evidence.ship_evidence_content_digest_check': {
-    sql: "length(content_digest) = 64 AND translate(content_digest, '0123456789abcdef', '') = ''",
-    reason: GLOB,
-  },
-  'ship_repair_candidates.ship_repair_candidates_context_check': {
-    sql: "length(context_digest) = 64 AND translate(context_digest, '0123456789abcdef', '') = ''",
-    reason: GLOB,
-  },
-}
+export const PG_CHECK_OVERRIDES: Readonly<Record<string, PgOverride>> = {}
 
 const BOOLEAN_CONDITION =
   'The column is an integer 0/1 on SQLite and a boolean on Postgres, where `= 1` does not ' +
@@ -74,7 +56,6 @@ const BOOLEAN_CONDITION =
 
 /** Partial-index conditions, keyed `table.index_name`. */
 export const PG_INDEX_WHERE_OVERRIDES: Readonly<Record<string, PgOverride>> = {
-  'sessions.idx_sessions_headless': { sql: '"headless" = true', reason: BOOLEAN_CONDITION },
   'sessions.idx_sessions_asking': { sql: '"asks_user" = true', reason: BOOLEAN_CONDITION },
   'grants.grants_machine_custodian': {
     sql: `"resource_kind" = 'machine' AND "custody" = true`,
@@ -135,6 +116,10 @@ export const PG_INDEX_NULLS_FIRST: Readonly<Record<string, PgNullsFirst>> = {
   'jobs.idx_jobs_due': {
     columns: ['due_at'],
     reason: `${NULLS_FIRST_ORDER} Read by the background jobs' due scan (jobs.ts).`,
+  },
+  'jobs.idx_jobs_due_workspace': {
+    columns: ['due_at'],
+    reason: `${NULLS_FIRST_ORDER} Read by the machine-link due scan of a set (jobs.ts).`,
   },
   'messages.idx_messages_delivery_expiry_explicit': {
     columns: ['expires_at'],

@@ -10,7 +10,6 @@ import {
   RepoProjection,
   SessionUserStateWire,
 } from '@podium/model'
-import { ShipLaneProjection, ShipOrderProjection } from '@podium/model/shipping-projection'
 import { z } from 'zod'
 import { changeRowArm } from './change-row'
 
@@ -33,8 +32,6 @@ export {
   MachineProjection,
   RepoProjection,
   SessionUserStateWire,
-  ShipLaneProjection,
-  ShipOrderProjection,
 }
 
 // ---- Metadata oplog (docs/spec/oplog-read-path.md) ----

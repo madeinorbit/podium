@@ -31,7 +31,12 @@ export { effectivePanelMode, effectivePanelMode as initialPanelMode, type PanelM
 
 import { issueAgentKind } from '@podium/client-core/agent-models'
 import { attentionGroup } from '@podium/client-core/focus'
-import { formatClock, panelLabel, resumeCommand } from '@podium/client-core/values'
+import {
+  formatClock,
+  machineReachable,
+  panelLabel,
+  resumeCommand,
+} from '@podium/client-core/values'
 import { assignConcertmaster } from '@podium/client-graph/concertmaster'
 import type { SessionId } from '@podium/model/browser'
 import { isMachineOfflineForLiveTerminal, isSnoozed } from '@podium/model/browser'
@@ -90,6 +95,7 @@ import { EchoHud, echoHudEnabled } from './EchoHud'
 import { HandoverPane, useHandoverView } from './HandoverPane'
 import { hibernateAction } from './lifecycle-actions'
 import { PaneGitStamp } from './PaneGitStamp'
+import { SessionCommandStatusStrip } from './SessionCommandStatusStrip'
 import {
   ExitedBanner,
   ExitedPane,
@@ -157,6 +163,8 @@ export const AgentPanel = observer(function AgentPanel({
   const { transition, waking } = useSessionTransition(
     session,
     sessionMachine ? !isMachineOfflineForLiveTerminal(sessionMachine) : undefined,
+    // A stop or hibernate it cannot act on yet says so (POD-8158).
+    sessionMachine ? machineReachable(sessionMachine) : undefined,
   )
   const resumeTimedOut = transition?.kind === 'resume-timeout'
   const resumeFailed =
@@ -479,13 +487,17 @@ export const AgentPanel = observer(function AgentPanel({
   } = useTerminalSession({
     hub,
     sessionId,
+    machineId: session?.machineId,
     // Only a LIVE surface has a PTY behind it: hibernated/exited have no process,
     // and a session in transit is about to lose its PTY and come back on another
     // machine (stay unmounted until it lands, so the attach that runs is the one
     // against the new daemon). An optimistically-spawned session doesn't exist
     // server-side yet (#119) either — its one-shot attach would be dropped and
     // never retried, so `spawnConfirmed` holds the mount until the reconcile.
-    enabled: gates.terminalMounted && terminalRuntimeRequestedRef.current,
+    // A starting destination can already expose its retained terminal capability,
+    // but its PTY is not bound yet. Wait for live before this one-shot attach.
+    enabled:
+      session?.status === 'live' && gates.terminalMounted && terminalRuntimeRequestedRef.current,
     // Born at W (POD-3239 B1). The shared hook briefly waits for this pane's
     // first live size reading before constructing the buffer. The attach and
     // daemon reports own its grid after that; topic changes never remount it.
@@ -972,6 +984,7 @@ export const AgentPanel = observer(function AgentPanel({
         <SessionLoginBar agentKind={session.agentKind} terminalOutlook={terminalOutlook} />
       )}
       {session && <SessionCredentialNotice session={session} />}
+      <SessionCommandStatusStrip sessionId={sessionId} />
       {session && transition && (
         <LifecycleTransitionBar session={session} transition={transition} />
       )}

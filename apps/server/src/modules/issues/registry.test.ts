@@ -9,14 +9,14 @@ import {
 } from '@podium/model'
 import { afterAll, describe, expect, it, vi } from 'vitest'
 import { z } from 'zod'
-import { SessionRegistry } from '../../relay'
+import { SessionRegistry } from '../../live/relay'
 import { SELF_HOSTED_WORKSPACE_ID } from '../../self-hosted-workspace'
 import { INLINE_BODY_MAX } from '../../store/messages'
 import { seedAgentSessions } from '../../test-support/agent-session-rows'
 import { OPERATOR } from '../../test-support/capabilities'
 import { executionFactsOf } from '../../test-support/execution-facts'
 import { attachHostDaemon } from '../../test-support/host-daemon'
-import { ShippingOrderAccessError } from '../shipping/service'
+import { followIssueStart } from '../../test-support/session-run'
 import { commandAccess } from './command-ctx'
 import { IssueCommandDispatcher } from './dispatcher'
 import { guardIssueCommand, issueRegistry } from './registry'
@@ -68,10 +68,6 @@ const EXPECTED_PROC_ACTION: Record<string, 'read' | 'write' | 'manage'> = {
   action: 'write',
   cleanup: 'write',
   stop: 'write',
-  integrate: 'write',
-  ship: 'write',
-  cancelShip: 'write',
-  resolveShipHold: 'write',
   applySuggestion: 'write',
   dismissSuggestion: 'write',
   refreshAssistant: 'write',
@@ -122,10 +118,6 @@ const OLD_SCOPED_TARGET_FIELD: Record<string, 'id' | 'fromId' | 'oldId' | 'none'
   action: 'id',
   cleanup: 'id',
   stop: 'id',
-  integrate: 'id',
-  ship: 'id',
-  cancelShip: 'none',
-  resolveShipHold: 'none',
   applySuggestion: 'id',
   dismissSuggestion: 'id',
   refreshAssistant: 'id',
@@ -240,9 +232,10 @@ describe('issue command registry completeness', () => {
     // POD-6676 moved `subscriptionRemove` and `subscriptionSetEnabled`
     // (unscoped) onto the subscription record's generic edits: 46 - 2 = 44.
     // POD-6767 added `bodies` (an unscoped read of many ids): 45. POD-6921
-    // removed it again (the bodies are synced records): 44.
-    expect(scoped.length).toBe(42)
-    expect(unscoped.length).toBe(44)
+    // removed it again (the bodies are synced records): 44. POD-8250 removed
+    // the delivery commands and POD-8264 `integrate` (scoped): 38 and 43.
+    expect(scoped.length).toBe(38)
+    expect(unscoped.length).toBe(43)
     // The predicate the assertion above applies, run on PLANTED pairs so it is
     // observed saying NO before its silence is read as agreement.
     const agrees = (hasExtractor: boolean, resource: string) =>
@@ -276,8 +269,9 @@ describe('handler↔contract schema identity', () => {
     }
     // 80 at d8525c7398, + `deck` (6ed95fbe5a), POD-6289's four commands and
     // POD-6290's three; POD-6676 moved two subscription writes to the record;
-    // POD-6767 added `bodies`; POD-6921 removed it again.
-    expect(checked).toBe(86)
+    // POD-6767 added `bodies`; POD-6921 removed it again. POD-8250 removed the
+    // four delivery commands and POD-8264 `integrate`.
+    expect(checked).toBe(81)
   })
 
   it('`toBe` here is load-bearing: an equal-but-separate schema would pass toEqual', () => {
@@ -562,440 +556,6 @@ describe('guardIssueCommand authorization matrix', () => {
   })
 })
 
-describe('Shipping command boundary', () => {
-  const registries: SessionRegistry[] = []
-  afterAll(async () => {
-    for (const registry of registries.splice(0)) await registry.dispose()
-  })
-
-  const harness = async () => {
-    const registry = await reportingRegistry()
-    registries.push(registry)
-    const enqueueCurrent = vi.fn(async (input: { issueId: string }) => ({
-      created: true,
-      order: { id: 'ship_order', issueId: input.issueId, destination: 'local:main' },
-    }))
-    const resolveHold = vi.fn(async (input: { orderId: string }) => ({
-      order: { id: input.orderId, issueId: 'iss_root' },
-    }))
-    const cancel = vi.fn(async (input: { orderId: string }) => ({
-      id: input.orderId,
-      issueId: 'iss_root',
-      state: 'cancelled',
-    }))
-    const deliveryReceipt = vi.fn((input: { orderId: string }) => ({
-      id: 'receipt_order',
-      orderId: input.orderId,
-      approvedBaseSha: 'base',
-      approvedHeadSha: 'head',
-      resultCommitSha: 'landed',
-      testedIntegrationSha: 'tested',
-      landedRefSha: 'landed',
-      destinationSha: 'destination',
-      validationProfileId: 'lean',
-      validationResult: 'passed' as const,
-      destination: 'local:main',
-      completedAt: '2026-08-13T10:00:00.000Z',
-    }))
-    const dispatcher = new IssueCommandDispatcher({
-      workspaceId: SELF_HOSTED_WORKSPACE_ID,
-      principalFor: async (capability) => await registry.modules.sessions.principalFor(capability),
-      issues: registry.issues,
-      directWriter: registry.issues.reports.store.serverWriter,
-      shipping: {
-        enqueueCurrent: enqueueCurrent as never,
-        resolveHold: resolveHold as never,
-        cancel: cancel as never,
-        deliveryReceipt: deliveryReceipt as never,
-      },
-      arbitration: { run: (_input, operation) => operation() },
-      executionFacts: executionFactsOf(registry.sessionStore),
-      attachSession: () => {
-        throw new Error('not used')
-      },
-      deleteIssue: () => undefined,
-      restoreIssue: () => undefined,
-      mutations: registry.modules.mutations,
-      sessionById: async () => undefined,
-      listSessionsForIssue: async () => [],
-      repoPaths: () => ['/r'],
-      inferRepoFromPath: () => undefined,
-    })
-    return { registry, dispatcher, enqueueCurrent, resolveHold, cancel, deliveryReceipt }
-  }
-
-  const agentCaller = (rootId: string, overrideScope = false) => {
-    const actorSessionId = asSessionId('shipping-agent')
-    const capability = {
-      workspaceId: SELF_HOSTED_WORKSPACE_ID,
-      role: 'worker' as const,
-      scope: { kind: 'subtree' as const, rootId: asIssueId(rootId) },
-      actorSessionId,
-      onBehalfOf: firstAdminMemberId(),
-    }
-    return {
-      capability,
-      principal: {
-        kind: 'agent' as const,
-        workspaceId: SELF_HOSTED_WORKSPACE_ID,
-        agentSessionId: actorSessionId,
-        onBehalfOf: firstAdminMemberId(),
-        capability,
-        chain: [],
-      },
-      ...(overrideScope ? { overrideScope: true } : {}),
-    }
-  }
-
-  it('resolves an omitted id only from an attached subtree and delegates once', async () => {
-    const { registry, dispatcher, enqueueCurrent } = await harness()
-    const root = await registry.issues.crud.create(registry.issues.reports.store.serverWriter, {
-      repoPath: '/r',
-      title: 'Root',
-      startNow: false,
-    })
-
-    await dispatcher.dispatch(agentCaller(root.id), 'issues', 'ship', {})
-
-    expect(enqueueCurrent).toHaveBeenCalledTimes(1)
-    expect(enqueueCurrent).toHaveBeenCalledWith(
-      expect.anything(),
-      expect.objectContaining({
-        issueId: root.id,
-        overrideScope: false,
-        principal: expect.objectContaining({ kind: 'agent' }),
-      }),
-    )
-  })
-
-  it("refuses a caller whose principal is another workspace's, on dispatch and on run (POD-7483)", async () => {
-    const { registry, dispatcher, enqueueCurrent } = await harness()
-    const root = await registry.issues.crud.create(registry.issues.reports.store.serverWriter, {
-      repoPath: '/r',
-      title: 'Root',
-      startNow: false,
-    })
-    const own = agentCaller(root.id)
-    const foreign = {
-      ...own,
-      principal: { ...own.principal, workspaceId: asWorkspaceId('ws_elsewhere') },
-    }
-
-    await expect(dispatcher.dispatch(foreign, 'issues', 'ship', {})).rejects.toMatchObject({
-      code: 'FORBIDDEN',
-      message: 'not_workspace_member',
-    })
-    const def = issueRegistry.defs.ship
-    await expect(dispatcher.run(foreign, 'ship', def, {} as never)).rejects.toMatchObject({
-      code: 'FORBIDDEN',
-    })
-    expect(enqueueCurrent).not.toHaveBeenCalled()
-  })
-
-  it('requires operator/unattached callers to name an id and requires a principal', async () => {
-    const { registry, dispatcher, enqueueCurrent } = await harness()
-    const root = await registry.issues.crud.create(registry.issues.reports.store.serverWriter, {
-      repoPath: '/r',
-      title: 'Root',
-      startNow: false,
-    })
-    const operator = {
-      capability: OPERATOR,
-      principal: {
-        kind: 'user' as const,
-        workspaceId: SELF_HOSTED_WORKSPACE_ID,
-        user: firstAdminMemberId(),
-        capability: OPERATOR,
-      },
-    }
-    await expect(dispatcher.dispatch(operator, 'issues', 'ship', {})).rejects.toThrow(
-      /pass an issue id/,
-    )
-    await expect(
-      dispatcher.run(agentCaller(root.id), 'ship', issueRegistry.defs.ship, {}),
-    ).resolves.toBeDefined()
-    // The guarded handler is async, so missing-principal refusals reject its promise.
-    await expect(
-      dispatcher.run(
-        { capability: agentCaller(root.id).capability },
-        'ship',
-        issueRegistry.defs.ship,
-        {},
-      ),
-    ).rejects.toThrow(/missing authenticated command principal/)
-    expect(enqueueCurrent).toHaveBeenCalledTimes(1)
-  })
-
-  it('preserves the raw-target confirmation guard; override widens scope only', async () => {
-    const { registry, dispatcher, enqueueCurrent } = await harness()
-    const own = await registry.issues.crud.create(registry.issues.reports.store.serverWriter, {
-      repoPath: '/r',
-      title: 'Own',
-      startNow: false,
-    })
-    const outside = await registry.issues.crud.create(registry.issues.reports.store.serverWriter, {
-      repoPath: '/r',
-      title: 'Outside',
-      startNow: false,
-    })
-
-    await expect(
-      dispatcher.dispatch(agentCaller(own.id), 'issues', 'ship', { id: outside.id }),
-    ).rejects.toThrow(/outside your subtree.*--outside-scope/)
-    expect(enqueueCurrent).not.toHaveBeenCalled()
-
-    await dispatcher.dispatch(agentCaller(own.id, true), 'issues', 'ship', { id: outside.id })
-    expect(enqueueCurrent).toHaveBeenCalledTimes(1)
-    expect(enqueueCurrent).toHaveBeenCalledWith(
-      expect.anything(),
-      expect.objectContaining({ issueId: outside.id, overrideScope: true }),
-    )
-
-    await expect(
-      guardIssueCommand(
-        {
-          capability: {
-            workspaceId: SELF_HOSTED_WORKSPACE_ID,
-            role: 'viewer',
-            scope: { kind: 'all' },
-          },
-          overrideScope: true,
-        },
-        commandAccess(registry.issues),
-        'ship',
-        issueRegistry.defs.ship,
-        { id: outside.id },
-      ),
-    ).rejects.toThrow(/not allowed/)
-  })
-
-  it('forwards typed hold action and generation once without a fake question path', async () => {
-    const { registry, dispatcher, resolveHold } = await harness()
-    const root = await registry.issues.crud.create(registry.issues.reports.store.serverWriter, {
-      repoPath: '/r',
-      title: 'Root',
-      startNow: false,
-    })
-
-    await dispatcher.dispatch(agentCaller(root.id), 'issues', 'resolveShipHold', {
-      orderId: 'ship_order',
-      action: 'retry',
-      expectedGeneration: 3,
-    })
-    expect(resolveHold).toHaveBeenCalledTimes(1)
-    expect(resolveHold).toHaveBeenCalledWith(
-      expect.anything(),
-      expect.objectContaining({
-        orderId: 'ship_order',
-        action: 'retry',
-        expectedGeneration: 3,
-        principal: expect.objectContaining({ kind: 'agent' }),
-        overrideScope: false,
-      }),
-    )
-  })
-
-  it('delegates cancel once with live root authorization and transport scope confirmation', async () => {
-    const { registry, dispatcher, cancel } = await harness()
-    const root = await registry.issues.crud.create(registry.issues.reports.store.serverWriter, {
-      repoPath: '/r',
-      title: 'Root',
-      startNow: false,
-    })
-
-    await dispatcher.dispatch(agentCaller(root.id, true), 'issues', 'cancelShip', {
-      orderId: 'ship_order',
-    })
-
-    expect(cancel).toHaveBeenCalledTimes(1)
-    expect(cancel).toHaveBeenCalledWith(
-      expect.anything(),
-      expect.objectContaining({
-        orderId: 'ship_order',
-        principal: expect.objectContaining({ kind: 'agent' }),
-        overrideScope: true,
-      }),
-    )
-  })
-
-  it('returns the typed immutable receipt by order without transport scope override', async () => {
-    const { registry, dispatcher, deliveryReceipt } = await harness()
-    const root = await registry.issues.crud.create(registry.issues.reports.store.serverWriter, {
-      repoPath: '/r',
-      title: 'Root',
-      startNow: false,
-    })
-
-    const receipt = await dispatcher.dispatch(
-      agentCaller(root.id, true),
-      'issues',
-      'deliveryReceipt',
-      { orderId: 'ship_order' },
-    )
-
-    expect(deliveryReceipt).toHaveBeenCalledTimes(1)
-    expect(deliveryReceipt).toHaveBeenCalledWith({
-      orderId: 'ship_order',
-      principal: expect.objectContaining({ kind: 'agent' }),
-    })
-    expect(receipt).toMatchObject({
-      approvedBaseSha: 'base',
-      approvedHeadSha: 'head',
-      resultCommitSha: 'landed',
-      testedIntegrationSha: 'tested',
-      landedRefSha: 'landed',
-      destinationSha: 'destination',
-      validationResult: 'passed',
-    })
-  })
-
-  it('maps inaccessible shipping orders to NOT_FOUND for every order command', async () => {
-    const { dispatcher, deliveryReceipt, cancel, resolveHold } = await harness()
-    deliveryReceipt.mockImplementationOnce(() => {
-      throw new ShippingOrderAccessError()
-    })
-    cancel.mockRejectedValueOnce(new ShippingOrderAccessError())
-    resolveHold.mockRejectedValueOnce(new ShippingOrderAccessError())
-
-    for (const [proc, input] of [
-      ['deliveryReceipt', { orderId: 'ship_hidden' }],
-      ['cancelShip', { orderId: 'ship_hidden' }],
-      ['resolveShipHold', { orderId: 'ship_hidden', action: 'retry', expectedGeneration: 1 }],
-    ] as const) {
-      await expect(
-        dispatcher.dispatch(agentCaller('iss_root'), 'issues', proc, input),
-      ).rejects.toMatchObject({ code: 'NOT_FOUND' })
-    }
-  })
-
-  it('intersects an agent subtree with the human current role and issue write right', async () => {
-    const registry = await reportingRegistry()
-    registries.push(registry)
-    const root = await registry.issues.crud.create(registry.issues.reports.store.serverWriter, {
-      repoPath: '/r',
-      title: 'Delegated root',
-      ownerUserId: asUserId('user:other'),
-      startNow: false,
-    })
-    const caller = agentCaller(root.id)
-    const authorization = (
-      registry.shipping as unknown as {
-        deps: {
-          authorization: {
-            authorize(input: {
-              principal: NonNullable<typeof caller.principal>
-              action: 'enqueue'
-              issue: typeof root
-              overrideScope: boolean
-            }): Promise<void>
-          }
-        }
-      }
-    ).deps.authorization
-
-    await expect(
-      authorization.authorize({
-        principal: caller.principal,
-        action: 'enqueue',
-        issue: root,
-        overrideScope: false,
-      }),
-    ).resolves.toBeUndefined()
-
-    const store = registry as unknown as {
-      store: {
-        users: { roleOf: (id: UserId) => Promise<'admin' | 'member' | undefined> }
-      }
-    }
-    // A plain member reads and edits every task (POD-6288), but shipping is a
-    // lifecycle command: only the task's assignee or an admin runs it.
-    const roleOf = vi.spyOn(store.store.users, 'roleOf').mockResolvedValue('member')
-    await expect(
-      authorization.authorize({
-        principal: caller.principal,
-        action: 'enqueue',
-        issue: root,
-        overrideScope: true,
-      }),
-    ).rejects.toThrow(/only the task's assignee or an admin/)
-
-    roleOf.mockResolvedValue(undefined)
-    await expect(
-      authorization.authorize({
-        principal: caller.principal,
-        action: 'enqueue',
-        issue: root,
-        overrideScope: true,
-      }),
-    ).rejects.toThrow(/no longer active/)
-  })
-
-  it('authorizes receipt reads for any active member, not by agent write scope (POD-6288)', async () => {
-    const registry = await reportingRegistry()
-    registries.push(registry)
-    const attached = await registry.issues.crud.create(registry.issues.reports.store.serverWriter, {
-      repoPath: '/r',
-      title: 'Attached root',
-      startNow: false,
-    })
-    const ownedOutside = await registry.issues.crud.create(
-      registry.issues.reports.store.serverWriter,
-      {
-        repoPath: '/r',
-        title: 'Human owned outside root',
-        ownerUserId: firstAdminMemberId(),
-        startNow: false,
-      },
-    )
-    const hiddenOutside = await registry.issues.crud.create(
-      registry.issues.reports.store.serverWriter,
-      {
-        repoPath: '/r',
-        title: 'Other human root',
-        ownerUserId: asUserId('user:other'),
-        startNow: false,
-      },
-    )
-    const caller = agentCaller(attached.id)
-    const authorization = (
-      registry.shipping as unknown as {
-        deps: {
-          authorization: {
-            authorize(input: {
-              principal: NonNullable<typeof caller.principal>
-              action: 'read-receipt'
-              issue: typeof ownedOutside
-              overrideScope: boolean
-            }): Promise<void>
-          }
-        }
-      }
-    ).deps.authorization
-    const store = registry as unknown as {
-      store: { users: { roleOf: (id: UserId) => Promise<'member' | undefined> } }
-    }
-    vi.spyOn(store.store.users, 'roleOf').mockResolvedValue('member')
-
-    await expect(
-      authorization.authorize({
-        principal: caller.principal,
-        action: 'read-receipt',
-        issue: ownedOutside,
-        overrideScope: false,
-      }),
-    ).resolves.toBeUndefined()
-    // Another person's task is a shared task: its receipt reads like the task.
-    await expect(
-      authorization.authorize({
-        principal: caller.principal,
-        action: 'read-receipt',
-        issue: hiddenOutside,
-        overrideScope: false,
-      }),
-    ).resolves.toBeUndefined()
-  })
-})
-
 describe('normalized palette search', () => {
   it('keeps legacy search while returning canonical fields on the additive query', async () => {
     const registry = await reportingRegistry()
@@ -1048,18 +608,18 @@ describe('issues.get session membership', () => {
         startNow: false,
       })
       await attachHostDaemon(registry, () => {})
-      const first = await registry.modules.sessions.createSession({
+      const first = await registry.live.sessions.createSession({
         agentKind: 'codex',
         cwd: '/r',
         issueId: issue.id,
         model: 'gpt-5.7',
       })
-      const second = await registry.modules.sessions.createSession({
+      const second = await registry.live.sessions.createSession({
         agentKind: 'claude-code',
         cwd: '/r',
         issueId: issue.id,
       })
-      await registry.modules.sessions.createSession({
+      await registry.live.sessions.createSession({
         agentKind: 'shell',
         cwd: '/r',
         issueId: issue.id,
@@ -1195,7 +755,7 @@ describe('issue spawn provenance', () => {
       // The initiating session is a real member: the effect record re-reads its
       // writer at run time (POD-6414), and a session that does not exist is no writer.
       const parent = (
-        await registry.modules.sessions.createSession({
+        await registry.live.sessions.createSession({
           cwd: '/r/.worktrees/issue-1-a',
           agentKind: 'shell',
           issueId: asIssueId(issue.id),
@@ -1213,7 +773,11 @@ describe('issue spawn provenance', () => {
       // Each spawn also names the session id its record minted (once per id).
       const minted = { sessionId: expect.any(String) }
       const start = vi.spyOn(registry.issues.gitWorkflow, 'start').mockResolvedValue(issue)
-      await registry.issueCommands.dispatch(caller, 'issues', 'start', { id: issue.id })
+      // Each start answers at once with its record (POD-8365): follow it to its run.
+      await followIssueStart(
+        registry,
+        await registry.issueCommands.dispatch(caller, 'issues', 'start', { id: issue.id }),
+      )
       // …and the human it starts for, whose the session will be (POD-6283).
       expect(start).toHaveBeenCalledWith(issue.id, undefined, {
         spawnedBy: `session:${parent}`,
@@ -1221,16 +785,22 @@ describe('issue spawn provenance', () => {
         onBehalfOf: firstAdminMemberId(),
       })
       const add = vi.spyOn(registry.issues.gitWorkflow, 'addSession').mockResolvedValue(issue)
-      await registry.issueCommands.dispatch(caller, 'issues', 'addSession', { id: issue.id })
+      await followIssueStart(
+        registry,
+        await registry.issueCommands.dispatch(caller, 'issues', 'addSession', { id: issue.id }),
+      )
       expect(add).toHaveBeenCalledWith(issue.id, undefined, {
         spawnedBy: `session:${parent}`,
         ...minted,
         onBehalfOf: firstAdminMemberId(),
       })
       const shell = vi.spyOn(registry.issues.gitWorkflow, 'addShell').mockResolvedValue(issue)
-      await registry.issueCommands.dispatch({ capability: OPERATOR }, 'issues', 'addShell', {
-        id: issue.id,
-      })
+      await followIssueStart(
+        registry,
+        await registry.issueCommands.dispatch({ capability: OPERATOR }, 'issues', 'addShell', {
+          id: issue.id,
+        }),
+      )
       expect(shell).toHaveBeenCalledWith(issue.id, {
         spawnedBy: 'user',
         ...minted,
@@ -1371,14 +941,14 @@ describe('issue mail read state is per reading session [POD-1379]', () => {
       // The ids are the sessions' own; the arrangement (two agents, one issue,
       // one shared mailbox) is unchanged.
       const sA = (
-        await registry.modules.sessions.createSession({
+        await registry.live.sessions.createSession({
           agentKind: 'codex',
           cwd: '/r',
           issueId: issue.id,
         })
       ).sessionId
       const sB = (
-        await registry.modules.sessions.createSession({
+        await registry.live.sessions.createSession({
           agentKind: 'claude-code',
           cwd: '/r',
           issueId: issue.id,
@@ -1441,10 +1011,9 @@ describe('agent close while a session on the issue works [POD-5762]', () => {
     registries.push(registry)
     const dispatcher = new IssueCommandDispatcher({
       workspaceId: SELF_HOSTED_WORKSPACE_ID,
-      principalFor: async (capability) => await registry.modules.sessions.principalFor(capability),
+      principalFor: async (capability) => await registry.live.sessions.principalFor(capability),
       issues: registry.issues,
       directWriter: registry.issues.reports.store.serverWriter,
-      shipping: {} as never,
       arbitration: { run: (_input, operation) => operation() },
       executionFacts: executionFactsOf(registry.sessionStore),
       attachSession: () => {
@@ -1452,7 +1021,7 @@ describe('agent close while a session on the issue works [POD-5762]', () => {
       },
       deleteIssue: () => undefined,
       restoreIssue: () => undefined,
-      mutations: registry.modules.mutations,
+      mutations: registry.services.mutations,
       sessionById: async () => undefined,
       listSessionsForIssue: async () => [
         {

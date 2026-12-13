@@ -42,14 +42,14 @@ describe('release tool setup recovery', () => {
   })
 
   it.each(groups)('$name retries before compilation and preserves installation arguments', (g) => {
-    expect(g.initial.uses).toBe('jdx/mise-action@v2')
+    expect(g.initial.uses).toMatch(/^jdx\/mise-action@[a-f0-9]{40}$/)
     expect(g.initial['continue-on-error']).toBe(true)
     expect(g.fallback).toMatchObject({
-      uses: 'jdx/mise-action@v2',
+      uses: g.initial.uses,
       'continue-on-error': true,
       with: { ...g.initial.with, fetch_from_github: false },
     })
-    expect(g.final.uses).toBe('jdx/mise-action@v2')
+    expect(g.final.uses).toBe(g.initial.uses)
     expect(g.final.with).toEqual({ ...g.initial.with, fetch_from_github: false })
     expect(g.final['continue-on-error']).not.toBe(true)
     expect(g.waitFirst.run).toBe('sleep 15')

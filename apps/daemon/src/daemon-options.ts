@@ -1,12 +1,12 @@
 import type { agentLaunchCommand } from '@podium/harness'
 import type { MachineId } from '@podium/model'
 import type { DurableProcess } from '@podium/process/durable'
-import type { LocalDaemonLink, ServerTransferServingProof } from '@podium/protocol'
+import type { ServerTransferServingProof } from '@podium/protocol'
 import type { DurableBackend } from './control/context'
 import type { DiscoveryWorkerClient } from './worker-client'
 
 export interface DaemonDiscoveryOptions {
-  /** Disable unsolicited cached/background conversation pushes; scanRequest still works. */
+  /** Disable unsolicited cached/background conversation pushes. */
   background?: boolean
   /** Defaults to the selected instance state root/discovery.db. */
   cachePath?: string
@@ -49,8 +49,11 @@ export interface DaemonOptions {
   installGrokHooks?: boolean
   /** Explicit stage-one bearer credential for existing enrollments. New enrollment uses the supervisor key. */
   machineToken?: string
-  /** In-process transport; it still performs the common machine handshake. */
-  localLink?: LocalDaemonLink
+  /**
+   * The daemon runs in the server's own process (an all-in-one `podium`, POD-8168): it still
+   * links over `/daemon` like any daemon, but its log records are already on this machine's disk.
+   */
+  inServerProcess?: boolean
   /** One-time `pairCode` credential for a new remote daemon. */
   pairCode?: string
   name?: string

@@ -6,6 +6,7 @@ import {
   type ProjectCostRow,
   type ProjectCostView,
   type QuotaRowView,
+  quotaReportedAge,
   USAGE_PROVIDER_LABEL,
   type UsageModelShare,
   type UsageSummaryView,
@@ -29,6 +30,7 @@ import {
   SectionHeader,
 } from '../components/instruments'
 import { useRowPress } from '../hooks/useRowPress'
+import { useClock } from '../lib/clock-hooks'
 import { color, font, mono, sans, space } from '../theme/theme'
 import {
   attributedLabel,
@@ -264,7 +266,7 @@ export const PulseBody = memo(function PulseBody(props: PulseBodyProps) {
             onToggle={() => toggle('machines')}
             trailing={props.fleet.machines.length > 0 ? props.fleet.fleetLabel : undefined}
           />
-          {open('machines') ? <Machines fleet={props.fleet} /> : null}
+          {open('machines') ? <Machines fleet={props.fleet} onRetry={props.onRetry} /> : null}
         </>
       )}
 
@@ -400,6 +402,11 @@ function Message({ text }: { text: string }) {
   )
 }
 
+function QuotaReportTime({ stamp }: { stamp: string }) {
+  const now = useClock(60_000)
+  return <Text style={styles.rowMeta}>Reported {quotaReportedAge(stamp, now)}</Text>
+}
+
 function QuotaRowBase({ row, first }: { row: QuotaRowView; first: boolean }) {
   const readable = row.usedPercent !== null
   return (
@@ -427,6 +434,7 @@ function QuotaRowBase({ row, first }: { row: QuotaRowView; first: boolean }) {
         </Text>
         {row.resetText ? <Text style={styles.rowMeta}>{row.resetText}</Text> : null}
       </View>
+      {row.reportedAt ? <QuotaReportTime stamp={row.reportedAt} /> : null}
       {row.modelNote ? <Text style={styles.rowMeta}>{row.modelNote}</Text> : null}
       {row.credits ? <Text style={styles.rowMeta}>{row.credits}</Text> : null}
     </View>
@@ -558,7 +566,7 @@ const SEVERITY_TONE: Record<'ok' | 'warn' | 'critical', MeterTone> = {
 
 const PREVIEW_MACHINES = 12
 
-export function Machines({ fleet }: { fleet: Fleet }) {
+export function Machines({ fleet, onRetry }: { fleet: Fleet; onRetry?: () => void }) {
   const [visible, setVisible] = useState(PREVIEW_MACHINES)
   if (fleet.machines.length === 0) {
     return (
@@ -572,7 +580,7 @@ export function Machines({ fleet }: { fleet: Fleet }) {
   return (
     <Card>
       {shown.map((machine, i) => (
-        <MachineRow key={machine.id} machine={machine} first={i === 0} />
+        <MachineRow key={machine.id} machine={machine} first={i === 0} onRetry={onRetry} />
       ))}
       {remaining > 0 ? (
         <Pressable
@@ -595,7 +603,15 @@ function diskState(machine: MachineOperationsView): string {
   return 'Not reported'
 }
 
-function MachineRow({ machine, first }: { machine: MachineOperationsView; first: boolean }) {
+function MachineRow({
+  machine,
+  first,
+  onRetry,
+}: {
+  machine: MachineOperationsView
+  first: boolean
+  onRetry?: (() => void) | undefined
+}) {
   const load = machine.load?.perCore != null ? machine.load : null
   return (
     <View style={[styles.machine, !first && rowDivider]}>
@@ -623,6 +639,18 @@ function MachineRow({ machine, first }: { machine: MachineOperationsView; first:
         severity={load?.severity ?? 'ok'}
         value={load ? `${load.label} per core` : 'Not reported'}
       />
+      {machine.capacityError ? (
+        <View>
+          <Text accessibilityRole="alert" style={styles.rowStatus}>
+            {machine.capacityError}
+          </Text>
+          {onRetry ? (
+            <Pressable accessibilityRole="button" onPress={onRetry}>
+              <Text style={styles.moreText}>Try again</Text>
+            </Pressable>
+          ) : null}
+        </View>
+      ) : null}
     </View>
   )
 }

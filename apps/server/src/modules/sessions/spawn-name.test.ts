@@ -5,8 +5,9 @@
  */
 
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { SessionRegistry } from '../../relay'
+import { SessionRegistry } from '../../live/relay'
 import { attachHostDaemon } from '../../test-support/host-daemon'
+import { agentNameRow, nameSessionRow } from '../../test-support/session-name'
 
 const registries: SessionRegistry[] = []
 
@@ -24,12 +25,12 @@ async function makeRegistry(): Promise<SessionRegistry> {
 describe('createSession name (spawner-prescribed curated slot)', () => {
   it('lands in name with nameSource=agent, not the derived title', async () => {
     const reg = await makeRegistry()
-    const { sessionId } = await reg.modules.sessions.createSession({
+    const { sessionId } = await reg.live.sessions.createSession({
       agentKind: 'shell',
       cwd: '/proj',
       name: '  Spawn placement worker  ',
     })
-    const meta = (await reg.modules.sessions.listSessions(undefined, 'rpc')).find(
+    const meta = (await reg.live.sessions.listSessions(undefined, 'rpc')).find(
       (s) => s.sessionId === sessionId,
     )
     expect(meta?.name).toBe('Spawn placement worker')
@@ -40,11 +41,11 @@ describe('createSession name (spawner-prescribed curated slot)', () => {
 
   it('omits name when not passed (unchanged self-title path)', async () => {
     const reg = await makeRegistry()
-    const { sessionId } = await reg.modules.sessions.createSession({
+    const { sessionId } = await reg.live.sessions.createSession({
       agentKind: 'shell',
       cwd: '/proj',
     })
-    const meta = (await reg.modules.sessions.listSessions(undefined, 'rpc')).find(
+    const meta = (await reg.live.sessions.listSessions(undefined, 'rpc')).find(
       (s) => s.sessionId === sessionId,
     )
     expect(meta?.name).toBeUndefined()
@@ -54,33 +55,33 @@ describe('createSession name (spawner-prescribed curated slot)', () => {
   it('rejects empty / whitespace-only names before spawning', async () => {
     const reg = await makeRegistry()
     await expect(
-      reg.modules.sessions.createSession({
+      reg.live.sessions.createSession({
         agentKind: 'shell',
         cwd: '/proj',
         name: '   ',
       }),
     ).rejects.toThrow(/title is empty/)
-    expect(await reg.modules.sessions.listSessions(undefined, 'rpc')).toHaveLength(0)
+    expect(await reg.live.sessions.listSessions(undefined, 'rpc')).toHaveLength(0)
   })
 
   it('a user-set name is never clobbered by setAgentName', async () => {
     const reg = await makeRegistry()
-    const { sessionId } = await reg.modules.sessions.createSession({
+    const { sessionId } = await reg.live.sessions.createSession({
       agentKind: 'shell',
       cwd: '/proj',
       name: 'Agent first name',
     })
-    await reg.modules.sessions.renameSession(reg.modules.sessions.serverWriter, {
+    await nameSessionRow(reg, {
       sessionId,
       name: 'Mike’s pet session',
     })
-    const r = await reg.modules.sessions.setAgentName(reg.modules.sessions.serverWriter, {
+    const r = await agentNameRow(reg, {
       sessionId,
       name: 'Something the agent prefers',
     })
     expect(r).toMatchObject({ ok: false })
     expect(r.reason).toMatch(/named by the user/i)
-    const meta = (await reg.modules.sessions.listSessions(undefined, 'rpc')).find(
+    const meta = (await reg.live.sessions.listSessions(undefined, 'rpc')).find(
       (s) => s.sessionId === sessionId,
     )
     expect(meta?.name).toBe('Mike’s pet session')
@@ -89,17 +90,17 @@ describe('createSession name (spawner-prescribed curated slot)', () => {
 
   it('an agent may re-title its own agent-set name', async () => {
     const reg = await makeRegistry()
-    const { sessionId } = await reg.modules.sessions.createSession({
+    const { sessionId } = await reg.live.sessions.createSession({
       agentKind: 'shell',
       cwd: '/proj',
       name: 'First cut',
     })
-    const r = await reg.modules.sessions.setAgentName(reg.modules.sessions.serverWriter, {
+    const r = await agentNameRow(reg, {
       sessionId,
       name: 'Clearer name',
     })
     expect(r).toEqual({ ok: true, name: 'Clearer name' })
-    const meta = (await reg.modules.sessions.listSessions(undefined, 'rpc')).find(
+    const meta = (await reg.live.sessions.listSessions(undefined, 'rpc')).find(
       (s) => s.sessionId === sessionId,
     )
     expect(meta?.name).toBe('Clearer name')
@@ -110,7 +111,7 @@ describe('createSession name (spawner-prescribed curated slot)', () => {
 describe('session naming write completion', () => {
   it.each(['human', 'agent'] as const)('%s naming waits for persistence', async (actor) => {
     const reg = await makeRegistry()
-    const { sessionId } = await reg.modules.sessions.createSession({
+    const { sessionId } = await reg.live.sessions.createSession({
       agentKind: 'shell',
       cwd: '/proj',
     })
@@ -123,20 +124,20 @@ describe('session naming write completion', () => {
       release = resolve
     })
     const store = reg.sessionStore.sessions
-    const upsert = store.upsertSession.bind(store)
-    const spy = vi.spyOn(store, 'upsertSession').mockImplementationOnce(async (...args) => {
+    const update = store.updateColumns.bind(store)
+    const spy = vi.spyOn(store, 'updateColumns').mockImplementationOnce(async (...args) => {
       markEntered()
       await released
-      return upsert(...args)
+      return await update(...args)
     })
     let settled = false
     const pending = (
       actor === 'human'
-        ? reg.modules.sessions.renameSession(reg.modules.sessions.serverWriter, {
+        ? nameSessionRow(reg, {
             sessionId,
             name: 'New curated name',
           })
-        : reg.modules.sessions.setAgentName(reg.modules.sessions.serverWriter, {
+        : agentNameRow(reg, {
             sessionId,
             name: 'New curated name',
           })
@@ -156,7 +157,7 @@ describe('session naming write completion', () => {
       nameSource: actor === 'human' ? 'user' : 'agent',
     })
     expect(
-      (await reg.modules.sessions.listSessions(undefined, 'rpc')).find(
+      (await reg.live.sessions.listSessions(undefined, 'rpc')).find(
         (row) => row.sessionId === sessionId,
       ),
     ).toMatchObject({ name: 'New curated name' })
@@ -167,22 +168,22 @@ describe('session naming write completion', () => {
     'agent',
   ] as const)('%s naming rejects a failed write without publishing the name', async (actor) => {
     const reg = await makeRegistry()
-    const { sessionId } = await reg.modules.sessions.createSession({
+    const { sessionId } = await reg.live.sessions.createSession({
       agentKind: 'shell',
       cwd: '/proj',
     })
     const store = reg.sessionStore.sessions
     const spy = vi
-      .spyOn(store, 'upsertSession')
+      .spyOn(store, 'updateColumns')
       .mockRejectedValueOnce(new Error('naming write failed'))
     try {
       await expect(
         actor === 'human'
-          ? reg.modules.sessions.renameSession(reg.modules.sessions.serverWriter, {
+          ? nameSessionRow(reg, {
               sessionId,
               name: 'Unstored name',
             })
-          : reg.modules.sessions.setAgentName(reg.modules.sessions.serverWriter, {
+          : agentNameRow(reg, {
               sessionId,
               name: 'Unstored name',
             }),
@@ -192,7 +193,7 @@ describe('session naming write completion', () => {
     }
     expect((await store.loadSessions()).find((row) => row.id === sessionId)?.name).toBeFalsy()
     expect(
-      (await reg.modules.sessions.listSessions(undefined, 'rpc')).find(
+      (await reg.live.sessions.listSessions(undefined, 'rpc')).find(
         (row) => row.sessionId === sessionId,
       )?.name,
     ).toBeUndefined()

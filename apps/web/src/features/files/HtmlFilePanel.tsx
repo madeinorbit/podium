@@ -17,6 +17,7 @@ import { modChord } from '@/lib/mod-chord'
 import { usePersistedUiValue } from '@/lib/use-persisted-ui-state'
 import { DownloadFileButton } from './DownloadFileButton'
 import { canSave } from './editor-save'
+import { FileReadError } from './FileReadError'
 import {
   buildStaticHtmlPreview,
   linkedStylesheetPathsForStaticHtml,
@@ -194,7 +195,7 @@ export function HtmlFilePanel({
       </div>
 
       {doc.status === 'error' ? (
-        <div className="p-4 text-sm text-muted-foreground">{doc.message}</div>
+        <FileReadError doc={doc} />
       ) : doc.status === 'loading' ? (
         <div className="p-4 text-sm text-muted-foreground/60">Loading...</div>
       ) : (

@@ -11,7 +11,11 @@ import {
   readHttpsRequiredRefusal,
 } from '@podium/protocol'
 import { parseServerOrigin, workspaceRequestInit } from '../transport'
-import { classifyServerTransport, type ServerTransport } from './server-profiles'
+import {
+  classifyServerTransport,
+  type ServerProfile,
+  type ServerTransport,
+} from './server-profiles'
 
 const MAX_ENVELOPE_LENGTH = 8_192
 const PREFLIGHT_TIMEOUT_MS = 10_000
@@ -21,6 +25,7 @@ export type { MobilePairingEnvelope }
 export interface PreflightPolicy {
   native: boolean
   allowDevelopmentLan?: boolean
+  savedProfile?: ServerProfile
 }
 
 export interface PairingCrypto {
@@ -316,7 +321,21 @@ export async function preflightServer(
       typeof version.workspaceId === 'string' && version.workspaceId.length > 0
         ? version.workspaceId
         : undefined
-    if (workspaceId && advertisedWorkspaceId !== workspaceId) {
+    // Hosted /version describes the process. Only a previously verified native
+    // profile on this exact HTTPS origin can supply an absent workspace selector.
+    const saved = policy.savedProfile
+    const verifiedHosted =
+      policy.native &&
+      origin.startsWith('https://') &&
+      saved?.mode === 'protected' &&
+      saved.httpOrigin === origin &&
+      !!saved.instanceId &&
+      saved.instanceId === version.instanceId &&
+      !!workspaceId &&
+      saved.workspaceId === workspaceId
+    const selectedWorkspaceId =
+      verifiedHosted && version.workspaceId === undefined ? workspaceId : advertisedWorkspaceId
+    if (workspaceId && selectedWorkspaceId !== workspaceId) {
       return {
         ok: false,
         kind: 'workspace-mismatch',
@@ -339,12 +358,16 @@ export async function preflightServer(
     const authResult = await authRequest
     if ('error' in authResult) throw authResult.error
     const authResponse = authResult.response
+    let auth = (await authResponse.json().catch(() => null)) as Record<string, unknown> | null
     if (!authResponse.ok) {
-      const guidance = readHttpsRequiredRefusal(await authResponse.json().catch(() => null))
+      const guidance = readHttpsRequiredRefusal(auth)
       if (guidance) return httpsFailure(transport, guidance)
-      throw new Error(`auth status failed: ${authResponse.status}`)
+      // Anonymous callers cannot distinguish a refused workspace from a missing
+      // one. Let the member's authenticated status request make that decision.
+      if (!verifiedHosted || authResponse.status !== 404 || auth?.error !== 'workspace_not_found')
+        throw new Error(`auth status failed: ${authResponse.status}`)
+      auth = { needsAuth: true, authed: false }
     }
-    const auth = (await authResponse.json().catch(() => null)) as Record<string, unknown> | null
     if (
       auth === null ||
       typeof auth !== 'object' ||
@@ -371,7 +394,7 @@ export async function preflightServer(
     return {
       ok: true,
       httpOrigin: origin,
-      ...(advertisedWorkspaceId ? { workspaceId: advertisedWorkspaceId } : {}),
+      ...(selectedWorkspaceId ? { workspaceId: selectedWorkspaceId } : {}),
       instanceId: version.instanceId,
       appVersion: typeof version.appVersion === 'string' ? version.appVersion : 'unknown',
       mode,

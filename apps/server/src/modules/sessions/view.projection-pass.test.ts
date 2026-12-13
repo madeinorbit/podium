@@ -19,6 +19,7 @@ import { systemPrincipal } from '../../command-principal'
 import { harnessCapabilitiesFor } from '../../harness-manifest'
 import { SELF_HOSTED_WORKSPACE_ID } from '../../self-hosted-workspace'
 import { memberFacts } from '../../store/fixtures/test-support'
+import { followed } from '../../test-support/followed-fields'
 import { openTestStore } from '../../test-support/open-test-store'
 import { residentRecords } from '../../test-support/session-records'
 import { expectConstantStatements, type StatementPin } from '../../test-support/statement-count'
@@ -27,6 +28,7 @@ import { Session } from './session'
 import { SessionAuthz } from './session-authz'
 import { sessionStatePrincipalFor } from './session-state/registry'
 import { type SessionStatePrincipal, SessionStateService } from './session-state/service'
+import { SessionUserState } from './session-user-state'
 import { SessionView } from './view'
 
 const reader = asUserId('projection-reader')
@@ -105,22 +107,23 @@ async function fixture(count: number) {
       ownerUserId: i % 5 === 4 ? asUserId('other') : reader,
     })
     // Unique absent issues exercise negative caching as the corpus grows.
-    if (i % 5 === 0) session.issueId = asIssueId(`missing-${i}`)
+    const fields = followed(session)
+    if (i % 5 === 0) fields.issueId = asIssueId(`missing-${i}`)
     if (i % 5 === 1) {
-      session.refIssueId = asIssueId(`missing-ref-${i}`)
-      session.refLetter = 'a'
+      fields.refIssueId = asIssueId(`missing-ref-${i}`)
+      fields.refLetter = 'a'
     }
-    if (i % 5 === 2) session.refDraft = i + 1
+    if (i % 5 === 2) fields.refDraft = i + 1
     if (i % 5 === 3) {
-      session.issueId = asIssueId('projection-issue')
-      session.refIssueId = session.issueId
-      session.refLetter = 'b'
+      fields.issueId = asIssueId('projection-issue')
+      fields.refIssueId = fields.issueId
+      fields.refLetter = 'b'
     }
     return session
   })
   for (const [index, row] of rows.entries()) {
     if (index % 5 === 4) {
-      row.issueId = asIssueId('projection-issue')
+      followed(row).issueId = asIssueId('projection-issue')
     }
     if (index % 5 === 4)
       await store.grants.upsert({
@@ -172,19 +175,21 @@ async function fixture(count: number) {
     machineName: async () => 'Build box',
     agentLoginCondition: async () => 'logged-out' as const,
   }
+  const userState = new SessionUserState({ store, now: () => Date.now() })
   const view = new SessionView({
     records: residentRecords(sessions),
     store,
     state,
+    userState,
   })
   // Reader-scoped calls use their admitted principal; feed projection asks for no person.
   vi.spyOn(store.users, 'earliestAdmin')
-  return { store, rows, sessions, authz, state, machines, view }
+  return { store, rows, sessions, authz, state, userState, machines, view }
 }
 
 /** Frozen pre-pass wire algorithm: the oracle deliberately performs row reads. */
 async function legacyWire(s: Session, f: Awaited<ReturnType<typeof fixture>>) {
-  const overlay = await f.state.overlay(reader, s.sessionId)
+  const overlay = await f.userState.overlay(reader, s.sessionId)
   const meta = {
     ...s.toMeta(),
     readAt: overlay.readAt,
@@ -233,7 +238,7 @@ describe('one projection pass', () => {
     const f = await fixture(5)
     try {
       const prefixes = vi.spyOn(f.store.repos, 'prefixResolver')
-      const overlays = vi.spyOn(f.state, 'overlaySnapshot')
+      const overlays = vi.spyOn(f.userState, 'overlaySnapshot')
       const machines = vi.spyOn(f.store.machines, 'listMachines')
       const pass = await f.view.buildProjectionPass(f.rows)
       const rows = f.rows.map((row) => f.view.wire(row, pass))
@@ -407,16 +412,19 @@ describe('one projection pass', () => {
         await f.store.close()
       }
     }
-    // Repo registry is warm from fixture creation. Two physical reads: issues
-    // and queue counts; no grant read (sessions are private, POD-6283) and no
-    // personal overlays. Calibration accounts for POD-3852 double recording.
-    expect(counts[0]).toBe(2)
+    // Five physical reads: issues, queue counts and draft times (POD-8045: the draft time
+    // is the table's, not a session field), and the repo registry's two tables, read once
+    // per pass since no read is held between operations (POD-8378: 3 -> 5); no grant read
+    // (sessions are private, POD-6283) and no personal overlays. Calibration accounts for
+    // POD-3852 double recording.
+    expect(counts[0]).toBe(5)
     expect(counts).toEqual([counts[0], counts[0], counts[0]])
   })
 
   it('has the same constant read budget for a broadcast slice of 5, 50 and 200 dirty sessions', async () => {
-    const counts = []
-    for (const size of [5, 50, 200]) {
+    const sizes = [5, 50, 200] as const
+    const counts: number[] = []
+    for (const size of sizes) {
       const f = await fixture(size)
       const repo = new SessionRepository({
         sessions: f.sessions,
@@ -461,9 +469,12 @@ describe('one projection pass', () => {
     // private, POD-6283) and no personal overlays. Calibration accounts for
     // POD-3852 double recording. Since POD-6920 the change-log commit builds
     // the session records (the fake commit here builds none), so the issue
-    // and queue-count reads left this slice: one physical read remains.
-    expect(counts[0]).toBe(1)
-    expect(counts).toEqual([counts[0], counts[0], counts[0]])
+    // and queue-count reads left this slice. Since POD-8153 a session row is
+    // written by itself (insert, or its changed columns): one write per dirty
+    // session, and the reads beside them stay constant.
+    const reads = counts.map((count, index) => count - sizes[index]!)
+    expect(reads[0]).toBeLessThanOrEqual(1)
+    expect(reads).toEqual([reads[0], reads[0], reads[0]])
   })
 
   it('restricts queue counts to the requested set without a per-id parameter limit', async () => {
@@ -495,6 +506,7 @@ describe('one projection pass', () => {
     }
   })
 
+  // POD-8045: the pass reads the draft times from the table, one statement: 2 -> 3.
   describe('pinned statement counts at 5 and 200 sessions [POD-6149]', () => {
     type Fixture = Awaited<ReturnType<typeof fixture>>
     const pin = (
@@ -510,18 +522,19 @@ describe('one projection pass', () => {
       teardown: async (f) => await f.store.close(),
     })
 
-    it('list: issues and queue counts', async () => {
+    // POD-8378: each pass also reads the repo registry once (repos, repo_prefixes): 3 -> 5.
+    it('list: issues, queue counts and draft times', async () => {
       await expectConstantStatements(
         pin(
           'SessionView.list',
           (f) => f.view.list(principal, 'rpc'),
           (rows, size) => expect(rows).toHaveLength((size * 4) / 5),
         ),
-        2,
+        5,
       )
     })
 
-    it('byIds over every session: the same two reads', async () => {
+    it('byIds over every session: the same three reads', async () => {
       await expectConstantStatements(
         pin(
           'SessionView.byIds',
@@ -532,18 +545,18 @@ describe('one projection pass', () => {
             ),
           (rows, size) => expect(rows).toHaveLength((size * 4) / 5),
         ),
-        2,
+        5,
       )
     })
 
-    it('listForIssue: the same two reads', async () => {
+    it('listForIssue: the same three reads', async () => {
       await expectConstantStatements(
         pin(
           'SessionView.listForIssue',
           (f) => f.view.listForIssue(null, asIssueId('projection-issue'), principal),
           (rows, size) => expect(rows).toHaveLength(size / 5),
         ),
-        2,
+        5,
       )
     })
 
@@ -554,7 +567,7 @@ describe('one projection pass', () => {
           (f) => f.view.byId(f.rows[3]!.sessionId, principal),
           (row) => expect(row).toMatchObject({ refSeq: 1, refLetter: 'b', queuedMessageCount: 1 }),
         ),
-        2,
+        5,
       )
     })
   })

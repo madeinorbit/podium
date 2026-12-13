@@ -5,8 +5,8 @@
  *  - status: structured snapshot — phase, issue stage/todos, last commits on
  *    the session's branch, files touched, unacked message count. NO transcript
  *    text, ~200 tokens.
- *  - read: bounded raw-transcript window over the existing uuid-cursor
- *    transcriptRead infra, hard-capped per call.
+ *  - read and recap: a session's transcript, read from its machine
+ *    (`transcript-reads.ts`, POD-8163).
  *
  * Authz mirrors messaging (the caller gates live in the relay/router arms);
  * every cross-session read is event-logged here (transcripts can carry secrets).
@@ -17,38 +17,26 @@ import type {
   MachineId,
   SessionId,
   SessionMeta,
-  SessionReadResult,
-  SessionRecapResult,
   SessionStatusResult,
   SessionStatusSubagent,
-  TranscriptItem,
 } from '@podium/model'
 import { shownSessionStatus } from '@podium/model'
 import { parseSessionRef, type SessionIdentifierResolution } from '@podium/protocol'
 import { TRPCError } from '@trpc/server'
 import { selectMailNudgeSession } from '../../issue-util'
 import type { EventsRepository } from '../../store/events'
-import type { ReadWatermarksRepository } from '../../store/read-watermarks'
 import type { IssueService } from '../issues/service'
 import type { MessageDeliveryService } from '../messages/service'
 import type { SessionFacts } from './facts'
 import type { SessionRefFacts } from './refs'
 import { ambiguousSessionPrefixMessage } from './session-access'
-import { buildTranscriptDelta, buildTranscriptRecap, lineForItem } from './transcript-recap'
-
-/** Hard caps: transcript lines per read call and turns per window. */
-export const READ_LINE_CAP = 200
-export const READ_TURN_CAP = 50
-/** Recap (tier 3): max transcript items summarized per call and max recap chars. */
-export const RECAP_ITEM_CAP = 400
-export const RECAP_CHAR_CAP = 12_000
 
 /** The read models now live in `@podium/model` so `apps/cli` can name them too
  *  (POD-366, inventory §2.1 #22). Re-exported here because this module is the
  *  server's read-toolkit entry point and its consumers import them from it — the
  *  definition moved, the import surface did not. `SessionStatusSubagent` and the
  *  runtime keys ab75ab1e added to `SessionStatusResult` moved with them. */
-export type { SessionReadResult, SessionRecapResult, SessionStatusResult, SessionStatusSubagent }
+export type { SessionStatusResult, SessionStatusSubagent }
 
 export interface SessionReadToolkitDeps {
   /**
@@ -71,6 +59,11 @@ export interface SessionReadToolkitDeps {
   readSessionFactsByIssue(worktreePath: string | null, issueId: IssueId): Promise<SessionFacts[]>
   /** The sessions spawned by any of these sessions. */
   readSessionFactsSpawnedBy(parentIds: readonly SessionId[]): Promise<SessionFacts[]>
+  /**
+   * R6 (POD-8050): the sessions among these whose saved `session.activity` is LIVE and busy. A
+   * last-known busy (the machine is offline) answers not busy.
+   */
+  liveBusy(sessionIds: readonly SessionId[]): Promise<ReadonlySet<SessionId>>
   /** ONE session by id, wired [POD-1646]. */
   sessionById(sessionId: SessionId): Promise<SessionMeta | undefined>
   /** A KNOWN SET, wired [POD-2322] — the subagent tree, once it is known. */
@@ -79,33 +72,18 @@ export interface SessionReadToolkitDeps {
   sessionRefs(sessions: readonly SessionRefFacts[]): Promise<ReadonlyMap<SessionId, string>>
   /** Current machine label from the machines service, including its id fallback. */
   machineName(machineId: MachineId): Promise<string>
-  /** The server's own daemon link to a machine, for the shown status
-   *  (`shownSessionStatus`, ADR 12 D1). */
-  machineOnline(machineId: MachineId): boolean
+  /** The machines some process holds a daemon link to (`machine_links`, POD-8162), for the
+   *  shown status (`shownSessionStatus`, ADR 12 D1). One read per call. */
+  connectedMachines(): Promise<ReadonlySet<MachineId>>
   issues: IssueService
   messages: MessageDeliveryService
   events: Pick<EventsRepository, 'appendEvent'>
-  /** Persisted per-(reader, target) recap watermarks (tier 3). */
-  watermarks: Pick<ReadWatermarksRepository, 'getRecapWatermark' | 'setRecapWatermark'>
   /** Allowlisted daemon git op ('log' → oneline -20, 'status' → porcelain -b). */
-  repoOp(
+  readRepo(
     op: 'log' | 'status',
     cwd: string,
     machineId?: MachineId,
   ): Promise<{ ok: boolean; output: string }>
-  /** The uuid-cursor transcript window read (modules/machines/rpc.readTranscript). */
-  readTranscript(input: {
-    sessionId: SessionId
-    anchor?: string
-    direction: 'before' | 'after'
-    limit: number
-  }): Promise<{
-    items: TranscriptItem[]
-    head?: string
-    tail?: string
-    reset?: boolean
-    hasMore: boolean
-  }>
   now(): string
 }
 
@@ -125,13 +103,14 @@ export type ReaderRef = SessionId | 'operator'
 export class SessionReadToolkit {
   constructor(private readonly deps: SessionReadToolkitDeps) {}
 
-  private phaseOf(session: {
-    agentState?: { phase?: string | undefined } | undefined
-    busy?: boolean | undefined
-  }): string {
+  /** The phase a reader is shown; `busy` is the live shell busy (R6), for a session with none. */
+  private phaseOf(
+    session: { agentState?: { phase?: string | undefined } | undefined },
+    busy: boolean,
+  ): string {
     const phase = session.agentState?.phase
     if (phase === 'needs_user') return 'blocked'
-    return phase ?? (session.busy ? 'working' : 'idle')
+    return phase ?? (busy ? 'working' : 'idle')
   }
 
   /**
@@ -196,9 +175,13 @@ export class SessionReadToolkit {
       }
     }
     const result: SessionStatusSubagent[] = []
+    const busy = await this.deps.liveBusy(
+      found.filter(({ child }) => visible.has(child.sessionId)).map(({ child }) => child.sessionId),
+    )
     const refs = await this.deps.sessionRefs(
       found.filter(({ child }) => visible.has(child.sessionId)).map(({ child }) => child),
     )
+    const connected = await this.deps.connectedMachines()
     for (const { child, parentSessionId } of found) {
       if (!visible.has(child.sessionId)) continue
       const displayRef = refs.get(child.sessionId)
@@ -210,8 +193,9 @@ export class SessionReadToolkit {
         model: child.observedModel ?? child.requestedModel ?? child.model ?? null,
         effort: child.observedEffort ?? child.requestedEffort ?? child.effort ?? null,
         contextUsagePercent: child.contextUsagePercent ?? null,
-        status: this.shownStatus(child),
-        phase: this.phaseOf(child),
+        contextUse: child.contextUse ?? null,
+        status: this.shownStatus(child, connected),
+        phase: this.phaseOf(child, busy.has(child.sessionId)),
       })
     }
     return result
@@ -305,23 +289,6 @@ export class SessionReadToolkit {
     }
   }
 
-  /**
-   * A session identifier the READER MAY SEE.
-   *
-   * Facts carry no visibility — they are the server's own view of its fleet —
-   * so a transcript read resolves through them and then confirms against the
-   * by-id projection, which applies `canReadSession` for the same principal the
-   * full list applied it for. Before POD-3857 the visibility check came for
-   * free, because the list this resolved against was already reader-scoped;
-   * this keeps that property rather than inheriting it. It matters here more
-   * than anywhere else in this file: what follows a successful resolve is
-   * transcript text, which can carry secrets.
-   */
-  private async resolveVisible(identifier: string): Promise<SessionMeta | undefined> {
-    const found = await this.resolveFacts(identifier)
-    return found ? await this.deps.sessionById(found.sessionId) : undefined
-  }
-
   /** Resolve a status ref — a session id/birth ref, or an issue ref
    *  (#N/seq/id) whose best member session (live preferred, else most recent
    *  agent) is picked. */
@@ -339,6 +306,7 @@ export class SessionReadToolkit {
     const members = await this.deps.readSessionFactsByIssue(issue.worktreePath ?? null, issue.id)
     const live = selectMailNudgeSession(members)
     if (live) return members.find((s) => s.sessionId === live)
+    // Most recent by the record's time (POD-8055): a stopped session's carries its final activity.
     return [...members]
       .filter((s) => s.agentKind !== 'shell')
       .sort((a, b) => (b.lastActiveAt ?? '').localeCompare(a.lastActiveAt ?? ''))
@@ -347,11 +315,11 @@ export class SessionReadToolkit {
 
   /** The status as the CLI shows it: `reconnecting` over a running session
    *  whose machine this server has no daemon link to now. */
-  private shownStatus(s: { status: string; machineId?: MachineId | undefined }): string {
-    return shownSessionStatus(
-      s.status,
-      s.machineId ? this.deps.machineOnline(s.machineId) : undefined,
-    )
+  private shownStatus(
+    s: { status: string; machineId?: MachineId | undefined },
+    connected: ReadonlySet<MachineId>,
+  ): string {
+    return shownSessionStatus(s.status, s.machineId ? connected.has(s.machineId) : undefined)
   }
 
   async status(ref: string, reader: ReaderRef): Promise<SessionStatusResult> {
@@ -368,11 +336,11 @@ export class SessionReadToolkit {
     // Full wire is intentional: status surfaces the derived panel todo projection.
     const issue = issueId ? await issues.reports.get(issueId) : null
     const [log, status] = await Promise.all([
-      this.deps.repoOp('log', target.cwd, target.machineId).catch(() => ({
+      this.deps.readRepo('log', target.cwd, target.machineId).catch(() => ({
         ok: false,
         output: '',
       })),
-      this.deps.repoOp('status', target.cwd, target.machineId).catch(() => ({
+      this.deps.readRepo('status', target.cwd, target.machineId).catch(() => ({
         ok: false,
         output: '',
       })),
@@ -383,7 +351,10 @@ export class SessionReadToolkit {
       (t: { text: string; done: boolean }) => `[${t.done ? 'x' : ' '}] ${t.text}`,
     )
     const agentPhase = target.agentState?.phase
-    const phase = this.phaseOf(target)
+    const phase = this.phaseOf(
+      target,
+      (await this.deps.liveBusy([target.sessionId])).has(target.sessionId),
+    )
     const error = agentPhase === 'errored' ? (target.agentState?.error ?? null) : null
     return {
       sessionId: target.sessionId,
@@ -391,7 +362,7 @@ export class SessionReadToolkit {
       harness: target.agentKind,
       driverId: target.driverId ?? null,
       requestedDriverId: target.requestedDriverId ?? null,
-      status: this.shownStatus(target),
+      status: this.shownStatus(target, await this.deps.connectedMachines()),
       phase,
       machine:
         (target.machineId ? await this.deps.machineName(target.machineId) : null) ||
@@ -418,8 +389,9 @@ export class SessionReadToolkit {
        */
       model: target.observedModel ?? target.requestedModel ?? target.model ?? null,
       effort: target.observedEffort ?? target.requestedEffort ?? target.effort ?? null,
-      // A live reading (POD-6764), so it is read off the facts, not the record.
+      // The facts reader joins the saved measurement, independent of this process's sessions.
       contextUsagePercent: found.contextUsagePercent ?? null,
+      contextUse: found.contextUse ?? null,
       account: target.credentialId ?? target.accountId ?? null,
       error,
       draft: target.draftUpdatedAt !== undefined,
@@ -440,145 +412,6 @@ export class SessionReadToolkit {
       // then the touched files, capped so status stays ~200 tokens.
       files: lines(status).slice(0, 21),
       unackedMessages: (await this.deps.messages.deliveredUnacked(target.sessionId)).length,
-    }
-  }
-
-  async read(
-    input: { sessionId: SessionId; turns?: number; cursor?: string },
-    reader: ReaderRef,
-  ): Promise<SessionReadResult> {
-    const target = await this.resolveVisible(input.sessionId)
-    if (!target)
-      throw new TRPCError({ code: 'NOT_FOUND', message: `unknown session ${input.sessionId}` })
-    await this.logRead('session.transcript_read', target.sessionId, reader)
-    const limit = Math.min(Math.max(1, input.turns ?? 20), READ_TURN_CAP)
-    const slice = await this.deps.readTranscript({
-      sessionId: target.sessionId,
-      ...(input.cursor ? { anchor: input.cursor } : {}),
-      direction: 'before',
-      limit,
-    })
-    // Hard line cap across the whole window: drop OLDER items first so the most
-    // recent context survives, and truncate any single oversized body.
-    let lines = 0
-    let truncated = false
-    const kept: TranscriptItem[] = []
-    for (const item of [...slice.items].reverse()) {
-      const text = item.text.split('\n').slice(0, READ_LINE_CAP).join('\n')
-      const n = text.split('\n').length + 1
-      if (lines + n > READ_LINE_CAP) {
-        truncated = true
-        break
-      }
-      lines += n
-      kept.unshift({ ...item, text })
-    }
-    if (kept.length < slice.items.length) truncated = true
-    return {
-      sessionId: target.sessionId,
-      items: kept.map((i) => ({
-        role: i.role,
-        text: i.text,
-        ...(i.toolName ? { toolName: i.toolName } : {}),
-        ...(i.toolInput ? { toolInput: i.toolInput } : {}),
-        ...(i.ts ? { ts: i.ts } : {}),
-      })),
-      // Truncation can remove the oldest rows. Ask the same source for the
-      // retained window's boundary instead of manufacturing a provider cursor.
-      cursor:
-        kept.length > 0 && kept.length < slice.items.length
-          ? ((
-              await this.deps.readTranscript({
-                sessionId: target.sessionId,
-                ...(input.cursor ? { anchor: input.cursor } : {}),
-                direction: 'before',
-                limit: kept.length,
-              })
-            ).head ??
-            kept[0]?.cursor ??
-            null)
-          : (slice.head ?? kept[0]?.cursor ?? null),
-      hasMore: slice.hasMore || truncated,
-      truncated,
-    }
-  }
-
-  /**
-   * Tier 3 — `podium session recap <id> [--since <watermark>]`: a server-side
-   * summary of the session's transcript SINCE a watermark, over the existing
-   * transcript recap formatters. The advanced watermark is returned
-   * AND persisted per (reader, target), so a parent polling its child pays
-   * only for the delta on every check-in. Explicit --since overrides the
-   * persisted mark (re-summarize from an older point without losing it is not
-   * a goal — the persisted mark still advances).
-   */
-  async recap(
-    input: { sessionId: SessionId; since?: string },
-    reader: ReaderRef,
-  ): Promise<SessionRecapResult> {
-    const target = await this.resolveVisible(input.sessionId)
-    if (!target)
-      throw new TRPCError({ code: 'NOT_FOUND', message: `unknown session ${input.sessionId}` })
-    await this.logRead('session.recap_read', target.sessionId, reader)
-    const since =
-      input.since ??
-      (await this.deps.watermarks.getRecapWatermark(reader, target.sessionId)) ??
-      undefined
-    // Delta read when a watermark exists ('after' the cursor); first contact
-    // summarizes the latest window instead of the whole history.
-    const slice = since
-      ? await this.deps.readTranscript({
-          sessionId: target.sessionId,
-          anchor: since,
-          direction: 'after',
-          limit: RECAP_ITEM_CAP,
-        })
-      : await this.deps.readTranscript({
-          sessionId: target.sessionId,
-          direction: 'before',
-          limit: RECAP_ITEM_CAP,
-        })
-    const effectiveSince = slice.reset ? undefined : since
-    const items = slice.items
-    if (items.length === 0) {
-      return {
-        sessionId: target.sessionId,
-        recap: effectiveSince
-          ? `No new activity since watermark ${since}.`
-          : 'No transcript items found for this session.',
-        watermark: effectiveSince ?? null,
-        newItems: 0,
-        delta: effectiveSince !== undefined,
-      }
-    }
-    const head = buildTranscriptRecap(items)
-    const body = effectiveSince
-      ? buildTranscriptDelta({
-          prev: { itemId: effectiveSince },
-          delta: items,
-          now: this.deps.now(),
-        })
-      : `Latest activity (${items.length} items):\n${items.map(lineForItem).join('\n')}`
-    const recap = `${head}\n\n${body}`.slice(0, RECAP_CHAR_CAP)
-    // The watermark is the newest item's cursor (the transcriptRead paging
-    // anchor). Items without a cursor keep the previous mark rather than
-    // corrupting it.
-    const last = [...items].reverse().find((i) => i.cursor)
-    const watermark = slice.tail ?? last?.cursor ?? effectiveSince ?? null
-    if (watermark) {
-      await this.deps.watermarks.setRecapWatermark(
-        reader,
-        target.sessionId,
-        watermark,
-        this.deps.now(),
-      )
-    }
-    return {
-      sessionId: target.sessionId,
-      recap,
-      watermark,
-      newItems: items.length,
-      delta: effectiveSince !== undefined,
     }
   }
 

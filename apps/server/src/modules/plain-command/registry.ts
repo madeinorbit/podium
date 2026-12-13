@@ -22,8 +22,8 @@
 
 import type { AnyCommandContract, CommandDef } from '@podium/commands'
 import type { WorkspaceId } from '@podium/model'
+import type { ApiServices } from '../../api-services'
 import type { CommandPrincipal } from '../../command-principal'
-import type { RegistryModules } from '../../relay'
 import type { Context } from '../../trpc'
 import type { PlainContext } from '../../write-contexts'
 import { contractFrontDoor, defFrontDoor, type FrontDoorCommand } from '../front-door'
@@ -40,16 +40,17 @@ import {
  * What a plain handler gets (ADR 12 D9): its {@link PlainContext} (who is asking
  * and which command; no writer, so a plain command cannot write synced data),
  * the parsed input, and where the call came from: the caller as issue
- * authorization reads it, and the composed modules its service is selected from.
+ * authorization reads it, and the services its service is selected from.
  *
  * `request` is the tRPC context, on a tRPC call only: a family whose service
- * reads more than the modules (the instance's config, the accounts repository,
+ * reads more than the services (the instance's config, the accounts repository,
  * the request's repos) selects it from there ({@link trpcRequest}), and such a
  * command is served on tRPC alone.
  */
 export interface PlainCallSource {
   readonly caller: IssueCaller
-  readonly modules: RegistryModules
+  /** The workspace's database services (`api-services.ts`, POD-8187): every process has them. */
+  readonly services: ApiServices
   readonly request?: Context | undefined
 }
 
@@ -104,7 +105,7 @@ export interface PlainCall {
   readonly transport: 'trpc' | 'cli' | 'mcp' | 'relay'
   readonly input: unknown
   readonly caller: IssueCaller
-  readonly modules: RegistryModules
+  readonly services: ApiServices
   /** The tRPC context, on a tRPC call. */
   readonly request?: Context | undefined
 }
@@ -136,7 +137,7 @@ export class PlainCommandRegistry {
     const run = async (input: unknown, ctx: PlainContext) =>
       await registration.handle(ctx, input, {
         caller: call.caller,
-        modules: call.modules,
+        services: call.services,
         request: call.request,
       })
     const common = {

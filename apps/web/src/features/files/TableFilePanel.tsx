@@ -8,6 +8,7 @@ import { modChord } from '@/lib/mod-chord'
 import { DownloadFileButton } from './DownloadFileButton'
 import { parseDelimitedDocument } from './delimited-document'
 import { canSave } from './editor-save'
+import { FileReadError } from './FileReadError'
 import { OpenInBrowserButton } from './OpenInBrowserButton'
 import { SourceEditor } from './SourceEditor'
 import { TableFileSearch, type TableFileSort } from './table-file-search'
@@ -107,7 +108,7 @@ export function TableFilePanel({
       </div>
 
       {doc.status === 'error' ? (
-        <div className="p-4 text-sm text-muted-foreground">{doc.message}</div>
+        <FileReadError doc={doc} />
       ) : doc.status === 'loading' ? (
         <div className="p-4 text-sm text-muted-foreground/60">Loading…</div>
       ) : mode === 'source' ? (

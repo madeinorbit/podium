@@ -12,7 +12,7 @@
 
 import type { MachineId } from '@podium/model'
 import { afterEach, describe, expect, it } from 'vitest'
-import { SessionRegistry } from './relay'
+import { SessionRegistry } from './live/relay'
 
 /** Discovery's registry writes, as the composition root wired them. */
 interface DiscoveryWrites {
@@ -20,7 +20,7 @@ interface DiscoveryWrites {
   removeRepo(path: string, machineId: MachineId): Promise<void>
 }
 const discoveryWrites = (reg: SessionRegistry): DiscoveryWrites =>
-  (reg.repoDiscovery as unknown as { deps: DiscoveryWrites }).deps
+  (reg.services.repoDiscovery as unknown as { deps: DiscoveryWrites }).deps
 
 const registries: SessionRegistry[] = []
 afterEach(async () => {

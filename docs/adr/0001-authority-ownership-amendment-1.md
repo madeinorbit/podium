@@ -75,9 +75,6 @@ document.
   transferred by `requestControl(clientId)` (line 553) and broadcast as `controllerChanged`.
   `controllerId` is a **connection id**, not a person — which is exactly why D12's PTY note
   below is a Phase-5 identity job and not a merge problem.
-- **Preferences are one instance-wide blob.** `packages/runtime/src/settings.ts`
-  `PodiumSettings` (line 234) holds `notifications.telegramChatId: z.string().default('')`
-  (line 274) next to instance-level settings and secrets, with no per-person dimension.
 
 Each of these is a shape ADR 1 ratified as correct **for a single-operator product**, and
 in at least one place ADR 1 says so in its own rationale (D2). The pack is unsigned; that
@@ -213,7 +210,6 @@ being contended, not because the rule relaxed.
 | Session `snoozedUntil` (`snoozes`) | → **per-user state** (`single-writer`) | "Stop bothering *me* until Tuesday" is not a property of the session. |
 | Pins | → **per-user state** (`single-writer`) | Verified singleton PK `(kind, id)` today; the sidebar is "my tasks" (readiness header). |
 | Tab order blob | → **per-user state** (`single-writer`) | Verified singleton PK `worktree` today; layout is per person by definition. |
-| Preference keys — **personal** (roles/session defaults, sidebar, autoContinue, `telegramChatId`, ntfy topic, …) | → **per-user state** (`single-writer`) | Readiness §3.1.6 S4 moves `telegramChatId` to per-user explicitly; the rest follow the same reasoning. |
 | Preference keys — **instance/deployment** (feature flags, instance-level settings) | **REMAINS `field-LWW`** — the only surviving member | Genuinely shared, genuinely independent per key, admin-written, low semantic risk: D3's four conditions still all hold. |
 | Session `archived` | → **`exp-rev`** (shared session fact) — **removed from field-LWW** | See below. |
 | Session `workState` | → **`exp-rev`** (shared session fact) — **removed from field-LWW** | See below. |
@@ -446,24 +442,10 @@ only, wire/read projections expose at most presence + fingerprint, and the Outbo
 not** enqueue secret writes. Preferences remain `preference` / `public` and may be
 offline-eligible.
 
-One clause is added (readiness §3.2): **once more than one human exists, managing
-`secret-value` material is an admin-grade action.** Provider API keys, `integrations.linearApiKey`,
-`notifications.telegramBotToken`, pairing token preimages and managed credential blobs are
-`owner: none (secret)`, visibility class `secret`, grants **none** — their `manage` verb is
-gated on the instance admin role (ADR 3 D2's role vocabulary; ADR 9 owns the role set), not
-on ownership and not on grants.
 
 Two boundary notes that follow from other decisions and are recorded so they are not
 rediscovered:
 
-- **`notifications.telegramChatId` is not a secret and moves to per-user state** (D10;
-  readiness §3.1.6 S4). Verified today as a single `z.string().default('')` in
-  `PodiumSettings` — one chat id for one implied identity. ADR 1's §6 note ("chat id is
-  routing config, not a bearer secret of the same class") is unchanged and now has a home.
-- **The inbound Telegram edge is an authentication surface**
-  (readiness §3.1.6 S4). ADR 3 D7 (principal from authenticated transport only) already
-  governs it; ADR 1 records only that unknown chats must fail closed and must never resolve
-  to an operator identity. The binding ceremony is ADR 3 / ADR 9 territory.
 
 **Rationale.** D6 was written for a single trust domain of *values* with one human. The
 never-replicate / never-queue rule is orthogonal to how many humans there are and needs no
@@ -477,7 +459,6 @@ blast radius, and secret rotation is the classic admin action.
 |---|---|
 | Give secrets an owner and let owners grant access | Multiplies the secret surface D6 exists to minimise, and the material is not personal — it is the instance's. Ownership would also imply transfer semantics for credentials, which is a bad thing to have to define. |
 | Leave secret management on the ordinary write path | Under private-by-default, any authenticated member could rotate provider keys and silently break or re-bill every agent in the instance. Admin-grade is the smallest change that closes it. |
-| Classify `telegramChatId` as a secret to be safe | It is routing config, already classified as `preference` by ADR 1 §6; treating it as secret would make it unreplicable and break the per-user notification routing readiness §3.1.6 S3 depends on. The real risk is authentication of inbound messages, which is a different fix. |
 
 ---
 
@@ -547,9 +528,9 @@ widening requires one.
 
 | Row | Owner | Visibility class | Grants |
 |---|---|---|---|
-| **Preferences — personal keys** (session defaults, sidebar, autoContinue, `telegramChatId`, ntfy topic, …) | the user | `per-user-state` | none |
+| **Preferences — personal keys** (session defaults, sidebar, autoContinue, ntfy topic, …) | the user | `per-user-state` | none |
 | **Preferences — instance keys** (deployment-level settings) | none — `substrate` | `deployment-substrate` | none; write is admin-grade |
-| **Server-owned secrets** (`apiKeys.*`, `linearApiKey`, `telegramBotToken`) | none — `secret` | `secret` | none; `manage` admin-grade (D15) |
+| **Server-owned secrets** (`apiKeys.*`, `linearApiKey`) | none — `secret` | `secret` | none; `manage` admin-grade (D15) |
 | **Managed credentials / accounts** (`accounts`) | none — `secret` at rest | `secret` | none; `manage` admin-grade. Injection at spawn is bounded by the spawning principal's rights |
 | **Operator `config.features`** (feature flags) | none — `substrate` | `deployment-substrate` | none; deploy-time |
 
@@ -603,7 +584,6 @@ to the canonical open item rather than guessing.
 | **Per-user `client_session`** (ADR 9 D1.3: a device that resolves to a user) | the authenticated user | `per-user-state` | none. Token material is `secret` (§1 above) |
 | **Grant edge** (ADR 9 D2: `(entityRef, granteeUserId, verb)`) | the **granter** — a grant may never exceed its granter's own rights (ADR 9 D2 rule 4), so the granter is the accountable party | inherits the entity it grants on, **and is visible to the grantee** (a grantee who cannot see the grant cannot see that they have access) | none — a grant is not itself grantable. It is a durable change with a global `seq`, which is what ADR 2 Amendment 1 D14.3 anchors visibility events on |
 | **Delegation record** (ADR 3 Amendment 1 D14.3: `agentIdentity`, `onBehalfOf`, scope, lifecycle) | the delegating human (ADR 9 D5 A1) | `personal` | none. Its lifecycle **is** `SessionBinding` (ADR 9 D5 A5, POD-323); it is server-minted and never wire-supplied |
-| **Telegram chat binding** (ADR 3 Amendment 1 D22.1: `chatId → UserId`) | the bound user | `per-user-state`, keyed `(userId, chatId)` — this is where D10's move of `telegramChatId` lands | none. The bot token stays `secret` (D15) |
 | **Per-user state family** (generic; D10) | the user in the key | `per-user-state` | **none, by construction** — see D10 |
 
 The one contested cell is the member directory, and it is contested for the reason O1 exists:
@@ -710,8 +690,6 @@ Additive to ADR 1's checklist. In compliance when:
       principal (ADR 3 D7), never from payload.
 - [ ] No `instance_id` (or equivalent tenant discriminator) column exists on any aggregate,
       per-user state row, grant edge, projection or replica store.
-- [ ] `secret-value` management is admin-grade; `telegramChatId` is per-user state and not
-      classified as a secret.
 
 **Out of compliance** when a class ships without a visibility class, when per-user state is
 stored as an instance-wide singleton, when a machine is reachable for execution by a
@@ -744,7 +722,6 @@ row here.
 | First attacher takes control; `controllerId` is a connection id | `apps/server/src/modules/sessions/session.ts` L344 — `if (this.controllerId === null) this.controllerId = client.id` |
 | Control transfers via `requestControl(clientId)` | same file L553; dispatched at `apps/server/src/modules/sessions/service.ts` L2569–2570 |
 | `controllerId` is nullable and broadcast on the wire | `packages/protocol/src/messages/runtime-state.ts` L88; `packages/protocol/src/messages/terminal.ts` L193 (`requestControl`), L241/L260 (`attached` / `controllerChanged`) |
-| `telegramChatId` is a single instance-wide string today | `packages/runtime/src/settings.ts` — `PodiumSettings` L234, `notifications.telegramChatId: z.string().default('')` L274 |
 | ADR 2 D5's safety proof rests on the snapshot being *positive state*, and parks log compaction beyond head-pruning | `docs/adr/0002-sync-protocol.md` D5 (L376ff), points 1–3 and the "needs its own ADR" clause |
 | ADR 2 D5 also warns that soft-delete and tombstone look identical from a distance | same section, final paragraph |
 | ADR 3 owns principal-from-transport, apply-time re-auth, `expectedRevision` | `docs/adr/0003-command-security.md` D7 (L248), D8 (L273), D13 (L425) |

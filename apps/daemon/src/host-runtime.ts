@@ -10,8 +10,10 @@ import {
   harnessAccount,
   harnessDetectLogin,
   harnessInstallationFor,
+  harnessInterrupt,
   harnessLoginReadEnv,
   harnessRoots,
+  harnessSupportsHandoff,
   launchPosture,
   manifestFor,
 } from '@podium/harness'
@@ -61,6 +63,7 @@ import {
   opencodeHarnessKind,
   type ServerSessionFramePorts,
   type SessionDriverSlots,
+  type SessionFactsPort,
   startHookIngest,
   type TerminalRuntime,
 } from '@podium/harness/driver/host'
@@ -71,6 +74,7 @@ import {
   asMachineId,
   asSessionId,
   asUserId,
+  isMachinePathWithinRoot,
   type MachineId,
   type SessionId,
 } from '@podium/model'
@@ -136,14 +140,23 @@ import { createBrowserOpenManager } from './browser-open'
 import { deliveryCaps } from './build-report'
 import { type AccessMarker, SessionAccessStore } from './control/access'
 import type { DaemonContext, DurableBackend } from './control/context'
+import { credentialPorts } from './control/credentials'
 import { readMemoryBreakdown } from './control/discovery'
-import { reportInventory, startInventoryRefresh } from './control/inventory'
+import { exportCwd } from './control/handoff'
+import {
+  type InventoryReports,
+  probeModelCatalog,
+  refreshInventory,
+  reportInventory,
+  startInventoryRefresh,
+} from './control/inventory'
 import {
   forwardPicture,
   onSessionSize,
   recoverHeldSession,
   relayClientFrame,
   reportLaunchTerms,
+  retireDeletedSession,
   sendBind,
   sessionProcessEnv,
   startSessionProcess,
@@ -165,6 +178,7 @@ import { noDurableBackendDiagnostic, selectDurableBackend } from './durable-back
 import { createFrameGuard, type FrameGuard } from './frame-guards'
 import { createFrameSink } from './frame-sink'
 import { createGrantRunner } from './grant-apply'
+import { exportConversationViaDriver } from './handoff-driver-bridge'
 import { sweepHandoffStage, transcriptForExport } from './handoff-package'
 import { managementQuotaFetcher, resolveManagementAccount } from './harness-management.js'
 import { DaemonHarnessRuntime } from './harness-runtime'
@@ -182,12 +196,20 @@ import { HomeRegistry, homeDiscoveryRoots } from './homes/registry'
 import { homeExecutable, stopHome, systemProcessPorts } from './homes/stop'
 import { createHostDiskSampler, sampleHostLoad, sampleHostMemory } from './host-metrics'
 import { loadIdentity } from './identity'
+import { registerHarnessCommandKinds } from './installs/commands'
 import { HarnessInstalls } from './installs/service'
 import { HarnessUpdater } from './installs/updater'
 import type { DaemonInstanceBootstrap } from './instance-bootstrap'
+import { registerLogLevelSetting } from './log-level-setting'
 import { dumpLoopTotals, reportLongTick, startLoopAttribution } from './loop-attribution'
+import { ChatgptCallbackRelay, chatgptListenCommand } from './machine-commands/chatgpt-listen'
+import { registerHomeEnsureCommandKind } from './machine-commands/home-ensure'
 import type { CommandKinds } from './machine-commands/kinds'
+import { registerRemovalCommandKinds } from './machine-commands/removals'
 import type { MachineCommandRunner } from './machine-commands/runner'
+import { uploadPlaceCommand } from './machine-commands/upload-place'
+import { MachineModels } from './machine-models'
+import { MachineQueryRunner, machineQueryKinds } from './machine-queries'
 import type { MachineReportSender } from './machine-reports'
 import {
   composeMailContext,
@@ -199,12 +221,16 @@ import { attributeMemory, snapshotProcesses } from './memory-breakdown'
 import { OutputScheduler } from './output-scheduler'
 import { readPendingGrant, writePendingGrant } from './pending-grant'
 import { type PortableStateControl, PortableStateFence } from './portable-state-fence'
+import { MachineQuotaReporting } from './quota-reporting'
 import { createReattachGates } from './reattach-gates'
 import { reconcilePendingUpdate } from './reconcile-pending-update'
 import { createRecoveryReadiness } from './recovery-readiness'
-import { localRepoOp } from './repo-op-exec'
+import { sessionAnswerCommand } from './runtime/answer-command'
 import { stageRuntimeAttachment } from './runtime/attachment-staging'
+import { sessionDeliverCommand, sessionRetractCommand } from './runtime/deliver-command'
 import { driverTiming } from './runtime/driver-timing'
+import { sendRuntimeTurn } from './runtime/handlers'
+import { handoffCommandKinds } from './runtime/handoff-commands'
 import { seedRuntimeHistory } from './runtime/history-seed'
 import {
   daemonRuntimeHost,
@@ -220,7 +246,9 @@ import { createScopeMonitor } from './runtime/scope-monitor'
 import { beginServerDriverReap, type ServerReapIo } from './runtime/server-reap'
 import { SERVER_GRACEFUL_EXIT_MS } from './runtime/server-teardown-budget'
 import { sessionInterruptCommand } from './runtime/session-interrupt-command'
+import { sessionCompactCommand, sessionConfigureCommand } from './runtime/session-model-commands'
 import { sessionParkCommand } from './runtime/session-park-command'
+import { sessionRemoveCommand } from './runtime/session-remove-command'
 import { sessionRunCommand } from './runtime/session-run-command'
 import { SessionStartMaterialClient } from './runtime/session-start-material'
 import {
@@ -229,7 +257,10 @@ import {
   opencode2VersionProbe,
   opencodeVersionProbe,
 } from './runtime/version-probe'
+import { ensureWorkFolder } from './runtime/work-folder'
+import { worktreeEnsureCommand } from './runtime/worktree-ensure-command'
 import { worktreeFreeCommand } from './runtime/worktree-free-command'
+import { worktreeRemoveCommand } from './runtime/worktree-remove-command'
 import { createSessionClientScope } from './session/clients.js'
 import { driverSlotsOver } from './session/driver-slots.js'
 import { createSessionEngineScope } from './session/engines.js'
@@ -240,9 +271,11 @@ import {
   activityAfterSend,
   activityBeforeSend,
   createSessionActivityKeeper,
-  type SessionActivityKeeperDeps,
+  type SessionActivityKeeper,
 } from './session-activity'
 import { SessionBinding } from './session-binding'
+import type { SessionContextUse } from './session-context-use'
+import { createSessionFacts, type SessionFactsDeps } from './session-facts'
 import {
   driverHarnessContextFrom,
   engineSessionHarnessContext,
@@ -250,14 +283,12 @@ import {
   sessionHomeSide,
 } from './session-harness-context'
 import { dropInstallsOfLostSessions, ledgerSessionInstalls } from './session-installs'
-import type { SessionLastActive } from './session-last-active'
 import { createSessionObservers } from './session-observers'
 import { launchFoldersFor, podiumGrantsFor } from './session-posture'
 import { storedSessionPosture, useSessionPostureRecords } from './session-posture-store'
 import { sessionModelSize, terminalScreenFor } from './session-screens'
 import { createSessionTitles, type SessionTitlesDeps } from './session-titles'
 import { sweepUploads, UPLOADS_GC_INTERVAL_MS } from './session-uploads'
-import { ShippingExecutionPlane } from './shipping/executor'
 import { writeHeadedInput } from './terminal/headed-input.js'
 import { registerCheckoutWatch } from './topics/checkout-watch'
 import { createHostMetricsSampling, hostMetricsFrame } from './topics/host-metrics-sampling'
@@ -266,7 +297,11 @@ import { TopicWatchRegistry } from './topics/watch-registry'
 import { restartAsServer, retireTargetDaemonAfterAcknowledgement } from './transfer-lifecycle'
 import { swapHeadlessBundle } from './update-install'
 import { DiscoveryWorkerClient } from './worker-client'
-import { createCwdResolver, createSessionCwdTracker } from './worktree-resolve'
+import {
+  createCwdResolver,
+  createSessionCwdTracker,
+  type SessionCwdValues,
+} from './worktree-resolve'
 
 const log = createLogger('daemon:host')
 /**
@@ -397,6 +432,7 @@ export async function createDaemonHostRuntime(args: {
     | 'probeServerTransferCandidate'
     | 'quiesceServerEndpoint'
     | 'resumeServerEndpoint'
+    | 'committedServerEndpoint'
     | 'prepareServerEndpointCommit'
     | 'activateServerEndpoint'
   >
@@ -443,14 +479,40 @@ export async function createDaemonHostRuntime(args: {
   agentState?: AgentStateOwner
   /** The one sender of machine reports (POD-7725). */
   machineReports?: MachineReportSender
+  discoveryReports?: import('./db').DaemonReports
   /** The observer checkpoints in the daemon database (POD-7682). */
   observationCheckpoints?: ObservationCheckpointStore
+  /**
+   * The `machineInventory` and `machineHarnessDescriptors` report kinds (POD-8005). Absent
+   * (tests): a probe reports nothing.
+   */
+  inventoryValues?: Omit<InventoryReports, 'probed'>
+  machineModelsReport?: import('./db').ReportValue<import('@podium/protocol').MachineModelsReport>
+  quotaReports?: {
+    db: import('./db').DaemonDatabase
+    inventory: import('./db').DaemonReportKinds['machineInventory']
+    reading: import('./db').DaemonReportKinds['machineQuota']
+    history: import('./db').DaemonReportKinds['machineQuotaHistory']
+  }
+  refreshCheckouts?: () => Promise<boolean>
   /** The `sessionTitle` report kind (POD-7671). Absent (tests): titles are not reported. */
   sessionTitleReport?: SessionTitlesDeps['report']
-  /** The `sessionActivity` report kind (POD-7679). Absent (tests): activity is not reported. */
-  sessionActivityReport?: SessionActivityKeeperDeps['report']
-  /** The last-active values (POD-7678), set at `daemon.ts`'s send point; dropped here. */
-  sessionLastActive?: Pick<SessionLastActive, 'drop' | 'retain'>
+  /**
+   * The keeper of each session's terminal activity (POD-7679), built by the daemon beside the
+   * last-active time that tells it the fine activity time (POD-8054). Absent (tests): one without
+   * a report kind, so activity is not reported. The runtime closes it.
+   */
+  sessionActivity?: SessionActivityKeeper
+  /** The `sessionAuth` value kind (POD-8003). Absent (tests): sign-in is not reported. */
+  sessionAuthReport?: DaemonContext['sessionAuthReport']
+  machineHarnessVersionReport?: DaemonContext['machineHarnessVersionReport']
+  machineDiagnosticReport?: DaemonContext['machineDiagnosticReport']
+  /** The `sessionCwd` value kind (POD-8004). Absent (tests): the folder is not reported. */
+  sessionCwdReport?: SessionCwdValues
+  /** The `sessionModel`, `sessionMode` and `sessionColor` kinds (POD-8002). Absent (tests): the
+   *  three are not reported. */
+  sessionFactReports?: SessionFactsDeps
+  sessionContextUse?: Pick<SessionContextUse, 'drop' | 'retain'>
   /** The sessions this daemon holds (POD-7684). */
   heldSessionStore?: HeldSessionStore
   /** The sessions with a delivery waiting or being typed (POD-7681), from `delivery_records`. */
@@ -499,24 +561,44 @@ export async function createDaemonHostRuntime(args: {
   /** The daemon's hibernation decider (POD-7681), built with the held sessions. */
   let hibernation: Hibernation | undefined
   /**
-   * THE KEEPER OF EACH SESSION'S TERMINAL ACTIVITY (POD-7679): the last input, the last input a
-   * person is responsible for, the last output, active and busy; reported when a flag changes.
-   * Seeded from the values it last set, before any frame passes.
+   * THE KEEPER OF EACH SESSION'S TERMINAL ACTIVITY (POD-7679, POD-8054): the input, output,
+   * activity and submit times, active and busy; a flag or a submit set at once, moved times once a
+   * minute. Built and seeded by the daemon before any frame passes.
    */
-  const activity = createSessionActivityKeeper({ report: args.sessionActivityReport })
+  const activity = args.sessionActivity ?? createSessionActivityKeeper()
+  /** Each session's model, mode and colour, kept as report values (POD-8002). */
+  const facts = createSessionFacts(args.sessionFactReports ?? {})
+  /**
+   * THE FOLDER EACH SESSION WORKS IN (POD-8004): the hook-reported folder resolved to its
+   * checkout's root, kept as the session's `sessionCwd` report value, its one path to the server.
+   * Seeded from the stored values, so a restart reports nothing for a session that did not move.
+   * The terminal driver is told the root for its snapshot.
+   */
+  const sessionCwdTracker = createSessionCwdTracker({
+    resolver: createCwdResolver(),
+    ...(args.sessionCwdReport ? { values: args.sessionCwdReport } : {}),
+    moved: (sessionId, cwd) => terminalRuntime?.observe({ type: 'terminalCwd', sessionId, cwd }),
+  })
   /**
    * A SESSION THIS DAEMON NO LONGER HOLDS TAKES ITS REPORTED VALUES WITH IT: its activity
-   * (POD-7679) and its last-active time (POD-7678). A report of either that already waits is
-   * still sent. `retain` does the same for every session not held at start.
+   * (POD-7679), its context use (POD-8046), its model, mode and colour (POD-8002), its
+   * sign-in (POD-8003) and its folder (POD-8004). A report of any that already waits is still
+   * sent. `retain` does the same for every session not held at start.
    */
   const sessionValues = {
     drop(sessionId: SessionId): void {
       activity.drop(sessionId)
-      args.sessionLastActive?.drop(sessionId)
+      args.sessionContextUse?.drop(sessionId)
+      facts.drop(sessionId)
+      args.sessionAuthReport?.remove(sessionId)
+      sessionCwdTracker.clear(sessionId)
     },
     retain(sessionIds: ReadonlySet<string>): void {
       activity.retain(sessionIds)
-      args.sessionLastActive?.retain(sessionIds)
+      args.sessionContextUse?.retain(sessionIds)
+      facts.retain(sessionIds)
+      args.sessionAuthReport?.retain(sessionIds)
+      sessionCwdTracker.retain(sessionIds)
     },
   }
   /**
@@ -531,13 +613,13 @@ export async function createDaemonHostRuntime(args: {
    * The ports are read PER FRAME rather than captured, because the runtime and
    * the context are both built below this line.
    */
-  let inventoryReported = () => {}
+  /** The first inventory probe after this start set its values (POD-8005). */
+  let inventoryValuesSet = (_changed: boolean) => {}
   /** A session process of this daemon ended: arm the binding reaper (POD-7673). */
   let agentExited = () => {}
   const frameSink = createFrameSink({
     upstream: (frame) => {
       sendUpstream(frame)
-      if (frame.type === 'inventoryReport') inventoryReported()
     },
     runtime: () => agentRuntime,
     context: () => context,
@@ -562,8 +644,7 @@ export async function createDaemonHostRuntime(args: {
    * NO DURABLE PROCESS, NO SESSIONS (POD-4617). The daemon still boots — so the
    * machine stays visible and inventory and credentials keep working — but
    * every spawn refuses (`launchSpawn`), and the machine carries the reason as
-   * a standing diagnostic the app shows, replayed on every connect like the
-   * port conflicts below.
+   * a saved diagnostic the app shows, even when it starts offline.
    */
   const backendDiagnostics = durable ? [] : [noDurableBackendDiagnostic()]
   /**
@@ -591,8 +672,6 @@ export async function createDaemonHostRuntime(args: {
     : loadIdentity({ dir: identityStateDir })
   const machineId = opts.machineId ?? identity.machineId
   const portableStateFence = new PortableStateFence()
-  const shipping = new ShippingExecutionPlane(join(instance.runtimeDir, 'shipping'), machineId)
-  opts.localLink?.attachPortableState?.(portableStateFence)
   await mkdir(instance.runtimeDir, { recursive: true })
   const bindingStore = await BindingStore.open({
     dir: join(instance.runtimeDir, 'session-bindings'),
@@ -884,29 +963,19 @@ export async function createDaemonHostRuntime(args: {
         commandEnv: settledCommandEnv,
       }),
   })
-  const discoveryLoop = createDiscoveryLoop({
-    workerClient,
-    send,
-    homeDir,
-    // Every Podium home is scanned too (§10): its directory is that harness's root.
-    extraRoots: () => homeDiscoveryRoots(homes.list()),
-    cachePath: opts.discovery?.cachePath,
-    background: opts.discovery?.background ?? true,
-    intervalMs: opts.discovery?.scanIntervalMs ?? DEFAULT_DISCOVERY_SCAN_INTERVAL_MS,
-  })
-  const sessionCwdTracker = createSessionCwdTracker({
-    resolver: createCwdResolver(),
-    send: ({ sessionId, cwd, kind, branch, repoRoot, explicit }) =>
-      send({
-        type: 'sessionCwd',
-        sessionId,
-        cwd,
-        kind,
-        ...(branch ? { branch } : {}),
-        ...(repoRoot ? { repoRoot } : {}),
-        ...(explicit ? { explicit: true } : {}),
-      }),
-  })
+  const discoveryLoop = args.discoveryReports
+    ? createDiscoveryLoop({
+        workerClient,
+        reports: args.discoveryReports,
+        homeDir,
+        // Every Podium home is scanned too (§10): its directory is that harness's root.
+        extraRoots: () => homeDiscoveryRoots(homes.list()),
+        cachePath: opts.discovery?.cachePath,
+        background: opts.discovery?.background ?? true,
+        intervalMs: opts.discovery?.scanIntervalMs ?? DEFAULT_DISCOVERY_SCAN_INTERVAL_MS,
+      })
+    : undefined
+  discoveryLoop?.start()
   const gates = createReattachGates()
   // A native Claude login emits a terminal success line before its credential
   // store is necessarily observable by any portable file detector. Keep the
@@ -916,15 +985,13 @@ export async function createDaemonHostRuntime(args: {
   // always runs after it. The session's one TerminalScreen model is created on
   // first use here, so production observers never construct a second emulator.
   let daemonCtx: DaemonContext | undefined
-  // POD-7671: every terminal title, filtered and reported only when it changed, and handed to
-  // the terminal driver in process.
-  const titles = createSessionTitles({
-    report: args.sessionTitleReport,
-    observe: (observation) => terminalRuntime?.observe(observation),
-  })
+  // POD-7671: every terminal title, filtered and reported only when it changed; the report is
+  // its one path (POD-8002).
+  const titles = createSessionTitles({ report: args.sessionTitleReport })
   const observers = createSessionObservers({
     sessionBinding,
     send,
+    facts,
     onLook: (sessionId, signature) => hibernation?.look(sessionId, signature),
     titles,
     homeDir,
@@ -933,8 +1000,10 @@ export async function createDaemonHostRuntime(args: {
     accountFor: (kind) =>
       harnessAccount(kind, credentialHome, harnessRuntime?.settled()?.commandEnvironment.env ?? {}),
     transcriptRoot: join(identityStateDir, 'transcripts'),
-    onTranscriptDirty: (path) => discoveryLoop.markConversationDirty(path),
+    onTranscriptDirty: (path) => discoveryLoop?.markConversationDirty(path),
     cwdTracker: sessionCwdTracker,
+    // Commits and touched files reach the server only on the driver's runtime event stream.
+    onGitActivity: (activity) => terminalRuntime?.observe(activity),
     onState: (observation) => terminalRuntime?.observeState(observation),
     // POD-7682: the observers accept their own observations against the checkpoints in the
     // daemon database and hand each one to the terminal driver in process.
@@ -1094,11 +1163,8 @@ export async function createDaemonHostRuntime(args: {
   /**
    * A stable agent-facing port was taken, so the endpoint moved (POD-1229).
    *
-   * Collected rather than sent, because nothing is connected yet at this point
-   * in boot and `send` would drop it on the floor — which is the whole failure
-   * being fixed here. `connected()` replays them, so a reconnect re-asserts a
-   * condition that is still true, and the server's per-code dedup makes that
-   * idempotent.
+   * Saved during boot, before any link exists. The report store retains them across a
+   * daemon restart and sends them after the server resumes its report history.
    */
   const portConflicts = [
     ...(ingest.portConflict
@@ -1108,6 +1174,9 @@ export async function createDaemonHostRuntime(args: {
       ? [describePortConflict(AGENT_RELAY_ENDPOINT, agentRelay.portConflict, instance.instanceId)]
       : []),
   ]
+  for (const diagnostic of [...portConflicts, ...backendDiagnostics]) {
+    args.machineDiagnosticReport?.set(diagnostic)
+  }
   for (const diagnostic of portConflicts) {
     // Two audiences, deliberately. This line is for whoever is watching the
     // daemon's journal; the diagnostic below is for the person who only ever
@@ -1260,7 +1329,7 @@ export async function createDaemonHostRuntime(args: {
     // so the phases of a lost delivery are only ever knowable from here.
     //
     // On its OWN namespace since POD-3224, so these reach the coordinator's
-    // `logs/fleet/<machine>.ndjson` under the steady stream rather than only
+    // `logs/fleet/<workspace>/<machine>.ndjson` under the steady stream rather than only
     // under an operator's raise — which is the raise nobody thinks to make until
     // after the update they wanted to understand.
     log: (event, fields) => updateLog.info(event, fields),
@@ -1308,7 +1377,7 @@ export async function createDaemonHostRuntime(args: {
    * It lifts BOTH what the journal keeps and what the steady stream forwards
    * (`log-forward.ts` reads the same floor), so a delivery's phases —
    * accepted, download deciles, verified, swapped, restarting, and what the next
-   * boot concluded — reach the coordinator's `logs/fleet/<machine>.ndjson`
+   * boot concluded — reach the coordinator's `logs/fleet/<workspace>/<machine>.ndjson`
    * without anybody having raised this machine first. That raise is the one
    * nobody thinks to make until after the update they wanted to understand.
    *
@@ -1319,15 +1388,15 @@ export async function createDaemonHostRuntime(args: {
   const logForwarding = installDaemonLogForwarding({
     boot: resolveLevel('daemon'),
     /**
-     * A LOCAL LINK MEANS THIS DAEMON IS THE SERVER'S OWN PROCESS (POD-3184).
+     * THIS DAEMON MAY BE THE SERVER'S OWN PROCESS (POD-3184, POD-8168).
      *
-     * It is the same fact the boot record reports as `topology: 'local-link'`,
+     * It is the same fact the boot record reports as `topology: 'server-process'`,
      * read from the same option. There the steady stream would file a second
      * copy of records this process's own file sink has already written to this
      * machine's disk, so it is off — and a raise still forwards, which is what
      * makes an all-in-one install answer a raise with its whole process.
      */
-    coResident: opts.localLink !== undefined,
+    coResident: opts.inServerProcess === true,
     // The socket DROPS rather than queues when the link is down
     // (`connection-state.ts`), so this reports whether the frame went out and
     // the sink keeps the batch when it did not.
@@ -1359,7 +1428,8 @@ export async function createDaemonHostRuntime(args: {
       const endpoint = new URL('/desktop-stream/attach', args.serverUrl?.() ?? opts.serverUrl)
       endpoint.protocol =
         endpoint.protocol === 'https:' || endpoint.protocol === 'wss:' ? 'wss:' : 'ws:'
-      if (opts.workspaceId) endpoint.searchParams.set('workspace', opts.workspaceId)
+      const { workspaceId } = opts
+      if (workspaceId) endpoint.searchParams.set('workspace', workspaceId)
       return endpoint.toString()
     },
     env: (sessionId) => ({
@@ -1382,11 +1452,19 @@ export async function createDaemonHostRuntime(args: {
   const sessionRecords = args.sessionRecords ?? inMemorySessionRecords()
   if (args.sessionRecords) importLegacySessionRecordFiles(args.sessionRecords, stateDir())
   useSessionPostureRecords(sessionRecords)
+  const unregisterLogLevelSetting = args.machineSettings
+    ? registerLogLevelSetting({
+        settings: args.machineSettings,
+        machineId: () => machineId,
+        forwarding: logForwarding,
+      })
+    : undefined
   const ctx: DaemonContext = {
     send,
     topicWatches,
     activity,
     ...(args.machineSettings ? { machineSettings: args.machineSettings } : {}),
+    ...(args.refreshCheckouts ? { refreshCheckouts: args.refreshCheckouts } : {}),
     // Secrets in memory; only "this session needs a credential" in the session records.
     access: new SessionAccessStore({
       markers: createEngineJournal<AccessMarker>({
@@ -1402,7 +1480,6 @@ export async function createDaemonHostRuntime(args: {
     ...(args.picturesAccepted ? { picturesAccepted: args.picturesAccepted } : {}),
     acknowledgeQueueDrainReport: args.acknowledgeQueueDrainReport,
     acknowledgeRuntimeEvent: args.acknowledgeRuntimeEvent,
-    logForwarding,
     machineId,
     instanceId: instance.instanceId,
     durableLabelFor: (sessionId) => durableSessionLabel(sessionId, instance.instanceId),
@@ -1436,7 +1513,6 @@ export async function createDaemonHostRuntime(args: {
     browserOpen,
     desktops,
     workerClient,
-    refreshAndPublishConversations: (full) => discoveryLoop.refreshAndPublishConversations(full),
     // The ACCOUNT's quota (POD-6534, F08): the credential home, with the
     // command env of the generation current at each fetch, so every harness's
     // credential is read from the folder its session child uses.
@@ -1469,10 +1545,43 @@ export async function createDaemonHostRuntime(args: {
     }),
     usageMemo: {},
     portableStateFence,
-    shipping,
     ...(args.machineCommands ? { machineCommands: args.machineCommands } : {}),
+    // Machine queries (POD-8022): answered from memory, ended with the link.
+    machineQueries: new MachineQueryRunner({
+      kinds: machineQueryKinds,
+      send,
+      context: () => ({
+        homeDir: ctx.homeDir,
+        refreshInventory: (request, signal) => refreshInventory(ctx, request, signal),
+        ...(args.refreshCheckouts ? { refreshCheckouts: args.refreshCheckouts } : {}),
+        sessions: ctx.sessions,
+        agentRuntime: ctx.agentRuntime,
+        workerClient: ctx.workerClient,
+        ...(ctx.harnessInstalls ? { harnessInstalls: ctx.harnessInstalls } : {}),
+        ...(ctx.desktops ? { desktops: ctx.desktops } : {}),
+        credentials: () => credentialPorts(ctx),
+        managementAccount: async () => await resolveManagementAccount(ctx),
+        archive: ctx,
+        usage: ctx,
+      }),
+    }),
     ...(args.agentState ? { agentState: args.agentState } : {}),
     ...(args.machineReports ? { machineReports: args.machineReports } : {}),
+    ...(args.machineHarnessVersionReport
+      ? { machineHarnessVersionReport: args.machineHarnessVersionReport }
+      : {}),
+    ...(args.machineDiagnosticReport
+      ? { machineDiagnosticReport: args.machineDiagnosticReport }
+      : {}),
+    ...(args.sessionAuthReport ? { sessionAuthReport: args.sessionAuthReport } : {}),
+    ...(args.inventoryValues
+      ? {
+          inventoryValues: {
+            ...args.inventoryValues,
+            probed: (changed) => inventoryValuesSet(changed),
+          },
+        }
+      : {}),
     promoteMachineAssignment: opts.promoteMachineAssignment,
     restartAfterTransfer:
       opts.restartAfterTransfer ??
@@ -1496,7 +1605,63 @@ export async function createDaemonHostRuntime(args: {
         handle: (sessionId) => ctx.agentRuntime?.handleFor(sessionId),
         state: (sessionId) => agentStateOwner.current(sessionId),
         onStateChange: (listener) => agentStateOwner.onChange(listener),
+        shellAbort: async (sessionId) => {
+          if ((await bindingStore.read(sessionId))?.agentKind !== 'shell') return undefined
+          if (sessions.get(sessionId)?.terminal?.kind !== 'headed') return 'no-terminal'
+          writeHeadedPty(sessionId, harnessInterrupt('shell').bytes)
+          return 'typed'
+        },
       }),
+    )
+  }
+  // A running session's model change and its compaction are machine commands this daemon asks
+  // its driver for (POD-8065).
+  const sessionModelDeps = {
+    handle: (sessionId: SessionId) => ctx.agentRuntime?.handleFor(sessionId),
+    effective: (sessionId: SessionId) => {
+      const declared = ctx.agentRuntime?.capabilitiesFor(sessionId)?.configure
+      return declared?.supported ? declared.value.effective : undefined
+    },
+  }
+  args.machineCommandKinds?.register('session.configure', sessionConfigureCommand(sessionModelDeps))
+  args.machineCommandKinds?.register('session.compact', sessionCompactCommand(sessionModelDeps))
+  // A queued message reaches its session as a machine command (POD-8062); so does its withdraw.
+  if (args.machineCommandKinds) {
+    const sessionHandle = (sessionId: SessionId) => ctx.agentRuntime?.handleFor(sessionId)
+    args.machineCommandKinds.register(
+      'session.deliver',
+      sessionDeliverCommand({
+        handle: sessionHandle,
+        shell: async (sessionId) => {
+          if ((await bindingStore.read(sessionId))?.agentKind !== 'shell') return undefined
+          const terminal = sessions.get(sessionId)?.terminal
+          if (terminal?.kind !== 'headed' || !terminal.live) return null
+          return {
+            write: (bytes, origin) => {
+              ctx.heldSessions?.typed(sessionId)
+              ctx.observers.recordInputOrigin(sessionId, origin)
+              ctx.activity?.input(sessionId, origin, bytes)
+              terminal.write(bytes)
+            },
+            waitingForAnswer: () => agentStateOwner?.current(sessionId)?.phase === 'needs_user',
+          }
+        },
+        ...(agentStateOwner
+          ? { onStateChange: (listener) => agentStateOwner.onChange((id) => listener(id)) }
+          : {}),
+        landUpload: (input) => stageRuntimeAttachment(input),
+        send: (turn) => sendRuntimeTurn(ctx, turn),
+      }),
+    )
+    args.machineCommandKinds.register(
+      'session.retract',
+      sessionRetractCommand({ handle: sessionHandle }),
+    )
+    // An answer to an agent's question reaches the session's driver as a machine command
+    // (POD-8064).
+    args.machineCommandKinds.register(
+      'session.answer',
+      sessionAnswerCommand({ handle: sessionHandle }),
     )
   }
   // The Podium home of each harness (managed installs §4.3): filled from the
@@ -1521,6 +1686,16 @@ export async function createDaemonHostRuntime(args: {
       report: () => reportInventory(ctx, { rebuild: true }),
       reportProgress: () => reportInventory(ctx, { settled: true }),
     })
+  // Installing, checking and every other harness action a person asks for is a machine command
+  // this daemon runs to its end (POD-8074).
+  if (args.machineCommandKinds)
+    registerHarnessCommandKinds(args.machineCommandKinds, { installs: () => ctx.harnessInstalls })
+  // Removing a copied login, a home, and a person's browser sign-ins (POD-8075).
+  if (args.machineCommandKinds)
+    registerRemovalCommandKinds(args.machineCommandKinds, { context: () => ctx })
+  // Making a sign-in's home (POD-8117).
+  if (args.machineCommandKinds)
+    registerHomeEnsureCommandKind(args.machineCommandKinds, { context: () => ctx })
   // A wave that settled before the service existed: catch up on it now.
   const settledAtStart = harnessRuntime?.settled()
   if (settledAtStart?.managed && settledAtStart.managed.size > 0) {
@@ -1761,6 +1936,12 @@ export async function createDaemonHostRuntime(args: {
     traceRuntimeEvent,
     startMailContinuation,
     askUserGate,
+    // The model, mode and thread title a driver reads, kept as report values (POD-8002).
+    sessionFacts: {
+      model: facts.model,
+      mode: facts.mode,
+      title: (sessionId, agentKind, title) => titles.seen(sessionId, agentKind, title, 'native'),
+    } satisfies SessionFactsPort,
   }
   /**
    * THE CLAUDE STREAM ENGINE (POD-4499), composed like every other engine:
@@ -2215,16 +2396,28 @@ export async function createDaemonHostRuntime(args: {
     // Making a parked session run again is one machine command this daemon runs (POD-7680).
     const startMaterial = new SessionStartMaterialClient({ send })
     ctx.sessionStartMaterial = startMaterial
+    // Listening for a ChatGPT sign-in's return (POD-8189): its relay waits for the server's
+    // acknowledgement and sends again on every new link.
+    const chatgptCallbacks = new ChatgptCallbackRelay({ send })
+    ctx.chatgptCallbacks = chatgptCallbacks
+    args.machineCommandKinds?.register(
+      'chatgpt.listen',
+      chatgptListenCommand({ relay: chatgptCallbacks }),
+    )
     const held = heldSessions
     args.machineCommandKinds?.register(
       'session.run',
       sessionRunCommand({
+        ensureWorkFolder: async (plan) => {
+          const made = await ensureWorkFolder(plan)
+          if (made.ok && made.created) await args.refreshCheckouts?.()
+          return made
+        },
         holding: (sessionId) => held.holding(sessionId),
         // The held facts as the bind stated them; the size and pictures are read now.
         restateBind: (sessionId, { geometry: _geometry, pictures: _pictures, ...facts }) =>
           sendBind(ctx, { sessionId, ...facts }),
         onOutcome: (listener) => held.onOutcome(listener),
-        repoOp: (op, cwd, opArgs) => localRepoOp(op, cwd, opArgs),
         placeConversation: (request) => placeConversationHere(ctx, request),
         startMaterial: (request, signal) => startMaterial.fetch(request, signal),
         start: (msg) => startSessionProcess(ctx, msg),
@@ -2243,6 +2436,10 @@ export async function createDaemonHostRuntime(args: {
       }),
     )
   }
+  args.machineCommandKinds?.register(
+    'upload.place',
+    uploadPlaceCommand({ portableStateFence, stateRoot: stateDir }),
+  )
   // A park the server stored is a machine command this daemon runs (POD-7756): stop holding the
   // session and end its process the way its own hibernation does.
   args.machineCommandKinds?.register(
@@ -2257,14 +2454,86 @@ export async function createDaemonHostRuntime(args: {
       onStateChange: (listener) => agentStateOwner?.onChange(listener) ?? (() => undefined),
     }),
   )
+  // A deleted session's end is a machine command this daemon runs (POD-8066): stop holding the
+  // session and end its process; a standalone delete also retires its binding.
+  args.machineCommandKinds?.register(
+    'session.remove',
+    sessionRemoveCommand({
+      holds: (sessionId) => heldSessions?.holds(sessionId) ?? false,
+      release: (sessionId) => heldSessions?.release(sessionId),
+      alive: (sessionId) => sessionProcessAlive(sessionId),
+      endProcess: (sessionId, durableLabel) => endSessionProcess(ctx, sessionId, durableLabel),
+      retire: (sessionId, durableLabel, retiredAt) =>
+        retireDeletedSession(ctx, {
+          sessionId,
+          retiredAt,
+          ...(durableLabel ? { durableLabel } : {}),
+        }),
+    }),
+  )
   // A closed issue's worktree is freed by one machine command this daemon runs to its end
   // (POD-7674): its own checks, the sessions it holds, and git's removal.
   args.machineCommandKinds?.register(
     'worktree.free',
     worktreeFreeCommand({
+      checkoutsChanged: args.refreshCheckouts,
       heldFolders: () => (heldSessions?.rows() ?? []).map((row) => row.cwd),
       runOpen: (sessionId) =>
         args.machineCommands?.hasOpen('session.run', `session:${sessionId}`) ?? false,
+    }),
+  )
+  // Moving a session to another machine is five machine commands this daemon runs (POD-8072):
+  // the export stops the session's process the way a park does, and every binding step goes
+  // through this daemon's binding store.
+  const handoff = handoffCommandKinds({
+    machineId: ctx.machineId,
+    ...(ctx.homeDir ? { homeDir: () => ctx.homeDir as string } : {}),
+    stopSession: async (sessionId, durableLabel) => {
+      const held = heldSessions?.holds(sessionId) ?? false
+      const wasRunning = await sessionProcessAlive(sessionId).catch(() => false)
+      heldSessions?.release(sessionId)
+      const ended = await endSessionProcess(ctx, sessionId, durableLabel).catch(() => false)
+      return ended || (!wasRunning && !held)
+    },
+    transition: (input) => ctx.sessionBinding.transition(input),
+    readBinding: (sessionId) => ctx.sessionBinding.read(sessionId),
+    adoptTransfer: (binding, input) => ctx.sessionBinding.adoptTransfer(binding, input),
+    adoptObservations: (input) => ctx.sessionBinding.adoptObservations(input),
+    admitsTargetClaim: (input) => ctx.bindingStore.admitsTargetClaim(input),
+    exportConversation: (sessionId, expected) =>
+      exportConversationViaDriver(ctx, sessionId, expected),
+    exportCwd: (sessionId, root) => exportCwd(ctx, sessionId, root),
+    supportsHarness: (agentKind) => harnessSupportsHandoff(agentKind),
+    ...(args.refreshCheckouts ? { refreshCheckouts: args.refreshCheckouts } : {}),
+  })
+  args.machineCommandKinds?.register('handoff.prepare', handoff.prepare)
+  args.machineCommandKinds?.register('handoff.export', handoff.export)
+  args.machineCommandKinds?.register('handoff.import', handoff.import)
+  args.machineCommandKinds?.register('handoff.commit', handoff.commit)
+  args.machineCommandKinds?.register('handoff.abort', handoff.abort)
+  // An issue started while it has sessions gets its worktree by one machine command (POD-8068):
+  // the work-folder function, nothing else.
+  args.machineCommandKinds?.register(
+    'worktree.ensure',
+    worktreeEnsureCommand({ checkoutsChanged: args.refreshCheckouts }),
+  )
+  args.machineCommandKinds?.register(
+    'issue.cleanup',
+    worktreeRemoveCommand({
+      checkoutsChanged: args.refreshCheckouts,
+      heldFolders: () => (heldSessions?.rows() ?? []).map((row) => row.cwd),
+      runOpen: (sessionId) =>
+        args.machineCommands?.hasOpen('session.run', `session:${sessionId}`) ?? false,
+      processInUse: async (sessionIds, worktreePath) => {
+        if (
+          snapshotProcesses().some(
+            (process) => process.cwd && isMachinePathWithinRoot(worktreePath, process.cwd),
+          )
+        )
+          return true
+        for (const id of sessionIds) if (await sessionProcessAlive(id as SessionId)) return true
+        return false
+      },
     }),
   )
   if (opts.harnessUpdates !== false) harnessUpdater?.start()
@@ -2281,7 +2550,6 @@ export async function createDaemonHostRuntime(args: {
   const metricsBackground = opts.metrics?.background ?? true
   const metricsIntervalMs = opts.metrics?.intervalMs ?? DEFAULT_HOST_METRICS_INTERVAL_MS
   let uploadsGcTimer: ReturnType<typeof setInterval> | undefined
-  let stopInventoryRefresh: (() => void) | undefined
   let kickedOff = false
   let disposed = false
   const hostDiskSample = createHostDiskSampler()
@@ -2334,7 +2602,44 @@ export async function createDaemonHostRuntime(args: {
   })
 
   const readiness = createRecoveryReadiness(() => pushHostMetrics())
-  inventoryReported = () => readiness.inventoryReported()
+  const machineModels = args.machineModelsReport
+    ? new MachineModels({
+        report: args.machineModelsReport,
+        probe: (signal) => probeModelCatalog(ctx, signal),
+      })
+    : undefined
+  if (machineModels) ctx.machineModels = machineModels
+  inventoryValuesSet = (changed) => {
+    readiness.inventoryValuesSet()
+    machineModels?.inventoryProbed(changed)
+  }
+  // THE MACHINE WATCHES ITS OWN INVENTORY from its start, link or no link (POD-8005): a look that
+  // finds nothing new costs the server nothing.
+  const stopInventoryRefresh = startInventoryRefresh(ctx)
+  const quotaReports = args.quotaReports
+  const quotaReporting = quotaReports
+    ? new MachineQuotaReporting({
+        ...quotaReports,
+        context: ctx,
+        hasLogin: () => {
+          const inventories = quotaReports.inventory.values()
+          return [...inventories].some((inventory) =>
+            inventory.agents.some(
+              (agent) =>
+                agent.login?.state === 'in' || agent.logins?.some((home) => home.state === 'in'),
+            ),
+          )
+        },
+        working: () =>
+          [...ctx.sessions.entries()].some(
+            ([id]) => args.agentState?.current(id)?.phase === 'working',
+          ),
+      })
+    : undefined
+  if (quotaReporting) {
+    ctx.quotaReporting = quotaReporting
+    quotaReporting.start()
+  }
   let recoveryRetry: ReturnType<typeof setTimeout> | undefined
   const retryRecovery = (epoch: number): void => {
     if (epoch !== recoveryGeneration || disposed) return
@@ -2439,6 +2744,8 @@ export async function createDaemonHostRuntime(args: {
     metricsSampling.linkUp(args.topicsAccepted?.() === true)
     // A run's start that waits for its material asks again on the new link (POD-7680).
     ctx.sessionStartMaterial?.linkUp()
+    // A relayed sign-in return the server has not acknowledged goes again (POD-8189).
+    ctx.chatgptCallbacks?.linkUp()
     startConnectedServices()
     pushHostMetrics()
     const convergedVersion = reconcilePendingUpdate({
@@ -2465,6 +2772,8 @@ export async function createDaemonHostRuntime(args: {
    */
   const linkLost = (): void => {
     topicWatches.reset()
+    // The server ended every query of this link already (POD-8022).
+    ctx.machineQueries.linkDown()
     desktops.disconnectStreams()
   }
 
@@ -2488,22 +2797,17 @@ export async function createDaemonHostRuntime(args: {
   const startConnectedServices = (): void => {
     if (!kickedOff) {
       kickedOff = true
-      discoveryLoop.start()
       scopeMonitor.start()
       uploadsGcTimer = setInterval(
         () => void sweepUploads(portableStateFence),
         UPLOADS_GC_INTERVAL_MS,
       )
       uploadsGcTimer.unref?.()
-      stopInventoryRefresh = startInventoryRefresh(ctx)
       void sweepHandoffStage({ ...(homeDir ? { homeDir } : {}) }).catch(() => undefined)
       // Leftover `.abduco-<pid>` bind probes (a create an older Podium killed)
       // inflate every abduco socket readdir the adoption path does. Sweep
       // before the reattach storm.
       sweepStaleDurableBindTemps()
-    }
-    for (const diagnostic of [...portConflicts, ...backendDiagnostics]) {
-      send({ type: 'machineDiagnostic', ...diagnostic })
     }
     void reportInventory(ctx)
     void replayPendingBindingReceipts().catch((error) =>
@@ -2523,10 +2827,11 @@ export async function createDaemonHostRuntime(args: {
     if (recoveryRetry) clearTimeout(recoveryRetry)
     observers.stopAllTails()
     await desktops.stopAll().catch(() => {})
+    unregisterLogLevelSetting?.()
     logForwarding.dispose()
     await ingest.close()
     await agentRelay.close()
-    discoveryLoop.stop()
+    discoveryLoop?.stop()
     scopeMonitor.dispose()
     metricsSampling.close()
     hibernation?.close()
@@ -2550,7 +2855,9 @@ export async function createDaemonHostRuntime(args: {
     dropLoopAccounting?.()
     dropLoopAccounting = undefined
     loopMinuteSink?.close()
-    stopInventoryRefresh?.()
+    stopInventoryRefresh()
+    machineModels?.close()
+    quotaReporting?.close()
     harnessUpdater?.stop()
     workerClient.stop()
     outputScheduler.stop()
@@ -2610,7 +2917,8 @@ export async function createDaemonHostRuntime(args: {
       bindingReaper.arm()
       return ids
     },
-    receive: (raw) => withHarnessVersionReporting(send, () => frameGuard.receive(raw)),
+    receive: (raw) =>
+      withHarnessVersionReporting(args.machineHarnessVersionReport, () => frameGuard.receive(raw)),
     receiveBinaryInput: (metadata, payload) => frameGuard.receiveBinaryInput(metadata, payload),
     close,
   }

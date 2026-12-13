@@ -5,8 +5,9 @@
  * in from server memory:
  *
  * - `session.terminalState`: who controls the terminal, its size, and its exit.
- * - `session.condition`: busy, gated viewport requests, last input time and
- *   context use.
+ * - `session.condition`: gated viewport requests and context use. Busy and the
+ *   last input are the saved reading `session.activity` (POD-8050,
+ *   `modules/live-readings/`).
  *
  * None of them would be right when read from a saved copy tomorrow, so none is
  * a record field (ADR 12 D1). How many clients watch is the presence room's
@@ -14,8 +15,8 @@
  *
  * WHERE A VALUE COMES FROM. A session that runs in this process answers from
  * its terminal. A session nothing here holds (stopped, parked, or not yet
- * restored) answers from its ROW: the stored size, the stored last input time
- * and the stored exit, with no controller and not busy. The size is a stored
+ * restored) answers from its ROW: the stored size and the stored exit, with no
+ * controller. The size is a stored
  * column for exactly this: a client can show the cached terminal view at the
  * right size while the daemon is offline. Subscribing never makes a session
  * resident.
@@ -29,10 +30,9 @@
  * forgets it when the last subscriber leaves.
  */
 
-import type { Geometry, SessionId } from '@podium/model'
+import type { Geometry, SessionContextUseSaved, SessionId } from '@podium/model'
 import type { SessionConditionPayload, SessionTerminalStatePayload } from '@podium/protocol'
 import type { Session } from './session'
-import { storedBusy } from './stored-activity'
 
 export type SessionLiveKind = 'session.terminalState' | 'session.condition'
 
@@ -43,11 +43,9 @@ type PayloadOf<K extends SessionLiveKind> = K extends 'session.terminalState'
 /** What a session's row says about its terminal when nothing runs it. */
 export interface StoredSessionLive {
   readonly geometry: Geometry | null | undefined
-  readonly lastInputAt: string | null | undefined
-  /** The daemon's last activity report's busy (POD-7679); absent reads not busy. */
-  readonly busy?: boolean
   readonly status: Session['status']
   readonly exitCode: number | null | undefined
+  readonly contextUse?: SessionContextUseSaved
 }
 
 export interface SessionLiveTopicsDeps {
@@ -86,17 +84,12 @@ export function terminalStateOf(session: Session): SessionTerminalStatePayload {
   }
 }
 
-/**
- * A running session's condition: busy and the last input from the daemon's last activity report
- * as stored (POD-7679), the gated count from its terminal, its last context reading.
- */
+/** A running session's condition: the gated count from its terminal, its last context reading. */
 export function conditionOf(session: Session): SessionConditionPayload {
   const terminal = session.terminal
   return {
-    busy: storedBusy(session),
     requestsGated: terminal.requestsGated,
     ...(session.contextObservation ? { context: session.contextObservation.context } : {}),
-    ...(session.activity.lastInputAt ? { lastInputAt: session.activity.lastInputAt } : {}),
     ...(session.contextUsagePercent !== undefined
       ? { contextUsagePercent: session.contextUsagePercent }
       : {}),
@@ -112,15 +105,11 @@ export function storedTerminalState(row: StoredSessionLive): SessionTerminalStat
   }
 }
 
-/**
- * The condition of a session this process does not hold: its stored last input time, and busy
- * as the daemon last reported it only while the row says it runs (POD-7679).
- */
+/** The condition of a session this process does not hold: nothing gated. */
 export function storedCondition(row: StoredSessionLive): SessionConditionPayload {
   return {
-    busy: row.busy === true && (row.status === 'starting' || row.status === 'live'),
     requestsGated: 0,
-    ...(row.lastInputAt ? { lastInputAt: row.lastInputAt } : {}),
+    ...(row.contextUse ? { contextUsagePercent: row.contextUse.percent } : {}),
   }
 }
 
@@ -130,14 +119,12 @@ function atRest<K extends SessionLiveKind>(kind: K, last: PayloadOf<K>): Payload
     const { geometry, exit } = last as SessionTerminalStatePayload
     return { controller: null, geometry, ...(exit ? { exit } : {}) } as PayloadOf<K>
   }
-  const { lastInputAt, context, contextUsagePercent } = last as SessionConditionPayload
+  const { context, contextUsagePercent } = last as SessionConditionPayload
   const resting = context && restingContext(context)
   return {
-    busy: false,
     requestsGated: 0,
-    ...(lastInputAt ? { lastInputAt } : {}),
     ...(resting ? { context: resting } : {}),
-    ...(resting && contextUsagePercent !== undefined ? { contextUsagePercent } : {}),
+    ...(contextUsagePercent !== undefined ? { contextUsagePercent } : {}),
   } as PayloadOf<K>
 }
 
@@ -206,7 +193,12 @@ export class SessionLiveTopics {
     sessionId: SessionId,
   ): PayloadOf<K> | undefined | Promise<PayloadOf<K> | undefined> {
     const session = this.deps.session(sessionId)
-    if (session) {
+    if (
+      session &&
+      (running(session.status) ||
+        kind === 'session.terminalState' ||
+        measured(session.contextObservation?.context))
+    ) {
       const value = this.remember(kind, sessionId, this.live(kind, session))
       if (kind === 'session.condition') this.askTranscript(sessionId, session.status)
       return value
@@ -214,7 +206,13 @@ export class SessionLiveTopics {
     return this.deps.stored(sessionId).then((row) => {
       // It may have become resident while the row was read: the terminal wins.
       const now = this.deps.session(sessionId)
-      if (now) return this.remember(kind, sessionId, this.live(kind, now))
+      if (
+        now &&
+        (running(now.status) ||
+          kind === 'session.terminalState' ||
+          measured(now.contextObservation?.context))
+      )
+        return this.remember(kind, sessionId, this.live(kind, now))
       if (!row) return undefined
       const value = (
         kind === 'session.terminalState' ? storedTerminalState(row) : storedCondition(row)
@@ -235,7 +233,12 @@ export class SessionLiveTopics {
     if (!sent || !ask || sent.transcriptAsked || running(status)) return
     const current = (sent.value as SessionConditionPayload | undefined)?.context
     const session = this.deps.session(sessionId)
-    if (measured(current) || measured(session?.contextObservation?.context)) return
+    if (
+      (sent.value as SessionConditionPayload | undefined)?.contextUsagePercent !== undefined ||
+      measured(current) ||
+      measured(session?.contextObservation?.context)
+    )
+      return
     sent.transcriptAsked = true
     void ask(sessionId)
       .then((context) => {

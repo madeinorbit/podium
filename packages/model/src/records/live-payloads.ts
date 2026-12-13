@@ -65,17 +65,14 @@ export type SessionTerminalStateLive = z.infer<typeof SessionTerminalStateLive>
 /**
  * `session.condition` — what a running session is doing right now (POD-6764).
  * None of it would be right when read from a saved copy tomorrow, so none of it
- * is a record field (ADR 12 D1). A session nothing runs reads `busy: false`,
- * no gated requests and its stored last input time.
+ * is a record field (ADR 12 D1). A session nothing runs reads no gated requests.
+ * Busy and the input and output times are the saved reading `session.activity`
+ * (POD-8050).
  */
 export const SessionConditionLive = z
   .object({
-    /** The session is writing to its terminal now. */
-    busy: z.boolean(),
     /** Viewport requests not forwarded because their sender did not hold control (POD-3239 B6). */
     requestsGated: z.number().int().nonnegative(),
-    /** The last human (controller) input, ISO 8601; absent when there was none. */
-    lastInputAt: z.string().optional(),
     /** Atomic, demand-bound context reading; never a persisted session fact. */
     context: ContextSummary.optional(),
     /** Compatibility projection into the original 0..100 wire range. Omit an
@@ -96,6 +93,53 @@ export const SessionConditionLive = z
     }
   })
 export type SessionConditionLive = z.infer<typeof SessionConditionLive>
+
+/**
+ * `session.activity` — a session's terminal activity as its daemon last reported it (POD-7679),
+ * a SAVED reading (POD-8050): the server keeps the last value in `session_activity` and sends it
+ * as live while the session's machine is connected and the session runs, else as last known with
+ * its observation time. A session that does not run reads not busy and not active.
+ */
+export const SessionActivityLive = z.object({
+  /** A shell is running a command line a person submitted. */
+  busy: z.boolean(),
+  /** Input or output within the daemon's active window (30 s). */
+  active: z.boolean(),
+  /** The last input the daemon handed to the session (ISO 8601); null when none. */
+  lastInputAt: z.string().nullable(),
+  /** The last terminal output (ISO 8601); null when none. */
+  lastOutputAt: z.string().nullable(),
+  /**
+   * The fine activity time (ISO 8601; POD-8054): the session's last runtime event, the last
+   * observation of its agent working, or a shell's last output while busy. Sent at most once a
+   * minute while only it moves. Null when none.
+   */
+  activityAt: z.string().nullable(),
+})
+export type SessionActivityLive = z.infer<typeof SessionActivityLive>
+
+/** What the server saves of `session.activity`: the wire value, the last input a person is
+ *  responsible for (origin `human` or `controller`), and the last submitted input of any origin
+ *  and of a person (POD-8054), which only the server reads (the offer rules, the record's
+ *  last-active time). */
+export const SessionActivitySaved = SessionActivityLive.extend({
+  lastHumanInputAt: z.string().nullable(),
+  submittedAt: z.string().nullable(),
+  personSubmittedAt: z.string().nullable(),
+})
+export type SessionActivitySaved = z.infer<typeof SessionActivitySaved>
+
+/** The last real context measurement made by the machine (POD-8046). Pending and other
+ * process states remain on session.condition; they never replace this saved value. */
+export const SessionContextUseSaved = z.object({
+  usedTokens: z.number().int().nonnegative().nullable(),
+  capacityTokens: z.number().int().positive().nullable(),
+  percent: z.number().int().min(0).max(100),
+  measuredAt: z.string().datetime(),
+})
+export type SessionContextUseSaved = z.infer<typeof SessionContextUseSaved>
+export const SessionContextUseLive = SessionContextUseSaved
+export type SessionContextUseLive = z.infer<typeof SessionContextUseLive>
 
 /** The longest activity label the server sends (the murmur caps what it shows at 48). */
 export const MURMUR_LABEL_MAX = 64

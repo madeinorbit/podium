@@ -2,7 +2,7 @@
  * THE NON-SYNC COMMANDS ON THE RUNNING ROUTER (ADR 12 D8, POD-6360).
  *
  * Against `appRouter` with a real registry, because the claim is about what the
- * server SERVES: each of the 27 commands is reached through the front door, so a
+ * server SERVES: each declared command is reached through the front door, so a
  * caller the coarse check refuses gets a permission error, never a validation
  * error and never the handler.
  */
@@ -15,12 +15,12 @@ import { asIssueId, asSessionId, asUserId } from '@podium/model'
 import { TRPCError } from '@trpc/server'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { type CommandPrincipal, systemPrincipal } from '../../command-principal'
-import { SessionRegistry } from '../../relay'
-import { RepoRegistry } from '../../repo-registry'
+import { SessionRegistry } from '../../live/relay'
 import { appRouter } from '../../router'
 import { SELF_HOSTED_WORKSPACE_ID } from '../../self-hosted-workspace'
 import { OPERATOR, permissiveFixturePrincipal } from '../../test-support/capabilities'
 import { openTestStore } from '../../test-support/open-test-store'
+import { requestPartsOf } from '../../test-support/request-parts'
 import { openTestIdentity } from '../../test-support/test-identity'
 import { SECRET_SURFACE_ABSENT } from '../settings/authz'
 
@@ -35,16 +35,11 @@ const PLAIN_COMMANDS = [
   'logs.forward',
   'logs.setDaemonLevel',
   'logs.setLevel',
-  'models.refresh',
   'perf.report',
   'perf.reset',
   'settings.clearSecret',
   'settings.secretPresence',
   'settings.setSecret',
-  'settings.telegramBotPresence',
-  'settings.telegramDisconnect',
-  'settings.telegramSetupPoll',
-  'settings.telegramSetupStart',
   'setup.activate',
   'setup.complete',
   'setup.connect',
@@ -95,11 +90,11 @@ async function harness(opts: { capability: Capability; principal?: CommandPrinci
     instanceId: 'default',
     memberCredentials: identity.credentials,
   })
-  const repos = new RepoRegistry(registry, registry.sessionStore)
-  
+  const repos = registry.services.repos
+
   const users = registry.sessionStore.users
   const caller = appRouter.createCaller({
-    registry,
+    ...requestPartsOf(registry),
     repos,
     users,
     loginRequired: async () => true,
@@ -144,8 +139,8 @@ afterEach(() => {
 })
 
 describe('every non-sync command goes through the front door', () => {
-  it('a system principal with garbage input is refused as unauthorized by all 35', async () => {
-    expect(PLAIN_COMMANDS).toHaveLength(35)
+  it('a system principal with garbage input is refused as unauthorized by every plain command', async () => {
+    expect(PLAIN_COMMANDS).toHaveLength(34)
     const { caller } = await harness({
       capability: OPERATOR,
       principal: systemPrincipal(SELF_HOSTED_WORKSPACE_ID, 'test'),
@@ -159,9 +154,7 @@ describe('every non-sync command goes through the front door', () => {
     const expected = Object.fromEntries(
       PLAIN_COMMANDS.map((name) => [
         name,
-        name === 'settings.secretPresence' || name === 'settings.telegramBotPresence'
-          ? 'NOT_FOUND'
-          : 'FORBIDDEN',
+        name === 'settings.secretPresence' ? 'NOT_FOUND' : 'FORBIDDEN',
       ]),
     )
     expect(codes).toEqual(expected)
@@ -193,14 +186,14 @@ describe('role floors on the plain path', () => {
 
   it("a member's harness sign-in reaches the login service, as that member", async () => {
     const { caller, registry } = await harness({ capability: MEMBER_CAPABILITY })
-    const start = vi.spyOn(registry.modules.nativeLogin, 'start').mockResolvedValue({} as never)
+    const start = vi.spyOn(registry.live.nativeLogin, 'start').mockResolvedValue({} as never)
     await caller.credentials.login({ harness: 'codex' })
     expect(start).toHaveBeenCalledWith({ harness: 'codex', ownerUserId: MEMBER })
   })
 
   it('an agent may not start a sign-in for its human', async () => {
     const { caller, registry } = await harness({ capability: AGENT_CAPABILITY })
-    const start = vi.spyOn(registry.modules.nativeLogin, 'start')
+    const start = vi.spyOn(registry.live.nativeLogin, 'start')
     const refusal = await refusalOf(caller.credentials.login({ harness: 'codex' }))
     expect(refusal.code).toBe('FORBIDDEN')
     expect(start).not.toHaveBeenCalled()

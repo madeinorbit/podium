@@ -1,12 +1,15 @@
 /** Device sign-ins: list, end, create (specification, section 2.7). No token and no hash leaves here. */
+import { retireSessionCookie } from './retired-cookies'
 import type { Runtime } from './runtime'
 import { signToken } from './secrets'
 import {
   deleteEarlierSignInsOfDevice,
+  deleteEarlierSignInsOfDeviceBut,
   deleteSignIn,
   deleteSignInOfAccount,
   deleteSignInsOfAccount,
   deleteSignInsOfAccountExcept,
+  detachSignIn,
   type SignInRow,
   signInsOfAccount,
 } from './statements'
@@ -46,14 +49,19 @@ export function deviceSignInOperations(runtime: Runtime): DeviceSignInOperations
     },
 
     async revokeAllForAccount(accountId, except) {
-      const ended =
-        except === undefined
-          ? await deleteSignInsOfAccount(runtime.db()).run({ accountId })
-          : await deleteSignInsOfAccountExcept(runtime.db()).run({ accountId, except })
-      return ended.map((row) => row.id)
+      if (except === undefined) {
+        const ended = await deleteSignInsOfAccount(runtime.db()).run({ accountId })
+        return ended.map((row) => row.id)
+      }
+      // The kept sign-in must not end with a source this call ends.
+      return await runtime.transaction(async () => {
+        await detachSignIn(runtime.db()).run({ id: except, accountId })
+        const ended = await deleteSignInsOfAccountExcept(runtime.db()).run({ accountId, except })
+        return ended.map((row) => row.id)
+      })
     },
 
-    async create(accountId, device, delivery, facts, life) {
+    async create(accountId, device, delivery, facts, life, origin) {
       const configuration = runtime.configurationFor(facts)
       if (!configuration || (delivery === 'bearer' && facts.scheme !== 'https')) {
         throw new IdentityRefused('https_required')
@@ -70,17 +78,27 @@ export function deviceSignInOperations(runtime: Runtime): DeviceSignInOperations
           platform: device.platform ?? null,
           fixedExpiry: life?.fixed ?? false,
           ...(life ? { expiresAt: life.expiresAt } : {}),
+          ...(origin
+            ? {
+                authenticatedAt: origin.authenticatedAt,
+                sourceSignInId: origin.sourceSignInId ?? null,
+              }
+            : {}),
         },
         // Our values win over the library's defaults, the expiry included.
         true,
       )
       if (!session) throw new Error('identity: the device sign-in was not created')
       if (device.deviceId) {
-        await deleteEarlierSignInsOfDevice(runtime.db()).run({
-          accountId,
-          deviceId: device.deviceId,
-          except: session.id,
-        })
+        const earlier = { accountId, deviceId: device.deviceId, except: session.id }
+        if (origin?.sourceSignInId) {
+          await deleteEarlierSignInsOfDeviceBut(runtime.db()).run({
+            ...earlier,
+            source: origin.sourceSignInId,
+          })
+        } else {
+          await deleteEarlierSignInsOfDevice(runtime.db()).run(earlier)
+        }
       }
       const headers = new Headers()
       if (delivery === 'cookie') {
@@ -88,6 +106,7 @@ export function deviceSignInOperations(runtime: Runtime): DeviceSignInOperations
           'set-cookie',
           runtime.sessionCookie(configuration, session.token, session.expiresAt),
         )
+        retireSessionCookie(runtime.config.hosts, headers)
       }
       return {
         deviceSignInId: session.id,

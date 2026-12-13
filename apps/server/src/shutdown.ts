@@ -13,6 +13,11 @@
  *  1. Stop intake: hard-terminate WS clients (ws.close() terminates first —
  *     clients and the daemon reconnect with backoff, a hard close is expected).
  *     Awaited only up to a short grace so a pathological hang can't block 2.
+ *     Every new request is answered 503 from here on (`/version` included, which
+ *     the front router reads as "stopping").
+ *  1b. Finish the requests in flight (POD-8483): a write, an upload or a sign-in
+ *     already running completes and its answer reaches the caller, within the
+ *     api's stop grace (`PODIUM_API_STOP_GRACE_MS`; 0 in a self-hosted server).
  *  2. Persist: run every persistence step, in order, each in try/catch — one
  *     failure logs and continues, and no step depends on any socket draining.
  *  3. Force-close the network: server.close() stops accepting (the listen port
@@ -36,6 +41,8 @@ type StoppableServer = {
 }
 
 export interface CloseServerDeps {
+  /** Withdraw process readiness synchronously, before any shutdown work or await. */
+  onStopping?: () => void
   /**
    * attachWebSockets handle close — synchronously terminates all WS clients,
    * then resolves once both WebSocketServers have closed.
@@ -43,6 +50,11 @@ export interface CloseServerDeps {
   closeWebSockets: () => Promise<void>
   /** Native Bun server in production; the node:http shape remains for focused tests. */
   server: StoppableServer | (Pick<Server, 'close'> & { closeAllConnections?: () => void })
+  /**
+   * After intake stopped and before anything closes, wait for the requests in flight to finish
+   * (POD-8483). The caller bounds it (the api's stop grace).
+   */
+  finishRequests?: () => Promise<void>
   /** Persistence steps, run in order after intake stops. */
   persist: readonly PersistStep[]
   /** Begin database draining before persistence, close only after it settles. */
@@ -77,6 +89,7 @@ function structuredLogError(message: string, error?: unknown): void {
 }
 
 export async function closeServerFast(deps: CloseServerDeps): Promise<void> {
+  deps.onStopping?.()
   const logError = deps.logError ?? structuredLogError
   const grace = deps.wsCloseGraceMs ?? 250
   const httpGrace = deps.httpCloseGraceMs ?? 250
@@ -102,9 +115,20 @@ export async function closeServerFast(deps: CloseServerDeps): Promise<void> {
   ])
   if (graceTimer !== undefined) clearTimeout(graceTimer)
 
+  // 1b. The requests in flight finish while the store still takes their writes.
+  if (deps.finishRequests) {
+    try {
+      await deps.finishRequests()
+    } catch (err) {
+      logError(`[podium:server] waiting for requests in flight failed: ${describeError(err)}`, err)
+    }
+  }
+
   // 2. Persist state — before waiting on ANY http socket, each step isolated
   //    so one failure can't skip the rest.
-  const persist = async (): Promise<void> => runPersistenceSteps(deps.persist, logError)
+  const persist = async (): Promise<void> => {
+    await runPersistenceSteps(deps.persist, logError)
+  }
   try {
     if (deps.drainStore) await deps.drainStore(persist)
     else await persist()
@@ -156,16 +180,67 @@ export async function closeServerFast(deps: CloseServerDeps): Promise<void> {
   })
 }
 
-/** Shared by normal shutdown and failed listen: cleanup failures never skip close. */
+/**
+ * Shared by normal shutdown and failed listen: cleanup failures never skip close. Answers
+ * whether every step succeeded.
+ */
 export async function runPersistenceSteps(
   steps: readonly PersistStep[],
   logError: (message: string, error?: unknown) => void = structuredLogError,
-): Promise<void> {
+): Promise<boolean> {
+  let clean = true
   for (const [name, run] of steps) {
     try {
       await run()
     } catch (error) {
+      clean = false
       logError(`[podium:server] shutdown step '${name}' failed: ${describeError(error)}`, error)
     }
+  }
+  return clean
+}
+
+/**
+ * The HTTP requests a process is answering now (POD-8483): what a stopping api waits for before
+ * it closes. A request counts from the moment it is admitted until its handler returns its
+ * response; a streamed body is not waited for, and a socket upgrade counts only for its handshake.
+ */
+export class RequestsInFlight {
+  private count = 0
+  private idle: (() => void) | undefined
+
+  /** How many are being answered now. */
+  get size(): number {
+    return this.count
+  }
+
+  /** Answer one request, counted while `answer` runs. */
+  async track<T>(answer: () => Promise<T>): Promise<T> {
+    this.count += 1
+    try {
+      return await answer()
+    } finally {
+      this.count -= 1
+      if (this.count === 0) this.idle?.()
+    }
+  }
+
+  /**
+   * Resolves once none is in flight, or after `graceMs`: the bounded wait of a stop. Answers how
+   * many were still in flight then.
+   */
+  async finished(graceMs: number): Promise<number> {
+    if (this.count === 0 || graceMs <= 0) return this.count
+    let timer: ReturnType<typeof setTimeout> | undefined
+    try {
+      await new Promise<void>((resolve) => {
+        this.idle = resolve
+        timer = setTimeout(resolve, graceMs)
+      })
+    } finally {
+      this.idle = undefined
+      if (timer !== undefined) clearTimeout(timer)
+    }
+    return this.count
   }
 }

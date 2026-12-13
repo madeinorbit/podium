@@ -190,7 +190,7 @@ describe('memberOfRequest', () => {
     })
   })
 
-  it('answers 403 not_workspace_member for a signed-in account whose member row is missing or disabled', async () => {
+  it('answers 404 workspace_not_found for a signed-in account whose member row is missing or disabled', async () => {
     const cookie = cookieOf(await signIn('bob@example.test', 'bob pw 22'))
     // The hosted window before a membership is applied: the membership is
     // active and the workspace database has no usable row for it yet.
@@ -205,19 +205,19 @@ describe('memberOfRequest', () => {
     )
     expect(resolution).toMatchObject({ kind: 'not-a-member' })
     expect(refusalAnswer(resolution as MemberRefusal)).toEqual({
-      status: 403,
-      body: { error: 'not_workspace_member' },
+      status: 404,
+      body: { error: 'workspace_not_found' },
     })
   })
 
-  it('answers 403 for a membership the package reports as not active', async () => {
+  it('answers 404 for a membership the package reports as not active', async () => {
     const identity: WorkspaceIdentity = {
       ...workspace,
       resolve: async () => ({ kind: 'not-a-member', accountId: 'acct', membership: 'disabled' }),
     }
     const resolution = await resolver(identity)(request('https://podium.example.test/trpc/x'))
     expect(resolution).toEqual({ kind: 'not-a-member', accountId: 'acct' })
-    expect(refusalAnswer(resolution as MemberRefusal).status).toBe(403)
+    expect(refusalAnswer(resolution as MemberRefusal).status).toBe(404)
   })
 
   it('refuses a disabled member: the sign-in is gone and the answer is 401', async () => {
@@ -296,24 +296,24 @@ describe('memberOfRequest', () => {
       (member) => member.memberId === bob,
     )?.account?.id
     expect(bobAccount).toBeDefined()
-    const first = await workspace.core.codes.issue({
+    const first = await workspace.core.codes.forWorkspace(workspace.workspaceId).issue({
       purpose: 'password-reset',
       accountId: bobAccount as string,
       createdBy: 'reset-test',
     })
-    const second = await workspace.core.codes.issue({
+    const second = await workspace.core.codes.forWorkspace(workspace.workspaceId).issue({
       purpose: 'password-reset',
       accountId: bobAccount as string,
       createdBy: 'reset-test',
     })
     expect(
-      await workspace.core.codes.redeemPasswordReset({
+      await workspace.core.codes.forWorkspace(workspace.workspaceId).redeemPasswordReset({
         code: first.code,
         password: 'recovered password one',
       }),
     ).toBeDefined()
     expect(
-      await workspace.core.codes.redeemPasswordReset({
+      await workspace.core.codes.forWorkspace(workspace.workspaceId).redeemPasswordReset({
         code: second.code,
         password: 'recovered password two',
       }),
@@ -331,39 +331,47 @@ describe('memberOfRequest', () => {
     expect(bobAccount).toBeDefined()
     const verifier = 'phone-verifier-for-the-reset'
     const challenge = createHash('sha256').update(verifier).digest('hex')
-    const pairing = await workspace.core.codes.issue({
+    const pairing = await workspace.core.codes.forWorkspace(workspace.workspaceId).issue({
       purpose: 'pair-device',
       accountId: bobAccount as string,
       createdBy: 'reset-test',
     })
-    const claimed = await workspace.core.codes.claim({
+    const claimed = await workspace.core.codes.forWorkspace(workspace.workspaceId).claim({
       code: pairing.code,
       challenge,
       device: { kind: 'phone', deviceId: 'reset-phone', name: 'Reset phone' },
       delivery: 'bearer',
     })
     expect(claimed).toBeDefined()
-    expect(await workspace.core.codes.decide(pairing.id, bobAccount as string, 'approved')).toBe(
-      true,
-    )
-    const reset = await workspace.core.codes.issue({
+    expect(
+      await workspace.core.codes.forWorkspace(workspace.workspaceId).decide(
+        pairing.id,
+        {
+          accountId: bobAccount as string,
+          signInId: (await signIn('bob@example.test', 'bob pw 22')).deviceSignInId,
+        },
+        'approved',
+      ),
+    ).toBe(true)
+    const reset = await workspace.core.codes.forWorkspace(workspace.workspaceId).issue({
       purpose: 'password-reset',
       accountId: bobAccount as string,
       createdBy: 'reset-test',
     })
     expect(
-      await workspace.core.codes.redeemPasswordReset({
+      await workspace.core.codes.forWorkspace(workspace.workspaceId).redeemPasswordReset({
         code: reset.code,
         password: 'recovered password',
       }),
     ).toBeDefined()
     expect(
-      await workspace.core.codes.redeem(
-        { claimId: claimed?.claimId as string, verifier },
-        { kind: 'phone' },
-        'bearer',
-        { scheme: 'https', sameMachine: false, clientAddress: '198.51.100.9' },
-      ),
+      await workspace.core.codes
+        .forWorkspace(workspace.workspaceId)
+        .redeem({ claimId: claimed?.claimId as string, verifier }, { kind: 'phone' }, 'bearer', {
+          scheme: 'https',
+          sameMachine: false,
+          clientAddress: '198.51.100.9',
+        }),
     ).toBeUndefined()
   })
 
@@ -371,40 +379,49 @@ describe('memberOfRequest', () => {
     const members = await workspace.memberships.list()
     const accountOf = (memberId: string) =>
       members.find((member) => member.memberId === memberId)?.account?.id as string
-    const pairing = await workspace.core.codes.issue({
+    const pairing = await workspace.core.codes.forWorkspace(workspace.workspaceId).issue({
       purpose: 'pair-device',
       accountId: accountOf(bob),
       createdBy: 'reset-test',
     })
-    const hostSignIn = await workspace.core.codes.issue({
+    const hostSignIn = await workspace.core.codes.forWorkspace(workspace.workspaceId).issue({
       purpose: 'host-sign-in',
       accountId: accountOf(bob),
       createdBy: 'reset-test',
     })
-    const alicesReset = await workspace.core.codes.issue({
+    const alicesReset = await workspace.core.codes.forWorkspace(workspace.workspaceId).issue({
       purpose: 'password-reset',
       accountId: accountOf(alice),
       createdBy: 'reset-test',
     })
-    const reset = await workspace.core.codes.issue({
+    const reset = await workspace.core.codes.forWorkspace(workspace.workspaceId).issue({
       purpose: 'password-reset',
       accountId: accountOf(bob),
       createdBy: 'reset-test',
     })
     expect(
-      await workspace.core.codes.redeemPasswordReset({ code: reset.code, password: 'recovered' }),
+      await workspace.core.codes
+        .forWorkspace(workspace.workspaceId)
+        .redeemPasswordReset({ code: reset.code, password: 'recovered' }),
     ).toBeDefined()
     const afterReset = {
-      pairing: await workspace.core.codes.status(pairing.id, accountOf(bob)),
-      hostSignIn: await workspace.core.codes.redeem(
-        { code: hostSignIn.code, purpose: 'host-sign-in' },
-        { kind: 'browser' },
-        'cookie',
-        { scheme: 'https', sameMachine: true, clientAddress: '127.0.0.1' },
-      ),
+      pairing: await workspace.core.codes
+        .forWorkspace(workspace.workspaceId)
+        .status(pairing.id, accountOf(bob)),
+      hostSignIn: await workspace.core.codes
+        .forWorkspace(workspace.workspaceId)
+        .redeem({ code: hostSignIn.code, purpose: 'host-sign-in' }, { kind: 'browser' }, 'cookie', {
+          scheme: 'https',
+          sameMachine: true,
+          clientAddress: '127.0.0.1',
+        }),
     }
     expect(afterReset).toEqual({ pairing: { state: 'expired' }, hostSignIn: undefined })
-    expect(await workspace.core.codes.inspectPasswordReset(alicesReset.code)).toMatchObject({
+    expect(
+      await workspace.core.codes
+        .forWorkspace(workspace.workspaceId)
+        .inspectPasswordReset(alicesReset.code),
+    ).toMatchObject({
       accountId: accountOf(alice),
     })
   })

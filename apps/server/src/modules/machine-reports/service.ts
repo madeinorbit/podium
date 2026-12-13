@@ -24,6 +24,15 @@
  *   reports after it are not held up. If parking fails too, the batch stops there: "saved
  *   through" stays at the last saved report and the daemon sends the rest again.
  *   {@link MachineReportService.reapplyParked} applies the parked reports of one kind again.
+ * - MARKS AND RUNS (POD-8012). A report marked `removed` is checked against the kind's removal
+ *   shape (a kind without one refuses it `invalid`) and goes to the kind's `remove`; a
+ *   `restated` mark (value kinds, no body) goes to the kind's `restated`, or is ignored when it
+ *   has none. A kind with `applyMany` gets each longest run of consecutive value reports of it in
+ *   the batch at once; a removal or a mark ends a run. Every unit (one report, a run, a removal, a
+ *   mark) is applied in number order and gets the machine's epoch in its context. When the batch
+ *   transaction fails, each unit gets its own transaction, and a failing run is parked whole. A
+ *   parked removal or mark keeps its mark in the parked body (`{"$mark": …}`); a parked mark is
+ *   applied again only in the epoch it was made in.
  * - THE SESSIONS of a batch are made resident and their write turns held around its
  *   transaction (`SessionMachineReports.hold`), so a session write queued elsewhere cannot wait
  *   for the batch while the batch waits for it.
@@ -34,7 +43,7 @@
  * them; {@link MachineReportService.logCounters} writes them as one log line.
  */
 import { createLogger, describeError } from '@podium/logger'
-import type { MachineId, SessionId } from '@podium/model'
+import type { MachineId, SessionId, SessionStatus } from '@podium/model'
 import {
   type ControlMessage,
   jsonByteLength,
@@ -84,6 +93,15 @@ export interface MachineReportSessions {
   freshen(sessionIds: readonly SessionId[]): void
 }
 
+/**
+ * The most report frames (handshakes and batches) one machine may have waiting in its chain
+ * (POD-8714). A daemon sends its next batch only once the last is answered, so it has one batch
+ * and at most a handshake waiting; a frame past this bound is refused unread and the daemon's
+ * unanswered reports are sent again on its next link. The chain holds every waiting frame parsed,
+ * so it must not grow with what one link sends.
+ */
+export const MACHINE_REPORT_FRAMES_WAITING_MAX = 4
+
 export interface MachineReportServiceDeps<Ports> {
   readonly store: SessionStore
   readonly kinds: ReportKindRegistry<Ports>
@@ -117,18 +135,77 @@ export interface MachineReportsWaiting {
 interface Checked {
   readonly seq: number
   readonly kind: string
+  /** The value body, the removal body, or `undefined` for a restated mark. */
   readonly body: unknown
   readonly definition: ReportKindDefinition
   readonly sessionId?: SessionId
+  /** A session subject's row status, as the ownership read found it. */
+  readonly status?: SessionStatus
+  readonly mark?: 'removed' | 'restated'
 }
 
+/** A report saved through `apply`, whose `afterCommit` runs once the transaction committed. */
 interface Applied {
   readonly item: Checked
+  readonly epoch: number
   readonly result: unknown
+}
+
+/** The key a parked removal or restated mark keeps its mark under, in the parked body. */
+const PARKED_MARK = '$mark'
+
+/** A checked report as a parked body: the body itself, or the mark with it. */
+const parkedBody = (item: Checked): string =>
+  JSON.stringify(
+    item.mark === undefined
+      ? item.body
+      : item.mark === 'removed'
+        ? { [PARKED_MARK]: 'removed', body: item.body }
+        : { [PARKED_MARK]: 'restated' },
+  )
+
+/** A parked body read back: its mark, and the body to check. */
+const fromParkedBody = (text: string): { mark?: 'removed' | 'restated'; body: unknown } => {
+  const value = JSON.parse(text) as unknown
+  if (value !== null && typeof value === 'object' && !Array.isArray(value)) {
+    const record = value as { readonly [PARKED_MARK]?: unknown; readonly body?: unknown }
+    if (record[PARKED_MARK] === 'removed') return { mark: 'removed', body: record.body }
+    if (record[PARKED_MARK] === 'restated') return { mark: 'restated', body: undefined }
+  }
+  return { body: value }
+}
+
+/**
+ * The batch's reports as units applied one after another: a run of consecutive value reports of
+ * a kind with `applyMany`, or one report.
+ */
+const unitsOf = (items: readonly Checked[]): Checked[][] => {
+  const units: Checked[][] = []
+  for (const item of items) {
+    const unit = units.at(-1)
+    const head = unit?.[0]
+    if (
+      unit &&
+      head &&
+      item.mark === undefined &&
+      head.mark === undefined &&
+      head.kind === item.kind &&
+      item.definition.applyMany
+    ) {
+      unit.push(item)
+    } else {
+      units.push([item])
+    }
+  }
+  return units
 }
 
 export class MachineReportService<Ports> {
   private readonly chains = new Map<MachineId, Promise<void>>()
+  /** Each machine's report frames waiting in its chain or running. */
+  private readonly frames = new Map<MachineId, number>()
+  /** Report frames refused because their machine had too many waiting, since start. */
+  refusedOverChain = 0
   private readonly kindCounters = new Map<string, MachineReportKindCounters>()
   private readonly waiting = new Map<MachineId, MachineReportsWaiting>()
   private readonly now: () => number
@@ -143,7 +220,7 @@ export class MachineReportService<Ports> {
 
   /** The handshake. */
   onState(machineId: MachineId, message: MachineReportsStateMessage): Promise<void> {
-    return this.serial(machineId, async () => {
+    return this.daemonFrame(machineId, async () => {
       this.waiting.set(machineId, {
         waiting: message.waiting,
         ...(message.oldestWaitingMs !== undefined
@@ -187,7 +264,7 @@ export class MachineReportService<Ports> {
 
   /** A batch of reports. */
   onBatch(machineId: MachineId, message: MachineReportsMessage): Promise<void> {
-    return this.serial(machineId, async () => {
+    return this.daemonFrame(machineId, async () => {
       try {
         await this.applyBatch(machineId, message, MOVED_RETRIES)
       } catch (err) {
@@ -228,8 +305,16 @@ export class MachineReportService<Ports> {
     for (const parked of await this.store.machineReports.parkedOfKind(kind, limit)) {
       await this.serial(parked.machineId, async () => {
         let body: unknown
+        let mark: 'removed' | 'restated' | undefined
         try {
-          body = definition.kind.body.parse(JSON.parse(parked.body))
+          const read = fromParkedBody(parked.body)
+          mark = read.mark
+          if (mark === 'removed') {
+            if (!definition.kind.removal) throw new Error('the kind declares no removal')
+            body = definition.kind.removal.parse(read.body)
+          } else if (mark === undefined) {
+            body = definition.kind.body.parse(read.body)
+          }
         } catch (err) {
           log.warn('a parked report no longer parses; removed', { kind, seq: parked.seq, err })
           await this.store.transact(() =>
@@ -238,12 +323,26 @@ export class MachineReportService<Ports> {
           outcome.dropped += 1
           return
         }
+        if (mark === 'restated') {
+          // A mark speaks for its epoch only: in a later one it would drop what that wrote.
+          const heads = await this.store.machineReports.heads(parked.machineId, this.now())
+          if (heads.epoch !== parked.epoch) {
+            await this.store.transact(() =>
+              this.store.machineReports.unpark(parked.machineId, parked.epoch, parked.seq),
+            )
+            outcome.dropped += 1
+            return
+          }
+        }
         const item: Checked = {
           seq: parked.seq,
           kind,
           body,
           definition,
-          ...(definition.subject === 'session' ? { sessionId: subjectSessionId(body) } : {}),
+          ...(mark !== undefined ? { mark } : {}),
+          ...(definition.subject === 'session' && mark !== 'restated'
+            ? { sessionId: subjectSessionId(body) }
+            : {}),
         }
         if (item.sessionId !== undefined) {
           const owned = await this.deps.sessions.owned(parked.machineId, [item.sessionId])
@@ -262,9 +361,9 @@ export class MachineReportService<Ports> {
           async () => {
             try {
               return await this.store.transact(async () => {
-                const result = await this.applyOne(parked.machineId, item)
+                const applied = await this.applyUnit(parked.machineId, parked.epoch, [item])
                 await this.store.machineReports.unpark(parked.machineId, parked.epoch, parked.seq)
-                return { item, result } as Applied
+                return applied
               })
             } catch (err) {
               this.deps.sessions.freshen(ids)
@@ -281,7 +380,7 @@ export class MachineReportService<Ports> {
           async (applied) => {
             if (!applied) return
             outcome.applied += 1
-            await this.runAfterCommit(parked.machineId, [applied])
+            await this.runAfterCommit(parked.machineId, applied)
           },
         )
       })
@@ -354,11 +453,32 @@ export class MachineReportService<Ports> {
         refuse(item.seq, item.kind, 'unknown-kind')
         continue
       }
+      if (item.restated) {
+        // A mark of a value kind, with no body and nothing else.
+        if (definition.kind.form !== 'value' || item.removed || item.body !== undefined) {
+          refuse(item.seq, item.kind, 'invalid')
+          continue
+        }
+        accepted.push({
+          seq: item.seq,
+          kind: item.kind,
+          body: undefined,
+          definition,
+          mark: 'restated',
+        })
+        continue
+      }
+      // A removal of a kind that declares none is refused: nothing could remove the key.
+      const shape = item.removed ? definition.kind.removal : definition.kind.body
+      if (!shape) {
+        refuse(item.seq, item.kind, 'invalid')
+        continue
+      }
       if (bytes > definition.kind.maxBytes) {
         refuse(item.seq, item.kind, 'too-large')
         continue
       }
-      const parsed = definition.kind.body.safeParse(item.body)
+      const parsed = shape.safeParse(item.body)
       if (!parsed.success) {
         refuse(item.seq, item.kind, 'invalid')
         continue
@@ -377,6 +497,7 @@ export class MachineReportService<Ports> {
         body: parsed.data,
         definition,
         ...(sessionId !== undefined ? { sessionId } : {}),
+        ...(item.removed ? { mark: 'removed' as const } : {}),
       })
     }
     // OWNERSHIP, before any apply: one read for every session the batch names.
@@ -384,11 +505,16 @@ export class MachineReportService<Ports> {
     const owned = named.length > 0 ? await this.deps.sessions.owned(machineId, named) : new Map()
     const toApply: Checked[] = []
     for (const item of accepted) {
-      if (item.sessionId !== undefined && !owned.has(item.sessionId)) {
+      if (item.sessionId === undefined) {
+        toApply.push(item)
+        continue
+      }
+      const row = owned.get(item.sessionId)
+      if (!row) {
         refuse(item.seq, item.kind, 'not-yours')
         continue
       }
-      toApply.push(item)
+      toApply.push({ ...item, status: row.status })
     }
     const write = [...new Set(toApply.flatMap((item) => item.sessionId ?? []))]
     const load = write.filter((sessionId) => {
@@ -475,14 +601,19 @@ export class MachineReportService<Ports> {
       )
         throw new Moved()
     }
+    const units = unitsOf(items)
     try {
       const applied = await this.store.transact(async () => {
         await move(heads.savedThrough, last)
         const out: Applied[] = []
-        for (const item of items) out.push({ item, result: await this.applyOne(machineId, item) })
+        for (const [index, unit] of units.entries()) {
+          // The reports applied after this unit in this transaction (POD-8015).
+          const later = units.slice(index + 1).flat()
+          out.push(...(await this.applyUnit(machineId, epoch, unit, later)))
+        }
         return out
       })
-      for (const { item } of applied) this.count(item.kind).applied += 1
+      for (const item of items) this.count(item.kind).applied += 1
       return { applied, through: last }
     } catch (err) {
       if (err instanceof Moved) throw err
@@ -496,55 +627,64 @@ export class MachineReportService<Ports> {
     this.deps.sessions.freshen([...new Set(items.flatMap((item) => item.sessionId ?? []))])
     const applied: Applied[] = []
     let through = heads.savedThrough
-    for (const item of items) {
+    for (const unit of units) {
+      const head = unit[0]
+      const end = unit.at(-1)?.seq
+      if (!head || end === undefined) continue
       try {
-        const result = await this.store.transact(async () => {
-          await move(through, item.seq)
-          return await this.applyOne(machineId, item)
+        const out = await this.store.transact(async () => {
+          await move(through, end)
+          return await this.applyUnit(machineId, epoch, unit)
         })
-        applied.push({ item, result })
-        this.count(item.kind).applied += 1
-        through = item.seq
+        applied.push(...out)
+        for (const item of unit) this.count(item.kind).applied += 1
+        through = end
       } catch (err) {
         if (err instanceof Moved) {
-          if (applied.length === 0) throw err
+          if (through === heads.savedThrough) throw err
           return { applied, through }
         }
-        if (item.sessionId !== undefined) this.deps.sessions.freshen([item.sessionId])
+        const sessionIds = [...new Set(unit.flatMap((item) => item.sessionId ?? []))]
+        if (sessionIds.length > 0) this.deps.sessions.freshen(sessionIds)
         const error = describeError(err)
         try {
+          // The whole unit is parked: a run given to applyMany fails as one.
           await this.store.transact(async () => {
-            await move(through, item.seq)
-            await this.store.machineReports.park(
-              {
-                machineId,
-                epoch,
-                seq: item.seq,
-                kind: item.kind,
-                body: JSON.stringify(item.body),
-                error: typeof error === 'string' ? error : JSON.stringify(error),
-              },
-              this.now(),
-            )
+            await move(through, end)
+            for (const item of unit) {
+              await this.store.machineReports.park(
+                {
+                  machineId,
+                  epoch,
+                  seq: item.seq,
+                  kind: item.kind,
+                  body: parkedBody(item),
+                  error: typeof error === 'string' ? error : JSON.stringify(error),
+                },
+                this.now(),
+              )
+            }
           })
         } catch (parkErr) {
           // Nothing past the last saved report is confirmed: the daemon sends the rest again.
           log.error('a machine report could not be parked; the batch stops', {
             machineId,
-            seq: item.seq,
-            kind: item.kind,
+            seq: head.seq,
+            kind: head.kind,
             err: describeError(parkErr),
           })
           return { applied, through }
         }
-        this.count(item.kind).parked += 1
+        for (const item of unit) this.count(item.kind).parked += 1
         log.error('a machine report is parked', {
           machineId,
-          seq: item.seq,
-          kind: item.kind,
+          seq: head.seq,
+          ...(unit.length > 1 ? { through: end } : {}),
+          kind: head.kind,
+          ...(head.mark !== undefined ? { mark: head.mark } : {}),
           err: error,
         })
-        through = item.seq
+        through = end
       }
     }
     // Refused reports after the last applied one are saved too.
@@ -562,16 +702,58 @@ export class MachineReportService<Ports> {
     return { applied, through }
   }
 
-  private async applyOne(machineId: MachineId, item: Checked): Promise<unknown> {
-    return await item.definition.apply(item.body as never, this.context(machineId, item.seq))
+  /**
+   * Apply one unit in the caller's transaction: a restated mark, a removal, a run for
+   * `applyMany`, or one report for `apply`. Returns what `afterCommit` gets. `later`: the
+   * reports applied after it in the same transaction.
+   */
+  private async applyUnit(
+    machineId: MachineId,
+    epoch: number,
+    unit: readonly Checked[],
+    later: readonly Checked[] = [],
+  ): Promise<Applied[]> {
+    const head = unit[0]
+    const end = unit.at(-1)
+    if (!head || !end) return []
+    const { definition } = head
+    const ctx = this.context(
+      machineId,
+      end.seq,
+      epoch,
+      later,
+      unit.length === 1 ? head.status : undefined,
+    )
+    if (head.mark === 'restated') {
+      await definition.restated?.(ctx)
+      return []
+    }
+    if (head.mark === 'removed') {
+      if (!definition.remove) throw new Error(`the report kind '${head.kind}' has no remove`)
+      await definition.remove(head.body as never, ctx)
+      return []
+    }
+    if (definition.applyMany) {
+      await definition.applyMany(
+        unit.map((item) => item.body as never),
+        ctx,
+      )
+      return []
+    }
+    if (!definition.apply) throw new Error(`the report kind '${head.kind}' has no apply`)
+    return [{ item: head, epoch, result: await definition.apply(head.body as never, ctx) }]
   }
 
   private async runAfterCommit(machineId: MachineId, applied: readonly Applied[]): Promise<void> {
-    for (const { item, result } of applied) {
+    for (const { item, epoch, result } of applied) {
       const step = item.definition.afterCommit
       if (!step) continue
       try {
-        await step(result, item.body as never, this.context(machineId, item.seq))
+        await step(
+          result,
+          item.body as never,
+          this.context(machineId, item.seq, epoch, [], item.status),
+        )
       } catch (err) {
         // The report is saved; what follows from it is not repeated.
         log.error('a machine report step after commit failed', {
@@ -584,8 +766,22 @@ export class MachineReportService<Ports> {
     }
   }
 
-  private context(machineId: MachineId, seq: number): MachineReportApplyContext<Ports> {
-    return { machineId, seq, now: this.now(), ports: this.deps.ports }
+  private context(
+    machineId: MachineId,
+    seq: number,
+    epoch: number,
+    later: readonly Checked[] = [],
+    status?: SessionStatus,
+  ): MachineReportApplyContext<Ports> {
+    return {
+      machineId,
+      seq,
+      epoch,
+      now: this.now(),
+      ports: this.deps.ports,
+      later: later.map((item) => ({ kind: item.kind, body: item.body })),
+      ...(status !== undefined ? { sessionStatus: status } : {}),
+    }
   }
 
   private resume(machineId: MachineId, heads: MachineReportHeads): void {
@@ -604,6 +800,27 @@ export class MachineReportService<Ports> {
       this.kindCounters.set(kind, found)
     }
     return found
+  }
+
+  /** A frame from the machine's daemon, in its chain while the chain has room. */
+  private daemonFrame(machineId: MachineId, fn: () => Promise<void>): Promise<void> {
+    const waiting = this.frames.get(machineId) ?? 0
+    if (waiting >= MACHINE_REPORT_FRAMES_WAITING_MAX) {
+      this.refusedOverChain += 1
+      if (this.refusedOverChain === 1 || this.refusedOverChain % 1000 === 0)
+        log.warn('refused a machine report frame: its machine has too many waiting', {
+          machineId,
+          waiting,
+          refused: this.refusedOverChain,
+        })
+      return Promise.resolve()
+    }
+    this.frames.set(machineId, waiting + 1)
+    return this.serial(machineId, fn).finally(() => {
+      const left = (this.frames.get(machineId) ?? 1) - 1
+      if (left > 0) this.frames.set(machineId, left)
+      else this.frames.delete(machineId)
+    })
   }
 
   /** One machine's frames in arrival order. */

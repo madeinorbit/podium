@@ -24,6 +24,8 @@
 import { openDatabase, type SqlDatabase, type SqlParam } from '@podium/runtime/sqlite'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { TABLE_MANIFEST } from '../store/workspace-manifest'
+import removedChatStorage from './drizzle/20261210081013_remove-chat-bridge/upgrade-fixture.json'
+import removedDeliveryStorage from './drizzle/20261210094252_remove-shipper/upgrade-fixture.json'
 import { DRIZZLE_MIGRATIONS } from './drizzle-manifest.generated'
 import { runDrizzleMigrations } from './index'
 
@@ -53,6 +55,8 @@ const CREATED_AFTER_M1 = new Set([
   'machine_command_heads',
   'machine_commands',
   'machine_nudges',
+  // Created already keyed by workspace: the files of machine commands (POD-8060).
+  'machine_command_files',
   // Created already keyed by workspace: the machine reports' numbers and parked reports
   // (POD-7725).
   'machine_report_heads',
@@ -69,11 +73,24 @@ const CREATED_AFTER_M1 = new Set([
   // Created already keyed by workspace: message side-effect and hop counters (POD-7911).
   'message_spawn_budgets',
   'session_message_hops',
-  // Created already keyed by workspace: durable Telegram polling (POD-7296).
-  'telegram_inbox',
-  'telegram_poll_state',
-  'telegram_replies',
-  'telegram_setups',
+  // Historical tables created already keyed by workspace and removed later.
+  ...removedChatStorage.lateTables,
+  // Created already keyed by workspace: machine pairing codes (POD-7998).
+  'machine_pairing_codes',
+  // Created already keyed by workspace: ChatGPT sign-in attempts (POD-7999).
+  'chatgpt_sign_in_attempts',
+  // Created already keyed by workspace: sign-in attempts on a machine (POD-8117).
+  'credential_sign_in_attempts',
+  'native_login_attempts',
+  // Created already keyed by workspace: the saved terminal activity (POD-8050).
+  'session_activity',
+  // Created already keyed by workspace: which server process holds a machine's link
+  // (POD-8030), each machine's newest quota report and each session's last context reading.
+  'machine_links',
+  'machine_quota_readings',
+  'session_context_use',
+  // Created already keyed by workspace: moves of a session to another machine (POD-8072).
+  'machine_moves',
 ])
 
 /** The workspace tables the migration chain creates before M1 (planned and runtime ones excluded). */
@@ -85,6 +102,8 @@ const WORKSPACE_TABLES = Object.entries(TABLE_MANIFEST)
 
 /** Workspace tables M1 gave the column that a later migration dropped (POD-7757). */
 const DROPPED_AFTER_M1 = [
+  ...removedChatStorage.earlyTables,
+  ...Object.keys(removedDeliveryStorage.tables),
   'session_terminal_candidates',
   'superagent_threads',
   'superagent_messages',
@@ -92,13 +111,12 @@ const DROPPED_AFTER_M1 = [
   'superagent_queued_inputs',
   'messaging_issue_topics',
   'user_read_position',
+  // Dropped with the epic integration (POD-8264).
+  'root_integration_receipts',
 ]
 
 /** The sync tables whose `tenant_id` M1 renames; every other workspace table gains the column. */
 const RENAMED = ['changes', 'sync_feed', 'sync_kind']
-
-/** Their shipping triggers refuse a generic row; the test states it rather than skipping silently. */
-const UNSEEDABLE = ['ship_orders', 'ship_train_active_claims']
 
 type Row = Record<string, unknown>
 
@@ -226,9 +244,12 @@ describe('workspace column migration (M1)', () => {
 
   it('upgrades a fixture with rows in nearly every workspace table', () => {
     expect(applied.map((name) => name.replace(/^\d+_/, ''))).toEqual(['workspace-column'])
-    expect(WORKSPACE_TABLES.length).toBeGreaterThan(100)
+    // A floor, not a count: tables removed since M1 and those listed in CREATED_AFTER_M1 leave 84.
+    expect(WORKSPACE_TABLES.length).toBeGreaterThan(80)
     const empty = WORKSPACE_TABLES.filter((table) => before.get(table)?.length === 0)
-    expect(empty).toEqual(UNSEEDABLE)
+    // The tables whose insert guards refused a generic row (ship_orders and its claims) left the
+    // manifest with the shipper (POD-8250): every workspace table now takes one.
+    expect(empty).toEqual([])
     for (const table of RENAMED) {
       expect(before.get(table)?.length, table).toBeGreaterThan(0)
       expect(Object.keys(before.get(table)?.[0] ?? {}), table).toContain('tenant_id')

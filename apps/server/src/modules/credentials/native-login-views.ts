@@ -4,9 +4,17 @@ import { DEFAULT_HOME_ID } from '@podium/protocol'
 import { homeHarnessFor } from './home-removers'
 import type { NativeLoginState } from './native-login-actions'
 
+/** What the views read: the machine list, the latest attempt and the viewer's standing. */
+export interface NativeLoginViewState {
+  readonly store: Pick<NativeLoginState['store'], 'nativeLogins'>
+  readonly machineService: Pick<NativeLoginState['machineService'], 'listMachines'>
+  readonly nativeLogin: Pick<NativeLoginState['nativeLogin'], 'attempt'>
+  readonly machineStanding: NativeLoginState['machineStanding']
+}
+
 export async function withNativeLoginViews(
   views: CredentialView[],
-  state: NativeLoginState,
+  state: NativeLoginViewState,
   viewer: UserId,
 ): Promise<CredentialView[]> {
   const standing = await state.machineStanding()
@@ -19,6 +27,20 @@ export async function withNativeLoginViews(
     (await state.store.nativeLogins.optInsFor(viewer))
       .filter((choice) => choice.enabled)
       .map((choice) => keyOf(choice.harness, choice.fingerprint)),
+  )
+  // The viewer's latest login per harness: one read per harness the views name (POD-8117).
+  const harnesses = new Set(
+    views.flatMap((view) => {
+      const harness = homeHarnessFor(view.type)
+      return harness ? [harness] : []
+    }),
+  )
+  const attempts = new Map(
+    await Promise.all(
+      [...harnesses].map(
+        async (harness) => [harness, await state.nativeLogin.attempt(viewer, harness)] as const,
+      ),
+    ),
   )
   const kept = new Map<string, Set<string>>()
   for (const transfer of await state.store.nativeLogins.transfersFor(viewer)) {
@@ -53,15 +75,13 @@ export async function withNativeLoginViews(
     // A credential held only in a Podium-created home does not repair the machine's own login.
     if (!observed && !enabled && view.homes.some((home) => home.homeId !== DEFAULT_HOME_ID))
       return view
-    const attempt = state.nativeLogin.attempt(viewer, harness)
+    const attempt = attempts.get(harness)
     return {
       ...view,
       nativeLogin: {
         harness,
         machines: targets,
-        required:
-          targets.some((machine) => machine.state === 'out') ||
-          state.nativeLogin.isRequired(harness, new Set(targets.map((machine) => machine.id))),
+        required: targets.some((machine) => machine.state === 'out'),
         // An enabled choice can always be turned off, even after its source goes offline.
         ...(observed || enabled ? { useOnMyMachines: enabled } : {}),
         keptOn: machines

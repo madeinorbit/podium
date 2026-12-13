@@ -1,15 +1,14 @@
-import { asMachineId, asSessionId, asUserId, type UserId } from '@podium/model'
+import { asMachineId, asSessionId } from '@podium/model'
 import type {
   DesktopAction,
   DesktopActionResult,
+  DesktopActRequest,
   DesktopFramePicture,
   TopicWatchMessage,
 } from '@podium/protocol'
 import { describe, expect, it, vi } from 'vitest'
-import type { CommandPrincipal } from '../../command-principal'
-import type { RegistryModules } from '../../relay'
-import { SELF_HOSTED_WORKSPACE_ID } from '../../self-hosted-workspace'
-import { DESKTOP_COMMANDS_TRPC } from './plain-family'
+import { MachineQueryRefused } from '../machine-queries/refusal'
+import { CONTROL_MAY_HAVE_HAPPENED, type ControlOutcome } from '../machine-queries/service'
 import {
   DESKTOP_NOT_A_CONCERTMASTER,
   DESKTOP_NOT_ENABLED,
@@ -21,38 +20,60 @@ import { DESKTOP_MACHINE_OFFLINE, DESKTOP_NOT_RUNNING, DesktopTopic } from './to
 const SESSION = asSessionId('s-desk')
 const MACHINE = asMachineId('m-desk')
 const LIVE: DesktopActionResult = { ok: true, desktop: { state: 'live', display: ':90' } }
+const answered = (answer: DesktopActionResult): ControlOutcome<DesktopActionResult> => ({
+  status: 'answered',
+  answer,
+})
+const UNKNOWN: ControlOutcome<DesktopActionResult> = {
+  status: 'unknown',
+  message: CONTROL_MAY_HAVE_HAPPENED,
+}
 
 function service(
-  over: { enabled?: boolean; marked?: boolean; live?: boolean; picture?: DesktopFramePicture } = {},
+  over: {
+    enabled?: boolean
+    marked?: boolean
+    live?: boolean
+    picture?: DesktopFramePicture
+    act?: (request: DesktopActRequest) => Promise<ControlOutcome<DesktopActionResult>>
+  } = {},
 ) {
-  const run = vi.fn(async (_session: unknown, _action: DesktopAction) => LIVE)
+  const act = vi.fn(over.act ?? (async (_request: DesktopActRequest) => answered(LIVE)))
+  const picture = vi.fn(async () => over.picture)
   const svc = new DesktopService({
     enabled: () => over.enabled ?? true,
     isConcertmaster: async () => over.marked ?? true,
-    live: (sessionId) =>
-      (over.live ?? true) ? { sessionId, machineId: MACHINE, cwd: '/work' } : undefined,
-    supports: () => true,
-    run,
-    picture: () => over.picture,
+    live: async (sessionId) =>
+      (over.live ?? true)
+        ? { sessionId, machineId: MACHINE, cwd: '/work', person: 'usr_ada' }
+        : undefined,
+    act: async (machineId, request) => {
+      expect(machineId).toBe(MACHINE)
+      return await act(request)
+    },
+    picture,
   })
-  return { svc, run }
+  const actions = (): DesktopAction[] => act.mock.calls.map(([request]) => request.action)
+  return { svc, act, actions, picture }
 }
 
 const mayDrive = async () => true
 const mayNot = async () => false
 
 describe('DesktopService', () => {
-  it("routes the agent's action to its own live session's machine", async () => {
-    const { svc, run } = service()
+  it("acts on the agent's own running session's machine, with its folder and person", async () => {
+    const { svc, act } = service()
     expect(await svc.agent(SESSION, { kind: 'click', x: 1, y: 2 })).toBe(LIVE)
-    expect(run).toHaveBeenCalledWith(
-      { sessionId: SESSION, machineId: MACHINE, cwd: '/work' },
-      { kind: 'click', x: 1, y: 2 },
-    )
+    expect(act).toHaveBeenCalledWith({
+      sessionId: SESSION,
+      cwd: '/work',
+      person: 'usr_ada',
+      action: { kind: 'click', x: 1, y: 2 },
+    })
   })
 
   it('keeps take-over and input for the person, and their actions from the agent', async () => {
-    const { svc, run } = service()
+    const { svc, act } = service()
     await expect(svc.agent(SESSION, { kind: 'takeover', on: true })).rejects.toThrow(
       /for your person/,
     )
@@ -62,18 +83,18 @@ describe('DesktopService', () => {
     await expect(svc.person(SESSION, { kind: 'click', x: 1, y: 1 }, mayDrive)).rejects.toThrow(
       /for the agent/,
     )
-    expect(run).not.toHaveBeenCalled()
+    expect(act).not.toHaveBeenCalled()
     await svc.person(SESSION, { kind: 'takeover', on: true }, mayDrive)
-    expect(run).toHaveBeenCalledTimes(1)
+    expect(act).toHaveBeenCalledTimes(1)
   })
 
   it("answers anyone but the session's own person as for an unknown session", async () => {
-    const { svc, run } = service()
+    const { svc, act } = service()
     await expect(svc.person(SESSION, { kind: 'start' }, mayNot)).rejects.toMatchObject({
       kind: 'not-found',
       message: 'unknown session',
     })
-    expect(run).not.toHaveBeenCalled()
+    expect(act).not.toHaveBeenCalled()
   })
 
   it('needs the feature, the mark and a running session', async () => {
@@ -88,24 +109,82 @@ describe('DesktopService', () => {
     ).rejects.toThrow(/not running/)
   })
 
-  it("serves the newest picture to the session's own person only, without asking the machine", async () => {
+  it('answers an offline machine at once, as the machine being offline (POD-8123)', async () => {
+    const { svc, act } = service({
+      act: async () => {
+        throw new MachineQueryRefused('machine-offline')
+      },
+    })
+    expect(await svc.agent(SESSION, { kind: 'click', x: 1, y: 1 })).toEqual({
+      ok: false,
+      error: "The session's machine is offline.",
+      desktop: { state: 'unavailable', reason: "The session's machine is offline." },
+    })
+    expect(act).toHaveBeenCalledTimes(1)
+  })
+
+  it('answers a click whose end nobody knows as maybe done, and asks nothing more', async () => {
+    const { svc, actions } = service({ act: async () => UNKNOWN })
+    const result = await svc.agent(SESSION, { kind: 'click', x: 1, y: 1 })
+    expect(result).toMatchObject({ ok: false, error: CONTROL_MAY_HAVE_HAPPENED })
+    expect(actions()).toEqual([{ kind: 'click', x: 1, y: 1 }])
+  })
+
+  it('follows a start whose end nobody knows with a status read, and names the real state (5a)', async () => {
+    const { svc, actions } = service({
+      act: async (request) =>
+        request.action.kind === 'start'
+          ? UNKNOWN
+          : answered({ ok: true, desktop: { state: 'live', display: ':91' } }),
+    })
+    const result = await svc.agent(SESSION, { kind: 'start' })
+    expect(actions()).toEqual([{ kind: 'start' }, { kind: 'status' }])
+    expect(result).toEqual({
+      ok: false,
+      error: 'The desktop may have started; status: live.',
+      desktop: { state: 'live', display: ':91' },
+    })
+  })
+
+  it('a stop and an open whose end nobody knows are followed by status as well', async () => {
+    for (const [action, words] of [
+      [{ kind: 'stop' }, 'The desktop may have stopped; status: stopped.'],
+      [{ kind: 'open', command: 'xterm' }, 'The app may have opened; status: stopped.'],
+    ] as const) {
+      const { svc, actions } = service({
+        act: async (request) =>
+          request.action.kind === 'status'
+            ? answered({ ok: true, desktop: { state: 'stopped' } })
+            : UNKNOWN,
+      })
+      expect((await svc.agent(SESSION, action)).error).toBe(words)
+      expect(actions()).toEqual([action, { kind: 'status' }])
+    }
+  })
+
+  it('says so when the status read after an unknown start is unknown too', async () => {
+    const { svc, actions } = service({ act: async () => UNKNOWN })
+    const result = await svc.person(SESSION, { kind: 'start' }, mayDrive)
+    expect(result.error).toBe('The desktop may have started; its status could not be read either.')
+    expect(actions()).toHaveLength(2)
+  })
+
+  it("serves the link holder's newest picture to the session's own person only", async () => {
     const picture: DesktopFramePicture = { seq: 3, width: 2, height: 2, png: 'iVBOR' }
-    const { svc, run } = service({ picture })
+    const { svc, act } = service({ picture })
     expect(await svc.frame(SESSION, mayDrive)).toEqual(picture)
     await expect(svc.frame(SESSION, mayNot)).rejects.toMatchObject({ kind: 'not-found' })
     await expect(service({ enabled: false, picture }).svc.frame(SESSION, mayDrive)).rejects.toThrow(
       DESKTOP_NOT_ENABLED,
     )
     expect(await service().svc.frame(SESSION, mayDrive)).toBeUndefined()
-    expect(run).not.toHaveBeenCalled()
+    expect(act).not.toHaveBeenCalled()
   })
 
   it('stops the desktop when the mark is cleared, without asking for the mark', async () => {
-    const { svc, run } = service({ marked: false })
+    const { svc, actions } = service({ marked: false })
     await svc.markCleared(SESSION)
-    expect(run).toHaveBeenCalledWith(expect.objectContaining({ sessionId: SESSION }), {
-      kind: 'stop',
-    })
+    expect(actions()).toEqual([{ kind: 'stop' }])
   })
 })
 
@@ -116,7 +195,6 @@ describe('DesktopTopic', () => {
     const t = new DesktopTopic({
       machineOf: () => ((over.machine ?? true) ? MACHINE : undefined),
       online: () => over.online ?? true,
-      supports: () => true,
       send: (_machine, frame) => sent.push(frame),
       publish: (_id, value) => published.push(value),
     })
@@ -178,89 +256,7 @@ describe('DesktopTopic', () => {
   })
 })
 
-describe('the Browser row: a person’s own sign-ins on a machine (POD-7732)', () => {
-  const OWNER = asUserId('owner-1')
-  const COLLEAGUE = asUserId('colleague-1')
-  const ADMIN = asUserId('admin-1')
-  const user = (id: UserId, role: 'admin' | 'worker' = 'worker'): CommandPrincipal => ({
-    kind: 'user',
-    workspaceId: SELF_HOSTED_WORKSPACE_ID,
-    user: id,
-    capability: {
-      workspaceId: SELF_HOSTED_WORKSPACE_ID,
-      role,
-      scope: { kind: 'all' },
-      actorUser: id,
-      onBehalfOf: id,
-    },
-  })
-  const ownersAgent: CommandPrincipal = {
-    kind: 'agent',
-    workspaceId: SELF_HOSTED_WORKSPACE_ID,
-    agentSessionId: SESSION,
-    onBehalfOf: OWNER,
-    capability: {
-      workspaceId: SELF_HOSTED_WORKSPACE_ID,
-      role: 'worker',
-      scope: { kind: 'none' },
-      actorSessionId: SESSION,
-    },
-    chain: [],
-  }
-
-  function family() {
-    const home = vi.fn(
-      async (_machine: unknown, _person: string, op: 'summary' | 'clear') =>
-        ({ state: 'ready', signedInSites: op === 'clear' ? 0 : 4 }) as const,
-    )
-    const desktop = new DesktopService({
-      enabled: () => true,
-      isConcertmaster: async () => true,
-      live: () => undefined,
-      supports: () => true,
-      run: async () => LIVE,
-      picture: () => undefined,
-      home,
-    })
-    // The owner's machine: custody and `use` are theirs alone.
-    const machines = {
-      ownershipRows: () => [{ id: MACHINE, daemonAssigned: true, daemonAvailable: true }],
-      grantsForMachine: () => [
-        { grantee: OWNER, verb: 'use' },
-        { grantee: OWNER, verb: 'manage', custody: true },
-      ],
-    }
-    const call = async (principal: CommandPrincipal, op: 'browser' | 'clearBrowser') =>
-      await DESKTOP_COMMANDS_TRPC[op].handler(
-        { modules: { desktop, machines } as unknown as RegistryModules, principal },
-        { machineId: MACHINE },
-      )
-    return { call, home }
-  }
-
-  it('answers the person with their own count, and clears only their own home', async () => {
-    const { call, home } = family()
-    expect(await call(user(OWNER), 'browser')).toEqual({ state: 'ready', signedInSites: 4 })
-    expect(await call(user(OWNER), 'clearBrowser')).toEqual({ state: 'ready', signedInSites: 0 })
-    expect(home.mock.calls).toEqual([
-      [MACHINE, desktopPersonKey(OWNER), 'summary'],
-      [MACHINE, desktopPersonKey(OWNER), 'clear'],
-    ])
-  })
-
-  it('answers another member, an admin and an agent as for an unknown machine', async () => {
-    const { call, home } = family()
-    for (const principal of [user(COLLEAGUE), user(ADMIN, 'admin'), ownersAgent]) {
-      for (const op of ['browser', 'clearBrowser'] as const) {
-        await expect(call(principal, op)).rejects.toMatchObject({
-          code: 'NOT_FOUND',
-          message: `unknown machine '${MACHINE}'`,
-        })
-      }
-    }
-    expect(home).not.toHaveBeenCalled()
-  })
-
+describe('the desktop home key (POD-7732)', () => {
   it('keys a member id that is no safe folder name by its digest', () => {
     expect(desktopPersonKey('usr_ok-1')).toBe('usr_ok-1')
     expect(desktopPersonKey('a/../b')).toMatch(/^m-[0-9a-f]{40}$/)

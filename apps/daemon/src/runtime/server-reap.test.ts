@@ -24,9 +24,9 @@ import { describe, expect, it, vi } from 'vitest'
 import { memoryAgentStateOwner } from '../agent-state/testing'
 import { memoryMarkers, SessionAccessStore } from '../control/access'
 import type { DaemonContext } from '../control/context'
-import { sessionHandlers, stopSessionProcess } from '../control/session'
+import { retireDeletedSession, sessionHandlers, stopSessionProcess } from '../control/session'
 import { testSessions } from '../session/testing.js'
-import { runtimeHandlers } from './handlers'
+import { endSessionProcess } from '../hibernation/end-process'
 import { beginServerDriverReap, type ServerReapIo } from './server-reap'
 import {
   SERVER_GRACEFUL_EXIT_MS,
@@ -976,19 +976,17 @@ describe('the choke point: every teardown frame lands in stopSessionProcess', ()
     expect(calls).toEqual(['kill'])
   })
 
-  it('the RETIRE FRAME carries retire through the handler — a delete must never soften to a park', async () => {
+  it('a deleted session’s retirement (session.remove with retire) carries retire through — a delete must never soften to a park', async () => {
     const { handle, calls } = fakeHandle({})
     const { ctx, sent } = wiringCtx(handle, {
       transition: async () => ({ status: 'applied' }),
     })
 
-    sessionHandlers.sessionBindingRetire(ctx, {
-      type: 'sessionBindingRetire',
+    await retireDeletedSession(ctx, {
       sessionId: SESSION,
-      transitionId: `retire:${SESSION}`,
       retiredAt: '2026-08-17T00:00:00.000Z',
-    } as never)
-    await vi.waitFor(() => expect(killResult(sent)).toBeDefined())
+    })
+    expect(killResult(sent)).toBeDefined()
 
     expect(calls).toEqual(['kill'])
   })
@@ -1001,13 +999,11 @@ describe('the choke point: every teardown frame lands in stopSessionProcess', ()
       },
     })
 
-    sessionHandlers.sessionBindingRetire(ctx, {
-      type: 'sessionBindingRetire',
+    await retireDeletedSession(ctx, {
       sessionId: SESSION,
-      transitionId: `retire:${SESSION}`,
       retiredAt: '2026-08-17T00:00:00.000Z',
-    } as never)
-    await vi.waitFor(() => expect(killResult(sent)).toBeDefined())
+    })
+    expect(killResult(sent)).toBeDefined()
 
     expect(calls).toEqual(['kill'])
   })
@@ -1073,33 +1069,24 @@ describe('retirement evidence', () => {
     expect(io.systemctl.length).toBeGreaterThan(0)
   })
 
-  it('does not acknowledge a terminal lifecycle until the host finishes', async () => {
+  it('does not confirm a terminal end until the host finishes', async () => {
     let finish!: () => void
     const stop = new Promise<void>((resolve) => {
       finish = resolve
     })
-    const sent: DaemonMessage[] = []
     const ctx = {
       agentRuntime: { handleFor: () => ({ binding: { family: 'terminal' }, stop: () => stop }) },
-      send: (message: DaemonMessage) => {
-        sent.push(message)
-      },
       access: new SessionAccessStore({ markers: memoryMarkers() }),
     } as unknown as DaemonContext
-    runtimeHandlers.runtimeLifecycleRequest(ctx, {
-      type: 'runtimeLifecycleRequest',
-      requestId: 'stop',
-      sessionId: SESSION,
-      verb: 'stop',
+    let ended: boolean | undefined
+    const ending = endSessionProcess(ctx, SESSION).then((value) => {
+      ended = value
     })
     await Promise.resolve()
-    expect(sent).toEqual([])
+    expect(ended).toBeUndefined()
     finish()
-    await vi.waitFor(() =>
-      expect(sent).toContainEqual(
-        expect.objectContaining({ result: { ok: true, retirement: 'confirmed' } }),
-      ),
-    )
+    await ending
+    expect(ended).toBe(true)
   })
 
   it('a durable reap that throws reports unconfirmed rather than guessing', async () => {
@@ -1162,10 +1149,10 @@ describe('retirement evidence', () => {
   })
 })
 
-it('lifecycle stop reaps a journal after registry loss without adopting a new process', async () => {
+it('a process end reaps a journal after registry loss without adopting a new process', async () => {
   const state: FakeProcessState = { alive: true, diesOn: 'SIGTERM' }
   const io = fakeIo(state, { cgroup: true })
-  const { ctx, sent } = fakeCtx('codexRuntime', {
+  const { ctx } = fakeCtx('codexRuntime', {
     journalEntry: { process: { key: 'orphan', pid: 42, scopeUnit: 'orphan.scope' } },
   })
   const adopt = vi.fn()
@@ -1185,20 +1172,7 @@ it('lifecycle stop reaps a journal after registry loss without adopting a new pr
       adoptFromJournal: adopt,
     },
   })
-  runtimeHandlers.runtimeLifecycleRequest(ctx, {
-    type: 'runtimeLifecycleRequest',
-    requestId: 'orphan-stop',
-    sessionId: SESSION,
-    verb: 'stop',
-  })
-  await vi.waitFor(() =>
-    expect(sent).toContainEqual(
-      expect.objectContaining({
-        type: 'runtimeLifecycleResult',
-        result: { ok: true, retirement: 'confirmed' },
-      }),
-    ),
-  )
+  await expect(endSessionProcess(ctx, SESSION)).resolves.toBe(true)
   expect(state.alive).toBe(false)
   expect(adopt).not.toHaveBeenCalled()
 })

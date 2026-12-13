@@ -59,7 +59,11 @@ describe('setup.complete stores the password it was given', () => {
     process.env.PODIUM_STATE_DIR = stateDir
     // Supervised children must enroll through their private parent channel.
     parent = installSetupEnrollmentParent(stateDir)
-    handle = await startServer({ skipSyncWorkerForTests: true, port: 0 })
+    handle = await startServer({
+      apiAndMachineInOneProcessForTests: true,
+      skipSyncWorkerForTests: true,
+      port: 0,
+    })
     trpc = createTRPCClient<AppRouter>({ links: [httpBatchLink({ url: url('/trpc') })] })
   })
 

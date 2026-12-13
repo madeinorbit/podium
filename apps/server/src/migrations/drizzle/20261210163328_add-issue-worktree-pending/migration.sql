@@ -1,0 +1,1 @@
+ALTER TABLE `issues` ADD `worktree_pending_since` text;

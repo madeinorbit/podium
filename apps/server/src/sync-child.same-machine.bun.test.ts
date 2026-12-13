@@ -5,8 +5,8 @@
  * sides of the pipe: the main process works out the connection facts, the child reads them on its
  * private socket and resolves the sign-in by them.
  *
- * Each request is asked of `/feed` (through the pipe and the child) and of `/client` (the main
- * process itself), and both answers must agree: a same-machine request with no sign-in is admitted
+ * Each request is asked of `/feed` (through the pipe and the Sync child) and of `/client` (through
+ * the pipe and the machine child, POD-8168), and both answers must agree: a same-machine request with no sign-in is admitted
  * by the rule, a remote one over plain HTTP is refused, and a remote one that forges the
  * same-machine header is refused as well.
  */
@@ -86,8 +86,10 @@ for (const engine of ['sqlite', 'pg'] as const) {
       } else delete process.env[DATABASE_URL_ENV]
       server = await startServer({
         port: 0,
-        // The production command: `scripts/cli.ts` answers PODIUM_SYNC_CHILD, self-hosted.
+        // The production commands: `scripts/cli.ts` answers PODIUM_SYNC_CHILD and
+        // PODIUM_MACHINE_CHILD, self-hosted; `/client` is the machine child's (POD-8168).
         syncChild: 'child',
+        machineChild: 'child',
         skipSyncWorkerForTests: true,
       })
       await until('the Sync child to be ready', () => server.syncChild?.status().ready === true)

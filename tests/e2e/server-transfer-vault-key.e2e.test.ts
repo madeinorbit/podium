@@ -4,11 +4,12 @@
  *
  * Two state directories with real files, two vault key files, one process: the
  * source is a real store with a credential sealed in its vault, driven by the
- * real transfer service, wire builders and adapter; the target is the real daemon
- * transfer handlers on their own state directory and key file, with the
- * production promotion of the server assignment. Only the socket between them is
- * replaced, by a broker that parses every control message the way the wire does
- * and hands it to the daemon.
+ * real transfer service and the server move's own legs and transport (POD-8122);
+ * the target is the real daemon transfer handlers on their own state directory
+ * and key file, with the production promotion of the server assignment. Two more
+ * machines answer the endpoint legs with the real daemon endpoint handlers, and
+ * each ends connected to the new server. Only the sockets are replaced, by links
+ * that parse every control message and every answer the way the wire does.
  *
  * After the move the credential opens on the target, the target's `vault_key`
  * row names its own key file, that file is 0600, and the source's key file is
@@ -31,16 +32,15 @@ import { join } from 'node:path'
 import { addSink, createLogger, type LogRecord } from '@podium/logger'
 import { asMachineId, firstAdminMemberId, primeFirstAdminMember, type UserId } from '@podium/model'
 import { wireSchemaDigest } from '@podium/protocol'
-import { ControlMessage, type DaemonMessage } from '@podium/protocol/daemon'
+import { ControlMessage, DaemonMessage } from '@podium/protocol/daemon'
 import { saveConfig } from '@podium/runtime/config'
 import { openDatabase } from '@podium/runtime/sqlite'
 import { fileKeyProvider, readWrappedDataKey } from '@podium/runtime/vault-key'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import type { DaemonContext } from '../../apps/daemon/src/control/context'
+import { serverEndpointHandlers } from '../../apps/daemon/src/control/server-endpoint'
 import { sealCredentialSecret, withSecret } from '../../apps/server/src/modules/credentials/vault'
-import type { DaemonRequestPort } from '../../apps/server/src/modules/daemon-request'
-import { DaemonRpcService } from '../../apps/server/src/modules/machines/rpc'
-import { serverTransferRpcAdapter } from '../../apps/server/src/modules/server-transfer/rpc-adapter'
+import { serverMoveLegs } from '../../apps/server/src/modules/server-transfer/legs'
 import { ServerTransferService } from '../../apps/server/src/modules/server-transfer/service'
 import { SERVER_TRANSFER_CONFIRMATION } from '../../apps/server/src/modules/server-transfer/types'
 import { SessionStore } from '../../apps/server/src/store'
@@ -49,6 +49,9 @@ import { promoteMachineAssignment } from '../../apps/server/src/transfer-machine
 
 const SOURCE = asMachineId('source-machine')
 const TARGET = asMachineId('target-machine')
+/** Two more machines of the workspace: each is told where the server went. */
+const OTHERS = [asMachineId('machine-one'), asMachineId('machine-two')]
+const PUBLIC_URL = 'https://podium.example.com'
 // Obviously fake.
 const SECRET = 'FAKE-sk-server-transfer-0001'
 
@@ -96,38 +99,124 @@ function logsHolding(key: Buffer): number {
   }).length
 }
 
-/** Hands each control message, parsed as the wire parses it, to the target daemon. */
-function inProcessBroker(
+/** One of the other machines' daemons, as far as the endpoint legs reach it. */
+interface EndpointDaemon {
+  serverUrl: string
+  quiescedTransferId: string | undefined
+  /** The URL it committed to and has not yet connected to. */
+  committedTo: string | undefined
+  /** The server its link is on: the source until it activates the committed URL. */
+  connectedTo: string
+  commits: number
+}
+
+/**
+ * The source's links to every machine: each control message, parsed as the wire parses it,
+ * goes to the target's real transfer handlers or to another machine's real endpoint handlers;
+ * each answer, parsed the same way, comes back to the legs as the gateway would route it.
+ */
+function inProcessLinks(
   handlers: typeof import('../../apps/daemon/src/server-transfer').serverTransferHandlers,
-): DaemonRequestPort {
-  let counter = 0
-  const nextRequestId = (prefix: string) => `${prefix}-${++counter}`
-  return {
-    nextRequestId,
-    settle: () => false,
-    async request(spec) {
-      const message = ControlMessage.parse(await spec.build(nextRequestId('transfer')))
-      return await new Promise((resolve) => {
-        const ctx = {
-          machineId: TARGET,
-          // The production promotion, on the installed database: it moves the
-          // server bit on a store that captures changes with no server running.
-          promoteMachineAssignment,
-          restartAfterTransfer: async (expected: unknown) => expected,
-          retireAfterTransfer: () => {},
-          send: (reply: DaemonMessage) => {
-            if (reply.type !== 'serverTransferResult') return
-            if (reply.requestId !== message.requestId) return
-            const { type: _type, requestId: _requestId, ...payload } = reply
-            resolve(payload as never)
-          },
-        } as unknown as DaemonContext
+  options: {
+    /** This machine's first commit answer is lost, and it stays on the link until released. */
+    loseCommitAnswerOf?: string
+  } = {},
+) {
+  let lostCommitAnswer = false
+  let heldActivation: (() => void) | undefined
+  const linked = new Set([TARGET, ...OTHERS])
+  const daemons = new Map<string, EndpointDaemon>(
+    OTHERS.map((id) => [
+      id,
+      {
+        serverUrl: 'wss://source.example.com',
+        quiescedTransferId: undefined,
+        committedTo: undefined,
+        connectedTo: 'source',
+        commits: 0,
+      },
+    ]),
+  )
+  const answer = (machineId: typeof TARGET, reply: DaemonMessage) => {
+    const parsed = DaemonMessage.parse(reply)
+    if (parsed.type !== 'serverTransferResult' && parsed.type !== 'serverEndpointResult') return
+    if (
+      machineId === options.loseCommitAnswerOf &&
+      parsed.type === 'serverEndpointResult' &&
+      parsed.operation === 'commit' &&
+      !lostCommitAnswer
+    ) {
+      lostCommitAnswer = true
+      return
+    }
+    queueMicrotask(() => legs.onResult(machineId, parsed))
+  }
+  const endpointContext = (machineId: typeof TARGET, daemon: EndpointDaemon) =>
+    ({
+      machineId,
+      send: (reply: DaemonMessage) => answer(machineId, reply),
+      probeServerTransferCandidate: async () => {},
+      quiesceServerEndpoint: (transferId: string) => {
+        daemon.quiescedTransferId = transferId
+      },
+      // As the daemon's connection does: never once committed.
+      resumeServerEndpoint: () => {
+        if (daemon.committedTo) return
+        daemon.quiescedTransferId = undefined
+      },
+      committedServerEndpoint: () => daemon.committedTo,
+      prepareServerEndpointCommit: async (transferId: string, publicUrl: string) => {
+        daemon.commits += 1
+        if (daemon.quiescedTransferId !== transferId)
+          throw new Error('endpoint commit does not own this daemon quiesce')
+        daemon.serverUrl = publicUrl
+        daemon.committedTo = publicUrl
+        return publicUrl
+      },
+      // The daemon closes its link to the source and connects to the committed URL.
+      activateServerEndpoint: (transferId: string) => {
+        const activate = () => {
+          if (daemon.quiescedTransferId !== transferId) return
+          linked.delete(machineId)
+          legs.linkClosed(machineId)
+          daemon.connectedTo = daemon.serverUrl
+          daemon.committedTo = undefined
+        }
+        if (machineId === options.loseCommitAnswerOf && !heldActivation) heldActivation = activate
+        else activate()
+      },
+    }) as unknown as DaemonContext
+  const targetContext = {
+    machineId: TARGET,
+    // The production promotion, on the installed database: it moves the
+    // server bit on a store that captures changes with no server running.
+    promoteMachineAssignment,
+    restartAfterTransfer: async (expected: unknown) => expected,
+    retireAfterTransfer: () => {},
+    send: (reply: DaemonMessage) => answer(TARGET, reply),
+  } as unknown as DaemonContext
+  const legs = serverMoveLegs({
+    send: (machineId, frame) => {
+      const message = ControlMessage.parse(frame)
+      if (machineId === TARGET) {
         const handler = handlers[message.type as keyof typeof handlers]
         if (!handler) throw new Error(`no target handler for ${message.type}`)
-        handler(ctx, message as never)
-      })
+        handler(targetContext, message as never)
+        return
+      }
+      const daemon = daemons.get(machineId)
+      const handler = serverEndpointHandlers[message.type as keyof typeof serverEndpointHandlers]
+      if (!daemon || !handler) throw new Error(`no handler on ${machineId} for ${message.type}`)
+      handler(endpointContext(machineId, daemon), message as never)
     },
-  }
+    linked: (machineId) => linked.has(machineId),
+    sourceMachineId: () => SOURCE,
+    // A lost answer is learned at the commit's limit; the test need not wait 20 s for it.
+    ...(options.loseCommitAnswerOf ? { timeoutMs: { commit: 500 } } : {}),
+  })
+  /** The held daemon closes its link to the source at last and connects to the new server. */
+  const releaseActivation = () => heldActivation?.()
+  return { legs, linked, daemons, releaseActivation }
 }
 
 /** Fresh source and target state directories and key files for one move. */
@@ -182,7 +271,7 @@ async function openSource(): Promise<{ source: SessionStore; owner: UserId }> {
 }
 
 /** Move the server from `source` to the target daemon through the real service. */
-async function moveServer(source: SessionStore) {
+async function moveServer(source: SessionStore, options: { loseCommitAnswerOf?: string } = {}) {
   const { serverTransferHandlers } = await import('../../apps/daemon/src/server-transfer')
   // A bare store is provisioned with this workspace's own feed identity.
   // Use its scoped repository, just as the running server does.
@@ -195,13 +284,10 @@ async function moveServer(source: SessionStore) {
     exists: true,
     online: true,
     capable: true,
-    hasDaemon: true,
+    linkedHere: true,
     vaultKeyHandover: true,
   })
-  const wire = new DaemonRpcService({
-    broker: inProcessBroker(serverTransferHandlers),
-    serverPlacement: { kind: 'fleet', machineId: SOURCE },
-  } as unknown as ConstructorParameters<typeof DaemonRpcService>[0])
+  const links = inProcessLinks(serverTransferHandlers, options)
   const service = new ServerTransferService({
     stateRoot: sourceRoot,
     sourceInstanceId: 'source-instance',
@@ -210,7 +296,16 @@ async function moveServer(source: SessionStore) {
     sourceApplicationVersion: 'test',
     sourceSchemaVersion: () => source.schemaVersionForTransfer(),
     sourceWireSchemaDigest: wireSchemaDigest(),
-    rpc: serverTransferRpcAdapter(wire),
+    rpc: links.legs.rpc,
+    endpointHandoff: {
+      ...links.legs.endpoints,
+      registeredMachineIds: async () => [SOURCE, TARGET, ...OTHERS],
+      linkedHereIds: () => [...links.linked],
+      probeCandidate: async () => {},
+      prepareClientRelocations: async () => {},
+      cancelClientRelocations: async () => {},
+      relocateClients: () => {},
+    },
     targetState: target,
     targetStateResolver: () => target,
     targetLinkKind: () => 'encrypted',
@@ -223,15 +318,28 @@ async function moveServer(source: SessionStore) {
     demoteSource: () => {},
     acknowledgementTimeoutMs: 5_000,
   })
-  return await service.transfer(
+  const outcome = await service.transfer(
     {
       targetMachineId: TARGET,
-      publicUrl: 'https://podium.example.com',
+      publicUrl: PUBLIC_URL,
       bindHost: '0.0.0.0',
       confirmation: SERVER_TRANSFER_CONFIRMATION,
     },
     { reauthorize: () => {} },
   )
+  return Object.assign(outcome, {
+    daemons: links.daemons,
+    service,
+    releaseActivation: links.releaseActivation,
+  })
+}
+
+/** Each other machine was committed once and now connects to the new server. */
+function expectOthersOnTheNewServer(daemons: ReadonlyMap<string, EndpointDaemon>): void {
+  expect([...daemons.keys()]).toEqual(OTHERS)
+  for (const daemon of daemons.values()) {
+    expect(daemon).toMatchObject({ serverUrl: PUBLIC_URL, connectedTo: PUBLIC_URL, commits: 1 })
+  }
 }
 
 describe('server transfer moves the vault key', () => {
@@ -264,6 +372,7 @@ describe('server transfer moves the vault key', () => {
 
     const outcome = await moveServer(source)
     expect(outcome, JSON.stringify(outcome.error)).toMatchObject({ ok: true, state: 'committed' })
+    expectOthersOnTheNewServer(outcome.daemons)
     await source.close()
 
     // Acceptance 1: the credential opens on the target, under the target's own key file.
@@ -327,6 +436,7 @@ describe('server transfer moves the vault key', () => {
 
     const outcome = await moveServer(source)
     expect(outcome, JSON.stringify(outcome.error)).toMatchObject({ ok: true, state: 'committed' })
+    expectOthersOnTheNewServer(outcome.daemons)
     await source.close()
     expect(existsSync(targetKeyPath)).toBe(false)
 
@@ -347,12 +457,42 @@ describe('server transfer moves the vault key', () => {
       expect(await sealCredentialSecret(target, credential, `${SECRET}-new`, 0)).toBe(1)
       expect(target.vault.state()).toBe('ready')
       expect(statSync(targetKeyPath).mode & 0o777).toBe(0o600)
-      expect(target.vault.status().keyId).toBe((await fileKeyProvider(targetKeyPath)).keyId)
+      expect((await target.vault.status()).keyId).toBe((await fileKeyProvider(targetKeyPath)).keyId)
       expect(await withSecret(target, credential.id, async (secret) => secret)).toBe(
         `${SECRET}-new`,
       )
     } finally {
       await target.close()
     }
+  }, 120_000)
+
+  it('a daemon that committed, lost its answer and is still on the link is not resumed: it left', async () => {
+    useFreshMachines()
+    const { source } = await openSource()
+    const [lost, other] = OTHERS
+
+    const outcome = await moveServer(source, { loseCommitAnswerOf: lost })
+    expect(outcome).toMatchObject({ ok: false, state: 'commit-uncertain' })
+    // The daemon wrote the new URL; its link to the source has not closed yet.
+    expect(outcome.daemons.get(lost)).toMatchObject({
+      serverUrl: PUBLIC_URL,
+      committedTo: PUBLIC_URL,
+      connectedTo: 'source',
+      commits: 1,
+    })
+
+    // The recovery asks it to resume. It answers "already committed" and stays committed.
+    await expect(outcome.service.recover()).resolves.toEqual({ outcome: 'resolved-committed' })
+    expect(outcome.service.status()?.record).toMatchObject({
+      endpointCommitSentMachineIds: [],
+      endpointCommittedMachineIds: [other],
+      endpointLeftMachineIds: [lost],
+    })
+    expect(outcome.daemons.get(lost)?.quiescedTransferId).toBeDefined()
+
+    outcome.releaseActivation()
+    // One commit each, never a second; both now on the new server.
+    expectOthersOnTheNewServer(outcome.daemons)
+    await source.close()
   }, 120_000)
 })

@@ -8,8 +8,9 @@
  * a repeated report, a late cancel or a second hand-over changes nothing. `after_seq IS NULL`
  * means "never handed over"; it is set once, by the hand-over.
  *
- * Nothing here is synced to devices: a feature's own record (an effect, a message) keeps what
- * the user sees and points to its command.
+ * Nothing here is synced to client apps: an effect record, or the feature's natural record
+ * (a message, a session row), keeps what the user sees. Declare the command's status as
+ * `docs/agents/command-status.md` describes.
  */
 
 import type { MachineId, UserId } from '@podium/model'
@@ -53,6 +54,7 @@ export interface MachineCommandRow {
   /** The result's JSON text, or null. */
   readonly resultJson: string | null
   readonly cancelRequested: boolean
+  readonly filesClosed: boolean
   /** Null until the command is handed over. */
   readonly afterSeq: number | null
   readonly epoch: number | null
@@ -108,6 +110,7 @@ const toRow = (r: CommandSelect): MachineCommandRow => ({
   reason: r.reason,
   resultJson: r.resultJson,
   cancelRequested: r.cancelRequested,
+  filesClosed: r.filesClosed,
   afterSeq: r.afterSeq,
   epoch: r.epoch,
   createdAt: r.createdAt,
@@ -298,7 +301,7 @@ const startReported = prepared((db, t) =>
         inArray(mc(t).state, ['waiting', 'received']),
       ),
     )
-    .returning({ id: mc(t).id })
+    .returning()
     .prepare(),
 )
 
@@ -491,14 +494,73 @@ const openOfKind = prepared((db, t) =>
     .prepare(),
 )
 
-/** A machine's handed-over commands that have not ended and whose cancel was asked for. */
+/**
+ * A machine's handed-over commands whose cancel was asked for and that the machine may still
+ * run: those that have not ended, and those a person stopped waiting for (POD-8060: ended
+ * `unknown` here, still held by the daemon until it reports).
+ */
 const cancelsOfMachine = prepared((db, t) =>
   db
     .select({ id: mc(t).id })
     .from(mc(t))
     .where(
-      inWorkspace(mc(t), machineIs(t), open(t), handedOver(t), eq(mc(t).cancelRequested, true)),
+      inWorkspace(
+        mc(t),
+        machineIs(t),
+        inArray(mc(t).state, [...OPEN_MACHINE_COMMAND_STATES, 'unknown']),
+        handedOver(t),
+        eq(mc(t).cancelRequested, true),
+      ),
     )
+    .prepare(),
+)
+
+/**
+ * Stop waiting for a handed-over command that has not ended (POD-8060): it ends `unknown` with
+ * the reason, and its cancel is asked for, so the machine still hears it.
+ */
+const abandonSent = prepared((db, t) =>
+  db
+    .update(mc(t))
+    .set({
+      state: 'unknown',
+      reason: P('reason'),
+      cancelRequested: true,
+      endedAt: P('now'),
+      updatedAt: P('now'),
+    })
+    .where(inWorkspace(mc(t), idIs(t), open(t), handedOver(t)))
+    .returning()
+    .prepare(),
+)
+
+/**
+ * The machine reported the end of a command the server had already ended (a person stopped
+ * waiting for it): its cancel need not be sent again.
+ */
+const cancelSettled = prepared((db, t) =>
+  db
+    .update(mc(t))
+    .set({ cancelRequested: false, updatedAt: P('now') })
+    .where(
+      inWorkspace(
+        mc(t),
+        idIs(t),
+        machineIs(t),
+        handedOver(t),
+        eq(mc(t).cancelRequested, true),
+        inArray(mc(t).state, [...ENDED_MACHINE_COMMAND_STATES]),
+      ),
+    )
+    .prepare(),
+)
+
+/** A body that held a person's text, emptied at the command's end (POD-8060, `scrubOnEnd`). */
+const scrubBody = prepared((db, t) =>
+  db
+    .update(mc(t))
+    .set({ bodyJson: '{}' })
+    .where(inWorkspace(mc(t), idIs(t)))
     .prepare(),
 )
 
@@ -526,6 +588,21 @@ const openAllOfKindInPartition = prepared((db, t) =>
     .prepare(),
 )
 
+/**
+ * The commands of a partition, of any kind, that wait on the server and were never handed over
+ * (POD-8066: a deleted session's commands that are cancelled before its tombstone).
+ */
+const unsentInPartition = prepared((db, t) =>
+  db
+    .select({ id: mc(t).id, kind: mc(t).kind })
+    .from(mc(t))
+    .where(
+      inWorkspace(mc(t), eq(mc(t).partitionKey, param(mc(t).partitionKey, 'partition')), unsent(t)),
+    )
+    .orderBy(mc(t).createdAt)
+    .prepare(),
+)
+
 /** The newest command of a kind in a partition, whatever its state. */
 const newestOfKindInPartition = prepared((db, t) =>
   db
@@ -534,6 +611,26 @@ const newestOfKindInPartition = prepared((db, t) =>
     .where(inWorkspace(mc(t), partitionKindIs(t)))
     .orderBy(desc(mc(t).createdAt))
     .limit(1)
+    .prepare(),
+)
+
+/**
+ * The commands of a kind in a partition whose id starts with a prefix, whatever their state
+ * (POD-8062: one queued row's `session.deliver` tries, `deliver:<row>:<n>`). Read through the
+ * partition's key; the prefix is a `LIKE` pattern with `\` escaping, compared in the column's own
+ * order on both engines.
+ */
+const ofKindInPartitionWithIdPrefix = prepared((db, t) =>
+  db
+    .select()
+    .from(mc(t))
+    .where(
+      inWorkspace(
+        mc(t),
+        partitionKindIs(t),
+        sql`${mc(t).id} LIKE ${param(mc(t).id, 'pattern')} ESCAPE '\\'`,
+      ),
+    )
     .prepare(),
 )
 
@@ -642,8 +739,14 @@ export class MachineCommandsRepository {
     return row ? toRow(row) : undefined
   }
 
-  async startReported(id: string, machineId: MachineId, now: number): Promise<boolean> {
-    return (await startReported(this.db).all({ id, machineId, now })).length > 0
+  /** The start report moved the command to `running`: its row. `undefined`: it did not. */
+  async startReported(
+    id: string,
+    machineId: MachineId,
+    now: number,
+  ): Promise<MachineCommandRow | undefined> {
+    const [row] = await startReported(this.db).all({ id, machineId, now })
+    return row ? toRow(row) : undefined
   }
 
   async endReported(
@@ -684,8 +787,9 @@ export class MachineCommandsRepository {
     return (await expireDue(this.db).all({ now, limit })).map(toRow)
   }
 
-  async purgeEnded(cutoff: number, limit: number): Promise<number> {
-    return (await purgeEnded(this.db).all({ cutoff, limit })).length
+  /** Remove at most `limit` ended commands past `cutoff`; the ids removed. */
+  async purgeEnded(cutoff: number, limit: number): Promise<string[]> {
+    return (await purgeEnded(this.db).all({ cutoff, limit })).map((row) => row.id)
   }
 
   /** The earliest `start_by` among waiting commands never handed over; `undefined`: none. */
@@ -727,6 +831,26 @@ export class MachineCommandsRepository {
     return (await cancelsOfMachine(this.db).all({ machineId })).map((row) => row.id)
   }
 
+  /** End a handed-over open command `unknown` and ask for its cancel; `undefined` when not. */
+  async abandonSent(
+    id: string,
+    reason: string,
+    now: number,
+  ): Promise<MachineCommandRow | undefined> {
+    const [row] = await abandonSent(this.db).all({ id, reason, now })
+    return row ? toRow(row) : undefined
+  }
+
+  /** The machine reported an end the server already had: stop sending its cancel. */
+  async cancelSettled(id: string, machineId: MachineId, now: number): Promise<void> {
+    await cancelSettled(this.db).run({ id, machineId, now })
+  }
+
+  /** Replace the stored body by `{}`. */
+  async scrubBody(id: string): Promise<void> {
+    await scrubBody(this.db).run({ id })
+  }
+
   /** The newest command of `kind` in `partition` that has not ended (POD-7680). */
   async openOfKindInPartition(
     partition: string,
@@ -745,6 +869,30 @@ export class MachineCommandsRepository {
       ...row,
       cancelRequested: Boolean(row.cancelRequested),
     }))
+  }
+
+  /**
+   * The commands of `kind` in `partition` whose id starts with `prefix`, whatever their state
+   * (POD-8062): the tries of one queued row.
+   */
+  async ofKindInPartitionWithIdPrefix(
+    partition: string,
+    kind: string,
+    prefix: string,
+  ): Promise<MachineCommandRow[]> {
+    const pattern = `${prefix.replace(/[\\%_]/g, (c) => `\\${c}`)}%`
+    // SQLite's LIKE folds ASCII case: the exact test is here.
+    return (await ofKindInPartitionWithIdPrefix(this.db).all({ partition, kind, pattern }))
+      .filter((row) => row.id.startsWith(prefix))
+      .map(toRow)
+  }
+
+  /**
+   * The commands of `partition` that wait on the server and were never handed over, oldest
+   * first, whatever their kind (POD-8066).
+   */
+  async unsentInPartition(partition: string): Promise<{ id: string; kind: string }[]> {
+    return await unsentInPartition(this.db).all({ partition })
   }
 
   /** The newest command of `kind` in `partition`, whatever its state (POD-7680). */

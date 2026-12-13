@@ -31,7 +31,7 @@ async function mount(
   drag: { onDragWidth?: (width: number) => void; onDragEnd?: (width: number) => void } = {},
 ) {
   const stamp = '2026-10-01T12:00:00Z'
-  const stages = options.stages ?? ['done', 'shipping', 'shipping', 'backlog', 'backlog']
+  const stages = options.stages ?? ['done', 'in_progress', 'in_progress', 'backlog', 'backlog']
   const needs = options.needs ?? true
   const issues = [
     {
@@ -132,7 +132,7 @@ describe('folded Flight Deck', () => {
     await mount(vi.fn(), {
       stages: [
         ...Array(30).fill('done'),
-        ...Array(10).fill('shipping'),
+        ...Array(10).fill('in_progress'),
         ...Array(20).fill('backlog'),
       ],
     })

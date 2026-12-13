@@ -2,6 +2,7 @@ import type { MachineFacts } from '@podium/model'
 import { CheckCircle2, ChevronDown } from 'lucide-react'
 import type { JSX } from 'react'
 import { useEffect, useRef, useState } from 'react'
+import { PlanUpgradeLink } from '@/components/PlanUpgradeLink'
 import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
 
@@ -11,6 +12,7 @@ export interface MachinePairingProps {
   publicUrl?: string | null
   loading: boolean
   error: string | null
+  upgradeUrl?: string
   podiumManaged: boolean
   recommendServer: boolean
   makeServerAfterPair: boolean
@@ -48,7 +50,7 @@ export function MachinePairing(props: MachinePairingProps): JSX.Element {
             Could not create a pairing command
           </p>
           <p className={cn('settings-prose mt-1', guidedVps && 'text-[13px] leading-[1.5]')}>
-            {props.error}
+            {props.error} <PlanUpgradeLink url={props.upgradeUrl} />
           </p>
         </div>
       )}

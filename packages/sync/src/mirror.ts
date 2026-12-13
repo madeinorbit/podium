@@ -64,7 +64,7 @@ export interface MirrorStore {
   ): boolean | Promise<boolean>
 }
 
-/** One ranged read answered by the daemon (transcriptMirrorResult, decoded). */
+/** One ranged read answered by the daemon (the `transcript.mirror-read` machine query). */
 export interface MirrorReadResult {
   data: string // base64
   fileSize: number

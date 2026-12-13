@@ -15,18 +15,10 @@
  * The same commit resolves an issue's repo only through a machine that REPORTED
  * it ("no reporting machine for repo path"), so `repos` are registered on the
  * host the way its daemon's repo scan would register them.
- *
- * Since 722704624 a park, stop, kill or handoff waits for the daemon to confirm
- * the process is retired (`runtimeLifecycleRequest` → `runtimeLifecycleResult`
- * with `retirement: 'confirmed'`). A real daemon always answers; a transport
- * that only records frames never does, and every such teardown then fails with
- * "process retirement was not confirmed". So this daemon answers the way a real
- * one does. A test ABOUT an unconfirmed retirement passes
- * `confirmRetirement: false` and answers (or does not) itself.
  */
 
 import { firstAdminMemberId, type MachineId, type SessionId, type UserId } from '@podium/model'
-import { CAP_REPO_ROOT_CHECK, CAP_SESSION_ACCESS } from '@podium/protocol'
+import { CAP_MACHINE_QUERIES_V1, CAP_REPO_ROOT_CHECK, CAP_SESSION_ACCESS } from '@podium/protocol'
 import {
   CAP_MACHINE_COMMANDS_V1,
   CAP_MACHINE_REPORTS_V1,
@@ -36,7 +28,7 @@ import {
 import { vi } from 'vitest'
 import { type DaemonLink, IN_PROCESS_DAEMON_LINK } from '../gateway/daemon-link-kind'
 import type { ControlSend, DaemonControlPeer } from '../gateway/daemon-ports'
-import type { SessionRegistry } from '../relay'
+import type { SessionRegistry } from '../live/relay'
 import type { SessionStore } from '../store'
 import { TEST_DAEMON_DATABASE_ID } from './machine-reports'
 import { runningSessionRuns } from './session-run'
@@ -55,12 +47,43 @@ export async function assignHostMachine(store: SessionStore): Promise<void> {
 }
 
 /** Attach a fake daemon for the host machine, registering the machine (and any `repos` it reports) first. */
+/** The holder of an in-process registry's link rows: a test registry has no pipe. */
+const IN_PROCESS_HOLDER = 'in-process'
+const releasesRows = new WeakSet<SessionRegistry>()
+
+/**
+ * THE `machine_links` ROW OF AN IN-PROCESS DAEMON LINK (POD-8162). A server writes the row when a
+ * daemon attaches and deletes it when the link ends (`LinkRows`), but only while its pipe
+ * listens, and a test registry has no pipe. Request code reads who is connected from that row
+ * alone, so a test that links a daemon in process writes it here, and the end of the link
+ * deletes it as the server's would.
+ */
+export async function holdInProcessLink(
+  registry: SessionRegistry,
+  machineId: MachineId,
+): Promise<void> {
+  const links = registry.sessionStore.machineLinks
+  const machines = registry.live.machines
+  if (!releasesRows.has(registry)) {
+    releasesRows.add(registry)
+    machines.onLinkEnded((id) => {
+      if (machines.linkedHere(id)) return
+      void links.release(id, IN_PROCESS_HOLDER).catch(() => undefined)
+    })
+  }
+  await links.hold(machineId, IN_PROCESS_HOLDER, IN_PROCESS_HOLDER, Date.now())
+}
+
+/** Delete the rows of every in-process link, as a clean stop of their server would. */
+export async function releaseInProcessLinks(store: SessionStore): Promise<void> {
+  await store.machineLinks.releaseAll(IN_PROCESS_HOLDER)
+}
+
 export async function attachHostDaemon(
   registry: SessionRegistry,
   transport: DaemonControlPeer = () => {},
   opts: {
     repos?: readonly string[]
-    confirmRetirement?: boolean
     /** What this daemon negotiated. Default: a daemon of this build, which
      *  takes a session's credential (`CAP_SESSION_ACCESS`), checks a root
      *  against its repository (`CAP_REPO_ROOT_CHECK`) and lists the sessions it
@@ -73,11 +96,25 @@ export async function attachHostDaemon(
      * reaching `transport` as `spawn`. `false`: the test plays each run itself.
      */
     runSessionRuns?: false
+    /**
+     * Another machine than the store's host, owned by `owner`: a hosted workspace has no host
+     * machine (POD-8103's idle measurement links one daemon to a hosted workspace).
+     */
+    machine?: { readonly id: MachineId; readonly owner: UserId }
   } = {},
 ): Promise<void> {
   const store = registry.sessionStore
-  const machineId = store.hostMachine!.id
-  await assignHostMachine(store)
+  const machineId = opts.machine?.id ?? store.hostMachine!.id
+  if (opts.machine === undefined) await assignHostMachine(store)
+  else if (!(await store.machines.getMachine(machineId)))
+    await store.machines.upsertMachine({
+      id: machineId,
+      name: 'Linked',
+      hostname: 'test',
+      tokenHash: 'test',
+      ownerUserId: opts.machine.owner,
+      assignment: { server: false, agentExecution: true },
+    })
   for (const path of opts.repos ?? []) await store.repos.addRepo(path, machineId)
   const caps = opts.caps ?? [
     CAP_SESSION_ACCESS,
@@ -85,14 +122,15 @@ export async function attachHostDaemon(
     CAP_MACHINE_SESSIONS_HELD_V1,
     CAP_MACHINE_REPORTS_V1,
     CAP_MACHINE_COMMANDS_V1,
+    CAP_MACHINE_QUERIES_V1,
   ]
   const runs = caps.includes(CAP_MACHINE_COMMANDS_V1) && opts.runSessionRuns !== false
   const running = runs ? withSessionRuns(registry, machineId, transport) : transport
-  const peer =
-    opts.confirmRetirement === false ? running : confirmingRetirement(registry, machineId, running)
+  const peer = running
   // The socket accept path records the link before the attach; so does this.
   registry.daemonLinks.connected(machineId, opts.link ?? IN_PROCESS_DAEMON_LINK, peer)
   await registry.gateway.attachDaemon(machineId, peer, caps)
+  await holdInProcessLink(registry, machineId)
   // A daemon that runs machine commands states its mark, so the server hands them over.
   if (caps.includes(CAP_MACHINE_COMMANDS_V1)) {
     await registry.gateway.routeDaemonFrame(machineId, {
@@ -143,6 +181,7 @@ export async function attachCommandDaemon(
 ): Promise<DaemonControlPeer> {
   const attached = withSessionRuns(registry, machineId, transport)
   await registry.gateway.attachDaemon(machineId, attached, [...caps, CAP_MACHINE_COMMANDS_V1])
+  await holdInProcessLink(registry, machineId as MachineId)
   // A daemon that connects again holds what it was handed before: it states that mark, so
   // nothing it already holds is handed to it twice.
   const heads = await registry.sessionStore.machineCommands.heads(
@@ -167,33 +206,6 @@ export function withSessionRuns(
   if (typeof transport === 'function') return runningSessionRuns(registry, machineId, transport)
   const send = runningSessionRuns(registry, machineId, transport.send.bind(transport))
   return { send, sendInput: (input) => transport.sendInput(input) }
-}
-
-/**
- * Wrap a fake daemon's transport so it answers `runtimeLifecycleRequest` the way
- * a real daemon does: the process is retired, confirmed. Every frame still
- * reaches `transport` first, so a test's recorded frames are unchanged.
- */
-export function confirmingRetirement(
-  registry: SessionRegistry,
-  machineId: MachineId | string,
-  transport: DaemonControlPeer,
-): DaemonControlPeer {
-  const send = typeof transport === 'function' ? transport : transport.send.bind(transport)
-  const answering: ControlSend = (message) => {
-    send(message)
-    if (message.type === 'runtimeLifecycleRequest') {
-      void registry.gateway.routeDaemonFrame(machineId, {
-        type: 'runtimeLifecycleResult',
-        requestId: message.requestId,
-        sessionId: message.sessionId,
-        result: { ok: true, retirement: 'confirmed' },
-      })
-    }
-  }
-  return typeof transport === 'function'
-    ? answering
-    : { send: answering, sendInput: (input) => transport.sendInput(input) }
 }
 
 /**

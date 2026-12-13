@@ -20,6 +20,7 @@ import {
   EffectLifecycle,
   type EffectStatus,
   type EffectTargetKind,
+  type MachineId,
   type UserId,
 } from '@podium/model'
 import type { WriteScope } from '@podium/sync'
@@ -72,11 +73,18 @@ export interface EffectRow {
   readonly decision: EffectStoredDecision | undefined
   /** Who a gated record is routed to; `undefined`: its creator (POD-6674). */
   readonly deciders: readonly UserId[] | undefined
+  /** The member who decided a gated record (POD-8076); `undefined` while undecided. */
+  readonly decidedBy: UserId | undefined
   readonly startedAt: number | undefined
   readonly finishedAt: number | undefined
   readonly createdBy: UserId | null
   /** Who acted: `session:<id>` for an agent, the user id for a person. */
   readonly actor: string | null
+  /**
+   * The machine whose command `effect:<id>` does the work (POD-8015); `undefined`: a server
+   * executor does it. The effect runner never touches a record that has one.
+   */
+  readonly machineId: MachineId | undefined
   readonly createdAt: number
   readonly updatedAt: number
   readonly revision: number
@@ -141,10 +149,12 @@ export function rowToEffect(r: EffectSelect): EffectRow {
         ? (r.decision as EffectStoredDecision)
         : undefined,
     deciders: decidersOf(r.deciders),
+    decidedBy: orUndefined(r.decidedBy),
     startedAt: orUndefined(r.startedAt),
     finishedAt: orUndefined(r.finishedAt),
     createdBy: r.createdBy,
     actor: r.actor,
+    machineId: orUndefined(r.machineId),
     createdAt: r.createdAt,
     updatedAt: r.updatedAt,
     revision: r.revision,
@@ -159,6 +169,8 @@ const idIs = (t: StoreTables) => eq(t.effects.id, param(t.effects.id, 'id'))
 const live = (t: StoreTables) => isNull(t.effects.deletedAt)
 const statusIn = (t: StoreTables, states: readonly EffectStatus[]) =>
   inArray(t.effects.status, [...states])
+/** Run by a server executor: no machine command does its work (POD-8015). */
+const serverRun = (t: StoreTables) => isNull(t.effects.machineId)
 /** Not waiting for a person (POD-6674): no gate, or one already decided. */
 const notAwaiting = (t: StoreTables) =>
   sql`(${t.effects.decision} IS NULL OR ${t.effects.decision} <> 'awaiting')`
@@ -174,13 +186,18 @@ const insertEffect = prepared((db, t) =>
         targetKind: P('targetKind'),
         targetId: P('targetId'),
         inputJson: P('inputJson'),
+        resultJson: P('resultJson'),
         status: P('status'),
+        errorCode: P('errorCode'),
+        errorMessage: P('errorMessage'),
+        finishedAt: P('finishedAt'),
         stage: P('stage'),
         decision: P('decision'),
         deciders: P('deciders'),
         deadlineAt: P('deadlineAt'),
         createdBy: P('createdBy'),
         actor: P('actor'),
+        machineId: P('machineId'),
         createdAt: P('now'),
         updatedAt: P('now'),
       })
@@ -305,9 +322,8 @@ const PHASE_STATUSES: Record<EffectPhase, readonly EffectStatus[]> = {
 /**
  * One kind's newest live record on one target in a phase. EACH PHASE SEEKS THE
  * SIDE THAT IS SMALL (POD-7031). The active records of the whole table are a
- * handful, while one target's history of a kind is not: a machine keeps tens of
- * thousands of finished scans, and the connect scan asks whether one is running
- * about once a minute. Through `idx_effects_kind_target` that question walked
+ * handful. A machine can have thousands of finished scans. Checking for an
+ * active scan through `idx_effects_kind_target` used to walk
  * every scan of the machine, each fetched with its result, to find none. So
  * `active` seeks `idx_effects_status_deadline` on its two statuses, filters the
  * few hits by kind and target and sorts them; `succeeded` stays on
@@ -430,30 +446,49 @@ const cancelPendingEffect = prepared((db, t) =>
 )
 
 /**
- * A person's decision on a gated record (POD-6674): once, against the revision
- * it was shown. `approve` leaves it `pending` for the trigger to claim; `deny`
- * ends it `cancelled` in the same write. Zero rows: decided already, ended, or
- * moved since (a stale revision).
+ * How a decision moves its record: `approve` leaves it `pending` for the trigger to claim;
+ * `approve-start` (an operation a machine command runs, POD-8076) starts it in the same write,
+ * `running` at the stage `executing`, so no effect runner claims it; `deny` ends it `cancelled`.
  */
-const decideEffect = preparedFamily((db, t, decision: EffectDecision) =>
+export type EffectDecisionMove = 'approve' | 'approve-start' | 'deny'
+
+/**
+ * A person's decision on a gated record (POD-6674): once, against the revision
+ * it was shown, with who decided (POD-8076). Zero rows: decided already, ended,
+ * or moved since (a stale revision).
+ */
+const decideEffect = preparedFamily((db, t, move: EffectDecisionMove) =>
   captureWrite(
     db
       .update(t.effects)
       .set(
-        decision === 'approve'
+        move === 'approve'
           ? {
               decision: 'approve',
+              decidedBy: P('decidedBy'),
               updatedAt: P('now'),
               revision: sql`${t.effects.revision} + 1`,
             }
-          : {
-              decision: 'deny',
-              status: 'cancelled',
-              stage: null,
-              finishedAt: P('now'),
-              updatedAt: P('now'),
-              revision: sql`${t.effects.revision} + 1`,
-            },
+          : move === 'approve-start'
+            ? {
+                decision: 'approve',
+                decidedBy: P('decidedBy'),
+                status: 'running',
+                stage: 'executing',
+                attempts: sql`${t.effects.attempts} + 1`,
+                startedAt: P('now'),
+                updatedAt: P('now'),
+                revision: sql`${t.effects.revision} + 1`,
+              }
+            : {
+                decision: 'deny',
+                decidedBy: P('decidedBy'),
+                status: 'cancelled',
+                stage: null,
+                finishedAt: P('now'),
+                updatedAt: P('now'),
+                revision: sql`${t.effects.revision} + 1`,
+              },
       )
       .where(
         inWorkspace(
@@ -591,6 +626,8 @@ const expireDueEffects = prepared((db, t) =>
                   isNotNull(t.effects.deadlineAt),
                   lte(t.effects.deadlineAt, param(t.effects.deadlineAt, 'now')),
                   live(t),
+                  // A command-backed record expires with its command (POD-8015).
+                  serverRun(t),
                 ),
               )
               // NULLS FIRST is SQLite's own order for ASC, written out for Postgres,
@@ -609,8 +646,11 @@ const effectsInStatus = preparedFamily((db, t, status: 'pending' | 'running') =>
   db
     .select(bareColumns(t.effects))
     .from(throughIndex(db, t.effects, 'idx_effects_status_deadline'))
-    // An awaiting record waits for its person, not for the sweep (POD-6674).
-    .where(inWorkspace(t.effects, eq(t.effects.status, status), live(t), notAwaiting(t)))
+    // An awaiting record waits for its person, not for the sweep (POD-6674). A
+    // command-backed record is its command's, never the sweep's (POD-8015).
+    .where(
+      inWorkspace(t.effects, eq(t.effects.status, status), live(t), notAwaiting(t), serverRun(t)),
+    )
     // The index's own order after the equality: no sort. NULLS FIRST is SQLite's
     // order for ASC (a pending record without a deadline comes first), written out
     // for Postgres, which puts them last.
@@ -728,6 +768,161 @@ const purgeTombstones = prepared((db, t) =>
   ).prepare(),
 )
 
+// COMMAND-BACKED RECORDS (POD-8015). A record with a machine is its machine command's
+// status: the command's start and end move it in the command's own transaction
+// (`modules/machine-commands/command-status.ts`), so its moves need no executor's guard.
+
+const commandRecord = (t: StoreTables) => isNotNull(t.effects.machineId)
+
+/** The command's start report: `pending` → `running`, whether or not a cancel was asked. */
+const claimCommandEffect = prepared((db, t) =>
+  captureWrite(
+    db
+      .update(t.effects)
+      .set({
+        status: 'running',
+        attempts: sql`${t.effects.attempts} + 1`,
+        startedAt: P('now'),
+        updatedAt: P('now'),
+        revision: sql`${t.effects.revision} + 1`,
+      })
+      .where(
+        inWorkspace(
+          t.effects,
+          idIs(t),
+          live(t),
+          commandRecord(t),
+          statusIn(t, EffectLifecycle.allowedFrom('running')),
+        ),
+      )
+      .returning(),
+  ).prepare(),
+)
+
+/**
+ * A running command's step (POD-8017): the record's `stage`, only on a record of that machine
+ * that runs and is at another step. Nothing changes otherwise, and no change-log row is written.
+ */
+const stageCommandEffect = prepared((db, t) =>
+  captureWrite(
+    db
+      .update(t.effects)
+      .set({
+        stage: P('stage'),
+        updatedAt: P('now'),
+        revision: sql`${t.effects.revision} + 1`,
+      })
+      .where(
+        inWorkspace(
+          t.effects,
+          idIs(t),
+          live(t),
+          eq(t.effects.machineId, param(t.effects.machineId, 'machineId')),
+          eq(t.effects.status, 'running'),
+          sql`(${t.effects.stage} IS NULL OR ${t.effects.stage} <> ${P('stage')})`,
+        ),
+      )
+      .returning(),
+  ).prepare(),
+)
+
+/**
+ * A person's cancel of a command-backed record that has not ended: flagged only. The record
+ * ends when its command does (a command never handed over ends in the same transaction).
+ */
+const flagCancelCommandEffect = prepared((db, t) =>
+  captureWrite(
+    db
+      .update(t.effects)
+      .set({ cancelRequested: true, updatedAt: P('now'), revision: sql`${t.effects.revision} + 1` })
+      .where(
+        inWorkspace(
+          t.effects,
+          idIs(t),
+          live(t),
+          commandRecord(t),
+          inArray(t.effects.status, ['pending', 'running']),
+          eq(t.effects.cancelRequested, false),
+        ),
+      )
+      .returning(),
+  ).prepare(),
+)
+
+/**
+ * SUPERSEDE: the ENDED records of one kind on one target, but `keep`, leave the feed (a
+ * kind whose new record replaces the old ones: a closed issue's worktree removal). One
+ * statement, through `idx_effects_kind_target` (named on SQLite). A kind that supersedes
+ * keeps at most a few ended records per target, so the batch is that small.
+ */
+const supersedeEndedEffects = prepared((db, t) =>
+  captureWrite(
+    db
+      .update(t.effects)
+      .set({ deletedAt: P('now'), updatedAt: P('now'), revision: sql`${t.effects.revision} + 1` })
+      .where(
+        inWorkspace(
+          t.effects,
+          inArray(
+            t.effects.id,
+            db
+              .select({ id: sql<string>`id` })
+              .from(throughIndex(db, t.effects, 'idx_effects_kind_target'))
+              .where(
+                inWorkspace(
+                  t.effects,
+                  eq(t.effects.kind, param(t.effects.kind, 'kind')),
+                  eq(t.effects.targetKind, param(t.effects.targetKind, 'targetKind')),
+                  eq(t.effects.targetId, param(t.effects.targetId, 'targetId')),
+                  statusIn(t, EffectLifecycle.terminal),
+                  live(t),
+                  sql`${t.effects.id} <> ${P('keep')}`,
+                ),
+              ),
+          ),
+        ),
+      )
+      .returning(),
+  ).prepare(),
+)
+
+/** One target's live command-backed records, newest first (`idx_effects_target`). */
+const commandEffectsOnTarget = prepared((db, t) =>
+  db
+    .select(bareColumns(t.effects))
+    .from(throughIndex(db, t.effects, 'idx_effects_target'))
+    .where(
+      inWorkspace(
+        t.effects,
+        eq(t.effects.targetKind, param(t.effects.targetKind, 'targetKind')),
+        eq(t.effects.targetId, param(t.effects.targetId, 'targetId')),
+        live(t),
+        commandRecord(t),
+      ),
+    )
+    .orderBy(desc(t.effects.createdAt))
+    .limit(P('limit'))
+    .prepare(),
+)
+
+/** One machine's live command-backed records, newest first (`idx_effects_machine`). */
+const commandEffectsOfMachine = prepared((db, t) =>
+  db
+    .select(bareColumns(t.effects))
+    .from(throughIndex(db, t.effects, 'idx_effects_machine'))
+    .where(
+      inWorkspace(
+        t.effects,
+        eq(t.effects.machineId, param(t.effects.machineId, 'machineId')),
+        commandRecord(t),
+        live(t),
+      ),
+    )
+    .orderBy(desc(t.effects.createdAt))
+    .limit(P('limit'))
+    .prepare(),
+)
+
 /** Under SQLite's bound-parameter limit, like the other batched readers. */
 const AUDIENCE_CHUNK = 500
 
@@ -745,12 +940,22 @@ export interface NewEffect {
   readonly stage?: string
   /** Who a gated record is routed to: they read it and are offered the decision. */
   readonly deciders?: readonly UserId[]
+  /** The machine whose machine command does the work (POD-8015). */
+  readonly machineId?: MachineId
+  /** What a command-backed record holds from its creation (POD-8016: a stop's retraction). */
+  readonly result?: unknown
 }
 
 export interface EffectSettlement {
   readonly error?: { readonly code: string; readonly message: string }
   readonly result?: unknown
   readonly stage?: string
+}
+
+/** A command first becomes visible when it ends in trouble (POD-8018). */
+export interface EndedCommandEffect {
+  readonly status: 'failed' | 'unknown'
+  readonly settlement: EffectSettlement
 }
 
 export class EffectsRepository {
@@ -802,6 +1007,35 @@ export class EffectsRepository {
   }
 
   async insert(_scope: WriteScope, effect: NewEffect, now: number): Promise<EffectRow> {
+    return await this.insertRow(effect, now)
+  }
+
+  /** One INSERT, already ended: no pending record or intermediate feed change. */
+  async insertEndedCommand(
+    _scope: WriteScope,
+    effect: NewEffect & { readonly machineId: MachineId },
+    end: EndedCommandEffect,
+    now: number,
+  ): Promise<EffectRow> {
+    return await this.insertRow(effect, now, end)
+  }
+
+  /** A background worker's result, saved with the job's receipt. No live
+   * executor may take this record from a pending or running sweep. */
+  async insertSucceeded(
+    _scope: WriteScope,
+    effect: NewEffect & { readonly createdBy: null; readonly result: unknown },
+    now: number,
+  ): Promise<EffectRow> {
+    return await this.insertRow(effect, now, { status: 'succeeded', settlement: {} })
+  }
+
+  private async insertRow(
+    effect: NewEffect,
+    now: number,
+    end?: EndedCommandEffect | { status: 'succeeded'; settlement: EffectSettlement },
+  ): Promise<EffectRow> {
+    const result = end?.settlement.result ?? effect.result
     const row = await this.one(
       async () =>
         await insertEffect(this.db).all({
@@ -810,13 +1044,18 @@ export class EffectsRepository {
           targetKind: effect.target.kind,
           targetId: effect.target.id,
           inputJson: JSON.stringify(effect.input ?? null),
-          status: 'pending',
-          stage: effect.stage ?? null,
+          resultJson: result === undefined ? null : JSON.stringify(result),
+          status: end?.status ?? 'pending',
+          errorCode: end?.settlement.error?.code ?? null,
+          errorMessage: end?.settlement.error?.message ?? null,
+          finishedAt: end === undefined ? null : now,
+          stage: end?.settlement.stage ?? effect.stage ?? null,
           decision: effect.gated === true ? 'awaiting' : null,
           deciders: effect.deciders === undefined ? null : JSON.stringify(effect.deciders),
           deadlineAt: effect.deadlineAt ?? null,
           createdBy: effect.createdBy,
           actor: effect.actor ?? null,
+          machineId: effect.machineId ?? null,
           now,
         }),
     )
@@ -974,18 +1213,19 @@ export class EffectsRepository {
   }
 
   /**
-   * A person's decision on a gated record, made against `revision` (POD-6674).
-   * `undefined`: not awaiting a decision any more, or moved since.
+   * A person's decision on a gated record, made against `revision` (POD-6674), by `decidedBy`
+   * (POD-8076). `undefined`: not awaiting a decision any more, or moved since.
    */
   async decide(
     _scope: WriteScope,
     id: string,
-    decision: EffectDecision,
+    move: EffectDecisionMove,
     revision: number,
     now: number,
+    decidedBy: UserId | null,
   ): Promise<EffectRow | undefined> {
     return await this.one(
-      async () => await decideEffect(this.db, decision).all({ id, revision, now }),
+      async () => await decideEffect(this.db, move).all({ id, revision, now, decidedBy }),
     )
   }
 
@@ -1009,6 +1249,83 @@ export class EffectsRepository {
       (await this.one(async () => await cancelPendingEffect(this.db).all({ id, now }))) ??
       (await this.one(async () => await flagCancelEffect(this.db).all({ id, now })))
     )
+  }
+
+  /**
+   * The start of a command-backed record's command (POD-8015): `pending` → `running`.
+   * `undefined`: it is not pending, or not command-backed.
+   */
+  async claimCommand(_scope: WriteScope, id: string, now: number): Promise<EffectRow | undefined> {
+    return await this.one(async () => await claimCommandEffect(this.db).all({ id, now }))
+  }
+
+  /**
+   * The step a running command reported (POD-8017), on its record: `undefined` when the record
+   * is not `machineId`'s, does not run, or is at that step already.
+   */
+  async stageCommand(
+    _scope: WriteScope,
+    id: string,
+    machineId: MachineId,
+    stage: string,
+    now: number,
+  ): Promise<EffectRow | undefined> {
+    return await this.one(
+      async () => await stageCommandEffect(this.db).all({ id, machineId, stage, now }),
+    )
+  }
+
+  /**
+   * A cancel of a command-backed record that has not ended (POD-8015): flagged, never ended
+   * here; its command's end ends it. `undefined`: ended, flagged already, or no such record.
+   */
+  async flagCancelCommand(
+    _scope: WriteScope,
+    id: string,
+    now: number,
+  ): Promise<EffectRow | undefined> {
+    return await this.one(async () => await flagCancelCommandEffect(this.db).all({ id, now }))
+  }
+
+  /**
+   * The ended records of `kind` on `target`, all but `keep`, leave the feed (POD-8015): a new
+   * record of a superseding kind replaces them.
+   */
+  async supersedeEnded(
+    _scope: WriteScope,
+    kind: string,
+    target: { readonly kind: EffectTargetKind; readonly id: string },
+    keep: string,
+    now: number,
+  ): Promise<EffectRow[]> {
+    return await this.write(
+      async () =>
+        await supersedeEndedEffects(this.db).all({
+          kind,
+          targetKind: target.kind,
+          targetId: target.id,
+          keep,
+          now,
+        }),
+    )
+  }
+
+  /** The live command-backed records on a target or of a machine, newest first, at most `limit`. */
+  async listCommandRecords(
+    of:
+      | { readonly target: { readonly kind: EffectTargetKind; readonly id: string } }
+      | { readonly machineId: MachineId },
+    limit: number,
+  ): Promise<EffectRow[]> {
+    const rows =
+      'machineId' in of
+        ? await commandEffectsOfMachine(this.db).all({ machineId: of.machineId, limit })
+        : await commandEffectsOnTarget(this.db).all({
+            targetKind: of.target.kind,
+            targetId: of.target.id,
+            limit,
+          })
+    return rows.map(rowToEffect)
   }
 
   /** Dismiss: off the feed. `undefined` for a record that has not ended. */

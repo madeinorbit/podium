@@ -100,20 +100,23 @@ describe('settingsLeafPaths — the instrument, probed first', () => {
 
 describe('the classification is TOTAL over the split shapes', () => {
   it('classifies every leaf of every tier, and the count is non-trivial', () => {
-    // A cardinality a broken walk cannot reach: 35 personal + 23 instance + 2 secret.
+    // A cardinality a broken walk cannot reach: 32 personal + 23 instance + 1 secret.
     // The redesign removed sidebar.groupByRepo and gitWorkflow.mergeStyle;
     // daemonLink.trustedNetworks (credential management §8) added one instance leaf,
     // credentialDefaults (§9) one personal leaf, and RoleBackend.credentialId one per
-    // role (coding, background, shipwright). Notice preferences added
+    // role (coding, background). Notice preferences added
     // three personal leaves, and managed installs (POD-7281) a fourth; provider API
     // keys now belong to managed credentials. Concertmaster activity labels
     // (POD-7528) added one personal leaf, the person's time zone (POD-7719)
     // another, the person's memory switch and budget (POD-7746) two more, and the
-    // server-health push switch (POD-7765) one more.
-    expect(SETTINGS_CLASSIFICATION.length).toBe(60)
-    expect(settingsPathsInTier('personal-preference').length).toBe(35)
+    // server-health push switch (POD-7765) one more, and the Concertmaster ask
+    // push switch (POD-8422) one more. Removing the retired
+    // notification route and token drops one personal leaf and one secret;
+    // removing the repair role drops five personal leaves.
+    expect(SETTINGS_CLASSIFICATION.length).toBe(56)
+    expect(settingsPathsInTier('personal-preference').length).toBe(32)
     expect(settingsPathsInTier('instance-preference').length).toBe(23)
-    expect(settingsPathsInTier('server-secret').length).toBe(2)
+    expect(settingsPathsInTier('server-secret').length).toBe(1)
     expect(classifySettingsPath('sidebar.groupByRepo')).toBeUndefined()
     expect(classifySettingsPath('gitWorkflow.mergeStyle')).toBeUndefined()
   })
@@ -126,8 +129,8 @@ describe('the classification is TOTAL over the split shapes', () => {
     // Named members, not just a count: a walk that produced 39 wrong paths would
     // satisfy the cardinality pin perfectly.
     expect(classifySettingsPath('sidebar.repoSort')?.tier).toBe('personal-preference')
-    expect(classifySettingsPath('notifications.telegramChatId')?.tier).toBe('personal-preference')
-    expect(classifySettingsPath('roles.shipwright.accountId')?.tier).toBe('personal-preference')
+    expect(classifySettingsPath('notifications.ntfyTopic')?.tier).toBe('personal-preference')
+    expect(classifySettingsPath('roles.coding.accountId')?.tier).toBe('personal-preference')
     expect(classifySettingsPath('gitWorkflow.defaultParentBranch')?.tier).toBe(
       'instance-preference',
     )
@@ -136,24 +139,7 @@ describe('the classification is TOTAL over the split shapes', () => {
     expect(classifySettingsPath('integrations.linearApiKey')?.tier).toBe('server-secret')
     expect(classifySettingsPath('apiKeys.anthropic')).toBeUndefined()
     expect(classifySettingsPath('notifications.notices.mention')?.tier).toBe('personal-preference')
-    expect(classifySettingsPath('notifications.telegramBotToken')?.tier).toBe('server-secret')
-  })
-
-  it('splits the ONE nested `notifications` object across two tiers', () => {
-    // Routing and per-kind notice choices are personal preferences; the bot
-    // token is a server secret even though they share a legacy object.
-    const notif = SETTINGS_CLASSIFICATION.filter((c) => c.path.startsWith('notifications.'))
-    expect(notif.map((c) => `${c.path}=${c.tier}`).sort()).toEqual([
-      'notifications.notices.credentialAttention=personal-preference',
-      'notifications.notices.credentialShared=personal-preference',
-      'notifications.notices.harnessInstalls=personal-preference',
-      'notifications.notices.mention=personal-preference',
-      'notifications.notices.serverHealth=personal-preference',
-      'notifications.ntfyTopic=personal-preference',
-      'notifications.telegramBotToken=server-secret',
-      'notifications.telegramChatId=personal-preference',
-      'notifications.web=personal-preference',
-    ])
+    expect(classifySettingsPath('integrations.linearApiKey')?.tier).toBe('server-secret')
   })
 
   it('derives the secret paths structurally AND matches the closed vocabulary', () => {

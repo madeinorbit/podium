@@ -84,14 +84,18 @@ test.skipIf(process.env.PODIUM_E2E_REAL_AGENTS !== '1')(
       return daemon
     }
     const session = () => {
-      const value = server?.registry.modules.sessions.sessions.get(sid)
+      const value = server?.registry.live.sessions.sessions.get(sid)
       if (!value) throw new Error('the session is absent')
       return value
     }
     async function bootServer() {
-      server = await startServer({ port, skipSyncWorkerForTests: true })
+      server = await startServer({
+        apiAndMachineInOneProcessForTests: true,
+        port,
+        skipSyncWorkerForTests: true,
+      })
       await assignHostMachine(server.registry.sessionStore)
-      await server.registry.modules.machines.ensureHostMachine('picture-browser', token, {
+      await server.registry.live.machines.ensureHostMachine('picture-browser', token, {
         server: true,
         agentExecution: true,
       })
@@ -102,7 +106,7 @@ test.skipIf(process.env.PODIUM_E2E_REAL_AGENTS !== '1')(
       daemon = await startDaemon({
         serverUrl: `ws://127.0.0.1:${linkB.port}`,
         machineToken: token,
-        machineId: server.registry.modules.machines.hostMachine!.id,
+        machineId: server.registry.live.machines.hostMachine!.id,
         hooks: { port: 0 },
         agentRelay: { port: 0 },
         discovery: { homeDir: dirs.discoveryHomeDir, background: false, cachePath: ':memory:' },
@@ -120,9 +124,9 @@ test.skipIf(process.env.PODIUM_E2E_REAL_AGENTS !== '1')(
       })
       await until(() => daemon?.connected === true, 'the daemon did not connect')
       await until(async () => {
-        const machines = await runningServer().registry.modules.machines.listMachines()
+        const machines = await runningServer().registry.live.machines.listMachines()
         return (
-          machines.find((m) => m.id === runningServer().registry.modules.machines.hostMachine!.id)
+          machines.find((m) => m.id === runningServer().registry.live.machines.hostMachine!.id)
             ?.inventory !== undefined
         )
       }, 'the private machine inventory did not arrive')
@@ -298,11 +302,11 @@ test.skipIf(process.env.PODIUM_E2E_REAL_AGENTS !== '1')(
       linkB = await startLinkProxy(port)
       await bootDaemon()
       sid = (
-        await runningServer().registry.modules.sessions.createSession({
+        await runningServer().registry.live.sessions.createSession({
           agentKind: 'claude-code',
           model: 'haiku',
           cwd: scratch,
-          machineId: runningServer().registry.modules.machines.hostMachine!.id,
+          machineId: runningServer().registry.live.machines.hostMachine!.id,
         })
       ).sessionId as SessionId
       await until(() => session().status === 'live', 'Claude did not go live')

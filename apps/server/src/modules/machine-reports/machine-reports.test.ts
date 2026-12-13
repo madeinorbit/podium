@@ -10,6 +10,7 @@
  */
 import { asMachineId, asUserId, type MachineId, type SessionId } from '@podium/model'
 import {
+  CAP_MACHINE_REPORTS_V1,
   type ControlMessage,
   MACHINE_REPORT_KINDS,
   type MachineReportKindSpec,
@@ -20,20 +21,112 @@ import {
 import { fixtureWriteScope } from '@podium/sync/testing'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { z } from 'zod'
-import { SessionRegistry } from '../../relay'
+import { SessionRegistry } from '../../live/relay'
 import type { SessionStore } from '../../store'
+import { attachHostDaemon } from '../../test-support/host-daemon'
+import {
+  seedTestItem,
+  TEST_ITEM,
+  type TestItemCalls,
+  testItemCalls,
+  testItemDefinition,
+  testItems,
+} from '../../test-support/machine-report-items'
+import {
+  reportBatchToServer,
+  reportHandshake,
+  reportToServer,
+} from '../../test-support/machine-reports'
 import { openTestStore } from '../../test-support/open-test-store'
 import { countRoundTrips } from '../../test-support/round-trip-count'
 import { seedRows } from '../../test-support/seed-rows'
+import { seedSessionRow } from '../../test-support/session-row-seed'
 import { openWorkspaceStores } from '../../test-support/workspace-stores'
 import { machineReportKinds } from './definitions'
 import { createReportKindRegistry, defineReportKind, type ReportKindDefinition } from './registry'
-import { MachineReportService, type MachineReportSessions, newEpochReason } from './service'
+import {
+  MACHINE_REPORT_FRAMES_WAITING_MAX,
+  MachineReportService,
+  type MachineReportSessions,
+  newEpochReason,
+} from './service'
 
 const closers: Array<() => Promise<void>> = []
 afterEach(async () => {
   vi.restoreAllMocks()
   for (const close of closers.splice(0).reverse()) await close()
+})
+
+describe('the test daemon report sender', () => {
+  it('shares one history between concurrent first reports and a handshake', async () => {
+    const store = await openTestStore(':memory:')
+    closers.push(() => store.close())
+    const registry = await SessionRegistry.create(store, undefined, { instanceId: 'default' })
+    closers.push(() => registry.dispose())
+    await attachHostDaemon(registry, () => {}, { caps: [CAP_MACHINE_REPORTS_V1] })
+    const machineId = store.hostMachine?.id
+    if (!machineId) throw new Error('the test store has no host machine')
+    const frames = vi.spyOn(registry.gateway, 'routeDaemonFrame')
+
+    await Promise.all([
+      reportHandshake(registry, machineId),
+      reportToServer(registry, machineId, 'machineHarnessDescriptors', { descriptors: [] }),
+      reportBatchToServer(registry, machineId, [
+        { kind: 'machineHarnessDescriptors', body: { descriptors: [] } },
+      ]),
+    ])
+
+    const sent = frames.mock.calls.map(([, frame]) => frame)
+    expect(sent.filter((frame) => frame.type === 'machineReportsState')).toHaveLength(1)
+    expect(
+      sent.flatMap((frame) =>
+        frame.type === 'machineReports' ? frame.items.map((item) => item.seq) : [],
+      ),
+    ).toEqual([1, 2])
+    expect(registry.machineReports.counters().kinds.machineHarnessDescriptors).toMatchObject({
+      received: 2,
+      applied: 2,
+      repeated: 0,
+      parked: 0,
+      refused: {},
+    })
+    expect(await store.machineReports.heads(machineId, Date.now())).toMatchObject({
+      epoch: 1,
+      savedThrough: 2,
+    })
+  })
+
+  it('lets concurrent callers retry after their shared handshake fails', async () => {
+    const store = await openTestStore(':memory:')
+    closers.push(() => store.close())
+    const registry = await SessionRegistry.create(store, undefined, { instanceId: 'default' })
+    closers.push(() => registry.dispose())
+    await attachHostDaemon(registry, () => {}, { caps: [CAP_MACHINE_REPORTS_V1] })
+    const machineId = store.hostMachine?.id
+    if (!machineId) throw new Error('the test store has no host machine')
+    const failure = new Error('the report handshake failed')
+    vi.spyOn(registry.gateway, 'routeDaemonFrame').mockRejectedValueOnce(failure)
+
+    expect(
+      await Promise.allSettled([
+        reportHandshake(registry, machineId),
+        reportHandshake(registry, machineId),
+      ]),
+    ).toEqual([
+      { status: 'rejected', reason: failure },
+      { status: 'rejected', reason: failure },
+    ])
+
+    await reportToServer(registry, machineId, 'machineHarnessDescriptors', { descriptors: [] })
+    expect(registry.machineReports.counters().kinds.machineHarnessDescriptors).toMatchObject({
+      applied: 1,
+      repeated: 0,
+    })
+    expect(await store.machineReports.heads(machineId, Date.now())).toMatchObject({
+      epoch: 1,
+      savedThrough: 1,
+    })
+  })
 })
 
 // ---- test kinds -----------------------------------------------------------------------------
@@ -198,6 +291,31 @@ function probe(
 }
 
 const notes = (...seqs: number[]) => seqs.map((seq) => ({ seq, kind: NOTE.kind, body: { n: seq } }))
+
+// ---- the chain (POD-8714) -------------------------------------------------------------------
+
+describe("one machine's chain of report frames", () => {
+  it('stays bounded when a link sends batches faster than the store saves them', async () => {
+    const f = await bare()
+    const one = f.service()
+    await one.state({ databaseId: 'disk-1', epoch: 0, issued: 0, confirmed: 0 })
+    // Twenty batches at once, none answered first: a daemon that does not wait.
+    const frames = Array.from({ length: 20 }, (_, i) =>
+      one.svc.onBatch(f.machineId, { type: 'machineReports', epoch: 1, items: notes(i + 1) }),
+    )
+    expect(one.svc.refusedOverChain).toBe(20 - MACHINE_REPORT_FRAMES_WAITING_MAX)
+    await Promise.all(frames)
+    // The first ones were saved, in order; the rest refused unread, never queued.
+    expect(await f.witnessed()).toEqual(
+      Array.from({ length: MACHINE_REPORT_FRAMES_WAITING_MAX }, (_, i) => i + 1),
+    )
+    // Answered, the daemon sends what is unsaved again, and the chain takes it.
+    expect(await one.batch(1, notes(MACHINE_REPORT_FRAMES_WAITING_MAX + 1))).toMatchObject({
+      through: MACHINE_REPORT_FRAMES_WAITING_MAX + 1,
+      refused: [],
+    })
+  })
+})
 
 // ---- the kinds ------------------------------------------------------------------------------
 
@@ -423,9 +541,30 @@ describe('ownership over the whole registry (6)', () => {
           lastInputAt: null,
           lastHumanInputAt: null,
           lastOutputAt: null,
+          activityAt: null,
+          submittedAt: null,
+          personSubmittedAt: null,
+          observedAt: '2999-01-01T00:00:00.000Z',
         }
-      case 'sessionLastActive':
-        return { sessionId, at: '2999-01-01T00:00:00.000Z' }
+      case 'sessionContextUse':
+        return {
+          sessionId,
+          usedTokens: 42_000,
+          capacityTokens: 100_000,
+          percent: 42,
+          measuredAt: '2999-01-01T00:00:00.000Z',
+          observedAt: '2999-01-01T00:00:00.000Z',
+        }
+      case 'sessionModel':
+        return { sessionId, model: 'claude-opus-5', effort: 'high' }
+      case 'sessionMode':
+        return { sessionId, mode: 'plan' }
+      case 'sessionColor':
+        return { sessionId, color: 'blue' }
+      case 'sessionAuth':
+        return { sessionId, method: 'subscription', identity: { fingerprint: 'fp-login' } }
+      case 'sessionCwd':
+        return { sessionId, cwd: '/w/.worktrees/x', kind: 'worktree', repoRoot: '/w' }
       default:
         throw new Error(`no test body for the session kind '${kind}'`)
     }
@@ -457,7 +596,7 @@ describe('ownership over the whole registry (6)', () => {
     await machineRow(otherWorkspace, machineId)
     const row = async (target: SessionStore, id: string, machine: MachineId) => {
       await seedRows(target, () =>
-        target.sessions.upsertSession(fixtureWriteScope(), {
+        seedSessionRow(target, fixtureWriteScope(), {
           id: id as SessionId,
           ownerUserId: asUserId('user-test-owner'),
           agentKind: 'claude-code',
@@ -473,8 +612,6 @@ describe('ownership over the whole registry (6)', () => {
           durableLabel: `podium-${id}`,
           createdAt: '2026-12-01T00:00:00.000Z',
           lastActiveAt: '2026-12-01T00:00:00.000Z',
-          lastOutputAt: null,
-          lastInputAt: null,
           lastResumedAt: null,
           archived: false,
           workState: null,
@@ -493,6 +630,7 @@ describe('ownership over the whole registry (6)', () => {
         const definition = production.get(name)!
         return {
           ...definition,
+          applyMany: undefined,
           apply: async () => {
             applied.push(name)
           },
@@ -500,7 +638,7 @@ describe('ownership over the whole registry (6)', () => {
         } as ReportKindDefinition<MachineReportKindSpec, unknown>
       }),
     )
-    const p = probe(store, spied, reg.modules.sessions.machineReports)
+    const p = probe(store, spied, reg.live.sessions.machineReports)
     await p.state({ databaseId: 'disk-1', epoch: 0, issued: 0, confirmed: 0 })
     const sessionKinds = production
       .names()
@@ -522,7 +660,22 @@ describe('ownership over the whole registry (6)', () => {
     // mechanism hands its apply that machine, never one the body names.
     expect(
       production.names().filter((name) => production.get(name)?.subject === 'machine'),
-    ).toEqual(['gitRefTip', 'machineCommandResult', 'machineCommandStarted'])
+    ).toEqual([
+      'conversationScanDiagnostics',
+      'foundConversation',
+      'gitRefTip',
+      'machineCommandProgress',
+      'machineCommandResult',
+      'machineCommandStarted',
+      'machineDiagnostic',
+      'machineHarnessDescriptors',
+      'machineHarnessVersion',
+      'machineInventory',
+      'machineModels',
+      'machineQuota',
+      'machineQuotaHistory',
+      'repositoryCheckouts',
+    ])
   })
 })
 
@@ -711,5 +864,370 @@ describe('counters (17)', () => {
     expect(counters.kinds[BOOM.kind]).toMatchObject({ received: 1, parked: 1, applied: 0 })
     expect(counters.machines[f.machineId]).toMatchObject({ waiting: 7, oldestWaitingMs: 1_234 })
     expect(() => p.svc.logCounters()).not.toThrow()
+  })
+})
+
+// ---- removals, the restated mark and runs (POD-8012) ----------------------------------------
+
+/** A value kind with removal whose `applyMany` takes runs; it logs each call. */
+const MANY = machineReportKind({
+  kind: 'test.many',
+  form: 'value',
+  body: z.object({ n: z.number() }),
+  removal: z.object({ n: z.number() }),
+})
+
+interface Marked {
+  readonly store: SessionStore
+  readonly machineId: MachineId
+  /** `true`: `test.many`'s applyMany throws for a run holding n = 99. */
+  boom: boolean
+  /** Every call of a `test.many` member and of `test.note`, rolled back or not. */
+  readonly log: string[]
+  readonly calls: TestItemCalls
+  service(): ServiceProbe
+}
+
+/** A store with `test.item` (stamps the epoch), `test.many` (runs) and `test.note` (an event). */
+async function marked(): Promise<Marked> {
+  const store = await openTestStore(':memory:')
+  closers.push(() => store.close())
+  const calls = testItemCalls()
+  const log: string[] = []
+  const f = {
+    store,
+    machineId: store.hostMachine!.id,
+    boom: false,
+    log,
+    calls,
+    service: () => probe(store, registry, sessions),
+  } as Marked
+  const registry = createReportKindRegistry<unknown>([
+    testItemDefinition(store, calls),
+    defineReportKind({
+      kind: MANY,
+      subject: 'machine',
+      applyMany: async (bodies, ctx) => {
+        log.push(`many ${bodies.map((b) => b.n).join(',')} @${ctx.seq}/${ctx.epoch}`)
+        if (f.boom && bodies.some((b) => b.n === 99)) throw new Error('boom: the run is broken')
+      },
+      remove: async (body) => {
+        log.push(`remove ${body.n}`)
+      },
+    }),
+    defineReportKind({
+      kind: NOTE,
+      subject: 'machine',
+      apply: async (body) => {
+        log.push(`note ${body.n}`)
+      },
+    }),
+  ])
+  const sessions: MachineReportSessions = {
+    owned: async () => new Map(),
+    hold: async (_load, _write, inTurns, afterTurns) => {
+      await afterTurns(await inTurns())
+    },
+    freshen: () => {},
+  }
+  return f
+}
+
+const itemOf = (seq: number, key: number, v: number) => ({
+  seq,
+  kind: TEST_ITEM.kind,
+  body: { key, v },
+})
+const itemGone = (seq: number, key: number) => ({
+  seq,
+  kind: TEST_ITEM.kind,
+  body: { key },
+  removed: true as const,
+})
+const restatedOf = (seq: number, kind: string = TEST_ITEM.kind) => ({
+  seq,
+  kind,
+  restated: true as const,
+})
+const many = (seq: number, n = seq) => ({ seq, kind: MANY.kind, body: { n } })
+const manyGone = (seq: number, n = seq) => ({
+  seq,
+  kind: MANY.kind,
+  body: { n },
+  removed: true as const,
+})
+const plainItems = async (f: Marked) =>
+  (await testItems(f.store, f.machineId)).map(({ key, v }) => ({ key, v }))
+
+describe('removals (POD-8012)', () => {
+  it("runs the kind's remove once for a removal; the key is gone (1)", async () => {
+    const f = await marked()
+    const p = f.service()
+    await p.state({ databaseId: 'disk-1', epoch: 0, issued: 0, confirmed: 0 })
+    expect(await p.batch(1, [itemOf(1, 1, 1), itemOf(2, 2, 1)])).toMatchObject({ through: 2 })
+    expect(await p.batch(1, [itemGone(3, 1)])).toMatchObject({ through: 3, refused: [] })
+    expect(f.calls.remove).toBe(1)
+    expect(await plainItems(f)).toEqual([{ key: 2, v: 1 }])
+  })
+
+  it('applies set, remove, set of one key and remove, set, remove of another in number order (2)', async () => {
+    const f = await marked()
+    const p = f.service()
+    await p.state({ databaseId: 'disk-1', epoch: 0, issued: 0, confirmed: 0 })
+    await p.batch(1, [itemOf(1, 2, 0)])
+    // Out of order on the wire: the server applies by number.
+    expect(
+      await p.batch(1, [
+        itemOf(7, 2, 3),
+        itemGone(8, 2),
+        itemOf(2, 1, 1),
+        itemGone(3, 1),
+        itemOf(4, 1, 2),
+        itemGone(5, 2),
+      ]),
+    ).toMatchObject({ through: 8, refused: [] })
+    expect(await plainItems(f)).toEqual([{ key: 1, v: 2 }])
+  })
+
+  it('a removal of a kind without removal is refused invalid; so is a mark of an event kind or with a body (8)', async () => {
+    const f = await bare()
+    const p = f.service()
+    await p.state({ databaseId: 'disk-1', epoch: 0, issued: 0, confirmed: 0 })
+    expect(
+      await p.batch(1, [
+        { seq: 1, kind: NOTE.kind, body: { n: 1 }, removed: true },
+        { seq: 2, kind: NOTE.kind, restated: true },
+        ...notes(3),
+      ]),
+    ).toEqual({
+      type: 'machineReportsSaved',
+      epoch: 1,
+      through: 3,
+      refused: [
+        { seq: 1, reason: 'invalid' },
+        { seq: 2, reason: 'invalid' },
+      ],
+    })
+    expect(await f.witnessed()).toEqual([3])
+    const g = await marked()
+    const q = g.service()
+    await q.state({ databaseId: 'disk-1', epoch: 0, issued: 0, confirmed: 0 })
+    expect(
+      await q.batch(1, [
+        { seq: 1, kind: TEST_ITEM.kind, body: { key: 1 }, restated: true },
+        { seq: 2, kind: TEST_ITEM.kind, body: { nokey: 1 }, removed: true },
+        { seq: 3, kind: TEST_ITEM.kind, restated: true, removed: true },
+      ]),
+    ).toMatchObject({
+      through: 3,
+      refused: [
+        { seq: 1, reason: 'invalid' },
+        { seq: 2, reason: 'invalid' },
+        { seq: 3, reason: 'invalid' },
+      ],
+    })
+    expect(g.calls).toEqual({ apply: 0, remove: 0, restated: 0 })
+  })
+
+  it('the registry refuses a kind with removal and no remove, and the members a kind does not fit (8)', () => {
+    const noRemove = { kind: TEST_ITEM, subject: 'machine', apply: async () => {} }
+    expect(() => defineReportKind(noRemove as never)).toThrow(/declares a removal/)
+    expect(() => createReportKindRegistry([noRemove as never])).toThrow(/declares a removal/)
+    expect(() =>
+      defineReportKind({
+        kind: NOTE,
+        subject: 'machine',
+        apply: async () => {},
+        remove: async () => {},
+      } as never),
+    ).toThrow(/declares no removal/)
+    expect(() => defineReportKind({ kind: NOTE, subject: 'machine' } as never)).toThrow(
+      /exactly one of apply and applyMany/,
+    )
+    expect(() =>
+      defineReportKind({ kind: NOTE, subject: 'machine', applyMany: async () => {} } as never),
+    ).toThrow(/only a value kind has applyMany/)
+    expect(() =>
+      defineReportKind({
+        kind: NOTE,
+        subject: 'machine',
+        apply: async () => {},
+        restated: async () => {},
+      } as never),
+    ).toThrow(/only a value kind has restated/)
+  })
+})
+
+describe('runs given to applyMany (POD-8012)', () => {
+  it('gets consecutive reports of its kind together and in order; a removal, a mark or another kind ends a run (7)', async () => {
+    const f = await marked()
+    const p = f.service()
+    await p.state({ databaseId: 'disk-1', epoch: 0, issued: 0, confirmed: 0 })
+    expect(
+      await p.batch(1, [
+        many(3),
+        many(1),
+        many(2),
+        manyGone(4),
+        many(5),
+        many(6),
+        restatedOf(7, MANY.kind),
+        many(8),
+        ...notes(9),
+        many(10),
+      ]),
+    ).toMatchObject({ through: 10, refused: [] })
+    // The mark of a kind without `restated` is saved and ignored.
+    expect(f.log).toEqual([
+      'many 1,2,3 @3/1',
+      'remove 4',
+      'many 5,6 @6/1',
+      'many 8 @8/1',
+      'note 9',
+      'many 10 @10/1',
+    ])
+    expect(p.svc.counters().kinds[MANY.kind]).toMatchObject({ applied: 9 })
+  })
+
+  it('parks a whole run when applyMany throws, and applies the rest of the batch (7)', async () => {
+    const f = await marked()
+    const p = f.service()
+    await p.state({ databaseId: 'disk-1', epoch: 0, issued: 0, confirmed: 0 })
+    f.boom = true
+    expect(await p.batch(1, [many(1), many(2, 99), many(3), ...notes(4), many(5)])).toMatchObject({
+      through: 5,
+      refused: [],
+    })
+    // The batch's transaction, then each unit in its own: the run fails again and is parked.
+    expect(f.log).toEqual(['many 1,99,3 @3/1', 'many 1,99,3 @3/1', 'note 4', 'many 5 @5/1'])
+    const parked = (await p.svc.parked()).filter((row) => row.kind === MANY.kind)
+    expect(parked.map((row) => [row.seq, JSON.parse(row.body)])).toEqual([
+      [1, { n: 1 }],
+      [2, { n: 99 }],
+      [3, { n: 3 }],
+    ])
+    expect(p.svc.counters().kinds[MANY.kind]).toMatchObject({ parked: 3, applied: 1 })
+    // Fixed: each parked report is applied again, as a run of one.
+    f.boom = false
+    expect(await p.svc.reapplyParked(MANY.kind)).toEqual({ applied: 3, failed: 0, dropped: 0 })
+    expect(f.log.slice(-3)).toEqual(['many 1 @1/1', 'many 99 @2/1', 'many 3 @3/1'])
+  })
+
+  it('parks a removal and a mark with their marks, and applies them again as such', async () => {
+    const f = await marked()
+    const p = f.service()
+    await p.state({ databaseId: 'disk-1', epoch: 0, issued: 0, confirmed: 0 })
+    await p.batch(1, [itemOf(1, 1, 1), itemOf(2, 2, 1)])
+    const remove = vi.spyOn(f.store.machineReports, 'unpark').mockRejectedValueOnce(new Error('x'))
+    // The removal's unpark fails twice (batch, then alone); the mark after it is saved.
+    remove.mockRejectedValueOnce(new Error('x'))
+    expect(await p.batch(1, [itemGone(3, 1), restatedOf(4)])).toMatchObject({ through: 4 })
+    remove.mockRestore()
+    const parked = (await p.svc.parked()).filter((row) => row.kind === TEST_ITEM.kind)
+    expect(parked.map((row) => [row.seq, JSON.parse(row.body)])).toEqual([
+      [3, { $mark: 'removed', body: { key: 1 } }],
+    ])
+    // The mark ran in the fallback; key 1 was written in this epoch, so it stays for now.
+    expect(await plainItems(f)).toEqual([
+      { key: 1, v: 1 },
+      { key: 2, v: 1 },
+    ])
+    expect(await p.svc.reapplyParked(TEST_ITEM.kind)).toEqual({
+      applied: 1,
+      failed: 0,
+      dropped: 0,
+    })
+    expect(await plainItems(f)).toEqual([{ key: 2, v: 1 }])
+  })
+})
+
+describe('the restated mark (POD-8012)', () => {
+  const causes = [
+    'first handshake',
+    'other database',
+    'daemon restored from a backup',
+    'server restored from a backup',
+  ] as const
+  for (const cause of causes) {
+    it(`after a new epoch (${cause}), the values again and the mark leave exactly the daemon's set (5)`, async () => {
+      const f = await marked()
+      const p = f.service()
+      if (cause === 'first handshake') {
+        // Rows of a history this server no longer holds a record of.
+        await seedTestItem(f.store, f.machineId, { key: 2, v: 1, epoch: 0 })
+        await seedTestItem(f.store, f.machineId, { key: 3, v: 1, epoch: 0 })
+      } else {
+        await p.state({ databaseId: 'disk-1', epoch: 0, issued: 0, confirmed: 0 })
+        await p.batch(1, [itemOf(1, 1, 1), itemOf(2, 2, 1), itemOf(3, 3, 1)])
+      }
+      const stated = {
+        'first handshake': { databaseId: 'disk-1', epoch: 0, issued: 0, confirmed: 0 },
+        'other database': { databaseId: 'disk-2', epoch: 0, issued: 0, confirmed: 0 },
+        'daemon restored from a backup': {
+          databaseId: 'disk-1',
+          epoch: 1,
+          issued: 1,
+          confirmed: 1,
+        },
+        'server restored from a backup': {
+          databaseId: 'disk-1',
+          epoch: 1,
+          issued: 9,
+          confirmed: 9,
+        },
+      }[cause]
+      const resumed = await p.state(stated)
+      expect(resumed.through).toBe(0)
+      const epoch = resumed.epoch
+      expect(await p.batch(epoch, [itemOf(1, 1, 9), itemOf(2, 4, 1), restatedOf(3)])).toMatchObject(
+        { through: 3, refused: [] },
+      )
+      expect(f.calls.restated).toBe(1)
+      expect(await testItems(f.store, f.machineId)).toEqual([
+        { key: 1, v: 9, epoch },
+        { key: 4, v: 1, epoch },
+      ])
+    })
+  }
+
+  it('a repeated batch runs remove, applyMany and restated once each, also through another process (4)', async () => {
+    const f = await marked()
+    const one = f.service()
+    await one.state({ databaseId: 'disk-1', epoch: 0, issued: 0, confirmed: 0 })
+    const batch = [itemOf(1, 1, 1), many(2), many(3), manyGone(4), itemGone(5, 1), restatedOf(6)]
+    expect(await one.batch(1, batch)).toMatchObject({ through: 6, refused: [] })
+    // The confirmation was lost: the same batch to the same process, then to another.
+    expect(await one.batch(1, batch)).toMatchObject({ through: 6, refused: [] })
+    const two = f.service()
+    await two.state({ databaseId: 'disk-1', epoch: 1, issued: 6, confirmed: 0 })
+    expect(await two.batch(1, batch)).toMatchObject({ through: 6, refused: [] })
+    expect(f.calls).toEqual({ apply: 1, remove: 1, restated: 1 })
+    expect(f.log).toEqual(['many 2,3 @3/1', 'remove 4'])
+    expect(two.svc.counters().kinds[TEST_ITEM.kind]).toMatchObject({ applied: 0, repeated: 3 })
+  })
+
+  it('a parked mark is not applied again in a later epoch', async () => {
+    const f = await marked()
+    const p = f.service()
+    await p.state({ databaseId: 'disk-1', epoch: 0, issued: 0, confirmed: 0 })
+    const unpark = vi.spyOn(f.store.machineReports, 'unpark')
+    await p.batch(1, [itemOf(1, 1, 1)])
+    await seedTestItem(f.store, f.machineId, { key: 7, v: 1, epoch: 0 })
+    unpark.mockRejectedValueOnce(new Error('x')).mockRejectedValueOnce(new Error('x'))
+    expect(await p.batch(1, [restatedOf(2)])).toMatchObject({ through: 2 })
+    unpark.mockRestore()
+    expect(
+      (await p.svc.parked())
+        .filter((row) => row.kind === TEST_ITEM.kind)
+        .map((row) => JSON.parse(row.body)),
+    ).toEqual([{ $mark: 'restated' }])
+    await p.state({ databaseId: 'disk-2', epoch: 1, issued: 0, confirmed: 0 })
+    expect(await p.svc.reapplyParked(TEST_ITEM.kind)).toEqual({
+      applied: 0,
+      failed: 0,
+      dropped: 1,
+    })
+    // The row of epoch 0 is still there: the old mark dropped nothing in the new epoch.
+    expect((await plainItems(f)).map((row) => row.key)).toEqual([1, 7])
   })
 })

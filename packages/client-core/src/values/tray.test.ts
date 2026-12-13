@@ -168,7 +168,7 @@ describe('deriveTrayItems', () => {
     })
   })
 
-  it('surfaces a session offer as a card, excluding shells/headless/archived', () => {
+  it('surfaces a session offer as a card, excluding shells and archived sessions', () => {
     const offer = {
       message: 'PR is up.',
       actions: [{ label: 'Merge it', prompt: 'merge the PR' }],
@@ -180,7 +180,6 @@ describe('deriveTrayItems', () => {
       sessions: [
         session({ sessionId: asSessionId('agent'), offer }),
         session({ sessionId: asSessionId('sh'), agentKind: 'shell', offer }),
-        session({ sessionId: asSessionId('hl'), headless: true, offer }),
         session({ sessionId: asSessionId('dead'), archived: true, offer }),
         session({ sessionId: asSessionId('quiet') }),
       ] as SessionView[],
@@ -248,7 +247,7 @@ describe('deriveTrayItems', () => {
 })
 
 describe('workingSessionCount', () => {
-  it('counts working agent sessions globally, excluding shells/headless/archived', () => {
+  it('counts working agent sessions globally, excluding shells and archived sessions', () => {
     const sessions = [
       session({ sessionId: 'w1' }),
       session({
@@ -256,7 +255,6 @@ describe('workingSessionCount', () => {
         agentState: { phase: 'needs_user', since: 't', nativeSubagentCount: 0 },
       }),
       session({ sessionId: 'w3', agentKind: 'shell', busy: true }),
-      session({ sessionId: 'w4', headless: true }),
       session({ sessionId: 'w5', archived: true }),
       session({ sessionId: 'w6' }),
       session({ sessionId: 'w7' }),

@@ -33,14 +33,14 @@ describe('machine build report', () => {
     await store.machines.setMachineBuild(
       'm1',
       { appVersion: '0.4.2', wireSchemaDigest: 'abc', installKind: 'installed' },
-      ['update.delivery.feed', 'podium.shipping-train'],
+      ['update.delivery.feed', 'machine.queries.v1'],
       '2026-08-04T00:00:00.000Z',
     )
     const m = await store.machines.getMachine('m1')
     expect(m?.appVersion).toBe('0.4.2')
     expect(m?.wireSchemaDigest).toBe('abc')
     expect(m?.installKind).toBe('installed')
-    expect(m?.deliveryCaps).toEqual(['update.delivery.feed', 'podium.shipping-train'])
+    expect(m?.deliveryCaps).toEqual(['update.delivery.feed', 'machine.queries.v1'])
     await store.close()
   })
 

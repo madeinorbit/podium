@@ -127,16 +127,22 @@ export type MemberResolution =
 
 export type MemberRefusal = Exclude<MemberResolution, { kind: 'member' }>
 
+/** A signed-in outsider sees the same answer as for an unknown workspace. */
+export const WORKSPACE_NOT_FOUND = {
+  status: 404,
+  body: { error: 'workspace_not_found' },
+} as const
+
 /** The HTTP answer for a caller who is not admitted (specification, section 5.2). */
 export function refusalAnswer(refusal: MemberRefusal): {
-  status: 400 | 401 | 403
+  status: 400 | 401 | 404
   body: { error: string } | HttpsRequiredRefusal
 } {
   switch (refusal.kind) {
     case 'unauthenticated':
       return { status: 401, body: { error: 'unauthorized' } }
     case 'not-a-member':
-      return { status: 403, body: { error: 'not_workspace_member' } }
+      return WORKSPACE_NOT_FOUND
     case 'https_required':
       return { status: 400, body: httpsRequiredRefusal(refusal.httpsUrl) }
   }
@@ -147,6 +153,49 @@ export interface MemberOfRequest {
   factsOf(request: Request): ConnectionFacts
   /** Who this request is, resolved once per `Request` object. */
   (request: Request): Promise<MemberResolution>
+}
+
+/**
+ * THE CONNECTION FACTS OF A REQUEST, the same in every workspace of the process (POD-8102):
+ * its scheme, whether it came from this machine and the address its sign-in limits count.
+ * `request` is the request as the HTTP app sees it: `x-podium-peer-address` is the peer the
+ * native server reported, never a value the client sent.
+ */
+export function connectionFactsOf(deps: {
+  readonly trustedProxyHops: number
+  readonly hostMachine?: HostMachine
+}): (request: Request) => ConnectionFacts {
+  let warnedUntrustedProxy = false
+  const warnUntrustedProxy = () => {
+    if (warnedUntrustedProxy) return
+    warnedUntrustedProxy = true
+    log.warn(
+      'A request came through a reverse proxy, but PODIUM_TRUSTED_PROXY_HOPS is 0, so ' +
+        'Podium cannot tell the clients behind it apart: they share one sign-in limit ' +
+        'per address, or have none. Per-account limits still apply. Set ' +
+        'PODIUM_TRUSTED_PROXY_HOPS to the number of proxies in front of Podium.',
+    )
+  }
+  return (request) => {
+    // Omitted only by legacy fixtures, which keep same-machine trust; null disables it.
+    const sameMachine = deps.hostMachine !== null && isHostLocalRequest(request)
+    return {
+      scheme: isSecureRequest(
+        request.url,
+        request.headers.get('x-forwarded-proto') ?? undefined,
+        deps.trustedProxyHops,
+      )
+        ? 'https'
+        : 'http',
+      sameMachine,
+      clientAddress: throttlingAddress(
+        request,
+        deps.trustedProxyHops,
+        sameMachine,
+        warnUntrustedProxy,
+      ),
+    }
+  }
 }
 
 export function createMemberOfRequest(deps: {
@@ -169,41 +218,7 @@ export function createMemberOfRequest(deps: {
    */
   factsOf?: (request: Request) => ConnectionFacts
 }): MemberOfRequest {
-  /**
-   * `request` is the request as the HTTP app sees it: `x-podium-peer-address`
-   * is the peer the native server reported, never a value the client sent.
-   */
-  let warnedUntrustedProxy = false
-  const warnUntrustedProxy = () => {
-    if (warnedUntrustedProxy) return
-    warnedUntrustedProxy = true
-    log.warn(
-      'A request came through a reverse proxy, but PODIUM_TRUSTED_PROXY_HOPS is 0, so ' +
-        'Podium cannot tell the clients behind it apart: they share one sign-in limit ' +
-        'per address, or have none. Per-account limits still apply. Set ' +
-        'PODIUM_TRUSTED_PROXY_HOPS to the number of proxies in front of Podium.',
-    )
-  }
-  const factsOf = (request: Request): ConnectionFacts => {
-    if (deps.factsOf) return deps.factsOf(request)
-    const sameMachine = deps.hostMachine !== null && isHostLocalRequest(request)
-    return {
-      scheme: isSecureRequest(
-        request.url,
-        request.headers.get('x-forwarded-proto') ?? undefined,
-        deps.trustedProxyHops,
-      )
-        ? 'https'
-        : 'http',
-      sameMachine,
-      clientAddress: throttlingAddress(
-        request,
-        deps.trustedProxyHops,
-        sameMachine,
-        warnUntrustedProxy,
-      ),
-    }
-  }
+  const factsOf = deps.factsOf ?? connectionFactsOf(deps)
 
   const resolve = async (request: Request): Promise<MemberResolution> => {
     const httpsRequired = (): MemberResolution => {

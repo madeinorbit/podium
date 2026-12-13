@@ -13,7 +13,7 @@ export {
 /**
  * THE CREDENTIAL CONTRACTS (credential management design §6, §8, §12; epic Task 4).
  *
- * `credentials.add · rename · renew · remove · share · unshare · allowMachine ·
+ * `credentials.add · rename · renew · remove · placementRemoval · share · unshare · allowMachine ·
  * disallowMachine · chatgptSignInStart · chatgptSignInComplete · signInStart ·
  * signInCancel · login · useOnMyMachines`. A credential belongs to the person who added it. Its owner,
  * or a person the owner gave `manage`, may change it; a person with `use` may run
@@ -179,8 +179,11 @@ export const credentialsSignInStartInput = z.object({
   credentialId: credentialId.optional(),
 })
 
-/** Give up a sign-in on a machine; `credentialId` is what `signInStart` returned. */
-export const credentialsSignInCancelInput = z.object({ credentialId })
+/** A sign-in attempt on a machine: the `attemptId` `signInStart` returned. */
+export const signInAttemptId = z.string().min(1).max(128)
+
+/** Give up a sign-in on a machine; `attemptId` is what `signInStart` returned. */
+export const credentialsSignInCancelInput = z.object({ attemptId: signInAttemptId })
 
 /** The address the browser ended on, pasted. It holds a one-time code. */
 export const credentialsChatgptSignInCompleteInput = z.object({
@@ -360,6 +363,38 @@ export const credentialsDisallowMachineContract = {
   conflictRule: 'Idempotent revocation',
 } as const satisfies CommandContract<typeof credentialsDisallowMachineInput>
 
+export const credentialsPlacementRemovalInput = z.object({
+  credentialId,
+  machineId: MachineIdField,
+  /** `propagated-file`: a login file Podium copied; `home`: a home folder Podium made. */
+  placement: z.enum(['home', 'propagated-file']),
+  /** `retry`: ask the machine again; `dismiss`: stop showing it, as removed. */
+  action: z.enum(['retry', 'dismiss']),
+})
+
+/**
+ * `credentials.placementRemoval` (POD-8075): a removal that failed ("A login file may remain
+ * on <machine>") is tried again, with a new machine command, or dismissed.
+ */
+export const credentialsPlacementRemovalContract = {
+  ...common,
+  name: 'credentials.placementRemoval',
+  input: credentialsPlacementRemovalInput,
+  policy: {
+    action: 'write',
+    roleFloor: 'member',
+    resource: 'secret',
+    confirmation: 'none',
+    rationale:
+      'Tries a failed removal of what Podium placed on a machine again, or dismisses it. Owner ' +
+      'or `manage`, as removing the credential.',
+  },
+  redaction: NO_SECRET,
+  ownership: NO_NEW_ROWS('Moves one placement of an existing credential; a retry adds a command.'),
+  errorConsistency: NAMED_TARGET,
+  conflictRule: 'Idempotent: a placement whose removal did not fail is left as it is',
+} as const satisfies CommandContract<typeof credentialsPlacementRemovalInput>
+
 const SIGN_IN_REDACTION: RedactionPolicy = {
   reviewed: true,
   inputPaths: ['pastedUrl'],
@@ -385,7 +420,7 @@ export const credentialsChatgptSignInStartContract = {
   },
   redaction: SIGN_IN_REDACTION,
   ownership: NO_NEW_ROWS(
-    'Creates a sign-in attempt in server memory for ten minutes; the credential is created when it completes.',
+    'Creates a sign-in attempt row for ten minutes and, with a machine, its `chatgpt.listen` command; the credential is created when it completes.',
   ),
   errorConsistency: {
     callerSuppliedTargetId: true,
@@ -394,7 +429,7 @@ export const credentialsChatgptSignInStartContract = {
     note: 'A machine or credential the caller may not use answers as one that does not exist.',
   },
   conflictRule:
-    'Each start is a new attempt; a newer listener on the same port replaces the older one',
+    'Each start is a new attempt; while one listens on a machine’s port 1455, the next takes another port',
 } as const satisfies CommandContract<typeof credentialsChatgptSignInStartInput>
 
 export const credentialsChatgptSignInCompleteContract = {
@@ -443,8 +478,9 @@ export const credentialsSignInStartContract = {
   },
   redaction: NO_SECRET,
   ownership: NO_NEW_ROWS(
-    'Opens a sign-in terminal (a session the server writes) and keeps the attempt in server ' +
-      'memory; the credential is created when the machine reports the login.',
+    'Saves a sign-in attempt row, deleted 15 minutes after it ends, and asks the machine for ' +
+      'the home; the sign-in terminal is a session the server writes, and the credential is ' +
+      'created when the machine reports the login.',
   ),
   errorConsistency: {
     callerSuppliedTargetId: true,
@@ -455,7 +491,7 @@ export const credentialsSignInStartContract = {
       'that does not exist; a machine the credential was not sent to is `machine-not-allowed`.',
   },
   conflictRule:
-    'A second start for a credential already waiting on that machine returns that attempt',
+    'A second start for a credential already waiting on that machine returns that attempt; one waiting on another machine is refused',
 } as const satisfies CommandContract<typeof credentialsSignInStartInput>
 
 export const credentialsSignInCancelContract = {
@@ -490,6 +526,7 @@ export const CREDENTIAL_CONTRACTS = {
   chatgptSignInStart: credentialsChatgptSignInStartContract,
   allowMachine: credentialsAllowMachineContract,
   disallowMachine: credentialsDisallowMachineContract,
+  placementRemoval: credentialsPlacementRemovalContract,
   remove: credentialsRemoveContract,
   rename: credentialsRenameContract,
   renew: credentialsRenewContract,

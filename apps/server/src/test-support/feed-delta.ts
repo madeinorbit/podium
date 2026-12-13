@@ -1,5 +1,5 @@
 import type { MetadataChange, Principal } from '@podium/protocol'
-import type { SessionRegistry } from '../relay'
+import type { SessionRegistry } from '../live/relay'
 
 /** Array view of direct Authority reads for publication assertions. Evictions
  * are omitted; this helper checks published rows, not replica eviction behavior. */

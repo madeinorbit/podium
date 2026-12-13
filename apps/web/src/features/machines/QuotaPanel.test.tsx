@@ -2,12 +2,16 @@ import { groupQuotaByAccount } from '@podium/client-core/values'
 import { BUNDLED_DESCRIPTORS } from '@podium/harness/browser'
 import { type AgentQuotaWire, asMachineId } from '@podium/model'
 import { render, screen } from '@testing-library/react'
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { QuotaPanel } from './QuotaPanel'
+
+afterEach(() => vi.useRealTimers())
 
 describe('Google plan quota display', () => {
   it('shows independent model pools, reset windows and one shared account credit balance', () => {
     const now = Date.parse('2026-11-23T12:00:00Z')
+    vi.useFakeTimers()
+    vi.setSystemTime(now)
     const wire: AgentQuotaWire = {
       agent: 'antigravity',
       status: 'ok',
@@ -54,6 +58,7 @@ describe('Google plan quota display', () => {
         machineId: asMachineId('fixture-machine'),
         machineName: 'Desk',
         hostname: 'fixture-host',
+        reportedAt: new Date(now - 3600000).toISOString(),
         agents: [wire],
       },
     ])
@@ -61,6 +66,7 @@ describe('Google plan quota display', () => {
     expect(screen.getByText('Antigravity · Gemini Models')).toBeTruthy()
     expect(screen.getByText('Antigravity · Claude and GPT models')).toBeTruthy()
     expect(screen.getAllByText('1,250 AI credits remaining')).toHaveLength(1)
+    expect(screen.getAllByText('Desk · Reported 1h ago')).toHaveLength(2)
     expect(screen.getByText('1 constrained')).toBeTruthy()
     expect(screen.getByText('1 healthy')).toBeTruthy()
     expect(screen.getAllByText('5h')).toHaveLength(2)

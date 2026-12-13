@@ -25,7 +25,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { memoryMarkers, SessionAccessStore } from '../control/access'
 import type { DaemonContext } from '../control/context'
 import { stopSessionProcess, wireBridge } from '../control/session'
-import { runtimeHandlers } from '../runtime/handlers'
+import { sendRuntimeTurn } from '../runtime/handlers'
 import type { ServerReapIo } from '../runtime/server-reap'
 import { driverSlotsOver } from './driver-slots.js'
 import { testSessions } from './testing.js'
@@ -196,12 +196,11 @@ describe('forgetting the driver slot cannot strand a teardown already under way'
 })
 
 // ---------------------------------------------------------------------------
-// Claim 6 — runtime/handlers.ts `runtimeSendRequest`, daemon-session.ts `BindFailureInput`
+// Claim 6 — runtime/handlers.ts `sendRuntimeTurn`, daemon-session.ts `BindFailureInput`
 // ---------------------------------------------------------------------------
 
 describe('custody of a turn lives in exactly one place: an unbound send is refused, never queued', () => {
   it('answers not_running with no handle, and the refused turn never reaches the driver that binds later', async () => {
-    const sent: DaemonMessage[] = []
     let bound: AgentSessionHandle | undefined
     const delivered: string[] = []
     const handle = {
@@ -220,46 +219,33 @@ describe('custody of a turn lives in exactly one place: an unbound send is refus
     const ctx = {
       access: new SessionAccessStore({ markers: memoryMarkers() }),
       agentRuntime: { handleFor: () => bound },
-      send: (msg: DaemonMessage) => void sent.push(msg),
     } as unknown as DaemonContext
-    const request = (turnId: string) =>
-      ({
-        type: 'runtimeSendRequest',
-        requestId: `req-${turnId}`,
-        turnId,
-        sessionId: SESSION,
-        text: turnId,
-        origin: 'controller',
-        delivery: 'when-ready',
-      }) as never
+    const request = (turnId: string) => ({
+      turnId,
+      sessionId: SESSION,
+      text: turnId,
+      origin: 'controller' as const,
+      delivery: 'when-ready' as const,
+    })
 
-    runtimeHandlers.runtimeSendRequest(ctx, request('before-bind'))
-    expect(sentOf(sent, 'runtimeSendResult')).toEqual([
-      expect.objectContaining({
-        requestId: 'req-before-bind',
-        receipt: {
-          outcome: 'refused',
-          refusal: expect.objectContaining({ reason: 'not_running' }),
-        },
-      }),
-    ])
+    const before = await sendRuntimeTurn(ctx, request('before-bind'))
+    expect(before).toEqual({
+      outcome: 'refused',
+      refusal: expect.objectContaining({ reason: 'not_running' }),
+    })
 
     // A driver binds. Had the daemon kept the refused turn anywhere, this is
     // where a second owner would deliver it.
     bound = handle
     await settle()
     await settle()
-    runtimeHandlers.runtimeSendRequest(ctx, request('after-bind'))
-    await vi.waitFor(() => expect(sentOf(sent, 'runtimeSendResult')).toHaveLength(2))
+    const after = await sendRuntimeTurn(ctx, request('after-bind'))
+    expect(after).toMatchObject({ outcome: 'accepted' })
     await settle()
 
     // The after-bind turn proves the driver is reachable; the before-bind
-    // turn never arrives, and was answered exactly once.
+    // turn never arrives.
     expect(delivered).toEqual(['after-bind'])
-    expect(sentOf(sent, 'runtimeSendResult').map((msg) => msg.requestId)).toEqual([
-      'req-before-bind',
-      'req-after-bind',
-    ])
   })
 })
 
@@ -270,7 +256,6 @@ describe('custody of a turn lives in exactly one place: an unbound send is refus
 describe('a recovery forward of an unverified row is confirmed on the daemon, never retyped', () => {
   /** A real durable delivery queue over a stub driver that counts typings. */
   function daemon() {
-    const sent: DaemonMessage[] = []
     const typed: string[] = []
     const outcomes: RuntimeEventBody[] = []
     const inner = {
@@ -290,13 +275,10 @@ describe('a recovery forward of an unverified row is confirmed on the daemon, ne
     const handle = withDeliveryQueue(inner, (event) => void outcomes.push(event))
     const ctx = {
       agentRuntime: { handleFor: () => handle },
-      send: (msg: DaemonMessage) => void sent.push(msg),
       access: new SessionAccessStore({ markers: memoryMarkers() }),
     } as unknown as DaemonContext
     const forward = (deliveryRecovery: boolean) =>
-      runtimeHandlers.runtimeSendRequest(ctx, {
-        type: 'runtimeSendRequest',
-        requestId: 'req-row',
+      void sendRuntimeTurn(ctx, {
         turnId: 'row-1',
         rowId: 'row-1',
         deliveryRecovery,
@@ -304,8 +286,8 @@ describe('a recovery forward of an unverified row is confirmed on the daemon, ne
         text: 'the queued prompt',
         origin: 'controller',
         delivery: 'when-ready',
-      } as never)
-    return { sent, typed, outcomes, forward }
+      })
+    return { typed, outcomes, forward }
   }
 
   it('deliveryRecovery: the row settles failed for the transcript check, and nothing is typed', async () => {
@@ -339,7 +321,6 @@ describe('a recovery forward of an unverified row is confirmed on the daemon, ne
     // resolves); a bind mints a NEW handle and the server re-forwards the row as
     // a recovery. The recovery must fail visibly ("previous delivery could not be
     // confirmed") — never vanish (no outcome) and never retype.
-    const sent: DaemonMessage[] = []
     const oldTyped: string[] = []
     const newTyped: string[] = []
     const oldOutcomes: RuntimeEventBody[] = []
@@ -375,13 +356,10 @@ describe('a recovery forward of an unverified row is confirmed on the daemon, ne
     let current: AgentSessionHandle = oldHandle
     const ctx = {
       agentRuntime: { handleFor: () => current },
-      send: (msg: DaemonMessage) => void sent.push(msg),
       access: new SessionAccessStore({ markers: memoryMarkers() }),
     } as unknown as DaemonContext
-    const forward = (deliveryRecovery: boolean, requestId: string) =>
-      runtimeHandlers.runtimeSendRequest(ctx, {
-        type: 'runtimeSendRequest',
-        requestId,
+    const forward = (deliveryRecovery: boolean) =>
+      void sendRuntimeTurn(ctx, {
         turnId: 'row-new-handle',
         rowId: 'row-new-handle',
         deliveryRecovery,
@@ -389,10 +367,10 @@ describe('a recovery forward of an unverified row is confirmed on the daemon, ne
         text: 'the queued prompt',
         origin: 'controller',
         delivery: 'when-ready',
-      } as never)
+      })
 
     // The old owner admits the row; its driver send stays in flight.
-    forward(false, 'req-old')
+    forward(false)
     await vi.waitFor(() => expect(oldSend).toHaveBeenCalledTimes(1))
     await settle()
     expect(oldOutcomes).toEqual([])
@@ -400,7 +378,7 @@ describe('a recovery forward of an unverified row is confirmed on the daemon, ne
     // A bind mints a NEW handle while the old row is still in flight; the
     // server re-forwards the row as a recovery to the new owner.
     current = newHandle
-    forward(true, 'req-new')
+    forward(true)
     await vi.waitFor(() => expect(newOutcomes).toHaveLength(1))
     await settle()
 

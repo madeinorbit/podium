@@ -10,6 +10,7 @@ import type {
 import type { OutboxStorage } from '../../outbox'
 import type { StoreTranscriptCache } from '../../transcript-store/cache'
 import type {
+  ReadingCache,
   Replica,
   ReplicaAddressedBatch,
   ReplicaHydrateResult,
@@ -87,6 +88,8 @@ export interface KernelReplicaInit {
   readonly collections?: () => DeviceCollectionReads | undefined
   /** The one loader (POD-7087), closed over for the same reason. */
   readonly loader?: () => CollectionLoader | undefined
+  /** The saved readings cached beside the rows (POD-8047); absent where nothing is stored. */
+  readonly readingCache?: ReadingCache
 }
 
 /** What the composition root drives, beyond the `Replica` interface itself. */
@@ -135,8 +138,6 @@ const ALL_KINDS: readonly ReplicaKind[] = [
   'repos',
   'pendingInteractions',
   'messageRecords',
-  'shipOrders',
-  'shipLanes',
   'conversations',
   'automations',
   'automationRuns',
@@ -574,8 +575,6 @@ export function createKernelReplica(init: KernelReplicaInit): KernelBackedReplic
 
         pendingInteractions: project('pendingInteractions'),
         messageRecords: project('messageRecords'),
-        shipOrders: project('shipOrders'),
-        shipLanes: project('shipLanes'),
         conversations: project('conversations'),
         automations: project('automations'),
         automationRuns: project('automationRuns'),
@@ -752,6 +751,7 @@ export function createKernelReplica(init: KernelReplicaInit): KernelBackedReplic
     outboxAwaitingStorage: (): OutboxStorage => side.outboxAwaitingStorage(),
     outboxDeadLetterStorage: (): OutboxStorage => side.outboxDeadLetterStorage(),
     deviceStorage: () => side.deviceStorage(),
+    ...(init.readingCache === undefined ? {} : { readingCache: init.readingCache }),
 
     async flush(): Promise<void> {
       // Entity durability is the kernel store's own commit, awaited by whoever

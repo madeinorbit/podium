@@ -538,22 +538,6 @@ Superseded 2026-12-05: feature removed.
 **S3 — Attention routing becomes per-user by construction.** Needs-human questions, approvals
 and notifications reach **their** human. Routing stays per-user by construction.
 
-**S4 — Telegram splits along the line ADR 1 §6 already drew, and gains an authentication
-problem.** `notifications.telegramBotToken` stays `secret-value`, server-only, admin-managed.
-`telegramChatId` — today a single `z.string().default('')` in `PodiumSettings`
-(`packages/runtime/src/settings.ts` L274) — is **routing config**, already classified as
-preference-not-secret, and **moves to per-user**.
-
-The Telegram edge is an **authentication surface**. Today the inbound direction is
-effectively *"whoever holds the bot is the operator"* — one chat id, one implied identity. With
-several people, an arriving message must resolve to a **user** *before anything acts on it*.
-Under ADR 3 D7 (principal from authenticated transport only) that requires a **real binding
-ceremony**: a claim code issued in the web UI and presented to the bot, the same shape as
-machine pairing (adapter; `PairingManager` in `apps/server/src/hub/pairing.ts`
-is the precedent). **Unknown chats must fail closed** — never fall back to an operator
-identity. The work is small; the risk is that the feature already "works" single-user and the
-gap is invisible until the second person arrives.
-
 **S5 — System automations are NOT delegated, and must not be.** The steward, expiry jobs, boot
 reconcile and derived-field maintenance have no human behind them and must not be given one.
 ADR 1 already declares a `system` writer class for exactly this. The rule that makes it safe
@@ -583,7 +567,6 @@ read-wide and write-narrow and can never impersonate.
 |---|---|
 | Give system jobs a service *user* account | A service account is a person-shaped principal with no person behind it: it accumulates grants, it can be impersonated, and its writes look like someone's. `system` writes are attributable *as system*, which is what an audit actually needs. |
 | Let system jobs write into any scope they choose | Would let a derived-field job widen visibility as a side effect. Landing in the scope of whatever it acted on keeps visibility monotone under system maintenance. |
-| Keep `telegramChatId` instance-wide and route by content | Content-based routing is payload identity, inert under ADR 3 D7. It would also mean any person's message could act as any other person. |
 | Fall back to the operator identity for unknown chats (today's behaviour, kept) | Turns knowledge of the bot handle into an unauthenticated write path against the whole instance. This is the one place where the single-user shortcut becomes a genuine vulnerability rather than a limitation. |
 | Scheduled automations as `system` | They have a creator and act with that creator's reach; attributing them to `system` would hide who caused a write and would survive that person's revocation. |
 
@@ -648,8 +631,6 @@ grant edge, not a change to any rule here.
   classified (D3/D4). The totality test makes this unavoidable by design.
 - **Machines need an owner and a grant list**, plus a one-time ownership migration for already-
   paired machines (D6/M3), plus fail-closed handling in spawn/placement/handoff UI (M5).
-- **Telegram inbound needs a binding ceremony** before it can be multi-user (D8/S4) — small
-  work that is easy to skip because the feature already appears to work.
 - **`use` is a high-trust act with a residual gap** the model does not close: local credentials
   on a host are not separable from that host (D6/M2). This must be carried in product copy.
 
@@ -693,8 +674,6 @@ grant edge, not a change to any rule here.
       like a nonexistent id (D6/M5 + ADR 3 Amendment 1 D18.5).
 - [ ] `mailSend` stays un-scope-gated and is bounded by the human ceiling; invisible and
       nonexistent targets fail identically (D7).
-- [ ] `telegramChatId` is per-user; inbound Telegram resolves to a user via a binding ceremony and fails closed for
-      unknown chats (D8/S2, S4).
 - [ ] System jobs write only as `system`, into the scope of what they acted on, and never widen
       visibility (D8/S5); scheduled automations run as their creator (D8/S6).
 - [ ] Nothing in the implementation adds an `instance_id` column (§1.2; ADR 1 D5 unaffected).
@@ -729,7 +708,6 @@ Every factual claim in §1 and in the decision bodies, checked against tip `2ddf
 | Per-machine facts exist as separate tables keyed by machine | `apps/server/src/migrations/schema.ts` L157 `repos` — primary key `(machine_id, path)` |
 | `LOCAL_MACHINE_ID = 'local'`; `readOrCreateDaemonSecret` | `packages/runtime/src/local-machine.ts` L13, L45 |
 | `PairingManager` is the pairing-ceremony precedent | `apps/server/src/hub/pairing.ts` L15 |
-| `telegramChatId` is a single instance-wide `z.string().default('')` | `packages/runtime/src/settings.ts` L274 |
 | `nameSource` is a role enum, not a person | `packages/protocol/src/messages/runtime-state.ts` L84 — `z.enum(['user','agent'])` |
 | `humanQuestionAskedBy` is the asking **session** id (actor half only), stamped server-side | `apps/server/src/modules/issues/registry.ts` L1032–1045 (used as the delivery address); `apps/server/src/modules/issues/service/crud.ts` L591 (`meta?.askedBy ?? null`) |
 | No `UserId` brand exists | `packages/protocol/src/ids.ts` — `MachineId`, `SessionId`, `IssueId`, `RepoId`, `ConversationId`, `MutationId`; repo-wide search for `UserId` returns nothing |

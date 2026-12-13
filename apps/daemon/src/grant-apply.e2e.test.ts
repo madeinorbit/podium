@@ -5,6 +5,7 @@ import { createServer, type Server } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { UpdateGrantMessage } from '@podium/protocol'
+import { instanceInstallSecrets } from '@podium/runtime/update-signing-key'
 import { Hono } from 'hono'
 import { describe, expect, it } from 'vitest'
 import { registerDevFeedRoutes } from '../../server/src/modules/updates/artifact-route'
@@ -164,7 +165,7 @@ describe('daemon update grant over the live server socket', () => {
       // The server's OWN persisted instance key — the same one its handshake
       // hands the daemon to pin. Reading it here signs the artifact as the
       // publisher would; nothing about the trust root is faked.
-      const signingKey = readOrCreateUpdateSigningKey(stateDir)
+      const signingKey = readOrCreateUpdateSigningKey(stateDir, { secrets: instanceInstallSecrets })
       feed = await serveFeed(bundlePath, toVersion, token)
 
       const machineId = server.registry.sessionStore.hostMachine!.id
@@ -185,7 +186,7 @@ describe('daemon update grant over the live server socket', () => {
 
       await waitFor(async () =>
         Boolean(
-          (await server?.registry.modules.machines.listMachines())?.some(
+          (await server?.registry.live.machines.listMachines())?.some(
             (machine) =>
               machine.id === machineId && machine.online && machine.appVersion === fromVersion,
           ),
@@ -215,9 +216,9 @@ describe('daemon update grant over the live server socket', () => {
           },
         },
       }
-      const updates = server.registry.modules.updates
-      await server.registry.modules.machines.setUpdateChannel(machineId, 'dev')
-      await updates.setTarget(target)
+      const updates = server.registry.live.updates
+      await server.registry.live.machines.setUpdateChannel(machineId, 'dev')
+      await updates.targets.setTarget(target)
       expect(await updates.tick()).toEqual([machineId])
 
       await waitFor(

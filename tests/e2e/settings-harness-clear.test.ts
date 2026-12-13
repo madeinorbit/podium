@@ -22,7 +22,7 @@ import { fetchRequestHandler } from '@trpc/server/adapters/fetch'
 import { describe, expect, it } from 'vitest'
 import { userCommandPrincipal } from '../../apps/server/src/command-principal'
 import { PairingManager } from '../../apps/server/src/hub/pairing'
-import { SessionRegistry } from '../../apps/server/src/relay'
+import { SessionRegistry } from '../../apps/server/src/live/relay'
 import { RepoRegistry } from '../../apps/server/src/repo-registry'
 import { appRouter } from '../../apps/server/src/router'
 import { openTestStore } from '../../apps/server/src/test-support/open-test-store'
@@ -93,7 +93,7 @@ async function withSettingsHttp(
   const principal = userCommandPrincipal(store.workspaceId, user, 'admin')
   const registry = await SessionRegistry.create(store, undefined, {
     instanceId: 'default',
-    pairing: new PairingManager(),
+    pairing: new PairingManager({ store }),
   })
   const repos = new RepoRegistry(registry, store)
 
@@ -239,15 +239,12 @@ describe('optional instance resets through the web save and HTTP transport', () 
   }
   const instanceClears = Object.fromEntries(Object.keys(configured).map((path) => [path, null]))
   const harnesses = Object.fromEntries(
-    ['coding', 'background', 'shipwright'].map((role) => [`roles.${role}.harness`, 'codex']),
+    ['coding', 'background'].map((role) => [`roles.${role}.harness`, 'codex']),
   )
   // A role's chosen credential (credential management §9) is a personal choice
   // like its harness: absent from the defaults, so a reset clears it.
   const credentials = Object.fromEntries(
-    ['coding', 'background', 'shipwright'].map((role) => [
-      `roles.${role}.credentialId`,
-      'cred_settings-reset',
-    ]),
+    ['coding', 'background'].map((role) => [`roles.${role}.credentialId`, 'cred_settings-reset']),
   )
   const roleChoices = { ...harnesses, ...credentials }
   const nullableHibernation = {

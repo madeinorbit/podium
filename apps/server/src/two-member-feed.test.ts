@@ -364,7 +364,7 @@ describe('losing custody evicts the private fields from connected clients, delet
       expect(aliceBefore).not.toHaveProperty('worktreePath')
 
       // The admin takeover (`machines.transferOwnership` as an admin).
-      await f.handle.registry.modules.machines.transferMachineOwnership(
+      await f.handle.registry.live.machines.transferMachineOwnership(
         f.machines.bob,
         MEMBERS.alice.id,
         MEMBERS.alice.id,

@@ -6,11 +6,12 @@
 import { type SessionId, subscriptionRowId } from '@podium/model'
 import type { ControlMessage } from '@podium/protocol/daemon'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { SessionRegistry } from './live/relay'
 import { type LocalRefreshChange, localRefreshOf } from './modules/local-refresh'
-import { SessionRegistry } from './relay'
 import { attachHostDaemon } from './test-support/host-daemon'
 import { runRegistryDeliveryJobs } from './test-support/message-delivery-jobs'
 import { messageTestWriter, messageTestWriters } from './test-support/message-writer'
+import { deliverBody, deliverCommandsSent } from './test-support/session-deliver'
 
 const WORKTREE = '/repo/.worktrees/target'
 const registries: SessionRegistry[] = []
@@ -20,12 +21,9 @@ afterEach(async () => {
   for (const reg of registries.splice(0)) await reg.dispose()
 })
 
-type DurableSendRequest = Extract<ControlMessage, { type: 'runtimeDurableSendRequest' }>
-const durableSends = (daemon: ControlMessage[], sessionId: SessionId): DurableSendRequest[] =>
-  daemon.filter(
-    (message): message is DurableSendRequest =>
-      message.type === 'runtimeDurableSendRequest' && message.sessionId === sessionId,
-  )
+/** The row ids handed to the session's machine as `session.deliver` commands (POD-8062). */
+const durableSends = (daemon: ControlMessage[], sessionId: SessionId) =>
+  deliverCommandsSent(daemon, sessionId).map(deliverBody)
 
 /** Observe the registry's committed issue changes and mail delivery. */
 async function heldIssueMail() {
@@ -33,15 +31,15 @@ async function heldIssueMail() {
   registries.push(reg)
   const daemon: ControlMessage[] = []
   await attachHostDaemon(reg, (message) => daemon.push(message), { repos: ['/repo'] })
-  const issue = await reg.modules.issues.crud.create(
-    reg.modules.issues.reports.store.serverWriter,
+  const issue = await reg.services.issues.crud.create(
+    reg.services.issues.reports.store.serverWriter,
     {
       repoPath: '/repo',
       title: 'Mail target',
       startNow: false,
     },
   )
-  const { sessionId } = await reg.modules.sessions.createSession({
+  const { sessionId } = await reg.live.sessions.createSession({
     agentKind: 'claude-code',
     cwd: WORKTREE,
   })
@@ -53,8 +51,8 @@ async function heldIssueMail() {
     agentKind: 'claude-code',
     geometry: { cols: 80, rows: 24 },
   })
-  const sent = await reg.modules.messages.send(
-    reg.modules.sessions.serverWriter,
+  const sent = await reg.services.messages.send(
+    reg.live.sessions.serverWriter,
     { kind: 'operator' },
     { to: { kind: 'issue', id: issue.id }, body: 'held until the issue owns the worktree' },
   )
@@ -71,13 +69,13 @@ async function heldIssueMail() {
   })
   offs.push(off)
   const examined: string[][] = []
-  const recompute = reg.modules.messages.onIssuesEligibilityChanged.bind(reg.modules.messages)
-  vi.spyOn(reg.modules.messages, 'onIssuesEligibilityChanged').mockImplementation(async (ids) => {
+  const recompute = reg.services.messages.onIssuesEligibilityChanged.bind(reg.services.messages)
+  vi.spyOn(reg.services.messages, 'onIssuesEligibilityChanged').mockImplementation(async (ids) => {
     examined.push([...ids])
     await recompute(ids)
   })
 
-  await reg.modules.issues.crud.update(reg.modules.issues.reports.store.serverWriter, issue.id, {
+  await reg.services.issues.crud.update(reg.services.issues.reports.store.serverWriter, issue.id, {
     worktreePath: WORKTREE,
   })
   return { reg, daemon, sessionId, sent, issue, seen, examined }
@@ -87,10 +85,13 @@ describe('mail eligibility triggers on the normalized issue record (POD-4971)', 
   it('delivers held issue mail when only the normalized record is published', async () => {
     const { reg, daemon, sessionId, sent, seen, issue } = await heldIssueMail()
     await vi.waitFor(() =>
-      expect(seen).toContainEqual({
-        kind: 'issueProjection',
-        ids: expect.arrayContaining([issue.id]),
-      }),
+      // The publication also names the change refs it carries.
+      expect(seen).toContainEqual(
+        expect.objectContaining({
+          kind: 'issueProjection',
+          ids: expect.arrayContaining([issue.id]),
+        }),
+      ),
     )
     await vi.waitFor(async () => {
       await runRegistryDeliveryJobs(reg)
@@ -104,22 +105,22 @@ describe('a subscription change reaches mail eligibility (POD-7974)', () => {
     const reg = await SessionRegistry.create(undefined, undefined, { instanceId: 'default' })
     registries.push(reg)
     await attachHostDaemon(reg, () => {}, { repos: ['/repo'] })
-    const issue = await reg.modules.issues.crud.create(
-      reg.modules.issues.reports.store.serverWriter,
+    const issue = await reg.services.issues.crud.create(
+      reg.services.issues.reports.store.serverWriter,
       { repoPath: '/repo', title: 'Subscribed task', startNow: false },
     )
     const heard: string[][] = []
-    const recompute = reg.modules.messages.onSubscriptionsEligibilityChanged.bind(
-      reg.modules.messages,
+    const recompute = reg.services.messages.onSubscriptionsEligibilityChanged.bind(
+      reg.services.messages,
     )
-    vi.spyOn(reg.modules.messages, 'onSubscriptionsEligibilityChanged').mockImplementation(
+    vi.spyOn(reg.services.messages, 'onSubscriptionsEligibilityChanged').mockImplementation(
       async (ids) => {
         heard.push([...ids])
         await recompute(ids)
       },
     )
-    const sub = await reg.modules.issues.attention.subscriptionAdd(
-      reg.modules.issues.reports.store.serverWriter,
+    const sub = await reg.services.issues.attention.subscriptionAdd(
+      reg.services.issues.reports.store.serverWriter,
       {
         subscriberKind: 'session',
         subscriberId: 'subscriber',

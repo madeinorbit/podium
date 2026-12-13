@@ -100,6 +100,10 @@ function plan(
   return resolvePlan(config, argv, env, tty)
 }
 
+it('reads the local daemon link for machine status', () => {
+  expect(plan({}, ['machine', 'status'])).toEqual({ kind: 'status' })
+})
+
 describe('podium install-finish (the installer handoff) [POD-3274]', () => {
   it('routes to its own plan, carrying the flags through untouched', () => {
     const argv = ['install-finish', '--dest', '/d', '--bin', '/b', '--command', 'podium']
@@ -378,10 +382,10 @@ describe('resolvePlan — launch matrix', () => {
     })
   })
   it('`podium server --roles` carries the parts of one server process (POD-7332)', () => {
-    expect(plan({ mode: 'server' }, ['server', '--roles', 'api, machine'])).toMatchObject({
+    expect(plan({ mode: 'server' }, ['server', '--roles', 'api, worker'])).toMatchObject({
       kind: 'in-process',
       roles: { server: true, daemon: false },
-      serverRoles: ['api', 'machine'],
+      serverRoles: ['api', 'worker'],
     })
     // The Sync process is a process of its own (POD-7766).
     expect(plan({ mode: 'server' }, ['server', '--roles', 'sync'])).toMatchObject({
@@ -394,7 +398,9 @@ describe('resolvePlan — launch matrix', () => {
     for (const [argv, message] of [
       [['server', '--roles', 'api,cache'], /unknown server role 'cache'/],
       [['server', '--roles', 'api,sync'], /machine/],
-      [['server', '--roles', 'room'], /'room' role is not in this build/],
+      // An api process never holds session objects, on self-hosted too (POD-8168).
+      [['server', '--roles', 'api,machine'], /never run in one process/],
+      [['server', '--roles', 'room'], /unknown server role 'room'/],
       [['server', '--roles', ''], /names no server role/],
       [['all-in-one', '--roles', 'api'], /applies to `podium server` only/],
     ] as const) {
@@ -1049,6 +1055,7 @@ describe('daemonOptionsForPlan', () => {
       serverUrl: 'ws://localhost:18787',
       machineId: 'host-machine-id',
       exitStopsServer: true,
+      inServerProcess: true,
       installCodexHooks: true,
       installGrokHooks: true,
     })

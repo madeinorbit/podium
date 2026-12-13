@@ -89,38 +89,6 @@
           "after": "IssueModel@guard-root.unitsBelowUnits"
         },
         {
-          "before": "consumer:header.shipping/SessionModel@guard-history-#.headerDockCwd",
-          "after": "SessionModel@guard-history-#.headerDockCwd"
-        },
-        {
-          "before": "consumer:header.shipping/SessionModel@guard-history-#.headerDockIssueId",
-          "after": "SessionModel@guard-history-#.headerDockIssueId"
-        },
-        {
-          "before": "consumer:header.shipping/SessionModel@guard-history-#.headerDockMachineId",
-          "after": "SessionModel@guard-history-#.headerDockMachineId"
-        },
-        {
-          "before": "consumer:header.shipping/SessionModel@guard-history-#.headerDockPresent",
-          "after": "SessionModel@guard-history-#.headerDockPresent"
-        },
-        {
-          "before": "consumer:header.shipping/SessionModel@guard-seat.headerDockCwd",
-          "after": "SessionModel@guard-seat.headerDockCwd"
-        },
-        {
-          "before": "consumer:header.shipping/SessionModel@guard-seat.headerDockIssueId",
-          "after": "SessionModel@guard-seat.headerDockIssueId"
-        },
-        {
-          "before": "consumer:header.shipping/SessionModel@guard-seat.headerDockMachineId",
-          "after": "SessionModel@guard-seat.headerDockMachineId"
-        },
-        {
-          "before": "consumer:header.shipping/SessionModel@guard-seat.headerDockPresent",
-          "after": "SessionModel@guard-seat.headerDockPresent"
-        },
-        {
           "before": "consumer:launcher.palette/IssueModel@guard-child.standingDeleted",
           "after": "IssueModel@guard-child.standingDeleted"
         },
@@ -756,38 +724,6 @@
         {
           "before": "consumer:header.folded/IssueModel@guard-root.unitsBelowUnits",
           "after": "IssueModel@guard-root.unitsBelowUnits"
-        },
-        {
-          "before": "consumer:header.shipping/SessionModel@guard-history-#.headerDockCwd",
-          "after": "SessionModel@guard-history-#.headerDockCwd"
-        },
-        {
-          "before": "consumer:header.shipping/SessionModel@guard-history-#.headerDockIssueId",
-          "after": "SessionModel@guard-history-#.headerDockIssueId"
-        },
-        {
-          "before": "consumer:header.shipping/SessionModel@guard-history-#.headerDockMachineId",
-          "after": "SessionModel@guard-history-#.headerDockMachineId"
-        },
-        {
-          "before": "consumer:header.shipping/SessionModel@guard-history-#.headerDockPresent",
-          "after": "SessionModel@guard-history-#.headerDockPresent"
-        },
-        {
-          "before": "consumer:header.shipping/SessionModel@guard-seat.headerDockCwd",
-          "after": "SessionModel@guard-seat.headerDockCwd"
-        },
-        {
-          "before": "consumer:header.shipping/SessionModel@guard-seat.headerDockIssueId",
-          "after": "SessionModel@guard-seat.headerDockIssueId"
-        },
-        {
-          "before": "consumer:header.shipping/SessionModel@guard-seat.headerDockMachineId",
-          "after": "SessionModel@guard-seat.headerDockMachineId"
-        },
-        {
-          "before": "consumer:header.shipping/SessionModel@guard-seat.headerDockPresent",
-          "after": "SessionModel@guard-seat.headerDockPresent"
         },
         {
           "before": "consumer:launcher.palette/IssueModel@guard-child.standingDeleted",

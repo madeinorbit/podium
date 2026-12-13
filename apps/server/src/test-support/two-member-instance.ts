@@ -77,6 +77,7 @@ import { startServer } from '../server'
 import { syncFeedPrincipal } from '../sync/route-support'
 import { worldSnapshot } from './bootstrap-snapshot'
 import { attachDaemonWithInventory } from './daemon-inventory'
+import { reportToServer } from './machine-reports'
 
 export type MemberName = 'alice' | 'bob' | 'carol'
 
@@ -201,7 +202,7 @@ export interface TwoMemberInstance {
    *  A file read the server refused never shows up here. */
   daemonFrames(machineId: MachineId): readonly ControlMessage[]
   /** What that machine's fake daemon answers a plan-quota read with from now on. */
-  setQuota(machineId: MachineId, agents: FakeQuotaAgents): void
+  setQuota(machineId: MachineId, agents: FakeQuotaAgents): Promise<void>
   close(): Promise<void>
 }
 
@@ -224,68 +225,74 @@ export function snapshotIds(snapshot: FeedSnapshot): { sessions: string[]; issue
 
 /** What each fake daemon reports as its plan quota; empty unless a test sets it
  *  with `setQuota` (POD-6300). */
-type FakeQuotaAgents = Extract<DaemonMessage, { type: 'agentQuotaResult' }>['agents']
+type FakeQuotaAgents = import('@podium/model').AgentQuotaWire[]
 
 /** The fake daemon's answer to a file, transcript, usage or quota read: the
  *  requested path, session or machine named in the reply, so a test can see the
  *  read reached the machine and what it asked for. */
-function fakeDaemonAnswer(
-  machineId: MachineId,
-  msg: ControlMessage,
-  quota: ReadonlyMap<MachineId, FakeQuotaAgents> = new Map(),
-): DaemonMessage | undefined {
-  if (msg.type === 'fileAssetRequest') {
-    const bytes = Buffer.from(`fixture bytes of ${msg.path}`)
+function fakeDaemonAnswer(machineId: MachineId, msg: ControlMessage): DaemonMessage | undefined {
+  if (msg.type === 'machineQuery' && msg.kind === 'file.asset') {
+    const request = msg.request as { path: string; offset: number; length: number }
+    const whole = Buffer.from(`fixture bytes of ${request.path}`)
     return {
-      type: 'fileAssetResult',
-      requestId: msg.requestId,
+      type: 'machineQueryAnswer',
+      id: msg.id,
       ok: true,
-      path: msg.path,
-      dataBase64: bytes.toString('base64'),
-      contentType: 'text/plain',
-      size: bytes.length,
+      answer: {
+        size: whole.length,
+        contentType: 'text/plain',
+        dataBase64: whole
+          .subarray(request.offset, request.offset + request.length)
+          .toString('base64'),
+      },
     }
   }
-  if (msg.type === 'fileReadRequest') {
+  if (msg.type === 'machineQuery' && msg.kind === 'file.read') {
+    const request = msg.request as { path: string }
     return {
-      type: 'fileReadResult',
-      requestId: msg.requestId,
+      type: 'machineQueryAnswer',
+      id: msg.id,
       ok: true,
-      path: msg.path,
-      content: `fixture text of ${msg.path}`,
+      answer: { ok: true, path: request.path, content: `fixture text of ${request.path}` },
     }
   }
-  // Usage and plan quota answer with the machine's name as its hostname.
-  if (msg.type === 'usageRequest') {
-    return { type: 'usageResult', requestId: msg.requestId, hostname: machineId, buckets: [] }
-  }
-  if (msg.type === 'agentQuotaRequest') {
+  // Usage answers with the machine's name as its hostname.
+  if (msg.type === 'machineQuery' && msg.kind === 'usage.read') {
     return {
-      type: 'agentQuotaResult',
-      requestId: msg.requestId,
-      hostname: machineId,
-      agents: quota.get(machineId) ?? [],
-    }
-  }
-  // A repo op on a folder a caller named (it carries `repoRoot`) answers with the
-  // machine, op and folder; ops on server records stay unanswered as before.
-  if (msg.type === 'repoOpRequest' && msg.repoRoot !== undefined) {
-    return {
-      type: 'repoOpResult',
-      requestId: msg.requestId,
+      type: 'machineQueryAnswer',
+      id: msg.id,
       ok: true,
-      output: `${machineId} ${msg.op} ${msg.cwd}`,
+      answer: { hostname: machineId, buckets: [] },
     }
   }
-  if (msg.type === 'transcriptRead') {
+  if (msg.type === 'machineQuery' && msg.kind === 'git.read') {
+    const request = msg.request as { op: string; cwd: string }
     return {
-      type: 'transcriptReadResult',
-      requestId: msg.requestId,
-      sessionId: msg.sessionId,
-      items: [
-        { id: 'fixture-item', role: 'assistant', text: `fixture transcript of ${msg.sessionId}` },
-      ],
-      hasMore: false,
+      type: 'machineQueryAnswer',
+      id: msg.id,
+      ok: true,
+      answer: { ok: true, output: `${machineId} ${request.op} ${request.cwd}` },
+    }
+  }
+  if (msg.type === 'machineQuery' && msg.kind === 'file.search') {
+    return { type: 'machineQueryAnswer', id: msg.id, ok: true, answer: { paths: ['fixture.txt'] } }
+  }
+  if (msg.type === 'machineQuery' && msg.kind === 'transcript.read') {
+    const request = msg.request as { sessionId: string }
+    return {
+      type: 'machineQueryAnswer',
+      id: msg.id,
+      ok: true,
+      answer: {
+        items: [
+          {
+            id: 'fixture-item',
+            role: 'assistant',
+            text: `fixture transcript of ${request.sessionId}`,
+          },
+        ],
+        hasMore: false,
+      },
     }
   }
   return undefined
@@ -311,6 +318,8 @@ export async function startTwoMemberInstance(
      * (POD-7767): two processes. Off by default, as under any test runner.
      */
     syncChild?: boolean
+    /** Run the background worker's jobs in this process (a test runner runs none by default). */
+    backgroundWorkerInline?: boolean
   } = {},
 ): Promise<TwoMemberInstance> {
   const priorStateDir = process.env.PODIUM_STATE_DIR
@@ -324,11 +333,13 @@ export async function startTwoMemberInstance(
   // an id of the ordinary form.
   const fixtureIds: string[] = [...FIXTURE_MEMBER_IDS]
   const handle = await startServer({
+    apiAndMachineInOneProcessForTests: true,
     port: 0,
     // Unit runners suppress threads; real browsers need the production sync worker too.
     ...(options.runtimeWorkers ? {} : { skipSyncWorkerForTests: true }),
     newMemberIdForTests: () => fixtureIds.shift() ?? newMemberId(),
     ...(options.syncChild ? { syncChild: 'child' as const } : {}),
+    ...(options.backgroundWorkerInline ? { backgroundWorker: 'inline' as const } : {}),
   })
   if (options.syncChild) {
     const deadline = Date.now() + 60_000
@@ -400,7 +411,6 @@ export async function startTwoMemberInstance(
     const relayFor = new Map<MachineId, Awaited<ReturnType<typeof startAgentRelayServer>>>()
     const daemonFrames = new Map<MachineId, ControlMessage[]>()
     const daemonTransports = new Map<MachineId, (msg: ControlMessage) => void>()
-    const quota = new Map<MachineId, FakeQuotaAgents>()
     for (const [name, machineId] of Object.entries(machines) as Array<[MemberName, MachineId]>) {
       await store.machines.upsertMachine({
         id: machineId,
@@ -419,7 +429,7 @@ export async function startTwoMemberInstance(
       const transport = (msg: ControlMessage) => {
         received.push(msg)
         if (msg.type === 'agentRelayResult') hub.onResult(msg)
-        const answer = fakeDaemonAnswer(machineId, msg, quota)
+        const answer = fakeDaemonAnswer(machineId, msg)
         if (answer) queueMicrotask(() => void registry.gateway.routeDaemonFrame(machineId, answer))
       }
       daemonTransports.set(machineId, transport)
@@ -456,7 +466,7 @@ export async function startTwoMemberInstance(
       title: string,
     ) =>
       (
-        await registry.modules.sessions.createSession({
+        await registry.live.sessions.createSession({
           ownerUserId: owner.id,
           agentKind: 'claude-code',
           cwd: `/wt/${owner.name}-session-${title}`,
@@ -473,7 +483,7 @@ export async function startTwoMemberInstance(
       bob: await startSession(bob, machines.bob, tasks.bob, 'bob-own'),
       bobOnAliceTask: await startSession(bob, machines.bob, tasks.alice, 'bob-on-alice-task'),
     }
-    registry.modules.sessions.flushBroadcasts()
+    registry.live.sessions.flushBroadcasts()
 
     const machineOfSession = new Map<SessionId, MachineId>([
       [sessions.alice, machines.alice],
@@ -656,8 +666,11 @@ export async function startTwoMemberInstance(
       agent,
       legacyDeviceFeed,
       daemonFrames: (machineId) => daemonFrames.get(machineId) ?? [],
-      setQuota: (machineId, agents) => {
-        quota.set(machineId, agents)
+      setQuota: async (machineId, agents) => {
+        await reportToServer(registry, machineId, 'machineQuota', {
+          agents,
+          sampledAt: new Date().toISOString(),
+        })
       },
       close,
     }

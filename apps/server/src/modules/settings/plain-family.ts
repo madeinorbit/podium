@@ -11,7 +11,7 @@ export const isPlainSettingsCommand = (name: SettingsCommandName): boolean =>
 
 export const settingsDepsOf = (ctx: Context) => async () => ({
   deps: await settingsAuthzDeps(ctx),
-  service: familyState(ctx).modules.settings,
+  service: familyState(ctx).services.settings,
 })
 
 export const isPlainSettingsWrite = (name: SettingsCommandName): boolean =>

@@ -234,6 +234,7 @@ export function fromStorage(row: IssueRow): StoredIssue {
 
     // --- IssueWorkspace (nullable, NOT optional — the row's own shape) ----
     worktreePath: row.worktreePath,
+    ...(row.worktreePendingSince ? { worktreePending: true as const } : {}),
     branch: row.branch,
     parentBranch: row.parentBranch,
     ...(row.machineId ? { machineId: row.machineId } : {}),
@@ -357,6 +358,8 @@ export function toStorage(
 
     // --- IssueWorkspace ----------------------------------------------------
     worktreePath: issue.worktreePath,
+    // A new issue is never pending: only a start plans a worktree (POD-8068).
+    worktreePendingSince: null,
     branch: issue.branch,
     parentBranch: issue.parentBranch,
     machineId: issue.machineId ?? null,

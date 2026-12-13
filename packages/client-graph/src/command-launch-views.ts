@@ -1,6 +1,6 @@
 import type { SpawnTarget } from '@podium/client-core'
 import type { IssueViewModel } from '@podium/client-core/replica'
-import type { SessionView } from '@podium/client-core/session-values'
+import { type SessionView, sessionActivityAt } from '@podium/client-core/session-values'
 import type { ScreenState } from '@podium/client-core/ui'
 import {
   canonicalIssueRef,
@@ -506,7 +506,10 @@ export class CommandPaletteView {
       const recent: { at: number; command: RecentCommand }[] = []
       for (const s of this.sessions)
         if (!s.archived)
-          recent.push({ at: stamp(s.lastActiveAt), command: { kind: 'session', id: s.sessionId } })
+          recent.push({
+            at: stamp(sessionActivityAt(s)),
+            command: { kind: 'session', id: s.sessionId },
+          })
       if (snapshot && snapshot !== LOADING)
         for (const i of snapshot.issues)
           if (!i.archived && !i.deletedAt && !i.isDraftVessel)

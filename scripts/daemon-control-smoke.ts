@@ -14,12 +14,17 @@ import {
   encodeDaemonMessage as encode,
   parseDaemonMessage,
 } from '../packages/protocol/src/daemon.js'
-import { DAEMON_WIRE_VERSION, type PeerHelloReply } from '../packages/protocol/src/index.js'
+import {
+  DAEMON_WIRE_VERSION,
+  MACHINE_QUERY_KINDS,
+  type PeerHelloReply,
+} from '../packages/protocol/src/index.js'
 
 const FIXTURE = fileURLToPath(
   new URL('../packages/pty/test/fixtures/fixture-tui.mjs', import.meta.url),
 )
 
+const SMOKE_QUERY_ID = '00000000-0000-4000-8000-00000000005e'
 const work = mkdtempSync(join(tmpdir(), 'podium-control-smoke-'))
 const root = join(work, 'repo')
 const settingsDir = join(work, 'hooks')
@@ -58,12 +63,12 @@ try {
           ws.send(JSON.stringify(ok))
           ws.send(
             encode({
-              type: 'dirListRequest',
-              requestId: 'dl-smoke',
-              root,
-              path: root,
+              type: 'machineQuery',
+              id: SMOKE_QUERY_ID,
+              kind: 'file.list',
+              timeoutMs: 10_000,
               // A listing names its repository, as a current server's frame does (POD-7503).
-              repoRoot: root,
+              request: { root, path: root, repoRoot: root },
             }),
           )
           resolve()
@@ -87,17 +92,21 @@ try {
   })
   await connected
   const started = Date.now()
-  while (!received.some((m) => m.type === 'dirListResult')) {
-    if (Date.now() - started > 3000) throw new Error('dirListResult timed out')
+  const answered = (
+    m: DaemonMessage,
+  ): m is Extract<DaemonMessage, { type: 'machineQueryAnswer' }> =>
+    m.type === 'machineQueryAnswer' && m.id === SMOKE_QUERY_ID
+  while (!received.some(answered)) {
+    if (Date.now() - started > 3000) throw new Error('the file.list answer timed out')
     await new Promise((resolve) => setTimeout(resolve, 20))
   }
   if (malformedControlWarnings.length > 0) throw new Error('peerHelloOk was parsed as control')
-  const result = received.find(
-    (m): m is Extract<DaemonMessage, { type: 'dirListResult' }> => m.type === 'dirListResult',
-  )
-  if (!result?.ok) throw new Error(`dirListResult not ok: ${result?.error ?? 'missing'}`)
+  const frame = received.find(answered)
+  const result = frame?.ok ? MACHINE_QUERY_KINDS.fileList.answer.parse(frame.answer) : undefined
+  if (!result?.ok)
+    throw new Error(`file.list not ok: ${result?.error ?? frame?.message ?? 'missing'}`)
   if (!result.entries.some((entry) => entry.name === 'file.txt')) {
-    throw new Error('dirListResult missing file.txt')
+    throw new Error('file.list missing file.txt')
   }
   console.log('SMOKE_OK')
 } catch (err) {

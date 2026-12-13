@@ -2,9 +2,9 @@ import { asMachineId, asSessionId } from '@podium/model'
 import type { DesktopAction } from '@podium/protocol'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { GatewaySocket } from '../../gateway/ws-send'
-import { attachWebSockets } from '../../gateway/ws-server'
-import type { SessionRegistry } from '../../relay'
+import { attachWebSockets } from '../../live/gateway/ws-server'
 import { testWorkspaceId } from '../../test-support/workspace-binding'
+import { registryHosts } from '../../test-support/ws-binding'
 import { DesktopService } from './service'
 import { type DesktopStreamSocket, DesktopStreamTransport } from './stream-transport'
 
@@ -29,24 +29,25 @@ function fixture(responseStatus = 200) {
   const service = new DesktopService({
     enabled: () => true,
     isConcertmaster: async () => marked,
-    live: (id) => (running ? { sessionId: id, machineId: machine } : undefined),
-    supports: () => true,
-    supportsStream: () => true,
-    picture: () => undefined,
-    run: async (_session, action) => {
+    live: async (id) => (running ? { sessionId: id, machineId: machine } : undefined),
+    picture: async () => undefined,
+    act: async (_machineId, { action }) => {
       actions.push(action)
       return {
-        ok: true,
-        desktop: { state: 'live' },
-        ...(action.kind === 'stream-http'
-          ? {
-              stream: {
-                status: responseStatus,
-                contentType: 'text/javascript',
-                body: Buffer.from('/* video */').toString('base64'),
-              },
-            }
-          : {}),
+        status: 'answered',
+        answer: {
+          ok: true,
+          desktop: { state: 'live' },
+          ...(action.kind === 'stream-http'
+            ? {
+                stream: {
+                  status: responseStatus,
+                  contentType: 'text/javascript',
+                  body: Buffer.from('/* video */').toString('base64'),
+                },
+              }
+            : {}),
+        },
       }
     },
   })
@@ -158,11 +159,10 @@ describe('sandbox desktop media transport', () => {
   it('leaves normal iframe asset requests on HTTP, outside the upgrade path', async () => {
     const f = fixture()
     const workspaceId = testWorkspaceId('desktop-stream-workspace')
-    const registry = { sessionStore: { workspaceId } } as unknown as SessionRegistry
     const handle = attachWebSockets(
-      registry,
+      registryHosts({ sessionStore: { workspaceId } }),
       { bindWorkspace: async () => ({ workspaceId }) },
-      { desktopStreams: f.transport },
+      { desktopStreamsOf: () => f.transport },
     )
     try {
       expect(
@@ -183,9 +183,9 @@ describe('sandbox desktop media transport', () => {
     const f = fixture()
     const workspaceId = testWorkspaceId('desktop-stream-origin')
     const handle = attachWebSockets(
-      { sessionStore: { workspaceId } } as unknown as SessionRegistry,
+      registryHosts({ sessionStore: { workspaceId } }),
       { bindWorkspace: async () => ({ workspaceId }) },
-      { desktopStreams: f.transport },
+      { desktopStreamsOf: () => f.transport },
     )
     const server = { port: 0, upgrade: vi.fn(() => true), stop() {} }
     const request = (path: string, origin: string) =>

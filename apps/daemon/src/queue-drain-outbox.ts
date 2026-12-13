@@ -10,6 +10,8 @@ export interface QueueDrainOutbox {
   enqueue(report: DurableQueueDrainReport): void
   acknowledge(reportId: string): boolean
   pending(): readonly DurableQueueDrainReport[]
+  /** End delivery for this link; running sessions may still produce reports. */
+  discard(): void
 }
 
 /**
@@ -22,8 +24,10 @@ export interface QueueDrainOutbox {
  * committed insert, durable before it returns, and an acknowledge deletes that one row.
  */
 export function createQueueDrainOutbox(store: ReportStore): QueueDrainOutbox {
+  let discarded = false
   return {
     enqueue(report) {
+      if (discarded) return
       store.insert({
         deliveryId: report.reportId,
         type: QUEUE_DRAIN_TYPE,
@@ -32,6 +36,13 @@ export function createQueueDrainOutbox(store: ReportStore): QueueDrainOutbox {
     },
     acknowledge(reportId) {
       return store.remove(reportId, QUEUE_DRAIN_TYPE) !== undefined
+    },
+    discard() {
+      discarded = true
+      store.transaction(() => {
+        for (const report of store.list(QUEUE_DRAIN_TYPE))
+          store.remove(report.deliveryId, QUEUE_DRAIN_TYPE)
+      })
     },
     pending: () =>
       store

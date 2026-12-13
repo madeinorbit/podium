@@ -15,22 +15,13 @@
  */
 
 import { asSessionId, asUserId } from '@podium/model'
+import { fixtureWriteScope } from '@podium/sync/testing'
 import { users } from '../src/migrations/schema'
 import { probeStatements, type StatementProbeHolder } from '../src/store/executor'
 import { issueRowFixture } from '../src/test-support/issue-row'
 import { openTestStore } from '../src/test-support/open-test-store'
 
 const store = await openTestStore(':memory:')
-const queries = (
-  store as unknown as {
-    queries: {
-      rootDb: {
-        insert: (t: typeof users) => { values: (v: object) => { run: () => Promise<unknown> } }
-      }
-      createOrJoinTransaction: <T>(fn: () => Promise<T>) => Promise<T>
-    }
-  }
-).queries
 
 const seen: string[] = []
 probeStatements(store as unknown as StatementProbeHolder, (observation) => {
@@ -73,36 +64,38 @@ const session = (id: string) => ({
   archived: false,
   workState: null,
   machineId: 'machine-census' as never,
-  lastOutputAt: null,
-  lastInputAt: null,
   lastResumedAt: null,
 })
 
 await op(
   'users.insert(raw seed)',
   async () =>
-    await queries.rootDb
-      .insert(users)
-      .values({
-        id: ALICE,
-        displayName: 'alice',
-        role: 'admin',
-        createdAt: '2026-10-15T00:00:00.000Z',
-        disabledAt: null,
-      })
-      .run(),
+    await store.transact(
+      async () =>
+        await store.database.queries.rootDb
+          .insert(users)
+          .values({
+            workspaceId: store.workspaceId,
+            id: ALICE,
+            displayName: 'alice',
+            role: 'admin',
+            createdAt: '2026-10-15T00:00:00.000Z',
+            disabledAt: null,
+          })
+          .run(),
+    ),
 )
 await op('users.get', async () => await store.users.get(ALICE))
 await op('users.list', async () => await store.users.list())
 await op('users.earliestAdmin', async () => await store.users.earliestAdmin())
 
 await op(
-  'sessions.upsertSession',
-  async () => await store.sessions.upsertSession(session('census-s1')),
+  'sessions.insertSession',
+  async () => await store.sessions.insertSession(fixtureWriteScope(), session('census-s1')),
 )
 await op(
-  'sessions.upsertSession(again)',
-  async () => await store.sessions.upsertSession(session('census-s1')),
+  'sessions.updateColumns',
+  async () => await store.sessions.updateColumns(fixtureWriteScope(), S1, { title: 'census' }),
 )
 await op('sessions.getSession', async () => await store.sessions.getSession(S1))
 await op(
@@ -138,7 +131,17 @@ await op(
     } as never),
 )
 await op('sessions.listOffers', async () => await store.sessions.listOffers())
-await op('sessions.setDraft', async () => await store.sessions.setDraft(S1, 'draft'))
+await op(
+  'sessions.setDraftDoc',
+  async () =>
+    await store.sessions.setDraftDoc(S1, {
+      text: 'draft',
+      updatedAt: '2026-10-15T00:00:00.000Z',
+      rev: 1,
+      origin: null,
+      history: [],
+    }),
+)
 await op('sessions.loadDrafts', async () => await store.sessions.loadDrafts())
 await op(
   'sessions.softDeleteSessions',
@@ -236,7 +239,7 @@ await op(
 await op(
   'transaction(two reads)',
   async () =>
-    await queries.createOrJoinTransaction(async () => {
+    await store.transact(async () => {
       await store.users.get(ALICE)
       await store.issues.getIssue('iss_census')
     }),

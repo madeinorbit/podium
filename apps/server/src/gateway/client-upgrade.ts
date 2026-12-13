@@ -9,7 +9,7 @@
  * 1. the wire version offered (`v`, `vmin`): 426 `Upgrade Required`, with the window it speaks;
  * 2. the `sync.http.v1` capability in the query: 426 `Upgrade Required: sync.http.v1`;
  * 3. the Origin (`wsOriginVerdict`): 403 `Forbidden`;
- * 4. the workspace binding (workspace-edge.ts): its refusal, or 404 `workspace_not_served`;
+ * 4. the workspace binding (workspace-edge.ts): its refusal, or 404 `workspace_not_found`;
  * 5. readiness: 503 `server_not_ready`;
  * 6. the person and the member fence: their refusal, or 401 `Unauthorized`.
  *
@@ -41,7 +41,7 @@ export interface WsClientPrincipal {
   /**
    * Is the socket still entitled to stay open? Asked on every client heartbeat,
    * with the role the connection holds NOW: a role change rescopes a live socket
-   * (`ClientMux.applyAccessChange`), and the check holds it to that role, not to
+   * (`applyAccessChange` of `live/gateway/client-mux.ts`), and the check holds it to that role, not to
    * the one it was admitted with. False or a rejection closes the socket, and so
    * does a check that has not answered within two heartbeats.
    */
@@ -55,13 +55,28 @@ export interface HeldRole {
 
 /** An upgrade that is refused with its own HTTP answer instead of the plain 401. */
 export interface WsClientRefusal {
-  refused: { status: 400 | 401 | 403; body: { error: string } }
+  refused: { status: 400 | 401 | 403 | 404; body: { error: string } }
 }
 
 /** The upgrade's workspace, or the edge's refusal (workspace-edge.ts). */
 export type WsWorkspaceBinding =
-  | { workspaceId: WorkspaceId }
-  | { refused: { status: 400 | 401 | 403 | 404; body: { error: string; message?: string } } }
+  | {
+      workspaceId: WorkspaceId
+      /**
+       * A machine link to a suspended or deleted workspace (POD-8491): nothing is loaded; the
+       * socket proves the machine's key, then closes with this.
+       */
+      suspended?: { readonly code: number; readonly reason: string }
+    }
+  | {
+      refused: {
+        status: 400 | 401 | 403 | 404 | 410 | 429 | 503
+        /** `reason`: the kind of a suspension, told to a member (POD-8491). */
+        body: { error: string; reason?: string; message?: string }
+        /** Seconds, sent as `Retry-After` (POD-8093). */
+        retryAfter?: number
+      }
+    }
 
 const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '::1', '[::1]'])
 
@@ -208,10 +223,14 @@ export function originRefusal(request: Request, check: OriginCheck): Response | 
 }
 
 /** A JSON refusal that closes the connection. */
-export function jsonRefusal(status: number, body: unknown): Response {
+export function jsonRefusal(status: number, body: unknown, retryAfter?: number): Response {
   return new Response(JSON.stringify(body), {
     status,
-    headers: { connection: 'close', 'content-type': 'application/json' },
+    headers: {
+      connection: 'close',
+      'content-type': 'application/json',
+      ...(retryAfter === undefined ? {} : { 'retry-after': String(retryAfter) }),
+    },
   })
 }
 
@@ -220,15 +239,26 @@ export async function bindingOf(
   request: Request,
   bind: (request: Request) => Promise<WsWorkspaceBinding>,
   serves: (workspaceId: WorkspaceId) => boolean | Promise<boolean>,
-): Promise<{ workspaceId: WorkspaceId } | { refused: Response }> {
+): Promise<
+  | { workspaceId: WorkspaceId; suspended?: { readonly code: number; readonly reason: string } }
+  | { refused: Response }
+> {
   const binding = await bind(request)
   if ('refused' in binding) {
-    return { refused: jsonRefusal(binding.refused.status, binding.refused.body) }
+    return {
+      refused: jsonRefusal(
+        binding.refused.status,
+        binding.refused.body,
+        binding.refused.retryAfter,
+      ),
+    }
   }
   if (!(await serves(binding.workspaceId))) {
-    return { refused: jsonRefusal(404, { error: 'workspace_not_served' }) }
+    return { refused: jsonRefusal(404, { error: 'workspace_not_found' }) }
   }
-  return { workspaceId: binding.workspaceId }
+  return binding.suspended
+    ? { workspaceId: binding.workspaceId, suspended: binding.suspended }
+    : { workspaceId: binding.workspaceId }
 }
 
 export interface ClientUpgradeDeps extends OriginCheck {

@@ -30,7 +30,6 @@ export async function recordDeliveredMessage(
           : {
               concertmaster: row.concertmaster === true,
               agentKind: row.agentKind,
-              headless: row.headless === true,
               deleted: Boolean(row.deletedAt),
             }
       },

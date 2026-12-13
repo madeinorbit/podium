@@ -1,5 +1,6 @@
 // Per-machine update actions owned by Settings → Updates.
 import { useCommands } from '@podium/client-core/react'
+import { useServerCapabilities } from '@podium/client-core/react/server-capabilities'
 import { observer } from '@podium/client-graph/react'
 import { companion } from '@podium/mobx-helpers'
 import type { MachineFacts, UpdateChannel } from '@podium/model/browser'
@@ -128,7 +129,7 @@ export function describeApplyOutcome(
     case 'unknown-machine':
       return {
         tone: 'error',
-        message: `${machineName} is no longer paired with this server.`,
+        message: `${machineName} is no longer paired with this workspace.`,
       }
     case 'no-target':
       return {
@@ -262,7 +263,10 @@ export const MachineUpdateControls = observer(function MachineUpdateControls({
   const targetVersion = machine.targetVersion ?? null
   // Transient, so not on the record: the update reader's machines.list answer
   // while an update view is open (POD-6765).
-  const unavailableReason = updateStatus().machineReasons?.[machine.id] ?? null
+  const { serverUpdates } = useServerCapabilities()
+  const unavailableReason = serverUpdates
+    ? (updateStatus().machineReasons?.[machine.id] ?? null)
+    : null
   const { setUpdateChannel: setMachineUpdateChannel } = useCommands().machines
   const developing = useFeature('podium-development')
   const action = useMemo(
@@ -298,7 +302,7 @@ export const MachineUpdateControls = observer(function MachineUpdateControls({
     action.clear()
     try {
       await setMachineUpdateChannel(machine.id, nextChannel)
-      void updateStatus().refresh()
+      if (serverUpdates) void updateStatus().refresh()
     } catch (error) {
       runInAction(() => {
         action.error = error instanceof Error ? error.message : String(error)
@@ -425,7 +429,10 @@ export const MachineUpdateMessages = observer(function MachineUpdateMessages({
   machine: MachineFacts
   action: MachineUpdateAction
 }) {
-  const unavailableReason = updateStatus().machineReasons?.[machine.id] ?? null
+  const { serverUpdates } = useServerCapabilities()
+  const unavailableReason = serverUpdates
+    ? (updateStatus().machineReasons?.[machine.id] ?? null)
+    : null
   const deliveryUnavailable =
     machine.presenceSource === 'supervisor' && (machine.deliveryCaps?.length ?? 0) === 0
   const deliveryUnavailableReason =

@@ -33,7 +33,7 @@ const requested = async (o: Oracle, approvalId: string) =>
 describe('approvals.request on the entry point', () => {
   it('is a registered sync write, and the relay census lists it as an adapter', async () => {
     const o = await makeOracle()
-    expect(o.reg.modules.syncWrite.registry.names()).toContain('approvals.request')
+    expect(o.reg.services.syncWrite.registry.names()).toContain('approvals.request')
     expect(FAMILY_COMMAND_NAMES).toContain('approvals.request')
     expect(RELAY_ARMS['approvals.request']).toEqual({ kind: 'adapter', via: 'sync' })
     expect(Object.values(RELAY_ARMS).filter((arm) => arm.kind === 'direct')).toEqual([])
@@ -63,7 +63,7 @@ describe('approvals.request on the entry point', () => {
     // at the head.
     const principal = await permissiveFixturePrincipalAsync(
       SELF_HOSTED_WORKSPACE_ID,
-      await o.reg.modules.sessions.capabilityForSession(sessionId),
+      await o.reg.live.sessions.capabilityForSession(sessionId),
       { parentSessionOf: async () => undefined },
     )
     expect(
@@ -92,7 +92,7 @@ describe('approvals.request on the entry point', () => {
   it('the old relay arm is an adapter onto submit', async () => {
     const o = await makeOracle()
     const sessionId = await agentOnIssue(o, 'old arm')
-    const entry = vi.spyOn(o.reg.modules.syncWrite, 'submitDetailed')
+    const entry = vi.spyOn(o.reg.services.syncWrite, 'submitDetailed')
     const answer = await relay(o, sessionId, 'r-apr-old', 'approvals', 'request', {
       op: { kind: 'update' },
     })
@@ -109,9 +109,9 @@ describe('approvals.request on the entry point', () => {
   it("the target check holds it to the calling session: another session's id is refused", async () => {
     const o = await makeOracle()
     const asker = await agentOnIssue(o, 'asker')
-    const other = (await o.reg.modules.sessions.createSession({ cwd: '/w', agentKind: 'shell' }))
+    const other = (await o.reg.live.sessions.createSession({ cwd: '/w', agentKind: 'shell' }))
       .sessionId
-    const capability = await o.reg.modules.sessions.capabilityForSession(asker)
+    const capability = await o.reg.live.sessions.capabilityForSession(asker)
     const principal = await permissiveFixturePrincipalAsync(SELF_HOSTED_WORKSPACE_ID, capability, {
       parentSessionOf: async () => undefined,
     })
@@ -121,7 +121,7 @@ describe('approvals.request on the entry point', () => {
       'mut_apr_forged',
     )
 
-    const reply = await o.reg.modules.syncWrite.submit(forged, principal, 'relay')
+    const reply = await o.reg.services.syncWrite.submit(forged, principal, 'relay')
 
     expect(reply).toMatchObject({ outcome: 'rejected', refusal: { kind: 'unauthorized' } })
     expect(await pending(o)).toEqual([])

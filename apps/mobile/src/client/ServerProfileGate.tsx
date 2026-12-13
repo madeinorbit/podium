@@ -130,6 +130,12 @@ const pairedServerIdentity = (result: {
     ? { installationId: result.installationId, installationPublicKey: result.installationPublicKey }
     : {}
 
+function preflightSavedProfile(profile: ServerProfile) {
+  return profile.workspaceId
+    ? preflightServer(profile.httpOrigin, profile.workspaceId, profile)
+    : preflightServer(profile.httpOrigin, profile.workspaceId)
+}
+
 /**
  * ONE ASK, AT A FAILED COLD START (POD-5921, spec rule 4). The saved address
  * did not answer; if the profile knows its installation, ask Connect where it
@@ -628,7 +634,7 @@ export function ServerProfileGate({ children }: { children: ReactNode }) {
         // identity, wire support, and transport policy before SecureStore is
         // opened. A newer link restarts selection before any result or bearer
         // can publish the old active profile.
-        let result = await preflightServer(active.httpOrigin, active.workspaceId)
+        let result = await preflightSavedProfile(active)
         if (!alive || setupOwnsStartup.current) return
         if (generation !== startupLinkGeneration.current) continue
         if (!result.ok && result.kind === 'unreachable' && intent === null) {
@@ -656,7 +662,7 @@ export function ServerProfileGate({ children }: { children: ReactNode }) {
               })
               startupState = { ...movedState, activeProfileId: startupState.activeProfileId }
               active = moved
-              result = await preflightServer(active.httpOrigin, active.workspaceId)
+              result = await preflightSavedProfile(active)
               if (!alive || setupOwnsStartup.current) return
               if (generation !== startupLinkGeneration.current) continue
             } catch (error) {
@@ -1113,7 +1119,7 @@ export function ServerProfileGate({ children }: { children: ReactNode }) {
             profile: selected,
             profiles: { ...mobileServerProfiles, loadServerProfiles, saveServerProfiles },
             credentials: mobileAccountCredentials,
-            preflight: preflightServer,
+            preflight: () => preflightSavedProfile(selected),
             profileWrites,
             credentialWrites,
             isCurrent: () => operation === switchOperation.current,
@@ -1190,7 +1196,7 @@ export function ServerProfileGate({ children }: { children: ReactNode }) {
         const selected = profiles.find((row) => row.id === nextId)
         let nextCredential: string | null = null
         if (selected) {
-          const result = await preflightServer(selected.httpOrigin, selected.workspaceId)
+          const result = await preflightSavedProfile(selected)
           if (!result.ok) {
             if (canOpenProfileOffline(selected, result.kind)) {
               await profileWrites.run(() => saveServerProfiles(next))
@@ -1377,7 +1383,7 @@ export function ServerProfileGate({ children }: { children: ReactNode }) {
         revalidationInFlight.current = true
         try {
           let target = profile
-          let result = await preflightServer(profile.httpOrigin, profile.workspaceId)
+          let result = await preflightSavedProfile(profile)
           if (operation !== switchOperation.current) return
           if (!result.ok && result.kind === 'unreachable') {
             const found = await locateMovedServer(profile).catch(() => undefined)
@@ -1385,7 +1391,7 @@ export function ServerProfileGate({ children }: { children: ReactNode }) {
             if (found) {
               target = await moveProfile(profile.id, found)
               if (operation !== switchOperation.current) return
-              result = await preflightServer(target.httpOrigin, target.workspaceId)
+              result = await preflightSavedProfile(target)
               if (operation !== switchOperation.current) return
             }
           }

@@ -9,8 +9,8 @@ import type { VisibilityResolver } from './principal'
  * Deliberately narrow: it has no `publish`, no subscription registry use and no
  * routing set, because a bulk read is point-to-point and lazy on demand. The
  * standing paged channels today are the transcript reads
- * (`transcriptSubscribe`/`transcriptRead`/`transcriptMirrorRead`) and the large
- * HTTP file/asset/artifact reads.
+ * (`transcriptSubscribe`, and the `transcript.read`/`transcript.mirror-read` machine
+ * queries) and the large HTTP file/asset/artifact reads.
  *
  * Handoff and workspace chunk frames use bulk MECHANICS (offset/length, multi-MB
  * caps, no oplog fan-out of chunk bytes) but are control · command, not this

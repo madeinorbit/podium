@@ -77,15 +77,36 @@ const identity = <const G extends IdGeneration>(idgen: G, reason: string, hard?:
   ({ class: 'identity', origin: 'schema', idgen, reason, ...(hard ? { hard } : {}) }) as const
 
 export const TABLE_MANIFEST = {
-  telegram_poll_state: workspace(
-    'singleton',
-    'the workspace bot poll cursor; private server state',
-  ),
-  telegram_inbox: workspace('natural', 'durable incoming bot updates and dispatch receipts'),
-  telegram_setups: workspace('random', 'member claim codes read through the shared Telegram inbox'),
-  telegram_replies: workspace(
+  blob_deletions: workspace(
     'natural',
-    'post-commit Telegram replies and their delivery receipts',
+    'Ordinary file deletion requests retained with their workspace until the backup window ends (POD-8560)',
+  ),
+  counted_limits: {
+    class: 'install',
+    origin: 'schema',
+    idgen: 'natural',
+    reason:
+      'account and pairing budgets shared by every process (POD-7831); the global port avoids the workspace write lock, workspace pairing keys include their workspace, and deadline triggers schedule bounded expiry on the background worker',
+  },
+  rate_limit: identity(
+    'natural',
+    'better-auth request budgets shared by every process on both engines (POD-7831)',
+  ),
+  chatgpt_sign_in_attempts: workspace(
+    'random',
+    'ChatGPT sign-in attempts with their secrets sealed, completed once in any process; private server state (POD-7999)',
+  ),
+  machine_moves: workspace(
+    'random',
+    'moves of a session to another machine (POD-8072), one open per session, moved by the end of each leg in any process; no free-form field; private server state',
+  ),
+  credential_sign_in_attempts: workspace(
+    'random',
+    'sign-ins to an agent program on a machine, finished in any process; no secret; private server state (POD-8117)',
+  ),
+  machine_pairing_codes: workspace(
+    'random',
+    'machine pairing codes as hashes, single use in any process; private server state (POD-7998)',
   ),
   // ---- server schema: migrations/schema.ts ----
   account_machine_sends: workspace(
@@ -148,7 +169,6 @@ export const TABLE_MANIFEST = {
     'derived',
     'transcripts of workspace sessions; the FTS content table keys on its rowid',
   ),
-  delivery_receipts: workspace('random', 'shipping receipts; follows ship orders'),
   effects: workspace('random', 'the effects outbox of workspace writes'),
   grant_audiences: workspace('natural', 'who may see a workspace resource'),
   grants: workspace('natural', 'verbs on workspace resources'),
@@ -189,6 +209,10 @@ export const TABLE_MANIFEST = {
     'machine',
     "one counter per machine of the workspace and topic (POD-7688), keyed by the machine's id",
   ),
+  machine_links: workspace(
+    'machine',
+    "which server process holds the link of a machine of the workspace (POD-8030), keyed by the machine's id",
+  ),
   git_watch_lists: workspace(
     'machine',
     "the refs one machine of the workspace watches and the revision of that list (POD-7677), keyed by the machine's id",
@@ -213,6 +237,10 @@ export const TABLE_MANIFEST = {
     'machine',
     "a report of one machine of the workspace whose apply failed (POD-7725), keyed by the machine's id and the report's number",
   ),
+  machine_command_files: workspace(
+    'natural',
+    "the bytes a machine command of the workspace names (POD-8060), keyed by the command's id and the file's name; the bytes are in the workspace's file storage",
+  ),
   machine_commands: workspace(
     'natural',
     'work handed to one machine of the workspace (POD-7688); the id is chosen from the thing it serves',
@@ -223,6 +251,48 @@ export const TABLE_MANIFEST = {
     idgen: 'natural',
     reason:
       'operational window leases (POD-7342), keyed by workspace and member; the global handle avoids the workspace write lock, as jobs does. The repository binds both keys; no row is synced or captured',
+  },
+  workspace_state: {
+    class: 'install',
+    origin: 'schema',
+    idgen: 'natural',
+    reason:
+      "one row per workspace ever provisioned (POD-8490), keyed by its id and written in the global context by the lifecycle; install class because it must outlive the workspace's purge as its tombstone, and no row is synced to a client app",
+  },
+  workspace_usage: {
+    class: 'install',
+    origin: 'schema',
+    idgen: 'natural',
+    reason:
+      'storage readings and accepted upload reservations per workspace (POD-8505), written by the lifecycle in the global context; never captured or synced, and removed by workspace purge',
+  },
+  workspace_suspensions: {
+    class: 'install',
+    origin: 'schema',
+    idgen: 'natural',
+    reason:
+      "a workspace's suspensions by kind (POD-8490), set and lifted by the lifecycle in the global context; the lock reads their derived level from sync_feed. Install class because the service writes it about a workspace, not the workspace about itself, and no row is synced to a client app",
+  },
+  workspace_lifecycle_events: {
+    class: 'install',
+    origin: 'schema',
+    idgen: 'random',
+    reason:
+      "a workspace's lifecycle history (POD-8490): provisioned, suspended, lifted, deletion and purge, written with the change it records and never purged, so it outlives the workspace; no row is synced to a client app",
+  },
+  install_vault_key: {
+    class: 'install',
+    origin: 'schema',
+    idgen: 'singleton',
+    reason:
+      "the install's vault data key (POD-8454), wrapped by the outside key file: it seals the install's own secrets in server_secrets. One row per database; vault_key is a workspace's and stays workspace class",
+  },
+  schema_floor: {
+    class: 'install',
+    origin: 'schema',
+    idgen: 'singleton',
+    reason:
+      "the database's schema floor (POD-8484): one row, raised only by a contract migration's own SQL; a build whose schema level is below it refuses to start. One per database, read at boot and by the migrator; never synced",
   },
   jobs: {
     class: 'install',
@@ -251,7 +321,6 @@ export const TABLE_MANIFEST = {
   message_wake_cooldowns: workspace('natural', 'wake cooldowns of workspace sessions'),
   message_spawn_budgets: workspace('natural', 'spawn budgets of workspace issues, per day'),
   messages: workspace('random', 'workspace mail'),
-  messaging_session_attachments: workspace('natural', 'chat threads bound to workspace sessions'),
   notices: workspace(
     'random',
     "one notice in one member's inbox (POD-6881); open ones stream to the recipient",
@@ -267,6 +336,10 @@ export const TABLE_MANIFEST = {
   machine_setting_state: workspace(
     'natural',
     "a setting's delivery state on a machine: sent and acted-on revisions (POD-7689)",
+  ),
+  native_login_attempts: workspace(
+    'natural',
+    "a member's latest login in a harness's own directory, finished in any process; no secret (POD-8117)",
   ),
   native_login_opt_ins: workspace('natural', 'a member opting a harness login in'),
   native_login_transfers: workspace('natural', "a member's login transfers to a machine"),
@@ -287,6 +360,10 @@ export const TABLE_MANIFEST = {
     'the workspace event log; ids are synced entity ids and consumer cursors',
   ),
   queued_messages: workspace('random', 'queued input of workspace sessions'),
+  machine_quota_readings: workspace(
+    'natural',
+    'the last quota reading reported by a machine, outside the client feed',
+  ),
   quota_windows: workspace('natural', "a member's provider quota windows"),
   recap_watermarks: workspace('natural', "a reader's recap cursor on a session"),
   repo_draft_seq: workspace(
@@ -301,7 +378,6 @@ export const TABLE_MANIFEST = {
     'derived',
     'repositories on workspace machines; repo_id is a hash of the origin URL',
   ),
-  root_integration_receipts: workspace('natural', 'shipping proofs of workspace issues'),
   runtime_event_checkpoints: workspace('natural', 'per session'),
   runtime_event_projection_cursors: workspace(
     'natural',
@@ -312,9 +388,11 @@ export const TABLE_MANIFEST = {
     origin: 'schema',
     idgen: 'natural',
     reason:
-      "install secrets only (INSTALL_SECRET_KEYS: installation key, update signing keys, identity signing secret, live grant keys); a workspace's own secrets moved to workspace_secrets (POD-7013)",
+      "install secrets only (INSTALL_SECRET_KEYS: installation key, update signing keys, identity signing secret), sealed under install_vault_key's data key but the public update key anchor (POD-8454); a workspace's own secrets moved to workspace_secrets (POD-7013)",
     hard: true,
   },
+  session_context_use: workspace('natural', "a session's saved context measurement (POD-8046)"),
+  session_activity: workspace('natural', "a session's saved terminal activity (POD-8050)"),
   session_drafts: workspace('natural', 'per session'),
   session_message_hops: workspace('natural', "the hop of a workspace session's current turn"),
   session_observation_checkpoints: workspace('natural', 'per session'),
@@ -322,20 +400,6 @@ export const TABLE_MANIFEST = {
   session_user_state: workspace('natural', "a member's state of a session"),
   sessions: workspace('client', 'agent sessions; a client may choose the id'),
   settings_audit_events: workspace('autoinc', 'audit of workspace settings changes'),
-  ship_attempts: workspace('random', 'shipping (landing) of workspace issues'),
-  ship_effect_envelopes: workspace('natural', 'shipping'),
-  ship_evidence: workspace('natural', 'shipping'),
-  ship_holds: workspace('random', 'shipping'),
-  ship_lane_revisions: workspace('natural', 'shipping'),
-  ship_order_stack_edges: workspace('natural', 'shipping'),
-  ship_orders: workspace('random', 'shipping; one active order per issue'),
-  ship_recovery_revision: workspace('singleton', 'shipping recovery revision, one per workspace'),
-  ship_recovery_work: workspace('natural', 'shipping recovery debt'),
-  ship_repair_candidates: workspace('natural', 'shipping'),
-  ship_steps: workspace('random', 'shipping'),
-  ship_train_active_claims: workspace('natural', 'shipping'),
-  ship_train_manifests: workspace('random', 'shipping; digests unique per workspace'),
-  ship_train_members: workspace('natural', 'shipping'),
   snoozes: workspace('natural', "a member's snoozes"),
   steward_state: workspace(
     'natural',
@@ -348,10 +412,6 @@ export const TABLE_MANIFEST = {
   subscriptions: workspace('random', 'event subscriptions of workspace subscribers'),
 
   tab_order: workspace('natural', "a member's tab order"),
-  telegram_chat_bindings: workspace(
-    'natural',
-    'Telegram chats bound to a member; chat ids are Telegram-native',
-  ),
   transcript_costs: workspace('derived', 'cost of workspace transcripts'),
   upstream_outbox: workspace(
     'client',
@@ -397,7 +457,7 @@ export const TABLE_MANIFEST = {
   ),
   sync_feed: workspace(
     'natural',
-    "the workspace's feed head and floor; already keyed by tenant_id; it is also the workspace's provisioning row (contract C4)",
+    "the workspace's feed head and floor; already keyed by tenant_id; it is also the workspace's provisioning row (contract C4) and names the process that has it live, with its owner number (POD-8469)",
   ),
   sync_kind: workspace('natural', 'kind generations; already keyed (tenant_id, kind)'),
   sync_access_moves: workspace(
@@ -545,10 +605,17 @@ export const INSTALL_TABLES: ReadonlySet<InstallTableName> = namesOf('install')
  * map to the schemas in both directions.
  */
 export const INSTALL_TABLE_EXPORTS = {
+  counted_limits: 'countedLimits',
+  workspace_usage: 'workspaceUsage',
   meta: 'meta',
   server_secrets: 'serverSecrets',
   jobs: 'jobs',
   member_window_presence: 'memberWindowPresence',
+  workspace_state: 'workspaceState',
+  workspace_suspensions: 'workspaceSuspensions',
+  workspace_lifecycle_events: 'workspaceLifecycleEvents',
+  schema_floor: 'schemaFloor',
+  install_vault_key: 'installVaultKey',
 } as const satisfies Partial<Record<InstallTableName, string>>
 export type InstallTableExport = (typeof INSTALL_TABLE_EXPORTS)[keyof typeof INSTALL_TABLE_EXPORTS]
 
@@ -606,7 +673,7 @@ export const GLOBAL_REPOSITORY_FILES: ReadonlyMap<
     'apps/server/src/store/machine-record-context.ts',
     {
       reason:
-        "a workspace's machine record context; the fleet channel and update execution it reads and records are install keys of meta (POD-7019)",
+        "a workspace's machine record context; the server move availability it reads and records is an install key of meta (POD-7019); the fleet channel and update execution are the workspace's (POD-8192)",
     },
   ],
   [
@@ -614,13 +681,6 @@ export const GLOBAL_REPOSITORY_FILES: ReadonlyMap<
     {
       reason:
         'the boot identity import of the one workspace local; the pre-upgrade password and invitation tables it reads are install tables (POD-7019)',
-    },
-  ],
-  [
-    'apps/server/src/store/update-recovery.ts',
-    {
-      reason:
-        "a workspace's update recovery store; the fleet execution checkpoint it reads and writes is an install key of meta (updates.execution.v1)",
     },
   ],
   [
@@ -635,6 +695,34 @@ export const GLOBAL_REPOSITORY_FILES: ReadonlyMap<
     {
       reason:
         "the background job queue (POD-7291): jobs is an install table written in the global context, so a claim or a hold renewal takes no workspace's write lock",
+    },
+  ],
+  [
+    'apps/server/src/store/lifecycle-health-reads.ts',
+    {
+      reason:
+        'on-request operator aggregates over the install lifecycle and job tables (POD-8533); no workspace content is read',
+    },
+  ],
+  [
+    'apps/server/src/store/workspace-lifecycle.ts',
+    {
+      reason:
+        "the workspace lifecycle's statements (POD-8490): workspace_state, workspace_suspensions and workspace_lifecycle_events are install tables written in the global context; the derived sync_feed.suspended_level is a workspace definition run inside the workspace's system write",
+    },
+  ],
+  [
+    'apps/server/src/store/workspace-usage.ts',
+    {
+      reason:
+        'workspace usage readings and upload reservations (POD-8505): workspace_usage is install data written in the global context, with every statement binding the workspace id',
+    },
+  ],
+  [
+    'apps/server/src/store/workspace-purge.ts',
+    {
+      reason:
+        "the workspace purge (POD-8495): a deleted workspace's rows of the install tables jobs, member_window_presence and workspace_usage, each statement binding the workspace id; its workspace tables go through the workspace's own handle",
     },
   ],
   [
@@ -672,9 +760,7 @@ export const INSTALL_META_KEYS: readonly KeyPattern[] = [
   { key: 'schema_version' },
   // The installation identity's public half (installation-identity.ts).
   { key: 'installation_identity' },
-  // Fleet update execution and the fleet channel (recovery-store.ts, machine-record-context.ts).
-  { key: 'updates.execution.v1' },
-  { key: 'machines.fleet-channel.v1' },
+  // Whether this server can move (machine-record-context.ts): the installation's.
   { key: 'machines.server-move.v1' },
   // Read by the migrator before any repository exists (migrations/index.ts).
   { key: 'identity.legacyLinksImported' },
@@ -696,8 +782,10 @@ export const INSTALL_META_KEYS: readonly KeyPattern[] = [
 
 /**
  * THE WORKSPACE KEYS OF `meta`, now in `workspace_meta`. The migration
- * `20261118101227_workspace-meta-split` moved exactly these to the workspace `local`; its SQL
+ * `20261118101227_workspace-meta-split` moved these to the workspace `local`; its SQL
  * spells the same list, and `migrations/workspace-meta-split.test.ts` ties the two together.
+ * The two update keys at the end were install keys at the split and moved later, by their own
+ * migration (POD-8192, `migrations/workspace-update-keys.test.ts`).
  */
 export const WORKSPACE_META_KEYS: readonly KeyPattern[] = [
   // The instance-preferences blob (settings.ts).
@@ -723,6 +811,10 @@ export const WORKSPACE_META_KEYS: readonly KeyPattern[] = [
   { key: 'upstream_sessions' },
   { key: 'upstream_conversations' },
   { key: 'upstream_issues' },
+  // A workspace's update checkpoint and the last resolution of its fleet channel
+  // (store/update-recovery.ts, machine-record-context.ts): its own machines (POD-8192).
+  { key: 'updates.execution.v1' },
+  { key: 'machines.fleet-channel.v1' },
 ]
 
 /** THE INSTALL SECRETS of `server_secrets`; held to a migrated and booted database as `meta`. */
@@ -731,8 +823,6 @@ export const INSTALL_SECRET_KEYS: readonly KeyPattern[] = [
   { key: 'updates.signingKey' },
   { key: 'updates.signingKeyAnchor' },
   { key: 'identity.signingSecret' },
-  // The self-hosted live grant key ring (POD-7311); hosted reads its ring from configuration.
-  { key: 'liveGrants.signingKeys' },
 ]
 
 /** THE WORKSPACE SECRETS, now in `workspace_secrets`; moved as {@link WORKSPACE_META_KEYS}. */
@@ -742,7 +832,6 @@ export const WORKSPACE_SECRET_KEYS: readonly KeyPattern[] = [
   { key: 'apiKeys.anthropic' },
   { key: 'apiKeys.openai' },
   { key: 'integrations.linearApiKey' },
-  { key: 'notifications.telegramBotToken' },
   // The MAC key of secret fingerprints (fingerprint-key-import.ts).
   { key: 'settings.fingerprintKey' },
   // The key of session tool tokens (POD-7776).

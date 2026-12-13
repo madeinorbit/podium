@@ -24,6 +24,7 @@
  */
 
 import type {
+  EffectRecordWire,
   PinWire,
   SessionMeta,
   SessionUserStateWire,
@@ -31,6 +32,7 @@ import type {
   UserPreferencesWire,
 } from '@podium/model'
 import { IssueProjection, type IssueUserStateWire } from '@podium/model'
+import { commandStatusOf } from '@podium/protocol/command-status'
 import type { OutboxEntry } from './outbox'
 import {
   isRecordOutboxKind,
@@ -123,6 +125,7 @@ export type PendingOverlay =
         | PinWire
         | TabOrderWire
         | UserPreferencesWire
+        | EffectRecordWire
     }
   | {
       /**
@@ -282,6 +285,33 @@ function overlayOf(
 ): PendingOverlay | PendingOverlay[] | null {
   if (isRecordOutboxKind(entry.kind)) return recordOverlays(entry, viewer)
   switch (entry.kind as keyof OutboxKinds) {
+    case 'effectCreate': {
+      const input = entry.input as OutboxKinds['effectCreate']
+      // Machine commands paint their status record. Starts keep their launch paint, which
+      // distinguishes a queued create from a record that has reached the server.
+      if (commandStatusOf(input.kind) === undefined) return null
+      const at = new Date(entry.queuedAt).toISOString()
+      return {
+        op: 'insert',
+        key: entry.mutationId,
+        entity: 'effects',
+        id: input.id,
+        insert: {
+          ...input,
+          id: input.id as EffectRecordWire['id'],
+          cancelRequested: false,
+          effect: { status: 'pending', attempts: 0 },
+          createdBy: viewer.userId ?? null,
+          createdAt: at,
+          updatedAt: at,
+          revision: 1,
+        },
+      }
+    }
+    case 'effectDismiss': {
+      const input = entry.input as OutboxKinds['effectDismiss']
+      return { op: 'remove', key: entry.mutationId, entity: 'effects', id: input.id }
+    }
     case 'dismissOffer': {
       const i = entry.input as OutboxKinds['dismissOffer']
       // `undefined`, not null, for the same reason `snoozeClear` patches

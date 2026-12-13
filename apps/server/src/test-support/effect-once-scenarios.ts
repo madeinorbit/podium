@@ -7,22 +7,56 @@
  */
 
 import { asSessionId, asThreadId, asUserId, type MachineId, type SessionId } from '@podium/model'
+import type { ApiServices } from '../api-services'
 import { composedLedgerOf } from '../ledger-composition'
-import type { SessionRegistry } from '../relay'
+import type { SessionRegistry } from '../live/relay'
 import type { SessionStore } from '../store'
 import type { MessageRow } from '../store/types'
+import { CHATGPT_RENEW_SCENARIOS } from './chatgpt-renew-scenarios'
+import { CREDENTIAL_IDENTITY_SCENARIOS } from './credential-identity-scenarios'
+import { CREDENTIAL_RESTART_SCENARIOS } from './credential-restart-scenarios'
+import { DOCK_SHELL_SCENARIOS } from './dock-shell-scenarios'
+import { ISSUE_CLOSE_SCENARIOS } from './issue-close-scenarios'
+import { ISSUE_START_SCENARIOS } from './issue-start-scenarios'
+import { LIFECYCLE_PASS_SCENARIOS } from './lifecycle-pass-scenarios'
+import { MESSAGE_DUPLICATE_GUARD_SCENARIOS } from './message-duplicate-guards'
 import { MESSAGE_HOP_SCENARIOS } from './message-hop'
 import { SPAWN_BUDGET_SCENARIOS } from './message-spawn-scenarios'
 import { MESSAGE_WAKE_COOLDOWN_SCENARIOS } from './message-wake-cooldown'
+import { MUTATION_RECEIPT_SCENARIOS } from './mutation-receipt-scenarios'
 import { QUEUED_WAKE_SCENARIOS } from './queued-wake'
 import { seedMessage } from './seed-message'
+import { SEND_ONCE_SCENARIOS } from './send-once-scenarios'
+import { seedSessionRow } from './session-row-seed'
+import { UPLOAD_MOVE_SCENARIOS } from './upload-move-scenarios'
 
-/** One guard's scenario: each step runs inside a Core process, on that process's registry. */
+/** What a data step may reach in its Core process besides the store. */
+export interface EffectOnceDataContext {
+  /** The process's request services: a process with the `api` role holds them. */
+  readonly services?: ApiServices
+  /**
+   * The process's own HTTP route, signed in as the workspace's first administrator: a trigger
+   * that is a request from a client app sends it here, so it runs the real route.
+   */
+  readonly request?: { readonly url: string; readonly headers: Readonly<Record<string, string>> }
+}
+
+/** One guard's scenario: each step runs inside a Core process. */
 export interface EffectOnceScenario {
+  /** Optional store-only steps for a process with no live composition. */
+  readonly data?: {
+    seed(
+      store: SessionStore,
+      input: { machineId: MachineId },
+      context: EffectOnceDataContext,
+    ): Promise<void>
+    trigger(store: SessionStore, context: EffectOnceDataContext): Promise<unknown>
+    count(store: SessionStore, context: EffectOnceDataContext): Promise<number>
+  }
   /** Write the rows the trigger needs. Runs in one process, before any trigger. */
   seed(registry: SessionRegistry, input: { machineId: MachineId }): Promise<void>
-  /** What can do the effect. Runs in every process at once. */
-  trigger(registry: SessionRegistry): Promise<void>
+  /** What can do the effect. Runs in every process at once; its answer goes back to the test. */
+  trigger(registry: SessionRegistry): Promise<unknown>
   /** How many times the effect happened, read from the saved rows. */
   count(registry: SessionRegistry): Promise<number>
 }
@@ -92,7 +126,7 @@ export async function seedQueuedFailure(store: SessionStore, machineId: MachineI
   if (!composition) throw new Error('the effect-once fixture needs the writing composition')
   await composition.writes.system('boot.reconcile').commit({
     write: async (scope) =>
-      await store.sessions.upsertSession(scope, {
+      await seedSessionRow(store, scope, {
         id: EFFECT_ONCE_SESSION,
         ownerUserId: asUserId(owner.id),
         agentKind: 'claude-code',
@@ -109,8 +143,6 @@ export async function seedQueuedFailure(store: SessionStore, machineId: MachineI
         durableLabel: 'podium-effect-once',
         createdAt: '2026-12-01T00:00:00.000Z',
         lastActiveAt: '2026-12-01T00:00:00.000Z',
-        lastOutputAt: null,
-        lastInputAt: null,
         lastResumedAt: null,
         archived: false,
         workState: null,
@@ -131,6 +163,8 @@ export async function seedQueuedFailure(store: SessionStore, machineId: MachineI
 }
 
 export const EFFECT_ONCE_SCENARIOS: Readonly<Record<string, EffectOnceScenario>> = {
+  ...UPLOAD_MOVE_SCENARIOS,
+  ...MESSAGE_DUPLICATE_GUARD_SCENARIOS,
   ...MESSAGE_HOP_SCENARIOS,
   ...MESSAGE_WAKE_COOLDOWN_SCENARIOS,
   ...QUEUED_WAKE_SCENARIOS,
@@ -143,7 +177,7 @@ export const EFFECT_ONCE_SCENARIOS: Readonly<Record<string, EffectOnceScenario>>
     seed: async (registry, { machineId }) =>
       await seedQueuedFailure(registry.sessionStore, machineId),
     trigger: async (registry) => {
-      const sessions = registry.modules.sessions
+      const sessions = registry.live.sessions
       await sessions.residency.withSession(EFFECT_ONCE_SESSION, 'effectOnce', async () => {
         await sessions.inbox.deliveryOutcome(EFFECT_ONCE_SESSION, {
           rowId: EFFECT_ONCE_ROW,
@@ -166,9 +200,27 @@ export const EFFECT_ONCE_SCENARIOS: Readonly<Record<string, EffectOnceScenario>>
       })
     },
     trigger: async (registry) =>
-      await registry.modules.messages.onWakeUnavailable(EFFECT_ONCE_SESSION, 'unreachable'),
+      await registry.services.messages.onWakeUnavailable(EFFECT_ONCE_SESSION, 'unreachable'),
     count: async (registry) => await attentionEvents(registry.sessionStore),
   },
   // Spawn claims and the shared daily counter (POD-7915).
   ...SPAWN_BUDGET_SCENARIOS,
+  // A client app's write sent twice under one mutation id (POD-8100).
+  ...MUTATION_RECEIPT_SCENARIOS,
+  // Distinct client writes claiming one dock shell (POD-8110).
+  ...DOCK_SHELL_SCENARIOS,
+  // The same account reported by a sign-in and inventory (POD-8111).
+  ...CREDENTIAL_IDENTITY_SCENARIOS,
+  // One ChatGPT renewal call per sign-in (POD-8106).
+  ...CHATGPT_RENEW_SCENARIOS,
+  // One park per session when two api processes close one issue (POD-8114).
+  ...ISSUE_CLOSE_SCENARIOS,
+  // A session's lifecycle pass in two machine processes, as a link hand-over leaves (POD-7832).
+  ...LIFECYCLE_PASS_SCENARIOS,
+  // One issue start under one mutation id on two api processes (POD-7832).
+  ...ISSUE_START_SCENARIOS,
+  // A credential restart owed at a turn boundary two machine processes hear (POD-7832).
+  ...CREDENTIAL_RESTART_SCENARIOS,
+  // One chat send under one message id on two machine processes (POD-7832).
+  ...SEND_ONCE_SCENARIOS,
 }

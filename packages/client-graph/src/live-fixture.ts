@@ -15,6 +15,7 @@ import type {
   AccountQuotaPayload,
   AccountUsagePayload,
   MachineConditionPayload,
+  SessionActivityPayload,
   SessionConditionPayload,
   SessionTerminalStatePayload,
 } from '@podium/protocol'
@@ -35,8 +36,17 @@ export interface LiveFixture {
   usage(value: AccountUsagePayload | undefined): void
   outbox(next: OutboxCondition): void
   connection(next: ConnectionCondition): void
-  /** A session's condition: busy, gated requests, last input, context use (undefined: unknown). */
+  /** A session's condition: gated requests, context use (undefined: unknown). */
   sessionCondition(sessionId: string, value: SessionConditionPayload | undefined): void
+  /**
+   * A session's saved terminal activity (POD-8050): live, or `lastKnown` with its observation time
+   * (`at`, epoch ms) while its machine is offline; undefined: never observed.
+   */
+  sessionActivity(
+    sessionId: string,
+    value: SessionActivityPayload | undefined,
+    options?: { lastKnown?: boolean; at?: number },
+  ): void
   /** A session's terminal state: controller, size, exit (undefined: unknown). */
   sessionTerminalState(sessionId: string, value: SessionTerminalStatePayload | undefined): void
   /**
@@ -75,14 +85,25 @@ export function liveFixture(pool: MobxPool, now: () => number = () => Date.now()
           value === undefined ? unknownReading(now()) : knownReading(value, now()),
         ),
       ),
-    quota: (value) =>
+    quota: (value) => {
+      if (!value) return
       runInAction(() =>
-        live.applyTopic(
-          'account.quota',
-          'me',
-          value ? knownReading(value, now()) : unknownReading(now()),
-        ),
-      ),
+        pool.apply({
+          type: 'update',
+          rows: value.machines.map((machine) => ({
+            kind: 'machine' as const,
+            id: machine.machineId,
+            value: {
+              id: machine.machineId,
+              name: machine.machineName,
+              loggedOutHarnesses: [],
+              use: 'granted',
+              machineQuota: machine,
+            },
+          })),
+        }),
+      )
+    },
     usage: (value) =>
       runInAction(() =>
         live.applyTopic(
@@ -99,6 +120,18 @@ export function liveFixture(pool: MobxPool, now: () => number = () => Date.now()
           'session.condition',
           sessionId,
           value === undefined ? unknownReading(now()) : knownReading(value, now()),
+        ),
+      ),
+    sessionActivity: (sessionId, value, options = {}) =>
+      runInAction(() =>
+        live.applyTopic(
+          'session.activity',
+          sessionId,
+          value === undefined
+            ? unknownReading(now())
+            : options.lastKnown
+              ? unknownReading(now(), value, options.at)
+              : knownReading(value, now()),
         ),
       ),
     sessionTerminalState: (sessionId, value) =>
@@ -121,7 +154,8 @@ export function liveFixture(pool: MobxPool, now: () => number = () => Date.now()
           live.applyTopic('session.condition', id, stale)
         for (const id of [...live.sessionTerminalStates.keys()])
           live.applyTopic('session.terminalState', id, stale)
-        live.applyTopic('account.quota', 'me', stale)
+        for (const id of [...live.readingsOf('session.activity').keys()])
+          live.applyTopic('session.activity', id, stale)
         live.applyTopic('account.usage', 'me', stale)
       }),
   }

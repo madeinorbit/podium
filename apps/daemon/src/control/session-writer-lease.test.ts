@@ -10,14 +10,10 @@
  *   throws WriterLeaseRefusedError naming the label and the holder census;
  *   the daemon answers reattachFailed/spawnError and logs the session — never
  *   a silent reader.
- * - a deliberate takeover is a separate explicit verb, `stealWriter`, issued
- *   on operator action. It parks the losing surface, takes the lease over a
- *   fresh attachment, and wires it through the ONE construction site.
  *
  * The host half (two real attachers against one master) is proved in
  * `packages/pty/src/host.integration.test.ts`. Here the durable door is
- * stubbed and the real handlers run: refusal reaches the frame, steal reaches
- * the bind.
+ * stubbed and the real handlers run: refusal reaches the frame.
  */
 
 import { tmpdir } from 'node:os'
@@ -30,7 +26,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { attachTestTerminal, testSessions } from '../session/testing.js'
 import { memoryMarkers, SessionAccessStore } from './access'
 import type { DaemonContext } from './context'
-import { recoverTerminalProcess, sessionHandlers, stealTerminalWriter } from './session'
+import { recoverTerminalProcess, sessionHandlers } from './session'
 
 const holder = vi.hoisted(() => ({ durable: undefined as unknown }))
 
@@ -161,43 +157,6 @@ describe('a fresh tail attach (SPEC v4 B3)', () => {
     expect(adapter.attach.mock.calls[0]?.[0]).not.toHaveProperty('lastSeq')
     expect(ctx.sessions.get(SESSION)).not.toHaveProperty('seqReader')
     ctx.sessions.get(SESSION)?.clear()
-  })
-})
-
-describe('the stealWriter verb', () => {
-  it('takes the lease, wires the stolen surface, and reports a bind', async () => {
-    const { ctx, sent, adapter } = world()
-    await stealTerminalWriter(ctx, {
-      type: 'stealWriter',
-      sessionId: SESSION,
-      durableLabel: LABEL,
-      agentKind: 'shell',
-      cwd: '/w',
-    })
-
-    expect(adapter.steal).toHaveBeenCalledTimes(1)
-    expect(adapter.steal.mock.calls[0]?.[0]).not.toHaveProperty('lastSeq')
-    // The stolen surface is the session's ONE Terminal, built through the same
-    // construction site as spawn and reattach.
-    expect(ctx.sessions.get(SESSION)?.terminal).toBeDefined()
-    expect(ctx.sessions.get(SESSION)?.label).toBe(LABEL)
-    const bind = sent.find((m) => m.type === 'bind')
-    expect(bind).toBeDefined()
-    expect(sent.some((m) => m.type === 'reattachFailed')).toBe(false)
-  })
-
-  it('answers reattachFailed when the takeover itself is refused', async () => {
-    const { ctx, sent, adapter } = world()
-    adapter.steal.mockRejectedValueOnce(new Error('abduco has no writer lease to steal'))
-    sessionHandlers.stealWriter(ctx, {
-      type: 'stealWriter',
-      sessionId: SESSION,
-      durableLabel: LABEL,
-      agentKind: 'shell',
-      cwd: '/w',
-    })
-    await vi.waitFor(() => expect(sent.some((m) => m.type === 'reattachFailed')).toBe(true))
-    expect(ctx.sessions.get(SESSION)?.terminal).toBeUndefined()
   })
 })
 

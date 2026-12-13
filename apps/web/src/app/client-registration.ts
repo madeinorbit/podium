@@ -1,4 +1,6 @@
+import type { PlanLimitCopy } from '@podium/client-core/plan-limits'
 import type { NativeDesktopBridge } from '@/lib/nativeDesktop'
+import { planLimitCopy } from '@/lib/plan-limit'
 import { restartNativeDesktop } from './native-pairing'
 import type { Trpc } from './trpc'
 
@@ -8,7 +10,7 @@ const restartGuidance = 'Client registration saved — quit and reopen the app t
  * Native rechecks the target and eligibility under its config-write lock. A saved
  * pairCode and runtime registration history fence subsequent process launches. */
 export class ClientRegistration {
-  private attempt: Promise<string | null> | undefined
+  private attempt: Promise<string | PlanLimitCopy | null> | undefined
   private retryAfterLogin = false
   private principal: string | undefined
   private loginEpoch = 0
@@ -31,7 +33,7 @@ export class ClientRegistration {
     bridge: NativeDesktopBridge | undefined,
     trpc: Pick<Trpc, 'machines'>,
     principal?: string,
-  ): Promise<string | null> {
+  ): Promise<string | PlanLimitCopy | null> {
     if (
       bridge?.launchMode !== 'client' ||
       !bridge.clientRegistrationStatus ||
@@ -45,8 +47,10 @@ export class ClientRegistration {
     const epoch = this.loginEpoch
     const current = () => this.loginEpoch === epoch && this.principal === principal
     const register = (afterSignIn = false) =>
-      this.register(bridge, trpc, afterSignIn, current).catch((error: unknown) => {
+      this.register(bridge, trpc, afterSignIn, current).catch(async (error: unknown) => {
+        const limit = await planLimitCopy(error) // plan_limit_reached when the desktop registers its machine.
         if (!current()) return null
+        if (limit) return limit
         const message = error instanceof Error ? error.message : String(error)
         return message === restartGuidance
           ? message

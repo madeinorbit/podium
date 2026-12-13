@@ -115,16 +115,36 @@ const ACCEPTED: readonly AcceptedFinding[] = [
     why: 'the same prefix delete as the readdir entry above: a durable local delete fsyncs the directory it leaves (POD-7054)',
   },
   {
+    key: 'node:fs/promises.writeFile@apps/server/src/application/issue-attach-orchestrator.ts:27',
+    why: "the same prefix delete as the readdir entry above: since POD-8128 a local delete takes the key's lock file between server processes: exclusive create, then the token written into it",
+  },
+  {
+    key: 'node:fs/promises.readFile@apps/server/src/application/issue-attach-orchestrator.ts:27',
+    why: "the same prefix delete as the readdir entry above: since POD-8128 a local delete re-reads its lock file's token before the unlink and before it releases the lock",
+  },
+  {
+    key: 'node:fs/promises.rm@apps/server/src/application/issue-attach-orchestrator.ts:27',
+    why: 'the same prefix delete as the readdir entry above: since POD-8128 a local delete releases its lock file by removing it once the token is still its own',
+  },
+  {
+    key: 'node:fs/promises.mkdir@apps/server/src/application/issue-attach-orchestrator.ts:27',
+    why: 'the same prefix delete as the readdir entry above: the lock acquisition shared with puts makes a removed directory again (POD-8128); a delete passes makeDir false, so it is reached in the graph only',
+  },
+  {
+    key: 'node:fs/promises.rename@apps/server/src/application/issue-attach-orchestrator.ts:27',
+    why: 'the same prefix delete as the readdir entry above: since POD-8128 a local delete may take over a stale lock file by renaming it to a unique name',
+  },
+  {
+    key: 'node:fs/promises.link@apps/server/src/application/issue-attach-orchestrator.ts:27',
+    why: 'the same prefix delete as the readdir entry above: since POD-8128 a take-over that moved a live lock file puts it back with link',
+  },
+  {
     key: '@smithy/core.send@apps/server/src/application/issue-attach-orchestrator.ts:27',
     why: 'the same prefix delete as the readdir entry above: one more leaf of IssueArtifactStore.removeIssue on the blob store (POD-7054)',
   },
   {
     key: 'apps/server/src/modules/issues/service/types.ts#IssueDeps.onIssueCreated@apps/server/src/application/issue-attach-orchestrator.ts:27',
     why: "the analytics publication hook, whose own doc says it is 'for a composition root that publishes it'. Reached from issue creation inside the attach span.",
-  },
-  {
-    key: 'apps/server/src/modules/issues/service/types.ts#IssueDeps.onIssueClosed@apps/server/src/application/issue-attach-orchestrator.ts:27',
-    why: 'starts session teardown, which tears down processes outside this one, from inside the attach span. STILL CALLED in the span, but no longer ACTING in it: POD-3806 moved the drop one level down, so `IssueSessionLifecycle.stopClosedIssue` registers the teardown with afterCommit and it runs once the span commits. The line stays because the call is what the graph can see, and the deferral is a fact about the callee.',
   },
   {
     key: 'packages/sync/src/authority/ports.ts#ChangeSubscriber.ChangeSubscriber@packages/sync/src/authority/authority.ts:359',

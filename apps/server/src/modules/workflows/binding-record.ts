@@ -11,8 +11,8 @@
 
 import { WORKFLOW_BINDING_RECORD } from '@podium/commands'
 import { parseWorkflowBindingRowId } from '@podium/model'
+import type { ApiServices } from '../../api-services'
 import { onBehalfOfUser } from '../../command-principal'
-import type { RegistryModules } from '../../relay'
 import { registerRecordKind } from '../records/generic'
 import { SyncWriteRefused } from '../sync-write/entry'
 import {
@@ -25,7 +25,7 @@ import {
 import { REFUSAL_KINDS, workflowCallerForPrincipal, workflowRefusalOf } from './sync-write'
 
 export interface WorkflowBindingRecordDeps {
-  modules(): RegistryModules
+  services(): Pick<ApiServices, 'workflows'>
 }
 
 /** The workflow caller a generic edit's principal is, with its role now. */
@@ -55,7 +55,9 @@ export function registerWorkflowBindingRecord(
       if (typeof revisionId !== 'string') return undefined
       const caller = await callerOf(ctx, deps.roleOf)
       if (caller === undefined) return undefined
-      const refused = await deps.modules().workflows.targetRefusal(caller, 'assign', { revisionId })
+      const refused = await deps
+        .services()
+        .workflows.targetRefusal(caller, 'assign', { revisionId })
       return refused === undefined
         ? NO_TARGET
         : refuseTarget({ kind: REFUSAL_KINDS[refused.kind], message: refused.message })
@@ -69,11 +71,7 @@ export function registerWorkflowBindingRecord(
       const caller = await callerOf(ctx, deps.roleOf)
       if (caller === undefined) throw new SyncWriteRefused({ kind: 'target-not-found' })
       try {
-        await deps
-          .modules()
-          .workflows.assign(caller, { ...key, revisionId }, ctx.ledger, (step, label) =>
-            ctx.afterCommit(step, label),
-          )
+        await deps.services().workflows.assign(caller, { ...key, revisionId }, ctx.ledger)
       } catch (error) {
         const refusal = workflowRefusalOf(error)
         if (refusal !== undefined) throw new SyncWriteRefused(refusal, { cause: error })

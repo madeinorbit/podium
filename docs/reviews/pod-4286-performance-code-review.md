@@ -12,7 +12,6 @@ Impact and confidence are scored 1–5; score is their product. Impact incorpora
 
 | Rank | Finding and first source location | Impact × confidence | When | Estimated cost: 1× → 4× | Existing coverage |
 | --- | --- | --- | --- | --- | --- |
-| R1 | Closed right rail demands global dock catalogs — `apps/web/src/app/RightRail.tsx:46` | 5×5=25 | Workspace mount, selection, summary updates, idle minute | S projections/~52k sort work → 17,200/~242k; I scans/projections 4,900 → 19,600 | New specific consumer; contributes to POD-5509; related POD-5422 |
 | R2 | Activity maximum repeatedly sorts a frontier to skip residents — `packages/client-graph/src/shared/session-activity.ts:65` | 5×5=25 | Issue/root activity query, relevant updates | k rejected winners; up to 4,300 → 17,200 visits; worst frontier sorting superlinear | POD-5509 overlap; resident maxima alone are insufficient |
 | R3 | Mission DOM is bounded by expanded data, not viewport — `apps/web/src/app/FlightDeck.tsx:4132` | 5×5=25 | Mission open, fold expansion, update/render/layout | M task rows plus session rows; historical example 230+176 → 920+704 if mission scales 4× | POD-5441 owns windowing; POD-5442 removed eager status menus |
 | R4 | Mission-wide props defeat task-row memoization — `apps/web/src/app/FlightDeck.tsx:1839` | 5×4=20 | Session tab pick, fold, changed mission presentation | M memo misses/renders; example 500 → 2,000 if mission grows | POD-5451 broad CPU overlap; separate from R3's DOM bound |
@@ -37,17 +36,7 @@ Impact and confidence are scored 1–5; score is their product. Impact incorpora
 
 The actual sidebar row invokes `createPoolWorkActions.selectIssue`, not necessarily the standalone issue page: `apps/web/src/features/worklist/pool-sidebar.tsx:665` and `:717` → `use-pool-unified-work.ts:140`. It resolves the mission root/members, builds pane candidates, navigates in one gesture, marks the issue read, and changes operator focus (`:141`, `:152`, `:170`, `:180`, `:184`). The resulting workspace can bring in the mission, selected chat and right rail. The context-menu “Open” instead sets `openIssueId` and changes to the issues view (`:223`). These two paths should not be conflated.
 
-The supplied POD-5509 baseline is 0.2–2.3 s, with approximately 790 ms pool/data and 890 ms React work. Those are previous lane observations, not measurements of this review SHA and not attributed to an individual finding here. The code offers several ways to retain both a data floor and a render floor after local fixes: R1/R2/R7/R14 on the data side, and R3/R4/R8/R9 on the mission/chat side. A warm revisit avoids some mount work; it still processes relevant updates and selection changes.
-
-### R1 — shipping badge and dock catalogs
-
-`AppShell.tsx:1061` mounts `RightRail` whenever the workspace is active. `RightRail.tsx:46` calls `useShellShipping` even when the dock is closed or shipping's feature is disabled. `apps/web/src/app/shell-data.ts:56` → `packages/client-graph/src/shell-views.ts:340` → `dock():236`. That asks for sessions, issues, files and shipping lanes before computing a two-number badge.
-
-`sessions():72` filters/sorts every session, reads its summary and copies declared fields; `issues():99` sorts and projects every issue. `dock():253` repeatedly searches crew, `:275` scans issues for containment, `:311` reads all ship orders, and `:330` observes the coarse clock. Any changed subscribed summary field can rebuild the corresponding global projection. This is metadata update work, not a claim that every raw output byte changes every summary. The 60-second tick from `engine/runtime.ts:285` reruns dock selection/scoping even when no data changes. `RightDock.tsx:109` also requests this full projection for every dock tab.
-
-**Estimate:** at 1×, a changed session summary can cause 4,300 field projections and comparison-scale sorting around 52k; an issue summary can cause 4,900 projections. A window/clock change can reuse those arrays but still scan them to resolve scope. At 4× those become 17,200/~242k and 19,600, plus worktree/order work. Structural equality can prevent a React repaint; it cannot eliminate the derivation that precedes equality.
-
-**Fix:** give the badge a scalar projection using the addressed active session/file, its owner, an indexed containment query and repository-local ship orders. Give each tab its own projection and release unused catalogs. A session count in `shell-views.ts:198` also should use cardinality rather than full session values. This specific shell demand survives the old-store deletion and is distinct actionable work beside POD-5509 and POD-5422.
+The supplied POD-5509 baseline is 0.2–2.3 s, with approximately 790 ms pool/data and 890 ms React work. Those are previous lane observations, not measurements of this review SHA and not attributed to an individual finding here. The code offers several ways to retain both a data floor and a render floor after local fixes: R2/R7/R14 on the data side, and R3/R4/R8/R9 on the mission/chat side. A warm revisit avoids some mount work; it still processes relevant updates and selection changes.
 
 ### R2 — resident exclusions defeat the activity maximum
 
@@ -229,7 +218,7 @@ History is fetched on each open: comments and mail refetch on any `updatedAt` (`
 
 | Lane | What was checked | Remaining overlap |
 | --- | --- | --- |
-| POD-5509 | Sidebar gesture, issue page, activity and ensuing workspace/chat | R1/R2/R7/R14 are data contributors; R3/R4/R8/R9 can be downstream render/mount work. Keep the whole click budget; avoid duplicate sidebar implementation issues. |
+| POD-5509 | Sidebar gesture, issue page, activity and ensuing workspace/chat | R2/R7/R14 are data contributors; R3/R4/R8/R9 can be downstream render/mount work. Keep the whole click budget; avoid duplicate sidebar implementation issues. |
 | POD-5442 | Lazy `IssueStatusPicker` roots landed at `6009e5acaa` | Eager status menus are excluded. R3/R4 concern remaining rows, hidden rosters and subscriptions. |
 | POD-5443 | Transcript observer change and measurement handoff landed (`9f9be4d761`, `c0156bfcf2`) | Prior synchronous scroll-controller geometry is excluded. Phone composer sizing is separate. Remaining ChatView mount geometry already has Proposed POD-5523; no duplicate filed. |
 | POD-5506 | Draft-free desktop surface, native sizing, latest caret synchronization through `071b0dfaca` | Removed transcript-per-key desktop path is excluded. R6 phone isolation and R20 draft dictionary copies remain; settled Markdown memoization is acknowledged. |
@@ -245,7 +234,6 @@ Eight distinct new findings are filed as unclaimed sub-issues under POD-5076, wi
 
 | Finding | New sub-issue |
 | --- | --- |
-| R1 | POD-5529 — Shell badge catalog demand |
 | R5 | POD-5531 — Immediate mission click feedback |
 | R6 | POD-5532 — Phone composer update isolation |
 | R7 | POD-5533 — Resident query candidate bounds |

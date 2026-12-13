@@ -60,7 +60,6 @@ const CLIENT_PASSWORD = 'wire-window-client-password'
 
 const ENTITY_FRAMES = new Set([
   'sessionsChanged',
-  'conversationsChanged',
   'automationsChanged',
   'automationRunsChanged',
   'metadataDelta',

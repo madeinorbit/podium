@@ -12,7 +12,7 @@ import type { IssueProjection } from './projections/issue-projection'
  *
  * SHARED BY SERVER AND DAEMON (POD-7677; ADR 15 D5). The git access is a port
  * ({@link GitProbeIo}), so the same function runs on the daemon over its local
- * git, answering the server's ONE machine query (`gitStateProbeRequest`) with
+ * git, answering the server's ONE machine query (`git.state`) with
  * the whole state, instead of the server asking for each git step.
  */
 

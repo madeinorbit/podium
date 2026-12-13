@@ -184,14 +184,16 @@ describe('secret removal', () => {
 
 describe('server-owned secret projections', () => {
   it('renders Set with the fingerprint, without fabricated token characters', () => {
-    render(<SecretRow label="Bot token" present fingerprint="fp-opaque" onSave={async () => {}} />)
+    render(
+      <SecretRow label="Integration key" present fingerprint="fp-opaque" onSave={async () => {}} />,
+    )
     expect(screen.getByText('Set')).toBeTruthy()
     expect(screen.getByTestId('secret-fingerprint').textContent).toBe('fp-opaque')
     expect(screen.queryByText(/••••/)).toBeNull()
   })
   it('offers no Undo when Remove has no inverse', async () => {
     const remove = vi.fn(async () => {})
-    render(<SecretRow label="Bot token" present onSave={async () => {}} onRemove={remove} />)
+    render(<SecretRow label="Integration key" present onSave={async () => {}} onRemove={remove} />)
     fireEvent.click(screen.getByRole('button', { name: 'Remove' }))
     fireEvent.click(
       within(screen.getByRole('form', { name: 'Remove' })).getByRole('button', { name: 'Remove' }),

@@ -91,7 +91,7 @@ async function sessionOn(
   title: string,
 ): Promise<SessionId> {
   return (
-    await f.handle.registry.modules.sessions.createSession({
+    await f.handle.registry.live.sessions.createSession({
       ownerUserId: MEMBERS[owner].id,
       agentKind: 'claude-code',
       cwd: `/wt/${owner}-${title}`,
@@ -223,9 +223,6 @@ describe('MU-24: any active member reassigns; both people are told; agents canno
     const reg = f.handle.registry
     const store = reg.sessionStore
     await quietBackgroundWork(reg)
-    // Machine attachment starts scans that can finish after the fixture answers.
-    // Await their trailing passes before counting the reassignment's own writes.
-    for (const machine of Object.values(f.machines)) await reg.modules.checkouts.rescan(machine)
     const deps = reg.issues.reports.store.deps
     const hook = deps.onIssueReassigned
     if (!hook) throw new Error('the reassignment notice hook is not composed')
@@ -468,7 +465,7 @@ describe('MU-30: a reassignment leaves existing work where it is', () => {
       bobs.sessions.rename.mutate({ sessionId: hers, name: 'bob drives it' } as never),
     ).rejects.toThrow()
     // It is still Alice's to drive: the session owner the authorization reads.
-    expect((await f.handle.registry.modules.sessions.sessionOwner(hers))?.owner).toBe(alice)
+    expect((await f.handle.registry.live.sessions.sessionOwner(hers))?.owner).toBe(alice)
   })
 })
 

@@ -3,11 +3,11 @@ import { asMachineId, asSessionId, firstAdminMemberId } from '@podium/model'
 import { normalizeSettings } from '@podium/runtime'
 import { openDatabase } from '@podium/runtime/sqlite'
 import { describe, expect, it, vi } from 'vitest'
+import { SessionRegistry } from './live/relay'
 import { runDrizzleMigrations } from './migrations'
 import { DRIZZLE_MIGRATIONS } from './migrations/drizzle-manifest.generated'
 import { type IssueDeps, IssueService } from './modules/issues/service'
 import { issueTestPlumbing } from './modules/issues/service/test-plumbing'
-import { SessionRegistry } from './relay'
 import { SELF_HOSTED_WORKSPACE_ID } from './self-hosted-workspace'
 import type { SessionStore } from './store'
 import { PostCommitError } from './store/executor'
@@ -41,7 +41,7 @@ async function harness(sessions: SessionMeta[] = [], extra: Partial<IssueDeps> =
       sessionId: asSessionId('s1'),
       machine: 'machine-under-test',
     })),
-    repoOp: vi.fn(async () => ({ ok: true, output: '' })),
+    readRepo: vi.fn(async () => ({ ok: true, output: '' })),
     broadcast,
     ...issueTestPlumbing((msg) => broadcast(msg), { store }),
     now: () => '2026-07-02T00:00:00.000Z',
@@ -1033,7 +1033,7 @@ describe('SessionRegistry session.phase events', () => {
     const reg = await SessionRegistry.create(store, undefined, { instanceId: 'default' })
     try {
       await attachHostDaemon(reg, () => {})
-      const { sessionId } = await reg.modules.sessions.createSession({
+      const { sessionId } = await reg.live.sessions.createSession({
         agentKind: 'claude-code',
         cwd: '/proj',
       })

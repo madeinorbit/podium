@@ -39,6 +39,7 @@
  */
 
 import { z } from 'zod'
+import { boundedArray, boundedRecord, WIRE_SHORT_LIST_MAX } from '../wire-bounds'
 
 /**
  * The four profiling levels, weakest first — restated from
@@ -72,7 +73,7 @@ export type LoopBucketCostWire = z.infer<typeof LoopBucketCostWire>
  * a bucket name looks it up in the runtime; a reader that just carries the
  * record does not need to know the set at all.
  */
-const bucketMap = z.record(LoopBucketCostWire)
+const bucketMap = boundedRecord(z.string(), LoopBucketCostWire, WIRE_SHORT_LIST_MAX)
 
 /** One decoded second. Percentages are 0–100. */
 export const LoopWindowWire = z.object({
@@ -136,7 +137,7 @@ export const LoopMinuteWire = z.object({
    * type is `readonly LoopBucket[]` and a mutable array here would refuse the
    * very value the daemon sends.
    */
-  nestedBuckets: z.array(z.string()).readonly().optional(),
+  nestedBuckets: boundedArray(z.string(), WIRE_SHORT_LIST_MAX).readonly().optional(),
   /**
    * Buckets whose wall time SPANS work that is not theirs, so a reader must not
    * read them as own-CPU. `rpc` is timed across a handler's awaits because the
@@ -148,6 +149,6 @@ export const LoopMinuteWire = z.object({
    * field existed strips it and keeps the rest of the record, which is the right
    * degradation for a diagnostic. Widened here BEFORE anything sends it.
    */
-  inclusive: z.array(z.string()).readonly().optional(),
+  inclusive: boundedArray(z.string(), WIRE_SHORT_LIST_MAX).readonly().optional(),
 })
 export type LoopMinuteWire = z.infer<typeof LoopMinuteWire>

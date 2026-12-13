@@ -3,11 +3,10 @@ import type { Instant } from '../clock'
 import { brandedIdSchema, ID_PREFIXES, mintBrandedId } from './branded-ksuid'
 
 /**
- * The field-position brand: the brand ONLY, no added validation, so the schema
- * accepts exactly what the bare `z.string()` it replaces accepted. See this
- * file's header for why this is not the same schema as the validating boundary.
+ * Field-position brands accept any shape up to the API's metadata limit.
+ * A validating boundary can additionally enforce its particular id format.
  */
-const idField = <B extends string>() => z.string().brand<B>()
+const idField = <B extends string>() => z.string().max(4096).brand<B>()
 
 // ---------------------------------------------------------------------------
 // Tier 1 — the ratified set
@@ -43,12 +42,12 @@ export type MachineId = z.infer<typeof MachineId>
 export const MachineIdField = idField<'MachineId'>()
 export const asMachineId = (s: string): MachineId => s as MachineId
 
-export const SessionId = z.string().min(1).brand<'SessionId'>()
+export const SessionId = z.string().min(1).max(4096).brand<'SessionId'>()
 export type SessionId = z.infer<typeof SessionId>
 export const SessionIdField = idField<'SessionId'>()
 export const asSessionId = (s: string): SessionId => s as SessionId
 
-export const IssueId = z.string().min(1).brand<'IssueId'>()
+export const IssueId = z.string().min(1).max(4096).brand<'IssueId'>()
 export type IssueId = z.infer<typeof IssueId>
 export const IssueIdField = idField<'IssueId'>()
 export const asIssueId = (s: string): IssueId => s as IssueId
@@ -261,6 +260,13 @@ export const asDeviceId = (s: string): DeviceId => s as DeviceId
 export const WorkspaceId = z.string().min(1).brand<'WorkspaceId'>()
 export type WorkspaceId = z.infer<typeof WorkspaceId>
 export const asWorkspaceId = (s: string): WorkspaceId => s as WorkspaceId
+/**
+ * THE WORKSPACE OF A SELF-HOSTED INSTALL [POD-6959 design 2.4]: the server's self-hosted
+ * composition opens it (`apps/server/src/self-hosted-workspace.ts` says more), and the command
+ * line that reads a host's own forwarded log files reads this workspace's unless told another
+ * (POD-8104). The migrations write the same value as SQL (`DEFAULT 'local'`).
+ */
+export const SELF_HOSTED_WORKSPACE_ID: WorkspaceId = asWorkspaceId('local')
 
 // ---------------------------------------------------------------------------
 // Tier 2 — added by POD-361, recorded for ratification (see the header)
@@ -314,44 +320,6 @@ export const CredentialId = z
 export type CredentialId = z.infer<typeof CredentialId>
 export const CredentialIdField = idField<'CredentialId'>()
 export const asCredentialId = (s: string): CredentialId => s as CredentialId
-
-// Shipping aggregate family. These are independently addressable durable rows,
-// not issue ids wearing a prefix; each gets the validating/field schema pair
-// every Podium-minted entity identity uses.
-export const ShipOrderId = z.string().min(1).brand<'ShipOrderId'>()
-export type ShipOrderId = z.infer<typeof ShipOrderId>
-export const ShipOrderIdField = idField<'ShipOrderId'>()
-export const asShipOrderId = (s: string): ShipOrderId => s as ShipOrderId
-
-export const ShipAttemptId = z.string().min(1).brand<'ShipAttemptId'>()
-export type ShipAttemptId = z.infer<typeof ShipAttemptId>
-export const ShipAttemptIdField = idField<'ShipAttemptId'>()
-export const asShipAttemptId = (s: string): ShipAttemptId => s as ShipAttemptId
-
-export const ShipTrainId = z.string().min(1).brand<'ShipTrainId'>()
-export type ShipTrainId = z.infer<typeof ShipTrainId>
-export const ShipTrainIdField = idField<'ShipTrainId'>()
-export const asShipTrainId = (s: string): ShipTrainId => s as ShipTrainId
-
-export const ShipTrainSubsetId = z.string().min(1).brand<'ShipTrainSubsetId'>()
-export type ShipTrainSubsetId = z.infer<typeof ShipTrainSubsetId>
-export const ShipTrainSubsetIdField = idField<'ShipTrainSubsetId'>()
-export const asShipTrainSubsetId = (s: string): ShipTrainSubsetId => s as ShipTrainSubsetId
-
-export const ShipStepId = z.string().min(1).brand<'ShipStepId'>()
-export type ShipStepId = z.infer<typeof ShipStepId>
-export const ShipStepIdField = idField<'ShipStepId'>()
-export const asShipStepId = (s: string): ShipStepId => s as ShipStepId
-
-export const ShipHoldId = z.string().min(1).brand<'ShipHoldId'>()
-export type ShipHoldId = z.infer<typeof ShipHoldId>
-export const ShipHoldIdField = idField<'ShipHoldId'>()
-export const asShipHoldId = (s: string): ShipHoldId => s as ShipHoldId
-
-export const DeliveryReceiptId = z.string().min(1).brand<'DeliveryReceiptId'>()
-export type DeliveryReceiptId = z.infer<typeof DeliveryReceiptId>
-export const DeliveryReceiptIdField = idField<'DeliveryReceiptId'>()
-export const asDeliveryReceiptId = (s: string): DeliveryReceiptId => s as DeliveryReceiptId
 
 // ---------------------------------------------------------------------------
 // Branded KSUIDs — the workspace member family (spec, hosted sign-in §9.1; A1)

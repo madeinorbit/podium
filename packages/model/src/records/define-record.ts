@@ -97,8 +97,102 @@ export interface Collection extends CollectionSpec {
   readonly name: string
 }
 
-/** A live part's topic and payload schema. Each reading replaces its predecessor whole. */
-export type LiveReadings = Readonly<Record<string, z.ZodTypeAny>>
+/**
+ * A SAVED live reading (POD-8050; design "Records and realtime", rule 3): the server keeps its
+ * last-known value in a typed table of its own, outside the change log, and delivers it as live,
+ * last known (with its observation time) or never.
+ *
+ * - `schema`: what a client app receives on the topic.
+ * - `saved.table`: the table that holds one row per record. Its columns are the saved schema's
+ *   fields plus the key, `observed_at`, `machine_id` and `saved_at`. The table is written in the
+ *   server's `migrations/schema.ts` by hand; nothing derives a migration from this declaration,
+ *   and the server's `saved-readings.schema.test.ts` fails until the two agree.
+ * - `saved.schema`: the saved columns, when they differ from `schema` (a field the server reads
+ *   but no client receives). It is FLAT: every field a string, a number, a boolean or an enum of
+ *   strings, or one of those nullable. No optional field: "absent" is null.
+ * - `source.report`: the machine report kind that carries the value. The daemon stamps each
+ *   value of that kind with a strictly increasing `observedAt`.
+ * - `source.minGapMs`: the daemon sender's minimum gap between reports of a key; never a server timer.
+ * - `source.atOnce`: the fields whose change marks a value to go at once, past the gap (POD-8054).
+ *
+ * There is deliberately NO age rule (no time after which a value counts as stale). The first saved reading is reported on
+ * change: a quiet session's value stays true for hours with no new report, so an age rule would
+ * wrongly turn it into last known. What makes a saved value untrue is its machine being offline.
+ * The first topic with a periodic source adds an age rule, not before.
+ */
+export interface SavedLiveReading<
+  Schema extends z.ZodTypeAny = z.ZodTypeAny,
+  Saved extends z.AnyZodObject = z.AnyZodObject,
+> {
+  readonly schema: Schema
+  readonly saved: { readonly table: string; readonly schema?: Saved }
+  readonly source: {
+    readonly report: string
+    readonly minGapMs?: number
+    readonly atOnce?: readonly string[]
+  }
+}
+
+/** A live part: a payload schema (memory only), or a saved reading. */
+export type LiveReading = z.ZodTypeAny | SavedLiveReading
+
+/** A live part's topic and its reading. Each reading replaces its predecessor whole. */
+export type LiveReadings = Readonly<Record<string, LiveReading>>
+
+/** Whether a live part is saved (an object with `saved`), not a bare payload schema. */
+export const isSavedLiveReading = (reading: LiveReading): reading is SavedLiveReading =>
+  typeof reading === 'object' && reading !== null && !('_def' in reading) && 'saved' in reading
+
+/** The payload schema a client receives for a live part. */
+export const liveReadingSchema = (reading: LiveReading): z.ZodTypeAny =>
+  isSavedLiveReading(reading) ? reading.schema : reading
+
+/** The columns a saved reading keeps: its saved schema, else its payload schema. */
+export const savedReadingSchema = (reading: SavedLiveReading): z.AnyZodObject =>
+  (reading.saved.schema ?? reading.schema) as z.AnyZodObject
+
+/** One flat field of a saved schema: its value type and whether it may be null. */
+export interface SavedFieldShape {
+  readonly type: 'string' | 'number' | 'boolean'
+  readonly nullable: boolean
+}
+
+/**
+ * The fields of a saved schema, refusing anything that is not flat: a nested object, an array,
+ * an optional field, a default, a union. Throws a {@link RecordDeclarationError} naming the field.
+ */
+export function savedFieldShapes(
+  topic: string,
+  schema: z.ZodTypeAny,
+): Readonly<Record<string, SavedFieldShape>> {
+  const def = defOf(schema)
+  if (def.typeName !== 'ZodObject')
+    throw new RecordDeclarationError(`${topic}: a saved schema must be a plain object`)
+  const out: Record<string, SavedFieldShape> = {}
+  for (const [field, member] of Object.entries((schema as z.AnyZodObject).shape)) {
+    let inner = member as z.ZodTypeAny
+    let nullable = false
+    if (defOf(inner).typeName === 'ZodNullable') {
+      nullable = true
+      inner = defOf(inner)['innerType'] as z.ZodTypeAny
+    }
+    const typeName = defOf(inner).typeName
+    const type =
+      typeName === 'ZodString' || typeName === 'ZodEnum'
+        ? 'string'
+        : typeName === 'ZodNumber'
+          ? 'number'
+          : typeName === 'ZodBoolean'
+            ? 'boolean'
+            : undefined
+    if (type === undefined)
+      throw new RecordDeclarationError(
+        `${topic}: saved field ${field} is ${typeName}; a saved field is a string, a number, a boolean or an enum of strings, or one of those nullable (no optional field: absent is null)`,
+      )
+    out[field] = { type, nullable }
+  }
+  return out
+}
 
 type FieldName<S extends z.ZodTypeAny> = Extract<keyof z.infer<S>, string>
 
@@ -269,9 +363,22 @@ export function defineRecord<
   for (const field of bodyFields)
     if (declared.has(field)) fail(`body field ${field} is also carried on the record`)
   if (new Set(bodyFields).size !== bodyFields.length) fail('a body field is carried by two records')
-  for (const name of Object.keys(spec.liveReadings ?? {})) {
+  for (const [name, reading] of Object.entries(spec.liveReadings ?? {})) {
     if (declared.has(name) || bodyFields.includes(name))
       fail(`live reading ${name} is also a field`)
+    if (typeof reading === 'object' && reading !== null && !('_def' in reading)) {
+      // A saved reading (POD-8050): a table, a report kind, and a flat saved schema.
+      if (!isSavedLiveReading(reading)) fail(`live reading ${name} is neither a schema nor saved`)
+      const saved = reading as SavedLiveReading
+      if (!/^[a-z][a-z0-9_]*$/.test(saved.saved.table))
+        fail(`live reading ${name} names the table ${saved.saved.table}, not a SQL name`)
+      if (!saved.source?.report) fail(`saved live reading ${name} names no source report`)
+      savedFieldShapes(`${spec.kind}: ${name}`, savedReadingSchema(saved))
+      const live = new Set(schemaFields(saved.schema))
+      for (const field of live)
+        if (!(field in savedReadingSchema(saved).shape))
+          fail(`saved live reading ${name} sends ${field}, which it does not save`)
+    }
   }
   const links = (spec.links ?? {}) as L & Readonly<Record<string, LinkSpec>>
   for (const field of Object.keys(links)) known(field, 'a link')
@@ -292,8 +399,9 @@ export function defineRecord<
   const readings = (spec.liveReadings ?? {}) as V
   // A payload may repeat saved metadata (host metrics carry a hostname). Its
   // live fields are only those the saved schema does not already declare.
-  for (const schema of Object.values(readings))
-    for (const field of schemaFields(schema)) if (!declared.has(field)) liveSet.add(field)
+  for (const reading of Object.values(readings))
+    for (const field of schemaFields(liveReadingSchema(reading)))
+      if (!declared.has(field)) liveSet.add(field)
   const bodySet = new Set(bodyFields)
   return {
     kind: spec.kind,

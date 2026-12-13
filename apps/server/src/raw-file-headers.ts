@@ -1,59 +1,46 @@
 // apps/server/src/raw-file-headers.ts
 import { machinePathBasename, machinePathSeparator } from '@podium/model'
+import { canonicalAssetType } from '@podium/protocol'
 
-/**
- * The sandbox a repo/artifact document gets when a browser renders it as a page.
- *
- * `allow-same-origin` is deliberately absent: the document lands in an opaque
- * origin, so an .html file that happens to sit in a checkout cannot read the
- * app's storage or ride the (httpOnly, SameSite=Lax) session cookie into /trpc.
- * Everything a standalone page legitimately needs stays granted — its own
- * scripts, forms, dialogs, popups, downloads, and navigating its own tab.
- * Mirrors the stance the HTML panel's preview iframe already takes.
- */
-const DOCUMENT_SANDBOX =
+// Open-in-browser HTML mockups are interactive, but must have an opaque origin.
+const HTML_SANDBOX =
   'sandbox allow-scripts allow-forms allow-modals allow-popups allow-downloads allow-top-navigation-by-user-activation'
 
-function isHtml(contentType: string): boolean {
-  return /^text\/html\b/i.test(contentType)
-}
+const INERT_TYPES = new Set([
+  'application/pdf',
+  'image/png',
+  'image/jpeg',
+  'image/gif',
+  'image/webp',
+  'image/avif',
+  'image/bmp',
+  'image/x-icon',
+  'text/plain; charset=utf-8',
+  'application/octet-stream',
+])
 
 /**
- * Response headers for raw bytes served out of a checkout or an artifact snapshot
- * (`/files/asset`, `/files/artifact`).
- *
- * `download` names the file the browser should save as (`?download=1` on the
- * routes; the caller passes the basename). It turns the response into an
- * attachment, which is what makes a download link work from a page on ANOTHER
- * origin (browsers ignore `<a download>` cross-origin) and from the desktop
- * webview. A saved file is never rendered as a page, so the sandbox is moot.
- *
- * The sandbox rides HTML always, and any type the browser is loading as a
- * top-level document (`Sec-Fetch-Dest: document`) — which is how an SVG, the
- * other scriptable type here, becomes a page. Subresource loads (`<img src>` in
- * the markdown preview) are left alone, so embedding behaviour is unchanged.
+ * Apply the same policy for frames, direct navigation, subresources and ranges.
+ * Fetch metadata can be missing and cached responses can serve different uses.
+ * Only canonical types from the closed asset list can skip the sandbox. SVG
+ * remains usable as an image, but never gets script or same-origin privileges.
  */
 export function rawFileHeaders(args: {
   contentType: string
   cacheControl: string
-  secFetchDest?: string | undefined
   download?: string | undefined
 }): Record<string, string> {
-  const { contentType, cacheControl, secFetchDest, download } = args
-  if (download) {
-    return {
-      'content-type': contentType,
-      'cache-control': cacheControl,
-      'x-content-type-options': 'nosniff',
-      'content-disposition': attachmentDisposition(download),
-    }
-  }
-  const asDocument = isHtml(contentType) || secFetchDest === 'document'
+  const { cacheControl, download } = args
+  const type = canonicalAssetType(args.contentType)
+  const inert =
+    type && (INERT_TYPES.has(type) || type.startsWith('audio/') || type.startsWith('video/'))
+  const interactive = !download && type === 'text/html; charset=utf-8'
   return {
-    'content-type': contentType,
+    'content-type': type ?? 'text/plain; charset=utf-8',
     'cache-control': cacheControl,
     'x-content-type-options': 'nosniff',
-    ...(asDocument ? { 'content-security-policy': DOCUMENT_SANDBOX } : {}),
+    ...(inert ? {} : { 'content-security-policy': interactive ? HTML_SANDBOX : 'sandbox' }),
+    ...(download ? { 'content-disposition': attachmentDisposition(download) } : {}),
   }
 }
 
@@ -75,6 +62,7 @@ function attachmentDisposition(name: string): string {
 /** The save-as name for a `?download=1` request, or undefined for an inline response. */
 export function downloadName(query: string | undefined, path: string): string | undefined {
   if (!query || query === '0' || query === 'false') return undefined
-  const base = path.endsWith('/') || path.endsWith(machinePathSeparator(path)) ? '' : machinePathBasename(path)
+  const base =
+    path.endsWith('/') || path.endsWith(machinePathSeparator(path)) ? '' : machinePathBasename(path)
   return base || 'download'
 }

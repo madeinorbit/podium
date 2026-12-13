@@ -119,7 +119,7 @@ POD-4664 no suite could load.
 - OUTDATED, rewritten: `settings-surfaces` — root locator `region[Settings]`
   died with POD-365 (2641b5c2e, AppSheet `role=dialog`); the three
   visibility-class banner tests pinned banners dropped by POD-407 (57c4ad880).
-  Secrets-leak + telegram describes kept (live testids). Verified locally:
+  Secrets-leak describes kept (live testids). Verified locally:
   6 pass / 0 fail (chromium-desktop; 3 member-arm skips).
 - OUTDATED, rewritten: `settings` — `settings.set` blob write retired
   (POD-420 derived surface + POD-1213); seeds now use
@@ -147,7 +147,7 @@ POD-4664 no suite could load.
   pending a quieter host or the next flatblock lease.
 
 Also stale in the same way (not yet touched): `region[Settings]` locators in
-`login-password-ux`, `experimental-boundaries`, `settings-telegram`,
+`login-password-ux`, `experimental-boundaries`,
 `machine-transfer`.
 
 ### After table (flatblock 2026-09-28, base = pre-rebase tip 06342feba)
@@ -255,7 +255,6 @@ webkit column is environmental on this host).
 | quota.browser.e2e.ts | 1 | 1 | 1 |
 | richer-file-browser.browser.e2e.ts | 0 | 1 | 2 |
 | session-attribution-sidebar.browser.e2e.ts | 0 | 1 | 2 |
-| settings-telegram.browser.e2e.ts | 0 | 1 | 2 |
 | settings.browser.e2e.ts | 5 | 1 | 12 |
 | sidebar-drag-reorder.browser.e2e.ts | 0 | 1 | 2 |
 | sidebar-error-state.browser.e2e.ts | 0 | 1 | 2 |

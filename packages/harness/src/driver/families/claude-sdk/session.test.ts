@@ -15,9 +15,9 @@ import { join } from 'node:path'
 import type { AgentRuntimeState, ResumeRef, SessionId, TranscriptItem } from '@podium/model'
 import type { DaemonMessage } from '@podium/protocol/daemon'
 import { describe, expect, it, vi } from 'vitest'
-import { pageHistory } from '../../history.js'
 import type { AgentStateEvent } from '../../../agent-state/types.js'
 import { initialAgentState, reduceAgentState } from '../../../observer.js'
+import { pageHistory } from '../../history.js'
 import {
   createMemoryAttachmentStager,
   createMemoryDriverSlots,
@@ -124,6 +124,18 @@ function fakeEngine(
   }
 }
 
+/** What the driver handed its host's facts port (POD-8002), per test's `sent` list. */
+type FactCall = { fact: 'model' | 'mode' | 'title'; sessionId: string; [field: string]: unknown }
+const factCalls = new WeakMap<DaemonMessage[], FactCall[]>()
+const factsOf = (sent: DaemonMessage[]): FactCall[] => {
+  let calls = factCalls.get(sent)
+  if (!calls) {
+    calls = []
+    factCalls.set(sent, calls)
+  }
+  return calls
+}
+
 function sessionWorld(
   sent: DaemonMessage[],
   reads: Array<{ resumeValue: string; limit: number }>,
@@ -134,6 +146,13 @@ function sessionWorld(
     stageAttachment: createMemoryAttachmentStager(),
     driverSlots: createMemoryDriverSlots(),
     send: (message) => sent.push(message),
+    sessionFacts: {
+      model: (sessionId, model, effort) =>
+        factsOf(sent).push({ fact: 'model', sessionId, model, ...(effort ? { effort } : {}) }),
+      mode: (sessionId, mode) => factsOf(sent).push({ fact: 'mode', sessionId, mode }),
+      title: (sessionId, _agentKind, title) =>
+        factsOf(sent).push({ fact: 'title', sessionId, title }),
+    },
     emitBind: (bind) => {
       sent.push({ type: 'bind', ...bind })
     },
@@ -260,9 +279,10 @@ describe('Claude SDK daemon host adapter', () => {
     expect(turnInputs[0]?.resumeValue).toBe(RESUME.value)
     expect(turnInputs[0]?.newConversation).toBe(false)
     expect(turnInputs[0]?.spec.workdir).toBe('/project')
+    // The observed model goes to the host's facts port, not out as a frame (POD-8002).
     await vi.waitFor(() =>
-      expect(sent).toContainEqual({
-        type: 'agentModel',
+      expect(factsOf(sent)).toContainEqual({
+        fact: 'model',
         sessionId: SESSION_ID,
         model: 'claude-opus-5',
         effort: 'max',
@@ -810,12 +830,8 @@ describe('Claude SDK daemon host adapter', () => {
     expect(replies.map((item) => item.id)).toEqual(['reply-record'])
     // The mode the CLI's init names is the session's observed mode (POD-6858
     // §4.8): the chat view's chip shows it, not only the mode Podium asked for.
-    expect(sent).toContainEqual({
-      type: 'agentMode',
-      sessionId: SESSION_ID,
-      mode: 'default',
-      source: 'native',
-    })
+    // It goes to the host's facts port, not out as a frame (POD-8002).
+    expect(factsOf(sent)).toContainEqual({ fact: 'mode', sessionId: SESSION_ID, mode: 'default' })
     // The journal names the conversation the invocation minted.
     expect(bound).toHaveBeenCalledWith(expect.objectContaining({ claudeSessionId }))
     runtime.dispose()

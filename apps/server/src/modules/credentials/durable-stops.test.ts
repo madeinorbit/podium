@@ -24,6 +24,7 @@ import type { SessionRow } from '../../store/types'
 import { assignHostMachine } from '../../test-support/host-daemon'
 import { endCommandAsMachine } from '../../test-support/machine-command-end'
 import { openTestStore } from '../../test-support/open-test-store'
+import { seedSessionRow } from '../../test-support/session-row-seed'
 import { openAccessStopsOf } from '../sessions/access-stop-command'
 import { DurableStops } from './durable-stops'
 import { TURN_STOP_CEILING_MS } from './health'
@@ -61,11 +62,10 @@ async function session(
   opts: {
     status?: SessionRow['status']
     credentialId?: CredentialId
-    headless?: boolean
   } = {},
 ): Promise<SessionId> {
   const sessionId = asSessionId(id)
-  await store.sessions.upsertSession(fixtureWriteScope(), {
+  await seedSessionRow(store, fixtureWriteScope(), {
     id: sessionId,
     ownerUserId: owner,
     agentKind: 'claude-code',
@@ -87,12 +87,9 @@ async function session(
     archived: false,
     workState: null,
     machineId: asMachineId(store.hostMachine!.id),
-    lastOutputAt: null,
-    lastInputAt: null,
     lastResumedAt: null,
     spawnedBy: null,
     ...(opts.credentialId ? { credentialId: opts.credentialId } : {}),
-    ...(opts.headless ? { headless: true } : {}),
   })
   return sessionId
 }
@@ -154,21 +151,6 @@ describe('a member who left', () => {
     expect((await store.machineCommands.get(waiting!.commandId))?.state).toBe('cancelled')
     await stops.memberLeft(BOB, 'disabled')
     expect(await open(live)).toEqual([expect.objectContaining({ mode: 'now' })])
-  })
-
-  it('a headless session gets its turn cut when removed, and nothing when disabled', async () => {
-    const headless = await session('ses_bob_headless', BOB, { headless: true })
-    await stops.memberLeft(BOB, 'disabled')
-    expect(
-      await store.machineCommands.openOfKind(store.hostMachine!.id, 'session.interrupt'),
-    ).toEqual([])
-    await stops.memberLeft(BOB, 'removed')
-    const interrupts = await store.machineCommands.openOfKind(
-      store.hostMachine!.id,
-      'session.interrupt',
-    )
-    expect(interrupts.map((command) => command.partition)).toEqual([`session:${headless}`])
-    expect(await open(headless)).toEqual([])
   })
 
   it("judges another member's session on a key its owner did not make; a revoked key stops it now", async () => {

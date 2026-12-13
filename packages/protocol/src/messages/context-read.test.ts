@@ -1,14 +1,11 @@
 import { describe, expect, it } from 'vitest'
+import { MACHINE_QUERY_KINDS } from './machine-queries'
 import {
   admitContextReadResult,
-  CAP_CONTEXT_OBSERVATION_V1,
-  CAP_CONTEXT_READ_V1,
   CONTEXT_READ_MAX_BYTES,
   type ContextReadRequest,
   type ContextReadResult,
   ContextReadRequest as Request,
-  RuntimeContextReadRequestMessage,
-  RuntimeContextReadResultMessage,
 } from './runtime'
 
 const sample = {
@@ -51,25 +48,15 @@ const composition = (rows: unknown[]) => ({
 })
 
 describe('normalized context read wire and response admission', () => {
-  it('negotiates detail transport independently and preserves explicit intent/sample', () => {
-    expect(CAP_CONTEXT_READ_V1).not.toBe(CAP_CONTEXT_OBSERVATION_V1)
+  it('carries the read as a machine query and preserves explicit intent/sample', () => {
+    const kind = MACHINE_QUERY_KINDS.sessionContextRead
     expect(Request.parse(read)).toEqual(read)
-    expect(
-      RuntimeContextReadRequestMessage.parse({
-        type: 'runtimeContextReadRequest',
-        requestId: 'request-1',
-        sessionId: 'session-1',
-        read,
-      }),
-    ).toMatchObject({ read })
-    expect(
-      RuntimeContextReadResultMessage.parse({
-        type: 'runtimeContextReadResult',
-        requestId: 'request-1',
-        sessionId: 'session-1',
-        result: answer,
-      }),
-    ).toMatchObject({ result: answer })
+    expect(kind.request.parse({ sessionId: 'session-1', read })).toMatchObject({ read })
+    expect(kind.answer.parse({ sessionId: 'session-1', result: answer })).toMatchObject({
+      result: answer,
+    })
+    // The longest read a caller may ask for is within the kind's own limit.
+    expect(kind.timeoutMs).toBe(60_000)
     expect(admitContextReadResult(read, answer)).toEqual(answer)
   })
   it.each([

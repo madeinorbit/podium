@@ -49,7 +49,6 @@ export function sessionPaneFixture(): SessionView[] {
     {
       driverFamily: 'server',
       attachKinds: [],
-      headless: true,
       configureFields: ['permissionMode'],
     },
     { requestedModel: 'gpt-6', requestedEffort: 'high', configureFields: ['model', 'effort'] },

@@ -32,12 +32,13 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { userCommandPrincipal } from '../../../command-principal'
 import { userClientPrincipal } from '../../../gateway/client-principal'
 import type { ClientConn } from '../../../gateway/client-registry'
-import { SessionRegistry } from '../../../relay'
+import { SessionRegistry } from '../../../live/relay'
 import { SELF_HOSTED_WORKSPACE_ID } from '../../../self-hosted-workspace'
 import { memberFacts } from '../../../store/fixtures/test-support'
 import { OPERATOR } from '../../../test-support/capabilities'
-import { attachHostDaemon } from '../../../test-support/host-daemon'
+import { attachHostDaemon, grantMachineUse } from '../../../test-support/host-daemon'
 import { openTestStore } from '../../../test-support/open-test-store'
+import { sessionColumnDeps } from '../session-column-sync-write'
 import { type SessionStatePrincipal, SessionStateRegistry } from './registry'
 
 const registries: SessionRegistry[] = []
@@ -59,18 +60,20 @@ async function fixture() {
       createdAt: new Date().toISOString(),
       disabledAt: null,
     })
+    // Each starts a session on the host machine, which the first admin owns (POD-7758).
+    await grantMachineUse(store, store.hostMachine!.id, id)
   }
   const reg = await SessionRegistry.create(store, undefined, { instanceId: 'default' })
   registries.push(reg)
   await attachHostDaemon(reg, () => {})
   const sessionState = new SessionStateRegistry(
     {
-      sessions: reg.modules.sessions,
-      state: reg.modules.sessions.state,
-
-      mutations: reg.modules.mutations,
+      ...sessionColumnDeps(reg.services),
+      state: reg.live.sessions.state,
+      userState: reg.live.sessions.userState,
+      mutations: reg.services.mutations,
     },
-    reg.modules.sessions.serverWriter,
+    reg.live.sessions.serverWriter,
   )
   /**
    * A principal for an arbitrary user. `capability.scope` is `owned`/`self` for
@@ -103,7 +106,7 @@ async function fixture() {
   /** A session, the given member's (POD-6283: sessions are private, so two
    *  principals never share one; each per-user test gives each its own). */
   const session = async (ownerUserId: string = firstAdminMemberId()) =>
-    await reg.modules.sessions.createSession({
+    await reg.live.sessions.createSession({
       agentKind: 'shell',
       cwd: '/p',
       ownerUserId: asUserId(ownerUserId),
@@ -259,10 +262,10 @@ describe('per-user writes are SELF-SCOPED', () => {
     const stranger = asUser(BOB, 'self')
     const missing = asSessionId('00000000-0000-4000-8000-000000000000')
 
-    expect(await reg.modules.sessions.state.readOverlay(stranger, sessionId)).toEqual(
-      await reg.modules.sessions.state.readOverlay(stranger, missing),
+    expect(await reg.live.sessions.userState.readOverlay(stranger, sessionId)).toEqual(
+      await reg.live.sessions.userState.readOverlay(stranger, missing),
     )
-    expect(await reg.modules.sessions.state.readOverlay(stranger, sessionId)).toEqual({
+    expect(await reg.live.sessions.userState.readOverlay(stranger, sessionId)).toEqual({
       kind: 'absent',
     })
   })
@@ -389,7 +392,7 @@ describe('a queued write drained AFTER the caller lost the session is rejected a
     let owner: string = BOB
     // Override the owner lookup so the owner is a LIVE read, which is the
     // property under test. A snapshot would make this test pass trivially.
-    const sessions = base.reg.modules.sessions as unknown as {
+    const sessions = base.reg.services.sessionPrincipals as unknown as {
       sessionOwner: (id: string) => Promise<{ owner: string } | undefined>
     }
     const realOwner = sessions.sessionOwner.bind(sessions)
@@ -402,7 +405,7 @@ describe('a queued write drained AFTER the caller lost the session is rejected a
     const { sessionId } = await session()
     const grantee = asUser(BOB, 'owned')
     const workState = async () =>
-      (await reg.modules.sessions.listSessions(undefined, 'rpc'))[0]?.workState
+      (await reg.live.sessions.listSessions(undefined, 'rpc'))[0]?.workState
 
     // Drain #1, still the owner: applied. This is the arm that proves the fixture
     // can say YES — without it, the rejection below would prove nothing.
@@ -498,7 +501,7 @@ describe('the envelope refuses before it reads anything', () => {
     ).toBe('applied')
     const replayed = async (principal: typeof owner) => {
       const sent: unknown[] = []
-      await reg.modules.sessions.state.replayDrafts(principal, (message) => sent.push(message))
+      await reg.live.sessions.state.replayDrafts(principal, (message) => sent.push(message))
       return sent
     }
     expect(await replayed(elsewhere)).toEqual([])
@@ -508,7 +511,7 @@ describe('the envelope refuses before it reads anything', () => {
   it("the /client socket stamps the connection's workspace on drafts and replay (POD-7483)", async () => {
     const { reg, session } = await fixture()
     const { sessionId } = await session()
-    const control = reg.modules.sessions.clientControl
+    const control = reg.live.sessions.clientControl
     const client = (id: string, workspaceId: WorkspaceId) => {
       const sent: unknown[] = []
       const principal = userClientPrincipal(id, firstAdminMemberId(), 'admin')
@@ -582,18 +585,18 @@ describe('the composer draft rejects a stale revision instead of overwriting', (
     await attachHostDaemon(reg, () => {})
     const sessionState = new SessionStateRegistry(
       {
-        sessions: reg.modules.sessions,
-        state: reg.modules.sessions.state,
-
-        mutations: reg.modules.mutations,
+        ...sessionColumnDeps(reg.services),
+        state: reg.live.sessions.state,
+        userState: reg.live.sessions.userState,
+        mutations: reg.services.mutations,
       },
-      reg.modules.sessions.serverWriter,
+      reg.live.sessions.serverWriter,
     )
-    const { sessionId } = await reg.modules.sessions.createSession({
+    const { sessionId } = await reg.live.sessions.createSession({
       agentKind: 'shell',
       cwd: '/p',
     })
-    const svc = reg.modules.sessions as unknown as {
+    const svc = reg.live.sessions as unknown as {
       draftRevision: (id: string) => Promise<number | undefined>
     }
     return { sessionState, sessionId, svc, owner: soleHumanSessionStatePrincipal(OPERATOR) }

@@ -17,7 +17,8 @@ import WebSocket from 'ws'
 import { IssueCommandDispatcher } from './modules/issues/dispatcher'
 import { sha256 } from './modules/machines/enrollment'
 import { SessionAuthz } from './modules/sessions/session-authz'
-import { fixtureInventory } from './test-support/daemon-inventory'
+import { fixtureInventory, reportInventoryToServer } from './test-support/daemon-inventory'
+import { seedSessionRow } from './test-support/session-row-seed'
 import { startTwoMemberInstance, type TwoMemberInstance } from './test-support/two-member-instance'
 
 type RelayRequest = Extract<DaemonMessage, { type: 'agentRelayRequest' }>
@@ -49,7 +50,6 @@ async function connect(machineId: MachineId, owner: 'alice' | 'bob'): Promise<vo
   registry.gateway.detachDaemon(machineId)
   const attached = vi.spyOn(registry.gateway, 'attachDaemon')
   const ws = new WebSocket(`ws://127.0.0.1:${f.handle.port}/daemon`)
-  const send = (message: DaemonMessage): void => ws.send(encodeDaemonMessage(message))
   sockets.push(ws)
   const pending = new Map<string, (result: RelayResult) => void>()
   const dialer = createHandshakeDialer({
@@ -76,21 +76,10 @@ async function connect(machineId: MachineId, owner: 'alice' | 'bob'): Promise<vo
       }
       const msg = JSON.parse(raw.toString()) as ControlMessage
       if (msg.type === 'agentRelayResult') pending.get(msg.requestId)?.(msg)
-      if (msg.type === 'inventoryRequest') {
-        send({ type: 'inventoryReport', machineId, inventory: fixtureInventory() })
-      }
-      if (msg.type === 'runtimeLifecycleRequest') {
-        send({
-          type: 'runtimeLifecycleResult',
-          requestId: msg.requestId,
-          sessionId: msg.sessionId,
-          result: { ok: true, retirement: 'confirmed' },
-        })
-      }
     })
   })
-  // helloOk intentionally precedes server attach. Wait for that real attach
-  // before the first inventory; otherwise it can reset an early report to pending.
+  // helloOk intentionally precedes server attach. Wait for that real attach before the first
+  // inventory report.
   try {
     expect(attached).toHaveBeenCalledWith(
       expect.objectContaining({ kind: 'machine', machine: machineId }),
@@ -101,8 +90,7 @@ async function connect(machineId: MachineId, owner: 'alice' | 'bob'): Promise<vo
   } finally {
     attached.mockRestore()
   }
-  send({ type: 'inventoryReport', machineId, inventory: fixtureInventory() })
-  await registry.modules.machines.waitForInventory(machineId)
+  await reportInventoryToServer(registry, machineId, fixtureInventory())
 }
 
 beforeAll(async () => {
@@ -110,13 +98,13 @@ beforeAll(async () => {
   await connect(f.machines.alice, 'alice')
   await connect(f.machines.bob, 'bob')
   // Q1: Bob shares execution with Alice, but Alice remains her session's human.
-  await f.handle.registry.modules.machines.shareMachine(f.machines.bob, f.members.alice.id, 'use', {
+  await f.handle.registry.live.machines.shareMachine(f.machines.bob, f.members.alice.id, 'use', {
     actor: f.members.bob.id,
     onBehalfOf: f.members.bob.id,
     acknowledgeSharedMachine: true,
   })
   sharedSession = (
-    await f.handle.registry.modules.sessions.createSession({
+    await f.handle.registry.live.sessions.createSession({
       ownerUserId: f.members.alice.id,
       // A shell needs no provider account on its custodian's machine. This keeps
       // Q1 about session authority, without provisioning or executing a provider.
@@ -280,13 +268,13 @@ describe('authenticated daemon relay sender/session boundary', () => {
   })
 
   it('rejects the stale sender after a committed placement change and accepts the new one', async () => {
-    const sessions = f.handle.registry.modules.sessions
+    const sessions = f.handle.registry.live.sessions
     const store = f.handle.registry.sessionStore
     const row = await store.sessions.getSession(sharedSession)
     if (!row) throw new Error('missing shared session')
     // A real repository write of placement, not a mocked lookup. Deliberately
     // leave the resident object at its old placement to expose cache-based gates.
-    await store.sessions.upsertSession(fixtureWriteScope(), { ...row, machineId: f.machines.alice })
+    await seedSessionRow(store, fixtureWriteScope(), { ...row, machineId: f.machines.alice })
     expect((await store.sessions.getSession(sharedSession))?.machineId).toBe(f.machines.alice)
     expect(sessions.sessions.get(sharedSession)?.machineId).toBe(f.machines.bob)
     refused(await writeFrom(f.machines.bob, sharedSession, f.tasks.alice))

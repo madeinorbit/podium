@@ -6,6 +6,7 @@
  * Reference: docs/design/people-and-sign-in.md, sections 2.1 to 2.3.
  */
 import { AsyncLocalStorage } from 'node:async_hooks'
+import { createAuthMiddleware } from '@better-auth/core/api'
 import { runWithAdapter } from '@better-auth/core/context'
 import { APIError } from '@better-auth/core/error'
 import { drizzleAdapter } from '@better-auth/drizzle-adapter'
@@ -13,11 +14,14 @@ import type { BetterAuthOptions } from 'better-auth'
 import { betterAuth } from 'better-auth/minimal'
 import { bearer } from 'better-auth/plugins/bearer'
 import { type AnnouncedChange, announceChange } from './change-notices'
+import { countedLimitsForHandle } from './counted-limits'
 import { hashedSessionTokens, type LibraryAdapter } from './hashed-session-tokens'
 import { accountMailLink } from './mail-links'
+import { retireSessionCookie } from './retired-cookies'
 import { pgIdentityTables } from './schema/pg'
 import { sqliteIdentityTables } from './schema/sqlite'
-import { signToken } from './secrets'
+import { normaliseEmail, signToken } from './secrets'
+import { signInBudget } from './sign-in'
 import {
   accountForAuthentication,
   deletePasswordMethod,
@@ -64,7 +68,6 @@ export interface Configuration {
   readonly cookie: {
     readonly name: string
     readonly secure: boolean
-    readonly domain: string | undefined
   }
 }
 
@@ -231,11 +234,22 @@ export async function createRuntime(config: IdentityConfig): Promise<Runtime> {
   }
   const mail = config.mail
 
+  // Match the library's resolved endpoint and parsed body for both JSON and form
+  // posts. Package calls already check and charge this budget in signIn.password.
+  function browserAttempt(path: string | undefined, email: unknown, headers?: Headers) {
+    if (path !== '/sign-in/email' || deviceScope.getStore() || typeof email !== 'string') return
+    const limits = config.database.countedLimits ?? countedLimitsForHandle(runtime.db())
+    return {
+      budget: signInBudget(limits),
+      identifier: normaliseEmail(email),
+      source: headers?.get(CLIENT_ADDRESS_HEADER) ?? null,
+    }
+  }
+
   function options(variant: {
     baseURL: string
     trustedOrigins: string[]
     secure: boolean
-    cookieDomain?: string
   }): BetterAuthOptions {
     return {
       baseURL: variant.baseURL,
@@ -319,6 +333,8 @@ export async function createRuntime(config: IdentityConfig): Promise<Runtime> {
           platform: { type: 'string', required: false, input: false },
           lastSeenAt: { type: 'date', required: false, input: false },
           fixedExpiry: { type: 'boolean', required: false, input: false },
+          authenticatedAt: { type: 'date', required: false, input: false },
+          sourceSignInId: { type: 'string', required: false, input: false },
         },
       },
       account: {
@@ -343,6 +359,34 @@ export async function createRuntime(config: IdentityConfig): Promise<Runtime> {
             request.headers.get(CLIENT_ADDRESS_HEADER) ? current : false,
         },
       },
+      // Keep the library's short source limit, origin checks, session and audit hooks.
+      // Only a credential refusal costs a guess; validation errors and 429s do not.
+      hooks: {
+        before: createAuthMiddleware(async (ctx) => {
+          const attempt = browserAttempt(ctx.path, ctx.body?.email, ctx.headers)
+          if (!attempt) return
+          const { budget, identifier, source } = attempt
+          const retry = await budget.lockedFor(identifier, source, now().getTime())
+          if (retry > 0) {
+            throw new APIError(
+              'TOO_MANY_REQUESTS',
+              { message: 'Too many requests. Please try again later.' },
+              { 'retry-after': String(retry), 'x-retry-after': String(retry) },
+            )
+          }
+        }),
+        after: createAuthMiddleware(async (ctx) => {
+          const attempt = browserAttempt(ctx.path, ctx.body?.email, ctx.headers)
+          if (!attempt) return
+          const { budget, identifier, source } = attempt
+          const { returned, newSession } = ctx.context
+          if (returned instanceof APIError && returned.statusCode === 401) {
+            await budget.failed(identifier, source, now().getTime())
+          } else if (newSession) {
+            await budget.succeeded(identifier)
+          }
+        }),
+      },
       disabledPaths: DISABLED_LIBRARY_PATHS,
       advanced: {
         cookiePrefix: 'podium',
@@ -354,9 +398,6 @@ export async function createRuntime(config: IdentityConfig): Promise<Runtime> {
                 generateId: ({ model }: { model: string }) => config.generateId?.(model) ?? false,
               },
             }
-          : {}),
-        ...(variant.cookieDomain
-          ? { crossSubDomainCookies: { enabled: true, domain: variant.cookieDomain } }
           : {}),
         defaultCookieAttributes: { secure: variant.secure, httpOnly: true, sameSite: 'lax' },
       },
@@ -423,6 +464,13 @@ export async function createRuntime(config: IdentityConfig): Promise<Runtime> {
                   deviceId: device?.deviceId ?? given.deviceId ?? null,
                   platform: device?.platform ?? given.platform ?? null,
                   fixedExpiry: given.fixedExpiry ?? false,
+                  // A sign-in is a proof of identity made now, unless the caller
+                  // says where it came from (a hand-over keeps its source's time).
+                  authenticatedAt:
+                    'authenticatedAt' in given
+                      ? (given.authenticatedAt ?? null)
+                      : session.createdAt,
+                  sourceSignInId: given.sourceSignInId ?? null,
                 },
               }
             },
@@ -528,7 +576,6 @@ export async function createRuntime(config: IdentityConfig): Promise<Runtime> {
       cookie: {
         name: context.authCookies.sessionToken.name,
         secure: variant.secure,
-        domain: variant.cookieDomain,
       },
     }
   }
@@ -554,7 +601,6 @@ export async function createRuntime(config: IdentityConfig): Promise<Runtime> {
             baseURL: config.hosts.authUrl,
             trustedOrigins: [config.hosts.appOrigin],
             secure: true,
-            cookieDomain: config.hosts.cookieDomain,
           }),
         ]
 
@@ -583,9 +629,11 @@ export async function createRuntime(config: IdentityConfig): Promise<Runtime> {
         headers: input.headers,
         body: JSON.stringify({ token: input.token }),
       })
-      return await verificationScope.run(input, () =>
+      const response = await verificationScope.run(input, () =>
         transaction(() => configuration.auth.handler(request)),
       )
+      retireSessionCookie(config.hosts, response.headers)
+      return response
     },
     async callLibrary(configuration, call) {
       const headers = new Headers()
@@ -605,6 +653,7 @@ export async function createRuntime(config: IdentityConfig): Promise<Runtime> {
       const response = await deviceScope.run(store, () =>
         transaction(() => configuration.auth.handler(request)),
       )
+      retireSessionCookie(config.hosts, response.headers)
       return { response, created: store.created }
     },
     sessionCookie(configuration, token, expiresAt) {
@@ -612,7 +661,6 @@ export async function createRuntime(config: IdentityConfig): Promise<Runtime> {
       return [
         `${configuration.cookie.name}=${encodeURIComponent(signToken(token, config.secret))}`,
         `Max-Age=${maxAge}`,
-        ...(configuration.cookie.domain ? [`Domain=${configuration.cookie.domain}`] : []),
         'Path=/',
         'HttpOnly',
         ...(configuration.cookie.secure ? ['Secure'] : []),

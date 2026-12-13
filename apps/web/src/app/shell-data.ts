@@ -69,14 +69,6 @@ export function useShellDock(): ShellDock | null {
   const pool = useWorklistPool()
   return pool ? shellView(pool).dock : null
 }
-const EMPTY_SHIPPING = { unfinishedCount: 0, decisionCount: 0 }
-export function useShellShipping() {
-  if (import.meta.env.DEV) assertReactiveRead('useShellShipping')
-  const pool = useWorklistPool(),
-    value = pool ? shellView(pool).dock.shipping : LOADING
-  return value && value !== LOADING ? value : EMPTY_SHIPPING
-}
-
 export function useShellWindow() {
   if (import.meta.env.DEV) assertReactiveRead('useShellWindow')
   const owner = useClientRuntime<Trpc>(),

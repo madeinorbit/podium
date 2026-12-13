@@ -6,12 +6,13 @@ import {
   type IssueId,
   type WorkspaceId,
 } from '@podium/model'
+import { canonicalAssetType } from '@podium/protocol'
 import type { Context, Hono } from 'hono'
 import { parseByteRange, type ResolvedByteRange, resolveByteRange } from './http-byte-range'
 import type { ArtifactStream } from './modules/issues/artifact-store'
 import { downloadName, rawFileHeaders } from './raw-file-headers'
 import type { ServerMode } from './server-mode'
-import { boundWorkspaceOf, type ServedWorkspace } from './workspace-edge'
+import { boundWorkspaceOf } from './workspace-edge'
 
 const MAX_RANGE_BYTES = 10 * 1024 * 1024
 
@@ -25,16 +26,14 @@ export interface ArtifactStreamReader {
   ): Promise<ArtifactStream | null>
 }
 
-/** The artifact store of each workspace this process serves; undefined for any other. */
-export type WorkspaceArtifacts = (workspaceId: WorkspaceId) => ArtifactStreamReader | undefined
-
-/** A process that loaded one workspace has that workspace's artifact store. */
-export function workspaceArtifacts(
-  loaded: WorkspaceId,
-  store: ArtifactStreamReader,
-): WorkspaceArtifacts {
-  return (workspaceId) => (workspaceId === loaded ? store : undefined)
-}
+/**
+ * The artifact store of the bound workspace, built for one request (the server builds it from the
+ * request's data composition, POD-8091); undefined for a workspace it has none for.
+ */
+export type WorkspaceArtifacts = (
+  workspaceId: WorkspaceId,
+  request: Request,
+) => ArtifactStreamReader | undefined
 
 /** How a request is tied to a workspace (POD-6963 design 2.7). */
 export interface RequestWorkspaceBinding {
@@ -49,25 +48,14 @@ export interface RequestWorkspaceBinding {
  * (workspace-edge.ts), whatever the path says.
  *
  * On hosted the path segment is a selector the edge already read, so it names
- * the bound workspace by id or slug, or the request was refused; checking it
+ * the bound workspace by id, or the request was refused; checking it
  * again here keeps the route closed on its own. A self-hosted server reads no
- * selector: the segment is a router's in front of it (today's per-tenant
- * hosted machines put their page's slug there), so any segment is accepted.
+ * selector and binds its one workspace, so any segment is accepted.
  */
-export function edgeWorkspaceBinding(
-  mode: ServerMode,
-  served: readonly Pick<ServedWorkspace, 'id' | 'slug'>[],
-): RequestWorkspaceBinding {
+export function edgeWorkspaceBinding(mode: ServerMode): RequestWorkspaceBinding {
   return {
     bound: (c) => boundWorkspaceOf(c.req.raw),
-    mayName: (c, segment) => {
-      if (mode === 'self-hosted') return true
-      const bound = boundWorkspaceOf(c.req.raw)
-      return served.some(
-        (workspace) =>
-          workspace.id === bound && (segment === workspace.id || segment === workspace.slug),
-      )
-    },
+    mayName: (c, segment) => mode === 'self-hosted' || segment === boundWorkspaceOf(c.req.raw),
   }
 }
 
@@ -111,7 +99,7 @@ export function registerArtifactRoute(
     if (pathWorkspace !== undefined && !binding.mayName(c, pathWorkspace)) {
       return c.text('not found', 404)
     }
-    const store = artifactsOf(binding.bound(c))
+    const store = artifactsOf(binding.bound(c), c.req.raw)
     if (!store) return c.text('not found', 404)
     // The workspace path segment is routing metadata, not part of the bundle.
     // Keeping it before the issue/artifact ids means relative browser requests
@@ -164,11 +152,17 @@ export function registerArtifactRoute(
       discard(r.body)
       return c.body(null, 416, { 'content-range': `bytes */${r.size}` })
     }
+    if (
+      c.req.query('preview') === 'pdf' &&
+      canonicalAssetType(r.contentType) !== 'application/pdf'
+    ) {
+      discard(r.body)
+      return c.text('This file cannot be previewed as a PDF.', 415)
+    }
     const responseHeaders = {
       ...rawFileHeaders({
         contentType: r.contentType,
         cacheControl: 'private, max-age=31536000, immutable',
-        secFetchDest: c.req.header('sec-fetch-dest'),
         download: downloadName(c.req.query('download'), rel),
       }),
       'accept-ranges': 'bytes',

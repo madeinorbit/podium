@@ -1,3 +1,4 @@
+import { useServerCapabilities } from '@podium/client-core/react/server-capabilities'
 import type { MachineFacts } from '@podium/model/browser'
 import { useEffect, useState } from 'react'
 
@@ -7,8 +8,10 @@ import { useEffect, useState } from 'react'
  * treat that as "no skew signal", never as "up to date".
  */
 export function useServerAppVersion(trpc: import('@/app/trpc').Trpc): string | null {
+  const { serverUpdates } = useServerCapabilities()
   const [version, setVersion] = useState<string | null>(null)
   useEffect(() => {
+    if (!serverUpdates) return
     let cancelled = false
     const load = async () => {
       try {
@@ -23,8 +26,8 @@ export function useServerAppVersion(trpc: import('@/app/trpc').Trpc): string | n
     return () => {
       cancelled = true
     }
-  }, [trpc])
-  return version
+  }, [trpc, serverUpdates])
+  return serverUpdates ? version : null
 }
 
 /**

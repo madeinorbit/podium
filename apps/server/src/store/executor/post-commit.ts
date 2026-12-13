@@ -35,8 +35,9 @@
  */
 
 import { runAtRoot } from './context'
-import { holdOperation } from './operation-scope'
 import { PostCommitError, StaleTransactionError, StoreUnhealthyError } from './errors'
+import { holdOperation } from './operation-scope'
+import type { StoreContext } from './transaction-context'
 
 export type PostCommitStep = () => void | Promise<void>
 
@@ -92,6 +93,13 @@ export class PostCommitRegistry implements PostCommitRegistrar {
   readonly commitApplications: RegisteredStep[] = []
   readonly followUps: RegisteredStep[] = []
   readonly effects: RegisteredStep[] = []
+
+  /**
+   * What the transaction that registered these steps was for (POD-8089): a failed commit
+   * application marks this workspace unhealthy, and an effect is counted as this
+   * workspace's. Undefined: the work names no workspace, and a failure is the whole handle's.
+   */
+  constructor(readonly context?: StoreContext) {}
 
   applyCommit(step: PostCommitStep, label = 'commit-application'): CommitRegistration {
     return register(this.commitApplications, step, label)
@@ -149,9 +157,14 @@ export class PostCommitRegistry implements PostCommitRegistrar {
 export interface PostCommitRunnerOptions {
   /** Revoked leases cannot resume mandatory work after shutdown released them. */
   active?: () => boolean
-  /** Mechanism 1 failed: the projection and the database have diverged. */
   runEffect?: <T>(body: () => T) => T
-  markUnhealthy: (error: unknown, label: string) => void
+  /**
+   * Mechanism 1 failed: the projection and the database have diverged. `context` is the
+   * failing batch's: a workspace's, or undefined for work that names none.
+   */
+  markUnhealthy: (error: unknown, label: string, context: StoreContext | undefined) => void
+  /** An external effect started for `context` (POD-8089); `settled` never rejects. */
+  onEffect?: (settled: Promise<void>, context: StoreContext | undefined) => void
   /** Mechanism 3 failed: reported, never rethrown. */
   effectSink: (error: unknown, label: string) => void
   /**
@@ -191,30 +204,29 @@ export class PostCommitRunner {
     if (this.draining) return
     this.draining = true
     let failure: unknown
+    /** The first commit application that failed in a workspace, rethrown once the drain ends. */
+    let unhealthy: StoreUnhealthyError | undefined
     try {
       while (this.queue.length > 0) {
         const batch = this.queue.shift() as PostCommitRegistry
-        for (const entry of batch.commitApplications) {
-          this.assertActive()
-          try {
-            // Synchronous commit applications (including the world index) form
-            // one turn. Awaiting void would expose a partially applied commit
-            // to microtask readers between two owned-fact writes.
-            const result = entry.step()
-            if (isThenable(result)) await result
-          } catch (error) {
-            this.report(this.options.markUnhealthy, error, entry.label)
-            // Not skippable and not recoverable: stop the drain rather than
-            // fold further batches into a projection already known to be wrong.
-            throw new StoreUnhealthyError(
-              `commit application "${entry.label}" failed; the store is unhealthy and needs a ` +
-                'reseed or a restart. The transaction itself committed.',
-              error,
-              // The COMMIT already happened. This rejection is not a rollback and
-              // a caller that retries it would duplicate a durable write.
-              { committed: true },
+        const failed = await this.applyCommits(batch)
+        if (failed !== undefined) {
+          const context = batch.context
+          // Not skippable and not recoverable: fold nothing more into a projection already
+          // known to be wrong. Work that names no workspace stops the drain, as the whole
+          // handle is unhealthy. A workspace's failure drops that workspace's batches only
+          // (its memory is its own, POD-8089); the others still reach their subscribers.
+          if (context?.kind !== 'workspace') throw failed
+          unhealthy ??= failed
+          for (let at = this.queue.length - 1; at >= 0; at--) {
+            const queued = this.queue[at] as PostCommitRegistry
+            if (
+              queued.context?.kind === 'workspace' &&
+              queued.context.workspaceId === context.workspaceId
             )
+              this.queue.splice(at, 1)
           }
+          continue
         }
         for (const entry of batch.followUps) {
           this.assertActive()
@@ -232,13 +244,45 @@ export class PostCommitRunner {
         }
         for (const entry of batch.effects) {
           this.assertActive()
-          this.dispatch(entry)
+          this.dispatch(entry, batch.context)
         }
       }
     } finally {
       this.draining = false
     }
+    if (unhealthy) throw unhealthy
     if (failure) throw failure
+  }
+
+  /** Run `batch`'s commit applications; the refusal to throw when one failed. */
+  private async applyCommits(batch: PostCommitRegistry): Promise<StoreUnhealthyError | undefined> {
+    for (const entry of batch.commitApplications) {
+      this.assertActive()
+      try {
+        // Synchronous commit applications form one turn. Awaiting void would expose a
+        // partially applied commit to microtask readers between two owned-fact writes.
+        const result = entry.step()
+        if (isThenable(result)) await result
+      } catch (error) {
+        this.report(
+          (failure, label) => this.options.markUnhealthy(failure, label, batch.context),
+          error,
+          entry.label,
+        )
+        const scope =
+          batch.context?.kind === 'workspace'
+            ? `workspace ${batch.context.workspaceId} is unhealthy and needs its store released`
+            : 'the store is unhealthy and needs a reseed or a restart'
+        return new StoreUnhealthyError(
+          `commit application "${entry.label}" failed; ${scope}. The transaction itself committed.`,
+          error,
+          // The COMMIT already happened. This rejection is not a rollback and
+          // a caller that retries it would duplicate a durable write.
+          { committed: true },
+        )
+      }
+    }
+    return undefined
   }
 
   private assertActive(): void {
@@ -259,7 +303,7 @@ export class PostCommitRunner {
     return [...this.inFlightEffects.values()]
   }
 
-  private dispatch(entry: RegisteredStep): void {
+  private dispatch(entry: RegisteredStep, context: StoreContext | undefined): void {
     let result: void | Promise<void>
     try {
       // AT THE ROOT, not on the lease that just committed: the effect is not
@@ -278,6 +322,7 @@ export class PostCommitRunner {
     )
     this.inFlightEffects.set(tracked, entry.label)
     void tracked.finally(() => this.inFlightEffects.delete(tracked))
+    this.options.onEffect?.(tracked, context)
     // The effect finishes the operation that committed (its publication): the
     // operation's memos stay with it until it settles (POD-6189).
     holdOperation(tracked)

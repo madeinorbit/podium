@@ -27,8 +27,8 @@
  * durable truth arrives by another path, and for a server-family session that
  * argument only holds if the daemon actually PUTS it on that path. It does, here.
  * (The second half of that precondition — a wire representation for `snapshot()`
- * so a server holding a gap can re-read — lands with the `runtimeSnapshot`
- * frames; see `packages/protocol/src/messages/runtime.ts`.)
+ * so a server can read the current driver bootstrap — uses the server-only
+ * `session.snapshot` machine query; see `packages/protocol/src/messages/machine-queries.ts`.)
  *
  * ---------------------------------------------------------------------------
  * WHAT IT DOES NOT DO
@@ -108,13 +108,9 @@ export function createOpencodeSessionRuntime(deps: OpencodeSessionDeps): DaemonO
       // correction, so the port is wired HERE, next to `send` (POD-2297).
       onQueueAbandoned: reportQueueAbandonment(deps.flavor.harnessKind, deps.send),
       ...(deps.askUserGate ? { askUserGate: deps.askUserGate } : {}),
+      // Kept by the daemon as the `sessionModel` report (POD-8002).
       reportObservedConfiguration: ({ sessionId, model, effort }) =>
-        deps.send({
-          type: 'agentModel',
-          sessionId,
-          model,
-          ...(effort ? { effort } : {}),
-        }),
+        deps.sessionFacts?.model(sessionId, model, effort || undefined),
     },
     deps.driverSlots,
   )

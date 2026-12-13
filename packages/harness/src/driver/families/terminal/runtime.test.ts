@@ -62,7 +62,7 @@ import type {
   TranscriptItem,
 } from '@podium/model'
 import type { AgentObservation } from '@podium/protocol'
-import type { DaemonMessage } from '@podium/protocol/daemon'
+import type { DaemonMessage, MachineDiagnosticReport } from '@podium/protocol/daemon'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   harnessInterrupt,
@@ -305,6 +305,7 @@ interface World {
   /** What the PTY was actually given, in order, decoded. */
   written: string[]
   frames: DaemonMessage[]
+  diagnostics: MachineDiagnosticReport[]
   /** Every drain that gave up at its deadline, as the host was told about it. */
   abandoned: Array<{
     sessionId: SessionId
@@ -422,6 +423,7 @@ function makeWorld(
   const phases = new Map<SessionId, AgentRuntimeState>()
   const written: string[] = []
   const frames: DaemonMessage[] = []
+  const diagnostics: MachineDiagnosticReport[] = []
   const abandoned: World['abandoned'] = []
   const autoHook = new Map<SessionId, { prompt?: unknown; payload?: Record<string, unknown> }>()
   const submitted = new Map<SessionId, (pasted: string) => void>()
@@ -540,6 +542,9 @@ function makeWorld(
       mediaType: source.mediaType,
       kind: source.mediaType.startsWith('image/') ? 'image' : 'file',
     }),
+    reportDiagnostic: (diagnostic) => {
+      diagnostics.push(diagnostic)
+    },
     send: (msg) => {
       frames.push(msg)
       for (const listener of frameListeners) listener(msg)
@@ -615,6 +620,7 @@ function makeWorld(
     slots,
     written,
     frames,
+    diagnostics,
     abandoned,
     hookOnSubmit: (sessionId, options) => {
       autoHook.set(sessionId, options ?? {})
@@ -858,7 +864,7 @@ describe('instrumented terminal creation', () => {
         )
         expect(call[0].instrumentation.degradedReason).toContain(reason)
       }
-      const diagnostics = world.frames.filter((frame) => frame.type === 'machineDiagnostic')
+      const diagnostics = world.diagnostics
       expect(diagnostics).toHaveLength(1)
       expect(diagnostics[0]).toMatchObject({
         code: `codex-hooks-${slug}`,

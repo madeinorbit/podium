@@ -14,6 +14,7 @@ import type { ReactionPayload } from '../modules/reactions/define'
 import { isReactionKind } from '../modules/reactions/depth'
 import type { SessionStore } from '../store'
 import type { JobRow } from '../store/jobs'
+import { linkedTo } from './jobs'
 
 /** A reaction job row as stored, with its payload read. */
 export interface ScheduledReaction extends JobRow {
@@ -64,12 +65,12 @@ export async function expectReactionsSettle(
         database: store.database,
         kinds,
         lane,
-        // A machine-link runner serves one workspace (POD-7886).
-        ...(lane === 'machine-link' ? { workspace: store.workspaceId } : {}),
+        // A machine-link runner serves the workspaces live with a link: this one (POD-8092).
+        ...(lane === 'machine-link' ? linkedTo(store.workspaceId) : {}),
         holder: `reactions-settle-${lane}`,
         workspaceStore: async (id) => {
           if (id !== store.workspaceId) throw new Error(`a reaction of another workspace (${id})`)
-          return store
+          return { store, release: () => undefined }
         },
       })
       runners.set(lane, runner)

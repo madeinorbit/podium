@@ -176,16 +176,6 @@ export interface SessionRow {
   lastActiveAt: string
   /** Completed working/compacting time in milliseconds; absent for legacy rows. */
   workingMsTotal?: number | null
-  /**
-   * THE DAEMON'S LAST ACTIVITY REPORT (POD-7679): the last output and input it saw (ISO; null =
-   * none), the last input a person is responsible for, and whether the session was active and a
-   * shell busy. Optional beyond the two times so older row literals stay valid.
-   */
-  lastOutputAt: string | null
-  lastInputAt: string | null
-  lastHumanInputAt?: string | null
-  active?: boolean
-  busy?: boolean
   /** Last resume/resurrect (ISO); null = never. Hibernation signal only. */
   lastResumedAt: string | null
 
@@ -211,6 +201,19 @@ export interface SessionRow {
    *  `sessions.stopping_json`. Written only by the stop's own transactions
    *  (`SessionsRepository.setStopping`), never by an upsert. Absent = none open. */
   stopping?: SessionStopping
+  /** The command the session's start waits on (POD-8115): its open `repo.clone`. Written with
+   *  the row, cleared by that command's end. Absent/null = the start waits on nothing. */
+  startWaitsOn?: string | null
+  /** The `session.run` body (JSON) the waiting start creates when that command ends (POD-8115).
+   *  Never a person's text; never sent to a client app. */
+  startRunJson?: string | null
+  /** A credential switch the next start places (POD-8118), from
+   *  `sessions.pending_conversation_move_json`: the stored JSON text, compared whole by the run's
+   *  end. Written by the switch and the run's end only, never by the session object. Absent = none. */
+  pendingConversationMoveJson?: string
+  /** The move whose target kept this session (POD-8072, `target-kept`): the next run carries its
+   *  adopted binding. Written and cleared by end handlers only, never by the session object. */
+  adoptMoveId?: string | null
   /** Kanban column on the home board; null = unsorted. */
   workState: string | null
   /** The machine this session runs on. REQUIRED (POD-318): the server knows the host
@@ -219,7 +222,6 @@ export interface SessionRow {
    *  had a `'__local__'` default to manufacture — that default is gone. */
   machineId: MachineId
 
-  headless?: boolean
   /** Explicit issue attachment (issue-as-workspace). null/absent = unattached
    *  (legacy / shells) — cwd-derived worktree grouping applies. */
   issueId?: IssueId | null
@@ -270,7 +272,6 @@ export interface SessionSeatRow {
   issueId: IssueId | null
   resumeKind: string | null
   resumeValue: string | null
-  headless: boolean
   archived: boolean
   status: SessionStatusPersisted
   refIssueId: IssueId | null
@@ -396,6 +397,8 @@ export interface IssueRow {
   brief?: string | null
   stage: string
   worktreePath: string | null
+  /** When a start planned `worktreePath` and its folder is not made yet (POD-8068); else null. */
+  worktreePendingSince?: string | null
   branch: string | null
   parentBranch: string
   defaultAgent: string
@@ -731,6 +734,7 @@ export interface Subscription {
 
 /** One row of the conversation index (camelCase mirror of `conversations`). */
 export interface ConversationIndexRow {
+  reportEpoch?: number
   id: string
   agentKind: string
   providerId: string

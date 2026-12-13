@@ -7,6 +7,7 @@ import type { MessageWriter } from '../modules/messages/writer'
 import type { MessageRow, SessionStore } from '../store'
 import { spanOpen } from '../store/executor/executor'
 import { messageTestWriter } from './message-writer'
+import { seedSessionRow } from './session-row-seed'
 
 export const SPAWN_ISSUE = asIssueId('spawn-budget-issue')
 export const SPAWN_AT = '2026-12-04T00:00:00.000Z'
@@ -65,8 +66,9 @@ export async function attemptSpawn(
 }
 
 /**
- * A real service and repositories, with the external spawn replaced by saving a fresh session.
- * Count those rows, not process-local calls. A Core supplies its ordinary composed writer.
+ * A real service and repositories, with the spawn's launch record replaced by saving a fresh
+ * session in the same unit (POD-8388). Count those rows, not process-local calls. A Core supplies
+ * its ordinary composed writer.
  */
 export async function spawnFixture(
   store: SessionStore,
@@ -83,11 +85,12 @@ export async function spawnFixture(
   const now = options.now ?? (() => SPAWN_AT)
   const spawnOnWake: NonNullable<MessageDeliveryDeps['spawnOnWake']> = {
     spawn: async ({ message }) => {
-      if (spanOpen()) throw new Error('the external spawn must follow the marks commit')
+      // The record commits with the message's hand-off, in one unit (POD-8388).
+      if (!spanOpen()) throw new Error("the spawn's record must commit with its hand-off")
       const sessionId = asSessionId(`${SPAWN_SESSION_PREFIX}${message.id}-${randomUUID()}`)
       await writer.commit({
         write: async (scope) =>
-          await store.sessions.upsertSession(scope, {
+          await seedSessionRow(store, scope, {
             id: sessionId,
             ownerUserId: asUserId(owner.id),
             agentKind: 'claude-code',
@@ -104,8 +107,6 @@ export async function spawnFixture(
             durableLabel: `podium-${sessionId}`,
             createdAt: now(),
             lastActiveAt: now(),
-            lastOutputAt: null,
-            lastInputAt: null,
             lastResumedAt: null,
             archived: false,
             workState: null,

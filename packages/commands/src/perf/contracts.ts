@@ -26,10 +26,9 @@
  *
  * So the class below is `deployment-substrate`, declared, with the reasoning:
  * ADR 9 D3 rule 1 — a property of the DEPLOYMENT rather than of a person. The
- * registry keeps a deployment-wide ring (what `perf.snapshot` serves) AND
- * per-principal partitions (what `snapshotFor` serves). The snapshot read still
- * names the deployment, not one person — the partitions do not change what the
- * admin-grade read measures.
+ * registry keeps deployment aggregates for a self-hosted snapshot AND partitions
+ * keyed by workspace and principal. Hosted snapshots and resets select only the
+ * caller's workspace; deployment timings and the process loop are omitted.
  *
  * The missing matrix row is reported as discovered work rather than added here:
  * the matrix is ADR 1's and its totality test is POD-304/POD-1071's, so a router

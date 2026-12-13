@@ -166,12 +166,16 @@ export interface SchedulerOptions {
    * the failure is reported here instead of propagating. Absent, it is dropped.
    */
   onIdleFailure?: (error: unknown) => void
+  /** Read leases per workspace (POD-8093). Absent: a read waits only for the read lane. */
+  workspaceReads?: WorkspaceReadLeases
 }
 
 export type SchedulerState = 'open' | 'accepting' | 'draining' | 'closed'
 
 export interface Scheduler {
   readonly state: SchedulerState
+  /** How many workspaces hold a read lease now (POD-8093; the 300-cycle test reads it). */
+  readonly leasedWorkspaces: number
   /**
    * Run `body` on a lease of `lane`.
    *
@@ -201,9 +205,32 @@ type LeaseOutcome<T> =
 
 interface Waiter {
   readonly lane: Lane
+  /** When this workspace may use the hosted pool's last slot. */
+  readonly reserveAt?: number
   /** The write slot it needs; undefined for a read on its own lane and for `exclusive`. */
   readonly slot: string | undefined
+  /** A read that takes one of its workspace's read leases (POD-8093). */
+  readonly leaseOf: string | undefined
   readonly start: () => void
+}
+
+/**
+ * READ LEASES PER WORKSPACE (POD-8093; design POD-8084 section 5a, point 5). Hosted, on Postgres:
+ * one workspace's reads hold at most `perWorkspace` of the pool's read connections at once, so a
+ * workspace that runs many slow reads cannot take every read connection of the process. A read
+ * past it waits for one of its workspace's leases, at most `waitMs`, then fails with
+ * {@link timeout} (the error a pool timeout gives). A read opened while the same request, frame
+ * or job already holds a lease of the workspace takes none (three requests that each nest a read
+ * would otherwise stop the workspace). A read with no workspace, and a workspace's that
+ * {@link exempt} names, take none.
+ */
+export interface WorkspaceReadLeases {
+  readonly perWorkspace: number
+  readonly waitMs: number
+  /** A workspace held permanently (a self-hosted server's): its reads take no lease. */
+  exempt(workspaceId: string): boolean
+  /** The error of a read that waited `waitMs` for its lease. */
+  timeout(): Error
 }
 
 const defaultSleep = (ms: number): Promise<void> =>
@@ -342,7 +369,9 @@ export function createScheduler(options: SchedulerOptions): Scheduler {
   const sleep = options.sleep ?? defaultSleep
   const limits = driver.limits
   const watchdog = options.watchdog
-  const budgetMs = watchdog?.budgetMs ?? DEFAULT_WATCHDOG_BUDGET_MS
+  // Keep the default diagnostic ahead of even a short operator-set write timeout.
+  const budgetMs =
+    watchdog?.budgetMs ?? Math.min(DEFAULT_WATCHDOG_BUDGET_MS, limits.writeBudgetMs / 2)
   if (watchdog && (!Number.isFinite(budgetMs) || budgetMs <= 0 || budgetMs > 2_147_483_647)) {
     throw new Error('watchdog budget must be a positive finite timer duration at most 2147483647ms')
   }
@@ -408,6 +437,9 @@ export function createScheduler(options: SchedulerOptions): Scheduler {
   const perWorkspace = declaredWorkspaceWrites !== undefined
   /** Write slots that may be held at once. */
   const writeSlots = declaredWorkspaceWrites ?? 1
+  const reserveAfter = writeSlots > 1 ? driver.lanes.reserveWriteAfterMs : undefined
+  const ordinarySlots = reserveAfter === undefined ? writeSlots : writeSlots - 1
+  let reserveTimer: ReturnType<typeof setTimeout> | undefined
 
   /** The sink is itself a caller's adapter, so it gets the same isolation it provides. */
   function reportIdleFailure(error: unknown): void {
@@ -426,6 +458,11 @@ export function createScheduler(options: SchedulerOptions): Scheduler {
   /** Exclusive requests in `pending`: a barrier no newcomer may pass. */
   let pendingExclusive = 0
   let readsInFlight = 0
+  /** Read leases held, by workspace (POD-8093). */
+  const leasesHeld = new Map<string, number>()
+  /** The workspaces whose read lease the current request, frame or job holds. */
+  const leasesOfCaller = new AsyncLocalStorage<ReadonlySet<string>>()
+  const workspaceReads = options.workspaceReads
   let inFlight = 0
   let state: SchedulerState = options.startOpen ? 'open' : 'accepting'
   const drainers = new Set<() => void>()
@@ -449,41 +486,94 @@ export function createScheduler(options: SchedulerOptions): Scheduler {
     return context?.kind === 'workspace' ? workspaceSlot(context.workspaceId) : GLOBAL_SLOT
   }
 
-  function canStart(lane: Lane, slot: string | undefined): boolean {
+  /**
+   * The workspace whose read lease a read of `context` takes, or undefined when it takes none
+   * (POD-8093): no lease policy, no workspace, an exempt workspace, or one whose lease the
+   * caller already holds.
+   */
+  function leaseFor(lane: Lane, context: StoreContext | undefined): string | undefined {
+    if (workspaceReads === undefined || lane !== 'read' || context?.kind !== 'workspace')
+      return undefined
+    const id = context.workspaceId
+    if (workspaceReads.exempt(id) || leasesOfCaller.getStore()?.has(id)) return undefined
+    return id
+  }
+
+  function canStart(lane: Lane, slot: string | undefined, leaseOf?: string): boolean {
     // Concurrent readers may share an ordinary writer, but never an exclusive lease.
     // Keep this separate from the write slots so reads retain their independent lane.
     if (exclusiveSlotHeld) return false
     if (lane === 'exclusive') return inFlight === 0
+    if (
+      leaseOf !== undefined &&
+      (leasesHeld.get(leaseOf) ?? 0) >= (workspaceReads?.perWorkspace ?? Number.POSITIVE_INFINITY)
+    )
+      return false
     if (slot === undefined) return readsInFlight < readConcurrency
-    return !heldSlots.has(slot) && heldSlots.size < writeSlots
+    return !heldSlots.has(slot) && heldSlots.size < ordinarySlots
   }
 
-  function take(lane: Lane, slot: string | undefined): void {
+  function take(lane: Lane, slot: string | undefined, leaseOf?: string): void {
     if (lane === 'exclusive') exclusiveSlotHeld = true
     inFlight++
     if (slot !== undefined) heldSlots.add(slot)
     else if (lane === 'read') readsInFlight++
+    if (leaseOf !== undefined) leasesHeld.set(leaseOf, (leasesHeld.get(leaseOf) ?? 0) + 1)
   }
 
-  function give(lane: Lane, slot: string | undefined): void {
+  function give(lane: Lane, slot: string | undefined, leaseOf?: string): void {
     if (lane === 'exclusive') exclusiveSlotHeld = false
     inFlight--
     if (slot !== undefined) heldSlots.delete(slot)
     else if (lane === 'read') readsInFlight--
+    if (leaseOf !== undefined) {
+      const left = (leasesHeld.get(leaseOf) ?? 1) - 1
+      if (left > 0) leasesHeld.set(leaseOf, left)
+      else leasesHeld.delete(leaseOf)
+    }
   }
 
-  function pump(): void {
+  function start(waiter: Waiter, index: number): void {
+    pending.splice(index, 1)
+    if (waiter.lane === 'exclusive') pendingExclusive--
+    take(waiter.lane, waiter.slot, waiter.leaseOf)
+    waiter.start()
+  }
+
+  function pump(releasedSlot?: string): void {
+    let reserve: Waiter | undefined
     for (let i = 0; i < pending.length; ) {
       const waiter = pending[i] as Waiter
-      if (canStart(waiter.lane, waiter.slot)) {
-        pending.splice(i, 1)
-        if (waiter.lane === 'exclusive') pendingExclusive--
-        take(waiter.lane, waiter.slot)
-        waiter.start()
+      if (canStart(waiter.lane, waiter.slot, waiter.leaseOf)) {
+        start(waiter, i)
         continue
       }
       if (waiter.lane === 'exclusive') break
+      // Scan only up to the barrier. A workspace already holding a slot cannot take
+      // another, and a repeat writer yields the last slot to an overdue neighbour.
+      if (
+        waiter.reserveAt !== undefined &&
+        waiter.slot !== undefined &&
+        heldSlots.size === ordinarySlots &&
+        !heldSlots.has(waiter.slot) &&
+        (!reserve ||
+          (reserve.slot === releasedSlot &&
+            waiter.slot !== releasedSlot &&
+            waiter.reserveAt <= now()))
+      )
+        reserve = waiter
       i++
+    }
+    if (reserveTimer !== undefined) {
+      clearTimeout(reserveTimer)
+      reserveTimer = undefined
+    }
+    if (reserve?.reserveAt !== undefined) {
+      // All ordinary holders may still be running at the threshold. Wake the FIFO
+      // once for its first candidate, without a timer per waiter.
+      const delay = reserve.reserveAt - now()
+      if (delay <= 0) start(reserve, pending.indexOf(reserve))
+      else reserveTimer = setTimeout(pump, delay)
     }
     if (inFlight === 0 && pending.length === 0) {
       // ONE CATCH PER LISTENER: a throwing subscriber must not take out the
@@ -514,14 +604,51 @@ export function createScheduler(options: SchedulerOptions): Scheduler {
     return perWorkspace ? pendingExclusive === 0 : pending.length === 0
   }
 
-  function admit(lane: Lane, slot: string | undefined): Promise<void> | undefined {
-    if (mayBypassQueue() && canStart(lane, slot)) {
-      take(lane, slot)
+  function admit(
+    lane: Lane,
+    slot: string | undefined,
+    leaseOf?: string,
+  ): Promise<void> | undefined {
+    if (mayBypassQueue() && canStart(lane, slot, leaseOf)) {
+      take(lane, slot, leaseOf)
       return undefined
     }
     if (lane === 'exclusive') pendingExclusive++
-    return new Promise<void>((resolve) => {
-      pending.push({ lane, slot, start: resolve })
+    return new Promise<void>((resolve, reject) => {
+      // A read waiting for a lease of its workspace waits at most `waitMs` (POD-8093).
+      let timer: ReturnType<typeof setTimeout> | undefined
+      const waiter: Waiter = {
+        lane,
+        slot,
+        leaseOf,
+        ...(reserveAfter !== undefined && lane === 'write' && slot !== GLOBAL_SLOT
+          ? { reserveAt: now() + reserveAfter }
+          : {}),
+        start: () => {
+          if (timer !== undefined) clearTimeout(timer)
+          resolve()
+        },
+      }
+      pending.push(waiter)
+      if (
+        waiter.reserveAt !== undefined &&
+        slot !== undefined &&
+        !heldSlots.has(slot) &&
+        !reserveTimer &&
+        heldSlots.size === ordinarySlots &&
+        pendingExclusive === 0
+      )
+        pump()
+      if (leaseOf !== undefined && workspaceReads !== undefined) {
+        timer = setTimeout(() => {
+          const at = pending.indexOf(waiter)
+          if (at < 0) return
+          pending.splice(at, 1)
+          reject(workspaceReads.timeout())
+          // Nothing it held to give back; a waiter behind it may start now.
+          pump()
+        }, workspaceReads.waitMs)
+      }
     })
   }
 
@@ -548,7 +675,8 @@ export function createScheduler(options: SchedulerOptions): Scheduler {
         : undefined
     const queueStartedAt = measuredWorkspace === undefined ? 0 : now()
     const slot = slotFor(lane, admittedContext)
-    const queued = admit(lane, slot)
+    const leaseOf = leaseFor(lane, admittedContext)
+    const queued = admit(lane, slot, leaseOf)
     if (queued) await queued
     const queueMs = measuredWorkspace === undefined ? 0 : now() - queueStartedAt
     if (measuredWorkspace !== undefined)
@@ -611,20 +739,28 @@ export function createScheduler(options: SchedulerOptions): Scheduler {
         const revoked = new Promise<never>((_, reject) => {
           rejectDrain = reject
         })
+        const revoke = (error: Error): void => {
+          if (revoking) return
+          revoking = activity.revoke()
+          void revoking.then(() => rejectDrain(error), rejectDrain)
+        }
+        session.onWriteTimeout?.(revoke)
         const drain = (): void => {
           if (drainTimer !== undefined || lane === 'exclusive') return
           drainTimer = setTimeout(() => {
-            revoking = activity.revoke()
-            void revoking.then(
-              () => rejectDrain(new StaleTransactionError('lease revoked during scheduler drain')),
-              rejectDrain,
-            )
+            revoke(new StaleTransactionError('lease revoked during scheduler drain'))
           }, options.drainGraceMs ?? 1_000)
         }
         drainers.add(drain)
         if (state === 'draining') drain()
+        // The body holds its workspace's read lease: a read it nests takes no second one.
+        const leased = leasesOfCaller.getStore()
+        const run = (): Promise<T> =>
+          leaseOf === undefined
+            ? body(lease)
+            : leasesOfCaller.run(new Set([...(leased ?? []), leaseOf]), () => body(lease))
         try {
-          return { ok: true, value: await Promise.race([body(lease), revoked]) }
+          return { ok: true, value: await Promise.race([run(), revoked]) }
         } finally {
           drainers.delete(drain)
           if (drainTimer !== undefined) clearTimeout(drainTimer)
@@ -644,8 +780,8 @@ export function createScheduler(options: SchedulerOptions): Scheduler {
     } catch (closeError) {
       outcome = closeOutcome(outcome, closeError)
     } finally {
-      give(lane, slot)
-      pump()
+      give(lane, slot, leaseOf)
+      pump(slot)
     }
     if (outcome.ok) return outcome.value
     throw outcome.error
@@ -677,6 +813,9 @@ export function createScheduler(options: SchedulerOptions): Scheduler {
   return {
     get state() {
       return state
+    },
+    get leasedWorkspaces() {
+      return leasesHeld.size
     },
     async run(lane, body, context) {
       return await runLease(lane, body, context)

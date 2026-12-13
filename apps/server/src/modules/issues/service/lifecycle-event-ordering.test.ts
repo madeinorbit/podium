@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest'
-import { SessionRegistry } from '../../../relay'
+import { SessionRegistry } from '../../../live/relay'
 import { TEST_MACHINE_ID } from '../../../test-support/machine-id'
 import { openTestStore } from '../../../test-support/open-test-store'
 
@@ -72,7 +72,7 @@ describe('issue delete/restore events commit with the row (POD-3505)', () => {
     })
 
     await store.transact(async () => {
-      await registry.modules.issueSessionLifecycle.deleteIssue(
+      await registry.services.issueSessions.deleteIssue(
         registry.issues.reports.store.serverWriter,
         issue.id,
       )
@@ -97,7 +97,7 @@ describe('issue delete/restore events commit with the row (POD-3505)', () => {
 
     await expect(
       store.transact(async () => {
-        await registry.modules.issueSessionLifecycle.deleteIssue(
+        await registry.services.issueSessions.deleteIssue(
           registry.issues.reports.store.serverWriter,
           issue.id,
         )
@@ -120,13 +120,13 @@ describe('issue delete/restore events commit with the row (POD-3505)', () => {
       title: 'Recoverable',
       startNow: false,
     })
-    await registry.modules.issueSessionLifecycle.deleteIssue(
+    await registry.services.issueSessions.deleteIssue(
       registry.issues.reports.store.serverWriter,
       issue.id,
     )
 
     await store.transact(async () => {
-      await registry.modules.issueSessionLifecycle.restoreIssue(
+      await registry.services.issueSessions.restoreIssue(
         registry.issues.reports.store.serverWriter,
         issue.id,
       )
@@ -144,14 +144,14 @@ describe('issue delete/restore events commit with the row (POD-3505)', () => {
       title: 'Recoverable',
       startNow: false,
     })
-    await registry.modules.issueSessionLifecycle.deleteIssue(
+    await registry.services.issueSessions.deleteIssue(
       registry.issues.reports.store.serverWriter,
       issue.id,
     )
 
     await expect(
       store.transact(async () => {
-        await registry.modules.issueSessionLifecycle.restoreIssue(
+        await registry.services.issueSessions.restoreIssue(
           registry.issues.reports.store.serverWriter,
           issue.id,
         )

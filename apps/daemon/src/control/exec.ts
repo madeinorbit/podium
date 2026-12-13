@@ -1,121 +1,11 @@
-import { mkdirSync, statSync } from 'node:fs'
-import { homedir, hostname } from 'node:os'
-import { dirname } from 'node:path'
-import { scanHostUsageSources, scanQuotaHistory, UsageScanCache } from '@podium/harness/inventory'
+import { hostname } from 'node:os'
+import { scanHostUsageSources, UsageScanCache } from '@podium/harness/inventory'
 import type { UsageBucketWire, UsageSourceWire } from '@podium/model'
-import type { QuotaHistorySampleWire } from '@podium/protocol'
-import type { ControlMessage } from '@podium/protocol/daemon'
-import { executeBufferedHarnessTurn } from '../buffered-harness.js'
-import { githubCliClone, githubCliList, githubCliStatus } from '../github-cli'
-import { bundleStagePath } from '../handoff-package'
+import { MACHINE_QUERY_KINDS, type QueryAnswer } from '@podium/protocol'
+import { githubCliList, githubCliStatus } from '../github-cli'
 import type { HarnessManagementContext } from '../harness-management.js'
 import { resolveManagementAccount } from '../harness-management.js'
-import { repoOpCommand } from '../repo-op'
-import { execRepoOpCommand } from '../repo-op-exec'
-import { checkRepoOpRoot } from '../repo-root-check'
-import type { ControlHandlers, DaemonContext } from './context'
-
-async function runRepoOp(
-  ctx: DaemonContext,
-  msg: Extract<ControlMessage, { type: 'repoOpRequest' }>,
-): Promise<void> {
-  /**
-   * THE BUNDLE OPS NAME A TRANSFER, NOT A PATH (POD-1405).
-   *
-   * The server supplies an opaque `token`; the location is derived HERE, inside
-   * the daemon's own stage directory, by the same `bundleStagePath` the chunk-write
-   * side uses — so both ends agree by construction rather than by convention, and
-   * a caller can never point either op at an arbitrary file. This mirrors the
-   * containment the chunk-READ side already enforces.
-   */
-  const args = { ...(msg.args ?? {}) }
-  if (msg.op === 'bundleCreate' || msg.op === 'bundleFetch') {
-    if (!args.token) {
-      ctx.send({
-        type: 'repoOpResult',
-        requestId: msg.requestId,
-        ok: false,
-        output: 'missing args',
-      })
-      return
-    }
-    const staged = bundleStagePath(ctx.homeDir ?? homedir(), args.token)
-    if (msg.op === 'bundleCreate') args.out = staged
-    else args.bundle = staged
-  }
-  const cmd = repoOpCommand(msg.op, args)
-  if ('error' in cmd) {
-    ctx.send({ type: 'repoOpResult', requestId: msg.requestId, ok: false, output: cmd.error })
-    return
-  }
-  /**
-   * A CALLER'S ROOT IS CHECKED ON DISK (POD-7503).
-   *
-   * `repoRoot` arrives when `cwd` is a caller's text (the git panel, file
-   * search) rather than a server record. The server matched it against the
-   * registered repositories as text, which a symlink inside a repository passes
-   * while pointing at another checkout. Both are resolved here, a `cwd` outside
-   * the repository is refused, and git runs in the resolved folder so the link
-   * cannot be swapped between this check and the command. Git is then asked
-   * which working tree and repository data it would use there, and both must
-   * stay in the repository (or in the linked worktree the server recorded for
-   * it, `worktreeRoot`; POD-7505).
-   */
-  let cwd = msg.cwd
-  if (msg.repoRoot !== undefined) {
-    const checked = await checkRepoOpRoot({
-      cwd: msg.cwd,
-      repoRoot: msg.repoRoot,
-      worktreeRoot: msg.worktreeRoot,
-    })
-    if (!checked.ok) {
-      ctx.send({ type: 'repoOpResult', requestId: msg.requestId, ok: false, output: checked.error })
-      return
-    }
-    cwd = checked.cwd
-  }
-  try {
-    if (msg.op === 'clone' && msg.args?.path) {
-      mkdirSync(dirname(msg.args.path), { recursive: true, mode: 0o700 })
-    }
-    if (msg.op === 'bundleCreate' && args.out) {
-      mkdirSync(dirname(args.out), { recursive: true, mode: 0o700 })
-    }
-    const { stdout, stderr } = await execRepoOpCommand(msg.op, cmd, cwd)
-    ctx.send({
-      type: 'repoOpResult',
-      requestId: msg.requestId,
-      ok: true,
-      // bundleCreate answers "<sizeBytes>\t<stagePath>" — git itself prints only a
-      // progress meter. The size drives the chunked transfer, and the PATH is
-      // echoed back the same way the handoff export echoes its own `stagePath`:
-      // only this daemon knows its home directory, so the server must be told
-      // rather than compute a path on a filesystem it cannot see.
-      output:
-        msg.op === 'bundleCreate' && args.out
-          ? `${statSync(args.out).size}\t${args.out}`
-          : `${stdout}${stderr ? `\n${stderr}` : ''}`.trim(),
-    })
-  } catch (err) {
-    ctx.send({
-      type: 'repoOpResult',
-      requestId: msg.requestId,
-      ok: false,
-      output: err instanceof Error ? err.message : String(err),
-    })
-  }
-}
-
-async function runHarnessExec(
-  ctx: DaemonContext,
-  msg: Extract<ControlMessage, { type: 'harnessExecRequest' }>,
-): Promise<void> {
-  const result = await executeBufferedHarnessTurn(
-    { homeDir: ctx.homeDir, harnessRuntime: ctx.harnessRuntime },
-    msg,
-  )
-  ctx.send({ type: 'harnessExecResult', requestId: msg.requestId, ...result })
-}
+import { QueryFailure, registerQueryKind } from '../machine-queries/kinds'
 
 // A usage scan reads every recently-active transcript — memo it (ctx.usageMemo)
 // so the status chip's poll doesn't redo the walk per client. The TTL must exceed
@@ -187,11 +77,18 @@ function rescanUsage(ctx: HarnessManagementContext, sinceMs: number): Promise<vo
   return started
 }
 
-async function runUsageScan(
+/** What `usage.read` answers. */
+type UsageAnswer = QueryAnswer<typeof MACHINE_QUERY_KINDS.usageRead>
+
+/**
+ * The machine's token usage (`usage.read`, POD-8163), from the memo of its last transcript
+ * walk; a stale memo starts a walk in the background, a missing one is waited for.
+ */
+export async function readUsage(
   ctx: HarnessManagementContext,
-  msg: Extract<ControlMessage, { type: 'usageRequest' }>,
-): Promise<void> {
-  const sinceMs = msg.sinceMs ?? Date.now() - 7 * 24 * 3_600_000
+  request: { sinceMs?: number | undefined; withSources?: boolean | undefined },
+): Promise<UsageAnswer> {
+  const sinceMs = request.sinceMs ?? Date.now() - 7 * 24 * 3_600_000
   const memo = ctx.usageMemo.value
   const usable = memo && memo.sinceMs <= sinceMs
   if (!usable) {
@@ -205,114 +102,24 @@ async function runUsageScan(
   const buckets = current
     ? current.buckets.filter((b) => Date.parse(b.hour) >= sinceMs - 3_600_000)
     : []
-  ctx.send({
-    type: 'usageResult',
-    requestId: msg.requestId,
+  return {
     hostname: hostname(),
     ...(current ? { sampledAt: new Date(current.atMs).toISOString() } : {}),
     buckets,
-    // Only when asked. The status chip polls this every 90s and wants the
-    // buckets alone; the per-file breakdown is an order of magnitude larger and
+    // Only when asked: the per-file breakdown is an order of magnitude larger and
     // has exactly one reader, the server's cost fold.
-    ...(msg.withSources && current
+    ...(request.withSources && current
       ? { sources: current.sources, sourcesSinceMs: current.sinceMs }
       : {}),
-  })
-}
-
-async function runAgentQuotaScan(
-  ctx: HarnessManagementContext,
-  msg: Extract<ControlMessage, { type: 'agentQuotaRequest' }>,
-): Promise<void> {
-  const refresh = msg.refresh ?? false
-  // The harness's own directory first, then each Podium home's, by `homeId`.
-  const [agents, homes] = await Promise.all([
-    ctx.quotaFetcher.getAgentQuota(refresh),
-    ctx.homeQuota?.(refresh) ?? Promise.resolve([]),
-  ])
-  ctx.send({
-    type: 'agentQuotaResult',
-    requestId: msg.requestId,
-    hostname: hostname(),
-    agents: [...agents, ...homes],
-  })
-}
-
-/**
- * Recover past quota windows from harness files on this host (POD-1571).
- *
- * NOT memoised, unlike the usage scan beside it. This is a one-shot the server
- * runs at boot to seed the ledger, not a poll — and a walk of every Codex rollout
- * is expensive enough that holding its result for a caller who will not ask again
- * would be memory spent on nothing.
- */
-async function runQuotaHistoryScan(
-  ctx: HarnessManagementContext,
-  msg: Extract<ControlMessage, { type: 'quotaHistoryRequest' }>,
-): Promise<void> {
-  let samples: QuotaHistorySampleWire[] = []
-  try {
-    const account = await resolveManagementAccount(ctx)
-    samples = account
-      ? await scanQuotaHistory({
-          sinceMs: msg.sinceMs,
-          machineId: ctx.machineId,
-          homeDir: account.home,
-          env: account.machineEnv,
-          ...(account.ownLoginHomes ? { homeDirs: account.ownLoginHomes } : {}),
-        })
-      : []
-  } catch {
-    // A harness we cannot read is a harness with no recoverable history, which
-    // is already the answer for Claude. An empty result says exactly that.
-    samples = []
   }
-  ctx.send({
-    type: 'quotaHistoryResult',
-    requestId: msg.requestId,
-    hostname: hostname(),
-    samples,
-  })
 }
 
-async function runGitHubCli(
-  ctx: DaemonContext,
-  msg: Extract<ControlMessage, { type: 'githubCliRequest' }>,
-): Promise<void> {
-  const result =
-    msg.action === 'status'
-      ? { status: await githubCliStatus() }
-      : msg.action === 'list'
-        ? await githubCliList()
-        : await githubCliClone(msg.repository, msg.destination)
-  ctx.send({ type: 'githubCliResult', requestId: msg.requestId, ...result })
-}
+registerQueryKind(MACHINE_QUERY_KINDS.usageRead, async (request, context) => {
+  if (!context.usage) throw new QueryFailure('This machine does not report token usage.')
+  return await readUsage(context.usage, request)
+})
 
-export const execHandlers: Pick<
-  ControlHandlers,
-  | 'repoOpRequest'
-  | 'harnessExecRequest'
-  | 'usageRequest'
-  | 'agentQuotaRequest'
-  | 'quotaHistoryRequest'
-  | 'githubCliRequest'
-> = {
-  repoOpRequest: (ctx, msg) => {
-    void runRepoOp(ctx, msg)
-  },
-  harnessExecRequest: (ctx, msg) => {
-    void runHarnessExec(ctx, msg)
-  },
-  usageRequest: (ctx, msg) => {
-    void runUsageScan(ctx, msg)
-  },
-  agentQuotaRequest: (ctx, msg) => {
-    void runAgentQuotaScan(ctx, msg)
-  },
-  quotaHistoryRequest: (ctx, msg) => {
-    void runQuotaHistoryScan(ctx, msg)
-  },
-  githubCliRequest: (ctx, msg) => {
-    void runGitHubCli(ctx, msg)
-  },
-}
+registerQueryKind(MACHINE_QUERY_KINDS.githubStatus, async () => ({
+  status: await githubCliStatus(),
+}))
+registerQueryKind(MACHINE_QUERY_KINDS.githubList, async () => await githubCliList())

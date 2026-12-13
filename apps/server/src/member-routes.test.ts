@@ -3,6 +3,7 @@ import { asUserId, firstAdminMemberId, newMemberId } from '@podium/model'
 import { hashPassword, verifyPasswordHash } from '@podium/runtime/auth-store'
 import { Hono } from 'hono'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
+import { openServerIdentity } from './identity/server-identity'
 import { registerMemberRoutes } from './member-routes'
 import type { SessionStore } from './store'
 import { memberFacts } from './store/fixtures/test-support'
@@ -18,21 +19,14 @@ beforeEach(async () => {
 afterEach(async () => {
   await store.close()
 })
-function app(
-  options: {
-    admin?: boolean
-    workspace?: WorkspaceIdentity
-    onMembershipChanged?: (memberId: string, change: string) => void
-  } = {},
-) {
+function app(options: { admin?: boolean; workspace?: WorkspaceIdentity } = {}) {
   const hono = new Hono()
-  registerMemberRoutes(hono, {
+  registerMemberRoutes(hono, () => ({
     users: store.users,
     identity: options.workspace ?? identity.workspace,
     resolveUserId: async () => (options.admin ? firstAdminMemberId() : undefined),
     appUrl: () => 'https://workspace.example/',
-    ...(options.onMembershipChanged ? { onMembershipChanged: options.onMembershipChanged } : {}),
-  })
+  }))
   return hono
 }
 function post(hono: Hono, action: string, body: unknown, origin?: string) {
@@ -63,29 +57,6 @@ test('admin creates a copyable link; unauthenticated invitee completes and canno
   expect((await post(app(), 'complete', body)).status).toBe(400)
   expect((await post(hono, 'remove', { id: userId })).status).toBe(200)
   expect(await store.users.get(asUserId(userId))).toBeUndefined()
-})
-
-test('the socket hook hears which membership change it was, so a removal can say access ended (POD-6910)', async () => {
-  const changes: [string, string][] = []
-  const hono = app({ admin: true, onMembershipChanged: (id, change) => changes.push([id, change]) })
-  const bob = await identity.addMember({
-    name: 'Bob',
-    email: 'bob@example.com',
-    password: 'bob-pass-123',
-  })
-  const carol = await identity.addMember({
-    name: 'Carol',
-    email: 'carol@example.com',
-    password: 'carol-pass-123',
-  })
-  expect((await post(hono, 'role', { id: carol, role: 'admin' })).status).toBe(200)
-  expect((await post(hono, 'disable', { id: carol })).status).toBe(200)
-  expect((await post(hono, 'remove', { id: bob })).status).toBe(200)
-  expect(changes).toEqual([
-    [carol, 'role'],
-    [carol, 'disable'],
-    [bob, 'remove'],
-  ])
 })
 
 test('management requires admin and refuses cross-origin mutations', async () => {
@@ -166,12 +137,12 @@ test('revocation and configured identity mail retain a copyable link on provider
 
 test('without a configured URL, desktop requests get an HTTP invite link', async () => {
   const hono = new Hono()
-  registerMemberRoutes(hono, {
+  registerMemberRoutes(hono, () => ({
     users: store.users,
     identity: identity.workspace,
     resolveUserId: async () => firstAdminMemberId(),
     appUrl: () => undefined,
-  })
+  }))
   const response = await post(hono, 'invite', {}, 'tauri://localhost')
   expect(response.status).toBe(200)
   expect((await response.json()).url).toMatch(/^https:\/\/workspace.example\/#invite=/)
@@ -190,12 +161,12 @@ test('members read active names and roles; only the admin list carries emails', 
   })
   const read = async (actor: string | undefined, action = 'directory') => {
     const hono = new Hono()
-    registerMemberRoutes(hono, {
+    registerMemberRoutes(hono, () => ({
       users: store.users,
       identity: identity.workspace,
       resolveUserId: async () => (actor ? asUserId(actor) : undefined),
       appUrl: () => undefined,
-    })
+    }))
     return hono.request(`https://workspace.example/auth/members/${action}`)
   }
   const asBob = await (await read(bob)).json()
@@ -220,6 +191,50 @@ test('capabilities offer admin links for local password reset', () => {
   })
 })
 
+test.each([
+  false,
+  true,
+])('shared accounts without mail refuse admin recovery (admin has password: %s)', async (hasAdminPassword) => {
+  const bob = await identity.addMember({
+    name: 'Bob',
+    email: 'bob@example.com',
+    password: 'bob-password',
+  })
+  if (hasAdminPassword)
+    await identity.credentials.setPassword(firstAdminMemberId(), 'admin-password')
+  const core = await createIdentityCore({
+    database: store.identityDatabase(),
+    secret: 'test-secret-at-least-thirty-two-characters',
+    accounts: 'shared',
+    loginMethods: { password: true },
+    mail: null,
+    selfSignUp: false,
+    hosts: { kind: 'self-hosted' },
+    sameMachine: null,
+    rateLimit: { storage: 'memory' },
+    newMemberId,
+    passwordHashing: {
+      hash: hashPassword,
+      verify: ({ password, hash }) => verifyPasswordHash(password, hash),
+    },
+  })
+  const workspace = core.workspace('local', { rows: store.users.memberRows, sameDatabase: true })
+  try {
+    const issue = vi.spyOn(core.codes, 'issue')
+    const hono = app({ admin: true, workspace })
+    const response = await post(hono, 'recovery', {
+      id: bob,
+      ...(hasAdminPassword ? { current: 'admin-password' } : {}),
+    })
+    expect(response.status).toBe(403)
+    expect(await response.json()).toMatchObject({ code: 'not-allowed' })
+    expect(issue).not.toHaveBeenCalled()
+    expect(await identity.credentials.verifyPassword(bob, 'bob-password')).toBe(true)
+  } finally {
+    workspace.release()
+  }
+})
+
 test('an invite cannot reset an active member with a password; that takes a recovery code', async () => {
   const bob = await identity.addMember({
     name: 'Bob',
@@ -229,4 +244,63 @@ test('an invite cannot reset an active member with a password; that takes a reco
   const hono = app({ admin: true })
   expect((await post(hono, 'invite', { memberId: bob })).status).toBe(403)
   expect((await post(hono, 'recovery', { id: bob })).status).toBe(200)
+})
+
+test('an invitation past the plan member limit answers 403 plan_limit_reached with the upgrade link', async () => {
+  const limited = await openTestStore(':memory:')
+  try {
+    let seats: number | null = null
+    const { workspace } = await openServerIdentity(limited, { memberLimit: async () => seats })
+    seats = (await workspace.memberships.list()).filter(
+      (m) => m.status === 'active' || m.status === 'invited',
+    ).length
+    const hono = new Hono()
+    registerMemberRoutes(hono, () => ({
+      users: limited.users,
+      identity: workspace,
+      resolveUserId: async () => firstAdminMemberId(),
+      appUrl: () => 'https://workspace.example/',
+      workspaceLimits: async () => ({
+        members: seats ?? 0,
+        upgradeUrl: 'https://plans.example/up',
+      }),
+    }))
+    const refused = await post(hono, 'invite', { email: 'over@example.com' })
+    expect(refused.status).toBe(403)
+    expect(await refused.json()).toEqual({
+      error: `This workspace's plan allows ${seats} ${seats === 1 ? 'member' : 'members'}.`,
+      code: 'plan_limit_reached',
+      limit: 'members',
+      allowed: seats,
+      current: seats,
+      upgradeUrl: 'https://plans.example/up',
+    })
+    workspace.release()
+  } finally {
+    await limited.close()
+  }
+})
+
+test('an invitation whose plan limits cannot be read answers 503 limits_unavailable', async () => {
+  const limited = await openTestStore(':memory:')
+  try {
+    const { workspace } = await openServerIdentity(limited, {
+      memberLimit: async () => {
+        throw new Error('the plan catalog is down')
+      },
+    })
+    const hono = new Hono()
+    registerMemberRoutes(hono, () => ({
+      users: limited.users,
+      identity: workspace,
+      resolveUserId: async () => firstAdminMemberId(),
+      appUrl: () => 'https://workspace.example/',
+    }))
+    const refused = await post(hono, 'invite', { email: 'later@example.com' })
+    expect(refused.status).toBe(503)
+    expect(await refused.json()).toMatchObject({ code: 'limits_unavailable' })
+    workspace.release()
+  } finally {
+    await limited.close()
+  }
 })

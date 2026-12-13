@@ -5,13 +5,14 @@
  * server, of machines in the fleet, or of items in the frame [POD-6227,
  * server-data rule 8]: terminal output in a batch, a terminal title, a host
  * sample as the daemon sends it (with its readiness), and an inventory report. The
- * title is a `sessionTitle` machine report since POD-7671.
+ * title is a `sessionTitle` machine report since POD-7671; the model a `sessionModel` one since
+ * POD-8002.
  * Each pin is proven armed: a read per row planted on the frame's own path
  * fails it.
  */
 import { asMachineId, firstAdminMemberId, type SessionId } from '@podium/model'
 import { describe, expect, it, vi } from 'vitest'
-import { SessionRegistry } from './relay'
+import { SessionRegistry } from './live/relay'
 import type { SessionStore } from './store'
 import { fixtureInventory } from './test-support/daemon-inventory'
 import { attachHostDaemon } from './test-support/host-daemon'
@@ -45,7 +46,7 @@ async function fixture(size: number): Promise<Fixture> {
   await quietBackgroundWork(reg)
   // Complete the normal startup cursor load explicitly; later frames still
   // exercise the live durable board projection and all of its statements.
-  await reg.modules.sessions.runtimeGateway.replayBoardProjection()
+  await reg.live.sessions.runtimeGateway.replayBoardProjection()
   const owner = await firstAdminMemberId(store)
   for (let i = 0; i < size; i++) {
     await settledCommand(() =>
@@ -62,7 +63,7 @@ async function fixture(size: number): Promise<Fixture> {
   const ids: SessionId[] = []
   for (let i = 0; i < size; i++) {
     const { sessionId } = await settledCommand(() =>
-      reg.modules.sessions.createSession({
+      reg.live.sessions.createSession({
         agentKind: 'claude-code',
         cwd: `/w${i}`,
       }),
@@ -90,7 +91,7 @@ async function fixture(size: number): Promise<Fixture> {
 /** Let unawaited bus reactions and the coalesced broadcast finish (as in daemon-frames). */
 async function settle(reg: SessionRegistry): Promise<void> {
   await reg.changeLedger.authority.settled()
-  await settledOperation(() => reg.modules.sessions.flushBroadcasts())
+  await settledOperation(() => reg.live.sessions.flushBroadcasts())
   await reg.changeLedger.authority.settled()
 }
 
@@ -218,6 +219,32 @@ describe('daemon frames, the rest: pinned statement counts at 5 and 200', () => 
     await expectArmed(title, 18, plantPerSession('routeDaemonFrame'))
   })
 
+  // POD-8002: the model is a `sessionModel` value report (the mode and the colour take the same
+  // path): the session row written through its setter, in a batch of its own.
+  const model = pin(
+    'sessionModel',
+    async (f) => {
+      await settledOperation(() =>
+        reportToServer(f.reg, f.reg.sessionStore.hostMachine!.id, 'sessionModel', {
+          sessionId: f.ids[0]!,
+          model: 'claude-opus-5',
+          effort: 'high',
+        }),
+      )
+      await settle(f.reg)
+    },
+    async (f) =>
+      expect((await f.store.sessions.getSession(f.ids[0]!))?.observedModel).toBe('claude-opus-5'),
+  )
+
+  it('sessionModel of one session among many', async () => {
+    await expectConstantStatements(model, 15)
+  })
+
+  it('sessionModel pin is armed', async () => {
+    await expectArmed(model, 18, plantPerSession('routeDaemonFrame'))
+  })
+
   const metrics = pin('hostMetrics', async (f) => await route(f, hostSample()))
 
   // The sample's own reads are pinned in relay.host-sample.statement-count.test.ts;
@@ -235,10 +262,16 @@ describe('daemon frames, the rest: pinned statement counts at 5 and 200', () => 
 
   const report = (version: string) =>
     pin(
-      `inventoryReport (${version})`,
+      `machineInventory report (${version})`,
       async (f, size) => {
         // No process that writes serves saved data (POD-7769): nothing is published here.
-        await route(f, { type: 'inventoryReport', inventory: inventory(size, version) })
+        // The inventory is a machine report (POD-8005), applied in its batch's transaction.
+        await reportToServer(
+          f.reg,
+          f.reg.sessionStore.hostMachine!.id,
+          'machineInventory',
+          inventory(size, version),
+        )
       },
       async (f, size) => {
         expect(
@@ -246,6 +279,17 @@ describe('daemon frames, the rest: pinned statement counts at 5 and 200', () => 
         ).toEqual(inventory(size, version).tools)
       },
     )
+
+  // POD-8005, measured on a VM lane on both engines: the same 17 statements run, but on Postgres
+  // the committed change reaches the feed's catch-up (the changes-with-prior read and the machine
+  // record read) through the log tail, after the counted operation; on SQLite the in-process wake
+  // runs them inside it.
+  const INVENTORY_CHANGE = {
+    sqlite: 17,
+    pg: 15,
+    reason:
+      "Postgres's log tail runs the change's catch-up reads (changes with prior, the machine record) after the operation; SQLite's in-process wake runs them inside it.",
+  } as const
 
   // The row's write, the machine projection's publication and the machine
   // broadcast, which reads the fleet once whatever its size. POD-6218: the
@@ -257,35 +301,52 @@ describe('daemon frames, the rest: pinned statement counts at 5 and 200', () => 
   // `changes`, -1 `change_latest`): the projection names no tools, so the
   // published row is likely equal to the one already installed (inferred, not
   // traced). One more `meta` read (+1) is measured and not yet attributed.
-  it('inventoryReport that changes the machine', async () => {
+  // POD-8005, measured on a VM lane: the inventory is a machine report. Its batch reads and
+  // raises the machine's report heads (+2) and reads the saved inventory to skip an equal one
+  // (+1); the frame path's own reads it replaced are gone (-2): 16 -> 17.
+  it('a machineInventory report that changes the machine', async () => {
     // Exact tool/version checks above prevent a skipped write from satisfying it.
     // POD-7288: the write no longer evaluates the device principal's feed slice in the commit; the log tail reads it once per wake-up, only on a process holding sockets: 33 -> 32.
     // Removing the retired harness-default initializer removes its preference
     // reads/writes and second commit: 32 -> 16, at both fleet sizes.
-    await expectConstantStatements(report('1.0.0'), 16)
+    await expectConstantStatements(report('1.0.0'), INVENTORY_CHANGE)
   })
 
-  it('inventoryReport that repeats the last one', async () => {
+  it('a machineInventory report that repeats the saved one', async () => {
     await expectConstantStatements(
       {
         ...report('1.0.0'),
-        name: 'inventoryReport (repeat)',
+        name: 'machineInventory report (repeat)',
         setup: async (size) => {
           const f = await fixture(size)
-          await route(f, { type: 'inventoryReport', inventory: inventory(size, '1.0.0') })
+          await settledOperation(() =>
+            reportToServer(
+              f.reg,
+              f.reg.sessionStore.hostMachine!.id,
+              'machineInventory',
+              inventory(size, '1.0.0'),
+            ),
+          )
+          // The first report's change reaches the change log's readers after its commit; on
+          // Postgres that delivery is asynchronous and would land inside the counted repeat.
+          await f.store.database.wakeUps.settled()
+          await settle(f.reg)
           return f
         },
       },
       // POD-6920: derived change capture (no build before the write; one drain after it): 18 -> 8.
       // The retired initializer's five reads are gone on a repeated report: 8 -> 3.
+      // POD-8005, measured on a VM lane on both engines, with the first report settled before
+      // counting: the report heads' read and saved-through write and the saved inventory's read;
+      // no machine write: 3 -> 3. (An earlier 4 counted a grants read left over from the setup.)
       3,
     )
   })
 
-  it('inventoryReport pin is armed', async () => {
+  it('machineInventory report pin is armed', async () => {
     await expectArmed(
       report('1.0.0'),
-      16,
+      INVENTORY_CHANGE,
       plantPerSession('setMachineInventory', (f) => f.store.machines),
     )
   })

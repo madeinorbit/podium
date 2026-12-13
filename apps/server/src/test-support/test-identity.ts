@@ -31,7 +31,7 @@ export interface TestIdentity {
     name: string
     email: string
     password?: string
-    role?: UserRole
+    role?: 'admin' | 'member'
   }): Promise<UserId>
   /** A password sign-in from an address of its own; throws when it is refused. */
   signIn(
@@ -64,9 +64,14 @@ export async function openTestIdentity(
     trustedProxyHops?: number
     /** The ids of the members `addMember` makes, for a test that names one. */
     newMemberId?: () => string
+    /** The identity's clock, for a test that moves time (a support grant's expiry). */
+    now?: () => Date
   } = {},
 ): Promise<TestIdentity> {
-  const { workspace } = await openServerIdentity(store, { newMemberId: opts.newMemberId })
+  const { workspace } = await openServerIdentity(store, {
+    newMemberId: opts.newMemberId,
+    now: opts.now,
+  })
   const credentials = memberCredentials(store.users, () => workspace.core.accounts)
   return {
     workspace,
@@ -110,13 +115,14 @@ export function memberResolution(
   memberId: string,
   role: UserRole,
   deviceSignInId: string | null = 'test-device-sign-in',
+  workspaceId = SELF_HOSTED_WORKSPACE_ID,
 ): Extract<MemberResolution, { kind: 'member' }> {
   const id = asUserId(memberId)
   return {
     kind: 'member',
     memberId: id,
     role,
-    principal: userCommandPrincipal(SELF_HOSTED_WORKSPACE_ID, id, role),
+    principal: userCommandPrincipal(workspaceId, id, role),
     accountId: `account-of-${memberId}`,
     deviceSignIn: deviceSignInId
       ? { id: deviceSignInId, kind: 'browser', expiresAt: new Date('2999-01-01T00:00:00Z') }

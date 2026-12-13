@@ -7,8 +7,14 @@ export type ReadinessDisplayState =
   | Exclude<ServerReadinessState, 'ready'>
   | 'configuration_invalid'
   | 'unreachable'
+  | 'workspace-unavailable'
 
 const COPY: Record<ReadinessDisplayState, { label: string; heading: string; body: string }> = {
+  'workspace-unavailable': {
+    label: 'PODIUM CLOUD',
+    heading: 'Workspace unavailable',
+    body: 'Please try again in a moment.',
+  },
   unconfigured: {
     label: 'SETUP REQUIRED',
     heading: 'Finish setup on the server',

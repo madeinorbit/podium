@@ -85,7 +85,6 @@ function render(
         isOperatorPromptRow={() => false}
         pending={[]}
         onRetractQueued={async () => {}}
-        overlay={null}
         turnPreview={null}
         activity={activity}
         attribution={{} as never}

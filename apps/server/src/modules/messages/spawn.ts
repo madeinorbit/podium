@@ -1,10 +1,12 @@
 /**
  * Spawn-on-wake wiring (#237): a wake-class message
  * addressed to an issue with nothing resumable spawns a FRESH agent on that
- * issue via the existing session-spawn machinery (SessionLifecycle.createSession
- * — the same path issue_start / start_agent ride; no second spawn path). The
- * delivery service then queues the message so it lands as the child's first
- * prompt after prime.
+ * issue. The spawn is a `session.launch` record created on rows (POD-8388), as
+ * an agent's spawn is (POD-8161): any process creates it, and the machine
+ * process runs it under the session id minted here. The record names the
+ * message that woke it; the delivery service hands that message to the new
+ * session in the same commit, and the start queues it as the child's first
+ * turn in its own commit.
  *
  * Ordering is enforced upstream of this factory: gate authz (write access to
  * the target issue, gate.send) → per-issue spawn budget → wake cooldown, all
@@ -12,29 +14,29 @@
  */
 
 import { createLogger } from '@podium/logger'
-import type { AgentKind, IssueId, MachineId, SessionId, UserId } from '@podium/model'
+import type { SessionId, UserId } from '@podium/model'
 import { type SpawnedByRef, spawnedByTag } from '@podium/model'
 import { failureTextLogged } from '../../client-error-diagnostics'
 import type { MessageRow } from '../../store'
 import type { IssueService } from '../issues/service'
+import type { DirectSpawn } from '../sessions/launch-submit'
 import type { SpawnOnWake } from './service'
+import type { MessageWriter } from './writer'
 
 const log = createLogger('server:messages:spawn')
 
 export interface SpawnOnWakeDeps {
   issues: IssueService
-  /** SessionLifecycle.createSession, narrowed to what a wake-spawn needs. */
-  createSession(input: {
-    cwd: string
-    agentKind?: AgentKind
-    model?: string
-    effort?: string
-    issueId?: IssueId
-    spawnedBy?: string
-    machineId?: MachineId
-    ownerUserId: UserId
-    agentProfileId?: string
-  }): { sessionId: SessionId } | Promise<{ sessionId: SessionId }>
+  /**
+   * Create the spawn's `session.launch` record in `writer`'s unit
+   * (`spawnThroughLaunchRecord`): the session id it targets. Nothing starts here.
+   */
+  launch(writer: MessageWriter, spawn: DirectSpawn): Promise<{ sessionId: SessionId }>
+}
+
+/** A stored issue agent/model/effort as a launch pick: `auto` (or empty) is no pick. */
+function stored(value: string | null | undefined): string | undefined {
+  return value && value !== 'auto' ? value : undefined
 }
 
 /** Provenance for the spawned child, derived from the triggering message's
@@ -81,7 +83,7 @@ export function wokenSessionOwner(
 
 export function makeSpawnOnWake(deps: SpawnOnWakeDeps): SpawnOnWake {
   return {
-    async spawn({ issueId, message }) {
+    async spawn({ writer, issueId, message }) {
       if (!issueId) return { ok: false, reason: 'no target issue to spawn on' }
       const issue = await deps.issues.reports.getMeta(issueId)
       if (!issue) return { ok: false, reason: `unknown issue ${issueId}` }
@@ -89,17 +91,21 @@ export function makeSpawnOnWake(deps: SpawnOnWakeDeps): SpawnOnWake {
       // starting the issue (worktree + branch) stays a deliberate action.
       const cwd = issue.worktreePath ?? issue.repoPath
       if (!cwd) return { ok: false, reason: 'issue has no working directory' }
+      const agentKind = stored(issue.defaultAgent)
+      const model = stored(issue.defaultModel)
+      const effort = stored(issue.defaultEffort)
       try {
-        const { sessionId } = await deps.createSession({
+        const { sessionId } = await deps.launch(writer, {
           cwd,
-          agentKind: issue.defaultAgent as AgentKind, // safeParsed downstream ('auto' → role default)
-          model: issue.defaultModel,
-          effort: issue.defaultEffort,
+          ...(agentKind ? { agentKind } : {}),
+          ...(model ? { model } : {}),
+          ...(effort ? { effort } : {}),
           issueId: issue.id,
           spawnedBy: spawnedByForMessage(message),
           ownerUserId: wokenSessionOwner(message, issue.ownerUserId),
           ...(issue.machineId ? { machineId: issue.machineId } : {}),
           ...(issue.agentProfileId ? { agentProfileId: issue.agentProfileId } : {}),
+          wakeMessageId: message.id,
         })
         return { ok: true, sessionId }
       } catch (error) {

@@ -14,7 +14,6 @@ import { describe, expect, it } from 'vitest'
 import { encode } from './messages/codec'
 import {
   RuntimeAttachmentRef,
-  RuntimeAttachmentSource,
   StagedAttachmentRef,
 } from './messages/runtime'
 import { UpdateGrantMessage } from './messages/update'
@@ -122,17 +121,6 @@ describe('wire compatibility behind the reviewed golden differences', () => {
     expect(StagedAttachmentRef.parse(staged)).toEqual(staged)
     expect(StagedAttachmentRef.safeParse(attachment).success).toBe(false)
     expect(RuntimeAttachmentRef.safeParse({ ...attachment, path: null }).success).toBe(false)
-  })
-
-  it('leaves a legacy staging request id absent and preserves a supplied UUID', () => {
-    const legacy = { dataBase64: 'AA==', filename: 'diagram.png', mediaType: 'image/png' }
-    expect(RuntimeAttachmentSource.parse(legacy)).toEqual(legacy)
-    const identified = { ...legacy, id: '00000000-0000-4000-8000-000000000000' }
-    expect(RuntimeAttachmentSource.parse(identified)).toEqual(identified)
-    expect(RuntimeAttachmentSource.safeParse({ ...legacy, id: '../another-session' }).success).toBe(
-      false,
-    )
-    expect(RuntimeAttachmentSource.safeParse({ ...legacy, id: null }).success).toBe(false)
   })
 
   it('retains dockTab when the deterministic layout sample moves to tips.enabled', () => {

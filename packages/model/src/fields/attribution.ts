@@ -94,7 +94,7 @@ export const ActorRef = z.discriminatedUnion('kind', [
    *  maintenance. ADR 9 D8 S5: system principals never act AS a person, so this
    *  arm names the JOB and carries no id — giving it one would be the service
    *  account D8 rejects. */
-  z.object({ kind: z.literal('system'), job: z.string() }),
+  z.object({ kind: z.literal('system'), job: z.string().max(4096) }),
 ])
 export type ActorRef = z.infer<typeof ActorRef>
 
@@ -131,7 +131,7 @@ export type ActorKind = ActorRef['kind']
 /**
  * THE `(kind, id)` COLUMN CODEC — the round-trip between an `ActorRef` and the
  * two-column encoding every attribution table in this repo already uses
- * (`settings_audit_events`, `telegram_chat_bindings`, `messages`,
+ * (`settings_audit_events`, `messages`,
  * `queued_messages`, `sessions`).
  *
  * It lives here, beside the union, because a codec written at the storage edge

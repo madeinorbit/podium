@@ -1,10 +1,11 @@
 /** Shared saved-wake fixture, including the trigger run by real Core processes (POD-7919). */
 import { asSessionId, asThreadId, asUserId, type MachineId } from '@podium/model'
 import { composedLedgerOf } from '../ledger-composition'
+import type { SessionRegistry } from '../live/relay'
 import { type SessionInboxDeps, SYSTEM_INBOX_PRINCIPAL } from '../modules/sessions/inbox'
-import type { SessionRegistry } from '../relay'
 import type { EffectOnceScenario } from './effect-once-scenarios'
 import { seedMessage } from './seed-message'
+import { seedSessionRow } from './session-row-seed'
 
 export const QUEUED_WAKE_SESSION = asSessionId('queued-wake-session')
 export const QUEUED_WAKE_ROW = 'queued-wake-message'
@@ -13,7 +14,7 @@ export const QUEUED_WAKE_SCENARIO = 'inbox.queued-wake'
 
 /** The inbox keeps the store behind its ports; tests reach the actual production port. */
 export function queuedWakeDeps(registry: SessionRegistry): SessionInboxDeps {
-  return (registry.modules.sessions.inbox as unknown as { deps: SessionInboxDeps }).deps
+  return (registry.live.sessions.inbox as unknown as { deps: SessionInboxDeps }).deps
 }
 
 export async function seedQueuedWake(registry: SessionRegistry, machineId: MachineId) {
@@ -23,7 +24,7 @@ export async function seedQueuedWake(registry: SessionRegistry, machineId: Machi
   if (!owner || !composition) throw new Error('the queued-wake fixture needs the writing registry')
   await composition.writes.system('boot.reconcile').commit({
     write: async (scope) => {
-      await store.sessions.upsertSession(scope, {
+      await seedSessionRow(store, scope, {
         id: QUEUED_WAKE_SESSION,
         ownerUserId: asUserId(owner.id),
         agentKind: 'claude-code',
@@ -39,8 +40,6 @@ export async function seedQueuedWake(registry: SessionRegistry, machineId: Machi
         durableLabel: `podium-${QUEUED_WAKE_SESSION}`,
         createdAt: '2026-12-01T00:00:00.000Z',
         lastActiveAt: '2026-12-01T00:00:00.000Z',
-        lastOutputAt: null,
-        lastInputAt: null,
         lastResumedAt: null,
         archived: false,
         workState: null,
@@ -77,7 +76,7 @@ export async function seedQueuedWake(registry: SessionRegistry, machineId: Machi
 export async function queueWake(registry: SessionRegistry): Promise<void> {
   const composition = composedLedgerOf(registry.sessionStore)
   if (!composition) throw new Error('the queued-wake fixture needs a writer')
-  const answer = await registry.modules.sessions.queueText({
+  const answer = await registry.live.sessions.queueText({
     writer: composition.writes.system('messages.delivery'),
     sessionId: QUEUED_WAKE_SESSION,
     text: QUEUED_WAKE_TEXT,

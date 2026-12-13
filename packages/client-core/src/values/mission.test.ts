@@ -1373,21 +1373,18 @@ describe('missionProgress', () => {
       [sess('s-e', { issueId: 'e', agentState: workingState })],
     ],
     [
-      // POD-1181. `run` matched `in_progress` alone, so these two fell through to
-      // the `wait` remainder — the band whose word is `TO GO`, i.e. "nobody has
-      // picked this up" — about a task an agent is designing in and a task
-      // already in Shipping's custody.
-      'planning and shipping as work underway, never as work still to go',
+      'planning and coding with working sessions as work underway',
       [
         issue('root', { stage: 'in_progress' }),
         issue('a', { parentId: 'root', stage: 'planning' }),
-        issue('b', { parentId: 'root', stage: 'shipping' }),
+        issue('b', { parentId: 'root', stage: 'in_progress' }),
         issue('c', { parentId: 'root', stage: 'backlog' }),
       ],
-      // `b` runs on nobody: shipping's work is the service's, so it is the one
-      // started stage a missing session does not stall (POD-1314).
       { total: 3, done: 0, working: 2, waiting: 0, todo: 1 },
-      [sess('s-a', { issueId: 'a', agentState: workingState })],
+      [
+        sess('s-a', { issueId: 'a', agentState: workingState }),
+        sess('s-b', { issueId: 'b', agentState: workingState }),
+      ],
     ],
     [
       'a child closed as done by reason rather than by stage',
@@ -1567,11 +1564,6 @@ describe('missionProgress', () => {
       expect(missionProgress([issue('root', { type: 'phase' })], [], 'root')).toMatchObject({
         total: 0,
       })
-    })
-
-    it("never stalls shipping, whose work is the service's and not a session's", () => {
-      const shipping = issue('root', { stage: 'shipping' })
-      expect(missionProgress([shipping], [], 'root')).toMatchObject({ working: 1, waiting: 0 })
     })
 
     it('puts stopped work in waiting and completed work in done', () => {
@@ -2010,11 +2002,11 @@ describe('collapsedSummary', () => {
   // why it takes `review` — so the stages the gauge folded into `UNDERWAY` belong
   // in it too. They used to count in `tasks` and in neither tier, which paints
   // picked-up work into the trough.
-  it('paints planning, shipping and review as started, never as trough', () => {
+  it('paints planning, coding and review as started, never as trough', () => {
     const issues = [
       issue('root'),
       issue('a', { parentId: 'root', seq: 1, stage: 'planning' }),
-      issue('b', { parentId: 'root', seq: 2, stage: 'shipping' }),
+      issue('b', { parentId: 'root', seq: 2, stage: 'in_progress' }),
       issue('c', { parentId: 'root', seq: 3, stage: 'review' }),
       issue('d', { parentId: 'root', seq: 4, stage: 'backlog' }),
     ]
@@ -3183,7 +3175,6 @@ function legacyDeckWord(target: IssueNavigationModel, sessions: readonly Session
     return 'cancelled'
   if (reason != null || target.stage === 'done') return 'done'
   if (active.some((session) => session.agentState?.phase === 'errored')) return 'errored'
-  if (target.stage === 'shipping') return 'working'
   if (target.blocked) return 'blocked'
   if (active.length === 0 && sessions.length > 0) return 'retired'
   if (active.length === 0) return target.stage === 'proposed' ? 'proposed' : 'next'
@@ -3316,7 +3307,6 @@ describe('state words against the deck they replace', () => {
       issue('a', { type: 'decision', stage: 'backlog' }),
       [],
     ],
-    ['shipping', 'working', 'working', 'same', issue('a', { stage: 'shipping' }), []],
     [
       'cancelled',
       'cancelled',

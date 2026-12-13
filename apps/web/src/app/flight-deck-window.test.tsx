@@ -72,7 +72,11 @@ function Fixture({ values, scope = 'mission' }: { values: DeckWindowRow[]; scope
   return (
     <div data-window-scroller="true" ref={scroll}>
       <div className="deck-chrome" style={{ height: 80 }} />
-      <div data-window-container="true" ref={list}>
+      <div
+        data-window-container="true"
+        data-last-text={window.text(values.at(-1)?.key ?? '')}
+        ref={list}
+      >
         {stable.map((row) =>
           window.contains(row.key) ? (
             <div
@@ -154,6 +158,28 @@ function selectText(node: Node, start: number, end: number) {
 }
 
 describe('mission row window', () => {
+  it('updates descriptor text without rereading unchanged geometry', async () => {
+    const values = rows(406)
+    const current = render(<Fixture values={values} />)
+    await act(async () => {
+      await new Promise((resolve) => requestAnimationFrame(resolve))
+    })
+    const bounds = vi.mocked(HTMLElement.prototype.getBoundingClientRect)
+    bounds.mockClear()
+    current.rerender(
+      <Fixture values={values.map((row) => ({ ...row, text: `Renamed ${row.key}` }))} />,
+    )
+    expect(bounds).not.toHaveBeenCalled()
+    expect(
+      current.container.querySelector('[data-window-container]')?.getAttribute('data-last-text'),
+    ).toBe('Renamed row:405')
+    expect(
+      current.container.querySelector('[data-deck-placeholder="row:405"]')?.textContent,
+    ).toContain('Renamed row:405')
+    await scrollTo(current.container, 9000)
+    expect(mounted(current.container).length).toBeLessThanOrEqual(windowBudget)
+  })
+
   it('retains the rows a fast wheel burst can expose in either direction', async () => {
     const current = render(<Fixture values={rows(406)} />)
     await scrollTo(current.container, 2000)

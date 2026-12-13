@@ -29,6 +29,8 @@
  * may USE. Gating here is UX only — the Authority re-authorizes at apply (ADR 3
  * D8) — so nothing in this file decides anything; it only declines to OFFER.
  */
+
+import type { SessionView } from '@podium/client-core/session-values'
 import { type MachineAvailability, type MachineView, repoUsageAt } from '@podium/client-core/values'
 import { machinePathBasename } from '@podium/model'
 import type { AutomationSessionMode, GitRepositoryWire, MachineFacts } from '@podium/model/browser'
@@ -413,7 +415,7 @@ export const NO_TARGET_EXCLUSIONS: AutomationTargetExclusions = {
  */
 export function automationTargetChoices(
   repos: readonly GitRepositoryWire[],
-  sessions: readonly { cwd: string; lastActiveAt: string }[],
+  sessions: readonly Pick<SessionView, 'cwd' | 'lastActiveAt' | 'activityAt'>[],
   views: readonly MachineView<MachineFacts>[],
   currentPath?: string | null,
 ): { choices: AutomationTargetChoice[]; excluded: AutomationTargetExclusions } {
@@ -496,7 +498,7 @@ export function automationTargetChoices(
 function usageAt(
   repos: readonly GitRepositoryWire[],
   path: string,
-  sessions: readonly { cwd: string; lastActiveAt: string }[],
+  sessions: readonly Pick<SessionView, 'cwd' | 'lastActiveAt' | 'activityAt'>[],
 ): number {
   const repo = repos.find((r) => r.path === path)
   return repo ? repoUsageAt(repo, [...sessions]) : 0

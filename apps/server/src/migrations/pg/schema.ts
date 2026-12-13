@@ -39,6 +39,7 @@
  */
 export {
   account as identityAccount,
+  countedLimits,
   identityInvitation,
   identityMembership,
   identityMembershipEvent,
@@ -56,6 +57,7 @@ export { transcriptText } from './pg-only-tables'
 import { sql } from 'drizzle-orm'
 import {
   boolean,
+  bytea,
   check,
   doublePrecision,
   foreignKey,
@@ -313,6 +315,24 @@ export const automations = pgTable(
   ],
 )
 
+export const blobDeletions = pgTable(
+  'blob_deletions',
+  {
+    workspaceId: textC('workspace_id').notNull().$type<SqliteRow<'blobDeletions'>['workspaceId']>(),
+    key: textC('key').notNull().$type<SqliteRow<'blobDeletions'>['key']>(),
+    isPrefix: boolean('is_prefix').notNull().$type<SqliteRow<'blobDeletions'>['isPrefix']>(),
+    requestedAt: int8('requested_at').notNull().$type<SqliteRow<'blobDeletions'>['requestedAt']>(),
+    dueAt: int8('due_at').notNull().$type<SqliteRow<'blobDeletions'>['dueAt']>(),
+  },
+  (table) => [
+    primaryKey({
+      name: 'blob_deletions_pk',
+      columns: [table.workspaceId, table.key, table.isPrefix],
+    }),
+    index('idx_blob_deletions_due').on(table.workspaceId, table.dueAt, table.key, table.isPrefix),
+  ],
+)
+
 export const carriedSignIns = pgTable(
   'carried_sign_ins',
   {
@@ -337,6 +357,50 @@ export const carriedSignIns = pgTable(
     index('idx_carried_sign_ins_expires').on(table.workspaceId, table.expiresAt),
     index('idx_carried_sign_ins_member').on(table.workspaceId, table.memberId),
     index('idx_carried_sign_ins_label').on(table.workspaceId, table.oldLabel),
+  ],
+)
+
+export const chatgptSignInAttempts = pgTable(
+  'chatgpt_sign_in_attempts',
+  {
+    workspaceId: textC('workspace_id')
+      .notNull()
+      .$type<SqliteRow<'chatgptSignInAttempts'>['workspaceId']>(),
+    id: textC('id').notNull().$type<SqliteRow<'chatgptSignInAttempts'>['id']>(),
+    ownerUserId: textC('owner_user_id')
+      .notNull()
+      .$type<SqliteRow<'chatgptSignInAttempts'>['ownerUserId']>(),
+    label: textC('label').$type<SqliteRow<'chatgptSignInAttempts'>['label']>(),
+    stateHash: textC('state_hash')
+      .notNull()
+      .$type<SqliteRow<'chatgptSignInAttempts'>['stateHash']>(),
+    redirectUri: textC('redirect_uri')
+      .notNull()
+      .$type<SqliteRow<'chatgptSignInAttempts'>['redirectUri']>(),
+    returningJson:
+      jsonText('returning_json').$type<SqliteRow<'chatgptSignInAttempts'>['returningJson']>(),
+    sealedCiphertext:
+      bytea('sealed_ciphertext').$type<SqliteRow<'chatgptSignInAttempts'>['sealedCiphertext']>(),
+    sealedNonce: bytea('sealed_nonce').$type<SqliteRow<'chatgptSignInAttempts'>['sealedNonce']>(),
+    sealedKeyId: textC('sealed_key_id').$type<SqliteRow<'chatgptSignInAttempts'>['sealedKeyId']>(),
+    phase: textC('phase').notNull().$type<SqliteRow<'chatgptSignInAttempts'>['phase']>(),
+    claimedAt: int8('claimed_at').$type<SqliteRow<'chatgptSignInAttempts'>['claimedAt']>(),
+    outcomeJson:
+      jsonText('outcome_json').$type<SqliteRow<'chatgptSignInAttempts'>['outcomeJson']>(),
+    listenerEnd: textC('listener_end').$type<SqliteRow<'chatgptSignInAttempts'>['listenerEnd']>(),
+    createdAt: int8('created_at')
+      .notNull()
+      .$type<SqliteRow<'chatgptSignInAttempts'>['createdAt']>(),
+    expiresAt: int8('expires_at')
+      .notNull()
+      .$type<SqliteRow<'chatgptSignInAttempts'>['expiresAt']>(),
+    deleteAt: int8('delete_at').notNull().$type<SqliteRow<'chatgptSignInAttempts'>['deleteAt']>(),
+  },
+  (table) => [
+    primaryKey({ name: 'chatgpt_sign_in_attempts_pk', columns: [table.workspaceId, table.id] }),
+    uniqueIndex('chatgpt_sign_in_attempts_state_hash').on(table.workspaceId, table.stateHash),
+    index('idx_chatgpt_sign_in_attempts_delete').on(table.workspaceId, table.deleteAt),
+    check('chatgpt_sign_in_attempts_phase', sql`phase IN ('waiting', 'completing', 'done')`),
   ],
 )
 
@@ -605,6 +669,10 @@ export const conversations = pgTable(
     createdAt: isoTimestamp('created_at').$type<SqliteRow<'conversations'>['createdAt']>(),
     updatedAt: isoTimestamp('updated_at').$type<SqliteRow<'conversations'>['updatedAt']>(),
     messageCount: int8('message_count').$type<SqliteRow<'conversations'>['messageCount']>(),
+    reportEpoch: int8('report_epoch')
+      .notNull()
+      .default(0)
+      .$type<SqliteRow<'conversations'>['reportEpoch']>(),
     machineId: textC('machine_id').notNull().$type<SqliteRow<'conversations'>['machineId']>(),
     parentConversationId:
       textC('parent_conversation_id').$type<SqliteRow<'conversations'>['parentConversationId']>(),
@@ -612,6 +680,11 @@ export const conversations = pgTable(
   },
   (table) => [
     primaryKey({ name: 'conversations_pk', columns: [table.workspaceId, table.id] }),
+    index('idx_conversations_machine_epoch').on(
+      table.workspaceId,
+      table.machineId,
+      table.reportEpoch,
+    ),
     index('idx_conversations_project_path').on(table.workspaceId, table.projectPath),
     index('idx_conversations_updated_at').on(table.workspaceId, table.updatedAt),
     index('idx_conversations_created_at').on(
@@ -676,6 +749,12 @@ export const credentialPlacements = pgTable(
       .notNull()
       .$type<SqliteRow<'credentialPlacements'>['createdAt']>(),
     removedAt: isoTimestamp('removed_at').$type<SqliteRow<'credentialPlacements'>['removedAt']>(),
+    removalSeq: int8('removal_seq')
+      .notNull()
+      .default(0)
+      .$type<SqliteRow<'credentialPlacements'>['removalSeq']>(),
+    removalReason:
+      textC('removal_reason').$type<SqliteRow<'credentialPlacements'>['removalReason']>(),
     workspaceId: textC('workspace_id')
       .notNull()
       .$type<SqliteRow<'credentialPlacements'>['workspaceId']>(),
@@ -694,7 +773,10 @@ export const credentialPlacements = pgTable(
       foreignColumns: [credentials.workspaceId, credentials.id],
     }).onDelete('cascade'),
     check('credential_placements_kind', sql`kind IN ('home', 'propagated-file')`),
-    check('credential_placements_state', sql`state IN ('present', 'removal-pending', 'removed')`),
+    check(
+      'credential_placements_state',
+      sql`state IN ('present', 'removal-pending', 'removal-failed', 'removed')`,
+    ),
   ],
 )
 
@@ -725,6 +807,64 @@ export const credentialSecrets = pgTable(
       columns: [table.workspaceId, table.credentialId],
       foreignColumns: [credentials.workspaceId, credentials.id],
     }).onDelete('cascade'),
+  ],
+)
+
+export const credentialSignInAttempts = pgTable(
+  'credential_sign_in_attempts',
+  {
+    workspaceId: textC('workspace_id')
+      .notNull()
+      .$type<SqliteRow<'credentialSignInAttempts'>['workspaceId']>(),
+    id: textC('id').notNull().$type<SqliteRow<'credentialSignInAttempts'>['id']>(),
+    credentialId: textC('credential_id')
+      .notNull()
+      .$type<SqliteRow<'credentialSignInAttempts'>['credentialId']>(),
+    renews: boolean('renews').notNull().$type<SqliteRow<'credentialSignInAttempts'>['renews']>(),
+    userId: textC('user_id').notNull().$type<SqliteRow<'credentialSignInAttempts'>['userId']>(),
+    machineId: textC('machine_id')
+      .notNull()
+      .$type<SqliteRow<'credentialSignInAttempts'>['machineId']>(),
+    credentialType: textC('credential_type')
+      .notNull()
+      .$type<SqliteRow<'credentialSignInAttempts'>['credentialType']>(),
+    harness: textC('harness').notNull().$type<SqliteRow<'credentialSignInAttempts'>['harness']>(),
+    label: textC('label').$type<SqliteRow<'credentialSignInAttempts'>['label']>(),
+    homeId: textC('home_id').$type<SqliteRow<'credentialSignInAttempts'>['homeId']>(),
+    homeCreated:
+      boolean('home_created').$type<SqliteRow<'credentialSignInAttempts'>['homeCreated']>(),
+    sessionId: textC('session_id').$type<SqliteRow<'credentialSignInAttempts'>['sessionId']>(),
+    exitCode: int8('exit_code').$type<SqliteRow<'credentialSignInAttempts'>['exitCode']>(),
+    state: textC('state').notNull().$type<SqliteRow<'credentialSignInAttempts'>['state']>(),
+    reason: textC('reason').$type<SqliteRow<'credentialSignInAttempts'>['reason']>(),
+    outcomeJson:
+      jsonText('outcome_json').$type<SqliteRow<'credentialSignInAttempts'>['outcomeJson']>(),
+    expiresAt: int8('expires_at')
+      .notNull()
+      .$type<SqliteRow<'credentialSignInAttempts'>['expiresAt']>(),
+    createdAt: int8('created_at')
+      .notNull()
+      .$type<SqliteRow<'credentialSignInAttempts'>['createdAt']>(),
+    updatedAt: int8('updated_at')
+      .notNull()
+      .$type<SqliteRow<'credentialSignInAttempts'>['updatedAt']>(),
+    endedAt: int8('ended_at').$type<SqliteRow<'credentialSignInAttempts'>['endedAt']>(),
+  },
+  (table) => [
+    primaryKey({ name: 'credential_sign_in_attempts_pk', columns: [table.workspaceId, table.id] }),
+    uniqueIndex('credential_sign_in_attempts_open')
+      .on(table.workspaceId, table.credentialId)
+      .where(sql`"state" IN ('ensuring-home', 'waiting-for-person', 'waiting-for-login-report')`),
+    index('idx_credential_sign_in_attempts_session').on(table.workspaceId, table.sessionId),
+    index('idx_credential_sign_in_attempts_home').on(
+      table.workspaceId,
+      table.machineId,
+      table.homeId,
+    ),
+    check(
+      'credential_sign_in_attempts_state',
+      sql`state IN ('ensuring-home', 'waiting-for-person', 'waiting-for-login-report', 'succeeded', 'failed', 'expired', 'cancelled')`,
+    ),
   ],
 )
 
@@ -783,57 +923,6 @@ export const credentials = pgTable(
   ],
 )
 
-export const deliveryReceipts = pgTable(
-  'delivery_receipts',
-  {
-    id: textC('id').notNull().$type<SqliteRow<'deliveryReceipts'>['id']>(),
-    orderId: textC('order_id').notNull().$type<SqliteRow<'deliveryReceipts'>['orderId']>(),
-    approvedBaseSha: textC('approved_base_sha')
-      .notNull()
-      .$type<SqliteRow<'deliveryReceipts'>['approvedBaseSha']>(),
-    approvedHeadSha: textC('approved_head_sha')
-      .notNull()
-      .$type<SqliteRow<'deliveryReceipts'>['approvedHeadSha']>(),
-    resultCommitSha: textC('result_commit_sha')
-      .notNull()
-      .$type<SqliteRow<'deliveryReceipts'>['resultCommitSha']>(),
-    testedIntegrationSha: textC('tested_integration_sha')
-      .notNull()
-      .$type<SqliteRow<'deliveryReceipts'>['testedIntegrationSha']>(),
-    landedRefSha: textC('landed_ref_sha')
-      .notNull()
-      .$type<SqliteRow<'deliveryReceipts'>['landedRefSha']>(),
-    destinationSha: textC('destination_sha')
-      .notNull()
-      .$type<SqliteRow<'deliveryReceipts'>['destinationSha']>(),
-    validationProfileId: textC('validation_profile_id')
-      .notNull()
-      .$type<SqliteRow<'deliveryReceipts'>['validationProfileId']>(),
-    validationResult: textC('validation_result')
-      .notNull()
-      .$type<SqliteRow<'deliveryReceipts'>['validationResult']>(),
-    destination: textC('destination')
-      .notNull()
-      .$type<SqliteRow<'deliveryReceipts'>['destination']>(),
-    completedAt: isoTimestamp('completed_at')
-      .notNull()
-      .$type<SqliteRow<'deliveryReceipts'>['completedAt']>(),
-    workspaceId: textC('workspace_id')
-      .notNull()
-      .$type<SqliteRow<'deliveryReceipts'>['workspaceId']>(),
-  },
-  (table) => [
-    primaryKey({ name: 'delivery_receipts_pk', columns: [table.workspaceId, table.id] }),
-    uniqueIndex('idx_delivery_receipts_order').on(table.workspaceId, table.orderId),
-    foreignKey({
-      name: 'fk_delivery_receipts_order_id_ship_orders_id_fk',
-      columns: [table.workspaceId, table.orderId],
-      foreignColumns: [shipOrders.workspaceId, shipOrders.id],
-    }).onDelete('restrict'),
-    check('delivery_receipts_validation_result_check', sql`validation_result = 'passed'`),
-  ],
-)
-
 export const effects = pgTable(
   'effects',
   {
@@ -855,10 +944,12 @@ export const effects = pgTable(
     stage: textC('stage').$type<SqliteRow<'effects'>['stage']>(),
     decision: textC('decision').$type<SqliteRow<'effects'>['decision']>(),
     deciders: textC('deciders').$type<SqliteRow<'effects'>['deciders']>(),
+    decidedBy: textC('decided_by').$type<SqliteRow<'effects'>['decidedBy']>(),
     startedAt: int8('started_at').$type<SqliteRow<'effects'>['startedAt']>(),
     finishedAt: int8('finished_at').$type<SqliteRow<'effects'>['finishedAt']>(),
     createdBy: textC('created_by').$type<SqliteRow<'effects'>['createdBy']>(),
     actor: textC('actor').$type<SqliteRow<'effects'>['actor']>(),
+    machineId: textC('machine_id').$type<SqliteRow<'effects'>['machineId']>(),
     createdAt: int8('created_at').notNull().$type<SqliteRow<'effects'>['createdAt']>(),
     updatedAt: int8('updated_at').notNull().$type<SqliteRow<'effects'>['updatedAt']>(),
     revision: int8('revision').notNull().default(1).$type<SqliteRow<'effects'>['revision']>(),
@@ -893,6 +984,9 @@ export const effects = pgTable(
       .on(table.workspaceId, table.kind, table.createdAt)
       .where(sql`decision = 'awaiting'`),
     index('idx_effects_unpublished').on(table.workspaceId, table.revision).where(sql`revision = 0`),
+    index('idx_effects_machine')
+      .on(table.workspaceId, table.machineId, table.createdAt)
+      .where(sql`machine_id IS NOT NULL`),
   ],
 )
 
@@ -1362,6 +1456,8 @@ export const issues = pgTable(
     brief: textC('brief').$type<SqliteRow<'issues'>['brief']>(),
     stage: textC('stage').notNull().$type<SqliteRow<'issues'>['stage']>(),
     worktreePath: textC('worktree_path').$type<SqliteRow<'issues'>['worktreePath']>(),
+    worktreePendingSince:
+      isoTimestamp('worktree_pending_since').$type<SqliteRow<'issues'>['worktreePendingSince']>(),
     branch: textC('branch').$type<SqliteRow<'issues'>['branch']>(),
     parentBranch: textC('parent_branch')
       .notNull()
@@ -1501,7 +1597,7 @@ export const issues = pgTable(
     }),
     check(
       'issues_check_1',
-      sql`stage IN ('proposed', 'backlog', 'planning', 'in_progress', 'review', 'shipping', 'verifying', 'done')`,
+      sql`stage IN ('proposed', 'backlog', 'planning', 'in_progress', 'review', 'done')`,
     ),
     check('issues_check_2', sql`priority BETWEEN 0 AND 4`),
     check('issues_check_3', sql`type IN ('task', 'phase', 'decision')`),
@@ -1530,7 +1626,15 @@ export const jobs = pgTable(
   (table) => [
     primaryKey({ name: 'jobs_pk', columns: [table.workspaceId, table.kind, table.jobKey] }),
     index('idx_jobs_due').on(table.lane, table.dueAt.asc().nullsFirst()),
+    index('idx_jobs_due_workspace').on(
+      table.lane,
+      table.workspaceId,
+      table.dueAt.asc().nullsFirst(),
+    ),
     index('idx_jobs_parked').on(table.kind, table.parkedAt).where(sql`parked_at IS NOT NULL`),
+    index('idx_jobs_lifecycle_due')
+      .on(table.kind, table.dueAt)
+      .where(sql`parked_at IS NULL AND due_at IS NOT NULL`),
   ],
 )
 
@@ -1605,6 +1709,40 @@ export const locks = pgTable(
   ],
 )
 
+export const machineCommandFiles = pgTable(
+  'machine_command_files',
+  {
+    commandId: textC('command_id').notNull().$type<SqliteRow<'machineCommandFiles'>['commandId']>(),
+    name: textC('name').notNull().$type<SqliteRow<'machineCommandFiles'>['name']>(),
+    size: int8('size').notNull().$type<SqliteRow<'machineCommandFiles'>['size']>(),
+    sha256: textC('sha256').$type<SqliteRow<'machineCommandFiles'>['sha256']>(),
+    parts: int8('parts').$type<SqliteRow<'machineCommandFiles'>['parts']>(),
+    chunkBytes: int8('chunk_bytes').$type<SqliteRow<'machineCommandFiles'>['chunkBytes']>(),
+    generation: int8('generation')
+      .notNull()
+      .default(0)
+      .$type<SqliteRow<'machineCommandFiles'>['generation']>(),
+    partDigests: jsonText('part_digests')
+      .notNull()
+      .default(sql`'[]'`)
+      .$type<SqliteRow<'machineCommandFiles'>['partDigests']>(),
+    storageKey: textC('storage_key')
+      .notNull()
+      .$type<SqliteRow<'machineCommandFiles'>['storageKey']>(),
+    createdAt: int8('created_at').notNull().$type<SqliteRow<'machineCommandFiles'>['createdAt']>(),
+    workspaceId: textC('workspace_id')
+      .notNull()
+      .$type<SqliteRow<'machineCommandFiles'>['workspaceId']>(),
+  },
+  (table) => [
+    primaryKey({
+      name: 'machine_command_files_pk',
+      columns: [table.workspaceId, table.commandId, table.name],
+    }),
+    index('idx_machine_command_files_key').on(table.workspaceId, table.storageKey),
+  ],
+)
+
 export const machineCommandHeads = pgTable(
   'machine_command_heads',
   {
@@ -1654,6 +1792,10 @@ export const machineCommands = pgTable(
       .notNull()
       .default(false)
       .$type<SqliteRow<'machineCommands'>['cancelRequested']>(),
+    filesClosed: boolean('files_closed')
+      .notNull()
+      .default(false)
+      .$type<SqliteRow<'machineCommands'>['filesClosed']>(),
     afterSeq: int8('after_seq').$type<SqliteRow<'machineCommands'>['afterSeq']>(),
     epoch: int8('epoch').$type<SqliteRow<'machineCommands'>['epoch']>(),
     createdAt: int8('created_at').notNull().$type<SqliteRow<'machineCommands'>['createdAt']>(),
@@ -1684,6 +1826,59 @@ export const machineCommands = pgTable(
   ],
 )
 
+export const machineLinks = pgTable(
+  'machine_links',
+  {
+    machineId: textC('machine_id').notNull().$type<SqliteRow<'machineLinks'>['machineId']>(),
+    holder: textC('holder').notNull().$type<SqliteRow<'machineLinks'>['holder']>(),
+    address: textC('address').notNull().$type<SqliteRow<'machineLinks'>['address']>(),
+    attachedAt: int8('attached_at').notNull().$type<SqliteRow<'machineLinks'>['attachedAt']>(),
+    workspaceId: textC('workspace_id').notNull().$type<SqliteRow<'machineLinks'>['workspaceId']>(),
+  },
+  (table) => [
+    primaryKey({ name: 'machine_links_pk', columns: [table.workspaceId, table.machineId] }),
+  ],
+)
+
+export const machineMoves = pgTable(
+  'machine_moves',
+  {
+    workspaceId: textC('workspace_id').notNull().$type<SqliteRow<'machineMoves'>['workspaceId']>(),
+    id: textC('id').notNull().$type<SqliteRow<'machineMoves'>['id']>(),
+    sessionId: textC('session_id').notNull().$type<SqliteRow<'machineMoves'>['sessionId']>(),
+    sourceMachineId: textC('source_machine_id')
+      .notNull()
+      .$type<SqliteRow<'machineMoves'>['sourceMachineId']>(),
+    targetMachineId: textC('target_machine_id')
+      .notNull()
+      .$type<SqliteRow<'machineMoves'>['targetMachineId']>(),
+    step: textC('step').notNull().$type<SqliteRow<'machineMoves'>['step']>(),
+    round: int8('round').notNull().$type<SqliteRow<'machineMoves'>['round']>(),
+    outcome: textC('outcome').$type<SqliteRow<'machineMoves'>['outcome']>(),
+    reason: textC('reason').$type<SqliteRow<'machineMoves'>['reason']>(),
+    requestedBy: textC('requested_by').notNull().$type<SqliteRow<'machineMoves'>['requestedBy']>(),
+    accountableMember: textC('accountable_member')
+      .notNull()
+      .$type<SqliteRow<'machineMoves'>['accountableMember']>(),
+    effectId: textC('effect_id').notNull().$type<SqliteRow<'machineMoves'>['effectId']>(),
+    sourceRepoPath: textC('source_repo_path')
+      .notNull()
+      .$type<SqliteRow<'machineMoves'>['sourceRepoPath']>(),
+    targetRepoPath: textC('target_repo_path').$type<SqliteRow<'machineMoves'>['targetRepoPath']>(),
+    targetCwd: textC('target_cwd').$type<SqliteRow<'machineMoves'>['targetCwd']>(),
+    sourceAbort: textC('source_abort').$type<SqliteRow<'machineMoves'>['sourceAbort']>(),
+    targetAbort: textC('target_abort').$type<SqliteRow<'machineMoves'>['targetAbort']>(),
+    createdAt: int8('created_at').notNull().$type<SqliteRow<'machineMoves'>['createdAt']>(),
+    updatedAt: int8('updated_at').notNull().$type<SqliteRow<'machineMoves'>['updatedAt']>(),
+  },
+  (table) => [
+    primaryKey({ name: 'machine_moves_pk', columns: [table.workspaceId, table.id] }),
+    uniqueIndex('machine_moves_open_session')
+      .on(table.workspaceId, table.sessionId)
+      .where(sql`"outcome" IS NULL`),
+  ],
+)
+
 export const machineNudges = pgTable(
   'machine_nudges',
   {
@@ -1697,6 +1892,47 @@ export const machineNudges = pgTable(
     primaryKey({
       name: 'machine_nudges_pk',
       columns: [table.workspaceId, table.machineId, table.topic],
+    }),
+  ],
+)
+
+export const machinePairingCodes = pgTable(
+  'machine_pairing_codes',
+  {
+    workspaceId: textC('workspace_id')
+      .notNull()
+      .$type<SqliteRow<'machinePairingCodes'>['workspaceId']>(),
+    codeHash: textC('code_hash').notNull().$type<SqliteRow<'machinePairingCodes'>['codeHash']>(),
+    grantJson: jsonText('grant_json')
+      .notNull()
+      .$type<SqliteRow<'machinePairingCodes'>['grantJson']>(),
+    createdAt: int8('created_at').notNull().$type<SqliteRow<'machinePairingCodes'>['createdAt']>(),
+    expiresAt: int8('expires_at').notNull().$type<SqliteRow<'machinePairingCodes'>['expiresAt']>(),
+  },
+  (table) => [
+    primaryKey({ name: 'machine_pairing_codes_pk', columns: [table.workspaceId, table.codeHash] }),
+    index('idx_machine_pairing_codes_expiry').on(table.workspaceId, table.expiresAt),
+  ],
+)
+
+export const machineQuotaReadings = pgTable(
+  'machine_quota_readings',
+  {
+    workspaceId: textC('workspace_id')
+      .notNull()
+      .$type<SqliteRow<'machineQuotaReadings'>['workspaceId']>(),
+    machineId: textC('machine_id')
+      .notNull()
+      .$type<SqliteRow<'machineQuotaReadings'>['machineId']>(),
+    body: jsonText('body').notNull().$type<SqliteRow<'machineQuotaReadings'>['body']>(),
+    reportedAt: isoTimestamp('reported_at')
+      .notNull()
+      .$type<SqliteRow<'machineQuotaReadings'>['reportedAt']>(),
+  },
+  (table) => [
+    primaryKey({
+      name: 'machine_quota_readings_pk',
+      columns: [table.workspaceId, table.machineId],
     }),
   ],
 )
@@ -1801,6 +2037,11 @@ export const machines = pgTable(
     inventoryJson: jsonText('inventory_json').$type<SqliteRow<'machines'>['inventoryJson']>(),
     harnessVersionsJson:
       jsonText('harness_versions_json').$type<SqliteRow<'machines'>['harnessVersionsJson']>(),
+    harnessDescriptors:
+      jsonText('harness_descriptors').$type<SqliteRow<'machines'>['harnessDescriptors']>(),
+    conversationScanDiagnostics: jsonText('conversation_scan_diagnostics').$type<
+      SqliteRow<'machines'>['conversationScanDiagnostics']
+    >(),
     podiumManaged: boolean('podium_managed')
       .notNull()
       .default(true)
@@ -1817,6 +2058,11 @@ export const machines = pgTable(
     installKind: textC('install_kind').$type<SqliteRow<'machines'>['installKind']>(),
     deliveryCapsJson:
       jsonText('delivery_caps_json').$type<SqliteRow<'machines'>['deliveryCapsJson']>(),
+    logLevelJson: jsonText('log_level_json').$type<SqliteRow<'machines'>['logLevelJson']>(),
+    logLevelRevision: int8('log_level_revision')
+      .notNull()
+      .default(0)
+      .$type<SqliteRow<'machines'>['logLevelRevision']>(),
     presenceSource: textC('presence_source').$type<SqliteRow<'machines'>['presenceSource']>(),
     serviceAssignmentJson: jsonText('service_assignment_json')
       .notNull()
@@ -2155,39 +2401,38 @@ export const messages = pgTable(
   ],
 )
 
-export const messagingSessionAttachments = pgTable(
-  'messaging_session_attachments',
-  {
-    chatId: textC('chat_id').notNull().$type<SqliteRow<'messagingSessionAttachments'>['chatId']>(),
-    threadRef: textC('thread_ref')
-      .notNull()
-      .$type<SqliteRow<'messagingSessionAttachments'>['threadRef']>(),
-    userId: textC('user_id').notNull().$type<SqliteRow<'messagingSessionAttachments'>['userId']>(),
-    sessionId: textC('session_id')
-      .notNull()
-      .$type<SqliteRow<'messagingSessionAttachments'>['sessionId']>(),
-    attachedAt: isoTimestamp('attached_at')
-      .notNull()
-      .$type<SqliteRow<'messagingSessionAttachments'>['attachedAt']>(),
-    relayedItemId:
-      textC('relayed_item_id').$type<SqliteRow<'messagingSessionAttachments'>['relayedItemId']>(),
-    workspaceId: textC('workspace_id')
-      .notNull()
-      .$type<SqliteRow<'messagingSessionAttachments'>['workspaceId']>(),
-  },
-  (table) => [
-    primaryKey({
-      name: 'messaging_session_attachments_pk',
-      columns: [table.workspaceId, table.chatId, table.threadRef],
-    }),
-    index('idx_messaging_session_attachments_session').on(table.workspaceId, table.sessionId),
-  ],
-)
-
 export const meta = pgTable('meta', {
   key: textC('key').primaryKey().$type<SqliteRow<'meta'>['key']>(),
   value: textC('value').notNull().$type<SqliteRow<'meta'>['value']>(),
 })
+
+export const nativeLoginAttempts = pgTable(
+  'native_login_attempts',
+  {
+    workspaceId: textC('workspace_id')
+      .notNull()
+      .$type<SqliteRow<'nativeLoginAttempts'>['workspaceId']>(),
+    userId: textC('user_id').notNull().$type<SqliteRow<'nativeLoginAttempts'>['userId']>(),
+    harness: textC('harness').notNull().$type<SqliteRow<'nativeLoginAttempts'>['harness']>(),
+    machineId: textC('machine_id').notNull().$type<SqliteRow<'nativeLoginAttempts'>['machineId']>(),
+    sessionId: textC('session_id').notNull().$type<SqliteRow<'nativeLoginAttempts'>['sessionId']>(),
+    state: textC('state').notNull().$type<SqliteRow<'nativeLoginAttempts'>['state']>(),
+    error: textC('error').$type<SqliteRow<'nativeLoginAttempts'>['error']>(),
+    updatedAt: int8('updated_at').notNull().$type<SqliteRow<'nativeLoginAttempts'>['updatedAt']>(),
+  },
+  (table) => [
+    primaryKey({
+      name: 'native_login_attempts_pk',
+      columns: [table.workspaceId, table.userId, table.harness],
+    }),
+    index('idx_native_login_attempts_session').on(table.workspaceId, table.sessionId),
+    index('idx_native_login_attempts_machine').on(table.workspaceId, table.machineId),
+    check(
+      'native_login_attempts_state',
+      sql`state IN ('running', 'refreshing', 'succeeded', 'failed')`,
+    ),
+  ],
+)
 
 export const nativeLoginOptIns = pgTable(
   'native_login_opt_ins',
@@ -2321,6 +2566,7 @@ export const offers = pgTable(
     actions: jsonText('actions').notNull().$type<SqliteRow<'offers'>['actions']>(),
     artifacts: jsonText('artifacts').$type<SqliteRow<'offers'>['artifacts']>(),
     createdAt: isoTimestamp('created_at').notNull().$type<SqliteRow<'offers'>['createdAt']>(),
+    inputSeenAt: isoTimestamp('input_seen_at').$type<SqliteRow<'offers'>['inputSeenAt']>(),
     workspaceId: textC('workspace_id').notNull().$type<SqliteRow<'offers'>['workspaceId']>(),
   },
   (table) => [primaryKey({ name: 'offers_pk', columns: [table.workspaceId, table.sessionId] })],
@@ -2426,6 +2672,7 @@ export const pendingUploads = pgTable(
       textC('claimed_issue_id').$type<SqliteRow<'pendingUploads'>['claimedIssueId']>(),
     claimedArtifactId:
       textC('claimed_artifact_id').$type<SqliteRow<'pendingUploads'>['claimedArtifactId']>(),
+    move: textC('move').$type<SqliteRow<'pendingUploads'>['move']>(),
     workspaceId: textC('workspace_id')
       .notNull()
       .$type<SqliteRow<'pendingUploads'>['workspaceId']>(),
@@ -2439,6 +2686,7 @@ export const pendingUploads = pgTable(
       table.claimedIssueId,
       table.claimedArtifactId,
     ),
+    check('pending_uploads_move', sql`move IS NULL OR move IN ('claiming', 'releasing')`),
     check(
       'pending_uploads_claim_pair',
       sql`(claimed_issue_id IS NULL) = (claimed_artifact_id IS NULL)`,
@@ -2544,8 +2792,11 @@ export const queuedMessages = pgTable(
       .$type<SqliteRow<'queuedMessages'>['delivery']>(),
     attachmentsJson:
       jsonText('attachments_json').$type<SqliteRow<'queuedMessages'>['attachmentsJson']>(),
-    retractRequestedAt:
-      int8('retract_requested_at').$type<SqliteRow<'queuedMessages'>['retractRequestedAt']>(),
+    deliveryWaitingReason:
+      textC('delivery_waiting_reason').$type<
+        SqliteRow<'queuedMessages'>['deliveryWaitingReason']
+      >(),
+    retractState: textC('retract_state').$type<SqliteRow<'queuedMessages'>['retractState']>(),
     failureReportedAt:
       int8('failure_reported_at').$type<SqliteRow<'queuedMessages'>['failureReportedAt']>(),
     workspaceId: textC('workspace_id')
@@ -2687,36 +2938,6 @@ export const repos = pgTable(
   ],
 )
 
-export const rootIntegrationReceipts = pgTable(
-  'root_integration_receipts',
-  {
-    rootIssueId: textC('root_issue_id')
-      .notNull()
-      .$type<SqliteRow<'rootIntegrationReceipts'>['rootIssueId']>(),
-    approvedHeadSha: textC('approved_head_sha')
-      .notNull()
-      .$type<SqliteRow<'rootIntegrationReceipts'>['approvedHeadSha']>(),
-    descendants: jsonText('descendants')
-      .notNull()
-      .default(sql`'[]'`)
-      .$type<SqliteRow<'rootIntegrationReceipts'>['descendants']>(),
-    workspaceId: textC('workspace_id')
-      .notNull()
-      .$type<SqliteRow<'rootIntegrationReceipts'>['workspaceId']>(),
-  },
-  (table) => [
-    primaryKey({
-      name: 'root_integration_receipts_pk',
-      columns: [table.workspaceId, table.rootIssueId, table.approvedHeadSha],
-    }),
-    foreignKey({
-      name: 'fk_root_integration_receipts_root_issue_id_issues_id_fk',
-      columns: [table.workspaceId, table.rootIssueId],
-      foreignColumns: [issues.workspaceId, issues.id],
-    }).onDelete('restrict'),
-  ],
-)
-
 export const runtimeEventCheckpoints = pgTable(
   'runtime_event_checkpoints',
   {
@@ -2781,6 +3002,81 @@ export const serverSecrets = pgTable('server_secrets', {
   updatedAt: isoTimestamp('updated_at').notNull().$type<SqliteRow<'serverSecrets'>['updatedAt']>(),
 })
 
+export const installVaultKey = pgTable(
+  'install_vault_key',
+  {
+    id: int8('id').notNull().$type<SqliteRow<'installVaultKey'>['id']>(),
+    keyId: textC('key_id').notNull().$type<SqliteRow<'installVaultKey'>['keyId']>(),
+    wrappedDataKey: textC('wrapped_data_key')
+      .notNull()
+      .$type<SqliteRow<'installVaultKey'>['wrappedDataKey']>(),
+    createdAt: isoTimestamp('created_at')
+      .notNull()
+      .$type<SqliteRow<'installVaultKey'>['createdAt']>(),
+  },
+  (table) => [
+    primaryKey({ name: 'install_vault_key_pk', columns: [table.id] }),
+    check('install_vault_key_one_row', sql`id = 1`),
+  ],
+)
+
+export const sessionActivity = pgTable(
+  'session_activity',
+  {
+    sessionId: textC('session_id').notNull().$type<SqliteRow<'sessionActivity'>['sessionId']>(),
+    busy: boolean('busy').notNull().$type<SqliteRow<'sessionActivity'>['busy']>(),
+    active: boolean('active').notNull().$type<SqliteRow<'sessionActivity'>['active']>(),
+    lastInputAt: isoTimestamp('last_input_at').$type<SqliteRow<'sessionActivity'>['lastInputAt']>(),
+    lastHumanInputAt:
+      isoTimestamp('last_human_input_at').$type<SqliteRow<'sessionActivity'>['lastHumanInputAt']>(),
+    lastOutputAt:
+      isoTimestamp('last_output_at').$type<SqliteRow<'sessionActivity'>['lastOutputAt']>(),
+    activityAt: isoTimestamp('activity_at').$type<SqliteRow<'sessionActivity'>['activityAt']>(),
+    submittedAt: isoTimestamp('submitted_at').$type<SqliteRow<'sessionActivity'>['submittedAt']>(),
+    personSubmittedAt:
+      isoTimestamp('person_submitted_at').$type<
+        SqliteRow<'sessionActivity'>['personSubmittedAt']
+      >(),
+    observedAt: isoTimestamp('observed_at')
+      .notNull()
+      .$type<SqliteRow<'sessionActivity'>['observedAt']>(),
+    machineId: textC('machine_id').notNull().$type<SqliteRow<'sessionActivity'>['machineId']>(),
+    savedAt: int8('saved_at').notNull().$type<SqliteRow<'sessionActivity'>['savedAt']>(),
+    workspaceId: textC('workspace_id')
+      .notNull()
+      .$type<SqliteRow<'sessionActivity'>['workspaceId']>(),
+  },
+  (table) => [
+    primaryKey({ name: 'session_activity_pk', columns: [table.workspaceId, table.sessionId] }),
+    index('idx_session_activity_saved').on(table.workspaceId, table.savedAt),
+  ],
+)
+
+export const sessionContextUse = pgTable(
+  'session_context_use',
+  {
+    sessionId: textC('session_id').notNull().$type<SqliteRow<'sessionContextUse'>['sessionId']>(),
+    usedTokens: int8('used_tokens').$type<SqliteRow<'sessionContextUse'>['usedTokens']>(),
+    capacityTokens:
+      int8('capacity_tokens').$type<SqliteRow<'sessionContextUse'>['capacityTokens']>(),
+    percent: int8('percent').notNull().$type<SqliteRow<'sessionContextUse'>['percent']>(),
+    measuredAt: isoTimestamp('measured_at')
+      .notNull()
+      .$type<SqliteRow<'sessionContextUse'>['measuredAt']>(),
+    observedAt: isoTimestamp('observed_at')
+      .notNull()
+      .$type<SqliteRow<'sessionContextUse'>['observedAt']>(),
+    machineId: textC('machine_id').notNull().$type<SqliteRow<'sessionContextUse'>['machineId']>(),
+    savedAt: int8('saved_at').notNull().$type<SqliteRow<'sessionContextUse'>['savedAt']>(),
+    workspaceId: textC('workspace_id')
+      .notNull()
+      .$type<SqliteRow<'sessionContextUse'>['workspaceId']>(),
+  },
+  (table) => [
+    primaryKey({ name: 'session_context_use_pk', columns: [table.workspaceId, table.sessionId] }),
+  ],
+)
+
 export const sessionDrafts = pgTable(
   'session_drafts',
   {
@@ -2792,6 +3088,7 @@ export const sessionDrafts = pgTable(
     rev: int8('rev').notNull().default(0).$type<SqliteRow<'sessionDrafts'>['rev']>(),
     origin: textC('origin').$type<SqliteRow<'sessionDrafts'>['origin']>(),
     history: jsonText('history').$type<SqliteRow<'sessionDrafts'>['history']>(),
+    listedAt: isoTimestamp('listed_at').$type<SqliteRow<'sessionDrafts'>['listedAt']>(),
     workspaceId: textC('workspace_id').notNull().$type<SqliteRow<'sessionDrafts'>['workspaceId']>(),
   },
   (table) => [
@@ -3023,18 +3320,8 @@ export const sessions = pgTable(
       .$type<SqliteRow<'sessions'>['archived']>(),
     workState: textC('work_state').$type<SqliteRow<'sessions'>['workState']>(),
     machineId: textC('machine_id').notNull().$type<SqliteRow<'sessions'>['machineId']>(),
-    lastOutputAt: isoTimestamp('last_output_at').$type<SqliteRow<'sessions'>['lastOutputAt']>(),
-    lastInputAt: isoTimestamp('last_input_at').$type<SqliteRow<'sessions'>['lastInputAt']>(),
-    lastHumanInputAt:
-      isoTimestamp('last_human_input_at').$type<SqliteRow<'sessions'>['lastHumanInputAt']>(),
-    active: boolean('active').notNull().default(false).$type<SqliteRow<'sessions'>['active']>(),
-    busy: boolean('busy').notNull().default(false).$type<SqliteRow<'sessions'>['busy']>(),
     lastResumedAt: isoTimestamp('last_resumed_at').$type<SqliteRow<'sessions'>['lastResumedAt']>(),
     spawnedBy: textC('spawned_by').$type<SqliteRow<'sessions'>['spawnedBy']>(),
-    headless: boolean('headless')
-      .notNull()
-      .default(false)
-      .$type<SqliteRow<'sessions'>['headless']>(),
     issueId: textC('issue_id').$type<SqliteRow<'sessions'>['issueId']>(),
     stoppedAt: isoTimestamp('stopped_at').$type<SqliteRow<'sessions'>['stoppedAt']>(),
     stopReason: textC('stop_reason').$type<SqliteRow<'sessions'>['stopReason']>(),
@@ -3059,14 +3346,6 @@ export const sessions = pgTable(
       .default(24)
       .$type<SqliteRow<'sessions'>['terminalRows']>(),
     workingMsTotal: int8('working_ms_total').$type<SqliteRow<'sessions'>['workingMsTotal']>(),
-    inputCount: int8('input_count')
-      .notNull()
-      .default(0)
-      .$type<SqliteRow<'sessions'>['inputCount']>(),
-    outputCount: int8('output_count')
-      .notNull()
-      .default(0)
-      .$type<SqliteRow<'sessions'>['outputCount']>(),
     delegation: jsonValue('delegation').$type<SqliteRow<'sessions'>['delegation']>(),
     createdByActorKind:
       textC('created_by_actor_kind').$type<SqliteRow<'sessions'>['createdByActorKind']>(),
@@ -3100,6 +3379,12 @@ export const sessions = pgTable(
       .default(false)
       .$type<SqliteRow<'sessions'>['titleLocked']>(),
     stoppingJson: jsonText('stopping_json').$type<SqliteRow<'sessions'>['stoppingJson']>(),
+    startWaitsOn: textC('start_waits_on').$type<SqliteRow<'sessions'>['startWaitsOn']>(),
+    startRunJson: jsonText('start_run_json').$type<SqliteRow<'sessions'>['startRunJson']>(),
+    pendingConversationMoveJson: textC('pending_conversation_move_json').$type<
+      SqliteRow<'sessions'>['pendingConversationMoveJson']
+    >(),
+    adoptMoveId: textC('adopt_move_id').$type<SqliteRow<'sessions'>['adoptMoveId']>(),
     workspaceId: textC('workspace_id').notNull().$type<SqliteRow<'sessions'>['workspaceId']>(),
   },
   (table) => [
@@ -3132,9 +3417,6 @@ export const sessions = pgTable(
     index('idx_sessions_status').on(table.workspaceId, table.status),
     index('idx_sessions_last_active').on(table.workspaceId, table.lastActiveAt),
     index('idx_sessions_issue_archived').on(table.workspaceId, table.issueId, table.archived),
-    index('idx_sessions_headless')
-      .on(table.workspaceId, table.headless)
-      .where(sql`"headless" = true`),
     index('idx_sessions_asking')
       .on(table.workspaceId, table.asksUser)
       .where(sql`"asks_user" = true`),
@@ -3189,765 +3471,16 @@ export const settingsAuditEvents = pgTable(
     index('settings_audit_events_command').on(table.workspaceId, table.command, table.id),
     index('settings_audit_events_person').on(table.workspaceId, table.onBehalfOf, table.id),
     index('settings_audit_events_result').on(table.workspaceId, table.outcome, table.id),
+    index('settings_audit_events_created').on(table.workspaceId, table.createdAt, table.id),
     check('settings_audit_events_outcome', sql`outcome IN ('applied', 'refused')`),
     check(
       'settings_audit_events_actor_kind',
-      sql`actor_kind IN ('user', 'agent', 'machine', 'system')`,
+      sql`actor_kind IN ('user', 'agent', 'machine', 'system', 'platform')`,
     ),
     check(
       'settings_audit_events_system_has_no_human',
       sql`actor_kind <> 'system' OR on_behalf_of IS NULL`,
     ),
-  ],
-)
-
-export const shipAttempts = pgTable(
-  'ship_attempts',
-  {
-    id: textC('id').notNull().$type<SqliteRow<'shipAttempts'>['id']>(),
-    orderId: textC('order_id').notNull().$type<SqliteRow<'shipAttempts'>['orderId']>(),
-    expectedSourceBaseSha: textC('expected_source_base_sha')
-      .notNull()
-      .$type<SqliteRow<'shipAttempts'>['expectedSourceBaseSha']>(),
-    approvedHeadSha: textC('approved_head_sha')
-      .notNull()
-      .$type<SqliteRow<'shipAttempts'>['approvedHeadSha']>(),
-    expectedTargetSha: textC('expected_target_sha')
-      .notNull()
-      .$type<SqliteRow<'shipAttempts'>['expectedTargetSha']>(),
-    machineId: textC('machine_id').notNull().$type<SqliteRow<'shipAttempts'>['machineId']>(),
-    leaseGeneration: int8('lease_generation')
-      .notNull()
-      .$type<SqliteRow<'shipAttempts'>['leaseGeneration']>(),
-    startedAt: isoTimestamp('started_at').notNull().$type<SqliteRow<'shipAttempts'>['startedAt']>(),
-    finishedAt: isoTimestamp('finished_at').$type<SqliteRow<'shipAttempts'>['finishedAt']>(),
-    outcome: textC('outcome').$type<SqliteRow<'shipAttempts'>['outcome']>(),
-    submittedHeadSha: textC('submitted_head_sha')
-      .notNull()
-      .$type<SqliteRow<'shipAttempts'>['submittedHeadSha']>(),
-    testedIntegrationSha:
-      textC('tested_integration_sha').$type<SqliteRow<'shipAttempts'>['testedIntegrationSha']>(),
-    landedRefSha: textC('landed_ref_sha').$type<SqliteRow<'shipAttempts'>['landedRefSha']>(),
-    destinationSha: textC('destination_sha').$type<SqliteRow<'shipAttempts'>['destinationSha']>(),
-    validationProfileId:
-      textC('validation_profile_id').$type<SqliteRow<'shipAttempts'>['validationProfileId']>(),
-    validationResult:
-      textC('validation_result').$type<SqliteRow<'shipAttempts'>['validationResult']>(),
-    workspaceId: textC('workspace_id').notNull().$type<SqliteRow<'shipAttempts'>['workspaceId']>(),
-  },
-  (table) => [
-    primaryKey({ name: 'ship_attempts_pk', columns: [table.workspaceId, table.id] }),
-    unique('idx_ship_attempts_id_order').on(table.workspaceId, table.id, table.orderId),
-    index('idx_ship_attempts_order').on(table.workspaceId, table.orderId, table.startedAt),
-    foreignKey({
-      name: 'fk_ship_attempts_order_id_ship_orders_id_fk',
-      columns: [table.workspaceId, table.orderId],
-      foreignColumns: [shipOrders.workspaceId, shipOrders.id],
-    }).onDelete('restrict'),
-    check('ship_attempts_generation_check', sql`lease_generation >= 0`),
-    check(
-      'ship_attempts_terminal_pair_check',
-      sql`(finished_at IS NULL AND outcome IS NULL) OR (finished_at IS NOT NULL AND outcome IS NOT NULL)`,
-    ),
-    check(
-      'ship_attempts_outcome_check',
-      sql`outcome IS NULL OR outcome IN ('succeeded', 'failed', 'cancelled')`,
-    ),
-    check(
-      'ship_attempts_validation_pair_check',
-      sql`(validation_profile_id IS NULL AND validation_result IS NULL) OR (validation_profile_id IS NOT NULL AND validation_result IS NOT NULL)`,
-    ),
-    check(
-      'ship_attempts_validation_result_check',
-      sql`validation_result IS NULL OR validation_result IN ('passed', 'failed')`,
-    ),
-  ],
-)
-
-export const shipEffectEnvelopes = pgTable(
-  'ship_effect_envelopes',
-  {
-    effectKey: textC('effect_key').notNull().$type<SqliteRow<'shipEffectEnvelopes'>['effectKey']>(),
-    trainId: textC('train_id').notNull().$type<SqliteRow<'shipEffectEnvelopes'>['trainId']>(),
-    attemptId: textC('attempt_id').notNull().$type<SqliteRow<'shipEffectEnvelopes'>['attemptId']>(),
-    requestDigest: textC('request_digest')
-      .notNull()
-      .$type<SqliteRow<'shipEffectEnvelopes'>['requestDigest']>(),
-    requestJson: jsonText('request_json')
-      .notNull()
-      .$type<SqliteRow<'shipEffectEnvelopes'>['requestJson']>(),
-    resultJson: jsonText('result_json')
-      .notNull()
-      .$type<SqliteRow<'shipEffectEnvelopes'>['resultJson']>(),
-    recordedAt: isoTimestamp('recorded_at')
-      .notNull()
-      .$type<SqliteRow<'shipEffectEnvelopes'>['recordedAt']>(),
-    workspaceId: textC('workspace_id')
-      .notNull()
-      .$type<SqliteRow<'shipEffectEnvelopes'>['workspaceId']>(),
-  },
-  (table) => [
-    primaryKey({ name: 'ship_effect_envelopes_pk', columns: [table.workspaceId, table.effectKey] }),
-    uniqueIndex('idx_ship_effect_envelopes_attempt_effect').on(
-      table.workspaceId,
-      table.attemptId,
-      table.effectKey,
-    ),
-    foreignKey({
-      name: 'fk_ship_effect_envelopes_train_id_ship_train_manifests_id_fk',
-      columns: [table.workspaceId, table.trainId],
-      foreignColumns: [shipTrainManifests.workspaceId, shipTrainManifests.id],
-    }).onDelete('restrict'),
-    foreignKey({
-      name: 'fk_ship_effect_envelopes_attempt_id_ship_attempts_id_fk',
-      columns: [table.workspaceId, table.attemptId],
-      foreignColumns: [shipAttempts.workspaceId, shipAttempts.id],
-    }).onDelete('restrict'),
-  ],
-)
-
-export const shipEvidence = pgTable(
-  'ship_evidence',
-  {
-    ref: textC('ref').notNull().$type<SqliteRow<'shipEvidence'>['ref']>(),
-    custodyDigest: textC('custody_digest')
-      .notNull()
-      .$type<SqliteRow<'shipEvidence'>['custodyDigest']>(),
-    contentDigest: textC('content_digest')
-      .notNull()
-      .$type<SqliteRow<'shipEvidence'>['contentDigest']>(),
-    sourceRef: textC('source_ref').notNull().$type<SqliteRow<'shipEvidence'>['sourceRef']>(),
-    content: textC('content').notNull().$type<SqliteRow<'shipEvidence'>['content']>(),
-    materializedAt: isoTimestamp('materialized_at')
-      .notNull()
-      .$type<SqliteRow<'shipEvidence'>['materializedAt']>(),
-    workspaceId: textC('workspace_id').notNull().$type<SqliteRow<'shipEvidence'>['workspaceId']>(),
-  },
-  (table) => [
-    primaryKey({ name: 'ship_evidence_pk', columns: [table.workspaceId, table.ref] }),
-    index('idx_ship_evidence_source').on(table.workspaceId, table.custodyDigest, table.sourceRef),
-    check(
-      'ship_evidence_custody_digest_check',
-      sql`length(custody_digest) = 64 AND translate(custody_digest, '0123456789abcdef', '') = ''`,
-    ),
-    check(
-      'ship_evidence_content_digest_check',
-      sql`length(content_digest) = 64 AND translate(content_digest, '0123456789abcdef', '') = ''`,
-    ),
-  ],
-)
-
-export const shipHolds = pgTable(
-  'ship_holds',
-  {
-    id: textC('id').notNull().$type<SqliteRow<'shipHolds'>['id']>(),
-    orderId: textC('order_id').notNull().$type<SqliteRow<'shipHolds'>['orderId']>(),
-    generation: int8('generation').notNull().$type<SqliteRow<'shipHolds'>['generation']>(),
-    reasonCode: textC('reason_code').notNull().$type<SqliteRow<'shipHolds'>['reasonCode']>(),
-    headline: textC('headline').notNull().$type<SqliteRow<'shipHolds'>['headline']>(),
-    detail: textC('detail').notNull().$type<SqliteRow<'shipHolds'>['detail']>(),
-    evidenceRefs: textC('evidence_refs')
-      .notNull()
-      .default(sql`'[]'`)
-      .$type<SqliteRow<'shipHolds'>['evidenceRefs']>(),
-    actions: jsonText('actions')
-      .notNull()
-      .default(sql`'[]'`)
-      .$type<SqliteRow<'shipHolds'>['actions']>(),
-    raisedAt: isoTimestamp('raised_at').notNull().$type<SqliteRow<'shipHolds'>['raisedAt']>(),
-    resolvedAt: isoTimestamp('resolved_at').$type<SqliteRow<'shipHolds'>['resolvedAt']>(),
-    resolution: textC('resolution').$type<SqliteRow<'shipHolds'>['resolution']>(),
-    workspaceId: textC('workspace_id').notNull().$type<SqliteRow<'shipHolds'>['workspaceId']>(),
-  },
-  (table) => [
-    primaryKey({ name: 'ship_holds_pk', columns: [table.workspaceId, table.id] }),
-    uniqueIndex('idx_ship_holds_order_generation').on(
-      table.workspaceId,
-      table.orderId,
-      table.generation,
-    ),
-    uniqueIndex('idx_ship_holds_one_open_order')
-      .on(table.workspaceId, table.orderId)
-      .where(sql`resolved_at IS NULL`),
-    foreignKey({
-      name: 'fk_ship_holds_order_id_ship_orders_id_fk',
-      columns: [table.workspaceId, table.orderId],
-      foreignColumns: [shipOrders.workspaceId, shipOrders.id],
-    }).onDelete('restrict'),
-    check('ship_holds_generation_check', sql`generation > 0`),
-    check(
-      'ship_holds_resolution_pair_check',
-      sql`(resolved_at IS NULL AND resolution IS NULL) OR (resolved_at IS NOT NULL AND resolution IS NOT NULL)`,
-    ),
-  ],
-)
-
-export const shipLaneRevisions = pgTable(
-  'ship_lane_revisions',
-  {
-    laneKey: textC('lane_key').notNull().$type<SqliteRow<'shipLaneRevisions'>['laneKey']>(),
-    revision: int8('revision').notNull().$type<SqliteRow<'shipLaneRevisions'>['revision']>(),
-    updatedAt: isoTimestamp('updated_at')
-      .notNull()
-      .$type<SqliteRow<'shipLaneRevisions'>['updatedAt']>(),
-    workspaceId: textC('workspace_id')
-      .notNull()
-      .$type<SqliteRow<'shipLaneRevisions'>['workspaceId']>(),
-  },
-  (table) => [
-    primaryKey({ name: 'ship_lane_revisions_pk', columns: [table.workspaceId, table.laneKey] }),
-  ],
-)
-
-export const shipOrderStackEdges = pgTable(
-  'ship_order_stack_edges',
-  {
-    upperOrderId: textC('upper_order_id')
-      .notNull()
-      .$type<SqliteRow<'shipOrderStackEdges'>['upperOrderId']>(),
-    lowerOrderId: textC('lower_order_id')
-      .notNull()
-      .$type<SqliteRow<'shipOrderStackEdges'>['lowerOrderId']>(),
-    upperApprovedHeadSha: textC('upper_approved_head_sha')
-      .notNull()
-      .$type<SqliteRow<'shipOrderStackEdges'>['upperApprovedHeadSha']>(),
-    lowerApprovedHeadSha: textC('lower_approved_head_sha')
-      .notNull()
-      .$type<SqliteRow<'shipOrderStackEdges'>['lowerApprovedHeadSha']>(),
-    recordedAt: isoTimestamp('recorded_at')
-      .notNull()
-      .$type<SqliteRow<'shipOrderStackEdges'>['recordedAt']>(),
-    workspaceId: textC('workspace_id')
-      .notNull()
-      .$type<SqliteRow<'shipOrderStackEdges'>['workspaceId']>(),
-  },
-  (table) => [
-    primaryKey({
-      name: 'ship_order_stack_edges_pk',
-      columns: [table.workspaceId, table.upperOrderId, table.lowerOrderId],
-    }),
-    index('idx_ship_order_stack_edges_lower').on(table.workspaceId, table.lowerOrderId),
-    foreignKey({
-      name: 'fk_ship_order_stack_edges_upper_order_id_ship_orders_id_fk',
-      columns: [table.workspaceId, table.upperOrderId],
-      foreignColumns: [shipOrders.workspaceId, shipOrders.id],
-    }).onDelete('restrict'),
-    foreignKey({
-      name: 'fk_ship_order_stack_edges_lower_order_id_ship_orders_id_fk',
-      columns: [table.workspaceId, table.lowerOrderId],
-      foreignColumns: [shipOrders.workspaceId, shipOrders.id],
-    }).onDelete('restrict'),
-    check('ship_order_stack_edges_distinct_check', sql`upper_order_id <> lower_order_id`),
-  ],
-)
-
-export const shipOrders = pgTable(
-  'ship_orders',
-  {
-    id: textC('id').notNull().$type<SqliteRow<'shipOrders'>['id']>(),
-    issueId: textC('issue_id').notNull().$type<SqliteRow<'shipOrders'>['issueId']>(),
-    repoId: textC('repo_id').notNull().$type<SqliteRow<'shipOrders'>['repoId']>(),
-    repoPath: textC('repo_path').$type<SqliteRow<'shipOrders'>['repoPath']>(),
-    machineId: textC('machine_id').$type<SqliteRow<'shipOrders'>['machineId']>(),
-    targetBranch: textC('target_branch').notNull().$type<SqliteRow<'shipOrders'>['targetBranch']>(),
-    destination: textC('destination').notNull().$type<SqliteRow<'shipOrders'>['destination']>(),
-    approvedBaseSha: textC('approved_base_sha')
-      .notNull()
-      .$type<SqliteRow<'shipOrders'>['approvedBaseSha']>(),
-    approvedHeadSha: textC('approved_head_sha')
-      .notNull()
-      .$type<SqliteRow<'shipOrders'>['approvedHeadSha']>(),
-    descendantManifest: jsonText('descendant_manifest')
-      .notNull()
-      .default(sql`'[]'`)
-      .$type<SqliteRow<'shipOrders'>['descendantManifest']>(),
-    deliveryDependsOn: jsonText('delivery_depends_on')
-      .notNull()
-      .default(sql`'[]'`)
-      .$type<SqliteRow<'shipOrders'>['deliveryDependsOn']>(),
-    evidenceManifestRef:
-      textC('evidence_manifest_ref').$type<SqliteRow<'shipOrders'>['evidenceManifestRef']>(),
-    currentIntegrationReceipt: jsonText('current_integration_receipt').$type<
-      SqliteRow<'shipOrders'>['currentIntegrationReceipt']
-    >(),
-    providerRef: textC('provider_ref').$type<SqliteRow<'shipOrders'>['providerRef']>(),
-    requestedByActorKind: textC('requested_by_actor_kind')
-      .notNull()
-      .$type<SqliteRow<'shipOrders'>['requestedByActorKind']>(),
-    requestedByActorId: textC('requested_by_actor_id')
-      .notNull()
-      .$type<SqliteRow<'shipOrders'>['requestedByActorId']>(),
-    requestedByOnBehalfOf: textC('requested_by_on_behalf_of').$type<
-      SqliteRow<'shipOrders'>['requestedByOnBehalfOf']
-    >(),
-    requestedAt: isoTimestamp('requested_at')
-      .notNull()
-      .$type<SqliteRow<'shipOrders'>['requestedAt']>(),
-    policyId: textC('policy_id').notNull().$type<SqliteRow<'shipOrders'>['policyId']>(),
-    validationProfile:
-      jsonValue('validation_profile').$type<SqliteRow<'shipOrders'>['validationProfile']>(),
-    validationProfileDigest: textC('validation_profile_digest').$type<
-      SqliteRow<'shipOrders'>['validationProfileDigest']
-    >(),
-    closeMode: textC('close_mode').notNull().$type<SqliteRow<'shipOrders'>['closeMode']>(),
-    state: textC('state').notNull().$type<SqliteRow<'shipOrders'>['state']>(),
-    stateChangedAt: isoTimestamp('state_changed_at')
-      .notNull()
-      .$type<SqliteRow<'shipOrders'>['stateChangedAt']>(),
-    holdCode: textC('hold_code').$type<SqliteRow<'shipOrders'>['holdCode']>(),
-    workspaceId: textC('workspace_id').notNull().$type<SqliteRow<'shipOrders'>['workspaceId']>(),
-  },
-  (table) => [
-    primaryKey({ name: 'ship_orders_pk', columns: [table.workspaceId, table.id] }),
-    unique('idx_ship_orders_id_issue').on(table.workspaceId, table.id, table.issueId),
-    index('idx_ship_orders_issue').on(table.workspaceId, table.issueId),
-    index('idx_ship_orders_repo_state_id').on(
-      table.workspaceId,
-      table.repoId,
-      table.state,
-      table.id,
-    ),
-    index('idx_ship_orders_predecessors').on(
-      table.workspaceId,
-      table.repoId,
-      table.state,
-      table.stateChangedAt,
-      table.id,
-    ),
-    index('idx_ship_orders_recovery')
-      .on(table.workspaceId, table.requestedAt, table.id)
-      .where(
-        sql`state IN ('preflight', 'composing', 'validating', 'repairing', 'landing', 'publishing', 'verifying')`,
-      ),
-    index('idx_ship_orders_lane').on(
-      table.workspaceId,
-      table.repoId,
-      table.destination,
-      table.requestedAt,
-      table.id,
-    ),
-    uniqueIndex('idx_ship_orders_one_active_issue')
-      .on(table.workspaceId, table.issueId)
-      .where(sql`state NOT IN ('shipped', 'cancelled')`),
-    foreignKey({
-      name: 'fk_ship_orders_issue_id_issues_id_fk',
-      columns: [table.workspaceId, table.issueId],
-      foreignColumns: [issues.workspaceId, issues.id],
-    }).onDelete('restrict'),
-    check(
-      'ship_orders_state_check',
-      sql`state IN ('queued', 'preflight', 'composing', 'validating', 'repairing', 'landing', 'publishing', 'verifying', 'shipped', 'held', 'cancelled')`,
-    ),
-    check('ship_orders_close_mode_check', sql`close_mode IN ('after-destination', 'leave-open')`),
-    check(
-      'ship_orders_hold_code_check',
-      sql`(state = 'held' AND hold_code IS NOT NULL) OR (state <> 'held' AND hold_code IS NULL)`,
-    ),
-    check(
-      'ship_orders_requested_by_actor_kind_check',
-      sql`requested_by_actor_kind IN ('user', 'agent', 'machine', 'system')`,
-    ),
-    check(
-      'ship_orders_requested_by_system_has_no_human_check',
-      sql`requested_by_actor_kind <> 'system' OR requested_by_on_behalf_of IS NULL`,
-    ),
-  ],
-)
-
-export const shipRecoveryRevision = pgTable(
-  'ship_recovery_revision',
-  {
-    id: int8('id').notNull().$type<SqliteRow<'shipRecoveryRevision'>['id']>(),
-    revision: int8('revision')
-      .notNull()
-      .default(0)
-      .$type<SqliteRow<'shipRecoveryRevision'>['revision']>(),
-    workspaceId: textC('workspace_id')
-      .notNull()
-      .$type<SqliteRow<'shipRecoveryRevision'>['workspaceId']>(),
-  },
-  (table) => [
-    primaryKey({ name: 'ship_recovery_revision_pk', columns: [table.workspaceId, table.id] }),
-    check('ship_recovery_revision_singleton', sql`id = 1`),
-  ],
-)
-
-export const shipRecoveryWork = pgTable(
-  'ship_recovery_work',
-  {
-    key: textC('key').notNull().$type<SqliteRow<'shipRecoveryWork'>['key']>(),
-    kind: textC('kind').notNull().$type<SqliteRow<'shipRecoveryWork'>['kind']>(),
-    orderId: textC('order_id').notNull().$type<SqliteRow<'shipRecoveryWork'>['orderId']>(),
-    payload: jsonText('payload').notNull().$type<SqliteRow<'shipRecoveryWork'>['payload']>(),
-    workspaceId: textC('workspace_id')
-      .notNull()
-      .$type<SqliteRow<'shipRecoveryWork'>['workspaceId']>(),
-  },
-  (table) => [
-    primaryKey({ name: 'ship_recovery_work_pk', columns: [table.workspaceId, table.key] }),
-    index('idx_ship_recovery_work_kind_key').on(table.workspaceId, table.kind, table.key),
-    index('idx_ship_recovery_work_order').on(table.workspaceId, table.orderId),
-    foreignKey({
-      name: 'fk_ship_recovery_work_order_id_ship_orders_id_fk',
-      columns: [table.workspaceId, table.orderId],
-      foreignColumns: [shipOrders.workspaceId, shipOrders.id],
-    }).onDelete('restrict'),
-    check(
-      'ship_recovery_work_kind_check',
-      sql`kind IN ('daemon-ack', 'repair-ack', 'descendants')`,
-    ),
-  ],
-)
-
-export const shipRepairCandidates = pgTable(
-  'ship_repair_candidates',
-  {
-    orderId: textC('order_id').notNull().$type<SqliteRow<'shipRepairCandidates'>['orderId']>(),
-    attemptId: textC('attempt_id')
-      .notNull()
-      .$type<SqliteRow<'shipRepairCandidates'>['attemptId']>(),
-    generation: int8('generation')
-      .notNull()
-      .$type<SqliteRow<'shipRepairCandidates'>['generation']>(),
-    sequence: int8('sequence').notNull().$type<SqliteRow<'shipRepairCandidates'>['sequence']>(),
-    round: int8('round').notNull().$type<SqliteRow<'shipRepairCandidates'>['round']>(),
-    contextDigest: textC('context_digest')
-      .notNull()
-      .$type<SqliteRow<'shipRepairCandidates'>['contextDigest']>(),
-    repairRef: textC('repair_ref')
-      .notNull()
-      .$type<SqliteRow<'shipRepairCandidates'>['repairRef']>(),
-    candidateHeadSha: textC('candidate_head_sha')
-      .notNull()
-      .$type<SqliteRow<'shipRepairCandidates'>['candidateHeadSha']>(),
-    resultToken: textC('result_token')
-      .notNull()
-      .$type<SqliteRow<'shipRepairCandidates'>['resultToken']>(),
-    recordedAt: isoTimestamp('recorded_at')
-      .notNull()
-      .$type<SqliteRow<'shipRepairCandidates'>['recordedAt']>(),
-    workspaceId: textC('workspace_id')
-      .notNull()
-      .$type<SqliteRow<'shipRepairCandidates'>['workspaceId']>(),
-  },
-  (table) => [
-    primaryKey({
-      name: 'ship_repair_candidates_pk',
-      columns: [table.workspaceId, table.attemptId, table.sequence],
-    }),
-    uniqueIndex('idx_ship_repair_candidates_ref').on(table.workspaceId, table.repairRef),
-    index('idx_ship_repair_candidates_order').on(table.workspaceId, table.orderId),
-    foreignKey({
-      name: 'fk_ship_repair_candidates_order_id_ship_orders_id_fk',
-      columns: [table.workspaceId, table.orderId],
-      foreignColumns: [shipOrders.workspaceId, shipOrders.id],
-    }).onDelete('restrict'),
-    foreignKey({
-      name: 'fk_ship_repair_candidates_attempt_id_ship_attempts_id_fk',
-      columns: [table.workspaceId, table.attemptId],
-      foreignColumns: [shipAttempts.workspaceId, shipAttempts.id],
-    }).onDelete('restrict'),
-    foreignKey({
-      name: 'fk_ship_repair_candidates_attempt_order',
-      columns: [table.workspaceId, table.attemptId, table.orderId],
-      foreignColumns: [shipAttempts.workspaceId, shipAttempts.id, shipAttempts.orderId],
-    }).onDelete('restrict'),
-    check('ship_repair_candidates_generation_check', sql`generation > 0`),
-    check('ship_repair_candidates_sequence_check', sql`sequence > 0 AND round = sequence`),
-    check(
-      'ship_repair_candidates_context_check',
-      sql`length(context_digest) = 64 AND translate(context_digest, '0123456789abcdef', '') = ''`,
-    ),
-  ],
-)
-
-export const shipSteps = pgTable(
-  'ship_steps',
-  {
-    id: textC('id').notNull().$type<SqliteRow<'shipSteps'>['id']>(),
-    orderId: textC('order_id').notNull().$type<SqliteRow<'shipSteps'>['orderId']>(),
-    attemptId: textC('attempt_id').notNull().$type<SqliteRow<'shipSteps'>['attemptId']>(),
-    effectKey: textC('effect_key').notNull().$type<SqliteRow<'shipSteps'>['effectKey']>(),
-    idempotencyKey: textC('idempotency_key')
-      .notNull()
-      .$type<SqliteRow<'shipSteps'>['idempotencyKey']>(),
-    generation: int8('generation').notNull().$type<SqliteRow<'shipSteps'>['generation']>(),
-    inputFence: jsonValue('input_fence').notNull().$type<SqliteRow<'shipSteps'>['inputFence']>(),
-    kind: textC('kind').notNull().$type<SqliteRow<'shipSteps'>['kind']>(),
-    state: textC('state').notNull().$type<SqliteRow<'shipSteps'>['state']>(),
-    outcome: textC('outcome').$type<SqliteRow<'shipSteps'>['outcome']>(),
-    summary: textC('summary').notNull().$type<SqliteRow<'shipSteps'>['summary']>(),
-    artifactRef: textC('artifact_ref').$type<SqliteRow<'shipSteps'>['artifactRef']>(),
-    recordedAt: isoTimestamp('recorded_at').notNull().$type<SqliteRow<'shipSteps'>['recordedAt']>(),
-    startedAt: isoTimestamp('started_at').$type<SqliteRow<'shipSteps'>['startedAt']>(),
-    finishedAt: isoTimestamp('finished_at').$type<SqliteRow<'shipSteps'>['finishedAt']>(),
-    workspaceId: textC('workspace_id').notNull().$type<SqliteRow<'shipSteps'>['workspaceId']>(),
-  },
-  (table) => [
-    primaryKey({ name: 'ship_steps_pk', columns: [table.workspaceId, table.id] }),
-    index('idx_ship_steps_order').on(table.workspaceId, table.orderId, table.recordedAt),
-    index('idx_ship_steps_effect').on(
-      table.workspaceId,
-      table.attemptId,
-      table.effectKey,
-      table.recordedAt,
-    ),
-    uniqueIndex('idx_ship_steps_attempt_idempotency').on(
-      table.workspaceId,
-      table.attemptId,
-      table.idempotencyKey,
-    ),
-    foreignKey({
-      name: 'fk_ship_steps_order_id_ship_orders_id_fk',
-      columns: [table.workspaceId, table.orderId],
-      foreignColumns: [shipOrders.workspaceId, shipOrders.id],
-    }).onDelete('restrict'),
-    foreignKey({
-      name: 'fk_ship_steps_attempt_id_ship_attempts_id_fk',
-      columns: [table.workspaceId, table.attemptId],
-      foreignColumns: [shipAttempts.workspaceId, shipAttempts.id],
-    }).onDelete('restrict'),
-    check('ship_steps_generation_check', sql`generation >= 0`),
-    check(
-      'ship_steps_state_check',
-      sql`state IN ('planned', 'running', 'succeeded', 'failed', 'cancelled')`,
-    ),
-    check(
-      'ship_steps_lifecycle_check',
-      sql`(state = 'planned' AND started_at IS NULL AND finished_at IS NULL AND outcome IS NULL)
-          OR (state = 'running' AND started_at IS NOT NULL AND finished_at IS NULL AND outcome IS NULL)
-          OR (state IN ('succeeded', 'failed', 'cancelled') AND started_at IS NOT NULL AND finished_at IS NOT NULL AND outcome IS NOT NULL)`,
-    ),
-  ],
-)
-
-export const shipTrainActiveClaims = pgTable(
-  'ship_train_active_claims',
-  {
-    trainId: textC('train_id').notNull().$type<SqliteRow<'shipTrainActiveClaims'>['trainId']>(),
-    orderId: textC('order_id').notNull().$type<SqliteRow<'shipTrainActiveClaims'>['orderId']>(),
-    attemptId: textC('attempt_id')
-      .notNull()
-      .$type<SqliteRow<'shipTrainActiveClaims'>['attemptId']>(),
-    generation: int8('generation')
-      .notNull()
-      .$type<SqliteRow<'shipTrainActiveClaims'>['generation']>(),
-    workspaceId: textC('workspace_id')
-      .notNull()
-      .$type<SqliteRow<'shipTrainActiveClaims'>['workspaceId']>(),
-  },
-  (table) => [
-    primaryKey({
-      name: 'ship_train_active_claims_pk',
-      columns: [table.workspaceId, table.trainId, table.orderId],
-    }),
-    uniqueIndex('idx_ship_train_active_claims_order').on(table.workspaceId, table.orderId),
-    uniqueIndex('idx_ship_train_active_claims_attempt').on(table.workspaceId, table.attemptId),
-    foreignKey({
-      name: 'fk_ship_train_active_claims_train_id_ship_train_manifests_id_fk',
-      columns: [table.workspaceId, table.trainId],
-      foreignColumns: [shipTrainManifests.workspaceId, shipTrainManifests.id],
-    }).onDelete('restrict'),
-    foreignKey({
-      name: 'fk_ship_train_active_claims_member_order',
-      columns: [table.workspaceId, table.trainId, table.orderId],
-      foreignColumns: [
-        shipTrainMembers.workspaceId,
-        shipTrainMembers.trainId,
-        shipTrainMembers.orderId,
-      ],
-    }).onDelete('restrict'),
-    foreignKey({
-      name: 'fk_ship_train_active_claims_member_attempt',
-      columns: [table.workspaceId, table.trainId, table.attemptId],
-      foreignColumns: [
-        shipTrainMembers.workspaceId,
-        shipTrainMembers.trainId,
-        shipTrainMembers.attemptId,
-      ],
-    }).onDelete('restrict'),
-    check('ship_train_active_claims_generation_check', sql`generation > 0`),
-  ],
-)
-
-export const shipTrainManifests = pgTable(
-  'ship_train_manifests',
-  {
-    id: textC('id').notNull().$type<SqliteRow<'shipTrainManifests'>['id']>(),
-    version: int8('version').notNull().$type<SqliteRow<'shipTrainManifests'>['version']>(),
-    subsetId: textC('subset_id').notNull().$type<SqliteRow<'shipTrainManifests'>['subsetId']>(),
-    repairRound: int8('repair_round')
-      .notNull()
-      .$type<SqliteRow<'shipTrainManifests'>['repairRound']>(),
-    canonicalDigest: textC('canonical_digest')
-      .notNull()
-      .$type<SqliteRow<'shipTrainManifests'>['canonicalDigest']>(),
-    canonicalJson: jsonText('canonical_json')
-      .notNull()
-      .$type<SqliteRow<'shipTrainManifests'>['canonicalJson']>(),
-    repoId: textC('repo_id').notNull().$type<SqliteRow<'shipTrainManifests'>['repoId']>(),
-    repoPath: textC('repo_path').notNull().$type<SqliteRow<'shipTrainManifests'>['repoPath']>(),
-    machineId: textC('machine_id').notNull().$type<SqliteRow<'shipTrainManifests'>['machineId']>(),
-    laneKey: textC('lane_key').notNull().$type<SqliteRow<'shipTrainManifests'>['laneKey']>(),
-    laneRevision: int8('lane_revision')
-      .notNull()
-      .$type<SqliteRow<'shipTrainManifests'>['laneRevision']>(),
-    targetBranch: textC('target_branch')
-      .notNull()
-      .$type<SqliteRow<'shipTrainManifests'>['targetBranch']>(),
-    expectedTargetSha: textC('expected_target_sha')
-      .notNull()
-      .$type<SqliteRow<'shipTrainManifests'>['expectedTargetSha']>(),
-    destination: textC('destination')
-      .notNull()
-      .$type<SqliteRow<'shipTrainManifests'>['destination']>(),
-    providerRef: jsonValue('provider_ref').$type<SqliteRow<'shipTrainManifests'>['providerRef']>(),
-    policyId: textC('policy_id').notNull().$type<SqliteRow<'shipTrainManifests'>['policyId']>(),
-    validationProfile: jsonValue('validation_profile')
-      .notNull()
-      .$type<SqliteRow<'shipTrainManifests'>['validationProfile']>(),
-    validationProfileDigest: textC('validation_profile_digest')
-      .notNull()
-      .$type<SqliteRow<'shipTrainManifests'>['validationProfileDigest']>(),
-    memberCount: int8('member_count')
-      .notNull()
-      .$type<SqliteRow<'shipTrainManifests'>['memberCount']>(),
-    leaderOrderId: textC('leader_order_id')
-      .notNull()
-      .$type<SqliteRow<'shipTrainManifests'>['leaderOrderId']>(),
-    leaderAttemptId: textC('leader_attempt_id')
-      .notNull()
-      .$type<SqliteRow<'shipTrainManifests'>['leaderAttemptId']>(),
-    leaderGeneration: int8('leader_generation')
-      .notNull()
-      .$type<SqliteRow<'shipTrainManifests'>['leaderGeneration']>(),
-    createdAt: isoTimestamp('created_at')
-      .notNull()
-      .$type<SqliteRow<'shipTrainManifests'>['createdAt']>(),
-    releasedAt: isoTimestamp('released_at').$type<SqliteRow<'shipTrainManifests'>['releasedAt']>(),
-    releaseReason:
-      textC('release_reason').$type<SqliteRow<'shipTrainManifests'>['releaseReason']>(),
-    workspaceId: textC('workspace_id')
-      .notNull()
-      .$type<SqliteRow<'shipTrainManifests'>['workspaceId']>(),
-  },
-  (table) => [
-    primaryKey({ name: 'ship_train_manifests_pk', columns: [table.workspaceId, table.id] }),
-    uniqueIndex('idx_ship_train_manifests_subset').on(table.workspaceId, table.subsetId),
-    uniqueIndex('idx_ship_train_manifests_digest').on(table.workspaceId, table.canonicalDigest),
-    index('idx_ship_train_manifests_open_lane')
-      .on(table.workspaceId, table.laneKey, table.createdAt, table.id)
-      .where(sql`"released_at" IS NULL`),
-    index('idx_ship_train_manifests_leader').on(
-      table.workspaceId,
-      table.leaderOrderId,
-      table.leaderAttemptId,
-      table.leaderGeneration,
-      table.releasedAt,
-    ),
-    foreignKey({
-      name: 'fk_ship_train_manifests_leader_order_id_ship_orders_id_fk',
-      columns: [table.workspaceId, table.leaderOrderId],
-      foreignColumns: [shipOrders.workspaceId, shipOrders.id],
-    }).onDelete('restrict'),
-    foreignKey({
-      name: 'fk_ship_train_manifests_leader_attempt_id_ship_attempts_id_fk',
-      columns: [table.workspaceId, table.leaderAttemptId],
-      foreignColumns: [shipAttempts.workspaceId, shipAttempts.id],
-    }).onDelete('restrict'),
-    check('ship_train_manifests_version_check', sql`version = 1`),
-    check('ship_train_manifests_repair_round_check', sql`repair_round = 0`),
-    check('ship_train_manifests_generation_check', sql`leader_generation > 0`),
-    check('ship_train_manifests_lane_revision_check', sql`lane_revision > 0`),
-    check('ship_train_manifests_member_count_check', sql`member_count > 0`),
-    check(
-      'ship_train_manifests_release_pair_check',
-      sql`(released_at IS NULL AND release_reason IS NULL) OR (released_at IS NOT NULL AND release_reason IS NOT NULL)`,
-    ),
-  ],
-)
-
-export const shipTrainMembers = pgTable(
-  'ship_train_members',
-  {
-    trainId: textC('train_id').notNull().$type<SqliteRow<'shipTrainMembers'>['trainId']>(),
-    ordinal: int8('ordinal').notNull().$type<SqliteRow<'shipTrainMembers'>['ordinal']>(),
-    issueId: textC('issue_id').notNull().$type<SqliteRow<'shipTrainMembers'>['issueId']>(),
-    orderId: textC('order_id').notNull().$type<SqliteRow<'shipTrainMembers'>['orderId']>(),
-    attemptId: textC('attempt_id').notNull().$type<SqliteRow<'shipTrainMembers'>['attemptId']>(),
-    generation: int8('generation').notNull().$type<SqliteRow<'shipTrainMembers'>['generation']>(),
-    machineId: textC('machine_id').notNull().$type<SqliteRow<'shipTrainMembers'>['machineId']>(),
-    sourceBranch: textC('source_branch')
-      .notNull()
-      .$type<SqliteRow<'shipTrainMembers'>['sourceBranch']>(),
-    approvedBaseSha: textC('approved_base_sha')
-      .notNull()
-      .$type<SqliteRow<'shipTrainMembers'>['approvedBaseSha']>(),
-    approvedHeadSha: textC('approved_head_sha')
-      .notNull()
-      .$type<SqliteRow<'shipTrainMembers'>['approvedHeadSha']>(),
-    deliveryDependsOn: jsonValue('delivery_depends_on')
-      .notNull()
-      .$type<SqliteRow<'shipTrainMembers'>['deliveryDependsOn']>(),
-    releasedAt: isoTimestamp('released_at').$type<SqliteRow<'shipTrainMembers'>['releasedAt']>(),
-    workspaceId: textC('workspace_id')
-      .notNull()
-      .$type<SqliteRow<'shipTrainMembers'>['workspaceId']>(),
-  },
-  (table) => [
-    primaryKey({
-      name: 'ship_train_members_pk',
-      columns: [table.workspaceId, table.trainId, table.ordinal],
-    }),
-    unique('idx_ship_train_members_order').on(table.workspaceId, table.trainId, table.orderId),
-    unique('idx_ship_train_members_issue').on(table.workspaceId, table.trainId, table.issueId),
-    unique('idx_ship_train_members_attempt').on(table.workspaceId, table.trainId, table.attemptId),
-    unique('idx_ship_train_members_source').on(
-      table.workspaceId,
-      table.trainId,
-      table.sourceBranch,
-    ),
-    uniqueIndex('idx_ship_train_members_attempt_global').on(table.workspaceId, table.attemptId),
-    index('idx_ship_train_members_issue_ref').on(table.workspaceId, table.issueId),
-    index('idx_ship_train_members_live_custody').on(
-      table.workspaceId,
-      table.orderId,
-      table.attemptId,
-      table.generation,
-      table.releasedAt,
-    ),
-    foreignKey({
-      name: 'fk_ship_train_members_train_id_ship_train_manifests_id_fk',
-      columns: [table.workspaceId, table.trainId],
-      foreignColumns: [shipTrainManifests.workspaceId, shipTrainManifests.id],
-    }).onDelete('restrict'),
-    foreignKey({
-      name: 'fk_ship_train_members_issue_id_issues_id_fk',
-      columns: [table.workspaceId, table.issueId],
-      foreignColumns: [issues.workspaceId, issues.id],
-    }).onDelete('restrict'),
-    foreignKey({
-      name: 'fk_ship_train_members_order_id_ship_orders_id_fk',
-      columns: [table.workspaceId, table.orderId],
-      foreignColumns: [shipOrders.workspaceId, shipOrders.id],
-    }).onDelete('restrict'),
-    foreignKey({
-      name: 'fk_ship_train_members_attempt_id_ship_attempts_id_fk',
-      columns: [table.workspaceId, table.attemptId],
-      foreignColumns: [shipAttempts.workspaceId, shipAttempts.id],
-    }).onDelete('restrict'),
-    foreignKey({
-      name: 'fk_ship_train_members_attempt_order',
-      columns: [table.workspaceId, table.attemptId, table.orderId],
-      foreignColumns: [shipAttempts.workspaceId, shipAttempts.id, shipAttempts.orderId],
-    }).onDelete('restrict'),
-    foreignKey({
-      name: 'fk_ship_train_members_order_issue',
-      columns: [table.workspaceId, table.orderId, table.issueId],
-      foreignColumns: [shipOrders.workspaceId, shipOrders.id, shipOrders.issueId],
-    }).onDelete('restrict'),
-    check('ship_train_members_ordinal_check', sql`ordinal >= 0`),
-    check('ship_train_members_generation_check', sql`generation > 0`),
   ],
 )
 
@@ -4061,128 +3594,6 @@ export const tabOrder = pgTable(
       name: 'tab_order_pk',
       columns: [table.workspaceId, table.userId, table.worktree],
     }),
-  ],
-)
-
-export const telegramChatBindings = pgTable(
-  'telegram_chat_bindings',
-  {
-    chatId: textC('chat_id').notNull().$type<SqliteRow<'telegramChatBindings'>['chatId']>(),
-    userId: textC('user_id').notNull().$type<SqliteRow<'telegramChatBindings'>['userId']>(),
-    boundAt: isoTimestamp('bound_at')
-      .notNull()
-      .$type<SqliteRow<'telegramChatBindings'>['boundAt']>(),
-    actorKind: textC('actor_kind')
-      .notNull()
-      .$type<SqliteRow<'telegramChatBindings'>['actorKind']>(),
-    actorId: textC('actor_id').$type<SqliteRow<'telegramChatBindings'>['actorId']>(),
-    onBehalfOf: textC('on_behalf_of').$type<SqliteRow<'telegramChatBindings'>['onBehalfOf']>(),
-    workspaceId: textC('workspace_id')
-      .notNull()
-      .$type<SqliteRow<'telegramChatBindings'>['workspaceId']>(),
-  },
-  (table) => [
-    primaryKey({ name: 'telegram_chat_bindings_pk', columns: [table.workspaceId, table.chatId] }),
-  ],
-)
-
-export const telegramInbox = pgTable(
-  'telegram_inbox',
-  {
-    workspaceId: textC('workspace_id').notNull().$type<SqliteRow<'telegramInbox'>['workspaceId']>(),
-    botId: textC('bot_id').notNull().$type<SqliteRow<'telegramInbox'>['botId']>(),
-    updateId: int8('update_id').notNull().$type<SqliteRow<'telegramInbox'>['updateId']>(),
-    chatId: textC('chat_id').notNull().$type<SqliteRow<'telegramInbox'>['chatId']>(),
-    updateJson: jsonText('update_json').notNull().$type<SqliteRow<'telegramInbox'>['updateJson']>(),
-    receivedAt: isoTimestamp('received_at')
-      .notNull()
-      .$type<SqliteRow<'telegramInbox'>['receivedAt']>(),
-    handledAt: isoTimestamp('handled_at').$type<SqliteRow<'telegramInbox'>['handledAt']>(),
-  },
-  (table) => [
-    primaryKey({
-      name: 'telegram_inbox_pk',
-      columns: [table.workspaceId, table.botId, table.updateId],
-    }),
-    index('idx_telegram_inbox_chat').on(
-      table.workspaceId,
-      table.botId,
-      table.chatId,
-      table.handledAt,
-      table.updateId,
-    ),
-    index('idx_telegram_inbox_pairing').on(table.workspaceId, table.botId, table.receivedAt),
-    index('idx_telegram_inbox_retention')
-      .on(table.workspaceId, table.handledAt, table.botId, table.updateId)
-      .where(sql`"handled_at" IS NOT NULL`),
-  ],
-)
-
-export const telegramPollState = pgTable(
-  'telegram_poll_state',
-  {
-    workspaceId: textC('workspace_id')
-      .notNull()
-      .$type<SqliteRow<'telegramPollState'>['workspaceId']>(),
-    botId: textC('bot_id').notNull().$type<SqliteRow<'telegramPollState'>['botId']>(),
-    nextOffset: int8('next_offset')
-      .notNull()
-      .default(0)
-      .$type<SqliteRow<'telegramPollState'>['nextOffset']>(),
-  },
-  (table) => [primaryKey({ name: 'telegram_poll_state_pk', columns: [table.workspaceId] })],
-)
-
-export const telegramReplies = pgTable(
-  'telegram_replies',
-  {
-    workspaceId: textC('workspace_id')
-      .notNull()
-      .$type<SqliteRow<'telegramReplies'>['workspaceId']>(),
-    botId: textC('bot_id').notNull().$type<SqliteRow<'telegramReplies'>['botId']>(),
-    updateId: int8('update_id').notNull().$type<SqliteRow<'telegramReplies'>['updateId']>(),
-    ordinal: int8('ordinal').notNull().$type<SqliteRow<'telegramReplies'>['ordinal']>(),
-    method: textC('method').notNull().$type<SqliteRow<'telegramReplies'>['method']>(),
-    bodyJson: jsonText('body_json').notNull().$type<SqliteRow<'telegramReplies'>['bodyJson']>(),
-    state: textC('state')
-      .notNull()
-      .default(sql`'pending'`)
-      .$type<SqliteRow<'telegramReplies'>['state']>(),
-    dispatchedAt:
-      isoTimestamp('dispatched_at').$type<SqliteRow<'telegramReplies'>['dispatchedAt']>(),
-  },
-  (table) => [
-    primaryKey({
-      name: 'telegram_replies_pk',
-      columns: [table.workspaceId, table.botId, table.updateId, table.ordinal],
-    }),
-    index('idx_telegram_replies_sent')
-      .on(table.workspaceId, table.dispatchedAt, table.botId, table.updateId, table.ordinal)
-      .where(sql`"state" = 'sent' AND "dispatched_at" IS NOT NULL`),
-  ],
-)
-
-export const telegramSetups = pgTable(
-  'telegram_setups',
-  {
-    workspaceId: textC('workspace_id')
-      .notNull()
-      .$type<SqliteRow<'telegramSetups'>['workspaceId']>(),
-    setupId: textC('setup_id').notNull().$type<SqliteRow<'telegramSetups'>['setupId']>(),
-    botId: textC('bot_id').notNull().$type<SqliteRow<'telegramSetups'>['botId']>(),
-    userId: textC('user_id').notNull().$type<SqliteRow<'telegramSetups'>['userId']>(),
-    code: textC('code').notNull().$type<SqliteRow<'telegramSetups'>['code']>(),
-    createdAt: isoTimestamp('created_at')
-      .notNull()
-      .$type<SqliteRow<'telegramSetups'>['createdAt']>(),
-    expiresAt: isoTimestamp('expires_at')
-      .notNull()
-      .$type<SqliteRow<'telegramSetups'>['expiresAt']>(),
-  },
-  (table) => [
-    primaryKey({ name: 'telegram_setups_pk', columns: [table.workspaceId, table.setupId] }),
-    index('idx_telegram_setups_user').on(table.workspaceId, table.userId),
-    index('idx_telegram_setups_expiry').on(table.workspaceId, table.expiresAt, table.setupId),
   ],
 )
 
@@ -4638,6 +4049,25 @@ export const workflows = pgTable(
   ],
 )
 
+export const workspaceLifecycleEvents = pgTable(
+  'workspace_lifecycle_events',
+  {
+    workspaceId: textC('workspace_id')
+      .notNull()
+      .$type<SqliteRow<'workspaceLifecycleEvents'>['workspaceId']>(),
+    id: textC('id').notNull().$type<SqliteRow<'workspaceLifecycleEvents'>['id']>(),
+    at: int8('at').notNull().$type<SqliteRow<'workspaceLifecycleEvents'>['at']>(),
+    event: textC('event').notNull().$type<SqliteRow<'workspaceLifecycleEvents'>['event']>(),
+    kind: textC('kind').$type<SqliteRow<'workspaceLifecycleEvents'>['kind']>(),
+    level: textC('level').$type<SqliteRow<'workspaceLifecycleEvents'>['level']>(),
+    by: textC('by').notNull().$type<SqliteRow<'workspaceLifecycleEvents'>['by']>(),
+    detail: textC('detail').$type<SqliteRow<'workspaceLifecycleEvents'>['detail']>(),
+  },
+  (table) => [
+    primaryKey({ name: 'workspace_lifecycle_events_pk', columns: [table.workspaceId, table.id] }),
+  ],
+)
+
 export const workspaceMeta = pgTable(
   'workspace_meta',
   {
@@ -4662,5 +4092,85 @@ export const workspaceSecrets = pgTable(
   },
   (table) => [
     primaryKey({ name: 'workspace_secrets_pk', columns: [table.workspaceId, table.key] }),
+  ],
+)
+
+export const workspaceState = pgTable(
+  'workspace_state',
+  {
+    workspaceId: textC('workspace_id')
+      .notNull()
+      .$type<SqliteRow<'workspaceState'>['workspaceId']>(),
+    createdAt: int8('created_at').notNull().$type<SqliteRow<'workspaceState'>['createdAt']>(),
+    deletedAt: int8('deleted_at').$type<SqliteRow<'workspaceState'>['deletedAt']>(),
+    purgeStartedAt: int8('purge_started_at').$type<SqliteRow<'workspaceState'>['purgeStartedAt']>(),
+    blobsRemovedAt: int8('blobs_removed_at').$type<SqliteRow<'workspaceState'>['blobsRemovedAt']>(),
+  },
+  (table) => [
+    primaryKey({ name: 'workspace_state_pk', columns: [table.workspaceId] }),
+    index('idx_workspace_state_blobs_due')
+      .on(table.deletedAt)
+      .where(sql`deleted_at IS NOT NULL AND blobs_removed_at IS NULL`),
+  ],
+)
+
+export const workspaceSuspensions = pgTable(
+  'workspace_suspensions',
+  {
+    workspaceId: textC('workspace_id')
+      .notNull()
+      .$type<SqliteRow<'workspaceSuspensions'>['workspaceId']>(),
+    kind: textC('kind').notNull().$type<SqliteRow<'workspaceSuspensions'>['kind']>(),
+    level: textC('level').notNull().$type<SqliteRow<'workspaceSuspensions'>['level']>(),
+    reason: textC('reason').notNull().$type<SqliteRow<'workspaceSuspensions'>['reason']>(),
+    setBy: textC('set_by').notNull().$type<SqliteRow<'workspaceSuspensions'>['setBy']>(),
+    setAt: int8('set_at').notNull().$type<SqliteRow<'workspaceSuspensions'>['setAt']>(),
+  },
+  (table) => [
+    primaryKey({ name: 'workspace_suspensions_pk', columns: [table.workspaceId, table.kind] }),
+    index('idx_workspace_suspensions_figures').on(table.kind, table.level),
+    check('workspace_suspensions_kind', sql`kind IN ('billing', 'abuse', 'deletion')`),
+    check('workspace_suspensions_level', sql`level IN ('read_only', 'suspended', 'deleting')`),
+  ],
+)
+
+export const workspaceUsage = pgTable(
+  'workspace_usage',
+  {
+    workspaceId: textC('workspace_id')
+      .notNull()
+      .$type<SqliteRow<'workspaceUsage'>['workspaceId']>(),
+    storedBlobBytes: int8('stored_blob_bytes')
+      .notNull()
+      .$type<SqliteRow<'workspaceUsage'>['storedBlobBytes']>(),
+    storedRowBytes: int8('stored_row_bytes')
+      .notNull()
+      .$type<SqliteRow<'workspaceUsage'>['storedRowBytes']>(),
+    acceptedUploadBytes: int8('accepted_upload_bytes')
+      .notNull()
+      .default(0)
+      .$type<SqliteRow<'workspaceUsage'>['acceptedUploadBytes']>(),
+    measuredAt: isoTimestamp('measured_at')
+      .notNull()
+      .$type<SqliteRow<'workspaceUsage'>['measuredAt']>(),
+  },
+  (table) => [
+    primaryKey({ name: 'workspace_usage_pk', columns: [table.workspaceId] }),
+    check(
+      'workspace_usage_nonnegative',
+      sql`stored_blob_bytes >= 0 AND stored_row_bytes >= 0 AND accepted_upload_bytes >= 0`,
+    ),
+  ],
+)
+
+export const schemaFloor = pgTable(
+  'schema_floor',
+  {
+    id: int8('id').notNull().$type<SqliteRow<'schemaFloor'>['id']>(),
+    floor: int8('floor').notNull().$type<SqliteRow<'schemaFloor'>['floor']>(),
+  },
+  (table) => [
+    primaryKey({ name: 'schema_floor_pk', columns: [table.id] }),
+    check('schema_floor_one_row', sql`id = 1`),
   ],
 )

@@ -28,7 +28,6 @@ export interface ModelSendOptions {
   observeDraft?: boolean
   getUserFocus: UiStore['getUserFocus']
   getIssueSeq: (issueId: string) => number | null
-  headless: boolean
   compact: boolean
   composer: Pick<ComposerState, 'sendable' | 'canResume' | 'refusalReason'>
   blocks: readonly ChatBlock[]
@@ -116,17 +115,15 @@ export function useModelSend(options: ModelSendOptions): ModelSendResult {
       create: (id) => {
         const input = latest.get()
         drafts.values.set(id, input.initialDraft ?? ports.draft)
-        const held = input.headless
-          ? []
-          : ports.held(id).map((send, index) => ({
-              id: `outbox-${index}-${send.mutationId}`,
-              deliveryId: send.mutationId,
-              text: send.text,
-              wire: send.text,
-              at: send.queuedAt,
-              state: send.state,
-              kind: 'message' as const,
-            }))
+        const held = ports.held(id).map((send, index) => ({
+          id: `outbox-${index}-${send.mutationId}`,
+          deliveryId: send.mutationId,
+          text: send.text,
+          wire: send.text,
+          at: send.queuedAt,
+          state: send.state,
+          kind: 'message' as const,
+        }))
         const initialPending = input.initialPendingText
           ? [
               {
@@ -137,9 +134,7 @@ export function useModelSend(options: ModelSendOptions): ModelSendResult {
                 at: Date.now(),
                 state: 'sent' as const,
                 kind: 'message' as const,
-                reconcile: input.headless
-                  ? ('next-user-item' as const)
-                  : ('initial-prompt' as const),
+                reconcile: 'initial-prompt' as const,
               },
               ...held,
             ]
@@ -168,7 +163,7 @@ export function useModelSend(options: ModelSendOptions): ModelSendResult {
             records: ports.records,
             outbox: ports.outbox,
             initialPending,
-            initialJustSent: input.initialPendingText !== undefined && !input.headless,
+            initialJustSent: input.initialPendingText !== undefined,
             createDeliveryId: () => `msg_${randomUUID()}`,
             optimisticSendCeilingMs: OPTIMISTIC_SEND_CEILING_MS,
             optimisticDismissOffer: false,

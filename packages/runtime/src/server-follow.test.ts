@@ -247,6 +247,33 @@ describe('locateServer: every failure row of the spec (§9)', () => {
     ])
   })
 
+  it('a hosted server, with no locate proof and no installation on /version, is refused and nothing fails (POD-8091)', async () => {
+    const w = world({
+      record: [{ url: 'https://hosted.example', priority: 100 }],
+      // A hosted process registers no locate proof (404) and its /version names no installation.
+      servers: { 'https://hosted.example': () => new Response('404 Not Found', { status: 404 }) },
+      versions: {
+        'https://hosted.example': {
+          wireVersion: 1,
+          appVersion: 'dev',
+          instanceId: 'default',
+          process: { registriesConstructed: 0, liveHost: null },
+          components: {},
+        },
+      },
+    })
+    expect(await run(w, { legacy: true })).toEqual({
+      found: undefined,
+      misses: [
+        {
+          kind: 'rejected',
+          url: 'https://hosted.example',
+          reason: '/version names no installation',
+        },
+      ],
+    })
+  })
+
   it('refuses a different installation and a forged signature, then finds the real one', async () => {
     const w = world({
       record: [

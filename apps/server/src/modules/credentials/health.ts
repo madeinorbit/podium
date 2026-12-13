@@ -17,6 +17,8 @@
  *  - RENEW: the same id and the next version; the notices resolve, the status
  *    returns to `ok`, and every session that holds the old secret restarts with
  *    resume at its next turn boundary. A turn in progress is never interrupted.
+ *    What follows a renewal is rows only, in any process (`renewal.ts`); a restart
+ *    the daemon found in a turn is owed by its ended command, run at the boundary.
  *  - REMOVE EVERYWHERE: the secrets go, the record becomes `revoked`, each
  *    placement is removed (or stays `removal-pending` until its machine
  *    confirms), and each session still running on it is stopped at once, its
@@ -27,15 +29,16 @@
  * the composition root binds; a port left out does nothing, so a hand-built
  * module set is a server that does less, not a broken one.
  *
- * WHAT IS KEPT IN MEMORY. A restart waiting for a session's turn boundary is an
- * intent, not a copy of a table: if the server restarts first it is lost, and the
- * session keeps its old process until it is revived (when it gets the new secret).
- * Every stop is a saved machine command (POD-7880, `durable-stops.ts`): its wait for
- * the turn's end, its deadline and its input hold live in the database, not here.
- * This process keeps only a short input hold while it judges a session, until the
- * saved stop's own hold (`AccessStopHolds`) has taken over; a stop its machine
- * refused to take keeps that hold and is saved again at the session's next turn
- * boundary.
+ * WHAT IS KEPT IN MEMORY. A restart owed at a turn boundary is a row (POD-7832): the
+ * `session.run` restart its daemon ended `in-turn`, read at the boundary by whichever machine
+ * process hears it. Every stop is a saved machine command (POD-7880, `durable-stops.ts`): its
+ * wait for the turn's end, its deadline and its input hold live in the database, not here.
+ * The machine process keeps only a short input hold while it judges a session, until the
+ * saved stop's own hold (`AccessStopHolds`) has taken over; a stop its machine refused to
+ * take keeps that hold and is saved again at the session's next turn boundary. Both are this
+ * process's own work for the sessions on its daemon links: a machine process that takes the
+ * links over judges each session again at reattach, whose access refresh is refused the same
+ * way (`session-wiring.ts`, `accessRefused`).
  *
  *  - WITHDRAWN: a grant that ends or a machine withdrawn re-judges each running
  *    session on the credential; a refresh refused for a running process does the
@@ -55,7 +58,6 @@ import {
   type CredentialId,
   type CredentialTypeId,
   isCredentialTypeId,
-  type MachineId,
   type SessionId,
   type UserId,
 } from '@podium/model'
@@ -133,6 +135,21 @@ export const NO_NOTICES: CredentialNoticePort = {
 /** Where a session stands for a restart or stop that must not cut a turn. */
 export type SessionStanding = 'in-turn' | 'between-turns' | 'not-running'
 
+/**
+ * A session's standing from its facts (its row, or the resident copy's): parked or ended is
+ * `not-running`, a start in flight or a working turn `in-turn`, otherwise `between-turns`.
+ */
+export function standingOf(session: {
+  readonly status: string
+  readonly agentState?: { readonly phase?: string } | null
+}): SessionStanding {
+  if (session.status === 'hibernated' || session.status === 'exited') return 'not-running'
+  if (session.status === 'starting') return 'in-turn'
+  const phase = session.agentState?.phase
+  if (phase === 'ended') return 'not-running'
+  return phase === 'working' || phase === 'compacting' ? 'in-turn' : 'between-turns'
+}
+
 /** What this module asks of the running sessions. Bound by the composition root. */
 export interface CredentialSessionPort {
   /**
@@ -147,15 +164,17 @@ export interface CredentialSessionPort {
    */
   restartWithResume(sessionId: SessionId): Promise<RestartAnswer>
   /**
-   * Judge a running session's credential again for its owner and machine, as a
-   * launch would: no secret is read and nothing is delivered. A refusal is
-   * recorded on the trail by the resolver, and names the credential the session
-   * runs on, read as a revival reads it (its account for a headless session or
-   * one from before credentials, POD-7594). A session on no credential is `ok`.
+   * Whether a restart is owed at the session's turn boundary (POD-7832): its newest `session.run`
+   * is a restart its daemon ended `in-turn`, touching nothing. Read from the rows, so whichever
+   * machine process hears the boundary runs it, also after a link hand-over; the next run command
+   * of the session is its newest, so asking for the restart pays the debt in the same transaction.
    */
-  accessOf(
-    sessionId: SessionId,
-  ): Promise<{ ok: true } | { ok: false; refusal: AccessRefusal; credentialId: CredentialId }>
+  restartOwed(sessionId: SessionId): Promise<boolean>
+  /**
+   * Whether the session's row holds a login switch its next start places (POD-8118): read from
+   * the row, so a switch any process saved restarts the session at its turn's end.
+   */
+  conversationMovePending(sessionId: SessionId): Promise<boolean>
   /** The session's input hold ended without a stop: deliver what waited for it. */
   inputReleased(sessionId: SessionId): void
 }
@@ -164,7 +183,8 @@ export const NO_SESSIONS: CredentialSessionPort = {
   liveSessionIds: async () => [],
   standing: async () => 'not-running',
   restartWithResume: async () => ({ ok: false, reason: 'no session runtime' }),
-  accessOf: async () => ({ ok: true }),
+  restartOwed: async () => false,
+  conversationMovePending: async () => false,
   inputReleased: () => {},
 }
 
@@ -215,15 +235,14 @@ export interface CredentialHealthDeps {
   store: HealthStore
   notices?: CredentialNoticePort
   sessions?: CredentialSessionPort
+  /**
+   * Removes what Podium placed on machines (POD-8075): each removal is a machine command, made in
+   * the transaction that sets its placement `removal-pending`, in any role.
+   */
   placements?: Pick<Placements, 'removePlacement'>
   durableStops?: DurableStopPort
   /** The input holds of open saved stops (POD-7880, `AccessStopHolds`), in this process. */
   durableHolds?: DurableHoldPort
-  /**
-   * With no `placements` (a background worker, POD-7880): tell the process holding the machine's
-   * link that a placement waits for its removal.
-   */
-  nudgePlacementRemoval?: (machineId: MachineId) => Promise<void>
   /** The provider calls of verification. Defaults to the global `fetch`. */
   fetch?: FetchLike
   now?: () => number
@@ -417,8 +436,8 @@ type StopKey = CredentialId
 type StopMode = 'now' | 'at-turn-end'
 
 /** Now when the credential is gone or its grant was taken back; otherwise at the turn's end. */
-const modeOf = (refusal: AccessRefusal, stops?: 'at-turn-end'): StopMode =>
-  stops !== 'at-turn-end' && STOPS_AT_ONCE.has(refusal) ? 'now' : 'at-turn-end'
+const modeOf = (refusal: AccessRefusal): StopMode =>
+  STOPS_AT_ONCE.has(refusal) ? 'now' : 'at-turn-end'
 
 /** What asking for a restart came to (POD-7759). */
 export interface RestartAnswer {
@@ -427,6 +446,18 @@ export interface RestartAnswer {
   /** A credential switch whose restart was refused continued in this new session. */
   readonly handoffSessionId?: SessionId
 }
+
+/**
+ * WHAT A REQUEST USES OF THE HEALTH SERVICE (POD-8190): a pasted secret's provider check, its
+ * verified mark, a removal everywhere, a placement's retried removal and a share's notices. Each
+ * is rows, the provider's own HTTP check or a machine command, so every process builds one
+ * without session ports (`api-services.ts`); the machine process's adds what a running session
+ * does.
+ */
+export type RequestCredentialHealth = Pick<
+  CredentialHealth,
+  'verify' | 'markVerified' | 'removeEverywhere' | 'afterShare' | 'placements'
+>
 
 export class CredentialHealth {
   private readonly store: HealthStore
@@ -438,9 +469,6 @@ export class CredentialHealth {
   durableStops: DurableStopPort | undefined
   /** The input holds of open saved stops (POD-7880). */
   private readonly durableHolds: DurableHoldPort | undefined
-  private readonly nudgePlacementRemoval: ((machineId: MachineId) => Promise<void>) | undefined
-  /** Restarts waiting for a session's next turn boundary. */
-  private readonly restarts = new Set<SessionId>()
   /**
    * Sessions that take no input while this process judges them or saves their stop
    * (POD-7591), keyed by the credential: a session that moved to another credential
@@ -469,7 +497,6 @@ export class CredentialHealth {
     this.placements = deps.placements
     this.durableStops = deps.durableStops
     this.durableHolds = deps.durableHolds
-    this.nudgePlacementRemoval = deps.nudgePlacementRemoval
   }
 
   /** Try a pasted secret with its provider before it is stored. */
@@ -592,28 +619,8 @@ export class CredentialHealth {
   }
 
   /**
-   * After a renewal is stored: its notices resolve, any limit is cleared, and
-   * every running session on it restarts with resume at its next turn boundary
-   * (now, when it is between turns). The renew event itself is the command's.
-   */
-  async afterRenew(
-    record: Pick<CredentialRecord, 'id'>,
-    verification: { providerChecked: boolean },
-  ): Promise<void> {
-    await this.store.credentials.setLimitReachedUntil(record.id, null)
-    if (verification.providerChecked) await this.markVerified(record.id)
-    await this.safeResolve(attentionNoticeKey(record.id))
-    await this.safeResolve(expiringNoticeKey(record.id))
-    for (const sessionId of await this.sessions.liveSessionIds(record.id)) {
-      if (this.stopWaits(sessionId)) continue
-      this.restarts.add(sessionId)
-      await this.actIfBetweenTurns(sessionId)
-    }
-  }
-
-  /**
    * Remove everywhere (§8): secrets deleted and the record `revoked`, its grants
-   * gone, every placement removed or left `removal-pending`, every running
+   * gone, every placement's removal a machine command (POD-8075), every running
    * session flagged and stopped at once, its turn cut (POD-7591), and the event.
    */
   async removeEverywhere(
@@ -636,75 +643,16 @@ export class CredentialHealth {
     if (!record) return
     await this.safeResolve(attentionNoticeKey(credentialId))
     await this.safeResolve(expiringNoticeKey(credentialId))
+    // Each placement's removal is a machine command, made with its `removal-pending` row; it
+    // waits for an offline machine. One already pending has its command (POD-8075).
+    // A throw here is no outcome (a refused command is one, written on the row): the removal
+    // stops, and running it again finishes the rest.
     for (const placement of await this.store.credentials.listPlacements(credentialId)) {
-      if (placement.state === 'removed') continue
-      try {
-        if (this.placements) {
-          await this.placements.removePlacement(placement)
-        } else {
-          await this.store.credentials.setPlacementState(placement, 'removal-pending')
-          await this.nudgePlacementRemoval?.(placement.machineId)
-        }
-      } catch (err) {
-        log.warn('placement removal failed; left pending', { err, credentialId })
-        await this.store.credentials.setPlacementState(placement, 'removal-pending')
-      }
+      if (placement.state !== 'present') continue
+      await this.placements?.removePlacement(placement)
     }
     // Saved, so a session on an offline machine stops when it connects (POD-7880).
     await this.durableStops?.credentialRemoved(credentialId)
-  }
-
-  /**
-   * A grant on the credential ended or a machine was withdrawn from it
-   * (`credentials.unshare`, `credentials.disallowMachine`), POD-7591. Each
-   * session running on it is judged again; one the resolver now refuses with a
-   * withdrawal is flagged and stopped: at once when the grant was taken back,
-   * at its next turn boundary when a machine was withdrawn.
-   * A session that does not run holds no secret: its next revival is judged
-   * then.
-   */
-  async afterWithdraw(record: Pick<CredentialRecord, 'id' | 'label'>): Promise<void> {
-    for (const sessionId of await this.sessions.liveSessionIds(record.id)) {
-      await this.judgeRunning(sessionId, record)
-    }
-  }
-
-  /**
-   * Judge one running session's credential again and stop it on a withdrawal.
-   * When the credential is known, the session is held from before the first
-   * await (review N-b), and the hold is released when the judgement passes or
-   * the saved stop holds it, unless someone else held it first. A thrown error
-   * is logged and leaves the process (fail-open: its next revival is judged).
-   */
-  private async judgeRunning(
-    sessionId: SessionId,
-    expected?: Pick<CredentialRecord, 'id'> & Partial<Pick<CredentialRecord, 'label'>>,
-    /** `at-turn-end`: let the current turn finish even for an at-once refusal. */
-    stops?: 'at-turn-end',
-    /** The caller already held it for this judgement (review F5). */
-    opts: { preHeld?: boolean } = {},
-  ): Promise<void> {
-    const heldHere =
-      opts.preHeld === true || (expected !== undefined && !this.holding.has(sessionId))
-    if (heldHere && expected) this.holding.set(sessionId, expected.id)
-    try {
-      if ((await this.sessions.standing(sessionId)) === 'not-running') return
-      const access = await this.sessions.accessOf(sessionId)
-      if (access.ok || !WITHDRAWS_ACCESS.has(access.refusal)) return
-      await this.saveStop(
-        sessionId,
-        access.credentialId,
-        access.refusal,
-        modeOf(access.refusal, stops),
-      )
-    } catch (err) {
-      log.warn('could not judge a running session after its access was withdrawn', {
-        err,
-        sessionId,
-      })
-    } finally {
-      if (heldHere && expected) this.releaseHold(sessionId, expected.id)
-    }
   }
 
   /**
@@ -803,36 +751,72 @@ export class CredentialHealth {
       await this.saveStop(sessionId, unsaved.key, unsaved.refusal, unsaved.mode)
       return
     }
-    if (this.restarts.has(sessionId)) {
-      // A restart behind a stop would start the session again: the stop wins.
-      if (this.stopWaits(sessionId)) this.restarts.delete(sessionId)
-      else await this.run(sessionId)
+    // A RESTART OWED AT THIS BOUNDARY, read from the rows (POD-7832): asked for while a turn ran,
+    // its daemon ended it `in-turn`. A restart behind a stop would start the session again: the
+    // stop wins, and the debt ends with the session's next run.
+    if (await this.sessions.restartOwed(sessionId)) {
+      if (!this.stopWaits(sessionId)) await this.run(sessionId)
       return
     }
-    if (credentialId === null) return
-    const record = await this.store.credentials.get(credentialId)
-    if (record?.status === 'revoked') await this.saveStop(sessionId, record.id, 'revoked', 'now')
+    if (credentialId !== null) {
+      const record = await this.store.credentials.get(credentialId)
+      if (record?.status === 'revoked') {
+        await this.saveStop(sessionId, record.id, 'revoked', 'now')
+        return
+      }
+    }
+    // A LOGIN SWITCH SAVED ON THE ROW (POD-8118) waits for this boundary too, whichever process
+    // saved it: the switch of a session in a turn asks for no restart of its own. Nothing is
+    // kept here: a restart that cannot be asked for now is asked at the next boundary, which
+    // reads the row again.
+    if (!this.stopWaits(sessionId) && (await this.sessions.conversationMovePending(sessionId))) {
+      try {
+        const restarted = await this.sessions.restartWithResume(sessionId)
+        if (!restarted.ok) {
+          log.info('a switched session was not restarted at its turn end', {
+            sessionId,
+            reason: restarted.reason,
+          })
+        }
+      } catch (err) {
+        log.warn('credential follow-up on a session failed', { err, sessionId, kind: 'switch' })
+      }
+    }
   }
 
   /**
    * Restart one session with resume at its next turn boundary (now, when it is
    * between turns), so that it starts again on freshly delivered access. A
    * stop already waiting wins. Used to hand a running Codex engine a new
-   * ChatGPT plan token before the one it holds runs out (epic Task 15); the
-   * same path `afterRenew` takes for every session on a renewed credential.
-   * Answers what the restart said when it was asked for now; nothing when it waits (for the
-   * turn's end, or behind a stop) or there was nothing to restart.
+   * ChatGPT plan token before the one it holds runs out (epic Task 15).
+   *
+   * Nothing waits here (POD-7832): the restart is asked for at once, and a daemon that finds a
+   * turn running ends it `in-turn` without touching it. That ended command is the debt the turn
+   * boundary reads ({@link CredentialSessionPort.restartOwed}), in whichever machine process
+   * hears it. Answers what the restart said; nothing behind a stop or when nothing runs.
    */
   async restartAtTurnBoundary(sessionId: SessionId): Promise<RestartAnswer | undefined> {
     if (this.stopWaits(sessionId)) return undefined
-    this.restarts.add(sessionId)
-    return await this.actIfBetweenTurns(sessionId)
+    // Nothing holds the old secret; the next revival resolves afresh.
+    if ((await this.sessions.standing(sessionId)) === 'not-running') return undefined
+    return await this.run(sessionId)
   }
 
-  /** Whether a stop (open, or held here) or a restart waits for this session. */
-  waitingFor(sessionId: SessionId): 'restart' | 'stop' | undefined {
-    if (this.stopWaits(sessionId)) return 'stop'
-    return this.restarts.has(sessionId) ? 'restart' : undefined
+  /**
+   * A restart its daemon ended `in-turn` (`CredentialSwitcher.restartEnded`). The turn boundary
+   * runs it; this runs it now when that boundary came before the end was written, so the debt is
+   * never left for a later turn. Two that act together ask for one restart: an open restart
+   * joins the next (`run-request.ts`).
+   */
+  async restartIfOwed(sessionId: SessionId): Promise<void> {
+    if (this.stopWaits(sessionId)) return
+    if ((await this.sessions.standing(sessionId)) !== 'between-turns') return
+    if (await this.sessions.restartOwed(sessionId)) await this.run(sessionId)
+  }
+
+  /** Whether a stop (open, or held here) waits for this session. */
+  waitingFor(sessionId: SessionId): 'stop' | undefined {
+    return this.stopWaits(sessionId) ? 'stop' : undefined
   }
 
   /** A saved stop is open for the session, or one is being judged or saved here. */
@@ -929,30 +913,12 @@ export class CredentialHealth {
     this.releaseHold(sessionId, key)
   }
 
-  private async actIfBetweenTurns(sessionId: SessionId): Promise<RestartAnswer | undefined> {
-    const standing = await this.sessions.standing(sessionId)
-    if (standing === 'in-turn') return undefined
-    if (!this.restarts.has(sessionId)) return undefined
-    if (standing === 'not-running') {
-      // Nothing holds the old secret; the next revival resolves afresh.
-      this.restarts.delete(sessionId)
-      return undefined
-    }
-    return await this.run(sessionId)
-  }
-
   private async run(sessionId: SessionId): Promise<RestartAnswer | undefined> {
-    this.restarts.delete(sessionId)
     try {
-      // ONE run command (POD-7759); a turn the daemon finds running ends it `in-turn`, and the
-      // run's end asks here again.
+      // ONE run command (POD-7759); a turn the daemon finds running ends it `in-turn`, and that
+      // ended command is what the turn boundary reads.
       const restarted = await this.sessions.restartWithResume(sessionId)
       if (!restarted.ok) {
-        // A turn began between the check and the ask: wait for its end.
-        if ((await this.sessions.standing(sessionId)) === 'in-turn') {
-          this.restarts.add(sessionId)
-          return undefined
-        }
         log.warn('session did not restart after its credential was renewed', {
           sessionId,
           reason: restarted.reason,

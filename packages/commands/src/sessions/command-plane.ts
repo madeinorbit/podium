@@ -95,8 +95,8 @@ const sendInput = z
      * checked for a message id's shape here, where it enters. */
     mutationId: MessageId.optional(),
     /** Explicit wake overrides only; refused if this send will not respawn. */
-    model: z.string().min(1).optional(),
-    effort: z.string().min(1).optional(),
+    model: z.string().min(1).max(4096).optional(),
+    effort: z.string().min(1).max(4096).optional(),
     forceUnknownModel: z.boolean().optional(),
     /** What the sender has on screen, and a session attached to this one
      * message (POD-7777). Kept on the message until its context is composed,
@@ -191,34 +191,39 @@ export type DraftIssueArtifactInput = z.infer<typeof draftIssueArtifactInput>
 
 const createInput = z.object({
   agentKind: agentKind.optional(),
-  cwd: z.string(),
-  title: z.string().optional(),
+  cwd: z.string().max(4096),
+  title: z.string().max(4096).optional(),
   machineId: MachineIdField.optional(),
   issueId: IssueIdField.optional(),
-  workflowRevisionId: z.string().optional(),
+  workflowRevisionId: z.string().max(4096).optional(),
   /** First user prompt for a fresh session. Argv-capable harnesses (claude/codex/
    *  grok) receive it on the launch command; others seed the composer draft.
    *  Mobile/web spawn must send this — resumeAndSend PTY type-in is not a
    *  substitute for Grok's first turn (POD-549). */
-  initialPrompt: z.string().optional(),
+  initialPrompt: z
+    .string()
+    .max(256 * 1024)
+    .optional(),
   /** Per-spawn model/effort. Same vocabulary as issues.start (`auto` = no
    *  override). Validated against the live catalog at createSession. */
-  model: z.string().min(1).optional(),
-  effort: z.string().min(1).optional(),
+  model: z.string().min(1).max(4096).optional(),
+  effort: z.string().min(1).max(4096).optional(),
   forceUnknownModel: z.boolean().optional(),
   /** uuid-bounded: it feeds durableLabel → the systemd-run scope name. The uuid
    *  check is KEPT and the shared `SessionIdField` is piped in after it (POD-362):
    *  swapping `SessionIdField` for a bare `.brand<'SessionId'>()` here would be
    *  byte-identical and invisible to every fixture, so the shared instance has to
    *  be the one in the chain. */
-  sessionId: z.string().uuid().pipe(SessionIdField).optional(),
-  draftIssue: z.object({ repoPath: z.string(), issueId: IssueIdField.optional() }).optional(),
+  sessionId: z.string().max(36).uuid().pipe(SessionIdField).optional(),
+  draftIssue: z
+    .object({ repoPath: z.string().max(4096), issueId: IssueIdField.optional() })
+    .optional(),
   // LEGACY(remove-after: 2027-01): browser bytes for a new draft issue, sent by
   // web clients cached before chat uploads (POD-2148); removing it drops their
   // new-task attachments until they reload.
   /** User-provided files for a newly-created draft issue. The create handler
    *  snapshots these before the agent starts, so its prime sees the artifacts. */
-  draftArtifacts: z.array(draftIssueArtifactInput).optional(),
+  draftArtifacts: z.array(draftIssueArtifactInput).max(20).optional(),
   /** Files uploaded for this task with `uploadImage({ pending: true })`
    *  (POD-2148). Create claims them into the session's issue and the first
    *  prompt carries them, so the agent is handed them like any chat message. */
@@ -244,7 +249,7 @@ const createInput = z.object({
    * documented to refuse exactly that. A schema is a boundary in both
    * directions: what it does not name, it deletes.
    */
-  requestedDriverId: z.string().min(1).optional(),
+  requestedDriverId: z.string().min(1).max(4096).optional(),
   /** The credential the session runs on (credential management §9): an id
    *  the person may use, or `null` for the harness's own login. Absent: the
    *  person's default for the harness, then none. Refused before anything is
@@ -287,10 +292,10 @@ const create: CommandDef = {
  */
 const resumeInput = z.object({
   agentKind,
-  cwd: z.string(),
+  cwd: z.string().max(4096),
   resume: resumeRef,
   conversationId: ConversationIdField,
-  title: z.string().optional(),
+  title: z.string().max(4096).optional(),
   machineId: MachineIdField.optional(),
 })
 
@@ -406,7 +411,7 @@ const resumeAndSend: CommandDef = {
  */
 const answerChoice = z.union([
   z.object({
-    optionIndices: z.array(z.number().int().min(1).max(9)).min(1),
+    optionIndices: z.array(z.number().int().min(1).max(9)).max(4096).min(1),
     multiSelect: z.boolean().optional(),
     previewLayout: z.boolean().optional(),
   }),
@@ -438,9 +443,9 @@ const answerChoice = z.union([
 const answerInput = z
   .object({
     sessionId: SessionIdField,
-    interactionId: z.string().min(1).optional(),
+    interactionId: z.string().min(1).max(4096).optional(),
     skip: z.literal(true).optional(),
-    choices: z.array(answerChoice).min(1).optional(),
+    choices: z.array(answerChoice).max(4096).min(1).optional(),
   })
   .superRefine((val, ctx) => {
     if (val.skip === true) {
@@ -610,7 +615,7 @@ const uploadImage: CommandDef = {
   },
   conflict: 'cmd',
   decision:
-    'trpc ONLY. No relay exposure: an agent already writes files on its own machine directly, so a relayed upload would be a second, weaker way to put bytes on a machine it may not use. Bounds are the router’s verbatim; the daemon-timeout and daemon-error shapes are preserved by the handler (TIMEOUT when no daemon answers, INTERNAL_SERVER_ERROR with the daemon’s message) because POD-379 pins both.',
+    'trpc ONLY. No relay exposure: an agent writes files on its own machine directly. Shell uploads stage bytes and create an upload.place machine command; the route waits on the saved status and answers a path or an attachment refusal with detail.',
 }
 
 /**

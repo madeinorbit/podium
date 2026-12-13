@@ -39,7 +39,7 @@ afterEach(async () => {
 function fixture(options: { pollMs?: number } = {}): Fixture {
   const hub = new WakeUpHub({
     transport: inProcessWakeUpTransport(),
-    readHeads: async () => new Map(),
+    read: async () => ({ heads: new Map(), nudges: [] }),
     pollIntervalMs: 0,
   })
   const conns: ClientConn[] = []
@@ -59,7 +59,7 @@ function fixture(options: { pollMs?: number } = {}): Fixture {
       }
       return found
     },
-    // What `ClientMux.applyAccessChange` does to the connections, in short.
+    // What the client frame router's `applyAccessChange` does to the connections, in short.
     apply: (change) => {
       applied.push(change)
       for (const conn of [...conns]) {
@@ -276,7 +276,7 @@ describe('the visibility re-check across processes (POD-7766, design 10)', () =>
   function visibilityFixture(pollMs: number) {
     const hub = new WakeUpHub({
       transport: inProcessWakeUpTransport(),
-      readHeads: async () => new Map(),
+      read: async () => ({ heads: new Map(), nudges: [] }),
       pollIntervalMs: 0,
     })
     const held: { principal: { user: UserId } }[] = [{ principal: { user: BOB } }]

@@ -120,6 +120,22 @@ describe('every row is written under its own workspace', () => {
   })
 })
 
+describe('conversation scan diagnostics stay in their workspace', () => {
+  it('reads and writes the shared machine id independently', async () => {
+    const [a, b] = await twoSeeded()
+    const first = [{ severity: 'warning' as const, message: 'A scan' }]
+    const second = [{ severity: 'error' as const, message: 'B scan' }]
+    await a.machines.setConversationScanDiagnostics(machine(), first)
+    await b.machines.setConversationScanDiagnostics(machine(), second)
+    expect(await a.machines.conversationScanDiagnostics(machine())).toEqual(first)
+    expect(await b.machines.conversationScanDiagnostics(machine())).toEqual(second)
+    expect(await a.machines.conversationScanDiagnostics()).toEqual(first)
+    await a.machines.setConversationScanDiagnostics(machine(), [])
+    expect(await a.machines.conversationScanDiagnostics()).toEqual([])
+    expect(await b.machines.conversationScanDiagnostics()).toEqual(second)
+  })
+})
+
 describe('reads answer only their own workspace', () => {
   it('members', async () => {
     const [a, b] = await twoSeeded()
@@ -264,6 +280,7 @@ describe('reads answer only their own workspace', () => {
       const other = otherOf(tag)
       const repos = store.repos
       const listed = await repos.listRepos()
+      expect(await repos.registeredRevision(machine())).toBe(2)
       expect(listed.map((row) => row.path).sort()).toEqual(
         [ROOT, `${ROOT}-scratch`, only(tag).root].sort(),
       )
@@ -543,7 +560,7 @@ describe('writes in one workspace leave the other unchanged', () => {
     await a.credentials.rename(theirs, 'taken over')
     await a.credentials.setPlacementState(
       { credentialId: theirs, machineId: m, kind: 'home' },
-      'removal-pending',
+      'removed',
     )
     await a.credentials.disallowMachine(theirs, m)
     await a.credentials.remove(theirs)

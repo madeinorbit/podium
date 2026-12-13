@@ -48,6 +48,12 @@ import {
   RUNTIME_BOARD_FAST_FORWARD_MIGRATION,
   reportRuntimeBoardFastForward,
 } from './runtime-board-fast-forward'
+import {
+  floorAboveBuildMessage,
+  READ_SCHEMA_FLOOR,
+  SCHEMA_FLOOR_TABLE,
+  SCHEMA_LEVEL,
+} from './schema-window'
 
 const log = createLogger('server:migrations')
 
@@ -124,6 +130,16 @@ export function latestAppliedMigration(db: SqlDatabase): string | undefined {
   return typeof row?.name === 'string' && row.name.length > 0 ? row.name : undefined
 }
 
+/**
+ * The database's schema floor (POD-8484, `./schema-window.ts`); 0 before the table exists or
+ * while it has no row.
+ */
+export function schemaFloorOf(db: SqlDatabase): number {
+  if (!hasTable(db, SCHEMA_FLOOR_TABLE)) return 0
+  const row = db.prepare(READ_SCHEMA_FLOOR).get() as { floor?: unknown } | undefined
+  return typeof row?.floor === 'number' ? row.floor : 0
+}
+
 /** True when the DB holds any table other than the ledger / sqlite internals. */
 function hasAnyDataTable(db: SqlDatabase): boolean {
   return (
@@ -145,8 +161,10 @@ function hasAnyDataTable(db: SqlDatabase): boolean {
  * `PRAGMA foreign_keys = OFF` window covers it). A fresh file is built by the
  * baseline; an existing drizzle database advances by any pending migrations.
  * Returns the names applied in this run. Throws — without touching the schema —
- * when the DB has applied a migration this build does not define (downgrade
- * protection).
+ * when the DB's schema floor is above this build's level (the Postgres boot check's
+ * rule, POD-8484), and when the DB has applied a migration this build does not
+ * define (downgrade protection: a self-hosted install upgrades its one process at
+ * once, and its machine update rolls back with its backup, so SQLite keeps it).
  *
  * Two POD-1621 additions bracket the apply. BEFORE: `outOfOrderPending` warns
  * when a pending migration sorts earlier than one already applied. AFTER (and
@@ -173,9 +191,18 @@ export function runDrizzleMigrations(
     update?: { runtimeDir: string; grantId: string }
     /** Free bytes on the database's file system; tests plant a small disk. */
     freeBytes?: (dir: string) => number
+    /** The build's schema level; this build's by default. Tests start another build. */
+    level?: number
   } = {},
 ): string[] {
   const applied = appliedDrizzleNames(db)
+
+  // THE SCHEMA FLOOR, the rule the Postgres boot check applies (POD-8484): a contract
+  // migration removed or rewrote something this build uses. First, so a database a newer
+  // build contracted says so rather than only that it is newer.
+  const level = opts.level ?? SCHEMA_LEVEL
+  const floor = schemaFloorOf(db)
+  if (floor > level) throw new Error(floorAboveBuildMessage(floor, level))
 
   const known = knownMigrationNames(
     migrations.map((m) => m.name),

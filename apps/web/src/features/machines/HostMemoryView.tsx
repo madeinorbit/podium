@@ -450,8 +450,11 @@ function ReclaimPanel({ machineId }: { machineId?: MachineId }): JSX.Element {
   const [busy, setBusy] = useState(false)
   const [held, setHeld] = useState<Array<{ issueId: IssueId; reason: string }>>([])
   const [freed, setFreed] = useState<IssueId[]>([])
+  const [asked, setAsked] = useState<IssueId[]>([])
 
-  const remaining = candidates.filter((c) => !freed.includes(c.issueId))
+  const remaining = candidates.filter(
+    (c) => !freed.includes(c.issueId) && !asked.includes(c.issueId),
+  )
   const [reviewingOrphan, setReviewingOrphan] = useState<string | null>(null)
   const titleOf = (issueId: IssueId): string =>
     candidates.find((c) => c.issueId === issueId)?.title ?? issueId
@@ -480,8 +483,13 @@ function ReclaimPanel({ machineId }: { machineId?: MachineId }): JSX.Element {
     try {
       // An `issue.stop` record (POD-6526): its answer is the old command's.
       const result = (await stopIssue(issueId, 'stop')) as {
-        worktreeFreed?: boolean
+        worktreeFreed?: boolean | 'asked'
         reason?: string
+      }
+      if (result.worktreeFreed === 'asked') {
+        setAsked((prev) => (prev.includes(issueId) ? prev : [...prev, issueId]))
+        setHeld((prev) => prev.filter((h) => h.issueId !== issueId))
+        return
       }
       if (result.worktreeFreed) {
         setFreed((prev) => (prev.includes(issueId) ? prev : [...prev, issueId]))
@@ -602,6 +610,12 @@ function ReclaimPanel({ machineId }: { machineId?: MachineId }): JSX.Element {
           <Loader2 size={12} className="animate-spin" aria-hidden="true" />
           <span>Freeing…</span>
         </div>
+      )}
+      {asked.length > 0 && (
+        <p className="text-xs text-muted-foreground">
+          Removal asked for {asked.length} checkout{asked.length === 1 ? '' : 's'}. Each issue shows
+          its result.
+        </p>
       )}
       {held.length > 0 && (
         <div className="flex flex-col gap-1 border-t border-border pt-2">

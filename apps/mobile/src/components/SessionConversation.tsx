@@ -19,6 +19,7 @@ import type { SessionView } from '@podium/client-core/session-values'
 import {
   composerState,
   defaultChatCapable,
+  machineReachable,
   matchesQuestionInteraction,
   OPTIMISTIC_SEND_CEILING_MS,
   pendingAskFromState,
@@ -27,6 +28,7 @@ import {
 import { here } from '@podium/client-graph/lookup'
 import { currentMessageRecord, ingestMessageRecords } from '@podium/client-graph/message-models'
 import type { SessionModel } from '@podium/client-graph/models'
+import { sessionInterruptStatus } from '@podium/protocol/command-status'
 import {
   asMutationId,
   asSessionId,
@@ -162,8 +164,14 @@ const SessionComposer = observer(function SessionComposer({
     void conversation.interrupt(conversation.draft, { restore: false })
   }, [conversation])
   const onStop = turnActive && canInterrupt ? handleStop : undefined
-  // A Stop on its way, read from its record (POD-6397), on every device.
+  // A Stop on its way, read from its record (POD-6397), in the shared words of its command
+  // (POD-8016): queued, waiting for an offline machine, or waiting for the agent to stop.
   const interrupting = conversation.session?.interrupting === true
+  const stopLine = conversation.session?.interrupt?.statusText?.line
+  const interruptLine =
+    stopLine === undefined || stopLine === sessionInterruptStatus.running
+      ? 'Interrupting…'
+      : `Interrupting… ${stopLine}`
   // REPLY TO THE ASKER (C3, board ChatReply): while a reply is open the words
   // go to the agent that asked over messages.reply, never into the prompt, and
   // the attach control steps aside because a note carries text only.
@@ -182,7 +190,7 @@ const SessionComposer = observer(function SessionComposer({
       onSend={replying ? sendReply : onSend}
       value={draft}
       onChangeText={setDraft}
-      caption={replying ? reply.error : interrupting ? 'Interrupting…' : caption}
+      caption={replying ? reply.error : interrupting ? interruptLine : caption}
       captionTone={replying ? 'attention' : interrupting ? 'working' : captionTone}
       sendDisabled={replying ? reply.sending : sendDisabled}
       draftInsertion={draftInsertion}
@@ -308,9 +316,7 @@ export function useSessionConversation(props: {
                       at: Date.now(),
                       state: 'sent' as const,
                       kind: 'message' as const,
-                      reconcile: props.session.headless
-                        ? ('next-user-item' as const)
-                        : ('initial-prompt' as const),
+                      reconcile: 'initial-prompt' as const,
                     },
                   ]
                 : []),
@@ -343,8 +349,6 @@ export function useSessionConversation(props: {
                 const session = pool ? here(pool.model('session', sessionId)) : undefined
                 const composer = composerState({
                   session: session ?? props.session,
-                  headless: false,
-                  turnRunning: false,
                   compact: false,
                 })
                 const held = ports.outbox.held().some((send) => send.mutationId === turn.deliveryId)
@@ -495,6 +499,8 @@ const SessionConversationBody = observer(function SessionConversationBody({
   const { transition } = useSessionTransition(
     session,
     machine ? !isMachineOfflineForLiveTerminal(machine) : undefined,
+    // A stop or hibernate it cannot act on yet says so (POD-8158).
+    machine ? machineReachable(machine) : undefined,
   )
   const resumeTimedOut = transition?.kind === 'resume-timeout'
   const resumeFailed =
@@ -531,8 +537,8 @@ const SessionConversationBody = observer(function SessionConversationBody({
   const freshness = transcript.freshness
   const itemCount = transcript.ids.length
   const pendingTurns = useMemo<LocalPendingTurn[]>(
-    () => conversation.bubbles.map(pendingTurnOf),
-    [conversation.bubbles],
+    () => conversation.bubbles.map((bubble) => pendingTurnOf(bubble, homeName || undefined)),
+    [conversation.bubbles, homeName],
   )
   const pendingSeedSession = useRef<SessionView['sessionId'] | null>(
     initialPendingText ? sessionId : null,

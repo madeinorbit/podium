@@ -25,6 +25,7 @@
 import { type HumanCeiling, placementDecision } from '@podium/commands'
 import {
   type AgentPhase,
+  asIssueId,
   asSessionId,
   DEFAULT_HARNESS_AGENT,
   firstAdminMemberId,
@@ -122,8 +123,6 @@ export interface SessionFixture {
   spawnedBy?: string
   agentKind?: string
   lastActiveAt?: string
-  /** Composer-draft presence [POD-865]. Holds nothing since POD-4775. */
-  draftUpdatedAt?: string
   queuedMessageCount?: number
   machineId?: MachineId
   busy?: boolean
@@ -157,7 +156,6 @@ export function session(f: SessionFixture): SessionMeta {
     ...(f.resumable !== undefined ? { resumable: f.resumable } : {}),
     ...(f.issueId ? { issueId: f.issueId } : {}),
     ...(f.spawnedBy ? { spawnedBy: f.spawnedBy } : {}),
-    ...(f.draftUpdatedAt ? { draftUpdatedAt: f.draftUpdatedAt } : {}),
     ...(f.queuedMessageCount !== undefined ? { queuedMessageCount: f.queuedMessageCount } : {}),
     ...(f.machineId ? { machineId: f.machineId } : {}),
   }
@@ -180,7 +178,6 @@ export interface HarnessOptions {
   /** Whether the target is an agent session taking the driver path. Kept
    *  separate from `receipts` so tests can preserve the old optimistic caller
    *  behavior or exercise the receipt-aware blocking path explicitly. */
-  isAgentDriven?: MessageDeliveryDeps['isAgentDriven']
   /** Poll interval handed to the gate's blocking-send / await seams. */
   awaitPollMs?: number
   /**
@@ -281,7 +278,6 @@ export async function mailHarness(opts?: HarnessOptions): Promise<MailHarness> {
   const factReads = sessionReadPorts(() => sessions)
   const issueDeps: IssueDeps = {
     store,
-    runningSessionFacts: factReads.runningSessionFacts,
     readSessionFacts: factReads.readSessionFacts,
     readSessionSeatFacts: factReads.readSessionSeatFacts,
     readSessionFactsById: factReads.readSessionFactsById,
@@ -303,7 +299,7 @@ export async function mailHarness(opts?: HarnessOptions): Promise<MailHarness> {
         sessionDefaults: { agent: DEFAULT_HARNESS_AGENT },
       }),
     spawnSession: async () => ({ sessionId: asSessionId('unused'), machine: 'machine-under-test' }),
-    repoOp: async () => ({ ok: true, output: '' }),
+    readRepo: async () => ({ ok: true, output: '' }),
     resolveMachine: async () => TEST_MACHINE_ID,
     ...issueTestPlumbing(undefined, { store }),
     now,
@@ -409,7 +405,6 @@ export async function mailHarness(opts?: HarnessOptions): Promise<MailHarness> {
         now(),
       ),
     ...(opts?.authorizeAtApply ? { authorizeAtApply: opts.authorizeAtApply } : {}),
-    ...(opts?.isAgentDriven ? { isAgentDriven: opts.isAgentDriven } : {}),
     // POD-1193: when a test supplies machines (or an explicit port), the wake
     // path consults the same placementDecision the gate uses for spawnAgent.
     ...(opts?.placementAtWake
@@ -425,14 +420,15 @@ export async function mailHarness(opts?: HarnessOptions): Promise<MailHarness> {
       : {
           spawnOnWake: makeSpawnOnWake({
             issues,
-            createSession: (input) => {
+            // The spawn's launch record, with its run's session row stood in at once.
+            launch: async (_writer, input) => {
               wakeSpawns.push(input as unknown as Record<string, unknown>)
               const sessionId = asSessionId(`woken${wakeSpawns.length}`)
               sessions.push(
                 session({
                   sessionId,
                   status: 'starting',
-                  ...(input.issueId ? { issueId: input.issueId } : {}),
+                  ...(input.issueId ? { issueId: asIssueId(input.issueId) } : {}),
                   ...(input.spawnedBy ? { spawnedBy: input.spawnedBy } : {}),
                 }),
               )
@@ -458,7 +454,7 @@ export async function mailHarness(opts?: HarnessOptions): Promise<MailHarness> {
       sessionById: async (sessionId) => sessions.find((s) => s.sessionId === sessionId),
       messageRecords: async (userId, ids, transcriptSessionId) =>
         await readMessageRecords(
-          { messages: store.messages, sessions: store.sessions },
+          { messages: store.messages, sessions: store.sessions, queued: store.sync },
           userId,
           ids,
           transcriptSessionId,

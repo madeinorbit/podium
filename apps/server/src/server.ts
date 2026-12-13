@@ -1,8 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { fileURLToPath } from 'node:url'
-import { trpcServer } from '@hono/trpc-server'
 import type { WorkspaceIdentity } from '@podium/identity'
 import { createLogger } from '@podium/logger'
 import {
@@ -10,42 +8,26 @@ import {
   asUserId,
   asWorkspaceId,
   controlPlaneAvailable,
+  type LoopMinuteWire,
+  type MachineId,
   MOBILE_WEB_RELOAD_PATH,
+  type WorkspaceId,
 } from '@podium/model'
 import {
-  CAP_TERMINAL_INPUT_BINARY_V1,
-  CAP_TERMINAL_OUTPUT_BINARY_V1,
   CLIENT_WIRE_VERSION,
-  type DaemonPtyInputBatch,
-  type LocalDaemonLink,
   MIN_CLIENT_WIRE_VERSION,
   type MobileWebIdentity,
-  PeerHelloReply,
   type ServedWebIdentity,
-  SIGN_IN_ENDED_CLOSE,
   type UpdateTarget,
   wireSchemaDigest,
 } from '@podium/protocol'
-import type { ControlMessage } from '@podium/protocol/daemon'
-import {
-  deleteLegacyInstancePasswordFile,
-  hashPassword,
-  readLegacyInstancePasswordHash,
-} from '@podium/runtime/auth-store'
-import {
-  type ChildCommand,
-  ChildSupervisor,
-  type SupervisedChildStatus,
-} from '@podium/runtime/child-supervisor'
 import {
   assertAppUrlCompatible,
   isSyncProcess,
   loadConfig,
   resolveAllowedOrigins,
   resolveAppUrl,
-  resolveConnectBaseUrl,
   resolveConnectProbeKeys,
-  resolveDevArtifactOrigin,
   resolveFileStorage,
   resolveInstanceId,
   resolveMode,
@@ -54,7 +36,6 @@ import {
   resolvePublicUrl,
   resolveServerProcessRoles,
   resolveTranscriptLake,
-  resolveUpdateFeedPolling,
   resolveUpdateScope,
   type ServerProcessRole,
 } from '@podium/runtime/config'
@@ -74,18 +55,12 @@ import {
   type LoopProfileCapture,
   takeProfileRequest,
 } from '@podium/runtime/loop-profile-capture'
-import { loadSupervisorState } from '@podium/runtime/machine-supervisor'
-import {
-  clearParentOutcome,
-  readParentOutcome,
-  requestParentEnrollment,
-} from '@podium/runtime/parent-control'
+import { supervisorLineOpen } from '@podium/runtime/parent-control'
 import {
   drainHeavyStatementReads,
   formatQueryCost,
   queryAttributionSnapshot,
 } from '@podium/runtime/query-attribution'
-import { applyPublicUrl } from '@podium/runtime/setup'
 import {
   formatTopQueries,
   queryAttributionTotals,
@@ -100,182 +75,230 @@ import {
   taskAttributionCoverage,
   taskAttributionTotals,
 } from '@podium/runtime/task-attribution'
-import { listenUserSocket, serverControlSocketPath } from '@podium/runtime/user-socket'
-import { prepareLedgerBoot } from '@podium/sync'
 import { TRPCError } from '@trpc/server'
 import { Hono } from 'hono'
+import { HTTPException } from 'hono/http-exception'
 import { registerAdminRoutes } from './admin-routes'
+import { AdmissionRefusals, admissionGuard, resolveRouterAddresses } from './admission-refusals'
 import { clientAuthGuard, registerAuthRoute } from './auth-route'
 import { bootStage } from './boot-timing'
 import { captureServerBuildVersion, serverBuildSourceDigest } from './build-version'
 import { createCloudRuntimeProviderFromEnv } from './cloud-runtime'
 import { userCommandPrincipal } from './command-principal'
 import { LifecyclePort } from './composition/lifecycle-port'
-import { controlSocketHandler } from './control-socket'
-import { getFeatureStates } from './features'
-import {
-  edgeWorkspaceBinding,
-  registerArtifactRoute,
-  workspaceArtifacts,
-} from './file-artifact-route'
+import { limitRequestBody, MAX_REQUEST_BODY_BYTES } from './edge-limits'
+import { edgeWorkspaceBinding, registerArtifactRoute } from './file-artifact-route'
 import { registerAssetRoute } from './file-asset-route'
 import { createServerFileStorage } from './file-storage'
-import { adoptStagedFirstAdminPassword, applyEnvFirstAdminPassword } from './first-admin-password'
-import { daemonLinkFactsOf, IN_PROCESS_DAEMON_LINK } from './gateway/daemon-link-kind'
 import {
-  createDaemonAcceptor,
-  prepareDaemonFrame,
-  recordHelloBuild,
-} from './gateway/peer-handshake'
-import { RELAY_SECRET_HEADER, stripRelayFactHeaders } from './gateway/relay-facts'
-import { createSyncPipe, SYNC_PIPE_GOING_AWAY_CLOSE, withSyncPipe } from './gateway/sync-pipe'
+  CHILD_PIPE_GOING_AWAY_CLOSE,
+  childPipeSocketsOnly,
+  withChildPipes,
+} from './gateway/child-pipe'
+import { daemonLinkFactsOf } from './gateway/daemon-link-kind'
+import { resolveDaemonLinkMemoryBytes } from './gateway/daemon-link-ledger'
+import {
+  readRelayDaemonLink,
+  readRelayFacts,
+  relaySecretMatches,
+  stripRelayFactHeaders,
+} from './gateway/relay-facts'
+import { DAEMON_MESSAGE_BYTES } from './gateway/socket-limits'
+import { suspendedMachineAuthenticator } from './gateway/suspended-machine-proof'
+import type { HostMachine } from './host-machine'
+import { podiumCors } from './http-cors'
+import { httpsSignInWarning, registerHttpsRequiredPage } from './https-required'
+import { PairingManager } from './hub/pairing'
+import { IDENTITY_MEMBERSHIP_CATCH_UP } from './identity/change-notice-refs'
+import {
+  connectionFactsOf,
+  type MemberOfRequest,
+  refusalAnswer,
+} from './identity/member-of-request'
+import { replicaBoundaryOf } from './identity/replica-boundary'
+import {
+  type Installation,
+  InstallationChildren,
+  type LiveInstallation,
+  machineChildPlacementOf,
+  type PrivateChildHandle,
+  type SyncChildComponent,
+  startInstallation,
+  startLiveInstallation,
+  syncChildPlacementOf,
+} from './installation'
 import {
   attachWebSockets,
   HTTP_IDLE_TIMEOUT_S,
+  NATIVE_BACKPRESSURE_LIMIT_BYTES,
   type NativeServer,
   serveNative,
   type WsHandle,
-} from './gateway/ws-server'
-import type { HostMachine } from './host-machine'
-import { hostSignIns } from './host-sign-ins'
-import { isAllowedHttpOrigin, podiumCors } from './http-cors'
-import { httpsSignInWarning, registerHttpsRequiredPage } from './https-required'
-import { PairingManager } from './hub/pairing'
-import type { IdentityFollowing } from './identity/identity-changes'
-import { MemberHasNoAccount, memberCredentials } from './identity/member-credentials'
-import { createMemberOfRequest, refusalAnswer } from './identity/member-of-request'
-import { replicaBoundaryOf } from './identity/replica-boundary'
-import {
-  type IdentitySeam,
-  openServerIdentity,
-  type ServerIdentity,
-} from './identity/server-identity'
+} from './live/gateway/ws-server'
+import { HolderCheck } from './live/holder-check'
+import { type LiveCensus, liveCensus } from './live/live-census'
+import { composeLive, type LiveComposition } from './live/live-composition'
+import { OwnershipRecheck } from './live/ownership-recheck'
+import { SessionRegistry } from './live/relay'
 import { registerLocateProofRoute } from './locate-proof-route'
+import { forwardToSupervisor, machineChildCommand } from './machine-child'
+import { runsInMachineChild } from './machine-child-procedures'
 import { registerMcpRoute } from './mcp-route'
 import { memberLinks } from './member-links'
 import { registerMemberRoutes } from './member-routes'
-import {
-  convertArtifactKeys,
-  convertPendingUploadRecords,
-} from './migrations/artifact-key-conversion'
-import { ConvertingLake } from './migrations/lake-parts-conversion'
+import { processMetrics } from './metrics'
 import { registerMobilePairingRoutes } from './mobile-pairing-route'
-import { connectClient } from './modules/connect/client'
-import { ConnectPublisher } from './modules/connect/publisher'
 import { DesktopStreamTransport, isDesktopViewPath } from './modules/desktop/stream-transport'
+import { SERVED_EFFECT_KINDS } from './modules/effects/published-input'
+import { assetRootMachine, readAssetSlice } from './modules/files/asset-query'
+import { blobDeleteDelayDays } from './modules/files/blob-delete-delay'
+import { blobDeletionsFor } from './modules/files/delete-blobs-later'
 import { bindFileJobStorage } from './modules/files/job-storage'
-import { connectScanThroughEffect } from './modules/fleet/discovery-effects'
-import { registerMachineHousekeeping } from './modules/housekeeping/machine-work'
+import { assertFileDelayCoversSignedUrls } from './modules/files/signed-url-lifetime'
+import { IssueArtifactStore } from './modules/issues/artifact-store'
 import type { JobRunner } from './modules/jobs/runner'
-import { LIVE_GRANT_KEYS_FILE_ENV, liveGrantKeySource } from './modules/live-grants/keys'
-import { registerLiveGrantRoutes } from './modules/live-grants/route'
-import { localRefreshOf } from './modules/local-refresh'
-import { directSessionPort, MessagingService } from './modules/messaging'
-import { DEPLOYMENT, perf } from './modules/perf/registry'
-import { serverMoveAuthorization } from './modules/server-transfer/authorization'
+import { scheduleJob } from './modules/jobs/schedule'
+import { createJobMachineQueries } from './modules/machine-queries/job-queries'
 import {
-  assertWritableServerBoot,
-  legacyTransferInProgress,
-  reconcileSafeServerTransferBoot,
-  serverTransferBootMode,
-} from './modules/server-transfer/journal'
+  LOCAL_PIPE_SECRET_ENV,
+  linkHolderPipeFor,
+  type RelayHandler,
+} from './modules/machine-queries/pipe'
+import type { MachineQueryService } from './modules/machine-queries/service'
 import {
-  serverMoveCommitEvidenceHook,
-  serverMoveFaultHook,
-} from './modules/server-transfer/operation'
-import { PortableStateFence } from './modules/server-transfer/portable-fence'
+  memberMachineQueriesFromStore,
+  storedMachineRows,
+} from './modules/machine-queries/stored-access'
+import { machineQueriesWithoutLinks } from './modules/machine-queries/without-links'
+import { dropPerfPrincipalCache, perfPrincipalCacheSize } from './modules/perf/principal'
+import { perf } from './modules/perf/registry'
+import { assertWritableServerBoot, serverTransferBootMode } from './modules/server-transfer/journal'
 import {
-  readNewestTargetPromotionMetadata,
-  readPromotedTargetMetadata,
-} from './modules/server-transfer/target-status'
-import { DEVELOPMENT_SOURCE_ROOT, fleetHeadlessPlatforms } from './modules/updates/dev-bundle'
+  PortableStateFence,
+  UNFENCED_PORTABLE_STATE,
+} from './modules/server-transfer/portable-fence'
+import { sessionOfActingOwner } from './modules/sessions/session-tool-tokens'
 import {
-  isRemoteUpdateConsumer,
-  wireDevBundlePublisher,
-} from './modules/updates/dev-publisher-wiring'
-import { resolveDevelopmentRuntime } from './modules/updates/development-runtime'
-import {
-  createInstalledCoordinatorRestart,
-  createInstalledCoordinatorUpdate,
-} from './modules/updates/installed-restart'
-import { startLocalUpdateParticipant } from './modules/updates/local-participant'
-import type { UpdateReality } from './modules/updates/operation'
-import type { ChannelFeed } from './modules/updates/release-target'
+  configureProcessTranscriptBudget,
+  ProcessTranscriptBudget,
+  resolveTranscriptProcessBytes,
+} from './modules/sessions/transcript-buffer'
+import { openChannelTargets } from './modules/updates/channel-targets'
 import type { ServerPlacement } from './modules/updates/service'
-import { readOrCreateDevArtifactToken } from './modules/updates/signing-key'
-import { createSourceRedeployRequest } from './modules/updates/source-redeploy'
-import {
-  refreshTargetsOnBoot,
-  startTargetRefresh,
-  timerSchedule,
-} from './modules/updates/target-refresh'
-import { updateOperationContext, websiteDigestReader } from './modules/updates/trpc'
+import { operatorTokenFor, registerOperatorRoutes } from './operator-routes'
 import { originRefusalReporter } from './origin-refusal'
-import type { PodiumPlugin } from './plugins'
+import { loadPluginJobKinds } from './plugin-job-kinds'
+import { pluginJobs } from './plugin-jobs'
+import { pluginHooksFor } from './plugins'
 import { privateResourceAccess } from './private-resources'
+import { openProcessLogWriters } from './process-log-writers'
 import {
   authReadinessBoundary,
   isHostLocalRequest,
   isHostSetupBootstrap,
   readinessBoundary,
 } from './readiness-boundary'
-import { registerReadinessRoute } from './readiness-route'
-import { SessionRegistry } from './relay'
-import { RepoRegistry } from './repo-registry'
+import { publicServerInfo, registerReadinessRoute } from './readiness-route'
+import { createProcessReadiness, processReadinessResponse, registerReadyRoute } from './ready-route'
+import { inferRepoFromRoots } from './repo-registry'
 import { clientAddressForRequest } from './request-scheme'
 import { compressHttpResponse } from './response-compression'
-import { resolveServerRole, type ServerRoleConfig } from './roles'
+import { resolveServerRole } from './roles'
 import { appRouter } from './router'
+import { ProcessRuntimeHealth, type RuntimeHealthSnapshot } from './runtime-health'
 import { SELF_HOSTED_WORKSPACE_ID } from './self-hosted-workspace'
+import {
+  pluginServerErrorHook,
+  type ReportServerError,
+  serverErrorRole,
+  serverErrors,
+} from './server-errors'
 import { configuredMcpUrl, MCP_URL_ENV, serverMcpUrl } from './server-mcp-url'
-import { type ServerCapabilities, type ServerMode, serverCapabilities } from './server-mode'
-import { createServerReadiness } from './server-readiness'
-import { adoptLegacyHostMachine, completePreauthorizedSetup } from './setup-enrollment'
+import {
+  assertHostedIdentitySeam,
+  type ServerCapabilities,
+  serverCapabilities,
+} from './server-mode'
+import type { StartServerOptions } from './server-options'
+import {
+  type InstallationFacts,
+  type MachineQueryPipe,
+  type ServerProcess,
+  SocketPlanePort,
+} from './server-process-context'
+import { createServerReadiness, readinessWithAgentMachines } from './server-readiness'
 import { registerSetupRoute } from './setup-route'
-import { closeServerFast } from './shutdown'
-import { createSignInCarryOver, type SignInCarryOver } from './sign-in-carry-over'
+import { closeServerFast, RequestsInFlight } from './shutdown'
+import type { SignInCarryOver } from './sign-in-carry-over'
 import { browserSignInDevice } from './sign-in-device'
 import { registerSignInRoutes } from './sign-in-routes'
 import { registerDesktopWebStatic, registerMobileRouting, registerWebStatic } from './static-web'
+import { apiStopGraceMs, workerStopGraceMs } from './stop-grace'
 import {
+  type SessionStore,
   StoreDatabase,
   storeIsSecondWriter,
   storeLocation,
   storeMigratesAtBoot,
   storeWakeUpOptions,
 } from './store'
+import { setProcessQueryRole } from './store/executor/query-tags'
+import { probeStatements } from './store/executor/statement-probe'
+import { workspaceQueries } from './store/executor/sync-drizzle'
+import { workspaceWriteMetrics } from './store/executor/workspace-write-metrics'
+import { proveMachineHello } from './store/machines'
+import { supportAccessOf, supportStaffOf } from './support-access'
+import { operatorSupportGrants } from './support-break-glass'
 import { catchUpAtStartup } from './sync/catch-up'
 import { syncFeedPrincipal } from './sync/route-support'
 import { registerSyncRoutes } from './sync/routes'
-import {
-  syncChildCommand as productionSyncChildCommand,
-  SYNC_CHILD_STOP_BOUND_MS,
-  type SyncChildAddress,
-  syncChildAddress,
-  withSyncChildEffectKinds,
-} from './sync-child'
+import { syncChildCommand as productionSyncChildCommand, type SyncChildAddress } from './sync-child'
 import type { SyncWorkerClient } from './sync-worker/worker-client'
-import { wireTelemetry } from './telemetry'
 import { contextPrincipal, logProcedureFailure } from './trpc'
-import { TunnelHealthStore } from './tunnel-health'
-import { updateParticipantSkip, updateParticipantSkipNote } from './update-participant-skip'
-import { reportParkedUpstreamMutations } from './upstream-retirement'
+import { trpcHttp } from './trpc-http'
 import {
   describeBundleDiagnostic,
   gradeWebBundle,
   servedWebIdentity,
   servedWebSourceDigest,
 } from './web-bundle-stamp'
+import { desktopWebDir, phoneWebDir } from './web-dirs'
 import { registerWellKnownRoute } from './well-known-route'
+import {
+  closeWorkspaceActivity,
+  configureWorkspaceActivity,
+  countWorkspaceStatement,
+  endWorkspaceActivity,
+  workspacesWithActivity,
+} from './workspace-activity'
+import { composeData, type DataComposition } from './workspace-composition'
 import {
   boundMemberOfRequest,
   boundWorkspaceOf,
   createWorkspaceEdge,
-  hostedWorkspaceId,
-  maybeBoundServedWorkspaceOf,
+  maybeBoundWorkspaceOf,
   routedPath,
   SOCKET_ENTRY_PATHS,
+  workspaceOf,
 } from './workspace-edge'
+import {
+  DEFAULT_IDLE_DROP_MS,
+  DEFAULT_LOAD_WAIT_MS,
+  HostRefusal,
+  type WorkspaceAdmission,
+  WorkspaceHost,
+  type WorkspaceHostCounts,
+} from './workspace-host'
+import { resolveWorkspaceLimits, type WorkspaceLimits } from './workspace-limits'
+import { loggedWorkspace } from './workspace-log-context'
+import {
+  configureWorkspaceRates,
+  resolveWorkspaceRates,
+  WorkspaceRateLimiter,
+  type WorkspaceRates,
+} from './workspace-rates'
+import { workspaceSuspendedAnswer } from './workspace-suspended-answer'
+import { followSuspensions, sharedIdentityEdge } from './workspace-suspension'
 
 export { isLoopbackHost, resolveBindHost, resolveTrustedProxyHops } from './listen-options'
 
@@ -291,6 +314,12 @@ const loopLog = createLogger('server:loop')
  * server's side of "the assets under this page were replaced" (POD-3224).
  */
 const versionLog = createLogger('server:updates')
+
+/**
+ * How long a stopping machine-link job lane waits for the runs it aborted to unwind: the machine
+ * drain's own bound, as before POD-8483.
+ */
+const MACHINE_LINK_RUN_SETTLE_MS = 5_000
 
 /**
  * Thrown (as a rejection) by {@link startServer} when the chosen port is already
@@ -310,6 +339,16 @@ export class PortInUseError extends Error {
 }
 
 /** True for a failed-listen "address in use" error, whether ours or a raw runtime errno. */
+/**
+ * The effect kinds this build serves (POD-6770, POD-8148): the static list every registry
+ * registers, which the Sync child, the background worker child and the sync worker thread are
+ * told. A fact of the build, not of a workspace: a process that holds none (an `api` process)
+ * hands its children the same kinds as one that holds a registry.
+ */
+export function servedEffectKinds(): readonly string[] {
+  return SERVED_EFFECT_KINDS
+}
+
 export function isAddressInUseError(err: unknown): boolean {
   if (err instanceof PortInUseError) return true
   return (
@@ -322,12 +361,35 @@ export interface ServerHandle {
   syncWorker(): SyncWorkerClient | undefined
   instanceId: string
   port: number
-  registry: SessionRegistry
   /**
-   * The identity this server signs people in with and resolves requests
-   * through: built on its own database, or handed in by a hosted root.
+   * The permanent workspace's registry (a self-hosted server's, or a test's held one). Throws
+   * in a process that holds no permanent live composition (POD-8102).
    */
-  identity: WorkspaceIdentity
+  readonly registry: SessionRegistry
+  /**
+   * The identity the permanent workspace signs people in with and resolves requests
+   * through. Throws in a process that holds no permanent workspace.
+   */
+  readonly identity: WorkspaceIdentity
+  /** The permanent compositions, when this process holds them (POD-8102). */
+  readonly permanent?: {
+    readonly data: DataComposition
+    readonly live: LiveComposition | undefined
+  }
+  /** The process's database: a worker-only process reads a workspace's store through it. */
+  readonly database: StoreDatabase
+  /** The process's pipe to the machine link holders (POD-8030); absent on a recovery start. */
+  readonly machineQueryPipe?: MachineQueryPipe
+  /** The process's workspace hosts (POD-8102): live only with the `machine` role. */
+  readonly hosts: {
+    readonly data: WorkspaceHost<DataComposition>
+    readonly live?: WorkspaceHost<LiveComposition>
+  }
+  /**
+   * THE SIZE OF EVERY PER-WORKSPACE ENTRY OF `process-state.ts` THIS PROCESS HOLDS (POD-8103),
+   * by `<file> <symbol>`: the test that loads and drops 300 workspaces compares them.
+   */
+  processStateSizes?(): Readonly<Record<string, number>>
   /** What this server's mode allows, derived once at boot (server-mode.ts). */
   capabilities: ServerCapabilities
   /**
@@ -337,14 +399,6 @@ export interface ServerHandle {
   signInCarryOver?: SignInCarryOver
   /** True when this process exposes only durable server-move recovery APIs. */
   recoveryOnly: boolean
-  /**
-   * In-process daemon seam [POD-196]: hands the all-in-one daemon a direct
-   * message channel so per-frame traffic skips the loopback WebSocket + JSON +
-   * schema re-validation. Only the composition root wires this; remote daemons
-   * keep the authenticated WS path. A daemon link is the `machine` role's, so a
-   * process without it has none.
-   */
-  localDaemonLink?: LocalDaemonLink
   /** The roles this process runs (POD-7332, POD-7766): `api`, `machine`, `worker`. */
   roles: ReadonlySet<ServerProcessRole>
   /**
@@ -377,48 +431,15 @@ export interface ServerHandle {
     address(): SyncChildAddress | undefined
     fetch(path: string): Promise<Response>
   }
+  /**
+   * The machine child (POD-8168), when this process starts one: as {@link syncChild}, with the
+   * child's pid in its status.
+   */
+  readonly machineChild?: PrivateChildHandle
   close(): Promise<void>
 }
 
-/** The Sync child as `/version` shows it (`components.sync`, POD-7767). */
-export interface SyncChildComponent extends SupervisedChildStatus {
-  /** Ready: the child said so and `/feed` is relayed to it. */
-  readonly ready: boolean
-  /** `/feed` sockets relayed to the child now. */
-  readonly sockets: number
-}
-
-/**
- * Where a built website lives: the packaged headless bundle's env var, else the
- * source checkout's dist.
- *
- * ONE SPELLING PER WEBSITE. Both dirs are now read by more than the route that
- * serves them — `/version` reports the phone dist's identity and the update
- * context reports the desktop's — and "where is the phone website" answered in
- * three places is two answers waiting to disagree with the one that serves it.
- *
- * In a `bun build --compile` binary `import.meta.url` is not a file:// URL, so
- * the source default is guarded: an unresolvable dir means "API only" for that
- * SPA, never a crash.
- */
-function distDir(declared: string | undefined, sourceRelative: string): string {
-  if (declared) return declared
-  try {
-    return fileURLToPath(new URL(sourceRelative, import.meta.url))
-  } catch {
-    return ''
-  }
-}
-
-/** The desktop shell (`vite build`), served at `/`. */
-function desktopWebDir(env: NodeJS.ProcessEnv = process.env): string {
-  return distDir(env.PODIUM_WEB_DIR, '../../web/dist')
-}
-
-/** The phone shell (`expo export -p web`), served at `/mobile`. */
-function phoneWebDir(env: NodeJS.ProcessEnv = process.env): string {
-  return distDir(env.PODIUM_MOBILE_WEB_DIR, '../../mobile/dist')
-}
+export type { SyncChildComponent } from './installation'
 
 /** Local-first setup is valid only when both the launcher asks and the server stays off-network. */
 export function shouldAdvertiseLocalSetupDefault(
@@ -434,8 +455,39 @@ export function registerVersionRoute(
   deps: {
     /** Deployment identity resolved once by the process entry point. */
     instanceId: string
-    /** Stable hosted workspace registry identity, when this server is workspace-bound. */
-    workspaceId?: () => string | undefined
+    /** Process-only runtime figures, computed on demand. */
+    runtimeHealth?: () => Promise<RuntimeHealthSnapshot>
+    /**
+     * THIS PROCESS'S TOTALS (POD-8102, design point 19): its holder id, its data and live hosts'
+     * counts (live null without the `machine` role) and how many registries it has built since
+     * it started. Never a workspace id: `/version` is unbound and unauthenticated.
+     */
+    processTotals?: () => {
+      readonly holderId: string
+      readonly dataHost: WorkspaceHostCounts
+      readonly liveHost: WorkspaceHostCounts | null
+      readonly registriesConstructed: number
+      /** The process's limits (POD-8093). */
+      readonly limits?: WorkspaceLimits
+      /** The process's traffic rates (POD-8459). */
+      readonly rates?: WorkspaceRates
+      /** What each rate refused since start (POD-8459): dropped, held, or answered 429. */
+      readonly rateRefusals?: Readonly<Record<string, number>>
+      /**
+       * Refusals since start that no host counts (POD-8093): dials refused
+       * `admission_refused`, sockets closed for their workspace's limit. A host's own are in
+       * its counts.
+       */
+      readonly refusals?: Readonly<Record<string, number>>
+      /** Refused admissions the failed-admission counts recorded since start (POD-8093). */
+      readonly admissionRefusalsRecorded?: number
+      /**
+       * THE LIVE CENSUS (POD-8185, `live/live-census.ts`): every named live constructor built in
+       * this process and the timers files under `live/` hold armed. Its `SessionRegistry` key
+       * is `registriesConstructed`.
+       */
+      readonly liveCensus: LiveCensus
+    }
     /** The installation's durable identity (PDM-51). Optional so a route
      *  assembled without one (the version-route suite) answers as before. */
     installationId?: string
@@ -453,7 +505,7 @@ export function registerVersionRoute(
      * Connect publishing is on. Public like the id it is built from; `podium
      * status` and setup print it for the operator to bookmark.
      */
-    stableLink?: () => string | undefined
+    stableLink?: () => Promise<string | undefined>
     /**
      * The grade of the visibility policy this server actually runs (POD-376).
      * ON THE PRE-BOOT PROBE, and that placement is the decision. The client must
@@ -463,12 +515,11 @@ export function registerVersionRoute(
      * would already have chosen a path, and "correct it afterwards" means the
      * wrong path ran.
      *
-     * Optional so a caller assembling a server without a feed edge (unit tests,
-     * the version-route suite) keeps working; ABSENT is reported as
-     * `device-unscoped` because that is the state of a server with no scoped feed
-     * at all, and it is also the answer the client treats as permissive — a
-     * default that had to be the other way would be a gate whose refusing arm
-     * fires on every stripped-down deployment.
+     * One of the installation's three providers (with `updateTarget` and
+     * `daemonConnected`), set by its live half (`startLiveInstallation`). A process
+     * without one, a hosted process above all, reports no `feedScoping` at all
+     * (POD-8091): the grade is a workspace's, and `/version` names none. A client
+     * reads an absent grade as `device-unscoped`, the permissive answer.
      */
     visibilityGrade?: () => string
     /**
@@ -506,7 +557,11 @@ export function registerVersionRoute(
      * server), whereas silence is not.
      */
     web?: () => ServedWebIdentity
-    /** Parent health gate + settings: is the local daemon connected? */
+    /**
+     * Parent health gate + settings: is the local daemon connected? The installation's;
+     * absent in a process without one, which then reports neither `daemonConnected`
+     * nor `components.daemon` (POD-8091).
+     */
     daemonConnected?: () => boolean
     /**
      * Where the web UI is served from, when it is not this server (PDM-26).
@@ -524,6 +579,14 @@ export function registerVersionRoute(
       | undefined
     /** The Sync child (POD-7767): absent when this process starts none. */
     sync?: () => SyncChildComponent | undefined
+    /** The machine child (POD-8168): absent when this process starts none. */
+    machine?: () => SyncChildComponent | undefined
+    /**
+     * The live fields of a self-hosted server whose live composition is its machine child's
+     * (POD-8168): the update target and the host machine's link, as the child's
+     * own `/version` answers them. None while it is not ready.
+     */
+    liveVersion?: () => Promise<RelayedLiveVersion | undefined>
   },
 ): void {
   /**
@@ -570,9 +633,10 @@ export function registerVersionRoute(
   }
 
   app.get('/version', async (c) => {
+    const relayed = deps.liveVersion ? await deps.liveVersion() : undefined
     let target: UpdateTarget | undefined
     try {
-      target = await deps.updateTarget?.()
+      target = deps.liveVersion ? relayed?.target : await deps.updateTarget?.()
     } catch {
       target = undefined
     }
@@ -589,21 +653,37 @@ export function registerVersionRoute(
       web = undefined
     }
     const sourceDigest = deps.sourceDigest?.()
+    const stableLink = await deps.stableLink?.()
     noteServed(
       deps.appVersion?.() ?? process.env.PODIUM_APP_VERSION ?? 'dev',
       sourceDigest,
       web,
       mobileWeb,
     )
-    const daemonConnected = deps.daemonConnected?.() === true
+    const daemonConnected = deps.liveVersion
+      ? relayed?.daemonConnected === true
+      : deps.daemonConnected
+        ? deps.daemonConnected() === true
+        : undefined
+    const feedScoping = deps.visibilityGrade?.()
     const backgroundWorker = deps.backgroundWorker?.()
     const sync = deps.sync?.()
+    const machine = deps.machine?.()
+    const health = await deps.runtimeHealth?.()
     const components = {
       // Named as the operator reads it: "background worker", with its state and restarts.
       ...(backgroundWorker ? { backgroundWorker } : {}),
       // The Sync child: its state, restarts and the `/feed` sockets relayed to it.
       ...(sync ? { sync } : {}),
-      daemon: { state: daemonConnected ? ('connected' as const) : ('disconnected' as const) },
+      // The machine child: its state, restarts and the live sockets relayed to it.
+      ...(machine ? { machine } : {}),
+      ...(daemonConnected === undefined
+        ? {}
+        : {
+            daemon: {
+              state: daemonConnected ? ('connected' as const) : ('disconnected' as const),
+            },
+          }),
     }
     return c.json({
       wireVersion: CLIENT_WIRE_VERSION,
@@ -618,21 +698,71 @@ export function registerVersionRoute(
       ...(sourceDigest ? { sourceDigest } : {}),
       ...(deps.installKind ? { installKind: deps.installKind() } : {}),
       instanceId: deps.instanceId,
-      ...(deps.workspaceId?.() ? { workspaceId: deps.workspaceId() } : {}),
+      ...(deps.processTotals
+        ? { process: { ...deps.processTotals(), ...(health ? { load: health.load } : {}) } }
+        : {}),
+      ...(health ? { runtime: health.runtime } : {}),
       ...(deps.installationId ? { installationId: deps.installationId } : {}),
       ...(deps.installationId && deps.installationPublicKey
         ? { installationPublicKey: deps.installationPublicKey }
         : {}),
       ...(deps.appUrl?.() ? { appUrl: deps.appUrl() } : {}),
-      ...(deps.stableLink?.() ? { stableLink: deps.stableLink() } : {}),
-      feedScoping: deps.visibilityGrade?.() ?? 'device-unscoped',
-      daemonConnected,
+      ...(stableLink ? { stableLink } : {}),
+      ...(feedScoping ? { feedScoping } : {}),
+      ...(daemonConnected === undefined ? {} : { daemonConnected }),
       components,
       ...(target ? { target } : {}),
       ...(mobileWeb?.present ? { mobileWeb } : {}),
       ...(web ? { web } : {}),
     })
   })
+}
+
+/**
+ * The roles of this process (POD-7332): the list named, else `PODIUM_SERVER_ROLES`, else the
+ * default. A test's {@link StartServerOptions.apiAndMachineInOneProcessForTests} adds `api` and
+ * `machine` to what else it names, past the parse that refuses the pair (POD-8168).
+ */
+function processRolesOf(opts: StartServerOptions): ReadonlySet<ServerProcessRole> {
+  if (!opts.apiAndMachineInOneProcessForTests) {
+    return resolveServerProcessRoles(opts.roles, process.env)
+  }
+  const others = opts.roles?.filter((role) => role.trim() !== 'api' && role.trim() !== 'machine')
+  const rest =
+    others === undefined
+      ? resolveServerProcessRoles(undefined, process.env)
+      : others.length > 0
+        ? resolveServerProcessRoles(others, process.env)
+        : new Set<ServerProcessRole>()
+  return new Set<ServerProcessRole>([...rest, 'api', 'machine'])
+}
+
+/** The live fields of `/version`, as a machine child answers them (POD-8168). */
+interface RelayedLiveVersion {
+  readonly target?: UpdateTarget
+  readonly daemonConnected?: boolean
+}
+
+/** Ask the machine child's own `/version` for its live fields; none while it is not ready. */
+async function relayedLiveVersion(
+  child: { status(): { ready: boolean }; fetch(path: string): Promise<Response> } | undefined,
+): Promise<RelayedLiveVersion | undefined> {
+  if (child === undefined || !child.status().ready) return undefined
+  try {
+    const answer = await child.fetch('/version')
+    if (!answer.ok) return undefined
+    const body = (await answer.json()) as Record<string, unknown>
+    return {
+      ...(body.target && typeof body.target === 'object'
+        ? { target: body.target as UpdateTarget }
+        : {}),
+      ...(typeof body.daemonConnected === 'boolean'
+        ? { daemonConnected: body.daemonConnected }
+        : {}),
+    }
+  } catch {
+    return undefined
+  }
 }
 
 function tlsFromEnv(
@@ -650,121 +780,41 @@ function tlsFromEnv(
   }
 }
 
-/** How often expired invitations and one-time codes are deleted. */
-const IDENTITY_SWEEP_INTERVAL_MS = 60 * 60 * 1000
+/**
+ * Start a server process: the roles it names (`api`, `machine`, `worker`), for every workspace of
+ * its database. No option names a workspace. A hosted process starts with none loaded: the edge
+ * binds each request and socket to its workspace, whose compositions load on demand and take
+ * their identity seam from `workspaces.identity(id)`. A self-hosted server holds its one
+ * workspace for its whole life through the same hosts, and builds that identity itself.
+ */
+export async function startServer(opts: StartServerOptions = {}): Promise<ServerHandle> {
+  const errors = serverErrors(
+    pluginServerErrorHook(opts.plugins),
+    serverErrorRole(opts.roles),
+    opts.mode,
+  )
+  const detach = errors.installProcessHandlers()
+  try {
+    const handle = await bootServer(opts, errors.report)
+    const close = handle.close.bind(handle)
+    handle.close = async () => {
+      try {
+        await close()
+      } finally {
+        detach()
+      }
+    }
+    return handle
+  } catch (error) {
+    errors.report('boot-failed', error)
+    detach()
+    throw error
+  }
+}
 
-export async function startServer(
-  opts: {
-    port?: number
-    host?: string
-    /**
-     * HOSTED OR SELF-HOSTED (server-mode.ts): the one place a composition root
-     * says which. Absent: self-hosted. Hosted has no machine of its own and
-     * turns off every shortcut that trusts this computer.
-     */
-    mode?: ServerMode
-    /** False when this server has no fleet machine of its own. Default: the local install. */
-    hostMachine?: false
-    /**
-     * The launcher's hand-off for `setup.activate` when no parent supervises this
-     * process (POD-7924): the `podium` an operator started after an install without
-     * a terminal. Used only when there is no coordinator restart.
-     */
-    handOffActivation?: () => Promise<'handed-off' | 'unavailable'>
-    role?: Partial<ServerRoleConfig>
-    /**
-     * THE PARTS THIS PROCESS RUNS (POD-7332; POD-6954 design 4.1): any of
-     * `api` (the HTTP app), `sync` (client sync sockets and daemon links) and
-     * `worker` (background jobs). Absent:
-     * PODIUM_SERVER_ROLES, else all of them, which is every self-hosted server.
-     * A role this process does not run opens none of its listeners or loops.
-     * `room` is reserved for POD-7313; migrating is `podium server migrate`.
-     */
-    roles?: readonly string[]
-    /** Build-time extensions (the cloud seam — plugins.ts). OSS ships none. */
-    plugins?: PodiumPlugin[]
-    /**
-     * THE WORKSPACE THIS PROCESS LOADS. Hosted: required; the store, the files
-     * and the identity open this id, and a request is bound to it at the edge
-     * (workspace-edge.ts). Self-hosted: a label a router in front of the
-     * server may route by (pairing commands carry it); the store holds
-     * `local`.
-     */
-    workspaceId?: string
-    /** Hosted: the loaded workspace's slug, which a request's selector may name. */
-    workspaceSlug?: string
-    /**
-     * THE IDENTITY SEAM (docs/design/people-and-sign-in.md, section 3). Absent,
-     * which is every self-hosted server: the server builds the identity core on
-     * its own database. Present: a hosted composition root hands the server the
-     * workspace half of a core it built on Postgres. A function, because the
-     * member rows port exists only after the server has opened its store.
-     */
-    identity?: IdentitySeam
-    /**
-     * Tests only: the ids of the members this server mints when it built its
-     * own identity core, so a fixture's members have ids a test can name.
-     */
-    newMemberIdForTests?: () => string
-    /** Keep `/` on the web shell while still serving Expo at `/mobile` (browser harness). */
-    redirectPhoneRootToMobile?: boolean
-    /**
-     * Exact number of right-appending reverse-proxy hops trusted for forwarding headers.
-     * Zero ignores them. A positive value requires the backend listener to be reachable only
-     * through that proxy chain; direct access would violate the operator-declared boundary.
-     */
-    trustedProxyHops?: number
-    /** Direct TLS material. Env alternatives are PODIUM_TLS_KEY_FILE/PODIUM_TLS_CERT_FILE. */
-    tls?: { key: string; cert: string }
-    /** Advertise the safe local all-in-one first-run default to loopback web clients. */
-    localSetupDefault?: boolean
-    /**
-     * Whether this process mirrors daemon transcripts into the lake (PDM-26).
-     *
-     * A composition root that knows its own storage story may state it directly;
-     * otherwise it is resolved from PODIUM_TRANSCRIPT_LAKE → config.transcriptLake
-     * → 'on', which is every install that exists today.
-     */
-    transcriptLake?: 'on' | 'off'
-    /** TEST ONLY: suppress the sync bootstrap thread in the unit-test runtime. */
-    skipSyncWorkerForTests?: unknown
-    /**
-     * Where this process's background jobs of lane `worker` run (POD-7291), when it holds the
-     * worker role. A process with no role list starts ONE background worker child (`child`);
-     * a worker-only process runs them inline; any other explicit role list runs none. Tests
-     * choose: `off` (the default under a test runner, so a unit test spawns no process),
-     * `inline`, `child`, or a child started by their own command.
-     */
-    backgroundWorker?:
-      | 'child'
-      | 'inline'
-      | 'off'
-      | {
-          /**
-           * How to start the child. Absent: the production command, as `child` starts it (a
-           * compiled root whose entry answers the child mode, `runBackgroundWorkerChildIfRequested`).
-           */
-          readonly command?: () => import('@podium/runtime/child-supervisor').ChildCommand
-          /** No heartbeat for this long restarts the child (`ChildSupervisor`'s default). */
-          readonly stallMs?: number
-          /**
-           * `in-worker`: the command's worker composes this server's identity seam
-           * (`startBackgroundWorker({ identity })`), so IT follows a separate identity database
-           * and runs lane `identity` (POD-7947); this process starts neither.
-           */
-          readonly identity?: 'in-worker'
-        }
-    /**
-     * The Sync child (POD-7767). A process with no role list starts ONE and relays `/feed` to
-     * it; any explicit role list starts none. There is no setting that turns it off: this is a
-     * test's choice only, `off` being the default under a test runner (the worker child's rule),
-     * `child` the production command, or a child started by the test's own command.
-     */
-    syncChild?:
-      | 'child'
-      | 'off'
-      | { readonly command: () => import('@podium/runtime/child-supervisor').ChildCommand }
-  } = {},
+async function bootServer(
+  opts: StartServerOptions,
+  reportError: ReportServerError,
 ): Promise<ServerHandle> {
   // The process age here is what came before the server's own boot: the CLI,
   // the reclaim of a predecessor and the module load (POD-7541).
@@ -775,7 +825,25 @@ export async function startServer(
   // WHICH PARTS THIS PROCESS RUNS (POD-7332), decided before anything opens:
   // an unknown role fails the boot here. Each listener, timer and loop below
   // asks `runs`, and names itself in `started` when it starts.
-  const roles = resolveServerProcessRoles(opts.roles, process.env)
+  // The test option never runs in a built binary: an installed server is one (POD-8168).
+  if (
+    opts.apiAndMachineInOneProcessForTests !== undefined &&
+    import.meta.url.includes('/$bunfs/')
+  ) {
+    throw new Error(
+      'apiAndMachineInOneProcessForTests is for tests only: a built server refuses it',
+    )
+  }
+  // NEVER `api` WITH `machine` (POD-8168): the parse refuses the pair; only a test's option
+  // (allowlisted files, `scripts/check-api-and-machine-tests.ts`) runs both here.
+  const roles = processRolesOf(opts)
+  // THE MACHINE CHILD (POD-8168): a self-hosted server's machine role, alone in its process.
+  const asMachineChild = opts.asMachineChild
+  if (asMachineChild && (roles.size !== 1 || !roles.has('machine'))) {
+    throw new Error("a machine child runs the role 'machine' alone")
+  }
+  // Statements outside every entry name the process's roles (POD-8545, query-tags.ts).
+  setProcessQueryRole(roles)
   // THE SYNC PROCESS IS NOT THIS ONE (POD-7766): `startServerProcess` hands a `sync` process
   // to `sync-process.ts` before anything here is built or loaded.
   if (isSyncProcess(roles)) {
@@ -783,6 +851,12 @@ export async function startServer(
       "a 'sync' process starts through startServerProcess (server-process.ts), not startServer",
     )
   }
+  // Every serving role knows the same plugin kinds before registration can schedule one.
+  // Load core definitions first so a plugin cannot shadow one, even in an api-only process.
+  const { jobKinds } = await import('./modules/jobs/kinds')
+  const { loadServerJobKinds } = await import('./modules/jobs/server-kinds')
+  if (opts.plugins?.some((plugin) => plugin.jobKinds)) await loadServerJobKinds()
+  const kinds = loadPluginJobKinds(opts.plugins, jobKinds)
   const runs = { api: roles.has('api'), machine: roles.has('machine'), worker: roles.has('worker') }
   // A process named by no role list runs everything, its background jobs in a child of its
   // own (POD-7291); a list names exactly what this process runs.
@@ -798,6 +872,8 @@ export async function startServer(
   if (rehearsal && (!['127.0.0.1', '::1'].includes(host) || process.env.PODIUM_CONNECT !== 'off')) {
     throw new Error('PODIUM_REHEARSAL requires loopback and PODIUM_CONNECT=off')
   }
+  // A deleted workspace's files must outlive every signed URL issued for them (POD-8495).
+  assertFileDelayCoversSignedUrls(process.env)
   const configuredProxyHops = resolveTrustedProxyHops(opts.trustedProxyHops, process.env, host)
   if (
     !Number.isSafeInteger(configuredProxyHops) ||
@@ -809,7 +885,6 @@ export async function startServer(
   const trustedProxyHops = configuredProxyHops
   const tls = opts.tls ?? tlsFromEnv(process.env)
   const appVersion = captureServerBuildVersion()
-  const appSourceDigest = serverBuildSourceDigest()
   const instanceId = resolveInstanceId()
   // THE DEPLOYMENT'S ANSWERS, resolved once at boot (PDM-26). Every one of these
   // is `env → config.json → default`; reading them here rather than at each use
@@ -819,12 +894,9 @@ export async function startServer(
   // Fails the boot rather than advertising a UI origin whose browser could never
   // hold this server's session cookie (PDM-26).
   assertAppUrlCompatible(config, process.env)
-  const feedPollingEnabled = resolveUpdateFeedPolling(config, process.env)
   // Where an agent reaches the `/mcp` route when the deployment names it (POD-7901); a malformed
   // value fails the boot here.
   const mcpUrlConfigured = configuredMcpUrl(process.env)
-  // Asked at each start, once the listener's port and public URL reader are composed below.
-  const ownMcpUrl = new LifecyclePort<{ url(): string | undefined }>('server MCP URL')
   const updateScope = resolveUpdateScope(config, process.env)
   const fleetOnly = updateScope === 'fleet-only'
   ensureInstanceStateIdentity({ instanceId })
@@ -839,34 +911,59 @@ export async function startServer(
   // reads the same file in its own process; all-in-one is handed it in memory.
   // WHAT THIS SERVER MAY DO, derived once from its mode (server-mode.ts). Every
   // host-only shortcut below asks this object, never the options it came from.
-  const capabilities = serverCapabilities({ mode: opts.mode, hostMachine: opts.hostMachine })
-  // The one workspace this process loads (POD-7309): `local` on self-hosted,
-  // the one the hosted root names otherwise. A request is bound to it at the
-  // edge, and a request that names another one is refused there.
-  const loadedWorkspaceId =
-    capabilities.mode === 'hosted' ? hostedWorkspaceId(opts.workspaceId) : SELF_HOSTED_WORKSPACE_ID
+  const capabilities = serverCapabilities({
+    mode: opts.mode,
+    hostMachine: opts.hostMachine,
+    noticeEmail: !!opts.mail,
+  })
+  // WORKSPACES LOADED ON DEMAND (POD-8102): a hosted process names no workspace at start; its
+  // data host loads one on its first request, its live host on its first admitted link. A
+  // self-hosted server holds its one workspace for its whole life, through the same hosts.
+  const hosted = capabilities.mode === 'hosted'
+  // Parse before opening resources: a malformed trust list must fail the start.
+  const routerAddresses = resolveRouterAddresses(process.env, opts.routerAddresses)
+  if (opts.holdForTests !== undefined && process.env.NODE_ENV !== 'test') {
+    throw new Error('holdForTests is for tests only: it is refused outside NODE_ENV=test')
+  }
+  if (opts.effectsRunnerOffForTests !== undefined && process.env.NODE_ENV !== 'test') {
+    throw new Error(
+      'effectsRunnerOffForTests is for tests only: it is refused outside NODE_ENV=test',
+    )
+  }
+  // A HOSTED PROCESS TAKES ITS IDENTITY FROM THE SEAM (POD-8454): without it, every workspace
+  // it loads would build the self-hosted identity core and mint its own sign-in secret.
+  assertHostedIdentitySeam({
+    hosted,
+    composes: roles.has('api') || roles.has('machine'),
+    seam: opts.workspaces !== undefined,
+    withoutSeamForTests: opts.identityWithoutSeamForTests,
+  })
+  // THE PERMANENT WORKSPACES: the self-hosted one, or a test's. A worker-only process holds
+  // none: the background worker builds no composition (design 2.6).
+  const permanentIds: readonly WorkspaceId[] =
+    roles.has('api') || roles.has('machine')
+      ? hosted
+        ? (opts.holdForTests ?? [])
+        : [SELF_HOSTED_WORKSPACE_ID]
+      : []
   const hostMachine: HostMachine = capabilities.hostMachine
     ? { id: asMachineId(readOrCreateLocalMachineId()) }
     : null
   const serverPlacement: ServerPlacement = hostMachine
     ? { kind: 'fleet', machineId: hostMachine.id }
     : { kind: 'external' }
+  // A machine child's request came through its parent, which judged where it came from.
   const isHostLocal = (request: Request): boolean =>
-    capabilities.sameMachineTrust && isHostLocalRequest(request)
-  const transferBootMode = serverTransferBootMode(stateDir())
+    capabilities.sameMachineTrust &&
+    (opts.asMachineChild ? readRelayFacts(request).sameMachine : isHostLocalRequest(request))
+  const transferBootMode = capabilities.serverTransfer
+    ? serverTransferBootMode(stateDir())
+    : undefined
   const recoveryOnly = transferBootMode === 'recovery-only'
-  if (!recoveryOnly) assertWritableServerBoot(stateDir())
-  let backgroundFilesPaused = false
-  // Declared before the pause that reads them; set when the worker starts.
-  let jobsStarting: Promise<void> | undefined
-  let backgroundWorkerChild: ChildSupervisor | undefined
-  const pauseBackgroundFiles = async () => {
-    backgroundFilesPaused = true
-    await jobsStarting
-    await backgroundWorkerChild?.close()
-  }
-  let resumeBackgroundFiles = () => {}
-  const portableStateFence = new PortableStateFence()
+  if (capabilities.serverTransfer && !recoveryOnly) assertWritableServerBoot(stateDir())
+  const portableStateFence = capabilities.serverTransfer
+    ? new PortableStateFence()
+    : UNFENCED_PORTABLE_STATE
   if (recoveryOnly) await portableStateFence.acquire()
   // WHERE USER FILES LIVE (POD-6963 design 2.8): the state directory or one
   // bucket, resolved once from PODIUM_FILE_STORAGE_* → config.fileStorage. A
@@ -887,106 +984,34 @@ export async function startServer(
   // background worker opens its own connections on the same location.
   const databaseLocation = storeLocation(process.env, config)
   const database = await StoreDatabase.open(databaseLocation, hostMachine, {
+    capabilities,
+    createVaultKey: !hosted,
     queryOnly: recoveryOnly,
-    bootWorkspace: loadedWorkspaceId,
+    // A hosted store opens with no boot workspace: its workspaces open on demand (POD-8089).
+    ...(hosted ? {} : { bootWorkspace: SELF_HOSTED_WORKSPACE_ID }),
     migrateAtBoot: storeMigratesAtBoot(),
     wakeUp: storeWakeUpOptions(),
     ...(storeIsSecondWriter(databaseLocation) ? { secondWriter: true } : {}),
+    // Hosted Postgres limits write duration and reserves a slot for a waiting workspace.
+    // Permanently held workspaces are exempt only from the read leases (POD-8093).
+    ...(hosted
+      ? {
+          hostedWrites: true,
+          workspaceReadLeases: { exempt: (id: string) => permanentIds.some((held) => held === id) },
+        }
+      : {}),
   })
-  const store = await database.workspace(loadedWorkspaceId)
-  // Artifacts stored before the blob store under names that are not key segments move to
-  // their encoded keys, once, before anything serves them (POD-7054).
-  if (!recoveryOnly && fileStorage.backend === 'local') {
-    await convertArtifactKeys({ stateDir: stateDir(), log, fence: portableStateFence })
-    // Composer uploads kept their records in meta.json files; those become rows (POD-7055).
-    await convertPendingUploadRecords({
-      stateDir: stateDir(),
-      records: store.pendingUploads,
-      log,
-      fence: portableStateFence,
-    })
-  }
-  const workspaceFiles = bindFileJobStorage(
-    database,
-    fileStorage.storage,
-    portableStateFence,
-  ).forWorkspace(loadedWorkspaceId)
-  // Legacy reads remain available while the background pass splits the lake.
-  // Mirror writes join the same per-file conversion before touching its parts.
-  const lakeConversionAbort = new AbortController()
-  const convertingLake = !recoveryOnly
-    ? new ConvertingLake({
-        stateDir: stateDir(),
-        rows: store.conversations.mirror,
-        blobs: workspaceFiles,
-        workspaceId: loadedWorkspaceId,
-        log,
-        fence: portableStateFence,
-        signal: lakeConversionAbort.signal,
-        // Parts on a bucket take no local disk, so there is nothing to preflight.
-        ...(fileStorage.backend === 'local' ? {} : { freeBytes: undefined }),
-      })
-    : undefined
-  let lakeConversionWork: Promise<unknown> | undefined
-  // The installation identity follows server authority across transfers.
-  const installation = await store.secrets.installationIdentity()
-  const installationPublicKey = installationPublicKeyWire(installation)
-  // In the store's server_secrets, read through its lifecycle port (POD-6994).
-  const updateSigningKey = await database.updateSigningKey({
-    allowCreate: !recoveryOnly && (await store.machines.listMachines()).length === 0,
+  database.wakeUps.start()
+  const processReadiness = createProcessReadiness({
+    storeOpen: () => database.isOpen,
+    // StoreDatabase.open returns only after the ledger check (PG) or migration (SQLite).
+    ledgerPassed: () => true,
+    wakeUpReady: () => database.wakeUps.ready(),
+    machineChildStarted: () => children.machineChildStarted(),
   })
-  const activeServerMove = (await store.operations.active()).find(
-    (row) => row.kind === 'server-move',
-  )?.operation
-  reconcileSafeServerTransferBoot(stateDir(), activeServerMove)
-  // THE IDENTITY OF THIS SERVER (POD-6746) opens once the registry exists,
-  // below. The registry holds two of its handles, a member's account
-  // credentials and the relocation codes, and reads them only when a request
-  // or a server move uses them, after the boot.
-  let openedIdentity: ServerIdentity | undefined
-  const serverIdentity = (): ServerIdentity => {
-    if (!openedIdentity) throw new Error('the server identity is read before it is open')
-    return openedIdentity
-  }
-  const credentials = memberCredentials(store.users, () => serverIdentity().workspace.core.accounts)
-  // Readiness gate: a bloated change log is fully pruned in
-  // bounded, yielding units before the server starts serving catch-up reads.
-  // The server does not listen meanwhile.
-  if (!recoveryOnly) {
-    const bootPrune = await prepareLedgerBoot({
-      repo: store.sync,
-      now: Date.now,
-      onPruneMetrics: (metrics) => {
-        perf.record('phase', 'changeLogPrune.boot.total', metrics.totalDurationMs, DEPLOYMENT)
-        perf.record(
-          'phase',
-          'changeLogPrune.boot.maxSlice',
-          metrics.maxUninterruptedSliceMs,
-          DEPLOYMENT,
-        )
-      },
-    })
-    if (bootPrune.metrics.exceededPlacementThreshold) {
-      log.warn(
-        'boot retention exceeded the placement threshold — candidate for background worker placement',
-        {
-          durationMs: bootPrune.metrics.totalDurationMs,
-        },
-      )
-    }
-  }
-  // The Settings toggle is the bottom layer; env and config.json sit above it.
-  // Read at boot because the lake's presence decides how the registry is built —
-  // flipping the toggle takes effect on the next start, which is what the
-  // settings copy says.
-  const lakeEnabled =
-    (opts.transcriptLake ??
-      resolveTranscriptLake(
-        (await store.settings.getSettings()).transcripts.mirror,
-        config,
-        process.env,
-      )) === 'on'
-  bindFileJobStorage(
+  // The process's half of the per-workspace file wiring: the background file jobs of this
+  // database are bound to this storage, and each workspace takes its handle in `composeData`.
+  const files = bindFileJobStorage(
     database,
     fileStorage.storage,
     portableStateFence,
@@ -998,804 +1023,25 @@ export async function startServer(
           process.env,
         )) === 'on',
   )
-
-  /**
-   * LATE-BOUND, because the two halves are constructed in this order and cannot
-   * be reordered: the updates service (inside the registry) owns the resolver,
-   * and the dev feed's address, fence, trust root and credential all come from
-   * the publisher wiring below, which needs the registry to exist first.
-   *
-   * A function rather than a value, so a Settings write to Public URL — or a
-   * remote machine joining the fleet — is followed without a restart, the same
-   * discipline every other read on this path uses.
-   */
-  let devChannelFeed: (() => ChannelFeed | undefined) | undefined
-  // ANNOTATED BECAUSE THE INITIALIZER REFERS TO ITSELF. `modelProbe` below closes
-  // over `registry`, so inferring the type means inferring it from an expression
-  // that already needs it. TypeScript tolerates that only while it can resolve
-  // `SessionRegistry` without walking back through this binding, and the router
-  // type graph has now grown past that point: `tsc` reports TS7022 here and
-  // TS7023/TS7006 downstream of it. Naming the type cuts the cycle at the site,
-  // which is why it does not come back the next time a procedure is added.
-  //
-  // NOTE FOR ANYONE WHO CANNOT REPRODUCE IT: the repo's `typecheck` task runs
-  // `tsgo`, which does not report this family; `tsc --noEmit` in apps/server
-  // does. That difference is why the same tree was honestly reported as both
-  // clean and broken by different readers (POD-1858, POD-1862).
-  const registry: SessionRegistry = await SessionRegistry.create(store, undefined, {
-    serverPlacement,
-    capabilities,
-    instanceId,
-    memberCredentials: credentials,
-    clientRelocationCodes: () => serverIdentity().workspace.core.codes,
-    afterServerMoveJournalCommitted: serverMoveCommitEvidenceHook(),
-    devChannelFeed: () => devChannelFeed?.(),
-    recoveryOnly,
-    rehearseBoot: rehearsal,
-    // The registry's sweeps and recovery passes are the worker's (POD-7332).
-    backgroundWork: runs.worker,
-    // The server's baked product label is the Phase 1 target identity. The richer
-    // release-manifest descriptor remains an optional /version publication seam.
-    targetVersion: () => appVersion,
-    // THE `/mcp` URL OF EVERY PROCESS (POD-7901): a start resolved in a process that does not
-    // serve the API mounts the route too.
-    serverMcpUrl: () => ownMcpUrl.read().url(),
-    // Absent under `transcriptLake: 'off'` (PDM-26), which is the no-op shape
-    // TranscriptLake already supports — the mirror and the indexer are simply
-    // never constructed. Spread rather than `undefined` so its absence keeps
-    // meaning exactly what it means for every test that omits it today.
-    // The lake keeps its parts in this workspace's files (transcript-mirror
-    // spec §2.1, POD-6963 design 2.3): `<state>/transcripts` on local disk, the
-    // workspace's prefix on a bucket.
-    ...(lakeEnabled
-      ? {
-          transcriptLake: {
-            blobs: workspaceFiles,
-            workspaceId: loadedWorkspaceId,
-            lake: convertingLake,
-          },
-        }
-      : {}),
-    files: workspaceFiles,
-    portableStateFence,
-    backgroundFileWork: {
-      pause: () => pauseBackgroundFiles(),
-      resume: () => resumeBackgroundFiles(),
-    },
-    // Inbound daemon pairing is a HUB capability, injected here (the composition
-    // root) so core (relay/machines) never imports hub/pairing — see roles.ts.
-    // Node role = no manager = `pair` handshakes rejected, minting throws; the
-    // local daemon's `hello` path is untouched.
-    ...(role.hub
-      ? { pairing: new PairingManager({ installationId: installation.installationId }) }
-      : {}),
-    // The fleet's hub-only writes on `sync.submit` follow the role too (POD-6417).
-    servesHub: role.hub,
-    installationId: installation.installationId,
-    updatePubkey: () => updateSigningKey.publicKey,
-    // Under `updateScope: 'fleet-only'` this server's binary belongs to the
-    // deployment, so the wave planner drops the coordinator row instead of
-    // holding it for a step nothing will ever take (PDM-26).
-    ...(fleetOnly ? { coordinatorExcluded: () => true } : {}),
-    updateKeyRotations: () => updateSigningKey.rotations,
-    // Live model enumeration is only wired in the real process; tests get the empty
-    // default and nothing is ever asked of a daemon.
-    // TODO(#251-followup): fold the remaining settings-coupled env reads
-    // (PODIUM_WEB_DIR/PODIUM_MOBILE_WEB_DIR bundle-path fallbacks below,
-    // PODIUM_HOST/PODIUM_PASSWORD, PODIUM_LOOP_PROFILE, PODIUM_CLOUD_*) into the
-    // server-side layer of the @podium/runtime/config resolver. The model probe's
-    // own env+settings dual-source is gone: it reads the DAEMON host's env now.
-    //
-    // WHERE THE PROBE RUNS IS WHICH MACHINE IT DESCRIBES (POD-1466).
-    //
-    // The probe only ever sees the agent CLIs installed on the host executing it,
-    // so EVERY machineId — including this host's — is answered by that machine's
-    // own daemon (`modelProbeRequest`, settled by the request correlator; `{}` on
-    // timeout, which the catalog reads as "keep the last-good snapshot"). The
-    // server used to shell out locally for every machineId, which served its own
-    // models as if they were the remote machine's.
-    //
-    // Uniform rather than "local host in-process, remote via daemon": the host's
-    // daemon is the same box, so the local branch would have bought nothing but a
-    // second code path — and it is what kept apps/server importing @podium/harness
-    // to drive agent CLIs, which the dependency boundary forbids for good reason.
-    // The one behaviour it carried is noted at the daemon handler: the claude list
-    // now resolves auth from the DAEMON host (its ANTHROPIC_API_KEY, else its
-    // Claude Code login) rather than the server's `apiKeys.anthropic` secret —
-    // which is also the auth the agents on that machine actually run under.
-    modelProbe: async (machineId) => await registry.modules.rpc.modelProbe(machineId),
-  })
-  // THE FEED IDENTITY, MINTED BY A WRITING PROCESS BEFORE ANY SYNC PROCESS READS IT (POD-7769).
-  // A Sync process only reads it, and no socket of this process admits saved data any more, so
-  // a first `/feed` on a fresh database would otherwise wait for a first HTTP read to mint it.
-  if (runs.api && !recoveryOnly && !rehearsal) await registry.syncDelta.serving.identity()
-  // THE IDENTITY OF THIS SERVER (POD-6746): one workspace-bound core, built on
-  // this store or handed in through the seam. Everything below that signs
-  // someone in or asks who a request is goes through it.
-  //
-  // OPENED AFTER THE REGISTRY, BEFORE THE SERVER SERVES (POD-6939). Opening it
-  // writes member rows: the hosted boot catch-up applies the memberships that
-  // changed while the server was down, the seam's own membership operations
-  // apply theirs, and a self-hosted upgrade adopts its member. A member write is
-  // a change-log commit, and the registry is what wires it (POD-6920); before
-  // it, the store captures the write with nothing to drain it and refuses it.
-  const identity = await openServerIdentity(store, {
-    ...(capabilities.mode === 'hosted' ? { workspaceId: loadedWorkspaceId } : {}),
-    seam: opts.identity,
-    readOnly: recoveryOnly,
-    newMemberId: opts.newMemberIdForTests,
-  })
-  openedIdentity = identity
-  // A SEPARATE IDENTITY DATABASE'S CHANGES (POD-7947, section 11.3): its notices become jobs of
-  // lane `identity`, run in the background worker the hosted root hands the same seam
-  // (`backgroundWorker.identity`). A serving process given a seam that announces changes without
-  // that fails its boot here (POD-7954); a worker-only process runs the lane itself.
-  let identityFollowing: IdentityFollowing | undefined
-  const identityInWorker =
-    typeof opts.backgroundWorker === 'object' && opts.backgroundWorker.identity === 'in-worker'
-  if (!identity.local && !recoveryOnly && !rehearsal && runs.worker && !identityInWorker) {
-    const { startIdentityFollowing } = await import('./identity/identity-changes')
-    identityFollowing = await startIdentityFollowing({
-      database,
-      identity: identity.workspace,
-      store,
-      placement: runs.api || runs.machine ? 'inline' : 'worker',
-    })
-    if (identityFollowing) started.add('worker.identityChanges')
-    else if (identity.workspace.membershipStorage === 'separate') {
-      log.warn(
-        'the identity seam announces no changes: member rows follow only the changes made ' +
-          'through this server and those found at its start (changeNotices, section 11.3)',
-      )
-    }
-  }
-  // LEGACY(remove-after: 2027-06): bootstrap and sweep pre-upgrade device sign-ins.
-  // The sign-in carry-over (POD-6751) is built below, once the request
-  // resolver exists; the same hourly timer sweeps its leftovers.
-  let signInCarryOver: SignInCarryOver | undefined
-  let stopIdentitySweep = (): void => {}
-  if (!recoveryOnly && !rehearsal && runs.worker) {
-    started.add('worker.signInCarryOverSweep')
-    const signInCarryOverSweep = setInterval(() => {
-      void signInCarryOver
-        ?.sweep()
-        .catch((err) => log.warn('sign-in carry-over sweep failed; the next hour retries', { err }))
-    }, IDENTITY_SWEEP_INTERVAL_MS)
-    signInCarryOverSweep.unref?.()
-    stopIdentitySweep = () => clearInterval(signInCarryOverSweep)
-  }
-  // IS SIGN-IN REQUIRED: one answer, the package's (section 5.5), read by the
-  // status route, pairing, the tRPC `auth.*` procedures and the exposure
-  // warning. It is not a gate: a request is admitted by `memberOfRequest` alone.
-  const credentialsRequired = (): Promise<boolean> => identity.workspace.signInRequired()
-  // WHY sign-in is mandatory, for Access to explain. Reporting only: the answer
-  // is the package's. A hosted workspace always requires it; a second active
-  // member ends open mode whatever `authOpenMode` says (POD-6285).
-  const loginPolicy = async (): Promise<
-    import('./modules/instance/service').InstanceLoginPolicy
-  > => {
-    const loginRequired = await credentialsRequired()
-    const loginRequiredReason =
-      capabilities.mode === 'hosted'
-        ? 'hosted'
-        : loginRequired && (await store.users.hasSeveralActiveMembers())
-          ? 'several-members'
-          : null
-    return { loginRequired, loginRequiredReason }
-  }
-  const adoptionStarted = performance.now()
-  const bootTargetPromotion = readNewestTargetPromotionMetadata(stateDir())
-  const setupStarted = performance.now()
-  if (!recoveryOnly) {
-    const supervisorSetup = hostMachine ? loadSupervisorState(stateDir()) : undefined
-    const setupRequest = supervisorSetup?.setupEnrollment
-    if (hostMachine && setupRequest && !supervisorSetup?.enrolledPublicKey) {
-      const stagedHash = readLegacyInstancePasswordHash()
-      const passwordHash =
-        stagedHash ??
-        (process.env.PODIUM_PASSWORD ? await hashPassword(process.env.PODIUM_PASSWORD) : undefined)
-      const receipt =
-        (await completePreauthorizedSetup(
-          store,
-          credentials,
-          installation.installationId,
-          setupRequest,
-          passwordHash,
-        )) ??
-        // A host upgraded from 0.1.0 staged this request to re-key its legacy row (POD-5931).
-        (await adoptLegacyHostMachine(store, installation.installationId, setupRequest))
-      if (receipt) {
-        // Credential activation and enrollment committed together. Files and parent RPC happen afterwards.
-        // The actor has a password now: the staged one, or an earlier one that wins.
-        // Either way the staged file has nothing left to give.
-        if (stagedHash && receipt.actor && (await credentials.hasPassword(receipt.actor)))
-          deleteLegacyInstancePasswordFile()
-        try {
-          if (!rehearsal)
-            await requestParentEnrollment({
-              action: 'confirm',
-              agentExecution: receipt.agentExecution,
-              setupRequestId: receipt.requestId,
-              publicKey: receipt.publicKey,
-              installationId: receipt.installationId,
-            })
-        } catch (error) {
-          log.warn('setup enrollment committed; parent confirmation will retry', { err: error })
-        }
-      }
-    } else if (!setupRequest) {
-      // Existing installations may still have a staged login password. This never creates a machine.
-      const adopted = await adoptStagedFirstAdminPassword({ users: store.users, credentials })
-      if (adopted.outcome === 'adopted' && adopted.userId)
-        await registry.modules.machines.grantHostMachineIfUnowned(adopted.userId)
-      const applied = await applyEnvFirstAdminPassword({ users: store.users, credentials })
-      if (applied.applied && applied.userId)
-        await registry.modules.machines.grantHostMachineIfUnowned(applied.userId)
-    }
-  }
-  bootStage('setup enrollment', setupStarted)
-  // RETIRED at POD-309: the node⇄hub dialer (`UpstreamSync`) and the issue write
-  // forwarder (`UpstreamForwarder`) were constructed here when config.json carried an
-  // `upstream` block. Federation is deferred, not cancelled (, ADR 5 D1);
-  // what survives it is the SEAM — authority/feed identity, outbox attribution,
-  // the reserved node-peer caps, and kernel ports with no transport baked in —
-  // none of which is wired from this composition root.
-  //
-  // Anything an operator had QUEUED in `upstream_outbox` when this build lands is
-  // parked, not discarded: `reportParkedUpstreamMutations` is the operator-visible
-  // half of that (ADR 5 D8: "silent discard of poison/pending work is forbidden").
-  if (!recoveryOnly) await reportParkedUpstreamMutations(store.sync, store.events)
-  // Telemetry. The server is the sole emitter (D10). Usage is on
-  // unless turned off, crash is off unless turned on (POD-5922). Wiring is
-  // unconditional and consent is read fresh per record/flush (D4/D9), so a tier
-  // that is off collects NOTHING, and a change takes effect without a restart.
-  // The install id is minted here, once, when a tier is on by default (never on
-  // a query-only recovery boot); a failure must never stop the server booting.
-  if (!recoveryOnly) await store.settings.ensureTelemetryIdentity().catch(() => false)
-  let telemetryMachineCount = (await registry.modules.machines.listMachines()).length
-  const refreshTelemetryMachineCount = (): void => {
-    void registry.modules.machines
-      .listMachines()
-      .then((rows) => {
-        telemetryMachineCount = rows.length
-      })
-      .catch(() => {})
-  }
-  registry.modules.bus.on('machine.metadataChanged', refreshTelemetryMachineCount)
-  const telemetry = wireTelemetry({
-    bus: registry.modules.bus,
-    machineCount: () => telemetryMachineCount,
-    // Labs flags let reports from Podium's own development and test installs
-    // (Podium development on) be told apart from everyone else's.
-    labs: () =>
-      getFeatureStates(store.settings.committedSettings())
-        .flags.filter((flag) => flag.enabled)
-        .map((flag) => flag.id),
-    loadConfig: () => store.settings.telemetryConfig(),
-  })
-  const repos = new RepoRegistry(registry, store)
-  // Automatic connect-scan orchestration RETIRED from the bus path [POD-925]:
-  // Housekeeping schedules connect scans; deep scans stay interactive via API.
-  // Messaging-app bridge: two-way Telegram chat with the
-
-  // until a bot token + chat id are set; the local refresh re-arms it live.
-  // The worker alone polls Telegram. The existing dispatch service temporarily needs
-  // local machine links; its per-chat job reaches it here (POD-7296).
-  const newMessaging = (
-    deps: ConstructorParameters<typeof MessagingService>[0],
-  ): MessagingService | undefined => (runs.machine ? new MessagingService(deps) : undefined)
-  const messaging = newMessaging({
-    bus: registry.modules.bus,
-    localRefresh: localRefreshOf(store),
-    // Outbound routing is derived from the authenticated binding table, never
-    // from one ambient operator/global chat id. Zero or ambiguous routes fail closed.
-    routing: {
-      chatIdForUser: async (userId) => {
-        const routes = await store.telegramBindings.listForUser(userId)
-        return routes.length === 1 ? routes[0]?.chatId : undefined
-      },
-      // POD-419: the bot token is server-only material; the chat id stays routing.
-    },
-    telegramBotToken: async () => await store.secrets.getOrEmpty('notifications.telegramBotToken'),
-    issues: registry.modules.issues.reports,
-    // The binding table, read live per message: an inbound chat resolves to the
-    // user that bound it, or to nobody and is refused (ADR 3 Amendment 1 D22).
-    telegramBindings: store.telegramBindings,
-    // Direct session attachment (POD-6212): the bound user's own sessions, through
-    // the session command plane under that user's principal.
-    directSessions: directSessionPort(registry.modules, store),
-    sessionAttachments: store.messagingSessionAttachments,
-  })
-  registry.modules.messaging = messaging
-  if (messaging && !recoveryOnly && !rehearsal) {
-    await messaging.configure()
-    started.add('machine.messaging')
-  }
-  const cloud = createCloudRuntimeProviderFromEnv()
-  const devArtifactToken = readOrCreateDevArtifactToken()
   let boundPort = opts.port ?? 0
-  // BUILD IDENTITY and PUBLISHER CAPABILITY are different facts. A development
-  // server normally runs from the installed bundle (therefore uses installed
-  // swap/rollback/handover) while PODIUM_DEV_SOURCE_ROOT gives it the checkout
-  // from which it may mint the next bundle. Production services omit the opt-in.
-  const developmentRuntime = resolveDevelopmentRuntime({
-    // Must remain this literal read: build-bun replaces it with the packaged version.
-    packagedVersion: process.env.PODIUM_APP_VERSION,
-    sourceRunRoot: DEVELOPMENT_SOURCE_ROOT,
-  })
-  const developmentSourceRoot = developmentRuntime.publisherSourceRoot
-  /**
-   * The version the parent installed for THIS operation, which is the version
-   * the handover's health gate must see the successor serving. Written by the
-   * update ask, read by the restart ask — the producer finding 15 said the
-   * parameter did not have.
-   */
-  let pendingCoordinatorVersion: string | undefined
-  /**
-   * BY CONSTRUCTION, NOT BY PROBE (PDM-26). `canRestartServer` is derived from
-   * `requestCoordinatorRestart` being present (operation.ts), and under
-   * `fleet-only` the deployment replaces this binary itself — so the honest way
-   * to say "there is no server step here" is to not have one, rather than to
-   * rely on a container happening to have no parent supervisor.
-   */
-  const requestCoordinatorRestart =
-    !hostMachine || fleetOnly
-      ? undefined
-      : developmentRuntime.runningFromSource
-        ? createSourceRedeployRequest({ instanceId })
-        : createInstalledCoordinatorRestart({
-            instanceId,
-            port: () => boundPort,
-            pendingVersion: () => pendingCoordinatorVersion,
-          })
-  const prepareCoordinatorUpdate =
-    !hostMachine || fleetOnly || developmentRuntime.runningFromSource
-      ? undefined
-      : createInstalledCoordinatorUpdate({
-          pinnedPubkey: updateSigningKey.publicKey,
-          onInstalled: (version) => {
-            pendingCoordinatorVersion = version
-          },
-        })
-  const devPublisher = await wireDevBundlePublisher({
-    sourceRoot: rehearsal || !capabilities.devUpdateFeed ? undefined : developmentSourceRoot,
-    instanceId,
-    artifactOrigin:
-      !rehearsal && capabilities.devUpdateFeed && developmentSourceRoot
-        ? resolveDevArtifactOrigin(config)
-        : undefined,
-    localArtifactOrigin: () => `http://127.0.0.1:${boundPort}`,
-    hasRemoteUpdateConsumers: async () =>
-      (await store.machines.listMachines()).some(
-        (machine) => !machine.revokedAt && isRemoteUpdateConsumer(machine, hostMachine?.id),
-      ),
-    // FLEET-SCOPED darwin production: this host mints a Mac
-    // bundle when a Mac has enrolled, and not otherwise. Read at build time, from the
-    // inventories the daemons themselves reported.
-    fleetPlatforms: async () =>
-      fleetHeadlessPlatforms(
-        (await store.machines.listMachines()).filter((machine) => !machine.revokedAt),
-      ),
-    // A proposal answers what THIS running server would change by building HEAD.
-    // Fleet skew belongs to rollout; it must never move the build's changelog baseline.
-    proposalRunningVersion: appVersion,
-    ...(appSourceDigest ? { proposalRunningSha: appSourceDigest } : {}),
-    artifactToken: devArtifactToken,
-    setTarget: async (target) => await registry.modules.updates.setTargetFromProducer(target),
-    setTargetUnavailable: async (reason) =>
-      await registry.modules.updates.setTargetUnavailable('dev', reason),
-    // The publish handoff (spec §6 step 4). Publisher and updater share this
-    // process on a source host, so "go and pull what I just wrote" is a call.
-    refreshDevTarget: async () => await registry.modules.updates.refreshTarget('dev'),
-    signingKey: updateSigningKey.privateKey,
-    locks: registry.modules.locks,
-  })
-  // COMPOSITION-OWNED, because only this root knows both halves: the resolver
-  // lives in the updates service and the dev feed's address, fence, trust root
-  // and credential all come from the publisher wiring. Installed servers with
-  // no publisher return nothing here and simply have no dev feed to pull.
-  devChannelFeed = devPublisher.channelFeed
-
-  /** One real host participant when an installed parent can apply its grants. */
-  const localUpdateParticipant =
-    hostMachine &&
-    process.env.PODIUM_MACHINE_UPDATE_OWNER !== 'supervisor' &&
-    !recoveryOnly &&
-    !rehearsal &&
-    process.env.PODIUM_E2E_DISABLE_LOCAL_UPDATE_PARTICIPANT !== '1' &&
-    !developmentRuntime.runningFromSource &&
-    prepareCoordinatorUpdate &&
-    requestCoordinatorRestart
-      ? startLocalUpdateParticipant({
-          machineId: hostMachine.id,
-          appVersion,
-          runtimeDir: join(stateDir(), 'runtime'),
-          pinnedPubkey: updateSigningKey.publicKey,
-          machines: registry.modules.machines,
-          /**
-           * THE SAME SEAM THE DAEMON PATH USES (POD-2741).
-           *
-           * `onUpdateStatus` in relay.ts calls the service and then the fleet
-           * bridge, because the same frame is the running operation's progress
-           * event. Handing this participant the bare service left the second
-           * half undone for the one machine that reports without a socket: the
-           * coordinator refused a target in 264 ms, the service recorded
-           * `rejected`, and the operation's place sat at `granted` for the full
-           * 150 s a caller was willing to wait — because nothing told it to
-           * look. It settled only when some unrelated daemon reconnect happened
-           * to fire the bridge, which is why the gate row flipped run to run.
-           */
-          updates: {
-            onStatus: async (machineId, status) => {
-              await registry.modules.updates.onStatus(machineId, status)
-              const fleetChanged: Promise<void> | undefined =
-                registry.modules.updateFleetBridge?.onFleetChanged()
-              await fleetChanged
-            },
-          },
-          connected: (machineId) => registry.modules.bus.emit('machine.connected', { machineId }),
-        })
-      : undefined
-  /**
-   * SAY WHEN THIS MACHINE IS ABOUT TO VANISH FROM ITS OWN FLEET (POD-2721).
-   *
-   * Declining the participant is not only "no updates here". The participant is
-   * also what reports this machine's build and what makes it count as `online`,
-   * so a coordinator that skips it keeps whatever version it last managed to
-   * report and shows `online: false` for the rest of its uptime — which is
-   * exactly how the incident looked from the fleet table, and which took a
-   * process listing and a pidfile to explain.
-   *
-   * A packaged coordinator declining is the surprising case and the one worth a
-   * warning; a source checkout, and the two deployments that have DECLARED they
-   * own this binary (`updateScope: 'fleet-only'`, or a supervising daemon that
-   * applies our grants), are documented shapes and stay quiet. Which reason gets
-   * named is `updateParticipantSkip`, tested there.
-   */
-  if (hostMachine && localUpdateParticipant === undefined) {
-    const { why, level } = updateParticipantSkip({
-      fleetOnly,
-      supervisorOwnsUpdates: process.env.PODIUM_MACHINE_UPDATE_OWNER === 'supervisor',
-      runningFromSource: developmentRuntime.runningFromSource,
-      recoveryOnly,
-      participantDisabledForRun: process.env.PODIUM_E2E_DISABLE_LOCAL_UPDATE_PARTICIPANT === '1',
-    })
-    log[level](updateParticipantSkipNote(why))
-  }
-
-  /**
-   * ADOPT WHATEVER THE PREVIOUS PROCESS WAS DOING (POD-2097/POD-2098, spec §3.4).
-   *
-   * The process that runs an update is the process an update replaces, so a
-   * successor booting with an operation still open is the NORMAL path, not the
-   * exceptional one. Each live operation is handed to its kind to be re-derived
-   * from OBSERVABLE FACTS — never from what the dead process believed:
-   *
-   *  - `appVersion` is this binary's own identity. It is the whole answer to
-   *    "did the server reach the target?", and getting it wrong in the other
-   *    direction is today's silent bug: a rollback re-offers the same update
-   *    instead of saying the swap failed.
-   *  - `servedWebDigest` is the WEBSITE's — both dists, via the same reader the
-   *    request path uses (POD-1980), so a phone export left behind is not read
-   *    as a finished web step.
-   *  - `machineDirectory` is the daemons' handshakes, which is the fact that
-   *    outlives the coordinator; in-memory convergence state does not.
-   *
-   * IT RUNS HERE, not with the other module bootstrapping above, because the
-   * update kind's runners need the publisher, the redeploy request and the
-   * served stamps — none of which exist before this line — and it must still
-   * precede `serveNative` below, so no client can observe a stale operation this
-   * boot was going to correct.
-   */
-  const updateOperationBoot = async () =>
-    updateOperationContext({
-      updates: registry.modules.updates,
-      operations: registry.modules.operations,
-      // The host's own channel, resolved per boot (POD-2189) — see
-      // `UpdatesService.operationChannel`. This root is the ADOPTION path, so a
-      // literal here also decided which channel a resumed operation was read
-      // back against.
-      channel: await registry.modules.updates.operationChannel(serverPlacement),
-      appVersion: () => appVersion,
-      sourceDigest: serverBuildSourceDigest,
-      serverInstallKind: developmentRuntime.runningFromSource ? 'source' : 'installed',
-      serverPlacement,
-      ...(desktopSupervised ? { desktopSupervised: true } : {}),
-      preflightDatabaseBackup: async () => registry.sessionStore.preflightUpdateBackup(),
-      seedDatabaseBackup: async (target) => {
-        await registry.sessionStore.seedUpdateBackup(target)
-      },
-      discardDatabaseBackupSeed: () => registry.sessionStore.discardUpdateBackupSeed(),
-      latestDatabaseSnapshot: () => registry.sessionStore.latestDatabaseSnapshot(),
-      ...(prepareCoordinatorUpdate ? { prepareCoordinatorUpdate } : {}),
-      legacyTransferActive: () => legacyTransferInProgress(stateDir()),
-      ...(requestCoordinatorRestart ? { requestCoordinatorRestart } : {}),
-      ...(devPublisher.requestWebRebuild
-        ? { requestWebRebuild: devPublisher.requestWebRebuild }
-        : {}),
-      servedWebDigest: () => servedWebSourceDigest(desktopWebDir()),
-      servedMobileWeb: () => servedWebIdentity(phoneWebDir()),
-    })
-  //
-  // AND IT CANNOT STOP THIS BOOT (POD-2147). Every fact the reality lookup
-  // gathers below can throw — a machine row with a shape this binary does not
-  // expect, a version string it cannot parse, a store read that fails — and
-  // this is awaited before `serveNative`. `adoptOnBoot` contains all of it and
-  // resolves regardless, abandoning the operations it cannot resume, so the
-  // bare await here is safe by the engine's own contract rather than by a catch
-  // at this call site. The server that cannot boot is the one that has to apply
-  // the update that fixes it.
-  // Preserve the parent supervisor's rollback/refusal context for update adoption.
-  const parentReport = readParentOutcome()?.why
-  const durableUsers = registry.sessionStore.users
-  const serverMoveCrash = serverMoveFaultHook()
-  if (!recoveryOnly)
-    await registry.modules.operations.engine.adoptOnBoot(
-      async (row) => {
-        if (row.kind === 'server-move') {
-          const details = row.operation?.details
-          const targetMachineId =
-            details && typeof details === 'object' && typeof details.targetMachineId === 'string'
-              ? details.targetMachineId
-              : undefined
-          return {
-            promoted: bootTargetPromotion?.state === 'promoted' ? bootTargetPromotion : null,
-            promoting: bootTargetPromotion?.state === 'promoting' ? bootTargetPromotion : null,
-            journal: registry.modules.serverTransfer.status(),
-            machineId: hostMachine?.id,
-            targetOnline:
-              targetMachineId !== undefined &&
-              registry.modules.machines.hasDaemon(asMachineId(targetMachineId)),
-            now: Date.now(),
-          }
-        }
-        return {
-          appVersion,
-          servedWebDigest: websiteDigestReader(
-            () => servedWebSourceDigest(desktopWebDir()),
-            () => servedWebIdentity(phoneWebDir()),
-          )?.(),
-          machineDirectory: await registry.modules.updates.fleet(),
-          ...(parentReport ? { parentReport } : {}),
-          now: Date.now(),
-        } satisfies UpdateReality
-      },
-
-      (row) => {
-        if (row.kind !== 'server-move') return updateOperationBoot()
-        const details = row.operation?.details
-        if (!details || typeof details !== 'object') return undefined
-        const targetMachineId = details.targetMachineId
-        const publicUrl = details.publicUrl
-        const bindHost = details.bindHost
-        const port = details.port
-        const transferId = details.transferId
-        const authorizedBy = details.authorizedBy
-        if (
-          typeof targetMachineId !== 'string' ||
-          typeof publicUrl !== 'string' ||
-          (bindHost !== '127.0.0.1' && bindHost !== '0.0.0.0') ||
-          typeof port !== 'number' ||
-          typeof transferId !== 'string' ||
-          typeof authorizedBy !== 'string'
-        )
-          return undefined
-        return {
-          service: registry.modules.serverTransfer,
-          engine: registry.modules.operations.engine,
-          input: {
-            targetMachineId: asMachineId(targetMachineId),
-            publicUrl,
-            bindHost,
-            port,
-            confirmation: 'TRANSFER SERVER' as const,
-          },
-          authorization: serverMoveAuthorization({
-            workspaceId: store.workspaceId,
-            authorizedBy,
-            targetMachineId,
-            machines: registry.modules.machines,
-            roleOf: (userId) => durableUsers.roleOf(userId),
-          }),
-          authorizedBy,
-          transferId,
-          sourceMachineId: registry.modules.serverTransfer.sourceMachineId(),
-          publicUrl,
-          bindHost,
-          port,
-          ...(serverMoveCrash ? { crash: serverMoveCrash } : {}),
-        }
-      },
-      { resume: !rehearsal },
-    )
-  if (!recoveryOnly && parentReport) clearParentOutcome()
-  // THE UPDATE EFFECT'S PORTS (POD-6358). An update request is an effect record
-  // the Operations engine runs; a record from any client runs with the same
-  // process ports a request carries on its tRPC context (below). Bound after
-  // adoption, so a record that waited through a restart starts on the server
-  // that will serve it; until now it stays pending.
-  if (!recoveryOnly)
-    registry.modules.updateEffects?.bindPorts({
-      updates: registry.modules.updates,
-      operations: registry.modules.operations,
-      store: registry.sessionStore,
-      serverPlacement,
-      serverInstallKind: developmentRuntime.runningFromSource ? 'source' : 'installed',
-      ...(desktopSupervised ? { desktopSupervised: true } : {}),
-      ...(prepareCoordinatorUpdate ? { prepareCoordinatorUpdate } : {}),
-      ...(requestCoordinatorRestart ? { requestCoordinatorRestart } : {}),
-      ...(devPublisher.requestWebRebuild
-        ? { requestWebRebuild: devPublisher.requestWebRebuild }
-        : {}),
-      servedWebDigest: () => servedWebSourceDigest(desktopWebDir()),
-      servedMobileWeb: () => servedWebIdentity(phoneWebDir()),
-    })
-
-  bootStage('machines updates adoption', adoptionStarted)
-  const deferredSourceJournal = registry.modules.serverTransfer.status()
-  const deferredSourceMove =
-    deferredSourceJournal &&
-    ['preparing', 'staged', 'validated', 'fence-pending'].includes(deferredSourceJournal.state) &&
-    deferredSourceJournal.record.sourceMachineId === hostMachine?.id &&
-    registry.modules.operations.engine.isAdoptionDeferred(deferredSourceJournal.record.operationId)
-      ? {
-          operationId: deferredSourceJournal.record.operationId,
-          transferId: deferredSourceJournal.record.transferId,
-          targetMachineId: deferredSourceJournal.record.targetMachineId,
-        }
-      : undefined
-
-  const deferredPromotion =
-    bootTargetPromotion?.state === 'promoting' &&
-    registry.modules.operations.engine.isAdoptionDeferred(bootTargetPromotion.operationId)
-      ? bootTargetPromotion
-      : undefined
-  let serverMoveDataPlaneDeferred = deferredPromotion !== undefined
+  // Whether a server move holds this process's data plane back: set at update adoption
+  // (`startLiveInstallation`), cleared when the promotion it waits for is proved.
+  const dataPlane = { deferred: false }
   // Keeps Connect's record of where this server is reachable current. Started
   // once the listener is up (below); reads PODIUM_CONNECT and the public URL
   // per tick, so both land without a restart. The base URL is a boot fact.
   // The address this server claims: what the Connect publisher sends and what
   // the locate proof signs over (POD-5921) — one reader, so the two never differ.
   const claimedPublicUrl = (): string | undefined =>
-    serverMoveDataPlaneDeferred ? undefined : resolvePublicUrl(loadConfig(), process.env)
-  ownMcpUrl.install({
-    url: () =>
-      serverMcpUrl({
-        configured: mcpUrlConfigured,
-        apiPort: runs.api && boundPort > 0 ? boundPort : undefined,
-        publicUrl: claimedPublicUrl(),
-      }),
-  })
-  const tunnelHealth = new TunnelHealthStore()
-  const readTunnelHealth = () => tunnelHealth.read(claimedPublicUrl())
-  const connectPublisher = new ConnectPublisher({
-    client: connectClient({
-      baseUrl: resolveConnectBaseUrl(config, process.env),
-      identity: () => installation,
-    }),
-    identity: () => installation,
-    publicUrl: claimedPublicUrl,
-    enabled: () => store.settings.resolve('connectEnabled').value,
-    log: createLogger('server:connect'),
-    baseUrl: resolveConnectBaseUrl(config, process.env),
-  })
-  let stopDeferredPromotionPoll = (): void => {}
-  if (deferredPromotion) {
-    let settling = false
-    const settle = async (): Promise<void> => {
-      if (settling || !serverMoveDataPlaneDeferred) return
-      const promoted = readPromotedTargetMetadata(stateDir(), deferredPromotion.transferId)
-      if (!promoted || promoted.operationId !== deferredPromotion.operationId) return
-      settling = true
-      try {
-        const operation = await registry.modules.operations.engine.resumeDeferredAdoption(
-          deferredPromotion.operationId,
-          {
-            promoted,
-            machineId: hostMachine?.id,
-            journal: registry.modules.serverTransfer.status(),
-            now: Date.now(),
-          },
-        )
-        if (!registry.modules.operations.engine.isAdoptionDeferred(deferredPromotion.operationId)) {
-          stopDeferredPromotionPoll()
-          // Only exact promoted proof opens traffic. A final mismatched verdict
-          // remains health-only and is durably visible as handoff-orphaned.
-          if (operation?.state === 'done') serverMoveDataPlaneDeferred = false
-        }
-      } catch (error) {
-        log.warn('deferred server move adoption retry failed', {
-          operationId: deferredPromotion.operationId,
-          err: error,
-        })
-      } finally {
-        settling = false
-      }
-    }
-    const poll = setInterval(() => {
-      void settle()
-    }, 50)
-    poll.unref?.()
-    stopDeferredPromotionPoll = () => clearInterval(poll)
-    // Read immediately, then keep retrying while deferred. This closes both the
-    // write-before-poll window and a transient reconciliation failure.
-    void settle()
-  }
-
-  let startDeferredSourceMovePoll = (): void => {}
-  let stopDeferredSourceMovePoll = (): void => {}
-  if (deferredSourceMove) {
-    let poll: ReturnType<typeof setInterval> | undefined
-    let settling = false
-    let stopped = false
-    const settle = async (): Promise<void> => {
-      if (settling || stopped) return
-      if (!registry.modules.operations.engine.isAdoptionDeferred(deferredSourceMove.operationId)) {
-        stopDeferredSourceMovePoll()
-        return
-      }
-      const targetOnline = registry.modules.machines.hasDaemon(deferredSourceMove.targetMachineId)
-      if (!targetOnline) return
-      settling = true
-      try {
-        await registry.modules.operations.engine.resumeDeferredAdoption(
-          deferredSourceMove.operationId,
-          {
-            journal: registry.modules.serverTransfer.status(),
-            machineId: hostMachine?.id,
-            targetOnline,
-            now: Date.now(),
-          },
-        )
-        if (!registry.modules.operations.engine.isAdoptionDeferred(deferredSourceMove.operationId))
-          stopDeferredSourceMovePoll()
-      } catch (error) {
-        log.warn('deferred source server move adoption retry failed', {
-          operationId: deferredSourceMove.operationId,
-          transferId: deferredSourceMove.transferId,
-          err: error,
-        })
-      } finally {
-        settling = false
-      }
-    }
-    startDeferredSourceMovePoll = () => {
-      if (poll || stopped) return
-      poll = setInterval(() => {
-        void settle()
-      }, 50)
-      poll.unref?.()
-      void settle()
-    }
-    stopDeferredSourceMovePoll = () => {
-      stopped = true
-      if (poll) clearInterval(poll)
-      poll = undefined
-    }
-  }
-
-  // Reconcile the recovery-snapshot catalogue with what is actually on disk and,
-  // if anything is unproved, queue ONE background verifier (POD-3068). Not
-  // awaited and not on the readiness path: proving a snapshot reads a whole
-  // database, and boot may not wait for that any more than a request may.
-  // This is also where a 0.1.0 install's existing `<db>.backup-v*` files and the
-  // boot migration's own snapshots first enter the catalogue.
-  //
-  // LEGACY(remove-after: 2027-05): moves keys stored before the vault into it; removing it ends direct upgrades from versions before 2026-11 and drops the accounts table
-  // First the old plaintext keys leave the retained snapshots (POD-7252), on a
-  // worker thread and off the readiness path: a scrubbed snapshot changes size,
-  // so it is catalogued and proved after the scrub, not before it. With nothing
-  // to scrub this settles at once. It never rejects.
-  if (runs.worker) {
-    started.add('worker.snapshotCatalogue')
-    void registry.sessionStore
-      .scrubLegacySnapshots()
-      .then(() => registry.sessionStore.discoverDatabaseSnapshots())
-      .catch((error: unknown) =>
-        log.error('reconciling the recovery-snapshot catalogue failed', { err: error }),
-      )
-  }
-
+    dataPlane.deferred ? undefined : resolvePublicUrl(loadConfig(), process.env)
+  // RESOLVED ONCE, AT BOOT. This is a trust decision — which other origins may
+  // make credentialed calls and open sockets — and re-reading it per request
+  // would let it change under a socket that is already open. Empty on every
+  // install that names nothing, which is what makes both predicates below
+  // behave exactly as they did before this existed (PDM-24).
+  const allowedOrigins: ReadonlySet<string> = new Set(
+    resolveAllowedOrigins(loadConfig(), process.env),
+  )
   const requestPeerAddresses = new WeakMap<Request, string>()
   /**
    * The request as the HTTP app sees it: `x-podium-peer-address` is the peer the
@@ -1817,35 +1063,577 @@ export async function startServer(
     else headers.delete('x-podium-peer-address')
     const observed = new Request(request, { headers })
     observedRequests.set(request, observed)
+    // A handler that already has the observed request (the HTTP app is given it) gets it back,
+    // not a copy without the edge's binding: on hosted, that copy reads as nobody (POD-8091).
+    observedRequests.set(observed, observed)
     return observed
+  }
+  const reportOriginRefusal = originRefusalReporter((message, fields) => log.warn(message, fields))
+  const cors = () => podiumCors({ allowed: allowedOrigins, onRefused: reportOriginRefusal })
+  // WHAT THE STEPS OF THIS START TAKE FROM THE PROCESS (POD-8101): the two compositions of a
+  // workspace and the installation's two halves read it, and nothing of this function's scope.
+  // THIS PROCESS AS A HOLDER (POD-8102): `/version` names it, and so does every row of
+  // `machine_links` this process writes (POD-8030); POD-8180's holder rows will.
+  const holderId = randomUUID()
+  // THE PROCESS THAT ANSWERS, as `perf.*` names it (POD-8164): every number a perf answer holds
+  // is this process's own.
+  const answeringProcess = { id: holderId, roles: [...roles].sort() }
+  // THE MACHINE QUERY PIPE (POD-8030; design POD-8009 section 5.2). Every process can pass a
+  // machine query to the process that holds the machine's link; a process with the `machine`
+  // role listens (below, once its live host exists). The local adapter (a Unix socket in the
+  // state folder) unless the deployment configured the network one (`PODIUM_INTERNAL_*`); a
+  // malformed setting fails the boot here.
+  const machineQueryPipe: MachineQueryPipe | undefined =
+    recoveryOnly || rehearsal
+      ? undefined
+      : {
+          holder: holderId,
+          pipe: linkHolderPipeFor({
+            env: process.env,
+            listens: runs.machine,
+            stateDir: stateDir(),
+            holder: holderId,
+          }),
+        }
+  const serverProcess: ServerProcess = {
+    machineQueryPipe,
+    // Inbound daemon pairing is a HUB capability, injected here (a composition root) so core
+    // never imports hub/pairing (`roles.ts`). Node role: no codes; `pair` handshakes refused,
+    // minting throws; the local daemon's `hello` path is untouched.
+    ...(role.hub
+      ? {
+          pairingCodes: (store, installationId) => new PairingManager({ store, installationId }),
+        }
+      : {}),
+    options: opts,
+    config,
+    database,
+    databaseLocation,
+    fileStorage,
+    files,
+    fence: portableStateFence,
+    capabilities,
+    role,
+    roles,
+    runs,
+    rolesNamed,
+    machineChild: asMachineChild !== undefined,
+    recoveryOnly,
+    rehearsal,
+    instanceId,
+    appVersion,
+    hostMachine,
+    serverPlacement,
+    fleetOnly,
+    trustedProxyHops,
+    started,
+    bootEnteredAt,
+    // A machine child's server is its parent's: the public port, not its private listener's.
+    port: () => asMachineChild?.publicPort ?? boundPort,
+    claimedPublicUrl,
+    // Where an agent reaches the `/mcp` route (POD-7901), asked at each start.
+    mcpUrl: () =>
+      serverMcpUrl({
+        configured: mcpUrlConfigured,
+        apiPort: asMachineChild
+          ? asMachineChild.publicPort
+          : runs.api && boundPort > 0
+            ? boundPort
+            : undefined,
+        publicUrl: claimedPublicUrl(),
+      }),
+    dataPlane,
+    desktopSupervised,
+    allowedOrigins,
+    observedRequest,
+    memberOfRequest: new LifecyclePort<MemberOfRequest>('member of a bound request'),
+    // ONE OF EACH PER PROCESS (POD-8148): every workspace's registry takes them.
+    logWriters: openProcessLogWriters(),
+    // ONE PER PROCESS (POD-8192): the version offered on each update channel, which every
+    // workspace's update service follows. `dev` is the installation's own feed, once it has one.
+    channelTargets: openChannelTargets({
+      now: Date.now,
+      instanceSigningKey: capabilities.instanceSigningKey,
+      devChannelFeed: () => serverProcess.installation.peek()?.devChannelFeed(),
+    }),
+    installation: new LifecyclePort<InstallationFacts>('installation facts'),
+    get children() {
+      return children
+    },
+    sockets: new SocketPlanePort(),
+  }
+  // The Sync child, the machine child and the background worker child: the process's, whatever
+  // it holds.
+  const children: InstallationChildren = new InstallationChildren(
+    serverProcess,
+    syncChildPlacementOf(serverProcess),
+    machineChildPlacementOf(serverProcess),
+    (request) => daemonLinkFactsOf(request, requestPeerAddresses.get(request), trustedProxyHops),
+  )
+  // A WORKSPACE EXISTS WHEN IT IS PROVISIONED: its feed identity row (POD-7766); a suspended or
+  // deleted one is refused (POD-8491). One read per load, never per request.
+  const workspaceExists = async (id: WorkspaceId): Promise<WorkspaceAdmission> =>
+    await database.workspaceLifecycle.admission(id)
+  const idleDropMs = opts.idleDropMs ?? DEFAULT_IDLE_DROP_MS
+  // THE LIMITS (POD-8093, workspace-limits.ts): read once; a malformed setting fails the start.
+  const workspaceLimits = resolveWorkspaceLimits(process.env, opts.workspaceLimits)
+  workspaceWriteMetrics.resize(workspaceLimits.maxLoaded)
+  // THE TRAFFIC RATES (POD-8459, workspace-rates.ts): read once, like the limits; none applies
+  // to a workspace held permanently. One limiter per process, read by every site it guards.
+  const workspaceRateLimiter = new WorkspaceRateLimiter({
+    rates: resolveWorkspaceRates(process.env, opts.workspaceRates),
+    exempt: (id) => permanentIds.some((held) => held === id),
+    // What every daemon link may hold and have in flight (POD-8714): sized to the machine.
+    linkMemoryBytes: resolveDaemonLinkMemoryBytes(process.env),
+  })
+  configureWorkspaceRates(workspaceRateLimiter)
+  // EVERY WORKSPACE'S TRANSCRIPTS TOGETHER (POD-8714): one budget for the process, sized to the
+  // machine; a malformed setting fails the start here.
+  configureProcessTranscriptBudget(
+    new ProcessTranscriptBudget(resolveTranscriptProcessBytes(process.env)),
+  )
+  // THE FAILED-ADMISSION COUNTS (POD-8093, admission-refusals.ts): hosted only. The caller's
+  // address is the router's `x-forwarded-for` entry, else the socket peer.
+  const admissionRefusals = hosted ? new AdmissionRefusals() : undefined
+  const admission = admissionRefusals
+    ? admissionGuard(
+        admissionRefusals,
+        (request) =>
+          requestPeerAddresses.get(request) ??
+          request.headers.get('x-podium-peer-address') ??
+          undefined,
+        {
+          routers: routerAddresses,
+          // A workspace held permanently (a test's) is never loaded for a caller.
+          exempt: (id) => permanentIds.some((held) => held === id),
+        },
+      )
+    : undefined
+  /** The socket plane's limit closes, once it exists. */
+  let socketLimitCloses: WsHandle['limitCloses'] | undefined
+  // THE DATA HOST (POD-8102, design 1): every role's. A workspace's data composition: its store,
+  // the ledger composition it writes records through, its files, its identity and the member
+  // check. Its close releases the store.
+  const dataHost = new WorkspaceHost<DataComposition>({
+    compose: async (id) => await composeData(serverProcess, id),
+    exists: workspaceExists,
+    idleDropMs,
+    ...(opts.failedLoadBackoffMs === undefined
+      ? {}
+      : { failedLoadBackoffMs: opts.failedLoadBackoffMs }),
+    ...(opts.drainWaitMs === undefined ? {} : { drainWaitMs: opts.drainWaitMs }),
+  })
+  dataHost.onDropped((id) => {
+    perf.dropWorkspace(id)
+    dropPerfPrincipalCache(id)
+  })
+  // DOES ANOTHER LIVE PROCESS HOLD IT (POD-8180, design 3.2 check 2): asked before every live
+  // load, of the processes the workspace's `machine_links` rows name. Only where the process
+  // has the pipe; one per process, with its memory of holders that did not answer. Not with a
+  // test's permanent holds (`holdForTests`): those clusters run several machine processes on
+  // one workspace on purpose, and restart one while another holds its daemons.
+  const holderCheck =
+    runs.machine && machineQueryPipe && opts.holdForTests === undefined
+      ? new HolderCheck({ holder: holderId, pipe: machineQueryPipe.pipe })
+      : undefined
+  /**
+   * ANOTHER PROCESS TOOK A WORKSPACE THIS ONE HOLDS LIVE (POD-8469): a fenced write was refused
+   * (`WorkspaceOwnershipLost`) or the re-check after a stall found another holder. Its frames
+   * stop at once; the drain runs in the order of design 3.6, its writes refused without a round
+   * trip (the composition's flushes write nothing), and its sockets close with
+   * `4503 workspace_moved`: the client apps and daemons redial and reach the new holder.
+   */
+  const ownershipLost = (id: WorkspaceId): void => {
+    liveHost?.loaded(id)?.sockets.stopFrames()
+    void (async () => await liveHost?.drain(id, 'lost'))().catch((err: unknown) =>
+      log.warn('draining a workspace another process took over failed', { workspaceId: id, err }),
+    )
+  }
+  // AFTER A STALL, the frames of this process wait for one re-read of who holds what it holds
+  // (POD-8469, live/ownership-recheck.ts). Only beside the holder check: a process without it
+  // takes no workspace, so it has nothing to lose.
+  const ownershipRecheck = holderCheck
+    ? new OwnershipRecheck({
+        holder: holderId,
+        held: () =>
+          (liveHost?.loadedIds() ?? []).flatMap((id) => {
+            const epoch = liveHost?.loaded(id)?.data.store.liveOwnership.epoch
+            return epoch === undefined ? [] : [{ id, epoch }]
+          }),
+        read: async (ids) => await database.readLiveHolders(ids),
+        ...(opts.ownershipRecheckLimitMs === undefined
+          ? {}
+          : { limitMs: opts.ownershipRecheckLimitMs }),
+        lost: (id) => {
+          liveHost?.loaded(id)?.sockets.stopFrames()
+          liveHost?.loaded(id)?.data.store.liveOwnership.lose()
+        },
+      })
+    : undefined
+  // THE LIVE HOST, only with the `machine` role: a workspace's live composition holds its data
+  // composition (a `'live'` hold) and builds the registry and its repos on it.
+  const liveHost: WorkspaceHost<LiveComposition> | undefined = runs.machine
+    ? new WorkspaceHost<LiveComposition>({
+        compose: async (id) => {
+          const data = await dataHost.acquire(id, 'live')
+          const { store } = data.workspace
+          const ownership = store.liveOwnership
+          let taken: number | undefined
+          try {
+            const verdict = await holderCheck?.check(id, store.machineLinks, store.liveHolder)
+            // THIS PROCESS TAKES IT LIVE (POD-8469): one compare-and-set on the workspace's lock
+            // row, from the holder the check read. Another process that took it since wins, and
+            // this load is refused. Before the load, so a process that dies while it loads
+            // leaves its holder named too. From here every write of the workspace in this
+            // process is fenced with the owner number taken.
+            const address = machineQueryPipe?.pipe.address
+            if (verdict && address !== undefined) {
+              taken = await store.liveHolder.take(holderId, address, verdict.seen)
+              if (taken === undefined) {
+                const winner = (await store.liveHolder.read())?.holder ?? 'unknown'
+                log.warn('another process took the workspace live first: this load is refused', {
+                  workspaceId: id,
+                  holder: winner,
+                })
+                throw new HostRefusal('workspace_held_elsewhere', id, {
+                  heldElsewhere: { holder: winner, reason: 'workspace_held_elsewhere' },
+                })
+              }
+              ownership.take(taken, () => ownershipLost(id))
+            }
+            const epoch = taken
+            const composition = await composeLive(serverProcess, data.workspace, {
+              // The composition's close ended its writes: they are not fenced any more.
+              releaseData: () => {
+                ownership.release()
+                data.release()
+              },
+              effect: async () => await holdFor(id, 'effect'),
+              recovery: async () => await holdFor(id, 'recovery'),
+              ...(epoch !== undefined
+                ? {
+                    closedCleanly: async () => {
+                      await store.liveHolder.clear(holderId, epoch)
+                    },
+                  }
+                : {}),
+            })
+            // AN UNCLEAN END (design 3.3): the load found rows or a holder another process left,
+            // here or before this process started (a self-hosted server killed or crashed). The
+            // pass runs once, after the load, holding the workspace for its run.
+            if (verdict?.uncleanEnd)
+              void composition.registry.runRecovery().catch((err: unknown) =>
+                log.warn('the recovery pass after an unclean end failed', {
+                  workspaceId: id,
+                  err,
+                }),
+              )
+            return composition
+          } catch (error) {
+            // A load that failed left nothing running: its holder goes with it.
+            if (taken !== undefined) {
+              const epoch = taken
+              await store.liveHolder.clear(holderId, epoch).catch((err: unknown) =>
+                log.warn('could not clear the live holder of a failed load', {
+                  workspaceId: id,
+                  err,
+                }),
+              )
+            }
+            ownership.release()
+            data.release({ linger: false })
+            if (error instanceof HostRefusal && error.heldElsewhere)
+              log.warn('a live load was refused: another process holds the workspace', {
+                workspaceId: id,
+                ...error.heldElsewhere,
+              })
+            throw error
+          }
+        },
+        exists: workspaceExists,
+        idleDropMs,
+        ...(opts.failedLoadBackoffMs === undefined
+          ? {}
+          : { failedLoadBackoffMs: opts.failedLoadBackoffMs }),
+        ...(opts.drainWaitMs === undefined ? {} : { drainWaitMs: opts.drainWaitMs }),
+        // THE LOAD GATE AND THE CAPACITY (POD-8093): the live host's only; a data load is one
+        // store open, and a data composition that admitted nobody drops at once.
+        loadConcurrency: workspaceLimits.loadConcurrency,
+        maxLoaded: workspaceLimits.maxLoaded,
+        loadWaitMs: opts.loadWaitMs ?? DEFAULT_LOAD_WAIT_MS,
+      })
+    : undefined
+  // WHAT THIS PROCESS DOES FOR EACH WORKSPACE (POD-8104, workspace-activity.ts): every statement
+  // run in a workspace's log context counts toward it, and a workspace that leaves the process
+  // writes its last activity line and is forgotten.
+  const detachActivityProbe = probeStatements(database, () => {
+    const workspaceId = loggedWorkspace()
+    if (workspaceId !== undefined) countWorkspaceStatement(workspaceId)
+  })
+  dataHost.onDropped((id) => endWorkspaceActivity(id))
+  // A JOB ASKS A MACHINE (POD-8030): through the live composition this process has loaded for
+  // the job's workspace, whose service holds this process's links; otherwise through one that
+  // holds none and passes every query to the link holder. A process without the `machine` role
+  // reaches no session object for it.
+  const jobQueries = createJobMachineQueries({
+    live: (id) => liveHost?.loaded(id)?.registry.live.machineQueries,
+    withoutLinks: (store) => machineQueriesWithoutLinks(store, serverProcess.machineQueryPipe),
+  })
+  // A WORKSPACE THAT LEAVES THE PROCESS LEAVES NOTHING (POD-8103): its write figures, its local
+  // file folder object and its jobs' link-less machine query service go with its data
+  // composition.
+  dataHost.onDropped((id) => {
+    workspaceWriteMetrics.forget(id)
+    fileStorage.forget(id)
+    jobQueries.forget(id)
+  })
+  /** Every `perWorkspace` entry of `process-state.ts`, by `<file> <symbol>` (POD-8103). */
+  const processStateSizes = (): Readonly<Record<string, number>> => {
+    const at = (file: string, symbol: string) => `apps/server/src/${file} ${symbol}`
+    const stores = database.workspaceDiagnostics
+    const wakeUps = database.wakeUps.sizes()
+    const hostSizes = [dataHost.sizes(), ...(liveHost ? [liveHost.sizes()] : [])]
+    return {
+      [at('workspace-activity.ts', 'tracked')]: workspacesWithActivity().length,
+      [at('store/executor/workspace-write-metrics.ts', 'workspaceWriteMetrics')]:
+        workspaceWriteMetrics.workspaceCount,
+      [at('modules/perf/principal.ts', 'digestCache')]: perfPrincipalCacheSize(),
+      [at('modules/perf/registry.ts', 'PerfRegistry.partitions')]: perf.workspaceCount,
+      [at('store.ts', 'StoreDatabase.workspaces')]: stores.stores,
+      [at('store.ts', 'StoreDatabase.releasing')]: stores.releasing,
+      [at('store/executor/executor.ts', 'createStoreExecutor unhealthyWorkspaces')]:
+        stores.unhealthyWorkspaces,
+      [at('store/executor/executor.ts', 'createStoreExecutor workspaceEffects')]:
+        stores.workspacesWithEffects,
+      [at('store/executor/scheduler.ts', 'createScheduler leasesHeld')]: stores.leasedWorkspaces,
+      ...Object.fromEntries(
+        Object.entries(wakeUps).map(([field, size]) => [
+          at('store/workspace-wake-up.ts', `WakeUpHub.${field}`),
+          size,
+        ]),
+      ),
+      [at('workspace-host.ts', 'WorkspaceHost.entries')]: hostSizes.reduce(
+        (sum, sizes) => sum + sizes.entries,
+        0,
+      ),
+      [at('workspace-host.ts', 'WorkspaceHost.failedUntil')]: hostSizes.reduce(
+        (sum, sizes) => sum + sizes.failedUntil,
+        0,
+      ),
+      [at('modules/machine-queries/job-queries.ts', 'createJobMachineQueries services')]:
+        jobQueries.size,
+      [at('modules/machine-queries/pipe.ts', 'PipeLoad.byWorkspace')]:
+        machineQueryPipe?.pipe.inFlight.size ?? 0,
+      [at('file-storage.ts', 'createServerFileStorage others')]: fileStorage.keptWorkspaces,
+    }
+  }
+  /** A work hold on a live workspace, or undefined when it is closing here. */
+  const holdFor = async (
+    id: WorkspaceId,
+    why: 'effect' | 'recovery',
+  ): Promise<(() => void) | undefined> => {
+    try {
+      const held = await liveHost?.acquire(id, why)
+      return held ? () => held.release() : undefined
+    } catch {
+      return undefined
+    }
+  }
+  // THE LINK HOLDER'S SIDE OF THE PIPE (POD-8030): a call names a machine whose link this process
+  // holds, and the query runs over it as one asked here, on the live composition this process
+  // has loaded for the call's workspace. A workspace not loaded here holds no link here: its
+  // call is `{ held: false }`, and it is never passed on again. Only with the `machine` role.
+  const answerLinkedHere: RelayHandler | undefined = liveHost
+    ? async (call, signal) => {
+        const live = liveHost.loaded(asWorkspaceId(call.workspaceId))
+        if (!live) return { held: false }
+        return await live.registry.live.machineQueries.answerRelayed(call, signal)
+      }
+    : undefined
+  // THE LOOP MINUTES OF THE DAEMONS LINKED TO THIS PROCESS (POD-8164), per machine: plain numbers
+  // the perf procedures report as the answering process's own. Only with the `machine` role; a
+  // request gets the numbers, never the live composition (POD-8190).
+  const linkedLoopMinutesHere = liveHost
+    ? (id: WorkspaceId): Record<MachineId, LoopMinuteWire> =>
+        liveHost.loaded(id)?.registry.live.hostMetrics.loopMinutes() ?? {}
+    : undefined
+  // One stored-facts machine query service per data composition (POD-8102): a member's ask, in
+  // every process. It holds no link and starts nothing: an ask is relayed to the link holder,
+  // and one this process holds goes to its own answer above (POD-8190), so a request reaches no
+  // live composition.
+  const storedMachineQueries = new WeakMap<DataComposition, MachineQueryService>()
+  const storedMachineQueriesOf = (data: DataComposition): MachineQueryService => {
+    let service = storedMachineQueries.get(data)
+    if (service === undefined) {
+      service = memberMachineQueriesFromStore(
+        data.store,
+        machineQueryPipe && { ...machineQueryPipe, here: answerLinkedHere },
+      )
+      storedMachineQueries.set(data, service)
+    }
+    return service
+  }
+  // Listening before any daemon attaches, so the row an attach writes names an address that
+  // answers.
+  if (liveHost && machineQueryPipe && answerLinkedHere) {
+    const lookup = liveHost
+    await machineQueryPipe.pipe.listen(
+      answerLinkedHere,
+      // `holds` (POD-8180): this process's id, and whether the workspace is in its live host,
+      // also while it loads or drains: until its close ended it may still act on it.
+      (call) => ({ holder: holderId, loaded: lookup.present(asWorkspaceId(call.workspaceId)) }),
+    )
+    started.add('machine.queryPipe')
+  }
+  // A STORE MARKED UNHEALTHY drains its workspace in both hosts (design point 17): the live
+  // host first, then the data host, as the `'live'` hold requires; the next hold loads it fresh.
+  database.onWorkspaceUnhealthy((id) => {
+    void (async () => {
+      await liveHost?.drain(id, 'failed')
+      await dataHost.drain(id, 'failed')
+    })().catch((err: unknown) =>
+      log.warn('draining an unhealthy workspace failed', { workspaceId: id, err }),
+    )
+  })
+  // A SUSPENSION THAT LANDS ON A WORKSPACE THIS PROCESS HOLDS (POD-8491) drains it in both hosts,
+  // the live host first as the `'live'` hold requires: its client sockets and daemon links close
+  // with 4451 (or 4410 for a deletion), and its next load is refused by its state.
+  const stopFollowingSuspensions = followSuspensions({
+    wakeUps: database.wakeUps,
+    statesOf: (ids) => database.workspaceLifecycle.statesOf(ids),
+    present: () => [...new Set([...(liveHost?.presentIds() ?? []), ...dataHost.presentIds()])],
+    drain: async (id, reason) => {
+      await liveHost?.drain(id, reason)
+      await dataHost.drain(id, reason)
+    },
+  })
+  let permanent:
+    | {
+        readonly data: DataComposition
+        readonly live: LiveComposition | undefined
+      }
+    | undefined
+  /**
+   * THE WORKSPACE EDGE (POD-7309, POD-8102, workspace-edge.ts). Every request and socket
+   * upgrade is bound to a workspace before any handler runs; a bound HTTP request holds its
+   * workspace's data composition until its response body ended.
+   */
+  // A machine child judges no connection itself: its parent relays its judgement (POD-8168).
+  const factsOf = asMachineChild
+    ? readRelayFacts
+    : connectionFactsOf({ trustedProxyHops, hostMachine })
+  const workspaceEdge = createWorkspaceEdge<DataComposition>({
+    mode: capabilities.mode,
+    pluginEntryPoints: (opts.plugins ?? []).flatMap((plugin) => plugin.entryPoints ?? []),
+    host: dataHost,
+    // THE MEMBERSHIP TEST OF A SUSPENDED WORKSPACE (POD-8491) beside the member gate: one read.
+    ...(opts.workspaces?.identityCore
+      ? sharedIdentityEdge(opts.workspaces.identityCore, factsOf, (id, accountId) =>
+          database.activeMemberOfAccount(id, accountId),
+        )
+      : {}),
+    ...(admission ? { admission } : {}),
+    // A refusal carries the CORS answer of the route it refused, so a
+    // cross-origin client (the desktop shell) can read it.
+    respond: async (c, refusal) => {
+      await cors()(c, async () => {
+        c.res = c.json(refusal.body, refusal.status)
+      })
+      return c.res
+    },
+  })
+  // Resolves a request in the workspace it is bound to.
+  const memberOfRequest = boundMemberOfRequest({
+    mode: capabilities.mode,
+    factsOf,
+    fallback: () =>
+      permanent
+        ? { id: permanent.data.id, slug: null, memberOfRequest: permanent.data.memberOfRequest }
+        : undefined,
+  })
+  serverProcess.memberOfRequest.install(memberOfRequest)
+  // THE PERMANENT HOLDS, before the server listens: the data composition, the installation's
+  // rows-only half on it, then (machine role) the live composition and the installation's live
+  // half. They end only when the hosts close.
+  let installation: Installation | undefined
+  let live: LiveInstallation | undefined
+  for (const id of permanentIds) {
+    const data = (await dataHost.acquire(id, 'permanent')).workspace
+    // The installation is the first permanent workspace's.
+    if (installation === undefined) installation = await startInstallation(serverProcess, data)
+    const liveComposition = liveHost
+      ? (await liveHost.acquire(id, 'permanent')).workspace
+      : undefined
+    if (liveComposition && live === undefined && installation.workspaceId === id)
+      live = await startLiveInstallation(serverProcess, liveComposition)
+    permanent ??= { data, live: liveComposition }
+  }
+  const api = permanent?.data
+  const machine = permanent?.live
+  // THE INSTALLATION IDENTITY: one row of the database, whatever this process holds.
+  const installationIdentity = installation?.identity ?? (await database.installationIdentity())
+  const installationPublicKey =
+    installation?.publicKey ?? installationPublicKeyWire(installationIdentity)
+  const cloud = createCloudRuntimeProviderFromEnv()
+  // IS SIGN-IN REQUIRED: one answer, the package's (section 5.5), read by the
+  // status route, pairing, the tRPC `auth.*` procedures and the exposure
+  // warning. It is not a gate: a request is admitted by `memberOfRequest` alone.
+  const credentialsRequiredOf = (data: DataComposition): Promise<boolean> =>
+    data.identity.workspace.signInRequired()
+  // WHY sign-in is mandatory, for Access to explain. Reporting only: the answer
+  // is the package's. A hosted workspace always requires it; a second active
+  // member ends open mode whatever `authOpenMode` says (POD-6285).
+  const loginPolicyOf = async (
+    data: DataComposition,
+  ): Promise<import('./modules/instance/service').InstanceLoginPolicy> => {
+    const loginRequired = await credentialsRequiredOf(data)
+    const loginRequiredReason =
+      capabilities.mode === 'hosted'
+        ? 'hosted'
+        : loginRequired && (await data.store.users.hasSeveralActiveMembers())
+          ? 'several-members'
+          : null
+    return { loginRequired, loginRequiredReason }
   }
   const configuredReadiness = createServerReadiness({
     bootConfig: config,
-    hasLiveAgentMachine: () => registry.modules.machines.onlineMachineIds().length > 0,
+    // The machine check is the client readiness's below, from rows (POD-8162).
+    hasLiveAgentMachine: () => true,
     // An env-set mode is this process's mode, and the file cannot contradict it.
     ...(envMode ? { envMode } : {}),
   })
   const readiness = () =>
-    serverMoveDataPlaneDeferred
+    dataPlane.deferred
       ? ({
           state: 'activation_pending',
           reason: 'restart_required',
           dataPlane: 'blocked',
         } as const)
       : configuredReadiness()
+  // WHAT A CLIENT APP READS (POD-8162): any workspace loaded here with a connected machine, read
+  // from its `machine_links` rows, so every process answers the same.
+  const clientReadiness = readinessWithAgentMachines(readiness, async () => {
+    for (const id of dataHost.loadedIds()) {
+      const data = dataHost.loaded(id)
+      if (data && (await data.store.machineLinks.machineIds()).length > 0) return true
+    }
+    return false
+  })
   let targetsResolvedOnBoot = recoveryOnly
   const app = new Hono()
-  // The dev resolver pulls this server's own feed. The listener must therefore
+  const metrics = processMetrics(process.env.PODIUM_METRICS === '1' && !asMachineChild, app)
+  registerReadyRoute(app, processReadiness.status)
+  // The dev resolver pulls this server's own feed. A self-hosted listener must therefore
   // exist before the boot resolve, but it must not report healthy in that narrow
   // window or a supervisor (and the packaged restart gate) could observe the
   // exact empty fleet state boot is about to repair.
   app.get('/health', (c) =>
-    serverMoveDataPlaneDeferred || targetsResolvedOnBoot
+    !capabilities.selfUpdate || dataPlane.deferred || targetsResolvedOnBoot
       ? c.text('ok')
       : c.text('resolving update targets', 503),
   )
   app.use('*', async (c, next) => {
-    if (!serverMoveDataPlaneDeferred || c.req.path === '/health') return next()
+    if (!dataPlane.deferred || c.req.path === '/health') return next()
     return c.json({ error: 'server_not_ready', readiness: readiness() }, 503)
   })
 
@@ -1863,83 +1651,111 @@ export async function startServer(
     })
   }
 
-  // Every route below runs behind the workspace edge (POD-7309); `/health`
+  // Every route below runs behind the workspace edge (POD-7309); `/health` and `/ready`
   // above is unbound, and so is every route the entry-point table says is.
   app.use('*', async (c, next) => await workspaceEdge.middleware(c, next))
-  // The reachability answer for Podium Connect (PDM-51). After transfer recovery guards, before auth and CORS, so setup can
-  // check reachability without exposing a retired or recovering server.
-  registerWellKnownRoute(app, {
-    identity: () => installation,
-    trustedProbeKeys: () => [
-      ...PODIUM_CONNECT_PROBE_KEYS,
-      ...resolveConnectProbeKeys(loadConfig(), process.env),
-    ],
+  app.use('*', limitRequestBody)
+  app.onError((error, c) => {
+    // A write to a suspended workspace (POD-8490) answers in words, not 500.
+    const suspended = workspaceSuspendedAnswer(error)
+    if (suspended !== undefined) {
+      c.header('cache-control', 'no-store')
+      return c.json(suspended.body, suspended.status)
+    }
+    if (error instanceof HTTPException) {
+      const response = error.getResponse()
+      if (response.status >= 500) reportError('http-5xx', error, { route: c.req.routePath })
+      return response
+    }
+    reportError('http-5xx', error, { route: c.req.routePath })
+    log.error('unhandled request error', { err: error, path: c.req.path })
+    return c.text('Internal Server Error', 500)
   })
-  // The locate proof (POD-5921): a client that found this address through
-  // Connect checks it is this installation before it reconnects here. Public,
-  // wildcard-CORS, rate-limited; beside the reachability answer, before auth.
-  registerLocateProofRoute(app, {
-    identity: () => installation,
-    publicUrl: claimedPublicUrl,
-    clientAddress: (request) =>
-      clientAddressForRequest(request, requestPeerAddresses.get(request), trustedProxyHops),
-  })
-  devPublisher.registerRoute(app)
+  // THE DEPLOYMENT OPERATOR'S VIEW OF THIS PROCESS (POD-8104, operator-routes.ts): hosted only,
+  // and only with its own token; unbound (the edge's `/operator/` row).
+  // WHO MAY HOLD A SUPPORT GRANT (POD-8549): the plugins' staff lists, or nobody.
+  const supportStaff = supportStaffOf(opts.plugins)
+  const operatorToken = operatorTokenFor(capabilities.mode, process.env)
+  if (operatorToken !== undefined) {
+    registerOperatorRoutes(app, {
+      token: operatorToken,
+      holderId,
+      lifecycle: database.workspaceLifecycle,
+      // BREAK-GLASS SUPPORT ACCESS (POD-8549): only with its setting; otherwise no such route.
+      supportGrants: operatorSupportGrants(process.env, dataHost, supportStaff),
+      lifecycleHealth: {
+        figures: () => database.lifecycleHealthFigures(blobDeleteDelayDays() * 86_400_000),
+        diagnostics: () => database.lifecycleHealthDiagnostics(),
+      },
+      hosts: {
+        data: dataHost,
+        ...(machineQueryPipe ? { pipeInFlight: machineQueryPipe.pipe.inFlight } : {}),
+        ...(liveHost
+          ? {
+              live: {
+                figures: () => liveHost.figures(),
+                drain: (id, reason) => liveHost.drain(id, reason),
+                liveFigures: (id) => {
+                  const loaded = liveHost.loaded(id)
+                  if (!loaded) return undefined
+                  const sockets = loaded.sockets.counts()
+                  return {
+                    clientSockets: sockets.clients,
+                    daemonLinks: sockets.daemons,
+                    sessionsInMemory: loaded.registry.sessionsInMemory(),
+                  }
+                },
+              },
+            }
+          : {}),
+      },
+    })
+    started.add('operator.routes')
+  }
+  // THE INSTALLATION'S OWN ANSWERS (POD-8091): parts of the process, not of a workspace, and
+  // only where the process is an installation. A hosted process has none: it does not register
+  // them, and a request for either answers 404.
+  if (!hosted) {
+    // The reachability answer for Podium Connect (PDM-51). After transfer recovery guards, before
+    // auth and CORS, so setup can check reachability without exposing a retired or recovering
+    // server.
+    registerWellKnownRoute(app, {
+      identity: () => installationIdentity,
+      trustedProbeKeys: () => [
+        ...PODIUM_CONNECT_PROBE_KEYS,
+        ...resolveConnectProbeKeys(loadConfig(), process.env),
+      ],
+    })
+    // The locate proof (POD-5921): a client that found this address through
+    // Connect checks it is this installation before it reconnects here. Public,
+    // wildcard-CORS, rate-limited; beside the reachability answer, before auth.
+    registerLocateProofRoute(app, {
+      identity: () => installationIdentity,
+      publicUrl: claimedPublicUrl,
+      clientAddress: (request) =>
+        clientAddressForRequest(request, requestPeerAddresses.get(request), trustedProxyHops),
+    })
+  }
+  live?.devPublisher.registerRoute(app)
   let syncWorker: SyncWorkerClient | undefined
   let syncWorkerClosing = false
   let syncWorkerStarting: Promise<void> | undefined
   // BACKGROUND JOBS (POD-7291): the runners of this process and its background worker child.
   const jobRunners: JobRunner[] = []
-  /** The stores this process's job runners write through (POD-7755); flushed at the close. */
-  let jobStores: import('./ledger-composition').RecordWritingStores | undefined
-  /** The effect kinds this server serves: its executor registry's (POD-6770). */
-  const servedEffectKinds = (): readonly string[] =>
-    registry.modules.effects?.executors.kinds() ?? []
-  // THE SYNC CHILD (POD-7767): started after the listener binds; `/feed` is relayed to it.
-  let syncChild: ChildSupervisor | undefined
-  let syncChildCommand: import('@podium/runtime/child-supervisor').ChildCommand | undefined
-  let syncChildReadyPort: number | undefined
-  let syncChildClosing = false
-  // An explicit role list never starts one (hosted runs a `sync` pool), not even for a test.
-  const syncChildPlacement = rolesNamed
-    ? 'off'
-    : (opts.syncChild ??
-      (process.env.VITEST !== undefined || process.env.NODE_ENV === 'test' ? 'off' : 'child'))
-  /** The child's address while it is ready; undefined while it starts, backs off or stalls. */
-  const syncChildTarget = (): SyncChildAddress | undefined => {
-    if (syncChild?.status().state !== 'running' || syncChildCommand === undefined) return undefined
-    return syncChildAddress(databaseLocation, syncChildCommand, syncChildReadyPort)
-  }
-  const syncRelayFacts = new LifecyclePort<
-    Pick<ReturnType<typeof boundMemberOfRequest>, 'factsOf'>
-  >('Sync relay facts')
-  const syncPipe =
-    syncChildPlacement === 'off' || rehearsal || recoveryOnly
-      ? undefined
-      : createSyncPipe({
-          target: syncChildTarget,
-          // The facts this process's trust boundary works out, as `/client`'s sign-in reads them.
-          factsOf: (request) => syncRelayFacts.read().factsOf(observedRequest(request)),
-        })
-  const syncChildComponent = (): SyncChildComponent | undefined => {
-    if (syncChild === undefined) return undefined
-    return {
-      ...syncChild.status(),
-      ready: syncChildTarget() !== undefined,
-      sockets: syncPipe?.status().sockets ?? 0,
-    }
-  }
+  const runtimeHealth = new ProcessRuntimeHealth({
+    jobLag: async () => (await Promise.all(jobRunners.map((runner) => runner.lag()))).flat(),
+    commandAge: async () => await database.runtimeCommandAge(dataHost.loadedIds()),
+    live: () => ({
+      liveWorkspaces: liveHost?.counts().loaded ?? 0,
+      sessionsInMemory:
+        liveHost
+          ?.loadedIds()
+          .reduce((sum, id) => sum + (liveHost.loaded(id)?.registry.sessionsInMemory() ?? 0), 0) ??
+        0,
+    }),
+  })
+  let jobsStarting: Promise<void> | undefined
   let jobsClosing = false
-  // RESOLVED ONCE, AT BOOT. This is a trust decision — which other origins may
-  // make credentialed calls and open sockets — and re-reading it per request
-  // would let it change under a socket that is already open. Empty on every
-  // install that names nothing, which is what makes both predicates below
-  // behave exactly as they did before this existed (PDM-24).
-  const allowedOrigins: ReadonlySet<string> = new Set(
-    resolveAllowedOrigins(loadConfig(), process.env),
-  )
-  const reportOriginRefusal = originRefusalReporter((message, fields) => log.warn(message, fields))
-  const cors = () => podiumCors({ allowed: allowedOrigins, onRefused: reportOriginRefusal })
   // BEFORE the route, or Hono never runs it: middleware and handlers share one
   // ordered list, so middleware registered after its handler is dead code.
   //
@@ -1948,42 +1764,71 @@ export async function startServer(
   // own host that question crosses an origin, so the answer needs CORS.
   app.use('/version', cors())
   registerVersionRoute(app, {
-    workspaceId: () => opts.workspaceId,
+    runtimeHealth: async () => {
+      const snapshot = await runtimeHealth.snapshot()
+      await runtimeHealth.summary(snapshot)
+      return snapshot
+    },
+    processTotals: () => ({
+      holderId,
+      dataHost: dataHost.counts(),
+      liveHost: liveHost?.counts() ?? null,
+      registriesConstructed: SessionRegistry.constructed,
+      // POD-8093: the limits and the refusals by code since start; process totals only.
+      limits: workspaceLimits,
+      // POD-8459: the rates, and what each refused since start (process totals, no ids).
+      rates: workspaceRateLimiter.rates,
+      rateRefusals: { ...workspaceRateLimiter.refused },
+      refusals: {
+        ...(admissionRefusals
+          ? { admission_refused: admissionRefusals.totals().blocked }
+          : { admission_refused: 0 }),
+        ...(socketLimitCloses?.() ?? {
+          workspace_connection_limit: 0,
+          workspace_machine_limit: 0,
+          workspace_rate_limited: 0,
+        }),
+      },
+      admissionRefusalsRecorded: admissionRefusals?.totals().recorded ?? 0,
+      liveCensus: liveCensus(),
+    }),
     instanceId,
-    installationId: installation.installationId,
-    installationPublicKey,
-    stableLink: () => connectPublisher.stableLink(),
+    // THE INSTALLATION'S FIELDS (POD-8091): a self-hosted server's; a hosted process is no
+    // installation and reports none of them, nor the three providers below.
+    ...(hosted
+      ? {}
+      : { installationId: installationIdentity.installationId, installationPublicKey }),
+    ...(hosted ? {} : { stableLink: async () => await installation?.connect.stableLink() }),
     appUrl: () => resolveAppUrl(loadConfig(), process.env),
     appVersion: () => appVersion,
     sourceDigest: serverBuildSourceDigest,
-    installKind: () => (developmentRuntime.runningFromSource ? 'source' : 'installed'),
-    // Straight through to the Authority, which delegates to the policy object it
-    // was constructed with. No copy on the path (POD-376).
-    visibilityGrade: () => registry.modules.funnel.visibilityGrade(),
-    // A source checkout's HEAD is a RELEASE PROPOSAL, not an update target.
-    // Only a manifest already published into the feed may become the normal
-    // update offer returned here.
-    updateTarget: async () => registry.modules.updates.advertisedTarget(serverPlacement),
+    ...(installation && !hosted
+      ? {
+          installKind: () =>
+            installation?.development.runningFromSource
+              ? ('source' as const)
+              : ('installed' as const),
+        }
+      : {}),
+    ...(live && !hosted
+      ? {
+          visibilityGrade: live.version.visibilityGrade,
+          updateTarget: live.version.updateTarget,
+          daemonConnected: live.version.daemonConnected,
+        }
+      : {}),
     mobileWeb: () => servedWebIdentity(phoneWebDir()),
     web: () => servedWebIdentity(desktopWebDir()),
-    /**
-     * THIS HOST's daemon, not "any daemon anywhere". The parent's handover
-     * health gate (disposition 24) asks whether the LOCAL daemon reached the new
-     * server; `onlineMachineIds().length > 0` answered yes on a multi-machine
-     * host with the local daemon dead, which would let a handover complete onto
-     * a stack that is missing a child (review finding 7).
-     */
-    daemonConnected: () =>
-      hostMachine === null || registry.modules.machines.onlineMachineIds().includes(hostMachine.id),
-    backgroundWorker: () => backgroundWorkerChild?.status(),
-    sync: () => syncChildComponent(),
-  })
-  registerMachineHousekeeping(store, {
-    modules: registry.modules,
-    ...(hostMachine ? { localMachineId: hostMachine.id } : {}),
-    stewardTick: async () => await registry.runStewardTick(),
-    connectScan: async (machineId, signal) =>
-      await connectScanThroughEffect(registry.modules, machineId, signal),
+    backgroundWorker: () => children.backgroundWorker(),
+    sync: () => children.syncChildComponent(),
+    ...(children.machineChildPlacement === 'off' || hosted
+      ? {}
+      : {
+          machine: () => children.machineChildComponent(),
+          liveVersion: () => relayedLiveVersion(children.machineChildHandle()),
+          // The feed scoping is the write funnel's, which the data composition holds.
+          ...(api ? { visibilityGrade: () => api.services.funnel.visibilityGrade() } : {}),
+        }),
   })
   // The setup UI fetches /setup/config from the desktop webview, whose origin (tauri://localhost)
   // differs from the local server — same cross-origin case as /trpc. Without CORS the fetch is
@@ -1998,69 +1843,6 @@ export async function startServer(
   // login screen can load. Setup WRITES live under /trpc (setup.*), so they're covered by the
   // /trpc guard below. The /daemon link and /mcp keep their own credentials. Guards are
   // registered BEFORE their handlers so Hono runs them first.
-  /**
-   * WHO A REQUEST IS: ONE FUNCTION FOR EVERY TRANSPORT (POD-6746).
-   *
-   * HTTP, tRPC, the file routes, sync, the socket upgrade and the auth routes
-   * all call `memberOfRequest`: device sign-in, account, active membership,
-   * member. A request without a sign-in is the sole active member only under
-   * the same-machine rule, which lives in the identity package (section 5.5)
-   * and ends when a second membership is active.
-   *
-   * The request must be the one the HTTP app sees (`observedRequest`): its
-   * `x-podium-peer-address` is the peer the native server reported.
-   */
-  const loadedMemberOfRequest = createMemberOfRequest({
-    workspaceId: store.workspaceId,
-    identity: identity.workspace,
-    users: store.users,
-    trustedProxyHops,
-    hostMachine,
-    publicUrl: claimedPublicUrl,
-  })
-  /**
-   * THE WORKSPACE EDGE (POD-7309, workspace-edge.ts). Every request and socket
-   * upgrade is bound to a workspace this process loaded before any handler
-   * runs; a request naming another is refused there. The process loads one
-   * workspace until the stateless Core lands, so the edge serves exactly it.
-   */
-  const workspaceEdge = createWorkspaceEdge({
-    mode: capabilities.mode,
-    pluginEntryPoints: (opts.plugins ?? []).flatMap((plugin) => plugin.entryPoints ?? []),
-    served: [
-      {
-        id: loadedWorkspaceId,
-        slug: capabilities.mode === 'hosted' ? opts.workspaceSlug?.trim() || null : null,
-        memberOfRequest: loadedMemberOfRequest,
-      },
-    ],
-    // A refusal carries the CORS answer of the route it refused, so a
-    // cross-origin client (the desktop shell) can read it.
-    respond: async (c, refusal) => {
-      await cors()(c, async () => {
-        c.res = c.json(refusal.body, refusal.status)
-      })
-      return c.res
-    },
-  })
-  // Resolves a request in the workspace it is bound to.
-  const memberOfRequest = boundMemberOfRequest(workspaceEdge)
-  syncRelayFacts.install(memberOfRequest)
-  // SIGN-INS FROM BEFORE SHARED SIGN-IN (POD-6751): only on a server that
-  // built its own identity core, and not on a store that cannot be written.
-  // The period is fixed here, after the migrations and the local identity
-  // upgrade and before the server listens.
-  if (identity.local && !recoveryOnly) {
-    signInCarryOver = createSignInCarryOver({
-      store: store.signInCarryOver,
-      identity: identity.workspace,
-      memberOfRequest,
-      originAllowed: (origin, request) =>
-        isAllowedHttpOrigin(origin, new URL(request.url).host, allowedOrigins),
-      audit: (command, actor, detail) => store.users.audit(command, actor, detail),
-    })
-    await signInCarryOver.start()
-  }
   /** The member a route outside the guard acts for, or nobody. */
   const memberIdOfRequest = async (request: Request) => {
     if (!controlPlaneAvailable(readiness())) return undefined
@@ -2072,39 +1854,70 @@ export async function startServer(
     const resolution = await memberOfRequest(request)
     return resolution.kind === 'member' ? resolution.principal : undefined
   }
-  const guard = clientAuthGuard({ memberOfRequest, renew: identity.workspace.renew })
+  // The daily renewal runs on the bound workspace's identity seam.
+  const guard = clientAuthGuard({
+    memberOfRequest,
+    renew: (request, facts) =>
+      workspaceOf<DataComposition>(request).identity.workspace.renew(request, facts),
+  })
   const boundary = readinessBoundary({ readiness, isHostLocal })
-  const desktopService = registry.modules.desktop
-  const desktopStreams = desktopService
-    ? new DesktopStreamTransport({
-        service: desktopService,
-        frameAncestors: [...allowedOrigins, 'tauri://localhost', 'http://tauri.localhost'],
-        access: async (request) => {
-          const resolution = await memberOfRequest(observedRequest(request))
-          if (resolution.kind !== 'member') return undefined
-          const { memberId, role, deviceSignIn, principal } = resolution
-          const held = deviceSignIn
-            ? { deviceSignInId: deviceSignIn.id, memberId, role }
-            : { sameMachine: true as const, memberId, role }
-          return {
-            mayDrive: (sessionId) =>
-              registry.modules.sessions.mayReachSession(principal.capability, sessionId),
-            maintain: () => identity.workspace.revalidate(held),
-            ...(deviceSignIn ? { credentialId: deviceSignIn.id } : {}),
-          }
-        },
-      })
-    : undefined
-  app.use('/desktop-stream/*', (c, next) =>
-    isDesktopViewPath(routedPath(c.req.raw)) ? next() : cors()(c, next),
-  )
-  app.use('/desktop-stream/*', boundary)
-  app.use('/desktop-stream/*', (c, next) =>
-    isDesktopViewPath(routedPath(c.req.raw)) ? next() : guard(c, next),
-  )
-  app.get('/desktop-stream/*', (c) =>
-    desktopStreams ? desktopStreams.http(c.req.raw, routedPath(c.req.raw)) : c.notFound(),
-  )
+  // THE DESKTOP STREAM IS REGISTRY STATE (design point 6): one transport per live composition,
+  // reached from the socket's own composition.
+  const desktopStreamsByLive = new WeakMap<LiveComposition, DesktopStreamTransport | null>()
+  const desktopStreamsOf = (
+    liveComposition: LiveComposition,
+  ): DesktopStreamTransport | undefined => {
+    const known = desktopStreamsByLive.get(liveComposition)
+    if (known !== undefined) return known ?? undefined
+    const service = liveComposition.registry.services.desktop
+    const transport = service
+      ? new DesktopStreamTransport({
+          service,
+          frameAncestors: [...allowedOrigins, 'tauri://localhost', 'http://tauri.localhost'],
+          access: async (request) => {
+            const resolution = await memberOfRequest(observedRequest(request))
+            if (resolution.kind !== 'member') return undefined
+            const { memberId, role, deviceSignIn, principal } = resolution
+            const held = deviceSignIn
+              ? { deviceSignInId: deviceSignIn.id, memberId, role }
+              : { sameMachine: true as const, memberId, role }
+            return {
+              mayDrive: (sessionId) =>
+                liveComposition.registry.live.sessions.mayReachSession(
+                  principal.capability,
+                  sessionId,
+                ),
+              maintain: () => liveComposition.data.identity.workspace.revalidate(held),
+              ...(deviceSignIn ? { credentialId: deviceSignIn.id } : {}),
+            }
+          },
+        })
+      : null
+    desktopStreamsByLive.set(liveComposition, transport)
+    return transport ?? undefined
+  }
+  // THE DESKTOP STREAM'S HTTP HANDLERS ARE LIVE TRAFFIC (POD-8091): registered only in a process
+  // with the `machine` role, on this process's own HTTP binding, where they serve the live
+  // composition of the request's workspace that this process holds. An `api` process does not
+  // register the path (404), and nothing an api process runs can call them (POD-8190).
+  if (liveHost) {
+    const machineHost = liveHost
+    app.use('/desktop-stream/*', (c, next) =>
+      isDesktopViewPath(routedPath(c.req.raw)) ? next() : cors()(c, next),
+    )
+    app.use('/desktop-stream/*', boundary)
+    app.use('/desktop-stream/*', (c, next) =>
+      isDesktopViewPath(routedPath(c.req.raw)) ? next() : guard(c, next),
+    )
+    app.get('/desktop-stream/*', (c) => {
+      // A view grant is held in memory by the transport of the live composition that issued it:
+      // a workspace not live here has none, as the stream's upgrade answers (`ws-server.ts`).
+      const held = machineHost.loaded(boundWorkspaceOf(c.req.raw))
+      if (!held) return c.text('Unauthorized', 401)
+      const transport = desktopStreamsOf(held)
+      return transport ? transport.http(c.req.raw, routedPath(c.req.raw)) : c.notFound()
+    })
+  }
   /**
    * Event-loop accounting, when the level installs it (it is started further
    * down, inside the listen promise). Declared at THIS scope — above the /trpc
@@ -2117,29 +1930,33 @@ export async function startServer(
    */
   let loopAccounting: LoopAccountingHandle | undefined
   let dropLoopAccounting: (() => void) | undefined
+  // The event-loop delay beside the per-workspace figures (POD-8104): the loop accounting's, when
+  // this process runs it; no probe of its own.
+  configureWorkspaceActivity({ loopDelay: () => loopAccounting?.delaySnapshot() })
   // First-run setup belongs to whoever installed this server. A hosted server
   // has no such person and no `/setup/*` route at all.
   if (capabilities.setupRoutes) app.use('/setup/*', cors())
   app.use('/readiness', cors())
-  const followedIdentity = identityFollowing
   registerReadinessRoute(
     app,
-    readiness,
-    followedIdentity
-      ? followedIdentity.status
-      : identityInWorker && identity.workspace.followChanges !== undefined
-        ? async () => {
-            const { membershipCatchUpOfJob } = await import('./identity/identity-changes')
-            return await membershipCatchUpOfJob(database, loadedWorkspaceId)
-          }
-        : undefined,
-    {
-      setupPage: capabilities.setupRoutes,
+    clientReadiness,
+    async (request) => {
+      // Readiness is unbound on hosted. Self-hosted installation catch-up remains available
+      // before a workspace is selected, without capturing a permanent data composition.
+      const id = maybeBoundWorkspaceOf(request) ?? (!hosted ? installation?.workspaceId : undefined)
+      if (!id) return undefined
+      // A SEPARATE IDENTITY DATABASE'S CHANGES (hosted only): lane `identity` runs in the
+      // background worker given every workspace's seams (POD-8406), so its job row tells.
+      const data = dataHost.loaded(id)
+      if (!data || !hosted || !data.identity.workspace.followChanges) return undefined
+      const { membershipCatchUpOfJob } = await import('./identity/identity-changes')
+      return await membershipCatchUpOfJob(database, id)
     },
+    capabilities,
   )
   if (capabilities.setupRoutes) {
     registerSetupRoute(app, {
-      readiness,
+      readiness: clientReadiness,
       // A source launcher is not enough on its own: PODIUM_HOST=0.0.0.0 is an explicit
       // reachability choice, so that server must retain password/reachability setup.
       localSetupDefault:
@@ -2149,151 +1966,158 @@ export async function startServer(
   // Human-client login (web/desktop UI). Same cross-origin reason as /setup: the desktop
   // webview's origin differs from the server in the all-in-one case. Login itself is
   // same-origin in the supported network topologies; the password store gates it.
+  app.use('/sync/*', cors())
+  app.use('/sync/*', boundary)
+  app.use('/sync/*', guard)
+  registerSyncRoutes(app, {
+    // The request's workspace's feed position (design point 7): its data composition's.
+    servingOf: (request) => workspaceOf<DataComposition>(request).syncServing.serving,
+    // POD-7987: collapsed, or the LEGACY replay fallback, chosen once at startup.
+    catchUp: catchUpAtStartup(),
+    workspaceOf: boundWorkspaceOf,
+    worker: () => syncWorker,
+    principal: async (request) => syncFeedPrincipal(await principalOfRequest(request)),
+  })
+  if (capabilities.noticeEmail) {
+    const { registerUnsubscribe } = await import('./modules/notify/mail')
+    registerUnsubscribe(app, (request) => workspaceOf<DataComposition>(request).store)
+  }
   app.use('/auth/*', cors())
   app.use('/auth/*', authReadinessBoundary(readiness))
-  // The people routes refuse a signed-in non-member of the bound workspace.
   app.use('/auth/*', workspaceEdge.signedInGate)
-  let revokeConnectedDeviceSignIn: (credentialId: string) => void = () => {}
-  /**
-   * A SIGN-IN THAT ENDED CLOSES ITS SOCKETS ON EVERY PROCESS (POD-7766, design 11). This
-   * process closes its own at once; every other one (another `machine` process, a Sync process)
-   * hears the member signal of that account's member in every workspace it is a member of,
-   * after the commit, and reruns the heartbeat's check of that member's sockets. The accounts
-   * of one turn are read together, so ending many sign-ins of one account reads it once.
-   */
-  const endedAccounts = new Set<string>()
-  const signInEnded = (deviceSignInId: string, accountId: string | null): void => {
-    revokeConnectedDeviceSignIn(deviceSignInId)
-    if (accountId === null) return
-    if (endedAccounts.size === 0) {
-      queueMicrotask(() => {
-        const accounts = [...endedAccounts]
-        endedAccounts.clear()
-        for (const account of accounts) {
-          void identity.workspace.core.membersOfAccount(account).then(
-            (members) => {
-              for (const member of members) {
-                store.database.wakeUps.publishMemberAccess(
-                  asWorkspaceId(member.workspaceId),
-                  asUserId(member.memberId),
-                )
-              }
-            },
-            (err: unknown) =>
-              log.warn('could not tell other processes a sign-in ended; their heartbeat will', {
-                err,
-              }),
-          )
-        }
-      })
-    }
-    endedAccounts.add(accountId)
-  }
-  registerAuthRoute(app, {
-    publicUrl: claimedPublicUrl,
-    syncBoundaryId: replicaBoundaryOf({
-      installationNamesWorkspace: capabilities.installationNamesWorkspace,
-      installationBoundary: opts.workspaceId ?? installation.installationId,
-      // The request's bound workspace (POD-7309).
-      workspaceOf: (request) => maybeBoundServedWorkspaceOf(request)?.id,
-    }),
-    identity: identity.workspace,
-    // One resolver for every human-client transport; the status route reports
-    // its result and holds no policy of its own.
-    memberOfRequest,
-    controlPlaneAvailable: () => controlPlaneAvailable(readiness()),
-    memberOfAccount: (accountId) => store.users.findMemberByAccount(accountId),
-    allowedOrigins,
-    isLocalRequest: isHostLocal,
-    readiness,
-    // Signing a device out closes that device's open sockets at once.
-    onDeviceSignInEnded: signInEnded,
-    onLogin: (event) => registry.modules.bus.emit('auth.login', event),
-    ...(signInCarryOver ? { carryOver: signInCarryOver } : {}),
-  })
-  const memberInvites = memberLinks({
-    users: store.users,
-    identity: identity.workspace,
-    onDeviceSignInEnded: signInEnded,
-  })
-  registerMemberRoutes(app, {
-    onMembershipChanged: (memberId, change) => {
-      // Role changes rescope the member's authority at commit; the People
-      // ceremony also ends their old socket so the client reconnects with it.
-      // A removed or disabled member's sockets close with a code that tells
-      // the client its access ended, not that the network dropped (POD-6910).
-      const ended = change === 'remove' || change === 'disable'
-      for (const conn of registry.clientGateway.registry.values()) {
-        if (conn.principal.user !== memberId) continue
-        if (ended && conn.endSignIn) conn.endSignIn(SIGN_IN_ENDED_CLOSE.accessEnded)
-        else conn.terminate?.()
+  // One committed ceremony can end many sign-ins of an account. Notify its memberships
+  // once within this request, without retaining a memo across requests or workspace loads.
+  const signInEndedFor = (data: DataComposition): DataComposition['signInEnded'] => {
+    const notified = new Map<string | null, Promise<void>>()
+    return (id, accountId) => {
+      // End every device's sockets here before coalescing account-wide notifications.
+      // Those wake-ups are best-effort; local sign-out must not wait for a heartbeat.
+      serverProcess.sockets.revokeClientCredential(id)
+      let ended = notified.get(accountId)
+      if (!ended) {
+        ended = data.signInEnded(id, accountId)
+        notified.set(accountId, ended)
       }
-    },
-    users: store.users,
-    identity: identity.workspace,
-    onDeviceSignInEnded: signInEnded,
-    // The sockets of that member on other processes close at the signal, not at their next
-    // heartbeat: each process reruns the heartbeat's check for them (POD-7288).
-    onSignedOutEverywhere: (memberId) =>
-      store.database.wakeUps.publishMemberAccess(store.workspaceId, memberId),
-    resolveUserId: memberIdOfRequest,
-    // Only a caller the same-machine rule admitted, which has no sign-in.
-    // Such a request is already this workspace's sole member with all of
-    // its rights; the sign-in only outlives the rule (POD-7838).
-    signInOfOwn: async (request, desktop) => {
-      const resolution = await memberOfRequest(request)
-      if (resolution.kind !== 'member' || resolution.deviceSignIn !== null) return undefined
-      const issued = await identity.workspace.core.deviceSignIns.create(
-        resolution.accountId,
-        browserSignInDevice(
-          request.headers.get('user-agent') ?? undefined,
-          request.headers.get('origin') ?? undefined,
-          desktop,
+      return ended
+    }
+  }
+  registerAuthRoute(app, (request) => {
+    const data = workspaceOf<DataComposition>(request)
+    return {
+      publicUrl: claimedPublicUrl,
+      syncBoundaryId: replicaBoundaryOf({
+        installationNamesWorkspace: capabilities.installationNamesWorkspace,
+        installationBoundary: installationIdentity.installationId,
+        workspaceOf: maybeBoundWorkspaceOf,
+      }),
+      identity: data.identity.workspace,
+      memberOfRequest,
+      controlPlaneAvailable: () => controlPlaneAvailable(readiness()),
+      memberOfAccount: (accountId) => data.store.users.findMemberByAccount(accountId),
+      allowedOrigins,
+      isLocalRequest: isHostLocal,
+      // Browser sign-in precedes the public readiness gate.
+      readiness: () => ({ ...readiness(), server: publicServerInfo(capabilities) }),
+      onDeviceSignInEnded: signInEndedFor(data),
+      onLogin: (event) => data.events.emit('auth.login', event),
+      ...(installation?.signInCarryOver ? { carryOver: installation.signInCarryOver } : {}),
+    }
+  })
+  registerMemberRoutes(app, (request) => {
+    const data = workspaceOf<DataComposition>(request)
+    return {
+      users: data.store.users,
+      identity: data.identity.workspace,
+      onDeviceSignInEnded: signInEndedFor(data),
+      onSignedOutEverywhere: (memberId) =>
+        data.store.database.wakeUps.publishMemberAccess(data.id, memberId),
+      resolveUserId: memberIdOfRequest,
+      // A caller admitted by the same-machine rule takes a sign-in before the first invite
+      // ends that rule (POD-7838). Its identity is the request's workspace's.
+      signInOfOwn: async (request, desktop) => {
+        const resolution = await memberOfRequest(request)
+        if (resolution.kind !== 'member' || resolution.deviceSignIn !== null) return undefined
+        const issued = await data.identity.workspace.core.deviceSignIns.create(
+          resolution.accountId,
+          browserSignInDevice(
+            request.headers.get('user-agent') ?? undefined,
+            request.headers.get('origin') ?? undefined,
+            desktop,
+          ),
+          'cookie',
+          memberOfRequest.factsOf(request),
+        )
+        return issued.headers
+      },
+      appUrl: () =>
+        resolveAppUrl(loadConfig(), process.env) || resolvePublicUrl(loadConfig(), process.env),
+      allowedOrigins,
+      workspaceLimits: data.limits,
+      // Podium support access (POD-8549): only where a plugin names the staff.
+      ...(supportStaff ? { supportStaff } : {}),
+      appendAudit: (row) => data.store.settingsAudit.append(row),
+    }
+  })
+  registerAdminRoutes(app, (request) => {
+    const data = workspaceOf<DataComposition>(request)
+    return {
+      users: data.store.users,
+      settings: data.store.settings,
+      sessions: data.store.sessions,
+      identity: data.identity.workspace,
+      audit: data.store.settingsAudit,
+      machineNames: async (ids) =>
+        new Map(
+          [...(await data.store.machines.getMachines(ids))].map(([id, machine]) => [
+            id,
+            machine.name,
+          ]),
         ),
-        'cookie',
-        memberOfRequest.factsOf(request),
-      )
-      return issued.headers
-    },
-    appUrl: () =>
-      resolveAppUrl(loadConfig(), process.env) || resolvePublicUrl(loadConfig(), process.env),
-    allowedOrigins,
+      resolveUserId: memberIdOfRequest,
+      loginRequired: () => credentialsRequiredOf(data),
+      allowedOrigins,
+    }
   })
-  // The admin area's viewer, Access and Audit reads (POD-6299).
-  registerAdminRoutes(app, {
-    users: store.users,
-    settings: store.settings,
-    sessions: store.sessions,
-    identity: identity.workspace,
-    audit: store.settingsAudit,
-    machineNames: async (ids) =>
-      new Map(
-        [...(await store.machines.getMachines(ids))].map(([id, machine]) => [id, machine.name]),
-      ),
-    resolveUserId: memberIdOfRequest,
-    loginRequired: credentialsRequired,
-    allowedOrigins,
+  registerSignInRoutes(app, (request) => {
+    const data = workspaceOf<DataComposition>(request)
+    return {
+      identity: data.identity.workspace,
+      memberOfRequest,
+      audit: data.store.settingsAudit,
+      allowedOrigins,
+      onDeviceSignInEnded: signInEndedFor(data),
+    }
   })
-  registerSignInRoutes(app, {
-    identity: identity.workspace,
-    memberOfRequest,
-    audit: store.settingsAudit,
-    allowedOrigins,
-    onDeviceSignInEnded: signInEnded,
+  registerMobilePairingRoutes(app, (request) => {
+    const data = workspaceOf<DataComposition>(request)
+    return {
+      identity: data.identity.workspace,
+      memberOfRequest,
+      memberOfAccount: (accountId) => data.store.users.findMemberByAccount(accountId),
+      allowedOrigins,
+      serverIdentity: () => ({
+        publicUrl: resolvePublicUrl(loadConfig(), process.env),
+        instanceId,
+        ...(hosted ? { workspaceId: data.id } : {}),
+        installationId: installationIdentity.installationId,
+        installationPublicKey,
+      }),
+    }
   })
-  registerMobilePairingRoutes(app, {
-    identity: identity.workspace,
-    memberOfRequest,
-    memberOfAccount: (accountId) => store.users.findMemberByAccount(accountId),
-    allowedOrigins,
-    serverIdentity: () => ({
-      publicUrl: resolvePublicUrl(loadConfig(), process.env),
-      instanceId,
-      workspaceId: opts.workspaceId,
-      installationId: installation.installationId,
-      installationPublicKey,
-    }),
-  })
+  // The host's control socket belongs to the installation, never a request-selected workspace.
+  const memberInvites = api
+    ? memberLinks({
+        users: api.store.users,
+        identity: api.identity.workspace,
+        onDeviceSignInEnded: (id, accountId) => {
+          serverProcess.sockets.revokeClientCredential(id)
+          return api.signInEnded(id, accountId)
+        },
+      })
+    : undefined
+  // THE DATA ROUTES (POD-8091): each takes its workspace's parts from the request's data
+  // composition, so they serve every workspace, also in a process with only the `api` role.
+  //
   // An <img src> or a download link from another origin needs no CORS, but a
   // fetch() of /files/asset does — and HtmlFilePanel and OpenInBrowserButton
   // both build asset URLs from the resolved httpOrigin expecting them to be
@@ -2302,37 +2126,74 @@ export async function startServer(
   app.use('/files/*', cors())
   app.use('/files/*', boundary)
   app.use('/files/*', guard)
-  registerAssetRoute(app, {
-    mayRead: async (request, target) => {
-      const access = privateResourceAccess(
-        {
-          sessionOwnerUserId: async (sessionId) =>
-            (await store.sessions.getSession(sessionId))?.ownerUserId,
-          machines: registry.modules.machines,
-        },
-        await principalOfRequest(request),
+  // The bytes of an asset are `file.asset` machine queries (POD-8194), passed to the link holder
+  // (POD-8030) as the tRPC context's `machineQueries` passes them: to this process's own answer
+  // when it holds the machine (POD-8190). One service per data composition.
+  const assetQueriesWithoutLinks = new WeakMap<DataComposition, MachineQueryService>()
+  const assetQueriesOf = (data: DataComposition): MachineQueryService => {
+    let relayed = assetQueriesWithoutLinks.get(data)
+    if (relayed === undefined) {
+      relayed = machineQueriesWithoutLinks(
+        data.store,
+        machineQueryPipe && { ...machineQueryPipe, here: answerLinkedHere },
       )
-      return 'sessionId' in target
-        ? await access.ownsSession(target.sessionId)
-        : await access.mayReadMachineFiles(target.machineId)
-    },
-    readAsset: async (a) => await registry.modules.rpc.readAsset(a),
-    allowsRoot: async (root, machineId) =>
-      (await repos.inferFromPath(
-        root,
-        machineId ?? (await registry.modules.machines.defaultMachine()),
-      )) !== undefined,
+      assetQueriesWithoutLinks.set(data, relayed)
+    }
+    return relayed
+  }
+  registerAssetRoute(app, (request) => {
+    const data = workspaceOf<DataComposition>(request)
+    return {
+      // The one private-resource rule, over the rows: the session's owner, and the machine rows
+      // and grant edges as stored.
+      mayRead: async (request, target) => {
+        const access = privateResourceAccess(
+          {
+            sessionOwnerUserId: async (sessionId) =>
+              (await data.store.sessions.getSession(sessionId))?.ownerUserId,
+            machines: storedMachineRows(data.store),
+          },
+          await principalOfRequest(request),
+        )
+        return 'sessionId' in target
+          ? await access.ownsSession(target.sessionId)
+          : await access.mayReadMachineFiles(target.machineId)
+      },
+      // The registered repository roots of the machine, as `RepoRegistry.inferFromPath` reads them.
+      allowsRoot: async (root, machineId) =>
+        inferRepoFromRoots(await data.store.repos.listRepoPaths(machineId), root) !== undefined,
+      // Rows only (POD-8194): the root's machine, the session's machine and cwd, then a
+      // `file.asset` query.
+      rootMachine: async (root) => await assetRootMachine(data.store, root),
+      readSlice: async (target, offset, length, signal) =>
+        await readAssetSlice(
+          { queries: assetQueriesOf(data), store: data.store },
+          target,
+          offset,
+          length,
+          signal,
+        ),
+    }
   })
-  // Permanent artifact snapshots (#441) — server-local, no daemon hop.
+  // Permanent artifact snapshots (#441): read from the request's workspace's files and upload
+  // rows, with no machine (an artifact added from a machine path is the live composition's).
   registerArtifactRoute(
     app,
-    workspaceArtifacts(loadedWorkspaceId, registry.modules.issueArtifacts),
-    edgeWorkspaceBinding(capabilities.mode, workspaceEdge.served),
+    (workspaceId, request) => {
+      const data = workspaceOf<DataComposition>(request)
+      return data.id === workspaceId
+        ? new IssueArtifactStore({
+            files: data.files,
+            uploads: data.store.artifactUploads,
+            deletions: blobDeletionsFor(data.store, data.files),
+          })
+        : undefined
+    },
+    edgeWorkspaceBinding(capabilities.mode),
   )
 
-  const mcpToken = randomUUID()
-
-  // Session callers authenticate with their stored tool token. No tools are mounted yet.
+  // Session callers authenticate with their stored tool token, a row of the request's workspace.
+  // No tools are mounted yet.
   registerMcpRoute(
     app,
     {
@@ -2344,44 +2205,11 @@ export async function startServer(
         })
       },
     },
-    mcpToken,
     {
-      resolveSession: async (token) => await registry.modules.sessionToolTokens.sessionOf(token),
+      resolveSession: async (token, request) =>
+        await sessionOfActingOwner(workspaceOf<DataComposition>(request).store, token),
     },
   )
-  app.use('/sync/*', cors())
-  app.use('/sync/*', boundary)
-  app.use('/sync/*', guard)
-  registerSyncRoutes(app, {
-    ...registry.syncDelta,
-    // POD-7987: collapsed, or the LEGACY replay fallback, chosen once at startup.
-    catchUp: catchUpAtStartup(),
-    workspaceOf: boundWorkspaceOf,
-    worker: () => syncWorker,
-    principal: async (request) => syncFeedPrincipal(await principalOfRequest(request)),
-  })
-  // Live grants (POD-7311): a member's signed pass for what a screen shows on
-  // the live channel. Admitted like /sync/*; the keys come from configuration on
-  // hosted and from the install's secrets on self-hosted.
-  app.use('/live/*', cors())
-  app.use('/live/*', boundary)
-  app.use('/live/*', guard)
-  registerLiveGrantRoutes(app, {
-    member: async (request) => {
-      const resolution = await memberOfRequest(request)
-      return resolution.kind === 'member'
-        ? { principal: resolution.principal, role: resolution.role }
-        : undefined
-    },
-    workspaceOf: boundWorkspaceOf,
-    storeWorkspace: store.workspaceId,
-    sources: { sessions: store.sessions, machines: registry.modules.machines, repos: store.repos },
-    keys: liveGrantKeySource({
-      file: process.env[LIVE_GRANT_KEYS_FILE_ENV],
-      hosted: capabilities.mode === 'hosted',
-      secrets: store.secrets,
-    }),
-  })
   /**
    * The host-local first-run bootstrap, which acts as the earliest admin
    * before anyone can sign in. Never on a server whose mode has no default
@@ -2401,7 +2229,8 @@ export async function startServer(
   })
   app.use(
     '/trpc/*',
-    trpcServer({
+    // tRPC's own fetch adapter, on this process's one tRPC (POD-8673, trpc-http.ts).
+    trpcHttp({
       router: appRouter,
       // Error funnel: every failed /trpc call leaves a server-side trace.
       onError: ({ error, path, type }) => logProcedureFailure(log, { error, path, type }),
@@ -2410,46 +2239,41 @@ export async function startServer(
       // separate tracker credential. Constrained agents don't come through here; they are
       // relayed via their daemon and carry their own capability (agent integration).
       createContext: async (_request, hono) => {
+        const request = hono.req.raw
+        // THE DATA COMPOSITION THE EDGE BOUND AND HOLDS FOR THIS REQUEST (POD-8102): its rows.
+        const data = workspaceOf<DataComposition>(request)
         // SETUP BOOTSTRAP, before there is anything to authenticate with: the
         // first admin is RESOLVED here too, so the account this acts as is a row
         // that exists rather than an id the build named.
-        const bootstrapAccount = isSetupBootstrap(hono.req.path, hono.req.raw)
-          ? await store.users.earliestAdmin()
+        const bootstrapAccount = isSetupBootstrap(hono.req.path, request)
+          ? await data.store.users.earliestAdmin()
           : undefined
+        const resolution = await memberOfRequest(request)
         const principal =
-          (await principalOfRequest(hono.req.raw)) ??
+          (resolution.kind === 'member' ? resolution.principal : undefined) ??
           (bootstrapAccount
-            ? userCommandPrincipal(
-                store.workspaceId,
-                asUserId(bootstrapAccount.id),
-                bootstrapAccount.role,
-              )
+            ? userCommandPrincipal(data.id, asUserId(bootstrapAccount.id), bootstrapAccount.role)
             : undefined)
         if (principal === undefined) throw new Error('authenticated account is unavailable')
-        // The workspace the edge bound this request to; the registry is its.
-        const boundWorkspace = boundWorkspaceOf(hono.req.raw)
-        if (boundWorkspace !== store.workspaceId) {
-          throw new Error(
-            `request bound to ${boundWorkspace} reached the registry of ${store.workspaceId}`,
-          )
-        }
+        const boundWorkspace = data.id
         // The principal is a member OF that workspace (POD-7483): every command
         // behind this context runs over its store.
-        contextPrincipal(principal, store.workspaceId)
+        contextPrincipal(principal, data.id)
+        const machineChildCall = children.machineChildCall(request)
         return {
-          registry,
-          repos,
+          // The registered repositories, from rows and machine queries (POD-8196).
+          repos: data.services.repos,
+          // Its store, identity and api services (POD-8186): what every procedure reads; no
+          // request reaches the live part (POD-8190).
+          workspace: data,
           boundWorkspace,
-          // The selector a joining machine sends: the hosted workspace's id, or
-          // the self-hosted label an outer router routes by.
-          ...(capabilities.mode === 'hosted'
-            ? { workspaceId: boundWorkspace }
-            : opts.workspaceId
-              ? { workspaceId: opts.workspaceId }
-              : {}),
+          // The selector a joining machine sends: the hosted workspace's id.
+          ...(capabilities.mode === 'hosted' ? { workspaceId: boundWorkspace } : {}),
           cloud,
           principal,
           capability: principal.capability,
+          // A support member's calls go on the audit trail, each one (POD-8549).
+          supportAccess: supportAccessOf(resolution, data.store.settingsAudit),
           // The accounts repository, WITHOUT which every credential write refuses.
           // `auth.*` is per-account since POD-1554, so `familyState` forwards this to
           // InstanceService and `requireAccountStore` throws 'account store unavailable'
@@ -2457,49 +2281,66 @@ export async function startServer(
           // auth.setPassword and auth.setLoginRequired all did while it went unset.
           // `Context.users` is optional (a server assembled without a store serves no
           // login at all), so omitting it here type-checks and fails only at runtime.
-          users: store.users,
+          users: data.store.users,
           // The SAME composed predicate the guard, the login route and pairing get, for the
           // reason given where it is defined: those four must never answer "is login
           // required" differently. Unset, `auth.status` fell back to `?? false` and reported
           // login as OFF over tRPC no matter how many credentials existed.
-          loginRequired: credentialsRequired,
-          loginPolicy,
-          hostLocalRequest: isHostLocal(hono.req.raw),
-          modules: registry.modules,
+          loginRequired: () => credentialsRequiredOf(data),
+          loginPolicy: () => loginPolicyOf(data),
+          hostLocalRequest: isHostLocal(request),
+          // A MEMBER'S MACHINE QUERY (POD-8102, POD-8190): checked on stored facts and relayed to
+          // the link holder (POD-8030), this process's own answer included, so no process
+          // answers it from a registry.
+          machineQueries: () => storedMachineQueriesOf(data),
           // Absent at profile level `off`, and absent until the level resolves
           // during listen — `perf.snapshot` then omits its `loop` section, which
           // is what "nothing was measured" has to look like.
           ...(loopAccounting ? { loopAccounting } : {}),
+          answeringProcess,
+          // The daemons linked to THIS process, when it holds the workspace live; none else.
+          ...(linkedLoopMinutesHere
+            ? { linkedLoopMinutes: () => linkedLoopMinutesHere(data.id) }
+            : {}),
           // Only so telemetry.preview can show the REAL report;
           // consent lives in config.json and is never read through the context.
-          telemetry,
+          ...(live ? { telemetry: live.telemetry } : {}),
+          // The self-hosted server's update rollout (POD-8160, POD-8190): only where it runs.
+          ...(live ? { updateRollout: live.updateRollout } : {}),
+          // A self-hosted parent passes the rollout's procedures to its machine child (POD-8168).
+          ...(machineChildCall ? { machineChildCall } : {}),
           // Hub-only procs (machines fleet admin + pairing) 404 when the hub
           // role is off — see the hubProc guard in router.ts.
           role,
           ...(desktopSupervised ? { desktopSupervised: true } : {}),
-          ...(prepareCoordinatorUpdate ? { prepareCoordinatorUpdate } : {}),
-          ...(requestCoordinatorRestart ? { requestCoordinatorRestart } : {}),
-          ...(opts.handOffActivation && !requestCoordinatorRestart
+          ...(installation?.prepareCoordinatorUpdate
+            ? { prepareCoordinatorUpdate: installation.prepareCoordinatorUpdate }
+            : {}),
+          ...(installation?.requestCoordinatorRestart
+            ? { requestCoordinatorRestart: installation.requestCoordinatorRestart }
+            : {}),
+          ...(opts.handOffActivation && !installation?.requestCoordinatorRestart
             ? { handOffActivation: opts.handOffActivation }
             : {}),
-          serverInstallKind: developmentRuntime.runningFromSource ? 'source' : 'installed',
+          serverInstallKind: installation?.development.runningFromSource ? 'source' : 'installed',
           serverPlacement,
           // POD-2766: `setup.activate` — the restart an operator can reach while
           // the data plane is blocked — reads this live and refuses any instance
           // that is not activation-pending, so it never becomes a bounce lever.
           readiness,
-          connect: connectPublisher,
-          tunnelHealth: readTunnelHealth,
+          ...(installation
+            ? { connect: installation.connect, tunnelHealth: installation.readTunnelHealth }
+            : {}),
           // The web build is the server's own step now, not a systemd unit to
           // restart (POD-1985) — but the context shape is unchanged, so the
           // Update panel's "the website is behind" path still just calls this.
-          ...(devPublisher.requestWebRebuild
-            ? { requestWebRebuild: devPublisher.requestWebRebuild }
+          ...(live?.devPublisher.requestWebRebuild
+            ? { requestWebRebuild: live.devPublisher.requestWebRebuild }
             : {}),
-          ...(devPublisher.enabled
+          ...(live?.devPublisher.enabled
             ? {
-                releaseProposal: devPublisher.proposal,
-                approveReleaseProposal: devPublisher.approveRelease,
+                releaseProposal: live.devPublisher.proposal,
+                approveReleaseProposal: live.devPublisher.approveRelease,
               }
             : {}),
           servedWebDigest: () => servedWebSourceDigest(desktopWebDir()),
@@ -2516,15 +2357,28 @@ export async function startServer(
   // core surface so a plugin can't shadow one, and BEFORE the static SPA
   // catch-alls below so plugin routes are reachable at all. Awaited in order;
   // a failing plugin aborts startup loudly rather than half-composing.
-  for (const plugin of opts.plugins ?? []) {
-    await plugin.register({
-      hono: app,
-      modules: registry.modules,
-      bus: registry.bus,
-      config,
-      role,
-    })
-  }
+  // A plugin reaches a workspace through its compositions (`onWorkspace`, `onMachineWorkspace`;
+  // POD-8184) and a request's through `workspaceOf(request)`; `register` gets no registry.
+  const jobs = pluginJobs(database, kinds)
+  // A hosted process also hands them the workspace lifecycle (POD-8490): `hooks.lifecycle`.
+  const pluginHooks = pluginHooksFor({
+    hono: app,
+    config,
+    role,
+    mode: capabilities.mode,
+    lifecycle: () => database.workspaceLifecycle,
+    jobs,
+    // POD-8449: a platform membership change schedules the workspace's catch-up due now.
+    memberships: {
+      changed: async (workspaceId) => {
+        await scheduleJob(database, IDENTITY_MEMBERSHIP_CATCH_UP, {
+          workspaceId,
+          payload: undefined,
+        })
+      },
+    },
+  })
+  for (const plugin of opts.plugins ?? []) await plugin.register(pluginHooks)
 
   // Serve the built web UIs for external clients (browser/phone/other desktop) —
   // see desktopWebDir/phoneWebDir for where each dist comes from.
@@ -2563,6 +2417,8 @@ export async function startServer(
   // in-memory and offline deep links paint "Task not found."
   if (mobileWebDir) {
     registerWebStatic(app, mobileWebDir, {
+      hosted,
+      allowedOrigins,
       basePath: '/mobile',
       networkEntryPath: MOBILE_WEB_RELOAD_PATH,
       lazy: true,
@@ -2574,7 +2430,7 @@ export async function startServer(
 
   const webDir = desktopWebDir()
   if (webDir) {
-    registerDesktopWebStatic(app, webDir)
+    registerDesktopWebStatic(app, webDir, { hosted, allowedOrigins })
     // Keep the build-pair grade as an operator diagnostic. The app owns the only
     // compatibility banner; the server must never stamp a second one into HTML.
     const bundle = describeBundleDiagnostic(gradeWebBundle(webDir))
@@ -2584,7 +2440,7 @@ export async function startServer(
   // Reachable off-box with no login password: open mode serves this machine only
   // (isHostLocalRequest), so every other device is refused. Say so, rather than leave an
   // operator wondering why nothing else can log in.
-  if (!isLoopbackHost(host) && !(await credentialsRequired())) {
+  if (!isLoopbackHost(host) && api && !(await credentialsRequiredOf(api))) {
     log.warn(
       'server is network-reachable but has no login password, so only this machine can use it; set one with `podium setup`',
       { host },
@@ -2593,7 +2449,7 @@ export async function startServer(
 
   const requestedPort = opts.port ?? 0
   /**
-   * THE HTTP PATHS THIS PROCESS ANSWERS (POD-7332): `/health` on every
+   * THE HTTP PATHS THIS PROCESS ANSWERS (POD-7332): `/health`, `/ready` and `/version` on every
    * listener, and the rest of the HTTP app with the `api` role. Socket upgrades are the
    * `machine` role's and are answered before this; a socket path that reaches
    * here (no such role, or `/feed`, the Sync process's: POD-7766) is 404. The path
@@ -2602,8 +2458,19 @@ export async function startServer(
    */
   const servesHttpPath = (request: Request): boolean => {
     const path = routedPath(request)
-    if (path === '/health') return true
+    // `/version` is unbound and reports this process's totals (POD-8102, design point 19): every
+    // role serves it, so a test or an operator sees what a machine or worker process holds.
+    if (path === '/health' || path === '/ready' || path === '/version') return true
+    // The operator's view of THIS process (POD-8104): every role's, when it is registered.
+    if (operatorToken !== undefined && path.startsWith('/operator/')) return true
     if (SOCKET_ENTRY_PATHS.has(path)) return false
+    // The desktop stream's HTTP handlers are live traffic (POD-8091): the machine role's, served
+    // from the request's live composition, and registered only where there is a live host.
+    if (liveHost && path.startsWith('/desktop-stream/')) return true
+    // A machine child answers the procedures its parent passes on, and only those (POD-8168).
+    if (asMachineChild) {
+      return path.startsWith('/trpc/') && runsInMachineChild(path.slice('/trpc/'.length))
+    }
     return runs.api
   }
   const listen = async (
@@ -2614,21 +2481,23 @@ export async function startServer(
 
     let loopMinuteSink: LoopMinuteFileSink | undefined
     let loopProfileCapture: LoopProfileCapture | undefined
+    let scrape: ReturnType<typeof metrics.listen>
     const failListen = async (err: unknown): Promise<void> => {
       if (settled) return
       settled = true
-      stopDeferredPromotionPoll()
-      stopDeferredSourceMovePoll()
-      await messaging?.stop()
-      await registry.dispose()
+      await scrape?.stop(true)
+      live?.stopPolls()
       // THE SECOND CLOSE PATH (POD-2148). Boot adoption has already run by
       // here, so this server may hold armed deadlines and drives in flight over
       // the store about to close — and a port-in-use start, the routine outcome
-      // with a stale backend on :18787, takes exactly this path. Same call and
-      // same order as the shutdown persist list below.
-      registry.modules.operations.cleanupWorker.stop()
-      registry.modules.operations.engine.stop()
-      await store.close()
+      // with a stale backend on :18787, takes exactly this path. The live
+      // compositions' close stops their timers, then the data compositions release
+      // their stores.
+      await liveHost?.close()
+      await dataHost.close()
+      await machineQueryPipe?.pipe.close()
+      await serverProcess.logWriters.close()
+      await database.close()
       reject(
         isAddressInUseError(err)
           ? new PortInUseError(requestedPort, { cause: err })
@@ -2638,117 +2507,224 @@ export async function startServer(
 
     // The client request socket and the daemon links are the machine role's (POD-7332,
     // POD-7766); their heartbeats start with them, so a process without it attaches none.
-    const attachSockets: (...args: Parameters<typeof attachWebSockets>) => WsHandle | undefined =
-      runs.machine ? attachWebSockets : () => undefined
-    const ws = attachSockets(
-      registry,
-      {
-        readinessForClient: readiness,
-        // THE WORKSPACE EDGE FOR SOCKETS (POD-7309): /client, /daemon and
-        // /machine are bound like any request, on the same observed request
-        // the member is resolved from below.
-        bindWorkspace: async (request) => {
-          const answer = await workspaceEdge.bind(observedRequest(request), true)
-          if (answer.kind === 'refused') return { refused: answer.refusal }
-          if (answer.kind !== 'bound')
-            return { refused: { status: 404, body: { error: 'not_found' } } }
-          return { workspaceId: answer.workspace.id }
-        },
-        principalForClient: async (request) => {
-          // The upgrade is judged as the HTTP app would see it: the peer address
-          // is the one the native server reported, never one the client sent.
-          const resolution = await memberOfRequest(observedRequest(request))
-          if (resolution.kind !== 'member') return { refused: refusalAnswer(resolution) }
-          const { memberId, role, deviceSignIn } = resolution
-          // What the socket holds, revalidated on every heartbeat (15 seconds):
-          // the device sign-in still exists and its membership is still active
-          // with this member and the role the connection holds NOW (a role change
-          // rescopes a live socket; POD-7288), or, for a socket admitted by the
-          // same-machine rule, the rule still holds. One statement.
-          const held = deviceSignIn
-            ? { deviceSignInId: deviceSignIn.id, memberId, role }
-            : { sameMachine: true as const, memberId, role }
-          return {
-            userId: memberId,
-            userRole: role,
-            ...(deviceSignIn ? { credentialId: deviceSignIn.id } : {}),
-            maintain: (current) => identity.workspace.revalidate({ ...held, role: current.role }),
-          }
-        },
-      },
-      // The same list and the same reporter as the HTTP plane: one statement of
-      // trust, read by both boundaries, so they cannot drift apart. A daemon's
-      // link is judged from the same facts sign-in reads (credential management §8).
-      {
-        allowedOrigins,
-        onOriginRefused: reportOriginRefusal,
-        ...(desktopStreams ? { desktopStreams } : {}),
-        daemonLink: (request) =>
-          daemonLinkFactsOf(request, requestPeerAddresses.get(request), trustedProxyHops),
-      },
-    )
+    const ws: WsHandle | undefined = liveHost
+      ? attachWebSockets(
+          { data: dataHost, live: liveHost },
+          {
+            readinessForClient: readiness,
+            // THE WORKSPACE EDGE FOR SOCKETS (POD-7309): /client, /daemon and
+            // /machine are bound like any request, on the same observed request
+            // the member is resolved from below.
+            bindWorkspace: async (request) => {
+              const answer = await workspaceEdge.bind(observedRequest(request), true)
+              if (answer.kind === 'refused') return { refused: answer.refusal }
+              // A machine link to a suspended workspace: proven, then closed (POD-8491).
+              if (answer.kind === 'suspended')
+                return { workspaceId: answer.workspaceId, suspended: answer.close }
+              if (answer.kind !== 'bound')
+                return { refused: { status: 404, body: { error: 'not_found' } } }
+              return { workspaceId: answer.workspace.id }
+            },
+            releaseBinding: (request, options) =>
+              workspaceEdge.release(observedRequest(request), options),
+            principalForClient: async (request) => {
+              // The upgrade is judged as the HTTP app would see it: the peer address
+              // is the one the native server reported, never one the client sent.
+              const resolution = await memberOfRequest(observedRequest(request))
+              if (resolution.kind !== 'member') return { refused: refusalAnswer(resolution) }
+              const { memberId, role, deviceSignIn } = resolution
+              // What the socket holds, revalidated on every heartbeat (15 seconds):
+              // the device sign-in still exists and its membership is still active
+              // with this member and the role the connection holds NOW (a role change
+              // rescopes a live socket; POD-7288), or, for a socket admitted by the
+              // same-machine rule, the rule still holds. One statement.
+              const held = deviceSignIn
+                ? { deviceSignInId: deviceSignIn.id, memberId, role }
+                : { sameMachine: true as const, memberId, role }
+              return {
+                userId: memberId,
+                userRole: role,
+                ...(deviceSignIn ? { credentialId: deviceSignIn.id } : {}),
+                // Revalidated on the socket's own workspace's identity seam.
+                maintain: (current) =>
+                  workspaceOf<DataComposition>(
+                    observedRequest(request),
+                  ).identity.workspace.revalidate({ ...held, role: current.role }),
+              }
+            },
+          },
+          // The same list and the same reporter as the HTTP plane: one statement of
+          // trust, read by both boundaries, so they cannot drift apart. A daemon's
+          // link is judged from the same facts sign-in reads (credential management §8).
+          {
+            allowedOrigins,
+            onOriginRefused: reportOriginRefusal,
+            desktopStreamsOf,
+            // A machine child's daemon link was read by its parent, at its port (POD-8168).
+            daemonLink: (request) =>
+              asMachineChild
+                ? readRelayDaemonLink(request)
+                : daemonLinkFactsOf(request, requestPeerAddresses.get(request), trustedProxyHops),
+            // POD-8093: the failed-admission counts (hosted) and the limits per workspace.
+            ...(admission ? { admission } : {}),
+            limits: workspaceLimits,
+            ...(ownershipRecheck ? { ownershipRecheck } : {}),
+            ...(asMachineChild ? { piped: true } : {}),
+            // A suspended workspace's machine proves its key on its one row (POD-8491).
+            suspendedMachines: (workspaceId) =>
+              suspendedMachineAuthenticator({
+                installationId: installationIdentity.installationId,
+                prove: (machineId, proof) =>
+                  proveMachineHello(
+                    workspaceQueries(database.queries, workspaceId),
+                    machineId,
+                    proof,
+                  ),
+              }),
+          },
+        )
+      : undefined
     if (ws) started.add('machine.sockets')
+    socketLimitCloses = ws ? () => ws.limitCloses() : undefined
     // Which sockets this process answers, said once at start (POD-7766): a role list that
     // lost a role shows here, not as clients that never connect.
     log.info('serving sockets', {
       roles: [...roles].sort().join(','),
       paths: ws ? ['/client', '/daemon', '/machine'] : [],
-      ...(syncChildPlacement === 'off' ? {} : { sync: '/feed is relayed to the Sync child' }),
+      ...(children.syncChildPlacement === 'off'
+        ? {}
+        : { sync: '/feed is relayed to the Sync child' }),
+      ...(children.machinePipe
+        ? {
+            machine:
+              '/client, /daemon, /machine and /desktop-stream/ are relayed to the machine child',
+          }
+        : {}),
     })
-    revokeConnectedDeviceSignIn = (sessionId) => ws?.revokeClientCredential(sessionId)
-    // A member-access signal reruns the heartbeat's check of that member's sockets here.
-    if (ws) registry.memberAccess.recheckSockets = (memberId) => ws.recheckMember(memberId)
+    // Signing a device out closes its sockets in every workspace of this process at once.
+    if (ws) serverProcess.sockets.bind((credentialId) => ws.revokeClientCredential(credentialId))
 
     let acceptingRequests = true
+    const requestsInFlight = new RequestsInFlight()
+    // A pool api process lets the requests in flight finish when it stops (POD-8483); a
+    // self-hosted server stops at once, as its update kills it three seconds after SIGTERM.
+    const apiStopGrace = apiStopGraceMs(rolesNamed && runs.api)
+    const workerStopGrace = workerStopGraceMs(rolesNamed)
     let server: Pick<NativeServer<never>, 'port' | 'stop'>
     const listenStarted = performance.now()
     // A process with neither `api` nor `machine` serves nobody from outside.
     // A worker-only test process exposes only its loopback health listener
     // on loopback alone, on a port of its own: no public port is opened.
-    const servesNetwork = runs.api || runs.machine
+    // A machine child listens on its PRIVATE listener only (POD-8168): its parent's port is the
+    // server's.
+    const servesNetwork = (runs.api || runs.machine) && !asMachineChild
+    const privateListener = asMachineChild?.listener
+    const childSecret =
+      privateListener && 'secret' in privateListener ? privateListener.secret : undefined
     try {
-      server = serveNative({
-        port: servesNetwork ? requestedPort : 0,
-        hostname: servesNetwork ? host : '127.0.0.1',
-        idleTimeout: HTTP_IDLE_TIMEOUT_S,
-        ...(tls && servesNetwork ? { tls } : {}),
-        ...(ws
-          ? { websocket: syncPipe ? withSyncPipe(ws.websocket, syncPipe) : ws.websocket }
-          : {}),
-        async fetch(request, nativeServer) {
-          if (rehearsal && !['/health', '/version'].includes(new URL(request.url).pathname)) {
-            return new Response('Upgrade rehearsal: session and API traffic disabled', {
-              status: 503,
-            })
+      scrape = metrics.listen({
+        health: runtimeHealth,
+        lifecycle: () => database.lifecycleHealthFigures(blobDeleteDelayDays() * 86_400_000),
+        pluginGauges: async () =>
+          Object.assign(
+            {},
+            ...(await Promise.all(
+              (opts.plugins ?? []).map(async (plugin) => (await plugin.metricGauges?.()) ?? {}),
+            )),
+          ),
+        ready: () => processReadiness.status().ready,
+        probe: () => database.jobs.nextDue('worker'),
+        data: () => dataHost.counts().loaded,
+        runners: jobRunners,
+        sockets: () => {
+          const totals = { client: 0, daemon: 0, feed: 0 }
+          for (const id of liveHost?.loadedIds() ?? []) {
+            const counts = liveHost?.loaded(id)?.sockets.counts()
+            totals.client += counts?.clients ?? 0
+            totals.daemon += counts?.daemons ?? 0
           }
-          if (!acceptingRequests) return new Response('Server is shutting down', { status: 503 })
-          for (const plugin of opts.plugins ?? []) {
-            const response = await plugin.onRequest?.(request)
-            if (response) return response
-          }
-          const peerAddress = nativeServer.requestIP?.(request)?.address
-          if (peerAddress) requestPeerAddresses.set(request, peerAddress)
-          // Only this process may tell its Sync child the connection facts (POD-7767).
-          stripRelayFactHeaders(request.headers)
-          // `/feed` is the Sync child's: relayed to it frame by frame, after its admission.
-          if (syncPipe && !serverMoveDataPlaneDeferred && routedPath(request) === '/feed') {
-            return await syncPipe.handleRequest(request, nativeServer as never)
-          }
-          const upgrade =
-            !ws || serverMoveDataPlaneDeferred
-              ? null
-              : recoveryOnly && new URL(request.url).pathname !== '/daemon'
-                ? null
-                : await ws.handleRequest(request, nativeServer as never)
-          if (upgrade !== null) return upgrade
-          if (!servesHttpPath(request)) {
-            return new Response('Not found', { status: 404 })
-          }
-          const response = await app.fetch(observedRequest(request))
-          // Sync owns its streaming content coding, including identity.
-          if (new URL(request.url).pathname.startsWith('/sync/')) return response
-          return await compressHttpResponse(request, response)
+          return totals
         },
+      })
+      server = serveNative({
+        ...(privateListener && 'unix' in privateListener
+          ? { unix: privateListener.unix }
+          : {
+              port: servesNetwork ? requestedPort : 0,
+              hostname: servesNetwork ? host : '127.0.0.1',
+            }),
+        idleTimeout: HTTP_IDLE_TIMEOUT_S,
+        maxRequestBodySize: MAX_REQUEST_BODY_BYTES,
+        ...(tls && servesNetwork ? { tls } : {}),
+        // The sockets this process holds, and the client legs of its children's pipes.
+        ...(ws
+          ? {
+              websocket:
+                children.syncPipe || children.machinePipe
+                  ? withChildPipes(ws.websocket)
+                  : ws.websocket,
+            }
+          : children.syncPipe || children.machinePipe
+            ? {
+                websocket: childPipeSocketsOnly({
+                  perMessageDeflate: { compress: '3KB', decompress: '3KB' },
+                  maxPayloadLength: DAEMON_MESSAGE_BYTES,
+                  backpressureLimit: NATIVE_BACKPRESSURE_LIMIT_BYTES,
+                }),
+              }
+            : {}),
+        fetch: metrics.publicFetch(
+          async (request, nativeServer) => {
+            // A machine child on loopback TCP (Windows) answers its parent alone (POD-8168).
+            if (childSecret !== undefined && !relaySecretMatches(request, childSecret)) {
+              return new Response('Forbidden', { status: 403 })
+            }
+            if (request.method === 'GET' && routedPath(request) === '/ready') {
+              return processReadinessResponse(processReadiness.status())
+            }
+            if (rehearsal && !['/health', '/version'].includes(new URL(request.url).pathname)) {
+              return new Response('Upgrade rehearsal: session and API traffic disabled', {
+                status: 503,
+              })
+            }
+            if (!acceptingRequests) return new Response('Server is shutting down', { status: 503 })
+            // Counted until its answer is ready: a stopping api lets it finish (POD-8483).
+            return await requestsInFlight.track(async () => {
+              for (const plugin of opts.plugins ?? []) {
+                const response = await plugin.onRequest?.(request)
+                if (response) return response
+              }
+              const peerAddress = nativeServer.requestIP?.(request)?.address
+              if (peerAddress) requestPeerAddresses.set(request, peerAddress)
+              // Only this process may tell its children the connection facts (POD-7767). A machine
+              // child reads them: they came from its parent, on its private listener.
+              if (!asMachineChild) stripRelayFactHeaders(request.headers)
+              // `/feed` is the Sync child's: relayed to it frame by frame, after its admission.
+              if (children.syncPipe && !dataPlane.deferred && routedPath(request) === '/feed') {
+                return await children.syncPipe.handleRequest(request, nativeServer as never)
+              }
+              // The live sockets and the desktop stream's pages are the machine child's (POD-8168).
+              if (children.machinePipe && children.relaysToMachine(routedPath(request))) {
+                return await children.machinePipe.handleRequest(request, nativeServer as never)
+              }
+              const upgrade =
+                !ws || dataPlane.deferred
+                  ? null
+                  : recoveryOnly && new URL(request.url).pathname !== '/daemon'
+                    ? null
+                    : await ws.handleRequest(request, nativeServer as never)
+              if (upgrade !== null) return upgrade
+              if (!servesHttpPath(request)) {
+                return new Response('Not found', { status: 404 })
+              }
+              const response = await app.fetch(observedRequest(request))
+              // Sync owns its streaming content coding, including identity.
+              if (new URL(request.url).pathname.startsWith('/sync/')) return response
+              return await compressHttpResponse(request, response)
+            })
+          },
+          (request) => observedRequests.get(request) ?? request,
+        ),
       })
       bootStage('listen', listenStarted)
       started.add(servesNetwork ? 'listener' : 'listener.loopback')
@@ -2760,7 +2736,7 @@ export async function startServer(
         publicUrl: claimedPublicUrl(),
       })
       if (httpsWarning) log.warn(httpsWarning)
-      if (!rehearsal) startDeferredSourceMovePoll()
+      live?.startServing()
     } catch (err) {
       await failListen(err)
       return
@@ -2770,49 +2746,49 @@ export async function startServer(
     boundPort = server.port
     // A process that resolves starts and knows no `/mcp` URL starts every agent without the
     // server's tools: said once, with the setting that fixes it.
-    if (runs.machine && !ownMcpUrl.read().url()) {
+    if (runs.machine && !serverProcess.mcpUrl()) {
       log.warn(
         `no /mcp URL for session tool mounts: agents started here get no Podium tools; set ${MCP_URL_ENV} or the public URL`,
       )
     }
-    // BACKGROUND JOBS (POD-7291; design 4.7), off the listen path. With
-    // the worker role: the kinds flagged `needsMachineLink` on this loop when it holds daemon
-    // links, and lane `worker` inline in a worker-only process or in ONE supervised child.
+    // BACKGROUND JOBS (POD-7291; design 4.7), off the listen path. With the machine role: the
+    // kinds flagged `needsMachineLink` on this loop, for every workspace live here with a daemon
+    // link (POD-8092). With the worker role: lane `worker` inline in a worker-only process or in
+    // ONE supervised child.
     jobsStarting = (async () => {
       if (rehearsal || recoveryOnly || (!runs.worker && !runs.machine) || jobsClosing) return
-      const {
-        jobKinds,
-        JobRunner,
-        jobHeldConcurrencyFromEnvironment,
-        jobPollMsFromEnvironment,
-        loadServerJobKinds,
-      } = await import('./modules/jobs')
+      const { JobRunner, jobHeldConcurrencyFromEnvironment, jobPollMsFromEnvironment } =
+        await import('./modules/jobs')
       const pollMs = jobPollMsFromEnvironment(process.env)
       const heldConcurrency = jobHeldConcurrencyFromEnvironment(process.env)
       const jobPoll = {
+        reportError,
+        onSummary: () => {
+          void runtimeHealth.summary()
+        },
         ...(pollMs === undefined ? {} : { pollMs }),
         ...(heldConcurrency === undefined ? {} : { heldConcurrency }),
       }
-      await loadServerJobKinds()
+      await loadServerJobKinds(config)
       if (jobsClosing) return
-      // A job's store writes records through its workspace's ledger composition: the relay's
-      // for the loaded workspace, one of its own for any other (POD-7755).
-      const { recordWritingStores } = await import('./ledger-composition')
-      jobStores = recordWritingStores(database, {
-        effectExecutors: { get: (kind) => registry.modules.effects?.executors.get(kind) },
-        now: Date.now,
-      })
-      const workspaceStore = jobStores.store
-      if (runs.machine && jobKinds.all().some((kind) => kind.lane === 'machine-link')) {
-        // This process's modules and daemon links serve the workspace it loaded, so its flagged
-        // jobs are that workspace's only; another workspace's wait for its own (POD-7886).
-        const runner = new JobRunner({
+      // A job's store writes records through its workspace's ledger composition (POD-7755),
+      // resolved per job from the job's workspace (POD-8092): the data composition's, held for
+      // the run (POD-8296). The data host loads it if no request did, and drops it once no hold
+      // is left and its idle time passed, so this process keeps no store for a workspace whose
+      // jobs are done.
+      const { heldJobStores } = await import('./modules/jobs/runner')
+      // A job that asks gets the data composition's api services (POD-8471), as a request does.
+      const workspaceStore = heldJobStores(dataHost, async (data) => data.services)
+      const jobMachineQueries = (workspaceId: WorkspaceId, jobStore: SessionStore) =>
+        jobQueries.of(workspaceId, jobStore)
+      if (liveHost && jobKinds.all().some((kind) => kind.lane === 'machine-link')) {
+        const { machineLinkJobRunner } = await import('./live/machine-link-jobs')
+        if (jobsClosing) return
+        const runner = machineLinkJobRunner(liveHost, {
           database,
-          lane: 'machine-link',
-          workspace: loadedWorkspaceId,
           workspaceStore,
-          // A flagged kind's handler reaches this process's modules (POD-7842, design D8).
-          modules: registry.modules,
+          machineQueries: jobMachineQueries,
+          permanent: new Set(permanentIds),
           ...jobPoll,
         })
         jobRunners.push(runner)
@@ -2844,69 +2820,116 @@ export async function startServer(
         return
       }
       if (placement === 'inline') {
-        const runner = new JobRunner({ database, lane: 'worker', workspaceStore, ...jobPoll })
+        // The purge's platform hook (POD-8495), as the background worker child binds it: without
+        // it every `workspace.purge` run here fails (POD-8501 found the hosted purge never ran).
+        const { bindWorkspacePurge } = await import('./modules/workspace-purge/purge-job')
+        if (jobsClosing) return
+        bindWorkspacePurge(database, { plugins: opts.plugins ?? [] })
+        const mail = capabilities.noticeEmail && opts.mail
+        const runner = new JobRunner({
+          database,
+          kinds,
+          lane: 'worker',
+          ...(mail
+            ? {
+                mail: (id: WorkspaceId) => ({
+                  port: mail,
+                  address: async (user: string) =>
+                    await dataHost.loaded(id)?.identity.workspace.noticeAddress(user),
+                }),
+              }
+            : {}),
+          workspaceStore,
+          machineQueries: jobMachineQueries,
+          ...jobPoll,
+        })
         jobRunners.push(runner)
         runner.start()
         started.add('worker.jobs')
+        if (opts.workspaces) {
+          const { identityJobRunner } = await import('./identity/identity-changes')
+          if (jobsClosing) return
+          const seams = opts.workspaces
+          const identityRunner = identityJobRunner({
+            reportError,
+            onSummary: () => {
+              void runtimeHealth.summary()
+            },
+            database,
+            workspaceStore,
+            identityOf: async (workspaceId, store) => {
+              const data = dataHost.loaded(workspaceId)
+              if (data?.store === store)
+                return { identity: data.identity.workspace, release: () => undefined }
+              // A suspended workspace has only the identity worker's temporary store.
+              const { identitySeamDeps } = await import('./identity/server-identity')
+              const identity = await seams.identity(workspaceId)(identitySeamDeps(store))
+              return { identity, release: () => identity.release() }
+            },
+          })
+          jobRunners.push(identityRunner)
+          identityRunner.start()
+          started.add('worker.identityChanges')
+        }
         return
       }
-      const { backgroundWorkerCommand, BACKGROUND_WORKER_STOP_BOUND_MS, withServedEffectKinds } =
+      const { backgroundWorkerCommand, backgroundWorkerStopBoundMs, withServedEffectKinds } =
         await import('./background-worker')
       if (jobsClosing) return
       const command =
         placement === 'child' || placement.command === undefined
           ? () =>
               backgroundWorkerCommand({
+                mode: capabilities.mode,
                 location: databaseLocation,
-                workspaceId: loadedWorkspaceId,
                 hostMachine,
+                // On Windows the local pipe is a loopback port with a secret, which the child
+                // needs to reach this process (POD-8030).
+                ...(machineQueryPipe?.pipe.secret === undefined
+                  ? {}
+                  : {
+                      env: {
+                        ...process.env,
+                        [LOCAL_PIPE_SECRET_ENV]: machineQueryPipe.pipe.secret,
+                      },
+                    }),
               })
           : placement.command
-      const startBackgroundChild = () => {
-        if (backgroundFilesPaused || jobsClosing) return
-        backgroundWorkerChild = new ChildSupervisor({
-          name: 'background worker',
-          // The child writes effect records as this server does: it is told which kinds this
-          // server serves (POD-7755), as the sync worker is (POD-6770).
-          command: () => withServedEffectKinds(command(), servedEffectKinds()),
-          stopGraceMs: BACKGROUND_WORKER_STOP_BOUND_MS + 3_000,
-          ...(placement !== 'child' && placement.stallMs !== undefined
-            ? { stallMs: placement.stallMs }
-            : {}),
-        })
-      }
-      startBackgroundChild()
-      resumeBackgroundFiles = () => {
-        backgroundFilesPaused = false
-        if (!jobsClosing) startBackgroundChild()
-      }
-      started.add('worker.backgroundWorker')
+      children.startBackgroundWorker({
+        // The child writes effect records as this server does: it is told which kinds this
+        // server serves (POD-7755), as the sync worker is (POD-6770).
+        command: () => withServedEffectKinds(command(), servedEffectKinds()),
+        stopGraceMs: backgroundWorkerStopBoundMs(),
+        ...(placement !== 'child' && placement.stallMs !== undefined
+          ? { stallMs: placement.stallMs }
+          : {}),
+      })
     })().catch((error) => {
       log.warn('background jobs failed to start', { err: error })
     })
+    children.jobsStartingWith(jobsStarting)
     void jobsStarting
     // THE SYNC CHILD (POD-7767): one Sync process of its own, started once the database is booted
     // and this listener is bound. It reads the database the boot migrated, on a private socket.
-    if (syncPipe && !syncChildClosing) {
-      const command =
-        syncChildPlacement === 'child'
-          ? () => productionSyncChildCommand()
-          : (syncChildPlacement as { command: () => ChildCommand }).command
-      syncChild = new ChildSupervisor({
-        name: 'sync',
-        // Read at every start: a restart gets a new secret (Windows) and the served kinds now.
-        command: () => {
-          syncChildReadyPort = undefined
-          syncChildCommand = withSyncChildEffectKinds(command(), servedEffectKinds())
-          return syncChildCommand
-        },
-        stopGraceMs: SYNC_CHILD_STOP_BOUND_MS + 3_000,
-        onReady: (ready) => {
-          syncChildReadyPort = ready.port
-        },
-      })
-      started.add('sync.child')
-    }
+    children.startSyncChild(() => productionSyncChildCommand({ mode: capabilities.mode }))
+    // THE MACHINE CHILD (POD-8168): the `machine` role in a process of its own, on the database
+    // this boot migrated. It names this listener's port as the server's. Its asks of a
+    // supervisor (the update's swap and handover) go up this process's own line, when there is
+    // one: what is replaced is this whole server, this process and every child.
+    const publicPort = server.port as number
+    children.startMachineChild(
+      () =>
+        machineChildCommand({
+          location: databaseLocation,
+          publicPort,
+          mode: capabilities.mode,
+          supervised: supervisorLineOpen(),
+          ...(machineQueryPipe?.pipe.secret === undefined
+            ? {}
+            : { pipeSecret: machineQueryPipe.pipe.secret }),
+        }),
+      forwardToSupervisor(),
+    )
     // Bootstrap reads have their own thread; jobs run in the background worker process.
     syncWorkerStarting = (async () => {
       if (rehearsal) return
@@ -3129,199 +3152,20 @@ export async function startServer(
         })
       }
     }
-    // In-process daemon link [POD-196]: the local-machine equivalent of
-    // wireDaemonSocket, minus serialization. It still drives the SAME
-    // acceptor and daemonSecret strategy. Composition-root reachability is
-    // not proof of machine identity and grants no ambient `use` (M4).
-    // queueMicrotask keeps delivery async so neither side re-enters the
-    // other's call stack (the ordering the WS transport implied).
-    const localDaemonLink: LocalDaemonLink = {
-      attachPortableState: (control) => registry.attachLocalDaemonPortableState(control),
-      attach: async ({ hello, deliver, deliverInput, signChallenge }) => {
-        const credentialCurrent = registry.modules.machines.credentialFence()
-        let credentialLive = true
-        const acceptor = createDaemonAcceptor({
-          machines: registry.modules.machines,
-          connectionId: `local-daemon-${randomUUID()}`,
-          verifyOnly: registry.recoveryOnly,
-        })
-        let { outcome } = await prepareDaemonFrame(acceptor, JSON.stringify(hello))
-        if (outcome.kind === 'challenge' && signChallenge) {
-          const signed = await signChallenge(outcome.reply)
-          ;({ outcome } = await prepareDaemonFrame(acceptor, JSON.stringify(signed)))
-        }
-        if (outcome.kind !== 'established' || !credentialCurrent(outcome.principal.machine)) {
-          const reply =
-            outcome.kind === 'rejected'
-              ? PeerHelloReply.parse(outcome.reply)
-              : { type: 'peerHelloRejected' as const, reason: 'unexpected-frame' as const }
-          return { established: false as const, reply }
-        }
-        const { principal } = outcome
-        const unregisterCredential = registry.modules.machines.registerCredentialConnection(
-          principal.machine,
-          () => {
-            credentialLive = false
-          },
-        )
-        perf.record(
-          'phase',
-          outcome.acceptedCaps.includes(CAP_TERMINAL_OUTPUT_BINARY_V1)
-            ? 'terminal.output.daemon.capability.binary'
-            : 'terminal.output.daemon.capability.base64',
-          0,
-          DEPLOYMENT,
-        )
-        perf.record(
-          'phase',
-          outcome.acceptedCaps.includes(CAP_TERMINAL_INPUT_BINARY_V1)
-            ? 'terminal.input.daemon.capability.binary'
-            : 'terminal.input.daemon.capability.base64',
-          0,
-          DEPLOYMENT,
-        )
-        if (!registry.recoveryOnly) {
-          await recordHelloBuild(registry.modules.machines, outcome.machineId, {
-            build: outcome.build,
-            caps: outcome.offeredCaps,
-            at: new Date().toISOString(),
-          })
-        }
-        if (!credentialLive) {
-          unregisterCredential()
-          return {
-            established: false as const,
-            reply: { type: 'peerHelloRejected' as const, reason: 'unexpected-frame' as const },
-          }
-        }
-        const send = (msg: ControlMessage): void =>
-          queueMicrotask(() => {
-            if (credentialLive) deliver(msg)
-          })
-        const transport = {
-          send,
-          sendInput: (input: DaemonPtyInputBatch): void => {
-            if (deliverInput && outcome.acceptedCaps.includes(CAP_TERMINAL_INPUT_BINARY_V1)) {
-              perf.record(
-                'phase',
-                'terminal.input.daemon.direct',
-                0,
-                DEPLOYMENT,
-                input.bytes.byteLength,
-              )
-              queueMicrotask(() => {
-                if (credentialLive) deliverInput(input)
-              })
-              return
-            }
-            perf.record(
-              'phase',
-              'terminal.input.daemon.base64',
-              0,
-              DEPLOYMENT,
-              input.bytes.byteLength,
-            )
-            send({
-              type: 'input',
-              sessionId: input.sessionId,
-              inputOrigin: input.inputOrigin,
-              data: Buffer.from(input.bytes).toString('base64'),
-              ...(input.attribution ? { attribution: input.attribution } : {}),
-            })
-          },
-        }
-        // AWAITED: attach records the machine's daemon COMPONENT, and the
-        // capability guards read that row. Dropped, the hello returns before the
-        // component is written, so the very next call decides the machine "runs no
-        // Podium daemon" -- and the write then lands after the store's scheduler
-        // has begun draining, surfacing as an unhandled SchedulerClosedError.
-        // This link never leaves the computer: it is `local` for credentials.
-        const linkOwner = {}
-        registry.daemonLinks.connected(principal.machine, IN_PROCESS_DAEMON_LINK, linkOwner)
-        if (registry.recoveryOnly) {
-          await registry.modules.machines.attach(principal.machine, send)
-          await registry.modules.machines.flushQueued(principal.machine)
-        } else {
-          await registry.gateway.attachDaemon(principal, transport, outcome.acceptedCaps)
-        }
-        return {
-          established: true as const,
-          reply: PeerHelloReply.parse(outcome.reply),
-          machineId: principal.machine,
-          // `inventoryReport` used to be special-cased at both socket call
-          // sites; it is a row in the gateway's routing table now, so this
-          // link routes the WHOLE daemon union through one seam.
-          deliver: (msg) => {
-            if (
-              registry.recoveryOnly &&
-              msg.type !== 'serverTransferResult' &&
-              msg.type !== 'serverEndpointResult'
-            )
-              return
-            queueMicrotask(() => {
-              if (credentialLive) registry.gateway.routeDaemonFrame(principal, msg)
-            })
-          },
-          deliverOutput: (batch) => {
-            perf.record(
-              'phase',
-              'terminal.output.daemon.direct',
-              0,
-              DEPLOYMENT,
-              batch.bytes.byteLength,
-            )
-            queueMicrotask(() => {
-              if (credentialLive) registry.gateway.routeDaemonOutput(principal, batch)
-            })
-          },
-          close: () => {
-            credentialLive = false
-            unregisterCredential()
-            registry.daemonLinks.disconnected(principal.machine, linkOwner)
-            if (registry.recoveryOnly) registry.modules.machines.detach(principal.machine, send)
-            else registry.gateway.detachDaemon(principal, transport)
-          },
-        }
-      },
-    }
     const healthStarted = performance.now()
     // Resolving update targets, the reconciler's boot sweep, the delayed
     // refresh and the lake conversion are background work: the worker's.
-    void (
-      recoveryOnly || !runs.worker
-        ? Promise.resolve()
-        : refreshTargetsOnBoot({
-            refresh: (channel) => registry.modules.updates.refreshTargetForPolling(channel),
-            enabled: feedPollingEnabled,
-          })
-    ).then(async (initialResults) => {
-      // Recovery-only transfer boots must remain read-only. Normal boots recover
-      // a lost settle sweep after operation adoption and target hydration.
-      if (!recoveryOnly && runs.worker) await registry.modules.updatesReconciler?.onBoot()
-      // Only after the immediate resolve succeeds or records its per-channel
-      // refusal do we expose health and arm the delayed retry. The delay remains
-      // exactly the scheduler's 2–7 minute jitter; it is recovery, not boot.
-      const targetRefresh =
-        recoveryOnly || rehearsal || !runs.worker
-          ? { stop: () => {} }
-          : startTargetRefresh({
-              refresh: (channel) => registry.modules.updates.refreshTargetForPolling(channel),
-              enabled: feedPollingEnabled,
-              initialResults: initialResults ?? {},
-              operationActive: (channel) => registry.modules.updates.operationActive(channel),
-              schedule: timerSchedule,
-            })
-      if (!recoveryOnly && !rehearsal && runs.worker) started.add('worker.updateTargetRefresh')
+    void (live?.resolveTargetsOnBoot() ?? Promise.resolve()).then(async () => {
       targetsResolvedOnBoot = true
       bootStage('health exposed', healthStarted)
-      // A put this process started keeps its temp file: only files older than
-      // this boot are a crashed put's. A failed or stopped pass leaves the rest
-      // for the next start.
+      // Only files older than a day are a crashed put's: another process on this
+      // state directory may be in the middle of a put that started before this
+      // boot. A failed or stopped pass leaves the rest for the next start.
       if (!recoveryOnly && runs.worker) {
         started.add('worker.tempFileSweep')
         const sweepStarted = performance.now()
         tempSweepWork = fileStorage
-          .removeLeftoverTempFiles({ olderThan: bootEnteredAt, signal: tempSweepAbort.signal })
+          .removeLeftoverTempFiles({ signal: tempSweepAbort.signal })
           .then((removed) => {
             log.info('swept temp files left by interrupted file writes', {
               removed,
@@ -3335,212 +3179,108 @@ export async function startServer(
       }
       // Health cannot wait for tens of GB of cold history. A failed pass keeps
       // its sources and no done marker; reads work and the next boot retries.
-      if (convertingLake && runs.worker) {
-        started.add('worker.lakeConversion')
-        lakeConversionWork = convertingLake.run().catch((err) => {
-          if (!lakeConversionAbort.signal.aborted) {
-            log.warn('transcript lake conversion paused; will resume on restart', { err })
-          }
-        })
-      }
+      installation?.startLakeConversion()
       // Connect advertises where this server's HTTP app is reached: the api's.
-      if (!recoveryOnly && !rehearsal && runs.api) {
-        connectPublisher.start()
-        started.add('api.connectPublisher')
+      installation?.startServing()
+      // The local programs' control socket (POD-4640), on behalf of the HTTP app.
+      if (memberInvites) {
+        await installation?.openControlSocket({ port: server.port as number, memberInvites })
       }
-      // Local programs (the quick-tunnel utility first) reach this server on a
-      // user-only unix socket; a new public URL written there reaches Connect at
-      // once instead of on the publisher's 5-minute tick (POD-4640). A socket that
-      // cannot be bound costs only that; the server serves regardless.
-      // The local programs' control plane answers on behalf of the HTTP app.
-      const controlSocket =
-        recoveryOnly || rehearsal || !capabilities.controlSocket || !runs.api
-          ? undefined
-          : await listenUserSocket(
-              serverControlSocketPath({ instanceId }),
-              controlSocketHandler({
-                ...(capabilities.hostSignIn &&
-                identity.workspace.core.capabilities().adminEndDeviceSignIn
-                  ? {
-                      hostSignIns: hostSignIns(
-                        identity.workspace,
-                        revokeConnectedDeviceSignIn,
-                        signInCarryOver,
-                      ),
-                    }
-                  : {}),
-                tunnelHealth: (report) => tunnelHealth.report(report),
-                diagnostics: () => ({
-                  connect: connectPublisher.diagnostics(),
-                  tunnelHealth: readTunnelHealth(),
-                }),
-                publishConnect: () => connectPublisher.republish(),
-                setPublicUrl: (url, opts) => {
-                  const result = applyPublicUrl(url, opts)
-                  if (result.ok && result.changed) connectPublisher.publicUrlChanged()
-                  return result
-                },
-                // `podium setup` sets the first admin's password on the running server
-                // (POD-3274): auth.json is only read by a first boot.
-                loginPassword: {
-                  isSet: async () => {
-                    const admin = await store.users.earliestAdmin()
-                    return admin ? await credentials.hasPassword(asUserId(admin.id)) : false
-                  },
-                  set: async (password) => {
-                    const admin = await store.users.earliestAdmin()
-                    if (!admin) return { ok: false, error: 'this instance has no admin account' }
-                    const userId = asUserId(admin.id)
-                    try {
-                      await credentials.setPassword(userId, password)
-                    } catch (error) {
-                      if (!(error instanceof MemberHasNoAccount)) throw error
-                      return { ok: false, error: error.message }
-                    }
-                    await registry.modules.machines.grantHostMachineIfUnowned(userId)
-                    return { ok: true }
-                  },
-                },
-                // `podium auth recovery-link`: the host-local way back in (POD-6298).
-                memberRecovery: async (email) => {
-                  try {
-                    const invite = await memberInvites.createHostRecovery(email)
-                    const url = new URL(
-                      resolveAppUrl(loadConfig(), process.env) ||
-                        resolvePublicUrl(loadConfig(), process.env) ||
-                        `http://127.0.0.1:${server.port}`,
-                    )
-                    url.hash = `invite=${invite.token}`
-                    return { ok: true, url: url.href, expiresAt: invite.expiresAt }
-                  } catch (error) {
-                    return {
-                      ok: false,
-                      error: error instanceof Error ? error.message : 'recovery link refused',
-                    }
-                  }
-                },
-              }),
-              'server control socket',
-            ).catch((error: unknown) => {
-              log.warn('control socket unavailable; local programs cannot reach this server', {
-                err: error,
-              })
-              return undefined
-            })
-      if (controlSocket) started.add('api.controlSocket')
+      // A SELF-HOSTED SERVER IS UP ONCE ITS MACHINE CHILD IS (POD-8168): it said `ready` with its
+      // workspace live and its listener bound. Until then `/ready` says `machine-child`.
+      const machineChildWait = performance.now()
+      await children.machineChildFirstReady()
+      if (children.machineChildComponent()) bootStage('machine child ready', machineChildWait)
       resolve({
         port: server.port,
         syncWorker: () => syncWorker,
         instanceId,
-        registry,
-        identity: identity.workspace,
+        // The permanent compositions, for an in-process caller (a test, the CLI's all-in-one).
+        get registry(): SessionRegistry {
+          if (!machine) throw new Error('this process holds no permanent live composition')
+          return machine.registry
+        },
+        get identity(): WorkspaceIdentity {
+          if (!api) throw new Error('this process holds no permanent workspace')
+          return api.identity.workspace
+        },
+        ...(permanent ? { permanent } : {}),
+        database,
+        ...(machineQueryPipe ? { machineQueryPipe } : {}),
+        hosts: { data: dataHost, ...(liveHost ? { live: liveHost } : {}) },
+        processStateSizes: () => processStateSizes(),
         capabilities,
-        ...(signInCarryOver ? { signInCarryOver } : {}),
+        ...(installation?.signInCarryOver ? { signInCarryOver: installation.signInCarryOver } : {}),
         recoveryOnly,
-        ...(runs.machine ? { localDaemonLink } : {}),
         roles,
         started: () => started,
         ...(loopAccounting ? { loopAccounting } : {}),
-        ...(syncChild
-          ? {
-              syncChild: {
-                status: () => syncChildComponent() as SyncChildComponent,
-                address: syncChildTarget,
-                fetch: async (path: string) => {
-                  const target = syncChildTarget()
-                  if (target === undefined) throw new Error('the Sync child is not ready')
-                  return 'unix' in target
-                    ? await fetch(`http://localhost${path}`, { unix: target.unix } as RequestInit)
-                    : await fetch(`http://127.0.0.1:${target.port}${path}`, {
-                        headers: { [RELAY_SECRET_HEADER]: target.secret },
-                      })
-                },
-              },
-            }
-          : {}),
+        ...(children.syncChildHandle() ? { syncChild: children.syncChildHandle() } : {}),
+        ...(children.machineChildHandle() ? { machineChild: children.machineChildHandle() } : {}),
         jobs: () => ({
-          runners: [
-            ...jobRunners.map((runner) => runner.diagnostics()),
-            ...(identityFollowing ? [identityFollowing.diagnostics()] : []),
-          ],
-          ...(backgroundWorkerChild ? { backgroundWorker: backgroundWorkerChild.status() } : {}),
+          runners: jobRunners.map((runner) => runner.diagnostics()),
+          ...(children.backgroundWorker() ? { backgroundWorker: children.backgroundWorker() } : {}),
         }),
         // Deterministic fast shutdown (POD-611): terminate WS intake, persist
         // state unconditionally, THEN force-close lingering http sockets —
         // see closeServerFast for the full ordering rationale. Step order
         // below matters: sync/outbox loops stop before the store closes (a
         // late write against a closed DB would throw), dirty activity
-        // timestamps flush while the DB is open, registry.dispose() stops the
+        // timestamps flush while the DB is open, machine.registry.dispose() stops the
         // periodic flush timer, and only then does the store close.
         close: async () =>
           await closeServerFast({
+            onStopping: processReadiness.stop,
+            // Only intake stops here: this step is raced against a short grace, and the drain
+            // below must finish before the database closes.
             closeWebSockets: async () => {
               acceptingRequests = false
-              // The client legs first, then the Sync child (POD-7767) with the background jobs.
-              syncPipe?.closeAll(SYNC_PIPE_GOING_AWAY_CLOSE)
-              await ws?.close()
+              // The client legs first (the Sync child's, POD-7767).
+              children.syncPipe?.closeAll(CHILD_PIPE_GOING_AWAY_CLOSE)
+              children.machinePipe?.closeAll(CHILD_PIPE_GOING_AWAY_CLOSE)
+            },
+            finishRequests: async () => {
+              if (apiStopGrace === 0 || requestsInFlight.size === 0) return
+              const waiting = requestsInFlight.size
+              const left = await requestsInFlight.finished(apiStopGrace)
+              log.info('stopping: requests in flight finished', {
+                waiting,
+                cut: left,
+                graceMs: apiStopGrace,
+              })
             },
             drainStore: async (persist) => {
               // Background jobs first (POD-7291): the runners hand back what they hold and the
-              // child stops, while this store still takes their writes.
+              // child stops, while the store still takes their writes.
               jobsClosing = true
-              syncChildClosing = true
+              children.stopStarting()
               await jobsStarting
+              // Lane `worker` runs get the worker's stop grace; the machine-link lane stops at once
+              // and gives its aborted runs the machine drain's time to unwind.
               await Promise.all([
-                ...jobRunners.map((runner) => runner.close()),
-                backgroundWorkerChild?.close(),
-                syncChild?.close(),
+                ...jobRunners.map((runner) =>
+                  runner.lane === 'machine-link'
+                    ? runner.close(0, MACHINE_LINK_RUN_SETTLE_MS)
+                    : runner.close(workerStopGrace),
+                ),
+                children.close(),
               ])
-              await jobStores?.flush()
+              // THE DRAIN (design point 16): every live workspace closes, 8 at a time, while the
+              // database is open; its sockets then close with 4503 workspace_moved.
+              await liveHost?.close()
+              await ws?.close()
               // A timer pass keeps its original executor context: awaiting it
               // inside persistence cannot grant it shutdown admission. Stop and
-              // join it BEFORE store.close marks the scheduler as draining.
-              await identityFollowing?.stop()
-              lakeConversionAbort.abort()
+              // join it BEFORE the database close marks the scheduler as draining.
               tempSweepAbort.abort()
-              await lakeConversionWork
               await tempSweepWork
-              await convertingLake?.settled()
-              await store.close(persist)
+              await scrape?.stop(true)
+              await database.close(persist)
             },
             server,
             persist: [
-              ['messaging.stop', () => messaging?.stop()],
-              // A sweep that outlives the server would delete against a closed store.
-              ['identity.stopSweep', stopIdentitySweep],
-              ['serverMove.stopDeferredPromotionPoll', stopDeferredPromotionPoll],
-              ['serverMove.stopDeferredSourceMovePoll', stopDeferredSourceMovePoll],
-              // An armed refresh timer that outlives the server would resolve a
-              // target against a service whose store is already closed.
-              ['updates.stopTargetRefresh', () => targetRefresh.stop()],
-              // A publish that outlives the server would advertise a URL that
-              // is about to stop answering; the next boot republishes anyway.
-              ['controlSocket.close', async () => await controlSocket?.close()],
-              ['connect.stop', () => connectPublisher.stop()],
-              ['updates.localParticipant.close', () => localUpdateParticipant?.close()],
-              // Same hazard, same window (POD-2097): an armed operation deadline
-              // that outlives the server would wake into a closed store and try
-              // to persist a stall against it. Operations are durable, so losing
-              // the timer costs nothing — the successor adopts the operation and
-              // re-derives it from reality, which is the stronger answer anyway.
-              [
-                'operations.stopTimers',
-                () => {
-                  registry.modules.operations.cleanupWorker.stop()
-                  registry.modules.operations.engine.stop()
-                },
-              ],
-              // Stop the flush timer + unsubscribe. Deliberately NOT awaiting a
-              // final network flush: shutdown is a user-visible latency path
-              // (POD-611 made it deterministic and fast), and a report is worth
-              // less than a fast stop. The queue is durable — it goes next boot.
-              ['telemetry.stop', () => telemetry.stop()],
-              // Release the per-origin client log descriptors. The sink writes
-              // synchronously, so nothing is buffered and this loses no records —
-              // it closes fds a long-lived process would otherwise hold.
-              ['logs.close', () => registry.modules.logs.close()],
-              // The same, for the per-machine fleet descriptors (POD-3156).
-              ['fleetLogs.close', () => registry.modules.fleetLogs.close()],
+              ...(live?.persist ?? []),
+              ...(installation?.persist ?? []),
               [
                 'syncWorker.close',
                 async () => {
@@ -3555,6 +3295,7 @@ export async function startServer(
               [
                 'loopAccounting.stop',
                 () => {
+                  runtimeHealth.close()
                   loopAccounting?.stop()
                   loopProfileCapture?.stop()
                   // Unregister with it — and only THIS handle: a stopped handle
@@ -3567,9 +3308,10 @@ export async function startServer(
                   loopMinuteSink?.close()
                 },
               ],
-              ['registry.dispose', () => registry.dispose()],
+              // This workspace's own steps, in their order: the operation timers, the
+              // registry, then the data composition (live-composition.ts).
               // NO 'store.close' STEP HERE. `drainStore` above already IS
-              // store.close(persist) -- it runs this whole list from inside the
+              // api.store.close(persist) -- it runs this whole list from inside the
               // close it is performing. dev/mw had no drainStore and closed the
               // store as the last persist step, which was right on its base;
               // this epic moved that responsibility into drainStore so the
@@ -3577,6 +3319,28 @@ export async function startServer(
               // kept BOTH, so the last step re-entered the close it was running
               // inside, and awaited a drain that could not finish. That was the
               // shutdown hang: handle.close() never resolved.
+              // The live compositions closed in the drain above; the data compositions release
+              // their stores here.
+              [
+                'hosts.close',
+                async () => {
+                  stopFollowingSuspensions()
+                  await liveHost?.close()
+                  await dataHost.close()
+                },
+              ],
+              // Every workspace's last activity line (POD-8104), once nothing works for any.
+              [
+                'workspaceActivity.close',
+                () => {
+                  detachActivityProbe()
+                  closeWorkspaceActivity()
+                },
+              ],
+              // The process's log writers, once no registry writes to them (POD-8148).
+              ['processLogs.close', () => serverProcess.logWriters.close()],
+              // After the registry deleted this process's rows of `machine_links` (POD-8030).
+              ['machineQueryPipe.close', async () => await machineQueryPipe?.pipe.close()],
             ],
           }),
       })

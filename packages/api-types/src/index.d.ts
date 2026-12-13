@@ -1,10 +1,10 @@
 // Generated from apps/server/src/router.ts. Run bun run api:types. Do not edit.
 import * as _podium_model from '@podium/model';
-import { MachineId, IssueId, UserId, SessionId, UserRole, IssueJoinVia, ArtifactId, IssueProjection, UpdateChannel, MachinePresenceSource, GitRepositoryWire, GitDiscoveryDiagnosticWire, TranscriptItem, AgentPhase, AgentKind, CredentialId, UsageBucketWire, HarnessAgent } from '@podium/model';
+import { MachineId, IssueId, UserId, SessionId, UserRole, ArtifactId, IssueProjection, AgentKind, CredentialId, UpdateChannel, MachinePresenceSource, EffectRecordWire, AgentPhase, TranscriptItem, IssueJoinVia, UsageBucketWire, HarnessAgent } from '@podium/model';
 import { z } from 'zod';
-import * as Protocol from '@podium/protocol';
-import { ModelChoiceWire, ConvergenceState, MobileWebIdentity } from '@podium/protocol';
 import * as TRPC from '@trpc/server';
+import * as Protocol from '@podium/protocol';
+import { ConvergenceState, MobileWebIdentity } from '@podium/protocol';
 
 /**
  * THE VAULT (credential management design §7, "Encryption").
@@ -96,6 +96,7 @@ interface Subscription {
 }
 /** One row of the conversation index (camelCase mirror of `conversations`). */
 interface ConversationIndexRow {
+    reportEpoch?: number;
     id: string;
     agentKind: string;
     providerId: string;
@@ -135,6 +136,24 @@ interface PodiumEventRecord {
     repoPath: string | null;
     payload: unknown;
 }
+
+/**
+ * THE D11 CHOICES AND THEIR COPIES (POD-6301; multi-user design §2.5, §4.6).
+ *
+ * A member's "use this login on all machines I hold custody of" tick for each
+ * native login (`native_login_opt_ins`), and how the last copy of a ticked
+ * login to each machine was decided (`native_login_transfers`). Login
+ * propagation reads and writes them (`modules/machines/login-propagation.ts`).
+ * They lived beside the old managed keys until those were removed (plan Task 21).
+ *
+ * And a member's latest login in a harness's own directory (`native_login_attempts`, POD-8117):
+ * one row per (member, harness), moved on by whichever process has the fact
+ * (`modules/credentials/native-login.ts`).
+ */
+
+/** One member's D11 choices and the copies made under them. */
+/** Where a member's latest login in a harness's own directory stands (POD-8117). */
+type NativeLoginAttemptState = 'running' | 'refreshing' | 'succeeded' | 'failed';
 
 /**
  * PERSON MEMORY STORE (POD-7745, person memory design §9.1).
@@ -223,671 +242,6 @@ type TranscriptLakeMode = 'on' | 'off';
 type SettingSource = 'env' | 'file' | 'settings' | 'default';
 
 /**
- * The blob, COMPOSED from the three classified halves (POD-418). Key order is
- * the historical one; every value is the model's schema instance.
- *
- * Reading the tiers off this object: `roles` / `sidebar` / `autoContinue` and
- * three of four `notifications` members are `preferences-personal`;
- * `hibernation` / `gitWorkflow` / `issues` / `steward` / `experimental` are
- * `preferences-instance`; `integrations` /
- * `notifications.telegramBotToken` are `server-secrets`. That mapping is not
- * documentation — it is `SETTINGS_CLASSIFICATION` in `@podium/model`, and
- * `settings.classification.test.ts` fails if this object and that table
- * disagree in either direction.
- */
-declare const PodiumSettings: z.ZodObject<{
-    roles: z.ZodDefault<z.ZodObject<{
-        coding: z.ZodDefault<z.ZodObject<{
-            accountId: z.ZodDefault<z.ZodBranded<z.ZodString, "AccountId">>;
-            credentialId: z.ZodOptional<z.ZodBranded<z.ZodString, "CredentialId">>;
-            model: z.ZodDefault<z.ZodString>;
-            effort: z.ZodDefault<z.ZodString>;
-            harness: z.ZodOptional<z.ZodEnum<["claude-code", "codex", "grok", "opencode", "cursor", "pi", "antigravity"]>>;
-        } & {
-            subagentModel: z.ZodDefault<z.ZodString>;
-            startScreen: z.ZodDefault<z.ZodEnum<["native", "chat", "auto"]>>;
-            seedCliTheme: z.ZodDefault<z.ZodBoolean>;
-        }, "strip", z.ZodTypeAny, {
-            model: string;
-            effort: string;
-            accountId: string & z.BRAND<"AccountId">;
-            subagentModel: string;
-            startScreen: "native" | "auto" | "chat";
-            seedCliTheme: boolean;
-            credentialId?: (string & z.BRAND<"CredentialId">) | undefined;
-            harness?: "claude-code" | "codex" | "grok" | "opencode" | "cursor" | "pi" | "antigravity" | undefined;
-        }, {
-            credentialId?: string | undefined;
-            model?: string | undefined;
-            effort?: string | undefined;
-            accountId?: string | undefined;
-            harness?: "claude-code" | "codex" | "grok" | "opencode" | "cursor" | "pi" | "antigravity" | undefined;
-            subagentModel?: string | undefined;
-            startScreen?: "native" | "auto" | "chat" | undefined;
-            seedCliTheme?: boolean | undefined;
-        }>>;
-        background: z.ZodDefault<z.ZodObject<{
-            accountId: z.ZodDefault<z.ZodBranded<z.ZodString, "AccountId">>;
-            credentialId: z.ZodOptional<z.ZodBranded<z.ZodString, "CredentialId">>;
-            model: z.ZodDefault<z.ZodString>;
-            effort: z.ZodDefault<z.ZodString>;
-            harness: z.ZodOptional<z.ZodEnum<["claude-code", "codex", "grok", "opencode", "cursor", "pi", "antigravity"]>>;
-        }, "strip", z.ZodTypeAny, {
-            model: string;
-            effort: string;
-            accountId: string & z.BRAND<"AccountId">;
-            credentialId?: (string & z.BRAND<"CredentialId">) | undefined;
-            harness?: "claude-code" | "codex" | "grok" | "opencode" | "cursor" | "pi" | "antigravity" | undefined;
-        }, {
-            credentialId?: string | undefined;
-            model?: string | undefined;
-            effort?: string | undefined;
-            accountId?: string | undefined;
-            harness?: "claude-code" | "codex" | "grok" | "opencode" | "cursor" | "pi" | "antigravity" | undefined;
-        }>>;
-        shipwright: z.ZodDefault<z.ZodObject<{
-            accountId: z.ZodDefault<z.ZodBranded<z.ZodString, "AccountId">>;
-            credentialId: z.ZodOptional<z.ZodBranded<z.ZodString, "CredentialId">>;
-            model: z.ZodDefault<z.ZodString>;
-            effort: z.ZodDefault<z.ZodString>;
-            harness: z.ZodOptional<z.ZodEnum<["claude-code", "codex", "grok", "opencode", "cursor", "pi", "antigravity"]>>;
-        }, "strip", z.ZodTypeAny, {
-            model: string;
-            effort: string;
-            accountId: string & z.BRAND<"AccountId">;
-            credentialId?: (string & z.BRAND<"CredentialId">) | undefined;
-            harness?: "claude-code" | "codex" | "grok" | "opencode" | "cursor" | "pi" | "antigravity" | undefined;
-        }, {
-            credentialId?: string | undefined;
-            model?: string | undefined;
-            effort?: string | undefined;
-            accountId?: string | undefined;
-            harness?: "claude-code" | "codex" | "grok" | "opencode" | "cursor" | "pi" | "antigravity" | undefined;
-        }>>;
-    }, "strip", z.ZodTypeAny, {
-        coding: {
-            model: string;
-            effort: string;
-            accountId: string & z.BRAND<"AccountId">;
-            subagentModel: string;
-            startScreen: "native" | "auto" | "chat";
-            seedCliTheme: boolean;
-            credentialId?: (string & z.BRAND<"CredentialId">) | undefined;
-            harness?: "claude-code" | "codex" | "grok" | "opencode" | "cursor" | "pi" | "antigravity" | undefined;
-        };
-        background: {
-            model: string;
-            effort: string;
-            accountId: string & z.BRAND<"AccountId">;
-            credentialId?: (string & z.BRAND<"CredentialId">) | undefined;
-            harness?: "claude-code" | "codex" | "grok" | "opencode" | "cursor" | "pi" | "antigravity" | undefined;
-        };
-        shipwright: {
-            model: string;
-            effort: string;
-            accountId: string & z.BRAND<"AccountId">;
-            credentialId?: (string & z.BRAND<"CredentialId">) | undefined;
-            harness?: "claude-code" | "codex" | "grok" | "opencode" | "cursor" | "pi" | "antigravity" | undefined;
-        };
-    }, {
-        coding?: {
-            credentialId?: string | undefined;
-            model?: string | undefined;
-            effort?: string | undefined;
-            accountId?: string | undefined;
-            harness?: "claude-code" | "codex" | "grok" | "opencode" | "cursor" | "pi" | "antigravity" | undefined;
-            subagentModel?: string | undefined;
-            startScreen?: "native" | "auto" | "chat" | undefined;
-            seedCliTheme?: boolean | undefined;
-        } | undefined;
-        background?: {
-            credentialId?: string | undefined;
-            model?: string | undefined;
-            effort?: string | undefined;
-            accountId?: string | undefined;
-            harness?: "claude-code" | "codex" | "grok" | "opencode" | "cursor" | "pi" | "antigravity" | undefined;
-        } | undefined;
-        shipwright?: {
-            credentialId?: string | undefined;
-            model?: string | undefined;
-            effort?: string | undefined;
-            accountId?: string | undefined;
-            harness?: "claude-code" | "codex" | "grok" | "opencode" | "cursor" | "pi" | "antigravity" | undefined;
-        } | undefined;
-    }>>;
-    /** Provider API keys. Stored plaintext in the self-hosted SQLite — same trust
-     *  domain as the shell the agents already run in. `server-secrets`: never
-     *  replicated and never enqueued once POD-419/POD-420 land. */
-    integrations: z.ZodDefault<z.ZodObject<{
-        linearApiKey: z.ZodDefault<z.ZodString>;
-    }, "strip", z.ZodTypeAny, {
-        linearApiKey: string;
-    }, {
-        linearApiKey?: string | undefined;
-    }>>;
-    hibernation: z.ZodDefault<z.ZodObject<{
-        enabled: z.ZodDefault<z.ZodBoolean>;
-        memoryPct: z.ZodDefault<z.ZodNumber>;
-        loadPerCore: z.ZodDefault<z.ZodNullable<z.ZodNumber>>;
-        maxIdleSessions: z.ZodDefault<z.ZodNullable<z.ZodNumber>>;
-        idleMinutes: z.ZodDefault<z.ZodNumber>;
-        idleShellMinutes: z.ZodDefault<z.ZodNullable<z.ZodNumber>>;
-        backstopMinutes: z.ZodDefault<z.ZodNullable<z.ZodNumber>>;
-    }, "strip", z.ZodTypeAny, {
-        enabled: boolean;
-        memoryPct: number;
-        loadPerCore: number | null;
-        maxIdleSessions: number | null;
-        idleMinutes: number;
-        idleShellMinutes: number | null;
-        backstopMinutes: number | null;
-    }, {
-        enabled?: boolean | undefined;
-        memoryPct?: number | undefined;
-        loadPerCore?: number | null | undefined;
-        maxIdleSessions?: number | null | undefined;
-        idleMinutes?: number | undefined;
-        idleShellMinutes?: number | null | undefined;
-        backstopMinutes?: number | null | undefined;
-    }>>;
-    notifications: z.ZodDefault<z.ZodObject<{
-        web: z.ZodDefault<z.ZodBoolean>;
-        ntfyTopic: z.ZodDefault<z.ZodString>;
-        telegramBotToken: z.ZodDefault<z.ZodString>;
-        telegramChatId: z.ZodDefault<z.ZodString>;
-        notices: z.ZodDefault<z.ZodObject<{
-            mention: z.ZodDefault<z.ZodBoolean>;
-            credentialAttention: z.ZodDefault<z.ZodBoolean>;
-            credentialShared: z.ZodDefault<z.ZodBoolean>;
-            harnessInstalls: z.ZodDefault<z.ZodBoolean>;
-            serverHealth: z.ZodDefault<z.ZodBoolean>;
-        }, "strip", z.ZodTypeAny, {
-            mention: boolean;
-            credentialAttention: boolean;
-            credentialShared: boolean;
-            harnessInstalls: boolean;
-            serverHealth: boolean;
-        }, {
-            mention?: boolean | undefined;
-            credentialAttention?: boolean | undefined;
-            credentialShared?: boolean | undefined;
-            harnessInstalls?: boolean | undefined;
-            serverHealth?: boolean | undefined;
-        }>>;
-    }, "strip", z.ZodTypeAny, {
-        notices: {
-            mention: boolean;
-            credentialAttention: boolean;
-            credentialShared: boolean;
-            harnessInstalls: boolean;
-            serverHealth: boolean;
-        };
-        web: boolean;
-        ntfyTopic: string;
-        telegramChatId: string;
-        telegramBotToken: string;
-    }, {
-        notices?: {
-            mention?: boolean | undefined;
-            credentialAttention?: boolean | undefined;
-            credentialShared?: boolean | undefined;
-            harnessInstalls?: boolean | undefined;
-            serverHealth?: boolean | undefined;
-        } | undefined;
-        web?: boolean | undefined;
-        ntfyTopic?: string | undefined;
-        telegramChatId?: string | undefined;
-        telegramBotToken?: string | undefined;
-    }>>;
-    sidebar: z.ZodDefault<z.ZodObject<{
-        repoSort: z.ZodDefault<z.ZodEnum<["alphabetical", "lastUsed", "custom"]>>;
-        repoOrder: z.ZodDefault<z.ZodArray<z.ZodString, "many">>;
-    }, "strip", z.ZodTypeAny, {
-        repoSort: "custom" | "alphabetical" | "lastUsed";
-        repoOrder: string[];
-    }, {
-        repoSort?: "custom" | "alphabetical" | "lastUsed" | undefined;
-        repoOrder?: string[] | undefined;
-    }>>;
-    gitWorkflow: z.ZodDefault<z.ZodObject<{
-        defaultParentBranch: z.ZodDefault<z.ZodString>;
-        autoRebaseBeforeMerge: z.ZodDefault<z.ZodBoolean>;
-    }, "strip", z.ZodTypeAny, {
-        defaultParentBranch: string;
-        autoRebaseBeforeMerge: boolean;
-    }, {
-        defaultParentBranch?: string | undefined;
-        autoRebaseBeforeMerge?: boolean | undefined;
-    }>>;
-    issues: z.ZodDefault<z.ZodObject<{
-        assistantEnabled: z.ZodDefault<z.ZodBoolean>;
-    }, "strip", z.ZodTypeAny, {
-        assistantEnabled: boolean;
-    }, {
-        assistantEnabled?: boolean | undefined;
-    }>>;
-    /** The steward: the orchestrator's trigger queue over the durable event log
-     *  (deterministic unblock nudges etc.). On by default (#470):
-     *  the feature has been live long enough to be trusted, and the dark default
-     *  only broke NEW installs — their Notification triggers silently never fired.
-     *  Existing installs are unaffected (the persisted `meta` value wins). */
-    steward: z.ZodDefault<z.ZodObject<{
-        enabled: z.ZodDefault<z.ZodBoolean>;
-    }, "strip", z.ZodTypeAny, {
-        enabled: boolean;
-    }, {
-        enabled?: boolean | undefined;
-    }>>;
-    /** When enabled, the server re-sends `continue` to any session stopped on a
-     *  retryable error, on an escalating backoff up to 5 min. `promptDismissed`
-     *  suppresses the one-time opt-in popup once the user has answered it. */
-    autoContinue: z.ZodDefault<z.ZodObject<{
-        enabled: z.ZodDefault<z.ZodBoolean>;
-        promptDismissed: z.ZodDefault<z.ZodBoolean>;
-    }, "strip", z.ZodTypeAny, {
-        enabled: boolean;
-        promptDismissed: boolean;
-    }, {
-        enabled?: boolean | undefined;
-        promptDismissed?: boolean | undefined;
-    }>>;
-    /** User toggles for experimental features. */
-    experimental: z.ZodDefault<z.ZodRecord<z.ZodString, z.ZodBoolean>>;
-    /** How long a closed issue keeps its checkout, and whether the housekeeping job
-     *  only proposes the release or applies it (POD-564). Appended rather than
-     *  slotted after `hibernation`: the key order here is a persisted blob's
-     *  serialized order. */
-    worktreeGc: z.ZodDefault<z.ZodObject<{
-        mode: z.ZodDefault<z.ZodEnum<["off", "propose", "auto"]>>;
-        afterDays: z.ZodDefault<z.ZodNumber>;
-    }, "strip", z.ZodTypeAny, {
-        mode: "auto" | "off" | "propose";
-        afterDays: number;
-    }, {
-        mode?: "auto" | "off" | "propose" | undefined;
-        afterDays?: number | undefined;
-    }>>;
-    /** Whether this server mirrors daemon transcripts into its lake (PDM-26).
-     *  `PODIUM_TRANSCRIPT_LAKE` and `config.transcriptLake` sit above this row. */
-    transcripts: z.ZodDefault<z.ZodObject<{
-        mirror: z.ZodOptional<z.ZodBoolean>;
-    }, "strip", z.ZodTypeAny, {
-        mirror?: boolean | undefined;
-    }, {
-        mirror?: boolean | undefined;
-    }>>;
-    deployment: z.ZodDefault<z.ZodObject<{
-        authOpenMode: z.ZodOptional<z.ZodBoolean>;
-        updateChannel: z.ZodOptional<z.ZodEnum<["stable", "edge", "dev"]>>;
-        connectEnabled: z.ZodOptional<z.ZodBoolean>;
-        telemetryUsage: z.ZodOptional<z.ZodEnum<["on", "off"]>>;
-        telemetryCrash: z.ZodOptional<z.ZodEnum<["on", "off"]>>;
-        telemetryInstallId: z.ZodOptional<z.ZodString>;
-        telemetrySince: z.ZodOptional<z.ZodNumber>;
-    }, "strip", z.ZodTypeAny, {
-        updateChannel?: "dev" | "edge" | "stable" | undefined;
-        authOpenMode?: boolean | undefined;
-        connectEnabled?: boolean | undefined;
-        telemetryUsage?: "off" | "on" | undefined;
-        telemetryCrash?: "off" | "on" | undefined;
-        telemetryInstallId?: string | undefined;
-        telemetrySince?: number | undefined;
-    }, {
-        updateChannel?: "dev" | "edge" | "stable" | undefined;
-        authOpenMode?: boolean | undefined;
-        connectEnabled?: boolean | undefined;
-        telemetryUsage?: "off" | "on" | undefined;
-        telemetryCrash?: "off" | "on" | undefined;
-        telemetryInstallId?: string | undefined;
-        telemetrySince?: number | undefined;
-    }>>;
-    /** Networks whose daemons count as safe for credentials (credential management §8). */
-    daemonLink: z.ZodDefault<z.ZodObject<{
-        trustedNetworks: z.ZodDefault<z.ZodArray<z.ZodEffects<z.ZodString, string, string>, "many">>;
-    }, "strip", z.ZodTypeAny, {
-        trustedNetworks: string[];
-    }, {
-        trustedNetworks?: string[] | undefined;
-    }>>;
-    /** Per harness, the credential a launch uses when it names none (credential management §9). */
-    credentialDefaults: z.ZodDefault<z.ZodRecord<z.ZodEnum<["claude-code", "codex", "grok", "opencode", "cursor", "pi", "antigravity"]>, z.ZodBranded<z.ZodString, "CredentialId">>>;
-    /** A Concertmaster's chat: whether the murmur may use activity labels (POD-7528). */
-    concertmaster: z.ZodDefault<z.ZodObject<{
-        activityLabels: z.ZodDefault<z.ZodBoolean>;
-    }, "strip", z.ZodTypeAny, {
-        activityLabels: boolean;
-    }, {
-        activityLabels?: boolean | undefined;
-    }>>;
-    /** The person's time zone, as their browser last reported it (POD-7719). */
-    timeZone: z.ZodDefault<z.ZodString>;
-    /** The person's memory switch and section budget (POD-7746). */
-    memory: z.ZodDefault<z.ZodObject<{
-        enabled: z.ZodDefault<z.ZodBoolean>;
-        budgetTokens: z.ZodDefault<z.ZodNumber>;
-    }, "strip", z.ZodTypeAny, {
-        enabled: boolean;
-        budgetTokens: number;
-    }, {
-        enabled?: boolean | undefined;
-        budgetTokens?: number | undefined;
-    }>>;
-}, "strip", z.ZodTypeAny, {
-    issues: {
-        assistantEnabled: boolean;
-    };
-    concertmaster: {
-        activityLabels: boolean;
-    };
-    memory: {
-        enabled: boolean;
-        budgetTokens: number;
-    };
-    roles: {
-        coding: {
-            model: string;
-            effort: string;
-            accountId: string & z.BRAND<"AccountId">;
-            subagentModel: string;
-            startScreen: "native" | "auto" | "chat";
-            seedCliTheme: boolean;
-            credentialId?: (string & z.BRAND<"CredentialId">) | undefined;
-            harness?: "claude-code" | "codex" | "grok" | "opencode" | "cursor" | "pi" | "antigravity" | undefined;
-        };
-        background: {
-            model: string;
-            effort: string;
-            accountId: string & z.BRAND<"AccountId">;
-            credentialId?: (string & z.BRAND<"CredentialId">) | undefined;
-            harness?: "claude-code" | "codex" | "grok" | "opencode" | "cursor" | "pi" | "antigravity" | undefined;
-        };
-        shipwright: {
-            model: string;
-            effort: string;
-            accountId: string & z.BRAND<"AccountId">;
-            credentialId?: (string & z.BRAND<"CredentialId">) | undefined;
-            harness?: "claude-code" | "codex" | "grok" | "opencode" | "cursor" | "pi" | "antigravity" | undefined;
-        };
-    };
-    sidebar: {
-        repoSort: "custom" | "alphabetical" | "lastUsed";
-        repoOrder: string[];
-    };
-    autoContinue: {
-        enabled: boolean;
-        promptDismissed: boolean;
-    };
-    notifications: {
-        notices: {
-            mention: boolean;
-            credentialAttention: boolean;
-            credentialShared: boolean;
-            harnessInstalls: boolean;
-            serverHealth: boolean;
-        };
-        web: boolean;
-        ntfyTopic: string;
-        telegramChatId: string;
-        telegramBotToken: string;
-    };
-    credentialDefaults: Partial<Record<"claude-code" | "codex" | "grok" | "opencode" | "cursor" | "pi" | "antigravity", string & z.BRAND<"CredentialId">>>;
-    timeZone: string;
-    hibernation: {
-        enabled: boolean;
-        memoryPct: number;
-        loadPerCore: number | null;
-        maxIdleSessions: number | null;
-        idleMinutes: number;
-        idleShellMinutes: number | null;
-        backstopMinutes: number | null;
-    };
-    gitWorkflow: {
-        defaultParentBranch: string;
-        autoRebaseBeforeMerge: boolean;
-    };
-    steward: {
-        enabled: boolean;
-    };
-    experimental: Record<string, boolean>;
-    worktreeGc: {
-        mode: "auto" | "off" | "propose";
-        afterDays: number;
-    };
-    transcripts: {
-        mirror?: boolean | undefined;
-    };
-    deployment: {
-        updateChannel?: "dev" | "edge" | "stable" | undefined;
-        authOpenMode?: boolean | undefined;
-        connectEnabled?: boolean | undefined;
-        telemetryUsage?: "off" | "on" | undefined;
-        telemetryCrash?: "off" | "on" | undefined;
-        telemetryInstallId?: string | undefined;
-        telemetrySince?: number | undefined;
-    };
-    daemonLink: {
-        trustedNetworks: string[];
-    };
-    integrations: {
-        linearApiKey: string;
-    };
-}, {
-    issues?: {
-        assistantEnabled?: boolean | undefined;
-    } | undefined;
-    concertmaster?: {
-        activityLabels?: boolean | undefined;
-    } | undefined;
-    memory?: {
-        enabled?: boolean | undefined;
-        budgetTokens?: number | undefined;
-    } | undefined;
-    roles?: {
-        coding?: {
-            credentialId?: string | undefined;
-            model?: string | undefined;
-            effort?: string | undefined;
-            accountId?: string | undefined;
-            harness?: "claude-code" | "codex" | "grok" | "opencode" | "cursor" | "pi" | "antigravity" | undefined;
-            subagentModel?: string | undefined;
-            startScreen?: "native" | "auto" | "chat" | undefined;
-            seedCliTheme?: boolean | undefined;
-        } | undefined;
-        background?: {
-            credentialId?: string | undefined;
-            model?: string | undefined;
-            effort?: string | undefined;
-            accountId?: string | undefined;
-            harness?: "claude-code" | "codex" | "grok" | "opencode" | "cursor" | "pi" | "antigravity" | undefined;
-        } | undefined;
-        shipwright?: {
-            credentialId?: string | undefined;
-            model?: string | undefined;
-            effort?: string | undefined;
-            accountId?: string | undefined;
-            harness?: "claude-code" | "codex" | "grok" | "opencode" | "cursor" | "pi" | "antigravity" | undefined;
-        } | undefined;
-    } | undefined;
-    sidebar?: {
-        repoSort?: "custom" | "alphabetical" | "lastUsed" | undefined;
-        repoOrder?: string[] | undefined;
-    } | undefined;
-    autoContinue?: {
-        enabled?: boolean | undefined;
-        promptDismissed?: boolean | undefined;
-    } | undefined;
-    notifications?: {
-        notices?: {
-            mention?: boolean | undefined;
-            credentialAttention?: boolean | undefined;
-            credentialShared?: boolean | undefined;
-            harnessInstalls?: boolean | undefined;
-            serverHealth?: boolean | undefined;
-        } | undefined;
-        web?: boolean | undefined;
-        ntfyTopic?: string | undefined;
-        telegramChatId?: string | undefined;
-        telegramBotToken?: string | undefined;
-    } | undefined;
-    credentialDefaults?: Partial<Record<"claude-code" | "codex" | "grok" | "opencode" | "cursor" | "pi" | "antigravity", string>> | undefined;
-    timeZone?: string | undefined;
-    hibernation?: {
-        enabled?: boolean | undefined;
-        memoryPct?: number | undefined;
-        loadPerCore?: number | null | undefined;
-        maxIdleSessions?: number | null | undefined;
-        idleMinutes?: number | undefined;
-        idleShellMinutes?: number | null | undefined;
-        backstopMinutes?: number | null | undefined;
-    } | undefined;
-    gitWorkflow?: {
-        defaultParentBranch?: string | undefined;
-        autoRebaseBeforeMerge?: boolean | undefined;
-    } | undefined;
-    steward?: {
-        enabled?: boolean | undefined;
-    } | undefined;
-    experimental?: Record<string, boolean> | undefined;
-    worktreeGc?: {
-        mode?: "auto" | "off" | "propose" | undefined;
-        afterDays?: number | undefined;
-    } | undefined;
-    transcripts?: {
-        mirror?: boolean | undefined;
-    } | undefined;
-    deployment?: {
-        updateChannel?: "dev" | "edge" | "stable" | undefined;
-        authOpenMode?: boolean | undefined;
-        connectEnabled?: boolean | undefined;
-        telemetryUsage?: "off" | "on" | undefined;
-        telemetryCrash?: "off" | "on" | undefined;
-        telemetryInstallId?: string | undefined;
-        telemetrySince?: number | undefined;
-    } | undefined;
-    daemonLink?: {
-        trustedNetworks?: string[] | undefined;
-    } | undefined;
-    integrations?: {
-        linearApiKey?: string | undefined;
-    } | undefined;
-}>;
-type PodiumSettings = z.infer<typeof PodiumSettings>;
-
-interface LinearIssue {
-    identifier: string;
-    title: string;
-    state: string;
-    assignee?: string;
-    url: string;
-}
-
-interface UserAccountRow {
-    id: string;
-    displayName: string;
-    email: string | null;
-    accountId?: string | null;
-    avatar?: string | null;
-    role: UserRole;
-    createdAt: string;
-    /** ADR 9's disable-before-remove. A disabled account is not an actor. */
-    disabledAt: string | null;
-}
-
-/** One edge endpoint in a dep report: enough to render "#12 title (open, blocks)". */
-interface DepReportRef {
-    seq: number;
-    title: string;
-    type: string;
-    closed: boolean;
-}
-/** Per-issue dependency status inside a set (epic subtree or repo) — see depReport(). */
-interface DepReportEntry {
-    id: IssueId;
-    seq: number;
-    title: string;
-    stage: string;
-    closedReason?: string | null;
-    priority: number;
-    closed: boolean;
-    blocked: boolean;
-    ready: boolean;
-    /** Outgoing deps: issues this one waits on. */
-    deps: DepReportRef[];
-    /** Incoming deps: issues waiting on this one. */
-    dependents: DepReportRef[];
-}
-
-/** One collaborator of a task (POD-6290): a member with a start or join record. */
-interface IssueCollaborator {
-    userId: UserId;
-    joinedAt: string;
-    via: IssueJoinVia | null;
-}
-
-/** One artifact's stored content, as `panelArtifactRead` answers it. */
-interface IssueArtifactContent {
-    /** 1-based position in the issue's artifact list — what the CLI prints. */
-    index: number;
-    /** Source path the artifact was added from. */
-    path: string;
-    title?: string;
-    addedAt: string;
-    artifactId: ArtifactId;
-    /** Primary file of the snapshot bundle. */
-    entry: string;
-    files: {
-        path: string;
-        size: number;
-    }[];
-    /** Relpath actually read (`entry` unless the caller asked for another). */
-    file: string;
-    contentType: string;
-    size: number;
-    /** Streaming alternative to `dataBase64`, on the same server. */
-    url: string;
-    dataBase64: string;
-}
-
-/**
- * THE SEAT RULE (POD-6108, ANALYSIS.md D3 + D5).
- *
- * A session's seat answers one question: may it talk to the user, or does it ask a
- * coordinator? Only a session with no coordinator above it may talk to the user —
- * the top coordinator, or the lone session of a single-issue mission. Every other
- * session asks the NEAREST coordinator at or above its own issue, by issue mail.
- *
- * Derived, never stored: the only fact is each issue's `coordinatorSessionId`. A
- * marker counts only while it can answer — the issue is open and the session still
- * exists unarchived — so a coordinator that is gone never leaves a session blocked
- * with nobody to ask. The walk skips the session's OWN marker: a phase lead asks the
- * coordinator above it, and the top coordinator asks nobody.
- *
- * ONE HUMAN PER CHAIN (POD-6296, design §2.3). "The user" is the session's own
- * human: the person it belongs to. A coordinator counts only while it acts for that
- * same human, so Bob's worker under a task Alice's agent coordinates skips Alice's
- * coordinator and asks the nearest of Bob's, or Bob. A top coordinator of Bob's on
- * Alice's task asks Bob, never the task's assignee. On a one-member instance every
- * session has the same human and nothing is skipped.
- */
-
-interface SeatCoordinator {
-    issueId: IssueId;
-    /** Human-facing ref (`POD-12`), as commands take it. */
-    ref: string;
-    title: string;
-    sessionId: SessionId;
-}
-
-/** One page of `issues.searchNormalized` (POD-7108). */
-interface IssueSearchPage {
-    hits: (IssueProjection & {
-        displayRef: string;
-    })[];
-    /** Continues the answer after the last hit; `null` when it is complete. */
-    next: string | null;
-}
-
-/**
  * THE CLIENT-LOG FAMILY — `logs.forward · logs.crash · logs.setLevel`
  * ([spec:2026-08-11-logging-strategy-design]).
  *
@@ -934,8 +288,8 @@ interface IssueSearchPage {
 declare const logsSetLevelInput: z.ZodObject<{
     /** `null` puts the matched clients back to their boot default. */
     level: z.ZodNullable<z.ZodEnum<["error", "warn", "info", "debug", "trace"]>>;
-    /** How long the raise lasts. Absent leaves the duration to the client's own
-     *  default, which is the thing holding the timer. */
+    /** How long the raise lasts. The server saves an absolute deadline: 30 minutes by default,
+     *  capped at 24 hours (POD-8164). */
     ttlMs: z.ZodOptional<z.ZodNumber>;
     /** Absent means every connected client — see {@link logLevelTarget}. */
     target: z.ZodOptional<z.ZodObject<{
@@ -970,13 +324,10 @@ declare const logsSetLevelInput: z.ZodObject<{
     ttlMs?: number | undefined;
 }>;
 declare const logsSetDaemonLevelInput: z.ZodObject<{
-    /** `null` puts the matched daemons back to their boot default AND stops them
-     *  forwarding. */
+    /** Null restores the matched daemons to their boot default immediately on delivery. */
     level: z.ZodNullable<z.ZodEnum<["error", "warn", "info", "debug", "trace"]>>;
-    /** How long the raise lasts. Absent leaves the duration to the daemon's own
-     *  default, which is the thing holding the timer. */
+    /** The server saves an absolute deadline: 30 minutes by default, capped at 24 hours. */
     ttlMs: z.ZodOptional<z.ZodNumber>;
-    /** Absent means every daemon online right now — see {@link daemonLogLevelTarget}. */
     target: z.ZodOptional<z.ZodObject<{
         machineId: z.ZodOptional<z.ZodPipeline<z.ZodString, z.ZodBranded<z.ZodString, "MachineId">>>;
     }, "strip", z.ZodTypeAny, {
@@ -1000,30 +351,16 @@ declare const logsSetDaemonLevelInput: z.ZodObject<{
 type LogsSetLevelInput = z.infer<typeof logsSetLevelInput>;
 type LogsSetDaemonLevelInput = z.infer<typeof logsSetDaemonLevelInput>;
 
-/**
- * Live per-agent model lists for ONE machine.
- *
- * KEYED BY `machineId`, deliberately: which models a harness offers is a fact
- * about a specific machine (ADR 1 Amendment 1 D13.5 — visibility class
- * `owned-compute`, owner inherits Machine). An instance-global singleton cannot
- * express that — with two machines whose installed harnesses differ, an unkeyed
- * cache reports whichever host probed last to every user. Carrying the id on the
- * value makes "which machine is this about?" unanswerable-by-accident, matching
- * `MachineHarnessInventory` in `@podium/harness`.
- *
- * This type carries no principal: no owner, no user id, no grant. Authorization
- * is applied at the server projection boundary (POD-1079).
- */
-interface ModelCatalogSnapshot {
-    /** The machine this fact is ABOUT — the scoping key, not decoration. */
-    machineId: MachineId;
-    /** Live models keyed by agent kind. Omitted probe keys keep their last reported
-     *  list; a reported empty list replaces it. */
-    byAgent: Record<string, ModelChoiceWire[]>;
-    /** Epoch ms of the last successful probe; 0 = never fetched yet. */
-    fetchedAt: number;
-    /** Shape version — a persisted snapshot with a different version is discarded. */
-    version?: number;
+interface UserAccountRow {
+    id: string;
+    displayName: string;
+    email: string | null;
+    accountId?: string | null;
+    avatar?: string | null;
+    role: UserRole;
+    createdAt: string;
+    /** ADR 9's disable-before-remove. A disabled account is not an actor. */
+    disabledAt: string | null;
 }
 
 /**
@@ -1052,475 +389,6 @@ interface ModelCatalogSnapshot {
  *   - `spawning`    a wake spawned a fresh agent to receive it;
  *   - `dead_letter` the target was gone; NOT delivered. */
 type SendDisposition = 'delivered' | 'queued' | 'held' | 'spawning' | 'dead_letter';
-
-interface WaveMachine {
-    id: string;
-    name?: string;
-    channel?: UpdateChannel;
-    version: string;
-    state: ConvergenceState;
-    online: boolean;
-    /** Busy is only a canary preference; sessions survive the restart. */
-    busy: boolean;
-    detail?: string;
-    reason?: MachineFailureReason;
-    /**
-     * How far this machine's current phase has got, as its last heartbeat said
-     * (POD-2101). Absent for a daemon that predates progress reporting, or for a
-     * delivery whose length nothing declared — never a manufactured zero.
-     */
-    percent?: number;
-    /** The phase that percentage is about — `downloading`, and nothing else now. */
-    phaseDetail?: string;
-    /**
-     * Whether this daemon owns a packaged install that a fleet grant can replace.
-     * Absent for older reports and therefore deliberately eligible: uncertainty
-     * must stay visible rather than silently dropping a machine from a wave.
-     */
-    installKind?: string;
-    /**
-     * How this machine can take delivery, as its daemon reported at handshake
-     * (`deliveryCaps` in apps/daemon/src/build-report.ts): an INSTALLED machine
-     * offers `update.delivery.feed`, and a machine running from SOURCE offers no
-     * delivery at all — it has no install directory to swap. Absent for a machine
-     * that has never reported a build.
-     */
-    deliveryCaps?: readonly string[];
-    /**
-     * Which compatibility-window presence path owns this row. Supervisor reports
-     * are authoritative: an empty capability list is an explicit inability to
-     * take delivery, while an old daemon's absent/empty list remains unknown.
-     */
-    presenceSource?: MachinePresenceSource;
-    /** Display-only explanation for an explicit lack of delivery capability. */
-    deliveryUnavailableReason?: string;
-    /**
-     * WHICH BYTES THIS MACHINE COULD EVEN RUN (POD-2783), in the release
-     * manifest's own vocabulary — `darwin-aarch64`, `linux-x86_64` — derived from
-     * the os/arch its daemon reported at handshake through `platformTargetFor`,
-     * which is the same function the mint keys the manifest by.
-     *
-     * Absent for a machine that has never reported an inventory, and absent means
-     * ELIGIBLE for the reason absent `deliveryCaps` does: a machine that has not
-     * said what it is must stay visible rather than be silently stranded.
-     */
-    platform?: string;
-    /**
-     * DOES THIS SERVER'S OWN COORDINATOR RUN HERE (POD-3170)?
-     *
-     * True for exactly one machine — the host whose parent supervises the process
-     * planning this round. Replacing it is not one machine's update among several:
-     * it takes down the socket every other grant went out on, the artifact route
-     * every other machine is downloading from, and the in-memory grant bookkeeping
-     * that would let the successor notice. See {@link decideWave}.
-     *
-     * Absent means "not the coordinator", which is the safe direction: a fleet
-     * whose composition root never states this simply plans as it did before.
-     */
-    coordinator?: boolean;
-}
-
-/** What one channel's last release-target lookup produced. */
-type ChannelCheckOutcome = {
-    status: 'ok';
-} | {
-    status: 'unavailable';
-    reason: string;
-};
-/**
- * One channel's refresh bookkeeping — the answer to "when did this instance last
- * ask, and what did it hear?".
- *
- * Without it a boot-time failure is indistinguishable from a target that was
- * checked a minute ago and genuinely has nothing published, which is exactly the
- * state Settings has to be able to describe ("checked 2 h ago"). Spec §9.2 makes
- * the cadence part of the contract: shown, not implied.
- */
-interface ChannelCheckRecord {
-    channel: UpdateChannel;
-    checkedAt: number;
-    outcome: ChannelCheckOutcome;
-}
-/** The one decision an explicit per-machine Apply can produce. */
-type MachineApplyOutcome = {
-    result: 'granted';
-    version: string;
-} | {
-    result: 'already-current';
-    version: string;
-} | {
-    result: 'source-checkout';
-} | {
-    result: 'offline';
-} | {
-    result: 'unknown-machine';
-} | {
-    result: 'no-target';
-    reason: string;
-} | {
-    result: 'in-flight';
-    state: ConvergenceState;
-} | {
-    result: 'legacy-instance-trust';
-    version: string;
-}
-/**
- * THE TWO ANSWERS THAT ARE NOT ABOUT TODAY (POD-2783).
- *
- * A release's platform list is fixed when it is minted, from the fleet as it
- * stood then, so a machine that enrolled afterwards can never take that
- * release however many times a human presses Apply. `platform-not-published`
- * is the harder version: Podium builds nothing for that platform at all.
- * Both carry the platform, because a row that says "no" without saying what
- * it is is the sentence this issue exists to delete.
- */
- | {
-    result: 'platform-not-in-release';
-    platform: string;
-} | {
-    result: 'platform-not-published';
-    platform: string;
-};
-
-interface ScanReposResult {
-    repositories: GitRepositoryWire[];
-    diagnostics: GitDiscoveryDiagnosticWire[];
-}
-/** Outcome of a daemon-executed operation (git op / harness one-shot). */
-interface OpResult {
-    ok: boolean;
-    output: string;
-}
-/** A transcript window slice as served to the chat view. */
-interface TranscriptSlice {
-    /** The cursor source changed; replace the held window instead of appending. */
-    reset?: boolean;
-    items: TranscriptItem[];
-    head?: string;
-    tail?: string;
-    hasMore: boolean;
-    /** The session's machine has no live daemon socket, so this page is the best
-     *  the server could do without it (POD-4808). Present whenever the machine is
-     *  offline — even when the lake served mirrored history — so an empty page
-     *  does not read as "done" and a live-looking session still names its machine.
-     *  The name is resolved server-side from the machines table (the same presence
-     *  source as requireOnlineSession), never matched from text. */
-    offline?: {
-        machineName: string;
-    };
-}
-
-/**
- * PER-SESSION PHASE HISTORY (POD-1854) — the durable on/off record behind the
- * Flight Deck waterfall's segmented bars.
- *
- * `AgentRuntimeState` is a snapshot: `since` is overwritten on every flip and
- * `workingMsTotal` folds all past stretches into one integer, so "worked,
- * waited for review, worked again" is unreconstructable from `SessionMeta`.
- * The bus, however, already narrates every transition (`session.stateChanged`
- * carries prev AND next), and `podium_events` is subject-indexed. This module
- * mirrors the fleet-level `AgentConcurrencyHistory` recorder one level down:
- * one `session.phase_sample` event per real phase flip, keyed by the session id.
- *
- * The log is observational. Append failures are swallowed for the same reason
- * the concurrency recorder swallows them: a full or read-only event store must
- * never interfere with the agent-state transition it is watching. Absence of
- * rows is a legal state (sessions born before this feature, pruned history) —
- * readers must treat "no samples" as "no segmentation known", not as idle.
- */
-
-interface SessionPhaseSample {
-    /** ISO timestamp of the transition. */
-    at: string;
-    phase: AgentPhase;
-}
-interface SessionActivityHistoryResult {
-    sampledAt: string;
-    /** Missing key = no recorded history for that session (NOT "always idle"). */
-    sessions: Record<string, SessionPhaseSample[]>;
-}
-
-interface AgentConcurrencyBucket {
-    start: string;
-    count: number;
-}
-interface AgentConcurrencyHistoryResult {
-    sampledAt: string;
-    bucketMs: number;
-    peak: number;
-    buckets: AgentConcurrencyBucket[];
-}
-
-interface SessionSpawnResult {
-    sessionId: SessionId;
-    agentId: string;
-    harness: AgentKind;
-    model: string | null;
-    effort: string | null;
-    machine: string;
-    machineId: MachineId;
-    /** The credential the session runs on; `null`: none, the harness's own login. */
-    credentialId: CredentialId | null;
-    /** The task prompt as its spawner's message, when a session spawned this one
-     *  and the prompt is queued rather than launched with the process (POD-4778):
-     *  the id the spawner checks with `podium mail status`. */
-    promptMessageId?: string;
-}
-
-/**
- * THE CHATGPT PLAN MODULE (credential management §11; epic Task 14): the
- * sign-in, the keeper, and the daemon that listens for the browser's return.
- * The credential commands reach it as `CredentialsState.chatgpt`; the
- * composition root builds it with {@link composeChatgptPlan}
- * (`registry.modules.chatgptPlan`).
- */
-
-type ChatgptSignInVia = 'machine' | 'paste';
-
-type NativeLoginAttemptStatus = 'running' | 'refreshing' | 'succeeded' | 'failed';
-
-/**
- * ADDING A SUBSCRIPTION BY SIGNING IN ON A MACHINE (credential management §6
- * way 2, §10 "Homes"; epic plan Task 9).
- *
- * The person picks a machine and a harness's login type. Podium makes a home
- * for the login on that machine and opens the vendor's own sign-in in a
- * terminal there, with the harness's directory variable pointed at the home:
- * `claude auth login` (a link, then a code pasted back) or
- * `codex login --device-auth` (a link and a one-time code). Podium never sees
- * the login: the home keeps it, and the machine's inventory reports only who
- * it is (`AgentInventory.logins`).
- *
- * The credential row is written when that report arrives, not before, so a
- * sign-in that is cancelled, fails or is abandoned leaves no credential, and
- * the home it made is removed again. A home is only ever made on a machine
- * the person holds custody of or sent the credential to (§8).
- *
- * WHO SIGNED IN DECIDES (review focus 5). The identity the home reports is
- * the one the credential gets. If the person signed in as an account they
- * already hold a credential for, the home is attached to that credential; if
- * they re-signed a credential with another account and hold none for it, that
- * credential now names the account that signed in. Either way the result
- * names the account, so the switch is shown, not hidden.
- */
-
-type SignInOutcome = 
-/** A new credential for the account that signed in. */
-'new'
-/** The credential signed in again as the account it already named. */
- | 'same'
-/** The account already had a credential: the home now belongs to it. */
- | 'attached'
-/** The credential named another account; it now names the one that signed in. */
- | 'identity-changed';
-
-type ReclaimDiskEstimateState = {
-    status: 'unknown';
-    recoverableBytes: null;
-    measuredAt: null;
-    error?: string;
-} | {
-    status: 'measuring';
-    recoverableBytes: null;
-    measuredAt: null;
-} | {
-    status: 'ready';
-    recoverableBytes: number;
-    measuredAt: string;
-};
-
-/**
- * `logs.setDaemonLevel` — THE OPERATOR REACHING A RUNNING DAEMON (POD-3156).
- *
- * The sibling of `./level-director.ts`, one plane over. That one turns "raise
- * this one user's client" into frames on `/client` sockets; this one turns
- * "raise Flatblock" into a frame on Flatblock's daemon socket. The two are
- * deliberately the same shape, because an operator holding one investigation
- * should not have to hold two mental models of what a raise is.
- *
- * ---------------------------------------------------------------------------
- * ONLINE MACHINES ONLY, AND IT DOES NOT QUEUE
- * ---------------------------------------------------------------------------
- * `MachinesService.toMachine` queues a control frame for a briefly-offline
- * machine and flushes it on the next attach. That is right for a spawn and
- * WRONG for a raise, for the reason the client contract already gives: a raise
- * held through an offline period arrives after the incident it was issued for,
- * and turns up a daemon nobody is investigating — on a host that has meanwhile
- * been rebooted, at a level nobody remembers asking for.
- *
- * So this sends only to machines with a live socket RIGHT NOW, and the reply
- * says which those were. An operator whose machine was offline sees it missing
- * from the list and re-issues, which is one keystroke and always the right
- * answer.
- *
- * ---------------------------------------------------------------------------
- * NO STATE, ON PURPOSE — AND THE STAKES ARE HIGHER THAN FOR A CLIENT
- * ---------------------------------------------------------------------------
- * Nothing is remembered here. A raise is delivered and is then the DAEMON's,
- * held under the daemon's own TTL, and a daemon that reconnects is at its
- * default again. A server-side "machines that should be at debug" table would
- * give a raise that survives a reconnect, and with it the failure this whole
- * feature is written to avoid — except that where a stuck client is fixed by a
- * page reload, a stuck daemon forwards someone else's host contents across a
- * network until a human notices. The absence of that table is the feature.
- *
- * ---------------------------------------------------------------------------
- * THE REPLY IS THE DISCOVERY MECHANISM
- * ---------------------------------------------------------------------------
- * As next door: there is no separate "list daemons" query in this family. The
- * reply names every machine the command reached, so an operator with no idea
- * what is connected resets everything, reads who that was, and narrows on the
- * next call.
- */
-
-/** One daemon a raise reached, as the operator needs to see it. */
-interface RaisedDaemon {
-    machineId: MachineId;
-    name: string;
-    /** Records this machine reported dropping since the server booted — a LOSSY
-     *  LINK, or a daemon louder than its socket. Surfaced in the same reply that
-     *  raised it so the operator does not have to grep the file to find out. */
-    dropped?: number;
-    /** Records THIS SERVER dropped under its own ingestion backpressure. A
-     *  different fact with a different fix — the far end sent them and they were
-     *  lost here — so it is a different field rather than a bigger number. */
-    serverDropped?: number;
-}
-interface SetDaemonLevelResult {
-    /** What the level now is on the daemons below; `null` means "their default". */
-    level: LogsSetDaemonLevelInput['level'];
-    /** Every machine the command reached, in registry order. */
-    daemons: RaisedDaemon[];
-}
-
-/**
- * `logs.setLevel` — THE OPERATOR REACHING A RUNNING CLIENT (POD-1920, chunk 7 of
- * [spec:2026-08-11-logging-strategy-design]).
- *
- * Everything else in this epic built the pipe: the logger, the three client
- * sinks, ingestion, the per-origin files. This is the valve. Its whole job is to
- * turn "raise this one user's client to `debug`" into frames on the connections
- * that are open right now.
- *
- * ---------------------------------------------------------------------------
- * IT PUSHES DOWN THE CHANNEL THAT ALREADY EXISTS
- * ---------------------------------------------------------------------------
- * The `/client` socket already carries server-initiated commands — the
- * browser-open family is a daemon→server→client request, not an RPC — so a raise
- * is one more `ServerMessage` through `ClientRegistry.deliver`, which is the
- * narrow waist every write to a client socket goes through. There is no second
- * channel here and there must not be one.
- *
- * ---------------------------------------------------------------------------
- * NO STATE, ON PURPOSE
- * ---------------------------------------------------------------------------
- * This remembers nothing. A raise is delivered to the connections that match it
- * and is then the CLIENT's, held under the client's own TTL. Two things follow,
- * and both are the design rather than a gap:
- *
- *   - a client that reconnects (or reloads) is at its default again, and nobody
- *     has to remember to put it back;
- *   - a client that was offline during the call was not raised, which the reply
- *     says by not listing it.
- *
- * A server-side "clients that should be at debug" table would give the operator
- * a raise that survives a reload — and, with it, the one failure mode this whole
- * feature is written to avoid: a client stuck at `debug` because the row outlived
- * everyone's memory of why it was written.
- *
- * ---------------------------------------------------------------------------
- * THE REPLY IS THE DISCOVERY MECHANISM
- * ---------------------------------------------------------------------------
- * There is no separate "list connected clients" query. The reply names every
- * connection the command reached, with the self-description that connection sent
- * in `hello` — the same role/version/machine tuple the server files its forwarded
- * records under. So an operator with no idea what is connected raises everything,
- * reads who that was, and narrows on the next call. One command, and no surface
- * that exists only to be looked at.
- */
-
-/** One connection a raise reached, as the operator needs to see it. */
-interface RaisedClient {
-    clientId: string;
-    role?: string;
-    v?: string;
-    machineId?: MachineId;
-}
-interface SetLevelResult {
-    /** What the level now is on the clients below; `null` means "their default". */
-    level: LogsSetLevelInput['level'];
-    /** Every connection the command reached, in registry order. */
-    clients: RaisedClient[];
-}
-
-/**
- * CLIENT LOG INGESTION — the service behind `logs.forward` and `logs.crash`
- * (chunk 3 of [spec:2026-08-11-logging-strategy-design]).
- *
- * Two jobs, deliberately in one service because they share the origin tagging
- * and both are "a client's records, landing on the user's own server":
- *
- *  - `forward` appends a batch to a PER-ORIGIN rotating NDJSON file under the
- *    server's log dir, using the same file sink and the same 10 MB × 5 policy
- *    the server's own logs use (chunk 2). Per-origin because a web client and a
- *    phone interleaved in one file are two investigations sharing a haystack.
- *  - `crash` stores the error plus the client's whole ring buffer as a durable
- *    crash event, and then — and only then — offers it to the telemetry crash
- *    tier, which scrubs it and checks consent before anything can leave.
- *
- * ORDER MATTERS AT THE CRASH SEAM. The durable event is written FIRST and the
- * telemetry hop is best-effort after it. The crash event on the user's own disk
- * is the artifact support actually needs (`podium logs export-crash`); the
- * telemetry signature is an anonymous aggregate that may be switched off. A
- * failure in the optional half must never cost the mandatory one.
- *
- * ---------------------------------------------------------------------------
- * `forward` DOES NOT WRITE INSIDE THE REQUEST (POD-3167)
- * ---------------------------------------------------------------------------
- * It used to. The argument for it was that the cost lands on the request that
- * carried the batch and on nobody else — which is true of the CPU accounting and
- * false of the latency. The file sink writes SYNCHRONOUSLY and deliberately (a
- * buffered async sink loses precisely the records worth having, and `Sink.write`
- * may not reject), so a 500-record batch — the contract's cap — blocked the one
- * event loop this process serves everything on, and the request that paid for it
- * was whichever one happened to arrive next.
- *
- * So `forward` TAGS and QUEUES, and the writes happen in bounded slices between
- * event-loop turns, through `QueuedRecordWriter` — the same primitive the fleet
- * daemon store uses, with this file's policy: `logs/clients`, a 64-file budget,
- * and the queue budget below. `accepted` is therefore a queue admission rather
- * than a completed write; the records reach disk within a few turns, and all of
- * them reach it before `close()` returns.
- *
- * NOTHING HERE THROWS AT THE ENDPOINT for a storage failure. This is the
- * logging layer: a full disk must not turn a client's crash report into a 500,
- * and a client whose crash report failed cannot do anything useful with the
- * error anyway. Failures degrade to a single server-side log line and a truthful
- * count in the response.
- */
-
-interface ForwardResult {
-    /** Records ACCEPTED for writing. Not "written": the writes are deferred off
-     *  the request, so this is a queue admission and the only way to be short of
-     *  the batch is a service that is already closed. */
-    accepted: number;
-    /** The file they were filed under, so a client can be told where to look. */
-    origin: string;
-    /** Drops the CLIENT reported in this batch — its own bounded queue overflowed,
-     *  or a batch went unsendable. A SENDER-side loss. */
-    dropped: number;
-    /** Drops THIS SERVER made for this origin since boot, under its own
-     *  backpressure. Reported apart from {@link dropped} because a client that
-     *  cannot reach the server and a server that cannot keep up are different
-     *  problems with different fixes, and one number would answer neither. */
-    serverDropped: number;
-}
-interface CrashResult {
-    /** The stored event's id, or undefined when the write failed. */
-    id?: string;
-}
-
-type OperationActionResult = Record<string, unknown>;
 
 /** Transient reports from the local tunnel supervisor; no credentials or persisted state. */
 
@@ -1610,6 +478,469 @@ type CheckError = 'INVALID_URL' | 'DNS_FAILED' | 'PRIVATE_ADDRESS' | 'REDIRECTED
 /** Connect itself could not be reached or refused the request. Never a failed check. */
  | 'CONNECT_UNAVAILABLE';
 
+/** One artifact's stored content, as `panelArtifactRead` answers it. */
+interface IssueArtifactContent {
+    /** 1-based position in the issue's artifact list — what the CLI prints. */
+    index: number;
+    /** Source path the artifact was added from. */
+    path: string;
+    title?: string;
+    addedAt: string;
+    artifactId: ArtifactId;
+    /** Primary file of the snapshot bundle. */
+    entry: string;
+    files: {
+        path: string;
+        size: number;
+    }[];
+    /** Relpath actually read (`entry` unless the caller asked for another). */
+    file: string;
+    contentType: string;
+    size: number;
+    /** Streaming alternative to `dataBase64`, on the same server. */
+    url: string;
+    dataBase64: string;
+}
+
+/**
+ * THE SEAT RULE (POD-6108, ANALYSIS.md D3 + D5).
+ *
+ * A session's seat answers one question: may it talk to the user, or does it ask a
+ * coordinator? Only a session with no coordinator above it may talk to the user —
+ * the top coordinator, or the lone session of a single-issue mission. Every other
+ * session asks the NEAREST coordinator at or above its own issue, by issue mail.
+ *
+ * Derived, never stored: the only fact is each issue's `coordinatorSessionId`. A
+ * marker counts only while it can answer — the issue is open and the session still
+ * exists unarchived — so a coordinator that is gone never leaves a session blocked
+ * with nobody to ask. The walk skips the session's OWN marker: a phase lead asks the
+ * coordinator above it, and the top coordinator asks nobody.
+ *
+ * ONE HUMAN PER CHAIN (POD-6296, design §2.3). "The user" is the session's own
+ * human: the person it belongs to. A coordinator counts only while it acts for that
+ * same human, so Bob's worker under a task Alice's agent coordinates skips Alice's
+ * coordinator and asks the nearest of Bob's, or Bob. A top coordinator of Bob's on
+ * Alice's task asks Bob, never the task's assignee. On a one-member instance every
+ * session has the same human and nothing is skipped.
+ */
+
+interface SeatCoordinator {
+    issueId: IssueId;
+    /** Human-facing ref (`POD-12`), as commands take it. */
+    ref: string;
+    title: string;
+    sessionId: SessionId;
+}
+
+/** One page of `issues.searchNormalized` (POD-7108). */
+interface IssueSearchPage {
+    hits: (IssueProjection & {
+        displayRef: string;
+    })[];
+    /** Continues the answer after the last hit; `null` when it is complete. */
+    next: string | null;
+}
+
+interface SessionSpawnResult {
+    sessionId: SessionId;
+    agentId: string;
+    harness: AgentKind;
+    model: string | null;
+    effort: string | null;
+    machine: string;
+    machineId: MachineId;
+    /** The credential the session runs on; `null`: none, the harness's own login. */
+    credentialId: CredentialId | null;
+    /** The task prompt as its spawner's message, when a session spawned this one
+     *  and the prompt is queued rather than launched with the process (POD-4778):
+     *  the id the spawner checks with `podium mail status`. */
+    promptMessageId?: string;
+}
+
+/**
+ * THE VERSION THIS SERVER BUILD OFFERS, PER CHANNEL: PROCESS STATE (POD-8192).
+ *
+ * A release feed answers the same for every workspace a process holds, and a source host's
+ * `dev` identity is the installation's, so the published target of a channel is one fact per
+ * process. What one workspace's machines did with it (their convergence rows, grants, rollouts)
+ * is that workspace's, in its own {@link UpdatesService}. Each of those follows this object:
+ * every change of a channel's target is handed to each follower, which applies it to its own
+ * machines, so a hosted process publishes one target and keeps each workspace's fleet apart.
+ */
+/** What one channel's last release-target lookup produced. */
+type ChannelCheckOutcome = {
+    status: 'ok';
+} | {
+    status: 'unavailable';
+    reason: string;
+};
+/**
+ * One channel's refresh bookkeeping — the answer to "when did this instance last
+ * ask, and what did it hear?".
+ *
+ * Without it a boot-time failure is indistinguishable from a target that was
+ * checked a minute ago and genuinely has nothing published, which is exactly the
+ * state Settings has to be able to describe ("checked 2 h ago"). Spec §9.2 makes
+ * the cadence part of the contract: shown, not implied.
+ */
+interface ChannelCheckRecord {
+    channel: UpdateChannel;
+    checkedAt: number;
+    outcome: ChannelCheckOutcome;
+}
+
+interface WaveMachine {
+    id: string;
+    name?: string;
+    channel?: UpdateChannel;
+    version: string;
+    state: ConvergenceState;
+    online: boolean;
+    /** Busy is only a canary preference; sessions survive the restart. */
+    busy: boolean;
+    detail?: string;
+    reason?: MachineFailureReason;
+    /**
+     * How far this machine's current phase has got, as its last heartbeat said
+     * (POD-2101). Absent for a daemon that predates progress reporting, or for a
+     * delivery whose length nothing declared — never a manufactured zero.
+     */
+    percent?: number;
+    /** The phase that percentage is about — `downloading`, and nothing else now. */
+    phaseDetail?: string;
+    /**
+     * Whether this daemon owns a packaged install that a fleet grant can replace.
+     * Absent for older reports and therefore deliberately eligible: uncertainty
+     * must stay visible rather than silently dropping a machine from a wave.
+     */
+    installKind?: string;
+    /**
+     * How this machine can take delivery, as its daemon reported at handshake
+     * (`deliveryCaps` in apps/daemon/src/build-report.ts): an INSTALLED machine
+     * offers `update.delivery.feed`, and a machine running from SOURCE offers no
+     * delivery at all — it has no install directory to swap. Absent for a machine
+     * that has never reported a build.
+     */
+    deliveryCaps?: readonly string[];
+    /**
+     * Which compatibility-window presence path owns this row. Supervisor reports
+     * are authoritative: an empty capability list is an explicit inability to
+     * take delivery, while an old daemon's absent/empty list remains unknown.
+     */
+    presenceSource?: MachinePresenceSource;
+    /** Display-only explanation for an explicit lack of delivery capability. */
+    deliveryUnavailableReason?: string;
+    /**
+     * WHICH BYTES THIS MACHINE COULD EVEN RUN (POD-2783), in the release
+     * manifest's own vocabulary — `darwin-aarch64`, `linux-x86_64` — derived from
+     * the os/arch its daemon reported at handshake through `platformTargetFor`,
+     * which is the same function the mint keys the manifest by.
+     *
+     * Absent for a machine that has never reported an inventory, and absent means
+     * ELIGIBLE for the reason absent `deliveryCaps` does: a machine that has not
+     * said what it is must stay visible rather than be silently stranded.
+     */
+    platform?: string;
+    /**
+     * DOES THIS SERVER'S OWN COORDINATOR RUN HERE (POD-3170)?
+     *
+     * True for exactly one machine — the host whose parent supervises the process
+     * planning this round. Replacing it is not one machine's update among several:
+     * it takes down the socket every other grant went out on, the artifact route
+     * every other machine is downloading from, and the in-memory grant bookkeeping
+     * that would let the successor notice. See {@link decideWave}.
+     *
+     * Absent means "not the coordinator", which is the safe direction: a fleet
+     * whose composition root never states this simply plans as it did before.
+     */
+    coordinator?: boolean;
+}
+
+/** The one decision an explicit per-machine Apply can produce. */
+type MachineApplyOutcome = {
+    result: 'granted';
+    version: string;
+} | {
+    result: 'already-current';
+    version: string;
+} | {
+    result: 'source-checkout';
+} | {
+    result: 'offline';
+} | {
+    result: 'unknown-machine';
+} | {
+    result: 'no-target';
+    reason: string;
+} | {
+    result: 'in-flight';
+    state: ConvergenceState;
+} | {
+    result: 'legacy-instance-trust';
+    version: string;
+}
+/**
+ * THE TWO ANSWERS THAT ARE NOT ABOUT TODAY (POD-2783).
+ *
+ * A release's platform list is fixed when it is minted, from the fleet as it
+ * stood then, so a machine that enrolled afterwards can never take that
+ * release however many times a human presses Apply. `platform-not-published`
+ * is the harder version: Podium builds nothing for that platform at all.
+ * Both carry the platform, because a row that says "no" without saying what
+ * it is is the sentence this issue exists to delete.
+ */
+ | {
+    result: 'platform-not-in-release';
+    platform: string;
+} | {
+    result: 'platform-not-published';
+    platform: string;
+};
+
+type OperationActionResult = Record<string, unknown>;
+
+/**
+ * CLIENT LOG INGESTION — the service behind `logs.forward` and `logs.crash`
+ * (chunk 3 of [spec:2026-08-11-logging-strategy-design]).
+ *
+ * Two jobs, deliberately in one service because they share the origin tagging
+ * and both are "a client's records, landing on the user's own server":
+ *
+ *  - `forward` appends a batch to a PER-ORIGIN rotating NDJSON file under the
+ *    server's log dir, using the same file sink and the same 10 MB × 5 policy
+ *    the server's own logs use (chunk 2). Per-origin because a web client and a
+ *    phone interleaved in one file are two investigations sharing a haystack.
+ *  - `crash` stores the error plus the client's whole ring buffer as a durable
+ *    crash event, and then — and only then — offers it to the telemetry crash
+ *    tier, which scrubs it and checks consent before anything can leave.
+ *
+ * ORDER MATTERS AT THE CRASH SEAM. The durable event is written FIRST and the
+ * telemetry hop is best-effort after it. The crash event on the user's own disk
+ * is the artifact support actually needs (`podium logs export-crash`); the
+ * telemetry signature is an anonymous aggregate that may be switched off. A
+ * failure in the optional half must never cost the mandatory one.
+ *
+ * ---------------------------------------------------------------------------
+ * `forward` DOES NOT WRITE INSIDE THE REQUEST (POD-3167)
+ * ---------------------------------------------------------------------------
+ * It used to. The argument for it was that the cost lands on the request that
+ * carried the batch and on nobody else — which is true of the CPU accounting and
+ * false of the latency. The file sink writes SYNCHRONOUSLY and deliberately (a
+ * buffered async sink loses precisely the records worth having, and `Sink.write`
+ * may not reject), so a 500-record batch — the contract's cap — blocked the one
+ * event loop this process serves everything on, and the request that paid for it
+ * was whichever one happened to arrive next.
+ *
+ * So `forward` TAGS and QUEUES, and the writes happen in bounded slices between
+ * event-loop turns, through `QueuedRecordWriter` — the same primitive the fleet
+ * daemon store uses, with this file's policy: `logs/clients`, a 64-file budget,
+ * and the queue budget below. `accepted` is therefore a queue admission rather
+ * than a completed write; the records reach disk within a few turns, and all of
+ * them reach it before `close()` returns.
+ *
+ * NOTHING HERE THROWS AT THE ENDPOINT for a storage failure. This is the
+ * logging layer: a full disk must not turn a client's crash report into a 500,
+ * and a client whose crash report failed cannot do anything useful with the
+ * error anyway. Failures degrade to a single server-side log line and a truthful
+ * count in the response.
+ *
+ * ONE PER PROCESS (POD-8148). The process builds one service and every workspace's registry
+ * reaches it through its own {@link WorkspaceLogIngest}: the facade names the workspace on each
+ * call and owns that workspace's crash observer, so a crash a client of workspace B reports is
+ * told to B's bus only.
+ *
+ * ITS FILES ARE KEPT PER WORKSPACE (POD-8104): `clients/<workspace>/<origin>.ndjson`, the folder
+ * picked from the workspace each call carries. An origin is what a client says about itself, so
+ * the same one can arrive from two workspaces; their records never share a file. One sink per
+ * file in the process.
+ */
+
+interface ForwardResult {
+    /** Records ACCEPTED for writing. Not "written": the writes are deferred off
+     *  the request, so this is a queue admission and the only way to be short of
+     *  the batch is a service that is already closed. */
+    accepted: number;
+    /** The file they were filed under, so a client can be told where to look. */
+    origin: string;
+    /** Drops the CLIENT reported in this batch — its own bounded queue overflowed,
+     *  or a batch went unsendable. A SENDER-side loss. */
+    dropped: number;
+    /** Drops THIS SERVER made for this origin since boot, under its own
+     *  backpressure. Reported apart from {@link dropped} because a client that
+     *  cannot reach the server and a server that cannot keep up are different
+     *  problems with different fixes, and one number would answer neither. */
+    serverDropped: number;
+}
+interface CrashResult {
+    /** The stored event's id, or undefined when the write failed. */
+    id?: string;
+}
+
+/**
+ * THE CHATGPT PLAN MODULE (credential management §11; epic Task 14): the sign-in, the keeper,
+ * and the machine that listens for the browser's return.
+ *
+ * - THE SIGN-IN ({@link ChatgptSignInFlow}) reads and writes rows only, so any server process
+ *   serves it, an `api` process included (POD-8189): it is an api service
+ *   (`ApiServices.chatgptSignIn`, built by {@link composeChatgptSignIn}). A machine's listener is
+ *   the machine command `chatgpt.listen` (`listen-command.ts`), created with the attempt.
+ * - THE KEEPER ({@link ChatgptPlanService}, `registry.live.chatgptPlan`) issues and renews the
+ *   plan's tokens for the machine process.
+ */
+
+type ChatgptSignInVia = 'machine' | 'paste';
+
+type NativeLoginAttemptStatus = NativeLoginAttemptState;
+interface NativeLoginAttempt {
+    readonly sessionId: SessionId;
+    readonly machineId: MachineId;
+    readonly machineName: string;
+    readonly status: NativeLoginAttemptStatus;
+    readonly error?: string;
+}
+
+/**
+ * ADDING A SUBSCRIPTION BY SIGNING IN ON A MACHINE (credential management §6
+ * way 2, §10 "Homes"; epic plan Task 9).
+ *
+ * The person picks a machine and a harness's login type. Podium makes a home
+ * for the login on that machine and opens the vendor's own sign-in in a
+ * terminal there, with the harness's directory variable pointed at the home:
+ * `claude auth login` (a link, then a code pasted back) or
+ * `codex login --device-auth` (a link and a one-time code). Podium never sees
+ * the login: the home keeps it, and the machine's inventory reports only who
+ * it is (`AgentInventory.logins`).
+ *
+ * The credential row is written when that report arrives, not before, so a
+ * sign-in that is cancelled, fails or is abandoned leaves no credential, and
+ * the home it made is removed again. A home is only ever made on a machine
+ * the person holds custody of or sent the credential to (§8).
+ *
+ * The attempt is a saved row moved on by machine commands and the machine's
+ * reports (POD-8117, `sign-in-attempts.ts`); this module holds what every
+ * step shares: the refusal, the status a person reads, and the binding of a
+ * home's reported login to a credential.
+ *
+ * WHO SIGNED IN DECIDES (review focus 5). The identity the home reports is
+ * the one the credential gets. If the person signed in as an account they
+ * already hold a credential for, the home is attached to that credential; if
+ * they re-signed a credential with another account and hold none for it, that
+ * credential now names the account that signed in. Either way the result
+ * names the account, so the switch is shown, not hidden.
+ */
+
+type SignInOutcome = 
+/** A new credential for the account that signed in. */
+'new'
+/** The credential signed in again as the account it already named. */
+ | 'same'
+/** The account already had a credential: the home now belongs to it. */
+ | 'attached'
+/** The credential named another account; it now names the one that signed in. */
+ | 'identity-changed';
+
+/** What the command line app reads of one record. */
+interface CommandRecordReply {
+    readonly record: EffectRecordWire;
+    /**
+     * Whether the record's machine has a daemon link, from the machine's SAVED row
+     * (`machines.availability_json`), never from this process's links: an api process holds
+     * none. `undefined` when the machine never saved one.
+     */
+    readonly machineOnline: boolean | undefined;
+    readonly machineName: string | undefined;
+}
+
+type ReclaimDiskEstimateState = {
+    status: 'unknown';
+    recoverableBytes: null;
+    measuredAt: null;
+    error?: string;
+} | {
+    status: 'measuring';
+    recoverableBytes: null;
+    measuredAt: null;
+} | {
+    status: 'ready';
+    recoverableBytes: number;
+    measuredAt: string;
+};
+
+interface LinearIssue {
+    identifier: string;
+    title: string;
+    state: string;
+    assignee?: string;
+    url: string;
+}
+
+/** One machine for which the setting was saved, including machines that are away. */
+interface RaisedDaemon {
+    machineId: MachineId;
+    name: string;
+    /** Whether its daemon is connected, from the saved machine record. */
+    connected: boolean;
+}
+interface SetDaemonLevelResult {
+    level: LogsSetDaemonLevelInput['level'];
+    /** Absolute end time of the saved value, in Unix milliseconds. */
+    until: number;
+    /** Every machine for which the setting was saved, in registry order. */
+    daemons: RaisedDaemon[];
+}
+
+/**
+ * `logs.setLevel` — THE OPERATOR REACHING A RUNNING CLIENT (POD-1920, chunk 7 of
+ * [spec:2026-08-11-logging-strategy-design]).
+ *
+ * Its whole job is to turn "raise this one user's client to `debug`" into `setLogLevel` frames
+ * on the client app connections that match a selector.
+ *
+ * ---------------------------------------------------------------------------
+ * THE RAISE IS A ROW, WITH AN ABSOLUTE DEADLINE (POD-8164)
+ * ---------------------------------------------------------------------------
+ * Any process may take the command, an api process too, and it holds no client socket. So the
+ * command saves the workspace's newest raise (`settings.saveClientLogLevel`: level, selector,
+ * deadline) and, after the commit, sends the `client-log-level` wake-up. Every process holding
+ * client sockets ({@link ClientLogLevelHolder}) reads the row and pushes the frame down the
+ * `/client` socket of each matching connection, with the time left until the deadline. It also
+ * pushes it to a matching client that says `hello` before the deadline. A client never holds a
+ * raise past the deadline the operator was told: a reconnect or a reload gets only the time
+ * left, and after the deadline nothing is pushed. A null level puts the matching clients back
+ * to their default and ends the saved raise.
+ *
+ * ---------------------------------------------------------------------------
+ * THE REPLY IS THE DISCOVERY MECHANISM
+ * ---------------------------------------------------------------------------
+ * There is no separate "list connected clients" query. Each socket holder writes which of its
+ * connections it reached (`settings.saveClientLogLevelAnswer`, one row per holder) and sends the
+ * wake-up again; the command waits for the first answer to its raise, a few seconds at most,
+ * and replies with the connections the answers name, each with the self-description it sent in
+ * `hello`. So an operator with no idea what is connected raises everything, reads who that
+ * was, and narrows on the next call. When no holder answers in time, the reply has no
+ * `clients`: the raise is saved and reaches matching clients as they connect.
+ *
+ * A `clientId` selector names one connection, as a previous reply listed it. When that
+ * connection is gone by the time a holder reads the raise, nothing happens, and a new
+ * connection never matches it: its id is new.
+ */
+
+/** One connection a raise reached, as the operator needs to see it. */
+interface RaisedClient {
+    clientId: string;
+    role?: string;
+    v?: string;
+    machineId?: MachineId;
+}
+interface SetLevelResult {
+    /** What the level now is on the clients below; `null` means "their default". */
+    level: LogsSetLevelInput['level'];
+    /** The saved raise's deadline, Unix milliseconds. */
+    until: number;
+    /** The connections the socket holders reached; absent when none answered in time. */
+    clients?: RaisedClient[];
+}
+
 /**
  * PERSON MEMORY (POD-7745, person memory design §5–§9, §11).
  *
@@ -1685,12 +1016,276 @@ interface MemoryPreview {
     readonly budgetTokens: number;
 }
 
-interface TelegramSetupStartResult {
-    setupId: string;
-    code: string;
-    botUsername: string;
-    telegramUrl: string;
-    expiresAt: string;
+/**
+ * PER-SESSION PHASE HISTORY (POD-1854) — the durable on/off record behind the
+ * Flight Deck waterfall's segmented bars.
+ *
+ * `AgentRuntimeState` is a snapshot: `since` is overwritten on every flip and
+ * `workingMsTotal` folds all past stretches into one integer, so "worked,
+ * waited for review, worked again" is unreconstructable from `SessionMeta`.
+ * The bus, however, already narrates every transition (`session.stateChanged`
+ * carries prev AND next), and `podium_events` is subject-indexed. This module
+ * mirrors the fleet-level `AgentConcurrencyHistory` recorder one level down:
+ * one `session.phase_sample` event per real phase flip, keyed by the session id.
+ *
+ * The log is observational. Append failures are swallowed for the same reason
+ * the concurrency recorder swallows them: a full or read-only event store must
+ * never interfere with the agent-state transition it is watching. Absence of
+ * rows is a legal state (sessions born before this feature, pruned history) —
+ * readers must treat "no samples" as "no segmentation known", not as idle.
+ */
+
+interface SessionPhaseSample {
+    /** ISO timestamp of the transition. */
+    at: string;
+    phase: AgentPhase;
+}
+interface SessionActivityHistoryResult {
+    sampledAt: string;
+    /** Missing key = no recorded history for that session (NOT "always idle"). */
+    sessions: Record<string, SessionPhaseSample[]>;
+}
+
+interface AgentConcurrencyBucket {
+    start: string;
+    count: number;
+}
+interface AgentConcurrencyHistoryResult {
+    sampledAt: string;
+    bucketMs: number;
+    peak: number;
+    buckets: AgentConcurrencyBucket[];
+}
+
+/**
+ * A SESSION'S TRANSCRIPT, READ FROM ITS MACHINE OR FROM THE LAKE (POD-8163).
+ *
+ * One read for the chat view (`sessions.transcriptRead`), the read toolkit (`sessions.read`,
+ * `sessions.recap`), the answer synthesis and delivery, and the credential switch's tail. It
+ * reads the session's row, never a resident session, and asks the session's machine the
+ * `transcript.read` machine query: over this process's link where it holds one, through the
+ * link holder otherwise (POD-8030). Any process serves it; nothing of it waits in memory past
+ * the kind's time limit.
+ *
+ * Where the page comes from, in order (POD-4783, docs/spec/search-v1.md §2.2):
+ * 1. a session whose lake holds an archived predecessor file: the lake, because only it can
+ *    answer a cursor across the whole chain;
+ * 2. the machine, when it holds a link: its native file is fresher than the mirror;
+ * 3. the lake, when the machine is offline, refuses, or answers an empty page.
+ * A machine without a link marks the page `offline` with its name, so an empty page does not
+ * read as "done" (POD-4808).
+ */
+
+/** A page of a session's transcript as the server answers it. */
+interface TranscriptSlice {
+    /** The client's buffer is replaced: a retired cursor was read as a first page. */
+    reset?: boolean;
+    items: TranscriptItem[];
+    head?: string;
+    tail?: string;
+    hasMore: boolean;
+    /** The session's machine has no live link, so this page is the best the server could do
+     *  without it (POD-4808). Present whenever the machine is offline — even when the lake
+     *  served mirrored history. The name is the machine row's. */
+    offline?: {
+        machineName: string;
+    };
+}
+
+/**
+ * Tiered repo discovery for a (newly paired or reconnecting) machine —
+ * POD-787. Answers "what repos does this machine have?" without ever walking blindly:
+ *
+ *   T1 probe    — exact-path probes derived from repos registered on OTHER machines
+ *                 (raw path + home-translated `~/…` form). maxDepth 0: a handful of
+ *                 stats on the daemon, no walk. The common "same layout on my laptop"
+ *                 case completes here in milliseconds.
+ *   T2 adjacent — a shallow walk (depth 2) of the PARENT directories of everything
+ *                 known on that machine (registered + T1 hits): repos cluster, so
+ *                 siblings of known repos are where the rest usually live.
+ *   T3 sweep    — a bounded $HOME walk (depth 4, standard ignore list). Only when
+ *                 `deep: true` (the explicit "scan this machine" action) — never on
+ *                 the automatic connect trigger, so reconnects stay cheap.
+ *
+ * All walking happens ON THE DAEMON (the target machine); the hub only awaits RPC
+ * replies, so nothing here contends with the hub main loop or session reattach.
+ *
+ * Registration policy: a discovered repo whose origin URL matches a repo already
+ * registered on another machine is auto-registered (identity converges to the same
+ * repo_id via deriveRepoId, so it is unambiguously "the same repo, here too");
+ * anything else is returned as a candidate for the user to confirm — never a
+ * silent add.
+ *
+ * A person's scan runs as a `machine.scan` effect. For a connect scan the
+ * background worker writes the succeeded record with the run key. Both paths
+ * read the newest saved result, so this service holds no state.
+ */
+type DiscoveredRepo = {
+    path: string;
+    originUrl?: string;
+    branch?: string;
+    status: 'registered' | 'auto-registered' | 'candidate';
+    /** Names of other machines that carry the same repo (origin match). */
+    alsoOn: string[];
+};
+
+/**
+ * A workspace's plan limits, as {@link PodiumPlugin.workspaceLimits} answers them: counts of
+ * `active` and `invited` memberships, of live machines (neither revoked nor superseded), and
+ * the stored bytes of the workspace's files. `upgradeUrl` is where a refusal sends the person.
+ */
+interface WorkspaceLimits {
+    readonly members?: number;
+    readonly machines?: number;
+    readonly storedBytes?: number;
+    readonly upgradeUrl?: string;
+}
+
+/** One edge endpoint in a dep report: enough to render "#12 title (open, blocks)". */
+interface DepReportRef {
+    seq: number;
+    title: string;
+    type: string;
+    closed: boolean;
+}
+/** Per-issue dependency status inside a set (epic subtree or repo) — see depReport(). */
+interface DepReportEntry {
+    id: IssueId;
+    seq: number;
+    title: string;
+    stage: string;
+    closedReason?: string | null;
+    priority: number;
+    closed: boolean;
+    blocked: boolean;
+    ready: boolean;
+    /** Outgoing deps: issues this one waits on. */
+    deps: DepReportRef[];
+    /** Incoming deps: issues waiting on this one. */
+    dependents: DepReportRef[];
+}
+
+/** One collaborator of a task (POD-6290): a member with a start or join record. */
+interface IssueCollaborator {
+    userId: UserId;
+    joinedAt: string;
+    via: IssueJoinVia | null;
+}
+
+/**
+ * ONE ACCOUNT'S TOKEN USAGE: the hour×model buckets for the last 7 days,
+ * harvested from the answering machine's transcripts, asked of it as the `usage.read`
+ * machine query (POD-8163): any process serves it.
+ *
+ * Two readers ask the same question, so it is answered here once:
+ * - `usage.summary`, a request (the CLI, and any caller without topics);
+ * - the `account.quota` topic (ADR 7 Amendment 2 D26, POD-5798), whose live
+ *   pass reads it for each account that holds the key.
+ *
+ * ALSO WRITES (POD-1858), on the same terms as `quota.summary`: the daemon
+ * returns the per-FILE half of the walk it just did, and it is folded into the
+ * per-task cost rows on the way out. No caller input reaches the fold and no
+ * second scan happens. Attributing the walk that already runs is the whole
+ * design of the cost read path, because a second walk of the same 4 GB would
+ * land on the daemon loop that carries PTY traffic.
+ *
+ * `sources` is STRIPPED before the answer is returned: it is an order of
+ * magnitude larger than the buckets and no client reads it. Best-effort: a
+ * failed fold never fails the usage read.
+ */
+
+interface UsageSummary {
+    hostname: string;
+    sampledAt?: string;
+    buckets: UsageBucketWire[];
+}
+
+/**
+ * THE DOCK SHELL'S WRITE ON THE SYNC WRITE ENTRY POINT (POD-6419).
+ *
+ * `shells.forWorktree` answers "which shell is my dock's for this worktree",
+ * creating one when there is none. CLASSIFIED SYNCED (ADR 12 D1): it can start a
+ * session, and a session is a synced record every device lists. The mapping row
+ * itself (`user_dock_shell`) is the caller's own per-user state.
+ *
+ * NOTHING OUTSIDE THE DATABASE RUNS IN THE WRITE. The old route spawned the
+ * shell inside the request. Now the write claims (or replaces) the mapping row
+ * and creates the shell's start as a `session.launch` effect record, minted
+ * under the session id the mapping names; the runner spawns it after the commit,
+ * and the session row is born under that id when it succeeds (every device sees
+ * the start pending meanwhile). A mapped shell whose start is still pending or
+ * running is live, so a second device attaches to it instead of replacing it.
+ *
+ * TARGET: the caller's own mapping row, for a person whose account is a member
+ * or an admin now (the old route's rule, read live). A named machine must be one
+ * the caller can see, and may use: an unknown one is not found, a denied one is
+ * refused, with the old route's words.
+ *
+ * THE OLD ROUTE stays as a thin adapter (`trpc.ts`): the desktop app bundles its
+ * own web, which calls it.
+ */
+
+interface ForWorktreeOutput {
+    readonly sessionId: SessionId;
+    /** True when this call asked for the shell; false when it attached to an existing one. */
+    readonly created: boolean;
+}
+
+/**
+ * What a start answers at once (POD-8365): the session id its `session.launch` record targets,
+ * and the record. A start that fails later ends the record with its reason; it is not thrown.
+ */
+interface LaunchAccepted {
+    readonly sessionId: SessionId;
+    /** The `session.launch` record: `effects.wait` reads it, `podium command show` follows it. */
+    readonly effectId: string;
+}
+
+/** What `mail.send` answers with, narrowed to the keys the chat paths return.
+ *  Exported because it is the INFERRED return type of two tRPC procedures — an
+ *  unnameable local type here becomes `unknown` on the client. */
+interface SubstrateOutcome {
+    ok: boolean;
+    queued?: boolean;
+    reason?: string;
+    position?: number;
+    disposition: SendDisposition;
+    wakeSelection?: {
+        model: string;
+        effort: string;
+    };
+}
+
+/**
+ * THE DERIVED FILE SURFACE (POD-314) — `write` from the contract table, `read`
+ * and `list` from the query table.
+ *
+ * The selector returns the three things this family reaches (see `registry.ts`),
+ * so the widening past a single service is visible in the family rather than in
+ * the builder.
+ *
+ * `write` IS A MACHINE COMMAND (POD-8060; an effect record since POD-6395). The
+ * procedure is an adapter with the shipped input and answer: it keeps the root
+ * gate, creates a `file.write` record through `sync.submit` as its caller
+ * (`write-command.ts`), and waits for the RECORD in the database at most 30 s: a
+ * re-read on each change notice of any process, with no effect runner and no
+ * link. A save still waiting for its machine answers when it would give up; one
+ * the machine has and has not confirmed answers so, never "saved".
+ */
+
+/** What `files.write` has always answered. */
+interface FileWriteAnswer {
+    ok: boolean;
+    baseHash?: string;
+    conflict?: boolean;
+    error?: string;
+}
+
+interface CodexServerAiMarker {
+    harness: HarnessAgent;
+    machineId?: MachineId;
+    machineName?: string;
+    lastError?: string;
 }
 
 interface UpdateFleetMachine {
@@ -1781,124 +1376,6 @@ type UpdateStartability = {
     startable: false;
     reason: string;
 };
-
-/**
- * Tiered repo discovery for a (newly paired or reconnecting) machine —
- * POD-787. Answers "what repos does this machine have?" without ever walking blindly:
- *
- *   T1 probe    — exact-path probes derived from repos registered on OTHER machines
- *                 (raw path + home-translated `~/…` form). maxDepth 0: a handful of
- *                 stats on the daemon, no walk. The common "same layout on my laptop"
- *                 case completes here in milliseconds.
- *   T2 adjacent — a shallow walk (depth 2) of the PARENT directories of everything
- *                 known on that machine (registered + T1 hits): repos cluster, so
- *                 siblings of known repos are where the rest usually live.
- *   T3 sweep    — a bounded $HOME walk (depth 4, standard ignore list). Only when
- *                 `deep: true` (the explicit "scan this machine" action) — never on
- *                 the automatic connect trigger, so reconnects stay cheap.
- *
- * All walking happens ON THE DAEMON (the target machine); the hub only awaits RPC
- * replies, so nothing here contends with the hub main loop or session reattach.
- *
- * Registration policy: a discovered repo whose origin URL matches a repo already
- * registered on another machine is auto-registered (identity converges to the same
- * repo_id via deriveRepoId, so it is unambiguously "the same repo, here too");
- * anything else is returned as a candidate for the user to confirm — never a
- * silent add.
- *
- * A scan runs as a `machine.scan` effect record (POD-6396,
- * `modules/fleet/discovery-effects.ts`): the record says that it runs and what
- * it found, so this service holds no state of its own — no map of running
- * scans, no last results.
- */
-type DiscoveredRepo = {
-    path: string;
-    originUrl?: string;
-    branch?: string;
-    status: 'registered' | 'auto-registered' | 'candidate';
-    /** Names of other machines that carry the same repo (origin match). */
-    alsoOn: string[];
-};
-
-/**
- * ONE ACCOUNT'S TOKEN USAGE: the hour×model buckets for the last 7 days,
- * harvested from the answering machine's transcripts.
- *
- * Two readers ask the same question, so it is answered here once:
- * - `usage.summary`, a request (the CLI, and any caller without topics);
- * - the `account.quota` topic (ADR 7 Amendment 2 D26, POD-5798), whose live
- *   pass reads it for each account that holds the key.
- *
- * ALSO WRITES (POD-1858), on the same terms as `quota.summary`: the daemon
- * returns the per-FILE half of the walk it just did, and it is folded into the
- * per-task cost rows on the way out. No caller input reaches the fold and no
- * second scan happens. Attributing the walk that already runs is the whole
- * design of the cost read path, because a second walk of the same 4 GB would
- * land on the daemon loop that carries PTY traffic.
- *
- * `sources` is STRIPPED before the answer is returned: it is an order of
- * magnitude larger than the buckets and no client reads it. Best-effort: a
- * failed fold never fails the usage read.
- */
-
-interface UsageSummary {
-    hostname: string;
-    sampledAt?: string;
-    buckets: UsageBucketWire[];
-}
-
-/**
- * THE DOCK SHELL'S WRITE ON THE SYNC WRITE ENTRY POINT (POD-6419).
- *
- * `shells.forWorktree` answers "which shell is my dock's for this worktree",
- * creating one when there is none. CLASSIFIED SYNCED (ADR 12 D1): it can start a
- * session, and a session is a synced record every device lists. The mapping row
- * itself (`user_dock_shell`) is the caller's own per-user state.
- *
- * NOTHING OUTSIDE THE DATABASE RUNS IN THE WRITE. The old route spawned the
- * shell inside the request. Now the write claims (or replaces) the mapping row
- * and creates the shell's start as a `session.launch` effect record, minted
- * under the session id the mapping names; the runner spawns it after the commit,
- * and the session row is born under that id when it succeeds (every device sees
- * the start pending meanwhile). A mapped shell whose start is still pending or
- * running is live, so a second device attaches to it instead of replacing it.
- *
- * TARGET: the caller's own mapping row, for a person whose account is a member
- * or an admin now (the old route's rule, read live). A named machine must be one
- * the caller can see, and may use: an unknown one is not found, a denied one is
- * refused, with the old route's words.
- *
- * THE OLD ROUTE stays as a thin adapter (`trpc.ts`): the desktop app bundles its
- * own web, which calls it.
- */
-
-interface ForWorktreeOutput {
-    readonly sessionId: SessionId;
-    /** True when this call asked for the shell; false when it attached to an existing one. */
-    readonly created: boolean;
-}
-
-/** What `mail.send` answers with, narrowed to the keys the chat paths return.
- *  Exported because it is the INFERRED return type of two tRPC procedures — an
- *  unnameable local type here becomes `unknown` on the client. */
-interface SubstrateOutcome {
-    ok: boolean;
-    queued?: boolean;
-    reason?: string;
-    position?: number;
-    disposition: SendDisposition;
-    wakeSelection?: {
-        model: string;
-        effort: string;
-    };
-}
-
-interface CodexServerAiMarker {
-    harness: HarnessAgent;
-    machineId?: MachineId;
-    machineName?: string;
-    lastError?: string;
-}
 
 type Input_automations_create = {
     agentKind: "antigravity" | "claude-code" | "codex" | "cursor" | "grok" | "opencode" | "pi" | "shell";
@@ -2100,18 +1577,6 @@ type Input_desktop_act = {
     };
     sessionId: string;
 };
-type Input_files_read = ({
-    artifactId: string;
-    issueId: string;
-    path: string;
-}) | ({
-    machineId?: string | undefined;
-    path: string;
-    root: string;
-}) | ({
-    path: string;
-    sessionId: string;
-});
 type Input_files_write = ({
     baseHash?: string | undefined;
     content: string;
@@ -2124,12 +1589,6 @@ type Input_files_write = ({
     path: string;
     sessionId: string;
 });
-type Input_harnessInstalls_action = {
-    action: "back" | "cancel-install" | "changes" | "check" | "home-info" | "install" | "pause" | "remove" | "remove-changes" | "remove-home" | "resume" | "take-settings";
-    confirmedConversations?: string[] | undefined;
-    harness: "antigravity" | "claude-code" | "codex" | "cursor" | "grok" | "opencode" | "pi";
-    machineId: string;
-};
 type Input_interactions_answer = {
     answer?: undefined | z.objectInputType<{
         kind: z.ZodString;
@@ -2249,7 +1708,7 @@ type Input_issues_search = {
     parentId?: string | undefined;
     priority?: number | undefined;
     repoPath?: string | undefined;
-    stage?: "backlog" | "done" | "in_progress" | "planning" | "proposed" | "review" | "shipping" | undefined;
+    stage?: "backlog" | "done" | "in_progress" | "planning" | "proposed" | "review" | undefined;
     status?: "blocked" | "closed" | "deferred" | "open" | "ready" | undefined;
     text?: string | undefined;
     type?: "decision" | "phase" | "task" | undefined;
@@ -2262,7 +1721,7 @@ type Input_issues_searchNormalized = {
     parentId?: string | undefined;
     priority?: number | undefined;
     repoPath?: string | undefined;
-    stage?: "backlog" | "done" | "in_progress" | "planning" | "proposed" | "review" | "shipping" | undefined;
+    stage?: "backlog" | "done" | "in_progress" | "planning" | "proposed" | "review" | undefined;
     status?: "blocked" | "closed" | "deferred" | "open" | "ready" | undefined;
     text?: string | undefined;
     type?: "decision" | "phase" | "task" | undefined;
@@ -2344,7 +1803,7 @@ type Input_issues_update = {
         parentId?: string | undefined;
         priority?: number | undefined;
         sortKey?: string | undefined;
-        stage?: "backlog" | "done" | "in_progress" | "planning" | "proposed" | "review" | "shipping" | undefined;
+        stage?: "backlog" | "done" | "in_progress" | "planning" | "proposed" | "review" | undefined;
         title?: string | undefined;
         type?: "decision" | "phase" | "task" | undefined;
     };
@@ -2782,10 +2241,11 @@ type Output_credentials_chatgptSignInComplete = ({
     state: "signed-in";
     updated: boolean;
 }) | ({
+    notice?: string;
+    state: "waiting";
+}) | ({
     reason: string;
     state: "failed";
-}) | ({
-    state: "waiting";
 });
 type Output_credentials_chatgptSignInStart = {
     attemptId: string;
@@ -2800,493 +2260,15 @@ type Output_credentials_chatgptSignInStatus = ({
     state: "signed-in";
     updated: boolean;
 }) | ({
+    notice?: string;
+    state: "waiting";
+}) | ({
     readonly reason: "Sign in with ChatGPT is not available on this server.";
     readonly state: "failed";
 }) | ({
     reason: string;
     state: "failed";
-}) | ({
-    state: "waiting";
 });
-type Output_credentials_login = Pick<{
-    accountId?: (string & z.BRAND<"AccountId">) | undefined;
-    agentColor?: string | undefined;
-    agentKind: "antigravity" | "claude-code" | "codex" | "cursor" | "grok" | "opencode" | "pi" | "shell";
-    agentProfileId?: string | undefined;
-    agentState?: undefined | {
-        awaitingSubagents?: boolean | undefined;
-        compactingFrom?: undefined | {
-            awaitingSubagents?: boolean | undefined;
-            error?: undefined | {
-                class: string;
-                detail?: string | undefined;
-                retryable: boolean;
-            };
-            idle?: undefined | {
-                kind: "approval" | "done" | "interrupted" | "open_todos" | "question";
-                summary?: string | undefined;
-            };
-            need?: undefined | {
-                ask?: undefined | {
-                    canAlwaysAllow?: boolean | undefined;
-                    detail?: string | undefined;
-                    toolName: string;
-                };
-                interview?: undefined | {
-                    questions: {
-                        header?: string | undefined;
-                        multiSelect?: boolean | undefined;
-                        options: {
-                            description?: string | undefined;
-                            label: string;
-                            preview?: string | undefined;
-                        }[];
-                        question: string;
-                    }[];
-                };
-                kind: "permission" | "question";
-                summary?: string | undefined;
-            };
-            phase: "errored" | "idle" | "needs_user" | "working";
-        };
-        error?: undefined | {
-            class: string;
-            detail?: string | undefined;
-            retryable: boolean;
-        };
-        idle?: undefined | {
-            kind: "approval" | "done" | "interrupted" | "open_todos" | "question";
-            summary?: string | undefined;
-        };
-        nativeSubagentCount: number;
-        nativeSubagents?: undefined | {
-            id: string;
-            type?: string | undefined;
-        }[];
-        need?: undefined | {
-            ask?: undefined | {
-                canAlwaysAllow?: boolean | undefined;
-                detail?: string | undefined;
-                toolName: string;
-            };
-            interview?: undefined | {
-                questions: {
-                    header?: string | undefined;
-                    multiSelect?: boolean | undefined;
-                    options: {
-                        description?: string | undefined;
-                        label: string;
-                        preview?: string | undefined;
-                    }[];
-                    question: string;
-                }[];
-            };
-            kind: "permission" | "question";
-            summary?: string | undefined;
-        };
-        observationGap?: undefined | {
-            reason: "transcript_disabled";
-        };
-        phase: "compacting" | "ended" | "errored" | "idle" | "needs_user" | "unknown" | "working";
-        since: string;
-        stateConfidence?: number | undefined;
-        stateObservedAt?: string | undefined;
-        stateSource?: "classifier" | "hook" | "poll" | undefined;
-        turnStartedAt?: string | undefined;
-        workingMsTotal?: number | undefined;
-    };
-    archived: boolean;
-    attachKinds?: ("client" | "engine")[] | undefined;
-    concertmaster?: boolean | undefined;
-    concertmasterAskCount?: number | undefined;
-    concertmasterAskedAt?: string | undefined;
-    configureFields?: string[] | undefined;
-    conversationPodiumId?: (string & z.BRAND<"ConversationId">) | undefined;
-    createdAt: string;
-    createdBy?: undefined | {
-        actor: {
-            id: string & z.BRAND<"AgentIdentityId">;
-            kind: "agent";
-        } | {
-            id: string & z.BRAND<"MachineId">;
-            kind: "machine";
-        } | {
-            id: string & z.BRAND<"UserId">;
-            kind: "user";
-        } | {
-            job: string;
-            kind: "system";
-        };
-        onBehalfOf: (string & z.BRAND<"UserId">) | null;
-    };
-    credentialId?: (string & z.BRAND<"CredentialId">) | undefined;
-    credentialMismatch?: undefined | {
-        chosen: {
-            credentialId: string & z.BRAND<"CredentialId">;
-            email?: string | undefined;
-            fingerprint?: string | undefined;
-            method?: "api-key" | "subscription" | "token" | "unknown" | undefined;
-        };
-        reported: {
-            email?: string | undefined;
-            fingerprint?: string | undefined;
-            method: "api-key" | "subscription" | "token" | "unknown";
-        };
-    };
-    cwd: string;
-    delegation?: undefined | {
-        actor: string & z.BRAND<"AgentIdentityId">;
-        grantedScope: {
-            kind: "all";
-        } | {
-            kind: "none";
-        } | {
-            kind: "owned";
-            userId: string & z.BRAND<"UserId">;
-        } | {
-            kind: "self";
-            userId: string & z.BRAND<"UserId">;
-        } | {
-            kind: "subtree";
-            rootId: string & z.BRAND<"IssueId">;
-        };
-        onBehalfOf: (string & z.BRAND<"UserId">) | null;
-        parentBindingId: (string & z.BRAND<"SessionId">) | null;
-        revision: number;
-    };
-    desired?: "hibernated" | "running" | "stopped" | undefined;
-    draftUpdatedAt?: string | undefined;
-    driverFamily?: "server" | "terminal" | undefined;
-    driverId?: string | undefined;
-    effectiveAuth?: undefined | {
-        email?: string | undefined;
-        fingerprint?: string | undefined;
-        method: "api-key" | "subscription" | "token" | "unknown";
-    };
-    effort?: string | undefined;
-    exitCode?: number | undefined;
-    force?: boolean | undefined;
-    geometryState?: "absent" | "current" | "unknown" | undefined;
-    handoffTargetMachineId?: (string & z.BRAND<"MachineId">) | undefined;
-    harnessHandoff?: boolean | undefined;
-    harnessPromptModeHints?: boolean | undefined;
-    headless?: boolean | undefined;
-    issueId?: (string & z.BRAND<"IssueId">) | undefined;
-    lastActiveAt: string;
-    launchPosture?: undefined | {
-        requestedMode: null | string;
-        unmet: {
-            reason: string;
-            requirement: "autonomy" | "podium-cli" | "podium-material" | "quiet-start" | "workspace-trust";
-        }[];
-    };
-    lifecycleFailure?: undefined | {
-        reason: string;
-        revision: number;
-    };
-    machineId?: (string & z.BRAND<"MachineId">) | undefined;
-    messageDraft?: string | undefined;
-    model?: string | undefined;
-    name?: string | undefined;
-    nameSource?: "agent" | "user" | undefined;
-    neverBound?: true | undefined;
-    observedEffort?: string | undefined;
-    observedMode?: string | undefined;
-    observedModel?: string | undefined;
-    observedRevision?: number | undefined;
-    offer?: null | undefined | {
-        actions: {
-            input?: boolean | undefined;
-            label: string;
-            prompt: string;
-        }[];
-        artifacts?: string[] | undefined;
-        createdAt: string;
-        message: string;
-    };
-    origin: {
-        conversationId: string;
-        kind: "resume";
-    } | {
-        kind: "spawn";
-    };
-    queuedMessageCount?: number | undefined;
-    refDraft?: number | undefined;
-    refIssueId?: (string & z.BRAND<"IssueId">) | undefined;
-    refLetter?: string | undefined;
-    refRepoId?: (string & z.BRAND<"RepoId">) | undefined;
-    refSeq?: number | undefined;
-    requestedDriverId?: string | undefined;
-    requestedEffort?: string | undefined;
-    requestedModel?: string | undefined;
-    requestsDuplicate?: number | undefined;
-    requestsUnanswered?: number | undefined;
-    resumable?: boolean | undefined;
-    resume?: undefined | {
-        kind: string;
-        value: string;
-    };
-    revision?: number | undefined;
-    sessionId: string & z.BRAND<"SessionId">;
-    spawnFailure?: string | undefined;
-    spawnedBy?: string | undefined;
-    status: "exited" | "hibernated" | "live" | "starting";
-    stopReason?: "exited" | "forced" | "oom" | "parent" | "self" | undefined;
-    stoppedAt?: string | undefined;
-    stopping?: undefined | {
-        by?: string | undefined;
-        for: "credential" | "member";
-        when: "at-turn-end" | "now";
-    };
-    title: string;
-    transcriptAvailable?: boolean | undefined;
-    upstreamStale?: boolean | undefined;
-    viaHub?: boolean | undefined;
-    workState?: "done" | "icebox" | "implementing" | "planning" | "testing" | undefined;
-    workflowRunId?: string | undefined;
-    workflowStepId?: string | undefined;
-}, "sessionId"> & Required<Pick<{
-    accountId?: (string & z.BRAND<"AccountId">) | undefined;
-    agentColor?: string | undefined;
-    agentKind: "antigravity" | "claude-code" | "codex" | "cursor" | "grok" | "opencode" | "pi" | "shell";
-    agentProfileId?: string | undefined;
-    agentState?: undefined | {
-        awaitingSubagents?: boolean | undefined;
-        compactingFrom?: undefined | {
-            awaitingSubagents?: boolean | undefined;
-            error?: undefined | {
-                class: string;
-                detail?: string | undefined;
-                retryable: boolean;
-            };
-            idle?: undefined | {
-                kind: "approval" | "done" | "interrupted" | "open_todos" | "question";
-                summary?: string | undefined;
-            };
-            need?: undefined | {
-                ask?: undefined | {
-                    canAlwaysAllow?: boolean | undefined;
-                    detail?: string | undefined;
-                    toolName: string;
-                };
-                interview?: undefined | {
-                    questions: {
-                        header?: string | undefined;
-                        multiSelect?: boolean | undefined;
-                        options: {
-                            description?: string | undefined;
-                            label: string;
-                            preview?: string | undefined;
-                        }[];
-                        question: string;
-                    }[];
-                };
-                kind: "permission" | "question";
-                summary?: string | undefined;
-            };
-            phase: "errored" | "idle" | "needs_user" | "working";
-        };
-        error?: undefined | {
-            class: string;
-            detail?: string | undefined;
-            retryable: boolean;
-        };
-        idle?: undefined | {
-            kind: "approval" | "done" | "interrupted" | "open_todos" | "question";
-            summary?: string | undefined;
-        };
-        nativeSubagentCount: number;
-        nativeSubagents?: undefined | {
-            id: string;
-            type?: string | undefined;
-        }[];
-        need?: undefined | {
-            ask?: undefined | {
-                canAlwaysAllow?: boolean | undefined;
-                detail?: string | undefined;
-                toolName: string;
-            };
-            interview?: undefined | {
-                questions: {
-                    header?: string | undefined;
-                    multiSelect?: boolean | undefined;
-                    options: {
-                        description?: string | undefined;
-                        label: string;
-                        preview?: string | undefined;
-                    }[];
-                    question: string;
-                }[];
-            };
-            kind: "permission" | "question";
-            summary?: string | undefined;
-        };
-        observationGap?: undefined | {
-            reason: "transcript_disabled";
-        };
-        phase: "compacting" | "ended" | "errored" | "idle" | "needs_user" | "unknown" | "working";
-        since: string;
-        stateConfidence?: number | undefined;
-        stateObservedAt?: string | undefined;
-        stateSource?: "classifier" | "hook" | "poll" | undefined;
-        turnStartedAt?: string | undefined;
-        workingMsTotal?: number | undefined;
-    };
-    archived: boolean;
-    attachKinds?: ("client" | "engine")[] | undefined;
-    concertmaster?: boolean | undefined;
-    concertmasterAskCount?: number | undefined;
-    concertmasterAskedAt?: string | undefined;
-    configureFields?: string[] | undefined;
-    conversationPodiumId?: (string & z.BRAND<"ConversationId">) | undefined;
-    createdAt: string;
-    createdBy?: undefined | {
-        actor: {
-            id: string & z.BRAND<"AgentIdentityId">;
-            kind: "agent";
-        } | {
-            id: string & z.BRAND<"MachineId">;
-            kind: "machine";
-        } | {
-            id: string & z.BRAND<"UserId">;
-            kind: "user";
-        } | {
-            job: string;
-            kind: "system";
-        };
-        onBehalfOf: (string & z.BRAND<"UserId">) | null;
-    };
-    credentialId?: (string & z.BRAND<"CredentialId">) | undefined;
-    credentialMismatch?: undefined | {
-        chosen: {
-            credentialId: string & z.BRAND<"CredentialId">;
-            email?: string | undefined;
-            fingerprint?: string | undefined;
-            method?: "api-key" | "subscription" | "token" | "unknown" | undefined;
-        };
-        reported: {
-            email?: string | undefined;
-            fingerprint?: string | undefined;
-            method: "api-key" | "subscription" | "token" | "unknown";
-        };
-    };
-    cwd: string;
-    delegation?: undefined | {
-        actor: string & z.BRAND<"AgentIdentityId">;
-        grantedScope: {
-            kind: "all";
-        } | {
-            kind: "none";
-        } | {
-            kind: "owned";
-            userId: string & z.BRAND<"UserId">;
-        } | {
-            kind: "self";
-            userId: string & z.BRAND<"UserId">;
-        } | {
-            kind: "subtree";
-            rootId: string & z.BRAND<"IssueId">;
-        };
-        onBehalfOf: (string & z.BRAND<"UserId">) | null;
-        parentBindingId: (string & z.BRAND<"SessionId">) | null;
-        revision: number;
-    };
-    desired?: "hibernated" | "running" | "stopped" | undefined;
-    draftUpdatedAt?: string | undefined;
-    driverFamily?: "server" | "terminal" | undefined;
-    driverId?: string | undefined;
-    effectiveAuth?: undefined | {
-        email?: string | undefined;
-        fingerprint?: string | undefined;
-        method: "api-key" | "subscription" | "token" | "unknown";
-    };
-    effort?: string | undefined;
-    exitCode?: number | undefined;
-    force?: boolean | undefined;
-    geometryState?: "absent" | "current" | "unknown" | undefined;
-    handoffTargetMachineId?: (string & z.BRAND<"MachineId">) | undefined;
-    harnessHandoff?: boolean | undefined;
-    harnessPromptModeHints?: boolean | undefined;
-    headless?: boolean | undefined;
-    issueId?: (string & z.BRAND<"IssueId">) | undefined;
-    lastActiveAt: string;
-    launchPosture?: undefined | {
-        requestedMode: null | string;
-        unmet: {
-            reason: string;
-            requirement: "autonomy" | "podium-cli" | "podium-material" | "quiet-start" | "workspace-trust";
-        }[];
-    };
-    lifecycleFailure?: undefined | {
-        reason: string;
-        revision: number;
-    };
-    machineId?: (string & z.BRAND<"MachineId">) | undefined;
-    messageDraft?: string | undefined;
-    model?: string | undefined;
-    name?: string | undefined;
-    nameSource?: "agent" | "user" | undefined;
-    neverBound?: true | undefined;
-    observedEffort?: string | undefined;
-    observedMode?: string | undefined;
-    observedModel?: string | undefined;
-    observedRevision?: number | undefined;
-    offer?: null | undefined | {
-        actions: {
-            input?: boolean | undefined;
-            label: string;
-            prompt: string;
-        }[];
-        artifacts?: string[] | undefined;
-        createdAt: string;
-        message: string;
-    };
-    origin: {
-        conversationId: string;
-        kind: "resume";
-    } | {
-        kind: "spawn";
-    };
-    queuedMessageCount?: number | undefined;
-    refDraft?: number | undefined;
-    refIssueId?: (string & z.BRAND<"IssueId">) | undefined;
-    refLetter?: string | undefined;
-    refRepoId?: (string & z.BRAND<"RepoId">) | undefined;
-    refSeq?: number | undefined;
-    requestedDriverId?: string | undefined;
-    requestedEffort?: string | undefined;
-    requestedModel?: string | undefined;
-    requestsDuplicate?: number | undefined;
-    requestsUnanswered?: number | undefined;
-    resumable?: boolean | undefined;
-    resume?: undefined | {
-        kind: string;
-        value: string;
-    };
-    revision?: number | undefined;
-    sessionId: string & z.BRAND<"SessionId">;
-    spawnFailure?: string | undefined;
-    spawnedBy?: string | undefined;
-    status: "exited" | "hibernated" | "live" | "starting";
-    stopReason?: "exited" | "forced" | "oom" | "parent" | "self" | undefined;
-    stoppedAt?: string | undefined;
-    stopping?: undefined | {
-        by?: string | undefined;
-        for: "credential" | "member";
-        when: "at-turn-end" | "now";
-    };
-    title: string;
-    transcriptAvailable?: boolean | undefined;
-    upstreamStale?: boolean | undefined;
-    viaHub?: boolean | undefined;
-    workState?: "done" | "icebox" | "implementing" | "planning" | "testing" | undefined;
-    workflowRunId?: string | undefined;
-    workflowStepId?: string | undefined;
-}, "machineId">> & {
-    error?: string;
-    machineName: _podium_model.MachineProjection["name"];
-    status: NativeLoginAttemptStatus;
-};
 type Output_credentials_signInStatus = ({
     credentialId: _podium_model.CredentialId;
     email?: string;
@@ -3297,7 +2279,7 @@ type Output_credentials_signInStatus = ({
 }) | ({
     machineId: _podium_model.MachineId;
     state: "waiting";
-    terminalSessionId: _podium_model.SessionId;
+    terminalSessionId?: _podium_model.SessionId;
 }) | ({
     readonly reason: "Signing in on a machine is not available on this server.";
     readonly state: "failed";
@@ -3313,6 +2295,29 @@ type Output_discovery_lastMachineScan = (null) | ({
     repos: DiscoveredRepo[];
     startedAt: number;
 });
+type Output_discovery_scanFolder = {
+    diagnostics: {
+        message: string;
+        path: string;
+        severity: "error" | "warning";
+    }[];
+    repositories: {
+        branch?: string | undefined;
+        headSha?: string | undefined;
+        kind: "bare" | "repository" | "worktree";
+        machineId?: (string & z.BRAND<"MachineId">) | undefined;
+        originUrl?: string | undefined;
+        path: string;
+        repoId?: (string & z.BRAND<"RepoId">) | undefined;
+        worktrees: {
+            branch?: string | undefined;
+            headSha?: string | undefined;
+            locked?: boolean | undefined;
+            path: string;
+            prunable?: boolean | undefined;
+        }[];
+    }[];
+};
 type Output_discovery_scanMachine = {
     deep: boolean;
     diagnostics: _podium_model.GitDiscoveryDiagnosticWire[];
@@ -3320,47 +2325,6 @@ type Output_discovery_scanMachine = {
     machineId: _podium_model.MachineId;
     repos: DiscoveredRepo[];
     startedAt: number;
-};
-type Output_files_read = {
-    baseHash?: string | undefined;
-    binary?: boolean | undefined;
-    content?: string | undefined;
-    error?: string | undefined;
-    ok: boolean;
-    path: string;
-    tooLarge?: boolean | undefined;
-};
-type Output_hosts_memoryBreakdown = {
-    agents: {
-        bytes: number;
-        processCount: number;
-        sessionId: string & z.BRAND<"SessionId">;
-    }[];
-    disk?: undefined | {
-        availableBytes: number;
-        path: string;
-        totalBytes: number;
-        usedBytes: number;
-    };
-    hostname: string;
-    memory: {
-        availableBytes: number;
-        swapFreeBytes: number;
-        swapTotalBytes: number;
-        totalBytes: number;
-    };
-    otherBytes: number;
-    projects: {
-        bytes: number;
-        processCount: number;
-        root: string;
-        topProcesses: {
-            bytes: number;
-            name: string;
-        }[];
-    }[];
-    sampledAt: string;
-    supported: boolean;
 };
 type Output_hosts_reclaimInventory = {
     candidates: {
@@ -3397,9 +2361,10 @@ type Output_interactions_answer = ({
     detail?: string;
 } & {
     ok: true;
+    ordered?: true | undefined;
 });
 type Output_issues_action = {
-    issue: _podium_model.IssueUserOverlay & Omit<{
+    readonly issue: _podium_model.IssueUserOverlay & Omit<{
         acceptance?: string | undefined;
         activityNotes?: string | undefined;
         agentProfileId?: string | undefined;
@@ -3539,16 +2504,17 @@ type Output_issues_action = {
         revision?: number | undefined;
         seq: number;
         sortKey?: string | undefined;
-        stage: "backlog" | "done" | "in_progress" | "planning" | "proposed" | "review" | "shipping";
+        stage: "backlog" | "done" | "in_progress" | "planning" | "proposed" | "review";
         startedBySession?: (string & z.BRAND<"SessionId">) | undefined;
         suggestedReason?: string | undefined;
-        suggestedStage?: "backlog" | "done" | "in_progress" | "planning" | "proposed" | "review" | "shipping" | undefined;
+        suggestedStage?: "backlog" | "done" | "in_progress" | "planning" | "proposed" | "review" | undefined;
         supersededBy?: (string & z.BRAND<"IssueId">) | undefined;
         title: string;
         type: "decision" | "phase" | "task";
         updatedAt: string;
         visibility: "deployment-substrate" | "owned-compute" | "per-user-state" | "personal" | "secret";
         worktreePath?: string | undefined;
+        worktreePending?: true | undefined;
     }, "asked" | "branch" | "createdBy" | "description" | "intentOrigin" | "isDraftVessel" | "lastLifecycleActor" | "owner" | "visibility" | "worktreePath"> & Omit<{
         acceptance?: string | undefined;
         activityNotes?: string | undefined;
@@ -3689,17 +2655,18 @@ type Output_issues_action = {
         revision?: number | undefined;
         seq: number;
         sortKey?: string | undefined;
-        stage: "backlog" | "done" | "in_progress" | "planning" | "proposed" | "review" | "shipping";
+        stage: "backlog" | "done" | "in_progress" | "planning" | "proposed" | "review";
         startedBySession?: (string & z.BRAND<"SessionId">) | undefined;
         suggestedReason?: string | undefined;
-        suggestedStage?: "backlog" | "done" | "in_progress" | "planning" | "proposed" | "review" | "shipping" | undefined;
+        suggestedStage?: "backlog" | "done" | "in_progress" | "planning" | "proposed" | "review" | undefined;
         supersededBy?: (string & z.BRAND<"IssueId">) | undefined;
         title: string;
         type: "decision" | "phase" | "task";
         updatedAt: string;
         visibility: "deployment-substrate" | "owned-compute" | "per-user-state" | "personal" | "secret";
         worktreePath?: string | undefined;
-    }, ("acceptance" | "activityNotes" | "agentProfileId" | "asked" | "assignee" | "branch" | "brief" | "closedAt" | "closedReason" | "coordinatorSessionId" | "deferUntil" | "deletedAt" | "dependencyNote" | "dueAt" | "duplicateOf" | "estimateMin" | "landedAt" | "landedSha" | "lastLifecycleActor" | "legacyAssignee" | "linearId" | "linearIdentifier" | "linearUrl" | "machineId" | "notesUpdatedAt" | "panel" | "parentId" | "prUrl" | "repoId" | "revision" | "sortKey" | "startedBySession" | "suggestedReason" | "suggestedStage" | "supersededBy" | "worktreePath") | ("archived" | "audience" | "blockedByNotes" | "createdAt" | "createdBy" | "defaultAgent" | "defaultEffort" | "defaultModel" | "description" | "id" | "intentOrigin" | "isDraftVessel" | "labels" | "needsHuman" | "owner" | "parentBranch" | "priority" | "seq" | "stage" | "title" | "type" | "updatedAt" | "visibility")> & {
+        worktreePending?: true | undefined;
+    }, ("acceptance" | "activityNotes" | "agentProfileId" | "asked" | "assignee" | "branch" | "brief" | "closedAt" | "closedReason" | "coordinatorSessionId" | "deferUntil" | "deletedAt" | "dependencyNote" | "dueAt" | "duplicateOf" | "estimateMin" | "landedAt" | "landedSha" | "lastLifecycleActor" | "legacyAssignee" | "linearId" | "linearIdentifier" | "linearUrl" | "machineId" | "notesUpdatedAt" | "panel" | "parentId" | "prUrl" | "repoId" | "revision" | "sortKey" | "startedBySession" | "suggestedReason" | "suggestedStage" | "supersededBy" | "worktreePath" | "worktreePending") | ("archived" | "audience" | "blockedByNotes" | "createdAt" | "createdBy" | "defaultAgent" | "defaultEffort" | "defaultModel" | "description" | "id" | "intentOrigin" | "isDraftVessel" | "labels" | "needsHuman" | "owner" | "parentBranch" | "priority" | "seq" | "stage" | "title" | "type" | "updatedAt" | "visibility")> & {
         assigneeName?: string;
         blocked: boolean;
         branch: null | string;
@@ -3723,8 +2690,10 @@ type Output_issues_action = {
         repoPath: string;
         worktreePath: null | string;
     };
-    ok: boolean;
-    output: string;
+    readonly ok: boolean;
+    readonly output: string;
+    readonly recordId: string;
+    readonly waiting?: true | undefined;
 };
 type Output_issues_addComment = _podium_model.IssueUserOverlay & Omit<{
     acceptance?: string | undefined;
@@ -3866,16 +2835,17 @@ type Output_issues_addComment = _podium_model.IssueUserOverlay & Omit<{
     revision?: number | undefined;
     seq: number;
     sortKey?: string | undefined;
-    stage: "backlog" | "done" | "in_progress" | "planning" | "proposed" | "review" | "shipping";
+    stage: "backlog" | "done" | "in_progress" | "planning" | "proposed" | "review";
     startedBySession?: (string & z.BRAND<"SessionId">) | undefined;
     suggestedReason?: string | undefined;
-    suggestedStage?: "backlog" | "done" | "in_progress" | "planning" | "proposed" | "review" | "shipping" | undefined;
+    suggestedStage?: "backlog" | "done" | "in_progress" | "planning" | "proposed" | "review" | undefined;
     supersededBy?: (string & z.BRAND<"IssueId">) | undefined;
     title: string;
     type: "decision" | "phase" | "task";
     updatedAt: string;
     visibility: "deployment-substrate" | "owned-compute" | "per-user-state" | "personal" | "secret";
     worktreePath?: string | undefined;
+    worktreePending?: true | undefined;
 }, "asked" | "branch" | "createdBy" | "description" | "intentOrigin" | "isDraftVessel" | "lastLifecycleActor" | "owner" | "visibility" | "worktreePath"> & Omit<{
     acceptance?: string | undefined;
     activityNotes?: string | undefined;
@@ -4016,17 +2986,18 @@ type Output_issues_addComment = _podium_model.IssueUserOverlay & Omit<{
     revision?: number | undefined;
     seq: number;
     sortKey?: string | undefined;
-    stage: "backlog" | "done" | "in_progress" | "planning" | "proposed" | "review" | "shipping";
+    stage: "backlog" | "done" | "in_progress" | "planning" | "proposed" | "review";
     startedBySession?: (string & z.BRAND<"SessionId">) | undefined;
     suggestedReason?: string | undefined;
-    suggestedStage?: "backlog" | "done" | "in_progress" | "planning" | "proposed" | "review" | "shipping" | undefined;
+    suggestedStage?: "backlog" | "done" | "in_progress" | "planning" | "proposed" | "review" | undefined;
     supersededBy?: (string & z.BRAND<"IssueId">) | undefined;
     title: string;
     type: "decision" | "phase" | "task";
     updatedAt: string;
     visibility: "deployment-substrate" | "owned-compute" | "per-user-state" | "personal" | "secret";
     worktreePath?: string | undefined;
-}, ("acceptance" | "activityNotes" | "agentProfileId" | "asked" | "assignee" | "branch" | "brief" | "closedAt" | "closedReason" | "coordinatorSessionId" | "deferUntil" | "deletedAt" | "dependencyNote" | "dueAt" | "duplicateOf" | "estimateMin" | "landedAt" | "landedSha" | "lastLifecycleActor" | "legacyAssignee" | "linearId" | "linearIdentifier" | "linearUrl" | "machineId" | "notesUpdatedAt" | "panel" | "parentId" | "prUrl" | "repoId" | "revision" | "sortKey" | "startedBySession" | "suggestedReason" | "suggestedStage" | "supersededBy" | "worktreePath") | ("archived" | "audience" | "blockedByNotes" | "createdAt" | "createdBy" | "defaultAgent" | "defaultEffort" | "defaultModel" | "description" | "id" | "intentOrigin" | "isDraftVessel" | "labels" | "needsHuman" | "owner" | "parentBranch" | "priority" | "seq" | "stage" | "title" | "type" | "updatedAt" | "visibility")> & {
+    worktreePending?: true | undefined;
+}, ("acceptance" | "activityNotes" | "agentProfileId" | "asked" | "assignee" | "branch" | "brief" | "closedAt" | "closedReason" | "coordinatorSessionId" | "deferUntil" | "deletedAt" | "dependencyNote" | "dueAt" | "duplicateOf" | "estimateMin" | "landedAt" | "landedSha" | "lastLifecycleActor" | "legacyAssignee" | "linearId" | "linearIdentifier" | "linearUrl" | "machineId" | "notesUpdatedAt" | "panel" | "parentId" | "prUrl" | "repoId" | "revision" | "sortKey" | "startedBySession" | "suggestedReason" | "suggestedStage" | "supersededBy" | "worktreePath" | "worktreePending") | ("archived" | "audience" | "blockedByNotes" | "createdAt" | "createdBy" | "defaultAgent" | "defaultEffort" | "defaultModel" | "description" | "id" | "intentOrigin" | "isDraftVessel" | "labels" | "needsHuman" | "owner" | "parentBranch" | "priority" | "seq" | "stage" | "title" | "type" | "updatedAt" | "visibility")> & {
     assigneeName?: string;
     blocked: boolean;
     branch: null | string;
@@ -4192,16 +3163,17 @@ type Output_issues_answerQuestion = {
         revision?: number | undefined;
         seq: number;
         sortKey?: string | undefined;
-        stage: "backlog" | "done" | "in_progress" | "planning" | "proposed" | "review" | "shipping";
+        stage: "backlog" | "done" | "in_progress" | "planning" | "proposed" | "review";
         startedBySession?: (string & z.BRAND<"SessionId">) | undefined;
         suggestedReason?: string | undefined;
-        suggestedStage?: "backlog" | "done" | "in_progress" | "planning" | "proposed" | "review" | "shipping" | undefined;
+        suggestedStage?: "backlog" | "done" | "in_progress" | "planning" | "proposed" | "review" | undefined;
         supersededBy?: (string & z.BRAND<"IssueId">) | undefined;
         title: string;
         type: "decision" | "phase" | "task";
         updatedAt: string;
         visibility: "deployment-substrate" | "owned-compute" | "per-user-state" | "personal" | "secret";
         worktreePath?: string | undefined;
+        worktreePending?: true | undefined;
     }, "asked" | "branch" | "createdBy" | "description" | "intentOrigin" | "isDraftVessel" | "lastLifecycleActor" | "owner" | "visibility" | "worktreePath"> & Omit<{
         acceptance?: string | undefined;
         activityNotes?: string | undefined;
@@ -4342,17 +3314,18 @@ type Output_issues_answerQuestion = {
         revision?: number | undefined;
         seq: number;
         sortKey?: string | undefined;
-        stage: "backlog" | "done" | "in_progress" | "planning" | "proposed" | "review" | "shipping";
+        stage: "backlog" | "done" | "in_progress" | "planning" | "proposed" | "review";
         startedBySession?: (string & z.BRAND<"SessionId">) | undefined;
         suggestedReason?: string | undefined;
-        suggestedStage?: "backlog" | "done" | "in_progress" | "planning" | "proposed" | "review" | "shipping" | undefined;
+        suggestedStage?: "backlog" | "done" | "in_progress" | "planning" | "proposed" | "review" | undefined;
         supersededBy?: (string & z.BRAND<"IssueId">) | undefined;
         title: string;
         type: "decision" | "phase" | "task";
         updatedAt: string;
         visibility: "deployment-substrate" | "owned-compute" | "per-user-state" | "personal" | "secret";
         worktreePath?: string | undefined;
-    }, ("acceptance" | "activityNotes" | "agentProfileId" | "asked" | "assignee" | "branch" | "brief" | "closedAt" | "closedReason" | "coordinatorSessionId" | "deferUntil" | "deletedAt" | "dependencyNote" | "dueAt" | "duplicateOf" | "estimateMin" | "landedAt" | "landedSha" | "lastLifecycleActor" | "legacyAssignee" | "linearId" | "linearIdentifier" | "linearUrl" | "machineId" | "notesUpdatedAt" | "panel" | "parentId" | "prUrl" | "repoId" | "revision" | "sortKey" | "startedBySession" | "suggestedReason" | "suggestedStage" | "supersededBy" | "worktreePath") | ("archived" | "audience" | "blockedByNotes" | "createdAt" | "createdBy" | "defaultAgent" | "defaultEffort" | "defaultModel" | "description" | "id" | "intentOrigin" | "isDraftVessel" | "labels" | "needsHuman" | "owner" | "parentBranch" | "priority" | "seq" | "stage" | "title" | "type" | "updatedAt" | "visibility")> & {
+        worktreePending?: true | undefined;
+    }, ("acceptance" | "activityNotes" | "agentProfileId" | "asked" | "assignee" | "branch" | "brief" | "closedAt" | "closedReason" | "coordinatorSessionId" | "deferUntil" | "deletedAt" | "dependencyNote" | "dueAt" | "duplicateOf" | "estimateMin" | "landedAt" | "landedSha" | "lastLifecycleActor" | "legacyAssignee" | "linearId" | "linearIdentifier" | "linearUrl" | "machineId" | "notesUpdatedAt" | "panel" | "parentId" | "prUrl" | "repoId" | "revision" | "sortKey" | "startedBySession" | "suggestedReason" | "suggestedStage" | "supersededBy" | "worktreePath" | "worktreePending") | ("archived" | "audience" | "blockedByNotes" | "createdAt" | "createdBy" | "defaultAgent" | "defaultEffort" | "defaultModel" | "description" | "id" | "intentOrigin" | "isDraftVessel" | "labels" | "needsHuman" | "owner" | "parentBranch" | "priority" | "seq" | "stage" | "title" | "type" | "updatedAt" | "visibility")> & {
         assigneeName?: string;
         blocked: boolean;
         branch: null | string;
@@ -4377,65 +3350,335 @@ type Output_issues_answerQuestion = {
         worktreePath: null | string;
     };
 };
-type Output_issues_cancelShip = {
-    approvedBaseSha: string;
-    approvedHeadSha: string;
-    closeMode: "after-destination" | "leave-open";
-    currentIntegrationReceipt?: undefined | {
-        approvedHeadSha: string;
-        descendants: {
-            approvedHeadSha: string;
-            issueId: string & z.BRAND<"IssueId">;
-        }[];
-        rootIssueId: string & z.BRAND<"IssueId">;
-    };
-    deliveryDependsOn: (string & z.BRAND<"ShipOrderId">)[];
-    descendantManifest: {
-        approvedHeadSha: string;
-        issueId: string & z.BRAND<"IssueId">;
-    }[];
-    destination: string;
-    evidenceManifestRef?: string | undefined;
-    holdCode?: string | undefined;
-    id: string & z.BRAND<"ShipOrderId">;
-    issueId: string & z.BRAND<"IssueId">;
-    machineId?: (string & z.BRAND<"MachineId">) | undefined;
-    policyId: string;
-    providerRef?: undefined | {
-        id: string;
-        provider: string;
-        url?: string | undefined;
-    };
-    repoId: string & z.BRAND<"RepoId">;
-    repoPath?: string | undefined;
-    requestedAt: string;
-    requestedBy: {
-        actor: {
-            id: string & z.BRAND<"AgentIdentityId">;
-            kind: "agent";
-        } | {
-            id: string & z.BRAND<"MachineId">;
-            kind: "machine";
-        } | {
-            id: string & z.BRAND<"UserId">;
-            kind: "user";
-        } | {
-            job: string;
-            kind: "system";
+type Output_issues_cleanup = {
+    issue: _podium_model.IssueUserOverlay & Omit<{
+        acceptance?: string | undefined;
+        activityNotes?: string | undefined;
+        agentProfileId?: string | undefined;
+        archived: boolean;
+        asked?: undefined | {
+            at?: string | undefined;
+            attribution?: undefined | {
+                actor: {
+                    id: string & z.BRAND<"AgentIdentityId">;
+                    kind: "agent";
+                } | {
+                    id: string & z.BRAND<"MachineId">;
+                    kind: "machine";
+                } | {
+                    id: string & z.BRAND<"UserId">;
+                    kind: "user";
+                } | {
+                    job: string;
+                    kind: "system";
+                };
+                onBehalfOf: (string & z.BRAND<"UserId">) | null;
+            };
+            by?: (string & z.BRAND<"SessionId">) | undefined;
+            options?: string[] | undefined;
+            question: string;
         };
-        onBehalfOf: (string & z.BRAND<"UserId">) | null;
+        assignee?: (string & z.BRAND<"UserId">) | undefined;
+        audience: "agent" | "human";
+        blockedByNotes: string[];
+        branch?: string | undefined;
+        brief?: string | undefined;
+        closedAt?: string | undefined;
+        closedReason?: string | undefined;
+        coordinatorSessionId?: (string & z.BRAND<"SessionId">) | undefined;
+        createdAt: string;
+        createdBy: {
+            actor: {
+                id: string & z.BRAND<"AgentIdentityId">;
+                kind: "agent";
+            } | {
+                id: string & z.BRAND<"MachineId">;
+                kind: "machine";
+            } | {
+                id: string & z.BRAND<"UserId">;
+                kind: "user";
+            } | {
+                job: string;
+                kind: "system";
+            };
+            onBehalfOf: (string & z.BRAND<"UserId">) | null;
+        };
+        defaultAgent: string;
+        defaultEffort: string;
+        defaultModel: string;
+        deferUntil?: string | undefined;
+        deletedAt?: string | undefined;
+        dependencyNote?: string | undefined;
+        description: {
+            opsTail?: undefined | unknown[];
+            revision?: number | undefined;
+            value: string;
+        };
+        dueAt?: string | undefined;
+        duplicateOf?: (string & z.BRAND<"IssueId">) | undefined;
+        estimateMin?: number | undefined;
+        id: string & z.BRAND<"IssueId">;
+        intentOrigin: "agent" | "human";
+        isDraftVessel: boolean;
+        labels: string[];
+        landedAt?: string | undefined;
+        landedSha?: string | undefined;
+        lastLifecycleActor?: undefined | {
+            actor: {
+                id: string & z.BRAND<"AgentIdentityId">;
+                kind: "agent";
+            } | {
+                id: string & z.BRAND<"MachineId">;
+                kind: "machine";
+            } | {
+                id: string & z.BRAND<"UserId">;
+                kind: "user";
+            } | {
+                job: string;
+                kind: "system";
+            };
+            onBehalfOf: (string & z.BRAND<"UserId">) | null;
+        };
+        legacyAssignee?: string | undefined;
+        linearId?: string | undefined;
+        linearIdentifier?: string | undefined;
+        linearUrl?: string | undefined;
+        machineId?: (string & z.BRAND<"MachineId">) | undefined;
+        needsHuman: boolean;
+        notesUpdatedAt?: string | undefined;
+        owner: string & z.BRAND<"UserId">;
+        panel?: undefined | {
+            artifacts: {
+                addedAt: string;
+                artifactId?: (string & z.BRAND<"ArtifactId">) | undefined;
+                chatUploadId?: string | undefined;
+                chatUploadOwner?: string | undefined;
+                entry?: string | undefined;
+                files?: undefined | {
+                    path: string;
+                    size: number;
+                }[];
+                id?: (string & z.BRAND<"IssuePanelItemId">) | undefined;
+                issueId?: (string & z.BRAND<"IssueId">) | undefined;
+                path: string;
+                position?: number | undefined;
+                sourceKind?: "creation-attachment" | "terminal-evidence" | undefined;
+                sourcePaths?: string[] | undefined;
+                title?: string | undefined;
+                tracking?: "tracked" | "unknown" | "untracked" | undefined;
+                untrackedPaths?: string[] | undefined;
+            }[];
+            deferred: {
+                addedAt: string;
+                id?: (string & z.BRAND<"IssuePanelItemId">) | undefined;
+                issueId?: (string & z.BRAND<"IssueId">) | undefined;
+                position?: number | undefined;
+                text: string;
+            }[];
+            todos: {
+                done: boolean;
+                id?: (string & z.BRAND<"IssuePanelItemId">) | undefined;
+                issueId?: (string & z.BRAND<"IssueId">) | undefined;
+                position?: number | undefined;
+                text: string;
+            }[];
+        };
+        parentBranch: string;
+        parentId?: (string & z.BRAND<"IssueId">) | undefined;
+        prUrl?: string | undefined;
+        priority: number;
+        repoId?: (string & z.BRAND<"RepoId">) | undefined;
+        revision?: number | undefined;
+        seq: number;
+        sortKey?: string | undefined;
+        stage: "backlog" | "done" | "in_progress" | "planning" | "proposed" | "review";
+        startedBySession?: (string & z.BRAND<"SessionId">) | undefined;
+        suggestedReason?: string | undefined;
+        suggestedStage?: "backlog" | "done" | "in_progress" | "planning" | "proposed" | "review" | undefined;
+        supersededBy?: (string & z.BRAND<"IssueId">) | undefined;
+        title: string;
+        type: "decision" | "phase" | "task";
+        updatedAt: string;
+        visibility: "deployment-substrate" | "owned-compute" | "per-user-state" | "personal" | "secret";
+        worktreePath?: string | undefined;
+        worktreePending?: true | undefined;
+    }, "asked" | "branch" | "createdBy" | "description" | "intentOrigin" | "isDraftVessel" | "lastLifecycleActor" | "owner" | "visibility" | "worktreePath"> & Omit<{
+        acceptance?: string | undefined;
+        activityNotes?: string | undefined;
+        agentProfileId?: string | undefined;
+        archived: boolean;
+        asked?: undefined | {
+            at?: string | undefined;
+            attribution?: undefined | {
+                actor: {
+                    id: string & z.BRAND<"AgentIdentityId">;
+                    kind: "agent";
+                } | {
+                    id: string & z.BRAND<"MachineId">;
+                    kind: "machine";
+                } | {
+                    id: string & z.BRAND<"UserId">;
+                    kind: "user";
+                } | {
+                    job: string;
+                    kind: "system";
+                };
+                onBehalfOf: (string & z.BRAND<"UserId">) | null;
+            };
+            by?: (string & z.BRAND<"SessionId">) | undefined;
+            options?: string[] | undefined;
+            question: string;
+        };
+        assignee?: (string & z.BRAND<"UserId">) | undefined;
+        audience: "agent" | "human";
+        blockedByNotes: string[];
+        branch?: string | undefined;
+        brief?: string | undefined;
+        closedAt?: string | undefined;
+        closedReason?: string | undefined;
+        coordinatorSessionId?: (string & z.BRAND<"SessionId">) | undefined;
+        createdAt: string;
+        createdBy: {
+            actor: {
+                id: string & z.BRAND<"AgentIdentityId">;
+                kind: "agent";
+            } | {
+                id: string & z.BRAND<"MachineId">;
+                kind: "machine";
+            } | {
+                id: string & z.BRAND<"UserId">;
+                kind: "user";
+            } | {
+                job: string;
+                kind: "system";
+            };
+            onBehalfOf: (string & z.BRAND<"UserId">) | null;
+        };
+        defaultAgent: string;
+        defaultEffort: string;
+        defaultModel: string;
+        deferUntil?: string | undefined;
+        deletedAt?: string | undefined;
+        dependencyNote?: string | undefined;
+        description: {
+            opsTail?: undefined | unknown[];
+            revision?: number | undefined;
+            value: string;
+        };
+        dueAt?: string | undefined;
+        duplicateOf?: (string & z.BRAND<"IssueId">) | undefined;
+        estimateMin?: number | undefined;
+        id: string & z.BRAND<"IssueId">;
+        intentOrigin: "agent" | "human";
+        isDraftVessel: boolean;
+        labels: string[];
+        landedAt?: string | undefined;
+        landedSha?: string | undefined;
+        lastLifecycleActor?: undefined | {
+            actor: {
+                id: string & z.BRAND<"AgentIdentityId">;
+                kind: "agent";
+            } | {
+                id: string & z.BRAND<"MachineId">;
+                kind: "machine";
+            } | {
+                id: string & z.BRAND<"UserId">;
+                kind: "user";
+            } | {
+                job: string;
+                kind: "system";
+            };
+            onBehalfOf: (string & z.BRAND<"UserId">) | null;
+        };
+        legacyAssignee?: string | undefined;
+        linearId?: string | undefined;
+        linearIdentifier?: string | undefined;
+        linearUrl?: string | undefined;
+        machineId?: (string & z.BRAND<"MachineId">) | undefined;
+        needsHuman: boolean;
+        notesUpdatedAt?: string | undefined;
+        owner: string & z.BRAND<"UserId">;
+        panel?: undefined | {
+            artifacts: {
+                addedAt: string;
+                artifactId?: (string & z.BRAND<"ArtifactId">) | undefined;
+                chatUploadId?: string | undefined;
+                chatUploadOwner?: string | undefined;
+                entry?: string | undefined;
+                files?: undefined | {
+                    path: string;
+                    size: number;
+                }[];
+                id?: (string & z.BRAND<"IssuePanelItemId">) | undefined;
+                issueId?: (string & z.BRAND<"IssueId">) | undefined;
+                path: string;
+                position?: number | undefined;
+                sourceKind?: "creation-attachment" | "terminal-evidence" | undefined;
+                sourcePaths?: string[] | undefined;
+                title?: string | undefined;
+                tracking?: "tracked" | "unknown" | "untracked" | undefined;
+                untrackedPaths?: string[] | undefined;
+            }[];
+            deferred: {
+                addedAt: string;
+                id?: (string & z.BRAND<"IssuePanelItemId">) | undefined;
+                issueId?: (string & z.BRAND<"IssueId">) | undefined;
+                position?: number | undefined;
+                text: string;
+            }[];
+            todos: {
+                done: boolean;
+                id?: (string & z.BRAND<"IssuePanelItemId">) | undefined;
+                issueId?: (string & z.BRAND<"IssueId">) | undefined;
+                position?: number | undefined;
+                text: string;
+            }[];
+        };
+        parentBranch: string;
+        parentId?: (string & z.BRAND<"IssueId">) | undefined;
+        prUrl?: string | undefined;
+        priority: number;
+        repoId?: (string & z.BRAND<"RepoId">) | undefined;
+        revision?: number | undefined;
+        seq: number;
+        sortKey?: string | undefined;
+        stage: "backlog" | "done" | "in_progress" | "planning" | "proposed" | "review";
+        startedBySession?: (string & z.BRAND<"SessionId">) | undefined;
+        suggestedReason?: string | undefined;
+        suggestedStage?: "backlog" | "done" | "in_progress" | "planning" | "proposed" | "review" | undefined;
+        supersededBy?: (string & z.BRAND<"IssueId">) | undefined;
+        title: string;
+        type: "decision" | "phase" | "task";
+        updatedAt: string;
+        visibility: "deployment-substrate" | "owned-compute" | "per-user-state" | "personal" | "secret";
+        worktreePath?: string | undefined;
+        worktreePending?: true | undefined;
+    }, ("acceptance" | "activityNotes" | "agentProfileId" | "asked" | "assignee" | "branch" | "brief" | "closedAt" | "closedReason" | "coordinatorSessionId" | "deferUntil" | "deletedAt" | "dependencyNote" | "dueAt" | "duplicateOf" | "estimateMin" | "landedAt" | "landedSha" | "lastLifecycleActor" | "legacyAssignee" | "linearId" | "linearIdentifier" | "linearUrl" | "machineId" | "notesUpdatedAt" | "panel" | "parentId" | "prUrl" | "repoId" | "revision" | "sortKey" | "startedBySession" | "suggestedReason" | "suggestedStage" | "supersededBy" | "worktreePath" | "worktreePending") | ("archived" | "audience" | "blockedByNotes" | "createdAt" | "createdBy" | "defaultAgent" | "defaultEffort" | "defaultModel" | "description" | "id" | "intentOrigin" | "isDraftVessel" | "labels" | "needsHuman" | "owner" | "parentBranch" | "priority" | "seq" | "stage" | "title" | "type" | "updatedAt" | "visibility")> & {
+        assigneeName?: string;
+        blocked: boolean;
+        branch: null | string;
+        childCount: number;
+        childDoneCount: number;
+        commentCount: number;
+        deferred: boolean;
+        dependents: _podium_model.IssueDepWire[];
+        deps: _podium_model.IssueDepWire[];
+        description: string;
+        displayRef: string;
+        draft: boolean;
+        gitState?: _podium_model.IssueGitState;
+        humanQuestion?: string;
+        humanQuestionAskedAt?: string;
+        humanQuestionAskedBy?: _podium_model.SessionId;
+        humanQuestionOptions?: string[];
+        origin: _podium_model.IssueProjection["intentOrigin"];
+        prefix?: string;
+        ready: boolean;
+        repoPath: string;
+        worktreePath: null | string;
     };
-    state: "cancelled" | "composing" | "held" | "landing" | "preflight" | "publishing" | "queued" | "repairing" | "shipped" | "validating" | "verifying";
-    stateChangedAt: string;
-    targetBranch: string;
-    validationProfile?: undefined | {
-        argv: string[];
-        cwd: "integration-root";
-        id: string;
-        resourceLocks: string[];
-        timeoutMs: number;
-    };
-    validationProfileDigest?: string | undefined;
+    ok: boolean;
+    output: string;
 };
 type Output_issues_comments = Array<{
     author: string;
@@ -4588,10 +3831,10 @@ type Output_issues_create = (_podium_model.IssueUserOverlay & Omit<{
     revision?: number | undefined;
     seq: number;
     sortKey?: string | undefined;
-    stage: "backlog" | "done" | "in_progress" | "planning" | "proposed" | "review" | "shipping";
+    stage: "backlog" | "done" | "in_progress" | "planning" | "proposed" | "review";
     startedBySession?: (string & z.BRAND<"SessionId">) | undefined;
     suggestedReason?: string | undefined;
-    suggestedStage?: "backlog" | "done" | "in_progress" | "planning" | "proposed" | "review" | "shipping" | undefined;
+    suggestedStage?: "backlog" | "done" | "in_progress" | "planning" | "proposed" | "review" | undefined;
     supersededBy?: (string & z.BRAND<"IssueId">) | undefined;
     title: string;
     type: "decision" | "phase" | "task";
@@ -4599,7 +3842,8 @@ type Output_issues_create = (_podium_model.IssueUserOverlay & Omit<{
     visibility: "deployment-substrate" | "owned-compute" | "per-user-state" | "personal" | "secret";
     warning: string;
     worktreePath?: string | undefined;
-}, ("acceptance" | "activityNotes" | "agentProfileId" | "asked" | "assignee" | "branch" | "brief" | "closedAt" | "closedReason" | "coordinatorSessionId" | "deferUntil" | "deletedAt" | "dependencyNote" | "dueAt" | "duplicateOf" | "estimateMin" | "landedAt" | "landedSha" | "lastLifecycleActor" | "legacyAssignee" | "linearId" | "linearIdentifier" | "linearUrl" | "machineId" | "notesUpdatedAt" | "panel" | "parentId" | "prUrl" | "repoId" | "revision" | "sortKey" | "startedBySession" | "suggestedReason" | "suggestedStage" | "supersededBy" | "worktreePath") | ("archived" | "audience" | "blockedByNotes" | "createdAt" | "createdBy" | "defaultAgent" | "defaultEffort" | "defaultModel" | "description" | "id" | "intentOrigin" | "isDraftVessel" | "labels" | "needsHuman" | "owner" | "parentBranch" | "priority" | "seq" | "stage" | "title" | "type" | "updatedAt" | "visibility")> & Omit<{
+    worktreePending?: true | undefined;
+}, ("acceptance" | "activityNotes" | "agentProfileId" | "asked" | "assignee" | "branch" | "brief" | "closedAt" | "closedReason" | "coordinatorSessionId" | "deferUntil" | "deletedAt" | "dependencyNote" | "dueAt" | "duplicateOf" | "estimateMin" | "landedAt" | "landedSha" | "lastLifecycleActor" | "legacyAssignee" | "linearId" | "linearIdentifier" | "linearUrl" | "machineId" | "notesUpdatedAt" | "panel" | "parentId" | "prUrl" | "repoId" | "revision" | "sortKey" | "startedBySession" | "suggestedReason" | "suggestedStage" | "supersededBy" | "worktreePath" | "worktreePending") | ("archived" | "audience" | "blockedByNotes" | "createdAt" | "createdBy" | "defaultAgent" | "defaultEffort" | "defaultModel" | "description" | "id" | "intentOrigin" | "isDraftVessel" | "labels" | "needsHuman" | "owner" | "parentBranch" | "priority" | "seq" | "stage" | "title" | "type" | "updatedAt" | "visibility")> & Omit<{
     acceptance?: string | undefined;
     activityNotes?: string | undefined;
     agentProfileId?: string | undefined;
@@ -4739,16 +3983,17 @@ type Output_issues_create = (_podium_model.IssueUserOverlay & Omit<{
     revision?: number | undefined;
     seq: number;
     sortKey?: string | undefined;
-    stage: "backlog" | "done" | "in_progress" | "planning" | "proposed" | "review" | "shipping";
+    stage: "backlog" | "done" | "in_progress" | "planning" | "proposed" | "review";
     startedBySession?: (string & z.BRAND<"SessionId">) | undefined;
     suggestedReason?: string | undefined;
-    suggestedStage?: "backlog" | "done" | "in_progress" | "planning" | "proposed" | "review" | "shipping" | undefined;
+    suggestedStage?: "backlog" | "done" | "in_progress" | "planning" | "proposed" | "review" | undefined;
     supersededBy?: (string & z.BRAND<"IssueId">) | undefined;
     title: string;
     type: "decision" | "phase" | "task";
     updatedAt: string;
     visibility: "deployment-substrate" | "owned-compute" | "per-user-state" | "personal" | "secret";
     worktreePath?: string | undefined;
+    worktreePending?: true | undefined;
 }, "asked" | "branch" | "createdBy" | "description" | "intentOrigin" | "isDraftVessel" | "lastLifecycleActor" | "owner" | "visibility" | "worktreePath"> & {
     assigneeName?: string;
     blocked: boolean;
@@ -4913,17 +4158,18 @@ type Output_issues_create = (_podium_model.IssueUserOverlay & Omit<{
     revision?: number | undefined;
     seq: number;
     sortKey?: string | undefined;
-    stage: "backlog" | "done" | "in_progress" | "planning" | "proposed" | "review" | "shipping";
+    stage: "backlog" | "done" | "in_progress" | "planning" | "proposed" | "review";
     startedBySession?: (string & z.BRAND<"SessionId">) | undefined;
     suggestedReason?: string | undefined;
-    suggestedStage?: "backlog" | "done" | "in_progress" | "planning" | "proposed" | "review" | "shipping" | undefined;
+    suggestedStage?: "backlog" | "done" | "in_progress" | "planning" | "proposed" | "review" | undefined;
     supersededBy?: (string & z.BRAND<"IssueId">) | undefined;
     title: string;
     type: "decision" | "phase" | "task";
     updatedAt: string;
     visibility: "deployment-substrate" | "owned-compute" | "per-user-state" | "personal" | "secret";
     worktreePath?: string | undefined;
-}, ("acceptance" | "activityNotes" | "agentProfileId" | "asked" | "assignee" | "branch" | "brief" | "closedAt" | "closedReason" | "coordinatorSessionId" | "deferUntil" | "deletedAt" | "dependencyNote" | "dueAt" | "duplicateOf" | "estimateMin" | "landedAt" | "landedSha" | "lastLifecycleActor" | "legacyAssignee" | "linearId" | "linearIdentifier" | "linearUrl" | "machineId" | "notesUpdatedAt" | "panel" | "parentId" | "prUrl" | "repoId" | "revision" | "sortKey" | "startedBySession" | "suggestedReason" | "suggestedStage" | "supersededBy" | "worktreePath") | ("archived" | "audience" | "blockedByNotes" | "createdAt" | "createdBy" | "defaultAgent" | "defaultEffort" | "defaultModel" | "description" | "id" | "intentOrigin" | "isDraftVessel" | "labels" | "needsHuman" | "owner" | "parentBranch" | "priority" | "seq" | "stage" | "title" | "type" | "updatedAt" | "visibility")> & Omit<{
+    worktreePending?: true | undefined;
+}, ("acceptance" | "activityNotes" | "agentProfileId" | "asked" | "assignee" | "branch" | "brief" | "closedAt" | "closedReason" | "coordinatorSessionId" | "deferUntil" | "deletedAt" | "dependencyNote" | "dueAt" | "duplicateOf" | "estimateMin" | "landedAt" | "landedSha" | "lastLifecycleActor" | "legacyAssignee" | "linearId" | "linearIdentifier" | "linearUrl" | "machineId" | "notesUpdatedAt" | "panel" | "parentId" | "prUrl" | "repoId" | "revision" | "sortKey" | "startedBySession" | "suggestedReason" | "suggestedStage" | "supersededBy" | "worktreePath" | "worktreePending") | ("archived" | "audience" | "blockedByNotes" | "createdAt" | "createdBy" | "defaultAgent" | "defaultEffort" | "defaultModel" | "description" | "id" | "intentOrigin" | "isDraftVessel" | "labels" | "needsHuman" | "owner" | "parentBranch" | "priority" | "seq" | "stage" | "title" | "type" | "updatedAt" | "visibility")> & Omit<{
     acceptance?: string | undefined;
     activityNotes?: string | undefined;
     agentProfileId?: string | undefined;
@@ -5063,16 +4309,17 @@ type Output_issues_create = (_podium_model.IssueUserOverlay & Omit<{
     revision?: number | undefined;
     seq: number;
     sortKey?: string | undefined;
-    stage: "backlog" | "done" | "in_progress" | "planning" | "proposed" | "review" | "shipping";
+    stage: "backlog" | "done" | "in_progress" | "planning" | "proposed" | "review";
     startedBySession?: (string & z.BRAND<"SessionId">) | undefined;
     suggestedReason?: string | undefined;
-    suggestedStage?: "backlog" | "done" | "in_progress" | "planning" | "proposed" | "review" | "shipping" | undefined;
+    suggestedStage?: "backlog" | "done" | "in_progress" | "planning" | "proposed" | "review" | undefined;
     supersededBy?: (string & z.BRAND<"IssueId">) | undefined;
     title: string;
     type: "decision" | "phase" | "task";
     updatedAt: string;
     visibility: "deployment-substrate" | "owned-compute" | "per-user-state" | "personal" | "secret";
     worktreePath?: string | undefined;
+    worktreePending?: true | undefined;
 }, "asked" | "branch" | "createdBy" | "description" | "intentOrigin" | "isDraftVessel" | "lastLifecycleActor" | "owner" | "visibility" | "worktreePath"> & {
     assigneeName?: string;
     blocked: boolean;
@@ -5278,8 +4525,6 @@ type Output_issues_get = (null) | ({
             };
             phase: "compacting" | "ended" | "errored" | "idle" | "needs_user" | "unknown" | "working";
             since: string;
-            stateConfidence?: number | undefined;
-            stateObservedAt?: string | undefined;
             stateSource?: "classifier" | "hook" | "poll" | undefined;
             turnStartedAt?: string | undefined;
             workingMsTotal?: number | undefined;
@@ -5359,7 +4604,6 @@ type Output_issues_get = (null) | ({
         handoffTargetMachineId?: (string & z.BRAND<"MachineId">) | undefined;
         harnessHandoff?: boolean | undefined;
         harnessPromptModeHints?: boolean | undefined;
-        headless?: boolean | undefined;
         issueId?: (string & z.BRAND<"IssueId">) | undefined;
         lastActiveAt: string;
         launchPosture?: undefined | {
@@ -5419,6 +4663,7 @@ type Output_issues_get = (null) | ({
         sessionId: string & z.BRAND<"SessionId">;
         spawnFailure?: string | undefined;
         spawnedBy?: string | undefined;
+        startWait?: "branch-export" | "branch-import" | "branch-tips" | "cloning" | undefined;
         status: "exited" | "hibernated" | "live" | "starting";
         stopReason?: "exited" | "forced" | "oom" | "parent" | "self" | undefined;
         stoppedAt?: string | undefined;
@@ -5436,10 +4681,10 @@ type Output_issues_get = (null) | ({
         workflowStepId?: string | undefined;
     }[];
     sortKey?: string | undefined;
-    stage: "backlog" | "done" | "in_progress" | "planning" | "proposed" | "review" | "shipping";
+    stage: "backlog" | "done" | "in_progress" | "planning" | "proposed" | "review";
     startedBySession?: (string & z.BRAND<"SessionId">) | undefined;
     suggestedReason?: string | undefined;
-    suggestedStage?: "backlog" | "done" | "in_progress" | "planning" | "proposed" | "review" | "shipping" | undefined;
+    suggestedStage?: "backlog" | "done" | "in_progress" | "planning" | "proposed" | "review" | undefined;
     supersededBy?: (string & z.BRAND<"IssueId">) | undefined;
     title: string;
     tuckedAt: null | string;
@@ -5447,6 +4692,7 @@ type Output_issues_get = (null) | ({
     updatedAt: string;
     viewerUserId?: (string & z.BRAND<"UserId">) | undefined;
     worktreePath: null | string;
+    worktreePending?: true | undefined;
 });
 type Output_issues_mailClaim = {
     claimed: boolean;
@@ -5498,100 +4744,6 @@ type Output_issues_mailSend = ({
     reason?: string | undefined;
     status: "unread";
 });
-type Output_issues_resolveShipHold = {
-    order: {
-        approvedBaseSha: string;
-        approvedHeadSha: string;
-        closeMode: "after-destination" | "leave-open";
-        currentIntegrationReceipt?: undefined | {
-            approvedHeadSha: string;
-            descendants: {
-                approvedHeadSha: string;
-                issueId: string & z.BRAND<"IssueId">;
-            }[];
-            rootIssueId: string & z.BRAND<"IssueId">;
-        };
-        deliveryDependsOn: (string & z.BRAND<"ShipOrderId">)[];
-        descendantManifest: {
-            approvedHeadSha: string;
-            issueId: string & z.BRAND<"IssueId">;
-        }[];
-        destination: string;
-        evidenceManifestRef?: string | undefined;
-        holdCode?: string | undefined;
-        id: string & z.BRAND<"ShipOrderId">;
-        issueId: string & z.BRAND<"IssueId">;
-        machineId?: (string & z.BRAND<"MachineId">) | undefined;
-        policyId: string;
-        providerRef?: undefined | {
-            id: string;
-            provider: string;
-            url?: string | undefined;
-        };
-        repoId: string & z.BRAND<"RepoId">;
-        repoPath?: string | undefined;
-        requestedAt: string;
-        requestedBy: {
-            actor: {
-                id: string & z.BRAND<"AgentIdentityId">;
-                kind: "agent";
-            } | {
-                id: string & z.BRAND<"MachineId">;
-                kind: "machine";
-            } | {
-                id: string & z.BRAND<"UserId">;
-                kind: "user";
-            } | {
-                job: string;
-                kind: "system";
-            };
-            onBehalfOf: (string & z.BRAND<"UserId">) | null;
-        };
-        state: "cancelled" | "composing" | "held" | "landing" | "preflight" | "publishing" | "queued" | "repairing" | "shipped" | "validating" | "verifying";
-        stateChangedAt: string;
-        targetBranch: string;
-        validationProfile?: undefined | {
-            argv: string[];
-            cwd: "integration-root";
-            id: string;
-            resourceLocks: string[];
-            timeoutMs: number;
-        };
-        validationProfileDigest?: string | undefined;
-    };
-    projection: {
-        activity: "checking" | "composing" | "held" | "landing" | "publishing" | "repairing" | "shipped" | "validating" | "verifying" | "waiting";
-        destination: string;
-        hold?: undefined | {
-            actions: string[];
-            generation: number;
-            headline: string;
-            id: string & z.BRAND<"ShipHoldId">;
-            reasonCode: string;
-        };
-        humanState: "in_progress" | "needs_you" | "shipped" | "waiting";
-        id: string & z.BRAND<"ShipOrderId">;
-        issueId: string & z.BRAND<"IssueId">;
-        queueRank?: number | undefined;
-        queuedAt: string;
-        receiptId?: (string & z.BRAND<"DeliveryReceiptId">) | undefined;
-        repoId: string & z.BRAND<"RepoId">;
-        state: "composing" | "held" | "landing" | "preflight" | "publishing" | "queued" | "repairing" | "shipped" | "validating" | "verifying";
-        stateChangedAt: string;
-        targetBranch: string;
-        train?: undefined | {
-            id: string;
-            index: number;
-            size: number;
-        };
-        waitEstimate?: undefined | {
-            basis: "lane-history";
-            lowerBoundMs: number;
-            sampleSize: number;
-            upperBoundMs: number;
-        };
-    };
-};
 type Output_issues_seat = ({
     askUserRefusal?: string | undefined;
     claimable?: string;
@@ -5606,105 +4758,6 @@ type Output_issues_seat = ({
     kind: "below";
     text: string;
 });
-type Output_issues_ship = {
-    created: boolean;
-    descendantManifest: {
-        approvedHeadSha: string;
-        issueId: string & z.BRAND<"IssueId">;
-    }[];
-    order: {
-        approvedBaseSha: string;
-        approvedHeadSha: string;
-        closeMode: "after-destination" | "leave-open";
-        currentIntegrationReceipt?: undefined | {
-            approvedHeadSha: string;
-            descendants: {
-                approvedHeadSha: string;
-                issueId: string & z.BRAND<"IssueId">;
-            }[];
-            rootIssueId: string & z.BRAND<"IssueId">;
-        };
-        deliveryDependsOn: (string & z.BRAND<"ShipOrderId">)[];
-        descendantManifest: {
-            approvedHeadSha: string;
-            issueId: string & z.BRAND<"IssueId">;
-        }[];
-        destination: string;
-        evidenceManifestRef?: string | undefined;
-        holdCode?: string | undefined;
-        id: string & z.BRAND<"ShipOrderId">;
-        issueId: string & z.BRAND<"IssueId">;
-        machineId?: (string & z.BRAND<"MachineId">) | undefined;
-        policyId: string;
-        providerRef?: undefined | {
-            id: string;
-            provider: string;
-            url?: string | undefined;
-        };
-        repoId: string & z.BRAND<"RepoId">;
-        repoPath?: string | undefined;
-        requestedAt: string;
-        requestedBy: {
-            actor: {
-                id: string & z.BRAND<"AgentIdentityId">;
-                kind: "agent";
-            } | {
-                id: string & z.BRAND<"MachineId">;
-                kind: "machine";
-            } | {
-                id: string & z.BRAND<"UserId">;
-                kind: "user";
-            } | {
-                job: string;
-                kind: "system";
-            };
-            onBehalfOf: (string & z.BRAND<"UserId">) | null;
-        };
-        state: "cancelled" | "composing" | "held" | "landing" | "preflight" | "publishing" | "queued" | "repairing" | "shipped" | "validating" | "verifying";
-        stateChangedAt: string;
-        targetBranch: string;
-        validationProfile?: undefined | {
-            argv: string[];
-            cwd: "integration-root";
-            id: string;
-            resourceLocks: string[];
-            timeoutMs: number;
-        };
-        validationProfileDigest?: string | undefined;
-    };
-    projection: {
-        activity: "checking" | "composing" | "held" | "landing" | "publishing" | "repairing" | "shipped" | "validating" | "verifying" | "waiting";
-        destination: string;
-        hold?: undefined | {
-            actions: string[];
-            generation: number;
-            headline: string;
-            id: string & z.BRAND<"ShipHoldId">;
-            reasonCode: string;
-        };
-        humanState: "in_progress" | "needs_you" | "shipped" | "waiting";
-        id: string & z.BRAND<"ShipOrderId">;
-        issueId: string & z.BRAND<"IssueId">;
-        queueRank?: number | undefined;
-        queuedAt: string;
-        receiptId?: (string & z.BRAND<"DeliveryReceiptId">) | undefined;
-        repoId: string & z.BRAND<"RepoId">;
-        state: "composing" | "held" | "landing" | "preflight" | "publishing" | "queued" | "repairing" | "shipped" | "validating" | "verifying";
-        stateChangedAt: string;
-        targetBranch: string;
-        train?: undefined | {
-            id: string;
-            index: number;
-            size: number;
-        };
-        waitEstimate?: undefined | {
-            basis: "lane-history";
-            lowerBoundMs: number;
-            sampleSize: number;
-            upperBoundMs: number;
-        };
-    };
-};
 type Output_issues_start = _podium_model.IssueUserOverlay & Omit<Partial<{
     agentId: string;
     effort: null | string;
@@ -5851,17 +4904,18 @@ type Output_issues_start = _podium_model.IssueUserOverlay & Omit<Partial<{
     revision?: number | undefined;
     seq: number;
     sortKey?: string | undefined;
-    stage: "backlog" | "done" | "in_progress" | "planning" | "proposed" | "review" | "shipping";
+    stage: "backlog" | "done" | "in_progress" | "planning" | "proposed" | "review";
     startedBySession?: (string & z.BRAND<"SessionId">) | undefined;
     suggestedReason?: string | undefined;
-    suggestedStage?: "backlog" | "done" | "in_progress" | "planning" | "proposed" | "review" | "shipping" | undefined;
+    suggestedStage?: "backlog" | "done" | "in_progress" | "planning" | "proposed" | "review" | undefined;
     supersededBy?: (string & z.BRAND<"IssueId">) | undefined;
     title: string;
     type: "decision" | "phase" | "task";
     updatedAt: string;
     visibility: "deployment-substrate" | "owned-compute" | "per-user-state" | "personal" | "secret";
     worktreePath?: string | undefined;
-}, ("acceptance" | "activityNotes" | "agentProfileId" | "asked" | "assignee" | "branch" | "brief" | "closedAt" | "closedReason" | "coordinatorSessionId" | "deferUntil" | "deletedAt" | "dependencyNote" | "dueAt" | "duplicateOf" | "estimateMin" | "landedAt" | "landedSha" | "lastLifecycleActor" | "legacyAssignee" | "linearId" | "linearIdentifier" | "linearUrl" | "machineId" | "notesUpdatedAt" | "panel" | "parentId" | "prUrl" | "repoId" | "revision" | "sortKey" | "startedBySession" | "suggestedReason" | "suggestedStage" | "supersededBy" | "worktreePath") | ("archived" | "audience" | "blockedByNotes" | "createdAt" | "createdBy" | "defaultAgent" | "defaultEffort" | "defaultModel" | "description" | "id" | "intentOrigin" | "isDraftVessel" | "labels" | "needsHuman" | "owner" | "parentBranch" | "priority" | "seq" | "stage" | "title" | "type" | "updatedAt" | "visibility")> & Omit<{
+    worktreePending?: true | undefined;
+}, ("acceptance" | "activityNotes" | "agentProfileId" | "asked" | "assignee" | "branch" | "brief" | "closedAt" | "closedReason" | "coordinatorSessionId" | "deferUntil" | "deletedAt" | "dependencyNote" | "dueAt" | "duplicateOf" | "estimateMin" | "landedAt" | "landedSha" | "lastLifecycleActor" | "legacyAssignee" | "linearId" | "linearIdentifier" | "linearUrl" | "machineId" | "notesUpdatedAt" | "panel" | "parentId" | "prUrl" | "repoId" | "revision" | "sortKey" | "startedBySession" | "suggestedReason" | "suggestedStage" | "supersededBy" | "worktreePath" | "worktreePending") | ("archived" | "audience" | "blockedByNotes" | "createdAt" | "createdBy" | "defaultAgent" | "defaultEffort" | "defaultModel" | "description" | "id" | "intentOrigin" | "isDraftVessel" | "labels" | "needsHuman" | "owner" | "parentBranch" | "priority" | "seq" | "stage" | "title" | "type" | "updatedAt" | "visibility")> & Omit<{
     acceptance?: string | undefined;
     activityNotes?: string | undefined;
     agentProfileId?: string | undefined;
@@ -6001,16 +5055,17 @@ type Output_issues_start = _podium_model.IssueUserOverlay & Omit<Partial<{
     revision?: number | undefined;
     seq: number;
     sortKey?: string | undefined;
-    stage: "backlog" | "done" | "in_progress" | "planning" | "proposed" | "review" | "shipping";
+    stage: "backlog" | "done" | "in_progress" | "planning" | "proposed" | "review";
     startedBySession?: (string & z.BRAND<"SessionId">) | undefined;
     suggestedReason?: string | undefined;
-    suggestedStage?: "backlog" | "done" | "in_progress" | "planning" | "proposed" | "review" | "shipping" | undefined;
+    suggestedStage?: "backlog" | "done" | "in_progress" | "planning" | "proposed" | "review" | undefined;
     supersededBy?: (string & z.BRAND<"IssueId">) | undefined;
     title: string;
     type: "decision" | "phase" | "task";
     updatedAt: string;
     visibility: "deployment-substrate" | "owned-compute" | "per-user-state" | "personal" | "secret";
     worktreePath?: string | undefined;
+    worktreePending?: true | undefined;
 }, "asked" | "branch" | "createdBy" | "description" | "intentOrigin" | "isDraftVessel" | "lastLifecycleActor" | "owner" | "visibility" | "worktreePath"> & {
     assigneeName?: string;
     blocked: boolean;
@@ -6048,6 +5103,14 @@ type Output_issues_subscriptionAdd = {
     subscriberId: string;
     subscriberKind: "issue" | "session";
 };
+type Output_machineQueries_ask = ({
+    readonly answer: unknown;
+    readonly ok: true;
+}) | ({
+    readonly message: string;
+    readonly ok: false;
+    readonly reason: Protocol.MachineQueryReason;
+});
 type Output_machines_applyUpdate = {
     machines: {
         adoptable?: boolean | undefined;
@@ -6493,25 +5556,6 @@ type Output_operations_cancel = ({
     canceled: true;
     operation: Protocol.Operation;
 });
-type Output_repos_githubList = {
-    error?: string | undefined;
-    path?: string | undefined;
-    repositories?: undefined | {
-        description: null | string;
-        isPrivate: boolean;
-        nameWithOwner: string;
-        pushedAt: null | string;
-        url: string;
-    }[];
-    status: {
-        login?: string | undefined;
-        state: "ready";
-    } | {
-        state: "logged-out";
-    } | {
-        state: "missing";
-    };
-};
 type Output_repos_listDetailed = Array<{
     defaultParentBranch: null | string;
     machineId: _podium_model.MachineId;
@@ -6918,9 +5962,15 @@ type Output_sessions_contextRead = ({
         status: "cancelled" | "refused";
     };
 });
+type Output_sessions_create = (LaunchAccepted) | (SessionSpawnResult);
 type Output_sessions_interrupt = ({
     ok: boolean;
     reason: string;
+    requested?: undefined;
+}) | ({
+    ok: boolean;
+    reason?: undefined;
+    requested: string;
 }) | ({
     ok: false;
     reason: string;
@@ -6928,16 +5978,14 @@ type Output_sessions_interrupt = ({
 }) | ({
     ok: true;
     reason?: undefined;
-    requested: "keystroke" | "protocol" | "retraction";
-}) | ({
-    readonly ok: true;
-    readonly requested: "retraction";
+    requested: "protocol" | "retraction";
 });
 type Output_sessions_resurrect = ({
     ok: boolean;
     reason: string;
 }) | ({
     readonly commandId?: string;
+    readonly moved?: true;
     readonly offline?: true;
     readonly ok: boolean;
     readonly reason?: string;
@@ -6949,9 +5997,10 @@ type Output_sessions_resurrect = ({
 });
 type Output_sessions_stop = ({
     deferredKill?: boolean;
+    moved?: true;
     ok: boolean;
     reason?: string;
-    worktreeFreed?: boolean;
+    worktreeFreed?: "asked" | boolean;
 }) | ({
     ok: boolean;
     reason: string;
@@ -6973,27 +6022,15 @@ type Output_sessions_uploadImage = ({
     refusal?: undefined;
 }) | ({
     attachment?: undefined;
+    path: string;
+    refusal?: undefined;
+}) | ({
+    attachment?: undefined;
     path?: undefined;
     refusal: {
-        cause?: "agent-exited" | "dropped-by-agent" | "not-accepting-input" | "not-recorded" | "rejected-by-agent" | "unconfirmed" | undefined;
         detail?: string | undefined;
         reason: "busy" | "invalid_value" | "lease_held" | "needs_user" | "no_archive_yet" | "no_resume_ref" | "not_running" | "session_ended" | "staging_failed" | "turn_ended" | "unsupported";
     };
-}) | ({
-    error?: string;
-    path: string;
-});
-type Output_settings_telegramSetupPoll = ({
-    chatId: string;
-    chatLabel?: string;
-    chatType: string;
-    settings: PodiumSettings;
-    status: "connected";
-}) | ({
-    expiresAt: string;
-    status: "pending";
-}) | ({
-    status: "expired";
 });
 type Output_setup_channel = ({
     channel: FleetUpdateChannel;
@@ -7051,6 +6088,11 @@ type Output_setup_complete = {
     profileOnStall?: boolean | undefined;
     publicUrl?: string | undefined;
     serverUrl?: string | undefined;
+    sync?: undefined | {
+        deltaCatchUp?: "collapsed" | "replay" | undefined;
+        deltaCollapseScanBound?: number | undefined;
+        deltaGapCutoff?: number | undefined;
+    };
     telemetry?: undefined | {
         crash?: "off" | "on" | undefined;
         endpoint?: string | undefined;
@@ -7064,6 +6106,9 @@ type Output_setup_complete = {
     updateFeed?: string | undefined;
     updateFeedPolling?: boolean | undefined;
     updateScope?: "all" | "fleet-only" | undefined;
+    usage?: undefined | {
+        measureEveryHours: number;
+    };
     workspaceId?: string | undefined;
 };
 type Output_setup_info = ({
@@ -7186,21 +6231,13 @@ type Output_telemetry_preview = (null) | ({
     };
     installAge: "0d" | "1-7d" | "31-90d" | "8-30d" | "90d+";
     installId: string;
+    labs?: ("automations" | "command-palette" | "concertmaster" | "git-panel" | "messages-panel" | "podium-development" | "runtime-drivers" | "session-handoff" | "workflows")[] | undefined;
     machines: "1" | "2-5" | "20+" | "6-20";
     os: "darwin" | "linux" | "other" | "win32";
     schema: 1;
     sessions: Partial<Record<"antigravity" | "claude-code" | "codex" | "cursor" | "grok" | "opencode" | "pi" | "shell", number>>;
     version: string;
 });
-type Output_updates_converge = {
-    done: number;
-    fleet: UpdateFleetSnapshot;
-    grantedMachineIds: string[];
-    includesBundle: boolean;
-    state: "in-progress";
-    total: number;
-    version: string;
-};
 type Output_updates_repairPayload = {
     fleet: UpdateFleetSnapshot;
     outcome: {
@@ -7515,6 +6552,15 @@ type Output_workflows_get = {
         updatedAt: string;
     };
 };
+type Output_workspace_limits = (null) | ({
+    canUpgrade: boolean;
+    current: {
+        readonly machines: number;
+        readonly members: number;
+        readonly storedBytes: number;
+    };
+    limits: WorkspaceLimits;
+});
 type AppRouter = TRPC.TRPCBuiltRouter<{
     ctx: object;
     meta: object;
@@ -7794,7 +6840,23 @@ type AppRouter = TRPC.TRPCBuiltRouter<{
         }>;
         "login": TRPC.TRPCMutationProcedure<{
             input: Input_credentials_login;
-            output: Output_credentials_login;
+            output: NativeLoginAttempt;
+            meta: unknown;
+        }>;
+        "placementRemoval": TRPC.TRPCMutationProcedure<{
+            input: {
+                action: "dismiss" | "retry";
+                credentialId: string;
+                machineId: string;
+                placement: "home" | "propagated-file";
+            };
+            output: ({
+                ok: true;
+                state: "present" | "removal-pending" | "removed" | undefined;
+            }) | ({
+                ok: true;
+                state: string;
+            });
             meta: unknown;
         }>;
         "remove": TRPC.TRPCMutationProcedure<{
@@ -7843,7 +6905,7 @@ type AppRouter = TRPC.TRPCBuiltRouter<{
         }>;
         "signInCancel": TRPC.TRPCMutationProcedure<{
             input: {
-                credentialId: string;
+                attemptId: string;
             };
             output: {
                 ok: true;
@@ -7853,14 +6915,14 @@ type AppRouter = TRPC.TRPCBuiltRouter<{
         "signInStart": TRPC.TRPCMutationProcedure<{
             input: Input_credentials_signInStart;
             output: {
-                credentialId: _podium_model.CredentialId;
-                terminalSessionId: _podium_model.SessionId;
+                readonly attemptId: string;
+                readonly credentialId: _podium_model.CredentialId;
             };
             meta: unknown;
         }>;
         "signInStatus": TRPC.TRPCQueryProcedure<{
             input: {
-                credentialId: string;
+                attemptId: string;
             };
             output: Output_credentials_signInStatus;
             meta: unknown;
@@ -7892,20 +6954,6 @@ type AppRouter = TRPC.TRPCBuiltRouter<{
         "act": TRPC.TRPCMutationProcedure<{
             input: Input_desktop_act;
             output: Protocol.DesktopActionResult;
-            meta: unknown;
-        }>;
-        "browser": TRPC.TRPCMutationProcedure<{
-            input: {
-                machineId: string;
-            };
-            output: Protocol.DesktopBrowserSummary;
-            meta: unknown;
-        }>;
-        "clearBrowser": TRPC.TRPCMutationProcedure<{
-            input: {
-                machineId: string;
-            };
-            output: Protocol.DesktopBrowserSummary;
             meta: unknown;
         }>;
         "frame": TRPC.TRPCMutationProcedure<{
@@ -7941,7 +6989,7 @@ type AppRouter = TRPC.TRPCBuiltRouter<{
                 maxDepth?: number | undefined;
                 path: string;
             };
-            output: ScanReposResult;
+            output: Output_discovery_scanFolder;
             meta: unknown;
         }>;
         "scanMachine": TRPC.TRPCMutationProcedure<{
@@ -7951,6 +6999,28 @@ type AppRouter = TRPC.TRPCBuiltRouter<{
                 machineId: string;
             };
             output: Output_discovery_scanMachine;
+            meta: unknown;
+        }>;
+    };
+    "effects": {
+        "list": TRPC.TRPCQueryProcedure<{
+            input: ({
+                issueId: string;
+            }) | ({
+                machineId: string;
+            }) | ({
+                sessionId: string;
+            });
+            output: Array<CommandRecordReply>;
+            meta: unknown;
+        }>;
+        "wait": TRPC.TRPCQueryProcedure<{
+            input: {
+                afterRevision?: number | undefined;
+                id: string;
+                waitMs: number;
+            };
+            output: CommandRecordReply;
             meta: unknown;
         }>;
     };
@@ -7964,118 +7034,22 @@ type AppRouter = TRPC.TRPCBuiltRouter<{
         }>;
     };
     "files": {
-        "list": TRPC.TRPCQueryProcedure<{
+        "read": TRPC.TRPCQueryProcedure<{
             input: {
-                machineId?: string | undefined;
-                path?: string | undefined;
-                root: string;
-            };
-            output: {
-                entries: {
-                    isDir: boolean;
-                    name: string;
-                }[];
-                error?: string | undefined;
-                ok: boolean;
+                artifactId: string;
+                issueId: string;
                 path: string;
             };
-            meta: unknown;
-        }>;
-        "read": TRPC.TRPCQueryProcedure<{
-            input: Input_files_read;
-            output: Output_files_read;
-            meta: unknown;
-        }>;
-        "search": TRPC.TRPCQueryProcedure<{
-            input: {
-                limit?: number | undefined;
-                machineId?: string | undefined;
-                query?: string | undefined;
-                root: string;
-            };
-            output: {
-                paths: string[];
-            };
+            output: Protocol.FileReadAnswer;
             meta: unknown;
         }>;
         "write": TRPC.TRPCMutationProcedure<{
             input: Input_files_write;
-            output: {
-                baseHash?: string | undefined;
-                conflict?: boolean | undefined;
-                error?: string | undefined;
-                ok: boolean;
-            };
-            meta: unknown;
-        }>;
-    };
-    "git": {
-        "commitDiffFile": TRPC.TRPCQueryProcedure<{
-            input: {
-                machineId?: _podium_model.MachineId | undefined;
-                path?: string;
-                root: string;
-                sha?: string;
-            };
-            output: OpResult;
-            meta: unknown;
-        }>;
-        "commitFiles": TRPC.TRPCQueryProcedure<{
-            input: {
-                machineId?: _podium_model.MachineId | undefined;
-                path?: string;
-                root: string;
-                sha?: string;
-            };
-            output: OpResult;
-            meta: unknown;
-        }>;
-        "diffFile": TRPC.TRPCQueryProcedure<{
-            input: {
-                machineId?: _podium_model.MachineId | undefined;
-                path?: string;
-                root: string;
-                sha?: string;
-            };
-            output: OpResult;
-            meta: unknown;
-        }>;
-        "log": TRPC.TRPCQueryProcedure<{
-            input: {
-                machineId?: _podium_model.MachineId | undefined;
-                path?: string;
-                root: string;
-                sha?: string;
-            };
-            output: OpResult;
-            meta: unknown;
-        }>;
-        "status": TRPC.TRPCQueryProcedure<{
-            input: {
-                machineId?: _podium_model.MachineId | undefined;
-                path?: string;
-                root: string;
-                sha?: string;
-            };
-            output: OpResult;
-            meta: unknown;
-        }>;
-    };
-    "harnessInstalls": {
-        "action": TRPC.TRPCMutationProcedure<{
-            input: Input_harnessInstalls_action;
-            output: Protocol.HarnessActionResult;
+            output: FileWriteAnswer;
             meta: unknown;
         }>;
     };
     "hosts": {
-        "memoryBreakdown": TRPC.TRPCMutationProcedure<{
-            input: (undefined) | ({
-                machineId?: string | undefined;
-            });
-            output: Output_hosts_memoryBreakdown;
-            meta: unknown;
-        }>;
         "reclaimInventory": TRPC.TRPCMutationProcedure<{
             input: (undefined) | ({
                 machineId?: string | undefined;
@@ -8185,13 +7159,6 @@ type AppRouter = TRPC.TRPCBuiltRouter<{
             output: Array<_podium_model.IssueReport>;
             meta: unknown;
         }>;
-        "cancelShip": TRPC.TRPCMutationProcedure<{
-            input: {
-                orderId: string;
-            };
-            output: Output_issues_cancelShip;
-            meta: unknown;
-        }>;
         "children": TRPC.TRPCQueryProcedure<{
             input: {
                 id: string;
@@ -8213,7 +7180,7 @@ type AppRouter = TRPC.TRPCBuiltRouter<{
             input: {
                 id: string;
             };
-            output: Output_issues_action;
+            output: Output_issues_cleanup;
             meta: unknown;
         }>;
         "clearNeedsHuman": TRPC.TRPCMutationProcedure<{
@@ -8296,13 +7263,6 @@ type AppRouter = TRPC.TRPCBuiltRouter<{
                 mutationId?: string | undefined;
             };
             output: Output_issues_addComment;
-            meta: unknown;
-        }>;
-        "deliveryReceipt": TRPC.TRPCQueryProcedure<{
-            input: {
-                orderId: string;
-            };
-            output: (_podium_model.DeliveryReceipt) | (null);
             meta: unknown;
         }>;
         "depAdd": TRPC.TRPCMutationProcedure<{
@@ -8404,13 +7364,6 @@ type AppRouter = TRPC.TRPCBuiltRouter<{
                 repoPath?: string | undefined;
             };
             output: _podium_model.IssueGraph;
-            meta: unknown;
-        }>;
-        "integrate": TRPC.TRPCMutationProcedure<{
-            input: {
-                id: string;
-            };
-            output: Output_issues_action;
             meta: unknown;
         }>;
         "join": TRPC.TRPCMutationProcedure<{
@@ -8578,15 +7531,6 @@ type AppRouter = TRPC.TRPCBuiltRouter<{
             }>;
             meta: unknown;
         }>;
-        "resolveShipHold": TRPC.TRPCMutationProcedure<{
-            input: {
-                action: string;
-                expectedGeneration: number;
-                orderId: string;
-            };
-            output: Output_issues_resolveShipHold;
-            meta: unknown;
-        }>;
         "restore": TRPC.TRPCMutationProcedure<{
             input: {
                 expectedRevision?: number | undefined;
@@ -8668,13 +7612,6 @@ type AppRouter = TRPC.TRPCBuiltRouter<{
             output: never;
             meta: unknown;
         }>;
-        "ship": TRPC.TRPCMutationProcedure<{
-            input: {
-                id?: string | undefined;
-            };
-            output: Output_issues_ship;
-            meta: unknown;
-        }>;
         "stale": TRPC.TRPCQueryProcedure<{
             input: {
                 days?: number | undefined;
@@ -8704,7 +7641,7 @@ type AppRouter = TRPC.TRPCBuiltRouter<{
                 ok: boolean;
                 reason?: string | undefined;
                 stopped: string[];
-                worktreeFreed: boolean;
+                worktreeFreed: "asked" | boolean;
             };
             meta: unknown;
         }>;
@@ -8875,6 +7812,17 @@ type AppRouter = TRPC.TRPCBuiltRouter<{
         "setLevel": TRPC.TRPCMutationProcedure<{
             input: Input_logs_setLevel;
             output: SetLevelResult;
+            meta: unknown;
+        }>;
+    };
+    "machineQueries": {
+        "ask": TRPC.TRPCQueryProcedure<{
+            input: {
+                kind: string;
+                machineId: string;
+                request?: unknown;
+            };
+            output: Output_machineQueries_ask;
             meta: unknown;
         }>;
     };
@@ -9064,20 +8012,9 @@ type AppRouter = TRPC.TRPCBuiltRouter<{
     "models": {
         "catalog": TRPC.TRPCQueryProcedure<{
             input: (undefined) | ({
-                [k: string]: unknown;
-            } & {
                 machineId?: string | undefined;
             });
-            output: ModelCatalogSnapshot;
-            meta: unknown;
-        }>;
-        "refresh": TRPC.TRPCMutationProcedure<{
-            input: (undefined) | ({
-                [k: string]: unknown;
-            } & {
-                machineId?: string | undefined;
-            });
-            output: ModelCatalogSnapshot;
+            output: _podium_model.MachineModelCatalog;
             meta: unknown;
         }>;
     };
@@ -9146,6 +8083,7 @@ type AppRouter = TRPC.TRPCBuiltRouter<{
             input: Input_perf_report;
             output: {
                 ok: true;
+                process?: Protocol.PerfProcess;
             };
             meta: unknown;
         }>;
@@ -9155,6 +8093,7 @@ type AppRouter = TRPC.TRPCBuiltRouter<{
             } & {});
             output: {
                 ok: true;
+                process?: Protocol.PerfProcess;
             };
             meta: unknown;
         }>;
@@ -9172,6 +8111,16 @@ type AppRouter = TRPC.TRPCBuiltRouter<{
                 days?: number | undefined;
             });
             output: Array<_podium_model.QuotaWindowHistoryWire>;
+            meta: unknown;
+        }>;
+        "refresh": TRPC.TRPCQueryProcedure<{
+            input: (undefined) | ({
+                [k: string]: unknown;
+            } & {});
+            output: Array<{
+                changed: boolean;
+                machineId: string & z.BRAND<"MachineId">;
+            }>;
             meta: unknown;
         }>;
         "summary": TRPC.TRPCQueryProcedure<{
@@ -9204,15 +8153,6 @@ type AppRouter = TRPC.TRPCBuiltRouter<{
                 }[];
                 repos: string[];
             };
-            meta: unknown;
-        }>;
-        "browse": TRPC.TRPCQueryProcedure<{
-            input: {
-                includeHidden?: boolean | undefined;
-                machineId: string;
-                path?: string | undefined;
-            };
-            output: _podium_model.DirectoryListingWire;
             meta: unknown;
         }>;
         "cloneGithub": TRPC.TRPCMutationProcedure<{
@@ -9248,20 +8188,6 @@ type AppRouter = TRPC.TRPCBuiltRouter<{
                 path: string;
                 repos: string[];
             };
-            meta: unknown;
-        }>;
-        "githubList": TRPC.TRPCQueryProcedure<{
-            input: {
-                machineId: string;
-            };
-            output: Output_repos_githubList;
-            meta: unknown;
-        }>;
-        "githubStatus": TRPC.TRPCQueryProcedure<{
-            input: {
-                machineId: string;
-            };
-            output: Output_repos_githubList;
             meta: unknown;
         }>;
         "inferFromPath": TRPC.TRPCQueryProcedure<{
@@ -9382,12 +8308,15 @@ type AppRouter = TRPC.TRPCBuiltRouter<{
             input: {
                 sessionId: string;
             };
-            output: any;
+            output: {
+                ok: boolean;
+                reason?: string;
+            };
             meta: unknown;
         }>;
         "create": TRPC.TRPCMutationProcedure<{
             input: Input_sessions_create;
-            output: SessionSpawnResult;
+            output: Output_sessions_create;
             meta: unknown;
         }>;
         "dismissOffer": TRPC.TRPCMutationProcedure<{
@@ -9415,6 +8344,7 @@ type AppRouter = TRPC.TRPCBuiltRouter<{
                 sessionId: string;
             };
             output: {
+                moved?: true;
                 ok: boolean;
                 reason?: string;
             };
@@ -9494,9 +8424,9 @@ type AppRouter = TRPC.TRPCBuiltRouter<{
         }>;
         "resume": TRPC.TRPCMutationProcedure<{
             input: Input_sessions_resume;
-            output: {
+            output: (LaunchAccepted) | ({
                 sessionId: _podium_model.SessionId;
-            };
+            });
             meta: unknown;
         }>;
         "resumeAndSend": TRPC.TRPCMutationProcedure<{
@@ -9573,7 +8503,7 @@ type AppRouter = TRPC.TRPCBuiltRouter<{
     "settings": {
         "clearSecret": TRPC.TRPCMutationProcedure<{
             input: {
-                key: "integrations.linearApiKey" | "notifications.telegramBotToken";
+                key: "integrations.linearApiKey";
             };
             output: _podium_model.SecretPresenceWire;
             meta: unknown;
@@ -9585,32 +8515,10 @@ type AppRouter = TRPC.TRPCBuiltRouter<{
         }>;
         "setSecret": TRPC.TRPCMutationProcedure<{
             input: {
-                key: "integrations.linearApiKey" | "notifications.telegramBotToken";
+                key: "integrations.linearApiKey";
                 value: string;
             };
             output: _podium_model.SecretPresenceWire;
-            meta: unknown;
-        }>;
-        "telegramBotPresence": TRPC.TRPCQueryProcedure<{
-            input: {};
-            output: (false) | (true);
-            meta: unknown;
-        }>;
-        "telegramDisconnect": TRPC.TRPCMutationProcedure<{
-            input: {};
-            output: void;
-            meta: unknown;
-        }>;
-        "telegramSetupPoll": TRPC.TRPCMutationProcedure<{
-            input: {
-                setupId: string;
-            };
-            output: Output_settings_telegramSetupPoll;
-            meta: unknown;
-        }>;
-        "telegramSetupStart": TRPC.TRPCMutationProcedure<{
-            input: (undefined) | ({});
-            output: TelegramSetupStartResult;
             meta: unknown;
         }>;
         "viewer": TRPC.TRPCQueryProcedure<{
@@ -9819,11 +8727,6 @@ type AppRouter = TRPC.TRPCBuiltRouter<{
             output: Protocol.UpdateSpacePreview;
             meta: unknown;
         }>;
-        "converge": TRPC.TRPCMutationProcedure<{
-            input: void;
-            output: Output_updates_converge;
-            meta: unknown;
-        }>;
         "fleet": TRPC.TRPCQueryProcedure<{
             input: void;
             output: UpdateFleetSnapshot;
@@ -9995,6 +8898,13 @@ type AppRouter = TRPC.TRPCBuiltRouter<{
                 runId?: string | undefined;
             };
             output: Protocol.WorkflowRunWire;
+            meta: unknown;
+        }>;
+    };
+    "workspace": {
+        "limits": TRPC.TRPCQueryProcedure<{
+            input: void;
+            output: Output_workspace_limits;
             meta: unknown;
         }>;
     };

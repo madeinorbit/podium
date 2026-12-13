@@ -17,7 +17,7 @@ import {
   type MetadataChange,
   type ServerMessage,
 } from '@podium/protocol'
-import type { ControlMessage } from '@podium/protocol/daemon'
+import type { ControlMessage, MachineCommandMessage } from '@podium/protocol/daemon'
 import { describe, expect, it, vi } from 'vitest'
 import { clientSessionViews } from './test-support/session-views'
 import type { WriteContexts } from './write-contexts'
@@ -29,7 +29,7 @@ import type { WriteContexts } from './write-contexts'
 const TEST_MACHINE = asMachineId('machine-under-test')
 
 import { userCommandPrincipal } from './command-principal'
-import { SessionRegistry } from './relay'
+import { SessionRegistry } from './live/relay'
 import { SELF_HOSTED_WORKSPACE_ID } from './self-hosted-workspace'
 import { attachTestClient } from './test-support/client-transport'
 import { attachHostDaemon, routeUnderFakeTimers } from './test-support/host-daemon'
@@ -37,6 +37,14 @@ import { reportToServer } from './test-support/machine-reports'
 import { openTestStore } from './test-support/open-test-store'
 import { relayFeed } from './test-support/relay-feed'
 import { seedRaw } from './test-support/seed-rows'
+import {
+  type DeliveredSend,
+  deliverBody,
+  deliverCommandsSent,
+  deliveredSends,
+  endDeliver,
+  takingDeliveries,
+} from './test-support/session-deliver'
 import { runStarted, started } from './test-support/session-run'
 
 // Outbox write path at the registry seam (docs/spec/outbox-write-path.md §2.1-2.2):
@@ -67,7 +75,7 @@ const pastesContaining = (daemon: ControlMessage[], text: string): string[] =>
 
 /** live claude session with a resume ref, parked via hibernate. */
 async function hibernatedSession(reg: SessionRegistry): Promise<string> {
-  const { sessionId } = await reg.modules.sessions.createSession({
+  const { sessionId } = await reg.live.sessions.createSession({
     agentKind: 'claude-code',
     cwd: '/w',
   })
@@ -78,7 +86,7 @@ async function hibernatedSession(reg: SessionRegistry): Promise<string> {
     sessionId,
     resume: { kind: 'claude-session', value: 'abc-123' },
   })
-  expect(await reg.modules.sessions.hibernateSession({ sessionId })).toEqual({ ok: true })
+  expect(await reg.live.sessions.hibernateSession({ sessionId })).toEqual({ ok: true })
   return sessionId
 }
 
@@ -107,7 +115,6 @@ async function settle(reg: SessionRegistry, sessionId: string): Promise<void> {
       phase: 'idle',
       since: observedAt,
       nativeSubagentCount: 0,
-      stateObservedAt: observedAt,
     },
   })
   await vi.advanceTimersByTimeAsync(1400)
@@ -123,51 +130,40 @@ async function settle(reg: SessionRegistry, sessionId: string): Promise<void> {
  * behind it. 358ad0ffb deleted that machine and cfb9924a7 deleted every hold
  * on the server's view of the agent. What the server does now, and what these
  * cases pin:
- *   - a queued row is handed on as ONE `runtimeDurableSendRequest` keyed by
- *     the row (`rowId`), from admission for a session with no transcript yet,
+ *   - a queued row is handed on as ONE `session.deliver` machine command keyed
+ *     by the row (POD-8062), from admission for a session with no transcript yet,
  *     even while it is still starting (4bd403fed); readiness is the daemon's
  *     delivery queue (apps/daemon/src/runtime/terminal-driver.test.ts describe
  *     "the queue drain");
- *   - rows go FIFO, the next only after the daemon's custody receipt
- *     (`runtimeSendResult`) for the one before it;
- *   - a bind is a new owner: it is handed the remaining rows again as
- *     RECOVERIES (`deliveryRecovery: true`), which a daemon confirms or fails
- *     and never retypes (POD-4360);
+ *   - rows go FIFO, the next only after the delivery of the one before it ended
+ *     (its delivery queue took it: custody);
+ *   - a fresh bind is a new owner: it is handed the rows the old one held
+ *     again as RECOVERIES (`deliveryRecovery: true`), which a daemon confirms or
+ *     fails and never retypes (POD-4360);
  *   - custody is not delivery: the row stays durable and counted until the
  *     driver's `delivery` runtime event settles it.
  * The wake, the restart survival and the counts on the wire are unchanged.
  */
-type DurableSendRequest = Extract<ControlMessage, { type: 'runtimeDurableSendRequest' }>
-const durableSends = (daemon: ControlMessage[], sessionId: string): DurableSendRequest[] =>
-  daemon.filter(
-    (message): message is DurableSendRequest =>
-      message.type === 'runtimeDurableSendRequest' && message.sessionId === sessionId,
-  )
+/** The deliveries handed over for the session (the command frames, synchronously). */
+const durableSends = (daemon: ControlMessage[], sessionId: string) =>
+  deliverCommandsSent(daemon, sessionId)
+/** The deliveries handed over for the session, with the text the daemon reads for each. */
+const sendsWithText = (reg: SessionRegistry, daemon: ControlMessage[], sessionId: string) =>
+  deliveredSends(reg, reg.sessionStore.hostMachine!.id, daemon, sessionId)
 /** The FIRST write of each row. A recovery re-hands a row already written. */
-const freshSends = (daemon: ControlMessage[], sessionId: string): DurableSendRequest[] =>
-  durableSends(daemon, sessionId).filter((send) => !send.deliveryRecovery)
+const freshSends = async (reg: SessionRegistry, daemon: ControlMessage[], sessionId: string) =>
+  (await sendsWithText(reg, daemon, sessionId)).filter((send) => !send.deliveryRecovery)
 
-/** The daemon takes custody of one durable send (`queued`), as a real one does. Not delivery. */
-const grantCustody = async (reg: SessionRegistry, send: DurableSendRequest): Promise<void> =>
-  await reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, {
-    type: 'runtimeSendResult',
-    requestId: send.requestId,
-    sessionId: send.sessionId,
-    receipt: {
-      outcome: 'queued',
-      position: 1,
-      deliveredAs: 'queue',
-      at: '2026-01-01T00:00:00.000Z',
-    },
-  })
+/** The daemon's delivery queue takes one row (`queued`), as a real one does. Not delivery. */
+const grantCustody = async (
+  reg: SessionRegistry,
+  send: MachineCommandMessage | DeliveredSend,
+): Promise<void> =>
+  await endDeliver(reg, reg.sessionStore.hostMachine!.id, 'command' in send ? send.command : send)
 
-/** A daemon transport that takes custody of every durable send at once, as a real daemon's delivery queue does. */
-const custodyGranting =
-  (reg: SessionRegistry, daemon: ControlMessage[]) =>
-  (message: ControlMessage): void => {
-    daemon.push(message)
-    if (message.type === 'runtimeDurableSendRequest') void grantCustody(reg, message)
-  }
+/** A daemon transport whose delivery queue takes every row at once, as a real daemon's does. */
+const custodyGranting = (reg: SessionRegistry, daemon: ControlMessage[]) =>
+  takingDeliveries(reg, reg.sessionStore.hostMachine!.id, (message) => daemon.push(message))
 
 /** The observer generation of the session's current process: its latest spawn. */
 const currentGeneration = (daemon: ControlMessage[], sessionId: string): number => {
@@ -237,36 +233,23 @@ const queuedRows = async (reg: SessionRegistry, sessionId: string) =>
 
 describe('queueText (durable outbox sends)', () => {
   /**
-   * A new session's rows are handed to the daemon from admission (4bd403fed),
-   * so this row is already in the daemon's custody when the human is revoked.
-   * Revocation cannot erase an owner's work behind its back: the drain asks the
-   * daemon to CANCEL the row (`runtimeInterruptRequest` with `cancelRowId`) and
-   * rejects it only once the cancel is granted. A real daemon's delivery queue
-   * answers that cancel (it drops the row); a transport that only records frames
-   * never does, and the row then stays — correctly, since the daemon may still
-   * hold it. So this daemon answers the cancel the way the real one does.
+   * A SENDER WHOSE RIGHT ENDED WHILE THE ROW WAITED (POD-8062, acceptance 13). The row waits for
+   * an offline machine; the human the agent acts for is revoked; when the machine is back, the
+   * delivery's `prepare` re-authorizes the sender at the hand-over and refuses it: the row is
+   * rejected with today's notice and nothing reaches the machine.
    */
   it('rejects an offline queued agent write when its human is revoked before drain', async () => {
     vi.useFakeTimers()
     try {
       const reg = await SessionRegistry.create(undefined, undefined, { instanceId: 'default' })
+      const machineId = reg.sessionStore.hostMachine!.id
       const daemon: ControlMessage[] = []
-      await attachHostDaemon(reg, (message) => {
-        daemon.push(message)
-        if (message.type === 'runtimeInterruptRequest' && message.cancelRowId !== undefined) {
-          void reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, {
-            type: 'runtimeLifecycleResult',
-            requestId: message.requestId,
-            sessionId: message.sessionId,
-            result: { ok: true },
-          })
-        }
-      })
+      await attachHostDaemon(reg, custodyGranting(reg, daemon))
 
       const source = (
         await started(
           reg,
-          reg.modules.sessions.createSession({
+          reg.live.sessions.createSession({
             agentKind: 'claude-code',
             cwd: '/source',
           }),
@@ -276,7 +259,7 @@ describe('queueText (durable outbox sends)', () => {
       const target = (
         await started(
           reg,
-          reg.modules.sessions.createSession({
+          reg.live.sessions.createSession({
             agentKind: 'claude-code',
             cwd: '/target',
             spawnedBy: `session:${source}`,
@@ -284,15 +267,17 @@ describe('queueText (durable outbox sends)', () => {
         )
       ).sessionId
       await runStarted(reg, target)
-      await reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, bind(target))
-      await reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, {
+      await reg.gateway.routeDaemonFrame(machineId, bind(target))
+      await reg.gateway.routeDaemonFrame(machineId, {
         type: 'sessionResumeRef',
         sessionId: target,
         resume: { kind: 'claude-session', value: 'revocation-proof' },
       })
-      expect(await reg.modules.sessions.hibernateSession({ sessionId: target })).toEqual({
+      expect(await reg.live.sessions.hibernateSession({ sessionId: target })).toEqual({
         ok: true,
       })
+      // The machine goes away: what is queued now waits for it.
+      reg.gateway.detachDaemon(machineId)
       daemon.length = 0
 
       const principal = {
@@ -305,8 +290,8 @@ describe('queueText (durable outbox sends)', () => {
         },
       }
       expect(
-        await reg.modules.sessions.queueText({
-          writer: reg.modules.sessions.serverWriter,
+        await reg.live.sessions.queueText({
+          writer: reg.live.sessions.serverWriter,
           sessionId: target,
           text: 'must not cross revocation',
           mutationId: asMutationId('revoke-before-drain'),
@@ -314,24 +299,6 @@ describe('queueText (durable outbox sends)', () => {
         }),
       ).toEqual({ ok: true, queued: true })
 
-      await vi.waitFor(() =>
-        expect(daemon).toContainEqual(
-          expect.objectContaining({ type: 'spawn', sessionId: target }),
-        ),
-      )
-      // The woken process binds and the drain hands the row on, so the daemon holds it when the
-      // revocation lands. A wake is a `session.run` since POD-7680: the row of a woken session is
-      // handed on at its bind, no longer while it is starting.
-      await reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, bind(target))
-      await vi.waitFor(() =>
-        expect(daemon).toContainEqual(
-          expect.objectContaining({
-            type: 'runtimeDurableSendRequest',
-            sessionId: target,
-            rowId: 'revoke-before-drain',
-          }),
-        ),
-      )
       // User lifecycle writes intentionally have no repository API yet.
       // @ts-expect-error test-only revocation through SessionStore's private connection
       const db = reg.sessionStore.db as {
@@ -345,34 +312,24 @@ describe('queueText (durable outbox sends)', () => {
           .run('2026-08-01T00:00:00.000Z', firstAdminMemberId()),
       )
 
-      const handedOnBeforeRevocation = daemon.filter(
-        (message) =>
-          message.type === 'runtimeDurableSendRequest' && message.rowId === 'revoke-before-drain',
-      ).length
-      // The daemon binds the session again (a reconnect): the drain checks the row's sender anew.
-      await reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, bind(target))
-      await settle(reg, target)
-
-      // The drain asked the daemon to give the row back...
-      expect(daemon).toContainEqual(
-        expect.objectContaining({
-          type: 'runtimeInterruptRequest',
-          sessionId: target,
-          cancelRowId: 'revoke-before-drain',
-        }),
+      // The machine is back: its waiting commands are handed over, the delivery's `prepare`
+      // checks the row's sender anew and refuses it.
+      // The hand-over runs the delivery's `prepare`: no bind is needed for the refusal.
+      await attachHostDaemon(reg, custodyGranting(reg, daemon))
+      await vi.waitFor(async () =>
+        expect(await reg.sessionStore.sync.listQueuedMessages(target)).toEqual([]),
       )
-      // ...never handed it on again after the revocation, never typed it...
+
+      // Never handed on, never typed...
       expect(
-        daemon.filter(
-          (message) =>
-            message.type === 'runtimeDurableSendRequest' && message.rowId === 'revoke-before-drain',
+        durableSends(daemon, target).filter(
+          (command) => deliverBody(command).rowId === 'revoke-before-drain',
         ),
-      ).toHaveLength(handedOnBeforeRevocation)
+      ).toEqual([])
       expect(pastesContaining(daemon, 'must not cross revocation')).toEqual([])
-      // ...and rejected it: the durable row is gone and nothing is counted.
-      expect(await reg.sessionStore.sync.listQueuedMessages(target)).toEqual([])
+      // ...and rejected: the durable row is gone and nothing is counted.
       expect(
-        (await reg.modules.sessions.listSessions(undefined, 'rpc')).find(
+        (await reg.live.sessions.listSessions(undefined, 'rpc')).find(
           (session) => session.sessionId === target,
         )?.queuedMessageCount,
       ).toBeUndefined()
@@ -390,8 +347,8 @@ describe('queueText (durable outbox sends)', () => {
       daemon.length = 0
 
       expect(
-        await reg.modules.sessions.queueText({
-          writer: reg.modules.sessions.serverWriter,
+        await reg.live.sessions.queueText({
+          writer: reg.live.sessions.serverWriter,
           sessionId: asSessionId(sessionId),
           text: 'wake-up-msg',
         }),
@@ -411,9 +368,9 @@ describe('queueText (durable outbox sends)', () => {
         ),
       )
       // The queued count rides the session meta while the message waits.
-      expect(
-        (await reg.modules.sessions.listSessions(undefined, 'rpc'))[0]?.queuedMessageCount,
-      ).toBe(1)
+      expect((await reg.live.sessions.listSessions(undefined, 'rpc'))[0]?.queuedMessageCount).toBe(
+        1,
+      )
 
       await reg.gateway.routeDaemonFrame(
         reg.sessionStore.hostMachine!.id,
@@ -422,17 +379,20 @@ describe('queueText (durable outbox sends)', () => {
       await vi.waitFor(() => expect(durableSends(daemon, sessionId).length).toBeGreaterThan(0))
       // ONE write of the text, keyed by the row. Any further hand-on of the same
       // row is a recovery to the new owner, never a second write.
-      const [write] = freshSends(daemon, sessionId)
-      expect(freshSends(daemon, sessionId)).toHaveLength(1)
+      const fresh = await freshSends(reg, daemon, sessionId)
+      const [write] = fresh
+      expect(fresh).toHaveLength(1)
       expect(write).toMatchObject({ text: 'wake-up-msg', origin: 'controller' })
-      for (const send of durableSends(daemon, sessionId).filter((s) => s.deliveryRecovery)) {
+      for (const send of (await sendsWithText(reg, daemon, sessionId)).filter(
+        (s) => s.deliveryRecovery,
+      )) {
         expect(send).toMatchObject({ rowId: write!.rowId, text: 'wake-up-msg' })
       }
       // CUSTODY IS NOT DELIVERY. The daemon holds the row and it is still the
       // operator's: counted, durable, and visible in the meta.
-      expect(
-        (await reg.modules.sessions.listSessions(undefined, 'rpc'))[0]?.queuedMessageCount,
-      ).toBe(1)
+      expect((await reg.live.sessions.listSessions(undefined, 'rpc'))[0]?.queuedMessageCount).toBe(
+        1,
+      )
       expect(await queuedRows(reg, sessionId)).toHaveLength(1)
 
       await deliverRows(reg, daemon, sessionId, [write!.rowId])
@@ -440,10 +400,10 @@ describe('queueText (durable outbox sends)', () => {
 
       // Delivered: the count leaves the meta and the durable row is gone.
       expect(
-        (await reg.modules.sessions.listSessions(undefined, 'rpc'))[0]?.queuedMessageCount,
+        (await reg.live.sessions.listSessions(undefined, 'rpc'))[0]?.queuedMessageCount,
       ).toBeUndefined()
       // Still exactly one write, and nothing ever typed.
-      expect(freshSends(daemon, sessionId)).toHaveLength(1)
+      expect(await freshSends(reg, daemon, sessionId)).toHaveLength(1)
       expect(decodedInputs(daemon)).toEqual([])
     } finally {
       await reg.dispose()
@@ -460,7 +420,7 @@ describe('queueText (durable outbox sends)', () => {
       // The lost wake is admitted while the process is live, then the process
       // dies before a wake can be reconstructed. A bare bind after hibernation
       // does not resume a parked row (Session.markLive deliberately preserves it).
-      const { sessionId } = await regA.modules.sessions.createSession({
+      const { sessionId } = await regA.live.sessions.createSession({
         agentKind: 'claude-code',
         cwd: '/w',
       })
@@ -472,8 +432,8 @@ describe('queueText (durable outbox sends)', () => {
         resume: { kind: 'claude-session', value: 'abc-123' },
       })
       expect(
-        await regA.modules.sessions.queueText({
-          writer: regA.modules.sessions.serverWriter,
+        await regA.live.sessions.queueText({
+          writer: regA.live.sessions.serverWriter,
           sessionId: asSessionId(sessionId),
           text: 'wake',
           mutationId: asMutationId('restart-wake'),
@@ -493,7 +453,7 @@ describe('queueText (durable outbox sends)', () => {
       const daemon: ControlMessage[] = []
       await attachHostDaemon(regB, custodyGranting(regB, daemon))
       expect(
-        (await regB.modules.sessions.listSessions(undefined, 'rpc')).find(
+        (await regB.live.sessions.listSessions(undefined, 'rpc')).find(
           (session) => session.sessionId === sessionId,
         ),
       ).toMatchObject({ status: 'exited', queuedMessageCount: 1 })
@@ -515,7 +475,7 @@ describe('queueText (durable outbox sends)', () => {
       // The woken process is handed the row the dead one was holding, by its
       // durable id and text — and only that row.
       expect(
-        durableSends(daemon, sessionId).every(
+        (await sendsWithText(regB, daemon, sessionId)).every(
           (send) => send.rowId === 'restart-wake' && send.text === 'wake',
         ),
       ).toBe(true)
@@ -540,7 +500,7 @@ describe('queueText (durable outbox sends)', () => {
       const sessionId = await hibernatedSession(reg)
       daemon.length = 0
       const runAt = '2026-07-16T22:02:00.000Z'
-      const automation = await reg.modules.automations.create(
+      const automation = await reg.services.automations.create(
         (reg as unknown as { writes: WriteContexts }).writes.sync(asMutationId('m-quota-wake')),
         {
           name: 'Night quota wake',
@@ -558,7 +518,7 @@ describe('queueText (durable outbox sends)', () => {
 
       vi.setSystemTime(new Date('2026-07-16T22:02:01.000Z'))
 
-      await reg.modules.automations.tick()
+      await reg.services.automations.tick()
       await vi.waitFor(() =>
         expect(daemon).toContainEqual(
           expect.objectContaining({
@@ -573,28 +533,30 @@ describe('queueText (durable outbox sends)', () => {
         reg.sessionStore.hostMachine!.id,
         bind(asSessionId(sessionId)),
       )
-      await vi.waitFor(() => expect(freshSends(daemon, sessionId)).toHaveLength(1))
+      await vi.waitFor(async () => expect(await freshSends(reg, daemon, sessionId)).toHaveLength(1))
       // An automation's prompt is typed in the short frame (POD-4868), so the
       // agent's history can confirm it by id; the body is the prompt, unchanged.
-      expect(freshSends(daemon, sessionId)[0]?.text).toMatch(
+      expect((await freshSends(reg, daemon, sessionId))[0]?.text).toMatch(
         /^\[podium message (msg_[0-9a-f-]+) · from automation:[^\]\n]+ · to your session\]\ncontinue-night-work\n\[end podium message \1\]$/,
       )
-      await deliverRows(reg, daemon, sessionId, [freshSends(daemon, sessionId)[0]!.rowId])
+      await deliverRows(reg, daemon, sessionId, [
+        (await freshSends(reg, daemon, sessionId))[0]!.rowId,
+      ])
       await vi.waitFor(async () => expect(await queuedRows(reg, sessionId)).toEqual([]))
 
-      expect(await reg.modules.automations.runs(automation.id)).toEqual([
+      expect(await reg.services.automations.runs(automation.id)).toEqual([
         expect.objectContaining({ outcome: 'spawned', sessionId }),
       ])
-      expect((await reg.modules.automations.list())[0]).toMatchObject({
+      expect((await reg.services.automations.list())[0]).toMatchObject({
         enabled: false,
         nextRunAt: null,
         lastRunAt: runAt,
       })
 
       // A one-off runs once: a later tick neither records a run nor writes again.
-      await reg.modules.automations.tick()
-      expect(await reg.modules.automations.runs(automation.id)).toHaveLength(1)
-      expect(freshSends(daemon, sessionId)).toHaveLength(1)
+      await reg.services.automations.tick()
+      expect(await reg.services.automations.runs(automation.id)).toHaveLength(1)
+      expect(await freshSends(reg, daemon, sessionId)).toHaveLength(1)
       expect(decodedInputs(daemon)).toEqual([])
     } finally {
       await reg.dispose()
@@ -606,7 +568,7 @@ describe('queueText (durable outbox sends)', () => {
     const reg = await SessionRegistry.create(undefined, undefined, { instanceId: 'default' })
     const daemon: ControlMessage[] = []
     await attachHostDaemon(reg, (m) => daemon.push(m))
-    const { sessionId } = await reg.modules.sessions.createSession({
+    const { sessionId } = await reg.live.sessions.createSession({
       agentKind: 'claude-code',
       cwd: '/w',
     })
@@ -620,8 +582,8 @@ describe('queueText (durable outbox sends)', () => {
     daemon.length = 0
 
     expect(
-      await reg.modules.sessions.queueText({
-        writer: reg.modules.sessions.serverWriter,
+      await reg.live.sessions.queueText({
+        writer: reg.live.sessions.serverWriter,
         sessionId,
         text: 'into-the-void',
       }),
@@ -632,7 +594,7 @@ describe('queueText (durable outbox sends)', () => {
     // No durable row, no count on the meta, no wake attempt.
     expect(await reg.sessionStore.sync.listQueuedMessages(sessionId)).toEqual([])
     expect(
-      (await reg.modules.sessions.listSessions(undefined, 'rpc'))[0]?.queuedMessageCount,
+      (await reg.live.sessions.listSessions(undefined, 'rpc'))[0]?.queuedMessageCount,
     ).toBeUndefined()
     expect(daemon.filter((m) => m.type === 'spawn')).toEqual([])
   })
@@ -647,8 +609,8 @@ describe('queueText (durable outbox sends)', () => {
       await attachHostDaemon(regA, (m) => daemonA.push(m))
       const sessionId = await hibernatedSession(regA)
       expect(
-        await regA.modules.sessions.queueText({
-          writer: regA.modules.sessions.serverWriter,
+        await regA.live.sessions.queueText({
+          writer: regA.live.sessions.serverWriter,
           sessionId: asSessionId(sessionId),
           text: 'survive-restart',
         }),
@@ -666,7 +628,7 @@ describe('queueText (durable outbox sends)', () => {
       const storeB = await openTestStore(file, TEST_MACHINE)
       const regB = await SessionRegistry.create(storeB, undefined, { instanceId: 'default' })
       expect(
-        (await regB.modules.sessions.listSessions(undefined, 'rpc')).find(
+        (await regB.live.sessions.listSessions(undefined, 'rpc')).find(
           (s) => s.sessionId === sessionId,
         )?.queuedMessageCount,
       ).toBe(1)
@@ -683,7 +645,7 @@ describe('queueText (durable outbox sends)', () => {
       // The NEW process is handed the row the old one queued — that row, by its
       // durable id, and nothing else.
       expect(
-        durableSends(daemonB, sessionId).every(
+        (await sendsWithText(regB, daemonB, sessionId)).every(
           (send) => send.rowId === row!.id && send.text === 'survive-restart',
         ),
       ).toBe(true)
@@ -696,7 +658,7 @@ describe('queueText (durable outbox sends)', () => {
       await deliverRows(regB, [...daemonA, ...daemonB], sessionId, [row!.id])
       await vi.waitFor(async () => expect(await queuedRows(regB, sessionId)).toEqual([]))
       expect(
-        (await regB.modules.sessions.listSessions(undefined, 'rpc')).find(
+        (await regB.live.sessions.listSessions(undefined, 'rpc')).find(
           (s) => s.sessionId === sessionId,
         )?.queuedMessageCount,
       ).toBeUndefined()
@@ -714,29 +676,29 @@ describe('queueText (durable outbox sends)', () => {
     try {
       const daemon: ControlMessage[] = []
       await attachHostDaemon(reg, (m) => daemon.push(m))
-      const { sessionId } = await reg.modules.sessions.createSession({
+      const { sessionId } = await reg.live.sessions.createSession({
         agentKind: 'claude-code',
         cwd: '/w',
       })
       await runStarted(reg, sessionId)
       await reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, bind(sessionId))
 
-      await reg.modules.sessions.queueText({
-        writer: reg.modules.sessions.serverWriter,
+      await reg.live.sessions.queueText({
+        writer: reg.live.sessions.serverWriter,
         sessionId,
         text: 'first-msg',
       })
-      await reg.modules.sessions.queueText({
-        writer: reg.modules.sessions.serverWriter,
+      await reg.live.sessions.queueText({
+        writer: reg.live.sessions.serverWriter,
         sessionId,
         text: 'second-msg',
       })
-      expect(
-        (await reg.modules.sessions.listSessions(undefined, 'rpc'))[0]?.queuedMessageCount,
-      ).toBe(2)
+      expect((await reg.live.sessions.listSessions(undefined, 'rpc'))[0]?.queuedMessageCount).toBe(
+        2,
+      )
 
       await vi.waitFor(() => expect(durableSends(daemon, sessionId)).toHaveLength(1))
-      const [first] = durableSends(daemon, sessionId)
+      const [first] = await sendsWithText(reg, daemon, sessionId)
       expect(first).toMatchObject({ text: 'first-msg', deliveryRecovery: false })
       // THE ORDERING IS CUSTODY, not a timer: the second row waits for the
       // daemon to take the first, however long that takes.
@@ -745,22 +707,22 @@ describe('queueText (durable outbox sends)', () => {
 
       await grantCustody(reg, first!)
       await vi.waitFor(() => expect(durableSends(daemon, sessionId)).toHaveLength(2))
-      const [, second] = durableSends(daemon, sessionId)
+      const [, second] = await sendsWithText(reg, daemon, sessionId)
       expect(second).toMatchObject({ text: 'second-msg', deliveryRecovery: false })
       expect(second!.rowId).not.toBe(first!.rowId)
       await grantCustody(reg, second!)
       // Custody is not delivery: both are still the operator's.
-      expect(
-        (await reg.modules.sessions.listSessions(undefined, 'rpc'))[0]?.queuedMessageCount,
-      ).toBe(2)
+      expect((await reg.live.sessions.listSessions(undefined, 'rpc'))[0]?.queuedMessageCount).toBe(
+        2,
+      )
 
       await deliverRows(reg, daemon, sessionId, [first!.rowId, second!.rowId])
       await vi.waitFor(async () => expect(await queuedRows(reg, sessionId)).toEqual([]))
       expect(
-        (await reg.modules.sessions.listSessions(undefined, 'rpc'))[0]?.queuedMessageCount,
+        (await reg.live.sessions.listSessions(undefined, 'rpc'))[0]?.queuedMessageCount,
       ).toBeUndefined()
       // Each its own write, in enqueue order; nothing typed.
-      expect(durableSends(daemon, sessionId).map((send) => send.text)).toEqual([
+      expect((await sendsWithText(reg, daemon, sessionId)).map((send) => send.text)).toEqual([
         'first-msg',
         'second-msg',
       ])
@@ -778,32 +740,32 @@ describe('queueText (durable outbox sends)', () => {
       await attachHostDaemon(reg, custodyGranting(reg, daemon))
       // No bind: the session sits in 'starting' well past the 25 s drain
       // deadline the old readiness window gave up at.
-      const { sessionId } = await reg.modules.sessions.createSession({
+      const { sessionId } = await reg.live.sessions.createSession({
         agentKind: 'claude-code',
         cwd: '/w',
       })
       await runStarted(reg, sessionId)
-      await reg.modules.sessions.queueText({
-        writer: reg.modules.sessions.serverWriter,
+      await reg.live.sessions.queueText({
+        writer: reg.live.sessions.serverWriter,
         sessionId,
         text: 'patient-msg',
       })
       // A new session's row is handed on from admission (4bd403fed).
-      await vi.waitFor(() => expect(freshSends(daemon, sessionId)).toHaveLength(1))
-      const [write] = freshSends(daemon, sessionId)
+      await vi.waitFor(async () => expect(await freshSends(reg, daemon, sessionId)).toHaveLength(1))
+      const [write] = await freshSends(reg, daemon, sessionId)
 
       await vi.advanceTimersByTimeAsync(26_000)
       // Nothing gave up and nothing was dropped: the row is durable and counted.
       expect(await reg.sessionStore.sync.listQueuedMessages(sessionId)).toHaveLength(1)
-      expect(
-        (await reg.modules.sessions.listSessions(undefined, 'rpc'))[0]?.queuedMessageCount,
-      ).toBe(1)
+      expect((await reg.live.sessions.listSessions(undefined, 'rpc'))[0]?.queuedMessageCount).toBe(
+        1,
+      )
 
       // The PTY finally binds: the new owner gets the same row as a recovery.
       const before = durableSends(daemon, sessionId).length
       await reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, bind(sessionId))
       await vi.waitFor(() => expect(durableSends(daemon, sessionId).length).toBeGreaterThan(before))
-      expect(durableSends(daemon, sessionId).slice(before)).toEqual([
+      expect((await sendsWithText(reg, daemon, sessionId)).slice(before)).toEqual([
         expect.objectContaining({
           rowId: write!.rowId,
           text: 'patient-msg',
@@ -815,7 +777,7 @@ describe('queueText (durable outbox sends)', () => {
       await vi.waitFor(async () =>
         expect(await reg.sessionStore.sync.listQueuedMessages(sessionId)).toEqual([]),
       )
-      expect(freshSends(daemon, sessionId)).toHaveLength(1)
+      expect(await freshSends(reg, daemon, sessionId)).toHaveLength(1)
       expect(decodedInputs(daemon)).toEqual([])
     } finally {
       await reg.dispose()
@@ -845,12 +807,12 @@ describe('queueText (durable outbox sends)', () => {
     await expect.poll(() => inbox.some((m) => m.type === 'feedResume')).toBe(true)
     const before = inbox.length
 
-    await reg.modules.sessions.queueText({
-      writer: reg.modules.sessions.serverWriter,
+    await reg.live.sessions.queueText({
+      writer: reg.live.sessions.serverWriter,
       sessionId: asSessionId(sessionId),
       text: 'queued-while-parked',
     })
-    await reg.modules.sessions.flushBroadcasts() // earlier setup broadcasts armed the coalescer — run the pending pipeline
+    await reg.live.sessions.flushBroadcasts() // earlier setup broadcasts armed the coalescer — run the pending pipeline
 
     await expect
       .poll(() =>
@@ -877,15 +839,15 @@ describe('queueText (durable outbox sends)', () => {
     const reg = await SessionRegistry.create(undefined, undefined, { instanceId: 'default' })
     await attachHostDaemon(reg, () => {})
     const sessionId = await hibernatedSession(reg)
-    await reg.modules.sessions.setSnooze(reg.modules.sessions.serverWriter, {
+    await reg.live.sessions.setSnooze(reg.live.sessions.serverWriter, {
       userId: firstAdminMemberId(),
       sessionId: asSessionId(sessionId),
       until: null,
     })
     expect((await clientSessionViews(reg))[0]?.snoozedUntil).toBeNull()
 
-    await reg.modules.sessions.queueText({
-      writer: reg.modules.sessions.serverWriter,
+    await reg.live.sessions.queueText({
+      writer: reg.live.sessions.serverWriter,
       sessionId: asSessionId(sessionId),
       text: 'un-snooze',
     })
@@ -911,11 +873,11 @@ describe('framework idempotency (modules.mutations)', () => {
   it('runs once per id; a replay returns the recorded result without re-running', async () => {
     const reg = await SessionRegistry.create(undefined, undefined, { instanceId: 'default' })
     let runs = 0
-    const first = await reg.modules.mutations.once(asMutationId('m-1'), 'test.proc', () => {
+    const first = await reg.services.mutations.once(asMutationId('m-1'), 'test.proc', () => {
       runs += 1
       return { ok: true, ids: ['a', 'b'] }
     })
-    const replay = await reg.modules.mutations.once(asMutationId('m-1'), 'test.proc', () => {
+    const replay = await reg.services.mutations.once(asMutationId('m-1'), 'test.proc', () => {
       runs += 1
       return { ok: true, ids: ['DIFFERENT'] }
     })
@@ -924,7 +886,7 @@ describe('framework idempotency (modules.mutations)', () => {
     expect(replay).toEqual(first) // deep-equal via the JSON round-trip
 
     // A different id runs again.
-    const other = await reg.modules.mutations.once(asMutationId('m-2'), 'test.proc', () => {
+    const other = await reg.services.mutations.once(asMutationId('m-2'), 'test.proc', () => {
       runs += 1
       return { ok: true, ids: ['c'] }
     })
@@ -932,11 +894,11 @@ describe('framework idempotency (modules.mutations)', () => {
     expect(other).toEqual({ ok: true, ids: ['c'] })
 
     // No id at all = today's behavior: always runs.
-    await reg.modules.mutations.once(undefined, 'test.proc', () => {
+    await reg.services.mutations.once(undefined, 'test.proc', () => {
       runs += 1
       return 1
     })
-    await reg.modules.mutations.once(undefined, 'test.proc', () => {
+    await reg.services.mutations.once(undefined, 'test.proc', () => {
       runs += 1
       return 1
     })
@@ -952,8 +914,8 @@ describe('framework idempotency (modules.mutations)', () => {
       runs += 1
       return { id: 'issue-1', title: 'once' }
     }
-    const first = await reg.modules.mutations.once(asMutationId('m-async'), 'issues.create', fn)
-    const replay = await reg.modules.mutations.once(asMutationId('m-async'), 'issues.create', fn)
+    const first = await reg.services.mutations.once(asMutationId('m-async'), 'issues.create', fn)
+    const replay = await reg.services.mutations.once(asMutationId('m-async'), 'issues.create', fn)
     expect(runs).toBe(1)
     expect(first).toEqual({ id: 'issue-1', title: 'once' })
     expect(replay).toEqual(first)
@@ -970,13 +932,13 @@ describe('framework idempotency (modules.mutations)', () => {
     try {
       const daemon: ControlMessage[] = []
       await attachHostDaemon(reg, custodyGranting(reg, daemon))
-      const { sessionId } = await reg.modules.sessions.createSession({
+      const { sessionId } = await reg.live.sessions.createSession({
         agentKind: 'claude-code',
         cwd: '/w',
       })
       await runStarted(reg, sessionId)
       await reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, bind(sessionId))
-      const { sessionId: shell } = await reg.modules.sessions.createSession({
+      const { sessionId: shell } = await reg.live.sessions.createSession({
         agentKind: 'shell',
         cwd: '/w',
       })
@@ -988,12 +950,12 @@ describe('framework idempotency (modules.mutations)', () => {
       })
 
       const send = async (id: string, target: SessionId) =>
-        await reg.modules.mutations.once(
+        await reg.services.mutations.once(
           asMutationId(id),
           'sessions.sendText',
           async () =>
-            await reg.modules.sessions.sendText({
-              writer: reg.modules.sessions.serverWriter,
+            await reg.live.sessions.sendText({
+              writer: reg.live.sessions.serverWriter,
               sessionId: target,
               text: 'only-once',
             }),
@@ -1004,7 +966,9 @@ describe('framework idempotency (modules.mutations)', () => {
       expect(await queuedRows(reg, sessionId)).toHaveLength(1)
       // Give a second copy every chance to appear.
       await new Promise((resolve) => setTimeout(resolve, 100))
-      expect(durableSends(daemon, sessionId).map((s) => s.text)).toEqual(['only-once'])
+      expect((await sendsWithText(reg, daemon, sessionId)).map((s) => s.text)).toEqual([
+        'only-once',
+      ])
 
       expect(await send('send-2', shell)).toEqual({ ok: true })
       expect(await send('send-2', shell)).toEqual({ ok: true })

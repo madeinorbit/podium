@@ -1,5 +1,7 @@
+import { useServerCapabilities } from '@podium/client-core/react/server-capabilities'
 import type { MachineFacts } from '@podium/model'
 import { useCallback, useRef, useState } from 'react'
+import { planLimitCopy } from '@/lib/plan-limit'
 
 export type MachinePairingSetupInfo = Awaited<
   ReturnType<import('@/app/trpc').Trpc['setup']['info']['query']>
@@ -16,6 +18,7 @@ export interface MachinePairingController {
   setupInfo: MachinePairingSetupInfo | null
   publicUrl: string | null
   error: string | null
+  upgradeUrl?: string
   loading: boolean
   podiumManaged: boolean
   newMachine: MachineFacts | null
@@ -37,8 +40,8 @@ export function findNewMachine(
 /**
  * Route-neutral controller for pairing a machine.
  *
- * A mint reads setup info alongside the bearer code so every caller gets the
- * server URL and its complete one-line join command from the same operation.
+ * The pairing response owns the workspace-bound join command. Self-hosted
+ * installations also offer to change the public address.
  * New-machine detection compares the live fleet projection with a baseline
  * captured immediately before the user starts pairing.
  */
@@ -53,10 +56,12 @@ export function useMachinePairing({
   isNewMachineEligible?: (machine: MachineFacts) => boolean
   initialPodiumManaged?: boolean
 }): MachinePairingController {
+  const { setupRoutes } = useServerCapabilities()
   const [pairingCode, setPairingCode] = useState<string | null>(null)
   const [joinCommand, setJoinCommand] = useState<string | null>(null)
   const [setupInfo, setSetupInfo] = useState<MachinePairingSetupInfo | null>(null)
   const [error, setError] = useState<string | null>(null)
+  const [upgradeUrl, setUpgradeUrl] = useState<string>()
   const [loading, setLoading] = useState(false)
   const [podiumManaged, setPodiumManaged] = useState(initialPodiumManaged)
   const [baselineIds, setBaselineIds] = useState<ReadonlySet<string>>(() => new Set())
@@ -77,23 +82,26 @@ export function useMachinePairing({
       setSetupInfo(null)
       setLoading(true)
       setError(null)
+      setUpgradeUrl(undefined)
       try {
         const [pairing, info] = await Promise.all([
           trpc.machines.pairingCode.mutate({ copyAgentCredentials, podiumManaged: managed }),
-          trpc.setup.info.query(),
+          setupRoutes ? trpc.setup.info.query() : null,
         ])
         if (currentRequest !== requestId.current) return
         setPairingCode(pairing.code)
         setJoinCommand(pairing.joinCommand)
         setSetupInfo(info)
       } catch (cause) {
+        const limit = await planLimitCopy(cause) // plan_limit_reached from pairingCode.
         if (currentRequest !== requestId.current) return
-        setError(cause instanceof Error ? cause.message : String(cause))
+        setError(limit?.message ?? (cause instanceof Error ? cause.message : String(cause)))
+        setUpgradeUrl(limit?.upgradeUrl)
       } finally {
         if (currentRequest === requestId.current) setLoading(false)
       }
     },
-    [podiumManaged, trpc],
+    [podiumManaged, trpc, setupRoutes],
   )
 
   const watchForNewMachine = useCallback(
@@ -119,6 +127,7 @@ export function useMachinePairing({
     setJoinCommand(null)
     setSetupInfo(null)
     setError(null)
+    setUpgradeUrl(undefined)
     setLoading(false)
     setWatching(false)
     setBaselineIds(new Set())
@@ -130,6 +139,7 @@ export function useMachinePairing({
     setupInfo,
     publicUrl: setupInfo && 'publicUrl' in setupInfo ? setupInfo.publicUrl : null,
     error,
+    upgradeUrl,
     loading,
     podiumManaged,
     newMachine: watching ? findNewMachine(machines, baselineIds, isNewMachineEligible) : null,

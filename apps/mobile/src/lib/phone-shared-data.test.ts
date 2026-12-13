@@ -1,12 +1,12 @@
 import { here } from '@podium/client-graph/lookup'
-import { createMobileInboxViews } from '../../test/legacy-mobile-inbox'
 import { ProposalScreening } from '@podium/client-graph/mobile-triage'
 import { MobxPool } from '@podium/client-graph/pool'
 import { autorun } from 'mobx'
 import { expect, it } from 'vitest'
+import { createMobileInboxViews } from '../../test/legacy-mobile-inbox'
 import { resolvePoolWorkMenu } from '../../test/legacy-pool-work-menu'
-import { resolvePoolWorkMenu as resolveSharedWorkMenu } from './pool-work-menu'
 import { reconcileScreeningIds } from '../../test/legacy-screening-order'
+import { resolvePoolWorkMenu as resolveSharedWorkMenu } from './pool-work-menu'
 import { workMenuActionIds } from './work-menu'
 
 const stamp = '2026-10-08T12:00:00Z'
@@ -44,7 +44,6 @@ function fixture(extra = 0) {
     session('idle', { status: 'hibernated', agentState: { phase: 'working', since: stamp } }),
     session('offer', { offer: { message: 'Decide', actions: [] } }),
     session('shell', { agentKind: 'shell' }),
-    session('headless', { headless: true }),
     session('archived', { archived: true }),
     ...Array.from({ length: extra }, (_, at) => session(`hidden-${at}`, { archived: true })),
   ]

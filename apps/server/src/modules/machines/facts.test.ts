@@ -66,7 +66,8 @@ async function fleet(
     ...deps,
   } as MachinesDeps)
   for (const id of ids) await svc.attach(id, () => {})
-  await svc.recordInventory(MACHINE, LOGGED_OUT)
+  // The machine's inventory report (POD-8005), applied as its batch applies it.
+  await store.transact(async () => await svc.applyInventoryReport(MACHINE, LOGGED_OUT))
   return { svc, ids }
 }
 

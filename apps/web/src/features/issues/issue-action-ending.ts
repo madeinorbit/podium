@@ -1,9 +1,9 @@
-import type { Trpc } from '@/app/trpc'
 import { useCommands } from '@podium/client-core/react'
+import type { Trpc } from '@/app/trpc'
 /**
  * HOW AN ISSUE ACTION ENDED, TOLD ON THE DEVICE THAT ASKED (POD-6526).
  *
- * Stopping an issue, cleaning it up, shipping it and refreshing its assistant
+ * Stopping an issue, cleaning it up and refreshing its assistant
  * are effect records: the write resolves once the record is durably queued,
  * and the work answers on the record later (also hours later, when its machine
  * was offline). Every device shows the record's progress from the issue model
@@ -21,7 +21,6 @@ import { useWorklistPool } from '@/app/store-worklist-pool'
 const WHAT: Readonly<Record<IssueWorkAction, string>> = {
   stop: "Couldn't stop the task",
   cleanup: "Couldn't clean up the task",
-  ship: "Couldn't ship the task",
   assistant: "Couldn't refresh the assistant",
 }
 

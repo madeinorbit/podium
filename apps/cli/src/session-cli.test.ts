@@ -3,7 +3,12 @@ import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { ALL_ISSUE_STATUSES, isIssueStage } from '@podium/model'
 import { describe, expect, it, vi } from 'vitest'
-import { parseSessionArgs, runSessionCli, type SessionControlClient } from './session-cli'
+import {
+  parseSessionArgs,
+  renderStatus,
+  runSessionCli,
+  type SessionControlClient,
+} from './session-cli'
 
 /** Every send carries the message id its CLI minted (POD-4763). */
 const MESSAGE_ID = expect.stringMatching(
@@ -72,14 +77,19 @@ const ASK = {
 }
 
 function client(
-  result: { ok: boolean; queued?: boolean; reason?: string; wakeSelection?: { model: string; effort: string } } = { ok: true },
+  result: {
+    ok: boolean
+    queued?: boolean
+    reason?: string
+    wakeSelection?: { model: string; effort: string }
+  } = { ok: true },
   ask: unknown = ASK,
   title: { ok: boolean; name?: string; reason?: string } = { ok: true, name: 'Named thing' },
   status: unknown = STATUS,
   stop: {
     ok: boolean
     reason?: string
-    worktreeFreed?: boolean
+    worktreeFreed?: boolean | 'asked'
     deferredKill?: boolean
   } = { ok: true, worktreeFreed: true, deferredKill: true },
   handoff: { ok: boolean; newCwd?: string; reason?: string } = {
@@ -211,36 +221,70 @@ describe('podium session CLI', () => {
     ['resume-and-send'],
   ])('passes explicit wake flags through %s', async (...command) => {
     const c = client({ ok: true, queued: true })
-    await runSessionCli([...command, 's1', '--text', 'hello', '--model', 'gpt-5.6',
-      '--effort', 'high', '--force-unknown-model'], c)
+    await runSessionCli(
+      [
+        ...command,
+        's1',
+        '--text',
+        'hello',
+        '--model',
+        'gpt-5.6',
+        '--effort',
+        'high',
+        '--force-unknown-model',
+      ],
+      c,
+    )
     expect(c.sessions.resumeAndSend.mutate).toHaveBeenCalledWith({
-      sessionId: 's1', text: 'hello', mutationId: MESSAGE_ID,
-      model: 'gpt-5.6', effort: 'high', forceUnknownModel: true,
+      sessionId: 's1',
+      text: 'hello',
+      mutationId: MESSAGE_ID,
+      model: 'gpt-5.6',
+      effort: 'high',
+      forceUnknownModel: true,
     })
   })
 
-  it.each([['send', '--wake'], ['resume-and-send']])('%s prints the selection the server applied', async (...command) => {
-    const out = await runSessionCli([...command, 's1', '--text', 'hello', '--model', 'gpt-5.6',
-      '--effort', 'high'], client({ ok: true, wakeSelection: { model: 'gpt-5.6', effort: 'high' } }))
+  it.each([
+    ['send', '--wake'],
+    ['resume-and-send'],
+  ])('%s prints the selection the server applied', async (...command) => {
+    const out = await runSessionCli(
+      [...command, 's1', '--text', 'hello', '--model', 'gpt-5.6', '--effort', 'high'],
+      client({ ok: true, wakeSelection: { model: 'gpt-5.6', effort: 'high' } }),
+    )
     expect(out).toContain('wake selection: model=gpt-5.6 effort=high')
     expect(out).not.toContain('Warning:')
   })
 
-  it.each([['send', '--wake'], ['resume-and-send']])('%s warns when an older server does not echo the selection', async (...command) => {
-    const out = await runSessionCli([...command, 's1', '--text', 'hello', '--model', 'gpt-5.6'], client())
+  it.each([
+    ['send', '--wake'],
+    ['resume-and-send'],
+  ])('%s warns when an older server does not echo the selection', async (...command) => {
+    const out = await runSessionCli(
+      [...command, 's1', '--text', 'hello', '--model', 'gpt-5.6'],
+      client(),
+    )
     expect(out).toContain('Warning: the server did not confirm the wake selection')
     expect(out).toContain('an older server may have ignored --model/--effort')
   })
 
   it('includes the confirmed selection or missing-echo warning in JSON', async () => {
     const argv = ['resume-and-send', 's1', '--text', 'hello', '--model', 'gpt-5.6', '--json']
-    const confirmed = JSON.parse(await runSessionCli(argv, client({
-      ok: true, wakeSelection: { model: 'gpt-5.6', effort: 'auto' },
-    })))
+    const confirmed = JSON.parse(
+      await runSessionCli(
+        argv,
+        client({
+          ok: true,
+          wakeSelection: { model: 'gpt-5.6', effort: 'auto' },
+        }),
+      ),
+    )
     expect(confirmed.wakeSelection).toEqual({ model: 'gpt-5.6', effort: 'auto' })
     expect(confirmed.warning).toBeUndefined()
-    expect(JSON.parse(await runSessionCli(argv, client())).warning)
-      .toContain('an older server may have ignored --model/--effort')
+    expect(JSON.parse(await runSessionCli(argv, client())).warning).toContain(
+      'an older server may have ignored --model/--effort',
+    )
   })
 
   it('continue uses the phase-gated session operation', async () => {
@@ -282,6 +326,12 @@ describe('podium session stop', () => {
     expect(out).toContain('stopped this session')
     expect(out).toContain('worktree freed')
     expect(out).toContain('after this turn')
+  })
+
+  it('reports the stored removal request in text and JSON', async () => {
+    const c = client({ ok: true }, ASK, undefined, STATUS, { ok: true, worktreeFreed: 'asked' })
+    expect(await runSessionCli(['stop', 's9'], c)).toContain('worktree removal asked')
+    expect(JSON.parse(await runSessionCli(['stop', 's9', '--json'], c)).worktreeFreed).toBe('asked')
   })
 
   it('stop with an id targets that session and passes --force', async () => {
@@ -353,19 +403,29 @@ describe('podium session title (#490)', () => {
 })
 
 describe('podium session status/read (#237 read toolkit)', () => {
-  it.each(ALL_ISSUE_STATUSES)('status names the bound task as %s', async status => {
-    const out = await runSessionCli(['status', 's1'], client(undefined, undefined, undefined, {
-      ...STATUS,
-      issue: { ...STATUS.issue, stage: isIssueStage(status) ? status : 'done',
-        closedReason: isIssueStage(status) ? undefined : status },
-    }))
+  it.each(ALL_ISSUE_STATUSES)('status names the bound task as %s', async (status) => {
+    const out = await runSessionCli(
+      ['status', 's1'],
+      client(undefined, undefined, undefined, {
+        ...STATUS,
+        issue: {
+          ...STATUS.issue,
+          stage: isIssueStage(status) ? status : 'done',
+          closedReason: isIssueStage(status) ? undefined : status,
+        },
+      }),
+    )
     expect(out).toContain(`issue #7 [${status}] T`)
   })
 
   it('status canonicalizes legacy cancelled tasks', async () => {
-    const out = await runSessionCli(['status', 's1'], client(undefined, undefined, undefined, {
-      ...STATUS, issue: { ...STATUS.issue, stage: 'done', closedReason: 'wontfix' },
-    }))
+    const out = await runSessionCli(
+      ['status', 's1'],
+      client(undefined, undefined, undefined, {
+        ...STATUS,
+        issue: { ...STATUS.issue, stage: 'done', closedReason: 'wontfix' },
+      }),
+    )
     expect(out).toContain('issue #7 [cancelled] T')
   })
   it('status renders phase, issue, commits, files, and the unacked count', async () => {
@@ -587,4 +647,20 @@ describe('misplaced flags on podium session (POD-3836)', () => {
       /unknown flag --force/,
     )
   })
+})
+
+it('prints the saved context percent with freshness and both observation and measurement times', () => {
+  const observedAt = '2026-12-10T12:00:01.000Z'
+  const measuredAt = '2026-12-10T12:00:00.000Z'
+  const contextUse = {
+    state: 'lastKnown' as const,
+    observedAt,
+    value: { usedTokens: null, capacityTokens: null, percent: 42, measuredAt },
+  }
+  expect(renderStatus({ ...STATUS, contextUsagePercent: 42, contextUse } as never)).toContain(
+    `context=42% (last known, observed ${observedAt}, measured ${measuredAt})`,
+  )
+  expect(renderStatus({ ...STATUS, contextUsagePercent: null } as never)).toContain(
+    'context=unknown',
+  )
 })

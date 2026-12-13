@@ -224,3 +224,47 @@ describe('describeError', () => {
     expect(describeError(outer)).toBe('database is locked')
   })
 })
+
+describe('a schema error (POD-8679)', () => {
+  // A ZodError's message formats every issue: one per failing element of a hostile
+  // frame. Shaped like one here, with a message that must never be read.
+  const schemaError = (count: number) => {
+    const err = new Error('unused')
+    err.name = 'ZodError'
+    Object.defineProperty(err, 'message', {
+      get() {
+        throw new Error('the formatted message was read')
+      },
+    })
+    Object.assign(err, {
+      issues: Array.from({ length: count }, (_, i) => ({
+        code: 'invalid_type',
+        path: ['bindingSessionIds', i],
+        message: 'Expected string, received number',
+      })),
+    })
+    return err
+  }
+
+  it('is serialized by its issue count and first issues, never its message', () => {
+    const serialized = serializeError(schemaError(500_000))
+    expect(serialized.name).toBe('ZodError')
+    expect(serialized.stack).toBeUndefined()
+    expect(serialized.message).toBe(
+      '500000 schema issue(s): invalid_type at bindingSessionIds.0: Expected string, received number; ' +
+        'invalid_type at bindingSessionIds.1: Expected string, received number; ' +
+        'invalid_type at bindingSessionIds.2: Expected string, received number; +499997 more',
+    )
+    expect(toNdjson(buildRecordFor(schemaError(500_000))).length).toBeLessThan(2_000)
+  })
+})
+
+function buildRecordFor(err: Error) {
+  return buildRecord({
+    level: 'warn',
+    ns: 'server:gateway',
+    msg: 'dropped a malformed frame',
+    fields: { kind: 'daemon', err },
+    context: {},
+  })
+}

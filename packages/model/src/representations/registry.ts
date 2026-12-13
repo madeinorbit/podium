@@ -2,7 +2,6 @@ import { ROW } from '../annotations/matrix'
 import { HandoffManifest } from '../entities/handoff'
 import { IssueGraphNode, OrphanIssue } from '../entities/issue'
 import { SessionMeta } from '../entities/session'
-import { ShipOrderProjection } from '../shipping'
 import type { RetainedRepresentation } from './checks'
 
 /** Recurring blocker strings, written once so they cannot drift between the
@@ -223,29 +222,6 @@ const SESSION_REPRESENTATIONS: readonly RetainedRepresentation[] = [
     visibility: 'personal',
   },
   {
-    symbol: 'RpcSessionView',
-    entity: 'session',
-    site: 'apps/server/src/modules/machines/rpc.ts',
-    role: 'R5',
-    purpose: 'The fields the file and transcript RPCs resolve a request against.',
-    distinctSemantics:
-      'It is a port over the LIVE OBJECT, not over data: one member is a METHOD ' +
-      '(`transcriptItems()`). No projection of a durable aggregate can supply that, which is ' +
-      'why it cannot become a plain Pick.',
-    composition: {
-      state: 'declared-legitimate-restatement',
-      reason:
-        'a member that is a method makes this a structural port over R2, not a projection of ' +
-        'R1; composing the data members from the aggregate is possible but the shape is ' +
-        'irreducibly a live-object port.',
-      enforcedBy:
-        'the compiler at every call site — the port is satisfied only by the live class, and ' +
-        'the RPC module has no other way to reach a transcript.',
-    },
-    matrixRow: ROW.sessionLiveEphemeral,
-    visibility: 'personal',
-  },
-  {
     symbol: 'ResumableSession',
     entity: 'session',
     site: 'packages/model/src/identity/session-identity.ts',
@@ -259,8 +235,7 @@ const SESSION_REPRESENTATIONS: readonly RetainedRepresentation[] = [
     composition: {
       state: 'declared-legitimate-restatement',
       reason:
-        'a version-tolerant predicate input: it also extends HeadlessFields, so the one member ' +
-        'that is shared vocabulary is already composed and the rest is deliberate tolerance.',
+        'a version-tolerant predicate input whose structural members deliberately accept older rows.',
       enforcedBy:
         'identity/session-identity.test.ts, which feeds it rows carrying only the structural ' +
         'members and asserts the dedupe still collapses them.',
@@ -580,30 +555,10 @@ const SESSION_REPRESENTATIONS: readonly RetainedRepresentation[] = [
 ]
 
 // ---------------------------------------------------------------------------
-// Issue — 19 retained representations (POD-364 §3 plus normalized shipping)
+// Issue — retained representations (POD-364 §3)
 // ---------------------------------------------------------------------------
 
 const ISSUE_REPRESENTATIONS: readonly RetainedRepresentation[] = [
-  {
-    symbol: 'ShipOrderProjection',
-    entity: 'issue',
-    site: 'packages/model/src/shipping-projection.ts',
-    role: 'R4',
-    purpose:
-      'The compact replicated shipping row keyed by order id and joined locally through issueId.',
-    distinctSemantics:
-      'It omits execution journals, immutable proof bodies, queueRank, train and waitEstimate; derives humanState/activity; and tombstones cancelled orders from the routine feed. Queue rank lives only on the server-maintained shipLane row (POD-4974 O4). Legacy optional queueRank/train/waitEstimate schemas accept older wire rows and offline caches only.',
-    composition: {
-      state: 'declared-legitimate-restatement',
-      reason:
-        'The projection deliberately derives operator-facing macro state from several normalized shipping records and therefore cannot be a structural pick of ShipOrder.',
-      enforcedBy:
-        'apps/server/src/store-issues.test.ts exercises cancelled omission and normalized shipping joins; modules/shipping/service.test.ts and queue.test.ts prove live and boot rows omit train/waitEstimate while scheduler claims keep their members and leader, that the published rank equals the scheduler order with native-stack edges, and (through the harness cross-check) that every commit leaves the rows equal to a full recompute; lane-commit-cost.test.ts pins the rows a commit reads as flat in the orders outside its lane.',
-    },
-    matrixRow: ROW.shippingAggregate,
-    visibility: 'personal',
-    schema: ShipOrderProjection,
-  },
   {
     symbol: 'issues',
     entity: 'issue',

@@ -24,8 +24,8 @@
  *   whose rows wait for their recipient ends its row.
  * - A subscription to a task's mail, for mail held from other people's sessions (POD-7974).
  *
- * Rows an older version kept for mail that waits for its recipient are dropped at boot, in one
- * statement (`MessagesRepository.dropIdleDeliveryJobs`).
+ * Rows an older version kept for mail that waits for its recipient were dropped once by the
+ * `drop-idle-delivery-jobs` migration (POD-8103).
  *
  * This module is the scheduling half and imports no handler, so the store and the service can
  * schedule without an import cycle. The handler is `delivery-job.ts`.
@@ -51,9 +51,8 @@ const DeliveryTargetPayload = z
 /** The kind's name, lane and payload: what scheduling needs (the kind is `delivery-job.ts`). */
 export const MESSAGE_DELIVERY_JOB: JobKindRef<DeliveryTarget> = Object.freeze({
   kind: 'messages.deliver',
-  // EXCEPTION, temporary: the pass runs in the message service, which only a serving process
-  // builds (POD-7344 removes the flag).
-  lane: 'machine-link',
+  // The background worker, for every workspace, machines connected or not (POD-8471).
+  lane: 'worker',
   payload: DeliveryTargetPayload,
 })
 

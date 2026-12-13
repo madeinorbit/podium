@@ -159,10 +159,8 @@ export function extractImports(source: string): ImportRef[] {
  * fixtures, which are test infrastructure that simply is not named .test.ts".
  * That judgement is not specific to console output, and leaving it in one rule
  * meant the same directory was test code for the logging rule and product code
- * for every other one. POD-888's shipping fixture is what walked into the gap:
- * `apps/daemon/src/shipping/fixtures/server-recovery-worker.ts` is a worker
- * script that only ever runs under `spawn` from an integration test, and it was
- * read as the daemon taking a runtime dependency on apps/server.
+ * for every other one. A daemon fixture worker that only runs under `spawn`
+ * from an integration test must not be read as a product dependency on apps/server.
  *
  * DELIBERATELY NOT the alternative, which was to declare `apps/daemon ->
  * apps/server` in {@link SAME_LAYER_ALLOWED}: that set is workspace-granular, so
@@ -522,14 +520,6 @@ export const MANIFEST: Readonly<Record<string, WorkspaceTags>> = {
     features: ['blob-store'],
     deps: ['packages/model'],
   },
-  // Short-lived signed grants for the live channel (POD-7311, POD-6954 design 4.5):
-  // Core signs, the room and the daemon verify with a public key ring. No database.
-  'packages/live-grants': {
-    layer: 1,
-    platform: 'node-only',
-    features: ['live-grants'],
-    deps: ['packages/model'],
-  },
   // The PTY kernel split out of agent-bridge (POD-396, ADR 8 D4): backends,
   // the durable host (the vendored Rust podium-host; the abduco attach client for
   // sessions older releases started), byte framing, OSC scan,
@@ -850,7 +840,7 @@ export const BROWSER_ENTRYPOINTS: ReadonlyMap<string, string> = new Map([
  */
 export const PLANE_SPLIT_ENTRIES: ReadonlyMap<string, string> = new Map([
   // @podium/protocol — the browser speaks ClientMessage/ServerMessage; control,
-  // daemon, runtime and shipping frames live on the server-to-daemon socket.
+  // daemon and runtime frames live on the server-to-daemon socket.
   // Before the split, ~19 kB of daemon-plane request/result envelopes sat in
   // every browser bundle and the only thing that noticed was a byte ceiling,
   // which names no cause and goes quiet the moment POD-2560 returns headroom.

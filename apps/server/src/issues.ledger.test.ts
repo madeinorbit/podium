@@ -5,7 +5,7 @@ import { Ledger } from '@podium/sync'
 import { fixtureWriteScope, testLedgerWriter } from '@podium/sync/testing'
 import { describe, expect, it, vi } from 'vitest'
 import { type IssueDeps, IssueService } from './modules/issues/service'
-import { issueTestPlumbing } from './modules/issues/service/test-plumbing'
+import { issueGitTestPorts, issueTestPlumbing } from './modules/issues/service/test-plumbing'
 import { applyAfterCommit, spanOpen } from './store/executor/executor'
 import { TEST_MACHINE_ID } from './test-support/machine-id'
 import { openTestStore } from './test-support/open-test-store'
@@ -56,7 +56,8 @@ async function harness() {
         sessionDefaults: { agent: 'claude-code' },
       }),
     spawnSession: async () => ({ sessionId: asSessionId('s1'), machine: 'machine-under-test' }),
-    repoOp: async () => ({ ok: true, output: '' }),
+    ...issueGitTestPorts(),
+    readRepo: async () => ({ ok: true, output: '' }),
     funnel: {
       run: plumbing.funnel.run,
     },
@@ -643,7 +644,8 @@ describe('issue writes on the write-seam Ledger (#255)', () => {
       ...sessionReadPorts(() => []),
       getSettings: async () => normalizeSettings({ sessionDefaults: { agent: 'claude-code' } }),
       spawnSession: async () => ({ sessionId: asSessionId('s1'), machine: 'machine-under-test' }),
-      repoOp: async () => ({ ok: true, output: '' }),
+      ...issueGitTestPorts(),
+      readRepo: async () => ({ ok: true, output: '' }),
       funnel: {
         run: plumbing2.funnel.run,
       },

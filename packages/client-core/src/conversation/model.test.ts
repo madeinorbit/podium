@@ -1,11 +1,11 @@
-import { asSessionId, type TranscriptItem } from '@podium/model'
-import type { TurnPreviewMessage } from '@podium/protocol'
-import { autorun, observable, runInAction, spy } from 'mobx'
-import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   fakeTranscriptCache,
   storedReadSettled,
 } from '@podium/client-core/test-support/transcript-cache'
+import { asSessionId, type TranscriptItem } from '@podium/model'
+import type { TurnPreviewMessage } from '@podium/protocol'
+import { autorun, observable, runInAction, spy } from 'mobx'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { claudeRecordToItems } from '../../../harness/src/adapters/claude-code/transcript'
 import type { SocketHub } from '../socket-transport/socket-hub'
 import { DraftStore } from './draft-store'
@@ -107,7 +107,7 @@ function fixture(over: Partial<ConversationOptions> = {}) {
     storage: { get: () => null, set: vi.fn() },
     hub: {
       ...hub,
-      sendDraftEdit: vi.fn()
+      sendDraftEdit: vi.fn(),
     },
   })
   const current = observable.box<ConversationSession>(
@@ -265,7 +265,6 @@ describe('Conversation real-time intake and ownership', () => {
       log.tail
       f.conversation.sends.pending.slice()
       f.conversation.sends.bubbles
-      f.conversation.headless
       notify()
     })
     notify.mockClear()
@@ -423,29 +422,6 @@ describe('Conversation real-time intake and ownership', () => {
     expect(f.read).toHaveBeenCalledTimes(2)
     f.dispose()
     expect(vi.getTimerCount()).toBe(0)
-  })
-
-  it('preserves headless text under status, retires it on transcript growth, and reports turn-end errors', async () => {
-    const f = fixture({ headless: true })
-    await f.conversation.start()
-    f.emit('headlessActivity', sid, { kind: 'partial-text', text: 'streamed' })
-    f.emit('headlessActivity', sid, { kind: 'status', status: 'tool', label: 'Bash' })
-    f.paint()
-    expect(f.conversation.headless).toEqual({
-      text: 'streamed',
-      status: 'running Bash…',
-      label: 'Bash',
-    })
-    expect(f.conversation.sends.canInterrupt).toBe(true)
-    f.delta([row('b')])
-    f.paint()
-    expect(f.conversation.headless).toEqual({ status: 'running Bash…', label: 'Bash' })
-    f.emit('headlessActivity', sid, { kind: 'turn-end', error: 'refused' })
-    f.paint()
-    expect(f.conversation.headless).toBeNull()
-    expect(f.conversation.turnRunning).toBe(false)
-    expect(f.conversation.turnError).toBe('refused')
-    f.dispose()
   })
 
   it('paints stored messages before starting network work', async () => {

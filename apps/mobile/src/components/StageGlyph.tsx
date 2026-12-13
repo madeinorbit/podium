@@ -1,5 +1,5 @@
-import { isFinished } from '@podium/model/browser'
 import type { IssueStage, IssueStatus } from '@podium/model'
+import { isFinished } from '@podium/model/browser'
 import Svg, { Circle, G, Path, Rect } from 'react-native-svg'
 import { STAGE_LABEL, STAGE_UNKNOWN, stageColor } from '../theme/stage'
 import { color } from '../theme/theme'
@@ -23,7 +23,6 @@ const STAGE_FILL: Record<IssueStage, number> = {
   planning: 0,
   in_progress: 1 / 3,
   review: 2 / 3,
-  shipping: 5 / 6,
   done: 1,
 }
 
@@ -59,7 +58,13 @@ function TerminalMark({ status, ground }: { status: IssueStatus; ground: string 
   }
   if (status === 'cancelled') {
     return (
-      <Path d="M5 5l4 4M9 5l-4 4" stroke={ground} strokeWidth="1.55" fill="none" strokeLinecap="round" />
+      <Path
+        d="M5 5l4 4M9 5l-4 4"
+        stroke={ground}
+        strokeWidth="1.55"
+        fill="none"
+        strokeLinecap="round"
+      />
     )
   }
   return (

@@ -16,6 +16,7 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { CLAUDE_CODE_HARNESS_KIND } from '@podium/model'
 import { fixtureWriteScope } from '@podium/sync/testing'
+import { seedSessionRow } from '../../apps/server/src/test-support/session-row-seed'
 import type { BenchCorpus } from './corpus-export'
 
 /** Deterministic UUID-shaped id, so the same corpus always seeds the same ids. */
@@ -228,7 +229,8 @@ async function seed(args: Record<string, string>): Promise<BenchFixture> {
         machine.sessionIds.push(id)
         if (session.status === 'live') machine.liveSessionIds.push(id)
         sessionIds.push(id)
-        await store.sessions.upsertSession(fixtureWriteScope(), {
+        // The corpus carries plain strings; the bench seeds them as the row's branded values.
+        await seedSessionRow(store, fixtureWriteScope(), {
           id,
           ownerUserId: owner,
           agentKind: session.agentKind,
@@ -250,10 +252,9 @@ async function seed(args: Record<string, string>): Promise<BenchFixture> {
           archived: session.archived,
           workState: null,
           machineId: machine.id,
-          headless: session.headless,
           issueId: session.issueId && known.has(session.issueId) ? issueId(session.issueId) : null,
           stoppedAt: session.stoppedAt,
-        })
+        } as unknown as Parameters<typeof seedSessionRow>[2])
       }
     })
   }

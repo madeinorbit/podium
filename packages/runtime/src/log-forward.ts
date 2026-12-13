@@ -41,8 +41,8 @@
  *
  * THE EXCEPTION IS A DAEMON CO-RESIDENT WITH ITS SERVER. Those records are
  * already on that machine's disk, written by the same process's own file sink,
- * and forwarding them files a second copy of them under `logs/fleet/`. So the
- * steady stream is OFF there and the caller says which case it is in
+ * and forwarding them files a second copy of them under `logs/fleet/<workspace>/`.
+ * So the steady stream is OFF there and the caller says which case it is in
  * ({@link DaemonLogForwardOptions.coResident}). A RAISE still forwards on such a
  * daemon — that is today's behaviour, it is what makes a raise capture the whole
  * all-in-one process, and it stays correct because a raise is bounded.
@@ -110,7 +110,7 @@
  * under a raise, which is the {@link DaemonLogForwardOptions.coResident}
  * exception above. Under a raise the sinks are registered in the shared logger,
  * so the window captures the whole process — server records included — and files
- * it under that machine, keeping `logs/fleet/<machine>.ndjson` mean the same
+ * it under that machine, keeping `logs/fleet/<workspace>/<machine>.ndjson` mean the same
  * thing on every machine in a fleet. It is a duplicate of records already on
  * that host's own disk, which is why it is bounded by the raise rather than
  * running continuously. The server-side store does NOT stamp `role: daemon` over
@@ -164,7 +164,9 @@ export interface DaemonLogWireRecord {
 }
 
 const clamp = (value: string, max: number): { text: string; clamped: boolean } =>
-  value.length <= max ? { text: value, clamped: false } : { text: value.slice(0, max), clamped: true }
+  value.length <= max
+    ? { text: value, clamped: false }
+    : { text: value.slice(0, max), clamped: true }
 
 /**
  * PURE: one logger record, clamped to the wire's caps and marked when anything
@@ -288,8 +290,7 @@ function steadyLevelFor(ns: string): LogLevel {
  */
 export const DEFAULT_ERROR_CONTEXT = 100
 
-/** What the server asks for. Structurally `SetDaemonLogLevelMessage` minus its
- *  `type`, restated so this module imports no wire schema. */
+/** A saved log-level value translated to the remaining duration by the daemon. */
 export interface DaemonLogLevelCommand {
   /** `null` restores the boot default AND stops forwarding. */
   level: LogLevel | null
@@ -343,9 +344,9 @@ export interface DaemonLogForwardOptions {
    * `true` turns the steady `warn`+ stream OFF, and nothing else: a raise still
    * forwards. The records are already on that machine's disk, written by this
    * same process's file sink, so the steady stream would be a second copy of
-   * them. Only the caller knows — the daemon composition root reads it off the
-   * local link (`apps/daemon/src/daemon-options.ts`), which is the same fact its
-   * boot record reports as `topology: 'local-link'`.
+   * them. Only the caller knows — the daemon composition root reads its
+   * `inServerProcess` option (`apps/daemon/src/daemon-options.ts`), which is the
+   * same fact its boot record reports as `topology: 'server-process'`.
    *
    * Defaults to `false`, so a caller that has not thought about it gets the
    * remote posture: forwarding on. That is the safe direction — the cost of
@@ -379,9 +380,7 @@ export interface DaemonLogForwarding {
  * buffer's whole value is that it was already running when the thing an operator
  * later asks about happened.
  */
-export function installDaemonLogForwarding(
-  options: DaemonLogForwardOptions,
-): DaemonLogForwarding {
+export function installDaemonLogForwarding(options: DaemonLogForwardOptions): DaemonLogForwarding {
   const flushIntervalMs = options.flushIntervalMs ?? DEFAULT_FLUSH_INTERVAL_MS
   const batchSize = options.batchSize ?? DEFAULT_BATCH_SIZE
   const maxQueue = options.maxQueue ?? DEFAULT_MAX_QUEUE

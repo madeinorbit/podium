@@ -31,6 +31,7 @@ export const AGENT_PROFILE_NAME_PATTERN = /^[a-z0-9][a-z0-9-]{0,62}$/
 
 export const AgentProfileName = z
   .string()
+  .max(4096)
   .trim()
   .toLowerCase()
   .regex(

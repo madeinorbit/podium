@@ -1,3 +1,6 @@
+import { MemoryBlobStorage } from '@podium/blob-store/memory'
+import { uploadMoveTestWorker } from '../../test-support/upload-move-worker'
+import { UPLOAD_MOVE_TIMEOUT } from '../files/upload-move-refs'
 /**
  * The command plane's ACCEPTANCE properties (POD-381), driven through the real
  * services rather than through mocks: every fixture below is a live
@@ -30,6 +33,7 @@ import {
   type CommandPrincipal,
   firstAdminMemberId,
 } from '../../command-principal'
+import { machineSessionPorts, sessionCommandServices } from '../../live/session-command-ctx'
 import type { MachineOwnershipIndex, MachineOwnershipRow } from '../../machine-access'
 import { ownershipSnapshotFromMachines } from '../../machine-access'
 import { SELF_HOSTED_WORKSPACE_ID } from '../../self-hosted-workspace'
@@ -37,10 +41,11 @@ import { memberFacts } from '../../store/fixtures/test-support'
 import { attachCommandDaemon, grantMachineUse } from '../../test-support/host-daemon'
 import { seedLegacyKeyCredential } from '../../test-support/legacy-key-credential'
 import { reportToServer } from '../../test-support/machine-reports'
+import { rowIssueId } from '../../test-support/session-columns'
 import { runStarted } from '../../test-support/session-run'
 import { DurableIssueAccessIndex } from '../issues/access-index'
 import { messageRecordOf } from '../message-feed/feed'
-import { machinesForPrincipal, sessionCommandServices, usableRepos } from './command-ctx'
+import { machinesForPrincipal, usableRepos } from './command-ctx'
 import {
   bindingPrincipalFor,
   createdOwnership,
@@ -50,7 +55,7 @@ import {
   type SessionCommandDeps,
   spawnedByFor,
 } from './command-plane'
-import { disposeOracles, makeOracle, messageOf } from './oracle-support'
+import { disposeOracles, makeOracle as makeBaseOracle, messageOf } from './oracle-support'
 import {
   ambiguousSessionPrefixMessage,
   asyncSessionIssueAccess,
@@ -60,7 +65,20 @@ import {
   type SessionVisibility,
 } from './session-access'
 
-afterEach(() => disposeOracles())
+const uploadWorkers: Awaited<ReturnType<typeof uploadMoveTestWorker>>[] = []
+async function makeOracle(
+  opts: Parameters<typeof makeBaseOracle>[0] & { uploadWorker?: boolean } = {},
+) {
+  const { uploadWorker = true, ...rest } = opts
+  const files = new MemoryBlobStorage()
+  const o = await makeBaseOracle({ ...rest, files: files.forWorkspace(SELF_HOSTED_WORKSPACE_ID) })
+  uploadWorkers.push(await uploadMoveTestWorker(o.store, files, uploadWorker))
+  return o
+}
+afterEach(async () => {
+  for (const worker of uploadWorkers.splice(0)) await worker.close(0)
+  await disposeOracles()
+})
 
 const COLLEAGUE: UserId = asUserId('colleague')
 const GHOST = '00000000-0000-4000-8000-000000000000'
@@ -148,7 +166,8 @@ async function ctxFor(
   principal: CommandPrincipal,
   opts: { ownership?: MachineOwnershipIndex; visibility?: SessionVisibility } = {},
 ): Promise<SessionCommandCtx> {
-  const modules = o.reg.modules
+  // The api services, with the resident sessions of this process's live services.
+  const modules = { ...o.reg.services, sessions: o.reg.live.sessions }
   const humanId =
     principal.kind === 'user'
       ? principal.user
@@ -164,16 +183,20 @@ async function ctxFor(
       disabledAt: null,
     })
   const deps: SessionCommandDeps = {
-    sessions: () => sessionCommandServices(modules),
-    stageAttachment: (input) => modules.sessions.runtimeGateway.stageAttachment(input),
+    ...machineSessionPorts(o.reg),
     holdUpload: async (input) => await modules.pendingUploads.put(input),
-    claimUpload: async (issueId, input) =>
-      await modules.issues.crud.panelChatUploadClaim(
+    claimUploads: async (issueId, input) =>
+      await modules.issues.crud.panelChatUploadsClaim(
         modules.issues.reports.store.serverWriter,
         issueId,
         input,
       ),
-    isAgentDriven: async (sessionId) => modules.sessions.receiptSender.onContract(sessionId),
+    uploadsAtRest: async (issueId, input) =>
+      await modules.issues.crud.panelChatUploadsAtRest(issueId, input),
+    isAgentDriven: async (sessionId) => {
+      const row = await modules.sessions.sessionById(sessionId)
+      return row !== undefined && row.agentKind !== 'shell'
+    },
     // The chat path's send dispatches the `mail.send` CONTRACT (POD-729), so the
     // fixture binds the port the same way the composition root does — from the
     // principal's own capability, through the real gate. Substituting the
@@ -217,15 +240,27 @@ async function ctxFor(
       issues: asyncSessionIssueAccess(modules.issues),
       ...(opts.visibility ? { visibility: opts.visibility } : {}),
     },
-    rpc: () => modules.rpc,
+    placeShellImage: async (input) => await modules.shellImageUploads.place(principal, input),
     ownership: opts.ownership ?? (await ownershipSnapshotFromMachines(modules.machines)),
     mutations: modules.mutations,
   }
-  return new SessionCommandCtx(deps, principal)
+  return new SessionCommandCtx(deps, principal, undefined, sessionCommandServices(o.reg))
 }
 
 describe('held chat uploads (POD-2148)', () => {
   const png = Buffer.from([0x89, 0x50, 0x4e, 0x47]).toString('base64')
+
+  // Observe durable custody before the existing after-commit delivery handoff, on either engine.
+  function keepMessageStored(o: Oracle) {
+    return vi
+      .spyOn(
+        o.reg.services.messages as unknown as {
+          attemptDelivery: (...args: unknown[]) => Promise<unknown>
+        },
+        'attemptDelivery',
+      )
+      .mockResolvedValue(undefined)
+  }
 
   async function hold(o: Oracle, sessionId: string, pending?: true) {
     const held = await dispatchSessionCommand(
@@ -284,7 +319,7 @@ describe('held chat uploads (POD-2148)', () => {
       attachments: [{ id: ref.id, filename: 'shot.png', mediaType: 'image/png', kind: 'image' }],
     })
     expect(
-      (await o.reg.modules.sessions.listSessions(undefined, 'rpc')).find(
+      (await o.reg.live.sessions.listSessions(undefined, 'rpc')).find(
         (session) => session.sessionId === created.sessionId,
       )?.draftUpdatedAt,
     ).toBeUndefined()
@@ -295,17 +330,19 @@ describe('held chat uploads (POD-2148)', () => {
     const o = await makeOracle()
     await provisionHost(o)
     const ref = await hold(o, 'coldstart-9a2e', true)
-    vi.spyOn(o.reg.modules.sessions, 'createSession').mockImplementationOnce(() => {
+    vi.spyOn(o.reg.live.sessions, 'createSession').mockImplementationOnce(() => {
       throw new Error('unknown model')
     })
     // The purge's artifact cleanup is held until the test lets it go: the
     // create must not reject (and invite a retry) while it is still running.
-    const removeIssue = o.reg.modules.issueArtifacts.removeIssue.bind(o.reg.modules.issueArtifacts)
+    const removeIssue = o.reg.services.issueArtifacts.removeIssue.bind(
+      o.reg.services.issueArtifacts,
+    )
     let letCleanupRun: () => void = () => {}
     const cleanupHeld = new Promise<void>((resolve) => {
       letCleanupRun = resolve
     })
-    vi.spyOn(o.reg.modules.issueArtifacts, 'removeIssue').mockImplementationOnce(async (id) => {
+    vi.spyOn(o.reg.services.issueArtifacts, 'removeIssue').mockImplementationOnce(async (id) => {
       await cleanupHeld
       await removeIssue(id)
     })
@@ -331,12 +368,12 @@ describe('held chat uploads (POD-2148)', () => {
         settled = true
       })
       .catch((error: unknown) => error)
-    await vi.waitFor(() => expect(o.reg.modules.issueArtifacts.removeIssue).toHaveBeenCalled())
+    await vi.waitFor(() => expect(o.reg.services.issueArtifacts.removeIssue).toHaveBeenCalled())
     expect(settled).toBe(false)
     letCleanupRun()
     expect(await failed).toMatchObject({ message: 'unknown model' })
     expect((await o.reg.issues.reports.list('/p')).filter((issue) => issue.draft)).toEqual([])
-    expect(await o.reg.modules.pendingUploads.meta(ref.id)).not.toHaveProperty('claimed')
+    expect(await o.reg.services.pendingUploads.meta(ref.id)).not.toHaveProperty('claimed')
 
     await dispatchSessionCommand(await ctxFor(o, human(firstAdminMemberId())), 'create', create)
     const draft = (await o.reg.issues.reports.list('/p')).find((issue) => issue.draft)
@@ -346,130 +383,44 @@ describe('held chat uploads (POD-2148)', () => {
     )
   })
 
-  it('a claim whose panel commit fails hands the file back, so the same refs work on retry', async () => {
-    const o = await makeOracle()
+  it('a launch without a worker fails once after 20 s and preserves its claiming file', async () => {
+    const o = await makeOracle({ uploadWorker: false })
     await provisionHost(o)
-    const ref = await hold(o, 'coldstart-e05f', true)
-    vi.spyOn(o.reg.issues.crud, 'panelApply').mockRejectedValueOnce(new Error('revision conflict'))
-    const create = {
-      sessionId: asSessionId('8b2e4c1a-6d3f-4a7b-9e05-1c2d3e4f5a6b'),
-      agentKind: 'claude-code' as const,
-      cwd: '/p',
-      draftIssue: {
-        repoPath: '/p',
-        issueId: asIssueId('iss_2a3b4c5d-6e7f-4a8b-9c0d-1e2f3a4b5c6d'),
-      },
-      initialPrompt: 'what is in this picture?',
-      attachments: [ref],
-    }
-
+    const ref = await hold(o, 'launch-no-worker', true)
+    const issueId = asIssueId('iss_5d6e7f8a-9b0c-4d1e-8f2a-3b4c5d6e7f8a')
+    const removeIssue = vi.spyOn(o.reg.services.issueArtifacts, 'removeIssue')
+    const started = performance.now()
     await expect(
-      dispatchSessionCommand(await ctxFor(o, human(firstAdminMemberId())), 'create', create),
-    ).rejects.toThrow('revision conflict')
-    expect((await o.reg.issues.reports.list('/p')).filter((issue) => issue.draft)).toEqual([])
-    expect(await o.reg.modules.pendingUploads.meta(ref.id)).not.toHaveProperty('claimed')
-
-    await dispatchSessionCommand(await ctxFor(o, human(firstAdminMemberId())), 'create', create)
-    const draft = (await o.reg.issues.reports.list('/p')).find((issue) => issue.draft)
-    expect(await o.reg.issues.crud.chatUploadBytes(asIssueId(draft?.id ?? ''), ref.id)).toEqual(
-      new Uint8Array(Buffer.from(png, 'base64')),
-    )
-  })
-
-  it.each([
-    ['moving the file back fails', 'relinquish'],
-    ['clearing the claim fails after the move', 'markUnclaimed'],
-  ] as const)('a failed claim commit whose rollback fails (%s) still works on retry', async (_label, broken) => {
-    const o = await makeOracle()
-    await provisionHost(o)
-    const ref = await hold(o, `coldstart-${broken}`, true)
-    vi.spyOn(o.reg.issues.crud, 'panelApply').mockRejectedValueOnce(new Error('revision conflict'))
-    if (broken === 'relinquish') {
-      vi.spyOn(o.reg.modules.issueArtifacts, 'relinquish').mockRejectedValueOnce(new Error('EBUSY'))
-    } else {
-      vi.spyOn(o.reg.modules.pendingUploads, 'markUnclaimed').mockRejectedValueOnce(
-        new Error('EIO'),
-      )
-    }
-    const create = {
-      sessionId: asSessionId(
-        broken === 'relinquish'
-          ? '0e1f2a3b-4c5d-4e6f-8a7b-9c0d1e2f3a4b'
-          : '1f2a3b4c-5d6e-4f7a-8b9c-0d1e2f3a4b5c',
-      ),
-      agentKind: 'claude-code' as const,
-      cwd: '/p',
-      draftIssue: {
-        repoPath: '/p',
-        issueId: asIssueId(
-          broken === 'relinquish'
-            ? 'iss_3b4c5d6e-7f8a-4b9c-8d0e-1f2a3b4c5d6e'
-            : 'iss_4c5d6e7f-8a9b-4c0d-9e1f-2a3b4c5d6e7f',
-        ),
-      },
-      initialPrompt: 'what is in this picture?',
-      attachments: [ref],
-    }
-
-    await expect(
-      dispatchSessionCommand(await ctxFor(o, human(firstAdminMemberId())), 'create', create),
-    ).rejects.toThrow('revision conflict')
-    expect((await o.reg.issues.reports.list('/p')).filter((issue) => issue.draft)).toEqual([])
-    expect(await o.reg.modules.pendingUploads.meta(ref.id)).not.toHaveProperty('claimed')
-
-    // A fresh launch (new ids) with the same file.
-    await dispatchSessionCommand(await ctxFor(o, human(firstAdminMemberId())), 'create', {
-      ...create,
-      sessionId: asSessionId(crypto.randomUUID()),
-      draftIssue: { repoPath: '/p', issueId: asIssueId(`iss_${crypto.randomUUID()}`) },
-    })
-    const draft = (await o.reg.issues.reports.list('/p')).find((issue) => issue.draft)
-    expect(await o.reg.issues.crud.chatUploadBytes(asIssueId(draft?.id ?? ''), ref.id)).toEqual(
-      new Uint8Array(Buffer.from(png, 'base64')),
-    )
-  })
-
-  it('a discard that cannot hand a file back keeps the draft’s stored files', async () => {
-    const o = await makeOracle()
-    await provisionHost(o)
-    const ref = await hold(o, 'coldstart-keepdir', true)
-    vi.spyOn(o.reg.issues.crud, 'panelApply').mockRejectedValueOnce(new Error('revision conflict'))
-    // Both the claim's rollback and the discard's release fail to move it back.
-    vi.spyOn(o.reg.modules.issueArtifacts, 'relinquish')
-      .mockRejectedValueOnce(new Error('EBUSY'))
-      .mockRejectedValueOnce(new Error('EBUSY'))
-    const removeIssue = vi.spyOn(o.reg.modules.issueArtifacts, 'removeIssue')
-    const create = {
-      sessionId: asSessionId('2a3b4c5d-6e7f-4a8b-9c0d-1e2f3a4b5c6e'),
-      agentKind: 'claude-code' as const,
-      cwd: '/p',
-      draftIssue: {
-        repoPath: '/p',
-        issueId: asIssueId('iss_5d6e7f8a-9b0c-4d1e-8f2a-3b4c5d6e7f8a'),
-      },
-      initialPrompt: 'what is in this picture?',
-      attachments: [ref],
-    }
-
-    await expect(
-      dispatchSessionCommand(await ctxFor(o, human(firstAdminMemberId())), 'create', create),
-    ).rejects.toThrow('revision conflict')
+      dispatchSessionCommand(await ctxFor(o, human(firstAdminMemberId())), 'create', {
+        agentKind: 'claude-code',
+        cwd: '/p',
+        draftIssue: { repoPath: '/p', issueId },
+        initialPrompt: 'what is in this picture?',
+        attachments: [ref],
+      }),
+    ).rejects.toThrow(UPLOAD_MOVE_TIMEOUT)
+    expect(performance.now() - started).toBeGreaterThanOrEqual(19_500)
+    expect(performance.now() - started).toBeLessThan(25_000)
     expect(removeIssue).not.toHaveBeenCalled()
-
-    // The same create re-adopts the file where it was left.
-    await dispatchSessionCommand(await ctxFor(o, human(firstAdminMemberId())), 'create', create)
-    const draft = (await o.reg.issues.reports.list('/p')).find((issue) => issue.draft)
-    expect(await o.reg.issues.crud.chatUploadBytes(asIssueId(draft?.id ?? ''), ref.id)).toEqual(
+    expect(await o.store.pendingUploads.get(ref.id)).toMatchObject({
+      move: 'claiming',
+      claimed: { issueId },
+    })
+    const worker = uploadWorkers[uploadWorkers.length - 1]
+    if (!worker) throw new Error('upload worker fixture is missing')
+    await worker.runNow('files.upload-move', o.store.workspaceId, ref.id)
+    expect(await o.store.pendingUploads.get(ref.id)).not.toHaveProperty('move')
+    expect(await o.reg.services.pendingUploads.bytes({ id: ref.id, entry: ref.filename })).toEqual(
       new Uint8Array(Buffer.from(png, 'base64')),
     )
-  })
+  }, 30_000)
 
   it('a create that fails after its session registered keeps the draft and its claimed files', async () => {
     const o = await makeOracle()
     await provisionHost(o)
     const ref = await hold(o, 'coldstart-b71d', true)
-    const createSession = o.reg.modules.sessions.createSession.bind(o.reg.modules.sessions)
-    vi.spyOn(o.reg.modules.sessions, 'createSession').mockImplementationOnce(async (input) => {
+    const createSession = o.reg.live.sessions.createSession.bind(o.reg.live.sessions)
+    vi.spyOn(o.reg.live.sessions, 'createSession').mockImplementationOnce(async (input) => {
       await createSession(input)
       throw new Error('late spawn failure')
     })
@@ -487,7 +438,7 @@ describe('held chat uploads (POD-2148)', () => {
     // The queued first prompt still has its file to stage.
     const draft = (await o.reg.issues.reports.list('/p')).find((issue) => issue.draft)
     expect(draft?.panel?.artifacts).toEqual([expect.objectContaining({ chatUploadId: ref.id })])
-    expect(await o.reg.modules.pendingUploads.meta(ref.id)).toMatchObject({
+    expect(await o.reg.services.pendingUploads.meta(ref.id)).toMatchObject({
       claimed: { issueId: draft?.id },
     })
     expect(await o.reg.issues.crud.chatUploadBytes(asIssueId(draft?.id ?? ''), ref.id)).toEqual(
@@ -499,7 +450,7 @@ describe('held chat uploads (POD-2148)', () => {
     const o = await makeOracle()
     await provisionHost(o)
     const ref = await hold(o, 'coldstart-4c2a', true)
-    const createSession = vi.spyOn(o.reg.modules.sessions, 'createSession')
+    const createSession = vi.spyOn(o.reg.live.sessions, 'createSession')
 
     await expect(
       dispatchSessionCommand(await ctxFor(o, human(firstAdminMemberId())), 'create', {
@@ -512,10 +463,13 @@ describe('held chat uploads (POD-2148)', () => {
     ).rejects.toThrow('this agent cannot accept file attachments')
     expect(createSession).not.toHaveBeenCalled()
     expect((await o.reg.issues.reports.list('/p')).filter((issue) => issue.draft)).toEqual([])
-    expect(await o.reg.modules.pendingUploads.meta(ref.id)).not.toHaveProperty('claimed')
+    expect(await o.reg.services.pendingUploads.meta(ref.id)).not.toHaveProperty('claimed')
   })
 
-  it('a send claims its uploads into the session’s issue, once, and queues the ref without a path', async () => {
+  it.each([
+    'sendText',
+    'resumeAndSend',
+  ] as const)('a send claims its uploads after their row write commits (%s)', async (proc) => {
     const o = await makeOracle()
     await provisionHost(o)
     const issue = await o.reg.issues.crud.create(o.reg.issues.reports.store.serverWriter, {
@@ -533,6 +487,7 @@ describe('held chat uploads (POD-2148)', () => {
       },
     )
     const ref = await hold(o, sessionId)
+    keepMessageStored(o)
     const send = {
       sessionId,
       text: 'look',
@@ -541,16 +496,70 @@ describe('held chat uploads (POD-2148)', () => {
     }
 
     // Through the router, whose capability carries the sender's attribution.
-    const first = await o.call.sessions.sendText(send)
-    const again = await o.call.sessions.sendText(send)
+    const started = performance.now()
+    const first = await o.call.sessions[proc](send)
+    console.info(`${proc} uploaded-file send ms: ${(performance.now() - started).toFixed(1)}`)
+    const again = await o.call.sessions[proc](send)
 
     expect(first).toMatchObject({ ok: true })
     expect(again).toMatchObject({ ok: true })
     const artifacts = (await o.reg.issues.reports.get(issue.id))?.panel?.artifacts ?? []
     expect(artifacts.filter((artifact) => artifact.chatUploadId === ref.id)).toHaveLength(1)
-    const queued = await o.store.sync.listQueuedMessages(sessionId)
-    expect(queued.map((row) => JSON.parse(row.attachmentsJson ?? '[]'))).toEqual([[ref]])
+    expect(await o.store.messages.getMessage(send.mutationId)).toMatchObject({
+      body: 'look',
+      attachments: [ref],
+      deliveryStatus: 'stored',
+    })
   })
+
+  it('no worker refuses three uploaded files once after 20 s, and the same send id succeeds after it starts', async () => {
+    const o = await makeOracle({ uploadWorker: false })
+    await provisionHost(o)
+    const issue = await o.reg.issues.crud.create(o.reg.issues.reports.store.serverWriter, {
+      repoPath: '/p',
+      title: 'Files',
+      startNow: false,
+    })
+    const { sessionId } = await dispatchSessionCommand(
+      await ctxFor(o, human(firstAdminMemberId())),
+      'create',
+      { agentKind: 'claude-code', cwd: '/p', issueId: issue.id },
+    )
+    const refs = [await hold(o, sessionId), await hold(o, sessionId), await hold(o, sessionId)]
+    const input = {
+      sessionId,
+      text: 'look at all three',
+      attachments: refs,
+      mutationId: 'msg_3b809365-c55f-4d7f-9f31-c935df2cd7a1',
+    }
+    keepMessageStored(o)
+    const started = performance.now()
+    expect(await o.call.sessions.sendText(input)).toMatchObject({
+      ok: false,
+      reason: UPLOAD_MOVE_TIMEOUT,
+    })
+    expect(performance.now() - started).toBeGreaterThanOrEqual(19_500)
+    expect(performance.now() - started).toBeLessThan(25_000)
+    expect(await o.store.sync.listQueuedMessages(sessionId)).toEqual([])
+    expect(await o.store.messages.getMessage(input.mutationId)).toBeNull()
+    for (const ref of refs)
+      expect(await o.store.pendingUploads.get(ref.id)).toMatchObject({ move: 'claiming' })
+    const worker = uploadWorkers[uploadWorkers.length - 1]
+    if (!worker) throw new Error('upload worker fixture is missing')
+    worker.start()
+    await vi.waitFor(async () => {
+      for (const ref of refs)
+        expect((await o.store.pendingUploads.get(ref.id))?.move).toBeUndefined()
+    })
+    expect(await o.call.sessions.sendText(input)).toMatchObject({ ok: true })
+    expect(await o.call.sessions.sendText(input)).toMatchObject({ ok: true })
+    expect(await o.store.messages.getMessage(input.mutationId)).toMatchObject({
+      body: input.text,
+      attachments: refs,
+      deliveryStatus: 'stored',
+    })
+    expect((await o.reg.issues.reports.get(issue.id))?.panel?.artifacts).toHaveLength(3)
+  }, 35_000)
 
   it('a session with no issue has nowhere to keep a file, so the send is refused', async () => {
     const o = await makeOracle()
@@ -574,44 +583,6 @@ describe('held chat uploads (POD-2148)', () => {
       },
     )
     expect(await o.store.sync.listQueuedMessages(sessionId)).toEqual([])
-  })
-
-  it('a headless session stages at upload, so its path can ride the text', async () => {
-    const staged = {
-      id: 'staged-1',
-      path: '/home/u/.podium/uploads/s-1/staged-1.png',
-      filename: 'shot.png',
-      mediaType: 'image/png',
-      kind: 'image' as const,
-    }
-    const holdUpload = vi.fn()
-    const ctx = new SessionCommandCtx(
-      {
-        sessions: () =>
-          ({ sessionById: async () => ({ sessionId: 's-1', headless: true }) }) as never,
-        access: {
-          sessionById: async () => ({ sessionId: 's-1', headless: true }),
-          ownerOf: async () => firstAdminMemberId(),
-          issues: { has: () => false, ancestorIds: () => [], issueForCwd: async () => null },
-        },
-        stageAttachment: async () => staged,
-        holdUpload,
-        claimUpload: async () => {},
-        isAgentDriven: async () => true,
-        rpc: () => ({}) as never,
-      } as unknown as SessionCommandDeps,
-      human(firstAdminMemberId()),
-    )
-
-    expect(
-      await SESSION_COMMAND_HANDLERS.uploadImage(ctx, {
-        sessionId: asSessionId('s-1'),
-        filename: 'shot.png',
-        mimeType: 'image/png',
-        dataBase64: png,
-      }),
-    ).toEqual({ path: staged.path, attachment: staged })
-    expect(holdUpload).not.toHaveBeenCalled()
   })
 })
 
@@ -645,7 +616,7 @@ describe('draft launch compensation', () => {
         entry: 'mock.png',
       }),
     ])
-    expect(await o.reg.modules.sessions.readSessionIssueId(created.sessionId)).toBe(draft?.id)
+    expect(await rowIssueId(o.reg, created.sessionId)).toBe(draft?.id)
     expect(
       (await o.reg.issues.crud.panelArtifactRead(draft?.id ?? '', { index: 1 })).dataBase64,
     ).toBe('UE5H')
@@ -674,7 +645,7 @@ describe('draft launch compensation', () => {
     expect((await o.reg.issues.reports.list('/p')).filter((candidate) => candidate.draft)).toEqual(
       [],
     )
-    expect(await o.reg.modules.sessions.readSessionIssueId(created.sessionId)).toBe(issue.id)
+    expect(await rowIssueId(o.reg, created.sessionId)).toBe(issue.id)
   })
 
   it('gives an agent started with no task its own draft, on create and on a fresh resume', async () => {
@@ -692,9 +663,7 @@ describe('draft launch compensation', () => {
     const drafts = (await o.reg.issues.reports.list('/p')).filter((issue) => issue.draft)
     expect(drafts).toHaveLength(2)
     for (const { sessionId } of [created, resumed])
-      expect(drafts.map((issue) => issue.id)).toContain(
-        await o.reg.modules.sessions.readSessionIssueId(sessionId),
-      )
+      expect(drafts.map((issue) => issue.id)).toContain(await rowIssueId(o.reg, sessionId))
   })
 
   it('joins a shared task worktree for either member while each session keeps its starter', async () => {
@@ -729,13 +698,13 @@ describe('draft launch compensation', () => {
       { agentKind: 'codex', cwd: '/p/.worktrees/a' },
     )
 
-    const colleagueTask = await o.reg.modules.sessions.readSessionIssueId(colleague.sessionId)
+    const colleagueTask = await rowIssueId(o.reg, colleague.sessionId)
     expect(colleagueTask).toBe(task.id)
-    expect(await o.reg.modules.sessions.readSessionIssueId(owner.sessionId)).toBe(task.id)
-    expect(await o.reg.modules.sessions.sessionOwner(colleague.sessionId)).toEqual({
+    expect(await rowIssueId(o.reg, owner.sessionId)).toBe(task.id)
+    expect(await o.reg.live.sessions.sessionOwner(colleague.sessionId)).toEqual({
       owner: COLLEAGUE,
     })
-    expect(await o.reg.modules.sessions.sessionOwner(owner.sessionId)).toEqual({
+    expect(await o.reg.live.sessions.sessionOwner(owner.sessionId)).toEqual({
       owner: firstAdminMemberId(),
     })
     expect((await o.reg.issues.reports.list('/p')).filter((issue) => issue.draft)).toEqual([])
@@ -795,9 +764,9 @@ describe('draft launch compensation', () => {
       },
     )
 
-    const joined = await o.reg.modules.sessions.readSessionIssueId(resumed.sessionId)
+    const joined = await rowIssueId(o.reg, resumed.sessionId)
     expect(joined).toBe(task.id)
-    expect(await o.reg.modules.sessions.sessionOwner(resumed.sessionId)).toEqual({
+    expect(await o.reg.live.sessions.sessionOwner(resumed.sessionId)).toEqual({
       owner: COLLEAGUE,
     })
     expect((await o.reg.issues.reports.list('/p')).filter((issue) => issue.draft)).toEqual([])
@@ -815,7 +784,7 @@ describe('draft launch compensation', () => {
       worktreePath: '/p/.worktrees/a',
     })
 
-    const { sessionId } = await o.reg.modules.sessions.resumeSession(
+    const { sessionId } = await o.reg.live.sessions.resumeSession(
       {
         agentKind: 'codex',
         cwd: '/p/.worktrees/a',
@@ -823,13 +792,8 @@ describe('draft launch compensation', () => {
         conversationId: 'thread-ownerless',
       },
       {
-        ensureWorktree: async (...args) => await o.reg.issues.gitWorkflow.ensureWorktree(...args),
         resumeWorktreePlan: async (...args) =>
           await o.reg.issues.gitWorkflow.resumeWorktreePlan(...args),
-        settleResumeWorktree: async (...args) =>
-          await o.reg.issues.gitWorkflow.settleResumeWorktree(...args),
-        freeWorktreeKeepBranch: async (...args) =>
-          await o.reg.issues.gitWorkflow.freeWorktreeKeepBranch(...args),
         rehome: async (issueId, where) =>
           await o.reg.issues.gitWorkflow.rehome(
             o.reg.issues.reports.store.serverWriter,
@@ -839,7 +803,7 @@ describe('draft launch compensation', () => {
       },
     )
 
-    expect(await o.reg.modules.sessions.readSessionIssueId(sessionId)).toBeNull()
+    expect(await rowIssueId(o.reg, sessionId)).toBeNull()
     expect((await o.reg.issues.reports.list('/p')).filter((issue) => issue.draft)).toEqual([])
   })
 
@@ -866,7 +830,7 @@ describe('draft launch compensation', () => {
   it('purges only the placeholder created for a session spawn that throws', async () => {
     const o = await makeOracle()
     await provisionHost(o)
-    vi.spyOn(o.reg.modules.sessions, 'createSession').mockImplementationOnce(() => {
+    vi.spyOn(o.reg.live.sessions, 'createSession').mockImplementationOnce(() => {
       throw new Error('spawn failed')
     })
 
@@ -879,14 +843,14 @@ describe('draft launch compensation', () => {
     ).rejects.toThrow('spawn failed')
 
     expect((await o.reg.issues.reports.list('/p')).filter((issue) => issue.draft)).toEqual([])
-    expect(await o.reg.modules.sessions.listSessions(undefined, 'rpc')).toEqual([])
+    expect(await o.reg.live.sessions.listSessions(undefined, 'rpc')).toEqual([])
   })
 
   it('refuses compensation once the session has been registered against the draft', async () => {
     const o = await makeOracle()
     await provisionHost(o)
-    const createSession = o.reg.modules.sessions.createSession.bind(o.reg.modules.sessions)
-    vi.spyOn(o.reg.modules.sessions, 'createSession').mockImplementationOnce(async (input) => {
+    const createSession = o.reg.live.sessions.createSession.bind(o.reg.live.sessions)
+    vi.spyOn(o.reg.live.sessions, 'createSession').mockImplementationOnce(async (input) => {
       await createSession(input)
       throw new Error('late spawn failure')
     })
@@ -901,7 +865,7 @@ describe('draft launch compensation', () => {
 
     const draft = (await o.reg.issues.reports.list('/p')).find((issue) => issue.draft)
     expect(draft).toBeDefined()
-    expect(await o.reg.modules.sessions.listSessions(undefined, 'rpc')).toContainEqual(
+    expect(await o.reg.live.sessions.listSessions(undefined, 'rpc')).toContainEqual(
       expect.objectContaining({ issueId: draft?.id }),
     )
   })
@@ -990,7 +954,7 @@ async function provisionHost(o: Oracle): Promise<void> {
       assignment: { server: true, agentExecution: true },
     })
   }
-  if ((await o.reg.modules.machines.serviceAssignment(host)).agentExecution !== true) {
+  if ((await o.reg.live.machines.serviceAssignment(host)).agentExecution !== true) {
     await o.store.machines.setServiceAssignment(host, { server: true, agentExecution: true })
   }
   if ((await o.store.machines.custodian(host)) === null) {
@@ -1055,7 +1019,7 @@ describe('the machine `use` gate, on every command that starts or feeds work', (
       ),
     ).toBe("you do not have access to run agents on machine 'The Box'")
     // Nothing was spawned, and nothing was persisted.
-    expect(await o.reg.modules.sessions.listSessions(undefined, 'rpc')).toEqual([])
+    expect(await o.reg.live.sessions.listSessions(undefined, 'rpc')).toEqual([])
   })
 
   it.each([
@@ -1104,29 +1068,10 @@ describe('the machine `use` gate, on every command that starts or feeds work', (
     const o = await makeOracle()
     await provisionHost(o)
     const host = o.store.hostMachine!.id
-    // The kill below retires the process through the daemon (POD-4302): answer
-    // the lifecycle RPC the way a real daemon does, or retirement is never
-    // confirmed and the kill fails after the tombstone committed. makeOracle's
-    // own send arm is replicated, not dropped — the create above it still
-    // observes every frame and still gets its repo-op answers.
+    // makeOracle's own send arm is replicated, not dropped: the create below still
+    // observes every frame.
     await attachCommandDaemon(o.reg, host, (msg) => {
       o.daemon.push(msg)
-      if (msg.type === 'repoOpRequest') {
-        o.reg.gateway.routeDaemonFrame(host, {
-          type: 'repoOpResult',
-          requestId: msg.requestId,
-          ok: true,
-          output: '',
-        })
-      }
-      if (msg.type === 'runtimeLifecycleRequest') {
-        o.reg.gateway.routeDaemonFrame(host, {
-          type: 'runtimeLifecycleResult',
-          requestId: msg.requestId,
-          sessionId: msg.sessionId,
-          result: { ok: true, retirement: 'confirmed' },
-        })
-      }
     })
     const { sessionId } = await o.call.sessions.create({ agentKind: 'shell', cwd: '/p' })
     await runStarted(o.reg, sessionId)
@@ -1142,9 +1087,7 @@ describe('the machine `use` gate, on every command that starts or feeds work', (
     // reached the daemon. The owner's kill goes through.
     const before = o.daemon.length
     expect(await dispatchSessionCommand(asColleague, 'kill', { sessionId })).toBeUndefined()
-    expect(
-      o.daemon.slice(before).some((m) => m.type === 'kill' || m.type === 'runtimeLifecycleRequest'),
-    ).toBe(false)
+    expect(o.daemon.slice(before).some((m) => m.type === 'kill')).toBe(false)
     expect(await dispatchSessionCommand(asOwner, 'kill', { sessionId })).toBeUndefined()
   })
 })
@@ -1176,11 +1119,7 @@ describe('the spawn surface never OFFERS a machine the principal cannot use', ()
       ]),
     )
 
-    const offered = await machinesForPrincipal(
-      o.reg.modules,
-      human(firstAdminMemberId()),
-      ownership,
-    )
+    const offered = await machinesForPrincipal(o.reg.live, human(firstAdminMemberId()), ownership)
 
     // `theirs` is absent, not denied: for this principal it does not exist.
     expect(offered.map((m) => m.id).sort()).toEqual(['mine', 'shared'])
@@ -1377,7 +1316,7 @@ describe('invisible fails exactly like nonexistent', () => {
     )
     // And the hidden session is still alive: the refusal refused, it did not act.
     expect(
-      (await o.reg.modules.sessions.listSessions(undefined, 'rpc')).map((s) => s.sessionId),
+      (await o.reg.live.sessions.listSessions(undefined, 'rpc')).map((s) => s.sessionId),
     ).toEqual([sessionId])
   })
 
@@ -1409,10 +1348,8 @@ describe('chat interrupt ordering', () => {
     const { sessionId } = await o.call.sessions.create({ agentKind: 'shell', cwd: '/p' })
     await runStarted(o.reg, sessionId)
     const ctx = await ctxFor(o, human(firstAdminMemberId()))
-    vi.spyOn(o.reg.modules.sessions, 'interruptTurn').mockResolvedValue({
-      ok: false,
-      reason: 'no active turn',
-    })
+    // The hand-built context composes no effect records: the stop itself is refused, and the
+    // reserved send still completes it.
 
     expect(
       await dispatchSessionCommand(ctx, 'interrupt', {
@@ -1505,7 +1442,7 @@ describe('attribution and ownership come from the principal', () => {
         need: { kind: 'question', summary: 'Pick' },
       },
     })
-    const { row: question } = await o.reg.modules.interactions.ask({
+    const { row: question } = (await o.reg.services.interactions.ask({
       interaction: {
         sessionId: asSessionId(sessionId),
         kind: 'question',
@@ -1523,7 +1460,7 @@ describe('attribution and ownership come from the principal', () => {
         source: 'protocol',
         answerable: 'keystroke-emulated',
       },
-    })
+    }))!
 
     const answered = await dispatchSessionCommand(ctx, 'answerAskUserQuestion', {
       sessionId,
@@ -1541,7 +1478,7 @@ describe('attribution and ownership come from the principal', () => {
     // authoritative id; the reopened row is the other half of that proof.
     expect(answered).toMatchObject({ ok: false, reason: 'delivery-failed' })
     expect(
-      (await o.reg.modules.interactions.listOpen(asSessionId(sessionId))).find(
+      (await o.reg.services.interactions.listOpen(asSessionId(sessionId))).find(
         (row) => row.id === question.id,
       ),
     ).toMatchObject({ status: 'asked' })
@@ -1587,7 +1524,7 @@ describe('attribution and ownership come from the principal', () => {
       // parent's id, exactly as 'session:agent-1' named the fictional one.
       spawnedBy: `session:${parent.sessionId}`,
     })
-    expect(await o.reg.modules.sessions.sessionOwner(created.sessionId)).toEqual({
+    expect(await o.reg.live.sessions.sessionOwner(created.sessionId)).toEqual({
       owner: COLLEAGUE,
     })
   })
@@ -1624,14 +1561,21 @@ describe('session id prefix (POD-4536)', () => {
     }
     return new SessionCommandCtx(
       {
-        sessions: () => ({ sessionById: rowFor }) as never,
-        stageAttachment: async () => {
+        sessionRow: async (id) => (await rowFor(id)) as never,
+        continueSession: async () => {
           throw new Error('unused')
         },
+        explicitWakeSelection: async () => {
+          throw new Error('unused')
+        },
+        wakeTarget: async () => undefined,
         holdUpload: async () => {
           throw new Error('unused')
         },
-        claimUpload: async () => {
+        claimUploads: async () => {
+          throw new Error('unused')
+        },
+        uploadsAtRest: async () => {
           throw new Error('unused')
         },
         isAgentDriven: async () => false,
@@ -1640,10 +1584,16 @@ describe('session id prefix (POD-4536)', () => {
         attachDraftArtifacts: async () => {},
         discardUnlaunchedDraft: async () => false,
         access,
-        rpc: () => ({}) as never,
+        placeShellImage: async () => {
+          throw new Error('shell upload not expected')
+        },
         ownership: { rowFor: () => undefined, delegatedMachines: () => undefined },
         mutations: {
           once: async (_id: never, _proc: never, fn: () => unknown) => await fn(),
+          applyUnfenced: async (_id: never, _proc: never, fn: () => unknown) => ({
+            outcome: 'applied',
+            value: await fn(),
+          }),
         } as never,
       },
       principal,

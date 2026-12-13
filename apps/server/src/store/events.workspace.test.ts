@@ -323,7 +323,7 @@ describe('the effects repository reads and writes only its own workspace', () =>
       expect(await fx.claim(scope, O(3), NOW_MS)).toBeUndefined()
       expect(await fx.settle(scope, O(4), 'succeeded', {}, NOW_MS)).toBeUndefined()
       expect(await fx.setStage(scope, O(4), 'stage', NOW_MS)).toBeUndefined()
-      expect(await fx.decide(scope, O(2), 'approve', 1, NOW_MS)).toBeUndefined()
+      expect(await fx.decide(scope, O(2), 'approve', 1, NOW_MS, null)).toBeUndefined()
       expect(await fx.requestCancel(scope, O(4), NOW_MS)).toBeUndefined()
       expect(await fx.tombstone(scope, O(5), NOW_MS)).toBeUndefined()
       // The sweeps, which no id narrows, take this workspace's rows only: the shared ids'
@@ -497,7 +497,8 @@ describe('the interactions repository reads and writes only its own workspace', 
       expect(ids([(await ix.openByFingerprint(sid(1), 'fp-1'))!], tag)).toEqual([ixn(1)])
       expect(ids(await ix.listOpen(), tag)).toEqual([ixn(1)])
       expect(ids(await ix.listOpen(sid(1)), tag)).toEqual([ixn(1)])
-      expect(ids(await ix.openOfIds([ixn(1), ixn(9)]), tag)).toEqual([ixn(1)])
+      expect(ids(await ix.listOnFeed(), tag)).toEqual([ixn(1)])
+      expect(ids(await ix.onFeedOfIds([ixn(1), ixn(9)]), tag)).toEqual([ixn(1)])
       expect([...(await ix.openCountsOf([sid(1), sid(2)])).entries()]).toEqual([[sid(1), 1]])
       expect(ids(await ix.listForSession(sid(1)), tag)).toEqual([1, 2, 3].map((n) => ixn(n)))
     }

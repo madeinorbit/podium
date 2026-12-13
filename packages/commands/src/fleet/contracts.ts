@@ -166,10 +166,10 @@ export interface FleetCommandContract<In extends z.ZodTypeAny = z.ZodTypeAny, Ou
  *  shipped procedures resolve it (`machines.defaultMachine()`). */
 const machineSelector = MachineIdField.optional()
 
-export const machineApplyUpdateInput = z.object({ id: z.string() })
+export const machineApplyUpdateInput = z.object({ id: z.string().max(4096) })
 export const machineUnshareInput = z.object({
-  id: z.string(),
-  grantee: z.string().min(1),
+  id: z.string().max(4096),
+  grantee: z.string().min(1).max(4096),
   verb: z.enum(['see', 'use', 'manage']),
 })
 
@@ -180,10 +180,13 @@ export const machineShareInput = machineUnshareInput.extend({
   acknowledgeSharedMachine: z.boolean().optional(),
 })
 
-export const machineRevokeInput = z.object({ id: z.string() })
-export const machineUninstallInput = z.object({ id: z.string(), force: z.boolean().optional() })
+export const machineRevokeInput = z.object({ id: z.string().max(4096) })
+export const machineUninstallInput = z.object({
+  id: z.string().max(4096),
+  force: z.boolean().optional(),
+})
 export const machineMoveServerInput = z.object({
-  targetMachineId: z.string().min(1).pipe(MachineIdField),
+  targetMachineId: z.string().min(1).max(4096).pipe(MachineIdField),
   publicUrl: z.string().min(1).max(2048),
   bindHost: z.enum(['127.0.0.1', '0.0.0.0']),
   port: z.number().int().min(1).max(65535).optional(),
@@ -194,7 +197,7 @@ export const machineMoveServerInput = z.object({
  *  appears here — that identity comes from the authenticated transport (ADR 3
  *  D7), so a frame claiming to act for the owner is inert. */
 export const machineTransferOwnershipInput = z.object({
-  id: z.string(),
+  id: z.string().max(4096),
   newOwnerUserId: UserIdField,
 })
 
@@ -204,7 +207,7 @@ export const machineTransferOwnershipInput = z.object({
  *  from the authenticated transport (ADR 3 D7); an `adoptedBy` field would be a
  *  second answer to that question and is deliberately absent. */
 export const machineAdoptInput = z.object({
-  id: z.string(),
+  id: z.string().max(4096),
   newOwnerUserId: UserIdField.optional(),
 })
 
@@ -217,9 +220,9 @@ export const machinePairingCodeInput = z
   .object({
     copyAgentCredentials: z.boolean().optional(),
     podiumManaged: z.boolean().optional(),
-    replaceMachineId: z.string().optional(),
+    replaceMachineId: z.string().max(4096).optional(),
     clientRegistration: z
-      .object({ machineId: MachineIdField, publicKey: z.string().optional() })
+      .object({ machineId: MachineIdField, publicKey: z.string().max(4096).optional() })
       .optional(),
   })
   .refine(
@@ -229,29 +232,29 @@ export const machinePairingCodeInput = z
   .optional()
 
 export const repoAddInput = z.object({
-  path: z.string(),
+  path: z.string().max(4096),
   machineId: machineSelector,
   /** Optional nice-id prefix override (#474); derived from the repo name when absent. */
-  prefix: z.string().optional(),
+  prefix: z.string().max(4096).optional(),
 })
 
 export const repoAddManyInput = z.object({
-  paths: z.array(z.string()),
+  paths: z.array(z.string().max(4096)).max(4096),
   machineId: machineSelector,
 })
 
-export const repoRemoveInput = z.object({ path: z.string(), machineId: machineSelector })
+export const repoRemoveInput = z.object({ path: z.string().max(4096), machineId: machineSelector })
 
 export const repoSetPrefixInput = z.object({
-  path: z.string(),
-  prefix: z.string(),
+  path: z.string().max(4096),
+  prefix: z.string().max(4096),
   machineId: machineSelector,
 })
 
 /** `branch: null` clears the repo's base branch back to the instance default. */
 export const repoSetDefaultParentBranchInput = z.object({
-  path: z.string(),
-  branch: z.string().nullable(),
+  path: z.string().max(4096),
+  branch: z.string().max(4096).nullable(),
   machineId: machineSelector,
 })
 
@@ -266,7 +269,7 @@ const folderSegment = z.string().min(1).max(255)
 
 export const repoCreateFolderInput = z.object({
   machineId: MachineIdField,
-  parentPath: z.string().min(1),
+  parentPath: z.string().min(1).max(4096),
   name: folderSegment,
 })
 
@@ -274,7 +277,7 @@ export const repoCreateRepoInput = repoCreateFolderInput
 
 export const repoRenameFolderInput = z.object({
   machineId: MachineIdField,
-  parentPath: z.string().min(1),
+  parentPath: z.string().min(1).max(4096),
   /** The folder's current name inside `parentPath`. */
   currentName: folderSegment,
   name: folderSegment,
@@ -282,8 +285,11 @@ export const repoRenameFolderInput = z.object({
 
 export const repoCloneGithubInput = z.object({
   machineId: MachineIdField,
-  repository: z.string().regex(/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/u),
-  destination: z.string().min(1),
+  repository: z
+    .string()
+    .max(4096)
+    .regex(/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/u),
+  destination: z.string().min(1).max(4096),
 })
 
 /** The shipped `discovery.refreshRepos` takes no input at all. `z.void()` is how
@@ -292,7 +298,7 @@ export const repoCloneGithubInput = z.object({
 export const discoveryRefreshReposInput = z.void()
 
 export const discoveryScanFolderInput = z.object({
-  path: z.string(),
+  path: z.string().max(4096),
   maxDepth: z.number().int().positive().optional(),
   machineId: machineSelector,
 })
@@ -302,7 +308,7 @@ export const discoveryScanMachineInput = z.object({
   deep: z.boolean().optional(),
   /** The folder the user is browsing — scanned as an extra root ("scan here",
    *  POD-855) alongside the always-on known-repo tiers. */
-  atPath: z.string().optional(),
+  atPath: z.string().max(4096).optional(),
 })
 
 // ---------------------------------------------------------------------------
@@ -469,7 +475,7 @@ const MACHINE_ROW_EDIT = {
 const machineSetAssignmentInput = z.object({
   id: MachineIdField,
   assignment: MachineServiceAssignment,
-  requestId: z.string().min(1),
+  requestId: z.string().min(1).max(4096),
 })
 export const machineSetAssignmentContract = {
   ...MACHINE_ROW_EDIT,
@@ -635,7 +641,7 @@ export const machineTransferOwnershipContract = {
   cli: { summary: 'Transfer machine ownership to another user' },
   conflict: 'cmd',
   conflictRule:
-    'One machine transition and database transaction order custody, grant removal and audit together',
+    'One write transaction reads the machine under the workspace write lock and orders custody, grant removal and audit together',
 } as const satisfies FleetCommandContract<typeof machineTransferOwnershipInput>
 
 /** Adopt an explicitly unowned machine. Existing custody changes through transfer. */
@@ -703,7 +709,7 @@ export const machineSupersedeContract = {
   },
   cli: { summary: 'Supersede an old machine identity with an explicitly named replacement' },
   conflictRule:
-    'Serialize both machine transitions; retire the old credential, cancel grants and append the audit in one database transaction',
+    'One write transaction reads both machines under the workspace write lock, retires the old credential, cancels grants and appends the audit',
 } as const satisfies FleetCommandContract<typeof machineSupersedeInput>
 
 /**
@@ -747,9 +753,11 @@ export const machineRevokeContract = {
 
 /**
  * Uninstall Podium from a machine, then remove it (managed installs §12 item
- * 14): the machine menu's "Uninstall Podium". The machine's daemon undoes
- * Podium's edits in the person's harness folders and removes Podium's services
- * and files; the server then revokes the machine as `machines.revoke` does.
+ * 14): the machine menu's "Uninstall Podium", an adapter over the machine
+ * command `machine.uninstall` (POD-8116). The machine's daemon undoes Podium's
+ * edits in the person's harness folders and removes Podium's services and
+ * files; once it has reported, the background worker revokes the machine as
+ * `machines.revoke` does.
  */
 export const machineUninstallContract = {
   name: 'machines.uninstall',
@@ -779,13 +787,13 @@ export const machineUninstallContract = {
     callerSuppliedTargetId: true,
     invisibleFailsAs: 'nonexistent',
     distinguishesUnauthorizedFromUnreachable: true,
-    note: 'An invisible machine and an unknown id share one refusal. Inside the caller’s visible set, an offline or too-old daemon and the server’s own machine are refused by name.',
+    note: 'An invisible machine and an unknown id share one refusal. Inside the caller’s visible set, the server’s own machine is refused by name (`hosts-server`); an offline machine is waited for.',
   },
   serverRole: 'hub',
   cli: { summary: 'Uninstall Podium from a machine and remove it' },
   conflict: 'cmd',
   conflictRule:
-    'One effect record per request; the machine is revoked only after its daemon answered, and a second request for a revoked machine is refused as not found',
+    'One machine command and its record per request; the machine is revoked by a background job only after its daemon reported success, and a second request for a revoked machine is refused as not found',
 } as const satisfies FleetCommandContract<typeof machineUninstallInput>
 
 /** Move the server authority and portable state to an already-paired machine. */
@@ -1374,15 +1382,6 @@ export const discoveryScanMachineContract = {
 // The table
 // ---------------------------------------------------------------------------
 
-/**
- * THE TWELVE, keyed by their dotted wire name.
- *
- * `discovery.scan` is NOT here and its absence is deliberate: despite the name it
- * scans CONVERSATIONS (`rpc.scan()` returns `{ conversations, diagnostics }`),
- * not repos, so it belongs to the session-discovery family rather than to fleet.
- * Migrating it here would have been a scope grab justified by a shared router
- * name. It is named in POD-384's report as deliberately not done.
- */
 export const FLEET_CONTRACTS = {
   'machines.setAssignment': machineSetAssignmentContract,
   'machines.share': machineShareContract,

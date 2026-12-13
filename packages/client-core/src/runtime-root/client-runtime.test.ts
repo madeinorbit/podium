@@ -633,18 +633,17 @@ describe('replicated layout routing', () => {
 })
 
 describe('the LiveStore lifetime (POD-5798)', () => {
-  it('holds account.quota while started, and sign-out disposes the store and every subscription', async () => {
+  it('holds machine conditions while started, and sign-out disposes every subscription', async () => {
     const { engine, hub } = makeEngine()
     engine.start()
     await settle()
-    expect([...hub.topicHolds.keys()]).toEqual(['account.quota:operator'])
+    expect([...hub.topicHolds.keys()]).toEqual([])
     // The live feed follows the machine records (POD-6644).
     engine.replica.applySnapshot('machines', [
       { id: 'm1', name: 'm1', loggedOutHarnesses: [] },
       { id: 'm2', name: 'm2', loggedOutHarnesses: [] },
     ] as never)
     expect([...hub.topicHolds.keys()].sort()).toEqual([
-      'account.quota:operator',
       'machine.condition:m1',
       'machine.condition:m2',
     ])
@@ -897,6 +896,44 @@ describe('artifact file tabs (#441)', () => {
     engine.stop()
   })
 
+  it('file reads use the stored session machine and the sole checkout machine', async () => {
+    const api = makeApi()
+    const ask = vi.fn(async () => ({
+      ok: true,
+      answer: { ok: true, path: '/repo/a', content: 'read' },
+    }))
+    api.machineQueries = { ask: { query: ask } }
+    const { engine } = makeEngine({ api, networkEnabled: false })
+    engine.start()
+    engine.replica.applySnapshot('sessions', [
+      { ...session('s-file', '/repo'), machineId: 'm-session' },
+    ] as never)
+    // Let this source replacement reach the existing checkout-ingest listener first.
+    await settle()
+    const reads = vi.spyOn(engine.replica, 'rows')
+    await engine.commands.files.read(
+      { kind: 'session', sessionId: asSessionId('s-file') },
+      '/repo/a',
+    )
+    await engine.commands.files.read({ kind: 'worktree', root: KNOWN_REPO.path }, 'a')
+    expect(ask.mock.calls).toEqual([
+      [
+        {
+          machineId: 'm-session',
+          kind: 'file.read',
+          request: { sessionId: 's-file', path: '/repo/a' },
+        },
+        undefined,
+      ],
+      [
+        { machineId: 'm-known', kind: 'file.read', request: { root: KNOWN_REPO.path, path: 'a' } },
+        undefined,
+      ],
+    ])
+    expect(reads.mock.calls.filter(([kind]) => kind === 'checkouts')).toEqual([])
+    engine.dispose()
+  })
+
   it('readFileScoped routes artifact scope to the artifact input; writes are rejected', async () => {
     const api = makeApi()
     const reads: unknown[] = []
@@ -908,7 +945,6 @@ describe('artifact file tabs (#441)', () => {
         }),
       },
       write: { mutate: vi.fn(async () => ({ ok: true })) },
-      list: { query: vi.fn(async () => ({})) },
     }
     const { engine } = makeEngine({ api })
     engine.start()

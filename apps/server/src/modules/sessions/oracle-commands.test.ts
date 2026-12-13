@@ -18,21 +18,27 @@ import { CLIENT_WIRE_VERSION, type ServerMessage } from '@podium/protocol'
 import type { ControlMessage } from '@podium/protocol/daemon'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { SessionStore } from '../../store'
-import { attachCommandDaemon, confirmingRetirement } from '../../test-support/host-daemon'
+import { attachCommandDaemon } from '../../test-support/host-daemon'
 import { reportToServer } from '../../test-support/machine-reports'
 import { openParkCommands } from '../../test-support/park-commands'
+import {
+  type DeliveredSend,
+  deliverCommandsSent,
+  deliveredSends,
+  endDeliver,
+} from '../../test-support/session-deliver'
 import {
   nextRunCommand,
   runCommandsSent,
   runEnded,
   runStarted,
 } from '../../test-support/session-run'
+import { answerCommandDetail, answerCommandId } from '../interactions/answer-command'
+import { getMachineCommand } from '../machine-commands'
 import {
   disposeOracles,
   MUST_NOT_CHANGE,
   makeOracle,
-  PASTE_END,
-  PASTE_START,
   ptyFrames,
   waitFor,
   willChange,
@@ -53,9 +59,7 @@ const inputs = (daemon: ControlMessage[]) =>
  * stop sends none: it is one stored `session.park` machine command ({@link parksOf}).
  */
 const retirements = (daemon: ControlMessage[], sessionId: SessionId) =>
-  daemon.filter(
-    (m) => (m.type === 'runtimeLifecycleRequest' || m.type === 'kill') && m.sessionId === sessionId,
-  )
+  daemon.filter((m) => m.type === 'kill' && m.sessionId === sessionId)
 
 /** The session's park commands that have not ended (POD-7756). */
 const parksOf = (o: { store: SessionStore }, sessionId: SessionId) =>
@@ -65,23 +69,14 @@ const parksOf = (o: { store: SessionStore }, sessionId: SessionId) =>
  * THE AGENT'S CONTRACT FRAMES, AS THE DAEMON SEES THEM (358ad0ffb / 81460a99b,
  * POD-4427 / POD-4279; the helpers mirror relay.test.ts, ceb56a21f).
  *
- * A queued send leaves as ONE `runtimeDurableSendRequest` keyed by the queue
- * row (`rowId` = `turnId`, 99ef2c33b); a when-ready send (continue) as a
- * `runtimeSendRequest`; a stop as a `session.interrupt` machine command (POD-7675); an answer as a
- * `runtimeAnswerRequest`. Custody is the `runtimeSendResult`; only the
- * driver's `delivery` runtime event settles a durable row (4bd403fed).
+ * A queued send leaves as ONE `session.deliver` machine command keyed by the queue row
+ * (POD-8062; the row id is the turn id, 99ef2c33b), its text a command file the daemon reads; a
+ * stop as a `session.interrupt` machine command (POD-7675); an answer as a
+ * `session.answer` machine command (POD-8064). Custody is the delivery's end; only the driver's `delivery` runtime
+ * event settles a durable row (4bd403fed).
  */
-type DurableSendRequest = Extract<ControlMessage, { type: 'runtimeDurableSendRequest' }>
-const durableSends = (daemon: ControlMessage[], sessionId: SessionId): DurableSendRequest[] =>
-  daemon.filter(
-    (m): m is DurableSendRequest =>
-      m.type === 'runtimeDurableSendRequest' && m.sessionId === sessionId,
-  )
-const runtimeSends = (daemon: ControlMessage[], sessionId: SessionId) =>
-  daemon.filter(
-    (m): m is Extract<ControlMessage, { type: 'runtimeSendRequest' }> =>
-      m.type === 'runtimeSendRequest' && m.sessionId === sessionId,
-  )
+const durableSends = (daemon: ControlMessage[], sessionId: SessionId) =>
+  deliverCommandsSent(daemon, sessionId)
 const interruptRequests = (daemon: ControlMessage[], sessionId: SessionId) =>
   daemon.filter(
     (m): m is Extract<ControlMessage, { type: 'machineCommand' }> =>
@@ -89,23 +84,34 @@ const interruptRequests = (daemon: ControlMessage[], sessionId: SessionId) =>
       m.kind === 'session.interrupt' &&
       (m.body as { sessionId?: string }).sessionId === sessionId,
   )
-type AnswerRequest = Extract<ControlMessage, { type: 'runtimeAnswerRequest' }>
+type AnswerCommand = Extract<ControlMessage, { type: 'machineCommand' }>
+/** The body of a `session.answer` command: what the driver is asked to apply. */
+type AnswerRequest = {
+  sessionId: string
+  interactionId: string
+  principal: { kind: string; ref: string }
+  answer: Record<string, unknown>
+}
+const answerCommands = (daemon: ControlMessage[]): AnswerCommand[] =>
+  daemon.filter(
+    (m): m is AnswerCommand => m.type === 'machineCommand' && m.kind === 'session.answer',
+  )
 const answerRequests = (daemon: ControlMessage[]): AnswerRequest[] =>
-  daemon.filter((m): m is AnswerRequest => m.type === 'runtimeAnswerRequest')
+  answerCommands(daemon).map((m) => m.body as AnswerRequest)
 
 type Oracle = Awaited<ReturnType<typeof makeOracle>>
 
-/** The durable sends once `count` of them have been handed on (a predicate wait). */
+/** The deliveries once `count` of them have been handed over (a predicate wait), with text. */
 async function durableSendsOnceHandedOn(
   o: Oracle,
   sessionId: SessionId,
   count: number,
-): Promise<DurableSendRequest[]> {
+): Promise<DeliveredSend[]> {
   await waitFor(
     () => durableSends(o.daemon, sessionId).length >= count,
-    `${count} durable send(s) to be handed on`,
+    `${count} delivery command(s) to be handed over`,
   )
-  return durableSends(o.daemon, sessionId)
+  return await deliveredSends(o.reg, o.reg.sessionStore.hostMachine!.id, o.daemon, sessionId)
 }
 
 async function nextInterruptRequest(o: Oracle, sessionId: SessionId) {
@@ -114,19 +120,10 @@ async function nextInterruptRequest(o: Oracle, sessionId: SessionId) {
   return interruptRequests(o.daemon, sessionId).at(-1)!
 }
 
-/** The daemon takes custody of a durable row, as a real one does. Not delivery. */
-const grantCustody = (o: Oracle, send: DurableSendRequest): Promise<void> =>
-  o.reg.gateway.routeDaemonFrame(o.reg.sessionStore.hostMachine!.id, {
-    type: 'runtimeSendResult',
-    requestId: send.requestId,
-    sessionId: send.sessionId,
-    receipt: {
-      outcome: 'queued',
-      position: 1,
-      deliveredAs: 'queue',
-      at: '2026-01-01T00:00:00.000Z',
-    },
-  })
+/** The daemon's delivery queue takes a row, as a real one does: the delivery succeeds. Not
+ *  delivery to the agent. */
+const grantCustody = (o: Oracle, send: DeliveredSend): Promise<void> =>
+  endDeliver(o.reg, o.reg.sessionStore.hostMachine!.id, send.command)
 
 /** The driver's `delivered` outcome for one durable row, on the runtime stream. */
 const deliveryEvent = (daemon: ControlMessage[], sessionId: SessionId, rowId: string, seq = 1) => {
@@ -198,28 +195,32 @@ async function openAsk(
   }[],
 ): Promise<string> {
   const id = `ask:${sessionId}:${questions.length}`
-  await o.reg.modules.interactions.onInteractionResolved({
-    sessionId,
-    ev: {
-      ev: 'asked',
-      interaction: {
-        id,
-        sessionId,
-        kind: 'question',
-        payload: { v: 1, questions },
-        askedAt: new Date().toISOString(),
-        source: 'screen-classifier',
-        answerable: 'keystroke-emulated',
+  await o.reg.services.interactions.onInteractionResolved(
+    {
+      sessionId,
+      ev: {
+        ev: 'asked',
+        interaction: {
+          id,
+          sessionId,
+          kind: 'question',
+          payload: { v: 1, questions },
+          askedAt: new Date().toISOString(),
+          source: 'screen-classifier',
+          answerable: 'keystroke-emulated',
+        },
       },
     },
-  })
-  expect((await o.reg.modules.interactions.listOpen(sessionId)).map((row) => row.id)).toEqual([id])
+    // As the machine process reports it: with its delivery (POD-8167).
+    o.reg.live.answers,
+  )
+  expect((await o.reg.services.interactions.listOpen(sessionId)).map((row) => row.id)).toEqual([id])
   return id
 }
 
 /**
- * Answer through the public command, and answer the resulting
- * `runtimeAnswerRequest` the way the driver does (`outcome`, default ok).
+ * Answer through the public command (ordered: its `session.answer` machine command, POD-8064),
+ * and end that command the way the driver's daemon does (`outcome`, default ok).
  */
 async function answerThroughDriver(
   o: Oracle,
@@ -229,17 +230,25 @@ async function answerThroughDriver(
   result: Awaited<ReturnType<Oracle['call']['sessions']['answerAskUserQuestion']>>
   request: AnswerRequest
 }> {
-  const pending = o.call.sessions.answerAskUserQuestion(input)
-  await waitFor(() => answerRequests(o.daemon).length > 0, 'the answer to reach the driver')
+  const result = await o.call.sessions.answerAskUserQuestion(input)
+  await waitFor(
+    () => answerCommands(o.daemon).length > 0,
+    `the answer to reach the driver (it answered ${JSON.stringify(result)})`,
+  )
   // biome-ignore lint/style/noNonNullAssertion: waited for above.
-  const request = answerRequests(o.daemon).at(-1)!
-  await o.reg.gateway.routeDaemonFrame(o.reg.sessionStore.hostMachine!.id, {
-    type: 'runtimeAnswerResult',
-    requestId: request.requestId,
-    sessionId: request.sessionId,
-    outcome,
+  const command = answerCommands(o.daemon).at(-1)!
+  await reportToServer(o.reg, o.reg.sessionStore.hostMachine!.id, 'machineCommandResult', {
+    epoch: command.epoch,
+    id: command.id,
+    ...(outcome.ok
+      ? { state: 'succeeded' as const }
+      : {
+          state: 'failed' as const,
+          reason: outcome.reason,
+          ...(outcome.detail === undefined ? {} : { result: { detail: outcome.detail } }),
+        }),
   })
-  return { result: await pending, request }
+  return { result, request: command.body as AnswerRequest }
 }
 type AnswerResultOutcome =
   | { ok: true }
@@ -256,9 +265,6 @@ async function goLiveShell(o: Oracle, sessionId: SessionId): Promise<void> {
     geometry: { cols: 80, rows: 24 },
   })
 }
-
-/** A plain shell's abort key: Ctrl-C, its SIGINT (harness registry `harnessInterrupt`). */
-const SHELL_ABORT = '\x03'
 
 const confirmUserTurn = (
   o: Awaited<ReturnType<typeof makeOracle>>,
@@ -353,11 +359,7 @@ describe('oracle: create', () => {
     })
     const other: ControlMessage[] = []
     // Finish attachment (including machine-cache invalidation) before authorizing a command.
-    await attachCommandDaemon(
-      o.reg,
-      'other',
-      confirmingRetirement(o.reg, 'other', (m) => other.push(m)),
-    )
+    await attachCommandDaemon(o.reg, 'other', (m) => other.push(m))
 
     const { sessionId } = await o.call.sessions.create({
       agentKind: 'shell',
@@ -407,7 +409,7 @@ describe('oracle: resume', () => {
     })
 
     expect(second.sessionId).toBe(first.sessionId)
-    expect(await o.reg.modules.sessions.listSessions(undefined, 'rpc')).toHaveLength(1)
+    expect(await o.reg.live.sessions.listSessions(undefined, 'rpc')).toHaveLength(1)
   })
 })
 
@@ -723,8 +725,12 @@ describe('oracle: kill', () => {
 
     await o.call.sessions.kill({ sessionId })
 
-    expect(await o.reg.modules.sessions.listSessions(undefined, 'rpc')).toEqual([])
+    // The rows at the answer; the live list once the follower read the tombstone (POD-8066:
+    // the request does no teardown).
     expect(await o.store.sessions.loadSessions()).toEqual([])
+    await vi.waitFor(async () =>
+      expect(await o.reg.live.sessions.listSessions(undefined, 'rpc')).toEqual([]),
+    )
     const tombstone = (await o.store.sessions.loadDeletedSessions()).find((r) => r.id === sessionId)
     expect(tombstone?.deletionSource).toBe('standalone')
     expect(typeof tombstone?.deletedAt).toBe('string')
@@ -737,11 +743,7 @@ describe('oracle: kill', () => {
     // broadcast to everyone, which is a different behaviour.
     const o = await makeOracle({ offlineMachines: [{ id: asMachineId('other'), name: 'other' }] })
     const otherSeen: ControlMessage[] = []
-    await attachCommandDaemon(
-      o.reg,
-      'other',
-      confirmingRetirement(o.reg, 'other', (m) => otherSeen.push(m)),
-    )
+    await attachCommandDaemon(o.reg, 'other', (m) => otherSeen.push(m))
     const { sessionId } = await o.call.sessions.create({
       agentKind: 'shell',
       cwd: '/p',
@@ -753,10 +755,16 @@ describe('oracle: kill', () => {
 
     await o.call.sessions.kill({ sessionId })
 
-    expect(otherSeen).toContainEqual(
-      expect.objectContaining({ type: 'sessionBindingRetire', sessionId }),
-    )
-    expect(o.daemon.filter((m) => m.type === 'sessionBindingRetire')).toEqual([])
+    // One stored `session.remove` (POD-8066), handed to the owning machine only.
+    const removals = (frames: ControlMessage[]) =>
+      frames.filter(
+        (m) =>
+          m.type === 'machineCommand' &&
+          m.kind === 'session.remove' &&
+          (m.body as { sessionId?: string }).sessionId === sessionId,
+      )
+    await waitFor(() => removals(otherSeen).length === 1, 'the removal to reach the owning machine')
+    expect(removals(o.daemon)).toEqual([])
     await waitFor(
       () => hasSessionDelete(o.client, sessionId),
       'the removal to reach the attached client',
@@ -777,8 +785,8 @@ it(`${MUST_NOT_CHANGE}: coalesces resurrection into one session.run command`, as
 
   // Two wakes at once ask for one `session.run` command (POD-7680): the second is answered
   // with the open one, and the daemon starts one process.
-  const first = o.reg.modules.issueSessionLifecycle.resurrectSession({ sessionId })
-  const second = o.reg.modules.issueSessionLifecycle.resurrectSession({ sessionId })
+  const first = o.reg.live.issueSessionLifecycle.resurrectSession({ sessionId })
+  const second = o.reg.live.issueSessionLifecycle.resurrectSession({ sessionId })
   const [a, b] = await Promise.all([first, second])
   expect(a).toMatchObject({ ok: true, requested: true })
   expect(b).toMatchObject({ ok: true, requested: true, commandId: a.commandId })
@@ -796,7 +804,7 @@ describe('oracle: sendText / resumeAndSend', () => {
    * These oracles used to pin PTY bytes for a claude-code session: one bare Esc
    * for interrupt, one bracketed-paste frame stamped 'controller' for a send,
    * typed once a readiness window had run. That design was deleted. An agent's
-   * send rides the durable queue and leaves as ONE `runtimeDurableSendRequest`
+   * send rides the durable queue and leaves as ONE `session.deliver` command
    * keyed by the queue row (`rowId` = `turnId`, 99ef2c33b), handed on at once
    * (the server never holds a message on its view of the agent, cfb9924a7) and
    * settled only by the driver's `delivery` runtime event (4bd403fed). An
@@ -834,19 +842,27 @@ describe('oracle: sendText / resumeAndSend', () => {
     expect(ptyFrames(o.daemon)).toEqual([])
   })
 
-  it(`${MUST_NOT_CHANGE}: interrupt of a plain shell sends one bare abort key to the PTY and no replacement text`, async () => {
+  // POD-8016: a shell's stop is the same `session.interrupt` command; its daemon, which holds
+  // the terminal, types the abort key. The server types nothing.
+  it(`${MUST_NOT_CHANGE}: interrupt of a plain shell is one session.interrupt command, and the server types nothing`, async () => {
     const o = await makeOracle()
     const { sessionId } = await o.call.sessions.create({ agentKind: 'shell', cwd: '/p' })
     await runStarted(o.reg, sessionId)
     await goLiveShell(o, sessionId)
     o.daemon.length = 0
 
-    expect(await o.call.sessions.interrupt({ sessionId })).toEqual({
-      ok: true,
-      requested: 'keystroke',
+    const answer = o.call.sessions.interrupt({ sessionId })
+    await vi.waitFor(() => expect(interruptRequests(o.daemon, sessionId)).toHaveLength(1))
+    const [command] = interruptRequests(o.daemon, sessionId)
+    if (!command) throw new Error('no stop command')
+    await reportToServer(o.reg, o.reg.sessionStore.hostMachine!.id, 'machineCommandResult', {
+      epoch: command.epoch,
+      id: command.id,
+      state: 'succeeded',
+      result: { ended: 'stopped' },
     })
-    expect(ptyFrames(o.daemon)).toEqual([{ inputOrigin: 'controller', data: SHELL_ABORT }])
-    expect(interruptRequests(o.daemon, sessionId)).toEqual([])
+    expect(await answer).toEqual({ ok: true, requested: 'protocol' })
+    expect(ptyFrames(o.daemon)).toEqual([])
   })
 
   it(`${MUST_NOT_CHANGE}: sendText to a live agent reports a disposition and is handed on as ONE durable send stamped 'controller' (operator via substrate), not 'human' — never typed`, async () => {
@@ -875,7 +891,7 @@ describe('oracle: sendText / resumeAndSend', () => {
     expect(ptyFrames(o.daemon)).toEqual([])
   })
 
-  it(`${MUST_NOT_CHANGE}: sendText to a live shell reaches the PTY stamped 'controller' — one bracketed paste, then the submitting CR`, async () => {
+  it(`${MUST_NOT_CHANGE}: sendText to a live shell is handed to its machine stamped 'controller'; the server types no PTY bytes`, async () => {
     const o = await makeOracle()
     const { sessionId } = await o.call.sessions.create({ agentKind: 'shell', cwd: '/p' })
     await runStarted(o.reg, sessionId)
@@ -886,15 +902,81 @@ describe('oracle: sendText / resumeAndSend', () => {
 
     expect(result.ok).toBe(true)
     expect(typeof result.disposition).toBe('string')
-    // EXACT frame sequence, not a substring (POD-743). Typed once the send's
-    // write has committed (POD-6349/POD-6350), so a moment after the reply.
-    await vi.waitFor(() =>
-      expect(ptyFrames(o.daemon)).toEqual([
-        { inputOrigin: 'controller', data: `${PASTE_START}hello there${PASTE_END}` },
-        { inputOrigin: 'controller', data: '\r' },
-      ]),
+    // Its machine types the one bracketed paste and the submitting CR (POD-8383, the daemon's
+    // `session.deliver`); handed over once the send's write has committed (POD-6349/POD-6350).
+    const [send] = await durableSendsOnceHandedOn(o, sessionId, 1)
+    expect(send).toMatchObject({ text: 'hello there', origin: 'controller' })
+    expect(ptyFrames(o.daemon)).toEqual([])
+  })
+
+  it(`${MUST_NOT_CHANGE}: a shell row its machine typed is applied and leaves the queue (POD-8383)`, async () => {
+    const o = await makeOracle()
+    const { sessionId } = await o.call.sessions.create({ agentKind: 'shell', cwd: '/p' })
+    await runStarted(o.reg, sessionId)
+    await goLiveShell(o, sessionId)
+    o.daemon.length = 0
+
+    expect((await o.call.sessions.sendText({ sessionId, text: 'ls -la' })).ok).toBe(true)
+    const [send] = await durableSendsOnceHandedOn(o, sessionId, 1)
+    if (!send) throw new Error('the shell row was not handed over')
+    // A shell has no driver delivery event: the machine's raw write is the row's end.
+    await reportToServer(o.reg, o.reg.sessionStore.hostMachine!.id, 'machineCommandResult', {
+      epoch: send.command.epoch,
+      id: send.command.id,
+      state: 'succeeded',
+      result: { shellInput: 'typed' },
+    })
+    await waitFor(
+      async () => (await o.store.sync.listQueuedMessages(sessionId)).length === 0,
+      'the typed row to leave the queue',
     )
-    expect(durableSends(o.daemon, sessionId)).toEqual([])
+  })
+
+  it(`${MUST_NOT_CHANGE}: a shell row its machine holds for a menu is reported once and goes again when the menu clears (POD-8383, #473)`, async () => {
+    const o = await makeOracle()
+    const { sessionId } = await o.call.sessions.create({ agentKind: 'shell', cwd: '/p' })
+    await runStarted(o.reg, sessionId)
+    await goLiveShell(o, sessionId)
+    const machineId = o.reg.sessionStore.hostMachine!.id
+    const phase = async (next: 'needs_user' | 'idle') =>
+      await reportToServer(o.reg, machineId, 'sessionAgentState', {
+        sessionId,
+        state: { phase: next, since: new Date().toISOString(), nativeSubagentCount: 0 },
+      })
+    await phase('needs_user')
+    o.daemon.length = 0
+
+    // The server queues it whatever its copy of the state says: the machine decides.
+    expect((await o.call.sessions.sendText({ sessionId, text: 'not into the menu' })).ok).toBe(true)
+    const [held] = await durableSendsOnceHandedOn(o, sessionId, 1)
+    if (!held) throw new Error('the shell row was not handed over')
+    await reportToServer(o.reg, machineId, 'machineCommandResult', {
+      epoch: held.command.epoch,
+      id: held.command.id,
+      state: 'failed',
+      reason: 'needs_user',
+    })
+    // Nothing was typed: the row is released, reported once, and kept from the retry job.
+    await waitFor(
+      async () => (await o.store.sync.listQueuedMessages(sessionId))[0]?.failureReportedAt != null,
+      'the held row to be reported',
+    )
+    expect((await o.store.sync.listQueuedMessages(sessionId))[0]).toMatchObject({
+      deliveryOwner: null,
+      attempts: 0,
+    })
+    expect(await o.store.queuedInput.sessionsAwaitingDelivery('', 10)).not.toContain(sessionId)
+
+    // The menu clears: the same row goes again at once, with no retry wait.
+    await phase('idle')
+    const sends = await durableSendsOnceHandedOn(o, sessionId, 2)
+    expect(sends.map((send) => send.command.id)).toEqual([
+      held.command.id,
+      held.command.id.replace(/:1$/, ':2'),
+    ])
+    // A fresh try, not a recovery: the machine types it.
+    expect(sends[1]).toMatchObject({ text: 'not into the menu', deliveryRecovery: false })
+    expect(ptyFrames(o.daemon)).toEqual([])
   })
 
   it(`${MUST_NOT_CHANGE}: sendText bypasses controller gating — a chat send is an explicit user act, not a competing keyboard`, async () => {
@@ -918,9 +1000,7 @@ describe('oracle: sendText / resumeAndSend', () => {
     })
     for (const sessionId of [agent.sessionId, shell.sessionId]) {
       await o.reg.clientGateway.routeClientFrame(controllerId, { type: 'attach', sessionId })
-      expect(o.reg.modules.sessions.sessions.get(sessionId)?.terminal.controllerId).toBe(
-        controllerId,
-      )
+      expect(o.reg.live.sessions.sessions.get(sessionId)?.terminal.controllerId).toBe(controllerId)
     }
     o.daemon.length = 0
 
@@ -930,16 +1010,12 @@ describe('oracle: sendText / resumeAndSend', () => {
     ).toBe(true)
     const [send] = await durableSendsOnceHandedOn(o, agent.sessionId, 1)
     expect(send).toMatchObject({ text: 'still lands', origin: 'controller' })
-    // The shell: typed, not refused.
+    // The shell: handed to its machine to type, not refused.
     expect(
       (await o.call.sessions.sendText({ sessionId: shell.sessionId, text: 'still lands' })).ok,
     ).toBe(true)
-    await vi.waitFor(() =>
-      expect(ptyFrames(o.daemon)).toEqual([
-        { inputOrigin: 'controller', data: `${PASTE_START}still lands${PASTE_END}` },
-        { inputOrigin: 'controller', data: '\r' },
-      ]),
-    )
+    const [typed] = await durableSendsOnceHandedOn(o, shell.sessionId, 1)
+    expect(typed).toMatchObject({ text: 'still lands', origin: 'controller' })
   })
 
   it(`${MUST_NOT_CHANGE}: resumeAndSend wakes a PARKED session (the send is not dropped)`, async () => {
@@ -1013,8 +1089,11 @@ describe('oracle: sendText / resumeAndSend', () => {
     })
     expect(o.daemon.filter((message) => message.type === 'spawn')).toHaveLength(1)
     expect(await o.store.sync.listQueuedMessages(sessionId)).toHaveLength(2)
-    // The wake's run ends once the session binds, and its end hands the queue on (POD-7680).
-    expect(durableSends(o.daemon, sessionId)).toEqual([])
+    // The wake's run and the first row's delivery are saved together (POD-8062): one delivery,
+    // for the oldest row, behind the run in the session's partition; 'two' waits for its end.
+    expect(durableSends(o.daemon, sessionId).map((command) => command.id)).toEqual([
+      'deliver:msg_00000000-0000-4000-8000-00000000d001:1',
+    ])
     await goLive(o, sessionId)
 
     // FIFO custody: 'two' goes only once the daemon has taken 'one'.
@@ -1060,7 +1139,7 @@ describe('oracle: sendText / resumeAndSend', () => {
       'both rows to settle on their delivery events',
     )
     // One FRESH write per row, in order; the replay added none; never PTY bytes.
-    const sends = durableSends(o.daemon, sessionId)
+    const sends = await deliveredSends(o.reg, machineId, o.daemon, sessionId)
     expect(sends.filter((send) => !send.deliveryRecovery).map((send) => send.text)).toEqual([
       'one',
       'two',
@@ -1143,8 +1222,8 @@ describe('oracle: answerAskUserQuestion', () => {
    * (digits one per write, Tab off a multi-select, a closing CR, 'n' for a
    * preview's Notes field, Esc for skip) and the 'human' stamp on them. The
    * server no longer types menu keys: an answer goes to the driver that owns
-   * the menu (`deps.contractAnswer` → the interactions aggregate →
-   * `runtimeAnswerRequest`), addressed by the ask's interaction id, as the
+   * the menu (`deps.contractAnswer` → the interactions aggregate → a
+   * `session.answer` machine command, POD-8064), addressed by the ask's interaction id, as the
    * contract's question answer. The script moved to the terminal driver
    * (`menuScriptFor` / `questionScriptFor`, apps/daemon/src/runtime/
    * terminal-driver.ts); the multi-select Tab+CR, preview digit+CR, preview
@@ -1229,7 +1308,8 @@ describe('oracle: answerAskUserQuestion', () => {
       choices: [{ optionIndices: [2] }],
     })
 
-    expect(result).toEqual({ ok: true })
+    // Ordered, not confirmed (POD-8064): the driver's end writes the row.
+    expect(result).toEqual({ ok: true, ordered: true })
     expect(request).toMatchObject({
       sessionId,
       interactionId,
@@ -1240,7 +1320,7 @@ describe('oracle: answerAskUserQuestion', () => {
     expect(inputs(o.daemon)).toEqual([])
     // Settled on the aggregate as a HUMAN's answer (the typed script's 'human'
     // stamp, carried by the row now).
-    const row = (await o.reg.modules.interactions.listForSession(sessionId)).find(
+    const row = (await o.reg.services.interactions.listForSession(sessionId)).find(
       (candidate) => candidate.id === interactionId,
     )
     expect(row).toMatchObject({ status: 'answered', answeredBy: 'human' })
@@ -1261,7 +1341,7 @@ describe('oracle: answerAskUserQuestion', () => {
 
     const { result, request } = await answerThroughDriver(o, { sessionId, interactionId, choices })
 
-    expect(result).toEqual({ ok: true })
+    expect(result).toEqual({ ok: true, ordered: true })
     // EXACT: the whole answer, not a subset — an added or reordered selection
     // is a different answer.
     expect(request.answer).toEqual({ kind: 'question', selections })
@@ -1282,7 +1362,7 @@ describe('oracle: answerAskUserQuestion', () => {
       skip: true,
     })
 
-    expect(result).toEqual({ ok: true })
+    expect(result).toEqual({ ok: true, ordered: true })
     expect(request.answer).toEqual({ kind: 'question', skip: true, selections: [] })
     expect(inputs(o.daemon)).toEqual([])
   })
@@ -1309,7 +1389,7 @@ describe('oracle: answerAskUserQuestion', () => {
     ).toEqual({ ok: false, reason: 'unknown-interaction' })
     expect(answerRequests(o.daemon)).toEqual([])
     expect(inputs(o.daemon)).toEqual([])
-    expect(await o.reg.modules.interactions.listOpen(sessionId)).toHaveLength(1)
+    expect(await o.reg.services.interactions.listOpen(sessionId)).toHaveLength(1)
   })
 
   it(`${MUST_NOT_CHANGE}: answering a session that is not live is refused with ok:false and types nothing`, async () => {
@@ -1359,13 +1439,16 @@ describe('oracle: answerAskUserQuestion', () => {
       },
     )
 
-    expect(result).toEqual({
-      ok: false,
-      reason: 'not-yet-supported',
-      detail: 'question 2: a preview question cannot be multi-select',
-    })
+    // Ordered (POD-8064); the refusal comes back as itself on the answer's command, and its end
+    // puts the ask back.
+    expect(result).toEqual({ ok: true, ordered: true })
+    const ended = await getMachineCommand(o.reg.sessionStore, answerCommandId(interactionId))
+    expect(ended).toMatchObject({ state: 'failed', reason: 'not-yet-supported' })
+    expect(answerCommandDetail(ended!)).toBe(
+      'question 2: a preview question cannot be multi-select',
+    )
     expect(inputs(o.daemon)).toEqual([])
-    expect((await o.reg.modules.interactions.listOpen(sessionId)).map((row) => row.id)).toEqual([
+    expect((await o.reg.services.interactions.listOpen(sessionId)).map((row) => row.id)).toEqual([
       interactionId,
     ])
   })
@@ -1377,9 +1460,10 @@ describe('oracle: continue (the errored-agent retry)', () => {
    * 'continue\r' typed at the PTY stamped 'auto_continue'. An agent's continue
    * is a message from system:auto-continue (POD-4846, `autoContinueSender`)
    * and, like every agent send since POD-4795, is one durable row: one
-   * when-ready `runtimeDurableSendRequest` carrying 'continue' with origin
+   * when-ready `session.deliver` carrying 'continue' with origin
    * 'auto_continue' (no send gate reads the errored phase since POD-4775).
-   * A plain shell keeps the raw keystroke, pinned byte-for-byte below. The
+   * A plain shell keeps the raw keystroke, now ordered as `session.deliver`; its daemon
+   * executor pins the bytes in `apps/daemon/src/runtime/deliver-command.test.ts`. The
    * command's own gate — ONLY when the phase is errored — is unchanged on both.
    */
   it(`${MUST_NOT_CHANGE}: continue of an agent hands 'continue' in the short frame to its driver stamped 'auto_continue', ONLY when the agent phase is errored, and types nothing`, async () => {
@@ -1391,7 +1475,6 @@ describe('oracle: continue (the errored-agent retry)', () => {
 
     // Idle is not a retryable state: refused, and nothing is sent.
     expect(await o.call.sessions.continue({ sessionId })).toEqual({ ok: false })
-    expect(runtimeSends(o.daemon, sessionId)).toEqual([])
     expect(durableSends(o.daemon, sessionId)).toEqual([])
 
     await reportToServer(o.reg, o.reg.sessionStore.hostMachine!.id, 'sessionAgentState', {
@@ -1405,7 +1488,7 @@ describe('oracle: continue (the errored-agent retry)', () => {
       'the continue row to be handed on',
     )
     // The short frame (POD-4868): its id in the text, no mail rules.
-    expect(durableSends(o.daemon, sessionId)).toEqual([
+    expect(await durableSendsOnceHandedOn(o, sessionId, 1)).toEqual([
       expect.objectContaining({
         text: expect.stringMatching(
           /^\[podium message (msg_\S+) · from system:auto-continue · to your session\]\ncontinue\n\[end podium message \1\]$/,
@@ -1414,11 +1497,10 @@ describe('oracle: continue (the errored-agent retry)', () => {
         delivery: 'when-ready',
       }),
     ])
-    expect(runtimeSends(o.daemon, sessionId)).toEqual([])
     expect(ptyFrames(o.daemon)).toEqual([])
   })
 
-  it(`${MUST_NOT_CHANGE}: continue of a plain shell types 'continue' + CR stamped 'auto_continue', and ONLY when the phase is errored`, async () => {
+  it(`${MUST_NOT_CHANGE}: continue of a plain shell orders 'continue' + CR stamped 'auto_continue', and ONLY when the phase is errored`, async () => {
     const o = await makeOracle()
     const { sessionId } = await o.call.sessions.create({ agentKind: 'shell', cwd: '/p' })
     await runStarted(o.reg, sessionId)
@@ -1431,6 +1513,7 @@ describe('oracle: continue (the errored-agent retry)', () => {
 
     expect(await o.call.sessions.continue({ sessionId })).toEqual({ ok: false })
     expect(ptyFrames(o.daemon)).toEqual([])
+    expect(durableSends(o.daemon, sessionId)).toEqual([])
 
     await reportToServer(o.reg, o.reg.sessionStore.hostMachine!.id, 'sessionAgentState', {
       sessionId,
@@ -1438,8 +1521,17 @@ describe('oracle: continue (the errored-agent retry)', () => {
     })
 
     expect(await o.call.sessions.continue({ sessionId })).toEqual({ ok: true })
-    expect(ptyFrames(o.daemon)).toEqual([{ inputOrigin: 'auto_continue', data: 'continue\r' }])
-    expect(runtimeSends(o.daemon, sessionId)).toEqual([])
+    const [sent] = await durableSendsOnceHandedOn(o, sessionId, 1)
+    if (!sent) throw new Error('the shell continue was not handed over')
+    expect(sent).toMatchObject({ text: 'continue', origin: 'auto_continue' })
+    expect(ptyFrames(o.daemon)).toEqual([])
+    await reportToServer(o.reg, o.reg.sessionStore.hostMachine!.id, 'machineCommandResult', {
+      epoch: sent.command.epoch,
+      id: sent.command.id,
+      state: 'succeeded',
+      result: { shellInput: 'typed' },
+    })
+    expect(await o.store.sync.listQueuedMessages(sessionId)).toEqual([])
   })
 
   it(`${MUST_NOT_CHANGE}: continue refuses a PARKED session even while its last known phase is errored — a dead PTY would swallow it`, async () => {
@@ -1465,11 +1557,8 @@ describe('oracle: stop (clean end, keep the branch)', () => {
     o.daemon.length = 0
     expect((await o.meta(sessionId)).readAt).not.toBeNull()
 
-    expect(await o.call.sessions.stop({ sessionId })).toEqual({
-      ok: true,
-      worktreeFreed: false,
-      deferredKill: false,
-    })
+    // The route answers from the row once the machine acknowledged its wish (POD-8158).
+    expect(await o.call.sessions.stop({ sessionId })).toEqual({ ok: true })
 
     const row = (await o.store.sessions.loadSessions()).find((r) => r.id === sessionId)
     expect(row).toMatchObject({ status: 'hibernated', stopReason: 'parent' })
@@ -1512,7 +1601,7 @@ describe('oracle: stop (clean end, keep the branch)', () => {
     expect(retirements(o.daemon, sessionId)).toEqual([])
     // The row survives — stop keeps the branch, the transcript and the session.
     expect(
-      (await o.reg.modules.sessions.listSessions(undefined, 'rpc')).map((s) => s.sessionId),
+      (await o.reg.live.sessions.listSessions(undefined, 'rpc')).map((s) => s.sessionId),
     ).toEqual([sessionId])
   })
 })

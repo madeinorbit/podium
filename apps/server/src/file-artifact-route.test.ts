@@ -17,7 +17,6 @@ import {
   edgeWorkspaceBinding,
   registerArtifactRoute,
   type WorkspaceArtifacts,
-  workspaceArtifacts,
 } from './file-artifact-route'
 import { IssueArtifactStore } from './modules/issues/artifact-store'
 import { SELF_HOSTED_WORKSPACE_ID } from './self-hosted-workspace'
@@ -28,14 +27,14 @@ function selfHostedRoute(app: Hono, store: ArtifactStreamReader): void {
   bindRequestsTo(app, SELF_HOSTED_WORKSPACE_ID)
   registerArtifactRoute(
     app,
-    workspaceArtifacts(SELF_HOSTED_WORKSPACE_ID, store),
-    edgeWorkspaceBinding('self-hosted', [{ id: SELF_HOSTED_WORKSPACE_ID, slug: null }]),
+    (workspaceId) => (workspaceId === SELF_HOSTED_WORKSPACE_ID ? store : undefined),
+    edgeWorkspaceBinding('self-hosted'),
   )
 }
 
 const storeOver = (files: BlobStore): IssueArtifactStore =>
-  // Only reads run here: the upload rows and the daemon are never reached.
-  new IssueArtifactStore({ files, uploads: {} as never, rpc: {} as never })
+  // Only reads run here: the upload rows are never reached, and no machine is given.
+  new IssueArtifactStore({ files, uploads: {} as never })
 
 async function put(files: BlobStore, rel: string, bytes: string | Uint8Array): Promise<void> {
   const body = typeof bytes === 'string' ? new TextEncoder().encode(bytes) : bytes
@@ -215,6 +214,17 @@ describe('GET /files/artifact/:issueId/:artifactId/*', () => {
     expect((await app.request(url('bad%E0%A4%A.txt'))).status).toBe(400)
   })
 
+  it('sandboxes SVG even on cached ranges and refuses it as a PDF preview', async () => {
+    const app = await selfHostedApp({ 'site/a.svg': '<svg/>', 'site/a.pdf': '%PDF-1.4' })
+    const svg = await app.request(url('site/a.svg'), ranged('bytes=0-'))
+    expect(svg.status).toBe(206)
+    expect(svg.headers.get('content-type')).toBe('image/svg+xml')
+    expect(svg.headers.get('content-security-policy')).toBe('sandbox')
+    expect(svg.headers.get('x-content-type-options')).toBe('nosniff')
+    expect((await app.request(url('site/a.svg?preview=pdf'))).status).toBe(415)
+    expect((await app.request(url('site/a.pdf?preview=pdf'))).status).toBe(200)
+  })
+
   it('sandboxes an HTML member rendered as a page', async () => {
     const app = await selfHostedApp({ 'site/index.html': '<h1>hi</h1>' })
     const res = await app.request(url('site/index.html'))
@@ -231,7 +241,7 @@ describe('GET /files/artifact/:issueId/:artifactId/*', () => {
     const res = await app.request(url('site/index.html?download=1'))
     expect(res.status).toBe(200)
     expect(res.headers.get('content-disposition')).toBe('attachment; filename="index.html"')
-    expect(res.headers.get('content-security-policy')).toBeNull()
+    expect(res.headers.get('content-security-policy')).toBe('sandbox')
   })
 })
 
@@ -277,24 +287,18 @@ describe('the workspace bound to the request (POD-6963 design 2.7)', () => {
     }
   })
 
-  it('on hosted, answers only a segment that names the bound workspace by id or slug', async () => {
+  it('on hosted, answers only a segment that names the bound workspace by id', async () => {
     const artifactsOf = await twoWorkspaces()
     const app = new Hono()
     bindRequestsTo(app, A, 'acme')
-    registerArtifactRoute(
-      app,
-      artifactsOf,
-      edgeWorkspaceBinding('hosted', [
-        { id: A, slug: 'acme' },
-        { id: B, slug: 'other' },
-      ]),
-    )
-    for (const segment of [A, 'acme']) {
+    registerArtifactRoute(app, artifactsOf, edgeWorkspaceBinding('hosted'))
+    for (const segment of [A]) {
       const own = await app.request(prefixed(segment))
       expect(own.status).toBe(200)
       expect(await own.text()).toBe(`BYTES OF ${A}`)
     }
-    for (const segment of [B, 'other', 'second']) {
+    // A slug is the hosted router's to resolve (POD-8102): it never reaches the route.
+    for (const segment of [B, 'acme', 'other', 'second']) {
       expect((await app.request(prefixed(segment))).status).toBe(404)
     }
   })
@@ -327,12 +331,5 @@ describe('the workspace bound to the request (POD-6963 design 2.7)', () => {
     const app = appBoundTo(await twoWorkspaces(), asWorkspaceId('ws_unknown'), () => true)
     expect((await app.request(url('site/index.html'))).status).toBe(404)
     expect((await app.request(prefixed(A))).status).toBe(404)
-  })
-
-  it("gives a process's resolver no store for a workspace it did not load", () => {
-    const store = storeOver(new MemoryBlobStorage().forWorkspace(SELF_HOSTED_WORKSPACE_ID))
-    const artifactsOf = workspaceArtifacts(SELF_HOSTED_WORKSPACE_ID, store)
-    expect(artifactsOf(SELF_HOSTED_WORKSPACE_ID)).toBe(store)
-    expect(artifactsOf(B)).toBeUndefined()
   })
 })

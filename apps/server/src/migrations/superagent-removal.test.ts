@@ -5,7 +5,7 @@ import { asSessionId } from '@podium/model'
 import type { ControlMessage } from '@podium/protocol/daemon'
 import { openDatabase, type SqlDatabase } from '@podium/runtime/sqlite'
 import { expect, it } from 'vitest'
-import { SessionRegistry } from '../relay'
+import { SessionRegistry } from '../live/relay'
 import { attachHostDaemon } from '../test-support/host-daemon'
 import { reportToServer } from '../test-support/machine-reports'
 import { openTestStore } from '../test-support/open-test-store'
@@ -72,13 +72,16 @@ function session(
 const rows = (db: SqlDatabase, table: string) =>
   db.prepare(`SELECT * FROM ${table} ORDER BY rowid`).all()
 
-it('upgrades 0.4.0 without feature storage and preserves sessions, direct attachments, automations and concertmaster', () => {
+it('upgrades 0.4.0 without feature storage and preserves sessions, automations and concertmaster', () => {
   const db = releasedDatabase()
   try {
     const user = session(db, RETIRED, true, 'superagent:thread')
     session(db, 'ordinary-child', false, 'superagent:thread')
     session(db, 'ordinary', false, 'user')
-    session(db, 'shipping', true, 'system:shipping')
+    session(db, 'system-worker', false, 'system:maintenance')
+    db.prepare(
+      "UPDATE sessions SET selected_driver_id = 'headless', requested_driver_id = 'headless' WHERE workspace_id = 'local' AND id = 'system-worker'",
+    ).run()
     // The same id in another workspace is an ordinary session, not a deletion target.
     session(db, RETIRED, false, 'user', 'other')
     const shared = { workspace_id: 'local', owner_user_id: user, created_at: AT }
@@ -117,15 +120,6 @@ it('upgrades 0.4.0 without feature storage and preserves sessions, direct attach
       last_event_id: 7,
       seen_at: AT,
       updated_at: AT,
-    })
-    insert(db, 'messaging_session_attachments', {
-      workspace_id: 'local',
-      user_id: user,
-      chat_id: 'chat',
-      thread_ref: 'direct',
-      session_id: 'ordinary',
-      attached_at: AT,
-      relayed_item_id: 'item-7',
     })
     insert(db, 'automations', {
       ...shared,
@@ -230,20 +224,22 @@ it('upgrades 0.4.0 without feature storage and preserves sessions, direct attach
         insert(db, 'sync_kind', { workspace_id: workspace, kind: entity, generation: 1 })
       }
     }
-    const preserved = [
-      'messaging_session_attachments',
-      'automations',
-      'concertmaster_entries',
-      'podium_events',
-    ].map((table) => [table, rows(db, table)] as const)
+    const preserved = ['automations', 'concertmaster_entries', 'podium_events'].map(
+      (table) => [table, rows(db, table)] as const,
+    )
     // Apply the other landed upgrades before comparing the removal's session rows:
     // they legitimately add activity fields and remove old terminal-proof columns.
     const removal = DRIZZLE_MIGRATIONS.findIndex((m) => m.name.endsWith('_remove-superagent'))
     expect(removal).toBeGreaterThan(0)
     runDrizzleMigrations(db, DRIZZLE_MIGRATIONS.slice(0, removal))
     const ordinary = db
-      .prepare("SELECT * FROM sessions WHERE id IN ('ordinary', 'shipping') ORDER BY id")
+      .prepare("SELECT * FROM sessions WHERE id IN ('ordinary', 'system-worker') ORDER BY id")
       .all()
+      .map((row) => {
+        const kept = { ...(row as Record<string, unknown>) }
+        delete kept.headless
+        return kept
+      })
     insert(db, 'changes', {
       workspace_id: 'local',
       seq: 5,
@@ -268,7 +264,9 @@ it('upgrades 0.4.0 without feature storage and preserves sessions, direct attach
       ).toEqual([])
     for (const [table, before] of preserved) expect(rows(db, table)).toEqual(before)
     expect(
-      db.prepare("SELECT * FROM sessions WHERE id IN ('ordinary', 'shipping') ORDER BY id").all(),
+      db
+        .prepare("SELECT * FROM sessions WHERE id IN ('ordinary', 'system-worker') ORDER BY id")
+        .all(),
     ).toEqual(ordinary)
     expect(db.prepare('SELECT id, workspace_id FROM sessions WHERE id = ?').all(RETIRED)).toEqual([
       { id: RETIRED, workspace_id: 'other' },
@@ -369,7 +367,7 @@ it('ignores a deleted feature headless session in daemon inventory and refuses i
       }),
     ).resolves.toBe('not-yours')
     expect(await store.sessions.loadSession(RETIRED)).toBeUndefined()
-    expect(reg.modules.sessions.sessions.has(RETIRED)).toBe(false)
+    expect(reg.live.sessions.sessions.has(RETIRED)).toBe(false)
     expect(sent.some((frame) => frame.type === 'reattach' && frame.sessionId === RETIRED)).toBe(
       false,
     )

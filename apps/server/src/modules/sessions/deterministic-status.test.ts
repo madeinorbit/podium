@@ -1,8 +1,9 @@
 import type { SessionMeta } from '@podium/model'
 import { asIssueId } from '@podium/model'
 import { afterEach, expect, it } from 'vitest'
-import { SessionRegistry } from '../../relay'
+import { SessionRegistry } from '../../live/relay'
 import { attachHostDaemon } from '../../test-support/host-daemon'
+import { reportToServer } from '../../test-support/machine-reports'
 import { openTestStore } from '../../test-support/open-test-store'
 import { sessionReadPorts } from '../../test-support/session-facts'
 import type { IssueService } from '../issues/service'
@@ -35,7 +36,7 @@ it('captures spawn values instead of drifting issue defaults in row, meta, and s
   registries.push(registry)
   await attachHostDaemon(registry, () => {})
 
-  const spawned = await registry.modules.sessions.createSession({
+  const spawned = await registry.live.sessions.createSession({
     agentKind: 'codex',
     cwd: ISSUE.worktreePath,
     issueId: asIssueId(ISSUE.id),
@@ -44,8 +45,7 @@ it('captures spawn values instead of drifting issue defaults in row, meta, and s
     forceUnknownModel: true,
   })
 
-  await registry.gateway.routeDaemonFrame(registry.sessionStore.hostMachine!.id, {
-    type: 'agentModel',
+  await reportToServer(registry, registry.sessionStore.hostMachine!.id, 'sessionModel', {
     sessionId: spawned.sessionId,
     model: 'observed-model',
     effort: 'xhigh',
@@ -74,7 +74,7 @@ it('captures spawn values instead of drifting issue defaults in row, meta, and s
   expect(row?.model).not.toBe(ISSUE.defaultModel)
   expect(row?.effort).not.toBe(ISSUE.defaultEffort)
 
-  const meta = (await registry.modules.sessions.listSessions(undefined, 'rpc')).find(
+  const meta = (await registry.live.sessions.listSessions(undefined, 'rpc')).find(
     (candidate) => candidate.sessionId === spawned.sessionId,
   )
   expect(meta).toMatchObject({
@@ -88,7 +88,7 @@ it('captures spawn values instead of drifting issue defaults in row, meta, and s
     ...sessionReadPorts(() => [meta as SessionMeta]),
     // Context is a running-session fact. The durable metadata projection no
     // longer carries the LiveStore/topic reading or the machine-name join.
-    readSessionFactsByIds: (ids) => registry.modules.sessions.readSessionFactsByIds(ids),
+    readSessionFactsByIds: (ids) => registry.live.sessions.readSessionFactsByIds(ids),
     sessionById: async (sessionId) =>
       sessionId === (meta as SessionMeta).sessionId ? (meta as SessionMeta) : undefined,
     sessionsById: async (sessionIds) => {
@@ -96,8 +96,8 @@ it('captures spawn values instead of drifting issue defaults in row, meta, and s
       return [meta as SessionMeta].filter((s) => wanted.has(s.sessionId))
     },
     sessionRefs: async (sessions) => await readSessionRefs(store, sessions),
-    machineName: async (machineId) => await registry.modules.machines.machineName(machineId),
-    machineOnline: (machineId) => registry.modules.machines.hasDaemon(machineId),
+    machineName: async (machineId) => await registry.live.machines.machineName(machineId),
+    connectedMachines: async () => new Set(registry.live.machines.linkedHereIds()),
     issues: {
       reports: {
         resolveRef: async () => ISSUE.id,
@@ -108,12 +108,7 @@ it('captures spawn values instead of drifting issue defaults in row, meta, and s
     } as unknown as IssueService,
     messages: { deliveredUnacked: async () => [] } as unknown as MessageDeliveryService,
     events: { appendEvent: async () => 1 },
-    watermarks: {
-      getRecapWatermark: async () => null,
-      setRecapWatermark: async () => {},
-    },
-    repoOp: async () => ({ ok: true, output: '' }),
-    readTranscript: async () => ({ items: [], hasMore: false }),
+    readRepo: async () => ({ ok: true, output: '' }),
     now: () => '2026-07-17T22:00:00.000Z',
   })
   const status = await toolkit.status(spawned.sessionId, 'operator')

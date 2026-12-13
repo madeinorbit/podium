@@ -43,6 +43,8 @@ import {
 } from './disk-index'
 import type { RetirementIntent } from './overlay'
 import type {
+  CachedReading,
+  CachedReadingKey,
   CacheMutation,
   OwnedSyncSpan,
   ReplicaCacheStore,
@@ -143,6 +145,10 @@ interface CacheDraft {
   /** POD-7160 — rows written to disk and not to memory. */
   diskOnly: DiskOnlyWrites
   meta: CacheMeta
+  /** POD-8047 — records whose cached readings leave with this draft (a `remove` or an `evict`). */
+  readingsGone: Set<string>
+  /** POD-8047 — every cached reading leaves with this draft (an install, `dropAll`). */
+  readingsCleared: boolean
 }
 
 /**
@@ -156,6 +162,8 @@ class InMemoryCache implements ReplicaCacheStore {
   private disk: Map<string, EntityRecord> = new SideMap<string, EntityRecord>('memoryStore.disk')
   private index = new DiskIndex()
   private meta: CacheMeta = EMPTY_CACHE_META
+  /** POD-8047 — the cached readings, by record key, then topic; inner maps are replaced whole. */
+  private readings = new SideMap<string, ReadonlyMap<string, CachedReading>>('memoryStore.readings')
   private readonly drafts = new SideMap<SyncSpan, CacheDraft>('memoryStore.drafts')
   corrupt = false
   failNextPrepare: string | null = null
@@ -299,6 +307,8 @@ class InMemoryCache implements ReplicaCacheStore {
       index: new DiskIndexDraft(this.index),
       diskOnly: new DiskOnlyWrites(),
       meta: this.meta,
+      readingsGone: new Set(),
+      readingsCleared: false,
     }
   }
 
@@ -308,6 +318,16 @@ class InMemoryCache implements ReplicaCacheStore {
     this.disk = draft.disk.publish(this.disk)
     this.index.publish(draft.index)
     this.meta = meta
+    this.publishReadings(draft)
+  }
+
+  /** POD-8047 — a draft's cached-reading deletions publish with its rows, never apart. */
+  private publishReadings(draft: Pick<CacheDraft, 'readingsGone' | 'readingsCleared'>): void {
+    if (draft.readingsCleared) {
+      this.readings = new SideMap('memoryStore.readings')
+      return
+    }
+    for (const record of draft.readingsGone) this.readings.delete(record)
   }
 
   installSnapshot(
@@ -338,6 +358,8 @@ class InMemoryCache implements ReplicaCacheStore {
       index,
       diskOnly: new DiskOnlyWrites(),
       meta: EMPTY_CACHE_META,
+      readingsGone: new Set(),
+      readingsCleared: true,
     }
     let meta = nextCacheMeta(EMPTY_CACHE_META, {
       operations: [],
@@ -354,6 +376,7 @@ class InMemoryCache implements ReplicaCacheStore {
       this.disk = diskRows
       this.index.publish(index)
       this.meta = meta
+      this.publishReadings(next)
       this.physical.countTransaction()
       return
     }
@@ -364,6 +387,8 @@ class InMemoryCache implements ReplicaCacheStore {
     draft.index = index
     draft.diskOnly = next.diskOnly
     draft.meta = meta
+    draft.readingsGone = next.readingsGone
+    draft.readingsCleared = true
   }
 
   discardCache(): void {
@@ -375,7 +400,39 @@ class InMemoryCache implements ReplicaCacheStore {
     this.disk = new SideMap('memoryStore.disk')
     this.index.clear()
     this.meta = EMPTY_CACHE_META
+    this.readings = new SideMap('memoryStore.readings')
     this.physical.countTransaction()
+  }
+
+  async readReadingCache(): Promise<readonly CachedReading[]> {
+    this.guard()
+    return [...this.readings.values()].flatMap((topics) => [...topics.values()])
+  }
+
+  async writeReadingCache(
+    batch: readonly CachedReading[],
+    removed: readonly CachedReadingKey[],
+  ): Promise<void> {
+    this.guard()
+    for (const gone of removed) {
+      const record = key(gone.entity, gone.entityId)
+      const topics = this.readings.get(record)
+      if (topics?.has(gone.topic) !== true) continue
+      const next = new Map(topics)
+      next.delete(gone.topic)
+      if (next.size === 0) this.readings.delete(record)
+      else this.readings.set(record, next)
+    }
+    for (const reading of batch) {
+      const record = key(reading.entity, reading.entityId)
+      // Only while the record's row is here, whole (a stub has no row of its own).
+      const row = this.disk.get(record)
+      if (row === undefined || row.part === 'stub') continue
+      const topics = this.readings.get(record)
+      const stored = topics?.get(reading.topic)
+      if (stored !== undefined && stored.observedAt >= reading.observedAt) continue
+      this.readings.set(record, new Map(topics).set(reading.topic, Object.freeze({ ...reading })))
+    }
   }
 
   durability(): 'durable' | 'degraded-memory' | 'unavailable' {
@@ -436,6 +493,8 @@ function applyInto(
       draft.rows.delete(at)
       if (draft.disk.get(at, disk) !== undefined) draft.disk.delete(at)
       draft.index.row(at, null)
+      // POD-8047: its cached readings leave in the same publish.
+      draft.readingsGone.add(at)
     } else {
       if (staged.memory) draft.rows.set(at, next)
       draft.disk.set(at, next)
@@ -444,6 +503,7 @@ function applyInto(
   }
   stageIndexInstances(draft.index, mutation.instances)
   stageIndexComesWith(draft.index, mutation.comesWith)
+  if (mutation.instances?.some((op) => op.kind === 'dropAll') === true) draft.readingsCleared = true
 }
 
 export interface StoreView {

@@ -1,4 +1,5 @@
 import type { SettingsPage } from '@podium/client-core/ui-state'
+import type { ClientServerCapabilities } from '@podium/model'
 import { FEATURES } from '@podium/protocol'
 import {
   Bell,
@@ -211,7 +212,7 @@ export const SETTINGS_PAGES: readonly SettingsPageDefinition[] = [
     icon: Bell,
     description:
       'How Podium reaches you when an agent needs you. Nothing is sent while you have a Podium window in front of you.',
-    keywords: 'alerts push sounds web telegram ntfy',
+    keywords: 'alerts push sounds web ntfy',
     rows: [
       row(
         'notifications',
@@ -227,12 +228,6 @@ export const SETTINGS_PAGES: readonly SettingsPageDefinition[] = [
       ),
       row(
         'notifications',
-        'Telegram',
-        'Connect your chat to the workspace bot, or set up the bot as an admin.',
-        'chat id bot message setup pair connect disconnect botfather',
-      ),
-      row(
-        'notifications',
         'ntfy topic',
         'Push through the free ntfy app. Pick a long topic name nobody can guess.',
         'phone mobile push ntfy.sh',
@@ -242,13 +237,6 @@ export const SETTINGS_PAGES: readonly SettingsPageDefinition[] = [
         'Notices on your phone',
         'Which notices are also sent to your phone: mentions, credentials that need attention, credentials shared with you.',
         'notice mention inbox bell credential shared push',
-      ),
-      row(
-        'notifications',
-        'Telegram bot token',
-        'One bot for the whole workspace. Each person connects their own chat to it.',
-        'secret replace remove botfather',
-        'Bot token',
       ),
     ],
   },
@@ -480,13 +468,19 @@ export const SETTINGS_PAGES: readonly SettingsPageDefinition[] = [
     icon: Users,
     description:
       'People who can sign in to this workspace. Open someone to change their role, see their devices and keys, or remove them.',
-    keywords: 'people users directory roles invitations admin',
+    keywords: 'people users directory roles invitations admin plan limits usage storage upgrade',
     rows: [
       section(
         'members',
         'Invite someone',
         'Create an invitation link or email an invitation.',
         'invite email member admin',
+      ),
+      row(
+        'members',
+        'Plan and limits',
+        'Members, machines and storage used by this workspace.',
+        'usage upgrade billing GB',
       ),
       section(
         'members',
@@ -713,7 +707,7 @@ export const SETTINGS_PAGES: readonly SettingsPageDefinition[] = [
     description: 'Features still being built. They can change or disappear between versions.',
     keywords: 'experimental feature flags preview development',
     rows: [
-      ...FEATURES.filter((flag) => flag.visibility !== 'hidden').map((flag) =>
+      ...FEATURES.map((flag) =>
         row(
           'labs',
           flag.id === 'command-palette' ? `Search everything (${modChord('K')})` : flag.name,
@@ -740,6 +734,56 @@ export const SETTINGS_GROUPS = [
 export const SETTINGS_TABS = SETTINGS_PAGES
 export const settingsPage = (page: SettingsPage): SettingsPageDefinition =>
   SETTINGS_PAGES.find((p) => p.key === page)!
+
+// Search and the page header describe the same controls as the body.
+export function pageForServer(
+  page: SettingsPageDefinition,
+  flags: ClientServerCapabilities,
+): SettingsPageDefinition {
+  if (page.key === 'updates' && !flags.serverUpdates)
+    return {
+      ...page,
+      description: 'Check versions and apply updates to the machines in this workspace.',
+      keywords: 'machine version daemon upgrade',
+      rows: page.rows.filter(
+        (row) => row.label === 'Machines' || row.label === 'Log detail for this window',
+      ),
+    }
+  if (page.key === 'access' && !flags.setupRoutes)
+    return {
+      ...page,
+      description: 'Review active sign-ins to this workspace.',
+      keywords: 'sessions devices sign-ins',
+      rows: page.rows.filter((row) => row.section === 'access'),
+    }
+  if (page.key === 'access' && !flags.hostSignIn)
+    return {
+      ...page,
+      rows: page.rows.filter(
+        (row) => row.section !== 'instance-login' && row.label !== 'Server-to-server links',
+      ),
+    }
+  if (page.key === 'machines' && !flags.setupRoutes)
+    return {
+      ...page,
+      rows: page.rows.filter((row) => row.section !== 'trusted-networks'),
+    }
+  if (page.key === 'privacy' && flags.hosted)
+    return {
+      ...page,
+      rows: page.rows.map((entry) =>
+        entry.label === 'Keep a copy of every transcript on the server'
+          ? row(
+              'privacy',
+              'Keep a copy of every transcript in Podium Cloud',
+              entry.help,
+              entry.keywords,
+            )
+          : entry,
+      ),
+    }
+  return page
+}
 
 export function settingsRowId(sectionId: string, label: string): string {
   return `settings-${sectionId}-${label

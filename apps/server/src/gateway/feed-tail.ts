@@ -71,6 +71,7 @@ import type { WorkspaceId } from '@podium/model'
 import { type Principal, principalRoutingId } from '@podium/protocol'
 import type { AuthorityPort, ScopedDelivery, SequencedChange } from '@podium/sync'
 import type { WorkspaceWakeUps } from '../store/workspace-wake-up'
+import { type FeedDeliveryTiming, timeFeedDelivery } from './feed-delivery-health'
 
 const log = createLogger('server:feed-tail')
 
@@ -104,6 +105,7 @@ interface Following {
   position: number
   /** A wake-up arrived: the next pass reads the log. */
   wanted: boolean
+  pollHealed: boolean
   /** The pass running now, which loops while {@link again} is set. */
   active: Promise<void> | undefined
   again: boolean
@@ -146,6 +148,7 @@ export class FeedTail {
       // The first pass reads after `from`: a commit between the admission's read and the
       // subscription below signalled nobody here.
       wanted: true,
+      pollHealed: false,
       active: undefined,
       again: false,
       retry: undefined,
@@ -156,9 +159,10 @@ export class FeedTail {
       },
     }
     this.following = following
-    unsubscribe = this.deps.wakeUps.subscribe(this.deps.workspaceId, () => {
+    unsubscribe = this.deps.wakeUps.subscribe(this.deps.workspaceId, (source) => {
       if (this.following !== following) return
       following.wanted = true
+      following.pollHealed ||= source === 'poll'
       void this.kick(following)
     })
     void this.kick(following)
@@ -232,7 +236,12 @@ export class FeedTail {
   private async read(following: Following, position: number): Promise<boolean> {
     const pageRows = this.deps.pageRows ?? FEED_TAIL_PAGE_ROWS
     this.reads += 1
-    const page = await this.deps.authority.committedAfter(position, pageRows)
+    const pollHealed = following.pollHealed
+    following.pollHealed = false
+    const page = await this.deps.authority.committedAfter(position, pageRows).catch((error) => {
+      following.pollHealed ||= pollHealed
+      throw error
+    })
     if (this.following !== following || following.position !== position) return false
     if (page.firstSeq === undefined) return false
     if (page.missing === true || page.corrupt === true) {
@@ -253,9 +262,22 @@ export class FeedTail {
       }
       this.handOn(following, page.throughSeq, this.deps.principals(), () => rescope)
     } else {
-      await this.hand(following, page.changes, page.throughSeq)
+      await this.hand(
+        following,
+        page.changes,
+        page.throughSeq,
+        page.oldestCommittedAt === undefined
+          ? undefined
+          : { committedAt: page.oldestCommittedAt, pollHealed },
+      ).catch((error) => {
+        following.pollHealed ||= pollHealed
+        throw error
+      })
     }
-    if (page.rowsRead >= pageRows) following.wanted = true
+    if (page.rowsRead >= pageRows) {
+      following.wanted = true
+      following.pollHealed ||= pollHealed
+    }
     return true
   }
 
@@ -269,6 +291,7 @@ export class FeedTail {
     following: Following,
     changes: readonly SequencedChange[],
     throughSeq: number,
+    timing?: FeedDeliveryTiming,
   ): Promise<void> {
     const principals: Principal[] = []
     const deliveries: ScopedDelivery[] = []
@@ -284,7 +307,11 @@ export class FeedTail {
       principals.push(...missing)
       deliveries.push(...slices)
     }
-    this.handOn(following, throughSeq, principals, (index) => deliveries[index])
+    this.handOn(following, throughSeq, principals, (index) => {
+      const delivery = deliveries[index]
+      if (delivery !== undefined && timing !== undefined) timeFeedDelivery(delivery, timing)
+      return delivery
+    })
   }
 
   /** Hand each principal its slice and move the position. Synchronous. */

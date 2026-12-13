@@ -60,6 +60,7 @@ export interface SocketClose {
 }
 
 export interface GatewaySocket extends SendSocket {
+  helloComplete?(): void
   ping(): void
   on(event: 'message', listener: (raw: string | Buffer) => void): this
   on(event: 'close', listener: (close?: SocketClose) => void): this
@@ -69,34 +70,17 @@ export interface GatewaySocket extends SendSocket {
 export const WS_COMPRESSION_MIN_BYTES = 1024
 /** Bun deflates synchronously inside send(); keep that event-loop work small. */
 export const WS_COMPRESSION_MAX_BYTES = 256 * 1024
+/** Outbound backpressure headroom, independent of the inbound limits. */
 export const WS_MAX_PAYLOAD_BYTES = 64 * 1024 * 1024
 
-const PRECOMPRESSED_MIME =
-  /^(?:image\/(?!svg\+xml)|audio\/|video\/|font\/|application\/(?:gzip|zip|x-7z-compressed|x-rar-compressed|pdf|wasm))\b/i
-
-function mustStayIdentity(msg: unknown): boolean {
-  if (!msg || typeof msg !== 'object') return false
-  const frame = msg as { type?: unknown; contentType?: unknown }
-  if (frame.type === 'imageUploadRequest') return true
-  return (
-    frame.type === 'fileAssetResult' &&
-    typeof frame.contentType === 'string' &&
-    PRECOMPRESSED_MIME.test(frame.contentType)
-  )
-}
-
-export function shouldCompressWebSocketFrame(
-  bytes: string | ArrayBufferView,
-  msg?: unknown,
-): boolean {
-  if (mustStayIdentity(msg)) return false
+export function shouldCompressWebSocketFrame(bytes: string | ArrayBufferView): boolean {
   const byteLength = typeof bytes === 'string' ? Buffer.byteLength(bytes) : bytes.byteLength
   return byteLength >= WS_COMPRESSION_MIN_BYTES && byteLength <= WS_COMPRESSION_MAX_BYTES
 }
 
 export function safeSend(ws: SendSocket, msg: Parameters<typeof encodeFn>[0], limit: number): void {
   const bytes = encode(msg)
-  safeSendEncoded(ws, bytes, limit, shouldCompressWebSocketFrame(bytes, msg))
+  safeSendEncoded(ws, bytes, limit, shouldCompressWebSocketFrame(bytes))
 }
 
 /** Lossy stream send: pressure drops this frame and NEVER terminates the socket. */
@@ -108,7 +92,7 @@ export function safeSendLossy(
   if (ws.readyState !== 1 /* OPEN */ || ws.bufferedAmount > limit) return false
   try {
     const bytes = encode(msg)
-    ws.send(bytes, shouldCompressWebSocketFrame(bytes, msg))
+    ws.send(bytes, shouldCompressWebSocketFrame(bytes))
     return true
   } catch {
     return false

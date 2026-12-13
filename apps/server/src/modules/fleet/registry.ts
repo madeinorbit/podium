@@ -26,25 +26,25 @@ import {
   type FleetHandler,
   type FleetSyncHandler,
   machineAdoptHandler,
-  machineSupersedeHandler,
   machineApplyUpdateHandler,
-  machinePairingCodeHandler,
-  machineSetAssignmentHandler,
-  machineRevokeHandler,
-  machineUninstallHandler,
-  machineShareHandler,
-  machineTransferOwnershipHandler,
   machineMoveServerHandler,
+  machinePairingCodeHandler,
+  machineRevokeHandler,
+  machineSetAssignmentHandler,
+  machineShareHandler,
+  machineSupersedeHandler,
+  machineTransferOwnershipHandler,
   machineUnshareHandler,
   repoAddHandler,
   repoAddManyHandler,
   repoCloneGithubHandler,
   repoCreateFolderHandler,
   repoCreateRepoHandler,
-  repoRenameFolderHandler,
   repoRemoveHandler,
+  repoRenameFolderHandler,
   repoSetDefaultParentBranchHandler,
   repoSetPrefixHandler,
+  uninstallMachineHandler,
 } from './handlers'
 
 /** One contract joined to the handler that implements it. */
@@ -67,7 +67,10 @@ export interface FleetCommand {
  * member of this table.
  */
 export const FLEET_COMMANDS = {
-  'machines.setAssignment': { contract: FLEET_CONTRACTS['machines.setAssignment'], handler: machineSetAssignmentHandler },
+  'machines.setAssignment': {
+    contract: FLEET_CONTRACTS['machines.setAssignment'],
+    handler: machineSetAssignmentHandler,
+  },
   'machines.applyUpdate': {
     contract: FLEET_CONTRACTS['machines.applyUpdate'],
     handler: machineApplyUpdateHandler,
@@ -84,7 +87,10 @@ export const FLEET_COMMANDS = {
     contract: FLEET_CONTRACTS['machines.transferOwnership'],
     handler: machineTransferOwnershipHandler,
   },
-  'machines.supersede': { contract: FLEET_CONTRACTS['machines.supersede'], handler: machineSupersedeHandler },
+  'machines.supersede': {
+    contract: FLEET_CONTRACTS['machines.supersede'],
+    handler: machineSupersedeHandler,
+  },
   'machines.adopt': {
     contract: FLEET_CONTRACTS['machines.adopt'],
     handler: machineAdoptHandler,
@@ -95,7 +101,7 @@ export const FLEET_COMMANDS = {
   },
   'machines.uninstall': {
     contract: FLEET_CONTRACTS['machines.uninstall'],
-    handler: machineUninstallHandler,
+    handler: uninstallMachineHandler,
   },
   'machines.moveServer': {
     contract: FLEET_CONTRACTS['machines.moveServer'],

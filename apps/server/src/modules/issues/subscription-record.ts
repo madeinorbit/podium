@@ -28,14 +28,14 @@ import {
   subscriptionRowId,
   type UserId,
 } from '@podium/model'
+import type { ApiServices } from '../../api-services'
 import { type CommandPrincipal, onBehalfOfUser } from '../../command-principal'
-import type { RegistryModules } from '../../relay'
 import { registerRecordKind } from '../records/generic'
 import { SyncWriteRefused } from '../sync-write/entry'
 import { NO_TARGET, type SyncWriteRegistry } from '../sync-write/registry'
 
 export interface SubscriptionRecordDeps {
-  modules(): RegistryModules
+  services(): Pick<ApiServices, 'issues'>
   /** The owner of each asked session, for a person's own-subscriber check. */
   sessionOwner(sessionId: string): Promise<UserId | null | undefined>
   /** The assignee of a task, for a person's own-subscriber check. */
@@ -77,7 +77,7 @@ export function registerSubscriptionRecord(
   registry: SyncWriteRegistry,
   deps: SubscriptionRecordDeps,
 ): void {
-  const attention = () => deps.modules().issues.attention
+  const attention = () => deps.services().issues.attention
   /** The stored subscription this row id names, when it still names it. */
   const stored = async (rowId: string): Promise<SubscriptionWire | undefined> => {
     let key: ReturnType<typeof parseSubscriptionRowId>

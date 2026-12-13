@@ -11,6 +11,7 @@
 import type { BetterAuthPlugin } from 'better-auth'
 import type { PgAsyncDatabase } from 'drizzle-orm/pg-core'
 import type { SQLiteAsyncDatabase } from 'drizzle-orm/sqlite-core'
+import type { CountedLimits } from './counted-limits'
 
 // ---------------------------------------------------------------------------
 // Edition configuration (section 2.1)
@@ -75,6 +76,20 @@ export interface IdentityConfig {
    */
   newMemberId: () => string
   /**
+   * Read whether this workspace has the named application member row, in any state.
+   * Detached workspace handles use this database lookup without holding a member-row
+   * binding. Absent: use the workspace's bound member rows, if any.
+   */
+  memberExists?: (workspaceId: string, memberId: string) => Promise<boolean>
+  /**
+   * How many seats the workspace's plan allows: memberships that are `active`
+   * or `invited`. Asked before the transaction of an operation that may take a
+   * seat (an invitation, enabling a disabled member), and compared inside it.
+   * `null`: no limit. A lookup that throws refuses the operation with
+   * `limits-unavailable`. Absent (a self-hosted server): no limit.
+   */
+  memberLimit?: (workspaceId: string) => Promise<number | null>
+  /**
    * The link an invitee opens, for an edition that mails invitations. Absent:
    * no invitation is mailed and the admin copies the link the route builds.
    */
@@ -132,8 +147,14 @@ export interface IdentityChangeFollower {
 export type HostPolicy =
   /** Any host over HTTPS, and plain HTTP only on a same-machine connection. Cookies are host-only. */
   | { kind: 'self-hosted' }
-  /** One sign-in origin and a cookie shared by its subdomains. */
-  | { kind: 'fixed'; authUrl: string; appOrigin: string; cookieDomain: string }
+  /** One sign-in origin. Cookies are host-only on its API host; the app uses credentialed requests. */
+  | {
+      kind: 'fixed'
+      authUrl: string
+      appOrigin: string
+      /** Only expires an earlier parent-domain session cookie; never scopes new cookies. */
+      retiredCookieDomain?: string
+    }
 
 export interface IdentityMailer {
   send(message: { to: string; subject: string; text: string }): Promise<void>
@@ -160,6 +181,8 @@ export type IdentityDatabase = (
   | { dialect: 'sqlite'; db: SqliteDb; transaction: TransactionPort<SqliteDb> }
   | { dialect: 'pg'; db: PgDb; transaction: TransactionPort<PgDb> }
 ) & {
+  /** The server supplies its install/global port, outside the workspace write lock. */
+  countedLimits?: CountedLimits
   /** Save a background cleanup deadline in the SAME transaction as its reason. */
   expiryCreated?(expiry: { workspaceId?: string; expiresAt: Date }): Promise<void>
 }
@@ -172,6 +195,7 @@ export type TransactionPort<Db> = <T>(fn: (db: Db) => Promise<T>) => Promise<T>
 // ---------------------------------------------------------------------------
 
 export interface IdentityCore {
+  readonly countedLimits: CountedLimits
   capabilities(): Capabilities
   accounts: AccountOperations
   signIn: SignInOperations
@@ -183,8 +207,11 @@ export interface IdentityCore {
    * `resolve` joins the membership onto the same statement.
    */
   credentials: CredentialOperations
-  /** The workspace-bound half. A server process holds exactly one. */
-  workspace(id: string, members: MemberRowsBinding): WorkspaceIdentity
+  /**
+   * With member rows: hold their current load's binding until release. Without them: a
+   * platform handle that keeps no binding, so it cannot capture a concurrent or later load.
+   */
+  workspace(id: string, members?: MemberRowsBinding): WorkspaceIdentity
   /**
    * The account's member in every workspace it has a live (active or disabled) membership of,
    * in one statement: the workspaces a sign-in of this account could have open sockets in
@@ -207,6 +234,13 @@ export interface IdentityCore {
 }
 
 export interface WorkspaceIdentity {
+  /** A verified account address for an active member of this workspace only. */
+  noticeAddress(memberId: string): Promise<string | undefined>
+  /**
+   * End this hold once its work has settled, before its member-row store closes. Idempotent.
+   * The last release lets the next load bind anew.
+   */
+  release(): void
   /** Whether memberships and application member rows commit in the same database. */
   readonly membershipStorage?: 'shared' | 'separate'
   /**
@@ -371,11 +405,18 @@ export interface CredentialOperations {
   renew(request: Request, facts: ConnectionFacts): Promise<Headers>
 }
 
+/**
+ * A member's role. `support` (POD-8549) is a Podium staff account let in by a time-limited
+ * support grant: it never comes from an invitation, and only the grant operations make or
+ * end it.
+ */
+export type MemberRole = 'admin' | 'member' | 'support'
+
 export type Resolution =
   | {
       kind: 'member'
       memberId: string
-      role: 'admin' | 'member'
+      role: MemberRole
       accountId: string
       /** null: admitted by the same-machine rule; no device signed in. */
       deviceSignIn: { id: string; kind: DeviceKind; expiresAt: Date } | null
@@ -391,8 +432,8 @@ export type Resolution =
   | { kind: 'https_required' }
 
 export type HeldSignIn =
-  | { deviceSignInId: string; memberId: string; role: 'admin' | 'member' }
-  | { sameMachine: true; memberId: string; role: 'admin' | 'member' }
+  | { deviceSignInId: string; memberId: string; role: MemberRole }
+  | { sameMachine: true; memberId: string; role: MemberRole }
 
 // ---------------------------------------------------------------------------
 // Memberships (section 2.6). Built in src/membership.
@@ -436,9 +477,65 @@ export interface MembershipOperations {
    * primary key. For the sign-in carry-over (POD-6751), which builds it.
    */
   accountOfActiveMember(memberId: string): Promise<string | undefined>
+  /**
+   * SUPPORT GRANTS (POD-8549): a membership with role `support` for a Podium staff account,
+   * active until `expiresAt` or until it is ended. A grant is made by a workspace admin
+   * (consent, at most {@link SUPPORT_CONSENT_MAX_HOURS}) or by the platform's operator
+   * (break-glass, at most {@link SUPPORT_BREAK_GLASS_MAX_HOURS}, with a reason). Whether an
+   * account may hold one at all is the server's question (its staff list); this package
+   * only keeps the row. A grant past its expiry admits nobody: resolution and revalidation
+   * compare the time, so nothing has to run when it passes.
+   */
+  grantSupport(input: {
+    /** An admin of the workspace (consent), or `{ system: 'operator' }` (break-glass). */
+    actor: Actor
+    /** `operator:<operator account id>` for a break-glass grant; derived from an admin actor. */
+    operatorId?: string
+    accountId: string
+    hours: number
+    kind: 'consent' | 'break-glass'
+    reason?: string
+  }): Promise<SupportGrantView>
+  /** Ends a grant now. A grant already ended or expired is left as it is. */
+  endSupport(input: { actor: Actor; memberId: string }): Promise<SupportGrantView | undefined>
+  /** The grants that admit someone now (active and unexpired), earliest expiry first. */
+  supportGrants(): Promise<SupportGrantView[]>
 }
 
-export type Actor = { memberId: string } | { system: 'host' | 'setup' | 'organisation' | 'upgrade' }
+/** The longest consent grant an admin can give, in hours (POD-8549). */
+export const SUPPORT_CONSENT_MAX_HOURS = 72
+/** The longest break-glass grant the operator can open, in hours (POD-8549). */
+export const SUPPORT_BREAK_GLASS_MAX_HOURS = 4
+
+/** One support grant, as the People screen and the operator read it. */
+export interface SupportGrantView {
+  /** The grant's membership; its member id is the grant's id. */
+  memberId: string
+  accountId: string | null
+  account: { name: string; email: string | null } | null
+  createdAt: Date
+  expiresAt: Date
+  endedAt: Date | null
+  /** `member:<id>` of the admin who consented, or `operator:<id>` for a break-glass grant. */
+  grantedBy: string
+  reason: string | null
+}
+
+export type Actor =
+  | { memberId: string }
+  /** `operator`: the platform's operator opening a break-glass support grant (POD-8549). */
+  | { system: 'host' | 'setup' | 'organisation' | 'account-deleted' | 'upgrade' | 'operator' }
+
+/**
+ * The system actors that only the hosted platform has: an organisation's rule (an account
+ * left or was removed from the organisation that owns the workspace) and an account's
+ * deletion. A workspace records their changes as made by the platform (POD-8457).
+ */
+export const PLATFORM_SYSTEM_ACTORS: ReadonlySet<string> = new Set([
+  'operator',
+  'organisation',
+  'account-deleted',
+])
 
 export type AccountRef =
   | { kind: 'existing'; accountId: string }
@@ -466,7 +563,7 @@ export interface MembershipSnapshot {
   version: number
   authorizationVersion?: number
   status: 'invited' | 'active' | 'disabled' | 'removed'
-  role: 'admin' | 'member'
+  role: MemberRole
   accountId: string | null
   profile: { name: string; image: string | null; email: string | null } | null
   actor: Actor
@@ -476,9 +573,16 @@ export interface MembershipSnapshot {
 export interface MemberRows {
   write(change: MemberWrite): Promise<void>
   /**
+   * A membership became invited in another process, which the catch-up applies here
+   * (section 11.2). No member row changes; the workspace may record the invitation, at most
+   * once per version. Absent: invitations from elsewhere are not noted.
+   */
+  invited?(change: MemberWrite): Promise<void>
+  /**
    * Whether a member row with this id exists, in any state. An invitation may
    * name a member that has no membership yet only when its row exists (a
-   * move). Absent: such an invitation is refused.
+   * move). Absent without an edition's `memberExists` lookup: such an
+   * invitation is refused.
    */
   exists?(memberId: string): Promise<boolean>
 }
@@ -489,7 +593,7 @@ export interface MemberWrite {
   /** A newer authority revision fences work even when intervening changes collapsed. */
   authorizationVersion?: number
   state: 'invited' | 'active' | 'disabled' | 'removed'
-  role: 'admin' | 'member'
+  role: MemberRole
   accountId: string | null
   profile: { name: string; image: string | null; email: string | null } | null
   actor: Actor
@@ -530,6 +634,10 @@ export interface DeviceSignInOperations {
    * a code or a password, but for one: a request the same-machine rule admitted
    * as the sole member takes a sign-in of its own before that rule ends, when it
    * invites a second person (apps/server/src/member-routes.ts, POD-7838).
+   *
+   * Without `origin` the new sign-in counts as authenticated now. `origin` says
+   * otherwise: the time the person last proved who they are (null: unknown,
+   * never fresh) and, for a hand-over, the sign-in it came from, which it ends with.
    */
   create(
     accountId: string,
@@ -537,7 +645,14 @@ export interface DeviceSignInOperations {
     delivery: 'cookie' | 'bearer',
     facts: ConnectionFacts,
     life?: { expiresAt: Date; fixed: boolean },
+    origin?: SignInOrigin,
   ): Promise<IssuedSignIn>
+}
+
+/** Where a device sign-in that is not itself a proof of identity came from. */
+export interface SignInOrigin {
+  authenticatedAt: Date | null
+  sourceSignInId?: string
 }
 
 export interface DeviceSignIn {
@@ -569,7 +684,12 @@ export type CodePurpose =
   | 'transfer-claim'
 
 export interface OneTimeCodeOperations {
-  /** A code for an account, made by that account's signed-in device, by an admin, or by the host. */
+  /** Phone pairing belongs to one workspace, including when its account belongs to several. */
+  forWorkspace(workspaceId: string): OneTimeCodeOperations
+  /**
+   * A code for an account, made by that account's signed-in device, by an admin, or by the host.
+   * Password-reset codes are available only for local accounts; shared accounts use mail.
+   */
   issue(input: {
     purpose: 'pair-device' | 'password-reset' | 'host-sign-in' | 'transfer-claim'
     accountId: string
@@ -591,7 +711,15 @@ export interface OneTimeCodeOperations {
     phrase?: (claimId: string, challenge: string) => [string, string, string]
   }): Promise<{ claimId: string; phrase: [string, string, string]; expiresAt: Date } | undefined>
   status(id: string, accountId: string): Promise<CodeStatus>
-  decide(id: string, accountId: string, decision: 'approved' | 'denied'): Promise<boolean>
+  /**
+   * The signed-in device's answer to a claimed pairing. An approval records the
+   * approving sign-in: the phone's sign-in is no fresher than it and ends with it.
+   */
+  decide(
+    id: string,
+    approver: { accountId: string; signInId: string },
+    decision: 'approved' | 'denied',
+  ): Promise<boolean>
   /** Invalidate an unredeemed claim when a move is cancelled. */
   discardTransferClaim(id: string): Promise<void>
 
@@ -616,7 +744,11 @@ export interface OneTimeCodeOperations {
           /** Workspace-specific check, inside the redemption transaction. */
           accountAllowed?: (accountId: string) => Promise<boolean>
         }
-      | { claimId: string; verifier: string | Uint8Array; onWrongVerifier?: () => void },
+      | {
+          claimId: string
+          verifier: string | Uint8Array
+          onWrongVerifier?: () => void | Promise<void>
+        },
     device: DeviceDescription,
     delivery: 'cookie' | 'bearer',
     facts: ConnectionFacts,
@@ -675,8 +807,8 @@ export interface Capabilities {
   selfSignUp: boolean
   /** 'link': the admin copies a link. 'mail': the server mails the invitee. */
   invitationDelivery: 'link' | 'mail'
-  /** 'admin-link': an admin or the host issues a link. 'mail': the person asks for a mail. */
-  passwordReset: 'admin-link' | 'mail'
+  /** 'admin-link': local accounts only. 'mail': the person asks for a mail. 'none': unavailable. */
+  passwordReset: 'admin-link' | 'mail' | 'none'
   emailVerification: boolean
   organisations: boolean
   /** A one-person server may waive sign-in on its own machine. */
@@ -702,6 +834,7 @@ export class IdentityRefused extends Error {
       | 'email-invalid'
       | 'unknown-account'
       | 'password-hash-invalid'
+      | 'not-allowed'
       | 'not-built',
     message?: string,
   ) {
@@ -721,8 +854,18 @@ export class MembershipRefused extends Error {
       | 'already-a-member'
       | 'email-mismatch'
       | 'email-unverified'
-      | 'not-allowed',
+      | 'not-allowed'
+      /** An account that already holds an unexpired support grant here (POD-8549). */
+      | 'support-active'
+      /** A support grant's length or reason is out of its bounds (POD-8549). */
+      | 'support-invalid'
+      /** The workspace's plan allows no more seats; {@link MembershipRefused.seats} says how many. */
+      | 'plan-limit'
+      /** The plan's limit could not be read, so a seat is not given. */
+      | 'limits-unavailable',
     message?: string,
+    /** For `plan-limit`: the seats the plan allows and the seats taken. */
+    readonly seats?: { readonly allowed: number; readonly current: number },
   ) {
     super(message ?? code)
     this.name = 'MembershipRefused'

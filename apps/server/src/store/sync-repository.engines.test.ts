@@ -46,7 +46,7 @@ import { attachLaneIntentAudit } from './executor/lane-intent-audit'
 import { createPgStoreDriver } from './executor/pg-driver'
 import { pgQueryLayer } from './executor/pg-drizzle'
 import { instrumentDriver, probeStatements, statementProbeHubFor } from './executor/statement-probe'
-import { type GlobalQueries, legacyWorkspaceQueries } from './executor/sync-drizzle'
+import { type GlobalQueries, workspaceQueries } from './executor/sync-drizzle'
 
 /** The suites' fixture over a store's engine, with what this file needs besides. */
 interface StoreSyncFixture extends SyncRepositoryFixture {
@@ -58,7 +58,7 @@ interface StoreSyncFixture extends SyncRepositoryFixture {
    * executor, whose write queue is the serialisation.
    */
   secondWriter(workspaceId?: string): Promise<{
-    readonly queries: ReturnType<typeof legacyWorkspaceQueries>
+    readonly queries: ReturnType<typeof workspaceQueries>
     close(): Promise<void>
   }>
 }
@@ -97,7 +97,7 @@ async function openStoreSyncFixture(): Promise<StoreSyncFixture> {
   }
   const probeTarget = { db: database ?? connection }
   const queries = (workspaceId: string = SUITE_WORKSPACE_ID) =>
-    legacyWorkspaceQueries(base, workspaceId as WorkspaceId)
+    workspaceQueries(base, workspaceId as WorkspaceId)
   const provision = async (over: GlobalQueries, workspaceId: string) => {
     await over.createOrJoinTransaction(async () => {
       await provisionWorkspaceFeed(over.db).run({
@@ -168,7 +168,7 @@ async function openStoreSyncFixture(): Promise<StoreSyncFixture> {
       if (url === undefined) return { queries: queries(workspaceId), close: async () => {} }
       const executor = pgExecutor(url, {})
       return {
-        queries: legacyWorkspaceQueries(executor.queries, workspaceId as WorkspaceId),
+        queries: workspaceQueries(executor.queries, workspaceId as WorkspaceId),
         close: async () => await executor.close(),
       }
     },
@@ -352,6 +352,52 @@ describe('two concurrent writers in one workspace', () => {
       expect(await reader.readFeedState()).toEqual({ headSeq: total, floorSeq: 1 })
     } finally {
       await second.close()
+      await fixture.close()
+    }
+  })
+})
+
+/**
+ * EVERY CAPTURE-FORM QUEUE WRITE IS A CHANGE-LOG COMMIT (POD-8332). A row's delivery columns
+ * (`delivery_owner`, `delivery_waiting_reason`, `retract_state`) move the record of the message
+ * it carries (POD-8292). Written outside the hook, from a transaction that is no change-log
+ * commit (the machine-command hand-over pass, a report batch), the capture is left undrained and
+ * the store refuses the commit: the message was never handed to its machine.
+ */
+describe('the delivery writes of a queued row go through the change-log hook', () => {
+  const writes: ReadonlyArray<
+    readonly [string, (repo: SyncRepository, id: string) => Promise<unknown>]
+  > = [
+    ['reserveQueuedDelivery', (repo, id) => repo.reserveQueuedDelivery(id, 'journal-1')],
+    ['releaseQueuedDelivery', (repo, id) => repo.releaseQueuedDelivery(id, 0)],
+    ['holdQueuedDelivery', (repo, id) => repo.holdQueuedDelivery(id)],
+    ['lapseQueuedCustody', (repo, id) => repo.lapseQueuedCustody(id)],
+    ['markQueuedWaiting', (repo, id) => repo.markQueuedWaiting(id, 'partition-backlog-full')],
+    ['markQueuedRetract', (repo, id) => repo.markQueuedRetract(id, 'sent')],
+  ]
+
+  it.each(writes)('%s', async (_name, write) => {
+    const fixture = await openStoreSyncFixture()
+    try {
+      const repository = await fixture.repository()
+      const id = randomUUID()
+      await repository.enqueueMessage({
+        id,
+        sessionId: 's1' as never,
+        text: 'hello',
+        queuedAt: 1,
+        sourceMessageId: id,
+      })
+      const hooked = repository.sessionRecordWrite
+      if (!hooked) throw new Error('the fixture installs the hook')
+      let through = 0
+      repository.sessionRecordWrite = async (fn) => {
+        through += 1
+        return await hooked(fn)
+      }
+      await write(repository, id)
+      expect(through).toBe(1)
+    } finally {
       await fixture.close()
     }
   })

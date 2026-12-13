@@ -14,14 +14,14 @@
  * dual-write mirror rows with the SAME ids).
  */
 
-import type { ThreadId } from '@podium/model'
-import { deadLetterDeliveryLine, deadLetterSenderGloss, MESSAGE_ACCEPTED_LINE } from '@podium/model'
 import {
   makeRelayIssueClient,
   newMessageId,
   pendingSendNote,
   repeatUntilAnswered,
 } from '@podium/issue-client'
+import type { ThreadId } from '@podium/model'
+import { deadLetterDeliveryLine, deadLetterSenderGloss, MESSAGE_ACCEPTED_LINE } from '@podium/model'
 import { localServerUrl, resolveAgentRelay, resolvePort } from '@podium/runtime/config'
 import {
   declareFlags,
@@ -30,7 +30,7 @@ import {
   parseFlags,
   withUnknownFlagAs,
 } from './argv'
-import { makeOperatorIssueClient } from './operator-client'
+import { makeOperatorIssueClient, workspaceExitCode } from './operator-client'
 
 type MailProc = {
   mutate(input?: unknown): Promise<unknown>
@@ -429,6 +429,6 @@ export async function mailCliMain(argv: string[]): Promise<void> {
     const message = error instanceof Error ? error.message : String(error)
     if (argv.includes('--json')) console.log(JSON.stringify({ ok: false, error: message }))
     else console.error(`podium mail: ${message}`)
-    process.exitCode = 1
+    process.exitCode = workspaceExitCode(error) ?? 1
   }
 }

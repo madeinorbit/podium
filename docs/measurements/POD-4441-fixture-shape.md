@@ -85,8 +85,6 @@ asserted as before. The named fork trap (`/w/alpha` vs `/w/alpha-fork`,
 - *Pins state stays empty* (live: 8 panels, 10 worktrees). The scenario
   engine answers `pins.list` empty, so the oracle and the engine would
   disagree on pinned lanes. `issue.pinned` covers the PINNED section.
-- *A `shipping` cover* (5 per unit): a system-owned stage the derivation
-  skips, not seen live.
 - *Ids follow creation order*: a child is created after its parent and gets
   a later id, as live `seq` does. Rule-picked targets ("first by id") are the
   oldest that qualify.

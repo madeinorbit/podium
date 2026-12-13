@@ -217,23 +217,21 @@ describe('validateStructure', () => {
   })
 
   it('counts a where-less twin of a filtered edge as a different edge (POD-4757)', () => {
-    // The raw twin is now declared for mission provenance (headless included).
+    // Handoff eligibility filters the same ownership edge that the raw roster uses.
     // Adding a third copy would correctly fail duplicate-edge validation.
-    expect(relationsOf('session').issue?.where).toBeDefined()
-    expect(relationsOf('session').missionIssue?.where).toBeUndefined()
+    expect(relationsOf('session').handoffIssue?.where).toBeDefined()
+    expect(relationsOf('session').issue?.where).toBeUndefined()
     expect(validateStructure(SCHEMA).join('\n')).not.toMatch(/declares the same edge/)
     const schema = clone()
     ;(schema.session.relations as Record<string, RelationSpec>).anyIssue = {
-      ...relationsOf('session').missionIssue!,
+      ...relationsOf('session').issue!,
       inverse: 'anySessions',
     } as RelationSpec
     ;(schema.issue.relations as Record<string, RelationSpec>).anySessions = {
-      ...relationsOf('issue').missionSessions!,
+      ...relationsOf('issue').sessions!,
       inverse: 'anyIssue',
     } as RelationSpec
-    expect(validateStructure(schema).join('\n')).toMatch(
-      /declares the same edge as session\.missionIssue/,
-    )
+    expect(validateStructure(schema).join('\n')).toMatch(/declares the same edge as session\.issue/)
   })
 
   it('fires when a relation name collides with a declared field name', () => {
@@ -491,7 +489,6 @@ describe('the resume-twin collapse (session.collapse)', () => {
     sessionId: string
     status: string
     lastActiveAt: string
-    headless?: boolean
     resume?: { kind: string; value: string }
   }
   const ref = { kind: 'codex-thread', value: 't-1' }
@@ -550,11 +547,6 @@ describe('the resume-twin collapse (session.collapse)', () => {
         lastActiveAt: at(4),
         resume: { kind: 'codex-thread', value: 't-2' },
       },
-    ],
-    'a headless row neither collapses nor keeps its group': [
-      { sessionId: 'a', status: 'exited', lastActiveAt: at(1), resume: ref },
-      { sessionId: 'b', status: 'hibernated', lastActiveAt: at(2), resume: ref },
-      { sessionId: 'h', status: 'live', lastActiveAt: at(3), resume: ref, headless: true },
     ],
     'rows without a ref are never merged': [
       { sessionId: 'a', status: 'exited', lastActiveAt: at(1) },
@@ -658,7 +650,7 @@ describe('declared input lists (POD-4675)', () => {
   })
 
   it('names a where.test that reads an undeclared field (the check is armed)', () => {
-    const issue = SCHEMA.session.relations['issue'] as unknown as {
+    const handoff = SCHEMA.session.relations['handoffIssue'] as unknown as {
       where: { fields: readonly string[]; test: (r: Row) => boolean; why: string }
     }
     const planted = {
@@ -667,17 +659,17 @@ describe('declared input lists (POD-4675)', () => {
         ...SCHEMA.session,
         relations: {
           ...SCHEMA.session.relations,
-          issue: {
-            ...issue,
+          handoffIssue: {
+            ...handoff,
             where: {
-              ...issue.where,
-              test: (row: Row) => issue.where.test(row) && row['status'] !== 'deleted',
+              ...handoff.where,
+              test: (row: Row) => row['status'] !== 'deleted' && handoff.where.test(row),
             },
           },
         },
       },
     } as unknown as ModelSchema
-    expect(inputGaps(planted).gaps).toContain('session.issue.where reads status')
+    expect(inputGaps(planted).gaps).toContain('session.handoffIssue.where reads status')
   })
 
   it('names a collapse function that reads an undeclared field (the check is armed)', () => {

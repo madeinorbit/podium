@@ -121,6 +121,9 @@ export function cidrContains(range: string, address: string): boolean {
 export const CIDR_RANGE_MESSAGE = 'Not a network range. Write it like 192.168.1.0/24 or fd00::/8.'
 
 /** One network range as an admin writes it. */
-export const CidrRange = z.string().refine((text) => parseCidr(text) !== null, {
-  message: CIDR_RANGE_MESSAGE,
-})
+export const CidrRange = z
+  .string()
+  .max(128)
+  .refine((text) => parseCidr(text) !== null, {
+    message: CIDR_RANGE_MESSAGE,
+  })

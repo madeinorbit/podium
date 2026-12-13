@@ -6,7 +6,9 @@ import {
   publishDemoSlice,
 } from '@podium/client-core/demo'
 import { useSocketHub } from '@podium/client-core/react'
+import { useServerCapabilities } from '@podium/client-core/react/server-capabilities'
 import { startupTiming } from '../lib/startup-timing'
+import { mobileWorkspace } from './workspace-access'
 
 /**
  * THE MOBILE COMPOSITION ROOT — bootstrap, and nothing else (POD-332).
@@ -529,15 +531,16 @@ function MobileHubAttach({
   /** Asks the server after every lost link whether this sign-in still holds (POD-6910). */
   signIn: SignInWatchOptions | undefined
 }): null {
+  const { serverTransfer, hosted } = useServerCapabilities()
   const hub = useSocketHub()
   useEffect(() => (signIn ? watchSignIn(hub, signIn) : undefined), [hub, signIn])
   useEffect(() => {
-    if (!follow) return
+    if (!serverTransfer || !follow) return
     return followHub(hub, follow, {
       connectBaseUrl: () => CONNECT_DEFAULT_BASE_URL,
       log: logFollowEvent,
     })
-  }, [follow, hub])
+  }, [follow, hub, serverTransfer])
   useEffect(() => {
     const version = mobileVersionObservers({
       credentials: mobileAccountCredentials,
@@ -549,7 +552,13 @@ function MobileHubAttach({
         })
         return await response.json()
       },
-      report: onVersionNotice,
+      report: (message, update) =>
+        onVersionNotice(
+          hosted && message && update === 'server'
+            ? 'Podium Cloud is temporarily incompatible with this app. Please try again later.'
+            : message,
+          update,
+        ),
     })
     const stopResume = connectivity && watchWorkspaceResume(syncProgress.shared, connectivity)
     const stop = observeLiveConnection(hub, {
@@ -574,6 +583,7 @@ function MobileHubAttach({
     httpOrigin,
     bearer,
     onVersionNotice,
+    hosted,
     syncProgress,
   ])
   return null
@@ -713,6 +723,7 @@ function LiveProvider({ children }: { children: ReactNode }) {
       activation === 'offline-cache' || (!bearer && mobileAccountCredentials.delivery !== 'browser')
         ? undefined
         : {
+            onWorkspaceClosed: mobileWorkspace.closed,
             check: () => checkLiveAuth(config.httpOrigin, bearer, config.workspaceId),
             ...(signedInMember ? { memberId: signedInMember } : {}),
             onSignedOut: (reason) => {

@@ -17,7 +17,7 @@ import {
 } from '@podium/sync'
 import { FEED_RESCOPE_THRESHOLD } from '@podium/sync/bootstrap-worker'
 import { type FeedVisibility, makeFeedVisibility } from './feed-visibility'
-import type { EffectExecutorRegistry } from './modules/effects/registry'
+import type { EffectPublication } from './modules/effects/published-input'
 import type { SessionStore } from './store'
 import { databaseRecords } from './sync/record-source'
 
@@ -27,7 +27,7 @@ export interface LedgerCompositionOptions {
    * executor registry (its kinds register on it after the composition is built), or, in a
    * process that holds no executor, `effectPublication(kinds)` with the kinds the server named.
    */
-  readonly effectExecutors: Pick<EffectExecutorRegistry, 'get'>
+  readonly effectExecutors: EffectPublication
   /** The server's clock. */
   readonly now: () => number
 }

@@ -1,39 +1,36 @@
-import { mkdtempSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
 import {
-  asAccountId,
-  asAgentIdentityId,
   asMachineId,
-  asRepoId,
+  asMutationId,
   asSessionId,
   asUserId,
   firstAdminMemberId,
-  type UserId,
+  mintDeviceId,
 } from '@podium/model'
-import type { ServerMessage } from '@podium/protocol'
+import { MACHINE_QUERY_KINDS } from '@podium/protocol'
 import type { ControlMessage } from '@podium/protocol/daemon'
 import { describe, expect, it, vi } from 'vitest'
 import { userCommandPrincipal } from './command-principal'
+import { SessionRegistry } from './live/relay'
 import { HandoffRefusalError } from './modules/sessions/handoff/refusal'
 import { handoffThroughEffect } from './modules/sessions/session-handoff-effect'
-import { SessionRegistry } from './relay'
-import { RepoRegistry } from './repo-registry'
 import { appRouter } from './router'
 import { SELF_HOSTED_WORKSPACE_ID } from './self-hosted-workspace'
 import { withReadScope } from './store/executor/read-scope'
-import { memberFacts } from './store/fixtures/test-support'
 import { captureLogs } from './test-support/capture-logs'
 import { attachTestClient } from './test-support/client-transport'
-import { attachDaemonWithInventory, fixtureInventory } from './test-support/daemon-inventory'
-import { seedLegacyKeyCredential } from './test-support/legacy-key-credential'
+import {
+  attachDaemonWithInventory,
+  fixtureInventory,
+  reportInventoryToServer,
+} from './test-support/daemon-inventory'
+import { reportToServer } from './test-support/machine-reports'
 import { openTestStore } from './test-support/open-test-store'
+import { requestPartsOf } from './test-support/request-parts'
 import { runEnded, runStarted, started } from './test-support/session-run'
 import { clientSessionViews } from './test-support/session-views'
 
 const TEST_PRINCIPAL = userCommandPrincipal(SELF_HOSTED_WORKSPACE_ID, firstAdminMemberId(), 'admin')
 const TEST_CAPABILITY = TEST_PRINCIPAL.capability
-const TEST_CALLER = { capability: TEST_CAPABILITY, principal: TEST_PRINCIPAL }
 
 async function regWithTwoDaemons() {
   const store = await openTestStore(':memory:')
@@ -117,23 +114,19 @@ async function regWithRevocableMachineGrant() {
   })
   const reg = await SessionRegistry.create(store, undefined, { instanceId: 'default' })
   await reg.gateway.attachDaemon(SHARED_MACHINE, () => {})
-  await reg.gateway.routeDaemonFrame(SHARED_MACHINE, {
-    type: 'inventoryReport',
-    machineId: SHARED_MACHINE,
-    inventory: {
-      os: 'linux',
-      arch: 'x64',
-      agents: [
-        { kind: 'codex', installed: true, login: { state: 'out' } },
-        { kind: 'claude-code', installed: true, login: { state: 'out' } },
-      ],
-      tools: [],
-    },
+  await reportInventoryToServer(reg, SHARED_MACHINE, {
+    os: 'linux',
+    arch: 'x64',
+    agents: [
+      { kind: 'codex', installed: true, login: { state: 'out' } },
+      { kind: 'claude-code', installed: true, login: { state: 'out' } },
+    ],
+    tools: [],
   })
 
   let grantReads = 0
-  const liveGrants = reg.modules.machines.grantsForMachine.bind(reg.modules.machines)
-  const liveFleetGrants = reg.modules.machines.grantsForMachines.bind(reg.modules.machines)
+  const storedGrants = reg.live.machines.grantsForMachine.bind(reg.live.machines)
+  const liveFleetGrants = reg.live.machines.grantsForMachines.bind(reg.live.machines)
   // One read of this machine's edges, by either the single or the fleet read;
   // the first one is followed by a revocation.
   const counted = async () => {
@@ -143,13 +136,13 @@ async function regWithRevocableMachineGrant() {
     }
   }
   const revokeAfterFirstGrantRead = () => {
-    vi.spyOn(reg.modules.machines, 'grantsForMachine').mockImplementation(async (machineId) => {
-      const snapshot = await liveGrants(machineId)
+    vi.spyOn(reg.live.machines, 'grantsForMachine').mockImplementation(async (machineId) => {
+      const snapshot = await storedGrants(machineId)
       // The ownership snapshot also reads the host machine; count this resource only.
       if (machineId === SHARED_MACHINE) await counted()
       return snapshot
     })
-    vi.spyOn(reg.modules.machines, 'grantsForMachines').mockImplementation(async (machineIds) => {
+    vi.spyOn(reg.live.machines, 'grantsForMachines').mockImplementation(async (machineIds) => {
       const snapshot = await liveFleetGrants(machineIds)
       if (machineIds.includes(SHARED_MACHINE)) await counted()
       return snapshot
@@ -165,7 +158,7 @@ describe('rule 46 grant snapshots at relay composition', () => {
     // The revocation also rewrites the machine's access records (POD-6644),
     // which read the grants on their own account; only the login's reads count.
     revokeAfterFirstGrantRead()
-    const gate = reg.modules.messageGate as unknown as {
+    const gate = reg.services.messageGate as unknown as {
       policyFor?: (principal: typeof TEST_PRINCIPAL) => Promise<{
         machines: { mayUse(machineId: typeof SHARED_MACHINE): boolean }
       }>
@@ -196,7 +189,7 @@ describe('rule 46 grant snapshots at relay composition', () => {
     // never selects it, since logging in there would replace the colleague's
     // login. The pass still reads the grants once.
     await expect(
-      reg.modules.nativeLogin.start({
+      reg.live.nativeLogin.start({
         harness: 'codex',
         ownerUserId: firstAdminMemberId(),
       }),
@@ -204,7 +197,7 @@ describe('rule 46 grant snapshots at relay composition', () => {
     expect(grantReads()).toBe(1)
 
     await expect(
-      reg.modules.nativeLogin.start({
+      reg.live.nativeLogin.start({
         harness: 'claude-code',
         machineId: SHARED_MACHINE,
         ownerUserId: firstAdminMemberId(),
@@ -219,7 +212,7 @@ describe('multi-daemon routing', () => {
     const { reg, m1, m2 } = await regWithTwoDaemons()
     await started(
       reg,
-      reg.modules.sessions.createSession({
+      reg.live.sessions.createSession({
         agentKind: 'shell',
         cwd: '/x',
         machineId: asMachineId('m2'),
@@ -231,7 +224,7 @@ describe('multi-daemon routing', () => {
 
   it('a session carries its machineId in meta', async () => {
     const { reg } = await regWithTwoDaemons()
-    const { sessionId } = await reg.modules.sessions.createSession({
+    const { sessionId } = await reg.live.sessions.createSession({
       agentKind: 'shell',
       cwd: '/x',
       machineId: asMachineId('m2'),
@@ -250,15 +243,15 @@ describe('multi-daemon routing', () => {
     const { reg } = await regWithTwoDaemons()
     try {
       await reg.sessionStore.repos.addRepo(root, asMachineId('m2'))
-      const issue = await reg.modules.issues.crud.create(
-        reg.modules.issues.reports.store.serverWriter,
+      const issue = await reg.services.issues.crud.create(
+        reg.services.issues.reports.store.serverWriter,
         {
           repoPath: root,
           title: 'Remote adoption',
           startNow: false,
         },
       )
-      const { sessionId } = await reg.modules.sessions.createSession({
+      const { sessionId } = await reg.live.sessions.createSession({
         agentKind: 'codex',
         cwd: root,
         issueId: issue.id,
@@ -266,8 +259,7 @@ describe('multi-daemon routing', () => {
       })
       await runStarted(reg, sessionId)
 
-      await reg.gateway.routeDaemonFrame('m2', {
-        type: 'sessionCwd',
+      await reportToServer(reg, 'm2', 'sessionCwd', {
         sessionId,
         cwd: reportedRoot + '/.worktrees/remote-adoption',
         kind: 'worktree',
@@ -275,13 +267,11 @@ describe('multi-daemon routing', () => {
         repoRoot: reportedRoot,
       })
 
-      await expect
-        .poll(() => reg.modules.issues.reports.get(issue.id))
-        .toMatchObject({
-          worktreePath: reportedRoot + '/.worktrees/remote-adoption',
-          branch: 'issue/remote-adoption',
-          machineId: 'm2',
-        })
+      expect(await reg.services.issues.reports.get(issue.id)).toMatchObject({
+        worktreePath: reportedRoot + '/.worktrees/remote-adoption',
+        branch: 'issue/remote-adoption',
+        machineId: 'm2',
+      })
     } finally {
       await reg.dispose()
     }
@@ -289,7 +279,7 @@ describe('multi-daemon routing', () => {
 
   it('acknowledges an exact native binding back to its owner after storing it', async () => {
     const { reg, m1, m2 } = await regWithTwoDaemons()
-    const { sessionId } = await reg.modules.sessions.createSession({
+    const { sessionId } = await reg.live.sessions.createSession({
       agentKind: 'codex',
       cwd: '/x',
       machineId: asMachineId('m1'),
@@ -319,7 +309,7 @@ describe('multi-daemon routing', () => {
 
   it('rejects a native binding and acknowledgement from a non-owner daemon', async () => {
     const { reg, m1, m2 } = await regWithTwoDaemons()
-    const { sessionId } = await reg.modules.sessions.createSession({
+    const { sessionId } = await reg.live.sessions.createSession({
       agentKind: 'codex',
       cwd: '/x',
       machineId: asMachineId('m1'),
@@ -343,44 +333,45 @@ describe('multi-daemon routing', () => {
     expect(m2).not.toContainEqual(expect.objectContaining({ type: 'sessionResumeRefAck' }))
   })
 
-  it('refuses an RPC reply from a machine the request was never sent to (POD-1175)', async () => {
-    // THE TEST THAT COULD NOT BE WRITTEN BEFORE POD-318. The pending maps were
-    // keyed by requestId ALONE, so this listing — m2's disk, answered under m1's
-    // correlation id — settled the browse the operator asked m1 for. The whole
-    // path is exercised: real gateway, real mux principal, real correlator.
+  it('refuses a machine query answer from a machine the query was never sent to (POD-1175)', async () => {
+    // An answer settles only the query sent to the machine that answers. Here m2 quotes the id
+    // of the folder listing asked of m1: the listing of m2's disk must neither reach the caller
+    // nor end the query. The whole path is exercised: real gateway, real mux principal, the
+    // machine query service.
     const { reg, m1, m2 } = await regWithTwoDaemons()
     const logs = captureLogs()
 
-    const browse = reg.modules.rpc.browseDirs('/home/one', {}, asMachineId('m1'))
-    await expect.poll(() => m1.some((msg) => msg.type === 'browseDirsRequest')).toBe(true)
-    const request = m1.find((msg) => msg.type === 'browseDirsRequest')
-    expect(request, 'the browse must have been sent to m1').toBeDefined()
-    expect(m2.filter((msg) => msg.type === 'browseDirsRequest')).toHaveLength(0)
-    const requestId = (request as { requestId: string }).requestId
+    const browse = reg.live.machineQueries.ask(MACHINE_QUERY_KINDS.dirBrowse, asMachineId('m1'), {
+      path: '/home/one',
+    })
+    await expect.poll(() => m1.some((msg) => msg.type === 'machineQuery')).toBe(true)
+    const request = m1.find((msg) => msg.type === 'machineQuery')
+    expect(request, 'the query must have been sent to m1').toBeDefined()
+    expect(m2.filter((msg) => msg.type === 'machineQuery')).toHaveLength(0)
+    const id = (request as { id: string }).id
 
-    // m2 answers a request it was never sent, quoting m1's id.
+    // m2 answers a query it was never sent, quoting m1's id.
     await reg.gateway.routeDaemonFrame('m2', {
-      type: 'browseDirsResult',
-      requestId,
-      listing: {
+      type: 'machineQueryAnswer',
+      id,
+      ok: true,
+      answer: {
         path: '/home/two',
         homePath: '/home/two',
         parentPath: null,
         entries: [{ name: 'secrets', path: '/home/two/secrets' }],
       },
     })
-    // The two machine ids are FIELDS now, so this pins which was which rather
-    // than their adjacency in a sentence.
-    expect(logs.at('error')).toContainEqual(
-      expect.objectContaining({ answeredBy: 'm2', sentTo: 'm1' }),
+    expect(logs.at('warn')).toContainEqual(
+      expect.objectContaining({ answeredBy: 'm2', machineId: 'm1' }),
     )
 
-    // …and the caller is still waiting: m1's own answer is what settles it, so
-    // the drop neither leaked m2's listing nor consumed the request.
+    // …and the caller is still waiting: m1's own answer is what settles it.
     await reg.gateway.routeDaemonFrame('m1', {
-      type: 'browseDirsResult',
-      requestId,
-      listing: {
+      type: 'machineQueryAnswer',
+      id,
+      ok: true,
+      answer: {
         path: '/home/one',
         homePath: '/home/one',
         parentPath: null,
@@ -388,12 +379,10 @@ describe('multi-daemon routing', () => {
       },
     })
     await expect(browse).resolves.toEqual({
-      listing: {
-        path: '/home/one',
-        homePath: '/home/one',
-        parentPath: null,
-        entries: [{ name: 'src', path: '/home/one/src' }],
-      },
+      path: '/home/one',
+      homePath: '/home/one',
+      parentPath: null,
+      entries: [{ name: 'src', path: '/home/one/src' }],
     })
     logs.restore()
   })
@@ -403,7 +392,7 @@ describe('multi-daemon routing', () => {
     const a = (
       await started(
         reg,
-        reg.modules.sessions.createSession({
+        reg.live.sessions.createSession({
           agentKind: 'shell',
           cwd: '/a',
           machineId: asMachineId('m1'),
@@ -414,7 +403,7 @@ describe('multi-daemon routing', () => {
     const b = (
       await started(
         reg,
-        reg.modules.sessions.createSession({
+        reg.live.sessions.createSession({
           agentKind: 'shell',
           cwd: '/b',
           machineId: asMachineId('m2'),
@@ -446,24 +435,22 @@ describe('multi-daemon routing', () => {
     // (ADR 12 D1), which the server now reports as down.
     expect((await meta(a))?.status).toBe('live')
     expect((await meta(b))?.status).toBe('live')
-    expect(reg.modules.machines.hasDaemon('m1' as never)).toBe(false)
-    expect(reg.modules.machines.hasDaemon('m2' as never)).toBe(true)
+    expect(reg.live.machines.linkedHere('m1' as never)).toBe(false)
+    expect(reg.live.machines.linkedHere('m2' as never)).toBe(true)
   })
 
   it('lists machines with their online status from the registry', async () => {
     vi.useFakeTimers()
     try {
       const { reg } = await regWithTwoDaemons()
-      const machines = await reg.modules.machines.listMachines()
+      const machines = await reg.live.machines.listMachines()
       expect(machines.find((m) => m.id === 'm1')?.online).toBe(true)
       expect(machines.find((m) => m.id === 'm2')?.online).toBe(true)
       reg.gateway.detachDaemon('m1')
-      expect((await reg.modules.machines.listMachines()).find((m) => m.id === 'm1')?.online).toBe(
-        true,
-      )
+      expect((await reg.live.machines.listMachines()).find((m) => m.id === 'm1')?.online).toBe(true)
 
       await vi.advanceTimersByTimeAsync(30_001)
-      const after = await reg.modules.machines.listMachines()
+      const after = await reg.live.machines.listMachines()
       expect(after.find((m) => m.id === 'm1')?.online).toBe(false)
       expect(after.find((m) => m.id === 'm2')?.online).toBe(true)
     } finally {
@@ -476,7 +463,7 @@ describe('multi-daemon routing', () => {
     // No machineId provided, cwd matches no registered repo — must NOT dead-queue under __local__.
     await started(
       reg,
-      reg.modules.sessions.createSession({ agentKind: 'shell', cwd: '/no/repo/here' }),
+      reg.live.sessions.createSession({ agentKind: 'shell', cwd: '/no/repo/here' }),
     )
     const spawns = [...m1, ...m2].filter((m) => m.type === 'spawn')
     // The spawn must have reached one of the online daemons, not vanished into __local__.
@@ -527,37 +514,17 @@ describe('multi-daemon routing', () => {
   })
 })
 
-async function handoffRegistry(
-  opts: {
-    failExport?: boolean
-    landInSubdir?: boolean
-    oldDaemon?: boolean
-    targetHasRepo?: boolean
-    withIssue?: boolean
-    /** A second member who holds custody of the SOURCE machine, starts the
-     *  session, and holds only `use` on the target, which stays the admin's. */
-    secondMember?: UserId
-  } = {},
-) {
+/** Two machines with the repo, and a worktree session live on m1. The daemons only
+ *  record what they are sent: a move is machine commands (POD-8072), which the
+ *  move's own tests drive; these cover the route and its record. */
+async function handoffRegistry() {
   const store = await openTestStore(':memory:')
-  if (opts.secondMember) {
-    await memberFacts(store).create(
-      {
-        id: opts.secondMember,
-        displayName: 'Bob',
-        role: 'member',
-        createdAt: new Date().toISOString(),
-        disabledAt: null,
-      },
-      'unused-password-hash',
-    )
-  }
   await store.machines.upsertMachine({
     id: 'm1',
     name: 'source',
     hostname: 'source',
     tokenHash: 'x',
-    ownerUserId: opts.secondMember ?? firstAdminMemberId(),
+    ownerUserId: firstAdminMemberId(),
     assignment: { server: false, agentExecution: true },
   })
   await store.machines.upsertMachine({
@@ -574,210 +541,19 @@ async function handoffRegistry(
   await store.machines.setMachineInventory('m1', JSON.stringify(inventory))
   await store.machines.setMachineInventory('m2', JSON.stringify(inventory))
   await store.repos.addRepo('/source/repo', asMachineId('m1'), 'git@github.com:example/repo.git')
-  const sourceRepoId = (await store.repos.listRepos(asMachineId('m1')))[0]?.repoId
-  if (!sourceRepoId) throw new Error('source repo id not minted')
-  let targetRepoPath = '/target/repo'
-  if (opts.targetHasRepo !== false)
-    await store.repos.addRepo(targetRepoPath, asMachineId('m2'), 'git@github.com:example/repo.git')
-  if (opts.secondMember) {
-    await store.grants.upsert({
-      resourceKind: 'machine',
-      resourceId: 'm2',
-      grantee: opts.secondMember,
-      verb: 'use',
-      owner: firstAdminMemberId(),
-      visibility: 'owned-compute',
-      createdAt: new Date().toISOString(),
-      actorKind: 'user',
-      actorId: firstAdminMemberId(),
-      onBehalfOf: firstAdminMemberId(),
-    })
-    // On the admin's machine Bob's run uses only Bob's own connection, which he
-    // sent there; the admin's native login is never used for him (design §2.4,
-    // §2.5; 26568b8f5f). Selected on Bob's coding role and sent to both machines.
-    const accountId = asAccountId('managed:anthropic')
-    await seedLegacyKeyCredential(store, {
-      owner: opts.secondMember,
-      accountKey: accountId,
-      type: 'anthropic.api-key',
-      secret: 'sk-ant-bob',
-      sentTo: [asMachineId('m1'), asMachineId('m2')],
-    })
-    const settings = await store.settings.getSettingsFor(opts.secondMember)
-    await store.settings.setSettingsFor(
-      opts.secondMember,
-      {
-        ...settings,
-        roles: { ...settings.roles, coding: { ...settings.roles.coding, accountId } },
-      },
-      '2026-11-04T00:00:00.000Z',
-    )
-  }
+  await store.repos.addRepo('/target/repo', asMachineId('m2'), 'git@github.com:example/repo.git')
   const reg = await SessionRegistry.create(store, undefined, { instanceId: 'default' })
   const source: ControlMessage[] = []
   const target: ControlMessage[] = []
-  const sha = 'a'.repeat(40)
-  await attachDaemonWithInventory(reg, 'm1', (msg) => {
-    source.push(msg)
-    if (msg.type === 'repoOpRequest') {
-      const exists = msg.args?.ref === 'main'
-      reg.gateway.routeDaemonFrame('m1', {
-        type: 'repoOpResult',
-        requestId: msg.requestId,
-        ok: exists,
-        output: exists ? sha : 'missing',
-      })
-    }
-    if (msg.type === 'handoffExportRequest') {
-      const manifest = {
-        format: 1 as const,
-        sessionId: msg.sessionId,
-        agentKind: 'claude-code' as const,
-        resume: { kind: 'claude-session' as const, value: 'native-id' },
-        transcriptFilename: 'native-id.jsonl',
-        repoId: asRepoId(sourceRepoId),
-        branch: 'x',
-        headSha: sha,
-        snapshotSha: null,
-        snapshotFlattened: true as const,
-        worktreeName: 'x',
-        worktreeRelativePath: '.worktrees/x',
-        bundleBase: [sha],
-        sourceMachineId: asMachineId('m1'),
-        exportedAt: new Date().toISOString(),
-      }
-      reg.gateway.routeDaemonFrame(
-        'm1',
-        opts.failExport
-          ? {
-              type: 'handoffExportResult',
-              requestId: msg.requestId,
-              ok: false,
-              error: 'export exploded',
-            }
-          : {
-              type: 'handoffExportResult',
-              requestId: msg.requestId,
-              ok: true,
-              manifest,
-              stagePath: '/home/source/.podium/handoff/package.tgz',
-              sizeBytes: 3,
-              binding: {
-                transferId: msg.binding?.transferId ?? 'missing-transfer',
-                sessionId: msg.sessionId,
-                agentKind: 'claude-code',
-                fromMachineId: asMachineId('m1'),
-                toMachineId: asMachineId('m2'),
-                observationGeneration: 2,
-                delegation: {
-                  actor: asAgentIdentityId(msg.sessionId),
-                  onBehalfOf: firstAdminMemberId(),
-                  grantedScope: { kind: 'all' },
-                  parentBindingId: null,
-                },
-              },
-            },
-      )
-    }
-    if (msg.type === 'handoffChunkReadRequest')
-      reg.gateway.routeDaemonFrame('m1', {
-        type: 'handoffChunkReadResult',
-        requestId: msg.requestId,
-        ok: true,
-        data: Buffer.from('pkg').toString('base64'),
-        sizeBytes: 3,
-        eof: true,
-      })
-    if (msg.type === 'handoffBindingFinalizeRequest')
-      reg.gateway.routeDaemonFrame('m1', {
-        type: 'handoffBindingFinalizeResult',
-        requestId: msg.requestId,
-        ok: true,
-        observationGeneration: 2,
-      })
-  })
-  await attachDaemonWithInventory(reg, 'm2', (msg) => {
-    target.push(msg)
-    if (msg.type === 'browseDirsRequest')
-      reg.gateway.routeDaemonFrame('m2', {
-        type: 'browseDirsResult',
-        requestId: msg.requestId,
-        listing: {
-          path: '/home/target',
-          homePath: '/home/target',
-          parentPath: '/home',
-          entries: [],
-        },
-      })
-    if (msg.type === 'repoOpRequest' && msg.op === 'clone') {
-      targetRepoPath = msg.args?.path ?? targetRepoPath
-      reg.gateway.routeDaemonFrame('m2', {
-        type: 'repoOpResult',
-        requestId: msg.requestId,
-        ok: true,
-        output: '',
-      })
-    } else if (msg.type === 'repoOpRequest') {
-      const exists = msg.args?.ref === sha
-      reg.gateway.routeDaemonFrame('m2', {
-        type: 'repoOpResult',
-        requestId: msg.requestId,
-        ok: exists,
-        output: exists ? sha : 'missing',
-      })
-    }
-    if (msg.type === 'handoffImportChunk')
-      reg.gateway.routeDaemonFrame('m2', {
-        type: 'handoffImportChunkResult',
-        requestId: msg.requestId,
-        ok: true,
-        sizeBytes: msg.offset + Buffer.from(msg.data, 'base64').length,
-      })
-    if (msg.type === 'handoffImportRequest')
-      reg.gateway.routeDaemonFrame('m2', {
-        type: 'handoffImportResult',
-        requestId: msg.requestId,
-        ok: true,
-        // `newCwd` is where the AGENT lands — the worktree root, or a subdir when the
-        // session carried a cwdSubpath. `worktreeRoot` is the worktree itself; the
-        // issue's home is always the root (POD-824). An older daemon omits it.
-        newCwd: opts.landInSubdir
-          ? `${targetRepoPath}/.worktrees/x/apps/web`
-          : `${targetRepoPath}/.worktrees/x`,
-        ...(opts.oldDaemon ? {} : { worktreeRoot: `${targetRepoPath}/.worktrees/x` }),
-        observationGeneration: 2,
-      })
-    if (msg.type === 'handoffBindingFinalizeRequest')
-      reg.gateway.routeDaemonFrame('m2', {
-        type: 'handoffBindingFinalizeResult',
-        requestId: msg.requestId,
-        ok: true,
-        observationGeneration: 2,
-      })
-  })
-  // An issue homed on the SOURCE machine, as `issue start` would leave it.
-  const issue = opts.withIssue
-    ? await reg.modules.issues.crud.create(reg.modules.issues.reports.store.serverWriter, {
-        repoPath: '/source/repo',
-        title: 'handoff me',
-        startNow: false,
-      })
-    : undefined
-  if (issue) {
-    await reg.modules.issues.crud.update(reg.modules.issues.reports.store.serverWriter, issue.id, {
-      worktreePath: '/source/repo/.worktrees/x',
-      branch: 'x',
-      machineId: asMachineId('m1'),
-    })
-  }
-  const { sessionId } = await reg.modules.issueSessionLifecycle.resumeSession({
+  await attachDaemonWithInventory(reg, 'm1', (msg) => void source.push(msg))
+  await attachDaemonWithInventory(reg, 'm2', (msg) => void target.push(msg))
+  const { sessionId } = await reg.live.issueSessionLifecycle.resumeSession({
     agentKind: 'claude-code',
     cwd: '/source/repo/.worktrees/x',
     resume: { kind: 'claude-session', value: 'native-id' },
     conversationId: 'native-id',
     machineId: asMachineId('m1'),
-    ...(issue ? { issueId: issue.id } : {}),
-    ownerUserId: opts.secondMember ?? firstAdminMemberId(),
+    ownerUserId: firstAdminMemberId(),
   })
   await runStarted(reg, sessionId)
   // The session runs on m1 (POD-7758: its first start is a run command, which ends once bound).
@@ -790,316 +566,11 @@ async function handoffRegistry(
     geometry: { cols: 80, rows: 24 },
   })
   await runEnded(reg, sessionId)
-  if (issue) expect(await reg.modules.sessions.readSessionIssueId(sessionId)).toBe(issue.id)
-  return { reg, source, target, sessionId, issueId: issue?.id, store }
+  return { reg, source, target, sessionId, store }
 }
 
-describe('session handoff orchestration', () => {
-  it('a session handed off to a machine its owner may only use still acts for its owner (POD-6286)', async () => {
-    const prior = process.env.PODIUM_STATE_DIR
-    process.env.PODIUM_STATE_DIR = mkdtempSync(join(tmpdir(), 'podium-handoff-server-'))
-    try {
-      // Bob's session on Bob's machine moves to the admin's machine, where Bob
-      // holds only `use`. It is still Bob's, and its agent still acts for Bob.
-      const bob = asUserId('mem_handoff_bob')
-      const { reg, target, sessionId, store } = await handoffRegistry({ secondMember: bob })
-      const bobPrincipal = userCommandPrincipal(SELF_HOSTED_WORKSPACE_ID, bob, 'member')
-      await reg.modules.issueSessionLifecycle.handoffSession(
-        { sessionId, machineId: asMachineId('m2') },
-        { capability: bobPrincipal.capability, principal: bobPrincipal },
-      )
-      const row = await store.sessions.getSession(sessionId)
-      expect(row).toMatchObject({ machineId: 'm2', ownerUserId: bob })
-      expect(row?.delegation?.onBehalfOf).toBe(bob)
-      expect((await reg.modules.sessions.capabilityForSession(sessionId)).onBehalfOf).toBe(bob)
-      // The target daemon is handed Bob's delegation, not its custodian's.
-      const imported = target.find((m) => m.type === 'handoffImportRequest')
-      expect(JSON.stringify(imported)).toContain(`"onBehalfOf":"${bob}"`)
-      expect(JSON.stringify(imported)).not.toContain(`"onBehalfOf":"${firstAdminMemberId()}"`)
-    } finally {
-      if (prior === undefined) delete process.env.PODIUM_STATE_DIR
-      else process.env.PODIUM_STATE_DIR = prior
-    }
-  })
-
-  it('re-homes the canonical row and resumes it on the target', async () => {
-    const prior = process.env.PODIUM_STATE_DIR
-    process.env.PODIUM_STATE_DIR = mkdtempSync(join(tmpdir(), 'podium-handoff-server-'))
-    try {
-      const { reg, source, target, sessionId } = await handoffRegistry()
-      await reg.modules.issueSessionLifecycle.handoffSession(
-        { sessionId, machineId: asMachineId('m2') },
-        TEST_CALLER,
-      )
-      // The resume on the target writes the row when its run is handed over (POD-7680).
-      await runStarted(reg, sessionId)
-      expect(await clientSessionViews(reg)).toMatchObject([
-        { sessionId, machineId: 'm2', cwd: '/target/repo/.worktrees/x', status: 'starting' },
-      ])
-      // The source process is retired through the driver lifecycle BEFORE the
-      // export (722704624, POD-4302) — it used to be a raw `kill` frame followed
-      // by a fixed 500ms release sleep. The source daemon here confirms the
-      // retirement like a real one (attachDaemonWithInventory), so the legacy
-      // `kill` escalation for an unconfirmed retirement must not be sent.
-      const retire = source.findIndex(
-        (m) => m.type === 'runtimeLifecycleRequest' && m.sessionId === sessionId,
-      )
-      expect(source[retire]).toMatchObject({
-        type: 'runtimeLifecycleRequest',
-        sessionId,
-        verb: 'stop',
-      })
-      expect(retire).toBeLessThan(source.findIndex((m) => m.type === 'handoffExportRequest'))
-      expect(source.filter((m) => m.type === 'kill')).toEqual([])
-      expect(target).toContainEqual(
-        expect.objectContaining({ type: 'spawn', sessionId, cwd: '/target/repo/.worktrees/x' }),
-      )
-    } finally {
-      if (prior === undefined) delete process.env.PODIUM_STATE_DIR
-      else process.env.PODIUM_STATE_DIR = prior
-    }
-  })
-
-  it('ignores a stale source cwd frame after handoff', async () => {
-    const { reg, sessionId } = await handoffRegistry()
-    await reg.modules.issueSessionLifecycle.handoffSession(
-      { sessionId, machineId: asMachineId('m2') },
-      TEST_CALLER,
-    )
-    await runStarted(reg, sessionId)
-
-    await reg.gateway.routeDaemonFrame('m1', {
-      type: 'sessionCwd',
-      sessionId,
-      cwd: '/source/repo/.worktrees/stale',
-      kind: 'worktree',
-      repoRoot: '/source/repo',
-    })
-    expect(await clientSessionViews(reg)).toMatchObject([
-      { sessionId, machineId: 'm2', cwd: '/target/repo/.worktrees/x' },
-    ])
-
-    await reg.gateway.routeDaemonFrame('m2', {
-      type: 'sessionCwd',
-      sessionId,
-      cwd: '/target/repo/.worktrees/x/apps/web',
-      kind: 'worktree',
-      repoRoot: '/target/repo',
-    })
-    expect(await clientSessionViews(reg)).toMatchObject([
-      { sessionId, machineId: 'm2', cwd: '/target/repo/.worktrees/x/apps/web' },
-    ])
-  })
-
-  it('clones and registers the repository before handing off to a fresh target', async () => {
-    const { reg, target, sessionId, store } = await handoffRegistry({ targetHasRepo: false })
-    await reg.modules.issueSessionLifecycle.handoffSession(
-      { sessionId, machineId: asMachineId('m2') },
-      TEST_CALLER,
-    )
-    await runStarted(reg, sessionId)
-    const targetRepo = (await store.repos.listRepos(asMachineId('m2')))[0]
-    expect(targetRepo).toMatchObject({
-      machineId: 'm2',
-      originUrl: 'git@github.com:example/repo.git',
-    })
-    expect(targetRepo?.path).toMatch(/^\/home\/target\/podium-repos\/repo-/u)
-    expect(target).toContainEqual(expect.objectContaining({ type: 'browseDirsRequest' }))
-    expect(target).toContainEqual(
-      expect.objectContaining({
-        type: 'repoOpRequest',
-        op: 'clone',
-        args: expect.objectContaining({
-          originUrl: 'git@github.com:example/repo.git',
-          path: targetRepo?.path,
-        }),
-      }),
-    )
-    expect(await clientSessionViews(reg)).toMatchObject([
-      {
-        sessionId,
-        machineId: 'm2',
-        cwd: `${targetRepo?.path}/.worktrees/x`,
-        status: 'starting',
-      },
-    ])
-  })
-
-  it('clones and remaps the cwd before creating a new session on a fresh target', async () => {
-    const { reg, target, store } = await handoffRegistry({ targetHasRepo: false })
-    const prepared = await reg.modules.sessions.workspace.prepareTarget({
-      agentKind: 'claude-code',
-      cwd: '/source/repo',
-      machineId: asMachineId('m2'),
-      owner: firstAdminMemberId(),
-    })
-    const targetRepo = (await store.repos.listRepos(asMachineId('m2')))[0]
-    expect(prepared).toEqual({ cwd: targetRepo?.path, machineId: 'm2' })
-    const { sessionId } = await reg.modules.sessions.createSession({
-      agentKind: 'claude-code',
-      ...prepared,
-    })
-    await runStarted(reg, sessionId)
-    expect(target).toContainEqual(
-      expect.objectContaining({
-        type: 'spawn',
-        sessionId,
-        cwd: targetRepo?.path,
-      }),
-    )
-  })
-
-  it('resolves the source repo from the issue worktree when rollback restored a stale cwd', async () => {
-    const { reg, source, sessionId, issueId } = await handoffRegistry({ withIssue: true })
-    // The old daemon restamped only the session after rollback; kind=none does not
-    // adopt the stale location onto the issue, so its real worktree survives.
-    await reg.gateway.routeDaemonFrame('m1', {
-      type: 'sessionCwd',
-      sessionId,
-      cwd: '/old-machine/repo',
-      kind: 'none',
-    })
-    expect(await reg.modules.issues.reports.getMeta(issueId!)).toMatchObject({
-      worktreePath: '/source/repo/.worktrees/x',
-      machineId: asMachineId('m1'),
-    })
-    await reg.modules.issueSessionLifecycle.handoffSession(
-      { sessionId, machineId: asMachineId('m2') },
-      TEST_CALLER,
-    )
-    expect(source).toContainEqual(
-      expect.objectContaining({
-        type: 'handoffExportRequest',
-        cwd: '/old-machine/repo',
-        fallbackCwd: '/source/repo/.worktrees/x',
-      }),
-    )
-  })
-
-  it('protects worktrees owned by another target session during import', async () => {
-    const { reg, target, sessionId } = await handoffRegistry()
-    await started(
-      reg,
-      reg.modules.issueSessionLifecycle.resumeSession({
-        agentKind: 'claude-code',
-        cwd: '/target/repo/.claude/worktrees/shared',
-        resume: { kind: 'claude-session', value: 'other-native-id' },
-        conversationId: 'other-native-id',
-        machineId: asMachineId('m2'),
-      }),
-    )
-    await reg.modules.issueSessionLifecycle.handoffSession(
-      { sessionId, machineId: asMachineId('m2') },
-      TEST_CALLER,
-    )
-    expect(target).toContainEqual(
-      expect.objectContaining({
-        type: 'handoffImportRequest',
-        occupiedWorktreePaths: ['/target/repo/.claude/worktrees/shared'],
-      }),
-    )
-  })
-
-  it('invalidates the repo lists on both machines so the moved session stays handoff-eligible', async () => {
-    // POD-821: the import runs `git worktree add` on the target, so the moved
-    // session's new cwd is a worktree NO client has scanned. Clients re-fetch repos
-    // only on boot / a machine coming online / this invalidation, and the handoff
-    // gate resolves a session's cwd against that list — without it the session that
-    // just arrived cannot be handed back until a reload.
-    const prior = process.env.PODIUM_STATE_DIR
-    process.env.PODIUM_STATE_DIR = mkdtempSync(join(tmpdir(), 'podium-handoff-server-'))
-    try {
-      const { reg, sessionId } = await handoffRegistry()
-      // Both machines' checkouts moved: each is scanned (POD-6644), and what
-      // changed reaches every device as `checkout` records.
-      const rescans = vi.spyOn(reg.modules.checkouts, 'rescanSoon').mockImplementation(() => {})
-      await reg.modules.issueSessionLifecycle.handoffSession(
-        { sessionId, machineId: asMachineId('m2') },
-        TEST_CALLER,
-      )
-      await expect.poll(() => rescans.mock.calls.map(([machine]) => machine)).toEqual(['m2', 'm1'])
-    } finally {
-      if (prior === undefined) delete process.env.PODIUM_STATE_DIR
-      else process.env.PODIUM_STATE_DIR = prior
-    }
-  })
-
-  it("moves the issue's home to the target worktree, not the agent's subdir (POD-824)", async () => {
-    // The issue's home drives the file-browser root, the sidebar's worktree, and the
-    // cwd a NEW agent on this issue spawns into. Left on the source it points at a
-    // machine the work is no longer on. repoPath must travel with machineId, or the
-    // issue cannot start: requireMachineForRepo rejects a path m2 never registered.
-    const prior = process.env.PODIUM_STATE_DIR
-    process.env.PODIUM_STATE_DIR = mkdtempSync(join(tmpdir(), 'podium-handoff-server-'))
-    try {
-      const { reg, sessionId, issueId } = await handoffRegistry({
-        withIssue: true,
-        landInSubdir: true,
-      })
-      const before = await reg.modules.issues.reports.get(issueId!)
-      expect(before).toMatchObject({ repoPath: '/source/repo', machineId: 'm1' })
-      await reg.modules.issueSessionLifecycle.handoffSession(
-        { sessionId, machineId: asMachineId('m2') },
-        TEST_CALLER,
-      )
-      expect(await reg.modules.issues.reports.get(issueId!)).toMatchObject({
-        // The ROOT, even though the agent resumed in .../x/apps/web.
-        worktreePath: '/target/repo/.worktrees/x',
-        repoPath: '/target/repo',
-        machineId: 'm2',
-      })
-      // Identity survives the move: the nice-id prefix and repo scoping resolve
-      // through repoId, which is origin-derived and the same on both machines.
-      expect((await reg.modules.issues.reports.get(issueId!))?.seq).toBe(before?.seq)
-    } finally {
-      if (prior === undefined) delete process.env.PODIUM_STATE_DIR
-      else process.env.PODIUM_STATE_DIR = prior
-    }
-  })
-
-  it("leaves the issue's home alone when the daemon is too old to report the worktree", async () => {
-    // Rather than guess the root by stripping cwdSubpath off newCwd — the daemon
-    // owns that layout — an absent worktreeRoot means no re-home at all.
-    const prior = process.env.PODIUM_STATE_DIR
-    process.env.PODIUM_STATE_DIR = mkdtempSync(join(tmpdir(), 'podium-handoff-server-'))
-    try {
-      const { reg, sessionId, issueId } = await handoffRegistry({
-        withIssue: true,
-        oldDaemon: true,
-      })
-      await reg.modules.issueSessionLifecycle.handoffSession(
-        { sessionId, machineId: asMachineId('m2') },
-        TEST_CALLER,
-      )
-      expect(await reg.modules.issues.reports.get(issueId!)).toMatchObject({
-        worktreePath: '/source/repo/.worktrees/x',
-        repoPath: '/source/repo',
-        machineId: asMachineId('m1'),
-      })
-    } finally {
-      if (prior === undefined) delete process.env.PODIUM_STATE_DIR
-      else process.env.PODIUM_STATE_DIR = prior
-    }
-  })
-
-  it('resumes the unchanged source row when export fails', async () => {
-    const { reg, source, sessionId } = await handoffRegistry({ failExport: true })
-    await expect(
-      reg.modules.issueSessionLifecycle.handoffSession(
-        { sessionId, machineId: asMachineId('m2') },
-        TEST_CALLER,
-      ),
-    ).rejects.toThrow('export exploded')
-    await runStarted(reg, sessionId)
-    expect(await clientSessionViews(reg)).toMatchObject([
-      { sessionId, machineId: 'm1', cwd: '/source/repo/.worktrees/x', status: 'starting' },
-    ])
-    expect(source.filter((message) => message.type === 'spawn')).toHaveLength(2)
-  })
-})
-
-// POD-6422: the route creates a `session.handoff` effect record and waits for
-// it; the move itself runs after commit, through the unchanged coordinator.
+// POD-6422: the route creates a `session.handoff` effect record and waits for it.
+// POD-8072: its run opens a move, and the move's end settles the record.
 describe('session handoff as an effect record (POD-6422)', () => {
   /** Every `effects.create` the entry point applied, with who sent it. */
   const effectCreates = (spy: { mock: { calls: unknown[][] } }) =>
@@ -1112,48 +583,70 @@ describe('session handoff as an effect record (POD-6422)', () => {
       .filter((call) => call.envelope.command === 'effects.create')
 
   const callerFor = async (reg: SessionRegistry) => {
-    const repos = new RepoRegistry(reg, reg.sessionStore)
-    
+    const repos = reg.services.repos
+
     return appRouter.createCaller({
-      registry: reg,
+      ...requestPartsOf(reg),
       repos,
       capability: TEST_CAPABILITY,
       principal: TEST_PRINCIPAL,
     })
   }
 
-  it('the tRPC route answers as it did, from a record that ran the coordinator once', async () => {
-    const { reg, source, target, sessionId } = await handoffRegistry()
-    const submit = vi.spyOn(reg.modules.syncWrite, 'submitDetailed')
-    const coordinator = vi.spyOn(reg.modules.issueSessionLifecycle, 'handoffSession')
-    const call = await callerFor(reg)
-
-    await expect(
-      call.sessions.handoff({ sessionId, machineId: asMachineId('m2') }),
-    ).resolves.toEqual({ ok: true, newCwd: '/target/repo/.worktrees/x' })
-
-    const [created] = effectCreates(submit)
-    expect(created?.envelope.input).toMatchObject({
-      kind: 'session.handoff',
-      target: { kind: 'session', id: sessionId },
-      input: { machineId: 'm2' },
+  it('the record opens the move and stays running; a cancel through it ends the move', async () => {
+    const { reg, sessionId, store } = await handoffRegistry()
+    const id = mintDeviceId('eff_')
+    const created = await reg.services.syncWrite.submitDetailed(
+      {
+        mutationId: asMutationId(`mut_${id}`),
+        command: 'effects.create',
+        version: 1,
+        input: {
+          id,
+          kind: 'session.handoff',
+          target: { kind: 'session', id: sessionId },
+          input: { machineId: 'm2' },
+        },
+      },
+      TEST_PRINCIPAL,
+      'trpc',
+    )
+    expect(created.reply.outcome).toBe('applied')
+    await vi.waitFor(async () =>
+      expect(await store.effects.get(id)).toMatchObject({
+        status: 'running',
+        result: { moveId: expect.any(String) },
+      }),
+    )
+    expect(await store.sessions.getSession(asSessionId(sessionId))).toMatchObject({
+      machineId: 'm1',
+      handoffTargetMachineId: 'm2',
     })
-    expect(created?.transport).toBe('trpc')
-    const row = await reg.sessionStore.effects.get(created?.envelope.input.id ?? '')
-    expect(row).toMatchObject({
-      status: 'succeeded',
-      result: { ok: true, newCwd: '/target/repo/.worktrees/x' },
-      createdBy: firstAdminMemberId(),
+
+    const cancelled = await reg.services.syncWrite.submitDetailed(
+      {
+        mutationId: asMutationId(`mut_cancel_${id}`),
+        command: 'effects.cancel',
+        version: 1,
+        input: { id },
+      },
+      TEST_PRINCIPAL,
+      'trpc',
+    )
+    expect(cancelled.reply.outcome).toBe('applied')
+    // The move ends `cancelled`; the record it settles is failed with the reason's sentence.
+    await vi.waitFor(async () => expect((await store.effects.get(id))?.status).toBe('failed'))
+    const moveId = ((await store.effects.get(id))?.result as { moveId: string }).moveId
+    expect(await store.machineMoves.get(moveId)).toMatchObject({ outcome: 'cancelled' })
+    expect(await store.sessions.getSession(asSessionId(sessionId))).toMatchObject({
+      machineId: 'm1',
+      handoffTargetMachineId: null,
     })
-    expect(coordinator).toHaveBeenCalledTimes(1)
-    expect(source.filter((m) => m.type === 'handoffExportRequest')).toHaveLength(1)
-    await runStarted(reg, sessionId)
-    expect(target.filter((m) => m.type === 'spawn')).toHaveLength(1)
   })
 
   it('a refusal is the record’s failure, and the route rethrows it unchanged', async () => {
     const { reg, sessionId } = await handoffRegistry()
-    const submit = vi.spyOn(reg.modules.syncWrite, 'submitDetailed')
+    const submit = vi.spyOn(reg.services.syncWrite, 'submitDetailed')
     const call = await callerFor(reg)
 
     // A plain refusal keeps its words.
@@ -1161,7 +654,7 @@ describe('session handoff as an effect record (POD-6422)', () => {
       call.sessions.handoff({ sessionId, machineId: asMachineId('m1') }),
     ).rejects.toThrow('session is already on that machine')
     // A classified one keeps its class: an unknown machine fails as one.
-    const unknown = await handoffThroughEffect(reg.modules, TEST_PRINCIPAL, {
+    const unknown = await handoffThroughEffect(reg.services, TEST_PRINCIPAL, {
       sessionId,
       machineId: asMachineId('no-such-machine'),
     }).catch((error: unknown) => error)
@@ -1181,9 +674,9 @@ describe('session handoff as an effect record (POD-6422)', () => {
 
   it('an unknown session is the route’s pinned throw, and no record is made', async () => {
     const { reg } = await handoffRegistry()
-    const submit = vi.spyOn(reg.modules.syncWrite, 'submitDetailed')
+    const submit = vi.spyOn(reg.services.syncWrite, 'submitDetailed')
     await expect(
-      handoffThroughEffect(reg.modules, TEST_PRINCIPAL, {
+      handoffThroughEffect(reg.services, TEST_PRINCIPAL, {
         sessionId: asSessionId('00000000-0000-4000-8000-000000000000'),
         machineId: asMachineId('m2'),
       }),
@@ -1195,7 +688,7 @@ describe('session handoff as an effect record (POD-6422)', () => {
 
   it('an agent’s relay handoff is a record written as that agent', async () => {
     const { reg, sessionId } = await handoffRegistry()
-    const submit = vi.spyOn(reg.modules.syncWrite, 'submitDetailed')
+    const submit = vi.spyOn(reg.services.syncWrite, 'submitDetailed')
     const reply = new Promise<Extract<ControlMessage, { type: 'agentRelayResult' }>>((resolve) => {
       void attachDaemonWithInventory(
         reg,
@@ -1235,10 +728,10 @@ describe('session handoff as an effect record (POD-6422)', () => {
 
   it('recovers from the session row: arrived, untouched on the source, or unknown', async () => {
     const { reg, sessionId } = await handoffRegistry()
-    const executor = reg.modules.effects?.executors.get('session.handoff')
+    const executor = reg.live.effects?.executors.get('session.handoff')
     if (executor?.recover === undefined) throw new Error('no session.handoff executor')
     const recoverWith = async (row: Record<string, unknown> | undefined) => {
-      vi.spyOn(reg.modules.sessions, 'sessionById').mockResolvedValueOnce(row as never)
+      vi.spyOn(reg.live.sessions, 'sessionById').mockResolvedValueOnce(row as never)
       return await executor.recover?.({
         record: { target: { kind: 'session', id: sessionId } } as never,
         input: { machineId: asMachineId('m2') },
@@ -1268,5 +761,5 @@ describe('session handoff as an effect record (POD-6422)', () => {
 })
 
 async function meta(reg: SessionRegistry, sessionId: string) {
-  return await reg.modules.sessions.sessionById(asSessionId(sessionId))
+  return await reg.live.sessions.sessionById(asSessionId(sessionId))
 }

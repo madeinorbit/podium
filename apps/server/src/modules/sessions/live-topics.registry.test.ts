@@ -10,7 +10,7 @@
 import { asUserId, type SessionId } from '@podium/model'
 import { type ServerMessage, topicKey } from '@podium/protocol'
 import { afterEach, describe, expect, it } from 'vitest'
-import { SessionRegistry } from '../../relay'
+import { SessionRegistry } from '../../live/relay'
 import type { SessionStore } from '../../store'
 import { attachTestClient } from '../../test-support/client-transport'
 import { attachHostDaemon } from '../../test-support/host-daemon'
@@ -56,7 +56,7 @@ describe('session topics on a real server (POD-6764)', () => {
     const store = await openTestStore(':memory:')
     const first = await registryOver(store)
     await attachHostDaemon(first, () => {})
-    const { sessionId } = await first.modules.sessions.createSession({
+    const { sessionId } = await first.live.sessions.createSession({
       agentKind: 'shell',
       cwd: '/w',
     })
@@ -76,7 +76,7 @@ describe('session topics on a real server (POD-6764)', () => {
       geometry: { cols: 132, rows: 43 },
       cause: 'request',
     })
-    await first.modules.sessions.flushBroadcasts()
+    await first.live.sessions.flushBroadcasts()
 
     // While it runs here, the value is the terminal's.
     const live = await subscribe(first, 'session.terminalState', sessionId)
@@ -86,7 +86,7 @@ describe('session topics on a real server (POD-6764)', () => {
     })
 
     // The size is not on the synced record.
-    const record = await first.modules.sessions.sessionById(sessionId)
+    const record = await first.live.sessions.sessionById(sessionId)
     expect(record).toBeDefined()
     expect(record).not.toHaveProperty('geometry')
     expect(record).not.toHaveProperty('controllerId')
@@ -94,14 +94,14 @@ describe('session topics on a real server (POD-6764)', () => {
 
     // The process ends and the server restarts. No daemon attaches.
     await first.gateway.routeDaemonFrame(host, { type: 'agentExit', sessionId, code: 0 })
-    await first.modules.sessions.flushBroadcasts()
+    await first.live.sessions.flushBroadcasts()
     await first.dispose()
     registries.length = 0
 
     const second = await registryOver(store)
     await settle()
     // Nothing runs it here: the map holds running sessions only.
-    expect(second.modules.sessions.sessions.has(sessionId)).toBe(false)
+    expect(second.live.sessions.sessions.has(sessionId)).toBe(false)
 
     const stored = await subscribe(second, 'session.terminalState', sessionId)
     expect(stored).toHaveLength(1)
@@ -112,17 +112,17 @@ describe('session topics on a real server (POD-6764)', () => {
     const condition = await subscribe(second, 'session.condition', sessionId)
     expect(condition[0]).toMatchObject({
       type: 'topicSnapshot',
-      payload: { busy: false, requestsGated: 0 },
+      payload: { requestsGated: 0 },
     })
     // Subscribing read the row; it did not load the session.
-    expect(second.modules.sessions.sessions.has(sessionId)).toBe(false)
+    expect(second.live.sessions.sessions.has(sessionId)).toBe(false)
   })
 
   it('serves the stored size for a running session whose daemon is offline after a restart', async () => {
     const store = await openTestStore(':memory:')
     const first = await registryOver(store)
     await attachHostDaemon(first, () => {})
-    const { sessionId } = await first.modules.sessions.createSession({
+    const { sessionId } = await first.live.sessions.createSession({
       agentKind: 'shell',
       cwd: '/w',
     })
@@ -141,7 +141,7 @@ describe('session topics on a real server (POD-6764)', () => {
       geometry: { cols: 150, rows: 50 },
       cause: 'request',
     })
-    await first.modules.sessions.flushBroadcasts()
+    await first.live.sessions.flushBroadcasts()
     await first.dispose()
     registries.length = 0
 
@@ -160,7 +160,7 @@ describe('session topics on a real server (POD-6764)', () => {
     const store = await openTestStore(':memory:')
     const registry = await registryOver(store)
     await attachHostDaemon(registry, () => {})
-    const { sessionId } = await registry.modules.sessions.createSession({
+    const { sessionId } = await registry.live.sessions.createSession({
       agentKind: 'shell',
       cwd: '/w',
     })

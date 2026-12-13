@@ -13,7 +13,7 @@ import { getErrorShape } from '@trpc/server/unstable-core-do-not-import'
 import { Hono } from 'hono'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { clientErrorDiagnostics } from './client-error-diagnostics'
-import { attachWebSockets, serveNative } from './gateway/ws-server'
+import { attachWebSockets, serveNative } from './live/gateway/ws-server'
 import { registerMcpRoute } from './mcp-route'
 import { captureLogs } from './test-support/capture-logs'
 
@@ -128,7 +128,6 @@ describe('a failed MCP tool call', () => {
           })
         },
       },
-      'token',
       {
         // The caller a session tool token names (POD-7776): the route runs no tool blind.
         resolveSession: async () => asSessionId('s1'),
@@ -139,7 +138,6 @@ describe('a failed MCP tool call', () => {
       method: 'POST',
       headers: {
         'content-type': 'application/json',
-        'x-podium-mcp-token': 'token',
         'x-podium-mcp-session': 'session-token',
       },
       body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'x' } }),
@@ -181,7 +179,7 @@ describe('a failed MCP tool call', () => {
   it('answers a refusal in its own words in either mode', async () => {
     for (const diagnostics of [false, true]) {
       expect(
-        await toolErrorText(diagnostics, (app, provider, token, opts) =>
+        await toolErrorText(diagnostics, (app, provider, opts) =>
           registerMcpRoute(
             app,
             {
@@ -190,7 +188,6 @@ describe('a failed MCP tool call', () => {
                 throw new TRPCError({ code: 'NOT_FOUND', message: 'unknown tool: x' })
               },
             },
-            token,
             opts,
           ),
         ),
@@ -204,7 +201,8 @@ describe('a request that throws before the router', () => {
    *  before any credential is checked, with that read failing. */
   function serveUpgradeThatThrows(development: boolean | undefined) {
     const handle = attachWebSockets(
-      {} as never,
+      // No workspace is loaded: close() walks the loaded compositions (POD-8102).
+      { live: { loadedIds: () => [], loaded: () => undefined } } as never,
       {
         bindWorkspace: async () => {
           throw new Error('connect ECONNREFUSED 10.0.0.9:5432')

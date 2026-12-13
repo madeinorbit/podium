@@ -1,3 +1,6 @@
+import { ServerCapabilitiesContext } from '@podium/client-core/react/server-capabilities'
+import { MACHINE_QUERY_KINDS } from '@podium/protocol'
+import { cloudServer } from '@/test-support/auth-capabilities'
 import '@/test-support/mock-pool-store-handle'
 import { relativeTime } from '@podium/client-core/focus'
 import type { MachineWire } from '@podium/model'
@@ -33,7 +36,7 @@ vi.mock('@/lib/member-roster', () => ({
 }))
 vi.mock('@/features/setup/RepoScanFlow', () => ({ RepoScanFlow: () => <div>Repository scan</div> }))
 
-import { resetUpdateStatus } from '@/lib/update-status'
+import { resetUpdateStatus, updateStatus } from '@/lib/update-status'
 import { AdminViewerContext } from './admin-viewer'
 import { MachinesPanel } from './MachinesPanel'
 import { UNENCRYPTED_MACHINE_NOTE } from './machine-list'
@@ -199,6 +202,57 @@ describe('machine list and detail routing', () => {
 })
 
 describe('add machine choices', () => {
+  it('hosted desktop adds this computer with the normal workspace command and no host settings', async () => {
+    client()
+    const bridge = stubBridge()
+    renderSettingsPool(
+      <ServerCapabilitiesContext.Provider value={cloudServer}>
+        {frame(<MachinesPanel />)}
+      </ServerCapabilitiesContext.Provider>,
+    )
+    expect(screen.queryByText('Host sessions on this device')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Add this computer' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Create command' }))
+    expect(await screen.findByText('podium join ABCD-EFGH')).toBeTruthy()
+    expect(state.trpc.setup.info.query).not.toHaveBeenCalled()
+    expect(bridge.enableHosting).not.toHaveBeenCalled()
+    expect(screen.queryByText(/change address|open access|other machine$/i)).toBeNull()
+  })
+
+  it.each([
+    false,
+    true,
+  ])('gates move recovery, host machine roles and network search (hosted %s)', (hosted) => {
+    client()
+    const status = updateStatus()
+    vi.spyOn(status, 'watch').mockReturnValue(() => {})
+    status.operation = {
+      kind: 'server-move',
+      awaiting: [{ id: 'server-move-recovery' }],
+    } as typeof status.operation
+    state.machines = [machine({ serviceAssignment: { server: true, agentExecution: true } })]
+    const panel = frame(<MachinesPanel />)
+    renderSettingsPool(
+      hosted ? (
+        <ServerCapabilitiesContext.Provider value={cloudServer}>
+          {panel}
+        </ServerCapabilitiesContext.Provider>
+      ) : (
+        panel
+      ),
+    )
+    expect(Boolean(screen.queryByLabelText(/Server move progress/))).toBe(!hosted)
+    expect(Boolean(screen.queryByText('Check the new server'))).toBe(!hosted)
+    expect(Boolean(screen.queryByText('Server'))).toBe(!hosted)
+    open()
+    expect(Boolean(screen.queryByText('This machine also runs the Podium server.'))).toBe(!hosted)
+    if (hosted) expect(state.trpc.setup.info.query).not.toHaveBeenCalled()
+    fireEvent.input(screen.getByLabelText('Search settings'), {
+      target: { value: 'trusted networks' },
+    })
+    expect(Boolean(screen.queryByText('Add a network'))).toBe(!hosted)
+  })
+
   it('offers Add machine by the viewer capability alone', () => {
     client()
     render('member')
@@ -764,5 +818,57 @@ describe('retained adoption, removal and replacement behavior', () => {
     open()
     expect(detail().getByRole('textbox', { name: 'Name' })).toBeTruthy()
     expect(detail().queryByRole('button', { name: 'Replace…' })).toBeNull()
+  })
+})
+
+describe('Check again now', () => {
+  it('shows the shared offline sentence as soon as the machine query refuses', async () => {
+    const savedCommand = vi.fn()
+    client({ reprobe: { mutate: savedCommand } })
+    const ask = vi
+      .fn()
+      .mockResolvedValue({ ok: false, reason: 'machine-offline', message: 'offline' })
+    Object.assign(state.trpc, { machineQueries: { ask: { query: ask } } })
+    state.machines = [machine({ online: false })]
+    render()
+    open()
+    fireEvent.click(detail().getByRole('button', { name: 'Check again now' }))
+    await waitFor(() =>
+      expect(detail().getByRole('alert').textContent).toBe(
+        'Build box is offline. Start Podium on it and try again.',
+      ),
+    )
+    expect(ask).toHaveBeenCalledWith(
+      {
+        machineId: 'm-1',
+        kind: MACHINE_QUERY_KINDS.machineRefresh.kind,
+        request: { what: ['inventory'] },
+      },
+      { signal: expect.any(AbortSignal) },
+    )
+    expect(savedCommand).not.toHaveBeenCalled()
+    expect(detail().getByRole('button', { name: 'Check again now' }).hasAttribute('disabled')).toBe(
+      false,
+    )
+  })
+
+  it('keeps the query pending until the probe finishes and reports unchanged', async () => {
+    client()
+    let answer!: (result: unknown) => void
+    const ask = vi.fn(
+      () =>
+        new Promise((resolve) => {
+          answer = resolve
+        }),
+    )
+    Object.assign(state.trpc, { machineQueries: { ask: { query: ask } } })
+    state.machines = [machine()]
+    render()
+    open()
+    fireEvent.click(detail().getByRole('button', { name: 'Check again now' }))
+    expect(detail().getByRole('button', { name: 'Checking…' }).hasAttribute('disabled')).toBe(true)
+    await act(async () => answer({ ok: true, answer: { changed: false } }))
+    expect(detail().getByText('Everything is up to date.')).toBeTruthy()
+    expect(ask).toHaveBeenCalledOnce()
   })
 })

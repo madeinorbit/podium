@@ -3,16 +3,16 @@ import { hashPassword } from '@podium/runtime/auth-store'
 import { TRPCError } from '@trpc/server'
 import { describe, expect, it } from 'vitest'
 import { PairingManager } from './hub/pairing'
-import { SessionRegistry } from './relay'
-import { RepoRegistry } from './repo-registry'
-import { appRouter } from './router'
+import { SessionRegistry } from './live/relay'
 import { SELF_HOSTED_WORKSPACE_ID } from './self-hosted-workspace'
 import { memberFacts } from './store/fixtures/test-support'
 import { OPERATOR, permissiveFixturePrincipal } from './test-support/capabilities'
 import { attachDaemonWithInventory, fixtureInventory } from './test-support/daemon-inventory'
+import { followingCaller } from './test-support/following-caller'
 import { attachHostDaemon } from './test-support/host-daemon'
 import { renameMachine } from './test-support/machine-records'
 import { openTestStore } from './test-support/open-test-store'
+import { requestPartsOf } from './test-support/request-parts'
 
 async function machineCaller() {
   const store = await openTestStore(':memory:')
@@ -27,22 +27,22 @@ async function machineCaller() {
   // Pairing is a hub-role capability, injected the way server assembly does it.
   const registry = await SessionRegistry.create(store, undefined, {
     instanceId: 'default',
-    pairing: new PairingManager(),
+    pairing: new PairingManager({ store }),
   })
   // The host row setup enrollment writes — owned, and assigned agent execution
   // (34aa06cf2) — BEFORE the rename, which keeps the row's custodian and would
   // otherwise leave the host ownerless (6fd4f7221: boot no longer creates it).
   await attachHostDaemon(registry, () => {})
-  await registry.modules.machines.ensureHostMachine('machine-under-test', undefined, {
+  await registry.live.machines.ensureHostMachine('machine-under-test', undefined, {
     server: true,
     agentExecution: true,
   })
-  const repos = new RepoRegistry(registry, registry.sessionStore)
-  
+  const repos = registry.services.repos
+
   return {
     registry,
-    call: appRouter.createCaller({
-      registry,
+    call: followingCaller({
+      ...requestPartsOf(registry),
       repos,
       capability: OPERATOR,
       principal: permissiveFixturePrincipal(SELF_HOSTED_WORKSPACE_ID, OPERATOR, {
@@ -146,12 +146,12 @@ describe('machines.pairingCode as a member', () => {
     }
     const registry = await SessionRegistry.create(store, undefined, {
       instanceId: 'default',
-      pairing: new PairingManager(),
+      pairing: new PairingManager({ store }),
     })
-    const repos = new RepoRegistry(registry, registry.sessionStore)
-    
-    return appRouter.createCaller({
-      registry,
+    const repos = registry.services.repos
+
+    return followingCaller({
+      ...requestPartsOf(registry),
       repos,
       capability: MEMBER_CAPABILITY,
       principal: permissiveFixturePrincipal(SELF_HOSTED_WORKSPACE_ID, MEMBER_CAPABILITY, {
@@ -209,10 +209,10 @@ describe('sessions.create with machineId', () => {
     await store.machines.setMachineInventory('m2', JSON.stringify(inventory))
     const registry = await SessionRegistry.create(store, undefined, { instanceId: 'default' })
     await attachDaemonWithInventory(registry, 'm2', () => {}, inventory)
-    const repos = new RepoRegistry(registry, registry.sessionStore)
-    
-    const call = appRouter.createCaller({
-      registry,
+    const repos = registry.services.repos
+
+    const call = followingCaller({
+      ...requestPartsOf(registry),
       repos,
       capability: OPERATOR,
       principal: permissiveFixturePrincipal(SELF_HOSTED_WORKSPACE_ID, OPERATOR, {
@@ -238,14 +238,14 @@ describe('sessions.create with machineId', () => {
     // (34aa06cf2) — BEFORE the rename, which keeps the row's custodian and would
     // otherwise leave the host ownerless (6fd4f7221: boot no longer creates it).
     await attachHostDaemon(registry, () => {})
-    await registry.modules.machines.ensureHostMachine('machine-under-test', undefined, {
+    await registry.live.machines.ensureHostMachine('machine-under-test', undefined, {
       server: true,
       agentExecution: true,
     })
-    const repos = new RepoRegistry(registry, registry.sessionStore)
-    
-    const call = appRouter.createCaller({
-      registry,
+    const repos = registry.services.repos
+
+    const call = followingCaller({
+      ...requestPartsOf(registry),
       repos,
       capability: OPERATOR,
       principal: permissiveFixturePrincipal(SELF_HOSTED_WORKSPACE_ID, OPERATOR, {

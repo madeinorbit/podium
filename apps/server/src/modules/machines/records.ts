@@ -207,6 +207,7 @@ export function accessRowFor(
     ...(transferable && edges
       ? { grants: grantEntriesOf(edges, ownership.rowFor(id)?.owner ?? null) }
       : {}),
+    ...(fact.machine.custodian === member.id && fact.quota ? { machineQuota: fact.quota } : {}),
     ...fact.see,
     ...(use === 'granted' ? fact.use : {}),
   }

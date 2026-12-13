@@ -19,154 +19,20 @@ import {
   type SendSequenceSource,
   SequenceBinary,
 } from '../../gateway/ordered-client-send'
+import { workspaceRates } from '../../workspace-rates'
 import { perfPrincipal } from '../perf/principal'
 import { perf } from '../perf/registry'
 import { type CachedPicture, PictureCache } from './picture-cache'
 import type { Send } from './session'
 import { controlSubjectFromClient, identityOf } from './session-control-policy'
+import { TranscriptBuffer, type WorkspaceTranscriptBudget } from './transcript-buffer'
 
 const log = createLogger('server:sessions:terminal')
 
-const MAX_TRANSCRIPT_ITEMS = 12_000
+export { mergeLatestTranscriptPage, mergeTranscriptItems } from './transcript-merge'
 
 function sameGeometry(a: Geometry, b: Geometry | undefined): boolean {
   return b !== undefined && a.cols === b.cols && a.rows === b.rows
-}
-
-/**
- * Merge logical transcript rows by item.id, the stable identity contract.
- * Cursor aliases are a compatibility safety net for previously emitted rows;
- * cursor rotation never changes item identity. A disjoint-set pass joins aliases in
- * near-linear time, including a bridge item that connects two former roots.
- *
- * Complete rows are ordered by their real event timestamps. A missing/invalid
- * timestamp sorts before dated rows and keeps observed order as a deterministic
- * fallback, so it cannot masquerade as the newest item in a latest-page read.
- * Alias history follows the winning item across calls so an old replay remains
- * absorbed after an id or cursor rotates.
- */
-interface TranscriptAliases {
-  ids: Set<string>
-  cursors: Set<string>
-  order: number
-}
-
-const transcriptAliases = new WeakMap<TranscriptItem, TranscriptAliases>()
-
-function transcriptTimestamp(item: TranscriptItem): number | undefined {
-  if (!item.ts) return undefined
-  const parsed = Date.parse(item.ts)
-  return Number.isFinite(parsed) ? parsed : undefined
-}
-
-export function mergeTranscriptItems(
-  previous: TranscriptItem[],
-  delta: TranscriptItem[],
-  limit = MAX_TRANSCRIPT_ITEMS,
-): TranscriptItem[] {
-  if (delta.length === 0) return previous
-  const items = [...previous, ...delta]
-  const parent = items.map((_, index) => index)
-  const find = (index: number): number => {
-    let root = index
-    while (parent[root] !== root) root = parent[root] ?? root
-    while (parent[index] !== index) {
-      const next = parent[index] ?? root
-      parent[index] = root
-      index = next
-    }
-    return root
-  }
-  const union = (left: number, right: number): void => {
-    const leftRoot = find(left)
-    const rightRoot = find(right)
-    if (leftRoot !== rightRoot) parent[rightRoot] = leftRoot
-  }
-  const byId = new Map<string, number>()
-  const byCursor = new Map<string, number>()
-  const aliasesFor = (item: TranscriptItem, fallbackOrder: number): TranscriptAliases => {
-    const retained = transcriptAliases.get(item)
-    return {
-      ids: new Set([...(retained?.ids ?? []), ...(item.id.length > 0 ? [item.id] : [])]),
-      cursors: new Set([
-        ...(retained?.cursors ?? []),
-        ...(item.cursor !== undefined && item.cursor.length > 0 ? [item.cursor] : []),
-      ]),
-      order: retained?.order ?? fallbackOrder,
-    }
-  }
-  const retainedOrders = previous.map((item, index) => aliasesFor(item, index).order)
-  let nextOrder = Math.max(-1, ...retainedOrders) + 1
-  const aliases = items.map((item, index) =>
-    aliasesFor(item, index < previous.length ? index : nextOrder++),
-  )
-  for (const [index, itemAliases] of aliases.entries()) {
-    for (const id of itemAliases.ids) {
-      const prior = byId.get(id)
-      if (prior !== undefined) union(index, prior)
-      byId.set(id, index)
-    }
-  }
-  // Resolve primary identities first. Cursor aliases only bridge remaining roots.
-  for (const [index, itemAliases] of aliases.entries()) {
-    for (const cursor of itemAliases.cursors) {
-      const prior = byCursor.get(cursor)
-      if (prior !== undefined) union(index, prior)
-      byCursor.set(cursor, index)
-    }
-  }
-  const roots = new Map<
-    number,
-    { winner: number; order: number; ids: Set<string>; cursors: Set<string> }
-  >()
-  for (const [index, itemAliases] of aliases.entries()) {
-    const root = find(index)
-    const aggregate = roots.get(root) ?? {
-      winner: index,
-      order: itemAliases.order,
-      ids: new Set<string>(),
-      cursors: new Set<string>(),
-    }
-    aggregate.winner = Math.max(aggregate.winner, index)
-    aggregate.order = Math.min(aggregate.order, itemAliases.order)
-    for (const id of itemAliases.ids) aggregate.ids.add(id)
-    for (const cursor of itemAliases.cursors) aggregate.cursors.add(cursor)
-    roots.set(root, aggregate)
-  }
-  const merged = [...roots.values()].map((root) => {
-    const item = items[root.winner]
-    if (!item) throw new Error('transcript alias root lost its winning item')
-    transcriptAliases.set(item, { ids: root.ids, cursors: root.cursors, order: root.order })
-    return { item, order: root.order, position: root.winner }
-  })
-  merged.sort((a, b) => {
-    const aTimestamp = transcriptTimestamp(a.item)
-    const bTimestamp = transcriptTimestamp(b.item)
-    if (aTimestamp !== undefined && bTimestamp !== undefined && aTimestamp !== bTimestamp) {
-      return aTimestamp - bTimestamp
-    }
-    if (aTimestamp === undefined && bTimestamp !== undefined) return -1
-    if (aTimestamp !== undefined && bTimestamp === undefined) return 1
-    if (a.order !== b.order) return a.order - b.order
-    // Equal retained orders can occur when an item is reused in another merge.
-    // Preserve this merge's observed order; opaque cursors have no sort meaning.
-    return a.position - b.position
-  })
-  const result = merged.map(({ item }) => item)
-  return result.length > limit ? result.slice(-limit) : result
-}
-
-export function mergeLatestTranscriptPage(
-  providerItems: TranscriptItem[],
-  runtimeItems: TranscriptItem[],
-  limit: number,
-): { items: TranscriptItem[]; hasMore: boolean } {
-  const boundedLimit = Math.max(0, limit)
-  const allItems = mergeTranscriptItems(providerItems, runtimeItems, Number.MAX_SAFE_INTEGER)
-  return {
-    items: boundedLimit === 0 ? [] : allItems.slice(-boundedLimit),
-    hasMore: allItems.length > boundedLimit,
-  }
 }
 
 interface OutputFanout {
@@ -222,12 +88,6 @@ export interface SessionTerminalInit {
   toDaemon: Send<ControlMessage>
   sendInput?: Send<DaemonPtyInputBatch>
   lastResumedAt?: string | null
-  /**
-   * Whether the session printed before this terminal was built: the daemon's last activity
-   * report has a last output (POD-7679). Output this terminal forwarded counts too; the server
-   * keeps no count of it. Absent: never.
-   */
-  outputSeen?: () => boolean
   onTranscriptAvailable?: () => void
   /**
    * Whether this session asks its daemon for a token-level watch while a viewer
@@ -316,10 +176,7 @@ export class SessionTerminal {
   private watchLevelSent: 'coarse' | 'fine' = 'coarse'
   private readonly clients = new Map<string, ClientConn>()
   private readonly clientAttributions = new WeakMap<ClientConn, ReturnType<typeof perfPrincipal>>()
-  private transcript: TranscriptItem[] = []
-  /** Complete items committed through the runtime event log. Kept separately
-   * so a legacy tail reset cannot erase the shared terminal bridge. */
-  private runtimeTranscript: TranscriptItem[] = []
+  private readonly transcript = new TranscriptBuffer()
   private transcriptAvailable = false
   private readonly transcriptSubscribers = new Map<string, ClientConn>()
   /**
@@ -384,7 +241,12 @@ export class SessionTerminal {
     this.resumedAtMs_ = Date.now()
   }
 
-  attachClient(client: ClientConn): void {
+  /**
+   * A viewer attached. `outputSeen`: the session printed before, as the saved activity's last
+   * output says (POD-7679, POD-8050), read by the caller; output this terminal forwarded counts
+   * too. The server keeps no count of it.
+   */
+  attachClient(client: ClientConn, outputSeen = false): void {
     this.clients.set(client.id, client)
     if (this.controllerId === null) {
       this.setController(client.id, client)
@@ -398,7 +260,7 @@ export class SessionTerminal {
       geometry: { ...this.geometry },
       epoch: this.epoch,
       resumed: true,
-      outputSeen: this.forwardedOutput || this.init.outputSeen?.() === true,
+      outputSeen: this.forwardedOutput || outputSeen,
     })
     // Before the first bind, wait for it to decide. Picture sessions get the
     // picture and tail; a bind without pictures releases viewers to live bytes.
@@ -419,10 +281,10 @@ export class SessionTerminal {
 
   subscribeTranscript(client: ClientConn, since?: string): void {
     this.transcriptSubscribers.set(client.id, client)
-    let replay = this.transcript
+    let replay = this.transcript.items
     if (since !== undefined) {
-      const index = this.transcript.findIndex((item) => item.cursor === since)
-      replay = index >= 0 ? this.transcript.slice(index + 1) : this.transcript
+      const index = replay.findIndex((item) => item.cursor === since)
+      if (index >= 0) replay = replay.slice(index + 1)
     }
     if (replay.length > 0) {
       client.send({ type: 'transcriptDelta', sessionId: this.init.sessionId, items: replay })
@@ -494,30 +356,40 @@ export class SessionTerminal {
   }
 
   transcriptItems(): TranscriptItem[] {
-    return this.transcript
+    return this.transcript.items
   }
 
   runtimeTranscriptItems(): TranscriptItem[] {
-    return this.runtimeTranscript
+    return this.transcript.runtimeItems
+  }
+
+  setTranscriptBudget(workspace: WorkspaceTranscriptBudget | undefined): void {
+    this.transcript.setWorkspace(workspace)
   }
 
   applyRuntimeDelta(
     items: TranscriptItem[],
     opts: { reset?: boolean; tail?: string } = {},
   ): boolean {
-    this.runtimeTranscript = mergeTranscriptItems(opts.reset ? [] : this.runtimeTranscript, items)
-    return this.applyDelta(items, opts)
+    return this.publishDelta(items, opts, true)
   }
 
   applyDelta(items: TranscriptItem[], opts: { reset?: boolean; tail?: string }): boolean {
+    return this.publishDelta(items, opts, false)
+  }
+
+  private publishDelta(
+    items: TranscriptItem[],
+    opts: { reset?: boolean; tail?: string },
+    runtime: boolean,
+  ): boolean {
     const becameAvailable =
-      !this.transcriptAvailable && (items.length > 0 || this.transcript.length > 0)
+      !this.transcriptAvailable && (items.length > 0 || this.transcript.items.length > 0)
     if (becameAvailable) {
       this.transcriptAvailable = true
       this.init.onTranscriptAvailable?.()
     }
-    const deltaItems = opts.reset ? mergeTranscriptItems(items, this.runtimeTranscript) : items
-    this.transcript = mergeTranscriptItems(opts.reset ? [] : this.transcript, deltaItems)
+    const deltaItems = this.transcript.apply(items, opts.reset === true, runtime)
     const delta: ServerMessage = {
       type: 'transcriptDelta',
       sessionId: this.init.sessionId,
@@ -847,9 +719,16 @@ export class SessionTerminal {
     this.forwardedOutput = true
     this.pictureCache.appendData(seq, normalized)
     const fanout: OutputFanout = {}
+    const rates = workspaceRates()
     for (const client of this.clients.values()) {
       // An owed viewer gets these bytes in its tail, not live.
       if (this.owed.has(client.id)) continue
+      // OVER THE WORKSPACE'S OUTPUT RATE (POD-8459): not sent, as if the viewer's lossy sink
+      // dropped it, so a pictures session owes the viewer its latest screen (latest wins).
+      if (!rates.admit(client.workspaceId, 'terminalOutputBytes', normalized.byteLength)) {
+        this.dropHandler(client)?.()
+        continue
+      }
       this.sendOutput(client, seq, normalized, true, fanout, this.dropHandler(client))
     }
     // No count and no shell timer here (POD-7679): the daemon keeps the session's activity and

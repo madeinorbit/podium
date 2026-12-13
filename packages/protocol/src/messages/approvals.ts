@@ -42,27 +42,33 @@ export const ApprovalOp = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('stop') }),
   // Repoint the daemon at another server (trust-topology change — the UI must
   // render the target URL, not just the op name).
-  z.object({ kind: z.literal('set-server'), target: z.string().min(1) }),
+  z.object({ kind: z.literal('set-server'), target: z.string().min(1).max(4096) }),
   // Workflow publication/default changes affect agents beyond the requesting
   // session, so the server applies them only after an operator decision.
-  z.object({ kind: z.literal('workflow-publish'), revisionId: z.string().min(1) }),
+  z.object({ kind: z.literal('workflow-publish'), revisionId: z.string().min(1).max(4096) }),
   z.object({
     kind: z.literal('workflow-set-default'),
     targetKind: z.enum(['global', 'repository']),
-    targetId: z.string(),
-    revisionId: z.string().min(1),
+    targetId: z.string().max(4096),
+    revisionId: z.string().min(1).max(4096),
   }),
   z.object({
     kind: z.literal('automation-schedule'),
-    name: z.string().min(1),
-    runAt: z.string().datetime({ offset: true }),
-    prompt: z.string().min(1),
+    name: z.string().min(1).max(4096),
+    runAt: z.string().max(4096).datetime({ offset: true }),
+    prompt: z
+      .string()
+      .min(1)
+      .max(256 * 1024),
     target: z.discriminatedUnion('kind', [
       z.object({ kind: z.literal('current') }),
-      z.object({ kind: z.literal('session'), sessionId: z.string().min(1).pipe(SessionIdField) }),
+      z.object({
+        kind: z.literal('session'),
+        sessionId: z.string().min(1).max(4096).pipe(SessionIdField),
+      }),
       z.object({
         kind: z.literal('fresh'),
-        repoPath: z.string().min(1),
+        repoPath: z.string().min(1).max(4096),
         /** OPTIONAL, and validated when present (POD-1107). Absent means "the
          *  operator's configured default", which the server answers with
          *  `resolveSpawnDefaults` — the same answer issue-create gets. It was
@@ -70,8 +76,8 @@ export const ApprovalOp = z.discriminatedUnion('kind', [
          *  which is the pair of divergences POD-1107 closes: the enum is kept
          *  because a REQUESTER naming a harness is naming one this build ships. */
         agentKind: AgentKind.optional(),
-        model: z.string().optional(),
-        effort: z.string().optional(),
+        model: z.string().max(4096).optional(),
+        effort: z.string().max(4096).optional(),
       }),
     ]),
   }),
@@ -153,25 +159,6 @@ export const ApprovalWire = z.object({
   resultText: z.string().nullable(),
 })
 export type ApprovalWire = z.infer<typeof ApprovalWire>
-
-/** server → daemon: execute an approved op (the daemon spawns the podium binary). */
-export const ApprovalExecRequestMessage = z.object({
-  type: z.literal('approvalExecRequest'),
-  requestId: z.string(),
-  op: ApprovalOp,
-})
-export type ApprovalExecRequestMessage = z.infer<typeof ApprovalExecRequestMessage>
-
-/** daemon → server: execution outcome. `podium update` exit codes are load-bearing
- *  (10 = updated, 0 = already current, else failure) — `ok` folds that in. */
-export const ApprovalExecResultMessage = z.object({
-  type: z.literal('approvalExecResult'),
-  requestId: z.string(),
-  ok: z.boolean(),
-  exitCode: z.number().nullable(),
-  output: z.string(),
-})
-export type ApprovalExecResultMessage = z.infer<typeof ApprovalExecResultMessage>
 
 /** Human-readable one-liner for an op — shared by UI, CLI and the activity log. */
 export function describeApprovalOp(op: ApprovalOp): string {

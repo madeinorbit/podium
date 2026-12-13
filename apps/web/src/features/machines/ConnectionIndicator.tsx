@@ -1,4 +1,5 @@
 import type { ConnectionCondition } from '@podium/client-core/live'
+import { WORKSPACE_CONNECTION_LIMIT_COPY } from '@podium/client-core/live-connection'
 import { useEffect, useRef, useState } from 'react'
 import { usePoolHeaderConnection } from '@/app/header-data'
 
@@ -95,6 +96,10 @@ export interface ConnectionDescription {
 }
 
 export function describeHealth(health: ConnectionCondition, now: number): ConnectionDescription {
+  if (health.reason === 'connection-limit')
+    return { headline: 'Connection limit reached', detail: WORKSPACE_CONNECTION_LIMIT_COPY }
+  if (health.state === 'connecting')
+    return { headline: 'Connecting', detail: 'Connecting to the workspace.' }
   const ping =
     health.pingMs !== undefined ? `${Math.max(1, Math.round(health.pingMs))} ms ping` : null
   switch (connectionSeverity(health)) {

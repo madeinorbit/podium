@@ -23,9 +23,11 @@ import {
   type UpdateSpaceCheckMessage,
   type UpdateSpaceEstimate,
   unknownUpdateSpace,
+  WORKSPACE_DELETED_CLOSE,
+  WORKSPACE_SUSPENDED_CLOSE,
 } from '@podium/protocol'
 import { type PodiumConfig, PodiumMode, stateDir } from './config'
-import { writeConnectivity } from './connectivity'
+import { WORKSPACE_LINK_RETRY_MS, writeConnectivity } from './connectivity'
 import { fsyncPath } from './fsync'
 import { loadMachineState, readMachineState, updateMachineState } from './local-machine'
 import {
@@ -517,6 +519,7 @@ export function createMachineSupervisorConnection(
   let socket: WebSocket | undefined
   let closed = false
   let reconnectTimer: ReturnType<typeof setTimeout> | undefined
+  let workspaceState: 'suspended' | 'deleted' | undefined
   let backoffMs = RECONNECT_MIN_MS
   let connected = false
   let spaceCheckInFlight = false
@@ -527,6 +530,7 @@ export function createMachineSupervisorConnection(
     typeof deps.workspaceId === 'function'
       ? deps.workspaceId()
       : (deps.workspaceId ?? deps.state.workspaceId)
+  let activeWorkspaceId = resolveWorkspaceId()
   let resolveFirst!: (connected: boolean) => void
   let firstSettled = false
   const firstConnection = new Promise<boolean>((resolve) => {
@@ -735,7 +739,7 @@ export function createMachineSupervisorConnection(
 
   const scheduleReconnect = (): void => {
     if (closed || reconnectTimer) return
-    const delay = backoffMs
+    const delay = workspaceState ? WORKSPACE_LINK_RETRY_MS : backoffMs
     backoffMs = Math.min(backoffMs * 2, RECONNECT_MAX_MS)
     reconnectTimer = setTimeout(() => {
       reconnectTimer = undefined
@@ -745,7 +749,7 @@ export function createMachineSupervisorConnection(
   }
 
   const connect = (): void => {
-    if (closed || socket) return
+    if (closed || socket || reconnectTimer || workspaceState === 'deleted') return
     let dialer: ReturnType<typeof createHandshakeDialer>
     let hello: PeerHello | undefined
     let challengeAnswered = false
@@ -783,10 +787,9 @@ export function createMachineSupervisorConnection(
       return
     }
     activeServerUrl = resolveServerUrl()
+    activeWorkspaceId = resolveWorkspaceId()
     const grantServerUrl = activeServerUrl
-    const active = new WebSocket(
-      workspaceEndpoint(activeServerUrl, '/machine', resolveWorkspaceId()),
-    )
+    const active = new WebSocket(workspaceEndpoint(activeServerUrl, '/machine', activeWorkspaceId))
     socket = active
     active.addEventListener('open', () => {
       if (socket === active) {
@@ -897,6 +900,8 @@ export function createMachineSupervisorConnection(
           return
         }
         usePairCode = false
+        if (workspaceState) log.info('Workspace connection restored.')
+        workspaceState = undefined
         connected = true
         reportConnectivity({ state: 'connected', lastHelloOkAt: new Date().toISOString() })
         settleFirst(true)
@@ -1006,12 +1011,27 @@ export function createMachineSupervisorConnection(
       }
     })
     active.addEventListener('error', () => {})
-    active.addEventListener('close', () => {
+    active.addEventListener('close', (event) => {
       if (socket !== active) return
       socket = undefined
       connected = false
       if (!closed) {
-        reportConnectivity({ state: 'disconnected', retryBackoffMs: backoffMs })
+        if (event.code === WORKSPACE_DELETED_CLOSE.code) {
+          workspaceState = 'deleted'
+          log.info('This workspace was deleted.')
+          reportConnectivity({ state: workspaceState })
+          settleFirst(false)
+          return
+        }
+        if (event.code === WORKSPACE_SUSPENDED_CLOSE.code && !workspaceState) {
+          workspaceState = 'suspended'
+          log.info('This workspace is suspended.')
+        }
+        reportConnectivity(
+          workspaceState
+            ? { state: workspaceState, retryBackoffMs: WORKSPACE_LINK_RETRY_MS }
+            : { state: 'disconnected', retryBackoffMs: backoffMs },
+        )
         scheduleReconnect()
       }
     })
@@ -1050,6 +1070,13 @@ export function createMachineSupervisorConnection(
     reconfigure() {
       // An unchanged URL can carry a new credential or role assignment.
       // Always renew the handshake and invalidate every old socket callback.
+      if (
+        workspaceState &&
+        activeServerUrl === resolveServerUrl() &&
+        activeWorkspaceId === resolveWorkspaceId()
+      )
+        return
+      workspaceState = undefined
       const previous = socket
       socket = undefined
       connected = false

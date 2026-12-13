@@ -148,8 +148,7 @@ const sampleNode = (schema: z.ZodTypeAny, opts: SampleOptions, path: string): un
   const sampled = sampleWalk(schema, opts, path)
 
   // A FIXUP repairs a CROSS-FIELD invariant, which no per-field override can
-  // reach: `ShipOrder.holdCode` is legal exactly while the order is held, and a
-  // receipt must bind the head sha of the order it travels with. It runs AFTER
+  // reach. It runs AFTER
   // the walk on purpose — the sample stays schema-DERIVED, so a field added to
   // the schema still lands in the `full` golden as a new line. Replacing these
   // objects with hand-written overrides would satisfy the parse and silently

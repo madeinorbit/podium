@@ -40,6 +40,7 @@ import type { SessionRow } from './store/types'
 import { issueRowFixture } from './test-support/issue-row'
 import { openTestStore } from './test-support/open-test-store'
 import { testStoreRecords } from './test-support/record-writer'
+import { seedSessionRow } from './test-support/session-row-seed'
 
 const other = asUserId('mem_other')
 let store: SessionStore
@@ -68,11 +69,8 @@ const session = (id: string, ownerUserId: UserId): SessionRow =>
     archived: false,
     workState: null,
     machineId: asMachineId(store.hostMachine!.id),
-    lastOutputAt: null,
-    lastInputAt: null,
     lastResumedAt: null,
     spawnedBy: 'user',
-    headless: false,
     issueId: null,
     refIssueId: null,
     refLetter: null,
@@ -124,8 +122,8 @@ const ISSUES = () => [
 beforeAll(async () => {
   store = await openTestStore(':memory:')
   owner = await firstAdminMemberId(store)
-  await store.sessions.upsertSession(fixtureWriteScope(), session('ses_owner', owner))
-  await store.sessions.upsertSession(fixtureWriteScope(), session('ses_other', other))
+  await seedSessionRow(store, fixtureWriteScope(), session('ses_owner', owner))
+  await seedSessionRow(store, fixtureWriteScope(), session('ses_other', other))
   for (const [at, issue] of ISSUES().entries()) {
     await store.issues.upsertIssue(
       fixtureWriteScope(),

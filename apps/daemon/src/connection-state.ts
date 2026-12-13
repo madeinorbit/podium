@@ -6,29 +6,16 @@ import { isNotInConversationCause } from '@podium/model'
 import type { BindingConfirmations } from '@podium/protocol'
 import {
   CAP_CHECKOUT_CHANGED_V1,
-  CAP_CONVERSATION_PREPARE,
   CAP_CREDENTIAL_IDENTITY_GUARD,
   CAP_DAEMON_GEOMETRY_APPLIED,
-  CAP_DESKTOP_HOME_V1,
-  CAP_DESKTOP_STREAM_V1,
-  CAP_DESKTOP_V1,
-  CAP_HARNESS_HOMES,
-  CAP_HARNESS_HOMES_GROK,
-  CAP_HARNESS_HOMES_OPENCODE,
-  CAP_HARNESS_HOMES_PI,
-  CAP_HARNESS_INSTALL_CANCEL,
-  CAP_HARNESS_INSTALLS,
   CAP_MACHINE_PROCESSES_V1,
-  CAP_MACHINE_UNINSTALL,
-  CAP_OAUTH_LOOPBACK,
+  CAP_MACHINE_QUERIES_V1,
   CAP_REPO_ROOT_CHECK,
   CAP_SESSION_ACCESS,
   CAP_TERMINAL_INPUT_BINARY_V1,
   CAP_TERMINAL_OUTPUT_BINARY_V1,
   CAP_TERMINAL_PICTURE_V1,
   CAP_TOPICS_V1,
-  CAP_TRANSCRIPT_CONTEXT,
-  CAP_TRANSCRIPT_PATHS,
   createHandshakeDialer,
   DAEMON_PTY_OUTPUT_MAX_SOURCE_FRAMES,
   DAEMON_WIRE_VERSION,
@@ -36,31 +23,38 @@ import {
   type DaemonPtyOutputBatch,
   decodeBinaryEnvelope,
   encodeBinaryEnvelope,
-  type LocalDaemonAttachment,
   MachineChallenge,
   MIN_DAEMON_WIRE_VERSION,
   type PeerBuild,
   type PeerCredential,
   type PeerHello,
   type PeerHelloRejected,
+  SERVICE_RESTART_CLOSE,
+  SERVICE_RESTART_REDIAL_MAX_MS,
+  WORKSPACE_DELETED_CLOSE,
+  WORKSPACE_HELD_ELSEWHERE_CLOSE,
+  WORKSPACE_MACHINE_LIMIT_CLOSE,
+  WORKSPACE_MOVED_CLOSE,
+  WORKSPACE_RATE_LIMITED_CLOSE,
+  WORKSPACE_RATE_LIMITED_RETRY_MS,
+  WORKSPACE_SUSPENDED_CLOSE,
 } from '@podium/protocol'
 import {
   CAP_CONTEXT_OBSERVATION_V1,
-  CAP_CONTEXT_READ_V1,
   CAP_DELIVERY_ACCEPTED,
   CAP_DELIVERY_NOT_IN_CONVERSATION,
   CAP_MACHINE_COMMANDS_V1,
   CAP_MACHINE_REPORTS_V1,
   CAP_MACHINE_SESSIONS_HELD_V1,
-  CAP_RUNTIME_COMPACT,
   CAP_SESSION_AGENT_STATE_V1,
   type DaemonMessage,
   isDurableRuntimeEvent,
   MACHINE_SETTINGS_CAPABILITY,
 } from '@podium/protocol/daemon'
 import { loadConfig, resolveConnectBaseUrl, saveConfig, stateDir } from '@podium/runtime/config'
-import { writeConnectivity } from '@podium/runtime/connectivity'
-import { writeDaemonHealth } from '@podium/runtime/daemon-health'
+import { WORKSPACE_LINK_RETRY_MS, writeConnectivity } from '@podium/runtime/connectivity'
+import { readDaemonHealth, writeDaemonHealth } from '@podium/runtime/daemon-health'
+import { readMachineState } from '@podium/runtime/local-machine'
 import { loadSupervisorState } from '@podium/runtime/machine-supervisor'
 import { requestParentHelloSignature } from '@podium/runtime/parent-control'
 import { locateDelayMs, locateServer, proveServer } from '@podium/runtime/server-follow'
@@ -79,6 +73,7 @@ import { plainRemoteServerWarning } from './link-warning'
 import type { QueueDrainOutbox } from './queue-drain-outbox'
 import type { DurableRuntimeEvent, RuntimeEventOutbox } from './runtime-event-outbox'
 import { decideOnProtocolMismatch, decidePostUpdate } from './self-update'
+import { probeWorkspaceRefusal, workspaceLinkState } from './workspace-link-state'
 
 const log = createLogger('daemon:connection')
 
@@ -122,6 +117,16 @@ export function describeSocketError(error: unknown): string {
 
 const RECONNECT_MIN_MS = 500
 const RECONNECT_MAX_MS = 5_000
+const MACHINE_LIMIT_RECONNECT_MAX_MS = 60_000
+/**
+ * A LINK CLOSED FOR ITS BUDGET (4431, POD-8714): the server held its frames over the link's or its
+ * workspace's rates for too long, or what it held was past a bound. Redialling at once would send
+ * the same backlog again (every unconfirmed report) into the same budget, so the wait starts at
+ * {@link WORKSPACE_RATE_LIMITED_RETRY_MS} and doubles to a minute with each such close, and starts
+ * over only once a link stayed up {@link RATE_LIMITED_STEADY_MS}.
+ */
+const RATE_LIMITED_RECONNECT_MAX_MS = 60_000
+const RATE_LIMITED_STEADY_MS = 120_000
 const SOCKET_OPEN_DEADLINE_MS = 10_000
 const PEER_HELLO_ACK_DEADLINE_MS = 10_000
 const QUEUE_DRAIN_RETRY_MS = 500
@@ -170,6 +175,8 @@ export type DaemonConnectionState =
   | 'awaiting-ack'
   | 'connected'
   | 'backoff'
+  | 'suspended'
+  | 'deleted'
   | 'unauthorized'
   | 'blocked'
   | 'closed'
@@ -181,11 +188,11 @@ interface SocketLike {
   terminate(): void
   once(event: 'open' | 'close', listener: () => void): this
   on(event: 'message', listener: (raw: RawData, isBinary?: boolean) => void): this
-  on(event: 'close', listener: () => void): this
+  on(event: 'close', listener: (code: number) => void): this
   on(event: 'error', listener: (error: unknown) => void): this
   on(
     event: 'unexpected-response',
-    listener: (_req: unknown, res: { statusCode?: number }) => void,
+    listener: (_req: unknown, res: import('node:http').IncomingMessage) => void,
   ): this
 }
 
@@ -229,8 +236,9 @@ export interface DaemonConnectionDeps {
    * uses the global fetch.
    */
   readonly locatorFetch?: typeof fetch
-  /** Jitter source for the locator schedule. Injected so tests are exact. */
+  /** Jitter source for service restarts and the locator schedule. */
   readonly random?: () => number
+  readonly now?: () => number
   readonly restartAfterUpdate?: () => void
   /** This daemon holds settings (POD-7689): it offers `machine.settings.v1`. */
   readonly holdsSettings?: boolean
@@ -262,6 +270,8 @@ export interface DaemonConnection {
   send(msg: DaemonMessage): void
   quiesceEndpoint(transferId: string): void
   resumeEndpoint(transferId: string): void
+  /** The URL committed to and not yet connected to; a resume then must not undo it. */
+  committedEndpoint(): string | undefined
   prepareEndpointCommit(transferId: string, publicUrl: string): Promise<string>
   activateEndpoint(transferId: string): void
   acknowledgeQueueDrainReport(reportId: string): void
@@ -322,9 +332,24 @@ export function createDaemonConnection(deps: DaemonConnectionDeps): DaemonConnec
   const { options, identity } = deps
   const timers = options.reconnectTimers ?? REAL_RECONNECT_TIMERS
   const openSocket = deps.openSocket ?? ((url: string) => new WebSocket(url) as SocketLike)
+  const priorHealth = readDaemonHealth(options.identityDir ?? stateDir())
+  // Historical admission, not a live-connectivity claim: old versions already
+  // retain lastHelloOkAt here across disconnects, before per-link evidence existed.
+  const priorConnectivity = readMachineState(options.identityDir ?? stateDir())?.connectivity
+  const workspaceLink = workspaceLinkState({
+    dir: options.identityDir ?? stateDir(),
+    serverUrl: options.serverUrl,
+    workspaceId: options.workspaceId,
+    previouslyAdmitted: [priorHealth, priorConnectivity].some(
+      (previous) =>
+        previous?.serverUrl === options.serverUrl &&
+        typeof previous.lastHelloOkAt === 'string' &&
+        Number.isFinite(Date.parse(previous.lastHelloOkAt)),
+    ),
+    now: deps.now,
+  })
   let state: DaemonConnectionState = 'idle'
   let socket: SocketLike | undefined
-  let localAttachment: Extract<LocalDaemonAttachment, { established: true }> | undefined
   let reconnectTimer: unknown | undefined
   let socketGeneration = 0
   let openDeadline: { generation: number; handle: unknown } | undefined
@@ -335,7 +360,13 @@ export function createDaemonConnection(deps: DaemonConnectionDeps): DaemonConnec
   /** Retry ticks fired on this link; each send records the tick it went out in. */
   let runtimeEventRetryTick = 0
   const runtimeEventSentAtTick = new Map<string, number>()
+  let workspaceState: 'suspended' | 'deleted' | undefined
   let reconnectBackoffMs = RECONNECT_MIN_MS
+  /** The wait after the last 4431 close; 0 before the first. */
+  let rateLimitedBackoffMs = 0
+  /** When the current link was established, for {@link RATE_LIMITED_STEADY_MS}. */
+  let linkUpAt: number | undefined
+  const clock = deps.now ?? Date.now
   /**
    * Consecutive drops with no successful connect in between (POD-4261).
    *
@@ -406,21 +437,11 @@ export function createDaemonConnection(deps: DaemonConnectionDeps): DaemonConnec
   let quiescedTransferId: string | undefined
   let endpointActivationPending = false
   let endpointTargetUrl: string | undefined
+  /** The public URL the server asked this daemon to commit to, as the server spelled it. */
+  let endpointCommittedPublicUrl: string | undefined
   const quiescedFrames: DaemonMessage[] = []
   let acceptedCaps = new Set<string>()
   const invalidSockets = new WeakSet<SocketLike>()
-  // Host diagnostics are durable attention, not telemetry. Keep the latest one
-  // per code/version until an authenticated machine transport exists. Ordinary
-  // runtime frames retain historical drop-while-offline behavior; queue-drain
-  // abandonment is the one durable, acknowledged exception below.
-  const pendingHarnessVersions = new Map<
-    string,
-    Extract<DaemonMessage, { type: 'machineHarnessVersion' }>
-  >()
-  const pendingDiagnostics = new Map<
-    string,
-    Extract<DaemonMessage, { type: 'machineDiagnostic' }>
-  >()
   let resolveStart!: () => void
   let rejectStart!: (error: Error) => void
   const ready = new Promise<void>((resolve, reject) => {
@@ -556,15 +577,6 @@ export function createDaemonConnection(deps: DaemonConnectionDeps): DaemonConnec
 
   const sendConnected = (frame: DaemonMessage): boolean => {
     const msg = forLink(frame)
-    if (localAttachment) {
-      try {
-        localAttachment.deliver(msg)
-        return true
-      } catch (error) {
-        log.warn('could not deliver a daemon frame over the local link', { err: error })
-        return false
-      }
-    }
     return deps.sendApplicationFrame(socket, msg)
   }
 
@@ -614,7 +626,7 @@ export function createDaemonConnection(deps: DaemonConnectionDeps): DaemonConnec
       return
     }
     sendConnected(event)
-    if (!localAttachment) runtimeEventsOnLink.set(event.deliveryId, ++linkWrites)
+    runtimeEventsOnLink.set(event.deliveryId, ++linkWrites)
     runtimeEventSentAtTick.set(event.deliveryId, runtimeEventRetryTick)
   }
 
@@ -709,6 +721,7 @@ export function createDaemonConnection(deps: DaemonConnectionDeps): DaemonConnec
     if (!resolved || closing) return
     // The UI origin belongs to the new deployment, same as a manual re-point.
     const uiUrl = await fetchTargetAppUrl(resolved).catch(() => undefined)
+    if (closing || workspaceState) return
     let applied: { serverUrl: string }
     try {
       // No identity argument: same installation, new address — preserve it.
@@ -740,7 +753,7 @@ export function createDaemonConnection(deps: DaemonConnectionDeps): DaemonConnec
    * current server only; Connect is not asked.
    */
   const confirmLocateProof = (): void => {
-    if (options.localLink || closing) return
+    if (closing) return
     let installationId: string | undefined
     let installationPublicKey: string | undefined
     try {
@@ -783,7 +796,6 @@ export function createDaemonConnection(deps: DaemonConnectionDeps): DaemonConnec
    * toward the NEXT ask, never this one: it has not elapsed yet.
    */
   const maybeResolveLocator = (armedDelayMs: number): void => {
-    if (options.localLink) return
     const due = locatorAsksThisOutage === 0 || locatorBackoffSinceAttemptMs >= locatorNextAskMs
     if (due && !locatorInFlight) {
       locatorAsksThisOutage += 1
@@ -802,12 +814,61 @@ export function createDaemonConnection(deps: DaemonConnectionDeps): DaemonConnec
     locatorOutageMs += armedDelayMs
   }
 
-  const scheduleReconnect = (): void => {
+  const scheduleReconnect = (code?: number): void => {
     if (closing || reconnectTimer !== undefined || state === 'unauthorized' || state === 'blocked')
       return
+    if (code === WORKSPACE_DELETED_CLOSE.code || workspaceLink.deleted) {
+      workspaceLink.delete()
+      workspaceState = state = 'deleted'
+      for (const outbox of [deps.queueDrainOutbox, deps.runtimeEventOutbox]) {
+        try {
+          outbox.discard()
+        } catch (error) {
+          log.error('could not discard deleted workspace outbox', { err: error })
+        }
+      }
+      quiescedFrames.length = 0
+      log.info('This workspace was deleted.', { code })
+      report({ state })
+      resolveStart()
+      return
+    }
+    // Suspension keeps the link and its outboxes until a handshake succeeds.
+    if (code === WORKSPACE_SUSPENDED_CLOSE.code || workspaceState === 'suspended') {
+      if (!workspaceState)
+        log.info('This workspace is suspended.', { code, retryBackoffMs: WORKSPACE_LINK_RETRY_MS })
+      workspaceState = state = 'suspended'
+      report({ state, retryBackoffMs: WORKSPACE_LINK_RETRY_MS })
+      reconnectTimer = timers.setTimeout(() => {
+        reconnectTimer = undefined
+        connectSocket()
+      }, WORKSPACE_LINK_RETRY_MS)
+      resolveStart()
+      return
+    }
     const from = state
     state = 'backoff'
-    const delay = reconnectBackoffMs
+    const moved =
+      code === WORKSPACE_MOVED_CLOSE.code || code === WORKSPACE_HELD_ELSEWHERE_CLOSE.code
+    const restarting = code === SERVICE_RESTART_CLOSE.code
+    const planned = moved || restarting
+    const machineLimit = code === WORKSPACE_MACHINE_LIMIT_CLOSE.code
+    const rateLimited = code === WORKSPACE_RATE_LIMITED_CLOSE.code
+    if (rateLimited) {
+      const steady = linkUpAt !== undefined && clock() - linkUpAt >= RATE_LIMITED_STEADY_MS
+      rateLimitedBackoffMs =
+        rateLimitedBackoffMs === 0 || steady
+          ? WORKSPACE_RATE_LIMITED_RETRY_MS
+          : Math.min(rateLimitedBackoffMs * 2, RATE_LIMITED_RECONNECT_MAX_MS)
+    }
+    linkUpAt = undefined
+    const maxBackoffMs = machineLimit ? MACHINE_LIMIT_RECONNECT_MAX_MS : RECONNECT_MAX_MS
+    const jitterWindow = restarting ? SERVICE_RESTART_REDIAL_MAX_MS : RECONNECT_MIN_MS
+    const delay = planned
+      ? Math.floor((deps.random ?? Math.random)() * jitterWindow)
+      : rateLimited
+        ? rateLimitedBackoffMs
+        : Math.min(reconnectBackoffMs, maxBackoffMs)
     /**
      * THE LINK GOING AWAY, AND COMING BACK (POD-3224, question 13).
      *
@@ -821,22 +882,35 @@ export function createDaemonConnection(deps: DaemonConnectionDeps): DaemonConnec
      * `info` and bounded: one line per drop, one per return. A daemon that stays
      * connected writes none.
      */
-    consecutiveDrops += 1
+    if (!planned && !machineLimit && !rateLimited) consecutiveDrops += 1
     // Escalate on repetition, not on the first drop: keeps a healthy daemon
     // silent and an unhealthy one visible above an info filter.
     const flapping = consecutiveDrops >= FLAPPING_DROP_THRESHOLD
     const line = flapping ? log.warn : log.info
-    line(
-      flapping
-        ? 'daemon link flapping; repeated drops without a stable connection'
-        : 'daemon link lost; backing off before reconnecting',
-      {
-        from,
+    if (restarting) log.info('service restarting, reconnecting', { code, retryBackoffMs: delay })
+    else if (moved) log.info('workspace moved; reconnecting', { code, retryBackoffMs: delay })
+    else if (machineLimit)
+      log.warn('the server refused this machine: the workspace has too many machines connected', {
+        code,
         retryBackoffMs: delay,
-        consecutiveDrops,
-        ...(lastSocketError ? { lastError: lastSocketError } : {}),
-      },
-    )
+      })
+    else if (rateLimited)
+      log.warn('the server closed this link: it sent more than its workspace may', {
+        code,
+        retryBackoffMs: delay,
+      })
+    else
+      line(
+        flapping
+          ? 'daemon link flapping; repeated drops without a stable connection'
+          : 'daemon link lost; backing off before reconnecting',
+        {
+          from,
+          retryBackoffMs: delay,
+          consecutiveDrops,
+          ...(lastSocketError ? { lastError: lastSocketError } : {}),
+        },
+      )
     report({
       state: 'disconnected',
       retryBackoffMs: delay,
@@ -844,13 +918,12 @@ export function createDaemonConnection(deps: DaemonConnectionDeps): DaemonConnec
     })
     reconnectTimer = timers.setTimeout(() => {
       reconnectTimer = undefined
-      if (options.localLink) void connectLocal().catch(retryLocalHandshake)
-      else connectSocket()
+      connectSocket()
     }, delay)
-    reconnectBackoffMs = Math.min(delay * 2, RECONNECT_MAX_MS)
+    reconnectBackoffMs = planned ? RECONNECT_MIN_MS : Math.min(delay * 2, maxBackoffMs)
     // After the backoff is armed, so a rescue that finds nothing changes
     // nothing: the timer above still dials the configured URL on schedule.
-    maybeResolveLocator(delay)
+    if (!planned && !machineLimit && !rateLimited) maybeResolveLocator(delay)
   }
 
   const terminal = (
@@ -955,8 +1028,11 @@ export function createDaemonConnection(deps: DaemonConnectionDeps): DaemonConnec
       }
     }
     const from = state
+    workspaceState = undefined
+    workspaceLink.admitted()
     state = 'connected'
     linkEstablished = true
+    linkUpAt = clock()
     acceptedCaps = new Set(caps)
     const recoveredAfterMs =
       reconnectBackoffMs === RECONNECT_MIN_MS ? undefined : reconnectBackoffMs
@@ -992,18 +1068,9 @@ export function createDaemonConnection(deps: DaemonConnectionDeps): DaemonConnec
     if (quiescedTransferId && endpointTargetUrl === activeServerUrl) {
       quiescedTransferId = undefined
       endpointTargetUrl = undefined
+      endpointCommittedPublicUrl = undefined
       for (const frame of quiescedFrames.splice(0)) sendConnected(frame)
     }
-    for (const diagnostic of pendingDiagnostics.values()) {
-      if (localAttachment) localAttachment.deliver(diagnostic)
-      else deps.sendApplicationFrame(socket, diagnostic)
-    }
-    pendingDiagnostics.clear()
-    for (const report of pendingHarnessVersions.values()) {
-      if (localAttachment) localAttachment.deliver(report)
-      else deps.sendApplicationFrame(socket, report)
-    }
-    pendingHarnessVersions.clear()
     replayQueueDrainReports()
     replayRuntimeEvents()
     if (transcriptGaps.size > 0) {
@@ -1091,8 +1158,6 @@ export function createDaemonConnection(deps: DaemonConnectionDeps): DaemonConnec
       active.close()
       return
     }
-    localAttachment?.close()
-    localAttachment = undefined
     state = 'closed'
     linkLost()
   }
@@ -1187,7 +1252,6 @@ export function createDaemonConnection(deps: DaemonConnectionDeps): DaemonConnec
       credential: selected,
       caps: [
         CAP_CONTEXT_OBSERVATION_V1,
-        CAP_CONTEXT_READ_V1,
         ...deliveryCaps(deps.build).filter(
           (cap) => reportUpdateIdentity || cap !== 'update.delivery.feed',
         ),
@@ -1203,29 +1267,6 @@ export function createDaemonConnection(deps: DaemonConnectionDeps): DaemonConnec
         // Credential management §8: this daemon keeps a session's credential
         // from `access` in memory and applies it at every process start.
         CAP_SESSION_ACCESS,
-        // Credential management §11: this daemon listens on its loopback address
-        // for a ChatGPT sign-in's callback and relays only its query fields.
-        CAP_OAUTH_LOOPBACK,
-        // Credential management §10: this daemon keeps harness homes, runs
-        // sessions in them and answers the home and credential-removal requests.
-        CAP_HARNESS_HOMES,
-        // Managed installs §4.7: this daemon also keeps Grok homes (GROK_HOME).
-        CAP_HARNESS_HOMES_GROK,
-        // And Pi homes (PI_CODING_AGENT_DIR).
-        CAP_HARNESS_HOMES_PI,
-        // And OpenCode homes (its XDG folder variables, POD-7511).
-        CAP_HARNESS_HOMES_OPENCODE,
-        CAP_HARNESS_INSTALLS,
-        // POD-7471: this daemon reports install progress and cancels a running install.
-        CAP_HARNESS_INSTALL_CANCEL,
-        // POD-7526: this daemon runs Concertmaster desktops and answers `desktopRequest`.
-        CAP_DESKTOP_V1,
-        CAP_DESKTOP_STREAM_V1,
-        // POD-7732: desktop apps get the person's own home; it answers `desktopHomeRequest`.
-        CAP_DESKTOP_HOME_V1,
-        // Credential management §9: this daemon places a conversation for
-        // another credential's home before a resume (`conversationPrepareRequest`).
-        CAP_CONVERSATION_PREPARE,
         // POD-4886: this daemon reports `accepted` for a held row. Offered so
         // a server that reads it can say so; sent only once it has.
         CAP_DELIVERY_ACCEPTED,
@@ -1237,17 +1278,9 @@ export function createDaemonConnection(deps: DaemonConnectionDeps): DaemonConnec
         CAP_TOPICS_V1,
         CAP_CHECKOUT_CHANGED_V1,
         CAP_MACHINE_PROCESSES_V1,
-        // Managed installs §12 item 14: this daemon answers the machine menu's
-        // "Uninstall Podium" (`machineUninstallRequest`).
-        CAP_MACHINE_UNINSTALL,
-        CAP_TRANSCRIPT_PATHS,
         // POD-7503: root-addressed file and repo-op requests are checked against
         // their repository on disk; the server sends them only when accepted.
         CAP_REPO_ROOT_CHECK,
-        // POD-7657: a stopped session's last context measurement, read from its
-        // transcript on disk; and compacting a session's context on request.
-        CAP_TRANSCRIPT_CONTEXT,
-        CAP_RUNTIME_COMPACT,
         // POD-7689: this daemon stores the server's settings and reports what it acted on.
         ...settingsCaps(deps.holdsSettings === true),
         // POD-7688: this daemon stores, runs and reports machine commands; it sends the
@@ -1263,6 +1296,9 @@ export function createDaemonConnection(deps: DaemonConnectionDeps): DaemonConnec
         // machine command reports) travels as a machine report; none goes out before the
         // server accepts this.
         CAP_MACHINE_REPORTS_V1,
+        // POD-8022: this daemon answers machine queries; the server sends them only once it
+        // accepted this, and refuses a query to a link without it as `machine-too-old`.
+        CAP_MACHINE_QUERIES_V1,
       ],
       ...(reportUpdateIdentity ? { build: deps.build } : {}),
       claims: {
@@ -1273,63 +1309,8 @@ export function createDaemonConnection(deps: DaemonConnectionDeps): DaemonConnec
     })
   }
 
-  const retryLocalHandshake = (error: unknown): void => {
-    lastSocketError = describeSocketError(error)
-    scheduleReconnect()
-  }
-
-  const connectLocal = async (): Promise<void> => {
-    if (closing) return
-    acceptedCaps.clear()
-    state = 'connecting'
-    report({ state: 'connecting' })
-    const localLink = options.localLink
-    if (!localLink) {
-      terminal('blocked', 'configuration', 'local connection requested without a local link')
-      return
-    }
-    const bindingSessionIds = deps.bindingSessionIds ? await deps.bindingSessionIds() : undefined
-    if (closing) return
-    let dialer: ReturnType<typeof createHandshakeDialer>
-    try {
-      dialer = makeDialer(bindingSessionIds)
-    } catch (error) {
-      retryLocalHandshake(error)
-      return
-    }
-    state = 'awaiting-ack'
-    report({ state: 'awaiting-ack' })
-    const attachment = await localLink.attach({
-      hello: firstHello(dialer),
-      signChallenge: (challenge) => signChallenge(dialer, challenge),
-      deliver: (msg) => deps.receiveApplicationFrame(Buffer.from(JSON.stringify(msg))),
-      deliverInput: (input) => {
-        if (!acceptedCaps.has(CAP_TERMINAL_INPUT_BINARY_V1)) {
-          closeForInvalidBinary(
-            undefined,
-            'unnegotiated',
-            new Error('local binary PTY input arrived before capability negotiation'),
-          )
-          return
-        }
-        deps.receiveBinaryInput?.(
-          {
-            v: 1,
-            type: 'ptyInput',
-            sessionId: input.sessionId,
-            inputOrigin: input.inputOrigin,
-            ...(input.attribution === undefined ? {} : { attribution: input.attribution }),
-          },
-          input.bytes,
-        )
-      },
-    })
-    if (attachment.established) localAttachment = attachment
-    receiveReply(dialer, Buffer.from(JSON.stringify(attachment.reply)), undefined)
-  }
-
   function connectSocket(): void {
-    if (closing) return
+    if (closing || workspaceState === 'deleted' || reconnectTimer !== undefined) return
     acceptedCaps.clear()
     state = 'connecting'
     report({ state: 'connecting' })
@@ -1339,6 +1320,7 @@ export function createDaemonConnection(deps: DaemonConnectionDeps): DaemonConnec
     const isCurrent = (): boolean =>
       !closing && socket === active && socketGeneration === generation
     let dialer: ReturnType<typeof createHandshakeDialer> | undefined
+    let opened = false
     openDeadline = {
       generation,
       handle: timers.setTimeout(() => {
@@ -1351,6 +1333,7 @@ export function createDaemonConnection(deps: DaemonConnectionDeps): DaemonConnec
     }
     active.once('open', async () => {
       if (!isCurrent()) return
+      opened = true
       clearOpenDeadline(generation)
       if (invalidSockets.has(active)) return
       let bindingSessionIds: readonly string[] | undefined
@@ -1400,18 +1383,50 @@ export function createDaemonConnection(deps: DaemonConnectionDeps): DaemonConnec
       receiveReply(dialer, raw, active, isBinary === true)
       if (state !== 'awaiting-ack') clearAcknowledgementDeadline(generation)
     })
-    if (!process.versions.bun) {
+    // Bun's built-in socket receives the authenticated close after machine
+    // proof. Node ws and injected SocketLike transports also expose HTTP refusals.
+    let refusalCode: number | undefined
+    let notFound = false
+    if (deps.openSocket || !process.versions.bun) {
       active.on('unexpected-response', (_req, response) => {
         if (!isCurrent()) return
         if (invalidSockets.has(active)) return
         if (response.statusCode === 426) handleProtocolMismatch(active, 'http-426')
+        else if (
+          response.statusCode === 403 ||
+          response.statusCode === 410 ||
+          response.statusCode === 404
+        ) {
+          let body = ''
+          response.setEncoding('utf8')
+          response.on('data', (chunk: string) => {
+            if (body.length < 65536) body += chunk
+          })
+          response.on('error', () => {
+            if (isCurrent()) active.terminate()
+          })
+          response.on('end', () => {
+            if (!isCurrent()) return
+            try {
+              const error = JSON.parse(body)?.error
+              if (response.statusCode === 403 && error === WORKSPACE_SUSPENDED_CLOSE.reason)
+                refusalCode = WORKSPACE_SUSPENDED_CLOSE.code
+              if (response.statusCode === 410 && error === WORKSPACE_DELETED_CLOSE.reason)
+                refusalCode = WORKSPACE_DELETED_CLOSE.code
+              notFound = response.statusCode === 404 && error === 'workspace_not_found'
+            } catch {
+              // An unrelated HTTP error keeps normal transport backoff.
+            }
+            active.terminate()
+          })
+        }
       })
     }
     active.on('error', (error) => {
       if (!isCurrent()) return
       lastSocketError = describeSocketError(error)
     })
-    active.on('close', () => {
+    active.on('close', async (code: number) => {
       if (socket !== active || socketGeneration !== generation) return
       socket = undefined
       acceptedCaps.clear()
@@ -1420,12 +1435,28 @@ export function createDaemonConnection(deps: DaemonConnectionDeps): DaemonConnec
       stopRuntimeEventRetry()
       linkLost()
       if (closing) return
+      if (
+        !opened &&
+        !deps.openSocket &&
+        process.versions.bun &&
+        options.workspaceId &&
+        code !== WORKSPACE_DELETED_CLOSE.code &&
+        code !== WORKSPACE_SUSPENDED_CLOSE.code
+      ) {
+        const refusal = await probeWorkspaceRefusal(
+          workspaceEndpoint(activeServerUrl, '/daemon', options.workspaceId),
+        )
+        if (closing || socketGeneration !== generation) return
+        notFound = refusal === 'not-found'
+        if (refusal === 'deleted') refusalCode = WORKSPACE_DELETED_CLOSE.code
+      }
+      if (workspaceLink.answered(notFound)) refusalCode = WORKSPACE_DELETED_CLOSE.code
       if (endpointActivationPending) {
         endpointActivationPending = false
         reconnectBackoffMs = RECONNECT_MIN_MS
         connectSocket()
       } else {
-        scheduleReconnect()
+        scheduleReconnect(refusalCode ?? code)
       }
     })
   }
@@ -1529,17 +1560,15 @@ export function createDaemonConnection(deps: DaemonConnectionDeps): DaemonConnec
     start() {
       if (!started) {
         started = true
-        if (options.localLink)
-          return connectLocal()
-            .catch(retryLocalHandshake)
-            .then(() => ready)
-        else {
-          // Preserve the daemon entrypoint's availability semantics: an offline
-          // server does not block boot; the state machine keeps retrying.
-          const grace = setTimeout(resolveStart, 10_000)
-          grace.unref?.()
-          connectSocket()
+        if (workspaceLink.deleted) {
+          scheduleReconnect(WORKSPACE_DELETED_CLOSE.code)
+          return ready
         }
+        // Preserve the daemon entrypoint's availability semantics: an offline
+        // server does not block boot; the state machine keeps retrying.
+        const grace = setTimeout(resolveStart, 10_000)
+        grace.unref?.()
+        connectSocket()
       }
       return ready
     },
@@ -1572,10 +1601,6 @@ export function createDaemonConnection(deps: DaemonConnectionDeps): DaemonConnec
         // binary frame and terminate the link. The capability is only accepted
         // together with binary output (E8), so a socket link can carry it.
         if (!acceptedCaps.has(CAP_TERMINAL_PICTURE_V1)) return
-        if (localAttachment) {
-          localAttachment.deliverOutput(batch)
-          return
-        }
         if (!socket) return
         try {
           socket.send(
@@ -1597,10 +1622,6 @@ export function createDaemonConnection(deps: DaemonConnectionDeps): DaemonConnec
         return
       }
       assertOutputBatch(batch)
-      if (localAttachment) {
-        localAttachment.deliverOutput(batch)
-        return
-      }
       if (socket && acceptedCaps.has(CAP_TERMINAL_OUTPUT_BINARY_V1)) {
         try {
           socket.send(
@@ -1624,15 +1645,10 @@ export function createDaemonConnection(deps: DaemonConnectionDeps): DaemonConnec
     },
     retryHandshake() {
       if (closing || state !== 'connected') return
-      if (socket) socket.close()
-      else {
-        localAttachment?.close()
-        localAttachment = undefined
-        linkLost()
-        scheduleReconnect()
-      }
+      socket?.close()
     },
     send(msg) {
+      if (workspaceState === 'deleted') return
       if (
         state === 'connected' &&
         msg.type === 'runtimeEvent' &&
@@ -1683,15 +1699,9 @@ export function createDaemonConnection(deps: DaemonConnectionDeps): DaemonConnec
       }
       if (state !== 'connected') {
         if (msg.type === 'transcriptDelta') transcriptGaps.add(msg.sessionId)
-        if (msg.type === 'machineHarnessVersion') pendingHarnessVersions.set(msg.harness, msg)
-        if (msg.type === 'machineDiagnostic') {
-          pendingDiagnostics.set(msg.code + '\0' + (msg.observedVersion ?? ''), msg)
-        }
         return
       }
-      // The in-process link delivers or says it did not; only a socket can swallow a frame.
-      if (msg.type === 'transcriptDelta' && !localAttachment)
-        transcriptsOnLink.set(msg.sessionId, ++linkWrites)
+      if (msg.type === 'transcriptDelta') transcriptsOnLink.set(msg.sessionId, ++linkWrites)
       if (msg.type === 'runtimeEvent' && isRetainedRuntimeEvent && msg.deliveryId) {
         sendRuntimeEvent({ ...msg, deliveryId: msg.deliveryId })
         scheduleRuntimeEventRetry()
@@ -1707,17 +1717,26 @@ export function createDaemonConnection(deps: DaemonConnectionDeps): DaemonConnec
       // A failed final restage can leave this daemon holding the preceding stage id.
       // The command arrives on the authenticated old-authority socket, so resuming
       // that authority must release whichever stage of this move currently owns it.
-      if (!quiescedTransferId) return
+      // Never once committed (POD-8122): the new URL is written; the link to the old
+      // server is about to close, and releasing the hold would send to a retired server.
+      if (!quiescedTransferId || endpointTargetUrl) return
       quiescedTransferId = undefined
       if (state === 'connected') for (const frame of quiescedFrames.splice(0)) sendConnected(frame)
+    },
+    committedEndpoint() {
+      return endpointTargetUrl ? endpointCommittedPublicUrl : undefined
     },
     async prepareEndpointCommit(transferId, publicUrl) {
       if (quiescedTransferId !== transferId)
         throw new Error('endpoint commit does not own this daemon quiesce')
       await probeAuthenticatedEndpoint(publicUrl)
+      // A resume that came while the new server was probed wins: nothing is written.
+      if (quiescedTransferId !== transferId)
+        throw new Error('endpoint commit was resumed before it was written')
       const applied = applyServerUrl(publicUrl)
       activeServerUrl = applied.serverUrl
       endpointTargetUrl = applied.serverUrl
+      endpointCommittedPublicUrl = publicUrl
       return applied.serverUrl
     },
     activateEndpoint(transferId) {
@@ -1759,8 +1778,6 @@ export function createDaemonConnection(deps: DaemonConnectionDeps): DaemonConnec
         reconnectTimer = undefined
       }
       clearHandshakeDeadlines()
-      localAttachment?.close()
-      localAttachment = undefined
       linkLost()
       const active = socket
       acceptedCaps.clear()

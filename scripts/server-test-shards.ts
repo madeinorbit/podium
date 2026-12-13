@@ -7,7 +7,7 @@
  * (see docs/agents/pod-520-server-test-cache-shards.md) showed the directory-shaped
  * split the POD-515 review sketched would still replay 88% of the lane on a typical
  * server edit, because 133 of the 309 unit files transitively reach `src/composition`
- * — 87 of them through `src/relay.ts`, which imports nearly every module. Assigning by
+ * — 87 of them through `src/live/relay.ts`, which imports nearly every module. Assigning by
  * measured consumption instead gets that to ~63%.
  *
  * THE FAILURE THIS FILE IS BUILT TO PREVENT is a cache hit that is a lie: a shard whose

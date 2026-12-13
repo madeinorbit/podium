@@ -304,6 +304,7 @@ const changesBetween = prepared((db, t) =>
       originId: t.changes.originId,
       causationId: t.changes.causationId,
       mutationId: t.changes.mutationId,
+      eventTime: t.changes.eventTime,
     })
     .from(t.changes)
     .where(
@@ -640,9 +641,27 @@ export interface QueuedMessageRecord {
   sourceMessageId: string | null
   delivery: 'when-ready' | 'interrupt' | 'steer'
   attachmentsJson: string | null
-  retractRequestedAt: number | null
+  /** Why the row waits: its last delivery's creation was refused (POD-8062); null = not. */
+  deliveryWaitingReason: string | null
   /** When the failure of this row was reported to its sender (POD-7911); null = not yet. */
   failureReportedAt: number | null
+}
+
+/** Where a withdraw of a held row stands (POD-8292): its `session.retract` waits for the machine,
+ *  was handed over, or ended without an answer (or could not be created). */
+export type QueuedRetractState = 'waiting' | 'sent' | 'failed'
+
+const queuedRetractStateOf = (value: unknown): QueuedRetractState | null =>
+  value === 'waiting' || value === 'sent' || value === 'failed' ? value : null
+
+/** A queued row's delivery, as the message record reads it (POD-8292). */
+export interface QueuedDelivery {
+  readonly id: string
+  readonly sourceMessageId: string | null
+  /** `daemon`: a delivery handed the row to its machine, which holds it. */
+  readonly deliveryOwner: string | null
+  readonly deliveryWaitingReason: string | null
+  readonly retractState: QueuedRetractState | null
 }
 
 /**
@@ -668,7 +687,7 @@ function decodeQueuedRow(r: Record<string, unknown>): QueuedMessageRecord {
     // An unknown mode reads as the one every row had before modes existed.
     delivery: r.delivery === 'interrupt' || r.delivery === 'steer' ? r.delivery : 'when-ready',
     attachmentsJson: (r.attachmentsJson as string | null) ?? null,
-    retractRequestedAt: r.retractRequestedAt == null ? null : Number(r.retractRequestedAt),
+    deliveryWaitingReason: (r.deliveryWaitingReason as string | null) ?? null,
     failureReportedAt: r.failureReportedAt == null ? null : Number(r.failureReportedAt),
   }
 }
@@ -703,7 +722,7 @@ function serverTableQueries(
     sourceMessageId: queued.sourceMessageId,
     delivery: queued.delivery,
     attachmentsJson: queued.attachmentsJson,
-    retractRequestedAt: queued.retractRequestedAt,
+    deliveryWaitingReason: queued.deliveryWaitingReason,
     failureReportedAt: queued.failureReportedAt,
   }
   return {
@@ -824,21 +843,34 @@ function serverTableQueries(
         .prepare(),
     ),
 
-    requestQueuedRetract: prepared((db) =>
-      db
-        .update(queued)
-        .set({
-          retractRequestedAt: sql`coalesce(${queued.retractRequestedAt}, ${sql.placeholder('at')})`,
-        })
+    // THE MESSAGE RECORD READS THE ROW'S DELIVERY (POD-8292): who holds it, why it waits and
+    // where a withdraw of it stands. So each write of `delivery_owner`, `delivery_waiting_reason`
+    // or `retract_state` is a capture form: it moves what the sender's client apps show.
+    markQueuedWaiting: prepared((db) =>
+      captureWrite(db.update(queued).set({ deliveryWaitingReason: sql.placeholder('reason') }))
         .where(inWorkspace(queued, eq(queued.id, param(queued.id, 'id'))))
         .prepare(),
     ),
 
-    clearQueuedRetract: prepared((db) =>
-      db
-        .update(queued)
-        .set({ retractRequestedAt: null })
+    markQueuedRetract: prepared((db) =>
+      captureWrite(db.update(queued).set({ retractState: sql.placeholder('state') }))
         .where(inWorkspace(queued, eq(queued.id, param(queued.id, 'id'))))
+        .prepare(),
+    ),
+
+    // The delivery of a set of rows, by id, as a portable `IN` list keyed by its prepared size
+    // ({@link inListSize}): the primary key.
+    queuedDeliveryOf: preparedFamily((db, _t, size: number) =>
+      db
+        .select({
+          id: queued.id,
+          sourceMessageId: queued.sourceMessageId,
+          deliveryOwner: queued.deliveryOwner,
+          deliveryWaitingReason: queued.deliveryWaitingReason,
+          retractState: queued.retractState,
+        })
+        .from(queued)
+        .where(inWorkspace(queued, inListOf(queued.id, size, 'ids')))
         .prepare(),
     ),
 
@@ -847,31 +879,35 @@ function serverTableQueries(
     // attempts already went somewhere, and where is not known.
     reserveQueuedDelivery: dialectPrepared()({
       sqlite: (db) =>
-        db
-          .update(queued)
-          .set({
+        captureWrite(
+          db.update(queued).set({
             deliveryOwner: 'daemon',
             attempts: sql`max(${queued.attempts}, 1)`,
             deliveryJournal: sql`case when ${queued.attempts} = 0 then ${sql.placeholder('journal')} else null end`,
-          })
+          }),
+        )
           .where(inWorkspace(queued, eq(queued.id, param(queued.id, 'id'))))
           .prepare(),
       pg: (db) =>
-        db
-          .update(queued)
-          .set({
+        captureWrite(
+          db.update(queued).set({
             deliveryOwner: 'daemon',
             attempts: sql`greatest(${queued.attempts}, 1)`,
             deliveryJournal: sql`case when ${queued.attempts} = 0 then ${sql.placeholder('journal')}::text else null end`,
-          })
+          }),
+        )
           .where(inWorkspace(queued, eq(queued.id, param(queued.id, 'id'))))
           .prepare(),
     }),
 
     releaseQueuedDelivery: prepared((db) =>
-      db
-        .update(queued)
-        .set({ deliveryOwner: null, deliveryJournal: null, attempts: sql.placeholder('attempts') })
+      captureWrite(
+        db.update(queued).set({
+          deliveryOwner: null,
+          deliveryJournal: null,
+          attempts: sql.placeholder('attempts'),
+        }),
+      )
         .where(
           inWorkspace(
             queued,
@@ -879,6 +915,28 @@ function serverTableQueries(
             eq(queued.deliveryOwner, 'daemon'),
           ),
         )
+        .prepare(),
+    ),
+
+    // A fresh bind lost the daemon queue that held the row (POD-8062): custody lapses, and the
+    // attempts and the journal stay, so the next delivery goes as a recovery the daemon's journal
+    // answers.
+    lapseQueuedCustody: prepared((db) =>
+      captureWrite(db.update(queued).set({ deliveryOwner: null }))
+        .where(
+          inWorkspace(
+            queued,
+            eq(queued.id, param(queued.id, 'id')),
+            eq(queued.deliveryOwner, 'daemon'),
+          ),
+        )
+        .prepare(),
+    ),
+
+    // A row handed on before is handed to a machine again: custody, and nothing else, changes.
+    holdQueuedDelivery: prepared((db) =>
+      captureWrite(db.update(queued).set({ deliveryOwner: 'daemon' }))
+        .where(inWorkspace(queued, eq(queued.id, param(queued.id, 'id'))))
         .prepare(),
     ),
 
@@ -954,6 +1012,7 @@ function mapChangeLogReadRow(r: {
   originId?: string | null
   causationId?: string | null
   mutationId?: MutationId | null
+  eventTime?: number
 }): ChangeLogReadRow {
   const row: ChangeLogReadRow = {
     seq: r.seq,
@@ -967,14 +1026,19 @@ function mapChangeLogReadRow(r: {
   if (r.originId != null) row.originId = r.originId
   if (r.causationId != null) row.causationId = r.causationId
   if (r.mutationId != null) row.mutationId = r.mutationId
+  // The clock is diagnostic metadata, not part of a change row's payload or provenance.
+  if (r.eventTime !== undefined) Object.defineProperty(row, 'eventTime', { value: r.eventTime })
   return row
 }
 
 export class SyncRepository {
   /**
-   * Queue membership changes the dependent session record: a queue write runs
-   * as a change-log commit, which drains the database's change capture in the
-   * source transaction (POD-6920). Installed by composition.
+   * Queue membership changes the dependent session record, and a row's delivery
+   * (`delivery_owner`, `delivery_waiting_reason`, `retract_state`) the record of
+   * the message it carries (POD-8292): every capture-form queue write runs as a
+   * change-log commit, which drains the database's change capture in the source
+   * transaction (POD-6920). A capture write outside it is refused at commit,
+   * whichever transaction it ran in (POD-8332). Installed by composition.
    */
   sessionRecordWrite?: <T>(write: () => Promise<T>) => Promise<T>
   /** A queue may have no surviving session record; its own insert still owes retention. */
@@ -1503,16 +1567,44 @@ export class SyncRepository {
     })
   }
 
-  /** A retract of a daemon-held row is on its way (POD-4776): until the daemon
-   *  answers it, every forward sends the retract instead of the row. The first
-   *  request's time is kept. */
-  async requestQueuedRetract(id: string, at: number): Promise<void> {
-    await this.serverTables.requestQueuedRetract(this.db).run({ id, at })
+  /** Why the row waits: its delivery's creation was refused (POD-8062); `null` clears it. */
+  async markQueuedWaiting(id: string, reason: string | null): Promise<void> {
+    await this.writeQueue(async () => {
+      await this.serverTables.markQueuedWaiting(this.db).run({ id, reason })
+    })
   }
 
-  /** The daemon answered the retract "too late": the row goes on as it was. */
-  async clearQueuedRetract(id: string): Promise<void> {
-    await this.serverTables.clearQueuedRetract(this.db).run({ id })
+  /** Where a withdraw of the row stands (POD-8292); `null` clears it. */
+  async markQueuedRetract(id: string, state: QueuedRetractState | null): Promise<void> {
+    await this.writeQueue(async () => {
+      await this.serverTables.markQueuedRetract(this.db).run({ id, state })
+    })
+  }
+
+  /**
+   * THE DELIVERY OF THESE ROWS (POD-8292), by row id, for the message record: who holds each,
+   * why it waits, where a withdraw stands. One statement per 500 ids; an id with no row is
+   * absent from the answer.
+   */
+  async queuedDeliveryOf(ids: readonly string[]): Promise<Map<string, QueuedDelivery>> {
+    const out = new Map<string, QueuedDelivery>()
+    const unique = [...new Set(ids)]
+    for (let i = 0; i < unique.length; i += 500) {
+      const chunk = unique.slice(i, i + 500)
+      const size = inListSize(chunk.length)
+      for (const r of await this.serverTables
+        .queuedDeliveryOf(this.db, size)
+        .all(inListValues(chunk, size, 'ids'))) {
+        out.set(r.id as string, {
+          id: r.id as string,
+          sourceMessageId: (r.sourceMessageId as string | null) ?? null,
+          deliveryOwner: (r.deliveryOwner as string | null) ?? null,
+          deliveryWaitingReason: (r.deliveryWaitingReason as string | null) ?? null,
+          retractState: queuedRetractStateOf(r.retractState),
+        })
+      }
+    }
+    return out
   }
 
   /** Reserve custody before the RPC. A crash after this commit is ambiguous,
@@ -1520,14 +1612,34 @@ export class SyncRepository {
    * daemon's database is `journal`, the one the row was first handed to, and it
    * has no record of the row (POD-7957). */
   async reserveQueuedDelivery(id: string, journal: string | null = null): Promise<void> {
-    await this.serverTables.reserveQueuedDelivery(this.db).run({ id, journal })
+    await this.writeQueue(async () => {
+      await this.serverTables.reserveQueuedDelivery(this.db).run({ id, journal })
+    })
   }
 
   /** Undo {@link reserveQueuedDelivery} after a refusal that proves nothing
    * was written (POD-4622). It writes only a row that is still reserved, so it
    * cannot mark a row the inbox never reserved as fresh. */
   async releaseQueuedDelivery(id: string, attempts: number): Promise<void> {
-    await this.serverTables.releaseQueuedDelivery(this.db).run({ id, attempts })
+    await this.writeQueue(async () => {
+      await this.serverTables.releaseQueuedDelivery(this.db).run({ id, attempts })
+    })
+  }
+
+  /** The daemon queue that held the row is gone (a fresh bind, POD-8062): custody lapses; the
+   * attempts and the journal stay, so the next delivery is a recovery. */
+  async lapseQueuedCustody(id: string): Promise<void> {
+    await this.writeQueue(async () => {
+      await this.serverTables.lapseQueuedCustody(this.db).run({ id })
+    })
+  }
+
+  /** A row handed on before (attempts above zero) is handed to a machine again: it is held
+   * there; its attempts and the journal it was first handed to stay (POD-7957, POD-8062). */
+  async holdQueuedDelivery(id: string): Promise<void> {
+    await this.writeQueue(async () => {
+      await this.serverTables.holdQueuedDelivery(this.db).run({ id })
+    })
   }
 
   async bumpQueuedAttempts(id: string): Promise<void> {

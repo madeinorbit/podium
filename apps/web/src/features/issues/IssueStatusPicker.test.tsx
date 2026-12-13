@@ -37,7 +37,7 @@ function Row({
   onPick,
   onRowClick,
 }: {
-  stage: 'backlog' | 'in_progress' | 'shipping' | 'done'
+  stage: 'backlog' | 'in_progress' | 'done'
   closedReason?: string | null
   onPick: (value: string) => void
   onRowClick: () => void
@@ -179,12 +179,5 @@ describe('IssueStatusPicker', () => {
       'Cancelled',
       'Duplicate',
     ])
-  })
-
-  it('leaves shipping custody alone — a readout, not a door', () => {
-    render(<Row stage="shipping" onPick={vi.fn()} onRowClick={vi.fn()} />)
-    expect(screen.queryByTestId('issue-status-picker')).toBeNull()
-    expect(screen.getByLabelText('Shipping')).toBeTruthy()
-    expect(roots.mounts).toBe(0)
   })
 })

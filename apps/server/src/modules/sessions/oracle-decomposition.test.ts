@@ -1,5 +1,5 @@
 import { attachTestClient } from '../../test-support/client-transport'
-import { messageTestWriter, messageTestWriters } from '../../test-support/message-writer'
+import { messageTestWriter } from '../../test-support/message-writer'
 /**
  * SessionService decomposition oracle (POD-392).
  *
@@ -31,13 +31,8 @@ import { reportToServer } from '../../test-support/machine-reports'
 import { runStarted, started } from '../../test-support/session-run'
 import { sealCredentialSecret } from '../credentials/vault'
 import { mailHarness } from '../messages/characterization-support'
-import {
-  disposeOracles,
-  MUST_NOT_CHANGE,
-  makeOracle,
-  messageOf,
-  provisional,
-} from './oracle-support'
+import { disposeOracles, MUST_NOT_CHANGE, makeOracle, messageOf } from './oracle-support'
+import { sessionColumnDeps } from './session-column-sync-write'
 import { type SessionStatePrincipal, SessionStateRegistry } from './session-state/registry'
 
 afterEach(() => disposeOracles())
@@ -131,14 +126,14 @@ async function twoUserOracle() {
   // Each starts a session on the host for themself: they use it (POD-7758).
   await grantMachineUse(o.store, o.store.hostMachine!.id, ALICE)
   await grantMachineUse(o.store, o.store.hostMachine!.id, BOB)
-  const alice = await o.reg.modules.sessions.createSession({
+  const alice = await o.reg.live.sessions.createSession({
     sessionId: ALICE_SESSION,
     agentKind: 'codex',
     cwd: '/work/alice',
     binding: { principal: { kind: 'user', userId: ALICE } },
   })
   await runStarted(o.reg, alice.sessionId)
-  const bob = await o.reg.modules.sessions.createSession({
+  const bob = await o.reg.live.sessions.createSession({
     sessionId: BOB_SESSION,
     agentKind: 'codex',
     cwd: '/work/bob',
@@ -151,12 +146,13 @@ async function twoUserOracle() {
   }
   const sessionState = new SessionStateRegistry(
     {
-      sessions: o.reg.modules.sessions,
-      state: o.reg.modules.sessions.state,
+      ...sessionColumnDeps(o.reg.services),
+      state: o.reg.live.sessions.state,
+      userState: o.reg.live.sessions.userState,
 
-      mutations: o.reg.modules.mutations,
+      mutations: o.reg.services.mutations,
     },
-    o.reg.modules.sessions.serverWriter,
+    o.reg.live.sessions.serverWriter,
   )
   return { o, alice, bob, agents, sessionState }
 }
@@ -187,8 +183,8 @@ describe('oracle: two-user SessionService fixture', () => {
     const f = await twoUserOracle()
     // The owner is the whole answer: session grants are inert (design §4.1,
     // a30edff62f), so no grant list is read or returned.
-    expect(await f.o.reg.modules.sessions.sessionOwner(f.alice.sessionId)).toEqual({ owner: ALICE })
-    expect(await f.o.reg.modules.sessions.sessionOwner(f.bob.sessionId)).toEqual({ owner: BOB })
+    expect(await f.o.reg.live.sessions.sessionOwner(f.alice.sessionId)).toEqual({ owner: ALICE })
+    expect(await f.o.reg.live.sessions.sessionOwner(f.bob.sessionId)).toEqual({ owner: BOB })
     const narrowBob: SessionStatePrincipal = {
       ...sessionStatePrincipal(f.agents.bob),
       capability: {
@@ -198,7 +194,7 @@ describe('oracle: two-user SessionService fixture', () => {
       },
     }
     expect(
-      (await f.o.reg.modules.sessions.listSessions(narrowBob, 'rpc'))
+      (await f.o.reg.live.sessions.listSessions(narrowBob, 'rpc'))
         .map((session) => session.sessionId)
         .sort(),
     ).toEqual([f.bob.sessionId])
@@ -278,7 +274,7 @@ describe('oracle: activity flush and cumulative compute', () => {
   // stores the total it is told.
   it(`${MUST_NOT_CHANGE}: frames write nothing, the daemon's activity report writes once, the same report again writes nothing, and the working time total is the daemon's`, async () => {
     const o = await makeOracle()
-    const { sessionId } = await o.reg.modules.sessions.createSession({
+    const { sessionId } = await o.reg.live.sessions.createSession({
       agentKind: 'claude-code',
       cwd: '/work',
     })
@@ -291,7 +287,7 @@ describe('oracle: activity flush and cumulative compute', () => {
       agentKind: 'claude-code',
       geometry: { cols: 80, rows: 24 },
     })
-    const writes = vi.spyOn(o.store.sessions, 'upsertSession')
+    const writes = vi.spyOn(o.store.sessions, 'updateColumns')
     for (let seq = 0; seq < 3; seq++) {
       await o.reg.gateway.routeDaemonFrame(o.reg.sessionStore.hostMachine!.id, {
         type: 'agentFrame',
@@ -302,7 +298,7 @@ describe('oracle: activity flush and cumulative compute', () => {
     }
     // The server counts no output since POD-7679: frames write nothing.
     expect(writes).not.toHaveBeenCalled()
-    // The daemon's activity report is what moves the row: one write.
+    // The daemon's activity report is saved apart from the row (POD-8050): no session write.
     const activity = {
       sessionId,
       active: true,
@@ -310,13 +306,15 @@ describe('oracle: activity flush and cumulative compute', () => {
       lastInputAt: null,
       lastHumanInputAt: null,
       lastOutputAt: '2999-01-01T00:00:01.000Z',
+      activityAt: null,
+      submittedAt: null,
+      personSubmittedAt: null,
+      observedAt: '2999-01-01T00:00:01.000Z',
     }
     await reportToServer(o.reg, o.reg.sessionStore.hostMachine!.id, 'sessionActivity', activity)
-    expect(writes).toHaveBeenCalledTimes(1)
-    expect(
-      (await o.store.sessions.loadSessions()).find((row) => row.id === sessionId)?.lastOutputAt,
-    ).toBe('2999-01-01T00:00:01.000Z')
-    writes.mockClear()
+    expect(writes).not.toHaveBeenCalled()
+    const saved = await o.store.savedReadings.sessionActivities([sessionId])
+    expect(saved.get(sessionId)?.value.lastOutputAt).toBe('2999-01-01T00:00:01.000Z')
     await reportToServer(o.reg, o.reg.sessionStore.hostMachine!.id, 'sessionActivity', activity)
     expect(writes).not.toHaveBeenCalled()
 
@@ -357,7 +355,7 @@ describe('oracle: priority pushes', () => {
     const first = (
       await started(
         o.reg,
-        o.reg.modules.sessions.createSession({
+        o.reg.live.sessions.createSession({
           agentKind: 'claude-code',
           cwd: '/one',
         }),
@@ -367,7 +365,7 @@ describe('oracle: priority pushes', () => {
     const second = (
       await started(
         o.reg,
-        o.reg.modules.sessions.createSession({
+        o.reg.live.sessions.createSession({
           agentKind: 'claude-code',
           cwd: '/two',
         }),
@@ -509,7 +507,7 @@ describe('oracle: native identity receipts', () => {
     expect((await f.o.meta(f.alice.sessionId)).resume).toEqual(shared)
     expect((await f.o.meta(f.bob.sessionId)).resume).toBeUndefined()
     expect(
-      (await f.o.reg.modules.sessions.listSessions(undefined, 'rpc'))
+      (await f.o.reg.live.sessions.listSessions(undefined, 'rpc'))
         .map((session) => session.sessionId)
         .sort(),
     ).toEqual([f.alice.sessionId, f.bob.sessionId].sort())
@@ -538,7 +536,7 @@ describe('oracle: native identity receipts', () => {
 describe('oracle: browser-open forwarding', () => {
   it(`${MUST_NOT_CHANGE}: forwards an owning-daemon intent and stamps callback identity from the authenticated browser, never payload`, async () => {
     const o = await makeOracle()
-    const { sessionId } = await o.reg.modules.sessions.createSession({
+    const { sessionId } = await o.reg.live.sessions.createSession({
       agentKind: 'codex',
       cwd: '/work',
     })
@@ -609,12 +607,11 @@ describe('oracle: spawn placement fails closed', () => {
       machineId: asMachineId('online'),
       offlineMachines: [{ id: asMachineId('offline'), name: 'Offline' }],
     })
-    const sessions = async () =>
-      (await o.reg.modules.sessions.listSessions(undefined, 'rpc')).length
+    const sessions = async () => (await o.reg.live.sessions.listSessions(undefined, 'rpc')).length
 
     expect(
       await messageOf(() =>
-        o.reg.modules.sessions.createSession({
+        o.reg.live.sessions.createSession({
           agentKind: 'claude-code',
           cwd: '/work',
           machineId: asMachineId('online'),
@@ -626,7 +623,7 @@ describe('oracle: spawn placement fails closed', () => {
 
     expect(
       await messageOf(() =>
-        o.reg.modules.sessions.createSession({
+        o.reg.live.sessions.createSession({
           agentKind: 'claude-code',
           cwd: '/work',
           machineId: asMachineId('offline'),
@@ -636,14 +633,11 @@ describe('oracle: spawn placement fails closed', () => {
     ).toBe("machine 'Offline' is offline")
     expect(await sessions()).toBe(0)
 
-    // The fixture reports inventory asynchronously. The successful launch needs
-    // that report persisted; on Postgres it can still be probing at this point.
-    await o.reg.modules.machines.waitForInventory(o.machineId)
     expect(
       (
         await started(
           o.reg,
-          o.reg.modules.sessions.createSession({
+          o.reg.live.sessions.createSession({
             agentKind: 'claude-code',
             cwd: '/work',
             machineId: asMachineId('online'),

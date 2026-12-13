@@ -29,7 +29,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { ClientPrincipal } from '../../gateway/client-principal'
 import { userClientPrincipal } from '../../gateway/client-principal'
 import type { ClientConn } from '../../gateway/client-registry'
-import { SessionRegistry } from '../../relay'
+import { SessionRegistry } from '../../live/relay'
 import { attachHostDaemon } from '../../test-support/host-daemon'
 import { runStarted } from '../../test-support/session-run'
 import { SessionClientControl } from './client-control'
@@ -104,7 +104,7 @@ const redraws = (toDaemon: ControlMessage[]) => toDaemon.filter((m) => m.type ==
 /** The registry exposes its live Session map only internally; the sizing claims
  *  need the real object, not the published row. */
 interface InternalRegistry {
-  modules: { sessions: { sessions: Map<string, Session> } }
+  live: { sessions: { sessions: Map<string, Session> } }
 }
 
 const registries: SessionRegistry[] = []
@@ -114,7 +114,7 @@ afterEach(async () => {
 
 /** A session's size as a client learns it: the `session.terminalState` topic (POD-6764). */
 const terminalState = async (reg: SessionRegistry, sessionId: SessionId) =>
-  await reg.modules.sessions.liveTopics.snapshot('session.terminalState', sessionId)
+  await reg.live.sessions.liveTopics.snapshot('session.terminalState', sessionId)
 
 async function registryFor(): Promise<{ reg: SessionRegistry; daemon: ControlMessage[] }> {
   const reg = await SessionRegistry.create(undefined, undefined, { instanceId: 'default' })
@@ -499,7 +499,7 @@ describe('C15: spawn hardcodes DEFAULT_GEOMETRY, create() accepts no geometry, w
   it('DEFAULT_GEOMETRY is 80x24 and is what a spawn frame and the terminal state both carry', async () => {
     expect(DEFAULT_GEOMETRY).toEqual({ cols: 80, rows: 24 })
     const { reg, daemon } = await registryFor()
-    const { sessionId } = await reg.modules.sessions.createSession({
+    const { sessionId } = await reg.live.sessions.createSession({
       agentKind: 'shell',
       cwd: '/w',
     })
@@ -516,7 +516,7 @@ describe('C15: spawn hardcodes DEFAULT_GEOMETRY, create() accepts no geometry, w
     // geometry input is ever added this line stops erroring and typecheck fails,
     // which is the point.
     input.geometry = { cols: 200, rows: 60 }
-    const { sessionId } = await reg.modules.sessions.createSession(input)
+    const { sessionId } = await reg.live.sessions.createSession(input)
     await runStarted(reg, sessionId)
 
     expect(spawns(daemon).at(-1)?.geometry).toEqual({ cols: 80, rows: 24 })
@@ -525,7 +525,7 @@ describe('C15: spawn hardcodes DEFAULT_GEOMETRY, create() accepts no geometry, w
 
   it('wake carries the STORED geometry, not the default', async () => {
     const { reg, daemon } = await registryFor()
-    const { sessionId } = await reg.modules.sessions.createSession({
+    const { sessionId } = await reg.live.sessions.createSession({
       agentKind: 'claude-code',
       cwd: '/w',
     })
@@ -545,16 +545,16 @@ describe('C15: spawn hardcodes DEFAULT_GEOMETRY, create() accepts no geometry, w
       agentKind: 'claude-code',
       geometry: { cols: 80, rows: 24 },
     })
-    const session = (reg as unknown as InternalRegistry).modules.sessions.sessions.get(sessionId)
+    const session = (reg as unknown as InternalRegistry).live.sessions.sessions.get(sessionId)
     expect(session).toBeDefined()
 
     // Move the server's copy the way it really moves: the daemon reports it.
     session?.terminal.applyDaemonGeometry({ cols: 132, rows: 43 })
     expect(session?.terminal.geometry).toEqual({ cols: 132, rows: 43 })
 
-    await reg.modules.sessions.hibernateSession({ sessionId })
+    await reg.live.sessions.hibernateSession({ sessionId })
     daemon.length = 0
-    expect(await reg.modules.issueSessionLifecycle.resurrectSession({ sessionId })).toMatchObject({
+    expect(await reg.live.issueSessionLifecycle.resurrectSession({ sessionId })).toMatchObject({
       ok: true,
     })
     await runStarted(reg, sessionId)
@@ -572,12 +572,12 @@ describe('C15: spawn hardcodes DEFAULT_GEOMETRY, create() accepts no geometry, w
 describe('C10: the terminal state topic carries the server size to the client; the record has none (POD-6764)', () => {
   it('the record carries no geometry, and the topic value REFUSES to go without one', async () => {
     const { reg } = await registryFor()
-    const { sessionId } = await reg.modules.sessions.createSession({
+    const { sessionId } = await reg.live.sessions.createSession({
       agentKind: 'shell',
       cwd: '/w',
     })
     await runStarted(reg, sessionId)
-    const row = (await reg.modules.sessions.listSessions(undefined, 'rpc')).find(
+    const row = (await reg.live.sessions.listSessions(undefined, 'rpc')).find(
       (s) => s.sessionId === sessionId,
     )
     expect(row).toBeDefined()
@@ -594,7 +594,7 @@ describe('C10: the terminal state topic carries the server size to the client; t
 
   it('the topic value tracks the terminal geometry, so the value the panel reads is the server W', async () => {
     const { reg } = await registryFor()
-    const { sessionId } = await reg.modules.sessions.createSession({
+    const { sessionId } = await reg.live.sessions.createSession({
       agentKind: 'claude-code',
       cwd: '/w',
     })
@@ -607,7 +607,7 @@ describe('C10: the terminal state topic carries the server size to the client; t
       agentKind: 'claude-code',
       geometry: { cols: 80, rows: 24 },
     })
-    const session = (reg as unknown as InternalRegistry).modules.sessions.sessions.get(sessionId)
+    const session = (reg as unknown as InternalRegistry).live.sessions.sessions.get(sessionId)
     session?.terminal.applyDaemonGeometry({ cols: 132, rows: 43 })
 
     expect(await terminalState(reg, sessionId)).toMatchObject({ geometry: { cols: 132, rows: 43 } })
@@ -640,7 +640,7 @@ describe('POD-3279: a bind without geometry keeps the copy and announces nothing
     watcher: Sent
   }> {
     const { reg, daemon } = await registryFor()
-    const { sessionId } = await reg.modules.sessions.createSession({
+    const { sessionId } = await reg.live.sessions.createSession({
       agentKind: 'claude-code',
       cwd: '/w',
     })
@@ -653,7 +653,7 @@ describe('POD-3279: a bind without geometry keeps the copy and announces nothing
       agentKind: 'claude-code',
       geometry: { cols: 132, rows: 43 },
     })
-    const session = (reg as unknown as InternalRegistry).modules.sessions.sessions.get(
+    const session = (reg as unknown as InternalRegistry).live.sessions.sessions.get(
       sessionId,
     ) as Session
     const watcher = makeClient('c-watch')

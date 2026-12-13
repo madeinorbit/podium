@@ -81,12 +81,6 @@ export function attachHeaderSource<TApi extends PodiumClientApi>(
         fileTabs: { enumerable: true, get: () => runtime.ui.fileTabList },
       },
     ) as HeaderRows['window']
-    function shipping(): void {
-      replace(
-        'shipOrder',
-        runtime.replica.rows('shipOrders').map((order) => [order.id, order]),
-      )
-    }
     runInAction(() => {
       for (const [id, row] of allResidentSessions(pool))
         headerEntities(pool).change('session', id, row)
@@ -102,27 +96,15 @@ export function attachHeaderSource<TApi extends PodiumClientApi>(
     })
     repositories()
     replace('window', [['window', window]])
-    shipping()
     attachHeaderRequests(pool, runtime.api as unknown as HeaderRequestsApi)
     const stops = [
       offSessions,
       runtime.replica.subscribeAddressedBatch!((batch) => {
         if (batch.type === 'replace') {
-          shipping()
           repositories()
           return
         }
         if (batch.rows.some((record) => record.kind === 'checkouts')) repositories()
-        const records: HeaderRecord<'shipOrder'>[] = []
-        const ids = known.get('shipOrder')!
-        for (const record of batch.rows) {
-          if (record.kind !== 'shipOrders') continue
-          const value = runtime.replica.row!('shipOrders', record.id)
-          if (value) ids.add(record.id)
-          else ids.delete(record.id)
-          records.push({ kind: 'shipOrder', id: record.id, value })
-        }
-        headerEntities(pool).apply(records)
       }),
     ]
     return () =>

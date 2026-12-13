@@ -47,6 +47,7 @@ import {
   testStoreEngine,
 } from '../../apps/server/src/test-support/pg-test-database'
 import { pgBunTestRun } from '../../apps/server/src/test-support/pg-test-host'
+import { seedSessionRow } from '../../apps/server/src/test-support/session-row-seed'
 
 const SESSIONS = Number(process.env.LARGE_TX_SESSIONS ?? 800)
 const BATCH = Number(process.env.LARGE_TX_BATCH ?? 250)
@@ -76,7 +77,7 @@ const ARM_SETTINGS: Partial<Record<Arm, readonly string[]>> = {
 
 async function writeSession(store: SessionStore, n: number, owner: string, machineId: string) {
   const id = asSessionId(`bench-${String(n).padStart(5, '0')}`)
-  await store.sessions.upsertSession(fixtureWriteScope(), {
+  await seedSessionRow(store, fixtureWriteScope(), {
     id,
     ownerUserId: owner,
     agentKind: n % 2 ? 'codex' : 'claude-code',

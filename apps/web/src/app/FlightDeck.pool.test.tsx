@@ -377,10 +377,7 @@ describe('rendered mission pane parity', () => {
         issue.childCount < 12 &&
         sessions.some(
           (session) =>
-            session.issueId === issue.id &&
-            !session.archived &&
-            !session.headless &&
-            session.agentKind !== 'shell',
+            session.issueId === issue.id && !session.archived && session.agentKind !== 'shell',
         ),
     )
     if (!root) throw new Error('Missing mission fixture')
@@ -475,19 +472,12 @@ describe('rendered mission pane parity', () => {
         !issue.parentId &&
         sessions.some(
           (session) =>
-            session.issueId === issue.id &&
-            session.archived &&
-            !session.headless &&
-            session.agentKind !== 'shell',
+            session.issueId === issue.id && session.archived && session.agentKind !== 'shell',
         ),
     )!
     state.selectedIssueId = root.id
     const archivedId = sessions.find(
-      (session) =>
-        session.issueId === root.id &&
-        session.archived &&
-        !session.headless &&
-        session.agentKind !== 'shell',
+      (session) => session.issueId === root.id && session.archived && session.agentKind !== 'shell',
     )!.sessionId
     const selector = `[data-flight-session="${archivedId}"] button.deck-agent`
     const current = mount()
@@ -511,10 +501,7 @@ describe('rendered mission pane parity', () => {
           issue.childCount < 12 &&
           sessions.some(
             (session) =>
-              session.issueId === issue.id &&
-              !session.archived &&
-              !session.headless &&
-              session.agentKind !== 'shell',
+              session.issueId === issue.id && !session.archived && session.agentKind !== 'shell',
           ),
       )!.id
       const target = menu === 'issue' ? '[data-flight-task-row]' : 'button.deck-agent'

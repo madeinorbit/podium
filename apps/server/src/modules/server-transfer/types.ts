@@ -54,8 +54,18 @@ export interface TransferRecord {
   targetProof: boolean
   sourceConnected: boolean
   reachabilityToken?: string
+  /** THE ENDPOINT STATE OF EACH OTHER MACHINE (POD-8122). Probed: it holds its frames for
+   *  the switch. */
   quiescedMachineIds?: MachineId[]
+  /** A commit went out and its answer is not known yet: written BEFORE the commit is sent, so
+   *  a lost answer or a restart can never lead to a second commit sent blind. */
+  endpointCommitSentMachineIds?: MachineId[]
+  /** The commit was answered: the daemon switched to the new server. */
   endpointCommittedMachineIds?: MachineId[]
+  /** The commit's answer was lost and the machine has no link here since: it left this server
+   *  (a daemon that commits closes its link here at once). Nothing more is sent to it. */
+  endpointLeftMachineIds?: MachineId[]
+  /** Not connected when the move asked; told nothing. */
   offlineMachineIds?: MachineId[]
   probe?: { transferId: string; manifestDigest: string }
 }
@@ -158,9 +168,12 @@ export type ServerTransferPromoteRefusal = {
  */
 export interface TransferVault {
   state(): 'ready' | 'empty' | 'locked'
-  status(): { keyPath: string }
+  /** The fixed path remains available after the transfer fences the source store. */
+  loadedStatus(): { keyPath: string }
   /** The data key; null when the vault has none it can open. The caller wipes it. */
   exportDataKey(): Buffer | null
+  /** The install vault's data key (POD-8454); null when it has none it can open. The caller wipes it. */
+  exportInstallDataKey(): Buffer | null
 }
 
 /** Dedicated machine-scoped port. POD-1748 owns its protocol implementation. */
@@ -225,6 +238,10 @@ export interface ServerTransferRpc {
       vaultDataKey?: string | null
       /** `vaultCheckValue(dataKey, transferId)`; present exactly when a key is sent. */
       vaultCheck?: string
+      /** SECRET: the install vault's data key, base64 (POD-8454); null when it has none. */
+      installVaultDataKey?: string | null
+      /** `vaultCheckValue(installDataKey, transferId)`; present exactly when a key is sent. */
+      installVaultCheck?: string
     },
     targetMachineId: MachineId,
   ): Promise<
@@ -276,16 +293,18 @@ export interface ServerTransferRpc {
   >
 }
 
-export interface ServerEndpointHandoff {
-  registeredMachineIds(): Promise<MachineId[]>
-  onlineMachineIds(): MachineId[]
-  probeCandidate(input: {
-    transferId: string
-    manifestDigest: string
-    publicUrl: string
-    reachabilityToken: string
-    targetMachineId: MachineId
-  }): Promise<void>
+/**
+ * One endpoint leg's answer. `refused`: the daemon answered no. `not-sent`: nothing went out
+ * (no link here). `unknown`: the frame went out and no answer came (transport.ts).
+ */
+export type ServerEndpointLegResult =
+  | { ok: true }
+  | { ok: false; answer: 'refused' | 'not-sent' | 'unknown'; error: string }
+  /** A resume the daemon refused because it already committed to `publicUrl`: it left. */
+  | { ok: false; answer: 'committed'; publicUrl: string; error: string }
+
+/** The three legs to every other machine, on the server move's transport (legs.ts). */
+export interface ServerEndpointLegs {
   probeMachine(
     input: {
       transferId: string
@@ -295,7 +314,7 @@ export interface ServerEndpointHandoff {
       targetMachineId: MachineId
     },
     machineId: MachineId,
-  ): Promise<{ ok: boolean; error?: string }>
+  ): Promise<ServerEndpointLegResult>
   commitMachine(
     input: {
       transferId: string
@@ -303,8 +322,22 @@ export interface ServerEndpointHandoff {
       targetMachineId: MachineId
     },
     machineId: MachineId,
-  ): Promise<{ ok: boolean; error?: string }>
-  resumeMachine(transferId: string, machineId: MachineId): Promise<{ ok: boolean; error?: string }>
+  ): Promise<ServerEndpointLegResult>
+  resumeMachine(transferId: string, machineId: MachineId): Promise<ServerEndpointLegResult>
+  /** Whether this process holds the machine's link now: what a lost commit is read by. */
+  linkedHere(machineId: MachineId): boolean
+}
+
+export interface ServerEndpointHandoff extends ServerEndpointLegs {
+  registeredMachineIds(): Promise<MachineId[]>
+  linkedHereIds(): MachineId[]
+  probeCandidate(input: {
+    transferId: string
+    manifestDigest: string
+    publicUrl: string
+    reachabilityToken: string
+    targetMachineId: MachineId
+  }): Promise<void>
   /** Mint short-lived browser claims while their hashes can still enter the final snapshot. */
   prepareClientRelocations(operationId: string): Promise<void>
   cancelClientRelocations(operationId: string): Promise<void>
@@ -338,6 +371,8 @@ export const TRANSFER_FAILURE_CODES = {
   FLEET_HANDOFF_FAILED: 'fleet-handoff-failed',
   SOURCE_CONFIG_FAILED: 'source-config-failed',
   COMMIT_UNCERTAIN: 'commit-uncertain',
+  /** A leg went out and no answer came in its time limit, or its link closed (POD-8122). */
+  ANSWER_UNKNOWN: 'answer-unknown',
   HANDOFF_ORPHANED: 'handoff-orphaned',
   HANDOFF_UNSEALED: 'handoff-unsealed',
   BOOT_RECOVERY: 'boot-recovery',

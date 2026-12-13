@@ -1,8 +1,9 @@
 import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { MACHINE_QUERY_KINDS, machineQueryAnswerBytes } from '@podium/protocol'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { listDirectories, mapLimit } from './discovery'
+import { fitCheckoutScan, listDirectories, mapLimit } from './discovery'
 
 // The browse target is the DAEMON's disk (POD-814): these exercise
 // the real filesystem in a tmp tree rather than a mocked readdir, so the ~ / realpath
@@ -175,3 +176,36 @@ async function realpathOf(path: string): Promise<string> {
   const { realpath } = await import('node:fs/promises')
   return realpath(path)
 }
+
+// POD-8196: a `checkout.scan` answer over the kind's limit is cut to fit, and says so.
+describe('fitCheckoutScan', () => {
+  const repository = (at: number) => ({
+    path: `/home/user/src/repository-${String(at).padStart(4, '0')}`,
+    kind: 'repository' as const,
+    branch: 'main',
+    worktrees: [],
+  })
+  const scan = {
+    repositories: Array.from({ length: 200 }, (_, at) => repository(at)),
+    diagnostics: [{ severity: 'error' as const, path: '/broken', message: 'not readable' }],
+  }
+
+  it('keeps an answer that fits unchanged', () => {
+    expect(fitCheckoutScan(scan, MACHINE_QUERY_KINDS.checkoutScan.maxAnswerBytes)).toBe(scan)
+  })
+
+  it('cuts an answer over the limit to a prefix that fits, with a warning last', () => {
+    const limit = 4096
+    expect(machineQueryAnswerBytes(scan)).toBeGreaterThan(limit)
+    const fitted = fitCheckoutScan(scan, limit)
+    expect(machineQueryAnswerBytes(fitted)).toBeLessThanOrEqual(limit)
+    // The scan's order: the first repositories, none skipped.
+    expect(fitted.repositories.length).toBeGreaterThan(0)
+    expect(fitted.repositories).toEqual(scan.repositories.slice(0, fitted.repositories.length))
+    const warning = fitted.diagnostics.at(-1)
+    expect(warning).toMatchObject({ severity: 'warning', path: '' })
+    expect(warning?.message).toContain(`${fitted.repositories.length} of 200 repositories`)
+    // The answer still fits its kind's shape.
+    expect(MACHINE_QUERY_KINDS.checkoutScan.answer.parse(fitted)).toEqual(fitted)
+  })
+})

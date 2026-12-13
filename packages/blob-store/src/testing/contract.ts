@@ -101,6 +101,22 @@ export function describeBlobStoreContract(
     const k = blobKey
 
     it(
+      'lists the whole workspace in bounded pages across blob roots',
+      withStore(async (store) => {
+        const keys = ['artifacts/a', 'pending-uploads/b', 'transcripts/c'].map(blobKey)
+        for (const [n, key] of keys.entries()) await store.put(key, bytes('x'.repeat(n + 1)))
+        const first = []
+        for await (const entry of store.list(undefined, { limit: 2 })) first.push(entry)
+        expect(first.map((entry) => entry.key)).toEqual(keys.slice(0, 2))
+        const last = []
+        for await (const entry of store.list(undefined, { after: first[1]!.key, limit: 2 }))
+          last.push(entry)
+        expect(last.map((entry) => entry.key)).toEqual(keys.slice(2))
+        expect([...first, ...last].reduce((n, entry) => n + entry.size, 0)).toBe(6)
+      }),
+    )
+
+    it(
       'honours conditional writes',
       withStore(async (store) => {
         expect(store.conditionalWrites).toBe(true)

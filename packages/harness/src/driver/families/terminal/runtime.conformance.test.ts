@@ -376,6 +376,7 @@ function makeWorld(options: WorldOptions): {
   const foreignCounts = new Map<SessionId, number>()
   const typingMarks = new Map<string, number>()
   const host: TerminalHostPorts = {
+    reportDiagnostic: () => {},
     foreignWrites: {
       count: (sessionId) => foreignCounts.get(sessionId) ?? 0,
       orderTrustworthy: () => true,

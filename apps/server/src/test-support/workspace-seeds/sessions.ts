@@ -19,6 +19,7 @@ import { fixtureWriteScope } from '@podium/sync/testing'
 import { sql } from 'drizzle-orm'
 import type { SessionStore } from '../../store'
 import type { SessionRow } from '../../store/types'
+import { seedSessionRow, seedSessionRows } from '../session-row-seed'
 import { storeSql, workspaceRows } from '../store-sql'
 
 export type Tag = 'a' | 'b'
@@ -107,11 +108,8 @@ export function session(tag: Tag, n: number, patch: Partial<SessionRow> = {}): S
     archived: false,
     workState: null,
     machineId: MACHINE,
-    lastOutputAt: null,
-    lastInputAt: null,
     lastResumedAt: null,
     spawnedBy: 'parent',
-    headless: false,
     issueId: null,
     refIssueId: null,
     refLetter: null,
@@ -156,14 +154,15 @@ export async function seed(store: SessionStore, tag: Tag): Promise<void> {
   await insertIssue(store, tag, iss(1), 1)
   await insertIssue(store, tag, iss(2), 2)
   await insertIssue(store, tag, heldBy(tag), 9)
-  await store.sessions.upsertSessions(scope, [
+  await seedSessionRows(store, scope, [
     session(tag, 1),
     session(tag, 2, { refIssueId: iss(1), refLetter: 'A', issueId: iss(1) }),
-    session(tag, 3, { headless: true, refDraft: 7, spawnedBy: sid(1), status: 'hibernated' }),
+    session(tag, 3, { refDraft: 7, spawnedBy: sid(1), status: 'hibernated' }),
     session(tag, 4, { issueId: iss(2) }),
     session(tag, 8, { id: only(tag), resumeValue: `resume-only-${tag}` }),
   ])
-  await store.sessions.upsertSession(
+  await seedSessionRow(
+    store,
     scope,
     session(tag, 5, {
       issueId: heldBy(other(tag)),
@@ -196,7 +195,37 @@ export async function seed(store: SessionStore, tag: Tag): Promise<void> {
   })
   await store.sessions.setTabOrder(ALICE, ROOT, aliceOrder(tag))
   await store.sessions.setTabOrder(BOB, ROOT, [sid(1)])
-  await store.sessions.setDraft(sid(1), `${tag} draft`)
+  // The saved terminal activity (POD-8050): the same session ids in both workspaces.
+  for (const n of [1, 2, 4]) {
+    await store.savedReadings.saveSessionContextUse(
+      sid(n),
+      { usedTokens: n * 100, capacityTokens: 1000, percent: n * 10, measuredAt: at },
+      at,
+      MACHINE,
+    )
+    await store.savedReadings.saveSessionActivity(
+      sid(n),
+      {
+        busy: n === 1,
+        active: true,
+        lastInputAt: at,
+        lastHumanInputAt: at,
+        lastOutputAt: null,
+        activityAt: null,
+        submittedAt: null,
+        personSubmittedAt: null,
+      },
+      at,
+      MACHINE,
+    )
+  }
+  await store.sessions.setDraftDoc(sid(1), {
+    text: `${tag} draft`,
+    updatedAt: at,
+    rev: 1,
+    origin: null,
+    history: [],
+  })
   await store.sessions.setDraftDoc(sid(2), {
     text: `${tag} doc`,
     updatedAt: at,

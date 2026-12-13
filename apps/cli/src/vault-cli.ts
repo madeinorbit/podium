@@ -9,7 +9,7 @@
  */
 
 import { localServerUrl, resolvePort } from '@podium/runtime/config'
-import { makeOperatorIssueClient } from './operator-client'
+import { makeOperatorIssueClient, workspaceExitCode } from './operator-client'
 
 export interface VaultStatusReply {
   keyPath: string
@@ -103,11 +103,11 @@ export async function vaultCliMain(argv: string[]): Promise<void> {
     const message = error instanceof Error ? error.message : String(error)
     console.error(
       `podium vault ${argv[0]}: ${
-        error instanceof VaultCliError
+        error instanceof VaultCliError || workspaceExitCode(error)
           ? message
           : `${message} (this command talks to the local server over /trpc — is it running? \`podium status\`)`
       }`,
     )
-    process.exitCode = 1
+    process.exitCode = workspaceExitCode(error) ?? 1
   }
 }

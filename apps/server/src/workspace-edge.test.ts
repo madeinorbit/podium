@@ -12,37 +12,68 @@
 import { createHash } from 'node:crypto'
 import { createIdentityCore, type WorkspaceIdentity } from '@podium/identity'
 import { asSessionId, asUserId, newMemberId } from '@podium/model'
-import { decodePairingEnvelope } from '@podium/protocol'
+import {
+  decodePairingEnvelope,
+  WORKSPACE_DELETED_CLOSE,
+  WORKSPACE_SUSPENDED_CLOSE,
+} from '@podium/protocol'
 import { hashPassword, isPasswordHash, verifyPasswordHash } from '@podium/runtime/auth-store'
 import { Hono } from 'hono'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import {
+  ADMISSION_REFUSALS_BEFORE_BLOCK,
+  AdmissionRefusals,
+  admissionGuard,
+  resolveRouterAddresses,
+} from './admission-refusals'
 import { clientAuthGuard, registerAuthRoute } from './auth-route'
-import { createMemberOfRequest, type MemberOfRequest } from './identity/member-of-request'
+import { admitClientUpgrade } from './gateway/client-upgrade'
+import {
+  connectionFactsOf,
+  createMemberOfRequest,
+  type MemberOfRequest,
+} from './identity/member-of-request'
 import { identitySeamDeps } from './identity/server-identity'
 import { registerMcpRoute } from './mcp-route'
 import { registerMemberRoutes } from './member-routes'
 import { registerMobilePairingRoutes } from './mobile-pairing-route'
 import { isDesktopViewPath } from './modules/desktop/stream-transport'
+import type { PodiumPlugin } from './plugins'
 import { SELF_HOSTED_WORKSPACE_ID } from './self-hosted-workspace'
 import type { SessionStore } from './store'
 import { memberFacts } from './store/fixtures/test-support'
+import { countStatements } from './test-support/statement-count'
 import { cookieOf, httpsFacts } from './test-support/test-identity'
 import { testWorkspaceId } from './test-support/workspace-binding'
 import { openWorkspaceStores } from './test-support/workspace-stores'
 import {
   boundMemberOfRequest,
   createWorkspaceEdge,
+  type EdgeHost,
   type EntryPoint,
   entryPointOf,
   fallbackEntry,
-  maybeBoundServedWorkspaceOf,
+  maybeBoundWorkspaceOf,
   readWorkspaceSelectors,
   type ServedWorkspace,
   WORKSPACE_ENTRY_POINTS,
   type WorkspaceEdge,
 } from './workspace-edge'
+import { HostRefusal } from './workspace-host'
+import { accountMemberTest } from './workspace-suspension'
 
 const ORIGIN = 'https://podium.test'
+
+/** Fixed compositions behind the same host interface production uses. */
+function fixedHost(workspaces: readonly ServedWorkspace[]): EdgeHost<ServedWorkspace> {
+  return {
+    async acquire(id) {
+      const workspace = workspaces.find((candidate) => candidate.id === id)
+      if (!workspace) throw new HostRefusal('workspace_not_served', id)
+      return { workspace, release() {} }
+    },
+  }
+}
 
 /** A concrete path an entry point answers. */
 function samplePath(entry: EntryPoint): string {
@@ -227,8 +258,11 @@ describe('hosted edge, two workspaces in one database', () => {
       })
     servedA = { id: A.workspaceId, slug: 'acme', memberOfRequest: resolver(identityA, A) }
     servedB = { id: B.workspaceId, slug: 'beta', memberOfRequest: resolver(identityB, B) }
-    edge = createWorkspaceEdge({ mode: 'hosted', served: [servedA, servedB] })
-    memberOfRequest = boundMemberOfRequest(edge)
+    edge = createWorkspaceEdge({ mode: 'hosted', host: fixedHost([servedA, servedB]) })
+    memberOfRequest = boundMemberOfRequest({
+      mode: 'hosted',
+      factsOf: connectionFactsOf({ trustedProxyHops: 0 }),
+    })
   })
 
   afterEach(async () => {
@@ -240,14 +274,14 @@ describe('hosted edge, two workspaces in one database', () => {
     const hono = new Hono()
     hono.use('*', edge.middleware)
     const guard = clientAuthGuard({ memberOfRequest, renew: async () => new Headers() })
-    for (const prefix of ['/trpc/*', '/sync/*', '/live/*', '/files/*']) hono.use(prefix, guard)
+    for (const prefix of ['/trpc/*', '/sync/*', '/files/*']) hono.use(prefix, guard)
     hono.use('/desktop-stream/*', (c, next) =>
       isDesktopViewPath(c.req.path) ? next() : guard(c, next),
     )
     hono.use('/auth/*', edge.signedInGate)
     // A route nobody listed is bound and members only, by the same guard.
     hono.use('/some/*', guard)
-    hono.all('*', (c) => c.json({ bound: maybeBoundServedWorkspaceOf(c.req.raw)?.id ?? null }))
+    hono.all('*', (c) => c.json({ bound: maybeBoundWorkspaceOf(c.req.raw) ?? null }))
     return hono
   }
 
@@ -284,10 +318,10 @@ describe('hosted edge, two workspaces in one database', () => {
     for (const entry of HTTP_BOUND) {
       const response = await call(samplePath(entry), {
         cookie: aliceCookie,
-        'Podium-Workspace': 'ws_not_loaded',
+        'Podium-Workspace-Id': 'ws_not_loaded',
       })
       expect(response.status, entry.path).toBe(404)
-      expect(await response.json(), entry.path).toMatchObject({ error: 'workspace_not_served' })
+      expect(await response.json(), entry.path).toEqual({ error: 'workspace_not_found' })
     }
     for (const entry of SOCKETS) {
       expect(
@@ -296,32 +330,360 @@ describe('hosted edge, two workspaces in one database', () => {
     }
   })
 
-  it('refuses a member of A who names B on every member and signed-in entry point', async () => {
-    for (const entry of HTTP_BOUND.filter((e) => e.binding !== 'credential')) {
-      for (const naming of [
-        { 'Podium-Workspace': 'beta' },
-        { 'Podium-Workspace-Id': 'ws_b' },
-      ] as Record<string, string>[]) {
-        const response = await call(samplePath(entry), { cookie: aliceCookie, ...naming })
-        expect(response.status, entry.path).toBe(403)
-        expect(await response.json(), entry.path).toMatchObject({ error: 'not_workspace_member' })
+  it('answers every protected HTTP route and socket upgrade identically for an outsider and an unknown id', async () => {
+    const expected = { status: 404, body: '{"error":"workspace_not_found"}' }
+    for (const id of ['ws_b', 'ws_unknown']) {
+      const headers = { cookie: aliceCookie, 'Podium-Workspace-Id': id }
+      for (const entry of [...HTTP_BOUND, fallbackEntry('POST')]) {
+        if (entry.binding === 'credential') continue
+        const path = entry.path === '*' ? '/some/route' : samplePath(entry)
+        const response = await call(path, headers)
+        expect({ status: response.status, body: await response.text() }, path).toEqual(expected)
+      }
+      for (const path of ['/client', '/feed']) {
+        const url = new URL(`${ORIGIN}${path}?cap=sync.http.v1`)
+        const request = new Request(url, { headers: { ...headers, upgrade: 'websocket' } })
+        const answer = await admitClientUpgrade(request, url, {
+          bindWorkspace: async (req) => {
+            const bound = await edge.bind(req, true)
+            if (bound.kind !== 'refused') throw new Error('an outsider reached socket admission')
+            return { refused: bound.refusal }
+          },
+          serves: () => true,
+        })
+        if (!('refused' in answer)) throw new Error('unexpected upgrade')
+        expect({ status: answer.refused.status, body: await answer.refused.text() }, path).toEqual(
+          expected,
+        )
+        edge.release(request, { linger: false })
       }
     }
-    expect(await upgrade('/client?workspace=ws_b', { cookie: aliceCookie })).toMatchObject({
-      kind: 'refused',
-      member: { kind: 'not-a-member' },
+  })
+
+  it('uses shared identity before a load and reserves host errors for a member', async () => {
+    const loads: string[] = []
+    for (const code of [
+      'workspace_loading',
+      'workspace_moving',
+      'workspace_unavailable',
+      'server_at_capacity',
+    ] as const) {
+      edge = createWorkspaceEdge({
+        mode: 'hosted',
+        sharedIdentity: { core: identityA.core, factsOf: memberOfRequest.factsOf },
+        host: {
+          async acquire(id) {
+            loads.push(id)
+            throw new HostRefusal(code, id)
+          },
+        },
+      })
+      for (const id of ['ws_b', 'ws_unknown']) {
+        const selector = { 'Podium-Workspace-Id': id }
+        expect((await call('/trpc/x', selector)).status).toBe(401)
+        for (const path of ['/trpc/x', '/auth/status', '/auth/members/list']) {
+          const denied = await call(path, { ...selector, cookie: aliceCookie })
+          expect(denied.status).toBe(404)
+          expect(await denied.text()).toBe('{"error":"workspace_not_found"}')
+        }
+        expect(await upgrade('/client', { ...selector, cookie: aliceCookie })).toMatchObject({
+          kind: 'refused',
+          refusal: { status: 404, body: { error: 'workspace_not_found' } },
+        })
+      }
+      expect(loads).toEqual([])
+      const own = await call('/trpc/x', { 'Podium-Workspace-Id': 'ws_a', cookie: aliceCookie })
+      expect(own.status).toBe(503)
+      expect(await own.json()).toMatchObject({ error: code })
+      expect(loads.splice(0)).toEqual(['ws_a'])
+    }
+  })
+
+  describe('a suspended or deleted workspace (POD-8491)', () => {
+    /** The host's refusal per workspace; any other id is unknown. Every acquire is counted. */
+    let refused: Map<string, HostRefusal>
+    let acquires: string[]
+    let memberReads: string[]
+
+    beforeEach(() => {
+      refused = new Map()
+      acquires = []
+      memberReads = []
+      edge = createWorkspaceEdge({
+        mode: 'hosted',
+        sharedIdentity: { core: identityA.core, factsOf: memberOfRequest.factsOf },
+        accountMember: accountMemberTest({
+          credentials: identityA.core.credentials,
+          factsOf: memberOfRequest.factsOf,
+          activeMemberOfAccount: async (id, accountId) => {
+            memberReads.push(id)
+            return await A.database.activeMemberOfAccount(id, accountId)
+          },
+        }),
+        host: {
+          async acquire(id) {
+            acquires.push(id)
+            throw refused.get(id) ?? new HostRefusal('workspace_not_served', id)
+          },
+        },
+      })
     })
-    // The member routes nobody listed are refused the same way.
+
+    const suspend = (kind: string, message = `${kind}: settle the invoice`) =>
+      refused.set(
+        'ws_a',
+        new HostRefusal('workspace_suspended', testWorkspaceId('ws_a'), {
+          suspension: { kind, message },
+        }),
+      )
+
+    /** Every bound HTTP route's and socket upgrade's answer for `id`, as text. */
+    async function answersFor(id: string, headers: Record<string, string>) {
+      const answers: Record<string, { status: number; body: string }> = {}
+      for (const entry of [...HTTP_BOUND, fallbackEntry('POST')]) {
+        const path = entry.path === '*' ? '/some/route' : samplePath(entry)
+        const response = await call(path, { ...headers, 'Podium-Workspace-Id': id })
+        answers[`http ${entry.path}`] = { status: response.status, body: await response.text() }
+      }
+      for (const entry of SOCKETS) {
+        // A machine link proves its key before it is told anything (its own test, below).
+        if (MACHINE_LINKS.includes(entry.path)) continue
+        const answer = await upgrade(`${samplePath(entry)}?workspace=${id}`, headers)
+        answers[`socket ${entry.path}`] =
+          answer.kind === 'refused' && 'refusal' in answer
+            ? { status: answer.refusal.status, body: JSON.stringify(answer.refusal.body) }
+            : { status: 0, body: answer.kind }
+      }
+      return answers
+    }
+
+    const MACHINE_LINKS: readonly string[] = ['/daemon', '/machine']
+
+    it('admits a machine link with nothing loaded, to be closed once its key is proven', async () => {
+      for (const [state, close] of [
+        ['suspended', WORKSPACE_SUSPENDED_CLOSE],
+        ['deleted', WORKSPACE_DELETED_CLOSE],
+      ] as const) {
+        if (state === 'suspended') suspend('abuse')
+        else refused.set('ws_a', new HostRefusal('workspace_deleted', testWorkspaceId('ws_a')))
+        for (const path of MACHINE_LINKS) {
+          acquires.splice(0)
+          const request = new Request(`${ORIGIN}${path}?workspace=ws_a`)
+          const answer = await edge.bind(request, true)
+          expect(answer, `${state} ${path}`).toMatchObject({
+            kind: 'suspended',
+            workspaceId: 'ws_a',
+            close: { code: close.code, reason: close.reason },
+          })
+          // The host was asked, refused, and holds nothing; no member row was read.
+          expect(acquires).toEqual(['ws_a'])
+          expect(memberReads).toEqual([])
+          edge.release(request, { linger: false })
+        }
+      }
+    })
+
+    it('tells a member why, with the kind of the suspension as its reason', async () => {
+      for (const kind of ['billing', 'abuse', 'deletion']) {
+        suspend(kind)
+        const response = await call('/trpc/x', {
+          cookie: aliceCookie,
+          'Podium-Workspace-Id': 'ws_a',
+        })
+        expect(response.status, kind).toBe(403)
+        expect(await response.json(), kind).toEqual({
+          error: 'workspace_suspended',
+          reason: kind,
+          message: `${kind}: settle the invoice`,
+        })
+        expect(
+          await upgrade('/client', { cookie: aliceCookie, 'Podium-Workspace-Id': 'ws_a' }),
+        ).toMatchObject({
+          kind: 'refused',
+          refusal: { status: 403, body: { error: 'workspace_suspended', reason: kind } },
+        })
+      }
+      refused.set('ws_a', new HostRefusal('workspace_deleted', testWorkspaceId('ws_a')))
+      const deleted = await call('/sync/bootstrap', {
+        cookie: aliceCookie,
+        'Podium-Workspace-Id': 'ws_a',
+      })
+      expect(deleted.status).toBe(410)
+      expect(await deleted.json()).toMatchObject({ error: 'workspace_deleted' })
+    })
+
+    it('answers a non-member and a signed-out caller byte for byte as for an unknown id', async () => {
+      for (const state of ['suspended', 'deleted'] as const) {
+        if (state === 'suspended') suspend('abuse')
+        else refused.set('ws_a', new HostRefusal('workspace_deleted', testWorkspaceId('ws_a')))
+        for (const [caller, headers] of [
+          ['a non-member (Bea)', { cookie: beaCookie }],
+          ['a signed-out caller', {}],
+        ] as const) {
+          const named = await answersFor('ws_a', headers)
+          const unknown = await answersFor('ws_unknown', headers)
+          for (const key of Object.keys(unknown)) {
+            const nameless = (answer: { status: number; body: string } | undefined) => ({
+              status: answer?.status,
+              body: answer?.body.split('ws_a').join('<id>').split('ws_unknown').join('<id>'),
+            })
+            expect(nameless(named[key]), `${state}, ${caller}, ${key}`).toEqual(
+              nameless(unknown[key]),
+            )
+          }
+          // Nothing leaks a suspension or a deletion to them, on any entry point.
+          expect(JSON.stringify(named)).not.toMatch(/suspended|deleted|abuse/)
+        }
+      }
+    })
+
+    it('the membership test loads no composition: one member row read, nothing written', async () => {
+      suspend('billing')
+      // The sign-in's own last-seen stamp (written at most every five minutes by any request it
+      // makes, `touchLastSeen`) is taken first, so that what is counted is the answer alone.
+      for (const cookie of [aliceCookie, beaCookie])
+        await call('/trpc/x', { cookie, 'Podium-Workspace-Id': 'ws_a' })
+      acquires.splice(0)
+      memberReads.splice(0)
+      // A member (Alice) and a non-member (Bea): the host is asked and refuses, so neither answer
+      // builds a data or live composition; each reads its member row and writes nothing.
+      const tally = await countStatements(A, async () => {
+        const member = await call('/trpc/x', { cookie: aliceCookie, 'Podium-Workspace-Id': 'ws_a' })
+        expect(member.status).toBe(403)
+        const outsider = await call('/trpc/x', { cookie: beaCookie, 'Podium-Workspace-Id': 'ws_a' })
+        expect(outsider.status).toBe(404)
+      })
+      // Bea is refused at the member gate, before the host is asked; Alice's ask is refused.
+      expect(acquires).toEqual(['ws_a'])
+      expect(memberReads).toEqual(['ws_a'])
+      for (const query of tally.byQuery.keys()) expect(query).toMatch(/^\s*select\b/i)
+      const alice = await A.users.byEmail('alice@example.test')
+      if (!alice?.accountId) throw new Error('alice has no account')
+      expect(await A.database.activeMemberOfAccount(testWorkspaceId('ws_a'), alice.accountId)).toBe(
+        true,
+      )
+      // Alice is no member of B, and an account nobody has is nobody's.
+      expect(await A.database.activeMemberOfAccount(testWorkspaceId('ws_b'), alice.accountId)).toBe(
+        false,
+      )
+      expect(await A.database.activeMemberOfAccount(testWorkspaceId('ws_a'), 'acct_nobody')).toBe(
+        false,
+      )
+    })
+  })
+
+  it('enforces a hosted plugin’s declared rows without help from the plugin', async () => {
+    const plugin: PodiumPlugin = {
+      name: 'probe',
+      entryPoints: [
+        { transport: 'socket', path: '/probe/dial', binding: 'signed-in', why: 'sign-in dial' },
+        { transport: 'http', path: '/probe/data', binding: 'member', why: 'member data' },
+        { transport: 'http', path: '/probe/status', binding: 'signed-in', why: 'sign-in status' },
+      ],
+      register({ hono }) {
+        hono.get('/probe/*', (c) => c.text('reached'))
+      },
+    }
+    const hono = new Hono()
+    const hosted = createWorkspaceEdge({
+      mode: 'hosted',
+      host: fixedHost([servedA, servedB]),
+      pluginEntryPoints: plugin.entryPoints ?? [],
+    })
+    hono.use('*', hosted.middleware)
+    await plugin.register({ hono } as Parameters<PodiumPlugin['register']>[0])
+    const get = (path: string, cookie = '') =>
+      hono.request(ORIGIN + path, { headers: { cookie, 'Podium-Workspace-Id': 'ws_b' } })
+    for (const path of ['/probe/data', '/probe/status']) {
+      const denied = await get(path, aliceCookie)
+      expect(denied.status).toBe(404)
+      expect(await denied.text()).toBe('{"error":"workspace_not_found"}')
+      expect(await (await get(path, beaCookie)).text()).toBe('reached')
+    }
+    const dial = new Request(ORIGIN + '/probe/dial', {
+      headers: { cookie: aliceCookie, 'Podium-Workspace-Id': 'ws_b', upgrade: 'websocket' },
+    })
+    expect(await hosted.bind(dial, true)).toMatchObject({
+      kind: 'refused',
+      entry: { binding: 'signed-in', transport: 'socket' },
+      refusal: { status: 404, body: { error: 'workspace_not_found' } },
+    })
+    hosted.release(dial, { linger: false })
+    expect((await get('/probe/data')).status).toBe(401)
+    expect(await (await get('/probe/status')).text()).toBe('reached')
+  })
+
+  it('refuses a caller over its failed admissions 429 before it holds the workspace (POD-8093)', async () => {
+    const refusals = new AdmissionRefusals({ now: () => 0 })
+    const fixed = fixedHost([servedA, servedB])
+    const holds: { id: string; linger: boolean | undefined }[] = []
+    edge = createWorkspaceEdge({
+      mode: 'hosted',
+      host: {
+        async acquire(id) {
+          const held = await fixed.acquire(id, 'request')
+          return {
+            workspace: held.workspace,
+            release: (options) => holds.push({ id, linger: options?.linger }),
+          }
+        },
+      },
+      // Every request comes through the router, as on hosted.
+      admission: admissionGuard(refusals, () => '10.0.0.1', {
+        routers: resolveRouterAddresses({}, ['10.0.0.1']),
+      }),
+    })
+    const signedIn = HTTP_BOUND.find((entry) => entry.path === '/auth/members/')
+    if (!signedIn) throw new Error('no signed-in entry point')
+    const from = (address: string) => ({
+      cookie: aliceCookie,
+      'Podium-Workspace-Id': 'ws_b',
+      'x-forwarded-for': address,
+    })
+    // Ten refusals of a member of A in B, from one address: each loaded B and dropped it at once.
+    for (let i = 0; i < ADMISSION_REFUSALS_BEFORE_BLOCK; i++) {
+      const response = await call(samplePath(signedIn), from('203.0.113.7'))
+      expect(response.status).toBe(404)
+      // The hold ends with the body.
+      await response.arrayBuffer()
+    }
+    expect(holds).toHaveLength(ADMISSION_REFUSALS_BEFORE_BLOCK)
+    expect(holds.every((hold) => hold.id === 'ws_b' && hold.linger === false)).toBe(true)
+    // The next request from that address, to either workspace, holds nothing.
+    for (const workspace of ['ws_b', 'ws_a']) {
+      const response = await call(samplePath(signedIn), {
+        ...from('203.0.113.7'),
+        'Podium-Workspace-Id': workspace,
+      })
+      expect(response.status).toBe(429)
+      expect(response.headers.get('retry-after')).toBe('60')
+      expect(await response.json()).toMatchObject({ error: 'admission_refused' })
+    }
     expect(
-      (await call('/some/route', { cookie: aliceCookie, 'Podium-Workspace': 'beta' })).status,
-    ).toBe(403)
+      await upgrade('/client?workspace=ws_a', {
+        cookie: aliceCookie,
+        'x-forwarded-for': '203.0.113.7',
+      }),
+    ).toMatchObject({ kind: 'refused', refusal: { status: 429 } })
+    expect(holds).toHaveLength(ADMISSION_REFUSALS_BEFORE_BLOCK)
+    // Another address is not refused for it: Alice reaches A, and B still answers 404.
+    const own = await call(samplePath(signedIn), {
+      ...from('198.51.100.4'),
+      'Podium-Workspace-Id': 'ws_a',
+    })
+    expect(own.status).toBe(200)
+    await own.arrayBuffer()
+    const other = await call(samplePath(signedIn), from('198.51.100.4'))
+    expect(other.status).toBe(404)
+    await other.arrayBuffer()
+    expect(refusals.totals()).toEqual({ recorded: ADMISSION_REFUSALS_BEFORE_BLOCK + 1, blocked: 3 })
   })
 
   it('binds a credential entry point to the workspace it names, which then proves the credential there', async () => {
     for (const entry of HTTP_BOUND.filter((e) => e.binding === 'credential')) {
       const response = await call(samplePath(entry), {
         cookie: aliceCookie,
-        'Podium-Workspace': 'beta',
+        'Podium-Workspace-Id': 'ws_b',
       })
       expect(await response.json(), entry.path).toEqual({ bound: 'ws_b' })
     }
@@ -333,13 +695,9 @@ describe('hosted edge, two workspaces in one database', () => {
     }
   })
 
-  it('admits a member to their own workspace, named by id or by slug, and binds it', async () => {
+  it('admits a member to their own workspace, named by id, and binds it', async () => {
     for (const entry of HTTP_BOUND) {
-      for (const naming of [
-        { 'Podium-Workspace': 'acme' },
-        { 'Podium-Workspace': 'ws_a' },
-        { 'Podium-Workspace-Id': 'ws_a' },
-      ] as Record<string, string>[]) {
+      for (const naming of [{ 'Podium-Workspace-Id': 'ws_a' }] as Record<string, string>[]) {
         const response = await call(samplePath(entry), { cookie: aliceCookie, ...naming })
         expect(response.status, entry.path).toBe(200)
         expect(await response.json(), entry.path).toEqual({ bound: 'ws_a' })
@@ -347,21 +705,21 @@ describe('hosted edge, two workspaces in one database', () => {
     }
     // The member resolution carries the workspace it was resolved in.
     const own = new Request(`${ORIGIN}/trpc/x`, {
-      headers: { cookie: aliceCookie, 'Podium-Workspace': 'acme' },
+      headers: { cookie: aliceCookie, 'Podium-Workspace-Id': 'ws_a' },
     })
     await edge.bind(own)
     expect(await memberOfRequest(own)).toMatchObject({ kind: 'member', workspaceId: 'ws_a' })
-    expect(await upgrade('/client?workspace=acme', { cookie: aliceCookie })).toMatchObject({
+    expect(await upgrade('/client?workspace=ws_a', { cookie: aliceCookie })).toMatchObject({
       kind: 'bound',
       workspace: { id: 'ws_a' },
     })
     // And the other way round: B's member in B, refused in A.
-    expect((await call('/trpc/x', { cookie: beaCookie, 'Podium-Workspace': 'beta' })).status).toBe(
-      200,
-    )
-    expect((await call('/trpc/x', { cookie: beaCookie, 'Podium-Workspace': 'acme' })).status).toBe(
-      403,
-    )
+    expect(
+      (await call('/trpc/x', { cookie: beaCookie, 'Podium-Workspace-Id': 'ws_b' })).status,
+    ).toBe(200)
+    expect(
+      (await call('/trpc/x', { cookie: beaCookie, 'Podium-Workspace-Id': 'ws_a' })).status,
+    ).toBe(404)
   })
 
   it('refuses a member whose resolver stamps another workspace, as nobody here (POD-7483)', async () => {
@@ -369,22 +727,35 @@ describe('hosted edge, two workspaces in one database', () => {
     // resolves as a member and her principal names ws_a, not ws_b.
     const miswired = createWorkspaceEdge({
       mode: 'hosted',
-      served: [servedA, { ...servedB, memberOfRequest: servedA.memberOfRequest }],
+      host: fixedHost([servedA, { ...servedB, memberOfRequest: servedA.memberOfRequest }]),
     })
     const request = new Request(`${ORIGIN}/trpc/x`, {
-      headers: { cookie: aliceCookie, 'Podium-Workspace': 'beta' },
+      headers: { cookie: aliceCookie, 'Podium-Workspace-Id': 'ws_b' },
     })
-    expect(await miswired.bind(request)).toMatchObject({ kind: 'bound', workspace: { id: 'ws_b' } })
-    expect(await boundMemberOfRequest(miswired)(request)).toEqual({
+    expect(await miswired.bind(request)).toMatchObject({
+      kind: 'refused',
+      refusal: { status: 404 },
+    })
+    expect(
+      await boundMemberOfRequest({
+        mode: 'hosted',
+        factsOf: connectionFactsOf({ trustedProxyHops: 0 }),
+      })(request),
+    ).toEqual({
       kind: 'not-a-member',
       accountId: expect.any(String),
     })
     // In her own workspace the same resolver still admits her.
     const own = new Request(`${ORIGIN}/trpc/x`, {
-      headers: { cookie: aliceCookie, 'Podium-Workspace': 'acme' },
+      headers: { cookie: aliceCookie, 'Podium-Workspace-Id': 'ws_a' },
     })
     await miswired.bind(own)
-    expect(await boundMemberOfRequest(miswired)(own)).toMatchObject({
+    expect(
+      await boundMemberOfRequest({
+        mode: 'hosted',
+        factsOf: connectionFactsOf({ trustedProxyHops: 0 }),
+      })(own),
+    ).toMatchObject({
       kind: 'member',
       workspaceId: 'ws_a',
       principal: { workspaceId: 'ws_a' },
@@ -402,7 +773,6 @@ describe('hosted edge, two workspaces in one database', () => {
       '/%66iles/asset',
       '/%74rpc/machines.list',
       '/%73ync/bootstrap',
-      '/%6cive/grant',
       '/auth/%6dobile-pair/start',
     ]
     const paths = [...named, ...HTTP_BOUND.map((entry) => encoded(samplePath(entry)))]
@@ -422,13 +792,12 @@ describe('hosted edge, two workspaces in one database', () => {
       '/%66iles/asset',
       '/%74rpc/x',
       '/%73ync/bootstrap',
-      '/%6cive/grant',
       '/auth/%6dobile-pair/start',
       '/auth/%6dembers/list',
       '/auth/%61dmin/viewer',
     ]) {
-      const response = await call(path, { cookie: aliceCookie, 'Podium-Workspace': 'beta' })
-      expect(response.status, path).toBe(403)
+      const response = await call(path, { cookie: aliceCookie, 'Podium-Workspace-Id': 'ws_b' })
+      expect(response.status, path).toBe(404)
     }
   })
 
@@ -437,9 +806,11 @@ describe('hosted edge, two workspaces in one database', () => {
       (await app().request(`${ORIGIN}/some/route`, { headers: { cookie: aliceCookie } })).status,
     ).toBe(400)
     const named = (headers: Record<string, string>) =>
-      app().request(`${ORIGIN}/some/route`, { headers: { 'Podium-Workspace': 'acme', ...headers } })
+      app().request(`${ORIGIN}/some/route`, {
+        headers: { 'Podium-Workspace-Id': 'ws_a', ...headers },
+      })
     expect((await named({})).status).toBe(401)
-    expect((await named({ cookie: beaCookie })).status).toBe(403)
+    expect((await named({ cookie: beaCookie })).status).toBe(404)
     expect(await (await named({ cookie: aliceCookie })).json()).toEqual({ bound: 'ws_a' })
     for (const path of ['/', '/w/acme/issues', '/mobile/', '/assets/index-1.js', '/icon.png']) {
       expect(await (await app().request(`${ORIGIN}${path}`)).json(), path).toEqual({ bound: null })
@@ -465,21 +836,36 @@ describe('hosted edge, two workspaces in one database', () => {
     expect(entryPointOf('POST', '/trpc/x', false, 'hosted', plugin).binding).toBe('member')
   })
 
-  it('does not let the id header name a workspace by its slug', async () => {
-    const response = await call('/trpc/x', { cookie: aliceCookie, 'Podium-Workspace-Id': 'acme' })
-    expect(response.status).toBe(404)
+  it('does not name a workspace by its slug: a hosted selector is an id (POD-8102, POD-8095)', async () => {
+    expect(
+      (await call('/trpc/x', { cookie: aliceCookie, 'Podium-Workspace-Id': 'acme' })).status,
+    ).toBe(404)
+    // The slug header is the front router's to resolve: present here, whatever it says, it is
+    // refused, beside a matching id too.
+    for (const headers of [
+      { 'Podium-Workspace': 'acme' },
+      { 'Podium-Workspace': 'ws_a' },
+      { 'Podium-Workspace-Id': 'ws_a', 'Podium-Workspace': 'ws_a' },
+    ] as Record<string, string>[]) {
+      const response = await call('/trpc/x', { cookie: aliceCookie, ...headers })
+      expect(response.status).toBe(400)
+      expect(await response.json()).toMatchObject({
+        error: 'workspace_selector_invalid',
+        message: expect.stringContaining('Podium-Workspace-Id'),
+      })
+    }
   })
 
   it('refuses a request whose selectors name two workspaces', async () => {
     const response = await call('/trpc/x?workspace=ws_b', {
       cookie: aliceCookie,
-      'Podium-Workspace': 'acme',
+      'Podium-Workspace-Id': 'ws_a',
     })
     expect(response.status).toBe(400)
     expect(await response.json()).toMatchObject({ error: 'workspace_selector_conflict' })
-    const artifact = await call('/files/artifact/workspace/beta/iss/art/x', {
+    const artifact = await call('/files/artifact/workspace/ws_b/iss/art/x', {
       cookie: aliceCookie,
-      'Podium-Workspace': 'acme',
+      'Podium-Workspace-Id': 'ws_a',
     })
     expect(artifact.status).toBe(400)
   })
@@ -518,19 +904,18 @@ describe('hosted edge, two workspaces in one database', () => {
   describe('credential routes of the bound workspace', () => {
     const SECRET = Buffer.alloc(32, 7)
     const CLAIM_HASH = createHash('sha256').update(SECRET).digest('hex')
-    const MCP_TOKEN = { ws_a: 'mcp-token-of-a', ws_b: 'mcp-token-of-b' } as const
     const SESSION_TOKEN = { ws_a: 'mcp-session-of-a', ws_b: 'mcp-session-of-b' } as const
 
     function workspaceApp(store: SessionStore, identity: WorkspaceIdentity): Hono {
       const sub = new Hono()
       const memberOfAccount = (id: string) => store.users.findMemberByAccount(id)
-      registerAuthRoute(sub, {
+      registerAuthRoute(sub, () => ({
         identity,
         memberOfRequest,
         memberOfAccount,
-        syncBoundaryId: (request) => maybeBoundServedWorkspaceOf(request)?.id,
-      })
-      registerMemberRoutes(sub, {
+        syncBoundaryId: (request) => maybeBoundWorkspaceOf(request),
+      }))
+      registerMemberRoutes(sub, () => ({
         users: store.users,
         identity,
         resolveUserId: async (request) => {
@@ -538,8 +923,8 @@ describe('hosted edge, two workspaces in one database', () => {
           return member.kind === 'member' ? member.memberId : undefined
         },
         appUrl: () => ORIGIN,
-      })
-      registerMobilePairingRoutes(sub, {
+      }))
+      registerMobilePairingRoutes(sub, () => ({
         identity,
         memberOfRequest,
         memberOfAccount,
@@ -548,11 +933,10 @@ describe('hosted edge, two workspaces in one database', () => {
           instanceId: 'instance',
           workspaceId: store.workspaceId,
         }),
-      })
+      }))
       registerMcpRoute(
         sub,
         { mcpToolSpecs: async () => [], callMcpTool: async () => 'called' },
-        MCP_TOKEN[store.workspaceId as keyof typeof MCP_TOKEN],
         {
           resolveSession: async (token) =>
             token === SESSION_TOKEN[store.workspaceId as keyof typeof SESSION_TOKEN]
@@ -572,8 +956,8 @@ describe('hosted edge, two workspaces in one database', () => {
       hono.use('*', edge.middleware)
       hono.use('/auth/*', edge.signedInGate)
       hono.all('*', async (c) => {
-        const bound = maybeBoundServedWorkspaceOf(c.req.raw)
-        const app = bound && apps.get(bound.id)
+        const bound = maybeBoundWorkspaceOf(c.req.raw)
+        const app = bound && apps.get(bound)
         return app ? await app.fetch(c.req.raw) : c.json({ error: 'unbound' }, 404)
       })
       return hono
@@ -582,17 +966,17 @@ describe('hosted edge, two workspaces in one database', () => {
     const post = (path: string, naming: string, body: unknown, headers = {}) =>
       server().request(`${ORIGIN}${path}`, {
         method: 'POST',
-        headers: { 'content-type': 'application/json', 'Podium-Workspace': naming, ...headers },
+        headers: { 'content-type': 'application/json', 'Podium-Workspace-Id': naming, ...headers },
         body: JSON.stringify(body),
       })
 
     it("refuses A's password at B's login, and signs in at A's", async () => {
       const login = { email: 'alice@example.test', password: PASSWORDS.alice }
-      const inB = await post('/auth/login', 'beta', login)
+      const inB = await post('/auth/login', 'ws_b', login)
       expect(inB.status).toBe(401)
       expect(await inB.json()).toEqual({ error: 'invalid password' })
       expect(inB.headers.getSetCookie()).toEqual([])
-      const inA = await post('/auth/login', 'acme', login)
+      const inA = await post('/auth/login', 'ws_a', login)
       expect(inA.status).toBe(200)
       expect(await inA.json()).toMatchObject({ ok: true, syncBoundaryId: 'ws_a' })
     })
@@ -600,12 +984,12 @@ describe('hosted edge, two workspaces in one database', () => {
     it("reports A's sign-in as no member at B's status, and as A's member at A's", async () => {
       const status = (naming: string) =>
         server().request(`${ORIGIN}/auth/status`, {
-          headers: { cookie: aliceCookie, 'Podium-Workspace': naming },
+          headers: { cookie: aliceCookie, 'Podium-Workspace-Id': naming },
         })
-      const inB = await (await status('beta')).json()
-      expect(inB).toMatchObject({ authed: false, denied: 'not_workspace_member' })
-      expect(inB.syncBoundaryId).toBeUndefined()
-      expect(await (await status('acme')).json()).toMatchObject({
+      const inB = await status('ws_b')
+      expect(inB.status).toBe(404)
+      expect(await inB.json()).toEqual({ error: 'workspace_not_found' })
+      expect(await (await status('ws_a')).json()).toMatchObject({
         authed: true,
         syncBoundaryId: 'ws_a',
       })
@@ -619,9 +1003,9 @@ describe('hosted edge, two workspaces in one database', () => {
         role: 'member',
         email: 'carol@example.test',
       })
-      const inspectB = await post('/auth/members/inspect', 'beta', { token: invitation.token })
+      const inspectB = await post('/auth/members/inspect', 'ws_b', { token: invitation.token })
       expect(inspectB.status).toBe(400)
-      const completeB = await post('/auth/members/complete', 'beta', {
+      const completeB = await post('/auth/members/complete', 'ws_b', {
         token: invitation.token,
         email: 'carol@example.test',
         password: 'carol password 1',
@@ -630,13 +1014,13 @@ describe('hosted edge, two workspaces in one database', () => {
       expect(completeB.status).toBe(400)
       const emailsOfB = (await identityB.memberships.list()).map((m) => m.account?.email)
       expect(emailsOfB).not.toContain('carol@example.test')
-      const inspectA = await post('/auth/members/inspect', 'acme', { token: invitation.token })
+      const inspectA = await post('/auth/members/inspect', 'ws_a', { token: invitation.token })
       expect(inspectA.status).toBe(200)
       expect(await inspectA.json()).toMatchObject({ kind: 'invitation' })
     })
 
-    it("never pairs a phone into B for A's member: B's gate refuses them, B's completion revokes the sign-in", async () => {
-      const start = await post('/auth/mobile-pair/start', 'acme', {}, { cookie: aliceCookie })
+    it("refuses A's phone code at B's claim and completion without consuming A's attempt", async () => {
+      const start = await post('/auth/mobile-pair/start', 'ws_a', {}, { cookie: aliceCookie })
       expect(start.status).toBe(200)
       const started = (await start.json()) as { pairingId: string; envelope: string }
       const envelope = decodePairingEnvelope(started.envelope)
@@ -647,40 +1031,42 @@ describe('hosted edge, two workspaces in one database', () => {
       for (const path of ['/auth/mobile-pair/start', '/auth/mobile-pair/approve']) {
         const refused = await post(
           path,
-          'beta',
+          'ws_b',
           { pairingId: started.pairingId },
           {
             cookie: aliceCookie,
           },
         )
-        expect(refused.status, path).toBe(403)
-        expect(await refused.json(), path).toMatchObject({ error: 'not_workspace_member' })
+        expect(refused.status, path).toBe(404)
+        expect(await refused.json(), path).toMatchObject({ error: 'workspace_not_found' })
       }
-      // The code is the account's, so a phone can claim it through B.
-      const claim = await post('/auth/mobile-pair/claim', 'beta', {
+      const input = {
         pairCode: envelope.pairCode,
         claimHash: CLAIM_HASH,
         deviceId: 'device-1',
         deviceName: 'Phone',
         platform: 'ios',
         delivery: 'browser',
-      })
+      }
+      const wrongClaim = await post('/auth/mobile-pair/claim', 'ws_b', input)
+      expect(wrongClaim.status).toBe(400)
+      expect(await wrongClaim.json()).toEqual({ error: 'pairing unavailable' })
+      const claim = await post('/auth/mobile-pair/claim', 'ws_a', input)
       expect(claim.status).toBe(200)
       const { claimId } = (await claim.json()) as { claimId: string }
       const approved = await post(
         '/auth/mobile-pair/approve',
-        'acme',
+        'ws_a',
         { pairingId: started.pairingId },
         { cookie: aliceCookie },
       )
       expect(approved.status).toBe(200)
-      const complete = await post('/auth/mobile-pair/complete', 'beta', {
+      const complete = await post('/auth/mobile-pair/complete', 'ws_b', {
         claimId,
         claimSecret: SECRET.toString('base64url'),
       })
-      // B's completion finds no member of B for the account: it revokes the
-      // sign-in it just made and answers as for any unusable code.
       expect(complete.status).toBe(400)
+      expect(await complete.json()).toEqual({ error: 'pairing unavailable' })
       const alice = await A.users.earliestAdmin()
       const accountId = alice ? (await A.users.get(asUserId(alice.id)))?.accountId : undefined
       if (!accountId) throw new Error('Alice has no account')
@@ -688,20 +1074,28 @@ describe('hosted edge, two workspaces in one database', () => {
         (signIn) => signIn.kind === 'phone',
       )
       expect(phones).toEqual([])
+      expect(
+        (
+          await post('/auth/mobile-pair/complete', 'ws_a', {
+            claimId,
+            claimSecret: SECRET.toString('base64url'),
+          })
+        ).status,
+      ).toBe(200)
     })
 
-    it("refuses A's MCP token at B's /mcp", async () => {
-      const call = (naming: string, token: string, sessionToken: string) =>
+    it("refuses A's session tool token at B's /mcp", async () => {
+      const call = (naming: string, sessionToken: string) =>
         post(
           '/mcp',
           naming,
           { jsonrpc: '2.0', id: 1, method: 'tools/list' },
-          { authorization: `Bearer ${token}`, 'x-podium-mcp-session': sessionToken },
+          { 'x-podium-mcp-session': sessionToken },
         )
-      expect((await call('beta', MCP_TOKEN.ws_a, SESSION_TOKEN.ws_a)).status).toBe(401)
-      expect((await call('acme', MCP_TOKEN.ws_a, SESSION_TOKEN.ws_a)).status).toBe(200)
-      expect((await call('beta', MCP_TOKEN.ws_b, SESSION_TOKEN.ws_b)).status).toBe(200)
-      expect((await call('beta', MCP_TOKEN.ws_b, SESSION_TOKEN.ws_a)).status).toBe(401)
+      expect((await call('ws_b', SESSION_TOKEN.ws_a)).status).toBe(401)
+      expect((await call('ws_a', SESSION_TOKEN.ws_a)).status).toBe(200)
+      expect((await call('ws_b', SESSION_TOKEN.ws_b)).status).toBe(200)
+      expect((await call('ws_a', SESSION_TOKEN.ws_b)).status).toBe(401)
     })
   })
 })
@@ -716,7 +1110,7 @@ describe('self-hosted edge', () => {
   }
 
   it('binds every request to its one workspace and reads no selector', async () => {
-    const edge = createWorkspaceEdge({ mode: 'self-hosted', served: [served] })
+    const edge = createWorkspaceEdge({ mode: 'self-hosted', host: fixedHost([served]) })
     for (const headers of [
       {},
       { 'Podium-Workspace': 'some-slug' },
@@ -727,12 +1121,15 @@ describe('self-hosted edge', () => {
     }
   })
 
-  it('refuses to serve more than one workspace', () => {
-    expect(() =>
-      createWorkspaceEdge({
-        mode: 'self-hosted',
-        served: [served, { ...served, id: testWorkspaceId('ws_b') }],
-      }),
-    ).toThrow(/exactly one/)
+  it('asks its host for only the self-hosted workspace', async () => {
+    const edge = createWorkspaceEdge({
+      mode: 'self-hosted',
+      host: fixedHost([served, { ...served, id: testWorkspaceId('ws_b') }]),
+    })
+    const request = new Request(`${ORIGIN}/trpc/x?workspace=ws_b`)
+    expect(await edge.bind(request)).toMatchObject({
+      kind: 'bound',
+      workspace: { id: SELF_HOSTED_WORKSPACE_ID },
+    })
   })
 })

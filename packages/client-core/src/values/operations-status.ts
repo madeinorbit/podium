@@ -23,6 +23,7 @@ import {
 } from '@podium/model'
 import type { DeviceSignInView, HostMemoryBreakdown } from '@podium/protocol'
 import { relativeTime } from '../focus'
+import { type MachineQueryError, machineQueryReasonText } from '../machine-queries'
 import { type MachineAvailability, machineViewsFromWire } from './compose/machines/authority'
 import {
   type HostDiskView,
@@ -55,11 +56,12 @@ export function daemonReadinessStatus(readiness: DaemonReadiness | undefined): {
   }
 }
 
-export type MachineCapacityReading =
+export type MachineCapacityReading = (
   | { state: 'loading'; value: HostMemoryBreakdown | null }
   | { state: 'ready'; value: HostMemoryBreakdown }
   | { state: 'stale'; value: HostMemoryBreakdown }
   | { state: 'unavailable'; value: null }
+) & { error?: Pick<MachineQueryError, 'reason' | 'message'> }
 
 export type MachineCapacityReadings = Readonly<Partial<Record<MachineId, MachineCapacityReading>>>
 
@@ -80,6 +82,7 @@ export interface MachineOperationsView {
   disk: HostDiskView | null
   capacityDetail: CapacityDetailState
   capacityLabel: string
+  capacityError?: string
   sampledAt: string | null
   appVersion: string | null
   targetVersion: string | null
@@ -297,6 +300,9 @@ export function visibleFleetOperations(args: {
       disk,
       capacityDetail,
       capacityLabel,
+      ...(grants.use && capacityReading?.error
+        ? { capacityError: machineQueryReasonText(capacityReading.error, machine.name) }
+        : {}),
       sampledAt: breakdown?.sampledAt ?? host?.sampledAt ?? null,
       appVersion: machine.appVersion ?? null,
       targetVersion: machine.targetVersion ?? null,

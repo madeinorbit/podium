@@ -33,11 +33,14 @@ import type { SessionRow } from '../store/types'
 import { ruleDialectOfStore, runCollectionStatement } from '../test-support/collection-statement'
 import { issueRowFixture } from '../test-support/issue-row'
 import { openTestStore } from '../test-support/open-test-store'
+import { seedSessionRow } from '../test-support/session-row-seed'
 import { storeSql } from '../test-support/store-sql'
 import { type CollectionKind, collectionFields, collectionQuery } from './collection-sql'
+import { policyFor } from './policy'
 import { type RecordReads, serverRecordBuilders } from './record-builders'
 
 const NOW = Date.parse('2026-11-17T12:00:00.000Z')
+const RECENT_DAYS = policyFor(undefined).recentDays
 const ago = (days: number) => new Date(NOW - days * 86_400_000).toISOString()
 const state = (
   phase: AgentRuntimeState['phase'],
@@ -53,11 +56,27 @@ interface Planted {
   readonly id: string
   readonly row?: Partial<SessionRow>
   readonly offerAt?: string
+  /** An input the daemon reported after the offer was made (POD-8050: `input_seen_at`). */
+  readonly inputAt?: string
   readonly checkpoint?: AgentRuntimeState
 }
 
 /** What each session's row says, and what its satellites say over it. */
 const PLANTED: readonly Planted[] = [
+  ...[
+    { name: 'current', eventAt: NOW },
+    { name: 'old', eventAt: NOW - (RECENT_DAYS + 1) * 86_400_000 },
+    { name: 'cutoff', eventAt: NOW - RECENT_DAYS * 86_400_000 + 120_000 },
+  ].flatMap(({ name, eventAt }) =>
+    [
+      { suffix: 'exact', lag: 0 },
+      // A record time behind the last activity: written on events that matter (POD-8055).
+      { suffix: 'coarse', lag: 5 * 60_000 },
+    ].map(({ suffix, lag }) => ({
+      id: `s-recency-${name}-${suffix}`,
+      row: { status: 'exited' as const, lastActiveAt: new Date(eventAt - lag).toISOString() },
+    })),
+  ),
   { id: 's-row-asks', row: { agentState: state('needs_user'), issueId: 'iss_a' as IssueId } },
   // The checkpoint's turn state asks, the row does not: the row wins (POD-7682).
   {
@@ -72,9 +91,9 @@ const PLANTED: readonly Planted[] = [
     checkpoint: state('idle', 'done'),
   },
   { id: 's-idle-question', row: { agentState: state('idle', 'question'), status: 'starting' } },
-  { id: 's-offer', row: { lastInputAt: ago(3), issueId: 'iss_a' as IssueId }, offerAt: ago(2) },
+  { id: 's-offer', row: { issueId: 'iss_a' as IssueId }, offerAt: ago(2), inputAt: ago(3) },
   // A later input makes the offer stale: the record carries none.
-  { id: 's-stale-offer', row: { lastInputAt: ago(1) }, offerAt: ago(2) },
+  { id: 's-stale-offer', offerAt: ago(2), inputAt: ago(1) },
   {
     id: 's-archived',
     row: { agentState: state('needs_user'), archived: true, issueId: 'iss_a' as IssueId },
@@ -82,10 +101,6 @@ const PLANTED: readonly Planted[] = [
   {
     id: 's-deleted',
     row: { agentState: state('needs_user'), deletedAt: ago(1), deletionSource: 'standalone' },
-  },
-  {
-    id: 's-headless',
-    row: { headless: true, issueId: 'iss_a' as IssueId, status: 'exited', lastActiveAt: ago(40) },
   },
   {
     id: 's-shell',
@@ -180,11 +195,8 @@ function sessionRow(
     archived: false,
     workState: null,
     machineId,
-    lastOutputAt: null,
-    lastInputAt: null,
     lastResumedAt: null,
     spawnedBy: 'user',
-    headless: false,
     issueId: null,
     refIssueId: null,
     refLetter: null,
@@ -212,7 +224,8 @@ async function plant(store: SessionStore): Promise<void> {
   }
   for (const planted of PLANTED) {
     const id = asSessionId(planted.id)
-    await store.sessions.upsertSession(
+    await seedSessionRow(
+      store,
       fixtureWriteScope(),
       sessionRow(planted, owner, asMachineId(store.hostMachine!.id)),
     )
@@ -222,6 +235,8 @@ async function plant(store: SessionStore): Promise<void> {
         actions: [],
         createdAt: planted.offerAt,
       })
+      if (planted.inputAt)
+        await store.sessions.markOfferInputSeen(fixtureWriteScope(), id, planted.inputAt)
     }
     if (planted.checkpoint) {
       await store.observationCheckpoints.advanceGeneration(id, 'codex', `thread-${planted.id}`)
@@ -315,6 +330,26 @@ describe('collection rules over the server tables', () => {
     }
     expect(collectionFields('session')).toContain('agentState')
   })
+
+  for (const id of ['session.recent', 'session.noIssue']) {
+    it(`${id}: a five-minute gap preserves current activity and old history at the default days window (POD-8051)`, async () => {
+      const rule = declaredRules().find((rule) => rule.id === id)!
+      const selected = await sqlAnswer('session', rule.where, { recentDays: RECENT_DAYS })
+      for (const suffix of ['exact', 'coarse']) {
+        expect(selected).toContain(`s-recency-current-${suffix}`)
+        expect(selected).not.toContain(`s-recency-old-${suffix}`)
+      }
+    })
+
+    it(`${id}: the exact days cutoff can distinguish a five-minute-old value (POD-8051)`, async () => {
+      // The window's unit does not round the cutoff. This is the boundary exception reported
+      // to POD-7368; a final value released at stop removes that lag for ended sessions.
+      const rule = declaredRules().find((rule) => rule.id === id)!
+      const selected = await sqlAnswer('session', rule.where, { recentDays: RECENT_DAYS })
+      expect(selected).toContain('s-recency-cutoff-exact')
+      expect(selected).not.toContain('s-recency-cutoff-coarse')
+    })
+  }
 
   for (const rule of declaredRules().filter((r) => (KINDS as readonly string[]).includes(r.of))) {
     for (const [at, args] of ARGS.entries()) {

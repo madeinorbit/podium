@@ -41,9 +41,13 @@ vi.mock('./runtime/instance-process-reaper', () => ({
 vi.mock('./session-uploads', () => ({ removeSessionUploads: vi.fn() }))
 
 import { scanHostUsageSources, scanQuotaHistory } from '@podium/harness/inventory'
-import { execHandlers } from './control/exec.js'
-import { inventoryHandlers, reportInventory, runtimeDriverInventory } from './control/inventory.js'
+import { readUsage } from './control/exec.js'
+import { probeModelCatalog, reportInventory, runtimeDriverInventory } from './control/inventory.js'
 import { stubDurable, testSessions } from './session/testing.js'
+import {
+  type RecordedInventoryReports,
+  recordInventoryReports,
+} from './test-support/inventory-reports'
 
 describe('harness management ownership boundary (POD-4305 F11/F12)', () => {
   describe('resolveManagementCredentialHome prefers the provisioned account home', () => {
@@ -135,36 +139,28 @@ describe('harness management ownership boundary (POD-4305 F11/F12)', () => {
   describe('management handlers answer with no live-session services', () => {
     let seq = 0
     function managementOnlyCtx(overrides: Record<string, unknown> = {}): {
-      ctx: Parameters<typeof execHandlers.usageRequest>[0]
-      sent: DaemonMessage[]
+      ctx: Parameters<typeof readUsage>[0]
     } {
-      const sent: DaemonMessage[] = []
       const ctx = {
-        send: (m: DaemonMessage) => sent.push(m),
         machineId: `m-mgmt-${seq++}`,
         homeDir: undefined,
         usageMemo: {},
         quotaFetcher: { getAgentQuota: async () => [] },
         ...overrides,
-      } as unknown as Parameters<typeof execHandlers.usageRequest>[0]
+      } as unknown as Parameters<typeof readUsage>[0]
       // The boundary proof: no bridges, observers, composer, scheduler, client
       // terminals, headless turns, screens or handle registries are present.
       expect((ctx as unknown as Record<string, unknown>).bridges).toBeUndefined()
       expect((ctx as unknown as Record<string, unknown>).observers).toBeUndefined()
       expect((ctx as unknown as Record<string, unknown>).agentRuntime).toBeUndefined()
-      return { ctx, sent }
+      return { ctx }
     }
 
     it('usage answers empty with no sessions and no harness installed', async () => {
       const home = await mkdtemp(join(tmpdir(), 'mgmt-usage-empty-'))
       try {
-        const { ctx, sent } = managementOnlyCtx({ homeDir: home })
-        execHandlers.usageRequest(ctx, { type: 'usageRequest', requestId: 'u-empty' })
-        await vi.waitFor(() =>
-          expect(sent).toEqual([
-            expect.objectContaining({ type: 'usageResult', requestId: 'u-empty', buckets: [] }),
-          ]),
-        )
+        const { ctx } = managementOnlyCtx({ homeDir: home })
+        expect(await readUsage(ctx, {})).toEqual(expect.objectContaining({ buckets: [] }))
       } finally {
         await rm(home, { recursive: true, force: true })
       }
@@ -194,25 +190,11 @@ describe('harness management ownership boundary (POD-4305 F11/F12)', () => {
           messages: 1,
         },
       ]
-      const { ctx, sent } = managementOnlyCtx({
+      const { ctx } = managementOnlyCtx({
         usageMemo: { value: { atMs: Date.now(), sinceMs: 0, buckets, sources } },
       })
-      execHandlers.usageRequest(ctx, {
-        type: 'usageRequest',
-        requestId: 'u-src',
-        sinceMs: 0,
-        withSources: true,
-      })
-      await vi.waitFor(() =>
-        expect(sent).toEqual([
-          expect.objectContaining({
-            type: 'usageResult',
-            requestId: 'u-src',
-            buckets,
-            sources,
-            sourcesSinceMs: 0,
-          }),
-        ]),
+      expect(await readUsage(ctx, { sinceMs: 0, withSources: true })).toEqual(
+        expect.objectContaining({ buckets, sources, sourcesSinceMs: 0 }),
       )
     })
 
@@ -240,62 +222,12 @@ describe('harness management ownership boundary (POD-4305 F11/F12)', () => {
           messages: 1,
         },
       ]
-      const { ctx, sent } = managementOnlyCtx({
+      const { ctx } = managementOnlyCtx({
         usageMemo: { value: { atMs: Date.now(), sinceMs: 0, buckets, sources } },
       })
-      execHandlers.usageRequest(ctx, { type: 'usageRequest', requestId: 'u-nosrc', sinceMs: 0 })
-      await vi.waitFor(() =>
-        expect(sent).toEqual([
-          expect.objectContaining({ type: 'usageResult', requestId: 'u-nosrc', buckets }),
-        ]),
-      )
-      expect(sent[0]).not.toHaveProperty('sources')
-    })
-
-    it('quota answers with no sessions, isolating a thrown fetcher as error', async () => {
-      const { ctx, sent } = managementOnlyCtx({
-        quotaFetcher: {
-          getAgentQuota: async () => [
-            {
-              agent: 'codex',
-              status: 'error',
-              windows: [],
-              error: 'boom',
-              fetchedAt: new Date(0).toISOString(),
-            },
-          ],
-        },
-      })
-      execHandlers.agentQuotaRequest(ctx, { type: 'agentQuotaRequest', requestId: 'q-err' })
-      await vi.waitFor(() =>
-        expect(sent).toEqual([
-          expect.objectContaining({ type: 'agentQuotaResult', requestId: 'q-err' }),
-        ]),
-      )
-      expect((sent[0] as { agents: { status: string }[] }).agents[0]!.status).toBe('error')
-    })
-
-    it('quota history answers empty for an uninstalled harness instead of hanging', async () => {
-      const home = await mkdtemp(join(tmpdir(), 'mgmt-quota-empty-'))
-      try {
-        const { ctx, sent } = managementOnlyCtx({ homeDir: home })
-        execHandlers.quotaHistoryRequest(ctx, {
-          type: 'quotaHistoryRequest',
-          requestId: 'qh-empty',
-          sinceMs: 0,
-        })
-        await vi.waitFor(() =>
-          expect(sent).toEqual([
-            expect.objectContaining({
-              type: 'quotaHistoryResult',
-              requestId: 'qh-empty',
-              samples: [],
-            }),
-          ]),
-        )
-      } finally {
-        await rm(home, { recursive: true, force: true })
-      }
+      const usage = await readUsage(ctx, { sinceMs: 0 })
+      expect(usage).toEqual(expect.objectContaining({ buckets }))
+      expect(usage).not.toHaveProperty('sources')
     })
   })
 
@@ -389,27 +321,27 @@ describe('harness management ownership boundary (POD-4305 F11/F12)', () => {
     })
 
     it('logged-out harness still reports its login state', async () => {
-      const sent: DaemonMessage[] = []
+      const recorded = recordInventoryReports()
       const loggedOut: Inventory = {
         ...base,
         agents: [{ kind: 'claude-code', installed: true, login: { state: 'out' } }],
       }
       const ctx = {
-        send: (m: DaemonMessage) => sent.push(m),
+        send: () => {},
         machineId: 'm-logged-out',
         homeDir: `/fake/mgmt-logged-out-${Date.now()}`,
         agentRuntime: { inventory: async () => loggedOut },
+        inventoryValues: recorded.reports,
       } as unknown as Parameters<typeof reportInventory>[0]
       await reportInventory(ctx)
-      const report = sent.find((m) => m.type === 'inventoryReport')
-      expect(report).toMatchObject({
-        inventory: { agents: [{ kind: 'claude-code', installed: true, login: { state: 'out' } }] },
+      expect(recorded.inventories[0]).toMatchObject({
+        agents: [{ kind: 'claude-code', installed: true, login: { state: 'out' } }],
       })
     })
 
     it('per-home reports do not share one observation', async () => {
-      const sentA: DaemonMessage[] = []
-      const sentB: DaemonMessage[] = []
+      const sentA = recordInventoryReports()
+      const sentB = recordInventoryReports()
       let builds = 0
       const invA: Inventory = {
         ...base,
@@ -419,9 +351,10 @@ describe('harness management ownership boundary (POD-4305 F11/F12)', () => {
         ...base,
         agents: [{ kind: 'codex', installed: true, version: 'v-b', login: { state: 'in' } }],
       }
-      const mk = (home: string, inv: Inventory, sent: DaemonMessage[]) =>
+      const mk = (home: string, inv: Inventory, recorded: RecordedInventoryReports) =>
         ({
-          send: (m: DaemonMessage) => sent.push(m),
+          send: () => {},
+          inventoryValues: recorded.reports,
           machineId: 'm-shared',
           homeDir: home,
           agentRuntime: {
@@ -434,12 +367,8 @@ describe('harness management ownership boundary (POD-4305 F11/F12)', () => {
       await reportInventory(mk('/home/acct-a', invA, sentA))
       await reportInventory(mk('/home/acct-b', invB, sentB))
       expect(builds).toBe(2)
-      expect(sentA.find((m) => m.type === 'inventoryReport')).toMatchObject({
-        inventory: { agents: [{ version: 'v-a' }] },
-      })
-      expect(sentB.find((m) => m.type === 'inventoryReport')).toMatchObject({
-        inventory: { agents: [{ version: 'v-b' }] },
-      })
+      expect(sentA.inventories[0]).toMatchObject({ agents: [{ version: 'v-a' }] })
+      expect(sentB.inventories[0]).toMatchObject({ agents: [{ version: 'v-b' }] })
     })
   })
 
@@ -454,8 +383,8 @@ describe('harness management ownership boundary (POD-4305 F11/F12)', () => {
         machineId: 'm-probe',
         homeDir: '/instance/home',
         accountHome: { path: '/accounts/alice', source: 'named-instance' },
-      } as unknown as Parameters<typeof inventoryHandlers.modelProbeRequest>[0]
-      inventoryHandlers.modelProbeRequest(ctx, { type: 'modelProbeRequest', requestId: 'mp-acct' })
+      } as unknown as Parameters<typeof probeModelCatalog>[0]
+      await probeModelCatalog(ctx, new AbortController().signal)
       await vi.waitFor(() => expect(probeModels).toHaveBeenCalled())
       // POD-6534: the account reaches the probe as `accountFor`, not homeDir.
       const opts = probeModels.mock.calls[0]?.[0] as {
@@ -463,9 +392,7 @@ describe('harness management ownership boundary (POD-4305 F11/F12)', () => {
       }
       expect(opts.accountFor('claude-code').home).toBe('/accounts/alice')
       expect(opts.accountFor('codex').home).toBe('/accounts/alice')
-      await vi.waitFor(() =>
-        expect(sent).toEqual([{ type: 'modelProbeResult', requestId: 'mp-acct', byAgent: {} }]),
-      )
+      expect(sent).toEqual([])
     })
 
     it('falls back to the instance home without an account home', async () => {
@@ -473,8 +400,8 @@ describe('harness management ownership boundary (POD-4305 F11/F12)', () => {
         send: () => {},
         machineId: 'm-probe',
         homeDir: '/instance/home',
-      } as unknown as Parameters<typeof inventoryHandlers.modelProbeRequest>[0]
-      inventoryHandlers.modelProbeRequest(ctx, { type: 'modelProbeRequest', requestId: 'mp-inst' })
+      } as unknown as Parameters<typeof probeModelCatalog>[0]
+      await probeModelCatalog(ctx, new AbortController().signal)
       await vi.waitFor(() => expect(probeModels).toHaveBeenCalled())
       // POD-6534: the account reaches the probe as `accountFor`, not homeDir.
       const opts = probeModels.mock.calls[0]?.[0] as {
@@ -484,18 +411,16 @@ describe('harness management ownership boundary (POD-4305 F11/F12)', () => {
       expect(opts.accountFor('codex').home).toBe('/instance/home')
     })
 
-    it('still answers with an empty catalog when the probe throws', async () => {
+    it('rejects when the probe fails', async () => {
       probeModels.mockRejectedValueOnce(new Error('no cli'))
       const sent: DaemonMessage[] = []
       const ctx = {
         send: (m: DaemonMessage) => sent.push(m),
         machineId: 'm-probe',
         homeDir: '/instance/home',
-      } as unknown as Parameters<typeof inventoryHandlers.modelProbeRequest>[0]
-      inventoryHandlers.modelProbeRequest(ctx, { type: 'modelProbeRequest', requestId: 'mp-fail' })
-      await vi.waitFor(() =>
-        expect(sent).toEqual([{ type: 'modelProbeResult', requestId: 'mp-fail', byAgent: {} }]),
-      )
+      } as unknown as Parameters<typeof probeModelCatalog>[0]
+      await expect(probeModelCatalog(ctx, new AbortController().signal)).rejects.toThrow('no cli')
+      expect(sent).toEqual([])
     })
   })
 

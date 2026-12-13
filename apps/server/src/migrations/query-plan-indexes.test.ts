@@ -96,14 +96,6 @@ const ADDED: Record<string, { table: string; columns: string[]; where?: string }
     where: '"sessions"."ref_issue_id" IS NOT NULL',
   },
   idx_sessions_machine: { table: 'sessions', columns: ['machine_id'] },
-  idx_ship_evidence_source: { table: 'ship_evidence', columns: ['custody_digest', 'source_ref'] },
-  idx_ship_repair_candidates_order: { table: 'ship_repair_candidates', columns: ['order_id'] },
-  idx_ship_train_manifests_open_lane: {
-    table: 'ship_train_manifests',
-    columns: ['lane_key', 'created_at', 'id'],
-    where: '"ship_train_manifests"."released_at" IS NULL',
-  },
-  idx_ship_train_members_issue_ref: { table: 'ship_train_members', columns: ['issue_id'] },
   idx_snoozes_session: { table: 'snoozes', columns: ['session_id'] },
   idx_superagent_messages_thread: { table: 'superagent_messages', columns: ['thread_id', 'id'] },
   idx_superagent_threads_owner: {

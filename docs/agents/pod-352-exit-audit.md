@@ -251,7 +251,7 @@ per-user preference **storage move was never shipped by anyone**.
 `PersonalPreferences` exists as a model shape keyed `(userId)` from POD-418, but
 the values still sit in the one instance-wide `meta['settings']` blob served
 whole to every authenticated client. One user's session defaults, sidebar order,
-`autoContinue` dismissal, ntfy topic and `telegramChatId` are readable by every
+`autoContinue` dismissal and ntfy topic are readable by every
 other user today.
 
 **What POD-421 did about it, given it may not fix it:**

@@ -156,7 +156,7 @@ describe('the second turn of a per-turn session runs with the credential (accept
     })
 
     const runTurn = async (turnId: string, frameAccess: AccessField | undefined) => {
-      // What the daemon's runtimeSendRequest handler does with the frame.
+      // What the daemon's `sendRuntimeTurn` does with the turn.
       if (frameAccess) store.remember(sessionId, frameAccess, FIXTURE_AGENT)
       const credentialEnv = deliveryOverlay(FIXTURE_AGENT, await store.awaitAccess(sessionId)).env
       const turn = restartTurn({

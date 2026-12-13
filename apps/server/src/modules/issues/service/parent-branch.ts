@@ -86,37 +86,3 @@ export async function defaultParentBranchFor(
     clearTimeout(timer)
   }
 }
-
-/**
- * The refusal text for a start whose parent branch `repoPath` cannot resolve, or
- * null when it resolves or the repository did not answer (HEAD unresolvable too).
- * `repoDefault` and `instanceDefault` say where a missing default came from.
- */
-export async function missingParentBranchRefusal(
-  repoOp: RepoOpPort,
-  input: {
-    repoPath: string
-    parentBranch: string
-    issueRef: string
-    repoDefault: string | null
-    instanceDefault: string
-  },
-): Promise<string | null> {
-  const { repoPath, parentBranch, issueRef } = input
-  if (await resolves(repoOp, repoPath, parentBranch)) return null
-  if (!(await resolves(repoOp, repoPath, 'HEAD'))) return null
-  const detected = await detectBaseBranch(repoOp, repoPath)
-  const target = detected && detected !== parentBranch ? detected : '<branch>'
-  const source =
-    input.repoDefault === parentBranch
-      ? ` '${parentBranch}' is this repository's base branch, which it no longer has.`
-      : input.instanceDefault.trim() === parentBranch
-        ? ` '${parentBranch}' is the instance's default parent branch (Settings → Projects → Default base branch), which this repository does not have.`
-        : ''
-  return (
-    `parent branch '${parentBranch}' does not exist in ${repoPath}.${source} ` +
-    `For new tasks, set this repository's base branch (sidebar project menu → Base branch, or Settings → Projects). ` +
-    `For this task: podium issue update --id ${issueRef} --parent-branch ${target}. ` +
-    `Or create '${parentBranch}' in that repository. Then start the task again.`
-  )
-}

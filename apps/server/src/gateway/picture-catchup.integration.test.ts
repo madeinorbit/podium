@@ -46,6 +46,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { WebSocket } from 'ws'
 import { startServer } from '../server'
 import { loginTestClient } from '../test-support/client-auth'
+import { followed } from '../test-support/followed-fields'
 import { attachHostDaemon } from '../test-support/host-daemon'
 import { IN_PROCESS_DAEMON_LINK } from './daemon-link-kind'
 
@@ -196,8 +197,12 @@ describe('viewer catch-up through a real server', () => {
   }
 
   async function boot(): Promise<void> {
-    handle = await startServer({ skipSyncWorkerForTests: true, port: 0 })
-    machineId = handle.registry.modules.machines.hostMachine!.id
+    handle = await startServer({
+      apiAndMachineInOneProcessForTests: true,
+      skipSyncWorkerForTests: true,
+      port: 0,
+    })
+    machineId = handle.registry.live.machines.hostMachine!.id
     cookieHeader = (
       await loginTestClient({
         origin: `http://127.0.0.1:${handle.port}`,
@@ -229,7 +234,7 @@ describe('viewer catch-up through a real server', () => {
   })
 
   async function shellSession(): Promise<SessionId> {
-    const { sessionId } = await handle.registry.modules.sessions.createSession({
+    const { sessionId } = await handle.registry.live.sessions.createSession({
       agentKind: 'shell',
       cwd: '/repo',
       machineId,
@@ -361,9 +366,9 @@ describe('viewer catch-up through a real server', () => {
       CAP_MACHINE_REPORTS_V1,
     ])
     // The session now runs on the other machine; its new terminal binds there.
-    const session = handle.registry.modules.sessions.sessions.get(sid)
+    const session = handle.registry.live.sessions.sessions.get(sid)
     if (!session) throw new Error('no session')
-    session.machineId = other
+    followed(session).machineId = other
     onOther.length = 0
     await handle.registry.gateway.routeDaemonFrame(other, {
       type: 'bind',
@@ -465,14 +470,14 @@ describe('viewer catch-up through a real server', () => {
     // was down) and, right behind the bind on the same ordered link, the host's
     // reset picture arrives. The bind's durable write is held behind an earlier
     // write of this session, as a reattach storm holds it.
-    const session = handle.registry.modules.sessions.sessions.get(sid)
+    const session = handle.registry.live.sessions.sessions.get(sid)
     if (!session) throw new Error('session did not come back')
     let release!: () => void
     const held = new Promise<void>((resolve) => {
       release = resolve
     })
-    const blocker = handle.registry.modules.sessions.repository.persist(
-      handle.registry.modules.sessions.serverWriter,
+    const blocker = handle.registry.live.sessions.repository.persist(
+      handle.registry.live.sessions.serverWriter,
       session,
       () => held,
     )

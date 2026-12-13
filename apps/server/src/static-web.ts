@@ -9,6 +9,7 @@ import {
   mobileSessionRedirect,
 } from '@podium/model'
 import type { Context, Hono } from 'hono'
+import { type ShellPolicy, shellHeaders } from './shell-headers'
 
 /**
  * A STALE PAGE, SEEN FROM THE SERVER (POD-3224, question 12).
@@ -86,6 +87,7 @@ function admitStaleAssetLog(now: number): { admit: boolean; suppressed: number }
 const BACKEND_PREFIXES = [
   '/trpc',
   '/health',
+  '/ready',
   '/version',
   '/readiness',
   '/setup',
@@ -96,6 +98,11 @@ const BACKEND_PREFIXES = [
   '/machine',
   '/hooks',
   '/mcp',
+  // Registered only in a process with the `machine` role (POD-8091): elsewhere a 404, not the shell.
+  '/desktop-stream',
+  // The installation's reachability answer and locate proof: a hosted process has neither, and
+  // answers 404 (POD-8091).
+  '/.well-known/podium',
 ]
 
 const CONTENT_TYPES: Record<string, string> = {
@@ -371,7 +378,7 @@ export const CROSS_ORIGIN_ISOLATION_HEADERS: Readonly<Record<string, string>> = 
   'Cross-Origin-Resource-Policy': 'same-origin',
 }
 
-export interface StaticWebOptions {
+export interface StaticWebOptions extends ShellPolicy {
   basePath?: string
   /** Exact path that serves the current shell outside the worker’s fallback routes. */
   networkEntryPath?: string
@@ -624,14 +631,20 @@ export function registerWebStatic(
   const serviceWorkerHeaders = opts.serviceWorkerScope
     ? { ...isolationHeaders, 'Service-Worker-Allowed': opts.serviceWorkerScope }
     : isolationHeaders
-  const serveShell = (accepted: ReturnType<typeof acceptedEncodings>) =>
-    serveFile(indexPath, accepted, Buffer.from(serveIndex(indexPath), 'utf8'), isolationHeaders)
-  if (opts.networkEntryPath) {
-    app.get(opts.networkEntryPath, (c) =>
-      existsSync(indexPath)
-        ? serveShell(acceptedEncodings(c.req.header('accept-encoding')))
-        : c.notFound(),
+  const serveShell = (c: Context) => {
+    const html = serveIndex(indexPath)
+    return serveFile(
+      indexPath,
+      acceptedEncodings(c.req.header('accept-encoding')),
+      Buffer.from(html, 'utf8'),
+      {
+        ...isolationHeaders,
+        ...shellHeaders(html, c.req.url, opts),
+      },
     )
+  }
+  if (opts.networkEntryPath) {
+    app.get(opts.networkEntryPath, (c) => (existsSync(indexPath) ? serveShell(c) : c.notFound()))
   }
   const handler = async (c: Context) => {
     if (opts.lazy && !existsSync(indexPath)) return c.notFound()
@@ -659,7 +672,7 @@ export function registerWebStatic(
     // but admit that exact existing file regardless of Sec-Fetch-Mode; otherwise
     // its 404 aborts the entire service-worker installation.
     if (filePath === indexPath) {
-      return await serveShell(accepted)
+      return await serveShell(c)
     }
     // A missing FILE is a 404, not the web page. Only navigations fall through
     // to the shell [POD-421].
@@ -683,7 +696,7 @@ export function registerWebStatic(
     // index.html goes out through ONE path — the fallback — even when it was
     // asked for by name. The service worker precaches `/index.html` explicitly,
     // so it uses this same path.
-    return await serveShell(accepted)
+    return await serveShell(c)
   }
 
   if (basePath !== '/') app.get(basePath, handler)
@@ -696,6 +709,10 @@ export function registerWebStatic(
  * Register its route eagerly and probe the files per request so the completed
  * build appears without another server restart.
  */
-export function registerDesktopWebStatic(app: Hono, webDir: string): boolean {
-  return registerWebStatic(app, webDir, { lazy: true })
+export function registerDesktopWebStatic(
+  app: Hono,
+  webDir: string,
+  policy: ShellPolicy = {},
+): boolean {
+  return registerWebStatic(app, webDir, { lazy: true, ...policy })
 }

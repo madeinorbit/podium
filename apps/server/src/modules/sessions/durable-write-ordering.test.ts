@@ -3,14 +3,9 @@ import type { ControlMessage } from '@podium/protocol/daemon'
 import { describe, expect, it, vi } from 'vitest'
 import { SELF_HOSTED_WORKSPACE_ID } from '../../self-hosted-workspace'
 import { SessionClientControl, type SessionClientControlPorts } from './client-control'
-import type { HandoffPlacement } from './handoff/placement'
-import type { HandoffPorts } from './handoff/ports'
-import type { HandoffPreflightResult } from './handoff/preflight'
-import { HandoffTransfer, type HandoffTransferPorts } from './handoff/transfer'
 import { type MachineReconcilerPorts, SessionMachineReconciler } from './machine-reconciler'
 import { Session } from './session'
 import { SessionClientPlane, type SessionClientPlanePorts } from './session-client-plane'
-import { type SessionStatePorts, SessionStateService } from './session-state/service'
 import { SessionTeardown, type SessionTeardownPorts } from './session-teardown'
 
 /**
@@ -34,9 +29,8 @@ function deferred() {
   return { promise, resolve }
 }
 
-function fixture(headless = false) {
+function fixture() {
   const session = new Session({
-    headless,
     ownerUserId: firstAdminMemberId(),
     delegation: {
       actor: asAgentIdentityId('durable-order'),
@@ -86,11 +80,6 @@ function fixture(headless = false) {
 }
 
 describe('durable session write ordering', () => {
-  it('requires a promise from the handoff durable write port', () => {
-    type RequiresPromise<T extends Promise<void>> = T
-    const committed: RequiresPromise<ReturnType<HandoffPorts['write']>> = Promise.resolve()
-    expect(committed).toBeInstanceOf(Promise)
-  })
   it('hibernate stores its park command in the parking write, before a successful return', async () => {
     const f = fixture()
     const teardown = new SessionTeardown({
@@ -109,132 +98,12 @@ describe('durable session write ordering', () => {
     expect(await pending).toEqual({ ok: true })
     expect(f.events).toEqual(['park', 'commit', 'return:hibernated'])
   })
-
-  it('handoff rechecks grants after parking and restores an un-killed source on revocation', async () => {
-    const f = fixture()
-    let revoked = false
-    const transfer = new HandoffTransfer({
-      write: f.repository.write,
-      onSessionGone() {},
-      broadcastSessions() {},
-      toMachine: () => {
-        f.events.push('kill')
-      },
-    } as unknown as HandoffTransferPorts)
-    const pending = transfer.apply(
-      { session: f.session } as HandoffPlacement,
-      {} as HandoffPreflightResult,
-      { sessionId: f.session.sessionId, machineId: asMachineId('target') },
-      {} as Parameters<HandoffTransfer['apply']>[3],
-      () => {
-        if (revoked) throw new Error('machine grant revoked')
-      },
-    )
-    await f.entered.promise
-    revoked = true
-    f.commit.resolve()
-    await expect(pending).rejects.toThrow('machine grant revoked')
-    expect(f.session.status).toBe('live')
-    expect(f.events).toEqual(['commit', 'commit'])
-  })
-
-  it.each([
-    'source',
-    'rollback',
-  ] as const)('handoff %s commit precedes process control', async (phase) => {
-    const f = fixture()
-    if (phase === 'rollback') f.session.status = 'hibernated'
-    const transfer = new HandoffTransfer({
-      write: f.repository.write,
-      onSessionGone() {},
-      broadcastSessions() {},
-      toMachine: () => {
-        f.events.push('kill')
-      },
-      sleep: async () => {},
-      rpc: {
-        runtimeLifecycle: async () => {
-          f.events.push('kill')
-          return { result: { ok: true, retirement: 'confirmed' } }
-        },
-        handoffExport: async () => ({ ok: false, error: 'export refused' }),
-        handoffBindingFinalize: async () => ({ ok: true }),
-      },
-      resurrectSession: async () => {
-        f.events.push(`resume:${f.session.status}`)
-        return { ok: true }
-      },
-    } as unknown as HandoffTransferPorts)
-    const pending = transfer
-      .apply(
-        { session: f.session, sourceRepo: { repoId: 'repo' } } as HandoffPlacement,
-        {} as HandoffPreflightResult,
-        { sessionId: f.session.sessionId, machineId: asMachineId('target') },
-        {} as Parameters<HandoffTransfer['apply']>[3],
-        () => {},
-      )
-      .then(
-        () => 'unexpected success',
-        (error) => error.message,
-      )
-    await f.entered.promise
-    f.commit.resolve()
-    expect(await pending).toBe('export refused')
-    expect(f.events).toEqual(
-      phase === 'source'
-        ? ['commit', 'kill', 'commit', 'resume:hibernated']
-        : ['commit', 'resume:hibernated'],
-    )
-  })
-
-  it('handoff aborts before export when source retirement is unconfirmed', async () => {
-    const f = fixture()
-    const transfer = new HandoffTransfer({
-      write: f.repository.write,
-      onSessionGone() {},
-      broadcastSessions() {},
-      toMachine: () => {
-        f.events.push('escalation-kill')
-      },
-      sleep: async () => {},
-      rpc: {
-        // A legacy acknowledgement: the verb ran, but no process death was measured.
-        runtimeLifecycle: async () => {
-          f.events.push('lifecycle')
-          return { result: { ok: true } }
-        },
-        handoffExport: async () => {
-          f.events.push('export')
-          return { ok: false, error: 'export must not run' }
-        },
-        handoffBindingFinalize: async () => ({ ok: true }),
-      },
-      resurrectSession: async () => ({ ok: true }),
-    } as unknown as HandoffTransferPorts)
-    const pending = transfer
-      .apply(
-        { session: f.session, sourceRepo: { repoId: 'repo' } } as HandoffPlacement,
-        {} as HandoffPreflightResult,
-        { sessionId: f.session.sessionId, machineId: asMachineId('target') },
-        {} as Parameters<HandoffTransfer['apply']>[3],
-        () => {},
-      )
-      .then(
-        () => 'unexpected success',
-        (error) => error.message,
-      )
-    await f.entered.promise
-    f.commit.resolve()
-    expect(await pending).toBe('source process retirement was not confirmed')
-    expect(f.events).toEqual(['commit', 'lifecycle', 'escalation-kill', 'commit'])
-  })
-  // The wake's commit-then-fence-then-spawn order is gone with its spawn frame (POD-7680): the
-  // row write and the fence are one transaction, the hand-over's (session-run.prepare.test.ts).
 })
 
 describe('async session port boundaries', () => {
   it('reattach includes the committed fence identity and resolved transcript hint', async () => {
-    const f = fixture(true)
+    const f = fixture()
+    f.session.requestedDriverId = 'headless'
     f.session.requestedModel = 'selected-model'
     f.session.requestedEffort = 'low'
     const plane = new SessionClientPlane({
@@ -347,88 +216,5 @@ describe('async session port boundaries', () => {
     await pending
     expect(f.events).toEqual(['park', 'commit'])
     expect(f.session.status).toBe('hibernated')
-  })
-
-  it('a draft revision is published only after its DRAFT-tag commit', async () => {
-    const f = fixture()
-    const state = new SessionStateService({
-      store: {
-        workspaceId: SELF_HOSTED_WORKSPACE_ID,
-        sessions: { setDraftDoc: async () => {}, draftDocOf: async () => undefined },
-      },
-      getSession: () => f.session,
-      // The draft's audience is its session's readers (POD-7561).
-      sessionOwner: async () => ({ owner: firstAdminMemberId() }),
-      writeSession: async (
-        _writer: Parameters<SessionStatePorts['writeSession']>[0],
-        _id: Parameters<SessionStatePorts['writeSession']>[1],
-        mutate: Parameters<SessionStatePorts['writeSession']>[2],
-      ) => {
-        await f.repository.write(f.session, mutate)
-      },
-      broadcastToClients: () => {
-        f.events.push('published')
-      },
-      broadcastSessions() {},
-    } as unknown as SessionStatePorts)
-    const pending = state.setDraft({ sessionId: f.session.sessionId, text: 'draft' })
-    try {
-      await f.entered.promise
-      f.commit.resolve()
-      await pending
-      expect(f.events).toEqual(['commit', 'published'])
-    } finally {
-      f.commit.resolve()
-      await pending
-      state.removeSession(f.session.sessionId)
-    }
-  })
-
-  it('a draft clear cannot overtake an older pending DRAFT-tag commit', async () => {
-    const f = fixture()
-    const persisted: string[] = []
-    const state = new SessionStateService({
-      store: {
-        workspaceId: SELF_HOSTED_WORKSPACE_ID,
-        sessions: {
-          setDraftDoc: async (_id: string, doc: { text: string }) => {
-            persisted.push(doc.text)
-          },
-          draftDocOf: async () => undefined,
-        },
-      },
-      // The draft row is written as a change-log commit (POD-6920); this fake
-      // runs the write and appends nothing.
-      liveWriter: {
-        commit: async ({ write }: { write: () => Promise<unknown> }) => ({
-          result: await write(),
-          changes: [],
-        }),
-      },
-      getSession: () => f.session,
-      // The draft's audience is its session's readers (POD-7561).
-      sessionOwner: async () => ({ owner: firstAdminMemberId() }),
-      writeSession: async (
-        _writer: Parameters<SessionStatePorts['writeSession']>[0],
-        _id: Parameters<SessionStatePorts['writeSession']>[1],
-        mutate: Parameters<SessionStatePorts['writeSession']>[2],
-      ) => {
-        await f.repository.write(f.session, mutate)
-      },
-      broadcastToClients() {},
-      broadcastSessions() {},
-    } as unknown as SessionStatePorts)
-    try {
-      const older = state.setDraft({ sessionId: f.session.sessionId, text: 'older' })
-      await f.entered.promise
-      const clear = state.setDraft({ sessionId: f.session.sessionId, text: '' })
-      f.commit.resolve()
-      await Promise.all([older, clear])
-      expect(await state.draftText(f.session.sessionId)).toBe('')
-      expect(f.session.draftUpdatedAt).toBeUndefined()
-      expect(persisted.at(-1)).toBe('')
-    } finally {
-      state.removeSession(f.session.sessionId)
-    }
   })
 })

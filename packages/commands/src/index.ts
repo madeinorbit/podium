@@ -142,6 +142,7 @@ export {
   credentialsSignInCancelInput,
   credentialsSignInStartInput,
   credentialsUnshareInput,
+  signInAttemptId,
 } from './credentials/contracts'
 export {
   credentialsLoginContract,
@@ -152,14 +153,10 @@ export {
 export {
   DESKTOP_CONTRACTS,
   type DesktopActInput,
-  type DesktopBrowserInput,
   type DesktopContractName,
   type DesktopFrameInput,
   desktopActContract,
   desktopActInput,
-  desktopBrowserContract,
-  desktopBrowserInput,
-  desktopClearBrowserContract,
   desktopFrameContract,
   desktopFrameInput,
 } from './desktop/contracts'
@@ -245,15 +242,10 @@ export {
   type PolicyScope,
 } from './framework'
 export {
-  harnessInstallActionContract,
-  harnessInstallActionInput,
-} from './harness-installs/contracts'
-export {
   HOST_CONTRACT_NAMES,
   HOST_CONTRACTS,
   type HostContractName,
-  hostsMemoryBreakdownContract,
-  hostsMemoryBreakdownInput,
+  hostsReclaimInventoryInput,
 } from './hosts/contracts'
 export {
   AUTH_CONTRACT_NAMES,
@@ -353,6 +345,7 @@ export {
   forwardedLogRecord,
   LOGS_CONTRACT_NAMES,
   LOGS_CONTRACTS,
+  type LogLevelTarget,
   type LogOrigin,
   type LogsContractName,
   type LogsCrashInput,
@@ -371,6 +364,7 @@ export {
   MAX_CRASH_SNAPSHOT_RECORDS,
   MAX_FORWARDED_RECORDS,
   MAX_REPORTED_DROPS,
+  MAX_SET_LEVEL_TTL_MS,
 } from './logs/contracts'
 export {
   type AddressDeps,
@@ -453,13 +447,6 @@ export {
   memoryUndoInput,
   memoryWriteInput,
 } from './memory/contracts'
-export {
-  MODEL_CONTRACT_NAMES,
-  MODEL_CONTRACTS,
-  type ModelContractName,
-  modelsRefreshContract,
-  modelsRefreshInput,
-} from './models/contracts'
 // The per-person notice inbox (POD-6881, credential management spec §13).
 export {
   NOTICE_SYNC_COMMANDS,
@@ -602,10 +589,6 @@ export {
   settingsClearSecretInput,
   settingsSetSecretContract,
   settingsSetSecretInput,
-  settingsTelegramSetupPollContract,
-  settingsTelegramSetupPollInput,
-  settingsTelegramSetupStartContract,
-  settingsTelegramSetupStartInput,
   TIER_COMMAND,
   WRITABLE_PREFERENCE_PATHS,
 } from './settings/contracts'

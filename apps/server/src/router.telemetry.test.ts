@@ -5,16 +5,17 @@
  * telemetry` operator overrides remain above the database settings row. UI
  * choices write the row without changing config.json and survives with no server running.
  */
+
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { loadConfig, saveConfig } from '@podium/runtime/config'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { SessionRegistry } from './relay'
-import { RepoRegistry } from './repo-registry'
+import { SessionRegistry } from './live/relay'
 import { appRouter } from './router'
 import { SELF_HOSTED_WORKSPACE_ID } from './self-hosted-workspace'
 import { OPERATOR, permissiveFixturePrincipal } from './test-support/capabilities'
+import { requestPartsOf } from './test-support/request-parts'
 
 type TestEmitter = {
   buildUsageReport: () => unknown
@@ -22,10 +23,10 @@ type TestEmitter = {
 }
 async function makeCaller(telemetry?: { emitter: TestEmitter }) {
   const registry = await SessionRegistry.create(undefined, undefined, { instanceId: 'default' })
-  const repos = new RepoRegistry(registry, registry.sessionStore)
-  
+  const repos = registry.services.repos
+
   return appRouter.createCaller({
-    registry,
+    ...requestPartsOf(registry),
     repos,
     capability: OPERATOR,
     principal: permissiveFixturePrincipal(SELF_HOSTED_WORKSPACE_ID, OPERATOR, {

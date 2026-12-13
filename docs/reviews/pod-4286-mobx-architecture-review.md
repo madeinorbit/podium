@@ -119,9 +119,6 @@ counter exists for the worklist arm only.
     60 s tick each replaces the slot. The shell `dock()` and `chrome()` computeds re-run on every one of
     those. `dock()` scans every known session and every issue. Its result embeds the full issues list,
     so its `compareStructural` deep-compares about 6,100 issue objects.
-  - **Header `window`** carries `outboxSize`. A stage click enqueues and later drains, so the header
-    `shipping` computed re-runs twice per click even though it reads only `paneA` and `fileTabs`. With no
-    pane active, each run walks every known session and issue (`header-views.ts:183`, `:197`).
   - **`mobileSessionWindow`** pairs the replica cursor, which moves on every kernel batch, with
     `pendingSpawnPrompts`. Every `spawnPrompt(id)` reader therefore re-runs on every batch.
 - **Best-practice shape:**
@@ -773,7 +770,6 @@ counter exists for the worklist arm only.
 - **Evidence:** READ.
   - 16 `webPoolSwitch('mobx…')` keys, all defaulting to the one device flag.
   - 72 `useLegacy*` functions on web and 26 on mobile.
-  - `shellDataLayer()==='pool' ? useShellShipping : headerDataLayer()==='pool' ? usePoolShipping : useLegacyShipping`
 - **What is wrong:**
   - The latching is correct: each switch is read once, hook order is stable, and no component runs both
     derivations.

@@ -1,7 +1,6 @@
-import { isAbsolute } from 'node:path'
 import type { RepoOp } from '@podium/protocol'
 
-export type RepoOpCommand = { bin: 'git' | 'gh'; argv: string[] } | { error: string }
+export type RepoOpCommand = { bin: 'git'; argv: string[] } | { error: string }
 
 /**
  * Leading-dash guard for argv slots where the subcommand does NOT support a
@@ -18,12 +17,6 @@ export function assertSafeRef(value: string, label: string): string | null {
 
 export function repoOpCommand(op: RepoOp, args: Record<string, string> = {}): RepoOpCommand {
   switch (op) {
-    case 'clone': {
-      const { originUrl, path } = args
-      if (!originUrl || !path) return { error: 'missing args' }
-      if (!isAbsolute(path)) return { error: 'clone path must be absolute' }
-      return { bin: 'git', argv: ['clone', '--', originUrl, path] }
-    }
     case 'status':
       return { bin: 'git', argv: ['status', '--porcelain=v1', '-b'] }
     case 'statusProbe':
@@ -179,55 +172,6 @@ export function repoOpCommand(op: RepoOp, args: Record<string, string> = {}): Re
       if (bad) return { error: bad }
       return { bin: 'git', argv: ['rev-parse', '--verify', `${ref}^{commit}`] }
     }
-    /**
-     * Bundle `ref`, minus everything the target already proved it holds
-     * (POD-1405 / POD-1424).
-     *
-     * `out` is NOT caller-supplied: the exec layer derives it from an opaque transfer
-     * token inside the daemon's own stage directory, exactly as the chunk-read side
-     * already confines what it will read. A caller able to name the output path could
-     * write a file anywhere the daemon can write.
-     *
-     * EVERY REV SLOT IS GUARDED. `git bundle create` has no `--` protecting its rev
-     * slots, so an unguarded '--all' parses as an OPTION and bundles the entire
-     * repository — the whole history, to another machine, from one crafted ref.
-     *
-     * Bases ride as `^<sha>`. They are the INTERSECTION the source can actually bundle
-     * from, computed by the caller: an unknown `^sha` aborts the whole bundle, so
-     * narrowing to what both sides hold is a correctness requirement, not an
-     * optimisation.
-     */
-    case 'bundleCreate': {
-      const { out, ref, bases } = args
-      if (!out || !ref) return { error: 'missing args' }
-      if (!isAbsolute(out)) return { error: 'bundle path must be absolute' }
-      const baseList = (bases ?? '').split(',').filter(Boolean)
-      const bad =
-        assertSafeRef(ref, 'ref') ??
-        baseList.map((sha) => assertSafeRef(sha, 'base')).find((e): e is string => e !== null)
-      if (bad) return { error: bad }
-      return {
-        bin: 'git',
-        argv: ['bundle', 'create', out, ref, ...baseList.map((sha) => `^${sha}`)],
-      }
-    }
-    /**
-     * Fetch a bundle that arrived in this daemon's stage into the repository, landing
-     * `ref` at the bundled tip (POD-1405 / POD-1424).
-     *
-     * The bundle is a positional after `--`, and `ref` is guarded for the same reason as
-     * above. This deliberately does NOT create or move a branch: it makes the OBJECTS
-     * reachable so a later `worktree add` can resolve its start point. What branch points
-     * where is the caller's business, not the transport's.
-     */
-    case 'bundleFetch': {
-      const { bundle, ref } = args
-      if (!bundle || !ref) return { error: 'missing args' }
-      if (!isAbsolute(bundle)) return { error: 'bundle path must be absolute' }
-      const bad = assertSafeRef(ref, 'ref')
-      if (bad) return { error: bad }
-      return { bin: 'git', argv: ['fetch', '--', bundle, ref] }
-    }
     case 'worktreeList':
       return { bin: 'git', argv: ['worktree', 'list', '--porcelain', '-z'] }
     case 'revListUnreachableCount': {
@@ -239,46 +183,6 @@ export function repoOpCommand(op: RepoOp, args: Record<string, string> = {}): Re
         bin: 'git',
         argv: ['rev-list', '--count', head, '--not', '--glob=refs/*'],
       }
-    }
-    case 'worktreeAdd': {
-      // Options before `--`; path + optional startPoint ride after it as
-      // guaranteed positionals. The -b value is an option argument `--` cannot
-      // protect, so it is validated instead (git also rejects '-…' refnames).
-      const { path, branch, startPoint } = args
-      if (!path || !branch) return { error: 'missing args' }
-      const bad = assertSafeRef(branch, 'branch')
-      if (bad) return { error: bad }
-      return {
-        bin: 'git',
-        argv: ['worktree', 'add', '-b', branch, '--', path, ...(startPoint ? [startPoint] : [])],
-      }
-    }
-    case 'worktreeAddExisting': {
-      // Attach an EXISTING branch (no -b/-B). Path and branch
-      // ride after `--` so dash values never parse as options. Branch is also
-      // validated (defense in depth; git rejects '-…' refnames anyway).
-      const { path, branch } = args
-      if (!path || !branch) return { error: 'missing args' }
-      const bad = assertSafeRef(branch, 'branch')
-      if (bad) return { error: bad }
-      return {
-        bin: 'git',
-        argv: ['worktree', 'add', '--', path, branch],
-      }
-    }
-    case 'rebase': {
-      // `git rebase -- <upstream>` is supported: a '-D' upstream fails with
-      // "fatal: invalid upstream '-D'" instead of parsing as an option.
-      const { parentBranch } = args
-      if (!parentBranch) return { error: 'missing args' }
-      return { bin: 'git', argv: ['rebase', '--', parentBranch] }
-    }
-    case 'mergeFfOnly': {
-      // `git merge --ff-only -- <branch>`: a dash value becomes
-      // "merge: -D - not something we can merge", never an option.
-      const { branch } = args
-      if (!branch) return { error: 'missing args' }
-      return { bin: 'git', argv: ['merge', '--ff-only', '--', branch] }
     }
     case 'worktreeRemove': {
       // Default: no --force — git refuses a dirty/locked worktree and we surface
@@ -317,60 +221,6 @@ export function repoOpCommand(op: RepoOp, args: Record<string, string> = {}): Re
       const { branch } = args
       if (!branch) return { error: 'missing args' }
       return { bin: 'git', argv: ['log', '-g', '--format=%H', `refs/heads/${branch}`, '--'] }
-    }
-    case 'worktreeAddReset': {
-      // -B (vs worktreeAdd's -b): resets the branch to startPoint if it already
-      // exists — integrate (issue #70) REBUILDS its integration branch every run.
-      // Same `--` layout as worktreeAdd; the -B value is validated.
-      const { path, branch, startPoint } = args
-      if (!path || !branch || !startPoint) return { error: 'missing args' }
-      const bad = assertSafeRef(branch, 'branch')
-      if (bad) return { error: bad }
-      return { bin: 'git', argv: ['worktree', 'add', '-B', branch, '--', path, startPoint] }
-    }
-    case 'checkoutReset': {
-      // git checkout -B <branch> <startPoint>: create-or-reset and switch to it.
-      // checkout's `--` starts a PATHSPEC (and breaks the start-point slot), so
-      // both values are validated instead.
-      const { branch, startPoint } = args
-      if (!branch || !startPoint) return { error: 'missing args' }
-      const bad = assertSafeRef(branch, 'branch') ?? assertSafeRef(startPoint, 'startPoint')
-      if (bad) return { error: bad }
-      return { bin: 'git', argv: ['checkout', '-B', branch, startPoint] }
-    }
-    case 'checkout': {
-      // `git checkout -- <x>` means pathspec, not branch — validate instead.
-      const { branch } = args
-      if (!branch) return { error: 'missing args' }
-      const bad = assertSafeRef(branch, 'branch')
-      if (bad) return { error: bad }
-      return { bin: 'git', argv: ['checkout', branch] }
-    }
-    case 'rebaseAbort':
-      return { bin: 'git', argv: ['rebase', '--abort'] }
-    case 'branchDeleteForce': {
-      // -D, but ONLY inside the integrate temp-ref namespace: integrate rebases a
-      // throwaway copy of each child branch and must be able to drop it even when
-      // unmerged (conflict abort). Real branches keep the non-forcing branchDelete.
-      // The startsWith guard already excludes leading dashes; `--` is belt+braces.
-      const { branch } = args
-      if (!branch) return { error: 'missing args' }
-      if (!branch.startsWith('integrate-tmp/')) {
-        return { error: 'branchDeleteForce is restricted to integrate-tmp/* refs' }
-      }
-      return { bin: 'git', argv: ['branch', '-D', '--', branch] }
-    }
-    case 'prCreate': {
-      // gh flag-value slots (--base/--head): `--` gives no protection here, so
-      // both refs are validated.
-      const { branch, parentBranch } = args
-      if (!branch || !parentBranch) return { error: 'missing args' }
-      const bad = assertSafeRef(branch, 'branch') ?? assertSafeRef(parentBranch, 'parentBranch')
-      if (bad) return { error: bad }
-      return {
-        bin: 'gh',
-        argv: ['pr', 'create', '--base', parentBranch, '--head', branch, '--fill'],
-      }
     }
   }
 }

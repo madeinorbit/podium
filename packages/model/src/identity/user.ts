@@ -82,7 +82,7 @@ export const LoginEmail = z.string().trim().toLowerCase().email().max(254)
 
 /**
  * The instance-level account roles. `admin` and `member` are ADR 9 D1.4's
- * minimum and are the whole set today.
+ * minimum; `support` (POD-8549) is a Podium staff account under a support grant.
  *
  * A `const` array so the zod enum, the type and every totality check derive from
  * ONE list — the same structural discipline `VISIBILITY_CLASSES` and
@@ -91,7 +91,7 @@ export const LoginEmail = z.string().trim().toLowerCase().email().max(254)
  * which is the point: a role that silently inherits `member`'s answers would be
  * a role nobody decided the meaning of.
  */
-export const USER_ROLES = ['admin', 'member'] as const
+export const USER_ROLES = ['admin', 'member', 'support'] as const
 
 export const UserRole = z.enum(USER_ROLES)
 export type UserRole = (typeof USER_ROLES)[number]
@@ -131,9 +131,22 @@ export function isAdminGrade(role: UserRole): boolean {
       return true
     case 'member':
       return false
+    // A Podium staff account let in by a time-limited support grant (POD-8549): it reads
+    // what a member reads, credentials and secrets excepted, and changes nothing.
+    case 'support':
+      return false
     default:
       return assertUnreachable(role)
   }
+}
+
+/**
+ * Is this the SUPPORT role (POD-8549)? A membership of a Podium staff account under a
+ * time-limited, audited grant. It may only read, and every entry point refuses it unless
+ * its support rule says so (`apps/server/src/support-access.ts`).
+ */
+export function isSupportRole(role: UserRole): boolean {
+  return role === 'support'
 }
 
 // ---------------------------------------------------------------------------

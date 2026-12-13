@@ -13,6 +13,7 @@ import {
   STRUCTURE_ISSUE_COMMANDS,
 } from '@podium/commands'
 import { afterEach, describe, expect, it } from 'vitest'
+import { API_SYNC_REGISTRATIONS } from '../../api-services'
 import { disposeOracles, makeOracle } from '../sessions/oracle-support'
 import { FAMILY_COMMAND_NAMES } from './family-commands'
 
@@ -30,17 +31,21 @@ describe('the outbox commands on sync.submit', () => {
     // The generic create, edit and remove (POD-6391) sit beside the queued
     // commands they replace, one family at a time (POD-6355); the families'
     // own writes follow them onto the entry point (POD-6359).
-    expect(o.reg.modules.syncWrite.registry.names().sort()).toEqual(
+    expect(o.reg.services.syncWrite.registry.names().sort()).toEqual(
       [
-        ...OUTBOX_COMMAND_NAMES,
-        ...Object.keys(RECORD_CONTRACTS),
-        ...EFFECT_COMMAND_NAMES,
-        ...FAMILY_COMMAND_NAMES,
-        // The issue structure writes (POD-6413), on the issue family's registration.
-        ...STRUCTURE_ISSUE_COMMANDS.map((proc) => `issues.${proc}`),
-        ...SESSION_ISSUE_COMMANDS.map((proc) => `issues.${proc}`),
-        // An issue's agent mail (POD-6525).
-        ...MAIL_ISSUE_COMMANDS.map((proc) => `issues.${proc}`),
+        ...new Set([
+          // What every process serves, on the api services' registry (POD-8186).
+          ...API_SYNC_REGISTRATIONS,
+          ...OUTBOX_COMMAND_NAMES,
+          ...Object.keys(RECORD_CONTRACTS),
+          ...EFFECT_COMMAND_NAMES,
+          ...FAMILY_COMMAND_NAMES,
+          // The issue structure writes (POD-6413), on the issue family's registration.
+          ...STRUCTURE_ISSUE_COMMANDS.map((proc) => `issues.${proc}`),
+          ...SESSION_ISSUE_COMMANDS.map((proc) => `issues.${proc}`),
+          // An issue's agent mail (POD-6525).
+          ...MAIL_ISSUE_COMMANDS.map((proc) => `issues.${proc}`),
+        ]),
       ].sort(),
     )
   })
@@ -49,7 +54,7 @@ describe('the outbox commands on sync.submit', () => {
     const o = await makeOracle()
 
     for (const name of OUTBOX_COMMAND_NAMES) {
-      expect(o.reg.modules.syncWrite.registry.lookup(name)?.version, name).toBe(1)
+      expect(o.reg.services.syncWrite.registry.lookup(name)?.version, name).toBe(1)
     }
   })
 })

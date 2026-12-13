@@ -41,10 +41,10 @@
     "typecheck": "bun ../../scripts/typecheck-project.ts"
   },
   "dependencies": {
-    "@better-auth/core": "1.7.4",
-    "@better-auth/drizzle-adapter": "1.7.4",
+    "@better-auth/core": "1.7.7",
+    "@better-auth/drizzle-adapter": "1.7.7",
     "@podium/model": "workspace:*",
-    "better-auth": "1.7.4",
+    "better-auth": "1.7.7",
     "drizzle-orm": "1.0.0-rc.4"
   },
   "devDependencies": {

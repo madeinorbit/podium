@@ -23,7 +23,6 @@ export interface UseChatLayoutOptions {
   sessionId: SessionId
   active: boolean
   compact: boolean
-  initialTurnRunning: boolean
   initialPendingText: string | undefined
   onInitialPendingSettled?: () => void
   deferInitialTranscript: boolean
@@ -67,11 +66,7 @@ export function useChatLayout(opts: UseChatLayoutOptions): ChatSurface {
   const answerSession = useAnswerSession()
   // Thread routing belongs to the conversation's existing identity. An inline
   // parent prop with the same thread must not replace this mounted reader.
-  const view = useMemo(
-    () =>
-      new ChatViewModel(conversation, compact),
-    [conversation, compact],
-  )
+  const view = useMemo(() => new ChatViewModel(conversation, compact), [conversation, compact])
   useEffect(() => {
     view.open()
     return () => view.close()
@@ -204,7 +199,7 @@ export function useChatLayout(opts: UseChatLayoutOptions): ChatSurface {
   const answerAsk = useCallback(
     async (answer: import('./AskUserQuestionCard').AskUserQuestionAnswer) => {
       if ('reply' in answer) {
-        if (view.headless || !view.composer.sendable || !view.composer.deliverable)
+        if (!view.composer.sendable || !view.composer.deliverable)
           throw new Error('The question changed; wait for the current question.')
         scroll.pinToBottom()
         await conversation.replyToAsyncQuestion(answer.reply)

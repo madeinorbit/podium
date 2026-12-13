@@ -47,7 +47,7 @@ import type { PgDriverOptions } from '../store/executor/pg-driver'
 import { createPgStoreDriver } from '../store/executor/pg-driver'
 import { pgQueryLayer } from '../store/executor/pg-drizzle'
 import { probeStatements } from '../store/executor/statement-probe'
-import { type GlobalQueries, legacyWorkspaceQueries } from '../store/executor/sync-drizzle'
+import { type GlobalQueries, workspaceQueries } from '../store/executor/sync-drizzle'
 import { SessionsRepository } from '../store/sessions'
 import type { SessionRow } from '../store/types'
 import { UserLayoutRepository } from '../store/user-layout'
@@ -55,6 +55,7 @@ import { drainedRepository } from '../test-support/drained-repository'
 import { openMigratedTestDatabase } from '../test-support/migrated-database'
 import { PG_SLICE_TABLES, type SliceStore } from '../test-support/pg-slice-tables'
 import { clonePgTestDatabase, testStoreEngine } from '../test-support/pg-test-database'
+import { seedSessionRow } from '../test-support/session-row-seed'
 import { stageASeam } from '../test-support/stage-a-seam'
 import {
   expectConstantStatements,
@@ -164,7 +165,7 @@ async function openWorld(): Promise<World> {
       mintedAt: 0,
     })
   })
-  const queries = legacyWorkspaceQueries(base, SELF_HOSTED_WORKSPACE_ID)
+  const queries = workspaceQueries(base, SELF_HOSTED_WORKSPACE_ID)
   const slice: SliceStore = { engine: ENGINE, queries, probeTarget, close }
   return {
     ...slice,
@@ -199,15 +200,13 @@ function session(id: string): SessionRow {
     archived: false,
     workState: null,
     machineId: asMachineId('machine-1'),
-    lastOutputAt: null,
-    lastInputAt: null,
     lastResumedAt: null,
   } as SessionRow
 }
 
 /** Alice's sessions `ids`, and one change per session in the feed. */
 async function seed(w: World, ids: readonly string[]): Promise<void> {
-  for (const id of ids) await w.sessions.upsertSession(fixtureWriteScope(), session(id))
+  for (const id of ids) await seedSessionRow(w, fixtureWriteScope(), session(id))
   await w.sync.appendChanges(
     ids.map((id) => ({ entity: 'session', entityId: id, op: 'upsert', payload: '{}' })),
     1,
@@ -380,7 +379,7 @@ describe(`the producer's read session [${ENGINE}]`, () => {
     const reader = await openWorkerReadSession(w.location)
     try {
       await expect(
-        reader.executor.queries.rootDb.run(
+        reader.executor.queries.db.drizzle.run(
           sql`DELETE FROM sync_feed WHERE workspace_id = ${SELF_HOSTED_WORKSPACE_ID}`,
         ),
       ).rejects.toThrow()
@@ -650,7 +649,7 @@ describe(`the collapsed delta [${ENGINE}]`, () => {
 
   /** Sessions `ids`, each changed `times` times after `from`; the first change of `s0` is Ada's command. */
   async function churn(ids: readonly string[], times: number) {
-    for (const id of ids) await w.sessions.upsertSession(fixtureWriteScope(), session(id))
+    for (const id of ids) await seedSessionRow(w, fixtureWriteScope(), session(id))
     await w.sync.appendChanges(
       [{ entity: 'session', entityId: 'before', op: 'upsert', payload: '{}' }],
       1,
@@ -730,7 +729,7 @@ describe(`the collapsed delta's statements [${ENGINE}]`, () => {
     sizes: [2, 60],
     async setup(size) {
       const world = await openWorld()
-      for (const id of RECORDS) await world.sessions.upsertSession(fixtureWriteScope(), session(id))
+      for (const id of RECORDS) await seedSessionRow(world, fixtureWriteScope(), session(id))
       await world.sync.appendChanges(
         [{ entity: 'session', entityId: 'before', op: 'upsert', payload: '{}' }],
         1,
@@ -779,7 +778,7 @@ describe.runIf(process.env.PODIUM_COLLAPSE_BENCH === '1')(`collapse bench [${ENG
     const w = await openWorld()
     try {
       const ids = Array.from({ length: RECORDS }, (_, i) => `s${i}`)
-      for (const id of ids) await w.sessions.upsertSession(fixtureWriteScope(), session(id))
+      for (const id of ids) await seedSessionRow(w, fixtureWriteScope(), session(id))
       await w.sync.appendChanges(
         [{ entity: 'session', entityId: 'before', op: 'upsert', payload: '{}' }],
         1,
@@ -797,8 +796,8 @@ describe.runIf(process.env.PODIUM_COLLAPSE_BENCH === '1')(`collapse bench [${ENG
       const index = process.env.PODIUM_COLLAPSE_BENCH_NO_INDEX === '1' ? 'none' : 'changes_names'
       await w.queries.createOrJoinTransaction(async () => {
         // The arm without the covering index (POD-7980's 20,000 figure): drop it.
-        if (index === 'none') await w.queries.rootDb.run(sql.raw('DROP INDEX changes_names'))
-        await w.queries.rootDb.run(sql.raw('ANALYZE'))
+        if (index === 'none') await w.queries.db.drizzle.run(sql.raw('DROP INDEX changes_names'))
+        await w.queries.db.drizzle.run(sql.raw('ANALYZE'))
       })
       const measure = async (label: string, extra: Partial<SyncJob>) => {
         const started = performance.now()

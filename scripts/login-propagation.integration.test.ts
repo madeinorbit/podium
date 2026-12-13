@@ -6,6 +6,7 @@ import { join } from 'node:path'
 import { asMachineId, firstAdminMemberId, type MachineId } from '@podium/model'
 import { afterEach, describe, expect, it } from 'vitest'
 import { type DaemonHandle, startDaemon } from '../apps/daemon/src/daemon'
+import { LOGIN_COPY, loginCopyKey } from '../apps/server/src/modules/machines/login-copy-refs'
 import { type ServerHandle, startServer } from '../apps/server/src/server'
 
 const DONOR_ID = asMachineId('00000000-0000-4000-8000-000000001708')
@@ -158,9 +159,12 @@ describe('real daemon-to-daemon login propagation', () => {
       process.env.PATH = join(donorHome, '.local', 'bin') + ':' + process.env.PATH
 
       server = await startServer({
+        apiAndMachineInOneProcessForTests: true,
         skipSyncWorkerForTests: true,
         host: '127.0.0.1',
         port: 0,
+        // The copy is a background job (POD-8027): run the worker's jobs in this process.
+        backgroundWorker: 'inline',
       })
       const serverUrl = 'ws://127.0.0.1:' + server.port
       const store = server.registry.sessionStore
@@ -204,8 +208,8 @@ describe('real daemon-to-daemon login propagation', () => {
       await waitUntil('both daemon inventories', async () => {
         return (
           daemons.every((daemon) => daemon.connected) &&
-          server?.registry.modules.machines.hasDaemon(DONOR_ID) === true &&
-          server?.registry.modules.machines.hasDaemon(TARGET_ID) === true &&
+          server?.registry.live.machines.linkedHere(DONOR_ID) === true &&
+          server?.registry.live.machines.linkedHere(TARGET_ID) === true &&
           (await claudeLoginState(server, DONOR_ID)) === 'in' &&
           (await claudeLoginState(server, TARGET_ID)) === 'out'
         )
@@ -214,7 +218,7 @@ describe('real daemon-to-daemon login propagation', () => {
           [DONOR_ID, TARGET_ID].map(async (id, i) => ({
             id,
             connected: daemons[i]?.connected,
-            attached: server?.registry.modules.machines.hasDaemon(id),
+            attached: server?.registry.live.machines.linkedHere(id),
             agents: (await server?.registry.sessionStore.machines.getMachine(id))?.inventory
               ?.agents,
           })),
@@ -231,9 +235,17 @@ describe('real daemon-to-daemon login propagation', () => {
         agentKind: 'claude-code' as const,
         principalUserId: ownerUserId,
       }
-      await expect(
-        server.registry.modules.loginPropagation.propagate(trigger),
-      ).resolves.toMatchObject({
+      const copyRow = async () =>
+        await store.database.jobs.get(
+          store.workspaceId,
+          LOGIN_COPY.kind,
+          loginCopyKey({
+            targetMachineId: TARGET_ID,
+            harness: 'claude-code',
+            fingerprint: fingerprint ?? '',
+          }),
+        )
+      await expect(server.registry.live.loginPropagation.schedule(trigger)).resolves.toMatchObject({
         status: 'skipped',
         reason: 'no login is ticked for use on all your machines',
       })
@@ -246,15 +258,19 @@ describe('real daemon-to-daemon login propagation', () => {
       )
 
       await expect(
-        server.registry.modules.loginPropagation.propagate({
+        server.registry.live.loginPropagation.schedule({
           targetMachineId: TARGET_ID,
           agentKind: 'claude-code',
           principalUserId: ownerUserId,
         }),
       ).resolves.toMatchObject({
-        status: 'propagated',
+        status: 'scheduled',
         donorMachineId: DONOR_ID,
       })
+      await waitUntil('the copy job ends', async () => (await copyRow()) === undefined)
+      expect(await store.nativeLogins.transfersFor(ownerUserId)).toEqual([
+        expect.objectContaining({ machineId: TARGET_ID, outcome: 'installed' }),
+      ])
 
       const targetCredentialPath = join(targetHome, '.claude', '.credentials.json')
       expect(existsSync(targetCredentialPath)).toBe(true)
@@ -275,7 +291,7 @@ describe('real daemon-to-daemon login propagation', () => {
       writeFileSync(targetCredentialPath, localCredential)
 
       await expect(
-        server.registry.modules.loginPropagation.propagate({
+        server.registry.live.loginPropagation.schedule({
           targetMachineId: TARGET_ID,
           agentKind: 'claude-code',
           principalUserId: ownerUserId,
@@ -285,10 +301,11 @@ describe('real daemon-to-daemon login propagation', () => {
           // refuse to replace the newer native file that appeared meanwhile.
           refresh: true,
         }),
-      ).resolves.toMatchObject({
-        status: 'preserved',
-        reason: 'the target holds a different login, which was kept',
-      })
+      ).resolves.toMatchObject({ status: 'scheduled' })
+      await waitUntil('the refresh copy job ends', async () => (await copyRow()) === undefined)
+      expect(await store.nativeLogins.transfersFor(ownerUserId)).toEqual([
+        expect.objectContaining({ machineId: TARGET_ID, outcome: 'preserved' }),
+      ])
       expect(readFileSync(targetCredentialPath, 'utf8')).toBe(localCredential)
     } finally {
       for (const daemon of daemons.reverse()) await daemon.close()

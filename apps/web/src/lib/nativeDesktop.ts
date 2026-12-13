@@ -40,6 +40,9 @@ export interface NativeDesktopBridge {
   nativeDecorations?: boolean
   /** Shell package version. Older shells omit it. */
   currentVersion?: string
+  /** Build-stamped by the native shell, independent of server capabilities. */
+  staging?: boolean
+  hostedOrigins?: Readonly<{ api: string; app: string; signIn: string }>
   /** Versioned contract for methods and payloads on this injected bridge. */
   bridgeVersion?: number
   launchMode?: NativeDesktopLaunchMode

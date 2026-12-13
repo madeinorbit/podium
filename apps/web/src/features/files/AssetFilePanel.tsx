@@ -1,7 +1,7 @@
 import { useHttpOrigin } from '@podium/client-core/react'
 import type { FileScope } from '@podium/client-core/values'
 import { machinePathBasename } from '@podium/model'
-import { Maximize2, Minus, Plus, X } from 'lucide-react'
+import { FileText, Maximize2, Minus, Plus, X } from 'lucide-react'
 import { type JSX, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { DownloadFileButton } from './DownloadFileButton'
@@ -59,8 +59,12 @@ export function AssetFilePanel({
           >
             {path}
           </span>
-          <OpenInBrowserButton scope={scope} path={path} dirty={false} />
-          <DownloadFileButton scope={scope} path={path} dirty={false} />
+          {kind !== 'pdf' && (
+            <>
+              <OpenInBrowserButton scope={scope} path={path} dirty={false} />
+              <DownloadFileButton scope={scope} path={path} dirty={false} />
+            </>
+          )}
           <Button
             type="button"
             variant="ghost"
@@ -165,11 +169,14 @@ export function AssetFilePanel({
           />
         </div>
       ) : kind === 'pdf' ? (
-        <iframe
-          src={url}
-          title={`PDF preview: ${machinePathBasename(path)}`}
-          className="min-h-0 flex-1 border-0"
-        />
+        <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-3 overflow-auto p-4 text-center">
+          <FileText size={28} className="text-muted-foreground" aria-hidden="true" />
+          <p className="max-w-full truncate text-sm font-medium">{machinePathBasename(path)}</p>
+          <div className="flex flex-wrap justify-center gap-2">
+            <OpenInBrowserButton scope={scope} path={path} dirty={false} showLabel />
+            <DownloadFileButton scope={scope} path={path} dirty={false} showLabel />
+          </div>
+        </div>
       ) : kind === 'video' ? (
         <div className="flex min-h-0 flex-1 items-center justify-center overflow-auto bg-black/90 p-4">
           {/* biome-ignore lint/a11y/useMediaCaption: Repository media has no guaranteed caption sidecar. */}

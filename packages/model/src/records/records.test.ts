@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { z } from 'zod'
 import {
   assertWhere,
   COLLECTIONS,
@@ -197,7 +198,7 @@ describe('the shared corpus, answered in JavaScript', () => {
   })
 
   it('reads an absent value as unset, and a time at the cutoff as not newer', () => {
-    expect(answer('session', { headless: { not: true } }, {})).toContain('s10')
+    expect(answer('session', { concertmaster: { not: true } }, {})).toContain('s10')
     expect(answer('issueProjection', { updatedAt: { newerThan: { days: 7 } } })).not.toContain('i7')
   })
 })
@@ -215,5 +216,28 @@ describe('defineRecord', () => {
         why: 'test',
       }),
     ).toThrow(/does not carry/)
+  })
+
+  it('refuses a saved live reading whose saved schema is not flat (POD-8050)', () => {
+    const saved = (schema: z.AnyZodObject) => () =>
+      defineRecord({
+        kind: 'x',
+        replicaKind: 'xs',
+        schema: session.schema,
+        key: 'sessionId',
+        group: 'always',
+        why: 'test',
+        liveReadings: {
+          'x.reading': { schema, saved: { table: 'x_reading' }, source: { report: 'xReport' } },
+        },
+      })
+    expect(saved(z.object({ at: z.string().nullable(), busy: z.boolean() }))).not.toThrow()
+    expect(saved(z.object({ nested: z.object({ busy: z.boolean() }) }))).toThrow(
+      /saved field nested is ZodObject/,
+    )
+    expect(saved(z.object({ list: z.array(z.string()) }))).toThrow(/saved field list is ZodArray/)
+    expect(saved(z.object({ maybe: z.string().optional() }))).toThrow(
+      /saved field maybe is ZodOptional/,
+    )
   })
 })

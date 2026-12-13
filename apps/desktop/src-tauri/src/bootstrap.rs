@@ -147,10 +147,28 @@ pub fn build_update_channel() -> UpdateChannel {
     }
 }
 
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HostedOrigins {
+    pub api: String,
+    pub app: String,
+    pub sign_in: String,
+}
+
+pub static HOSTED_ORIGINS: std::sync::LazyLock<HostedOrigins> = std::sync::LazyLock::new(|| {
+    serde_json::from_str(env!("PODIUM_HOSTED_ORIGINS")).expect("build-time hosted origins")
+});
+
+pub fn hosted_server(server: &str) -> bool {
+    validated_webview_http_url(server)
+        .is_ok_and(|url| url.origin().ascii_serialization() == HOSTED_ORIGINS.api)
+}
+
 /// The desktop-relevant slice of ~/.podium/config.json. Other fields are ignored.
 #[derive(Debug, Default, Clone, PartialEq)]
 pub struct DesktopConfig {
     pub mode: Option<String>,
+    pub start_cloud_sign_in: bool,
     pub server_url: Option<String>,
     /// WHERE THE UI FOR `server_url` LIVES, when it is not that server (PDM-34).
     ///
@@ -199,33 +217,9 @@ impl ServerIdentity {
     }
 }
 
-/// What the shell should do at launch, derived purely from the config.
-#[derive(Debug, Clone, PartialEq)]
-pub enum LaunchAction {
-    /// Default: bind the stable local port, spawn the local `podium` (server+daemon), load the
-    /// UI from that server (baked dist only if the sidecar is unreachable).
-    LocalAllInOne,
-    /// `mode=server` (hub-only box): bind the stable local port, spawn `podium server` — the
-    /// SERVER role only, no local daemon/agents — and load the UI from that port (#176).
-    /// The explicit `server` subcommand (rather than a bare `podium` reading config.mode) also
-    /// bypasses the CLI's persistence-managed path, so a systemd/detached-configured hub still
-    /// gets a real in-process server child the desktop shell can supervise.
-    LocalServerOnly,
-    /// Spawn the local `podium` (which reads config → daemon mode → connects to `server_url`);
-    /// the window points at the remote (no local server to wait for).
-    LocalDaemon {
-        server_url: String,
-        /// The origin the WINDOW loads, when the server does not serve the UI itself
-        /// (PDM-34). `None` — every self-hosted install — keeps today's behaviour of
-        /// loading the server's own URL. Only the window target and the IPC capability
-        /// origin follow it; the daemon still dials `server_url`.
-        ui_url: Option<String>,
-    },
-    /// Run only the supervisor (no server, no daemon); the window points at the remote
-    /// server. A `client` config resolves here since POD-3431: every install runs the
-    /// supervisor, which is what takes its updates.
-    LocalSupervisor { server_url: String, ui_url: Option<String> },
-}
+#[path = "launch.rs"]
+mod launch;
+pub use launch::{resolve_launch, LaunchAction};
 
 /// What a desktop supervisor should do when its locally-hosted backend exits.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -302,6 +296,7 @@ pub fn read_config() -> DesktopConfig {
         Err(_) => return DesktopConfig::default(),
     };
     DesktopConfig {
+        start_cloud_sign_in: json["desktopCloudSignIn"] == true,
         mode: json
             .get("mode")
             .and_then(|v| v.as_str())
@@ -385,6 +380,47 @@ fn with_config_write_lock(
     })
 }
 
+// Before the channel seed creates config.json, a new installation has
+// no launch action. Closing the chooser must leave it in that state.
+pub fn needs_server_choice() -> bool {
+    !state_dir().join("config.json").exists()
+}
+
+pub fn choose_server(cloud: bool) -> Result<(), String> {
+    let path = state_dir().join("config.json");
+    with_config_write_lock(&path, || {
+        if path.try_exists().map_err(|e| e.to_string())? {
+            return Err("A server was already configured. Restart Podium.".into());
+        }
+        let profile = if cloud {
+            let origins = &*HOSTED_ORIGINS;
+            serde_json::json!({
+                "mode": "client",
+                "serverUrl": origins.api.replacen("https://", "wss://", 1),
+                "uiUrl": origins.app,
+                "desktopCloudSignIn": true,
+            })
+        } else {
+            // Let the existing local setup decide the deployment mode.
+            serde_json::json!({})
+        };
+        write_locked_config(&path, &profile)
+    })
+}
+
+/// Consume the request once across the restart, before the supervisor reads
+/// the profile. A failed or cancelled handoff remains retryable on the login page.
+pub fn take_cloud_sign_in(config: &DesktopConfig) -> Result<bool, String> {
+    if !config.start_cloud_sign_in {
+        return Ok(false);
+    }
+    update_config_json(|obj| {
+        obj.remove("desktopCloudSignIn");
+        Ok(())
+    })?;
+    Ok(config.server_url.as_deref().is_some_and(hosted_server))
+}
+
 fn update_config_json(
     edit: impl FnOnce(&mut serde_json::Map<String, serde_json::Value>) -> Result<(), String> + Send,
 ) -> Result<(), String> {
@@ -398,31 +434,35 @@ fn update_config_json(
             .as_object_mut()
             .ok_or_else(|| "config.json is not a JSON object".to_string())?;
         edit(obj)?;
-        let out = serde_json::to_string_pretty(&json).map_err(|e| e.to_string())?;
-        let tmp = path.with_extension("json.tmp");
-        use std::io::Write;
-        let mut file = std::fs::OpenOptions::new()
-            .write(true)
-            .create(true)
-            .truncate(true)
-            .open(&tmp)
-            .map_err(|e| format!("cannot write config: {e}"))?;
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            file.set_permissions(std::fs::Permissions::from_mode(0o600))
-                .map_err(|e| e.to_string())?;
-        }
-        file.write_all(format!("{out}\n").as_bytes())
-            .map_err(|e| e.to_string())?;
-        file.sync_all().map_err(|e| e.to_string())?;
-        std::fs::rename(&tmp, &path).map_err(|e| format!("cannot replace config.json: {e}"))?;
-        #[cfg(unix)]
-        std::fs::File::open(state_dir())
-            .and_then(|dir| dir.sync_all())
-            .map_err(|e| e.to_string())?;
-        Ok(())
+        write_locked_config(&path, &json)
     })
+}
+
+fn write_locked_config(path: &Path, json: &serde_json::Value) -> Result<(), String> {
+    let out = serde_json::to_string_pretty(json).map_err(|e| e.to_string())?;
+    let tmp = path.with_extension("json.tmp");
+    use std::io::Write;
+    let mut file = std::fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .open(&tmp)
+        .map_err(|e| format!("cannot write config: {e}"))?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        file.set_permissions(std::fs::Permissions::from_mode(0o600))
+            .map_err(|e| e.to_string())?;
+    }
+    file.write_all(format!("{out}\n").as_bytes())
+        .map_err(|e| e.to_string())?;
+    file.sync_all().map_err(|e| e.to_string())?;
+    std::fs::rename(&tmp, path).map_err(|e| format!("cannot replace config.json: {e}"))?;
+    #[cfg(unix)]
+    std::fs::File::open(state_dir())
+        .and_then(|dir| dir.sync_all())
+        .map_err(|e| e.to_string())?;
+    Ok(())
 }
 
 /// Remember the installation the window just authenticated to (POD-5921, `save_server_identity`).
@@ -1272,44 +1312,6 @@ pub fn initialize_update_channel(
     Ok(build)
 }
 
-/// PURE resolver: map (mode, serverUrl) → the launch action.
-///
-/// - `client` + serverUrl  → LocalSupervisor (zero-child parent, window → remote)
-/// - `daemon` + serverUrl  → LocalDaemon (spawn local podium daemon, window → remote)
-///
-/// `ui_url` rides along on the two remote actions rather than deciding any of them: under
-/// split hosting it changes only what the WINDOW loads, never what this box runs or what
-/// its daemon dials. A `uiUrl` with no `serverUrl` is therefore not a mode — it falls
-/// through to LocalAllInOne exactly as it does today.
-/// - `supervisor` + serverUrl → LocalSupervisor (spawn zero-child parent, window → remote)
-/// - `server` (with or without serverUrl) → LocalServerOnly (spawn `podium server`, no daemon,
-///   window → local port). Previously this fell through to LocalAllInOne, silently running a
-///   local daemon + agents on a hub-only box (#176).
-/// - everything else (all-in-one / unset / missing serverUrl) → LocalAllInOne
-pub fn resolve_launch(
-    mode: Option<&str>,
-    server_url: Option<&str>,
-    ui_url: Option<&str>,
-) -> LaunchAction {
-    let ui_url = ui_url.filter(|url| !url.is_empty()).map(str::to_string);
-    match (mode, server_url) {
-        (Some("client"), Some(url)) if !url.is_empty() => LaunchAction::LocalSupervisor {
-            server_url: url.to_string(),
-            ui_url,
-        },
-        (Some("daemon"), Some(url)) if !url.is_empty() => LaunchAction::LocalDaemon {
-            server_url: url.to_string(),
-            ui_url,
-        },
-        (Some("supervisor"), Some(url)) if !url.is_empty() => LaunchAction::LocalSupervisor {
-            server_url: url.to_string(),
-            ui_url,
-        },
-        (Some("server"), _) => LaunchAction::LocalServerOnly,
-        _ => LaunchAction::LocalAllInOne,
-    }
-}
-
 /// The mode the PAGE is told (`window.__PODIUM_DESKTOP__.launchMode`): what this device was
 /// set up as, `all-in-one | server | daemon | client` (POD-5973).
 ///
@@ -1751,17 +1753,16 @@ fn remote_ui_url(server_url: &str, ui_url: Option<&str>) -> Result<Url, String> 
     let server = validated_webview_http_url(server_url)?;
     let ui = ui_url.filter(|url| !url.is_empty())
         .and_then(|url| validated_webview_http_url(url).ok());
-    // The hosted app moved. Resolve the known alias BEFORE navigation and capability
-    // grants; a 301 cannot transfer Tauri's grant to the new origin. Self-hosted
-    // servers and explicit custom UI hosts retain their configured behavior.
-    if server.origin().ascii_serialization() == "https://api.podium.do" {
-        if ui.is_none() || ui.as_ref().is_some_and(|url| {
-            url.origin().ascii_serialization() == "https://app.podium.do"
-        }) {
-            let mut target = ui.unwrap_or(Url::parse("https://ade.podium.do").unwrap());
-            target.set_host(Some("ade.podium.do")).expect("static hostname");
-            return Ok(target);
+    // Keep workspace paths, but never let a server-advertised UI origin
+    // change the hosted window or its native capability grant.
+    if server.origin().ascii_serialization() == HOSTED_ORIGINS.api {
+        let mut target = Url::parse(&HOSTED_ORIGINS.app).expect("build-time app origin");
+        if let Some(ui) = ui {
+            target.set_path(ui.path());
+            target.set_query(ui.query());
+            target.set_fragment(ui.fragment());
         }
+        return Ok(target);
     }
     Ok(ui.unwrap_or(server))
 }
@@ -2538,12 +2539,44 @@ mod tests {
     }
 
     #[test]
+    fn cloud_first_run_skips_local_server_and_consumes_intent_once() {
+        with_state_dir("cloud-first-run", None, || {
+            assert!(needs_server_choice());
+            choose_server(true).unwrap();
+            assert!(!needs_server_choice());
+            assert!(choose_server(false).is_err());
+            let cfg = read_config();
+            assert!(matches!(
+                resolve_launch(cfg.mode.as_deref(), cfg.server_url.as_deref(), cfg.ui_url.as_deref()),
+                LaunchAction::LocalSupervisor { .. }
+            ));
+            assert!(take_cloud_sign_in(&cfg).unwrap());
+            assert!(!take_cloud_sign_in(&read_config()).unwrap());
+            assert_eq!(cfg.ui_url.as_deref(), Some(HOSTED_ORIGINS.app.as_str()));
+        });
+    }
+
+    #[test]
+    fn own_server_first_run_keeps_local_setup() {
+        with_state_dir("own-first-run", None, || {
+            choose_server(false).unwrap();
+            assert!(!needs_server_choice());
+            assert!(choose_server(true).is_err());
+            let cfg = read_config();
+            assert_eq!(resolve_launch(cfg.mode.as_deref(), cfg.server_url.as_deref(), cfg.ui_url.as_deref()),
+                LaunchAction::LocalAllInOne);
+            assert!(!take_cloud_sign_in(&cfg).unwrap());
+        });
+    }
+
+    #[test]
     fn hosted_navigation_and_capability_both_use_the_current_app_origin() {
-        for configured in [None, Some("https://app.podium.do/w/anna?tab=one#issue")] {
-            let (target, _) = remote_window_target("wss://api.podium.do", configured).unwrap();
+        let api = HOSTED_ORIGINS.api.replacen("https://", "wss://", 1);
+        for configured in [None, Some("https://unrelated.example/w/anna?tab=one#issue")] {
+            let (target, _) = remote_window_target(&api, configured).unwrap();
             let WebviewUrl::External(target) = target else { panic!("expected remote page") };
-            assert_eq!(target.origin().ascii_serialization(), "https://ade.podium.do");
-            assert_eq!(remote_window_origin_url("wss://api.podium.do", configured), target.as_str());
+            assert_eq!(target.origin().ascii_serialization(), HOSTED_ORIGINS.app);
+            assert_eq!(remote_window_origin_url(&api, configured), target.as_str());
             if configured.is_some() {
                 assert_eq!(target.path(), "/w/anna");
                 assert_eq!(target.query(), Some("tab=one"));

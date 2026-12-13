@@ -1,3 +1,4 @@
+import { askMachine } from '@podium/client-core/machine-queries'
 import {
   actorAgent,
   asAgentIdentityId,
@@ -6,9 +7,10 @@ import {
   type SessionId,
   subscriptionRowIdOf,
 } from '@podium/model'
+import { MACHINE_QUERY_KINDS } from '@podium/protocol'
 import { fixtureWriteScope } from '@podium/sync/testing'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import { writesIntoGitDir } from './modules/machines/rpc'
+import { writesIntoGitDir } from './modules/files/git-dir'
 import { fileApproval } from './test-support/approvals'
 import {
   MEMBERS,
@@ -37,7 +39,9 @@ const askedPaths = (machine: 'alice' | 'bob') =>
   f
     .daemonFrames(f.machines[machine])
     .flatMap((frame) =>
-      frame.type === 'fileAssetRequest' || frame.type === 'fileReadRequest' ? [frame.path] : [],
+      frame.type === 'machineQuery' && (frame.kind === 'file.asset' || frame.kind === 'file.read')
+        ? [(frame.request as { path: string }).path]
+        : [],
     )
 
 /** A task grant from Alice to Bob, the way sharing a task wrote one. It must open
@@ -72,7 +76,8 @@ describe('MU-08: session and worktree file bytes are the owner’s', () => {
       assetUrl({ sessionId: f.sessions.bob, path: 'own-session.txt' }),
     )
     expect(response.status).toBe(200)
-    expect(await response.text()).toBe('fixture bytes of own-session.txt')
+    // The session row's cwd resolves the path (POD-8194); the machine gets it absolute.
+    expect(await response.text()).toMatch(/^fixture bytes of .*own-session\.txt$/)
   })
 
   it('admin Alice gets a not-found for a file of Bob’s session, and his machine is never asked', async () => {
@@ -85,7 +90,7 @@ describe('MU-08: session and worktree file bytes are the owner’s', () => {
     )
     expect(missing.status).toBe(404)
     expect(await response.text()).toBe(await missing.text())
-    expect(askedPaths('bob')).not.toContain('admin-probe.txt')
+    expect(askedPaths('bob').some((path) => path.endsWith('admin-probe.txt'))).toBe(false)
   })
 
   it('control: Bob downloads a file of a checkout on his own machine', async () => {
@@ -104,25 +109,34 @@ describe('MU-08: session and worktree file bytes are the owner’s', () => {
   })
 
   it('control: Bob reads his own session’s file over tRPC', async () => {
-    const read = await (await trpc('bob')).files.read.query({
+    const read = await askMachine(await trpc('bob'), MACHINE_QUERY_KINDS.fileRead, f.machines.bob, {
       sessionId: f.sessions.bob,
       path: 'trpc-own.txt',
     })
-    expect(read).toMatchObject({ ok: true, content: 'fixture text of trpc-own.txt' })
+    expect(read).toMatchObject({
+      ok: true,
+      content: expect.stringMatching(/fixture text of .*trpc-own.txt$/),
+    })
   })
 
   it('admin Alice cannot read, list or search Bob’s session or machine files over tRPC', async () => {
     const alice = await trpc('alice')
     await expect(
-      alice.files.read.query({ sessionId: f.sessions.bob, path: 'trpc-probe.txt' }),
+      askMachine(alice, MACHINE_QUERY_KINDS.fileRead, f.machines.bob, {
+        sessionId: f.sessions.bob,
+        path: 'trpc-probe.txt',
+      }),
     ).rejects.toThrow(/NOT_FOUND|not found/i)
     await expect(
-      alice.files.read.query({ root: REPO_PATH, machineId: f.machines.bob, path: 'trpc-root.txt' }),
+      askMachine(alice, MACHINE_QUERY_KINDS.fileRead, f.machines.bob, {
+        root: REPO_PATH,
+        path: 'trpc-root.txt',
+      }),
     ).rejects.toThrow(/NOT_FOUND|not found/i)
     await expect(
-      alice.files.list.query({ root: REPO_PATH, machineId: f.machines.bob } as never),
+      askMachine(alice, MACHINE_QUERY_KINDS.fileList, f.machines.bob, { root: REPO_PATH }),
     ).rejects.toThrow(/NOT_FOUND|not found/i)
-    expect(askedPaths('bob')).not.toContain('trpc-probe.txt')
+    expect(askedPaths('bob').some((path) => path.endsWith('trpc-probe.txt'))).toBe(false)
   })
 })
 
@@ -156,7 +170,10 @@ describe('MU-08: transcripts are the owner’s, and a task grant opens none', ()
         (await trpc('bob')).sessions.read.query({ sessionId: f.sessions.alice }),
       ).rejects.toThrow(/NOT_FOUND/)
       await expect(
-        (await trpc('bob')).files.read.query({ sessionId: f.sessions.alice, path: 'grant.txt' }),
+        askMachine(await trpc('bob'), MACHINE_QUERY_KINDS.fileRead, f.machines.bob, {
+          sessionId: f.sessions.alice,
+          path: 'grant.txt',
+        }),
       ).rejects.toThrow(/NOT_FOUND|not found/i)
     })
   })
@@ -292,6 +309,11 @@ describe('MU-08: an approval is routed to who may decide it, and decided by them
       expect((await store().effects.get(bobs.id))?.decision).toBe('awaiting')
       expect(await decide('alice', bobs.id, 'approve')).toBe('applied')
       expect((await store().effects.get(bobs.id))?.decision).toBe('approve')
+      // The approver is stored, and the operation runs on her behalf (POD-8076).
+      expect((await store().effects.get(bobs.id))?.decidedBy).toBe(MEMBERS.alice.id)
+      expect((await store().machineCommands.get(`approval:${bobs.id}`))?.onBehalfOf).toBe(
+        MEMBERS.alice.id,
+      )
     } finally {
       aliceFeed.close()
     }
@@ -342,21 +364,22 @@ describe('POD-7505: a root-addressed save never goes into .git', () => {
     expect(writesIntoGitDir(root, path)).toBe(refused)
   })
 
-  it('the request never reaches the machine', async () => {
+  it('the save is refused at creation and no command reaches the machine', async () => {
     const before = f.daemonFrames(f.machines.alice).length
-    expect(
-      await registry().modules.rpc.writeFile({
+    const alice = (await f.as('alice')).trpc
+    await expect(
+      alice.files.write.mutate({
         machineId: f.machines.alice,
         root: REPO_PATH,
         path: `${REPO_PATH}/.git/config`,
         content: '[core]\n\tfsmonitor = touch /tmp/pwned\n',
       }),
-    ).toEqual({ ok: false, error: 'refusing to write inside .git' })
+    ).rejects.toThrow(/refusing to write inside \.git/)
     expect(
       f
         .daemonFrames(f.machines.alice)
         .slice(before)
-        .filter((frame) => frame.type === 'fileWriteRequest'),
+        .filter((frame) => frame.type === 'machineCommand' && frame.kind === 'file.write'),
     ).toEqual([])
   })
 })
@@ -365,7 +388,7 @@ describe('mail and inbox reads return only the caller’s own mail', () => {
   /** Bob's agent asks "the operator": that is Bob, and nobody else. */
   const bobsAgentAsksItsHuman = async (body: string) =>
     (
-      await registry().modules.messages.send(
+      await registry().services.messages.send(
         registry().issues.reports.store.serverWriter,
         {
           kind: 'agent',
@@ -412,12 +435,14 @@ describe('mail and inbox reads return only the caller’s own mail', () => {
 
 describe('usage and plan quota are read by the people who run on the machine', () => {
   it('the answering machine’s token usage goes to its user only, and the other is never asked', async () => {
-    const answering = await registry().modules.machines.defaultMachine()
+    const answering = await registry().live.machines.defaultMachine()
     const [user, other] = (
       answering === f.machines.alice ? ['alice', 'bob'] : ['bob', 'alice']
     ) as [MemberName, MemberName]
     const usageAsks = () =>
-      f.daemonFrames(answering).filter((frame) => frame.type === 'usageRequest').length
+      f
+        .daemonFrames(answering)
+        .filter((frame) => frame.type === 'machineQuery' && frame.kind === 'usage.read').length
     // Control: the machine's own user gets its buckets.
     expect(await (await trpc(user)).usage.summary.query()).toMatchObject({ hostname: answering })
     const before = usageAsks()
@@ -426,6 +451,10 @@ describe('usage and plan quota are read by the people who run on the machine', (
   })
 
   it('each member sees the plan quota of their own machine only', async () => {
+    // Each machine reports its plan quota (an empty sample is still its reading); the summary
+    // reads the saved readings of the caller's machines (35b3eaf4a2), never asking a machine.
+    await f.setQuota(f.machines.alice, [])
+    await f.setQuota(f.machines.bob, [])
     const machines = async (name: MemberName) =>
       ((await (await trpc(name)).quota.summary.query()) as Array<{ machineId: string }>).map(
         (row) => row.machineId,
@@ -524,7 +553,7 @@ describe('MU-16: an automation is its owner’s for read, edit, run and transfer
 
 describe('task artifacts belong to the shared task (D4)', () => {
   const upload = async (task: 'alice' | 'bob') =>
-    await registry().modules.issueArtifacts.upload({
+    await registry().services.issueArtifacts.upload({
       issueId: f.tasks[task],
       filename: `${task}-notes.txt`,
       dataBase64: Buffer.from(`${task}'s notes`).toString('base64'),
@@ -572,7 +601,7 @@ describe('admin Alice gets no reach over Bob’s mail or subscriptions', () => {
     body: string,
   ) =>
     (
-      await registry().modules.messages.send(
+      await registry().services.messages.send(
         registry().issues.reports.store.serverWriter,
         {
           kind: 'agent',

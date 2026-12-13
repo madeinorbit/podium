@@ -988,7 +988,6 @@ Plus re-measuring `boundary-allowlist.ts` (currently provisional).
 | `apps/server/src/modules/issues/*` | 7 | Registry, publish, service/{core,crud,reads,workflow}. **See F3 — do not take integration's registry wholesale.** Includes `wire-memo.test.ts` (modify/delete, integration keeps a path main deleted) |
 | `packages/model/*` | 6 | **The union of F2.** `package.json`, `index.ts`, `tsconfig.json`, `tsup.config.ts` are all add/add |
 | `packages/protocol/*` | 4 | Includes `commands.ts` **delete/modify** — integration absorbed it into the L1/L3 registry (POD-311); main added +62 lines of POD-793 concurrency contract. Port the `concurrency` field |
-| `apps/server/src/modules/messaging/*` | 4 | |
 | `packages/domain/src/index.ts` | 1 | **delete/modify.** Integration deleted the package; main added `issue-concurrency` + `git-identity` + `worktree` exports. Relocate, do not resurrect the package. (Main's version also has a duplicate `export * from './snooze'` — a real bug on main; do not carry it over.) |
 | relay / funnel / sessions / store / mobile | ~14 | |
 | `apps/server/src/relay.upstream-issues.test.ts`, `router.upstream-issues.test.ts` | 2 | **delete/modify** — deleted by integration, modified by main. Their fate follows the `upstream.ts` call above |

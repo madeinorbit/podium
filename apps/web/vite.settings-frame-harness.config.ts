@@ -22,7 +22,7 @@ export default defineConfig(async (env) => {
     resolve: {
       ...(real.resolve as Record<string, unknown>),
       alias: [
-        { find: '@podium/client-core/react', replacement: fixture('settings-frame-core.ts') },
+        { find: /^@podium\/client-core\/react$/, replacement: fixture('settings-frame-core.ts') },
         { find: /^.*\/store-worklist-pool$/, replacement: fixture('settings-frame-store.ts') },
         { find: /^.*\/stable-access$/, replacement: fixture('settings-frame-store.ts') },
         { find: /^.*\/use-feature$/, replacement: fixture('settings-frame-store.ts') },

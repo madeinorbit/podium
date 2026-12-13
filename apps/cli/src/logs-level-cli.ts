@@ -55,9 +55,10 @@
  * making on the side.
  */
 
-import { asMachineId, type MachineId } from '@podium/model'
+import { asMachineId, type MachineId, SELF_HOSTED_WORKSPACE_ID } from '@podium/model'
 import { localServerUrl, resolvePort } from '@podium/runtime/config'
-import { makeOperatorIssueClient } from './operator-client'
+import { clientLogFile, logFileKey } from '@podium/runtime/forwarded-log-files'
+import { makeOperatorIssueClient, workspaceExitCode } from './operator-client'
 
 export class LogsLevelCliError extends Error {}
 
@@ -75,8 +76,8 @@ export type RaiseLevel = (typeof LEVELS)[number]
  *  error out of a tRPC envelope. */
 const MAX_TTL_MS = 24 * 60 * 60 * 1000
 
-/** What the client applies when a raise names no duration
- *  (`DEFAULT_LEVEL_TTL_MS` in client-core). Only ever printed. */
+/** What the server saves when a raise names no duration
+ *  (`DEFAULT_CLIENT_LEVEL_TTL_MS` on the server). Only ever printed. */
 const CLIENT_DEFAULT_TTL_MS = 30 * 60 * 1000
 
 /** One connection the command reached, as `SetLevelResult` reports it. */
@@ -89,7 +90,10 @@ export interface RaisedClientWire {
 
 export interface SetLevelReply {
   level: string | null
-  clients: RaisedClientWire[]
+  /** The saved raise's deadline, Unix milliseconds (POD-8164). */
+  until: number
+  /** Absent when no process holding client sockets answered in time (POD-8164). */
+  clients?: RaisedClientWire[]
 }
 
 /** The one procedure this command calls. Structural, so the direct tRPC client
@@ -125,8 +129,9 @@ export function logsLevelHelpText(): string {
     '',
     'Turn up what a CONNECTED client records, so a problem on someone else’s',
     'machine can be reproduced and read without shipping them a new build. The',
-    'raised client forwards to this server, into logs/clients/<origin>.ndjson —',
-    'read it with `podium logs <origin>`.',
+    'raised client forwards to this server, into logs/clients/<workspace>/<origin>.ndjson',
+    '— read it with `podium logs <origin>` (add `--workspace <id>` on a host that serves',
+    'more than its own workspace).',
     '',
     'Verbs:',
     '  clients               List the connected clients. This is a RESET: it also',
@@ -287,18 +292,17 @@ export function formatDuration(ms: number): string {
 
 /**
  * PURE: the per-origin log file a reached client's records land in — the same
- * name `originKey` derives server-side (`modules/logs/service.ts`), so the
- * operator can go straight from "I raised this" to "here is its file" without a
- * `ls` in between.
+ * name `originKey` derives server-side (`modules/logs/service.ts`), through the
+ * same functions, so the operator can go straight from "I raised this" to "here
+ * is its file" without a `ls` in between. Kept per workspace (POD-8104): this
+ * host's own unless the operator names another.
  */
-export function originFileFor(client: RaisedClientWire): string {
+export function originFileFor(
+  client: RaisedClientWire,
+  workspaceId: string = SELF_HOSTED_WORKSPACE_ID,
+): string {
   const raw = client.machineId ? `${client.role ?? 'unknown'}-${client.machineId}` : client.role
-  const safe = (raw ?? '')
-    .toLowerCase()
-    .replace(/[^a-z0-9._-]+/g, '_')
-    .replace(/^[._-]+/, '')
-    .slice(0, 48)
-  return `logs/clients/${safe.length > 0 ? safe : 'unknown'}.ndjson`
+  return `logs/${clientLogFile(workspaceId, logFileKey(raw ?? ''))}`
 }
 
 function describe(client: RaisedClientWire): string {
@@ -325,22 +329,32 @@ export function renderSetLevelReply(
   opts: { ttlMs?: number },
 ): string {
   const { clients } = reply
+  const window = opts.ttlMs
+    ? formatDuration(opts.ttlMs)
+    : `${formatDuration(CLIENT_DEFAULT_TTL_MS)} (the default)`
+  if (clients === undefined) {
+    // The raise is saved: it reaches a matching client that connects before its deadline.
+    return [
+      'No server process holding client connections answered in time.',
+      kind === 'raise'
+        ? `The raise is saved for ${window}; a matching client gets it when it connects.`
+        : 'The reset is saved; clients that connect get their boot default.',
+    ].join('\n')
+  }
   if (kind === 'raise') {
     if (clients.length === 0) {
       return [
-        'No connected client matched. Nothing was raised.',
+        'No connected client matched. The raise is saved for ' +
+          `${window}; a matching client gets it when it connects.`,
         'Run `podium logs clients` to see what is connected right now.',
       ].join('\n')
     }
-    const window = opts.ttlMs
-      ? formatDuration(opts.ttlMs)
-      : `${formatDuration(CLIENT_DEFAULT_TTL_MS)} (the client default)`
     return [
       `Raised ${plural(clients.length, 'client')} to ${reply.level} for ${window}:`,
       ...clients.map(describe),
       '',
       'Reproduce the problem, then read:',
-      ...[...new Set(clients.map(originFileFor))].map((f) => `  ${f}`),
+      ...[...new Set(clients.map((client) => originFileFor(client)))].map((f) => `  ${f}`),
       'It turns itself back down when the window expires; `podium logs level reset` is sooner.',
     ].join('\n')
   }
@@ -383,7 +397,7 @@ export async function runLogsLevelCli(
   if (isHelp(argv)) return { text: logsLevelHelpText(), ok: true }
   const plan = parseLogsLevelArgs(argv)
   const reply = (await client.logs.setLevel.mutate(plan.input)) as SetLevelReply
-  const ok = plan.kind !== 'raise' || reply.clients.length > 0
+  const ok = plan.kind !== 'raise' || reply.clients === undefined || reply.clients.length > 0
   const command = plan.kind === 'clients' ? 'logs clients' : 'logs level'
   const window = plan.input.ttlMs !== undefined ? { ttlMs: plan.input.ttlMs } : {}
   return {
@@ -397,10 +411,10 @@ export async function runLogsLevelCli(
 /** The `podium logs clients` / `podium logs level` entry point. */
 export async function logsLevelCliMain(argv: string[]): Promise<void> {
   const json = argv.includes('--json')
-  const fail = (message: string): void => {
+  const fail = (message: string, exitCode = 1): void => {
     if (json) console.log(JSON.stringify({ command: `logs ${argv[0]}`, ok: false, error: message }))
     else console.error(`podium logs ${argv[0]}: ${message}`)
-    process.exitCode = 1
+    process.exitCode = exitCode
   }
   if (isHelp(argv)) {
     console.log(logsLevelHelpText())
@@ -415,6 +429,8 @@ export async function logsLevelCliMain(argv: string[]): Promise<void> {
     if (!result.ok) process.exitCode = 1
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error)
+    const code = workspaceExitCode(error)
+    if (code) return fail(message, code)
     fail(
       error instanceof LogsLevelCliError
         ? message

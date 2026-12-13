@@ -64,7 +64,7 @@ function reportsOver(store: SessionStore, log = ''): IssueReportsModule {
   const issues = new IssueStore({
     store,
     ...sessionReadPorts(() => []),
-    repoOp: async () => ({ ok: true, output: log }),
+    readRepo: async () => ({ ok: true, output: log }),
   } as unknown as IssueDeps)
   return new IssueReportsModule(issues)
 }
@@ -107,7 +107,7 @@ describe('issue listings over the database', () => {
       live(10, { deferUntil: '2000-01-01T00:00:00.000Z' }),
       live(11, { deferUntil: 'not a date' }),
       live(12, { stage: 'proposed' }),
-      live(13, { stage: 'shipping' }),
+      live(13, { stage: 'review' }),
       live(14, { priority: 0, title: 'Ünïcode lögin', updatedAt: '2026-09-30T00:00:00.000Z' }),
       live(15, { ownerUserId: BOB, parentId: 'iss_1' }),
       live(16, { ownerUserId: CAROL }),

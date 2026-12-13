@@ -57,7 +57,7 @@ export async function resolveReadableIdentifier(
   state: FamilyState,
   identifier: string,
 ): Promise<SessionIdentifierResolution> {
-  const match = await state.modules.readToolkit.resolveIdentifier(identifier)
+  const match = await state.services.readToolkit.resolveIdentifier(identifier)
   if (match.kind === 'absent') return match
   if (match.kind === 'session') {
     return (await state.privateAccess.ownsSession(match.sessionId)) ? match : { kind: 'absent' }
@@ -81,7 +81,7 @@ export const SESSION_QUERIES = {
     const denied = () =>
       contextReadFailure(input.read, 'refused', 'unauthorized', 'Context read is not authorized')
     if (!(await s.privateAccess.ownsSession(input.sessionId))) return denied()
-    const result = await s.modules.sessions.contextReads.read(input, options?.signal)
+    const result = await s.services.contextReads.read(input, options?.signal)
     return (await s.privateAccess.ownsSession(input.sessionId)) ? result : denied()
   }),
   /** ONE of the three surfaces that may build the full reader-scoped
@@ -92,14 +92,15 @@ export const SESSION_QUERIES = {
     z.object({}).passthrough().optional(),
     async (s) =>
       await filterAsync(
-        await s.modules.sessions.listSessions(s.caller.sessionState, 'rpc'),
+        await s.services.sessionRecords.list(s.caller.sessionState, 'rpc'),
         (session) => s.privateAccess.ownsSession(session.sessionId),
       ),
   ),
-  /** Fleet-wide 12-hour concurrency samples for the global shell status strip. */
+  /** Fleet-wide 12-hour concurrency samples for the global shell status strip: saved events,
+   *  in any process (POD-8408). */
   concurrencyHistory: q(
     z.object({}).passthrough().optional(),
-    async (s) => await s.modules.sessions.agentConcurrencyHistory(),
+    async (s) => await s.services.sessionHistory.concurrency(),
   ),
   /** Per-session phase-transition history (48h window) for the Flight Deck
    *  waterfall's on/off segments. Unreadable ids are silently omitted — the
@@ -108,22 +109,22 @@ export const SESSION_QUERIES = {
   activityHistory: q(
     z.object({ sessionIds: z.array(SessionIdField).max(200) }),
     async (s, input) =>
-      await s.modules.sessions.sessionActivityHistory(
+      await s.services.sessionHistory.phases(
         await filterAsync(input.sessionIds, (sessionId) => s.privateAccess.ownsSession(sessionId)),
       ),
   ),
-  /** Authorized chat window. Live sessions use driver history; parked sessions
-   * and predecessor chains use the archive boundary. Paging cursors are opaque. */
+  /** Authorized chat window: the session's machine answers the `transcript.read` query,
+   * the lake a predecessor chain or an offline machine (POD-8163). Paging cursors are opaque. */
   transcriptRead: q(
     z.object({
       sessionId: SessionIdField,
-      anchor: z.string().optional(),
+      anchor: z.string().max(4096).optional(),
       direction: z.enum(['before', 'after']),
       limit: z.number().int().positive().max(2000),
     }),
     async (s, input) => {
       await assertMayReadSession(s, input.sessionId)
-      return await s.modules.rpc.readTranscript(input, {
+      return await s.services.transcripts.read(input, {
         kind: 'user',
         id: asUserId(s.caller.userId),
       })
@@ -134,14 +135,14 @@ export const SESSION_QUERIES = {
    *  transcript text). The /trpc surface is operator-authority; agents reach the
    *  same procs via the daemon relay's scope-gated sessions arm. Every read is
    *  event-logged by the toolkit. */
-  status: q(z.object({ ref: z.string() }), async (s, input) => {
+  status: q(z.object({ ref: z.string().max(4096) }), async (s, input) => {
     // A ref may name a session or a task; either way the session it lands on
     // must be the caller's own, and someone else's answers like no session.
-    const found = await s.modules.readToolkit.resolveTarget(input.ref)
+    const found = await s.services.readToolkit.resolveTarget(input.ref)
     if (!found || !(await s.privateAccess.ownsSession(found.sessionId))) {
       throw new TRPCError({ code: 'NOT_FOUND', message: `no session found for ${input.ref}` })
     }
-    return await s.modules.readToolkit.status(
+    return await s.services.readToolkit.status(
       found.sessionId,
       s.caller.actorSessionId ?? 'operator',
     )
@@ -159,21 +160,21 @@ export const SESSION_QUERIES = {
     z.object({
       sessionId: SessionIdField,
       turns: z.coerce.number().int().positive().optional(),
-      cursor: z.string().optional(),
+      cursor: z.string().max(4096).optional(),
     }),
     async (s, input) => {
       await assertMayReadSession(s, input.sessionId)
-      return await s.modules.readToolkit.read(input, s.caller.actorSessionId ?? 'operator')
+      return await s.services.transcriptReads.read(input, s.caller.actorSessionId ?? 'operator')
     },
   ),
   /** Read toolkit tier 3 (#237): server-side recap
    *  since a watermark — repeated check-ins pay only for the delta (the watermark
    *  persists per (reader, target)). */
   recap: q(
-    z.object({ sessionId: SessionIdField, since: z.string().optional() }),
+    z.object({ sessionId: SessionIdField, since: z.string().max(4096).optional() }),
     async (s, input) => {
       await assertMayReadSession(s, input.sessionId)
-      return await s.modules.readToolkit.recap(input, s.caller.actorSessionId ?? 'operator')
+      return await s.services.transcriptReads.recap(input, s.caller.actorSessionId ?? 'operator')
     },
   ),
 } as const
@@ -183,5 +184,9 @@ const noInput = z.object({}).passthrough().optional()
 /** PER-USER STATE (POD-380): the CALLER's, not the instance's. Pins and tab
  *  orders are synced records since POD-6673 and have no request. */
 export const SNOOZE_QUERIES = {
-  list: q(noInput, async (s) => await s.modules.sessions.state.listSnoozes(s.caller.sessionState)),
+  // By row, in every process (POD-8157): the api services' `SessionUserState`.
+  list: q(
+    noInput,
+    async (s) => await s.services.sessionUserState.listSnoozes(s.caller.sessionState),
+  ),
 } as const

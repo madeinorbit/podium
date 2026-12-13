@@ -65,7 +65,7 @@
  *
  *  - **`mode: 'boolean'` on the 0/1 columns**, derived from the store's
  *    own read and write idioms (`r.x === 1`, `Boolean(r.x)`, `x ? 1 : 0`) rather
- *    than from column names: `sessions.archived`/`.headless`,
+ *    than from column names: `sessions.archived`,
  *    `machines.podium_managed`/`.supervised`,
  *    `subscriptions.deliver_nudge`/`.deliver_notify`/`.enabled`,
  *    `issues.needs_human`/`.archived`/`.draft`,
@@ -80,21 +80,13 @@
  *    a table rebuild on SQLite for no behaviour change. A SQL default is a
  *    database literal, the same reason `$type<>` goes after `.default(…)` above.
  *
- *  - **`mode: 'json'` is kept on exactly five columns**, the ones the corrupt-blob
- *    oracle (POD-3245) found throw today WITH THE THROW INTENDED:
- *    `ship_steps.input_fence`, `ship_train_manifests.provider_ref` and
- *    `.validation_profile`, `ship_train_members.delivery_depends_on`, and
- *    `ship_orders.validation_profile`. The other eighteen are plain `text`,
- *    because drizzle's JSON column throws on a corrupt value and their contract
- *    is to QUARANTINE it or to pass it straight through — behaviour pinned per
- *    case by the oracle, including `ship_orders.descendant_manifest` and
- *    `.current_integration_receipt` (per-row), the three passthrough columns
+ *  - JSON payloads stay plain `text`: their contract is to quarantine corrupt
+ *    values or pass them straight through, as pinned by the corrupt-blob oracle
+ *    (POD-3245). The passthrough columns include
  *    (`settings_audit_events.detail_json`/`.redacted_paths`,
  *    `podium_events.payload`), `workflow_events.payload_json` (no store reader,
- *    by design — the conversion must not add one), and `ship_holds.actions`,
- *    which throws by accident and keeps doing so until its own bug is fixed
- *    outside this epic. A converted repository reads these as `string` and parses
- *    through the quarantining helper it already uses.
+ *    by design — the conversion must not add one). A repository reads these as
+ *    `string` and parses through the quarantining helper it already uses.
  */
 
 /**
@@ -104,6 +96,7 @@
  * this server's migration chain creates them. The package holds no migrations.
  */
 export {
+  countedLimits,
   identityAccount,
   identityInvitation,
   identityMembership,
@@ -113,6 +106,7 @@ export {
   identityUser,
   identityVerification,
   identityWorkspaceRevision,
+  rateLimit as identityRateLimit,
 } from '@podium/identity/schema/sqlite'
 
 import type {
@@ -122,7 +116,6 @@ import type {
   AutomationRunId,
   ConversationId,
   CredentialId,
-  DeliveryReceiptId,
   IssueId,
   IssuePanelItemId,
   MachineId,
@@ -131,18 +124,13 @@ import type {
   MutationId,
   RepoId,
   SessionId,
-  ShipAttemptId,
-  ShipHoldId,
-  ShipOrderId,
-  ShipStepId,
-  ShipTrainId,
-  ShipTrainSubsetId,
   ThreadId,
   UserId,
   WorkspaceId,
 } from '@podium/model'
 import { desc, sql } from 'drizzle-orm'
 import {
+  blob,
   check,
   index,
   integer,
@@ -313,19 +301,8 @@ export const sessions = sqliteTable(
     archived: integer({ mode: 'boolean' }).default(sql`0`).notNull(),
     workState: text('work_state'),
     machineId: text('machine_id').$type<MachineId>().notNull(),
-    /**
-     * THE DAEMON'S LAST ACTIVITY REPORT (POD-7679): the last output and the last input, the last
-     * input a person is responsible for, whether the session was active (input or output in the
-     * last 30 s) and whether a shell was busy. The server counts no input or output of its own.
-     */
-    lastOutputAt: text('last_output_at'),
-    lastInputAt: text('last_input_at'),
-    lastHumanInputAt: text('last_human_input_at'),
-    active: integer({ mode: 'boolean' }).default(sql`0`).notNull(),
-    busy: integer({ mode: 'boolean' }).default(sql`0`).notNull(),
     lastResumedAt: text('last_resumed_at'),
     spawnedBy: text('spawned_by'),
-    headless: integer({ mode: 'boolean' }).default(sql`0`).notNull(),
     issueId: text('issue_id').$type<IssueId>(),
     stoppedAt: text('stopped_at'),
     stopReason: text('stop_reason'),
@@ -362,9 +339,6 @@ export const sessions = sqliteTable(
     terminalCols: integer('terminal_cols').notNull().default(80),
     terminalRows: integer('terminal_rows').notNull().default(24),
     workingMsTotal: integer('working_ms_total'),
-    // LEGACY(remove-after: 2027-01): unread and unwritten since POD-7679 (the daemon keeps the activity facts; the server counts nothing); kept for a one-release rollback, drop in the next release.
-    inputCount: integer('input_count').notNull().default(0),
-    outputCount: integer('output_count').notNull().default(0),
     // WHO CREATED THIS SESSION, AND FOR WHOM — ADR 9 D5 A3's pair (POD-1516).
     // All three NULLABLE with no backfill: a row written before these columns
     // existed genuinely has no recorded pair, and `owner_user_id` cannot supply
@@ -403,12 +377,12 @@ export const sessions = sqliteTable(
      * written by the application: 1 when the session is neither archived nor
      * deleted and the agent state its record carries asks (a phase of
      * `needs_user` or `errored`, or `idle` on a question or an approval), or
-     * it holds an offer no later input made stale. The agent state is the
-     * runtime turn state over the observation checkpoint over
-     * `agent_state_json`. The view `session_asks_user` computes it, and the
-     * triggers of migration `20261117220206_session-asks-user` write it in the
-     * same statement as every write of an input: this row's agent state, last
-     * input, archived and deleted columns, its offer, and both checkpoints.
+     * it holds an offer no input followed (`offers.input_seen_at` is null,
+     * POD-8050). The agent state is the row's `agent_state_json`. The view
+     * `session_asks_user` computes it, and the triggers declared in
+     * `migrations/session-asks-user.ts` write it in the same statement as every
+     * write of an input: this row's agent state, archived and deleted columns,
+     * and its offer.
      * `session.asking` seeks it (`collection-sql.ts`).
      */
     asksUser: integer('asks_user', { mode: 'boolean' }).default(sql`0`).notNull(),
@@ -437,6 +411,38 @@ export const sessions = sqliteTable(
      * apps show. NULL: no stop is open. Additive.
      */
     stoppingJson: text('stopping_json'),
+    /**
+     * THE COMMAND A NEW SESSION'S START WAITS ON (POD-8115, POD-8071): the id of the open
+     * `repo.clone` (later a branch transfer's leg) that must end before the session's
+     * `session.run` is created. Written with the row, `WHERE start_waits_on IS NULL` by a later
+     * step, cleared `WHERE start_waits_on = <the ended command>` by that command's end handler,
+     * and read by a stop or a delete, which cancels the command while it waits. NULL: the start
+     * waits on nothing. Additive.
+     */
+    startWaitsOn: text('start_waits_on'),
+    /**
+     * THE `session.run` THE WAITING START CREATES (POD-8115), as the request fixed it: its JSON
+     * body. Written with `start_waits_on`, cleared with it. Never sent to a client app and never
+     * a person's text (a start that waits queues its first prompt as a message). Additive.
+     */
+    startRunJson: text('start_run_json'),
+    /**
+     * A CREDENTIAL SWITCH THE NEXT START PLACES (POD-8118): `{ fromAccount, toAccount,
+     * modelProvider? }`: the account the conversation is still under, the one it moves to, and
+     * the model provider it must record for the login the row names now. Written with the
+     * credential by the switch request (`SessionRows.switchCredential`); a succeeded
+     * `session.run`'s end clears it, or moves it on, WHERE it still holds what that end read. Its
+     * text is compared whole, so it is `text` on Postgres too (`json` has no `=`). NULL: nothing
+     * to move. Additive.
+     */
+    pendingConversationMoveJson: text('pending_conversation_move_json'),
+    /**
+     * THE MOVE WHOSE TARGET KEPT THIS SESSION (POD-8072, `target-kept`): the next `session.run`
+     * of the session carries the move's adopted binding (`adopt:<move id>:target-launch`), and
+     * that run's end clears it when it succeeded, `WHERE adopt_move_id = <the move it carried>`.
+     * Written by end handlers only. NULL: no move is owed. Additive.
+     */
+    adoptMoveId: text('adopt_move_id'),
     ...workspaceColumn(),
   },
   (table) => [
@@ -511,11 +517,6 @@ export const sessions = sqliteTable(
     // that are not archived.
     index('idx_sessions_last_active').on(table.workspaceId, table.lastActiveAt),
     index('idx_sessions_issue_archived').on(table.workspaceId, table.issueId, table.archived),
-    // Headless sessions (POD-6160): resident for as long as their row exists,
-    // so a boot restores them beside the running ones. A few rows; partial.
-    index('idx_sessions_headless')
-      .on(table.workspaceId, table.headless)
-      .where(sql`${table.headless} = 1`),
     // The sessions that wait for the user (POD-7104): what the first download's
     // "asking" reads. Partial, so it holds the work that asks, never history.
     index('idx_sessions_asking')
@@ -640,8 +641,7 @@ export const workspaceMeta = sqliteTable(
  * (POD-419, 3.7b).
  *
  * The material used to live inside the `meta['settings']` JSON blob, interleaved
- * with preferences: `notifications.telegramBotToken` (secret) sat beside
- * `notifications.telegramChatId` (per-user routing). A blob whose members span
+ * with preferences. A blob whose members span
  * three matrix rows cannot be replicated, enqueued or authorized as one thing,
  * and the read that served preferences to a browser served the secrets with
  * them.
@@ -667,8 +667,29 @@ export const serverSecrets = sqliteTable('server_secrets', {
 })
 
 /**
+ * THE INSTALL'S VAULT DATA KEY (POD-8454): the key that seals the install's own secrets in
+ * `server_secrets`, wrapped by the same outside key as every workspace's data key
+ * (`vault_key`). One row (`id` is always 1). No row: the install vault is empty and creates
+ * its data key at the first seal. A row the outside key cannot open: the install vault is
+ * locked, and the install secrets sealed under it cannot be read.
+ */
+export const installVaultKey = sqliteTable(
+  'install_vault_key',
+  {
+    id: integer().notNull(),
+    keyId: text('key_id').notNull(),
+    wrappedDataKey: text('wrapped_data_key').notNull(),
+    createdAt: text('created_at').notNull(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.id], name: 'install_vault_key_pk' }),
+    check('install_vault_key_one_row', sql`id = 1`),
+  ],
+)
+
+/**
  * ONE WORKSPACE'S OWN SECRETS (POD-6959 design 2.1, POD-7013): the settings
- * secrets of `SERVER_SECRET_KEYS` (the Telegram bot token among them), the
+ * secrets of `SERVER_SECRET_KEYS`, the
  * settings fingerprint key and its members' native login transfers.
  * `server_secrets` keeps the install's: the installation key, the update
  * signing keys and the identity signing secret. The columns and the
@@ -754,10 +775,12 @@ export const settingsAuditEvents = sqliteTable(
     index('settings_audit_events_command').on(table.workspaceId, table.command, table.id),
     index('settings_audit_events_person').on(table.workspaceId, table.onBehalfOf, table.id),
     index('settings_audit_events_result').on(table.workspaceId, table.outcome, table.id),
+    // The retention's order (POD-8457): rows older than 400 days leave oldest first.
+    index('settings_audit_events_created').on(table.workspaceId, table.createdAt, table.id),
     check('settings_audit_events_outcome', sql`outcome IN ('applied', 'refused')`),
     check(
       'settings_audit_events_actor_kind',
-      sql`actor_kind IN ('user', 'agent', 'machine', 'system')`,
+      sql`actor_kind IN ('user', 'agent', 'machine', 'system', 'platform')`,
     ),
     // ADR 9 D8 S5, enforced at the STORE and not only in the writer: a system
     // principal has no human, and giving one a name is the failure this constraint
@@ -1021,6 +1044,7 @@ export const conversations = sqliteTable(
     createdAt: text('created_at'),
     updatedAt: text('updated_at'),
     messageCount: integer('message_count'),
+    reportEpoch: integer('report_epoch').notNull().default(0),
     machineId: text('machine_id').$type<MachineId>().notNull(),
     /** UNBRANDED: the parent's NATIVE id, same id space as `id` above — the
      *  carve-out `ConversationSummaryWire.parentConversationId` already makes. */
@@ -1029,6 +1053,11 @@ export const conversations = sqliteTable(
   },
   (table) => [
     primaryKey({ columns: [table.workspaceId, table.id], name: 'conversations_pk' }),
+    index('idx_conversations_machine_epoch').on(
+      table.workspaceId,
+      table.machineId,
+      table.reportEpoch,
+    ),
     index('idx_conversations_project_path').on(table.workspaceId, table.projectPath),
     index('idx_conversations_updated_at').on(table.workspaceId, table.updatedAt),
     // Recent conversations by their creation time, and their history pages
@@ -1067,6 +1096,14 @@ export const machines = sqliteTable(
     lastSeenAt: text('last_seen_at').notNull(),
     inventoryJson: text('inventory_json'),
     harnessVersionsJson: text('harness_versions_json'),
+    /**
+     * The served harness descriptors the daemon last reported (POD-8005, the
+     * `machineHarnessDescriptors` report), as JSON. Served to client apps on request; on no
+     * synced record.
+     */
+    harnessDescriptors: text('harness_descriptors'),
+    /** Last conversation scan diagnostics; outside the synced machine record. */
+    conversationScanDiagnostics: text('conversation_scan_diagnostics'),
     /** Pairing mode: managed hosts may receive copied native credentials. */ podiumManaged:
       integer('podium_managed', { mode: 'boolean' }).default(sql`1`).notNull(),
     /**
@@ -1091,6 +1128,9 @@ export const machines = sqliteTable(
     wireSchemaDigest: text('wire_schema_digest'),
     installKind: text('install_kind'),
     deliveryCapsJson: text('delivery_caps_json'),
+    /** Expiring daemon log-level setting; never part of the synced machine record. */
+    logLevelJson: text('log_level_json'),
+    logLevelRevision: integer('log_level_revision').notNull().default(0),
     // The daemon says a desktop app supervises its process. Payload delivery is
     // decided independently from deliveryCapsJson; current Macs are ordinary fleet installs.
     // NULL is the honest reading for every row written before the field existed
@@ -1247,6 +1287,10 @@ export const sessionDrafts = sqliteTable(
     rev: integer('rev').default(0).notNull(),
     origin: text('origin'),
     history: text('history'),
+    // The coarse time the session record carries as `draftUpdatedAt` (POD-8045):
+    // set when the draft appears, moved at most once per
+    // `DRAFT_LISTED_AT_MIN_GAP_MS` while it is edited. `updated_at` stays exact.
+    listedAt: text('listed_at'),
     ...workspaceColumn(),
   },
   (table) => [
@@ -1284,9 +1328,72 @@ export const offers = sqliteTable(
     actions: text().notNull(), // JSON array of { label, prompt }
     artifacts: text(), // JSON array of issue-artifact paths [POD-120]; NULL = none
     createdAt: text('created_at').notNull(),
+    /**
+     * WHEN INPUT FOLLOWED THE OFFER (POD-8050): the session's last input time the daemon's
+     * activity report carried once it was newer than `created_at`, set in that report's
+     * transaction. Not null hides the offer: the session record, the asking collection and
+     * `asks_user` read only this. A new offer starts null whatever the last input was.
+     */
+    inputSeenAt: text('input_seen_at'),
     ...workspaceColumn(),
   },
   (table) => [primaryKey({ columns: [table.workspaceId, table.sessionId], name: 'offers_pk' })],
+)
+
+/**
+ * A SESSION'S TERMINAL ACTIVITY, THE SAVED READING `session.activity` (POD-8050; POD-7679): the
+ * daemon's last `sessionActivity` report, one row per session that ever reported. Outside the
+ * change log: no record source and no collection rule reads it, and only the saved-reading
+ * module (`modules/live-readings/`, `store/saved-readings.ts`) names it. Its columns are the
+ * declaration's saved schema (`session.activity` in `@podium/model`) plus the key and:
+ * - `observed_at`: the reporting machine's time of the value (its own clock);
+ * - `machine_id`: the machine that reported it;
+ * - `saved_at`: the database's clock at the write, epoch milliseconds.
+ * No foreign key, like the session's other satellites (`session_drafts`, `offers`): the hard
+ * delete of a session removes its row (`purgeSession`).
+ */
+export const sessionActivity = sqliteTable(
+  'session_activity',
+  {
+    sessionId: text('session_id').$type<SessionId>().notNull(),
+    busy: integer({ mode: 'boolean' }).notNull(),
+    active: integer({ mode: 'boolean' }).notNull(),
+    lastInputAt: text('last_input_at'),
+    lastHumanInputAt: text('last_human_input_at'),
+    lastOutputAt: text('last_output_at'),
+    // POD-8054: the fine activity time, and the last submitted input of any origin and of a person.
+    activityAt: text('activity_at'),
+    submittedAt: text('submitted_at'),
+    personSubmittedAt: text('person_submitted_at'),
+    observedAt: text('observed_at').notNull(),
+    machineId: text('machine_id').$type<MachineId>().notNull(),
+    savedAt: integer('saved_at').notNull(),
+    ...workspaceColumn(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.workspaceId, table.sessionId], name: 'session_activity_pk' }),
+    // The activity feed reads the rows saved after its position on every wake-up.
+    index('idx_session_activity_saved').on(table.workspaceId, table.savedAt),
+  ],
+)
+
+/** The last real context measurement (POD-8046), outside the record change log. */
+export const sessionContextUse = sqliteTable(
+  'session_context_use',
+  {
+    sessionId: text('session_id').$type<SessionId>().notNull(),
+    usedTokens: integer('used_tokens'),
+    capacityTokens: integer('capacity_tokens'),
+    percent: integer('percent').notNull(),
+    measuredAt: text('measured_at').notNull(),
+    observedAt: text('observed_at').notNull(),
+    machineId: text('machine_id').$type<MachineId>().notNull(),
+    savedAt: integer('saved_at').notNull(),
+    ...workspaceColumn(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.workspaceId, table.sessionId], name: 'session_context_use_pk' }),
+  ],
 )
 
 // USER ACCOUNTS (POD-1075, ADR 9 D1.2). The identity `client_sessions`,
@@ -1448,42 +1555,6 @@ export const carriedSignIns = sqliteTable(
   ],
 )
 
-// TELEGRAM CHAT BINDING (POD-1080, ADR 3 Amendment 1 D22; ADR 1 matrix row
-// `telegram-chat-binding`). The row that turns an inbound chat id — a value THE
-// SENDER CONTROLS — into a user, without ever reading identity out of the
-// message. It is written only by the redemption half of the claim-code
-// ceremony, and the user it records comes from the MINT.
-//
-// THE PRIMARY KEY IS `chat_id` ALONE, and that is the load-bearing decision.
-// The matrix keys this row `(userId, chatId)`, which this satisfies; what it
-// ADDS is that a chat can name at most one user. Resolution has to be a
-// FUNCTION: with two rows for one chat the resolver must either choose — and
-// every tie-break rule (first, newest, lowest id) hands the chat to whoever can
-// cause the second row — or refuse, which is a live edge going dark. The
-// constraint means the second row cannot exist. `resolveTelegramPrincipal` still
-// refuses on ambiguity, because a model that trusts a database constraint it
-// cannot see is a model that fails open when the constraint is dropped.
-//
-// One person may hold MANY chats (phone, desktop group, a forum) — that
-// direction is unconstrained, and it is the direction that is safe.
-export const telegramChatBindings = sqliteTable(
-  'telegram_chat_bindings',
-  {
-    chatId: text('chat_id').notNull(),
-    userId: text('user_id').$type<UserId>().notNull(),
-    boundAt: text('bound_at').notNull(),
-    // The attribution pair (ADR 3 Amendment 1 D17), stored in the same three
-    // columns the `grants` table uses so the shape is one shape.
-    actorKind: text('actor_kind').notNull(),
-    actorId: text('actor_id'),
-    onBehalfOf: text('on_behalf_of').$type<UserId>(),
-    ...workspaceColumn(),
-  },
-  (table) => [
-    primaryKey({ columns: [table.workspaceId, table.chatId], name: 'telegram_chat_bindings_pk' }),
-  ],
-)
-
 // `changes` and `applied_mutations` moved to
 // packages/sync/src/adapters/sqlite/schema.ts at POD-305. They are GENERIC SYNC
 // INFRASTRUCTURE (ADR 1 §10), not product entities, so the sync adapter owns
@@ -1522,11 +1593,15 @@ export const queuedMessages = sqliteTable(
     delivery: text().default('when-ready').notNull(),
     // Staged file refs the row carries to the daemon, as JSON; null = none.
     attachmentsJson: text('attachments_json'),
-    // A RETRACT WAITING FOR THE AGENT'S MACHINE (POD-4776), epoch ms. Set when
-    // a retract of a row the daemon already holds could not reach it; every
-    // later forward sends the retract instead of the row, and only the
-    // daemon's answer settles it. Null = no retract pending.
-    retractRequestedAt: integer('retract_requested_at'),
+    // WHY THE ROW WAITS (POD-8062): the refusal of its last `session.deliver` creation
+    // (`partition-backlog-full`, `machine-unknown`, ...), written when the machine command
+    // was refused and cleared when one is created. Null = not waiting for a refusal.
+    deliveryWaitingReason: text('delivery_waiting_reason'),
+    // WHERE A WITHDRAW OF THE ROW STANDS (POD-8292): `waiting` while its `session.retract` waits
+    // for the machine, `sent` once handed over, `failed` when it ended without an answer or could
+    // not be created (the row keeps its state: "could not be withdrawn"). Written with the retract
+    // command, at its hand-over and at its end; a withdraw that won deletes the row. Null = none.
+    retractState: text('retract_state'),
     // REPORTED ONCE (POD-7911, design POD-7834 D3), epoch ms. Set by the guarded update
     // that writes the "input not delivered / unconfirmed" event in the same transaction:
     // whoever set it reports, a repeat in any process finds it set and does nothing.
@@ -2141,6 +2216,12 @@ export const issues = sqliteTable(
     brief: text(),
     stage: text().notNull(),
     worktreePath: text('worktree_path'),
+    /**
+     * The worktree at `worktree_path` is PLANNED, not made yet (POD-8068): a start wrote the path
+     * and the run (or `worktree.ensure`) that makes the folder has not ended. Set with the path,
+     * cleared by that command's end handler. Null: the path, if any, names a folder that was made.
+     */
+    worktreePendingSince: text('worktree_pending_since'),
     branch: text(),
     parentBranch: text('parent_branch').default('main').notNull(),
     defaultAgent: text('default_agent').notNull(),
@@ -2325,7 +2406,7 @@ export const issues = sqliteTable(
       .where(sql`${table.agentProfileId} IS NOT NULL`),
     check(
       'issues_check_1',
-      sql`stage IN ('proposed', 'backlog', 'planning', 'in_progress', 'review', 'shipping', 'verifying', 'done')`,
+      sql`stage IN ('proposed', 'backlog', 'planning', 'in_progress', 'review', 'done')`,
     ),
     check('issues_check_2', sql`priority BETWEEN 0 AND 4`),
     check('issues_check_3', sql`type IN ('task', 'phase', 'decision')`),
@@ -2352,712 +2433,6 @@ export const issueGitStates = sqliteTable(
       foreignColumns: [issues.workspaceId, issues.id],
       onDelete: 'cascade',
     }),
-  ],
-)
-
-/**
- * Pre-admission proof minted by a successful delivery-root integration rebuild.
- * Ship orders copy the matching typed receipt into their own frozen row; this
- * append-only history is the durable producer-to-admission seam before an order
- * exists.
- */
-
-export const rootIntegrationReceipts = sqliteTable(
-  'root_integration_receipts',
-  {
-    rootIssueId: text('root_issue_id').$type<IssueId>().notNull(),
-    approvedHeadSha: text('approved_head_sha').notNull(),
-    descendants: text('descendants').default('[]').notNull(),
-    ...workspaceColumn(),
-  },
-  (table) => [
-    workspaceRef({
-      name: 'fk_root_integration_receipts_root_issue_id_issues_id_fk',
-      columns: [table.workspaceId, table.rootIssueId],
-      foreignColumns: [issues.workspaceId, issues.id],
-      onDelete: 'restrict',
-    }),
-    primaryKey({
-      columns: [table.workspaceId, table.rootIssueId, table.approvedHeadSha],
-      name: 'root_integration_receipts_pk',
-    }),
-  ],
-)
-
-export const shipOrders = sqliteTable(
-  'ship_orders',
-  {
-    id: text().$type<ShipOrderId>().notNull(),
-    issueId: text('issue_id').$type<IssueId>().notNull(),
-    repoId: text('repo_id').$type<RepoId>().notNull(),
-    repoPath: text('repo_path'),
-    machineId: text('machine_id').$type<MachineId>(),
-    targetBranch: text('target_branch').notNull(),
-    destination: text().notNull(),
-    approvedBaseSha: text('approved_base_sha').notNull(),
-    approvedHeadSha: text('approved_head_sha').notNull(),
-    descendantManifest: text('descendant_manifest').default('[]').notNull(),
-    deliveryDependsOn: text('delivery_depends_on').default('[]').notNull(),
-    evidenceManifestRef: text('evidence_manifest_ref'),
-    currentIntegrationReceipt: text('current_integration_receipt'),
-    providerRef: text('provider_ref'),
-    requestedByActorKind: text('requested_by_actor_kind').notNull(),
-    requestedByActorId: text('requested_by_actor_id').notNull(),
-    requestedByOnBehalfOf: text('requested_by_on_behalf_of'),
-    requestedAt: text('requested_at').notNull(),
-    policyId: text('policy_id').notNull(),
-    validationProfile: text('validation_profile', { mode: 'json' }),
-    validationProfileDigest: text('validation_profile_digest'),
-    closeMode: text('close_mode').notNull(),
-    state: text().notNull(),
-    stateChangedAt: text('state_changed_at').notNull(),
-    holdCode: text('hold_code'),
-    ...workspaceColumn(),
-  },
-  (table) => [
-    primaryKey({ columns: [table.workspaceId, table.id], name: 'ship_orders_pk' }),
-    workspaceRef({
-      name: 'fk_ship_orders_issue_id_issues_id_fk',
-      columns: [table.workspaceId, table.issueId],
-      foreignColumns: [issues.workspaceId, issues.id],
-      onDelete: 'restrict',
-    }),
-    index('idx_ship_orders_issue').on(table.workspaceId, table.issueId),
-    index('idx_ship_orders_repo_state_id').on(
-      table.workspaceId,
-      table.repoId,
-      table.state,
-      table.id,
-    ),
-    index('idx_ship_orders_predecessors').on(
-      table.workspaceId,
-      table.repoId,
-      table.state,
-      table.stateChangedAt,
-      table.id,
-    ),
-    index('idx_ship_orders_recovery')
-      .on(table.workspaceId, table.requestedAt, table.id)
-      .where(
-        sql`state IN ('preflight', 'composing', 'validating', 'repairing', 'landing', 'publishing', 'verifying')`,
-      ),
-    unique('idx_ship_orders_id_issue').on(table.workspaceId, table.id, table.issueId),
-    index('idx_ship_orders_lane').on(
-      table.workspaceId,
-      table.repoId,
-      table.destination,
-      table.requestedAt,
-      table.id,
-    ),
-    uniqueIndex('idx_ship_orders_one_active_issue')
-      .on(table.workspaceId, table.issueId)
-      .where(sql`state NOT IN ('shipped', 'cancelled')`),
-    check(
-      'ship_orders_state_check',
-      sql`state IN ('queued', 'preflight', 'composing', 'validating', 'repairing', 'landing', 'publishing', 'verifying', 'shipped', 'held', 'cancelled')`,
-    ),
-    check('ship_orders_close_mode_check', sql`close_mode IN ('after-destination', 'leave-open')`),
-    check(
-      'ship_orders_hold_code_check',
-      sql`(state = 'held' AND hold_code IS NOT NULL) OR (state <> 'held' AND hold_code IS NULL)`,
-    ),
-    check(
-      'ship_orders_requested_by_actor_kind_check',
-      sql`requested_by_actor_kind IN ('user', 'agent', 'machine', 'system')`,
-    ),
-    check(
-      'ship_orders_requested_by_system_has_no_human_check',
-      sql`requested_by_actor_kind <> 'system' OR requested_by_on_behalf_of IS NULL`,
-    ),
-  ],
-)
-
-export const shipAttempts = sqliteTable(
-  'ship_attempts',
-  {
-    id: text().$type<ShipAttemptId>().notNull(),
-    orderId: text('order_id').$type<ShipOrderId>().notNull(),
-    expectedSourceBaseSha: text('expected_source_base_sha').notNull(),
-    approvedHeadSha: text('approved_head_sha').notNull(),
-    expectedTargetSha: text('expected_target_sha').notNull(),
-    machineId: text('machine_id').$type<MachineId>().notNull(),
-    leaseGeneration: integer('lease_generation').notNull(),
-    startedAt: text('started_at').notNull(),
-    finishedAt: text('finished_at'),
-    outcome: text(),
-    submittedHeadSha: text('submitted_head_sha').notNull(),
-    testedIntegrationSha: text('tested_integration_sha'),
-    landedRefSha: text('landed_ref_sha'),
-    destinationSha: text('destination_sha'),
-    validationProfileId: text('validation_profile_id'),
-    validationResult: text('validation_result'),
-    ...workspaceColumn(),
-  },
-  (table) => [
-    primaryKey({ columns: [table.workspaceId, table.id], name: 'ship_attempts_pk' }),
-    workspaceRef({
-      name: 'fk_ship_attempts_order_id_ship_orders_id_fk',
-      columns: [table.workspaceId, table.orderId],
-      foreignColumns: [shipOrders.workspaceId, shipOrders.id],
-      onDelete: 'restrict',
-    }),
-    index('idx_ship_attempts_order').on(table.workspaceId, table.orderId, table.startedAt),
-    unique('idx_ship_attempts_id_order').on(table.workspaceId, table.id, table.orderId),
-    check('ship_attempts_generation_check', sql`lease_generation >= 0`),
-    check(
-      'ship_attempts_terminal_pair_check',
-      sql`(finished_at IS NULL AND outcome IS NULL) OR (finished_at IS NOT NULL AND outcome IS NOT NULL)`,
-    ),
-    check(
-      'ship_attempts_outcome_check',
-      sql`outcome IS NULL OR outcome IN ('succeeded', 'failed', 'cancelled')`,
-    ),
-    check(
-      'ship_attempts_validation_pair_check',
-      sql`(validation_profile_id IS NULL AND validation_result IS NULL) OR (validation_profile_id IS NOT NULL AND validation_result IS NOT NULL)`,
-    ),
-    check(
-      'ship_attempts_validation_result_check',
-      sql`validation_result IS NULL OR validation_result IN ('passed', 'failed')`,
-    ),
-  ],
-)
-
-/** Deterministically observed native Git-stack edges. The upper order depends
- * on the nearest queued lower order; immutable approved heads make discovery
- * order-independent across restarts and concurrent admission. */
-/** Append-only causal repair authority. Sequence is allocated transactionally
- * under one attempt; round is deliberately identical so recovery never infers
- * causality from timestamps, step ids, or query order. */
-export const shipRepairCandidates = sqliteTable(
-  'ship_repair_candidates',
-  {
-    orderId: text('order_id').$type<ShipOrderId>().notNull(),
-    attemptId: text('attempt_id').$type<ShipAttemptId>().notNull(),
-    generation: integer().notNull(),
-    sequence: integer().notNull(),
-    round: integer().notNull(),
-    contextDigest: text('context_digest').notNull(),
-    repairRef: text('repair_ref').notNull(),
-    candidateHeadSha: text('candidate_head_sha').notNull(),
-    resultToken: text('result_token').notNull(),
-    recordedAt: text('recorded_at').notNull(),
-    ...workspaceColumn(),
-  },
-  (table) => [
-    workspaceRef({
-      name: 'fk_ship_repair_candidates_order_id_ship_orders_id_fk',
-      columns: [table.workspaceId, table.orderId],
-      foreignColumns: [shipOrders.workspaceId, shipOrders.id],
-      onDelete: 'restrict',
-    }),
-    workspaceRef({
-      name: 'fk_ship_repair_candidates_attempt_id_ship_attempts_id_fk',
-      columns: [table.workspaceId, table.attemptId],
-      foreignColumns: [shipAttempts.workspaceId, shipAttempts.id],
-      onDelete: 'restrict',
-    }),
-    primaryKey({
-      columns: [table.workspaceId, table.attemptId, table.sequence],
-      name: 'ship_repair_candidates_pk',
-    }),
-    uniqueIndex('idx_ship_repair_candidates_ref').on(table.workspaceId, table.repairRef),
-    // The foreign key to `ship_orders`: its check scanned this table (POD-6148).
-    index('idx_ship_repair_candidates_order').on(table.workspaceId, table.orderId),
-    workspaceRef({
-      columns: [table.workspaceId, table.attemptId, table.orderId],
-      foreignColumns: [shipAttempts.workspaceId, shipAttempts.id, shipAttempts.orderId],
-      name: 'fk_ship_repair_candidates_attempt_order',
-      onDelete: 'restrict',
-    }),
-    check('ship_repair_candidates_generation_check', sql`generation > 0`),
-    check('ship_repair_candidates_sequence_check', sql`sequence > 0 AND round = sequence`),
-    check(
-      'ship_repair_candidates_context_check',
-      sql`length(context_digest) = 64 AND context_digest NOT GLOB '*[^a-f0-9]*'`,
-    ),
-  ],
-)
-
-/** Server-custodied Shipwright evidence. The opaque ref binds the exact bytes
- * to the originating shipping authority; rows are append-only so a daemon or
- * server restart cannot silently change the context later consumed by repair. */
-export const shipEvidence = sqliteTable(
-  'ship_evidence',
-  {
-    ref: text().notNull(),
-    custodyDigest: text('custody_digest').notNull(),
-    contentDigest: text('content_digest').notNull(),
-    sourceRef: text('source_ref').notNull(),
-    content: text().notNull(),
-    materializedAt: text('materialized_at').notNull(),
-    ...workspaceColumn(),
-  },
-  (table) => [
-    primaryKey({ columns: [table.workspaceId, table.ref], name: 'ship_evidence_pk' }),
-    // Evidence by its custody digest and source (POD-6148).
-    index('idx_ship_evidence_source').on(table.workspaceId, table.custodyDigest, table.sourceRef),
-    check(
-      'ship_evidence_custody_digest_check',
-      sql`length(custody_digest) = 64 AND custody_digest NOT GLOB '*[^a-f0-9]*'`,
-    ),
-    check(
-      'ship_evidence_content_digest_check',
-      sql`length(content_digest) = 64 AND content_digest NOT GLOB '*[^a-f0-9]*'`,
-    ),
-  ],
-)
-
-export const shipOrderStackEdges = sqliteTable(
-  'ship_order_stack_edges',
-  {
-    upperOrderId: text('upper_order_id').$type<ShipOrderId>().notNull(),
-    lowerOrderId: text('lower_order_id').$type<ShipOrderId>().notNull(),
-    upperApprovedHeadSha: text('upper_approved_head_sha').notNull(),
-    lowerApprovedHeadSha: text('lower_approved_head_sha').notNull(),
-    recordedAt: text('recorded_at').notNull(),
-    ...workspaceColumn(),
-  },
-  (table) => [
-    workspaceRef({
-      name: 'fk_ship_order_stack_edges_upper_order_id_ship_orders_id_fk',
-      columns: [table.workspaceId, table.upperOrderId],
-      foreignColumns: [shipOrders.workspaceId, shipOrders.id],
-      onDelete: 'restrict',
-    }),
-    workspaceRef({
-      name: 'fk_ship_order_stack_edges_lower_order_id_ship_orders_id_fk',
-      columns: [table.workspaceId, table.lowerOrderId],
-      foreignColumns: [shipOrders.workspaceId, shipOrders.id],
-      onDelete: 'restrict',
-    }),
-    primaryKey({
-      columns: [table.workspaceId, table.upperOrderId, table.lowerOrderId],
-      name: 'ship_order_stack_edges_pk',
-    }),
-    index('idx_ship_order_stack_edges_lower').on(table.workspaceId, table.lowerOrderId),
-    check('ship_order_stack_edges_distinct_check', sql`upper_order_id <> lower_order_id`),
-  ],
-)
-
-/** One compare-and-swap counter for the exact immutable compatibility lane.
- * Admission and native-stack discovery both advance it; a manifest freezes it. */
-export const shipLaneRevisions = sqliteTable(
-  'ship_lane_revisions',
-  {
-    laneKey: text('lane_key').notNull(),
-    revision: integer().notNull(),
-    updatedAt: text('updated_at').notNull(),
-    ...workspaceColumn(),
-  },
-  (table) => [
-    primaryKey({ columns: [table.workspaceId, table.laneKey], name: 'ship_lane_revisions_pk' }),
-  ],
-)
-
-export const shipTrainManifests = sqliteTable(
-  'ship_train_manifests',
-  {
-    id: text().$type<ShipTrainId>().notNull(),
-    version: integer().notNull(),
-    subsetId: text('subset_id').$type<ShipTrainSubsetId>().notNull(),
-    repairRound: integer('repair_round').notNull(),
-    canonicalDigest: text('canonical_digest').notNull(),
-    canonicalJson: text('canonical_json').notNull(),
-    repoId: text('repo_id').$type<RepoId>().notNull(),
-    repoPath: text('repo_path').notNull(),
-    machineId: text('machine_id').$type<MachineId>().notNull(),
-    laneKey: text('lane_key').notNull(),
-    laneRevision: integer('lane_revision').notNull(),
-    targetBranch: text('target_branch').notNull(),
-    expectedTargetSha: text('expected_target_sha').notNull(),
-    destination: text().notNull(),
-    providerRef: text('provider_ref', { mode: 'json' }),
-    policyId: text('policy_id').notNull(),
-    validationProfile: text('validation_profile', { mode: 'json' }).notNull(),
-    validationProfileDigest: text('validation_profile_digest').notNull(),
-    memberCount: integer('member_count').notNull(),
-    leaderOrderId: text('leader_order_id').$type<ShipOrderId>().notNull(),
-    leaderAttemptId: text('leader_attempt_id').$type<ShipAttemptId>().notNull(),
-    leaderGeneration: integer('leader_generation').notNull(),
-    createdAt: text('created_at').notNull(),
-    releasedAt: text('released_at'),
-    releaseReason: text('release_reason'),
-    ...workspaceColumn(),
-  },
-  (table) => [
-    primaryKey({ columns: [table.workspaceId, table.id], name: 'ship_train_manifests_pk' }),
-    workspaceRef({
-      name: 'fk_ship_train_manifests_leader_order_id_ship_orders_id_fk',
-      columns: [table.workspaceId, table.leaderOrderId],
-      foreignColumns: [shipOrders.workspaceId, shipOrders.id],
-      onDelete: 'restrict',
-    }),
-    workspaceRef({
-      name: 'fk_ship_train_manifests_leader_attempt_id_ship_attempts_id_fk',
-      columns: [table.workspaceId, table.leaderAttemptId],
-      foreignColumns: [shipAttempts.workspaceId, shipAttempts.id],
-      onDelete: 'restrict',
-    }),
-    uniqueIndex('idx_ship_train_manifests_subset').on(table.workspaceId, table.subsetId),
-    uniqueIndex('idx_ship_train_manifests_digest').on(table.workspaceId, table.canonicalDigest),
-    // A lane's open trains, oldest first (POD-6148).
-    index('idx_ship_train_manifests_open_lane')
-      .on(table.workspaceId, table.laneKey, table.createdAt, table.id)
-      .where(sql`${table.releasedAt} IS NULL`),
-    index('idx_ship_train_manifests_leader').on(
-      table.workspaceId,
-      table.leaderOrderId,
-      table.leaderAttemptId,
-      table.leaderGeneration,
-      table.releasedAt,
-    ),
-    check('ship_train_manifests_version_check', sql`version = 1`),
-    check('ship_train_manifests_repair_round_check', sql`repair_round = 0`),
-    check('ship_train_manifests_generation_check', sql`leader_generation > 0`),
-    check('ship_train_manifests_lane_revision_check', sql`lane_revision > 0`),
-    check('ship_train_manifests_member_count_check', sql`member_count > 0`),
-    check(
-      'ship_train_manifests_release_pair_check',
-      sql`(released_at IS NULL AND release_reason IS NULL) OR (released_at IS NOT NULL AND release_reason IS NOT NULL)`,
-    ),
-  ],
-)
-
-export const shipTrainMembers = sqliteTable(
-  'ship_train_members',
-  {
-    trainId: text('train_id').$type<ShipTrainId>().notNull(),
-    ordinal: integer().notNull(),
-    issueId: text('issue_id').$type<IssueId>().notNull(),
-    orderId: text('order_id').$type<ShipOrderId>().notNull(),
-    attemptId: text('attempt_id').$type<ShipAttemptId>().notNull(),
-    generation: integer().notNull(),
-    machineId: text('machine_id').$type<MachineId>().notNull(),
-    sourceBranch: text('source_branch').notNull(),
-    approvedBaseSha: text('approved_base_sha').notNull(),
-    approvedHeadSha: text('approved_head_sha').notNull(),
-    deliveryDependsOn: text('delivery_depends_on', { mode: 'json' }).notNull(),
-    releasedAt: text('released_at'),
-    ...workspaceColumn(),
-  },
-  (table) => [
-    workspaceRef({
-      name: 'fk_ship_train_members_train_id_ship_train_manifests_id_fk',
-      columns: [table.workspaceId, table.trainId],
-      foreignColumns: [shipTrainManifests.workspaceId, shipTrainManifests.id],
-      onDelete: 'restrict',
-    }),
-    workspaceRef({
-      name: 'fk_ship_train_members_issue_id_issues_id_fk',
-      columns: [table.workspaceId, table.issueId],
-      foreignColumns: [issues.workspaceId, issues.id],
-      onDelete: 'restrict',
-    }),
-    workspaceRef({
-      name: 'fk_ship_train_members_order_id_ship_orders_id_fk',
-      columns: [table.workspaceId, table.orderId],
-      foreignColumns: [shipOrders.workspaceId, shipOrders.id],
-      onDelete: 'restrict',
-    }),
-    workspaceRef({
-      name: 'fk_ship_train_members_attempt_id_ship_attempts_id_fk',
-      columns: [table.workspaceId, table.attemptId],
-      foreignColumns: [shipAttempts.workspaceId, shipAttempts.id],
-      onDelete: 'restrict',
-    }),
-    primaryKey({
-      columns: [table.workspaceId, table.trainId, table.ordinal],
-      name: 'ship_train_members_pk',
-    }),
-    unique('idx_ship_train_members_order').on(table.workspaceId, table.trainId, table.orderId),
-    unique('idx_ship_train_members_issue').on(table.workspaceId, table.trainId, table.issueId),
-    unique('idx_ship_train_members_attempt').on(table.workspaceId, table.trainId, table.attemptId),
-    uniqueIndex('idx_ship_train_members_attempt_global').on(table.workspaceId, table.attemptId),
-    // The foreign key to `issues`: deleting an issue scanned this table (POD-6148).
-    index('idx_ship_train_members_issue_ref').on(table.workspaceId, table.issueId),
-    unique('idx_ship_train_members_source').on(
-      table.workspaceId,
-      table.trainId,
-      table.sourceBranch,
-    ),
-    index('idx_ship_train_members_live_custody').on(
-      table.workspaceId,
-      table.orderId,
-      table.attemptId,
-      table.generation,
-      table.releasedAt,
-    ),
-    check('ship_train_members_ordinal_check', sql`ordinal >= 0`),
-    check('ship_train_members_generation_check', sql`generation > 0`),
-    workspaceRef({
-      columns: [table.workspaceId, table.attemptId, table.orderId],
-      foreignColumns: [shipAttempts.workspaceId, shipAttempts.id, shipAttempts.orderId],
-      name: 'fk_ship_train_members_attempt_order',
-      onDelete: 'restrict',
-    }),
-    workspaceRef({
-      columns: [table.workspaceId, table.orderId, table.issueId],
-      foreignColumns: [shipOrders.workspaceId, shipOrders.id, shipOrders.issueId],
-      name: 'fk_ship_train_members_order_issue',
-      onDelete: 'restrict',
-    }),
-  ],
-)
-
-/** Mutable claim authority is separate from immutable manifest history. The
- * whole set is inserted and removed in the same manifest transaction. */
-export const shipTrainActiveClaims = sqliteTable(
-  'ship_train_active_claims',
-  {
-    trainId: text('train_id').$type<ShipTrainId>().notNull(),
-    orderId: text('order_id').$type<ShipOrderId>().notNull(),
-    attemptId: text('attempt_id').$type<ShipAttemptId>().notNull(),
-    generation: integer().notNull(),
-    ...workspaceColumn(),
-  },
-  (table) => [
-    workspaceRef({
-      name: 'fk_ship_train_active_claims_train_id_ship_train_manifests_id_fk',
-      columns: [table.workspaceId, table.trainId],
-      foreignColumns: [shipTrainManifests.workspaceId, shipTrainManifests.id],
-      onDelete: 'restrict',
-    }),
-    primaryKey({
-      columns: [table.workspaceId, table.trainId, table.orderId],
-      name: 'ship_train_active_claims_pk',
-    }),
-    uniqueIndex('idx_ship_train_active_claims_order').on(table.workspaceId, table.orderId),
-    uniqueIndex('idx_ship_train_active_claims_attempt').on(table.workspaceId, table.attemptId),
-    workspaceRef({
-      columns: [table.workspaceId, table.trainId, table.orderId],
-      foreignColumns: [
-        shipTrainMembers.workspaceId,
-        shipTrainMembers.trainId,
-        shipTrainMembers.orderId,
-      ],
-      name: 'fk_ship_train_active_claims_member_order',
-      onDelete: 'restrict',
-    }),
-    workspaceRef({
-      columns: [table.workspaceId, table.trainId, table.attemptId],
-      foreignColumns: [
-        shipTrainMembers.workspaceId,
-        shipTrainMembers.trainId,
-        shipTrainMembers.attemptId,
-      ],
-      name: 'fk_ship_train_active_claims_member_attempt',
-      onDelete: 'restrict',
-    }),
-    check('ship_train_active_claims_generation_check', sql`generation > 0`),
-  ],
-)
-
-/** Exact daemon boundary evidence. Receipt settlement reads this immutable
- * request/result pair inside its transaction instead of accepting proof DTOs. */
-export const shipEffectEnvelopes = sqliteTable(
-  'ship_effect_envelopes',
-  {
-    effectKey: text('effect_key').notNull(),
-    trainId: text('train_id').$type<ShipTrainId>().notNull(),
-    attemptId: text('attempt_id').$type<ShipAttemptId>().notNull(),
-    requestDigest: text('request_digest').notNull(),
-    requestJson: text('request_json').notNull(),
-    resultJson: text('result_json').notNull(),
-    recordedAt: text('recorded_at').notNull(),
-    ...workspaceColumn(),
-  },
-  (table) => [
-    primaryKey({ columns: [table.workspaceId, table.effectKey], name: 'ship_effect_envelopes_pk' }),
-    workspaceRef({
-      name: 'fk_ship_effect_envelopes_train_id_ship_train_manifests_id_fk',
-      columns: [table.workspaceId, table.trainId],
-      foreignColumns: [shipTrainManifests.workspaceId, shipTrainManifests.id],
-      onDelete: 'restrict',
-    }),
-    workspaceRef({
-      name: 'fk_ship_effect_envelopes_attempt_id_ship_attempts_id_fk',
-      columns: [table.workspaceId, table.attemptId],
-      foreignColumns: [shipAttempts.workspaceId, shipAttempts.id],
-      onDelete: 'restrict',
-    }),
-    uniqueIndex('idx_ship_effect_envelopes_attempt_effect').on(
-      table.workspaceId,
-      table.attemptId,
-      table.effectKey,
-    ),
-  ],
-)
-
-export const shipSteps = sqliteTable(
-  'ship_steps',
-  {
-    id: text().$type<ShipStepId>().notNull(),
-    orderId: text('order_id').$type<ShipOrderId>().notNull(),
-    attemptId: text('attempt_id').$type<ShipAttemptId>().notNull(),
-    effectKey: text('effect_key').notNull(),
-    idempotencyKey: text('idempotency_key').notNull(),
-    generation: integer().notNull(),
-    inputFence: text('input_fence', { mode: 'json' }).notNull(),
-    kind: text().notNull(),
-    state: text().notNull(),
-    outcome: text(),
-    summary: text().notNull(),
-    artifactRef: text('artifact_ref'),
-    recordedAt: text('recorded_at').notNull(),
-    startedAt: text('started_at'),
-    finishedAt: text('finished_at'),
-    ...workspaceColumn(),
-  },
-  (table) => [
-    primaryKey({ columns: [table.workspaceId, table.id], name: 'ship_steps_pk' }),
-    workspaceRef({
-      name: 'fk_ship_steps_order_id_ship_orders_id_fk',
-      columns: [table.workspaceId, table.orderId],
-      foreignColumns: [shipOrders.workspaceId, shipOrders.id],
-      onDelete: 'restrict',
-    }),
-    workspaceRef({
-      name: 'fk_ship_steps_attempt_id_ship_attempts_id_fk',
-      columns: [table.workspaceId, table.attemptId],
-      foreignColumns: [shipAttempts.workspaceId, shipAttempts.id],
-      onDelete: 'restrict',
-    }),
-    index('idx_ship_steps_order').on(table.workspaceId, table.orderId, table.recordedAt),
-    index('idx_ship_steps_effect').on(
-      table.workspaceId,
-      table.attemptId,
-      table.effectKey,
-      table.recordedAt,
-    ),
-    uniqueIndex('idx_ship_steps_attempt_idempotency').on(
-      table.workspaceId,
-      table.attemptId,
-      table.idempotencyKey,
-    ),
-    check('ship_steps_generation_check', sql`generation >= 0`),
-    check(
-      'ship_steps_state_check',
-      sql`state IN ('planned', 'running', 'succeeded', 'failed', 'cancelled')`,
-    ),
-    check(
-      'ship_steps_lifecycle_check',
-      sql`(state = 'planned' AND started_at IS NULL AND finished_at IS NULL AND outcome IS NULL)
-          OR (state = 'running' AND started_at IS NOT NULL AND finished_at IS NULL AND outcome IS NULL)
-          OR (state IN ('succeeded', 'failed', 'cancelled') AND started_at IS NOT NULL AND finished_at IS NOT NULL AND outcome IS NOT NULL)`,
-    ),
-  ],
-)
-
-/** Outstanding external work only. Source state and debt commit together;
- * successful acknowledgement/invalidation deletes the debt, never its history. */
-export const shipRecoveryWork = sqliteTable(
-  'ship_recovery_work',
-  {
-    key: text().notNull(),
-    kind: text().$type<'daemon-ack' | 'repair-ack' | 'descendants'>().notNull(),
-    orderId: text('order_id').$type<ShipOrderId>().notNull(),
-    payload: text().notNull(),
-    ...workspaceColumn(),
-  },
-  (table) => [
-    primaryKey({ columns: [table.workspaceId, table.key], name: 'ship_recovery_work_pk' }),
-    workspaceRef({
-      name: 'fk_ship_recovery_work_order_id_ship_orders_id_fk',
-      columns: [table.workspaceId, table.orderId],
-      foreignColumns: [shipOrders.workspaceId, shipOrders.id],
-      onDelete: 'restrict',
-    }),
-    index('idx_ship_recovery_work_kind_key').on(table.workspaceId, table.kind, table.key),
-    index('idx_ship_recovery_work_order').on(table.workspaceId, table.orderId),
-    check(
-      'ship_recovery_work_kind_check',
-      sql`kind IN ('daemon-ack', 'repair-ack', 'descendants')`,
-    ),
-  ],
-)
-
-/** A planning fence for queued membership and newly committed receipts. */
-export const shipRecoveryRevision = sqliteTable(
-  'ship_recovery_revision',
-  {
-    id: integer().notNull(),
-    revision: integer().notNull().default(0),
-    ...workspaceColumn(),
-  },
-  (table) => [
-    primaryKey({ columns: [table.workspaceId, table.id], name: 'ship_recovery_revision_pk' }),
-    check('ship_recovery_revision_singleton', sql`id = 1`),
-  ],
-)
-
-export const shipHolds = sqliteTable(
-  'ship_holds',
-  {
-    id: text().$type<ShipHoldId>().notNull(),
-    orderId: text('order_id').$type<ShipOrderId>().notNull(),
-    generation: integer().notNull(),
-    reasonCode: text('reason_code').notNull(),
-    headline: text().notNull(),
-    detail: text().notNull(),
-    evidenceRefs: text('evidence_refs').default('[]').notNull(),
-    actions: text().default('[]').notNull(),
-    raisedAt: text('raised_at').notNull(),
-    resolvedAt: text('resolved_at'),
-    resolution: text(),
-    ...workspaceColumn(),
-  },
-  (table) => [
-    primaryKey({ columns: [table.workspaceId, table.id], name: 'ship_holds_pk' }),
-    workspaceRef({
-      name: 'fk_ship_holds_order_id_ship_orders_id_fk',
-      columns: [table.workspaceId, table.orderId],
-      foreignColumns: [shipOrders.workspaceId, shipOrders.id],
-      onDelete: 'restrict',
-    }),
-    uniqueIndex('idx_ship_holds_order_generation').on(
-      table.workspaceId,
-      table.orderId,
-      table.generation,
-    ),
-    uniqueIndex('idx_ship_holds_one_open_order')
-      .on(table.workspaceId, table.orderId)
-      .where(sql`resolved_at IS NULL`),
-    check('ship_holds_generation_check', sql`generation > 0`),
-    check(
-      'ship_holds_resolution_pair_check',
-      sql`(resolved_at IS NULL AND resolution IS NULL) OR (resolved_at IS NOT NULL AND resolution IS NOT NULL)`,
-    ),
-  ],
-)
-
-export const deliveryReceipts = sqliteTable(
-  'delivery_receipts',
-  {
-    id: text().$type<DeliveryReceiptId>().notNull(),
-    orderId: text('order_id').$type<ShipOrderId>().notNull(),
-    approvedBaseSha: text('approved_base_sha').notNull(),
-    approvedHeadSha: text('approved_head_sha').notNull(),
-    resultCommitSha: text('result_commit_sha').notNull(),
-    testedIntegrationSha: text('tested_integration_sha').notNull(),
-    landedRefSha: text('landed_ref_sha').notNull(),
-    destinationSha: text('destination_sha').notNull(),
-    validationProfileId: text('validation_profile_id').notNull(),
-    validationResult: text('validation_result').notNull(),
-    destination: text().notNull(),
-    completedAt: text('completed_at').notNull(),
-    ...workspaceColumn(),
-  },
-  (table) => [
-    primaryKey({ columns: [table.workspaceId, table.id], name: 'delivery_receipts_pk' }),
-    workspaceRef({
-      name: 'fk_delivery_receipts_order_id_ship_orders_id_fk',
-      columns: [table.workspaceId, table.orderId],
-      foreignColumns: [shipOrders.workspaceId, shipOrders.id],
-      onDelete: 'restrict',
-    }),
-    uniqueIndex('idx_delivery_receipts_order').on(table.workspaceId, table.orderId),
-    check('delivery_receipts_validation_result_check', sql`validation_result = 'passed'`),
   ],
 )
 
@@ -3484,114 +2859,203 @@ export const machineSettingState = sqliteTable(
   ],
 )
 
-/** Durable Telegram polling position. */
-export const telegramPollState = sqliteTable(
-  'telegram_poll_state',
+/**
+ * MACHINE PAIRING CODES (POD-7998, design POD-7997 section 3). A code a member minted for a new
+ * machine's join command, kept as its SHA-256 so any server process can redeem it once and it
+ * survives a restart. Server-only: not a record source, never synced, no change-log row. A
+ * redeem deletes the row whatever follows; the background worker deletes expired rows
+ * (`machines.pairing-code-expiry`).
+ */
+export const machinePairingCodes = sqliteTable(
+  'machine_pairing_codes',
   {
     ...workspaceColumn(),
-    botId: text('bot_id').notNull(),
-    nextOffset: integer('next_offset').notNull().default(0),
-  },
-  (table) => [primaryKey({ columns: [table.workspaceId], name: 'telegram_poll_state_pk' })],
-)
-
-/** Durable receipts: accepting an update and advancing the poll cursor are one write. */
-export const telegramInbox = sqliteTable(
-  'telegram_inbox',
-  {
-    ...workspaceColumn(),
-    botId: text('bot_id').notNull(),
-    updateId: integer('update_id').notNull(),
-    chatId: text('chat_id').notNull(),
-    updateJson: text('update_json').notNull(),
-    receivedAt: text('received_at').notNull(),
-    handledAt: text('handled_at'),
+    /** SHA-256 hex of the code exactly as minted. The code itself is never stored. */
+    codeHash: text('code_hash').notNull(),
+    /** The `PairingGrant`, installation id included. It holds no secret. */
+    grantJson: text('grant_json').notNull(),
+    createdAt: integer('created_at').notNull(),
+    expiresAt: integer('expires_at').notNull(),
   },
   (table) => [
     primaryKey({
-      columns: [table.workspaceId, table.botId, table.updateId],
-      name: 'telegram_inbox_pk',
+      columns: [table.workspaceId, table.codeHash],
+      name: 'machine_pairing_codes_pk',
     }),
-    index('idx_telegram_inbox_chat').on(
-      table.workspaceId,
-      table.botId,
-      table.chatId,
-      table.handledAt,
-      table.updateId,
-    ),
-    index('idx_telegram_inbox_pairing').on(table.workspaceId, table.botId, table.receivedAt),
-    index('idx_telegram_inbox_retention')
-      .on(table.workspaceId, table.handledAt, table.botId, table.updateId)
-      .where(sql`${table.handledAt} IS NOT NULL`),
-  ],
-)
-
-/** Claim codes are shared by every settings process; the user is stamped at mint time. */
-export const telegramSetups = sqliteTable(
-  'telegram_setups',
-  {
-    ...workspaceColumn(),
-    setupId: text('setup_id').notNull(),
-    botId: text('bot_id').notNull(),
-    userId: text('user_id').$type<UserId>().notNull(),
-    code: text().notNull(),
-    createdAt: text('created_at').notNull(),
-    expiresAt: text('expires_at').notNull(),
-  },
-  (table) => [
-    primaryKey({ columns: [table.workspaceId, table.setupId], name: 'telegram_setups_pk' }),
-    index('idx_telegram_setups_user').on(table.workspaceId, table.userId),
-    index('idx_telegram_setups_expiry').on(table.workspaceId, table.expiresAt, table.setupId),
-  ],
-)
-
-/** Replies leave only after their dispatch commits; sending is never retried ambiguously. */
-export const telegramReplies = sqliteTable(
-  'telegram_replies',
-  {
-    ...workspaceColumn(),
-    botId: text('bot_id').notNull(),
-    updateId: integer('update_id').notNull(),
-    ordinal: integer().notNull(),
-    method: text().notNull(),
-    bodyJson: text('body_json').notNull(),
-    state: text().notNull().default('pending'),
-    dispatchedAt: text('dispatched_at'),
-  },
-  (table) => [
-    primaryKey({
-      columns: [table.workspaceId, table.botId, table.updateId, table.ordinal],
-      name: 'telegram_replies_pk',
-    }),
-    index('idx_telegram_replies_sent')
-      .on(table.workspaceId, table.dispatchedAt, table.botId, table.updateId, table.ordinal)
-      .where(sql`${table.state} = 'sent' AND ${table.dispatchedAt} IS NOT NULL`),
+    index('idx_machine_pairing_codes_expiry').on(table.workspaceId, table.expiresAt),
   ],
 )
 
 /**
- * Telegram conversation ↔ directly attached Podium session (POD-6212). One row
- * per conversation: `thread_ref` is the forum topic id, `''` for the main chat.
- * `relayed_item_id` is the last transcript item relayed back into the chat, so
- * a restart never replays a reply that was already sent.
+ * CHATGPT SIGN-IN ATTEMPTS (POD-7999, design POD-7997 section 3). One "sign in with ChatGPT"
+ * attempt, so any server process can complete it, exactly once, and it survives a restart.
+ * `state` is kept only as its SHA-256; the `nonce` and PKCE `verifier` are sealed by the vault,
+ * bound to the attempt id, and cleared once the attempt is done. Server-only: not a record
+ * source, never synced, no change-log row. The background worker deletes a row ten minutes after
+ * its attempt ended (`credentials.chatgpt-attempt-expiry`).
  */
-export const messagingSessionAttachments = sqliteTable(
-  'messaging_session_attachments',
+export const chatgptSignInAttempts = sqliteTable(
+  'chatgpt_sign_in_attempts',
   {
-    chatId: text('chat_id').notNull(),
-    threadRef: text('thread_ref').notNull(),
-    userId: text('user_id').$type<UserId>().notNull(),
-    sessionId: text('session_id').$type<SessionId>().notNull(),
-    attachedAt: text('attached_at').notNull(),
-    relayedItemId: text('relayed_item_id'),
     ...workspaceColumn(),
+    /** `chatgpt_<uuid>`. */
+    id: text().notNull(),
+    ownerUserId: text('owner_user_id').$type<UserId>().notNull(),
+    label: text(),
+    /** SHA-256 hex of the attempt's `state`. The state itself is never stored. */
+    stateHash: text('state_hash').notNull(),
+    redirectUri: text('redirect_uri').notNull(),
+    /** A sign-in again to an existing credential: its id, client id and account fingerprint. */
+    returningJson: text('returning_json'),
+    /** `{ nonce, verifier }` sealed by the vault; null once the attempt is done. */
+    sealedCiphertext: blob('sealed_ciphertext', { mode: 'buffer' }),
+    sealedNonce: blob('sealed_nonce', { mode: 'buffer' }),
+    sealedKeyId: text('sealed_key_id'),
+    /** `waiting`, `completing` (claimed by one process) or `done`. */
+    phase: text().$type<'waiting' | 'completing' | 'done'>().notNull(),
+    claimedAt: integer('claimed_at'),
+    /** The `ChatgptSignInStatus` the attempt ended with. */
+    outcomeJson: text('outcome_json'),
+    /**
+     * How the machine's listener of a still waiting attempt ended (POD-8189): the reason of its
+     * `chatgpt.listen` command (`port-in-use`, `timed-out`, `interrupted`, `expired`, ...), or
+     * null while it listens or when the attempt names no machine. The attempt itself goes on:
+     * a paste still completes it.
+     */
+    listenerEnd: text('listener_end'),
+    createdAt: integer('created_at').notNull(),
+    /** Created plus ten minutes: a completion after it is refused. */
+    expiresAt: integer('expires_at').notNull(),
+    /** When the background worker deletes the row: ten minutes after the attempt ended. */
+    deleteAt: integer('delete_at').notNull(),
   },
   (table) => [
-    primaryKey({
-      columns: [table.workspaceId, table.chatId, table.threadRef],
-      name: 'messaging_session_attachments_pk',
-    }),
-    index('idx_messaging_session_attachments_session').on(table.workspaceId, table.sessionId),
+    primaryKey({ columns: [table.workspaceId, table.id], name: 'chatgpt_sign_in_attempts_pk' }),
+    uniqueIndex('chatgpt_sign_in_attempts_state_hash').on(table.workspaceId, table.stateHash),
+    index('idx_chatgpt_sign_in_attempts_delete').on(table.workspaceId, table.deleteAt),
+    check('chatgpt_sign_in_attempts_phase', sql`phase IN ('waiting', 'completing', 'done')`),
+  ],
+)
+
+/**
+ * MOVING A SESSION TO ANOTHER MACHINE, AS A ROW (POD-8072). One row per move of one session:
+ * its id (`mov_<uuid>`, also the `transferId` of the daemons' binding steps), both machines, the
+ * step whose machine command is open and the base agreement's round, and how it ended. Every leg
+ * is a machine command named after the move (`handoff:<move id>:<leg>`); the end of each leg
+ * moves this row in its own transaction (`advanceMove`), in any server process. It serves the
+ * session handoff ONLY and has no free-form field. At most one open move per session (the
+ * partial unique index), decided by the database in any process. Whether a side holds a claim is
+ * read from that side's claim leg's command row (`handedOver`), never stored here.
+ */
+export const machineMoves = sqliteTable(
+  'machine_moves',
+  {
+    ...workspaceColumn(),
+    /** `mov_<uuid>`. */
+    id: text().notNull(),
+    sessionId: text('session_id').$type<SessionId>().notNull(),
+    sourceMachineId: text('source_machine_id').$type<MachineId>().notNull(),
+    targetMachineId: text('target_machine_id').$type<MachineId>().notNull(),
+    /** The step whose command is open (`cloning` … `aborting`), or the last one once ended. */
+    step: text().notNull(),
+    /** The base agreement's round (1, or 2 after a round-1 `no-common-base`). */
+    round: integer().notNull(),
+    /** NULL while open; `done`, `rolled-back`, `target-kept`, `failed`, `cancelled`, `session-deleted`. */
+    outcome: text(),
+    /** A named reason (`no-common-base`, `source-commit-failed`, …), never free text. */
+    reason: text(),
+    /** Who asked: `user:<id>`, or `session:<id>` for an agent. */
+    requestedBy: text('requested_by').notNull(),
+    /** The member the move runs for: the asker, or the member an agent acts for. */
+    accountableMember: text('accountable_member').$type<UserId>().notNull(),
+    /** The `session.handoff` effect record the person sees. */
+    effectId: text('effect_id').notNull(),
+    sourceRepoPath: text('source_repo_path').notNull(),
+    /** The repository's path on the target, once known (after its clone). */
+    targetRepoPath: text('target_repo_path'),
+    /** Where the session lands on the target, once the import answered. */
+    targetCwd: text('target_cwd'),
+    /** Each side's abort: NULL (none), `open`, `ended`, `failed`. */
+    sourceAbort: text('source_abort'),
+    targetAbort: text('target_abort'),
+    createdAt: integer('created_at').notNull(),
+    updatedAt: integer('updated_at').notNull(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.workspaceId, table.id], name: 'machine_moves_pk' }),
+    uniqueIndex('machine_moves_open_session')
+      .on(table.workspaceId, table.sessionId)
+      .where(sql`"outcome" IS NULL`),
+  ],
+)
+
+/**
+ * A SIGN-IN TO AN AGENT PROGRAM ON A MACHINE, AS A ROW (POD-8117; credential management §6 way 2).
+ * Its own id (`signin_<uuid>`): a sign-in again of the same credential is a new row. At most one
+ * open attempt per credential (the partial unique index). No token, code or key: the login stays
+ * in the machine's home, and the row holds only who signed in once the machine reports it.
+ */
+export const credentialSignInAttempts = sqliteTable(
+  'credential_sign_in_attempts',
+  {
+    ...workspaceColumn(),
+    /** `signin_<uuid>`. */
+    id: text().notNull(),
+    /** The credential the attempt signs in: an existing one's id, or the id a new one gets. */
+    credentialId: text('credential_id').$type<CredentialId>().notNull(),
+    /** The credential already existed when the attempt started (a sign-in again). */
+    renews: integer({ mode: 'boolean' }).notNull(),
+    userId: text('user_id').$type<UserId>().notNull(),
+    machineId: text('machine_id').$type<MachineId>().notNull(),
+    /** The credential type (`CredentialTypeId`) and the harness whose home it signs in to. */
+    credentialType: text('credential_type').notNull(),
+    harness: text().notNull(),
+    /** The name the person gave a new credential. */
+    label: text(),
+    /** The home `home.ensure` made or found, and whether THIS attempt made it. */
+    homeId: text('home_id'),
+    homeCreated: integer('home_created', { mode: 'boolean' }),
+    /** The terminal that runs the vendor's sign-in, once the home exists. */
+    sessionId: text('session_id').$type<SessionId>(),
+    /** The sign-in terminal's exit code, once it exited. */
+    exitCode: integer('exit_code'),
+    state: text()
+      .$type<
+        | 'ensuring-home'
+        | 'waiting-for-person'
+        | 'waiting-for-login-report'
+        | 'succeeded'
+        | 'failed'
+        | 'expired'
+        | 'cancelled'
+      >()
+      .notNull(),
+    /** Why it ended; while it waits for the login report, the sentence its deadline ends it with. */
+    reason: text(),
+    /** The signed-in status (credential, label, email, outcome), once succeeded. */
+    outcomeJson: text('outcome_json'),
+    /** When the open attempt ends unless the login arrived: the start plus 30 minutes, or 30 s after the terminal exited 0. */
+    expiresAt: integer('expires_at').notNull(),
+    createdAt: integer('created_at').notNull(),
+    updatedAt: integer('updated_at').notNull(),
+    /** When it ended; the background worker deletes the row 15 minutes later. */
+    endedAt: integer('ended_at'),
+  },
+  (table) => [
+    primaryKey({ columns: [table.workspaceId, table.id], name: 'credential_sign_in_attempts_pk' }),
+    uniqueIndex('credential_sign_in_attempts_open')
+      .on(table.workspaceId, table.credentialId)
+      .where(sql`"state" IN ('ensuring-home', 'waiting-for-person', 'waiting-for-login-report')`),
+    index('idx_credential_sign_in_attempts_session').on(table.workspaceId, table.sessionId),
+    index('idx_credential_sign_in_attempts_home').on(
+      table.workspaceId,
+      table.machineId,
+      table.homeId,
+    ),
+    check(
+      'credential_sign_in_attempts_state',
+      sql`state IN ('ensuring-home', 'waiting-for-person', 'waiting-for-login-report', 'succeeded', 'failed', 'expired', 'cancelled')`,
+    ),
   ],
 )
 
@@ -3979,6 +3443,41 @@ export const nativeLoginTransfers = sqliteTable(
   ],
 )
 
+/**
+ * A MEMBER'S LATEST LOGIN IN A HARNESS'S OWN DIRECTORY ON ONE OF THEIR MACHINES (POD-8117).
+ *
+ * One row per (member, harness), replaced by the next login: the terminal that runs the
+ * harness's login, the machine, and where it stands. Any server process moves it on: the request
+ * that starts it, the terminal's exit and the machine's inventory report
+ * (`modules/credentials/native-login.ts`). No secret: the login stays in the harness's directory.
+ */
+export const nativeLoginAttempts = sqliteTable(
+  'native_login_attempts',
+  {
+    ...workspaceColumn(),
+    userId: text('user_id').$type<UserId>().notNull(),
+    harness: text().notNull(),
+    machineId: text('machine_id').$type<MachineId>().notNull(),
+    /** The terminal that runs the harness's login. */
+    sessionId: text('session_id').$type<SessionId>().notNull(),
+    state: text().$type<'running' | 'refreshing' | 'succeeded' | 'failed'>().notNull(),
+    error: text(),
+    updatedAt: integer('updated_at').notNull(),
+  },
+  (table) => [
+    primaryKey({
+      columns: [table.workspaceId, table.userId, table.harness],
+      name: 'native_login_attempts_pk',
+    }),
+    index('idx_native_login_attempts_session').on(table.workspaceId, table.sessionId),
+    index('idx_native_login_attempts_machine').on(table.workspaceId, table.machineId),
+    check(
+      'native_login_attempts_state',
+      sql`state IN ('running', 'refreshing', 'succeeded', 'failed')`,
+    ),
+  ],
+)
+
 export const automations = sqliteTable(
   'automations',
   {
@@ -4131,12 +3630,24 @@ export const effects = sqliteTable(
      * copied in by the migration) routes it to its creator.
      */
     deciders: text(),
+    /**
+     * The member who decided a gated record (POD-8076): an admin may decide for another person,
+     * so the decider is not always the record's person. An approved operation on a machine runs
+     * on their behalf. NULL: undecided, or decided before the column.
+     */
+    decidedBy: text('decided_by').$type<UserId>(),
     startedAt: integer('started_at'),
     finishedAt: integer('finished_at'),
     createdBy: text('created_by').$type<UserId>(),
     /** The attribution's actor half (`session:<id>` for an agent, the user id for
      *  a person); `created_by` is its on-behalf-of half. Server-side only. */
     actor: text(),
+    /**
+     * The machine whose machine command does the record's work (POD-8015): the record and
+     * the command `effect:<id>` are one. NULL: a server executor does it. The effect runner
+     * never touches a record that has one; the command's moves move it.
+     */
+    machineId: text('machine_id').$type<MachineId>(),
     createdAt: integer('created_at').notNull(),
     updatedAt: integer('updated_at').notNull(),
     revision: integer().default(1).notNull(),
@@ -4183,6 +3694,11 @@ export const effects = sqliteTable(
     // Rows a migration copied in that the feed has not seen yet (POD-6674):
     // the boot step republishes them through the write funnel.
     index('idx_effects_unpublished').on(table.workspaceId, table.revision).where(sql`revision = 0`),
+    // A machine's command-backed records, newest first (POD-8015): `podium command list
+    // --machine`. Only those records have a machine, so the index holds no other.
+    index('idx_effects_machine')
+      .on(table.workspaceId, table.machineId, table.createdAt)
+      .where(sql`machine_id IS NOT NULL`),
   ],
 )
 
@@ -4217,6 +3733,7 @@ export const machineCommands = sqliteTable(
     reason: text(),
     resultJson: text('result_json'),
     cancelRequested: integer('cancel_requested', { mode: 'boolean' }).default(sql`0`).notNull(),
+    filesClosed: integer('files_closed', { mode: 'boolean' }).default(sql`0`).notNull(),
     afterSeq: integer('after_seq'),
     /** The machine's epoch when the command was handed over. */
     epoch: integer(),
@@ -4252,6 +3769,41 @@ export const machineCommands = sqliteTable(
 )
 
 /**
+ * COMMAND FILES (POD-8060): the bytes a machine command names, too large for its row. One row
+ * per file of a command, named by the kind's declaration (`[a-z0-9.-]`, at most 64 chars). The
+ * bytes are one object in the workspace's file storage under `storage_key`
+ * (`machine-command-files/<random id>`), written before the command's transaction; the row is
+ * written in it. A row goes in the transaction that ends its command (`removeAt: command-end`)
+ * or its flow (`flow-end`), or with its command at retention; the object goes after that commit,
+ * or by the orphan audit, which reads this table through `idx_machine_command_files_key`.
+ * Never synced.
+ */
+export const machineCommandFiles = sqliteTable(
+  'machine_command_files',
+  {
+    commandId: text('command_id').notNull(),
+    name: text().notNull(),
+    size: integer().notNull(),
+    sha256: text(),
+    parts: integer(),
+    chunkBytes: integer('chunk_bytes'),
+    generation: integer().notNull().default(0),
+    partDigests: text('part_digests').notNull().default('[]'),
+    storageKey: text('storage_key').notNull(),
+    createdAt: integer('created_at').notNull(),
+    ...workspaceColumn(),
+  },
+  (table) => [
+    primaryKey({
+      columns: [table.workspaceId, table.commandId, table.name],
+      name: 'machine_command_files_pk',
+    }),
+    // The orphan audit's reference read, and "does another row still name this object?".
+    index('idx_machine_command_files_key').on(table.workspaceId, table.storageKey),
+  ],
+)
+
+/**
  * NUDGES FOR THE PROCESS THAT HOLDS A MACHINE'S SOCKET (POD-7688; design POD-7667 section 7).
  *
  * One row per machine and topic (`machine-commands`, `machine-settings`, ...): a counter raised
@@ -4274,6 +3826,35 @@ export const machineNudges = sqliteTable(
     primaryKey({
       columns: [table.workspaceId, table.machineId, table.topic],
       name: 'machine_nudges_pk',
+    }),
+  ],
+)
+
+/**
+ * WHICH SERVER PROCESS HOLDS A MACHINE'S LINK (POD-8030; design POD-8009 section 5.1).
+ *
+ * One row per machine with a live daemon link: the random id the link holder took at its start
+ * (`holder`) and the address of its pipe between server processes (`address`), so a process
+ * without the link can pass a machine query to the one that has it. Written by the link holder
+ * when a daemon attaches (insert or replace) and deleted by it when the link ends, only where
+ * `holder` is its own id; nothing renews it, so a steady link writes nothing. A stale row (its
+ * process died) is found when it is used. Outside the synced data: no change-log row, never sent
+ * to a client app, because an internal address must not reach one.
+ */
+export const machineLinks = sqliteTable(
+  'machine_links',
+  {
+    machineId: text('machine_id').$type<MachineId>().notNull(),
+    holder: text().notNull(),
+    address: text().notNull(),
+    /** Epoch milliseconds of the attach that wrote the row. */
+    attachedAt: integer('attached_at').notNull(),
+    ...workspaceColumn(),
+  },
+  (table) => [
+    primaryKey({
+      columns: [table.workspaceId, table.machineId],
+      name: 'machine_links_pk',
     }),
   ],
 )
@@ -4521,6 +4102,23 @@ export const pendingInteractions = sqliteTable(
   ],
 )
 
+/** The newest reported quota per machine; its custodian's access record projects it. */
+export const machineQuotaReadings = sqliteTable(
+  'machine_quota_readings',
+  {
+    ...workspaceColumn(),
+    machineId: text('machine_id').$type<MachineId>().notNull(),
+    body: text().notNull(),
+    reportedAt: text('reported_at').notNull(),
+  },
+  (table) => [
+    primaryKey({
+      columns: [table.workspaceId, table.machineId],
+      name: 'machine_quota_readings_pk',
+    }),
+  ],
+)
+
 /**
  * ONE ROW PER QUOTA WINDOW INSTANCE — how much of a plan window was spent before
  * it reset. The first time Podium has written a quota number to disk.
@@ -4532,8 +4130,7 @@ export const pendingInteractions = sqliteTable(
  * `DELETE`, and makes the analytic unit and the storage unit the same thing.
  *
  * THE UNIQUE KEY IS THE DEDUPE. Two machines signed into one account report the
- * SAME limits, and both write here; the server sampler and the opportunistic
- * write on `quota.summary` both fire. All of them converge on one row because
+ * SAME limits, and their accepted reports both write here. They converge on one row because
  * `(account_key, window_key, resets_at_bucket)` is unique and every write is an
  * upsert-then-fold.
  *
@@ -4752,6 +4349,22 @@ export const issuePanelStates = sqliteTable(
  * issue deletion removes the row and the staging together
  * (`IssueArtifactStore.removeIssue`), and the day-old sweep removes the rest.
  */
+/** Ordinary file removals retained for the database backup window (POD-8560). */
+export const blobDeletions = sqliteTable(
+  'blob_deletions',
+  {
+    ...workspaceColumn(),
+    key: text().notNull(),
+    isPrefix: integer('is_prefix', { mode: 'boolean' }).notNull(),
+    requestedAt: integer('requested_at').notNull(),
+    dueAt: integer('due_at').notNull(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.workspaceId, t.key, t.isPrefix], name: 'blob_deletions_pk' }),
+    index('idx_blob_deletions_due').on(t.workspaceId, t.dueAt, t.key, t.isPrefix),
+  ],
+)
+
 export const artifactUploads = sqliteTable(
   'artifact_uploads',
   {
@@ -4801,6 +4414,8 @@ export const pendingUploads = sqliteTable(
     /** The issue a claim moved the file into; both claim columns are set together. */
     claimedIssueId: text('claimed_issue_id').$type<IssueId>(),
     claimedArtifactId: text('claimed_artifact_id').$type<ArtifactId>(),
+    /** The worker is the sole mover; NULL means the file is at rest. */
+    move: text().$type<'claiming' | 'releasing'>(),
     ...workspaceColumn(),
   },
   (t) => [
@@ -4808,6 +4423,7 @@ export const pendingUploads = sqliteTable(
     index('idx_pending_uploads_created').on(t.workspaceId, t.createdAt),
     index('idx_pending_uploads_claimed').on(t.workspaceId, t.claimedIssueId),
     index('idx_pending_uploads_file').on(t.workspaceId, t.claimedIssueId, t.claimedArtifactId),
+    check('pending_uploads_move', sql`move IS NULL OR move IN ('claiming', 'releasing')`),
     check(
       'pending_uploads_claim_pair',
       sql`(claimed_issue_id IS NULL) = (claimed_artifact_id IS NULL)`,
@@ -4924,6 +4540,14 @@ export const credentialPlacements = sqliteTable(
     state: text().default('present').notNull(),
     createdAt: text('created_at').notNull(),
     removedAt: text('removed_at'),
+    /**
+     * The removal's run number (POD-8075): raised in the transaction that sets
+     * `removal-pending`, which creates the removal's machine command named by it, so a
+     * placement placed again and removed again gets a new command.
+     */
+    removalSeq: integer('removal_seq').default(0).notNull(),
+    /** Why the last removal failed (`removal-failed`): the command's reason. */
+    removalReason: text('removal_reason'),
     ...workspaceColumn(),
   },
   (table) => [
@@ -4937,12 +4561,15 @@ export const credentialPlacements = sqliteTable(
       foreignColumns: [credentials.workspaceId, credentials.id],
       onDelete: 'cascade',
     }),
-    // A machine that reconnects confirms what was waiting for it (§8 "cleanup").
+    // The removals that wait for their machine's command (§8 "cleanup", POD-8075).
     index('idx_credential_placements_pending')
       .on(table.workspaceId, table.machineId, table.credentialId, table.kind)
       .where(sql`${table.state} = 'removal-pending'`),
     check('credential_placements_kind', sql`kind IN ('home', 'propagated-file')`),
-    check('credential_placements_state', sql`state IN ('present', 'removal-pending', 'removed')`),
+    check(
+      'credential_placements_state',
+      sql`state IN ('present', 'removal-pending', 'removal-failed', 'removed')`,
+    ),
   ],
 )
 
@@ -5174,8 +4801,15 @@ export const jobs = sqliteTable(
     // The due scan: the next due rows of a lane across workspaces, in due order. A held row is
     // due at the end of its hold, so the same range finds the rows whose holder died.
     index('idx_jobs_due').on(table.lane, table.dueAt),
+    // The due scan of a machine process (POD-8092): the next due rows of a lane over the set of
+    // workspaces it serves, so the waiting rows of every other workspace are never read.
+    index('idx_jobs_due_workspace').on(table.lane, table.workspaceId, table.dueAt),
     // The parked rows, for the diagnostics: few, so only they are indexed.
     index('idx_jobs_parked').on(table.kind, table.parkedAt).where(sql`parked_at IS NOT NULL`),
+    // Operator lifecycle lag: only runnable purge rows are visited, by kind and deadline.
+    index('idx_jobs_lifecycle_due')
+      .on(table.kind, table.dueAt)
+      .where(sql`parked_at IS NULL AND due_at IS NOT NULL`),
   ],
 )
 
@@ -5264,5 +4898,124 @@ export const memoryFactEvidence = sqliteTable(
     primaryKey({ columns: [table.workspaceId, table.id], name: 'memory_fact_evidence_pk' }),
     index('idx_memory_fact_evidence_fact').on(table.workspaceId, table.factId, table.at),
     index('idx_memory_fact_evidence_session').on(table.workspaceId, table.sessionId, table.atMs),
+  ],
+)
+
+/** Storage readings and upload reservations (POD-8505): install data, never synced. */
+export const workspaceUsage = sqliteTable(
+  'workspace_usage',
+  {
+    workspaceId: text('workspace_id').notNull(),
+    storedBlobBytes: integer('stored_blob_bytes').notNull(),
+    storedRowBytes: integer('stored_row_bytes').notNull(),
+    acceptedUploadBytes: integer('accepted_upload_bytes').notNull().default(0),
+    measuredAt: text('measured_at').notNull(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.workspaceId], name: 'workspace_usage_pk' }),
+    check(
+      'workspace_usage_nonnegative',
+      sql`stored_blob_bytes >= 0 AND stored_row_bytes >= 0 AND accepted_upload_bytes >= 0`,
+    ),
+  ],
+)
+
+/**
+ * WHAT THE SERVICE KNOWS OF EACH WORKSPACE (POD-8490): one row per workspace ever provisioned,
+ * written by `WorkspaceLifecycle.provision` in the global context. An INSTALL table
+ * (`store/workspace-manifest.ts`): it outlives the workspace's purge as its tombstone
+ * (`deleted_at`), and nothing of it is synced to a client app. Times are epoch milliseconds.
+ */
+export const workspaceState = sqliteTable(
+  'workspace_state',
+  {
+    workspaceId: text('workspace_id').notNull(),
+    createdAt: integer('created_at').notNull(),
+    /** When the purge finished: the workspace's rows are gone and this row is its tombstone. */
+    deletedAt: integer('deleted_at'),
+    /** When the purge began (POD-8495). */
+    purgeStartedAt: integer('purge_started_at'),
+    /**
+     * When the workspace's files were deleted (POD-8495): one backup retention window after the
+     * purge, by the `workspace.purge-blobs` job. Null until then.
+     */
+    blobsRemovedAt: integer('blobs_removed_at'),
+  },
+  (table) => [
+    primaryKey({ columns: [table.workspaceId], name: 'workspace_state_pk' }),
+    // Tombstones still waiting for their files, excluding every live/completed workspace.
+    index('idx_workspace_state_blobs_due')
+      .on(table.deletedAt)
+      .where(sql`deleted_at IS NOT NULL AND blobs_removed_at IS NULL`),
+  ],
+)
+
+/**
+ * A WORKSPACE'S SUSPENSIONS (POD-8490): one row per actor's kind of suspension, each set and
+ * lifted by its own actor (`billing`, `abuse`, `deletion`). The workspace's effective level is
+ * the strongest row's (`read_only` < `suspended` < `deleting`); the strongest level that
+ * refuses writes is copied to `sync_feed.suspended_level` in the same transaction. An INSTALL
+ * table written in the global context; never synced.
+ */
+export const workspaceSuspensions = sqliteTable(
+  'workspace_suspensions',
+  {
+    workspaceId: text('workspace_id').notNull(),
+    /** `billing` | `abuse` | `deletion`. */
+    kind: text().notNull(),
+    /** `read_only` | `suspended` | `deleting`. */
+    level: text().notNull(),
+    /** Why, in the actor's words, for the operator and the account page. */
+    reason: text().notNull(),
+    /** Who set it: `operator`, `platform`, `purge`. */
+    setBy: text('set_by').notNull(),
+    setAt: integer('set_at').notNull(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.workspaceId, table.kind], name: 'workspace_suspensions_pk' }),
+    index('idx_workspace_suspensions_figures').on(table.kind, table.level),
+    check('workspace_suspensions_kind', sql`kind IN ('billing', 'abuse', 'deletion')`),
+    check('workspace_suspensions_level', sql`level IN ('read_only', 'suspended', 'deleting')`),
+  ],
+)
+
+/**
+ * WHAT HAPPENED TO EACH WORKSPACE (POD-8490): provisioned, suspended, suspension lifted,
+ * deletion scheduled or cancelled, purge started or finished. Written in the same transaction
+ * as the change it records and never purged, so it outlives the workspace as its history. An
+ * INSTALL table; never synced.
+ */
+export const workspaceLifecycleEvents = sqliteTable(
+  'workspace_lifecycle_events',
+  {
+    workspaceId: text('workspace_id').notNull(),
+    id: text().notNull(),
+    at: integer().notNull(),
+    event: text().notNull(),
+    kind: text(),
+    level: text(),
+    by: text().notNull(),
+    detail: text(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.workspaceId, table.id], name: 'workspace_lifecycle_events_pk' }),
+  ],
+)
+
+/**
+ * THE SCHEMA FLOOR (POD-8484, `./schema-window.ts`): the lowest schema level a build must carry
+ * to serve this database. One row, `id` 1, raised only by a contract migration's own SQL
+ * (`schemaFloorRaise`); no row reads as 0. A build whose `SCHEMA_LEVEL` is below it refuses to
+ * start. An INSTALL table; never synced.
+ */
+export const schemaFloor = sqliteTable(
+  'schema_floor',
+  {
+    id: integer().notNull(),
+    floor: integer().notNull(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.id], name: 'schema_floor_pk' }),
+    check('schema_floor_one_row', sql`id = 1`),
   ],
 )

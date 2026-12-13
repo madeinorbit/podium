@@ -3025,6 +3025,7 @@ dependencies = [
  "tauri-plugin-sql",
  "tauri-plugin-updater",
  "tokio",
+ "url",
 ]
 
 [[package]]

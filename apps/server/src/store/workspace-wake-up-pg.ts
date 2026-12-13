@@ -48,6 +48,8 @@ export const MEMBER_ACCESS_CHANNEL = 'podium_member_access'
 export const JOB_CHANNEL = 'podium_job_due'
 /** The channel of the visibility signal (POD-7766). The payload names workspace and member. */
 export const VISIBILITY_CHANNEL = 'podium_visibility'
+/** The channel of the workspace-state signal (POD-8490). The payload is the workspace id. */
+export const WORKSPACE_STATE_CHANNEL = 'podium_workspace_state'
 
 const CHANNEL_OF: Readonly<Record<WakeUpSignal, string>> = {
   log: WAKE_UP_CHANNEL,
@@ -56,7 +58,11 @@ const CHANNEL_OF: Readonly<Record<WakeUpSignal, string>> = {
   job: JOB_CHANNEL,
   visibility: VISIBILITY_CHANNEL,
   effect: 'podium_effect_changed',
-  'notification-config': 'podium_notification_config',
+  credential: 'podium_credential_changed',
+  'saved-reading': 'podium_saved_reading',
+  'machine-link': 'podium_machine_link',
+  'client-log-level': 'podium_client_log_level',
+  'workspace-state': WORKSPACE_STATE_CHANNEL,
 }
 const SIGNAL_OF: ReadonlyMap<string, WakeUpSignal> = new Map(
   Object.entries(CHANNEL_OF).map(([signal, channel]) => [channel, signal as WakeUpSignal]),
@@ -117,7 +123,7 @@ export function pgWakeUpTransport(options: PgWakeUpTransportOptions): WakeUpTran
   return {
     kind: 'postgres',
 
-    listen(receive, onReady) {
+    listen(receive, onReady, onDisconnected) {
       if (listener !== undefined || closed) return
       let delay = initialDelay
       const subscribe = async (): Promise<void> => {
@@ -128,6 +134,7 @@ export function pgWakeUpTransport(options: PgWakeUpTransportOptions): WakeUpTran
           onReady()
         } catch (err) {
           if (closed) return
+          onDisconnected?.()
           log.warn('workspace wake-up listener could not listen; retrying', { delayMs: delay, err })
           scheduleRelisten()
         }
@@ -163,6 +170,7 @@ export function pgWakeUpTransport(options: PgWakeUpTransportOptions): WakeUpTran
         // backend). postgres.js reconnects at the next statement; the LISTEN is ours.
         onclose: () => {
           if (closed) return
+          onDisconnected?.()
           log.info('workspace wake-up listener connection closed; listening again')
           scheduleRelisten()
         },

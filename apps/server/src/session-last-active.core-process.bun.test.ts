@@ -1,11 +1,11 @@
 /**
- * A SESSION'S LAST-ACTIVE TIME ACROSS CORE PROCESSES (POD-7678). The daemon reports it as a
- * machine report; the server keeps nothing about it in memory but the session it loads. So the
- * time a process saved is in the row whichever process reads it, after that process restarts
- * too, and a value the daemon still held while no process ran arrives once it reconnects. On
- * Postgres a client app on another process than the daemon's gets the change through the feed
- * tail. Numbers in parentheses are the points of the POD-7678 acceptance list. The daemon is
- * played by the test on a raw socket.
+ * A SESSION'S LAST-ACTIVE TIME AT ITS STOP, ACROSS CORE PROCESSES (POD-8055). The record is not
+ * rewritten while the session works; the stop moves it forward to the saved activity time, and a
+ * final activity value that arrives after the stop moves it the same way. Both read and write the
+ * database only: the stop rule reads the value another process saved, a restart loses nothing,
+ * and a value the daemon still held while no process ran arrives once it reconnects. On Postgres
+ * a client app on another process gets the change through the feed tail. The daemon is played by
+ * the test on a raw socket.
  */
 import { expect, test } from 'bun:test'
 import { once } from 'node:events'
@@ -96,11 +96,12 @@ async function openClientApp(route: CoreTestRoute) {
 
 const T1 = '2999-01-01T00:01:00.000Z'
 const T2 = '2999-01-01T00:02:00.000Z'
+const SEEDED = '2026-12-01T00:00:00.000Z'
 
 test.each([
   'sqlite',
   'pg',
-] as const)('%s: the last-active time reaches the row and a client app on another process, and survives a restart', async (engine) => {
+] as const)('%s: the stop takes the activity another process saved, and a later final value moves the row after a restart', async (engine) => {
   // Process 0 relays `/feed` to its Sync child, as a self-hosted server does (POD-7769).
   const cluster = await startCoreTestCluster(
     engine,
@@ -116,40 +117,63 @@ test.each([
       row: { sessionId, machineId: daemon.machineId, status: 'live' },
     })
     const row = async (index: number) =>
-      (await cluster.sessionRow(index, { op: 'read', sessionId })) as { lastActiveAt: string }
-    const lastActive = (at: string) => ({ kind: 'sessionLastActive', body: { sessionId, at } })
-    // The client app follows the feed on process 0's Sync child; the daemon is connected to the
-    // other process.
-    // Delivery across processes is the Postgres feed tail (POD-7288).
+      (await cluster.sessionRow(index, { op: 'read', sessionId })) as {
+        lastActiveAt: string
+        status: string
+      }
+    let observed = Date.parse('2999-01-01T00:00:00.000Z')
+    const activity = (activityAt: string, observedAt = new Date(++observed).toISOString()) => ({
+      kind: 'sessionActivity',
+      body: {
+        sessionId,
+        active: true,
+        busy: false,
+        lastInputAt: null,
+        lastHumanInputAt: null,
+        lastOutputAt: null,
+        activityAt,
+        submittedAt: null,
+        personSubmittedAt: null,
+        observedAt,
+      },
+    })
     if (engine === 'pg') app = await openClientApp(cluster.route(0))
     const reports = daemonReportHistory(`database-${daemon.machineId}`)
     let socket = await cluster.connectDaemon(holder, daemon, [CAP_MACHINE_REPORTS_V1])
     await reports.attach(daemonOn(socket))
 
-    // (16) The report moves the row, and the client app on the other process gets the change.
-    await reports.send([lastActive(T1)])
-    expect((await row(0)).lastActiveAt).toBe(T1)
+    // A working session's activity is saved by the holder; the record does not move (2).
+    await reports.send([activity(T1)])
+    expect((await row(0)).lastActiveAt).toBe(SEEDED)
+
+    // (10) The holder stops; the daemon links to process 0, which writes the stop. It reads the
+    // value the other process saved, from the database: the record ends at T1.
+    await cluster.kill(holder)
+    socket.terminate()
+    socket = await cluster.connectDaemon(0, daemon, [CAP_MACHINE_REPORTS_V1])
+    await reports.attach(daemonOn(socket))
+    await reports.send([
+      { kind: 'sessionEnded', body: { sessionId, end: { kind: 'parked', because: 'memory' } } },
+    ])
+    expect(await row(0)).toMatchObject({ status: 'hibernated', lastActiveAt: T1 })
     if (app)
       await until('the client app has T1', () => app!.lastActiveTimes(sessionId).includes(T1))
 
-    // (17a) The process that saved it restarts: the confirmed value is in the row.
-    await cluster.kill(holder)
-    socket.terminate()
+    // (9, 10) The process restarts; the daemon reconnects with the final value it still held:
+    // it arrives once and moves the stopped session's record.
     await cluster.start(holder)
-    expect((await row(holder)).lastActiveAt).toBe(T1)
-
-    // (17b, c) A value the daemon set while no process held its link waits on the daemon and
-    // arrives once it reconnects; nothing confirmed before is lost.
+    socket.terminate()
     socket = await cluster.connectDaemon(holder, daemon, [CAP_MACHINE_REPORTS_V1])
     await reports.attach(daemonOn(socket))
-    await reports.send([lastActive(T2)])
-    expect((await row(0)).lastActiveAt).toBe(T2)
+    const final = activity(T2)
+    await reports.send([final])
+    expect(await row(0)).toMatchObject({ status: 'hibernated', lastActiveAt: T2 })
     if (app)
       await until('the client app has T2', () => app!.lastActiveTimes(sessionId).includes(T2))
 
-    // (12) An older value writes nothing, and the client app gets no change.
+    // (9) The same value again, and an older one of the same machine, write nothing.
     const seen = app?.lastActiveTimes(sessionId).length
-    await reports.send([lastActive(T1)])
+    await reports.send([final, activity('2999-01-01T00:03:00.000Z', '2998-12-31T00:00:00.000Z')])
     expect((await row(0)).lastActiveAt).toBe(T2)
     if (app) {
       await delay(500)

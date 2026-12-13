@@ -1,11 +1,11 @@
 import { type ChildProcess, spawn } from 'node:child_process'
-import { randomUUID } from 'node:crypto'
+import { randomBytes, randomUUID } from 'node:crypto'
 import { on, once } from 'node:events'
-import { mkdtemp, rm } from 'node:fs/promises'
+import { cp, lstat, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { asMachineId, type MachineId } from '@podium/model'
+import { type AgentKind, type AgentRuntimeState, asMachineId, type MachineId } from '@podium/model'
 import {
   CAP_METADATA_DELTA,
   CAP_SYNC_HTTP_V1,
@@ -17,18 +17,23 @@ import {
 } from '@podium/protocol'
 import { machinePublicKeyWire, signWithMachine } from '@podium/runtime/machine-credential'
 import { mintSigningKeyPair, type SigningKeyPair } from '@podium/runtime/signing'
-import { createTRPCClient, httpBatchLink } from '@trpc/client'
+import { createTRPCClient, httpBatchLink, type TRPCClient } from '@trpc/client'
 import WebSocket from 'ws'
 import type { AppRouter } from '../router'
 import { WORKSPACE_ID_HEADER } from '../workspace-edge'
+import type { CoreApiAloneOp } from './core-test-api-alone'
 import type { CoreAttentionPushOp } from './core-test-attention-push'
 import type { CoreDeliveryOp } from './core-test-delivery'
 import type { CoreEffectOp } from './core-test-effects'
 import type { CoreGitWatchOp } from './core-test-git-watch'
+import type { CoreMachineQueriesOp } from './core-test-machine-queries'
+import type { CoreMachineReportsOp } from './core-test-machine-reports'
 import type { CoreMemoryRefreshOp } from './core-test-memory-refresh'
+import { type CoreWorkspaceOp, ON_DEMAND_WORKSPACES_ENV } from './core-test-on-demand'
 import type { CoreQueuedInputOp } from './core-test-queued-input'
 import type { CoreRecurringTimerOp } from './core-test-recurring-timers'
-import type { CoreShippingOp } from './core-test-shipping'
+import type { CoreSavedReadingsOp } from './core-test-saved-readings'
+import type { CoreSettingsOp } from './core-test-settings'
 import type { MailMove } from './mail-move'
 import type { TestStoreEngine } from './pg-test-database'
 import type { CoreSessionFollowUpOp } from './session-follow-ups'
@@ -88,8 +93,12 @@ export type CoreJobOp =
         | 'seed-message'
         | 'message'
         | 'seed-automation'
+        | 'seed-automation-machine'
+        | 'steward-event'
+        | 'hold-job-finish'
         | 'automation-runs'
       rows?: number
+      kind?: string
       key?: string
       sessionId?: string
       due?: number
@@ -148,8 +157,24 @@ export type CoreMemberOp =
   /** Seed and read a sealed test credential belonging to this member (POD-7850). */
   | { op: 'credential'; memberId: string }
   | { op: 'credentialState'; credentialId: string }
+  | { op: 'vaultStatus' }
+  /**
+   * The sealed secrets this process opens, as digests: the workspace's tool token key (minted
+   * sealed on first use) and the installation key; and whether no row is left plain (POD-8454).
+   */
+  | { op: 'sealedSecretDigests' }
+  /** Seal the install secrets still in plain text in this process, as the job does (POD-8454). */
+  | { op: 'sealInstallSecrets' }
   | { op: 'useMachine'; memberId: string; machineId: string }
+  /** Give a member a verb on a credential, as its owner (POD-8188). */
+  | { op: 'shareCredential'; credentialId: string; memberId: string; verb: 'use' | 'manage' }
   | { op: 'connections'; memberId: string }
+  /**
+   * The identity catch-up's write of a membership the platform ended (POD-8449): what lane
+   * `identity` applies in the background worker, through `applyMembership`, at a version above
+   * every one the workspace has applied. Run in any process; the membership itself is not changed.
+   */
+  | { op: 'catchUpRemoved'; memberId: string }
   | { op: 'rechecks' }
   /** POD-7766: how many visibility re-checks the member follower ran (signal or poll heal). */
   | { op: 'visibilityRechecks' }
@@ -170,9 +195,17 @@ export type CoreSessionRowOp =
         sessionId: string
         machineId: string
         status: 'live' | 'starting' | 'exited' | 'hibernated'
+        agentKind?: AgentKind
+        agentState?: AgentRuntimeState
         ownerUserId?: string
         /** A parked agent's conversation (POD-7680). */
         resume?: { kind: string; value: string }
+        /** The issue the session works on (POD-8004). */
+        issueId?: string
+        /** The sign-in it runs on (POD-8188). */
+        credentialId?: string
+        /** The driver it asks for (POD-8361: Codex on a ChatGPT plan runs `codex-app-server`). */
+        requestedDriverId?: string
       }
     }
   | { op: 'read'; sessionId: string }
@@ -206,10 +239,29 @@ export type CoreSessionOp =
       credentialId?: null
     }
   | { op: 'read'; sessionId: string }
+  /**
+   * The session's open asks as this process reads them from the database, and how many agent
+   * state changes this process's interaction service handled (POD-8108).
+   */
+  | { op: 'interactions'; sessionId: string }
   /** This process's machine report counters (POD-7725). */
   | { op: 'reportCounters' }
+  /** A fixture code minted directly by the machine process for the first administrator. */
+  | { op: 'pairingCode' }
+  /** A repository row of `machineId`, written through the workspace's ledger (POD-8102). */
+  | { op: 'addRepo'; machineId: string; path: string }
+  /**
+   * Freeze this process with SIGSTOP right after the next `sessionCwd` report's transaction
+   * commits, before anything that runs after the commit (POD-8004). Kill it to crash it there.
+   */
+  | { op: 'stopAfterCwdCommit' }
   /** An effect record as the Core's database holds it (POD-7675), or null. */
   | { op: 'effect'; effectId: string }
+  /**
+   * An issue with its own worktree on `machineId`, in a repository of that machine, closed when
+   * `close` is set (POD-8015): the close asks for the worktree's removal.
+   */
+  | { op: 'worktreeIssue'; machineId: string; slug: string; close: boolean }
   /**
    * Change the workspace's hibernation policy through the settings service, as a person's save
    * does (POD-7681); answers the policy revision after the commit.
@@ -264,7 +316,6 @@ export type CoreTestCommand =
   | ({ type: 'job'; id: number } & CoreJobOp)
   | ({ type: 'effect'; id: number } & CoreEffectOp)
   | ({ type: 'gitWatch'; id: number } & CoreGitWatchOp)
-  | ({ type: 'shipping'; id: number } & CoreShippingOp)
   /** A Sync process's executed statements (POD-7766), keyed by their SQL; `reset` starts over. */
   | { type: 'syncStatements'; id: number; reset: boolean }
   /** A write through a Sync process's own store connection, which must fail (POD-7766). */
@@ -276,6 +327,17 @@ export type CoreTestCommand =
   /** Watch this Core's event loop (`start`), or stop and answer its longest block (`stop`). */
   | { type: 'loopLag'; id: number; op: 'start' | 'stop' }
   | ({ type: 'memoryRefresh'; id: number } & CoreMemoryRefreshOp)
+  /** A machine report handshake or batch of the test kind `test.item`, or its rows (POD-8012). */
+  | ({ type: 'machineReports'; id: number } & CoreMachineReportsOp)
+  /** Machine queries and `machine_links` in one process (POD-8030). */
+  | ({ type: 'machineQueries'; id: number } & CoreMachineQueriesOp)
+  /** One named workspace of a Core that loads its workspaces on demand (POD-8102). */
+  | ({ type: 'workspace'; id: number } & CoreWorkspaceOp)
+  | ({ type: 'savedReadings'; id: number } & CoreSavedReadingsOp)
+  /** The workspace's deployment settings in one process (POD-8387): a write, or its readers. */
+  | ({ type: 'settings'; id: number } & CoreSettingsOp)
+  /** The api-alone harness's operations (POD-8185): see `core-test-api-alone.ts`. */
+  | ({ type: 'apiAlone'; id: number } & CoreApiAloneOp)
 export type CoreTestReply =
   | { type: 'mailMoveDone'; id: number; value?: unknown; error?: string }
   | { type: 'effectOnceDone'; id: number; value?: unknown; error?: string }
@@ -293,13 +355,18 @@ export type CoreTestReply =
   | { type: 'jobDone'; id: number; value?: unknown; error?: string }
   | { type: 'effectDone'; id: number; value?: unknown; error?: string }
   | { type: 'gitWatchDone'; id: number; value?: unknown; error?: string }
-  | { type: 'shippingDone'; id: number; value?: unknown; error?: string }
   | { type: 'syncStatementsDone'; id: number; value: string[] }
   | { type: 'syncWriteDone'; id: number; error?: string }
   | { type: 'pruneLogDone'; id: number; deleted: number }
   | { type: 'syncChildDone'; id: number; value?: CoreSyncChild; error?: string }
   | { type: 'loopLagDone'; id: number; maxMs: number }
   | { type: 'memoryRefreshDone'; id: number; value?: unknown; error?: string }
+  | { type: 'machineReportsDone'; id: number; value?: unknown; error?: string }
+  | { type: 'machineQueriesDone'; id: number; value?: unknown; error?: string }
+  | { type: 'workspaceDone'; id: number; value?: unknown; error?: string }
+  | { type: 'savedReadingsDone'; id: number; value?: unknown; error?: string }
+  | { type: 'settingsDone'; id: number; value?: unknown; error?: string }
+  | { type: 'apiAloneDone'; id: number; value?: unknown; error?: string }
 
 /** A Core's Sync child (POD-7767): its supervisor's view, and the child's own `/version`. */
 export interface CoreSyncChild {
@@ -393,6 +460,11 @@ async function openDaemonSocket(
     headers: { ...routedHeaders(route.workspaceId), ...headers },
   })
   socket.once('open', () => socket.send(JSON.stringify(hello)))
+  // How the server closed it, for a test that reads the close code (POD-8180).
+  let closedWith = ''
+  socket.once('close', (code, reason) => {
+    closedWith = ` (${code} ${reason.toString()})`
+  })
   try {
     const frames = on(socket, 'message', { signal: AbortSignal.timeout(5000), close: ['close'] })
     for await (const [raw] of frames) {
@@ -427,11 +499,13 @@ async function openDaemonSocket(
       if (reply.action === 'established') return { socket, reply }
       throw new Error(`Daemon handshake ${JSON.stringify(reply)}`)
     }
-    throw new Error('Daemon socket closed during handshake')
+    throw new Error(`Daemon socket closed during handshake${closedWith}`)
   } catch (cause) {
     if (socket.readyState === WebSocket.CONNECTING) socket.once('error', () => {})
     socket.terminate()
-    throw new Error(`Could not connect daemon to Core ${route.daemonSocketUrl}`, { cause })
+    // The handshake's answer is part of the message: a test asserts the refusal's reason.
+    const why = cause instanceof Error ? `: ${cause.message}` : ''
+    throw new Error(`Could not connect daemon to Core ${route.daemonSocketUrl}${why}`, { cause })
   }
 }
 
@@ -465,6 +539,8 @@ function waitForReply<Reply extends CoreTestReply>(
   })
 }
 
+type CoreOutput = (index: number, stream: 'stdout' | 'stderr', chunk: Buffer) => void
+
 function spawnCore(
   index: number,
   root: string,
@@ -478,13 +554,15 @@ function spawnCore(
   effectMode?: 'execute' | 'observe',
   /** More environment for this process, set last (POD-7901: a deployment's own settings). */
   extraEnv: Readonly<Record<string, string>> = {},
+  sharedStateDirectory = false,
+  onOutput?: CoreOutput,
 ) {
   // SQLITE: ONE FILE, SEVERAL WRITERS (POD-7704). Every Core shares the first one's state
   // directory, so its database file and its local wake-up socket; the first boots the file and
   // serves the socket, every other opens it as a second writer. On Postgres each Core keeps a
   // state directory of its own, and the database is the URL's.
   const sqlite = databaseUrl === undefined
-  const stateDir = join(root, sqlite ? '0' : String(index))
+  const stateDir = join(root, sqlite || sharedStateDirectory ? '0' : String(index))
   // Keep the test runtime's live-state guard and replace the deployment settings.
   const env = Object.fromEntries(
     Object.entries(process.env).filter(([key]) => !key.startsWith('PODIUM_')),
@@ -505,6 +583,7 @@ function spawnCore(
     {
       env: {
         ...env,
+        PODIUM_DEVELOPMENT: '1',
         PODIUM_TEST_RUNTIME: process.env.PODIUM_TEST_RUNTIME,
         PODIUM_LIVE_STATE_DIR: process.env.PODIUM_LIVE_STATE_DIR,
         PODIUM_STATE_DIR: stateDir,
@@ -512,6 +591,8 @@ function spawnCore(
         PODIUM_DATABASE_URL: databaseUrl,
         PODIUM_CORE_TEST_EFFECTS: effectMode,
         PODIUM_CORE_TEST_SIGN_IN: signIn.cookie === undefined ? '1' : '0',
+        // The cluster's one sign-in, for a request a process sends to its own route.
+        ...(signIn.cookie === undefined ? {} : { PODIUM_CORE_TEST_COOKIE: signIn.cookie }),
         PODIUM_MODE: 'all-in-one',
         PODIUM_HOST: '127.0.0.1',
         PODIUM_NO_RELAY: '1',
@@ -535,6 +616,11 @@ function spawnCore(
               PODIUM_CORE_TEST_WORKER_STALL_MS: String(jobs.stallMs),
               PODIUM_BACKGROUND_WORKER_HEARTBEAT_MS: String(Math.max(50, jobs.stallMs / 6)),
             }),
+        // Short stop graces (POD-8483): a cluster stops its processes often. A test of the stop
+        // itself sets the ones it measures (`env`).
+        PODIUM_API_STOP_GRACE_MS: '1000',
+        PODIUM_WORKER_STOP_GRACE_MS: '1000',
+        PODIUM_SYNC_STOP_WINDOW_MS: '500',
         ...extraEnv,
       },
       stdio: ['ignore', 'pipe', 'pipe', 'ipc'],
@@ -547,6 +633,10 @@ function spawnCore(
   child.stdout?.on('data', capture)
   child.stderr?.on('data', capture)
   child.on('error', capture)
+  if (onOutput) {
+    child.stdout?.on('data', (chunk: Buffer) => onOutput(index, 'stdout', chunk))
+    child.stderr?.on('data', (chunk: Buffer) => onOutput(index, 'stderr', chunk))
+  }
   const exited = new Promise<{ code: number | null; signal: NodeJS.Signals | null }>((resolve) => {
     child.once('close', (code, signal) => resolve({ code, signal }))
   })
@@ -577,7 +667,14 @@ function spawnCore(
   ).then(({ port, workspaceId, cookie }) => {
     if (child.pid === undefined) throw new Error('Core reported ready without a process ID')
     signIn.cookie ??= cookie
-    if (!signIn.cookie) throw new Error('Core fixture did not establish its browser sign-in')
+    // A process without the `api` role holds no identity to sign in with (POD-8102): the first
+    // process that has it signs in, and a cluster of workers alone has no browser sign-in.
+    // A Core that loads its workspaces on demand holds none at start, so it signs nobody in.
+    const signsIn =
+      (roles === undefined || roles.split(',').includes('api')) &&
+      extraEnv[ON_DEMAND_WORKSPACES_ENV] === undefined
+    if (!signIn.cookie && signsIn)
+      throw new Error('Core fixture did not establish its browser sign-in')
     const address = `127.0.0.1:${port}`
     route = {
       pid: child.pid,
@@ -586,7 +683,10 @@ function spawnCore(
       feedSocketUrl: `ws://${address}/feed?cap=${CAP_SYNC_HTTP_V1}`,
       daemonSocketUrl: `ws://${address}/daemon`,
       workspaceId,
-      clientHeaders: { ...routedHeaders(workspaceId), cookie: signIn.cookie },
+      clientHeaders: {
+        ...routedHeaders(workspaceId),
+        ...(signIn.cookie === undefined ? {} : { cookie: signIn.cookie }),
+      },
     }
     return route
   })
@@ -603,8 +703,11 @@ function spawnCore(
     },
     async close() {
       requestExit('SIGTERM')
+      // More than a pool process's default stop grace (20 s, POD-8483) and the server's wait for
+      // its worker child (`backgroundWorkerStopBoundMs`) with 3 s to close after it: a run that
+      // uses the whole bound still exits in order (POD-8106).
       const timeout =
-        requestedExit === 'SIGTERM' ? setTimeout(() => child.kill('SIGKILL'), 5000) : undefined
+        requestedExit === 'SIGTERM' ? setTimeout(() => child.kill('SIGKILL'), 30_000) : undefined
       try {
         await checkExit()
       } finally {
@@ -724,6 +827,20 @@ function spawnCore(
       child.send({ type: 'readTestSettingState', id, machineId } satisfies CoreTestCommand)
       return (await reply).state
     },
+    async workspace(op: CoreWorkspaceOp): Promise<unknown> {
+      const id = ++requestId
+      const reply = waitForReply(
+        child,
+        (reply): reply is Extract<CoreTestReply, { type: 'workspaceDone' }> =>
+          reply.type === 'workspaceDone' && reply.id === id,
+        () => describe('running a workspace operation'),
+        20_000,
+      )
+      child.send({ type: 'workspace', id, ...op } satisfies CoreTestCommand)
+      const done = await reply
+      if (done.error !== undefined) throw new Error(done.error)
+      return done.value
+    },
     async session(op: CoreSessionOp): Promise<unknown> {
       const id = ++requestId
       const reply = waitForReply(
@@ -794,20 +911,6 @@ function spawnCore(
       if (done.error !== undefined) throw new Error(done.error)
       return done.value
     },
-    async shipping(op: CoreShippingOp): Promise<unknown> {
-      const id = ++requestId
-      const reply = waitForReply(
-        child,
-        (reply): reply is Extract<CoreTestReply, { type: 'shippingDone' }> =>
-          reply.type === 'shippingDone' && reply.id === id,
-        () => describe('running a shipping operation'),
-        20_000,
-      )
-      child.send({ type: 'shipping', id, ...op } satisfies CoreTestCommand)
-      const done = await reply
-      if (done.error !== undefined) throw new Error(done.error)
-      return done.value
-    },
     async mailMove(op: CoreMailMoveOp): Promise<unknown> {
       const id = ++requestId
       const reply = waitForReply(
@@ -829,7 +932,8 @@ function spawnCore(
         (reply): reply is Extract<CoreTestReply, { type: 'effectOnceDone' }> =>
           reply.type === 'effectOnceDone' && reply.id === id,
         () => describe(`running effect-once step ${op.op} of ${op.scenario}`),
-        20_000,
+        // A trigger may wait out a bounded wait of its own (the ChatGPT renewal's 20 s).
+        40_000,
       )
       child.send({ type: 'effectOnce', id, ...op } satisfies CoreTestCommand)
       const done = await reply
@@ -846,6 +950,76 @@ function spawnCore(
         10_000,
       )
       child.send({ type: 'job', id, ...op } satisfies CoreTestCommand)
+      const done = await reply
+      if (done.error !== undefined) throw new Error(done.error)
+      return done.value
+    },
+    async machineReports(op: CoreMachineReportsOp): Promise<unknown> {
+      const id = ++requestId
+      const reply = waitForReply(
+        child,
+        (reply): reply is Extract<CoreTestReply, { type: 'machineReportsDone' }> =>
+          reply.type === 'machineReportsDone' && reply.id === id,
+        () => describe('running a machine reports operation'),
+        10_000,
+      )
+      child.send({ type: 'machineReports', id, ...op } satisfies CoreTestCommand)
+      const done = await reply
+      if (done.error !== undefined) throw new Error(done.error)
+      return done.value
+    },
+    async apiAlone(op: CoreApiAloneOp): Promise<unknown> {
+      const id = ++requestId
+      const reply = waitForReply(
+        child,
+        (reply): reply is Extract<CoreTestReply, { type: 'apiAloneDone' }> =>
+          reply.type === 'apiAloneDone' && reply.id === id,
+        () => describe('running an api-alone operation'),
+        30_000,
+      )
+      child.send({ type: 'apiAlone', id, ...op } satisfies CoreTestCommand)
+      const done = await reply
+      if (done.error !== undefined) throw new Error(done.error)
+      return done.value
+    },
+    async machineQueries(op: CoreMachineQueriesOp): Promise<unknown> {
+      const id = ++requestId
+      const reply = waitForReply(
+        child,
+        (reply): reply is Extract<CoreTestReply, { type: 'machineQueriesDone' }> =>
+          reply.type === 'machineQueriesDone' && reply.id === id,
+        () => describe('running a machine queries operation'),
+        30_000,
+      )
+      child.send({ type: 'machineQueries', id, ...op } satisfies CoreTestCommand)
+      const done = await reply
+      if (done.error !== undefined) throw new Error(done.error)
+      return done.value
+    },
+    async savedReadings(op: CoreSavedReadingsOp): Promise<unknown> {
+      const id = ++requestId
+      const reply = waitForReply(
+        child,
+        (reply): reply is Extract<CoreTestReply, { type: 'savedReadingsDone' }> =>
+          reply.type === 'savedReadingsDone' && reply.id === id,
+        () => describe('running a saved readings operation'),
+        10_000,
+      )
+      child.send({ type: 'savedReadings', id, ...op } satisfies CoreTestCommand)
+      const done = await reply
+      if (done.error !== undefined) throw new Error(done.error)
+      return done.value
+    },
+    async settings(op: CoreSettingsOp): Promise<unknown> {
+      const id = ++requestId
+      const reply = waitForReply(
+        child,
+        (reply): reply is Extract<CoreTestReply, { type: 'settingsDone' }> =>
+          reply.type === 'settingsDone' && reply.id === id,
+        () => describe('running a settings operation'),
+        10_000,
+      )
+      child.send({ type: 'settings', id, ...op } satisfies CoreTestCommand)
       const done = await reply
       if (done.error !== undefined) throw new Error(done.error)
       return done.value
@@ -942,8 +1116,25 @@ export async function startCoreTestCluster(
     reactions = false,
     syncChild = {},
     env = {},
+    sharedStateDirectory = false,
+    copyOf,
+    selfHosted = false,
+    onOutput,
   }: {
+    /** Full, separate stdout and stderr, including boot and shutdown. output() keeps only a tail. */
+    onOutput?: CoreOutput
+    /**
+     * Start on a COPY of another cluster's state (POD-8185, the api-alone harness's reference
+     * process): its first process's state folder and vault key are copied into this cluster's
+     * before the first start (sockets left out), and on Postgres `databaseUrl` names the copy of
+     * its database (dropped with the other cluster's run). The cookie is that cluster's sign-in.
+     */
+    copyOf?: { readonly root: string; readonly databaseUrl?: string; readonly cookie: string }
     postgresProcesses?: number
+    /** Use the self-hosted installation and its Sync child; hosted is the default. */
+    selfHosted?: boolean
+    /** Share local user files on Postgres too, for one deployment with separate server roles. */
+    sharedStateDirectory?: boolean
     /** Core processes on the SQLite file: the first boots it, every other is a second writer. */
     sqliteProcesses?: number
     /**
@@ -984,7 +1175,7 @@ export async function startCoreTestCluster(
   const root = await mkdtemp(join(tmpdir(), 'podium-core-'))
   let database: { url: string; drop(): Promise<void> } | undefined
   const cores = new Map<number, ReturnType<typeof spawnCore>>()
-  const signIn: { cookie?: string } = {}
+  const signIn: { cookie?: string } = copyOf ? { cookie: copyOf.cookie } : {}
   let closing: Promise<void> | undefined
 
   function checkIndex(index: number): void {
@@ -1053,7 +1244,12 @@ export async function startCoreTestCluster(
           : effectExecutors.includes(index)
             ? 'execute'
             : 'observe',
-        env[index],
+        {
+          ...(selfHosted ? { PODIUM_CORE_TEST_SELF_HOSTED: '1' } : {}),
+          ...env[index],
+        },
+        sharedStateDirectory,
+        onOutput,
       )
     cores.set(index, core)
     try {
@@ -1080,7 +1276,7 @@ export async function startCoreTestCluster(
     return closing
   }
 
-  function client(index: number) {
+  function client(index: number): TRPCClient<AppRouter> {
     const { httpUrl, clientHeaders } = route(index)
     return createTRPCClient<AppRouter>({
       links: [httpBatchLink({ url: `${httpUrl}/trpc`, headers: clientHeaders })],
@@ -1088,11 +1284,26 @@ export async function startCoreTestCluster(
   }
 
   async function enrollDaemon(index = 0): Promise<CoreTestDaemon> {
-    const machineId = asMachineId(randomUUID())
-    const key = mintSigningKeyPair()
-    const publicKey = machinePublicKeyWire(key)
     const { code } = await client(index).machines.pairingCode.mutate({ podiumManaged: false })
-    const { socket, reply } = await openDaemonSocket(route(index), {
+    return await pairDaemon(index, code)
+  }
+
+  /**
+   * A new daemon pairs with `code` through process `index` (POD-7998): the code may have been
+   * minted by any process. Throws when the handshake is refused; the error names the reason.
+   */
+  async function pairDaemon(
+    index: number,
+    code: string,
+    workspaceId?: string,
+    /** The machine's id: one machine paired in two workspaces names the same (POD-8102). */
+    reuse?: CoreTestDaemon,
+  ): Promise<CoreTestDaemon> {
+    const machineId = reuse?.machineId ?? asMachineId(randomUUID())
+    const key = reuse?.key ?? mintSigningKeyPair()
+    const publicKey = machinePublicKeyWire(key)
+    const at = route(index)
+    const { socket, reply } = await openDaemonSocket(workspaceId ? { ...at, workspaceId } : at, {
       credential: { kind: 'pairCode', code, publicKey },
       claims: { machineId, hostname: 'core-test-daemon' },
     })
@@ -1111,7 +1322,22 @@ export async function startCoreTestCluster(
   }
 
   try {
-    if (engine === 'pg') {
+    if (!copyOf && !selfHosted) {
+      await writeFile(join(root, 'vault.key'), `${randomBytes(32).toString('base64')}\n`, {
+        flag: 'wx',
+        mode: 0o600,
+      })
+    }
+    if (copyOf) {
+      await cp(join(copyOf.root, 'vault.key'), join(root, 'vault.key')).catch(() => undefined)
+      await cp(join(copyOf.root, '0'), join(root, '0'), {
+        recursive: true,
+        filter: async (source) => !(await lstat(source)).isSocket(),
+      })
+    }
+    if (engine === 'pg' && copyOf?.databaseUrl !== undefined) {
+      database = { url: copyOf.databaseUrl, drop: async () => {} }
+    } else if (engine === 'pg') {
       const { bunPgTestDatabase } = await import('./pg-test-host')
       database = await bunPgTestDatabase()
     }
@@ -1129,10 +1355,13 @@ export async function startCoreTestCluster(
 
   return {
     size,
+    /** The cluster's folder: each process's state folder (`<index>/`) and the vault key. */
+    root,
     databaseLocation: database?.url ?? join(root, '0', 'podium.db'),
     route,
     client,
     enrollDaemon,
+    pairDaemon,
     async connectDaemon(
       index: number,
       daemon: CoreTestDaemon,
@@ -1266,19 +1495,47 @@ export async function startCoreTestCluster(
         credentialId: string
       }
     },
+    /** Give this member a verb on a credential, as its owner, inside process `index`. */
+    async shareCredential(
+      index: number,
+      credentialId: string,
+      memberId: string,
+      verb: 'use' | 'manage',
+    ): Promise<void> {
+      await coreAt(index).member({ op: 'shareCredential', credentialId, memberId, verb })
+    },
     /** Give this member execution consent on the enrolled machine, without changing custody. */
     async giveMachineUse(index: number, memberId: string, machineId: string): Promise<void> {
       await coreAt(index).member({ op: 'useMachine', memberId, machineId })
     },
-    /** Read this test credential after an access follow-up. */
-    async memberCredentialState(
-      index: number,
-      credentialId: string,
-    ): Promise<{ record: { status: string }; hasSecret: boolean }> {
+    async vaultState(index: number) {
+      return await coreAt(index).member({ op: 'vaultStatus' })
+    },
+    /** What process `index` opens of the sealed secrets, as digests, never the values (POD-8454). */
+    async sealedSecretDigests(index: number) {
+      return (await coreAt(index).member({ op: 'sealedSecretDigests' })) as {
+        toolTokenKey: string
+        installationKey: string
+        /** No row of the workspace's, or of the install's, sealed secrets is in plain text. */
+        sealed: { workspace: boolean; install: boolean }
+      }
+    },
+    /** Seal the install secrets still in plain text inside process `index`; how many it sealed. */
+    async sealInstallSecrets(index: number): Promise<number> {
+      return (await coreAt(index).member({ op: 'sealInstallSecrets' })) as number
+    },
+    /** Read and verify the test credential without passing its secret between processes. */
+    async memberCredentialState(index: number, credentialId: string) {
       return (await coreAt(index).member({ op: 'credentialState', credentialId })) as {
         record: { status: string }
         hasSecret: boolean
+        keyId?: string
+        opens: boolean
       }
+    },
+    /** The identity catch-up's removal of a member, applied inside process `index` (POD-8449). */
+    async catchUpRemoved(index: number, memberId: string): Promise<void> {
+      await coreAt(index).member({ op: 'catchUpRemoved', memberId })
     },
     /** Process `index`'s sockets of a member (POD-7288). */
     async memberConnections(index: number, memberId: string): Promise<CoreMemberConnection[]> {
@@ -1307,6 +1564,38 @@ export async function startCoreTestCluster(
       if (!core?.route()) throw new Error(`Core process ${index} is not running`)
       return await core.sessionRow(op)
     },
+    /** An operation on one named workspace of process `index`, which loads them on demand. */
+    async workspace(index: number, op: CoreWorkspaceOp): Promise<unknown> {
+      checkIndex(index)
+      const core = cores.get(index)
+      if (!core?.route()) throw new Error(`Core process ${index} is not running`)
+      return await core.workspace(op)
+    },
+    /**
+     * Process `index`'s route for workspace `workspaceId` (POD-8102): its requests and sockets
+     * name that workspace, with the given sign-in, or none.
+     */
+    routeIn(index: number, workspaceId: string, cookie?: string): CoreTestRoute {
+      return {
+        ...route(index),
+        workspaceId,
+        clientHeaders: {
+          ...routedHeaders(workspaceId),
+          ...(cookie === undefined ? {} : { cookie }),
+        },
+      }
+    },
+    /** A tRPC client of workspace `workspaceId` on process `index`, signed in with `cookie`. */
+    clientIn(index: number, workspaceId: string, cookie: string): TRPCClient<AppRouter> {
+      return createTRPCClient<AppRouter>({
+        links: [
+          httpBatchLink({
+            url: `${route(index).httpUrl}/trpc`,
+            headers: { ...routedHeaders(workspaceId), cookie },
+          }),
+        ],
+      })
+    },
     /** Create a session on a machine, or read what the database holds for one, in process `index`. */
     async session(index: number, op: CoreSessionOp): Promise<unknown> {
       checkIndex(index)
@@ -1328,10 +1617,6 @@ export async function startCoreTestCluster(
     async gitWatch(index: number, op: CoreGitWatchOp): Promise<unknown> {
       return await coreAt(index).gitWatch(op)
     },
-    /** Seed, admit or read a ship order in process `index` (POD-7921). */
-    async shipping(index: number, op: CoreShippingOp): Promise<unknown> {
-      return await coreAt(index).shipping(op)
-    },
     /** Real mail fixture and move writes, without announcing any routing event (POD-7848). */
     async mailMove(index: number, op: CoreMailMoveOp): Promise<unknown> {
       return await coreAt(index).mailMove(op)
@@ -1339,6 +1624,26 @@ export async function startCoreTestCluster(
     /** One step of a guard's effect-once scenario in process `index` (POD-7911). */
     async effectOnce(index: number, op: CoreEffectOnceOp): Promise<unknown> {
       return await coreAt(index).effectOnce(op)
+    },
+    /** The test report kind `test.item` through process `index`'s report mechanism (POD-8012). */
+    async machineReports(index: number, op: CoreMachineReportsOp): Promise<unknown> {
+      return await coreAt(index).machineReports(op)
+    },
+    /** Machine queries and `machine_links` through process `index` (POD-8030). */
+    async machineQueries(index: number, op: CoreMachineQueriesOp): Promise<unknown> {
+      return await coreAt(index).machineQueries(op)
+    },
+    /** The saved reading `session.activity` through process `index`'s module (POD-8050). */
+    async savedReadings(index: number, op: CoreSavedReadingsOp): Promise<unknown> {
+      return await coreAt(index).savedReadings(op)
+    },
+    /** The workspace's deployment settings through process `index` (POD-8387). */
+    async settings(index: number, op: CoreSettingsOp): Promise<unknown> {
+      return await coreAt(index).settings(op)
+    },
+    /** The api-alone harness's operations in process `index` (POD-8185). */
+    async apiAlone(index: number, op: CoreApiAloneOp): Promise<unknown> {
+      return await coreAt(index).apiAlone(op)
     },
     /** Observe settings, fencing and git attribution in one real server process. */
     async memoryRefresh(index: number, op: CoreMemoryRefreshOp): Promise<unknown> {

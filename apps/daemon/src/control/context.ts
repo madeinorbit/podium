@@ -4,16 +4,17 @@ import type { DurableBackend, DurableProcess } from '@podium/process/durable'
 import type { ServerTransferServingProof } from '@podium/protocol'
 import type { ControlMessage, DaemonMessage } from '@podium/protocol/daemon'
 import type { ProvisionedAccountHome } from '../account-home'
-import type { ConversationDeltaWire } from '../active-refresh'
 import type { AgentRelayHub } from '../agent-relay'
 import type { AgentStateOwner } from '../agent-state'
 import type { BindingStore } from '../binding-store'
 import type { BrowserOpenManager } from '../browser-open'
+import type { DaemonReportKinds } from '../db'
 import type { DesktopManager } from '../desktop/manager'
 import type { DaemonHarnessRuntime } from '../harness-runtime.js'
 import type { HeldSessions } from '../held-sessions'
 import type { HarnessUpdater } from '../installs/updater'
 import type { MachineCommandRunner } from '../machine-commands/runner'
+import type { MachineQueryRunner } from '../machine-queries/runner'
 import type { MachineReportSender } from '../machine-reports/sender'
 import type { OutputScheduler } from '../output-scheduler'
 import type { PortableStateFence } from '../portable-state-fence'
@@ -24,7 +25,6 @@ import type { ServerReapIo } from '../runtime/server-reap'
 import type { SessionRegistry } from '../session/registry'
 import type { SessionBinding } from '../session-binding'
 import type { SessionObservers } from '../session-observers'
-import type { ShippingExecutionPlane } from '../shipping/executor'
 import type { DiscoveryWorkerClient } from '../worker-client'
 import type { SessionCwdTracker } from '../worktree-resolve'
 
@@ -77,6 +77,14 @@ export interface DaemonContext {
   /** Update checks, pause and go back for Podium-installed harnesses (managed installs §5.5). */
   harnessUpdater?: HarnessUpdater
   harnessInstalls?: import('../installs/service').HarnessInstalls
+  /**
+   * Where each inventory probe sets its result: the `machineInventory` and
+   * `machineHarnessDescriptors` reports (POD-8005). Absent in hand-built contexts: a probe then
+   * reports nothing.
+   */
+  refreshCheckouts?: () => Promise<boolean>
+  inventoryValues?: import('./inventory').InventoryReports
+  machineModels?: import('../machine-models').MachineModels
   /** Where per-session hook settings files are written. */
   settingsDir: string
   /** Discovery homeDir override (tests / isolated HOME); undefined = real home. */
@@ -178,10 +186,9 @@ export interface DaemonContext {
   desktops?: DesktopManager
   /** Runs /proc walks + discovery scans off the interactive loop. */
   workerClient: DiscoveryWorkerClient
-  /** Discovery scan + publish; `full` requests the entire conversation list. */
-  refreshAndPublishConversations(full?: boolean): Promise<ConversationDeltaWire>
   /** Each Podium home's quota, tagged with its home id (credential management §10). */
   homeQuota?: (refresh: boolean) => Promise<import('@podium/model').AgentQuotaWire[]>
+  quotaReporting?: Pick<import('../quota-reporting').MachineQuotaReporting, 'sample'>
   /** Per-agent plan-quota reader (TTL-cached). */
   quotaFetcher: {
     getAgentQuota(refresh?: boolean): Promise<import('@podium/model').AgentQuotaWire[]>
@@ -201,14 +208,20 @@ export interface DaemonContext {
 
   /** Process-wide admission/drain fence for daemon-owned portable-state mutations. */
   portableStateFence: PortableStateFence
-  /** Restart-safe, purpose-built shipping jobs; never a generic process runner. */
-  shipping: ShippingExecutionPlane
   /** Machine commands (POD-7688): stored, run once and reported from the daemon database. */
   machineCommands?: MachineCommandRunner
+  /** Machine queries (POD-8022): answered from memory only, never stored. */
+  machineQueries: MachineQueryRunner
   /** The one owner of each session's agent state (POD-7682), over the daemon database. */
   agentState?: AgentStateOwner
   /** The one sender of machine reports (POD-7725): takes the server's answers. */
   machineReports?: MachineReportSender
+  /** The installed harness versions, saved until confirmed (POD-8006). */
+  machineHarnessVersionReport?: import('../harness-version-reporting').HarnessVersionReports
+  /** Machine warnings, saved until confirmed (POD-8006). */
+  machineDiagnosticReport?: Pick<DaemonReportKinds['machineDiagnostic'], 'set'>
+  /** The harness's sign-in reading, saved until confirmed (POD-8003). */
+  sessionAuthReport?: DaemonReportKinds['sessionAuth']
   /** The sessions this daemon holds, over the daemon database (POD-7684). */
   heldSessions?: HeldSessions
   /** The daemon's hibernation decider (POD-7681): typing, viewers and parks. */
@@ -217,6 +230,8 @@ export interface DaemonContext {
   activity?: import('../session-activity').SessionActivityKeeper
   /** A `session.run` command's server call for its secret and instructions (POD-7680). */
   sessionStartMaterial?: import('../runtime/session-start-material').SessionStartMaterialClient
+  /** The relayed ChatGPT sign-in returns that wait for the server's acknowledgement (POD-8189). */
+  chatgptCallbacks?: import('../machine-commands/chatgpt-listen').ChatgptCallbackRelay
 
   /** Starts the promoted server and returns only after the expected state is serving. */
   promoteMachineAssignment?: (input: {
@@ -235,14 +250,6 @@ export interface DaemonContext {
   ) => void | Promise<void>
   /** Test-only injected server-child reaper I/O; production uses real process/scope probes. */
   serverReapIo?: ServerReapIo
-
-  /**
-   * FLEET DAEMON LOG CAPTURE (POD-3156) — the operator's knob, as this daemon
-   * holds it. The `setDaemonLogLevel` handler is the only caller; everything
-   * else about the raise (the TTL, the flight recorder, the bounded queue) is
-   * the forwarding module's, so the context carries the handle and no policy.
-   */
-  logForwarding: import('@podium/runtime/log-forward').DaemonLogForwarding
 
   /**
    * TOPIC DEMAND (ADR 7 Amendment 2 D22): the one watch registry, kind → start
@@ -267,6 +274,12 @@ export interface DaemonContext {
   }): Promise<void>
   quiesceServerEndpoint(transferId: string): void
   resumeServerEndpoint(transferId: string): void
+  /**
+   * The server URL this daemon committed to and has not yet connected to (POD-8122), or
+   * undefined. A resume in that window must not undo the commit: it is answered "already
+   * committed", and the old server reads that as "this machine left".
+   */
+  committedServerEndpoint(): string | undefined
   prepareServerEndpointCommit(transferId: string, publicUrl: string): Promise<string>
   activateServerEndpoint(transferId: string): void
 

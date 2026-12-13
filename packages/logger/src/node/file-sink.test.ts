@@ -40,6 +40,16 @@ function everything(): string[] {
 }
 
 describe('file sink', () => {
+  it('scrubs direct writes, including the console fallback', async () => {
+    const error = vi.fn()
+    const sink = createFileSink({ path, console: { error } })
+    sink.write(record('sk-on-disk'))
+    await sink.close()
+    sink.write(record('sk-on-console'))
+    expect(messages(path)).toEqual(['[redacted]'])
+    expect(JSON.parse(error.mock.calls[0]?.[0]).msg).toBe('[redacted]')
+  })
+
   it('writes one NDJSON record per line', () => {
     const sink = createFileSink({ path })
     sink.write(record('first'))

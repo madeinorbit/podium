@@ -134,7 +134,6 @@ export function sessionContextFixture(lazy?: PoolLazyOptions) {
     },
     publish(context: ContextSummary | undefined, legacyPercent?: number, id = 's1') {
       live.sessionCondition(id, {
-        busy: false,
         requestsGated: 0,
         context,
         contextUsagePercent: legacyPercent,

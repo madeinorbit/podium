@@ -111,6 +111,7 @@ export interface AccountQuotaGroup {
   windows: QuotaWindowWire[]
   error?: string
   fetchedAt: string
+  reportedAt?: string
   pool?: string
   credits?: AgentQuotaWire['credits']
 }
@@ -163,6 +164,7 @@ export function groupQuotaByAccount(machines: readonly MachineQuotaWire[]): Acco
           windows: agent.windows,
           ...(agent.error ? { error: agent.error } : {}),
           fetchedAt: agent.fetchedAt,
+          reportedAt: machine.reportedAt,
           ...(agent.credits ? { credits: agent.credits } : {}),
         })
         continue
@@ -177,6 +179,7 @@ export function groupQuotaByAccount(machines: readonly MachineQuotaWire[]): Acco
         existing.status = 'ok'
         existing.windows = agent.windows
         existing.fetchedAt = agent.fetchedAt
+        existing.reportedAt = machine.reportedAt
         existing.error = undefined
         existing.credits = agent.credits
         if (agent.account) existing.account = agent.account
@@ -439,6 +442,7 @@ export function paceHint(pace: QuotaPace, usedPercent: number, elapsedPercent: n
 
 /** One gating window of one pool: the unit a person actually runs out of. */
 export interface QuotaRowView {
+  reportedAt?: string
   key: string
   agent: AgentKind
   /** "Claude Code · Weekly". */
@@ -487,6 +491,7 @@ export function gatingQuotaRows(
     const credits = group.credits ? quotaCreditLabel(group.credits) : null
     if (group.status !== 'ok') {
       unreadable.push({
+        ...(group.reportedAt ? { reportedAt: group.reportedAt } : {}),
         key: `${group.key}:status`,
         agent: group.agent,
         title: name,
@@ -506,6 +511,7 @@ export function gatingQuotaRows(
       const out = quotaExhausted(window.usedPercent)
       const pace = windowPace(window, nowMs)
       readable.push({
+        ...(group.reportedAt ? { reportedAt: group.reportedAt } : {}),
         key: `${group.key}:${window.key}`,
         agent: group.agent,
         title: `${name} · ${window.pool ? quotaWindowShortLabel(window) : window.label}`,
@@ -521,4 +527,13 @@ export function gatingQuotaRows(
   }
   readable.sort((a, b) => (b.usedPercent ?? 0) - (a.usedPercent ?? 0))
   return [...readable, ...unreadable]
+}
+
+/** The age of the server's saved reading, independent of when a client app opened. */
+export function quotaReportedAge(reportedAt: string, now: number): string {
+  const minutes = Math.max(0, Math.floor((now - Date.parse(reportedAt)) / 60_000))
+  if (minutes < 1) return 'just now'
+  if (minutes < 60) return `${minutes}m ago`
+  if (minutes < 1440) return `${Math.floor(minutes / 60)}h ago`
+  return `${Math.floor(minutes / 1440)}d ago`
 }

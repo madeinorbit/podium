@@ -14,10 +14,17 @@ import type {
 } from '@podium/protocol/daemon'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { z } from 'zod'
+import { clientRefusalCode } from '../../client-refusal'
 import type { SessionStore } from '../../store'
 import { runJobNow } from '../../test-support/jobs'
 import { openTestStore } from '../../test-support/open-test-store'
 import { countStatements, expectConstantStatements } from '../../test-support/statement-count'
+import {
+  configureWorkspaceRates,
+  DEFAULT_WORKSPACE_RATES,
+  resetWorkspaceRates,
+  WorkspaceRateLimiter,
+} from '../../workspace-rates'
 import { createJobKinds, type JobKinds } from '../jobs/kinds'
 import { MachineNudges } from '../machine-nudges'
 import {
@@ -33,6 +40,7 @@ import {
   createMachineCommandKinds,
   type MachineCommandKinds,
   type MachineCommandView,
+  recheckVerbOf,
 } from './kinds'
 import { judgeMark, MachineCommandService } from './service'
 import { defineMachineCommandSweepJobs } from './sweep-job-kinds'
@@ -53,6 +61,8 @@ interface Harness {
   readonly links: Set<MachineId>
   readonly frames: Map<MachineId, ControlMessage[]>
   readonly access: Map<UserId, boolean>
+  /** Who may manage a machine; absent: yes (POD-8074). */
+  readonly manage: Map<UserId, boolean>
   service: MachineCommandService
   nudges: MachineNudges
   clock: number
@@ -89,7 +99,7 @@ const newService = (
   holdWrites?: WriteTurns,
   kinds: MachineCommandKinds = h.kinds,
 ): MachineCommandService => {
-  h.nudges = new MachineNudges({ store: h.store, connectedHere: () => [...h.links], pollMs: 0 })
+  h.nudges = new MachineNudges({ store: h.store, connectedHere: () => [...h.links], poll: false })
   h.nudges.start()
   const service = new MachineCommandService({
     store: h.store,
@@ -104,6 +114,7 @@ const newService = (
     },
     linkSupports: (machineId) => h.links.has(machineId),
     mayUseMachine: async (member) => h.access.get(member) !== false,
+    mayManageMachine: async (member) => h.manage.get(member) !== false,
     ...(holdWrites ? { holdWrites: (keys, fn) => holdWrites.run(keys, fn) } : {}),
     now: () => h.clock,
   })
@@ -124,6 +135,7 @@ beforeEach(async () => {
   }
   const kinds = createMachineCommandKinds()
   kinds.define({ kind: 'test.probe', schema: z.object({ n: z.number() }), recheck: true })
+  kinds.define({ kind: 'harness.pause', schema: z.object({ n: z.number() }), recheck: 'manage' })
   const jobs = createJobKinds()
   h = {
     store,
@@ -133,6 +145,7 @@ beforeEach(async () => {
     links: new Set(),
     frames: new Map(),
     access: new Map(),
+    manage: new Map(),
     service: undefined as unknown as MachineCommandService,
     nudges: undefined as unknown as MachineNudges,
     clock: START,
@@ -392,6 +405,50 @@ describe('the backlog (POD-7907)', () => {
   })
 })
 
+describe("the workspace's creation rate (POD-8459)", () => {
+  afterEach(() => resetWorkspaceRates())
+  const createIn = (id: string, kind: MachineCommandKind = 'test.probe') =>
+    createMachineCommand(
+      h.store,
+      { id, machineId: M1, kind, partition: `session:${id}`, body: { n: 1 } },
+      { kinds: h.kinds, now: h.clock },
+    )
+
+  it('refuses workspace-rate-limited (429) past the rate; an existing id and a stop kind pass', async () => {
+    let now = 0
+    // 1 a second: a burst of 4.
+    const limiter = new WorkspaceRateLimiter({
+      rates: { ...DEFAULT_WORKSPACE_RATES, machineCommands: 1 },
+      now: () => now,
+    })
+    configureWorkspaceRates(limiter)
+    for (let i = 0; i < 4; i++) expect((await createIn(`r${i}`)).created).toBe(true)
+    const refused = await createIn('r4').catch((error: unknown) => error)
+    expect(refused).toBeInstanceOf(MachineCommandRefusedError)
+    expect(refused).toMatchObject({ refusal: 'workspace-rate-limited' })
+    expect(clientRefusalCode(refused)).toBe('TOO_MANY_REQUESTS')
+    expect(await h.store.machineCommands.get('r4')).toBeFalsy()
+    // The same id again is no creation: it is returned, not refused.
+    expect((await createIn('r0')).created).toBe(false)
+    // A kind that stops work is never refused for the rate.
+    h.kinds.define({
+      kind: 'session.park',
+      schema: z.object({ n: z.number() }),
+      neverRefusedForBacklog: true,
+    })
+    expect((await createIn('stop', 'session.park')).created).toBe(true)
+    expect(limiter.refused.machineCommands).toBe(1)
+    now = 1_000
+    expect((await createIn('r5')).created).toBe(true)
+  })
+
+  it('other refusals keep their own code', () => {
+    expect(
+      clientRefusalCode(new MachineCommandRefusedError('machine-backlog-full', 'full')),
+    ).toBeUndefined()
+  })
+})
+
 describe('the hand-over', () => {
   it('sends a command created while the machine is offline when it connects, in order', async () => {
     await create('c1')
@@ -485,6 +542,30 @@ describe('the hand-over', () => {
     })
   })
 
+  it('rechecks the verb a kind names: lost manage ends a manage kind, a use kind still goes (POD-8074)', async () => {
+    const member = 'user-demoted' as UserId
+    await create('uses', M1, { onBehalfOf: member })
+    await create('manages', M1, {
+      onBehalfOf: member,
+      kind: 'harness.pause',
+      partition: 'harness:m:x',
+    })
+    h.manage.set(member, false)
+    await mark(M1, 0)
+    expect(commandsSent(M1).map((c) => c.id)).toEqual(['uses'])
+    expect(await getMachineCommand(h.store, 'manages')).toMatchObject({
+      state: 'failed',
+      reason: 'access-ended',
+    })
+  })
+
+  it('reads recheck true as the use verb, and no recheck as none', () => {
+    expect(recheckVerbOf(true)).toBe('use')
+    expect(recheckVerbOf('manage')).toBe('manage')
+    expect(recheckVerbOf(false)).toBeUndefined()
+    expect(recheckVerbOf(undefined)).toBeUndefined()
+  })
+
   it('gives a machine only its own commands', async () => {
     await create('for-one', M1)
     await create('for-two', M2)
@@ -507,12 +588,12 @@ describe('the hand-over', () => {
     })
     await flush()
     expect(framesOf(M1)).toEqual([])
-    await h.store.machines.setMachineBuild(M1, {}, ['shipping.train.v2'], new Date().toISOString())
+    await h.store.machines.setMachineBuild(M1, {}, ['machine.queries.v1'], new Date().toISOString())
     expect(await h.service.machineSupportsCommands(M1)).toBe(false)
     await h.store.machines.setMachineBuild(
       M1,
       {},
-      ['shipping.train.v2', 'machine.commands.v1'],
+      ['machine.queries.v1', 'machine.commands.v1'],
       new Date().toISOString(),
     )
     expect(await h.service.machineSupportsCommands(M1)).toBe(true)
@@ -586,6 +667,43 @@ describe('the hand-over', () => {
     clearFrames()
     await mark(M1, 1)
     expect(commandsSent(M1)).toEqual([])
+  })
+})
+
+describe('two consecutive builds (POD-8484)', () => {
+  it("a kind of the next build waits for the process that knows it, in order; the next build's body fields pass", async () => {
+    const next = createMachineCommandKinds()
+    next.define({ kind: 'test.probe', schema: z.object({ n: z.number() }), recheck: true })
+    const nextKind = 'test.next' as MachineCommandKind
+    next.define({ kind: nextKind, schema: z.object({ n: z.number() }) })
+    // The next build creates its new kind, then an old kind with a field this build lacks.
+    await createMachineCommand(
+      h.store,
+      { id: 'c1', machineId: M1, kind: nextKind, partition: 'session:s1', body: { n: 1 } },
+      { kinds: next, now: h.clock },
+    )
+    await create('c2', M1, { body: { n: 2, addedLater: true } })
+    // This build cannot create the next build's kind: a typed refusal.
+    const refused = await createMachineCommand(
+      h.store,
+      { id: 'c3', machineId: M1, kind: nextKind, partition: 'session:s2', body: { n: 3 } },
+      { kinds: h.kinds, now: h.clock },
+    ).catch((error: unknown) => error)
+    expect(refused).toBeInstanceOf(MachineCommandRefusedError)
+    expect(refused).toMatchObject({ refusal: 'unknown-kind' })
+    // This build's process holds the socket: nothing goes from the unknown kind on.
+    await mark(M1, 0)
+    expect(commandsSent(M1)).toEqual([])
+    expect(await stateOf('c1')).toBe('waiting')
+    // The next build's process takes the socket: both go, in order, the added field kept.
+    await stopService()
+    clearFrames()
+    h.service = newService(undefined, next)
+    await mark(M1, 0)
+    expect(commandsSent(M1).map((c) => [c.id, c.kind, c.body])).toEqual([
+      ['c1', 'test.next', { n: 1 }],
+      ['c2', 'test.probe', { n: 2, addedLater: true }],
+    ])
   })
 })
 

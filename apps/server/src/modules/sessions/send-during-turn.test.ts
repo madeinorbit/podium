@@ -17,6 +17,12 @@ import type { ControlMessage } from '@podium/protocol/daemon'
 import { afterEach, describe, expect, it } from 'vitest'
 import type { MessageRow } from '../../store/types'
 import { reportToServer } from '../../test-support/machine-reports'
+import {
+  type DeliveredTurn,
+  deliverCommandsSent,
+  deliveredTurns,
+  endDeliver,
+} from '../../test-support/session-deliver'
 import { runStarted } from '../../test-support/session-run'
 import { disposeOracles, makeOracle, waitFor } from './oracle-support'
 
@@ -30,25 +36,22 @@ const pending = (status: string | undefined): boolean =>
 afterEach(() => disposeOracles())
 
 type Oracle = Awaited<ReturnType<typeof makeOracle>>
-type DurableSendRequest = Extract<ControlMessage, { type: 'runtimeDurableSendRequest' }>
-
+/** The rows handed to the daemon as `session.deliver` commands (POD-8062), with their text. */
 async function durableSendsOnceHandedOn(
   o: Oracle,
   sessionId: SessionId,
   count: number,
-): Promise<DurableSendRequest[]> {
+): Promise<DeliveredTurn[]> {
   await waitFor(
-    () =>
-      o.daemon.filter(
-        (m): m is DurableSendRequest =>
-          m.type === 'runtimeDurableSendRequest' && m.sessionId === sessionId,
-      ).length >= count,
-    `${count} durable send(s) to be handed on`,
+    () => deliverCommandsSent(o.daemon, sessionId).length >= count,
+    `${count} delivery command(s) to be handed over`,
   )
-  return o.daemon.filter(
-    (m): m is DurableSendRequest =>
-      m.type === 'runtimeDurableSendRequest' && m.sessionId === sessionId,
-  )
+  return await deliveredTurns(o.reg, o.reg.sessionStore.hostMachine!.id, o.daemon, sessionId)
+}
+
+/** The daemon's delivery queue takes the row (custody, not delivery): the command succeeds. */
+async function takeCustody(o: Oracle, send: DeliveredTurn): Promise<void> {
+  await endDeliver(o.reg, o.reg.sessionStore.hostMachine!.id, send.command)
 }
 
 async function goLive(o: Oracle, sessionId: SessionId, phase: 'idle' | 'working'): Promise<void> {
@@ -86,17 +89,7 @@ describe('pod-4802: queued-during-turn send settles delivered', () => {
     expect(send).toMatchObject({ text: 'mid-turn note' })
 
     // Daemon takes custody (queued) while the turn runs.
-    await o.reg.gateway.routeDaemonFrame(o.reg.sessionStore.hostMachine!.id, {
-      type: 'runtimeSendResult',
-      requestId: send!.requestId,
-      sessionId,
-      receipt: {
-        outcome: 'queued',
-        position: 1,
-        deliveredAs: 'queue',
-        at: new Date().toISOString(),
-      },
-    })
+    await takeCustody(o, send!)
 
     // Ledger + inbox rows stay queued (not dead-lettered) while held.
     const inboxBefore = await o.store.sync.listQueuedMessages(sessionId)
@@ -152,17 +145,7 @@ describe('pod-4802: queued-during-turn send settles delivered', () => {
     const sent = await o.call.sessions.sendText({ sessionId, text: 'mid-turn note' })
     expect(sent.ok).toBe(true)
     const [send] = await durableSendsOnceHandedOn(o, sessionId, 1)
-    await o.reg.gateway.routeDaemonFrame(o.reg.sessionStore.hostMachine!.id, {
-      type: 'runtimeSendResult',
-      requestId: send!.requestId,
-      sessionId,
-      receipt: {
-        outcome: 'queued',
-        position: 1,
-        deliveredAs: 'queue',
-        at: new Date().toISOString(),
-      },
-    })
+    await takeCustody(o, send!)
     const inboxBefore = await o.store.sync.listQueuedMessages(sessionId)
     expect(inboxBefore).toHaveLength(1)
     const ledgerId = inboxBefore[0]!.sourceMessageId!
@@ -254,17 +237,7 @@ describe('pod-4802: queued-during-turn send settles delivered', () => {
     const sent = await o.call.sessions.sendText({ sessionId, text: 'never typed' })
     expect(sent.ok).toBe(true)
     const [send] = await durableSendsOnceHandedOn(o, sessionId, 1)
-    await o.reg.gateway.routeDaemonFrame(o.reg.sessionStore.hostMachine!.id, {
-      type: 'runtimeSendResult',
-      requestId: send!.requestId,
-      sessionId,
-      receipt: {
-        outcome: 'queued',
-        position: 1,
-        deliveredAs: 'queue',
-        at: new Date().toISOString(),
-      },
-    })
+    await takeCustody(o, send!)
     const inboxBefore = await o.store.sync.listQueuedMessages(sessionId)
     expect(inboxBefore).toHaveLength(1)
     const ledgerId = inboxBefore[0]!.sourceMessageId!

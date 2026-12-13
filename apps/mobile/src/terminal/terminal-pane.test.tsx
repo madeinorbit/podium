@@ -307,7 +307,15 @@ describe('TerminalPane live readings on the create path (POD-6854)', () => {
         const payload =
           ref.kind === 'session.terminalState'
             ? { controller: null, geometry: { cols: 103, rows: 28 } }
-            : { busy: true, requestsGated: 0, contextUsagePercent: 42 }
+            : ref.kind === 'session.activity'
+              ? {
+                  busy: true,
+                  active: true,
+                  lastInputAt: null,
+                  lastOutputAt: null,
+                  activityAt: null,
+                }
+              : { requestsGated: 0, contextUsagePercent: 42 }
         socket.recv(
           encode({ type: 'topicSnapshot', key, position: { epoch: 'e1', seq: 0 }, payload }),
         )

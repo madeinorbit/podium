@@ -1,13 +1,7 @@
 import { CredentialWriteQueue } from './credential-ownership'
+import { hostedBuild } from './hosted-build'
 
-export const HOSTED_API_ORIGIN = 'https://api.podium.do'
-export const HOSTED_SIGN_IN_URL = 'https://ade.podium.do/account/sign-in'
-/**
- * Whether the phone's first screen offers Podium Cloud. Off until the hosted
- * service launches: the sign-in plumbing stays wired and tested, but a new
- * user must not be pointed at a service that does not exist yet.
- */
-export const PODIUM_CLOUD_AVAILABLE = false
+const { hostedOrigins } = hostedBuild
 const proof = /^[a-f0-9]{64}$/
 const ended = 'This sign-in attempt has ended. Start sign-in again.'
 export interface HostedReturn {
@@ -103,13 +97,18 @@ export function createHostedSignIn(deps: HostedSignInDependencies) {
       generation++
       return queue.run(() => deps.remove())
     },
-    async begin(server = HOSTED_API_ORIGIN, signInUrl = HOSTED_SIGN_IN_URL, workspaceId?: string) {
+    async begin(
+      server = hostedOrigins.api,
+      signInUrl = hostedOrigins.signIn,
+      workspaceId?: string,
+    ) {
       const current = ++generation
       return queue.run(async () => {
         await deps.remove()
         if (origin(server) !== server) throw new Error('Invalid server origin.')
-        const page = new URL(signInUrl)
-        const appOrigin = origin(signInUrl)
+        // A hosted workspace's capabilities cannot choose the Cloud account page.
+        const page = new URL(server === hostedOrigins.api ? hostedOrigins.signIn : signInUrl)
+        const appOrigin = origin(page.href)
         if (page.pathname !== '/account/sign-in') throw new Error('Invalid account sign-in page.')
         const started = deps.now()
         const response = await post(

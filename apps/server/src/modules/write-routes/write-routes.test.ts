@@ -63,7 +63,7 @@ it('only the generator imports the full builder; its boundary needs no process-w
 describe('the served write routes', () => {
   it('every mutation carries a registration, and it exists', async () => {
     const o = await makeOracle()
-    const sync = o.reg.modules.syncWrite.registry
+    const sync = o.reg.services.syncWrite.registry
     const plain = plainCommands()
     const missing: string[] = []
     for (const { path, meta } of mutations()) {
@@ -195,7 +195,7 @@ describe('a command a client could queue is a sync registration', () => {
 
   it('every command a client could queue is a sync registration (or a census entry)', async () => {
     const o = await makeOracle()
-    const sync = o.reg.modules.syncWrite.registry
+    const sync = o.reg.services.syncWrite.registry
     const queued = everyDeclaration()
       .filter((declaration) => declaration.queueable)
       .map((declaration) => declaration.name)

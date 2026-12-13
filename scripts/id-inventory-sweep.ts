@@ -351,12 +351,8 @@ const IDENTITY_PARTS = new Set(['resume', 'nativeId'])
 const EXTERNAL_IDS = new Set([
   'chatId',
   'chat_id',
-  'botToken',
-  'bot_token',
   'messageThreadId',
   'message_thread_id',
-  'telegramChatId',
-  'telegram_chat_id',
 ])
 /**
  * Bare tags that name a Podium ENTITY, so `tag:${value}` is a tagged identity

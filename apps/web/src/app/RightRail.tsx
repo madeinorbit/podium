@@ -4,7 +4,6 @@ import { ConcertmasterRailCell } from '@/features/concertmaster/dock/Concertmast
 import { FirstArtifactDot, FirstArtifactMoment } from '@/features/issues/first-artifact-tip'
 import { useFeature } from '@/lib/use-feature'
 import { RIGHT_PANELS } from './RightDock'
-import { useShellShipping } from './shell-data'
 import { type RightPanelTab, rightPanelAllowed } from './shell-state'
 
 export const RightRail = observer(function RightRail({
@@ -16,14 +15,11 @@ export const RightRail = observer(function RightRail({
 }): JSX.Element {
   const gitPanelEnabled = useFeature('git-panel')
   const messagesPanelEnabled = useFeature('messages-panel')
-  const shippingEnabled = useFeature('shipping')
-  const shipping = useShellShipping()
   const concertmasterEnabled = useFeature('concertmaster')
   const panelAllowed = (panel: RightPanelTab): boolean =>
     rightPanelAllowed(panel, {
       git: gitPanelEnabled,
       messages: messagesPanelEnabled,
-      shipping: shippingEnabled,
       concertmaster: concertmasterEnabled,
     })
   return (
@@ -39,25 +35,14 @@ export const RightRail = observer(function RightRail({
             />
           )
         }
-        const isShipping = panel.id === 'shipping'
-        const shippingLabel =
-          shipping.unfinishedCount === 0
-            ? 'Shipping, no unfinished deliveries'
-            : `Shipping, ${shipping.unfinishedCount} unfinished ${shipping.unfinishedCount === 1 ? 'delivery' : 'deliveries'}${
-                shipping.decisionCount > 0
-                  ? `, ${shipping.decisionCount} ${shipping.decisionCount === 1 ? 'needs' : 'need'} your decision`
-                  : ''
-              }`
-        const label = isShipping ? shippingLabel : panel.label
         return (
           <button
             data-pressable
             key={panel.id}
             type="button"
-            aria-label={label}
+            aria-label={panel.label}
             aria-pressed={rightPanel === panel.id}
-            data-attention={isShipping && shipping.decisionCount > 0 ? 'true' : undefined}
-            title={label}
+            title={panel.label}
             onClick={() => onPanelChange(rightPanel === panel.id ? null : panel.id)}
             // The open panel's raised, ringed cell lives in
             // `.right-rail-cell[aria-pressed="true"]` (styles.css), so the rail's
@@ -66,20 +51,6 @@ export const RightRail = observer(function RightRail({
           >
             <panel.icon size={17} strokeWidth={1.7} aria-hidden="true" />
             {panel.id === 'issue' && rightPanel !== 'issue' && <FirstArtifactDot />}
-            {isShipping && shipping.unfinishedCount > 0 && (
-              <span
-                className="absolute -top-1 -right-1 flex min-w-4 items-center justify-center rounded-full border border-border bg-secondary px-1 font-mono text-[8px] leading-[14px] tabular-nums text-text-dim"
-                aria-hidden="true"
-              >
-                {shipping.unfinishedCount > 99 ? '99+' : shipping.unfinishedCount}
-              </span>
-            )}
-            {isShipping && shipping.decisionCount > 0 && (
-              <span
-                className="absolute top-1/2 -left-1 h-3 w-0.5 -translate-y-1/2 rounded-full bg-destructive"
-                aria-hidden="true"
-              />
-            )}
           </button>
         )
       })}

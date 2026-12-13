@@ -72,6 +72,7 @@ import type { z } from 'zod'
 import { ClientMessage } from './client'
 import { ControlMessage } from './control'
 import { DaemonMessage } from './daemon'
+import { MACHINE_QUERY_KINDS } from './machine-queries'
 import { ServerMessage } from './server'
 import { BindMessage, GeometryAppliedMessage, ViewportRequestMessage } from './terminal'
 
@@ -165,7 +166,6 @@ const SESSION_META_FULL = {
   refSeq: 300,
   handoffTargetMachineId: 'machine-2',
   refDraft: 3,
-  headless: false,
   // A DELEGATED session (POD-1516): an AGENT acted, for a HUMAN. Deliberately
   // not a user-acting-for-themselves pair, where both halves hold the same value
   // and a collapse of the two would still encode identically — this fixture is
@@ -903,29 +903,6 @@ export const WIRE_FIXTURES: WireFixture[] = [
     },
   },
   {
-    // The models a machine's own daemon enumerated (POD-1466). `efforts` is
-    // present on one entry and absent on the other deliberately: absent means
-    // "this source doesn't report effort", which is NOT the same wire value as
-    // an empty list, and the golden is where that distinction is pinned.
-    name: 'frame.modelProbeResult',
-    schema: DaemonMessage,
-    value: {
-      type: 'modelProbeResult',
-      requestId: 'req-9',
-      byAgent: {
-        grok: [{ value: 'grok-4.5', label: 'grok-4.5' }],
-        'claude-code': [
-          { value: 'claude-opus-5', label: 'Claude Opus 5', efforts: ['low', 'high'] },
-        ],
-      },
-    },
-  },
-  {
-    name: 'frame.inventoryReport',
-    schema: DaemonMessage,
-    value: { type: 'inventoryReport', machineId: 'machine-1', inventory: INVENTORY_FULL },
-  },
-  {
     name: 'frame.hostMetrics',
     schema: DaemonMessage,
     value: {
@@ -939,112 +916,45 @@ export const WIRE_FIXTURES: WireFixture[] = [
     },
   },
   {
-    name: 'frame.memoryBreakdownResult',
+    name: 'frame.machineQueryAnswer.memory-breakdown',
     schema: DaemonMessage,
     value: {
-      type: 'memoryBreakdownResult',
-      requestId: 'req-1',
-      hostname: 'ludovico',
-      sampledAt: '2026-07-30T10:00:00.000Z',
-      supported: true,
-      memory: HOST_MEMORY_FULL,
-      agents: [{ sessionId: 'sess-1', bytes: 1024, processCount: 3 }],
-      projects: [
-        {
-          root: '/home/u/repo',
-          bytes: 2048,
-          processCount: 4,
-          topProcesses: [{ name: 'node', bytes: 1024 }],
-        },
-      ],
-      otherBytes: 512,
+      type: 'machineQueryAnswer',
+      id: '00000000-0000-4000-8000-000000000001',
+      ok: true,
+      answer: {
+        hostname: 'machine',
+        sampledAt: '2026-07-30T10:00:00.000Z',
+        supported: true,
+        memory: HOST_MEMORY_FULL,
+        agents: [{ sessionId: 'sess-1', bytes: 1024, processCount: 3 }],
+        projects: [
+          {
+            root: '/home/u/repo',
+            bytes: 2048,
+            processCount: 4,
+            topProcesses: [{ name: 'node', bytes: 1024 }],
+          },
+        ],
+        otherBytes: 512,
+      },
     },
   },
   {
-    name: 'frame.usageResult',
+    // A folder listing now travels as the answer to a `dir.browse` machine query (POD-8022).
+    name: 'frame.machineQueryAnswer',
     schema: DaemonMessage,
     value: {
-      type: 'usageResult',
-      requestId: 'req-2',
-      hostname: 'ludovico',
-      sampledAt: '2026-07-30T10:02:00.000Z',
-      buckets: [
-        {
-          hour: '2026-07-30T10:00:00.000Z',
-          model: 'claude-opus-5',
-          inputTokens: 1,
-          outputTokens: 2,
-          cacheReadTokens: 3,
-          cacheCreationTokens: 4,
-          cacheCreation1hTokens: 1,
-          messages: 5,
-        },
-      ],
-    },
-  },
-  {
-    name: 'frame.agentQuotaResult',
-    schema: DaemonMessage,
-    value: {
-      type: 'agentQuotaResult',
-      requestId: 'req-3',
-      hostname: 'ludovico',
-      agents: [AGENT_QUOTA_FULL],
-    },
-  },
-  {
-    name: 'frame.scanReposResult',
-    schema: DaemonMessage,
-    value: {
-      type: 'scanReposResult',
-      requestId: 'req-4',
-      repositories: [GIT_REPOSITORY_FULL],
-      diagnostics: [{ severity: 'warning', path: '/home/u/x', message: 'skipped' }],
-    },
-  },
-  {
-    name: 'frame.scanResult',
-    schema: DaemonMessage,
-    value: {
-      type: 'scanResult',
-      requestId: 'req-5',
-      conversations: [
-        {
-          ...CONVERSATION_SUMMARY_FULL,
-          path: '/home/u/.claude/projects/x/native-1.jsonl',
-          sizeBytes: 999,
-        },
-      ],
-      diagnostics: [],
-      removed: [],
-    },
-  },
-  {
-    name: 'frame.browseDirsResult',
-    schema: DaemonMessage,
-    value: {
-      type: 'browseDirsResult',
-      requestId: 'req-6',
-      listing: {
+      type: 'machineQueryAnswer',
+      id: '6f1c2a4e-1b7d-4c55-9a3e-2d8f0b6c7e91',
+      ok: true,
+      answer: {
         path: '/home/u',
         homePath: '/home/u',
         parentPath: '/home',
         entries: [{ name: 'repo', path: '/home/u/repo', isRepo: true }],
         isRepo: false,
       },
-    },
-  },
-  {
-    name: 'frame.transcriptReadResult',
-    schema: DaemonMessage,
-    value: {
-      type: 'transcriptReadResult',
-      requestId: 'req-7',
-      sessionId: 'sess-1',
-      items: [TRANSCRIPT_ITEM_FULL],
-      head: 'cur-1',
-      tail: 'cur-1',
-      hasMore: false,
     },
   },
   {
@@ -1070,11 +980,30 @@ export const WIRE_FIXTURES: WireFixture[] = [
     },
   },
   {
-    name: 'frame.transcriptRead',
+    // A transcript window now travels as the `transcript.read` machine query (POD-8163).
+    name: 'frame.machineQuery.transcriptRead',
     schema: ControlMessage,
     value: {
-      type: 'transcriptRead',
-      requestId: 'req-8',
+      type: 'machineQuery',
+      id: '0b9e3f1c-6a2d-4e7f-8c15-3d9a7e2b4f60',
+      kind: 'transcript.read',
+      request: {
+        sessionId: 'sess-1',
+        agentKind: 'claude-code',
+        cwd: '/home/u/repo',
+        resume: { kind: 'claude-session', value: 'uuid-1' },
+        pathHint: '/home/u/.claude/projects/x/uuid-1.jsonl',
+        anchor: 'cur-1',
+        direction: 'before',
+        limit: 100,
+      },
+      timeoutMs: 10_000,
+    },
+  },
+  {
+    name: 'query.transcriptRead.request',
+    schema: MACHINE_QUERY_KINDS.transcriptRead.request,
+    value: {
       sessionId: 'sess-1',
       agentKind: 'claude-code',
       cwd: '/home/u/repo',
@@ -1083,6 +1012,31 @@ export const WIRE_FIXTURES: WireFixture[] = [
       anchor: 'cur-1',
       direction: 'before',
       limit: 100,
+    },
+  },
+  {
+    name: 'query.transcriptRead.answer',
+    schema: MACHINE_QUERY_KINDS.transcriptRead.answer,
+    value: { items: [TRANSCRIPT_ITEM_FULL], head: 'cur-1', tail: 'cur-1', hasMore: false },
+  },
+  {
+    name: 'query.usageRead.answer',
+    schema: MACHINE_QUERY_KINDS.usageRead.answer,
+    value: {
+      hostname: 'usage-host',
+      sampledAt: '2026-07-30T10:02:00.000Z',
+      buckets: [
+        {
+          hour: '2026-07-30T10:00:00.000Z',
+          model: 'claude-opus-5',
+          inputTokens: 1,
+          outputTokens: 2,
+          cacheReadTokens: 3,
+          cacheCreationTokens: 4,
+          cacheCreation1hTokens: 1,
+          messages: 5,
+        },
+      ],
     },
   },
   {
@@ -1111,147 +1065,6 @@ export const WIRE_FIXTURES: WireFixture[] = [
     },
   },
 
-  // ---- the 7 handoff frames: they STAY protocol frames (POD-300) ----
-  {
-    name: 'frame.handoffExportRequest',
-    schema: ControlMessage,
-    value: {
-      type: 'handoffExportRequest',
-      requestId: 'req-9',
-      sessionId: 'sess-1',
-      cwd: '/home/u/repo/.worktrees/issue-300',
-      fallbackCwd: '/home/u/repo',
-      agentKind: 'codex',
-      resume: { kind: 'codex-thread', value: 'thread-1' },
-      branch: 'issue/300',
-      baseShas: ['c'.repeat(40)],
-      repoId: 'repo-1',
-      title: 'Entity schemas into model',
-      issueId: '300',
-      sourceMachineId: 'machine-1',
-    },
-  },
-  {
-    name: 'frame.handoffExportResult',
-    schema: DaemonMessage,
-    value: {
-      type: 'handoffExportResult',
-      requestId: 'req-9',
-      ok: true,
-      manifest: HANDOFF_MANIFEST_FULL,
-      sizeBytes: 4096,
-      stagePath: '/tmp/handoff-1.tar',
-    },
-  },
-  {
-    name: 'frame.handoffChunkReadRequest',
-    schema: ControlMessage,
-    value: {
-      type: 'handoffChunkReadRequest',
-      requestId: 'req-10',
-      stagePath: '/tmp/handoff-1.tar',
-      offset: 0,
-      length: 65536,
-    },
-  },
-  {
-    name: 'frame.handoffChunkReadResult',
-    schema: DaemonMessage,
-    value: {
-      type: 'handoffChunkReadResult',
-      requestId: 'req-10',
-      ok: true,
-      data: 'AAAA',
-      sizeBytes: 3,
-      eof: true,
-    },
-  },
-  {
-    name: 'frame.handoffImportChunk',
-    schema: ControlMessage,
-    value: {
-      type: 'handoffImportChunk',
-      requestId: 'req-11',
-      sessionId: 'sess-1',
-      offset: 0,
-      data: 'AAAA',
-    },
-  },
-  {
-    name: 'frame.handoffImportChunkResult',
-    schema: DaemonMessage,
-    value: {
-      type: 'handoffImportChunkResult',
-      requestId: 'req-11',
-      ok: true,
-      sizeBytes: 3,
-    },
-  },
-  {
-    name: 'frame.handoffImportRequest',
-    schema: ControlMessage,
-    value: {
-      type: 'handoffImportRequest',
-      requestId: 'req-12',
-      sessionId: 'sess-1',
-      repoPath: '/home/u/repo',
-      worktreeName: 'issue-300',
-      occupiedWorktreePaths: ['/home/u/repo/.worktrees/issue-299'],
-    },
-  },
-  {
-    name: 'frame.handoffImportResult',
-    schema: DaemonMessage,
-    value: {
-      type: 'handoffImportResult',
-      requestId: 'req-12',
-      ok: true,
-      newCwd: '/home/u/repo/.worktrees/issue-300/packages/model',
-      worktreeRoot: '/home/u/repo/.worktrees/issue-300',
-    },
-  },
-  // POD-643: the fail-closed refusal on the wire (ADR 9 D6 M5). Added, not
-  // regenerated over — the `.ok` fixtures above are byte-identical, which is what
-  // proves `refusal` is purely additive. These pin the encoding for POD-1079 /
-  // POD-323, who populate it.
-  {
-    name: 'frame.handoffImportResult.refusedUnauthorized',
-    schema: DaemonMessage,
-    value: {
-      type: 'handoffImportResult',
-      requestId: 'req-13',
-      ok: false,
-      error: 'no `use` on the target machine',
-      refusal: 'unauthorized',
-    },
-  },
-  {
-    name: 'frame.handoffImportResult.refusedUnreachable',
-    schema: DaemonMessage,
-    value: {
-      type: 'handoffImportResult',
-      requestId: 'req-14',
-      ok: false,
-      error: 'target machine is offline',
-      refusal: 'unreachable',
-    },
-  },
-  // All THREE arms are pinned, not two. Mutation-testing found that dropping
-  // `unknown-target` — the fail-identically arm, and the one whose absence turns
-  // a refusal into an existence oracle — was invisible to this corpus while only
-  // the other two had fixtures. The arm that matters most for a leak is the one
-  // an incomplete fixture set would have let go.
-  {
-    name: 'frame.handoffImportResult.refusedUnknownTarget',
-    schema: DaemonMessage,
-    value: {
-      type: 'handoffImportResult',
-      requestId: 'req-15',
-      ok: false,
-      error: 'no such machine',
-      refusal: 'unknown-target',
-    },
-  },
   // ---- server transfer target RPC (POD-1748) ----
   {
     name: 'frame.serverTransferPrepareRequest',
@@ -1455,50 +1268,6 @@ export const WIRE_FIXTURES: WireFixture[] = [
       operation: 'status',
       ok: true,
       state: 'idle',
-    },
-  },
-  // ---- server-side LLM over a catalog Codex login (POD-4750): additive arms,
-  // appended, never regenerated over — every fixture above stays byte-identical.
-  {
-    name: 'frame.codexCompleteRequest',
-    schema: ControlMessage,
-    value: {
-      type: 'codexCompleteRequest',
-      requestId: 'cc-1',
-      model: 'gpt-5.5',
-      messages: [
-        { role: 'system', content: 'You are an orchestrator.' },
-        { role: 'user', content: 'status please' },
-        {
-          role: 'assistant',
-          content: 'checking',
-          toolCalls: [{ id: 'c1', name: 'git', arguments: '{}' }],
-        },
-        { role: 'tool', content: 'clean', toolCallId: 'c1', name: 'git' },
-      ],
-      tools: [{ name: 'git', description: 'run git', parameters: { type: 'object' } }],
-      effort: 'medium',
-    },
-  },
-  {
-    name: 'frame.codexCompleteResult',
-    schema: DaemonMessage,
-    value: {
-      type: 'codexCompleteResult',
-      requestId: 'cc-1',
-      ok: true,
-      text: 'all clean',
-      toolCalls: [],
-    },
-  },
-  {
-    name: 'frame.codexCompleteResult.failed',
-    schema: DaemonMessage,
-    value: {
-      type: 'codexCompleteResult',
-      requestId: 'cc-2',
-      ok: false,
-      error: 'Codex is not logged in on this machine — run `codex login`.',
     },
   },
   {

@@ -16,9 +16,8 @@ import { TEST_MACHINE_ID } from '../../test-support/machine-id'
  * (`create → comment → label → close`), which is the one that proves the mutation
  * arm is wired and not merely present.
  *
- * NOT executed: `start`, `add-session`, `add-shell`, `action`, `cleanup`, `stop`,
- * `integrate`, `ship`, `cancel-ship`, `resolve-ship-hold`, `delivery-receipt`. Those
- * spawn agent sessions, run git, touch worktrees, or require a durable Shipping order — driving them
+ * NOT executed: `start`, `add-session`, `add-shell`, `action`, `cleanup`, `stop`.
+ * Those spawn agent sessions, run git, or touch worktrees — driving them
  * from a unit lane would spawn real processes on this machine. For those the check is
  * reachability against the real dispatcher object plus the source-half audit, and
  * saying so here is the point: a suite that quietly skipped them would be claiming
@@ -39,7 +38,7 @@ import { ARTIFACT_UPLOAD_CHUNK_BYTES, type IssueId } from '@podium/model'
 import { afterAll, describe, expect, it } from 'vitest'
 
 import { IssueToolProvider } from '../../issue-mcp'
-import { SessionRegistry } from '../../relay'
+import { SessionRegistry } from '../../live/relay'
 import { OPERATOR } from '../../test-support/capabilities'
 
 const registries: SessionRegistry[] = []
@@ -157,9 +156,6 @@ describe('the podium issue CLI table renders over the real surface', () => {
     'stop',
     'delete',
     'restore',
-    'ship',
-    'cancel-ship',
-    'resolve-ship-hold',
   ])
 
   it('every CLI verb names a real command and a summary the help screen can print', () => {
@@ -292,19 +288,7 @@ describe('the podium issue CLI table renders over the real surface', () => {
       ).toBe(true)
     }
     // Their procs are live on the real client even though this lane does not fire them.
-    for (const proc of [
-      'start',
-      'addSession',
-      'addShell',
-      'action',
-      'cleanup',
-      'stop',
-      'integrate',
-      'ship',
-      'cancelShip',
-      'resolveShipHold',
-      'deliveryReceipt',
-    ]) {
+    for (const proc of ['start', 'addSession', 'addShell', 'action', 'cleanup', 'stop']) {
       expect(issues[proc], proc).toBeDefined()
     }
   })

@@ -4,18 +4,18 @@ import { fixtureWriteScope } from '@podium/sync/testing'
 import { afterEach, describe, expect, it } from 'vitest'
 import { z } from 'zod'
 import { userCommandPrincipal } from './command-principal'
+import { SessionRegistry } from './live/relay'
 import { MEMORY_EXISTENCE_POLICY, MemoryVisibilityPolicy } from './modules/memory/visibility'
-import { SessionRegistry } from './relay'
-import { RepoRegistry } from './repo-registry'
 import { appRouter } from './router'
 import { SELF_HOSTED_WORKSPACE_ID } from './self-hosted-workspace'
 import { memberFacts } from './store/fixtures/test-support'
 import { OPERATOR, permissiveFixturePrincipal } from './test-support/capabilities'
-import { fixtureInventory } from './test-support/daemon-inventory'
+import { fixtureInventory, reportInventoryToServer } from './test-support/daemon-inventory'
 import { forceFeature } from './test-support/features'
-import { attachHostDaemon, confirmingRetirement } from './test-support/host-daemon'
+import { attachHostDaemon } from './test-support/host-daemon'
 import { openTestStore } from './test-support/open-test-store'
 import { relayFeed } from './test-support/relay-feed'
+import { requestPartsOf } from './test-support/request-parts'
 import { seedRows } from './test-support/seed-rows'
 import {
   countStatements,
@@ -54,10 +54,7 @@ async function attachFixtureDaemon(
     assignment: { server: false, agentExecution: true },
   })
   for (const path of ['/repo', '/private']) await store.repos.addRepo(path, asMachineId(machine))
-  await registry.gateway.attachDaemon(
-    machine,
-    confirmingRetirement(registry, machine, () => {}),
-  )
+  await registry.gateway.attachDaemon(machine, () => {})
 }
 
 /** Bob's own machine, in his custody: his agents run on his own login there
@@ -80,7 +77,7 @@ async function attachBothMembersMachines(
   await attachFixtureDaemon(registry)
   await attachFixtureDaemon(registry, BOB_MACHINE, bob)
   for (const machine of ['m1', BOB_MACHINE]) {
-    await registry.modules.machines.recordInventory(asMachineId(machine), fixtureInventory())
+    await reportInventoryToServer(registry, asMachineId(machine), fixtureInventory())
   }
 }
 
@@ -95,8 +92,7 @@ function readsOf(tally: StatementTally, table: string): { count: number; queries
 
 /**
  * Finish the fixture's background work, so a counted window holds only the
- * operation. The Shipping scheduler and connect-time recovery stop
- * (POD-6183); the feed publication of the fixture's own writes, which reads
+ * operation. Background recovery stops; the feed publication of the fixture's own writes, which reads
  * the issues and sessions it scopes, starts now instead of at the next store
  * idle. That publication is not awaitable, so wait for a window with no
  * statement at all.
@@ -132,14 +128,13 @@ describe('MemoryService omni-search', () => {
     await attachFixtureDaemon(registry)
 
     // Session named after the phrase.
-    const { sessionId } = await registry.modules.sessions.createSession({
+    const { sessionId } = await registry.live.sessions.createSession({
       agentKind: 'claude-code',
       cwd: '/w',
-    })
-    await registry.modules.sessions.renameSession(registry.modules.sessions.serverWriter, {
-      sessionId,
       name: 'capacitor refactor',
     })
+    // Resident, so its resume reference reaches it: the fixture daemon ends the first run.
+    await registry.live.sessions.residency.ensure(sessionId, 'test fixture')
     await registry.gateway.routeDaemonFrame('m1', {
       type: 'sessionResumeRef',
       sessionId,
@@ -171,7 +166,7 @@ describe('MemoryService omni-search', () => {
     )
 
     // Conversation row in the durable index.
-    const { sessionId: conversationSessionId } = await registry.modules.sessions.createSession({
+    const { sessionId: conversationSessionId } = await registry.live.sessions.createSession({
       ownerUserId: firstAdminMemberId(),
       agentKind: 'claude-code',
       cwd: '/conversation',
@@ -214,14 +209,14 @@ describe('MemoryService omni-search', () => {
         },
         { content: 'unrelated chatter about lunch', itemUuid: 'a-2' },
       ],
-      500,
+      { from: 0, to: 500 },
     )
     return { store, registry, sessionId, issue, commentIssue }
   }
 
   it('returns typed hits from every matching source in one call', async () => {
     const { store, registry, sessionId, issue, commentIssue } = await seed()
-    const results = await registry.modules.memory.search(READER, { text: 'capacitor' })
+    const results = await registry.services.memory.search(READER, { text: 'capacitor' })
 
     const kinds = new Map(results.map((r) => [r.kind, r]))
     expect(kinds.get('session')?.sessionId).toBe(sessionId)
@@ -245,7 +240,7 @@ describe('MemoryService omni-search', () => {
 
   it('ranks sanely: title-matching session/issue above the transcript hit', async () => {
     const { store, registry } = await seed()
-    const results = await registry.modules.memory.search(READER, { text: 'capacitor' })
+    const results = await registry.services.memory.search(READER, { text: 'capacitor' })
     const rank = (kind: string) => results.findIndex((r) => r.kind === kind)
     expect(rank('session')).toBeGreaterThanOrEqual(0)
     expect(rank('transcript')).toBeGreaterThanOrEqual(0)
@@ -256,7 +251,7 @@ describe('MemoryService omni-search', () => {
 
   it('transcript hits carry an FTS snippet with match markers and registry refs', async () => {
     const { store, registry } = await seed()
-    const hit = (await registry.modules.memory.search(READER, { text: 'capacitor' })).find(
+    const hit = (await registry.services.memory.search(READER, { text: 'capacitor' })).find(
       (r) => r.kind === 'transcript',
     )
     expect(hit?.snippet).toContain('**capacitor**')
@@ -266,7 +261,7 @@ describe('MemoryService omni-search', () => {
 
   it('resolves a live sessionId on a transcript hit when a session resumes that native id', async () => {
     const { registry, sessionId } = await seed()
-    const hit = (await registry.modules.memory.search(READER, { text: 'engine.ts' })).find(
+    const hit = (await registry.services.memory.search(READER, { text: 'engine.ts' })).find(
       (r) => r.kind === 'transcript',
     )
     expect(hit?.sessionId).toBe(sessionId)
@@ -274,7 +269,7 @@ describe('MemoryService omni-search', () => {
 
   it('matches the settings catalog by label', async () => {
     const { store, registry } = await seed()
-    const results = await registry.modules.memory.search(READER, { text: 'notifications' })
+    const results = await registry.services.memory.search(READER, { text: 'notifications' })
     const setting = results.find((r) => r.kind === 'setting')
     expect(setting?.settingKey).toBe('notifications')
     expect(setting?.title).toBe('Settings › Notifications')
@@ -282,7 +277,7 @@ describe('MemoryService omni-search', () => {
 
   it('respects the limit across the fused list', async () => {
     const { store, registry } = await seed()
-    const results = await registry.modules.memory.search(READER, { text: 'capacitor', limit: 2 })
+    const results = await registry.services.memory.search(READER, { text: 'capacitor', limit: 2 })
     expect(results.length).toBe(2)
     // The limit trims the tail, not the head: the best hits survive.
     expect(results[0]?.score).toBeGreaterThanOrEqual(results[1]?.score ?? 0)
@@ -299,7 +294,7 @@ describe('MemoryService omni-search', () => {
       asMachineId('m1'),
       'native-tx-2',
       [{ content: 'a second capacitor transcript', itemUuid: 'b-1' }],
-      500,
+      { from: 0, to: 500 },
     )
     const liveRows = await store.sessions.loadSessions()
     const issueRows = await store.issues.listIssueRows()
@@ -317,7 +312,7 @@ describe('MemoryService omni-search', () => {
     let counted: StatementTally
     try {
       counted = await countStatements(store, () =>
-        registry.modules.memory.search(READER, { text: 'capacitor' }),
+        registry.services.memory.search(READER, { text: 'capacitor' }),
       )
     } finally {
       store.sessions.loadSessions = loadSessions
@@ -370,7 +365,7 @@ describe('MemoryService omni-search', () => {
         ownerUserId: issueOwner,
       })
       issueIds.push(issue.id)
-      const { sessionId } = await registry.modules.sessions.createSession({
+      const { sessionId } = await registry.live.sessions.createSession({
         agentKind: 'claude-code',
         cwd: `/repo/session-${i}`,
         issueId: issue.id,
@@ -404,7 +399,7 @@ describe('MemoryService omni-search', () => {
 
     await settle(registry)
     const counted = await countStatements(store, () =>
-      registry.modules.memory.searchConversations(READER, { projectPath: '/repo' }),
+      registry.services.memory.searchConversations(READER, { projectPath: '/repo' }),
     )
 
     expect(counted.result.map((row) => row.id).sort()).toEqual([...conversationIds].sort())
@@ -445,7 +440,7 @@ describe('MemoryService omni-search', () => {
 
   it('returns nothing for blank text (the router schema rejects it upstream too)', async () => {
     const { store, registry } = await seed()
-    expect(await registry.modules.memory.search(READER, { text: '   ' })).toEqual([])
+    expect(await registry.services.memory.search(READER, { text: '   ' })).toEqual([])
   })
 })
 
@@ -461,16 +456,14 @@ describe('search.query tRPC', () => {
     registries.push(registry)
     const bob = asUserId('usr_bob')
     await attachBothMembersMachines(registry, bob)
-    const { sessionId } = await registry.modules.sessions.createSession({
+    const { sessionId } = await registry.live.sessions.createSession({
       ownerUserId: bob,
       agentKind: 'claude-code',
       cwd: '/classifiedneedle',
       machineId: asMachineId(BOB_MACHINE),
-    })
-    await registry.modules.sessions.renameSession(registry.modules.sessions.serverWriter, {
-      sessionId,
       name: 'classifiedneedle session',
     })
+    await registry.live.sessions.residency.ensure(sessionId, 'test fixture')
     registry.gateway.routeDaemonFrame(BOB_MACHINE, {
       type: 'sessionResumeRef',
       sessionId,
@@ -498,7 +491,7 @@ describe('search.query tRPC', () => {
           itemUuid: 'private-message',
         },
       ],
-      100,
+      { from: 0, to: 100 },
     )
     const issue = await registry.issues.crud.create(registry.issues.reports.store.serverWriter, {
       repoPath: '/private',
@@ -523,11 +516,11 @@ describe('search.query tRPC', () => {
     // Bob's TASK is shared (design §2.2, POD-6288): it is the one hit another
     // member gets. His session, conversation, transcript and thread stay his.
     expect(
-      (await registry.modules.memory.search(READER, { text: 'classifiedneedle' })).map(
+      (await registry.services.memory.search(READER, { text: 'classifiedneedle' })).map(
         (hit) => hit.kind,
       ),
     ).toEqual(['issue'])
-    const bobHits = await registry.modules.memory.search(
+    const bobHits = await registry.services.memory.search(
       { kind: 'user', id: bob },
       { text: 'classifiedneedle' },
     )
@@ -544,7 +537,7 @@ describe('search.query tRPC', () => {
     await attachBothMembersMachines(registry, bob)
     const machineOf = (ownerUserId: typeof bob) => (ownerUserId === bob ? BOB_MACHINE : 'm1')
     const bind = async (ownerUserId: typeof bob, nativeId: string, cwd: string) => {
-      const { sessionId } = await registry.modules.sessions.createSession({
+      const { sessionId } = await registry.live.sessions.createSession({
         ownerUserId,
         agentKind: 'claude-code',
         cwd,
@@ -567,9 +560,9 @@ describe('search.query tRPC', () => {
           itemUuid: 'visible-rank-message',
         },
       ],
-      100,
+      { from: 0, to: 100 },
     )
-    const before = (await registry.modules.memory.search(READER, { text: 'rankneedle' })).find(
+    const before = (await registry.services.memory.search(READER, { text: 'rankneedle' })).find(
       (hit) => hit.kind === 'transcript',
     )
     expect(before?.id).toBe('visible-rank-message')
@@ -583,9 +576,9 @@ describe('search.query tRPC', () => {
           itemUuid: 'hidden-rank-message',
         },
       ],
-      100,
+      { from: 0, to: 100 },
     )
-    const after = (await registry.modules.memory.search(READER, { text: 'rankneedle' })).find(
+    const after = (await registry.services.memory.search(READER, { text: 'rankneedle' })).find(
       (hit) => hit.kind === 'transcript',
     )
     expect(after?.id).toBe(before?.id)
@@ -605,12 +598,12 @@ describe('search.query tRPC', () => {
     const registry = await SessionRegistry.create(undefined, undefined, { instanceId: 'default' })
     registries.push(registry)
     await attachHostDaemon(registry, () => {})
-    const repos = new RepoRegistry(registry, registry.sessionStore)
+    const repos = registry.services.repos
 
     return {
       registry,
       trpc: appRouter.createCaller({
-        registry,
+        ...requestPartsOf(registry),
         repos,
         capability: OPERATOR,
         principal: permissiveFixturePrincipal(SELF_HOSTED_WORKSPACE_ID, OPERATOR, {
@@ -627,12 +620,9 @@ describe('search.query tRPC', () => {
 
   it('serves ranked results over the wire shape', async () => {
     const { registry, trpc } = await caller()
-    const { sessionId } = await registry.modules.sessions.createSession({
+    const { sessionId } = await registry.live.sessions.createSession({
       agentKind: 'claude-code',
       cwd: '/w',
-    })
-    await registry.modules.sessions.renameSession(registry.modules.sessions.serverWriter, {
-      sessionId,
       name: 'quantum toaster',
     })
     const results = await trpc.search.query({ text: 'quantum' })

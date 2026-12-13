@@ -484,12 +484,12 @@ describe('inventory checks', () => {
   })
 
   it('router-triple-access counts the longhand reach-through, not just mods()', () => {
-    // mods(ctx) IS `ctx.modules ?? ctx.registry.modules` (trpc.ts:41), so keying
+    // liveBridge(ctx) IS `ctx.live ?? ctx.registry.live` (trpc.ts), so keying
     // on the helper name alone would read an inlining codemod as ~119 deletions.
     const ctx = ctxOf({
       'apps/server/src/router.ts': [
         'mods(ctx).sessions.list()',
-        'ctx.registry.modules.rpc.scanRepos([])',
+        'ctx.registry.live.machineQueries.ask(kind, machineId, { roots: [] })',
         'const s = sessionStore',
       ].join('\n'),
     })
@@ -659,7 +659,7 @@ describe('inventory checks', () => {
   it('composition-root forward refs match `let x!: T`, not a plain lazy local', () => {
     const ctx = ctxOf({
       'apps/server/src/relay.ts': [
-        '  let messaging!: MessagingService',
+        '  let service!: ExampleService',
         '  let webDir = process.env.PODIUM_WEB_DIR',
       ].join('\n'),
     })

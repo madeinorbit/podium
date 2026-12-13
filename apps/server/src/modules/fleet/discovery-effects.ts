@@ -1,7 +1,7 @@
 /**
- * SCANS AND CLONES AS EFFECT RECORDS (ADR 12 D5 E2, POD-6396).
+ * SCANS AS EFFECT RECORDS (ADR 12 D5 E2, POD-6396).
  *
- * Three one-off actions on a machine, each an effect record whose TARGET is
+ * Two one-off actions on a machine, each an effect record whose TARGET is
  * the machine and whose INPUT is the rest of the old route's input:
  *
  *  - `folder.scan`: walk one folder on the machine for repositories
@@ -11,75 +11,65 @@
  *    succeeded record IS the machine's last scan (`discovery.lastMachineScan`);
  *    the in-memory `running` / `lastResults` maps are gone. A scan asked for
  *    while the same scan already runs there joins that record. The server's
- *    own connect scans (no creator) stay off the feed: no device receives
- *    them (`effectOnFeed`, POD-6941).
- *  - `repo.clone`: `gh repo clone` on the machine, then the checkout is
- *    registered (`repos.cloneGithub`).
+ *    own connect scans are saved already finished by the background worker
+ *    and stay off the feed (`effectOnFeed`, POD-6941).
+ *
+ * A clone was the third (`repo.clone`); it is the machine command of that name
+ * since POD-8082 (`../repos/clone-command.ts`).
  *
  * PERMISSION: the caller needs machine `use` (the fleet contracts' verb),
  * checked live at create, cancel and dismiss. The server's own connect scan
- * runs as a system principal. The machine must be able to host repositories,
- * checked again when the record runs.
+ * runs as a system principal.
  *
  * RESULT: bounded. A scan keeps at most {@link MAX_KEPT} repositories and
  * diagnostics on the record and says how many it left out in one more
  * diagnostic, so the record (which every device of its creator receives) stays
  * small however big the disk.
  *
- * RECOVERY after a server stop:
- *  - a scan writes nothing that matters if repeated, so it is `failed`
- *    (`interrupted`): scan again;
- *  - a clone checks the destination: a checkout there whose origin is the
- *    repository is registered and the record succeeds (a timed-out clone used
- *    to leave an unregistered checkout); anything else is `unknown`. A clone
- *    that runs again for an existing checkout of that repository does the same
- *    instead of failing on the occupied folder.
+ * RECOVERY after a server stop: a scan writes nothing that matters if
+ * repeated, so it is `failed` (`interrupted`): scan again.
  *
  * THE OLD ROUTES are adapters (`handlers.ts`): they create the record through
  * `sync.submit` as their caller, wait for it, and answer their old shapes.
  */
 
-import {
-  discoveryScanFolderInput,
-  discoveryScanMachineInput,
-  FLEET_CONTRACTS,
-} from '@podium/commands'
+import { discoveryScanFolderInput, discoveryScanMachineInput } from '@podium/commands'
 import {
   asMachineId,
   type EffectTarget,
   type GitDiscoveryDiagnosticWire,
-  HOST_REPOS,
   type MachineId,
-  machinePathsEqual,
+  machineRejectionMessage,
   mintDeviceId,
 } from '@podium/model'
 import { TRPCError } from '@trpc/server'
 import { z } from 'zod'
 import type { CommandPrincipal } from '../../command-principal'
-import { checkMachineUse, ownershipSnapshotFromMachines } from '../../machine-access'
-import type { RegistryModules } from '../../relay'
 import type { MachineDiscoveryResult, MachineRepoDiscovery } from '../../repo-discovery'
-import { canonicalizeRepoOrigin } from '../../repo-id'
-import { normalizeRepoPath } from '../../store'
 import type { EffectRow } from '../../store/effects'
 import type { Context } from '../../trpc'
+import {
+  type CheckoutScanUnavailable,
+  type ScanReposResult,
+  scanCheckouts,
+} from '../checkouts/query'
 import { familyState } from '../derived-family'
-import type { EffectExecutor, EffectOutcome } from '../effects/registry'
-import type { ScanReposResult } from '../machines/rpc'
-import { NO_TARGET } from '../sync-write/registry'
+import { defineEffectKind, type EffectKindContext } from '../effects/kinds'
+import type { EffectOutcome } from '../effects/registry'
+import type { EffectRun } from '../effects/run-parts'
+import { mayUseMachineByRows } from '../sessions/session-gate-rows'
+import { NO_TARGET, type SyncWriteTarget } from '../sync-write/registry'
 import { refusalAsTrpcError, submitFromRoute } from '../sync-write/route-adapter'
 
 export const FOLDER_SCAN_KIND = 'folder.scan'
 export const MACHINE_SCAN_KIND = 'machine.scan'
-export const REPO_CLONE_KIND = 'repo.clone'
 
-/** A scan or clone that could not start within this is stale. */
+/** A scan that could not start within this is stale. */
 export const MACHINE_EFFECT_DEADLINE_MS = 60_000
 
-/** How long the old routes wait: one folder walk; four tiers; a clone plus its check. */
+/** How long the old routes wait: one folder walk; four tiers. */
 export const FOLDER_SCAN_WAIT_MS = 30_000
 export const MACHINE_SCAN_WAIT_MS = 120_000
-export const REPO_CLONE_WAIT_MS = 180_000
 
 /** The most repositories (and, apart, diagnostics) a scan keeps on its record. */
 export const MAX_KEPT = 500
@@ -96,21 +86,8 @@ export const MachineScanInput = discoveryScanMachineInput
   .strict()
 export type MachineScanInput = z.infer<typeof MachineScanInput>
 
-export const RepoCloneInput = FLEET_CONTRACTS['repos.cloneGithub'].input
-  .omit({ machineId: true })
-  .strict()
-export type RepoCloneInput = z.infer<typeof RepoCloneInput>
-
-export interface RepoCloneResult {
-  readonly path: string
-  readonly output?: string
-}
-
-export interface DiscoveryEffectDeps {
-  modules(): RegistryModules
+export interface DiscoveryEffectDeps extends EffectRun {
   discovery: MachineRepoDiscovery
-  /** Register a clone (`RepoRegistry.addKnownOrigin`: the row, then the repo list's push). */
-  addKnownOrigin(path: string, machineId: MachineId, originUrl: string): Promise<void>
 }
 
 /** The diagnostic that says what a bounded list left out. */
@@ -158,61 +135,86 @@ export function boundMachineScan(result: MachineDiscoveryResult): MachineDiscove
   }
 }
 
-const githubOrigin = (repository: string) => `https://github.com/${repository}.git`
-
-const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error))
-
 const INTERRUPTED_SCAN: EffectOutcome = {
   status: 'failed',
   error: { code: 'interrupted', message: 'The server stopped during the scan; scan again.' },
 }
 
+/**
+ * Machine `use` on the stored machines and grants (POD-8161: in any process). The server's own
+ * scans are a system principal.
+ */
+const scanTarget = async (
+  t: EffectTarget,
+  principal: CommandPrincipal,
+  ctx: EffectKindContext,
+): Promise<SyncWriteTarget> => {
+  if (t.kind !== 'machine') return undefined
+  if (principal.kind === 'system') return NO_TARGET
+  return (await mayUseMachineByRows(ctx.store, principal, asMachineId(t.id)))
+    ? NO_TARGET
+    : undefined
+}
+
+/** The scan kinds' request half (POD-8161). */
+export const DISCOVERY_KINDS = [
+  defineEffectKind<FolderScanInput>({
+    kind: FOLDER_SCAN_KIND,
+    input: FolderScanInput,
+    deadlineMs: MACHINE_EFFECT_DEADLINE_MS,
+    target: scanTarget,
+  }),
+  defineEffectKind<MachineScanInput>({
+    kind: MACHINE_SCAN_KIND,
+    input: MachineScanInput,
+    deadlineMs: MACHINE_EFFECT_DEADLINE_MS,
+    target: scanTarget,
+  }),
+] as const
+
 export function registerDiscoveryEffects(deps: DiscoveryEffectDeps): void {
-  const effects = deps.modules().effects
-  if (effects === undefined) throw new Error('discovery effects: no effects module')
-  const machines = () => deps.modules().machines
-  const rpc = () => deps.modules().rpc
+  const effects = deps.live().effects
+  const machines = () => deps.services.machines
 
-  /** Machine `use`, live. The server's own scans are a system principal. */
-  const target = async (t: EffectTarget, principal: CommandPrincipal) => {
-    if (t.kind !== 'machine') return undefined
-    if (principal.kind === 'system') return NO_TARGET
-    const ownership = await ownershipSnapshotFromMachines(machines())
-    return checkMachineUse(principal, asMachineId(t.id), ownership) === undefined
-      ? NO_TARGET
-      : undefined
-  }
-
-  /** The machine can host repositories, asked when the record runs. */
-  const hostRefusal = async (machineId: MachineId, action: string) => {
-    try {
-      await machines().requireCapability(machineId, HOST_REPOS, action)
-      return undefined
-    } catch (error) {
-      return {
-        status: 'failed',
-        error: { code: 'refused', message: errorText(error) },
-      } as const satisfies EffectOutcome
-    }
-  }
+  const scanFailure = async (
+    result: CheckoutScanUnavailable,
+    machineId: MachineId,
+  ): Promise<EffectOutcome> => ({
+    status: 'failed',
+    error: {
+      code: result.reason === 'timeout' ? 'timeout' : 'refused',
+      message:
+        result.reason === 'machine-offline'
+          ? machineRejectionMessage(
+              await machines().machineName(machineId),
+              'offline',
+              'scan for repositories',
+            )
+          : result.message,
+    },
+  })
 
   const machineOf = (record: EffectRow) => asMachineId(record.target.id)
 
   effects.executors.register<FolderScanInput>({
     kind: FOLDER_SCAN_KIND,
-    input: FolderScanInput,
-    target,
-    deadlineMs: MACHINE_EFFECT_DEADLINE_MS,
     run: async (ctx) => {
       const machineId = machineOf(ctx.record)
-      const refused = await hostRefusal(machineId, 'scan for repositories')
-      if (refused) return refused
       await ctx.stage('scanning')
-      const result = await rpc().scanRepos(
-        [ctx.input.path],
-        { includeHome: false, maxDepth: ctx.input.maxDepth ?? 6 },
+      const result = await scanCheckouts(
+        deps.live().machineQueries,
         machineId,
+        {
+          roots: [ctx.input.path],
+          includeHome: false,
+          maxDepth: ctx.input.maxDepth ?? 6,
+        },
+        { signal: ctx.signal },
       )
+      // Its process stops: the record stays running, and the next holder's recovery answers it
+      // `interrupted` (the executor contract, `EffectRunContext.stopped`).
+      if (ctx.stopped.aborted) return { status: 'running' }
+      if ('reason' in result) return await scanFailure(result, machineId)
       return { status: 'succeeded', result: boundFolderScan(result) }
     },
     recover: async () => INTERRUPTED_SCAN,
@@ -220,143 +222,23 @@ export function registerDiscoveryEffects(deps: DiscoveryEffectDeps): void {
 
   effects.executors.register<MachineScanInput>({
     kind: MACHINE_SCAN_KIND,
-    input: MachineScanInput,
-    target,
-    deadlineMs: MACHINE_EFFECT_DEADLINE_MS,
     run: async (ctx) => {
       const machineId = machineOf(ctx.record)
-      const refused = await hostRefusal(machineId, 'scan for repositories')
-      if (refused) return refused
       await ctx.stage('scanning')
       const result = await deps.discovery.scan(machineId, {
         deep: ctx.input.deep,
         ...(ctx.input.atPath === undefined ? {} : { atPath: ctx.input.atPath }),
       })
+      if (ctx.stopped.aborted) return { status: 'running' }
+      if (result.unavailable) return await scanFailure(result.unavailable, machineId)
       return { status: 'succeeded', result: boundMachineScan(result) }
     },
     recover: async () => INTERRUPTED_SCAN,
   })
-
-  /**
-   * Is there a checkout of this repository at the destination? Asked of the
-   * machine; registers it when there is. `false` when it cannot tell.
-   */
-  const registerExistingClone = async (machineId: MachineId, input: RepoCloneInput) => {
-    const destination = normalizeRepoPath(input.destination)
-    const found = await rpc().scanRepos(
-      [destination],
-      { includeHome: false, maxDepth: 0 },
-      machineId,
-    )
-    const origin = canonicalizeRepoOrigin(githubOrigin(input.repository))
-    const clone = found.repositories.find(
-      (repo) =>
-        repo.kind === 'repository' &&
-        machinePathsEqual(normalizeRepoPath(repo.path), destination) &&
-        canonicalizeRepoOrigin(repo.originUrl ?? null) === origin,
-    )
-    if (clone === undefined) return false
-    await deps.addKnownOrigin(destination, machineId, githubOrigin(input.repository))
-    return true
-  }
-
-  const LOST_CLONE = (destination: string): EffectOutcome => ({
-    status: 'unknown',
-    error: {
-      code: 'lost-track',
-      message: `The machine did not confirm the clone; check ${destination} before cloning again.`,
-    },
-  })
-
-  effects.executors.register<RepoCloneInput>({
-    kind: REPO_CLONE_KIND,
-    input: RepoCloneInput,
-    target,
-    deadlineMs: MACHINE_EFFECT_DEADLINE_MS,
-    run: async (ctx) => {
-      const machineId = machineOf(ctx.record)
-      const refused = await hostRefusal(machineId, 'clone repositories')
-      if (refused) return refused
-      // Keyed by the destination: a checkout of this repository already there
-      // (an earlier run, or a clone whose answer was lost) is registered, not
-      // cloned over.
-      if (await registerExistingClone(machineId, ctx.input)) {
-        return {
-          status: 'succeeded',
-          result: { path: normalizeRepoPath(ctx.input.destination), output: 'already cloned' },
-        }
-      }
-      await ctx.stage('cloning')
-      const r = await rpc().githubCli('clone', machineId, {
-        repository: ctx.input.repository,
-        destination: ctx.input.destination,
-      })
-      if (r.path) {
-        await ctx.stage('registering')
-        await deps.addKnownOrigin(r.path, machineId, githubOrigin(ctx.input.repository))
-        return { status: 'succeeded', result: { path: r.path } satisfies RepoCloneResult }
-      }
-      if (r.error === GITHUB_CLI_TIMEOUT) {
-        await ctx.stage('checking')
-        return (await registerExistingClone(machineId, ctx.input))
-          ? { status: 'succeeded', result: { path: normalizeRepoPath(ctx.input.destination) } }
-          : LOST_CLONE(ctx.input.destination)
-      }
-      const message =
-        r.error ??
-        (r.status.state === 'missing'
-          ? 'GitHub CLI is not installed on this machine'
-          : r.status.state === 'logged-out'
-            ? 'GitHub CLI is not signed in on this machine'
-            : 'GitHub clone failed')
-      return { status: 'failed', error: { code: 'clone', message } }
-    },
-    recover: async (ctx) =>
-      (await registerExistingClone(machineOf(ctx.record), ctx.input))
-        ? { status: 'succeeded', result: { path: normalizeRepoPath(ctx.input.destination) } }
-        : LOST_CLONE(ctx.input.destination),
-  })
 }
 
-/** What `rpc.githubCli` answers when the daemon did not reply in time. */
-export const GITHUB_CLI_TIMEOUT = 'GitHub CLI request timed out'
-
-/** A fresh effect id for one scan or clone. */
+/** A fresh effect id for one scan or a picker write. */
 export const newMachineEffectId = (): string => mintDeviceId('eff_')
-
-/**
- * The server's own machine scan (the connect-scan job), as an effect
- * record with no caller behind it. Joins the same scan when one already runs
- * there. Answers once the record has settled. Aborting leaves the effect for a later waiter.
- */
-export async function connectScanThroughEffect(
-  modules: RegistryModules,
-  machineId: MachineId,
-  signal?: AbortSignal,
-): Promise<void> {
-  signal?.throwIfAborted()
-  const effects = modules.effects
-  if (effects === undefined) throw new Error('connect scan: no effects module')
-  const target = { kind: 'machine', id: machineId } as const
-  const input: MachineScanInput = { deep: false }
-  const running = await effects.newestOnTarget(MACHINE_SCAN_KIND, target, 'active')
-  const id =
-    running !== undefined && sameScan(running, input)
-      ? running.id
-      : (
-          await effects.createAsSystem({
-            id: newMachineEffectId(),
-            kind: MACHINE_SCAN_KIND,
-            target,
-            input,
-            job: 'repo-discovery.connect-scan',
-          })
-        ).id
-  const settled = await effects.awaitSettled(id, MACHINE_SCAN_WAIT_MS, signal)
-  if (settled?.status === 'failed' || settled?.status === 'unknown') {
-    throw new Error(`connect scan of ${machineId}: ${settled.error?.message ?? settled.status}`)
-  }
-}
 
 /** Whether a running record is the same scan as this input (so a new one joins it). */
 export function sameScan(row: EffectRow, input: MachineScanInput): boolean {
@@ -387,8 +269,7 @@ export async function runMachineEffect(
     readonly failedCode?: (code: string | undefined) => 'BAD_REQUEST' | 'PRECONDITION_FAILED'
   },
 ): Promise<EffectRow> {
-  const effects = familyState(ctx).modules.effects
-  if (effects === undefined) throw new Error(`${call.command}: the effect path is not wired`)
+  const effects = familyState(ctx).services.effects
   const target = { kind: 'machine', id: call.machineId } as const
   const running =
     call.joins === undefined ? undefined : await effects.newestOnTarget(call.kind, target, 'active')
@@ -400,6 +281,9 @@ export async function runMachineEffect(
       input: { id, kind: call.kind, target, input: call.input },
     })
     if (reply.outcome !== 'applied') {
+      if (call.failedCode && reply.refusal.kind === 'conflict' && reply.refusal.message) {
+        throw new TRPCError({ code: call.failedCode('refused'), message: reply.refusal.message })
+      }
       if (cause !== undefined) throw cause
       throw refusalAsTrpcError(call.command, reply.refusal)
     }
@@ -425,7 +309,10 @@ export async function runMachineEffect(
         // The machine's own refusals (cannot host repositories, no GitHub CLI) are
         // the precondition answers the routes always gave.
         code: call.failedCode?.(row.error?.code) ?? 'PRECONDITION_FAILED',
-        message: row.error?.message ?? `${call.command} failed`,
+        message:
+          (row.result as { error?: string } | undefined)?.error ??
+          row.error?.message ??
+          `${call.command} failed`,
       })
     default:
       throw new TRPCError({

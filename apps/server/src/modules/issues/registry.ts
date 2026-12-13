@@ -37,7 +37,6 @@ import { checkIssueAccess } from '../../issue-authz'
 import type { IssueMessageRow } from '../../store'
 import { withReadScope } from '../../store/executor/read-scope'
 import { CONCERTMASTER_ASK_USER_REFUSAL } from '../concertmaster/briefing'
-import { ShippingOrderAccessError } from '../shipping/service'
 import { artifactEffectCommitOf } from './artifact-effect-record'
 import type { IssueCaller, IssueCommandAccess, IssueCommandCtx } from './command-ctx'
 import { eventsForMember } from './event-visibility'
@@ -642,17 +641,6 @@ function def<N extends IssueContractName, K extends IssueCommandKind, Out>(
   >
 }
 
-async function shippingOrderResult<T>(operation: () => T | Promise<T>): Promise<T> {
-  try {
-    return await operation()
-  } catch (error) {
-    if (error instanceof ShippingOrderAccessError) {
-      throw new TRPCError({ code: 'NOT_FOUND', message: error.message })
-    }
-    throw error
-  }
-}
-
 // ---------------------------------------------------------------------------
 // The target extractor the shipped table used on every `id`-keyed command. The
 // input SCHEMAS it used to sit beside now live on the contracts.
@@ -786,19 +774,6 @@ const defs = {
   preflight: def('preflight', {
     kind: 'query',
     handler: async (ctx, input) => await ctx.reports.preflight(input.repoPath, ctx.issueReader()),
-  }),
-  deliveryReceipt: def('deliveryReceipt', {
-    kind: 'query',
-    // Shipping resolves order -> root and authorizes before revealing whether a
-    // receipt exists. Collapse inaccessible/absent orders at this command edge.
-    handler: async (ctx, input) =>
-      await shippingOrderResult(
-        async () =>
-          await ctx.shipping.deliveryReceipt({
-            orderId: input.orderId,
-            principal: ctx.requirePrincipal(),
-          }),
-      ),
   }),
   search: def('search', {
     kind: 'query',
@@ -966,7 +941,11 @@ const defs = {
       if (input.op === 'artifact-upload') {
         if (!input.upload) throw new IssueRefusal('artifact-upload requires an upload packet')
         if (input.upload.action !== 'commit') {
-          return await ctx.crud.stageArtifactUpload(input.id, input.upload)
+          return await ctx.crud.stageArtifactUpload(
+            input.id,
+            input.upload,
+            ctx.caller.capability.actorSessionId === undefined,
+          )
         }
       }
       // Inline: an artifact op in a dispatcher a test builds by hand, with no
@@ -1146,7 +1125,9 @@ const defs = {
       // unapproved proposal, so the ancestor chain is checked, not just the row.
       await assertStartable(ctx, input.id)
       const gate = await workMachineGate(ctx, input.id, 'start')
-      return await ctx.withMutation(input.mutationId, async () =>
+      // Unfenced: the start runs git and a session on a machine, which must not
+      // hold the workspace's write transaction open (POD-8100).
+      return await ctx.withMutationUnfenced(input.mutationId, async () =>
         withWarning(
           gate,
           await ctx.gitWorkflow.start(input.id, input.agentKind, {
@@ -1345,7 +1326,7 @@ const defs = {
       // Stopping a task stops the CALLER's sessions on it, nobody else's
       // (POD-6287, MU-24): a person's own, or for an agent its human's.
       const ownedBy = ctx.markerUser()
-      const r = await ctx.deps.stopIssueSessions({
+      const r = await ctx.deps.stopIssueSessions(ctx.writer, {
         issueId: input.id,
         principal: ctx.requirePrincipal(),
         ...(ownedBy ? { ownedBy } : {}),
@@ -1362,60 +1343,6 @@ const defs = {
       }
       return r
     },
-  }),
-  // Write, not manage: builds/resets a dedicated integration worktree+branch only —
-  // never touches child branches, the root checkout, or the parent branch. Spawns
-  // nothing, so no confirm gate beyond the write role gate. Like cleanup, it rebuilds
-  // a LOCAL integration worktree/branch via THIS machine's daemon.
-  integrate: def('integrate', {
-    kind: 'mutation',
-    target: targetId,
-    // An effect record (POD-6394), like `action`.
-    handler: async (ctx, input) => await gitEffectsOf(ctx).run(ctx.caller, 'integrate', input.id),
-  }),
-  ship: def('ship', {
-    kind: 'mutation',
-    // Optional by design. An explicit raw id is guarded before parsing; an
-    // omission is resolved only from the authenticated subtree in the handler.
-    target: targetId,
-    handler: async (ctx, input) =>
-      await ctx.shipping.enqueueCurrent({
-        issueId: await ctx.shipIssue(input.id),
-        principal: ctx.requirePrincipal(),
-        overrideScope: ctx.caller.overrideScope === true,
-      }),
-  }),
-  cancelShip: def('cancelShip', {
-    kind: 'mutation',
-    // The input names an ORDER. Shipping resolves order -> delivery root before
-    // authorization and owns every durable generation/custody fence.
-    target: () => undefined,
-    handler: async (ctx, input) =>
-      await shippingOrderResult(
-        async () =>
-          await ctx.shipping.cancel({
-            orderId: input.orderId,
-            principal: ctx.requirePrincipal(),
-            overrideScope: ctx.caller.overrideScope === true,
-          }),
-      ),
-  }),
-  resolveShipHold: def('resolveShipHold', {
-    kind: 'mutation',
-    // The input names an ORDER. The Shipping service loads order -> root issue
-    // and runs the same live issue authorization there.
-    target: () => undefined,
-    handler: async (ctx, input) =>
-      await shippingOrderResult(
-        async () =>
-          await ctx.shipping.resolveHold({
-            orderId: input.orderId,
-            action: input.action,
-            expectedGeneration: input.expectedGeneration,
-            principal: ctx.requirePrincipal(),
-            overrideScope: ctx.caller.overrideScope === true,
-          }),
-      ),
   }),
   addSession: def('addSession', {
     kind: 'mutation',
@@ -1462,7 +1389,8 @@ const defs = {
   refreshAssistant: def('refreshAssistant', {
     kind: 'mutation',
     target: targetId,
-    handler: async (ctx, input) => await ctx.gitWorkflow.refreshAssistant(input.id),
+    handler: async (ctx, input) =>
+      await ctx.gitWorkflow.refreshAssistant(input.id, ctx.deps.complete),
   }),
   setLabels: def('setLabels', {
     kind: 'mutation',
@@ -1705,6 +1633,16 @@ const defs = {
           code: 'PRECONDITION_FAILED',
           message:
             'question has no asking session recorded — reply in the session, then clearNeedsHuman',
+        })
+      }
+      if (
+        ctx.deps.mayAnswerSession &&
+        !(await ctx.deps.mayAnswerSession(ctx.caller, issue.humanQuestionAskedBy))
+      ) {
+        throw new TRPCError({
+          code: 'PRECONDITION_FAILED',
+          message:
+            'answer not delivered: only the person this agent works for can answer its question',
         })
       }
       if (!ctx.deps.answerSessionQuestion) {

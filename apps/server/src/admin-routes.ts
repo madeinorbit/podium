@@ -35,8 +35,10 @@ import {
   SECURITY_EVENT_KINDS,
   type SecurityEventRow,
   type SettingsAuditRepository,
+  SUPPORT_ACCESS_COMMAND,
 } from './store/settings-audit'
 import type { UsersRepository } from './store/users'
+import { workspaceSuspendedAnswer } from './workspace-suspended-answer'
 
 /** The admin area's sections, in the order the client shows them. */
 export const ADMIN_SECTIONS = ['people', 'access', 'machines', 'instance', 'audit'] as const
@@ -60,16 +62,16 @@ export interface ViewerCapabilities {
 /** How many sign-ins and events one answer carries at most. */
 export const ADMIN_PAGE_LIMIT = 200
 
-/** One named party in an event: a member, an agent session, the system. */
+/** One named party in an event: a member, an agent session, the system, the hosted platform. */
 export interface AuditParty {
-  kind: 'member' | 'agent' | 'machine' | 'system'
+  kind: 'member' | 'agent' | 'machine' | 'system' | 'platform'
   id: string | null
   name: string
 }
 
 /** What an event acted on. */
 export interface AuditTarget {
-  kind: 'member' | 'machine' | 'invite' | 'secret' | 'task' | 'instance'
+  kind: 'member' | 'machine' | 'invite' | 'secret' | 'task' | 'instance' | 'credential'
   id: string | null
   name: string
 }
@@ -119,7 +121,9 @@ export function projectSecurityEvent(row: SecurityEventRow, names: Names): Secur
         ? { kind: 'agent', id: row.actorId, name: 'An agent' }
         : row.actorKind === 'machine'
           ? { kind: 'machine', id: row.actorId, name: 'A machine' }
-          : { kind: 'system', id: null, name: detail.by === 'host' ? 'This host' : 'Podium' }
+          : row.actorKind === 'platform'
+            ? { kind: 'platform', id: row.actorId, name: platformName(row.actorId) }
+            : { kind: 'system', id: null, name: detail.by === 'host' ? 'This host' : 'Podium' }
   const facts: Record<string, string> = {}
   const role = (key: string) => {
     const value = text(detail[key])
@@ -144,12 +148,32 @@ export function projectSecurityEvent(row: SecurityEventRow, names: Names): Secur
     if (detail.verb === 'see' || detail.verb === 'use' || detail.verb === 'manage')
       facts.verb = detail.verb
   }
+  if (row.command.startsWith('credentials.')) {
+    // A credential event names the credential, and where and for which session it was used.
+    const sessionId = text(detail.sessionId)
+    if (sessionId) facts.session = sessionId
+    if (machineId) facts.machine = names.machines.get(machineId) ?? machineId
+  }
+  if (row.command === SUPPORT_ACCESS_COMMAND) {
+    if (detail.action === 'opened' || detail.action === 'closed' || detail.action === 'request')
+      facts.action = detail.action
+    const until = text(detail.expiresAt)
+    if (until) facts.until = until
+    // The grant the access was made under, and what was asked (POD-8549).
+    const grant = text(detail.grantId)
+    if (grant) facts.grant = grant
+    const route = text(detail.route)
+    if (route) facts.route = route
+    // Never a break-glass reason: it is the operator's words, shown on the People screen only.
+  }
   // Removal can record both the person and a machine whose custody was released.
   if (row.command === 'members.remove' && machineId && memberId)
     facts.member = names.members.get(memberId) ?? 'Removed member'
   if (row.command === 'settings.setSecret' || row.command === 'settings.clearSecret') {
     // The secret's KEY names which one; its value was never stored here.
     target = { kind: 'secret', id: null, name: text(input.key) ?? 'A secret' }
+  } else if (row.command.startsWith('credentials.') && text(detail.credentialId)) {
+    target = { kind: 'credential', id: text(detail.credentialId) ?? null, name: 'A credential' }
   } else if (row.command === 'issues.editComment' || row.command === 'issues.deleteComment') {
     target = { kind: 'task', id: text(detail.issueId) ?? null, name: 'A comment' }
   } else if (
@@ -170,16 +194,29 @@ export function projectSecurityEvent(row: SecurityEventRow, names: Names): Secur
     command: row.command,
     result: row.outcome,
     actor,
-    // A system row has no human by construction (ADR 9 D8 S5).
-    onBehalfOf: row.actorKind === 'system' ? null : memberParty(row.onBehalfOf, names),
+    // A system row has no human by construction (ADR 9 D8 S5); nor has a platform row.
+    onBehalfOf:
+      row.actorKind === 'system' || row.actorKind === 'platform'
+        ? null
+        : memberParty(row.onBehalfOf, names),
     target,
     facts,
   }
 }
 
+/** The hosted platform's actor as an admin reads it (POD-8457). */
+function platformName(actorId: string | null): string {
+  if (actorId === 'organisation') return 'The organisation (Podium Cloud)'
+  if (actorId === 'account-deleted') return 'Account deletion (Podium Cloud)'
+  if (actorId?.startsWith('operator:')) return 'Podium support'
+  // A staff account under a support grant (POD-8549).
+  if (actorId?.startsWith('support:')) return 'Podium support'
+  return 'Podium Cloud'
+}
+
 export function registerAdminRoutes(
   app: Hono,
-  options: {
+  deps: (request: Request) => {
     users: UsersRepository
     settings: SettingsRepository
     sessions: SessionsRepository
@@ -193,16 +230,17 @@ export function registerAdminRoutes(
     now?: () => number
   },
 ) {
-  const { users } = options
-  const now = options.now ?? (() => Date.now())
   const routes = new Hono()
-  routes.onError((error, c) =>
-    c.json(
+  routes.onError((error, c) => {
+    const suspended = workspaceSuspendedAnswer(error)
+    if (suspended !== undefined) return c.json(suspended.body, suspended.status)
+    return c.json(
       { error: error instanceof z.ZodError ? 'Invalid request' : 'Unable to read this section' },
       400,
-    ),
-  )
+    )
+  })
   routes.use('*', async (c, next) => {
+    const options = deps(c.req.raw)
     c.header('Cache-Control', 'no-store')
     const origin = c.req.header('origin')
     if (origin && !isAllowedHttpOrigin(origin, new URL(c.req.url).host, options.allowedOrigins))
@@ -211,6 +249,8 @@ export function registerAdminRoutes(
   })
   /** The enabled member asking, with their role; undefined when nobody is signed in. */
   const caller = async (c: Context): Promise<{ id: UserId; role: UserRole } | undefined> => {
+    const options = deps(c.req.raw)
+    const { users } = options
     const id = await options.resolveUserId(c.req.raw)
     const member = id ? await users.get(id) : undefined
     return id && member && !member.disabledAt ? { id, role: member.role } : undefined
@@ -218,6 +258,8 @@ export function registerAdminRoutes(
   const adminRequired = (c: Context) => c.json({ error: 'Administrator required' }, 403)
 
   routes.get('/viewer', async (c) => {
+    const options = deps(c.req.raw)
+    const { users } = options
     const who = await caller(c)
     if (!who) return c.json({ error: 'Sign in required' }, 401)
     // WHO SETS UP THIS SERVER (POD-6882). First-run setup (where the server
@@ -239,6 +281,8 @@ export function registerAdminRoutes(
   })
 
   routes.post('/setup/finish', async (c) => {
+    const options = deps(c.req.raw)
+    const { users } = options
     const who = await caller(c)
     if (!who) return c.json({ error: 'Sign in required' }, 401)
     const firstAdmin = who.role === 'admin' ? await users.earliestAdmin() : undefined
@@ -248,9 +292,10 @@ export function registerAdminRoutes(
   })
 
   routes.get('/access', async (c) => {
+    const options = deps(c.req.raw)
     const who = await caller(c)
     if (who?.role !== 'admin') return adminRequired(c)
-    const at = now()
+    const at = options.now?.() ?? Date.now()
     const [members, signInRequired] = await Promise.all([
       options.identity.memberships.list(),
       options.loginRequired(),
@@ -274,13 +319,15 @@ export function registerAdminRoutes(
   })
 
   routes.get('/audit', async (c) => {
+    const options = deps(c.req.raw)
+    const { users } = options
     const who = await caller(c)
     if (who?.role !== 'admin') return adminRequired(c)
     const query = z
       .object({
         limit: z.coerce.number().int().min(1).max(ADMIN_PAGE_LIMIT).default(100),
         before: z.coerce.number().int().min(1).optional(),
-        actor: z.string().min(1).optional(),
+        actor: z.string().min(1).max(4096).optional(),
         kind: z.enum(SECURITY_EVENT_KINDS).optional(),
         refusedOnly: z
           .enum(['true', 'false'])

@@ -1,9 +1,10 @@
 import { asSessionId, firstAdminMemberId } from '@podium/model'
 import type { RuntimeEvent } from '@podium/protocol/daemon'
 import { describe, expect, it } from 'vitest'
-import { SessionRegistry } from '../relay'
+import { SessionRegistry } from '../live/relay'
 import type { SessionStore } from '../store'
 import { openTestStore } from '../test-support/open-test-store'
+import { RUNTIME_EVENT_LOG_KIND } from './events'
 
 function turnEvent(input: {
   at: string
@@ -51,23 +52,6 @@ function workspaceGit(input: {
   }
 }
 
-function workspaceCwd(input: {
-  at: string
-  seq: number
-  turnEpoch: number
-  cwd: string
-}): RuntimeEvent {
-  return {
-    t: 'workspace',
-    ev: { ev: 'cwd-changed', cwd: input.cwd, kind: 'worktree' },
-    at: input.at,
-    provenance: 'live',
-    cursor: { segmentId: 'runtime-segment', components: { seq: input.seq } },
-    observerGeneration: 1,
-    turnEpoch: input.turnEpoch,
-  }
-}
-
 function openUrl(input: {
   at: string
   seq: number
@@ -100,7 +84,7 @@ async function bindContract(registry: SessionRegistry, store: SessionStore) {
     assignment: { server: true, agentExecution: true },
   })
   await registry.gateway.attachDaemon(store.hostMachine!.id, () => {})
-  const { sessionId } = await registry.modules.sessions.createSession({
+  const { sessionId } = await registry.live.sessions.createSession({
     agentKind: 'codex',
     cwd: '/project',
   })
@@ -117,7 +101,7 @@ async function bindContract(registry: SessionRegistry, store: SessionStore) {
 }
 
 describe('late workspace/browser admission (POD-4308 C16/C17)', () => {
-  it('admits git-activity, cwd and open-url after turn completion without reopening the turn', async () => {
+  it('admits git-activity and open-url after turn completion without reopening the turn', async () => {
     const store = await openTestStore(':memory:')
     const registry = await SessionRegistry.create(store, undefined, { instanceId: 'default' })
     try {
@@ -153,25 +137,16 @@ describe('late workspace/browser admission (POD-4308 C16/C17)', () => {
         }),
       )
       await send(
-        'c1',
-        workspaceCwd({
-          at: '2026-09-18T00:00:03.000Z',
-          seq: 4,
-          turnEpoch: 1,
-          cwd: '/repo/.worktrees/feat',
-        }),
-      )
-      await send(
         'o1',
-        openUrl({ at: '2026-09-18T00:00:04.000Z', seq: 5, turnEpoch: 1, requestId: 'req-1' }),
+        openUrl({ at: '2026-09-18T00:00:04.000Z', seq: 4, turnEpoch: 1, requestId: 'req-1' }),
       )
-      expect(await store.events.listRuntimeEvents(sessionId)).toHaveLength(5)
+      expect(await store.events.listRuntimeEvents(sessionId)).toHaveLength(4)
       // Turn stays closed; board saw the late git exactly once (plus turnEnd).
       expect((await store.events.runtimeEventCheckpoint(sessionId))?.closedTurnEpoch).toBe(1)
-      await registry.modules.sessions.runtimeGateway.replayBoardProjection()
+      await registry.live.sessions.runtimeGateway.replayBoardProjection()
       expect(board.filter((k) => k === 'gitActivity')).toHaveLength(1)
       // Duplicate replay of the same seq is a duplicate, not a double count.
-      const dup = await registry.modules.sessions.runtimeGateway.record(store.hostMachine!.id, {
+      const dup = await registry.live.sessions.runtimeGateway.record(store.hostMachine!.id, {
         sessionId,
         event: workspaceGit({
           at: '2026-09-18T00:00:02.000Z',
@@ -181,7 +156,7 @@ describe('late workspace/browser admission (POD-4308 C16/C17)', () => {
         }),
       })
       expect(dup).toMatchObject({ kind: 'duplicate' })
-      await registry.modules.sessions.runtimeGateway.replayBoardProjection()
+      await registry.live.sessions.runtimeGateway.replayBoardProjection()
       expect(board.filter((k) => k === 'gitActivity')).toHaveLength(1)
     } finally {
       await registry.dispose()
@@ -229,7 +204,52 @@ describe('late workspace/browser admission (POD-4308 C16/C17)', () => {
       )
       expect((await store.events.runtimeEventCheckpoint(sessionId))?.turnEpoch).toBe(2)
       expect((await store.events.runtimeEventCheckpoint(sessionId))?.closedTurnEpoch).toBe(1)
-      await registry.modules.sessions.runtimeGateway.replayBoardProjection()
+      await registry.live.sessions.runtimeGateway.replayBoardProjection()
+      expect(board.filter((k) => k === 'gitActivity')).toHaveLength(1)
+    } finally {
+      await registry.dispose()
+      await store.close()
+    }
+  })
+
+  it('projects past stored rows whose event no longer parses (POD-8004)', async () => {
+    const store = await openTestStore(':memory:')
+    const registry = await SessionRegistry.create(store, undefined, { instanceId: 'default' })
+    try {
+      const sessionId = await bindContract(registry, store)
+      const board: string[] = []
+      registry.bus.on('issue.runtimeDerived', (e) => board.push(e.kind))
+      // Saved before the server updated: arms POD-8004 and POD-8002 deleted.
+      const stale = {
+        at: '2026-09-18T00:00:00.000Z',
+        provenance: 'live',
+        cursor: { segmentId: 'runtime-segment', components: { seq: 1 } },
+        observerGeneration: 1,
+        turnEpoch: 1,
+      }
+      for (const payload of [
+        { ...stale, t: 'workspace', ev: { ev: 'cwd-changed', cwd: '/project/.worktrees/x' } },
+        { ...stale, t: 'metadata', change: { kind: 'title', source: 'osc', title: 'Old' } },
+      ]) {
+        await store.events.appendEvent({
+          ts: stale.at,
+          kind: RUNTIME_EVENT_LOG_KIND,
+          subject: sessionId,
+          payload,
+        })
+      }
+      await registry.gateway.routeDaemonFrame(store.hostMachine!.id, {
+        type: 'runtimeEvent',
+        deliveryId: 'g1',
+        sessionId,
+        event: workspaceGit({
+          at: '2026-09-18T00:00:01.000Z',
+          seq: 2,
+          turnEpoch: 1,
+          commits: ['sha-after'],
+        }),
+      })
+      await registry.live.sessions.runtimeGateway.replayBoardProjection()
       expect(board.filter((k) => k === 'gitActivity')).toHaveLength(1)
     } finally {
       await registry.dispose()

@@ -808,16 +808,16 @@ describe('execution buckets', () => {
     expect(rebuilt.missionBucket?.('history')).toBe('waiting')
   })
 
-  it('includes shell and headless sessions in the raw execution fact', async () => {
+  it('includes shell and ordinary agent sessions in the raw execution fact', async () => {
     const { full } = await open({
       issues: [
         issue('root', 1, null),
         issue('shell-task', 2, 'root', { stage: 'backlog' }),
-        issue('headless-task', 3, 'root', { stage: 'backlog' }),
+        issue('agent-task', 3, 'root', { stage: 'backlog' }),
       ],
       sessions: [
         session('shell', 'shell-task', 'working', { agentKind: 'shell' }),
-        session('headless', 'headless-task', 'working', { headless: true }),
+        session('agent', 'agent-task', 'working'),
       ],
     })
     expect(tracked(() => full.buckets)).toEqual({
@@ -837,13 +837,14 @@ describe('execution buckets', () => {
         issue('idle', 3, 'root'),
         issue('history', 4, 'root', { stage: 'backlog' }),
         issue('todo', 5, 'root', { stage: 'backlog', blocked: true }),
-        issue('ship', 6, 'root', { stage: 'shipping' }),
+        issue('design', 6, 'root', { stage: 'planning' }),
         issue('done', 7, 'root', { stage: 'done' }),
         issue('cancel', 8, 'root', { stage: 'done', closedReason: 'cancelled' }),
         issue('proposal', 9, 'root', { stage: 'proposed' }),
       ],
       sessions: [
         session('w', 'work', 'working', { offer: { message: 'Review', actions: [] } }),
+        session('p', 'design', 'working'),
         session('i', 'idle', 'idle'),
         session('h', 'history', 'ended', { status: 'exited', archived: true }),
       ],

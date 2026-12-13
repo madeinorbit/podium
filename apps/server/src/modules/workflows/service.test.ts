@@ -57,7 +57,7 @@ describe('WorkflowService', () => {
       new WorkflowService({
         store: store.workflows,
         now: () => '2026-07-13T12:00:00.000Z',
-        session: (id) => sessions.get(id),
+        session: async (id) => sessions.get(id),
         readSession: async (id) => sessions.get(id),
         issue: (id) =>
           id === 'issue-1'
@@ -83,7 +83,7 @@ describe('WorkflowService', () => {
       new WorkflowService({
         store: store.workflows,
         now: () => '2026-07-13T12:00:00.000Z',
-        session: (id) => sessions.get(id),
+        session: async (id) => sessions.get(id),
         readSession: async (id) => sessions.get(id),
         issue: (id) => ({ id, repoId: 'repo-1', repoPath: '/repo', worktreePath: worktree }),
         repoIdForPath: async () => 'repo-1',
@@ -466,8 +466,8 @@ describe('WorkflowService', () => {
     // store page fills the answer: the page is short only at the end.
     const hidden = new Set([live.id, 'h4', 'h3'])
     const visibleRuns = service.access.visibleRuns.bind(service.access)
-    service.access.visibleRuns = (caller, runs, ownership) =>
-      visibleRuns(caller, runs, ownership).filter((run) => !hidden.has(run.id))
+    service.access.visibleRuns = (caller, runs, ownership, callerSession) =>
+      visibleRuns(caller, runs, ownership, callerSession).filter((run) => !hidden.has(run.id))
     expect(await ids({ limit: 2 })).toEqual(['h2', 'h1'])
     expect(
       await ids({ limit: 2, before: { startedAt: '2026-07-02T00:00:00.000Z', id: 'h2' } }),

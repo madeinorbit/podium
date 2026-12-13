@@ -9,7 +9,6 @@ import {
   AgentDelegation,
   type AgentIdentityId,
   type AgentKind,
-  asAgentIdentityId,
   asMachineId,
   asSessionId,
   asUserId,
@@ -126,7 +125,8 @@ export interface BindingObservation {
   recordedAt: string
   supersedes: string | null
   /**
-   * A host receipt is retained until the server acknowledges this exact value.
+   * A host receipt awaits delivery until the server acknowledges this exact value
+   * or a committed handoff ends its source incarnation. The observation remains.
    * POD-737 moves delivery onto this field; POD-415 imports it without deleting
    * the load-bearing legacy receipt file.
    */
@@ -1109,6 +1109,34 @@ function committedSourceExport(binding: SessionBindingRecord): boolean {
   )
 }
 
+/**
+ * A committed source no longer delivers native receipts: its attempt has ended
+ * and execution has moved to a new machine incarnation. Keep the observations'
+ * evidence, but retire delivery markers stamped for this source and generation.
+ * Untagged, foreign or newer evidence still needs its ordinary resolution.
+ * Also used read-only for exports written before source commit did this (POD-8780).
+ */
+function retireExportedReceiptDelivery(binding: SessionBindingRecord): BindingObservation[] {
+  if (!committedSourceExport(binding)) return binding.observations
+  return binding.observations.map((observation) => {
+    const { pendingServerAck, receipt } = observation
+    if (
+      !pendingServerAck ||
+      !receipt ||
+      receipt.machineId !== binding.claimantMachineId ||
+      receipt.ownerId !== binding.delegation?.onBehalfOf ||
+      !Number.isSafeInteger(receipt.observerGeneration) ||
+      receipt.observerGeneration < 0 ||
+      receipt.observerGeneration > binding.observationGeneration ||
+      pendingServerAck.nativeKind !== observation.nativeKind ||
+      pendingServerAck.value !== observation.value
+    )
+      return observation
+    const { pendingServerAck: _pending, ...retained } = observation
+    return retained
+  })
+}
+
 export class BindingStore {
   private confirmedMachineId: MachineId | undefined
   private recoveryGeneration = 0
@@ -1154,15 +1182,6 @@ export class BindingStore {
     })
   }
 
-  /** A history id for which a return is plausible, so its import frames may reach the gates. */
-  retainsHandoffHistory(sessionId: SessionId): boolean {
-    return (
-      this.recovery.get(sessionId) === 'retained-handoff-history' &&
-      this.historyPlacements.has(sessionId) &&
-      this.receiptDir !== undefined &&
-      this.sourceProcessProbe !== undefined
-    )
-  }
   private malformedBindings = new Set<SessionId>()
 
   /** History keeps the same execution fence as unresolved recovery. */
@@ -1365,7 +1384,9 @@ export class BindingStore {
     )
       return false
     if (
-      current.observations.some((entry) => entry.pendingServerAck !== undefined) ||
+      retireExportedReceiptDelivery(current).some(
+        (entry) => entry.pendingServerAck !== undefined,
+      ) ||
       (current.terminalProofWatches?.length ?? 0) > 0 ||
       (await spooledReceiptNames(gate.receiptDir, input.sessionId)).length > 0
     )
@@ -1468,7 +1489,9 @@ export class BindingStore {
         )
           return 'heldForChange' as const
         if (
-          current.observations.some((entry) => entry.pendingServerAck !== undefined) ||
+          retireExportedReceiptDelivery(current).some(
+            (entry) => entry.pendingServerAck !== undefined,
+          ) ||
           (current.terminalProofWatches?.length ?? 0) > 0 ||
           (await spooledReceiptNames(receiptDir, id)).length > 0
         )
@@ -2270,6 +2293,7 @@ export class BindingStore {
                     settledAt: input.at,
                   },
                 }
+                changed.observations = retireExportedReceiptDelivery(changed)
               } else if (input.phase === 'abort') {
                 if (current.transfer.phase !== 'claimed') {
                   return transitionRejected(input.event, 'transfer-conflict')
@@ -2307,7 +2331,7 @@ export class BindingStore {
             if (!adoption.serverDelegation)
               return transitionRejected(input.event, 'delegation-missing')
             const recordedAt = this.now()
-            const observations = [...(current?.observations ?? [])]
+            const observations = current ? [...retireExportedReceiptDelivery(current)] : []
             for (const imported of adoption.observations) {
               const predecessor = observations.findLast(
                 (entry) => entry.channel === imported.channel,

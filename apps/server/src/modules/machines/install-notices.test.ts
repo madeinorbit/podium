@@ -11,7 +11,7 @@ import {
   Inventory as InventorySchema,
   type UserId,
 } from '@podium/model'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import type { EmitNoticeInput } from '../notices/emit'
 import {
   failingNoticeKey,
@@ -189,7 +189,7 @@ describe('raiseInstallNotices', () => {
   })
 })
 
-describe('MachinesService.recordInventory raises install notices', () => {
+describe('the inventory report raises install notices in its own transaction (POD-8005)', () => {
   it('compares each changed report with the one before, and with the stored one after a restart', async () => {
     const { openTestStore } = await import('../../test-support/open-test-store')
     const { MachinesService } = await import('./service')
@@ -229,14 +229,17 @@ describe('MachinesService.recordInventory raises install notices', () => {
       assignmentEvidence: { version: 1, source: 'test-enrollment', requestId: 'enroll-1' },
     })
     const failing = inventory(agent('grok', failingFor(INSTALL_FAILING_NOTICE_MS, 'HTTP 503')))
+    // As the report batch applies it: one transaction.
+    const report = async (svc: ReturnType<typeof service>, next: Inventory) =>
+      await store.transact(async () => await svc.applyInventoryReport(MACHINE, next))
     let first = service()
     try {
-      await first.recordInventory(MACHINE, failing)
+      await report(first, failing)
       expect(emitted.map((n) => [n.kind, n.recipientUserId, n.dedupeKey])).toEqual([
         ['harness-install-failing', firstAdminMemberId(), failingNoticeKey(MACHINE, 'grok')],
       ])
       // The same report again changes nothing.
-      await first.recordInventory(MACHINE, failing)
+      await report(first, failing)
       expect(emitted).toHaveLength(1)
     } finally {
       first.dispose()
@@ -247,8 +250,8 @@ describe('MachinesService.recordInventory raises install notices', () => {
     const rebuilt = { at: '2026-11-19T08:00:00.000Z', reason: 'missing' as const }
     first = service()
     try {
-      await first.recordInventory(
-        MACHINE,
+      await report(
+        first,
         inventory(
           agent('grok', { ...failingFor(INSTALL_FAILING_NOTICE_MS), ledgerRebuilt: rebuilt }),
         ),
@@ -257,15 +260,56 @@ describe('MachinesService.recordInventory raises install notices', () => {
       const count = emitted.length
       first.dispose()
       first = service()
-      await first.recordInventory(
-        MACHINE,
-        inventory(agent('grok', { ...managed(), ledgerRebuilt: rebuilt })),
-      )
+      await report(first, inventory(agent('grok', { ...managed(), ledgerRebuilt: rebuilt })))
       expect(emitted).toHaveLength(count)
       expect(resolved).toEqual([failingNoticeKey(MACHINE, 'grok')])
     } finally {
       first.dispose()
       await store.close()
+    }
+  })
+
+  it('a report batch applied twice raises its notice once, and the notice is in the commit itself', async () => {
+    const { openTestStore } = await import('../../test-support/open-test-store')
+    const { SessionRegistry } = await import('../../live/relay')
+    const { reportInventoryToServer } = await import('../../test-support/daemon-inventory')
+    const { firstAdminMemberId } = await import('@podium/model')
+    const store = await openTestStore(':memory:')
+    await store.machines.upsertMachine({
+      id: MACHINE,
+      name: 'build box',
+      hostname: 'host',
+      tokenHash: 'hash',
+      ownerUserId: firstAdminMemberId(),
+      assignment: { server: false, agentExecution: true },
+      assignmentEvidence: { version: 1, source: 'test-enrollment', requestId: 'enroll-1' },
+    })
+    const reg = await SessionRegistry.create(store, undefined, { instanceId: 'default' })
+    try {
+      // The server stops right after the batch's commit: nothing after the commit runs.
+      const afterCommit = vi
+        .spyOn(reg.live.machines, 'inventoryChangeCommitted')
+        .mockRejectedValue(new Error('the server stopped after the commit'))
+      const failing = inventory(agent('grok', failingFor(INSTALL_FAILING_NOTICE_MS, 'HTTP 503')))
+      const failingNotices = async () =>
+        (await store.notices.allOpen()).filter(
+          (notice) => notice.dedupeKey === failingNoticeKey(MACHINE, 'grok'),
+        )
+      const start = await store.sync.maxChangeSeq()
+      await reportInventoryToServer(reg, MACHINE, failing)
+      expect(afterCommit).toHaveBeenCalledTimes(1)
+      expect(await failingNotices()).toHaveLength(1)
+      // The first value changed the machine's records: the change log moved.
+      expect(await store.sync.maxChangeSeq()).toBeGreaterThan(start)
+      // The daemon sends the same value again: nothing is applied, nothing raised, and no record
+      // is written (the change log does not move).
+      const repeated = await store.sync.maxChangeSeq()
+      await reportInventoryToServer(reg, MACHINE, failing)
+      expect(afterCommit).toHaveBeenCalledTimes(1)
+      expect(await failingNotices()).toHaveLength(1)
+      expect(await store.sync.maxChangeSeq()).toBe(repeated)
+    } finally {
+      await reg.dispose()
     }
   })
 })

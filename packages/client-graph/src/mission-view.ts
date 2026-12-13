@@ -1,4 +1,4 @@
-import type { SessionView } from '@podium/client-core/session-values'
+import { type SessionView, sessionActivityAt } from '@podium/client-core/session-values'
 import {
   type DeckIssueState,
   deckIssueState,
@@ -88,7 +88,7 @@ export interface MissionRowPresentation {
 export interface MissionHistory {
   /** Archived senders with a row. */
   readonly count: number
-  /** Of those, the ones a roster draws (neither headless nor a shell). */
+  /** Of those, the ones a roster draws (excluding shells). */
   readonly roster: number
   /** `newestSession` of the archived senders, by id. */
   readonly newest: string | undefined
@@ -217,7 +217,7 @@ const topology = (deck: MissionDeckModel): DeckTopology | typeof LOADING =>
       const issue = view.facts(id)
       if (!issue.visible || id === deck.id || (issue.parentId && members.has(issue.parentId)))
         continue
-      // The starter's own issue (session.missionIssue, its stored issueId):
+      // The starter's own issue (session.issue, its stored issueId):
       // the starter is looked up by id, so an absent one loads (POD-7580).
       const starter = issue.startedBySession ? view.rawSession(issue.startedBySession) : undefined
       if (starter === LOADING) {
@@ -428,7 +428,7 @@ const crewIds = (row: MissionDeckIssueModel) => {
   // The roster seats (`onRoster`) are what the deck's tree comes with
   // (DECK_SESSION_WHERE): in memory (`ready`) once the tree is, without the
   // archived history (POD-7580).
-  return facts.missionSessions.unarchived.ready
+  return facts.sessions.unarchived.ready
     .map((session) => session.id)
     .filter((id) => view.pool.sessionObject(id).onRoster)
     .sort(
@@ -1330,7 +1330,7 @@ class MissionIssueReader {
     return this.view.readHistoryRosterCount(this.id)
   }
   @lazy get menuHandoff(): MissionMenuHandoff | typeof LOADING {
-    // Every handoff subject, archived and headless ones included: through the
+    // Every handoff subject, archived ones included: through the
     // holding read of the issue's sessions, LOADING until the device holds
     // them all (POD-7580). One open menu, one issue's history.
     const senders = this.entity.handoffSessions.members
@@ -1341,8 +1341,7 @@ class MissionIssueReader {
     return session === LOADING ? LOADING : session ? { session } : { blocker: 'no-agent-session' }
   }
 }
-const underway = (stage: string) =>
-  stage === 'planning' || stage === 'in_progress' || stage === 'shipping'
+const underway = (stage: string) => stage === 'planning' || stage === 'in_progress'
 const leftMission = (issue: IssueNavigationModel) =>
   !['proposed', 'backlog'].includes(issue.stage) &&
   Boolean(issue.deps.find((dep) => dep.type === 'discovered-from'))
@@ -1493,12 +1492,12 @@ export class MissionViewReader {
   /** What derivations need from the archived mission senders. */
   history(id: string): MissionHistory | typeof LOADING {
     // Most issues have no archived sender: answer without building a cache.
-    return this.hasHistory('missionSessions', id) === false ? NO_HISTORY : this.node(id).history
+    return this.hasHistory('sessions', id) === false ? NO_HISTORY : this.node(id).history
   }
   /** A closed archive observes only roster eligibility, without allocating
    * the activity, prompt and handoff winner questions for every hidden seat. */
   historyRosterCount(id: string): number | typeof LOADING {
-    return this.hasHistory('missionSessions', id) === false ? 0 : this.node(id).historyRosterCount
+    return this.hasHistory('sessions', id) === false ? 0 : this.node(id).historyRosterCount
   }
   /** Whether the relation holds archived or unsettled senders (LOADING while seats load). */
   private hasHistory(relation: SeatRelation, id: string): boolean | typeof LOADING {
@@ -1584,12 +1583,12 @@ export class MissionViewReader {
    * tree brings every one a roster draws (`DECK_SESSION_WHERE`, which is
    * `onRoster`) and the policy every live or asking one, so this reads them
    * as they are in memory (`ready`) without holding the issue's archived
-   * history (POD-7580). A parked headless seat is in neither.
+   * history (POD-7580).
    */
   readPresent(id: string): readonly SessionView[] | typeof LOADING {
     const found: SessionView[] = []
     let pending = false
-    for (const { id: sessionId } of this.facts(id).missionSessions.unarchived.ready) {
+    for (const { id: sessionId } of this.facts(id).sessions.unarchived.ready) {
       const session = this.pool.sessionObject(sessionId)
       const seated = settled(() => session.exists && !session.archived)
       if (seated === LOADING) pending = true
@@ -1598,7 +1597,7 @@ export class MissionViewReader {
     return pending ? LOADING : found.sort(this.sessionOrder)
   }
   readHistory(id: string): MissionHistory | typeof LOADING {
-    const ids = this.seatIds('missionSessions', id, true)
+    const ids = this.seatIds('sessions', id, true)
     if (ids === LOADING) return LOADING
     const all = this.factsOfIds(ids)
     if (all === LOADING) return LOADING
@@ -1611,7 +1610,7 @@ export class MissionViewReader {
       const archived = settled(() => {
         if (!session.archived) return false
         void session.rosterEligible
-        void session.lastActivity
+        void session.activityAt
         void session.moved
         return true
       })
@@ -1621,7 +1620,7 @@ export class MissionViewReader {
     if (pending) return LOADING
     let newest: SessionFacts | undefined
     for (const session of facts)
-      if (!newest || session.lastActivity > newest.lastActivity) newest = session
+      if (!newest || session.activityAt > newest.activityAt) newest = session
     return {
       count: facts.length,
       roster: facts.filter((session) => session.rosterEligible).length,
@@ -1630,7 +1629,7 @@ export class MissionViewReader {
     }
   }
   readHistoryRosterCount(id: string): number | typeof LOADING {
-    const ids = this.seatIds('missionSessions', id, true)
+    const ids = this.seatIds('sessions', id, true)
     if (ids === LOADING) return LOADING
     let count = 0,
       pending = false
@@ -1643,7 +1642,7 @@ export class MissionViewReader {
   }
   readAttached(id: string): readonly SessionView[] | typeof LOADING {
     const present = this.present(id),
-      archived = this.seatRows('missionSessions', id, true)
+      archived = this.seatRows('sessions', id, true)
     if (present === LOADING || archived === LOADING) return LOADING
     return [...present, ...archived].sort(this.sessionOrder)
   }
@@ -1675,9 +1674,11 @@ export class MissionViewReader {
     if (present === LOADING || history === LOADING) throw LOADING
     const left = newestSession(present),
       right = this.resolve(history.newest)
-    if (!left || !right || left.lastActiveAt === right.lastActiveAt)
-      return this.earlier(left, right)
-    return left.lastActiveAt > right.lastActiveAt ? left : right
+    if (!left || !right) return this.earlier(left, right)
+    const leftAt = sessionActivityAt(left),
+      rightAt = sessionActivityAt(right)
+    if (leftAt === rightAt) return this.earlier(left, right)
+    return leftAt > rightAt ? left : right
   }
   /** The first session, present or archived, that moved to another issue. */
   moved(id: string): SessionView | undefined {
@@ -1704,8 +1705,8 @@ export class MissionViewReader {
     // The present seats only: nothing below reads the archived ones, which
     // are held only while the archive is open (POD-7580).
     if (this.present(id) === LOADING) return LOADING
-    // Replica-derived member IDs exclude shells, but include archived/headless
-    // attachments. The drawn roster applies its additional headless filter.
+    // Replica-derived member IDs exclude shells, but include archived
+    // attachments. The drawn roster applies its seat rules.
     // Archived members contribute through their own cached facts.
     // Without archived members a heartbeat walks only seated ones.
     const members = this.issueMembers(id)
@@ -1764,7 +1765,7 @@ export class MissionViewReader {
     }) as IssueNavigationModel
   }
   roster(id: string, archived = false): readonly SessionView[] | typeof LOADING {
-    const seats = archived ? this.seatRows('missionSessions', id, true) : this.present(id)
+    const seats = archived ? this.seatRows('sessions', id, true) : this.present(id)
     if (seats === LOADING) return LOADING
     return (archived ? [...seats].sort(this.sessionOrder) : seats).filter((session) => {
       const model = this.pool.sessionObject(session.sessionId)
@@ -1949,7 +1950,9 @@ export class MissionViewReader {
       ? issue.updatedAt
       : this.presentStrict(issue.id).reduce(
           (latest, session) =>
-            !session.archived && session.lastActiveAt > latest ? session.lastActiveAt : latest,
+            !session.archived && sessionActivityAt(session) > latest
+              ? sessionActivityAt(session)
+              : latest,
           issue.updatedAt,
         )
   }
@@ -2242,8 +2245,6 @@ export class MissionViewReader {
           : 'Waiting for your review · no agent on it',
         attention: false,
       }
-    if (issue.stage === 'shipping')
-      return { kind: 'shipping', text: 'Shipping service has custody', attention: false }
     if (issue.stage === 'planning' || issue.stage === 'backlog')
       return { kind: 'ready', text: 'Ready to start', attention: false }
     if (issue.stage === 'in_progress')
@@ -2284,7 +2285,7 @@ function deriveMissionArchive(
 function newestSession(sessions: readonly SessionView[]): SessionView | undefined {
   let newest: SessionView | undefined
   for (const session of sessions) {
-    if (!newest || session.lastActiveAt > newest.lastActiveAt) newest = session
+    if (!newest || sessionActivityAt(session) > sessionActivityAt(newest)) newest = session
   }
   return newest
 }
@@ -2335,12 +2336,12 @@ export function readMissionActionInputs(
   // Handoff needs its containing lane and the issue's drift fallback. Other
   // worktrees in the same repository are hidden and remain unread.
   const source = subject
-    ? headerEntities(view.pool).shippingScope(subject.cwd, subject.machineId)?.handoff
+    ? headerEntities(view.pool).repositoryScope(subject.cwd, subject.machineId)?.handoff
     : undefined
   const anchorPath =
     source && machinePathsEqual(source.worktreePath, source.repoPath) && selected[0]?.worktreePath
   const anchorScope = anchorPath
-    ? headerEntities(view.pool).shippingScope(anchorPath, subject?.machineId)?.handoff
+    ? headerEntities(view.pool).repositoryScope(anchorPath, subject?.machineId)?.handoff
     : undefined
   const anchor =
     anchorScope &&
@@ -2350,17 +2351,16 @@ export function readMissionActionInputs(
       ? anchorScope
       : undefined
   // The parent menu displays only source eligibility. Clone checkouts and
-  // destination capabilities belong to the opened target submenu.
+  // destination capabilities belong to the opened target submenu. Address
+  // peers by the resolved source identity: another machine can register the
+  // same path for a different repository without replacing this worktree.
   const group =
-    source && targetsOpen ? headerEntities(view.pool).repositoryGroup(source.repoPath) : []
-  // A non-primary clone has its own source address, while group(path) names
-  // the primary checkout. The opened picker can consult the existing root
-  // catalog in that case; standalone history worktrees remain excluded.
+    source && targetsOpen
+      ? headerEntities(view.pool).repositoryGroupId(source.repositoryId)
+      : undefined
   const repositoryIds = source
-    ? targetsOpen
-      ? group.length
-        ? group
-        : headerEntities(view.pool).repositoryRootIds()
+    ? group !== undefined
+      ? headerEntities(view.pool).repositoryGroupRoots(group)
       : [source.repositoryId]
     : []
   const repos = repositoryIds.flatMap((id) => {

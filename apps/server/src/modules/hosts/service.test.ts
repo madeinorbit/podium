@@ -1,8 +1,11 @@
 import type { HostMetricsWire } from '@podium/model'
 import { asIssueId, asMachineId } from '@podium/model'
-import type { LiveServerMessage } from '@podium/protocol'
+import { type LiveServerMessage, MACHINE_QUERY_KINDS } from '@podium/protocol'
 import { describe, expect, it, vi } from 'vitest'
+import { HostMetrics, type HostMetricsDeps } from '../../live/host-metrics'
 import { EventBus } from '../bus'
+import type { IssueStore } from '../issues/service/core'
+import { IssueWorktreeGcModule } from '../issues/service/worktree-gc'
 import { HOST_COMMANDS_TRPC, type HostState } from './registry'
 import { type HostsDeps, HostsService } from './service'
 
@@ -23,24 +26,18 @@ function sample(usedPct: number): Omit<HostMetricsWire, 'machineId' | 'name'> {
   }
 }
 
-function harness(input: { daemonRequest: HostsDeps['daemonRequest'] }) {
-  const deps: HostsDeps = {
-    clients: () => [],
-    machineName: async (id) => id,
-    daemonRequest: input.daemonRequest,
-  }
-  return { service: new HostsService(deps, new EventBus()) }
+function harness(input: { queries: HostsDeps['queries'] }) {
+  const deps: HostsDeps = { queries: input.queries }
+  return { service: new HostsService(deps) }
 }
 
 describe('reclaim disk estimate cache', () => {
   it('lists a workspace inventory without measuring its paths on a default machine', async () => {
     const request = vi.fn()
     const { service } = harness({
-      daemonRequest: {
-        request,
-        settle: vi.fn(),
-        nextRequestId: vi.fn(),
-      } as unknown as HostsDeps['daemonRequest'],
+      queries: {
+        ask: request,
+      } as unknown as HostsDeps['queries'],
     })
     const candidates = ['first', 'second'].map((name) => ({
       issueId: asIssueId(`issue-${name}`),
@@ -82,11 +79,9 @@ describe('reclaim disk estimate cache', () => {
       measuredAt: '2026-08-23T12:00:00.000Z',
     }))
     const { service } = harness({
-      daemonRequest: {
-        request,
-        settle: vi.fn(),
-        nextRequestId: vi.fn(),
-      } as unknown as HostsDeps['daemonRequest'],
+      queries: {
+        ask: request,
+      } as unknown as HostsDeps['queries'],
     })
 
     expect(
@@ -98,7 +93,9 @@ describe('reclaim disk estimate cache', () => {
     ).toEqual({ status: 'measuring', recoverableBytes: null, measuredAt: null })
     await vi.waitFor(() => expect(request).toHaveBeenCalledTimes(1))
     expect(request).toHaveBeenCalledWith(
-      expect.objectContaining({ machineId: asMachineId('local') }),
+      MACHINE_QUERY_KINDS.hostDiskReclaimEstimate,
+      asMachineId('local'),
+      { roots: ['/r', '/r/.worktrees/a'], reclaimRoots: ['/r/.worktrees/a'] },
     )
     await Promise.resolve()
 
@@ -157,20 +154,15 @@ describe('daemon loop minutes', () => {
   }
   const minuteAt = (at: string, utilizationPct: number) => ({ ...MINUTE, at, utilizationPct })
 
-  /** A hosts service with a recording client: `onHostMetrics` is only the metrics path. */
+  /** The machine process's host samples with a recording client: `onHostMetrics` is only the metrics path. */
   function loopHarness() {
     const sent: LiveServerMessage[] = []
     const bus = new EventBus()
-    const deps: HostsDeps = {
+    const deps: HostMetricsDeps = {
       clients: () => [{ send: (msg: LiveServerMessage) => void sent.push(msg) }],
       machineName: async (id: string) => id,
-      daemonRequest: {
-        request: vi.fn(),
-        settle: vi.fn(),
-        nextRequestId: vi.fn(),
-      } as unknown as HostsDeps['daemonRequest'],
     }
-    return { service: new HostsService(deps, bus), sent, bus }
+    return { service: new HostMetrics(deps, bus), sent, bus }
   }
 
   it('keeps the newest minute per machine by `at`, and ignores an older one', async () => {
@@ -262,4 +254,51 @@ describe('daemon loop minutes', () => {
     await h.service.onHostMetrics(asMachineId('box-1'), sample(10))
     expect(h.service.loopMinutes()).toEqual({})
   })
+})
+
+it('reclaim inventory protects a database session without consulting resident sessions', async () => {
+  const machineId = asMachineId('inventory-machine')
+  const issueId = asIssueId('closed-task')
+  const sessionsWithStatuses = vi.fn(async () => [
+    { id: 'active-session', status: 'live', cwd: '/repo/tree', machineId },
+  ])
+  const residentRunningFacts = vi.fn(() => {
+    throw new Error('an API process holds no sessions')
+  })
+  const stored = {
+    sessions: { sessionsWithStatuses },
+    repos: { listRepos: async () => [] },
+    issues: {
+      listIssueRowsWhere: async () => [
+        {
+          id: issueId,
+          title: 'Closed task',
+          machineId,
+          repoPath: '/repo',
+          worktreePath: '/repo/tree',
+          closedAt: '2026-01-01T00:00:00.000Z',
+        },
+      ],
+    },
+  }
+  const core = {
+    d: {
+      store: stored,
+      residentRunningFacts,
+      getSettings: async () => ({ worktreeGc: { afterDays: 0 } }),
+    },
+    deps: { store: stored },
+    isClosed: () => true,
+    resolveWorktreeMachine: async () => machineId,
+  } as unknown as IssueStore
+  const gc = new IssueWorktreeGcModule(core, vi.fn())
+  expect(
+    (await gc.listReclaimableWorktrees(Date.parse('2026-12-09'), machineId)).candidates,
+  ).toEqual([])
+  expect(sessionsWithStatuses).toHaveBeenCalledExactlyOnceWith(['live', 'starting'])
+  expect(residentRunningFacts).not.toHaveBeenCalled()
+  sessionsWithStatuses.mockResolvedValueOnce([])
+  expect(
+    (await gc.listReclaimableWorktrees(Date.parse('2026-12-09'), machineId)).candidates,
+  ).toMatchObject([{ issueId }])
 })

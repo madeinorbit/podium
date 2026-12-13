@@ -6,7 +6,10 @@ export function registerRetiredCursor(registry: SyncWriteRegistry): void {
   registry.register({
     name: 'records.userReadPosition.edit',
     def: {
-      input: z.object({ id: z.string(), patch: z.record(z.string(), z.unknown()) }),
+      input: z.object({
+        id: z.string().max(4096),
+        patch: z.record(z.string().max(4096), z.unknown()),
+      }),
       action: 'write',
       exposure: ['trpc'],
       conflict: 'n/a',

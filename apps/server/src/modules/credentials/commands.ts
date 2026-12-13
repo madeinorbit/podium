@@ -26,6 +26,7 @@ import {
 } from '@podium/commands'
 import {
   ALL_MEMBERS_GRANTEE,
+  asCredentialId,
   CREDENTIAL_TYPES,
   type CredentialId,
   type CredentialTypeId,
@@ -40,17 +41,22 @@ import { type CredentialRecord, newCredentialId } from '../../store/credentials'
 import type { GrantRow } from '../../store/grants'
 import type { PlainTargetCheck } from '../plain-command/entry'
 import { SignInRefused } from './chatgpt-plan/authorize'
-import { type ChatgptPlanService, LoopbackUnavailable } from './chatgpt-plan/service'
+import type { ChatgptPlanKeeper } from './chatgpt-plan/keeper'
+import { type ChatgptSignInFlow, LoopbackUnavailable } from './chatgpt-plan/service'
+import type { DurableStops } from './durable-stops'
 import { type CredentialEvent, recordCredentialEvent } from './events'
 import { pastedIdentity } from './fingerprint'
-import type { CredentialHealth } from './health'
+import type { RequestCredentialHealth } from './health'
 import { CREDENTIAL_RESOURCE_KIND, type CredentialAccessLevel, mayUse } from './may-use'
 import { type NativeLoginState, useOnMyMachines } from './native-login-actions'
+import type { NativeLoginViewState } from './native-login-views'
+import type { CredentialRenewal } from './renewal'
 import type { CodexServerAiMarker } from './server-ai-status'
-import { SignInRefused as HomeSignInRefused, type HomeSignInService } from './sign-in'
+import { SignInRefused as HomeSignInRefused } from './sign-in'
+import { cancelSignIn, startSignIn } from './sign-in-attempts'
 /** The store tables the credential family reaches. A SessionStore satisfies it. */
 import type { CredentialsStore } from './store-port'
-import { sealCredentialSecret, VaultLockedError } from './vault'
+import { insertCredentialWithSecret, sealCredentialSecret, VaultLockedError } from './vault'
 
 export type { CredentialsStore }
 
@@ -58,13 +64,32 @@ export type { CredentialsStore }
 export interface CredentialsState {
   readonly store: CredentialsStore
   readonly callerUserId: UserId
-  /** Verification, renewal follow-up, removal everywhere and share notices (Task 13). */
-  readonly health: CredentialHealth
+  /**
+   * Verification, removal everywhere and share notices (Task 13), as a request makes them: rows,
+   * the provider's check and machine commands, in any process (POD-8190).
+   */
+  readonly health: RequestCredentialHealth
+  /** What follows a renewal: its notices and its sessions' restarts, rows only (POD-8361). */
+  readonly renewal: CredentialRenewal
+  /**
+   * The stops of the sessions a withdrawn grant or machine ends (POD-7591), judged from their
+   * rows and saved in the withdrawing write's own transaction (POD-8188): any process serves it.
+   */
+  readonly stops: Pick<DurableStops, 'credentialAccessWithdrawn'>
   /** Sign in with ChatGPT and its keeper (Task 14). Absent: not offered here. */
-  readonly chatgpt?: ChatgptPlanService
-  /** Signing in to a subscription on a machine (Task 9). Absent: not offered here. */
-  readonly signIn?: HomeSignInService
+  readonly chatgpt?: ChatgptSignInFlow
+  /** OpenAI's revocation at removal (§11): the stored grant and one call, in any process. */
+  readonly chatgptKeeper?: Pick<ChatgptPlanKeeper, 'revoke'>
+  /**
+   * The workspace store a sign-in on a machine moves on in (POD-8117: its attempt row, its
+   * `home.ensure`, its terminal's rows). Absent: signing in on a machine is not offered here.
+   */
+  readonly signInStore?: SessionStore
   readonly native?: NativeLoginState
+  /** What `credentials.list` reads for its machine controls, from rows (POD-8162). */
+  readonly nativeViews?: NativeLoginViewState
+  /** Before a list: check the other machine link holders once (POD-8162). */
+  readonly confirmLinks?: () => Promise<void>
   readonly resolveServerAi?: () => Promise<CodexServerAiMarker | undefined>
 }
 
@@ -109,7 +134,7 @@ function pasted(type: string): type is CredentialTypeId {
 }
 
 /** The ChatGPT module, or a refusal when this server was built without it. */
-function chatgptOf(state: CredentialsState): ChatgptPlanService {
+function chatgptOf(state: CredentialsState): ChatgptSignInFlow {
   if (!state.chatgpt) {
     throw new TRPCError({
       code: 'PRECONDITION_FAILED',
@@ -126,15 +151,15 @@ const signInRefusal = (error: unknown): never => {
   throw error
 }
 
-/** The machine sign-in module, or a refusal when this server was built without it. */
-function signInOf(state: CredentialsState): HomeSignInService {
-  if (!state.signIn) {
+/** The store a sign-in on a machine moves on in, or a refusal when it is not offered here. */
+export function signInStoreOf(state: CredentialsState): SessionStore {
+  if (!state.signInStore) {
     throw new TRPCError({
       code: 'PRECONDITION_FAILED',
       message: 'Signing in on a machine is not available on this server.',
     })
   }
-  return state.signIn
+  return state.signInStore
 }
 
 const homeSignInRefusal = (error: unknown): never => {
@@ -249,10 +274,8 @@ export const CREDENTIAL_COMMANDS_TRPC = {
       const verified = await state.health.verify(input.type, input.secret)
       if (!verified.ok) throw badRequest(verified.reason)
       const id = newCredentialId()
-      const sealed = await state.store.vault
-        .seal({ credentialId: id, type: input.type, version: 1 }, Buffer.from(input.secret, 'utf8'))
-        .catch(vaultRefusal)
-      await state.store.credentials.insertWithSecret(
+      await insertCredentialWithSecret(
+        state.store,
         {
           id,
           ownerUserId: owner,
@@ -261,8 +284,8 @@ export const CREDENTIAL_COMMANDS_TRPC = {
           identity,
           ...(verified.expiresAt ? { expiresAt: verified.expiresAt } : {}),
         },
-        sealed,
-      )
+        input.secret,
+      ).catch(vaultRefusal)
       if (verified.providerChecked) await state.health.markVerified(id)
       await event(state, { kind: 'add', credentialId: id, detail: input.type })
       return { credentialId: id }
@@ -309,7 +332,7 @@ export const CREDENTIAL_COMMANDS_TRPC = {
         await state.store.credentials.setExpiresAt(record.id, verified.expiresAt)
       if (record.status !== 'ok') await state.store.credentials.setStatus(record.id, 'ok')
       await event(state, { kind: 'renew', credentialId: record.id, detail: `version ${stored}` })
-      await state.health.afterRenew(record, verified)
+      await state.renewal.afterRenew(record, verified)
       return { ok: true as const }
     }) satisfies CredentialHandler<In<'renew'>, unknown>,
   },
@@ -324,8 +347,8 @@ export const CREDENTIAL_COMMANDS_TRPC = {
         record.status !== 'revoked' &&
         isCredentialTypeId(record.type) &&
         CREDENTIAL_TYPES[record.type].revocation === 'provider-call' &&
-        state.chatgpt
-          ? await state.chatgpt.keeper.revoke(record.id)
+        state.chatgptKeeper
+          ? await state.chatgptKeeper.revoke(record.id)
           : undefined
       await state.health.removeEverywhere(record.id, state.callerUserId)
       return {
@@ -333,6 +356,39 @@ export const CREDENTIAL_COMMANDS_TRPC = {
         ...(providerCall ? { providerRevocation: providerCall } : {}),
       }
     }) satisfies CredentialHandler<In<'remove'>, unknown>,
+  },
+  placementRemoval: {
+    contract: CREDENTIAL_CONTRACTS.placementRemoval,
+    targetPermitted: personOnly,
+    handler: (async (state, input) => {
+      // A removed credential's placements are still its owner's to act on.
+      const { record } = await writable(state, input.credentialId, true)
+      const ref = {
+        credentialId: record.id,
+        machineId: input.machineId as MachineId,
+        kind: input.placement,
+      } as const
+      const placement = await state.store.credentials.getPlacement(ref)
+      if (placement?.state !== 'removal-failed')
+        return { ok: true as const, state: placement?.state }
+      if (input.action === 'dismiss') {
+        const dismissed = await state.store.credentials.dismissPlacementRemoval(ref)
+        return { ok: true as const, state: dismissed?.state ?? placement.state }
+      }
+      // Try again: a new run, and its machine command, in one transaction (POD-8075).
+      const removals = state.health.placements
+      if (removals === undefined) {
+        throw new TRPCError({
+          code: 'PRECONDITION_FAILED',
+          message: 'Removals are not available on this server.',
+        })
+      }
+      const asked = await removals.removePlacement(ref)
+      return {
+        ok: true as const,
+        state: asked === 'pending' ? 'removal-pending' : 'removal-failed',
+      }
+    }) satisfies CredentialHandler<In<'placementRemoval'>, unknown>,
   },
   chatgptSignInStart: {
     contract: CREDENTIAL_CONTRACTS.chatgptSignInStart,
@@ -383,22 +439,22 @@ export const CREDENTIAL_COMMANDS_TRPC = {
     contract: CREDENTIAL_CONTRACTS.signInStart,
     targetPermitted: personOnly,
     handler: (async (state, input) => {
-      return await signInOf(state)
-        .start({
-          ownerUserId: state.callerUserId,
-          type: input.type,
-          machineId: input.machineId as MachineId,
-          ...(input.label ? { label: input.label } : {}),
-          ...(input.credentialId ? { credentialId: input.credentialId } : {}),
-        })
-        .catch(homeSignInRefusal)
+      return await startSignIn(signInStoreOf(state), {
+        ownerUserId: state.callerUserId,
+        type: input.type,
+        machineId: input.machineId as MachineId,
+        ...(input.label ? { label: input.label } : {}),
+        ...(input.credentialId ? { credentialId: asCredentialId(input.credentialId) } : {}),
+      }).catch(homeSignInRefusal)
     }) satisfies CredentialHandler<In<'signInStart'>, unknown>,
   },
   signInCancel: {
     contract: CREDENTIAL_CONTRACTS.signInCancel,
     targetPermitted: personOnly,
     handler: (async (state, input) => {
-      await signInOf(state).cancel(input.credentialId, state.callerUserId).catch(homeSignInRefusal)
+      await cancelSignIn(signInStoreOf(state), input.attemptId, state.callerUserId).catch(
+        homeSignInRefusal,
+      )
       return { ok: true as const }
     }) satisfies CredentialHandler<In<'signInCancel'>, unknown>,
   },
@@ -459,7 +515,7 @@ export const CREDENTIAL_COMMANDS_TRPC = {
     handler: (async (state, input) => {
       // One write, check included, as for share (POD-7605); both verbs go
       // together or not at all.
-      const { record, removed } = await state.store.transact(async () => {
+      const { removed } = await state.store.transact(async () => {
         const { record } = await writable(state, input.credentialId)
         const grantee = describeGrantee(input.grantee)
         const ended: GrantRow[] = []
@@ -481,11 +537,12 @@ export const CREDENTIAL_COMMANDS_TRPC = {
             credentialId: record.id,
             detail: `${input.verb ?? 'use and manage'} from ${grantee}${endedWith(ended)}`,
           })
+          // A session that ran on the grant stops at once, its turn cut (POD-7591): its stop
+          // commits with the grant's removal (POD-8188).
+          await state.stops.credentialAccessWithdrawn(record.id)
         }
-        return { record, removed }
+        return { removed }
       })
-      // A session that ran on the grant stops at once, its turn cut (POD-7591).
-      if (removed) await state.health.afterWithdraw(record)
       return { ok: true as const, removed }
     }) satisfies CredentialHandler<In<'unshare'>, unknown>,
   },
@@ -515,17 +572,19 @@ export const CREDENTIAL_COMMANDS_TRPC = {
     contract: CREDENTIAL_CONTRACTS.disallowMachine,
     targetPermitted: personOnly,
     handler: (async (state, input) => {
-      const { record } = await writable(state, input.credentialId)
-      await state.store.credentials.disallowMachine(record.id, input.machineId)
-      await event(state, {
-        kind: 'unshare',
-        credentialId: record.id,
-        machineId: input.machineId as MachineId,
-        detail: 'no longer allowed on machine',
+      await state.store.transact(async () => {
+        const { record } = await writable(state, input.credentialId)
+        await state.store.credentials.disallowMachine(record.id, input.machineId)
+        await event(state, {
+          kind: 'unshare',
+          credentialId: record.id,
+          machineId: input.machineId as MachineId,
+          detail: 'no longer allowed on machine',
+        })
+        // A session running on it there stops at its next turn boundary (POD-7591): a machine
+        // withdrawn is `machine-not-allowed`, not a taken-back grant. Saved with the change.
+        await state.stops.credentialAccessWithdrawn(record.id)
       })
-      // A session running on it there stops at its next turn boundary (POD-7591):
-      // a machine withdrawn is `machine-not-allowed`, not a taken-back grant.
-      await state.health.afterWithdraw(record)
       return { ok: true as const }
     }) satisfies CredentialHandler<In<'disallowMachine'>, unknown>,
   },

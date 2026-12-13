@@ -1,4 +1,4 @@
-import { asMachineId, asSessionId, firstAdminMemberId } from '@podium/model'
+import { asMachineId, asSessionId, firstAdminMemberId, type MachineId } from '@podium/model'
 import { Ledger } from '@podium/sync'
 import { testLedgerWriter } from '@podium/sync/testing'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -47,9 +47,9 @@ async function fixture(count: number) {
     }),
   )
   const commit = vi.fn(writer.commit)
-  const realUpsert = store.sessions.upsertSession.bind(store.sessions)
-  const upsert = vi.spyOn(store.sessions, 'upsertSession')
-  const upserts = vi.spyOn(store.sessions, 'upsertSessions')
+  // A session with no row yet is inserted (POD-8153); one with a row gets its changed columns.
+  const realInsert = store.sessions.insertSession.bind(store.sessions)
+  const inserts = vi.spyOn(store.sessions, 'insertSession')
   const runScheduledBroadcast = vi.fn()
   const repo = new SessionRepository({
     sessions,
@@ -62,7 +62,7 @@ async function fixture(count: number) {
     flushBroadcasts: vi.fn(),
     listSessions: vi.fn(async () => []),
   } as never)
-  return { repo, rows, sessions, store, commit, upsert, realUpsert, upserts, runScheduledBroadcast }
+  return { repo, rows, sessions, store, commit, inserts, realInsert, runScheduledBroadcast }
 }
 
 afterEach(() => {
@@ -73,23 +73,23 @@ afterEach(() => {
 
 describe('SessionRepository volatile capture slices [POD-2322]', () => {
   it('drains at most 32 candidates and reports deterministic progress', async () => {
-    const { repo, rows, upserts } = await fixture(40)
+    const { repo, rows, inserts } = await fixture(40)
     vi.useFakeTimers({ toFake: [...FAKED] })
     for (const row of rows) repo.markVolatileSessionDirty(row.sessionId)
 
     const first = await repo.drainVolatileCaptureSlice()
     expect(first.changes).toHaveLength(32)
     expect(first.remaining).toBe(8)
-    expect(upserts.mock.calls[0]?.[1]).toHaveLength(32)
+    expect(inserts).toHaveBeenCalledTimes(32)
 
     const second = await repo.drainVolatileCaptureSlice()
     expect(second.changes).toHaveLength(8)
     expect(second.remaining).toBe(0)
-    expect(upserts.mock.calls[1]?.[1]).toHaveLength(8)
+    expect(inserts).toHaveBeenCalledTimes(40)
   })
 
   it('stops on the CPU budget only between complete candidates', async () => {
-    const { repo, rows, upserts } = await fixture(5)
+    const { repo, rows, inserts } = await fixture(5)
     vi.useFakeTimers({ toFake: [...FAKED] })
     for (const row of rows) repo.markVolatileSessionDirty(row.sessionId)
     const ticks = [0, 5, 10]
@@ -100,20 +100,22 @@ describe('SessionRepository volatile capture slices [POD-2322]', () => {
       now: () => ticks.shift() ?? 10,
     })
 
-    expect(upserts.mock.calls[0]?.[1]).toHaveLength(2)
+    expect(inserts).toHaveBeenCalledTimes(2)
     expect(result.remaining).toBe(3)
   })
 
   it('keeps a same-slice mutation pending and persists its newest value next', async () => {
-    const { repo, rows, store, upsert, realUpsert } = await fixture(1)
+    const { repo, rows, store, inserts, realInsert } = await fixture(1)
     vi.useFakeTimers({ toFake: [...FAKED] })
     const row = rows[0]!
     const first = asMachineId('first-target')
     const latest = asMachineId('latest-target')
-    row.handoffTargetMachineId = first
-    upsert.mockImplementationOnce(async (scope, value) => {
-      await realUpsert(scope, value)
-      row.handoffTargetMachineId = latest
+    // The field is read-only for session code (POD-8153); this stands in for a write's install.
+    const writable = row as { handoffTargetMachineId: MachineId | undefined }
+    writable.handoffTargetMachineId = first
+    inserts.mockImplementationOnce(async (scope, value) => {
+      await realInsert(scope, value)
+      writable.handoffTargetMachineId = latest
       repo.markVolatileSessionDirty(row.sessionId)
     })
     repo.markVolatileSessionDirty(row.sessionId)
@@ -146,14 +148,14 @@ describe('SessionRepository volatile capture slices [POD-2322]', () => {
   })
 
   it('the synchronous barrier drains the complete backlog', async () => {
-    const { repo, rows, upserts } = await fixture(100)
+    const { repo, rows, inserts } = await fixture(100)
     vi.useFakeTimers({ toFake: [...FAKED] })
     for (const row of rows) repo.markVolatileSessionDirty(row.sessionId)
 
     const changes = await repo.flushVolatileSessionCaptures()
 
     expect(changes).toHaveLength(100)
-    expect(upserts.mock.calls[0]?.[1]).toHaveLength(100)
+    expect(inserts).toHaveBeenCalledTimes(100)
     expect(repo.hasPendingVolatile()).toBe(false)
   })
 })

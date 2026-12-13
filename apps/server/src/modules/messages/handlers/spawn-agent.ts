@@ -62,17 +62,22 @@ export async function spawnAgentHandler(
 ): Promise<unknown> {
   // ONE CHILD PER REQUEST ID (POD-4763). The CLI mints the id before its first
   // attempt and repeats it only when no answer came back, so a repeat is
-  // answered with the child the first attempt started. The ledger joins a
-  // repeat that arrives while the first is still running.
+  // answered with the child the first attempt started.
   //
-  // On the sync write entry point (POD-6525) the entry point's own dedup by the
-  // same id is that ledger, and the spawn is a `session.launch` record.
+  // On the sync write entry point (POD-6525), which every transport takes, the
+  // entry point's own dedup by the same id decides that in its write
+  // transaction, and the spawn is a `session.launch` record.
   if (ctx.inEntry && ctx.deps.spawnRecord) return await spawnThroughRecord(ctx, input)
   const mutations = ctx.deps.mutations
   if (!input.requestId || !mutations) return await spawnOnce(ctx, input)
-  return await mutations.once(asMutationId(input.requestId), 'mail.spawnAgent', () =>
-    spawnOnce(ctx, input),
-  )
+  // A gate without the entry point (a hand-built module set): unfenced, as the
+  // spawn starts a session on a machine, which must not hold the workspace's
+  // write transaction open. The receipt answers a later retry only (POD-7832).
+  return (
+    await mutations.applyUnfenced(asMutationId(input.requestId), 'mail.spawnAgent', () =>
+      spawnOnce(ctx, input),
+    )
+  ).value
 }
 
 /** What a spawn decided and checked before anything starts. */
@@ -110,11 +115,6 @@ async function spawnOnce(
   if (!deps.spawnSession) throw new Error('agent spawn is not wired on this server')
   const plan = await planSpawn(ctx, input)
   const { issue, issueId, cwd, spawnedBy, harness, model, effort, machineId, agentProfileId } = plan
-  // A newly attached daemon is online before its first probe completes. Wait for
-  // that current-connection fact instead of letting SessionStart judge the
-  // persisted snapshot from the previous connection. The wait stays below the
-  // relay deadline; on expiry SessionStart returns the honest probing refusal.
-  if (machineId && harness !== 'shell') await deps.awaitMachineInventory?.(machineId)
   const spawned = await deps.spawnSession({
     ownerUserId: plan.sessionOwner,
     cwd,
@@ -168,6 +168,8 @@ async function spawnOnce(
     effort: actualEffort ?? null,
     machine: spawned.machine ?? actualMachineId ?? null,
     ...(spawned.promptMessageId ? { promptMessageId: spawned.promptMessageId } : {}),
+    // The start's record, when the spawn is one: it may still wait for its machine (POD-8365).
+    ...(spawned.effectId ? { effectId: spawned.effectId } : {}),
     // Shown on success so a fan-out can plan before the brake refuses (POD-2062).
     ...(plan.budget
       ? { spawnBudget: { used: plan.budget.count, limit: SPAWN_BUDGET_PER_DAY } }
@@ -181,8 +183,8 @@ async function spawnOnce(
  * (its `agent.spawned` event is the durable count), the placement. The start
  * itself is a `session.launch` record under a session id minted here, created
  * in the same unit: its run starts the child once per id, after checking the
- * writer again. The write answers with what it decided and the record's id;
- * the gate's adapter waits for the record and answers the old shape.
+ * writer again. The write answers with what it decided and the record's id,
+ * at once (POD-8365): the record waits for its machine, however long.
  *
  * The task rides the record as its first prompt; the start stores it as the
  * spawner's message, as it always did, because an agent that takes its first
@@ -197,12 +199,6 @@ async function spawnThroughRecord(
   if (ctx.writer === undefined) throw new Error('agent spawn: its launch is created in its write')
   const plan = await planSpawn(ctx, input)
   const { issue, issueId, cwd, spawnedBy, harness, model, effort, machineId, agentProfileId } = plan
-  // No daemon to start on now is refused now, as the start always refused it.
-  await record.refuseUnplaceable(ctx.caller.principal, {
-    ...(machineId ? { machineId } : {}),
-    cwd,
-    ...(harness ? { agentKind: harness } : {}),
-  })
   const sessionId = randomUUID() as SessionId
   const { effectId } = await record.create(ctx.writer, ctx.caller.principal, {
     sessionId,
@@ -286,7 +282,7 @@ function spawnedEvent(
   }
 }
 
-/** A stored issue model/effort as a launch pick: `auto` (or empty) is no pick. */
+/** A stored issue agent/model/effort as a launch pick: `auto` (or empty) is no pick. */
 function stored(value: string | null | undefined): string | undefined {
   return value && value !== 'auto' ? value : undefined
 }
@@ -452,7 +448,9 @@ async function planSpawn(
   // filtered by it; SessionStart resolves the profile's first usable candidate.
   // A pinned step's pick is already made, and is passed on as it is.
   const harness =
-    step?.agentKind ?? input.harness ?? (input.agentProfile ? undefined : issue.defaultAgent)
+    step?.agentKind ??
+    input.harness ??
+    (input.agentProfile ? undefined : stored(issue.defaultAgent))
   // The issue's stored model/effort come with its harness pick (POD-7363), as on
   // `issue start` and spawn-on-wake: a spawn that names neither runs what the
   // issue says, not the harness default. Not under an explicit --profile (it

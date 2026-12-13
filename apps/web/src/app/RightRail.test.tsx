@@ -1,11 +1,6 @@
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-const shipping = vi.hoisted(() => ({ unfinishedCount: 0, decisionCount: 0 }))
-vi.mock('./shell-data', () => ({
-  useShellShipping: () => shipping,
-}))
-
 // The Concertmaster cell reads the session on screen from the pool; it has
 // tests of its own concern, and a rail with no Concertmaster on screen draws none.
 vi.mock('@/features/concertmaster/dock/ConcertmasterRailCell', () => ({
@@ -22,8 +17,6 @@ vi.mock('@/lib/use-feature', () => ({
 afterEach(() => {
   cleanup()
   featureEnabled.value = true
-  shipping.unfinishedCount = 0
-  shipping.decisionCount = 0
 })
 
 describe('RightRail', () => {
@@ -52,7 +45,6 @@ describe('RightRail', () => {
     expect(screen.queryByRole('button', { name: 'Git' })).toBeNull()
     expect(screen.queryByRole('button', { name: 'Messages' })).toBeNull()
     expect(screen.queryByRole('button', { name: 'Queues' })).toBeNull()
-    expect(screen.queryByRole('button', { name: /Shipping/ })).toBeNull()
   })
 
   it('toggles the active panel closed', () => {
@@ -65,27 +57,6 @@ describe('RightRail', () => {
   it('omits the retired Queues panel with experimental features enabled', () => {
     render(<RightRail rightPanel={null} onPanelChange={vi.fn()} />)
     expect(screen.queryByRole('button', { name: 'Queues' })).toBeNull()
-  })
-
-  it('opens Shipping with a zero-state accessible label', () => {
-    const onPanelChange = vi.fn()
-    render(<RightRail rightPanel={null} onPanelChange={onPanelChange} />)
-
-    fireEvent.click(screen.getByRole('button', { name: 'Shipping, no unfinished deliveries' }))
-    expect(onPanelChange).toHaveBeenCalledWith('shipping')
-  })
-
-  it('caps the scoped inventory badge and names decision attention without announcing it', () => {
-    shipping.unfinishedCount = 100
-    shipping.decisionCount = 1
-
-    render(<RightRail rightPanel={null} onPanelChange={vi.fn()} />)
-
-    const shippingButton = screen.getByRole('button', {
-      name: 'Shipping, 100 unfinished deliveries, 1 needs your decision',
-    })
-    expect(shippingButton.textContent).toBe('99+')
-    expect(screen.queryByRole('alert')).toBeNull()
   })
 
   // POD-743: the Task cell is an ordinary rail cell. The selected issue's

@@ -26,9 +26,11 @@
 import { type CommandDef, defineCommands } from '@podium/commands'
 import { MachineIdField, type SessionId, type UserId, type UserRole } from '@podium/model'
 import { z } from 'zod'
+import type { ApiServices } from '../../api-services'
 import { attributionOf, onBehalfOfUser } from '../../command-principal'
-import type { RegistryModules } from '../../relay'
-import { visibleMachinesFor } from '../sessions/command-ctx'
+import { canSeeMachine, machineUseDecision } from '../../machine-access'
+import type { SessionStore } from '../../store'
+import { storedMachineOwnership } from '../sessions/session-gate-rows'
 import { refuseTarget, type SyncWriteRegistry, type SyncWriteTarget } from '../sync-write/registry'
 
 export const forWorktreeInput = z.object({
@@ -59,7 +61,10 @@ export const shellCommands = defineCommands('shells', {
 export const SHELL_SYNC_COMMANDS = ['shells.forWorktree'] as const
 
 export interface ShellSyncDeps {
-  modules(): RegistryModules
+  /** The workspace's database services: the dock's shells (POD-8161: rows and a record). */
+  services(): Pick<ApiServices, 'dockShells'>
+  /** The stored machines and grants: whether the caller sees and may use the named machine. */
+  store(): Pick<SessionStore, 'machines' | 'grants'>
   roleOf(user: UserId): Promise<UserRole | undefined>
 }
 
@@ -73,12 +78,15 @@ export function registerShellCommands(registry: SyncWriteRegistry, deps: ShellSy
       const role = await deps.roleOf(human)
       if (role !== 'member' && role !== 'admin') return undefined
       if (input.machineId !== undefined) {
-        const machines = await visibleMachinesFor(deps.modules(), principal.capability)
-        const target = machines.find((machine) => machine.id === input.machineId)
-        if (target === undefined) {
+        // From the stored machines and grants (POD-8161): any process decides it, and whether
+        // the machine is online is not asked here (the start waits for it).
+        const store = deps.store()
+        const ownership = await storedMachineOwnership(store)
+        const machine = await store.machines.getMachine(input.machineId)
+        if (machine === undefined || !canSeeMachine(principal, input.machineId, ownership)) {
           return refuseTarget({ kind: 'target-not-found', message: 'unknown machine' })
         }
-        if ((target as { use?: string }).use === 'denied') {
+        if (machineUseDecision(principal, input.machineId, ownership) === 'denied') {
           return refuseTarget({ kind: 'unauthorized', message: 'machine use denied' })
         }
       }
@@ -88,7 +96,7 @@ export function registerShellCommands(registry: SyncWriteRegistry, deps: ShellSy
       const human = onBehalfOfUser(ctx.principal)
       if (human === null) throw new Error('shells.forWorktree reached its handler without a human')
       const result = await deps
-        .modules()
+        .services()
         .dockShells.forWorktree(ctx.ledger, human, input.worktreePath, {
           ...(input.machineId ? { machineId: input.machineId } : {}),
           actor: attributionOf(ctx.principal).actor,

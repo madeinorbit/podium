@@ -170,7 +170,7 @@ it.each([
     expect(
       new Set(rows.mock.calls.filter(([kind]) => kind === 'session').map(([, id]) => id)),
     ).toEqual(new Set(['a', 'b', 'old']))
-    expect(members).toHaveBeenCalledExactlyOnceWith('issue', 'draft', 'missionSessions')
+    expect(members).toHaveBeenCalledExactlyOnceWith('issue', 'draft', 'sessions')
     rows.mockClear()
     members.mockClear()
     pool.apply({ type: 'update', rows: [seat('b', 'draft', true)] })

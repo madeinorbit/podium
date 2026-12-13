@@ -17,6 +17,7 @@ import type { IssueService } from './modules/issues/service'
 import type { MessageDeliveryService } from './modules/messages/service'
 import type { SessionFacts } from './modules/sessions/facts'
 import type { MessageLifecycle, SessionStore, Subscription } from './store'
+import { withOwnOperation } from './store/executor/operation-scope'
 import { withReadBatch } from './store/executor/read-batch'
 import { NotificationArbiter } from './store/notification-facts'
 
@@ -231,7 +232,7 @@ function subscriptionNudge(sub: Subscription, e: StewardEvent): string {
   ).replace(/`/g, '')
 }
 
-/** The external notification (ntfy/Telegram) a stored subscription delivers when its
+/** The external notification (ntfy) a stored subscription delivers when its
  *  `notify` switch is on (#470). Phone-shaped, not agent-shaped: it
  *  says what fired, not what to run — the CLI instructions belong in the nudge. */
 export function subscriptionNotice(
@@ -401,16 +402,9 @@ export interface StewardDeps {
     readonly commentsMail: Pick<IssueService['commentsMail'], 'addComment'>
     readonly hierarchy: Pick<IssueService['hierarchy'], 'ancestorIds'>
   }
-  /**
-   * THE CHEAP FLEET READ [POD-3857]. The steward decides who to nudge from
-   * `issueId`, `cwd`, `status`, `agentKind`, `spawnedBy` and a label — none of
-   * which the reader-scoped projection adds anything to. It used to take the
-   * projection, four times per tick. Every nudge target is a RUNNING session,
-   * so membership reads only the resident running ones (POD-6160).
-   */
-  runningSessionFacts: () => SessionFacts[]
-  /** These sessions' facts, running or parked, from the database where they
-   *  are not resident (POD-6160). Unknown and deleted ids are absent. */
+  /** Running sessions only, from rows without a reader-scoped projection. */
+  readRunningFacts: () => Promise<SessionFacts[]>
+  /** Running or parked sessions by id. Unknown and deleted ids are absent. */
   readSessionFactsByIds: (sessionIds: readonly SessionId[]) => Promise<SessionFacts[]>
   /** ONE session by id, without the full reader-scoped pass [POD-1646]. */
   sessionById: (sessionId: SessionId) => Promise<SessionMeta | undefined>
@@ -440,10 +434,10 @@ export interface StewardDeps {
       sessionId: SessionId,
       outcome: 'finished' | 'errored',
       notificationFact: { factKey: string; target: string },
-    ): void
+    ): Promise<void>
   }
   /** External notification seam (#470): the delivery behind a
-   *  subscription's `notify` switch, wired to NotifyService.notifyExternal in the
+   *  subscription's `notify` switch, wired to NotificationDelivery.notifyExternal in the
    *  composition root. Structurally typed (not the NotifyService type) so the
    *  steward's unit tests stay hermetic. Absent = notify is breadcrumb-only. */
   notify?: (ownerUserId: UserId, notice: { title: string; body: string }) => void | Promise<void>
@@ -452,7 +446,9 @@ export interface StewardDeps {
   now?: () => string
 }
 
-const CURSOR_KEY = 'cursor'
+/** The steward's cursor, in `steward_state`: the last event id a poll consumed. */
+export const STEWARD_CURSOR_KEY = 'cursor'
+const CURSOR_KEY = STEWARD_CURSOR_KEY
 /** Bound one job's event window while its backlog catches up. The first
  * ownership claim skips history accumulated while the steward was disabled. */
 export const STEWARD_EVENT_LIMIT = 10
@@ -476,10 +472,10 @@ function completionNote(closed: IssueReport | undefined, comments: IssueComment[
  * The steward's trigger queue: a poll loop over the durable event log that turns
  * issue events into deterministic actions (no LLM at this layer). P1 shape:
  *
- * - Poll, not push: every `intervalMs` (15s) read `podium_events` past the
- *   persisted cursor, group through TRIGGER_RULES, run one handler per key.
- * - Serialization: batches run sequentially on the single tick loop — that IS
- *   the per-repo serialization at P1; no extra locking exists or is needed.
+ * - A scheduled poll reads `podium_events` past the persisted cursor, groups
+ *   through TRIGGER_RULES and runs one handler per key.
+ * - Serialization: the housekeeping.steward-poll job hold runs one poll per
+ *   workspace at a time, across server processes.
  * - Cursor discipline: the cursor advances only AFTER the whole run's handlers
  *   completed, so a crash mid-run re-reads the same events. Handlers must
  *   therefore be idempotent-ish (the unblock handler dedups on its own comment).
@@ -497,8 +493,6 @@ export class StewardService {
    *  (issue, target) pair must never suppress a fresh one. */
   private static readonly COMMUNICATED_GRACE_MS = 5 * 60_000
 
-  /** True while a poll is running — see {@link StewardService.tick}. */
-  private ticking = false
   private readonly arbiter: NotificationArbiter
   private readonly principal: SystemCommandPrincipal
 
@@ -577,29 +571,25 @@ export class StewardService {
     return seeded
   }
 
-  /** One poll: read past the cursor, coalesce, handle, then advance. Public so
-   *  tests drive it directly instead of waiting on real timers. */
-  async tick(options: StewardTickOptions = {}): Promise<void> {
-    // SINGLE-FLIGHT (POD-3258). A poll is a read-decide-write over ONE durable
-    // cursor: read it, list the events past it, deliver them, then advance it.
-    // The cursor is what makes an event window run once, and it is not written
-    // until the deliveries are durable — deliberately, so a failure re-reads the
-    // window. Two polls overlapping therefore both read the pre-advance cursor
-    // and both handle the same events. The handlers are idempotent and
-    // mutation-keyed, so this is survivable rather than corrupting, but it is
-    // the same window done twice and jobs can be retried on the same
-    // instance. Skipped, not queued: the cursor is durable, so whatever a
-    // dropped poll would have read is still past the cursor for the next one.
-    if (this.ticking) return
-    this.ticking = true
-    try {
-      await this.runTick(options)
-    } finally {
-      this.ticking = false
-    }
+  /** One poll under the housekeeping.steward-poll job hold: read past the
+   *  cursor, coalesce, handle, then advance. Tests can drive it directly.
+   *
+   *  Returns the event id the poll consumed through, or `undefined` when the cursor stays
+   *  where it is. A job's poll (`owner: 'job'`) leaves that advance to the job, which writes
+   *  it in its finish transaction: on SQLite every commit is a disk sync under the file's
+   *  write lock, and the advance and the finish were two of them per poll (POD-8659). A run
+   *  that dies before its finish then leaves the cursor too, and the next one reads the same
+   *  window again, as after a crash mid-run. Any other poll advances the cursor here. */
+  async tick(options: StewardTickOptions = {}): Promise<number | undefined> {
+    // One poll is one unit of work: its own operation, so its reads of the same rows (the
+    // repos registry, POD-8378) are memoised for the poll and never beyond it.
+    const through = await withOwnOperation(async () => await this.tickOnce(options))
+    if (through !== undefined && options.owner !== 'job')
+      await this.deps.store.setStewardState(CURSOR_KEY, String(through))
+    return through
   }
 
-  private async runTick(options: StewardTickOptions): Promise<void> {
+  private async tickOnce(options: StewardTickOptions): Promise<number | undefined> {
     if (!(await this.deps.getSettings()).steward?.enabled) return
     if (options.owner === 'job') {
       const seededAt = await this.deps.store.activateBackgroundSteward()
@@ -739,7 +729,7 @@ export class StewardService {
     }
     // Ignored stale phases are consumed too, so a stopped-only window cannot
     // wedge the cursor or repeat its diagnostic on every poll.
-    await this.deps.store.setStewardState(CURSOR_KEY, String(readEvents[readEvents.length - 1]!.id))
+    return readEvents[readEvents.length - 1]!.id
   }
 
   /**
@@ -917,9 +907,9 @@ export class StewardService {
 
   /** The running sessions plus these sessions by id, running or parked. */
   private async factsFor(sessionIds: readonly SessionId[]): Promise<SessionFacts[]> {
-    const running = this.deps.runningSessionFacts()
-    const resident = new Set(running.map((s) => s.sessionId))
-    const wanted = [...new Set(sessionIds)].filter((id) => !resident.has(id))
+    const running = await this.deps.readRunningFacts()
+    const known = new Set(running.map((s) => s.sessionId))
+    const wanted = [...new Set(sessionIds)].filter((id) => !known.has(id))
     return [...running, ...(wanted.length ? await this.deps.readSessionFactsByIds(wanted) : [])]
   }
 
@@ -1142,7 +1132,7 @@ export class StewardService {
       // the note lives in the issue comment only.
       const candidates = sessionsForIssue(
         dependent.worktreePath,
-        this.deps.runningSessionFacts(),
+        await this.deps.readRunningFacts(),
         dependent.id,
       ).filter(
         (s) =>
@@ -1351,7 +1341,7 @@ export class StewardService {
     // transition drove this coalesced nudge.
     const candidates = sessionsForIssue(
       parent.worktreePath,
-      this.deps.runningSessionFacts(),
+      await this.deps.readRunningFacts(),
       parent.id,
     ).filter(
       (s) =>
@@ -1413,10 +1403,14 @@ export class StewardService {
     ) {
       return
     }
-    this.deps.messaging.ackFallback(sessionId, p?.phase === 'errored' ? 'errored' : 'finished', {
-      factKey,
-      target: sessionId,
-    })
+    await this.deps.messaging.ackFallback(
+      sessionId,
+      p?.phase === 'errored' ? 'errored' : 'finished',
+      {
+        factKey,
+        target: sessionId,
+      },
+    )
   }
 
   /** P1: needs-human only leaves a breadcrumb in the log (briefs are P3). */

@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { asMachineId, asUserId } from '@podium/model'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { SessionRegistry } from '../../relay'
+import { SessionRegistry } from '../../live/relay'
 import { spanOpen } from '../../store/executor/executor'
 import { probeRoundTrips, probeStatements } from '../../store/executor/statement-probe'
 import {
@@ -19,12 +19,12 @@ import {
   QUEUED_WAKE_SCENARIO,
   QUEUED_WAKE_SCENARIOS,
   QUEUED_WAKE_SESSION,
-  QUEUED_WAKE_TEXT,
   queuedWakeDeps,
   queuedWakeState,
   queueWake,
   seedQueuedWake,
 } from '../../test-support/queued-wake'
+import { deliverCommandsSent } from '../../test-support/session-deliver'
 import { completeRun, nextRunCommand } from '../../test-support/session-run'
 import {
   expectArmed,
@@ -123,7 +123,7 @@ describe('saved wake transaction', () => {
     'after the run',
   ] as const)('a throw %s rolls back the queued row and command; the same send then succeeds', async (when) => {
     const { registry, store } = await fixture()
-    const sessions = registry.modules.sessions
+    const sessions = registry.live.sessions
     const request = sessions.sessionRun.request.bind(sessions.sessionRun)
     const failure = new Error('injected run failure')
     vi.spyOn(sessions.sessionRun, 'request').mockImplementationOnce(async (input) => {
@@ -141,7 +141,7 @@ describe('saved wake transaction', () => {
 
   it('authorization runs before the transaction, and the run broadcast follows its commit', async () => {
     const { registry } = await fixture()
-    const sessions = registry.modules.sessions
+    const sessions = registry.live.sessions
     const authorize = sessions.authorizeQueuedInputAtApply.bind(sessions)
     vi.spyOn(sessions, 'authorizeQueuedInputAtApply').mockImplementation(async (input) => {
       expect(spanOpen()).toBe(false)
@@ -158,7 +158,7 @@ describe('saved wake transaction', () => {
 
   it('a run refusal keeps the row and raises one alarm for repeated sends', async () => {
     const { registry } = await fixture()
-    vi.spyOn(registry.modules.sessions.sessionRun, 'request').mockResolvedValue({
+    vi.spyOn(registry.live.sessions.sessionRun, 'request').mockResolvedValue({
       ok: false,
       reason: 'credential refused',
     })
@@ -182,7 +182,7 @@ describe('saved wake transaction', () => {
     await quietBackgroundWork(o.reg)
     await seedQueuedWake(o.reg, o.machineId)
     const authorization = vi
-      .spyOn(o.reg.modules.sessions, 'authorizeQueuedInputAtApply')
+      .spyOn(o.reg.live.sessions, 'authorizeQueuedInputAtApply')
       .mockResolvedValue({ ok: false, reason: 'delegation revoked' })
     await queueWake(o.reg)
     await queueWake(o.reg)
@@ -191,33 +191,27 @@ describe('saved wake transaction', () => {
     expect(saved.runs).toHaveLength(0)
     expect(saved.alarms).toHaveLength(1)
     authorization.mockRestore()
-    const forwarded = vi.spyOn(o.reg.modules.sessions.runtimeGateway, 'send').mockResolvedValue({
-      outcome: 'accepted',
-      turnEpoch: 1,
-      deliveredAs: 'when-ready',
-      provenBy: 'protocol-ack',
-      at: new Date().toISOString(),
-    })
-    await o.reg.modules.issueSessionLifecycle.resurrectSession({ sessionId: QUEUED_WAKE_SESSION })
+    await o.reg.live.issueSessionLifecycle.resurrectSession({ sessionId: QUEUED_WAKE_SESSION })
     await completeRun(
       o.reg,
       o.machineId,
       o.daemon,
       await nextRunCommand(o.daemon, QUEUED_WAKE_SESSION),
     )
-    await waitFor(async () => forwarded.mock.calls.length > 0, 'the resumed inbox to forward')
-    expect(forwarded).toHaveBeenCalledWith(
-      expect.objectContaining({
-        sessionId: QUEUED_WAKE_SESSION,
-        rowId: QUEUED_WAKE_ROW,
-        text: QUEUED_WAKE_TEXT,
-      }),
+    // The resumed inbox hands the row on as a `session.deliver` command (POD-8062).
+    await waitFor(
+      async () => deliverCommandsSent(o.daemon, QUEUED_WAKE_SESSION).length > 0,
+      'the resumed inbox to forward',
     )
+    expect(deliverCommandsSent(o.daemon, QUEUED_WAKE_SESSION)[0]?.body).toMatchObject({
+      sessionId: QUEUED_WAKE_SESSION,
+      rowId: QUEUED_WAKE_ROW,
+    })
   })
 
   it('a session that starts meanwhile gets no command and its forward pass runs', async () => {
     const { registry } = await fixture()
-    const sessions = registry.modules.sessions
+    const sessions = registry.live.sessions
     vi.spyOn(sessions, 'authorizeQueuedInputAtApply').mockImplementation(async () => {
       const session = sessions.sessions.get(QUEUED_WAKE_SESSION)
       if (!session) throw new Error('the queueing session must be resident')
@@ -233,7 +227,7 @@ describe('saved wake transaction', () => {
   it('rehearsal queues text without authorizing or creating a command', async () => {
     const { registry } = await fixture()
     vi.stubEnv('PODIUM_REHEARSAL', '1')
-    const authorize = vi.spyOn(registry.modules.sessions, 'authorizeQueuedInputAtApply')
+    const authorize = vi.spyOn(registry.live.sessions, 'authorizeQueuedInputAtApply')
     await queueWake(registry)
     const saved = await queuedWakeState(registry)
     expect(saved.queued).toHaveLength(1)
@@ -266,7 +260,7 @@ function parkedQueuePin(): StatementPin<Instance> {
       }
       // Retain the old memory-event request too when this probe runs at the
       // base: its SQL belongs to the same queueing operation's before count.
-      const run = instance.registry.modules.sessions.sessionRun
+      const run = instance.registry.live.sessions.sessionRun
       const request = run.request.bind(run)
       const pending: Promise<unknown>[] = []
       vi.spyOn(run, 'request').mockImplementation((input) => {
@@ -404,7 +398,7 @@ it.skipIf(testStoreEngine() !== 'sqlite')(
       return result
     })
     try {
-      await registry.modules.sessions.residency.withSession(
+      await registry.live.sessions.residency.withSession(
         QUEUED_WAKE_SESSION,
         'wake-duration',
         async () => {

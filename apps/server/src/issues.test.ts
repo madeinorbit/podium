@@ -20,7 +20,6 @@ import {
   asThreadId,
   asUserId,
   awaitingMergeOf,
-  type DescendantTip,
   firstAdminMemberId,
   type IssueId,
   type MachineId,
@@ -32,29 +31,36 @@ import {
 import { formatIssueRef } from '@podium/protocol'
 import { normalizeSettings } from '@podium/runtime'
 import { fixtureWriteScope } from '@podium/sync/testing'
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { repoOpCommand } from '../../daemon/src/repo-op'
 import { systemPrincipal, userCommandPrincipal } from './command-principal'
 import { sessionsForIssue } from './issue-util'
+import { ledgerFor } from './ledger-composition'
 import { MODEL_CATALOG_VERSION } from './model-catalog'
 import { complete } from './modules/inference/complete'
 import { PendingUploadStore } from './modules/issues/pending-uploads'
 import { type IssueDeps, IssueService } from './modules/issues/service'
-import { IssueAssistantDigestModule } from './modules/issues/service/assistant'
+import { IssueAssistantDigestModule, type ModelCall } from './modules/issues/service/assistant'
 import { ARTIFACT_READ_CAP_BYTES } from './modules/issues/service/crud'
 import { issueTestPlumbing } from './modules/issues/service/test-plumbing'
+import { worktreePartition } from './modules/issues/worktree-partition'
+import { effectIdOfCommand } from './modules/machine-commands'
 import { SELF_HOSTED_WORKSPACE_ID } from './self-hosted-workspace'
 import type { SessionStore } from './store'
 import { memberFacts } from './store/fixtures/test-support'
 import { artifactStoreOnDisk } from './test-support/artifact-store'
 import { captureLogs } from './test-support/capture-logs'
 import { seedLegacyKeyCredential } from './test-support/legacy-key-credential'
+import { endCommandAsMachine, openFreeCommands } from './test-support/machine-command-end'
 import { TEST_MACHINE_ID } from './test-support/machine-id'
 import { openTestStore } from './test-support/open-test-store'
 import { seedMailboxRow } from './test-support/seed-issue-mail'
 import { seedMessage } from './test-support/seed-message'
 import { seedRows } from './test-support/seed-rows'
 import { metasAsFacts, sessionReadPorts } from './test-support/session-facts'
+import { seedSessionRow } from './test-support/session-row-seed'
+import { uploadMoveTestWorker } from './test-support/upload-move-worker'
+import { recordUploadClaim } from './test-support/upload-row'
 
 /** The fixture's caller. `addComment` requires a principal (POD-1315) — these
  *  tests exercise the operator seam, so they say so rather than defaulting. */
@@ -62,6 +68,7 @@ const AS_OPERATOR = userCommandPrincipal(SELF_HOSTED_WORKSPACE_ID, firstAdminMem
 
 async function harness(sessions: SessionMeta[] = [], opts: { originUrl?: string } = {}) {
   const store = await openTestStore(':memory:', TEST_MACHINE_ID)
+  await hostMachineRow(store)
   // Issues are placed on a machine that reported their repo (2b803efb5 refuses
   // implicit placement), so the fixture's repo is reported by the host machine.
   // Without an origin its identity is derived from the host and path; a test
@@ -90,7 +97,7 @@ async function harness(sessions: SessionMeta[] = [], opts: { originUrl?: string 
       sessionId: asSessionId('s1'),
       machine: 'machine-under-test',
     })),
-    repoOp: vi.fn(async () => ({ ok: true, output: '' })),
+    readRepo: vi.fn(async () => ({ ok: true, output: '' })),
     resolveMachine: vi.fn(async () => store.hostMachine!.id),
     broadcast,
     ...issueTestPlumbing((msg) => broadcast(msg), { store }),
@@ -107,6 +114,40 @@ async function harness(sessions: SessionMeta[] = [], opts: { originUrl?: string 
     clearSessionOffer,
     onWorktreesChanged,
   }
+}
+
+/**
+ * The run's first step made the planned worktree (POD-8068): the run's end clears the pending
+ * mark. A test about what happens once the folder exists says so with this.
+ */
+async function folderMade(store: SessionStore, id: string): Promise<void> {
+  const row = await store.issues.getIssue(id)
+  if (!row?.worktreePendingSince) return
+  await seedRows(
+    store,
+    async () =>
+      await store.issues.upsertIssue(fixtureWriteScope(), { ...row, worktreePendingSince: null }),
+  )
+}
+
+/**
+ * What a `worktree.ensure` needs to be created: the host's `machines` row, and the store's ledger
+ * (its status record is written with the command).
+ */
+async function hostMachineRow(store: SessionStore): Promise<void> {
+  ledgerFor(store, { effectExecutors: { get: () => undefined }, now: Date.now })
+  await seedRows(
+    store,
+    async () =>
+      await store.machines.upsertMachine({
+        id: store.hostMachine!.id,
+        name: 'host',
+        hostname: 'host',
+        tokenHash: 'test',
+        ownerUserId: firstAdminMemberId(),
+        assignment: { server: false, agentExecution: true },
+      }),
+  )
 }
 
 /** A stored member as `IssueArtifactStore.readStream` answers it; null when absent. */
@@ -152,7 +193,7 @@ const gitWorktreeList = (
     .join('')
 
 /** Record the git ops a free makes, and script the `status` each tree reports.
- *  Assigns `deps.repoOp` as the PORT it is declared as (same shape as `scriptOps`
+ *  Assigns `deps.readRepo` as the PORT it is declared as (same shape as `scriptOps`
  *  further down): the harness builds it with `vi.fn()`, but the assignment is
  *  typed by `IssueDeps`, so no mock API is visible on it.
  *
@@ -165,7 +206,7 @@ const recordOps = (
 ): { op: string; cwd: string; args?: Record<string, string> }[] => {
   const ops: { op: string; cwd: string; args?: Record<string, string> }[] = []
   let inspected: { path: string; branch?: string } | null = null
-  h.deps.repoOp = async (op, cwd, args) => {
+  h.deps.readRepo = async (op: string, cwd, args) => {
     ops.push({ op, cwd, ...(args ? { args } : {}) })
     const reported = typeof status === 'string' ? status : status(cwd)
     if (op === 'status') {
@@ -632,7 +673,7 @@ describe('IssueService unread (#124)', () => {
         sessionId: asSessionId('s1'),
         machine: 'machine-under-test',
       })),
-      repoOp: vi.fn(async () => ({ ok: true, output: '' })),
+      readRepo: vi.fn(async () => ({ ok: true, output: '' })),
       broadcast,
       ...issueTestPlumbing((msg) => broadcast(msg), { store }),
       setSessionArchived: vi.fn(),
@@ -748,7 +789,7 @@ describe('IssueService tuck-away (POD-333)', () => {
         sessionId: asSessionId('s1'),
         machine: 'machine-under-test',
       })),
-      repoOp: vi.fn(async () => ({ ok: true, output: '' })),
+      readRepo: vi.fn(async () => ({ ok: true, output: '' })),
       broadcast,
       ...issueTestPlumbing((msg) => broadcast(msg), { store }),
       setSessionArchived: vi.fn(),
@@ -1437,14 +1478,24 @@ describe('IssueService archive cascade to sessions (#133)', () => {
  * checkout it left behind was ~82 of the ~100 stale worktrees on the origin host.
  *
  * The invariant under every case here: the branch survives. Freeing is reversible
- * (`ensureWorktree` rebuilds from the branch on resume / start / add-session),
+ * (the run's first step rebuilds it from the branch on resume / start / add-session),
  * refusing is safe — so the only unacceptable outcome, discarding uncommitted
  * work, is the one no automatic path can produce.
  */
 describe('archive frees the worktree, keeping the branch (POD-567)', () => {
-  /** The free is fire-and-forget off a synchronous archive (see `onIssueArchived`)
-   *  — a macrotask lets its repoOp round trips settle before asserting. */
-  const settle = () => new Promise((resolve) => setTimeout(resolve, 0))
+  const finish = async (h: Awaited<ReturnType<typeof harness>>, dirty = false) => {
+    const [id] = await openFreeCommands(h.store)
+    expect(id).toBeDefined()
+    const command = (await h.store.machineCommands.get(id!))!
+    expect(JSON.parse(command.bodyJson).forced).not.toBe(true)
+    await endCommandAsMachine(h.store, id!, {
+      state: 'succeeded',
+      result: dirty
+        ? { outcome: 'kept-dirty', changes: [' M src/unsaved.ts'] }
+        : { outcome: 'freed', branch: 'issue/x' },
+    })
+    return id!
+  }
 
   const startedIssue = async (h: Awaited<ReturnType<typeof harness>>, title = 'Shipped') => {
     const w = await h.svc.crud.create(h.svc.reports.store.serverWriter, {
@@ -1465,13 +1516,13 @@ describe('archive frees the worktree, keeping the branch (POD-567)', () => {
     const id = await startedIssue(h)
 
     await h.svc.attention.archive(h.svc.reports.store.serverWriter, id)
-    await settle()
+    expect((await h.svc.reports.get(id))!.worktreePath).toBe('/r/.worktrees/issue-x')
+    await finish(h)
 
     expect((await h.svc.reports.get(id))!.worktreePath).toBeNull()
     expect((await h.svc.reports.get(id))!.branch).toBe('issue/x')
     const remove = ops.find((o) => o.op === 'worktreeRemove')
-    expect(remove?.cwd).toBe('/r') // the repo, with the worktree path as an arg
-    expect(remove?.args).toEqual({ path: '/r/.worktrees/issue-x' }) // NO force, ever
+    expect(remove).toBeUndefined()
     expect(
       (await h.store.events.listEventsSince(0, { kinds: ['issue.worktree_freed'] })).length,
     ).toBe(1)
@@ -1488,7 +1539,7 @@ describe('archive frees the worktree, keeping the branch (POD-567)', () => {
     const id = await startedIssue(h, 'Archived, not stopped')
 
     await h.svc.attention.archive(h.svc.reports.store.serverWriter, id)
-    await settle()
+    await finish(h)
 
     const audit = (await h.store.issues.listIssueComments(id)).find((c) =>
       c.body.includes('freed worktree'),
@@ -1509,7 +1560,7 @@ describe('archive frees the worktree, keeping the branch (POD-567)', () => {
     expect(
       (await h.svc.attention.sweepAutoArchive(readAtMs + 8 * 24 * 3600_000)).map((w) => w.id),
     ).toEqual([id])
-    await settle()
+    await finish(h)
 
     expect((await h.svc.reports.get(id))!.worktreePath).toBeNull()
     expect((await h.svc.reports.get(id))!.branch).toBe('issue/x')
@@ -1523,7 +1574,7 @@ describe('archive frees the worktree, keeping the branch (POD-567)', () => {
     const id = await startedIssue(h, 'Waiting on merge')
 
     await h.svc.attention.archive(h.svc.reports.store.serverWriter, id)
-    await settle()
+    await finish(h)
 
     expect((await h.svc.reports.get(id))!.worktreePath).toBeNull()
     expect((await h.svc.reports.get(id))!.branch).toBe('issue/x')
@@ -1535,16 +1586,15 @@ describe('archive frees the worktree, keeping the branch (POD-567)', () => {
     const id = await startedIssue(h, 'Half-finished')
 
     await h.svc.attention.archive(h.svc.reports.store.serverWriter, id)
-    await settle()
+    const commandId = await finish(h, true)
 
     expect((await h.svc.reports.get(id))!.worktreePath).toBe('/r/.worktrees/issue-x')
     expect(ops.some((o) => o.op === 'worktreeRemove')).toBe(false)
-    const refused = await h.store.events.listEventsSince(0, {
-      kinds: ['issue.worktree_free_refused'],
+    expect(await h.store.effects.get(effectIdOfCommand(commandId)!)).toMatchObject({
+      status: 'failed',
+      error: { code: 'kept-dirty' },
+      result: { changes: [' M src/unsaved.ts'] },
     })
-    expect(refused.length).toBe(1)
-    // The reason travels with it — "why is this directory still here" is answerable.
-    expect(JSON.stringify(refused[0]!.payload)).toContain('unsaved.ts')
   })
 
   it('refuses while a live session from ANOTHER issue is sitting in the path', async () => {
@@ -1563,9 +1613,34 @@ describe('archive frees the worktree, keeping the branch (POD-567)', () => {
       ...sess('/r/.worktrees/issue-x'),
       issueId: other.id,
     } as unknown as SessionMeta)
+    await seedRows(
+      h.store,
+      async () =>
+        await h.store.sessions.insertSession(fixtureWriteScope(), {
+          id: asSessionId('squatter'),
+          ownerUserId: firstAdminMemberId(),
+          agentKind: 'shell',
+          cwd: '/r/.worktrees/issue-x',
+          title: 'Squatter',
+          name: null,
+          originKind: 'spawn',
+          conversationId: null,
+          resumeKind: null,
+          resumeValue: null,
+          status: 'live',
+          exitCode: null,
+          durableLabel: 'squatter',
+          createdAt: '2026-06-30T00:00:00.000Z',
+          lastActiveAt: '2026-06-30T00:00:00.000Z',
+          lastResumedAt: null,
+          machineId: h.store.hostMachine!.id,
+          issueId: other.id,
+          archived: false,
+          workState: null,
+        } as never),
+    )
 
     await h.svc.attention.archive(h.svc.reports.store.serverWriter, id)
-    await settle()
 
     // Not even inspected: the guard runs before any git op on the path.
     expect(ops.some((o) => o.op === 'worktreeRemove')).toBe(false)
@@ -1586,7 +1661,6 @@ describe('archive frees the worktree, keeping the branch (POD-567)', () => {
     const id = await startedIssue(h, 'Done, awaiting review')
 
     await h.svc.crud.close(h.svc.reports.store.serverWriter, id)
-    await settle()
 
     expect((await h.svc.reports.get(id))!.worktreePath).toBe('/r/.worktrees/issue-x')
     expect(ops.some((o) => o.op === 'worktreeRemove')).toBe(false)
@@ -1597,12 +1671,11 @@ describe('archive frees the worktree, keeping the branch (POD-567)', () => {
     recordOps(h)
     const id = await startedIssue(h)
     await h.svc.attention.archive(h.svc.reports.store.serverWriter, id)
-    await settle()
+    await finish(h)
     await h.svc.crud.update(h.svc.reports.store.serverWriter, id, { archived: false })
     const afterUnarchive = recordOps(h) // a fresh recorder — starts empty
 
     await h.svc.crud.update(h.svc.reports.store.serverWriter, id, { archived: true })
-    await settle()
 
     // Nothing left to free: no git op, no refusal event.
     expect(afterUnarchive.length).toBe(0)
@@ -1613,9 +1686,9 @@ describe('archive frees the worktree, keeping the branch (POD-567)', () => {
 })
 
 /**
- * After free (stop / archive): worktreePath is null, branch survives.
- * Resume already rebuilt via ensureWorktree; NEW-agent paths must too —
- * otherwise the only way back in is an old session (POD-580).
+ * After free (stop / archive): worktreePath is null, branch survives. A NEW agent plans the
+ * branch's worktree again, and its run's first step attaches the existing branch: the plan
+ * carries no `create`, so no `-b` is ever tried (POD-580, POD-8068).
  */
 describe('new agent after worktree free (POD-580)', () => {
   /** Branch kept, checkout gone — the post-free row shape. */
@@ -1633,36 +1706,23 @@ describe('new agent after worktree free (POD-580)', () => {
     return w
   }
 
-  it('addSession rebuilds via worktreeAddExisting then spawns into it', async () => {
-    const { svc, deps, store } = await harness()
+  it('addSession plans the existing branch and spawns into it', async () => {
+    const { svc, deps } = await harness()
     const w = await freedWithBranch(svc)
-    deps.repoOp = vi.fn(async (op: string) =>
-      op === 'worktreeAddExisting'
-        ? { ok: true, output: 'Preparing worktree' }
-        : { ok: true, output: '' },
-    ) as typeof deps.repoOp
-
     await svc.gitWorkflow.addSession(w.id)
-
-    expect(deps.repoOp).toHaveBeenCalledWith(
-      'worktreeAddExisting',
-      '/r',
-      { path: '/r/.worktrees/issue-x', branch: 'issue/x' },
-      store.hostMachine!.id,
-    )
     expect((await svc.reports.get(w.id))!.worktreePath).toBe('/r/.worktrees/issue-x')
     expect(deps.spawnSession).toHaveBeenCalledWith(
       expect.objectContaining({
         cwd: '/r/.worktrees/issue-x',
         issueId: w.id,
+        workFolder: {
+          issueId: w.id,
+          repoPath: '/r',
+          path: '/r/.worktrees/issue-x',
+          branch: 'issue/x',
+        },
       }),
     )
-    // Never tried to create the branch again (-b would fail: branch exists).
-    expect(
-      (deps.repoOp as ReturnType<typeof vi.fn>).mock.calls.every(
-        (c: unknown[]) => c[0] !== 'worktreeAdd',
-      ),
-    ).toBe(true)
   })
 
   it('addSession still refuses when neither worktree nor branch is recorded', async () => {
@@ -1675,57 +1735,37 @@ describe('new agent after worktree free (POD-580)', () => {
     await expect(svc.gitWorkflow.addSession(w.id)).rejects.toThrow(/issue not started/)
   })
 
-  it('start attaches the preserved branch (worktreeAddExisting) and spawns a new agent', async () => {
-    const { svc, deps, store } = await harness()
+  it('start plans the preserved branch and spawns a new agent', async () => {
+    const { svc, deps } = await harness()
     const w = await freedWithBranch(svc, 'Restart me')
-    deps.repoOp = vi.fn(async (op: string) =>
-      op === 'worktreeAddExisting'
-        ? { ok: true, output: 'Preparing worktree' }
-        : { ok: true, output: '' },
-    ) as typeof deps.repoOp
-
     const started = await svc.gitWorkflow.start(w.id)
-
     expect(started.worktreePath).toBe('/r/.worktrees/issue-x')
     expect(started.branch).toBe('issue/x')
-    expect(deps.repoOp).toHaveBeenCalledWith(
-      'worktreeAddExisting',
-      '/r',
-      { path: '/r/.worktrees/issue-x', branch: 'issue/x' },
-      store.hostMachine!.id,
-    )
-    expect(
-      (deps.repoOp as ReturnType<typeof vi.fn>).mock.calls.every(
-        (c: unknown[]) => c[0] !== 'worktreeAdd',
-      ),
-    ).toBe(true)
     expect(deps.spawnSession).toHaveBeenCalledWith(
       expect.objectContaining({
         cwd: '/r/.worktrees/issue-x',
         issueId: w.id,
+        workFolder: expect.not.objectContaining({ create: expect.anything() }),
       }),
     )
   })
 
-  it('start still creates a fresh branch with worktreeAdd when none is recorded', async () => {
-    const { svc, deps, store } = await harness()
+  it('start plans a fresh branch, made from the parent, when none is recorded', async () => {
+    const { svc, deps } = await harness()
     const w = await svc.crud.create(svc.reports.store.serverWriter, {
       repoPath: '/r',
       title: 'Brand new',
       startNow: false,
     })
     await svc.gitWorkflow.start(w.id)
-    expect(deps.repoOp).toHaveBeenCalledWith(
-      'worktreeAdd',
-      '/r',
-      expect.objectContaining({ branch: 'issue/1-brand-new' }),
-      store.hostMachine!.id,
+    expect(deps.spawnSession).toHaveBeenCalledWith(
+      expect.objectContaining({
+        workFolder: expect.objectContaining({
+          branch: 'issue/1-brand-new',
+          create: expect.any(Object),
+        }),
+      }),
     )
-    expect(
-      (deps.repoOp as ReturnType<typeof vi.fn>).mock.calls.every(
-        (c: unknown[]) => c[0] !== 'worktreeAddExisting',
-      ),
-    ).toBe(true)
   })
 })
 
@@ -1877,12 +1917,6 @@ describe('IssueService.start', () => {
     expect(started.worktreePath).toBe('/r/.worktrees/issue-1-fix-login')
     expect(started.machineId).toBe(store.hostMachine!.id)
     expect(deps.resolveMachine).toHaveBeenCalledWith(undefined, '/r')
-    expect(deps.repoOp).toHaveBeenCalledWith(
-      'worktreeAdd',
-      '/r',
-      { path: '/r/.worktrees/issue-1-fix-login', branch: 'issue/1-fix-login', startPoint: 'main' },
-      store.hostMachine!.id,
-    )
     expect(deps.spawnSession).toHaveBeenCalledWith({
       cwd: '/r/.worktrees/issue-1-fix-login',
       issueId: created.id,
@@ -1893,6 +1927,14 @@ describe('IssueService.start', () => {
       ownerUserId: firstAdminMemberId(),
       spawnedBy: `issue:${created.id}`,
       machineId: store.hostMachine!.id,
+      workFolder: {
+        issueId: created.id,
+        repoPath: '/r',
+        path: '/r/.worktrees/issue-1-fix-login',
+        branch: 'issue/1-fix-login',
+        create: { startPoint: 'refs/heads/main' },
+      },
+      issueWorktree: expect.objectContaining({ issueId: created.id, issueStart: true }),
     })
   })
 
@@ -1912,31 +1954,41 @@ describe('IssueService.start', () => {
 
     expect(deps.resolveMachine).toHaveBeenCalledWith(undefined, '/remote/repo')
     expect(started.machineId).toBe(selected)
-    expect(deps.repoOp).toHaveBeenCalledWith(
-      'worktreeAdd',
-      '/remote/repo',
-      expect.objectContaining({ branch: 'issue/1-repo-affine' }),
-      selected,
+    expect(deps.spawnSession).toHaveBeenCalledWith(
+      expect.objectContaining({
+        machineId: selected,
+        workFolder: expect.objectContaining({
+          repoPath: '/remote/repo',
+          branch: 'issue/1-repo-affine',
+        }),
+      }),
     )
-    expect(deps.spawnSession).toHaveBeenCalledWith(expect.objectContaining({ machineId: selected }))
   })
 
   it('validates an unpinned start against the catalog of the machine it starts on', async () => {
     const { svc, deps, store } = await harness()
     const machineId = asMachineId('catalog-remote')
     deps.resolveMachine = vi.fn(async () => machineId)
-    await store.settings.setModelCatalog({
-      machineId: store.hostMachine!.id,
-      version: MODEL_CATALOG_VERSION,
-      fetchedAt: 1,
-      byAgent: { 'claude-code': [{ value: 'server-model', label: 'Server model' }] },
-    })
-    await store.settings.setModelCatalog({
-      machineId,
-      version: MODEL_CATALOG_VERSION,
-      fetchedAt: 1,
-      byAgent: { 'claude-code': [{ value: 'remote-model', label: 'Remote model' }] },
-    })
+    await seedRows(
+      store,
+      async () =>
+        await store.settings.setModelCatalog({
+          machineId: store.hostMachine!.id,
+          version: MODEL_CATALOG_VERSION,
+          fetchedAt: 1,
+          byAgent: { 'claude-code': [{ value: 'server-model', label: 'Server model' }] },
+        }),
+    )
+    await seedRows(
+      store,
+      async () =>
+        await store.settings.setModelCatalog({
+          machineId,
+          version: MODEL_CATALOG_VERSION,
+          fetchedAt: 1,
+          byAgent: { 'claude-code': [{ value: 'remote-model', label: 'Remote model' }] },
+        }),
+    )
     const created = await svc.crud.create(svc.reports.store.serverWriter, {
       repoPath: '/r',
       title: 'Remote catalog',
@@ -1954,12 +2006,16 @@ describe('IssueService.start', () => {
 
   it('with no machine online, a stale catalog never blocks placement (POD-3911)', async () => {
     const { svc, deps, store } = await harness()
-    await store.settings.setModelCatalog({
-      machineId: store.hostMachine!.id,
-      version: MODEL_CATALOG_VERSION,
-      fetchedAt: 1,
-      byAgent: { 'claude-code': [{ value: 'old-model', label: 'Old model' }] },
-    })
+    await seedRows(
+      store,
+      async () =>
+        await store.settings.setModelCatalog({
+          machineId: store.hostMachine!.id,
+          version: MODEL_CATALOG_VERSION,
+          fetchedAt: 1,
+          byAgent: { 'claude-code': [{ value: 'old-model', label: 'Old model' }] },
+        }),
+    )
     const created = await svc.crud.create(svc.reports.store.serverWriter, {
       repoPath: '/r',
       title: 'No daemon',
@@ -1975,7 +2031,6 @@ describe('IssueService.start', () => {
       message: 'no machine for this worktree: /r',
     })
     expect(catalog).not.toHaveBeenCalled()
-    expect(deps.repoOp).not.toHaveBeenCalled()
     expect(deps.spawnSession).not.toHaveBeenCalled()
     expect((await svc.reports.get(created.id))?.stage).toBe('backlog')
   })
@@ -1996,12 +2051,16 @@ describe('IssueService.start', () => {
     )
     const machineId = asMachineId('added-session-remote')
     deps.resolveMachine = vi.fn(async () => machineId)
-    await store.settings.setModelCatalog({
-      machineId,
-      version: MODEL_CATALOG_VERSION,
-      fetchedAt: 1,
-      byAgent: { 'claude-code': [{ value: 'remote-model', label: 'Remote model' }] },
-    })
+    await seedRows(
+      store,
+      async () =>
+        await store.settings.setModelCatalog({
+          machineId,
+          version: MODEL_CATALOG_VERSION,
+          fetchedAt: 1,
+          byAgent: { 'claude-code': [{ value: 'remote-model', label: 'Remote model' }] },
+        }),
+    )
     const catalog = vi.spyOn(store.settings, 'getModelCatalog')
     await svc.gitWorkflow.addSession(created.id)
     expect(catalog).toHaveBeenCalledExactlyOnceWith(machineId)
@@ -2010,43 +2069,26 @@ describe('IssueService.start', () => {
     )
   })
 
-  it('fires onWorktreesChanged with the issue repoPath after a successful worktree add (POD-665)', async () => {
-    const { svc, onWorktreesChanged, store } = await harness()
-    const created = await svc.crud.create(svc.reports.store.serverWriter, {
-      repoPath: '/r',
-      title: 'Fix login',
-      startNow: false,
-    })
-    await svc.gitWorkflow.start(created.id)
-    expect(onWorktreesChanged).toHaveBeenCalledWith('/r', store.hostMachine!.id)
-  })
-
-  it('does NOT fire onWorktreesChanged when worktreeAdd fails (POD-665)', async () => {
-    const { svc, deps, onWorktreesChanged } = await harness()
-    deps.repoOp = vi.fn(async () => ({ ok: false, output: 'boom' }))
-    const created = await svc.crud.create(svc.reports.store.serverWriter, {
-      repoPath: '/r',
-      title: 'Fix login',
-      startNow: false,
-    })
-    await expect(svc.gitWorkflow.start(created.id)).rejects.toThrow(/worktree add failed/)
-    expect(onWorktreesChanged).not.toHaveBeenCalled()
-  })
-
   /* POD-3911, POD-3218. A STORED model is inherited, not chosen for this start:
    * one the catalog does not know falls back to Auto and the start goes ahead,
    * and the profile is cleared so the issue shows what it actually runs. Only an
    * explicit `--model` is refused (see "refuses a nonsense model" below). */
   it('starts on Auto when the stored model is one the catalog does not know', async () => {
     const { svc, deps, store } = await harness()
-    await store.settings.setModelCatalog({
-      machineId: store.hostMachine!.id,
-      version: MODEL_CATALOG_VERSION,
-      fetchedAt: 1_000_000,
-      byAgent: {
-        'claude-code': [{ value: 'claude-opus-4-8', label: 'Opus 4.8', efforts: ['low', 'high'] }],
-      },
-    })
+    await seedRows(
+      store,
+      async () =>
+        await store.settings.setModelCatalog({
+          machineId: store.hostMachine!.id,
+          version: MODEL_CATALOG_VERSION,
+          fetchedAt: 1_000_000,
+          byAgent: {
+            'claude-code': [
+              { value: 'claude-opus-4-8', label: 'Opus 4.8', efforts: ['low', 'high'] },
+            ],
+          },
+        }),
+    )
     const created = await svc.crud.create(svc.reports.store.serverWriter, {
       repoPath: '/r',
       title: 'Typo model',
@@ -2073,12 +2115,16 @@ describe('IssueService.start', () => {
       normalizeSettings({
         roles: { coding: { accountId: 'native:claude-code', model: 'Codex', effort: 'auto' } },
       })
-    await store.settings.setModelCatalog({
-      machineId: store.hostMachine!.id,
-      version: MODEL_CATALOG_VERSION,
-      fetchedAt: 1_000_000,
-      byAgent: { 'claude-code': [{ value: 'claude-opus-4-8', label: 'Opus 4.8' }] },
-    })
+    await seedRows(
+      store,
+      async () =>
+        await store.settings.setModelCatalog({
+          machineId: store.hostMachine!.id,
+          version: MODEL_CATALOG_VERSION,
+          fetchedAt: 1_000_000,
+          byAgent: { 'claude-code': [{ value: 'claude-opus-4-8', label: 'Opus 4.8' }] },
+        }),
+    )
     const created = await svc.crud.create(svc.reports.store.serverWriter, {
       repoPath: '/r',
       title: 'First task',
@@ -2092,17 +2138,21 @@ describe('IssueService.start', () => {
 
   it('keeps an inherited effort the chosen model takes, drops one it does not', async () => {
     const { svc, deps, store } = await harness()
-    await store.settings.setModelCatalog({
-      machineId: store.hostMachine!.id,
-      version: MODEL_CATALOG_VERSION,
-      fetchedAt: 1_000_000,
-      byAgent: {
-        'claude-code': [
-          { value: 'claude-opus-4-8', label: 'Opus 4.8', efforts: ['low', 'high'] },
-          { value: 'claude-haiku-4-5', label: 'Haiku 4.5', efforts: [] },
-        ],
-      },
-    })
+    await seedRows(
+      store,
+      async () =>
+        await store.settings.setModelCatalog({
+          machineId: store.hostMachine!.id,
+          version: MODEL_CATALOG_VERSION,
+          fetchedAt: 1_000_000,
+          byAgent: {
+            'claude-code': [
+              { value: 'claude-opus-4-8', label: 'Opus 4.8', efforts: ['low', 'high'] },
+              { value: 'claude-haiku-4-5', label: 'Haiku 4.5', efforts: [] },
+            ],
+          },
+        }),
+    )
     const keeps = await svc.crud.create(svc.reports.store.serverWriter, {
       repoPath: '/r',
       title: 'Keeps',
@@ -2127,12 +2177,16 @@ describe('IssueService.start', () => {
 
   it('force lets an unlisted issue model start', async () => {
     const { svc, deps, store } = await harness()
-    await store.settings.setModelCatalog({
-      machineId: store.hostMachine!.id,
-      version: MODEL_CATALOG_VERSION,
-      fetchedAt: 1_000_000,
-      byAgent: { 'claude-code': [{ value: 'claude-opus-4-8', label: 'Opus 4.8' }] },
-    })
+    await seedRows(
+      store,
+      async () =>
+        await store.settings.setModelCatalog({
+          machineId: store.hostMachine!.id,
+          version: MODEL_CATALOG_VERSION,
+          fetchedAt: 1_000_000,
+          byAgent: { 'claude-code': [{ value: 'claude-opus-4-8', label: 'Opus 4.8' }] },
+        }),
+    )
     const created = await svc.crud.create(svc.reports.store.serverWriter, {
       repoPath: '/r',
       title: 'Forced model',
@@ -2145,104 +2199,57 @@ describe('IssueService.start', () => {
     )
   })
 
-  it('routes worktree creation and the spawn to the issue machine when pinned', async () => {
+  /**
+   * POD-8068: a start is rows only. The issue's planned worktree is written with the pending
+   * mark, and it rides the session's run as its first step; the server asks no git and waits
+   * for no machine.
+   */
+  it('a pinned start plans the worktree on the pin and asks no git', async () => {
     const { svc, deps } = await harness()
     const created = await svc.crud.create(svc.reports.store.serverWriter, {
       repoPath: '/r',
       title: 'Remote',
       startNow: false,
       machineId: asMachineId('mach-b'),
+      parentBranch: 'main',
     })
-    expect(created.machineId).toBe('mach-b')
     const started = await svc.gitWorkflow.start(created.id)
-    expect(started.machineId).toBe('mach-b')
-    expect(deps.repoOp).toHaveBeenCalledWith(
-      'worktreeAdd',
-      '/r',
-      expect.objectContaining({ branch: 'issue/1-remote' }),
-      'mach-b',
-    )
-    expect(deps.spawnSession).toHaveBeenCalledWith(expect.objectContaining({ machineId: 'mach-b' }))
-    await svc.gitWorkflow.addSession(created.id)
-    expect(deps.spawnSession).toHaveBeenLastCalledWith(
-      expect.objectContaining({ machineId: 'mach-b' }),
-    )
+    const path = '/r/.worktrees/issue-1-remote'
+    expect(started).toMatchObject({
+      machineId: 'mach-b',
+      branch: 'issue/1-remote',
+      worktreePath: path,
+      worktreePending: true,
+      stage: 'in_progress',
+    })
     expect(deps.resolveMachine).not.toHaveBeenCalled()
+    expect(deps.spawnSession).toHaveBeenCalledWith(
+      expect.objectContaining({
+        machineId: 'mach-b',
+        cwd: path,
+        workFolder: {
+          issueId: created.id,
+          repoPath: '/r',
+          path,
+          branch: 'issue/1-remote',
+          create: { startPoint: 'refs/heads/main' },
+        },
+        issueWorktree: expect.objectContaining({
+          issueId: created.id,
+          issueStart: true,
+          before: expect.objectContaining({ worktreePath: null, branch: null, stage: 'backlog' }),
+          wrote: expect.objectContaining({
+            worktreePath: path,
+            branch: 'issue/1-remote',
+            machineId: 'mach-b',
+            stage: 'in_progress',
+          }),
+        }),
+      }),
+    )
   })
 
-  /**
-   * A machine-pinned start has to REACH the target before it builds anything (POD-1424).
-   *
-   * Two faults, one order. The repository must be resolved by IDENTITY — two machines
-   * have two layouts, so comparing the source path literally made a present repo read as
-   * absent and refused the pin on every correctly-configured second machine. And the
-   * start point must EXIST there, because our branches are on no shared remote, so a
-   * clone has nowhere to fetch them from.
-   */
-  it('materialises the repo and the start point on the target BEFORE the worktree add', async () => {
-    // Two checkouts of the SAME repository, one per machine — the shape
-    // ensureTargetRepo produces. Identity is origin-derived, so the differing paths
-    // resolve to one repoId and the guard lets the move through. The source is the
-    // harness's own '/r', reported WITH the origin: `addRepo` never overwrites a
-    // reported row, so a second, origin-bearing '/r' elsewhere cannot give the
-    // issue that identity.
-    const { svc, deps, store } = await harness([], { originUrl: 'https://example.test/podium.git' })
-    const order: string[] = []
-    await seedRows(
-      store,
-      async () =>
-        await store.repos.addRepo(
-          '/home/till/src/podium',
-          asMachineId('mach-b'),
-          'https://example.test/podium.git',
-        ),
-    )
-    deps.requireMachineForRepo = vi.fn()
-    deps.prepareMachineStart = vi.fn(async ({ repoPath, machineId, startPoint }) => {
-      order.push(`prepare:${repoPath}:${machineId}:${startPoint}`)
-      // The target's path is NOT the source's — that is the whole point of resolving
-      // by identity rather than comparing paths.
-      return { repoPath: '/home/till/src/podium' }
-    })
-    deps.repoOp = vi.fn(async (op: string) => {
-      order.push(`repoOp:${op}`)
-      return { ok: true, output: '' }
-    }) as typeof deps.repoOp
-    const created = await svc.crud.create(svc.reports.store.serverWriter, {
-      repoPath: '/r',
-      title: 'Remote',
-      startNow: false,
-      machineId: asMachineId('mach-b'),
-      parentBranch: 'main',
-    })
-    await svc.gitWorkflow.start(created.id)
-
-    // ORDER is the assertion: a worktree add that ran first would fail on exactly the
-    // start point this exists to provide.
-    expect(order[0]).toBe('prepare:/r:mach-b:main')
-    expect(order[1]).toBe('repoOp:worktreeAdd')
-    // …and the add must use the path the TARGET has, not the source's.
-    expect(deps.repoOp).toHaveBeenCalledWith(
-      'worktreeAdd',
-      '/home/till/src/podium',
-      expect.objectContaining({ startPoint: 'main' }),
-      'mach-b',
-    )
-    // The offline pre-flight still runs, now against the RESOLVED path — which is the
-    // only path it could ever have been right about.
-    expect(deps.requireMachineForRepo).toHaveBeenCalledWith('mach-b', '/home/till/src/podium')
-  })
-
-  it('moves repoPath ONTO the target with the worktree, so the pair stays consistent', async () => {
-    // POD-1461. Leaving repoPath on the source produced a row whose repoPath said one
-    // machine and whose worktreePath + machineId said another, and every later path
-    // derived from that pair went to the wrong host — observed as a stop that ran
-    // `git -C <source> worktree remove <target>/...` and died with Permission denied,
-    // orphaning the checkout on the target.
-    // Two checkouts of the SAME repository, one per machine — the shape
-    // ensureTargetRepo produces. Identity is origin-derived, so the differing paths
-    // resolve to one repoId and the guard lets the move through. The source is the
-    // harness's '/r', reported with the origin (see the test above).
+  it("a pinned start onto another layout plans in the pin's checkout, by identity", async () => {
     const { svc, deps, store } = await harness([], { originUrl: 'https://example.test/podium.git' })
     await seedRows(
       store,
@@ -2253,133 +2260,147 @@ describe('IssueService.start', () => {
           'https://example.test/podium.git',
         ),
     )
-    deps.requireMachineForRepo = vi.fn()
-    deps.prepareMachineStart = vi.fn(async () => ({ repoPath: '/home/till/src/podium' }))
+    deps.findRepoOnMachine = vi.fn(async () => '/home/till/src/podium')
     const created = await svc.crud.create(svc.reports.store.serverWriter, {
       repoPath: '/r',
       title: 'Remote',
       startNow: false,
       machineId: asMachineId('mach-b'),
-      parentBranch: 'main',
     })
     const started = await svc.gitWorkflow.start(created.id)
-    // The three fields that must agree, because the file-browser root, the sidebar
-    // worktree and the cwd of the next spawn all derive from them together.
+    // repoPath travels with the worktree (POD-1461).
     expect((await svc.reports.commandResult(started)).repoPath).toBe('/home/till/src/podium')
-    expect(started.worktreePath?.startsWith('/home/till/src/podium/')).toBe(true)
-    expect(started.machineId).toBe('mach-b')
-  })
-
-  it('starts from the commit id when the branch had to be SHIPPED to the target', async () => {
-    // A bundled branch arrives as OBJECTS, not as a ref: on vmi the commit resolved and
-    // FETCH_HEAD held it while `rev-parse issue/1424-…` still said "Needed a single
-    // revision". A branch name is machine-local; a commit id is not. So the worktree add
-    // must start from whatever the TARGET can resolve, which prepareMachineStart returns.
-    // The source is the harness's '/r', reported with the origin (see above).
-    const { svc, deps, store } = await harness([], { originUrl: 'https://example.test/podium.git' })
-    await seedRows(
-      store,
-      async () =>
-        await store.repos.addRepo(
-          '/home/till/src/podium',
-          asMachineId('mach-b'),
-          'https://example.test/podium.git',
-        ),
-    )
-    deps.requireMachineForRepo = vi.fn()
-    const sha = 'e348cfe3b3bc5a1af2712b1614ea25c1b320fe03'
-    deps.prepareMachineStart = vi.fn(async () => ({
-      repoPath: '/home/till/src/podium',
-      startPoint: sha,
-    }))
-    const created = await svc.crud.create(svc.reports.store.serverWriter, {
-      repoPath: '/r',
-      title: 'Remote',
-      startNow: false,
-      machineId: asMachineId('mach-b'),
-      parentBranch: 'issue/1424-local-only',
-    })
-    await svc.gitWorkflow.start(created.id)
-    expect(deps.repoOp).toHaveBeenCalledWith(
-      'worktreeAdd',
-      '/home/till/src/podium',
-      expect.objectContaining({ startPoint: sha }),
-      'mach-b',
+    expect(started.worktreePath).toBe('/home/till/src/podium/.worktrees/issue-1-remote')
+    expect(deps.spawnSession).toHaveBeenCalledWith(
+      expect.objectContaining({
+        workFolder: expect.objectContaining({ repoPath: '/home/till/src/podium' }),
+      }),
     )
   })
 
-  it('refuses a target that is a DIFFERENT repository, before building anything', async () => {
-    // The identity guard rehome applies: a target whose repoId differs would silently
-    // renumber the issue into another repo. It must refuse on this path too.
+  it('refuses a target that is a DIFFERENT repository, and writes nothing', async () => {
     const { svc, deps, store } = await harness()
-    // The target machine reports its (different) repository, as its daemon's scan would.
     await seedRows(
       store,
       async () => await store.repos.addRepo('/somewhere/entirely-else', asMachineId('mach-b')),
     )
-    deps.requireMachineForRepo = vi.fn()
-    deps.prepareMachineStart = vi.fn(async () => ({ repoPath: '/somewhere/entirely-else' }))
+    deps.findRepoOnMachine = vi.fn(async () => '/somewhere/entirely-else')
     const created = await svc.crud.create(svc.reports.store.serverWriter, {
       repoPath: '/r',
       title: 'Remote',
       startNow: false,
       machineId: asMachineId('mach-b'),
-      parentBranch: 'main',
     })
     await expect(svc.gitWorkflow.start(created.id)).rejects.toThrow(/not the same repository/)
-    // Nothing may be built before the refusal.
-    expect(deps.repoOp).not.toHaveBeenCalled()
-  })
-
-  it('leaves an unpinned start completely untouched — no cross-machine work at all', async () => {
-    const { svc, deps } = await harness()
-    deps.prepareMachineStart = vi.fn()
-    const created = await svc.crud.create(svc.reports.store.serverWriter, {
-      repoPath: '/r',
-      title: 'Local',
-      startNow: false,
-    })
-    return svc.gitWorkflow.start(created.id).then(() => {
-      expect(deps.prepareMachineStart).not.toHaveBeenCalled()
-    })
-  })
-
-  it('pre-flights the machine pin: a failing requireMachineForRepo aborts before any work', async () => {
-    const { svc, deps } = await harness()
-    deps.requireMachineForRepo = vi.fn(() => {
-      throw new Error(
-        "machine 'laptop' is offline — bring its daemon online or clear the issue's machine pin",
-      )
-    })
-    const created = await svc.crud.create(svc.reports.store.serverWriter, {
-      repoPath: '/r',
-      title: 'Remote',
-      startNow: false,
-      machineId: asMachineId('mach-b'),
-    })
-    await expect(svc.gitWorkflow.start(created.id)).rejects.toThrow(/machine 'laptop' is offline/)
-    expect(deps.requireMachineForRepo).toHaveBeenCalledWith('mach-b', '/r')
-    expect(deps.repoOp).not.toHaveBeenCalled()
     expect(deps.spawnSession).not.toHaveBeenCalled()
-    // addSession on a started issue is guarded too
-    deps.requireMachineForRepo = vi.fn()
-    await svc.gitWorkflow.start(created.id)
-    ;(deps.requireMachineForRepo as ReturnType<typeof vi.fn>).mockImplementation(() => {
-      throw new Error("machine 'laptop' has no repo registered at /r")
-    })
-    await expect(svc.gitWorkflow.addSession(created.id)).rejects.toThrow(/no repo registered/)
+    expect(await svc.reports.get(created.id)).toMatchObject({ stage: 'backlog' })
+    expect((await svc.reports.get(created.id))?.worktreePath ?? null).toBeNull()
   })
 
-  /**
-   * POD-1571. `issue start` was converted to identity resolution (POD-1424); add-session
-   * and worktree-recreate were not, so they kept comparing the issue's SOURCE path
-   * against the target's registered paths. Live, on an issue pinned to a machine that
-   * keeps the repository at another path and was ALREADY running a session for it:
-   *   machine 'vmi3407763' has no repo registered at /home/mgw/src/other/podium
-   */
-  it('add-session guards against the path the repo has ON THE PIN, not the issue path', async () => {
+  it('a failed session write leaves the issue as it was: one transaction', async () => {
     const { svc, deps } = await harness()
-    deps.requireMachineForRepo = vi.fn()
+    deps.spawnSession = vi.fn(async () => {
+      throw new Error('refused')
+    })
+    const created = await svc.crud.create(svc.reports.store.serverWriter, {
+      repoPath: '/r',
+      title: 'Atomic',
+      startNow: false,
+    })
+    await expect(svc.gitWorkflow.start(created.id)).rejects.toThrow('refused')
+    const after = await svc.reports.get(created.id)
+    expect(after?.stage).toBe('backlog')
+    expect(after?.branch ?? null).toBeNull()
+    expect(after?.worktreePath ?? null).toBeNull()
+    expect(after?.worktreePending).toBeUndefined()
+  })
+
+  it('the second of two starts answers the started no-op (B9)', async () => {
+    const sessions: SessionMeta[] = []
+    const { svc, deps } = await harness(sessions)
+    deps.spawnSession = vi.fn(async (o: { cwd: string; issueId?: IssueId }) => {
+      sessions.push({ ...sess(o.cwd), issueId: o.issueId } as SessionMeta)
+      return { sessionId: asSessionId(o.cwd), machine: 'machine-under-test' }
+    }) as typeof deps.spawnSession
+    const created = await svc.crud.create(svc.reports.store.serverWriter, {
+      repoPath: '/r',
+      title: 'Twice',
+      startNow: false,
+    })
+    const [first, second] = await Promise.all([
+      svc.gitWorkflow.start(created.id),
+      svc.gitWorkflow.start(created.id),
+    ])
+    expect(deps.spawnSession).toHaveBeenCalledTimes(1)
+    expect(second.worktreePath).toBe(first.worktreePath)
+  })
+
+  it('starting an issue that has sessions makes one worktree.ensure and spawns nothing (B8)', async () => {
+    const sessions: SessionMeta[] = [
+      { ...sess('/r'), status: 'hibernated' } as unknown as SessionMeta,
+    ]
+    const { svc, deps, store } = await harness(sessions)
+    await hostMachineRow(store)
+    const created = await svc.crud.create(svc.reports.store.serverWriter, {
+      repoPath: '/r',
+      title: 'Has sessions',
+      startNow: false,
+    })
+    ;(sessions[0] as { issueId?: IssueId }).issueId = created.id
+    await svc.gitWorkflow.start(created.id)
+    expect(deps.spawnSession).not.toHaveBeenCalled()
+    const path = '/r/.worktrees/issue-1-has-sessions'
+    const ensure = await store.machineCommands.openOfKindInPartition(
+      worktreePartition(path),
+      'worktree.ensure',
+    )
+    expect(ensure).toBeDefined()
+    expect(await svc.reports.get(created.id)).toMatchObject({
+      worktreePath: path,
+      worktreePending: true,
+    })
+  })
+
+  it("add-session after a free plans the branch's worktree again on the session machine", async () => {
+    const { svc, deps } = await harness()
+    const created = await svc.crud.create(svc.reports.store.serverWriter, {
+      repoPath: '/r',
+      title: 'Freed',
+      startNow: false,
+    })
+    await svc.crud.update(svc.reports.store.serverWriter, created.id, {
+      branch: 'issue/1-freed',
+      stage: 'in_progress',
+    })
+    await svc.gitWorkflow.addSession(created.id)
+    const path = '/r/.worktrees/issue-1-freed'
+    expect(deps.spawnSession).toHaveBeenCalledWith(
+      expect.objectContaining({
+        cwd: path,
+        workFolder: { issueId: created.id, repoPath: '/r', path, branch: 'issue/1-freed' },
+        issueWorktree: expect.objectContaining({
+          before: expect.objectContaining({ worktreePath: null }),
+          wrote: expect.objectContaining({ worktreePath: path }),
+        }),
+      }),
+    )
+    expect(await svc.reports.get(created.id)).toMatchObject({
+      worktreePath: path,
+      worktreePending: true,
+    })
+  })
+
+  it('add-session on a pin plans in the checkout the pin has (POD-1571)', async () => {
+    const { svc, deps, store } = await harness([], { originUrl: 'https://example.test/podium.git' })
+    await seedRows(
+      store,
+      async () =>
+        await store.repos.addRepo(
+          '/home/till/src/podium',
+          asMachineId('mach-b'),
+          'https://example.test/podium.git',
+        ),
+    )
     deps.findRepoOnMachine = vi.fn(async (repoPath: string, machineId: string) =>
       repoPath === '/r' && machineId === 'mach-b' ? '/home/till/src/podium' : null,
     )
@@ -2389,158 +2410,32 @@ describe('IssueService.start', () => {
       startNow: false,
       machineId: asMachineId('mach-b'),
     })
-    await svc.gitWorkflow.start(created.id)
-    ;(deps.requireMachineForRepo as ReturnType<typeof vi.fn>).mockClear()
+    // Freed: the branch survived, the worktree did not.
+    await svc.crud.update(svc.reports.store.serverWriter, created.id, {
+      branch: 'issue/1-remote',
+      stage: 'in_progress',
+    })
     await svc.gitWorkflow.addSession(created.id)
-    expect(deps.requireMachineForRepo).toHaveBeenCalledWith('mach-b', '/home/till/src/podium')
-    expect(deps.spawnSession).toHaveBeenCalled()
+    expect(deps.spawnSession).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        machineId: 'mach-b',
+        cwd: '/home/till/src/podium/.worktrees/issue-1-remote',
+        workFolder: expect.objectContaining({ repoPath: '/home/till/src/podium' }),
+      }),
+    )
   })
 
-  it('add-session still REFUSES a machine that genuinely lacks the repository', async () => {
-    // The guard has to keep saying no: a resolver that made every repo exist would be
-    // worse than the bug. Absence resolves to the issue's own path, which is the path
-    // the actionable message names.
+  it('an unpinned issue never consults the cross-machine resolver', async () => {
     const { svc, deps } = await harness()
-    deps.requireMachineForRepo = vi.fn()
     deps.findRepoOnMachine = vi.fn(async () => null)
     const created = await svc.crud.create(svc.reports.store.serverWriter, {
       repoPath: '/r',
-      title: 'Remote',
+      title: 'Local',
       startNow: false,
-      machineId: asMachineId('mach-b'),
     })
     await svc.gitWorkflow.start(created.id)
-    ;(deps.requireMachineForRepo as ReturnType<typeof vi.fn>).mockImplementation(
-      (_m: string, p: string) => {
-        throw new Error(`machine 'laptop' has no repo registered at ${p}`)
-      },
-    )
-    await expect(svc.gitWorkflow.addSession(created.id)).rejects.toThrow(
-      /no repo registered at \/r/,
-    )
-    // …and an offline machine is still an offline machine.
-    ;(deps.requireMachineForRepo as ReturnType<typeof vi.fn>).mockImplementation(() => {
-      throw new Error("machine 'laptop' is offline")
-    })
-    await expect(svc.gitWorkflow.addSession(created.id)).rejects.toThrow(/is offline/)
-  })
-
-  it('worktree recreate resolves the repo on the pin and runs git THERE', async () => {
-    const { svc, deps } = await harness()
-    deps.requireMachineForRepo = vi.fn()
-    deps.findRepoOnMachine = vi.fn(async () => '/home/till/src/podium')
-    const created = await svc.crud.create(svc.reports.store.serverWriter, {
-      repoPath: '/r',
-      title: 'Remote',
-      startNow: false,
-      machineId: asMachineId('mach-b'),
-    })
-    await svc.gitWorkflow.start(created.id)
-    // The recorded worktree is gone — the recreate path.
-    deps.repoOp = vi.fn(async (op: string) =>
-      op === 'status'
-        ? { ok: false, output: 'cannot change to /w: no such file or directory' }
-        : { ok: true, output: '' },
-    ) as typeof deps.repoOp
-    await svc.gitWorkflow.ensureWorktree(created.id)
-    expect(deps.requireMachineForRepo).toHaveBeenCalledWith('mach-b', '/home/till/src/podium')
-    expect(deps.repoOp).toHaveBeenCalledWith(
-      'worktreeAddExisting',
-      '/home/till/src/podium',
-      expect.anything(),
-      'mach-b',
-    )
-  })
-
-  it('resume rehomes a stale source-machine worktree onto the session machine', async () => {
-    const { svc, deps } = await harness()
-    deps.requireMachineForRepo = vi.fn()
-    deps.findRepoOnMachine = vi.fn(async (repoPath: string, machineId: string) =>
-      repoPath === '/home/alice/src/podium' && machineId === 'mach-b'
-        ? '/home/bob/src/podium'
-        : null,
-    )
-    const created = await svc.crud.create(svc.reports.store.serverWriter, {
-      repoPath: '/home/alice/src/podium',
-      title: 'Moved session',
-      startNow: false,
-      machineId: asMachineId('mach-a'),
-    })
-    await svc.crud.update(svc.reports.store.serverWriter, created.id, {
-      branch: 'issue/1-moved-session',
-      worktreePath: '/home/alice/src/podium/.worktrees/issue-1-moved-session',
-    })
-    deps.repoOp = vi.fn(async () => ({ ok: true, output: '' })) as typeof deps.repoOp
-
-    const result = await svc.gitWorkflow.ensureWorktree(created.id, asMachineId('mach-b'))
-
-    expect(deps.repoOp).not.toHaveBeenCalledWith(
-      'status',
-      '/home/alice/src/podium/.worktrees/issue-1-moved-session',
-      undefined,
-      'mach-b',
-    )
-    expect(deps.repoOp).toHaveBeenCalledWith(
-      'worktreeAddExisting',
-      '/home/bob/src/podium',
-      {
-        path: '/home/bob/src/podium/.worktrees/issue-1-moved-session',
-        branch: 'issue/1-moved-session',
-      },
-      'mach-b',
-    )
-    expect(result.worktreePath).toBe('/home/bob/src/podium/.worktrees/issue-1-moved-session')
-    expect(await svc.reports.get(created.id)).toMatchObject({
-      machineId: 'mach-b',
-      repoPath: '/home/bob/src/podium',
-      worktreePath: '/home/bob/src/podium/.worktrees/issue-1-moved-session',
-    })
-  })
-
-  it('reconstructs a missing target branch from the exact branch on the issue home', async () => {
-    const { svc, deps } = await harness()
-    deps.findRepoOnMachine = vi.fn(async () => '/target/repo')
-    const tip = 'a'.repeat(40)
-    deps.recoverIssueBranch = vi.fn(async () => tip)
-    const created = await svc.crud.create(svc.reports.store.serverWriter, {
-      repoPath: '/source/repo',
-      title: 'Moved session',
-      startNow: false,
-      machineId: asMachineId('mach-a'),
-    })
-    const branch = 'issue/1-moved-session'
-    await svc.crud.update(svc.reports.store.serverWriter, created.id, { branch })
-    deps.repoOp = vi.fn(async (op: string) =>
-      op === 'worktreeAddExisting'
-        ? { ok: false, output: `fatal: invalid reference: ${branch}\n` }
-        : { ok: true, output: '' },
-    ) as typeof deps.repoOp
-
-    const result = await svc.gitWorkflow.ensureWorktree(created.id, asMachineId('mach-b'))
-
-    expect(deps.recoverIssueBranch).toHaveBeenCalledWith({
-      sourceRepoPath: '/source/repo',
-      sourceMachineId: 'mach-a',
-      targetRepoPath: '/target/repo',
-      targetMachineId: 'mach-b',
-      branch,
-    })
-    const path = '/target/repo/.worktrees/issue-1-moved-session'
-    expect(deps.repoOp).toHaveBeenCalledWith(
-      'worktreeAdd',
-      '/target/repo',
-      { path, branch, startPoint: tip },
-      'mach-b',
-    )
-    expect(result).toMatchObject({
-      ok: true,
-      worktreePath: path,
-    })
-    expect(await svc.reports.get(created.id)).toMatchObject({
-      worktreePath: path,
-      machineId: 'mach-b',
-      repoPath: '/target/repo',
-    })
+    await svc.gitWorkflow.addSession(created.id)
+    expect(deps.findRepoOnMachine).not.toHaveBeenCalled()
   })
 
   /**
@@ -2577,159 +2472,6 @@ describe('IssueService.start', () => {
         },
       },
     })
-  })
-
-  it('writes a fallback branch the daemon reports, once, with the resume comment', async () => {
-    const { svc } = await harness()
-    const writer = svc.reports.store.serverWriter
-    const created = await svc.crud.create(writer, {
-      repoPath: '/r',
-      title: 'Fallback resume',
-      parentBranch: 'dev',
-      startNow: false,
-      machineId: asMachineId('mach-a'),
-    })
-    const branch = 'issue/1-fallback-resume'
-    await svc.crud.update(writer, created.id, { branch })
-    const outcome = {
-      machineId: asMachineId('mach-a'),
-      repoPath: '/r',
-      path: '/r/.worktrees/resume-issue-1-fallback-resume',
-      branch: `resume/${branch}`,
-      requestedBranch: branch,
-    }
-    await svc.gitWorkflow.settleResumeWorktree(created.id, outcome)
-    // A settle run again (the controller's, after a lost one) changes nothing.
-    await svc.gitWorkflow.settleResumeWorktree(created.id, outcome)
-
-    expect(await svc.reports.get(created.id)).toMatchObject({
-      branch: `resume/${branch}`,
-      worktreePath: outcome.path,
-      parentBranch: 'dev',
-    })
-    const notes = (await svc.reports.comments(created.id)).filter(
-      (comment) => comment.author === 'system:resume',
-    )
-    expect(notes.map((note) => note.body)).toEqual([
-      `Branch '${branch}' was unavailable. The session will resume on 'resume/${branch}'.`,
-    ])
-  })
-
-  /**
-   * POD-1898. Resuming onto the machine the issue is ALREADY homed on, where that
-   * machine keeps the repo at its own path: the recorded worktree was compared by
-   * string, judged foreign, and recreated onto the directory that was right there
-   * ("fatal: ... already exists"). Sameness is identity, so the present worktree wins.
-   */
-  it('resume reuses the present worktree when the pin keeps the repo at another path', async () => {
-    const { svc, deps } = await harness()
-    deps.requireMachineForRepo = vi.fn()
-    deps.findRepoOnMachine = vi.fn(async (repoPath: string, machineId: string) =>
-      repoPath === '/home/mgw/src/podium' && machineId === 'mach-b'
-        ? '/home/mgw/src/other/podium'
-        : null,
-    )
-    const created = await svc.crud.create(svc.reports.store.serverWriter, {
-      repoPath: '/home/mgw/src/podium',
-      title: 'Homed here',
-      startNow: false,
-      machineId: asMachineId('mach-b'),
-    })
-    await svc.crud.update(svc.reports.store.serverWriter, created.id, {
-      branch: 'issue/1-homed-here',
-      worktreePath: '/home/mgw/src/other/podium/.worktrees/issue-1-homed-here',
-    })
-    deps.repoOp = vi.fn(async () => ({
-      ok: true,
-      output: '## issue/1-homed-here',
-    })) as typeof deps.repoOp
-
-    const result = await svc.gitWorkflow.ensureWorktree(created.id, asMachineId('mach-b'))
-
-    expect(result).toMatchObject({
-      ok: true,
-      output: 'worktree already present',
-      worktreePath: '/home/mgw/src/other/podium/.worktrees/issue-1-homed-here',
-    })
-    expect(deps.repoOp).not.toHaveBeenCalledWith(
-      'worktreeAddExisting',
-      expect.anything(),
-      expect.anything(),
-      expect.anything(),
-    )
-  })
-
-  it('recreate adopts a directory git refuses as already existing when it is our branch', async () => {
-    const { svc, deps, store } = await harness()
-    const created = await svc.crud.create(svc.reports.store.serverWriter, {
-      repoPath: '/r',
-      title: 'Present',
-      startNow: false,
-    })
-    await svc.crud.update(svc.reports.store.serverWriter, created.id, { branch: 'issue/1-present' })
-    deps.repoOp = vi.fn(async (op: string) =>
-      op === 'worktreeAddExisting'
-        ? { ok: false, output: "fatal: '/r/.worktrees/issue-1-present' already exists" }
-        : { ok: true, output: '## issue/1-present...origin/issue/1-present' },
-    ) as typeof deps.repoOp
-
-    const result = await svc.gitWorkflow.ensureWorktree(created.id)
-
-    expect(result).toMatchObject({ ok: true, worktreePath: '/r/.worktrees/issue-1-present' })
-    expect(result.output).toMatch(/already present/)
-    expect(await svc.reports.get(created.id)).toMatchObject({
-      worktreePath: '/r/.worktrees/issue-1-present',
-      machineId: store.hostMachine!.id,
-    })
-  })
-
-  it('recreate still fails when the existing path holds some OTHER branch', async () => {
-    const { svc, deps } = await harness()
-    const created = await svc.crud.create(svc.reports.store.serverWriter, {
-      repoPath: '/r',
-      title: 'Occupied',
-      startNow: false,
-    })
-    await svc.crud.update(svc.reports.store.serverWriter, created.id, {
-      branch: 'issue/1-occupied',
-    })
-    deps.repoOp = vi.fn(async (op: string) =>
-      op === 'worktreeAddExisting'
-        ? { ok: false, output: "fatal: '/r/.worktrees/issue-1-occupied' already exists" }
-        : { ok: true, output: '## some-other-branch' },
-    ) as typeof deps.repoOp
-
-    const result = await svc.gitWorkflow.ensureWorktree(created.id)
-
-    expect(result).toMatchObject({ ok: false, worktreePath: null })
-    expect(result.output).toMatch(/worktree recreate failed/)
-  })
-
-  it('an unpinned issue never consults the cross-machine resolver', async () => {
-    const { svc, deps } = await harness()
-    deps.findRepoOnMachine = vi.fn(async () => null)
-    const created = await svc.crud.create(svc.reports.store.serverWriter, {
-      repoPath: '/r',
-      title: 'Local',
-      startNow: false,
-    })
-    await svc.gitWorkflow.start(created.id)
-    await svc.gitWorkflow.addSession(created.id)
-    expect(deps.findRepoOnMachine).not.toHaveBeenCalled()
-  })
-
-  it('unpinned issues skip the machine pre-flight', async () => {
-    const { svc, deps } = await harness()
-    deps.requireMachineForRepo = vi.fn(() => {
-      throw new Error('should not be called')
-    })
-    const created = await svc.crud.create(svc.reports.store.serverWriter, {
-      repoPath: '/r',
-      title: 'Local',
-      startNow: false,
-    })
-    await svc.gitWorkflow.start(created.id)
-    expect(deps.requireMachineForRepo).not.toHaveBeenCalled()
   })
 
   it('starting a closed issue reopens it explicitly: closed markers clear + issue.reopened (#24)', async () => {
@@ -2801,20 +2543,6 @@ describe('IssueService.start', () => {
     )
   })
 
-  it('start fails clearly when the worktree op fails', async () => {
-    const { svc, deps } = await harness()
-    ;(deps.repoOp as ReturnType<typeof vi.fn>).mockResolvedValueOnce({
-      ok: false,
-      output: 'fatal: branch exists',
-    })
-    const created = await svc.crud.create(svc.reports.store.serverWriter, {
-      repoPath: '/r',
-      title: 'X',
-      startNow: false,
-    })
-    await expect(svc.gitWorkflow.start(created.id)).rejects.toThrow(/fatal: branch exists/)
-  })
-
   // Design §4.3: the assignee is the task's accountable human; an agent's
   // claim never touches it. Start still moves the task to in_progress.
   it('start moves the issue to in_progress and leaves the human assignee in place', async () => {
@@ -2859,6 +2587,8 @@ describe('IssueService.start', () => {
       ownerUserId: firstAdminMemberId(),
       spawnedBy: `issue:${a.id}`,
       machineId: store.hostMachine!.id,
+      workFolder: expect.anything(),
+      issueWorktree: expect.anything(),
     })
   })
 
@@ -2885,12 +2615,16 @@ describe('IssueService.start', () => {
 
     // DECISION: issue profiles now hold picks, so Settings equality no longer
     // identifies legacy inheritance. The machine's catalog rejects the old slug.
-    await store.settings.setModelCatalog({
-      machineId: store.hostMachine!.id,
-      version: MODEL_CATALOG_VERSION,
-      fetchedAt: 1_000_000,
-      byAgent: { codex: [{ value: 'gpt-5.6', label: 'GPT-5.6', efforts: [] }] },
-    })
+    await seedRows(
+      store,
+      async () =>
+        await store.settings.setModelCatalog({
+          machineId: store.hostMachine!.id,
+          version: MODEL_CATALOG_VERSION,
+          fetchedAt: 1_000_000,
+          byAgent: { codex: [{ value: 'gpt-5.6', label: 'GPT-5.6', efforts: [] }] },
+        }),
+    )
     await svc.gitWorkflow.start(issue.id)
     expect(deps.spawnSession).toHaveBeenLastCalledWith(
       expect.objectContaining({
@@ -2923,6 +2657,8 @@ describe('IssueService.start', () => {
       ownerUserId: firstAdminMemberId(),
       spawnedBy: `issue:${a.id}`,
       machineId: store.hostMachine!.id,
+      workFolder: expect.anything(),
+      issueWorktree: expect.anything(),
     })
   })
 
@@ -3055,16 +2791,20 @@ describe('IssueService.start', () => {
 
     it('refuses a nonsense effort with the valid set, before mutating any start state', async () => {
       const { svc, deps, store } = await harness()
-      await store.settings.setModelCatalog({
-        machineId: store.hostMachine!.id,
-        version: MODEL_CATALOG_VERSION,
-        fetchedAt: 1_000_000,
-        byAgent: {
-          'claude-code': [
-            { value: 'claude-opus-5', label: 'Opus 5', efforts: ['low', 'medium', 'high'] },
-          ],
-        },
-      })
+      await seedRows(
+        store,
+        async () =>
+          await store.settings.setModelCatalog({
+            machineId: store.hostMachine!.id,
+            version: MODEL_CATALOG_VERSION,
+            fetchedAt: 1_000_000,
+            byAgent: {
+              'claude-code': [
+                { value: 'claude-opus-5', label: 'Opus 5', efforts: ['low', 'medium', 'high'] },
+              ],
+            },
+          }),
+      )
       const a = await svc.crud.create(svc.reports.store.serverWriter, {
         repoPath: '/r',
         title: 'A',
@@ -3073,7 +2813,6 @@ describe('IssueService.start', () => {
       await expect(svc.gitWorkflow.start(a.id, undefined, { effort: 'banana' })).rejects.toThrow(
         /unknown effort "banana".*"low", "medium", "high"/s,
       )
-      expect(deps.repoOp).not.toHaveBeenCalled()
       expect(deps.spawnSession).not.toHaveBeenCalled()
       expect((await svc.reports.get(a.id))?.stage).toBe('backlog')
       // …and the rejected value is NOT left on the issue.
@@ -3082,12 +2821,16 @@ describe('IssueService.start', () => {
 
     it('refuses a nonsense model and leaves the stored profile untouched', async () => {
       const { svc, deps, store } = await harness()
-      await store.settings.setModelCatalog({
-        machineId: store.hostMachine!.id,
-        version: MODEL_CATALOG_VERSION,
-        fetchedAt: 1_000_000,
-        byAgent: { 'claude-code': [{ value: 'claude-opus-5', label: 'Opus 5' }] },
-      })
+      await seedRows(
+        store,
+        async () =>
+          await store.settings.setModelCatalog({
+            machineId: store.hostMachine!.id,
+            version: MODEL_CATALOG_VERSION,
+            fetchedAt: 1_000_000,
+            byAgent: { 'claude-code': [{ value: 'claude-opus-5', label: 'Opus 5' }] },
+          }),
+      )
       const a = await svc.crud.create(svc.reports.store.serverWriter, {
         repoPath: '/r',
         title: 'A',
@@ -3130,12 +2873,16 @@ describe('IssueService.start', () => {
 
     it('--force-unknown-model still lets an explicit unlisted model through', async () => {
       const { svc, deps, store } = await harness()
-      await store.settings.setModelCatalog({
-        machineId: store.hostMachine!.id,
-        version: MODEL_CATALOG_VERSION,
-        fetchedAt: 1_000_000,
-        byAgent: { 'claude-code': [{ value: 'claude-opus-5', label: 'Opus 5' }] },
-      })
+      await seedRows(
+        store,
+        async () =>
+          await store.settings.setModelCatalog({
+            machineId: store.hostMachine!.id,
+            version: MODEL_CATALOG_VERSION,
+            fetchedAt: 1_000_000,
+            byAgent: { 'claude-code': [{ value: 'claude-opus-5', label: 'Opus 5' }] },
+          }),
+      )
       const a = await svc.crud.create(svc.reports.store.serverWriter, {
         repoPath: '/r',
         title: 'A',
@@ -3179,6 +2926,8 @@ describe('IssueService.start', () => {
       ownerUserId: firstAdminMemberId(),
       spawnedBy: `issue:${a.id}`,
       machineId: store.hostMachine!.id,
+      workFolder: expect.anything(),
+      issueWorktree: expect.anything(),
     })
     await svc.gitWorkflow.addShell(a.id)
     expect(deps.spawnSession).toHaveBeenLastCalledWith(
@@ -3208,61 +2957,19 @@ describe('IssueService.start', () => {
   })
 })
 
-describe('IssueService.action', () => {
+describe('IssueService.finishLanding (the close after an issue.merge command, POD-8067)', () => {
   async function started() {
-    const { svc, deps } = await harness()
+    const { svc, deps, store } = await harness()
     const c = await svc.crud.create(svc.reports.store.serverWriter, {
       repoPath: '/r',
       title: 'X',
       startNow: false,
     })
     await svc.gitWorkflow.start(c.id)
+    await folderMade(store, c.id)
     return { svc, deps, id: c.id }
   }
 
-  it('rebase calls repoOp on the worktree with the parent branch', async () => {
-    const { svc, deps, id } = await started()
-    const r = await svc.gitWorkflow.action(id, 'rebase')
-    expect(r.ok).toBe(true)
-    expect(deps.repoOp).toHaveBeenCalledWith(
-      'rebase',
-      '/r/.worktrees/issue-1-x',
-      { parentBranch: 'main' },
-      TEST_MACHINE_ID,
-    )
-  })
-
-  it('pr captures the PR url from output', async () => {
-    const { svc, deps, id } = await started()
-    ;(deps.repoOp as ReturnType<typeof vi.fn>).mockResolvedValueOnce({
-      ok: true,
-      output: 'https://github.com/o/r/pull/42',
-    })
-    const r = await svc.gitWorkflow.action(id, 'pr')
-    expect(r.issue.prUrl).toBe('https://github.com/o/r/pull/42')
-  })
-
-  it('merge auto-rebases then ff-merges in the repo root', async () => {
-    const { svc, deps, id } = await started()
-    const calls: string[] = []
-    ;(deps.repoOp as ReturnType<typeof vi.fn>).mockImplementation(async (op: string) => {
-      calls.push(op)
-      return { ok: true, output: op === 'status' ? '## main...origin/main' : '' }
-    })
-    await svc.gitWorkflow.action(id, 'merge')
-    // revParseVerify reads the tip we are about to land, for the POD-1085 stamp.
-    expect(calls).toEqual(['rebase', 'status', 'revParseVerify', 'mergeFfOnly'])
-    expect(deps.repoOp).toHaveBeenCalledWith(
-      'mergeFfOnly',
-      '/r',
-      { branch: 'issue/1-x' },
-      TEST_MACHINE_ID,
-    )
-  })
-
-  // POD-1085, asserted through the wire rather than the row: what the sidebar
-  // reads is the contract, and the regression was that it went BACK to unmerged
-  // once the landing branch was rebased under an already-landed commit.
   const mergeProbeOutput = (op: string): string =>
     op === 'status'
       ? '## main...origin/main'
@@ -3278,30 +2985,18 @@ describe('IssueService.action', () => {
     const { svc, deps, id } = await started()
     // isMergedInto fails exactly as it does once main has been rebased under a
     // landed commit — the sha it is looking for no longer exists.
-    ;(deps.repoOp as ReturnType<typeof vi.fn>).mockImplementation(async (op: string) => ({
+    ;(deps.readRepo as ReturnType<typeof vi.fn>).mockImplementation(async (op: string) => ({
       ok: op !== 'isMergedInto',
       output: mergeProbeOutput(op),
     }))
-    await svc.gitWorkflow.action(id, 'merge')
+    await svc.gitWorkflow.finishLanding(id, 'abc123def')
     await svc.gitWorkflow.refreshGitState(id)
     expect((await svc.reports.get(id))?.gitState?.merged).toBe(true)
   })
 
-  it('POD-1085: a REFUSED merge stamps nothing and stays unmerged', async () => {
-    const { svc, deps, id } = await started()
-    ;(deps.repoOp as ReturnType<typeof vi.fn>).mockImplementation(async (op: string) => ({
-      ok: op !== 'mergeFfOnly' && op !== 'isMergedInto',
-      output: mergeProbeOutput(op),
-    }))
-    await svc.gitWorkflow.action(id, 'merge')
-    await svc.gitWorkflow.refreshGitState(id)
-    // The stamp must record a landing that HAPPENED, never one that was refused.
-    expect((await svc.reports.get(id))?.gitState?.merged).toBeUndefined()
-  })
-
   it('POD-2151: the landing stamp reaches the wire and settles a state the freed worktree cannot re-probe', async () => {
     const { svc, deps, id } = await started()
-    ;(deps.repoOp as ReturnType<typeof vi.fn>).mockImplementation(async (op: string) => ({
+    ;(deps.readRepo as ReturnType<typeof vi.fn>).mockImplementation(async (op: string) => ({
       ok: true,
       output: mergeProbeOutput(op),
     }))
@@ -3313,7 +3008,7 @@ describe('IssueService.action', () => {
       ahead: 1,
       dirtyFiles: 0,
     })
-    await svc.gitWorkflow.action(id, 'merge')
+    await svc.gitWorkflow.finishLanding(id, 'abc123def')
     // Closing frees the worktree before the post-merge probe runs.
     const row = await svc.reports.store.deps.store.issues.getIssue(id)
     if (!row) throw new Error('row missing')
@@ -3333,38 +3028,9 @@ describe('IssueService.action', () => {
     expect(wire?.gitState).toMatchObject({ merged: true, ahead: 0 })
   })
 
-  it.each([
-    ['a seq', (row: { seq: number }) => String(row.seq)],
-    ['a display', (row: { displayRef: string }) => row.displayRef],
-  ])('settles the merge axis when the merge action is called with %s ref', async (_, refOf) => {
+  it('POD-2151: the landing settles the merge axis before close publishes', async () => {
     const { svc, deps, id } = await started()
-    ;(deps.repoOp as ReturnType<typeof vi.fn>).mockImplementation(async (op: string) => ({
-      ok: true,
-      output: mergeProbeOutput(op),
-    }))
-    await svc.reports.store.setGitState(id, {
-      updatedAt: '2026-08-16T00:00:00Z',
-      branch: 'issue/1-x',
-      shared: false,
-      ahead: 1,
-      dirtyFiles: 2,
-    })
-    // The CLI passes what the operator typed (`--id 2254`), not the issue id.
-    const ref = refOf((await svc.reports.get(id))!)
-    expect(ref).not.toBe(id)
-    await svc.gitWorkflow.action(ref, 'merge')
-    expect((await svc.reports.store.gitState(ref)) !== undefined).toBe(false)
-    // The landed state carries no pre-merge dirt the freed worktree cannot correct.
-    expect((await svc.reports.get(id))?.gitState).toMatchObject({
-      merged: true,
-      ahead: 0,
-      dirtyFiles: 0,
-    })
-  })
-
-  it('POD-2151: the merge action settles the merge axis before close publishes', async () => {
-    const { svc, deps, id } = await started()
-    ;(deps.repoOp as ReturnType<typeof vi.fn>).mockImplementation(async (op: string) => ({
+    ;(deps.readRepo as ReturnType<typeof vi.fn>).mockImplementation(async (op: string) => ({
       ok: true,
       output: mergeProbeOutput(op),
     }))
@@ -3383,7 +3049,7 @@ describe('IssueService.action', () => {
       seen.push(await svc.reports.store.gitState(id))
       return await close(...args)
     })
-    await svc.gitWorkflow.action(id, 'merge')
+    await svc.gitWorkflow.finishLanding(id, 'abc123def')
     expect(seen).toHaveLength(1)
     expect(seen[0]).toMatchObject({ branch: 'issue/1-x', shared: false, merged: true, ahead: 0 })
   })
@@ -3399,7 +3065,7 @@ describe('IssueService.action', () => {
       probing = resolve
     })
     let gated = true
-    ;(deps.repoOp as ReturnType<typeof vi.fn>).mockImplementation(async (op: string) => {
+    ;(deps.readRepo as ReturnType<typeof vi.fn>).mockImplementation(async (op: string) => {
       if (op === 'statusProbe' && gated) {
         gated = false
         probing()
@@ -3413,7 +3079,7 @@ describe('IssueService.action', () => {
     })
     const refresh = svc.gitWorkflow.refreshGitState(id)
     await probeStarted
-    await svc.gitWorkflow.action(id, 'merge')
+    await svc.gitWorkflow.finishLanding(id, 'abc123def')
     // Closing freed the worktree; the merge's own refresh coalesces into this one.
     const row = await svc.reports.store.deps.store.issues.getIssue(id)
     if (!row) throw new Error('row missing')
@@ -3436,13 +3102,13 @@ describe('IssueService.action', () => {
   it('POD-2151: a landed, freed issue never probes a session fallback cwd', async () => {
     const { svc, deps, id } = await started()
     const calls: { op: string; cwd: string }[] = []
-    ;(deps.repoOp as ReturnType<typeof vi.fn>).mockImplementation(
+    ;(deps.readRepo as ReturnType<typeof vi.fn>).mockImplementation(
       async (op: string, cwd: string) => {
         calls.push({ op, cwd })
         return { ok: true, output: mergeProbeOutput(op) }
       },
     )
-    await svc.gitWorkflow.action(id, 'merge')
+    await svc.gitWorkflow.finishLanding(id, 'abc123def')
     const row = await svc.reports.store.deps.store.issues.getIssue(id)
     if (!row) throw new Error('row missing')
     const freed = row.worktreePath as string
@@ -3469,113 +3135,15 @@ describe('IssueService.action', () => {
     expect(calls.filter((c) => c.cwd === freed)).toEqual([])
   })
 
-  it('merge auto-closes the issue on success', async () => {
-    const { svc, deps, id } = await started()
-    ;(deps.repoOp as ReturnType<typeof vi.fn>).mockImplementation(async (op: string) => ({
-      ok: true,
-      output: op === 'status' ? '## main...origin/main' : '',
-    }))
-    const res = await svc.gitWorkflow.action(id, 'merge')
-    expect(res.ok).toBe(true)
-    expect(res.issue.stage).toBe('done')
-    expect(res.issue.closedReason).toBe('done')
-  })
-
-  it('merge does NOT close the issue when the merge fails', async () => {
-    const { svc, deps, id } = await started()
-    ;(deps.repoOp as ReturnType<typeof vi.fn>).mockImplementation(async (op: string) => ({
-      ok: op !== 'mergeFfOnly', // rebase/status ok, mergeFfOnly fails
-      output: op === 'status' ? '## main...origin/main' : 'merge conflict',
-    }))
-    const res = await svc.gitWorkflow.action(id, 'merge')
-    expect(res.ok).toBe(false)
-    expect(res.issue.stage).not.toBe('done')
-  })
-
-  it('merge short-circuits when the rebase fails and never ff-merges', async () => {
-    const { svc, deps, id } = await started()
-    const calls: string[] = []
-    ;(deps.repoOp as ReturnType<typeof vi.fn>).mockImplementation(async (op: string) => {
-      calls.push(op)
-      if (op === 'rebase') return { ok: false, output: 'CONFLICT' }
-      return { ok: true, output: '' }
-    })
-    const r = await svc.gitWorkflow.action(id, 'merge')
-    expect(r.ok).toBe(false)
-    expect(r.output).toBe('CONFLICT')
-    expect(calls).toEqual(['rebase'])
-    expect(calls).not.toContain('mergeFfOnly')
-  })
-
-  it('merge refuses (no ff-merge) when the repo root is not on the parent branch', async () => {
-    const { svc, deps, id } = await started()
-    const calls: string[] = []
-    ;(deps.repoOp as ReturnType<typeof vi.fn>).mockImplementation(async (op: string) => {
-      calls.push(op)
-      return { ok: true, output: op === 'status' ? '## some-other-branch' : '' }
-    })
-    const r = await svc.gitWorkflow.action(id, 'merge')
-    expect(r.ok).toBe(false)
-    expect(r.output).toContain("is on 'some-other-branch'")
-    expect(r.output).toContain("not the parent branch 'main'")
-    expect(calls).toEqual(['rebase', 'status'])
-    expect(calls).not.toContain('mergeFfOnly')
-  })
-
-  it('merge refuses (no ff-merge) when the repo root is detached', async () => {
-    const { svc, deps, id } = await started()
-    const calls: string[] = []
-    ;(deps.repoOp as ReturnType<typeof vi.fn>).mockImplementation(async (op: string) => {
-      calls.push(op)
-      return { ok: true, output: op === 'status' ? '## HEAD (no branch)' : '' }
-    })
-    const r = await svc.gitWorkflow.action(id, 'merge')
-    expect(r.ok).toBe(false)
-    expect(r.output).toContain("is on 'null'")
-    expect(calls).not.toContain('mergeFfOnly')
-  })
-})
-
-describe('IssueService.parseCurrentBranch', () => {
-  // parseCurrentBranch is private; exercise it through the merge guard, which only
-  // proceeds to mergeFfOnly when the parsed branch === parentBranch ('main').
-  async function startedSvc() {
-    const { svc, deps } = await harness()
-    const c = await svc.crud.create(svc.reports.store.serverWriter, {
-      repoPath: '/r',
-      title: 'X',
-      startNow: false,
-    })
-    await svc.gitWorkflow.start(c.id)
-    return { svc, deps, id: c.id }
-  }
-  async function mergedBranch(
-    statusOutput: string,
-  ): Promise<{ ok: boolean; output: string; calls: string[] }> {
-    const { svc, deps, id } = await startedSvc()
-    const calls: string[] = []
-    ;(deps.repoOp as ReturnType<typeof vi.fn>).mockImplementation(async (op: string) => {
-      calls.push(op)
-      return { ok: true, output: op === 'status' ? statusOutput : '' }
-    })
-    const r = await svc.gitWorkflow.action(id, 'merge')
-    return { ok: r.ok, output: r.output, calls }
-  }
-
-  it('parses a plain branch (## main) and allows the ff-merge', async () => {
-    const { calls } = await mergedBranch('## main')
-    expect(calls).toContain('mergeFfOnly')
-  })
-
-  it('parses a branch with an upstream (## main...origin/main) and allows the ff-merge', async () => {
-    const { calls } = await mergedBranch('## main...origin/main')
-    expect(calls).toContain('mergeFfOnly')
-  })
-
-  it('treats detached HEAD (## HEAD (no branch)) as null and refuses the ff-merge', async () => {
-    const { ok, calls } = await mergedBranch('## HEAD (no branch)')
-    expect(ok).toBe(false)
-    expect(calls).not.toContain('mergeFfOnly')
+  it('finishLanding closes the issue, once', async () => {
+    const { svc, id } = await started()
+    const closed = await svc.gitWorkflow.finishLanding(id, 'abc123def')
+    expect(closed.stage).toBe('done')
+    expect(closed.closedReason).toBe('done')
+    expect(closed.landedSha).toBe('abc123def')
+    const close = vi.spyOn(svc.crud, 'close')
+    await svc.gitWorkflow.finishLanding(id, 'abc123def')
+    expect(close).not.toHaveBeenCalled()
   })
 })
 
@@ -3682,15 +3250,21 @@ describe('IssueService derived status (P1)', () => {
 })
 
 describe('IssueService assistant', () => {
+  /** The machine process's model call, passed to each assistant run (POD-8167). */
+  let modelCall: ModelCall | undefined
+  // A test that sets no model call runs the server's own `complete`, as one with no deps did.
+  beforeEach(() => {
+    modelCall = undefined
+  })
   async function harnessWithLlm(json: string) {
     const { deps } = await harness([])
-    deps.complete = async () => ({
+    modelCall = async () => ({
       text: json,
       toolCalls: [],
       servedBy: 'cred_fake' as never,
       label: 'fake',
     })
-    deps.repoOp = vi.fn(async (op: string) => ({
+    deps.readRepo = vi.fn(async (op: string) => ({
       ok: true,
       output: op === 'status' ? '## issue/1-x' : 'abc plan',
     })) as never
@@ -3753,13 +3327,13 @@ describe('IssueService assistant', () => {
       .mockResolvedValue(owner)
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
     try {
-      await svc.gitWorkflow.onSessionActivity(session.sessionId)
+      await svc.gitWorkflow.onSessionActivity(session.sessionId, modelCall)
 
       expect(candidates).toHaveBeenCalledExactlyOnceWith([session.cwd])
       await vi.advanceTimersByTimeAsync(119_999)
       expect(refresh).not.toHaveBeenCalled()
       await vi.advanceTimersByTimeAsync(1)
-      expect(refresh).toHaveBeenCalledExactlyOnceWith(owner.id)
+      expect(refresh).toHaveBeenCalledExactlyOnceWith(owner.id, modelCall)
     } finally {
       vi.clearAllTimers()
       vi.useRealTimers()
@@ -3782,14 +3356,14 @@ describe('IssueService assistant', () => {
       branch: 'issue/1-x',
       stage: 'planning',
     })
-    await svc.gitWorkflow.refreshAssistant(c.id)
+    await svc.gitWorkflow.refreshAssistant(c.id, modelCall)
     // Activity notes are the panel state record now, not part of the slim record.
     const issues = svc.reports.store.deps.store.issues
     expect((await issues.panel.state(c.id))?.text).toBe('making progress')
     expect((await issues.getIssue(c.id))?.suggestedStage).toBe('in_progress')
   })
 
-  it('freezes one machine choice for an unpinned assistant refresh', async () => {
+  it('reads an unpinned assistant refresh on the machine its saved placement names', async () => {
     const { svc, deps } = await harnessWithLlm('{"activityNotes":"digest","blockedBy":[]}')
     const c = await svc.crud.create(svc.reports.store.serverWriter, {
       repoPath: '/r',
@@ -3798,19 +3372,17 @@ describe('IssueService assistant', () => {
     })
     await svc.crud.update(svc.reports.store.serverWriter, c.id, { worktreePath: '/r/wt' })
     await svc.crud.update(svc.reports.store.serverWriter, c.id, { machineId: null })
-    const selected = asMachineId('assistant-checkout')
-    deps.resolveMachine = vi
-      .fn()
-      .mockResolvedValueOnce(selected)
-      .mockResolvedValue(asMachineId('other-checkout'))
-    vi.mocked(deps.repoOp).mockClear()
+    // The choice comes from the repository rows (`resolveGitMachine`), not from this process's
+    // daemon links: the links resolver would answer another machine and is never asked.
+    deps.resolveMachine = vi.fn(async () => asMachineId('linked-elsewhere'))
+    vi.mocked(deps.readRepo).mockClear()
 
-    await svc.gitWorkflow.refreshAssistant(c.id)
+    await svc.gitWorkflow.refreshAssistant(c.id, modelCall)
 
-    expect(deps.resolveMachine).toHaveBeenCalledExactlyOnceWith(undefined, '/r/wt')
-    expect(vi.mocked(deps.repoOp).mock.calls).toEqual([
-      ['status', '/r/wt', undefined, selected],
-      ['log', '/r/wt', undefined, selected],
+    expect(deps.resolveMachine).not.toHaveBeenCalled()
+    expect(vi.mocked(deps.readRepo).mock.calls).toEqual([
+      ['status', '/r/wt', undefined, TEST_MACHINE_ID],
+      ['log', '/r/wt', undefined, TEST_MACHINE_ID],
     ])
   })
 
@@ -3821,16 +3393,18 @@ describe('IssueService assistant', () => {
       title: 'Legacy',
       startNow: false,
     })
-    await svc.crud.update(svc.reports.store.serverWriter, c.id, { worktreePath: '/r/wt' })
+    // A worktree under no saved repository or checkout: no row names its machine.
+    await svc.crud.update(svc.reports.store.serverWriter, c.id, {
+      worktreePath: '/unregistered/wt',
+    })
     await svc.crud.update(svc.reports.store.serverWriter, c.id, { machineId: null })
-    deps.resolveMachine = vi.fn(async () => undefined)
-    vi.mocked(deps.repoOp).mockClear()
-    const complete = vi.spyOn(deps, 'complete')
+    deps.resolveMachine = vi.fn(async () => asMachineId('linked-elsewhere'))
+    vi.mocked(deps.readRepo).mockClear()
+    const complete = vi.fn<ModelCall>(async (input) => await modelCall!(input))
 
-    const result = await svc.gitWorkflow.refreshAssistant(c.id)
+    const result = await svc.gitWorkflow.refreshAssistant(c.id, complete)
 
     expect(result.id).toBe(c.id)
-    expect(deps.repoOp).not.toHaveBeenCalled()
     expect(complete).not.toHaveBeenCalled()
     expect(await deps.store.issues.panel.state(c.id)).toBeUndefined()
   })
@@ -3842,10 +3416,10 @@ describe('IssueService assistant', () => {
     const refusal =
       "codex 400: The 'gpt-5.5' model is not supported when using Codex with a ChatGPT account."
     const { deps } = await harness([])
-    deps.complete = async () => {
+    modelCall = async () => {
       throw new Error(refusal)
     }
-    deps.repoOp = vi.fn(async (op: string) => ({
+    deps.readRepo = vi.fn(async (op: string) => ({
       ok: true,
       output: op === 'status' ? '## issue/1-x' : 'abc plan',
     })) as never
@@ -3875,7 +3449,7 @@ describe('IssueService assistant', () => {
     try {
       // Still non-throwing for callers; the issue keeps its prior (empty) state
       // and the error is NOT written as an issue field.
-      const wire = await svc.gitWorkflow.refreshAssistant(c.id)
+      const wire = await svc.gitWorkflow.refreshAssistant(c.id, modelCall)
       expect(wire.activityNotes).toBeUndefined()
       expect(wire.suggestedStage).toBeUndefined()
       // One warn line carrying the backend's error text.
@@ -3895,7 +3469,7 @@ describe('IssueService assistant', () => {
     // which reads as the imported OpenRouter key: there is none, so the call is
     // "not configured" and the digest says so instead of swallowing it.
     const { deps } = await harness([])
-    deps.repoOp = vi.fn(async (op: string) => ({
+    deps.readRepo = vi.fn(async (op: string) => ({
       ok: true,
       output: op === 'status' ? '## issue/1-x' : 'abc plan',
     })) as never
@@ -3923,7 +3497,7 @@ describe('IssueService assistant', () => {
       'no credential is chosen for the background role — pick one in Settings → Credentials'
     const logs = captureLogs()
     try {
-      const wire = await svc.gitWorkflow.refreshAssistant(c.id)
+      const wire = await svc.gitWorkflow.refreshAssistant(c.id, modelCall)
       expect(wire.activityNotes).toBeUndefined()
       const warns = logs.at('warn')
       expect(warns.map((r) => r.msg)).toContain('background LLM call failed')
@@ -3958,8 +3532,8 @@ describe('IssueService assistant', () => {
         }),
       )
     }) as typeof fetch
-    deps.complete = async (input) => await complete({ store, fetch: fakeFetch }, input)
-    deps.repoOp = vi.fn(async () => ({ ok: true, output: '' })) as never
+    modelCall = async (input) => await complete({ store, fetch: fakeFetch }, input)
+    deps.readRepo = vi.fn(async () => ({ ok: true, output: '' })) as never
     deps.getSettings = async () =>
       normalizeSettings({
         gitWorkflow: {
@@ -4010,12 +3584,12 @@ describe('IssueService assistant', () => {
     // so the digest's outcome is read there (as the test above does).
     const notes = async () => (await store.issues.panel.state(c.id))?.text
     await upgradeWith(other, 'sk-FAKE-other-member-key')
-    await svc.gitWorkflow.refreshAssistant(c.id)
+    await svc.gitWorkflow.refreshAssistant(c.id, modelCall)
     expect(await notes()).toBeUndefined()
     expect(received).toEqual([])
 
     await upgradeWith(await firstAdminMemberId(store), 'sk-FAKE-admin-managed-key')
-    await svc.gitWorkflow.refreshAssistant(c.id)
+    await svc.gitWorkflow.refreshAssistant(c.id, modelCall)
     expect(await notes()).toBe('imported key answered')
     expect(received).toEqual(['Bearer sk-FAKE-admin-managed-key'])
   })
@@ -4034,7 +3608,7 @@ describe('IssueService assistant', () => {
       branch: 'issue/1-x',
       stage: 'planning',
     })
-    await svc.gitWorkflow.refreshAssistant(c.id)
+    await svc.gitWorkflow.refreshAssistant(c.id, modelCall)
     const moved = await svc.crud.applySuggestion(svc.reports.store.serverWriter, c.id)
     expect(moved.stage).toBe('in_progress')
     expect(moved.suggestedStage).toBeUndefined()
@@ -4082,7 +3656,7 @@ describe('IssueService assistant', () => {
     // A REAL dependency edge on the same issue — the thing this field is not.
     await svc.hierarchy.addDep(svc.reports.store.serverWriter, c.id, blocker.id, 'blocked-by')
 
-    const wire = await svc.gitWorkflow.refreshAssistant(c.id)
+    const wire = await svc.gitWorkflow.refreshAssistant(c.id, modelCall)
 
     // The note survives as written: a slash-bearing branch name and a bare
     // English phrase, in order, neither of which is an issue id.
@@ -4116,7 +3690,7 @@ describe('IssueService assistant', () => {
       branch: 'issue/1-x',
       stage: 'planning',
     })
-    await svc.gitWorkflow.refreshAssistant(c.id)
+    await svc.gitWorkflow.refreshAssistant(c.id, modelCall)
     const d = await svc.crud.dismissSuggestion(svc.reports.store.serverWriter, c.id)
     expect(d.stage).toBe('planning')
     expect(d.suggestedStage).toBeUndefined()
@@ -5195,7 +4769,7 @@ describe('IssueService orphans (P2b)', () => {
       title: 'Other',
       startNow: false,
     }) // seq 2, not referenced
-    ;(deps.repoOp as ReturnType<typeof vi.fn>).mockResolvedValueOnce({
+    ;(deps.readRepo as ReturnType<typeof vi.fn>).mockResolvedValueOnce({
       ok: true,
       output: 'abc123 feat: implement login (#1)\ndef456 chore: tidy',
     })
@@ -5204,28 +4778,27 @@ describe('IssueService orphans (P2b)', () => {
     expect(orphans[0]!.id).toBe(a.id)
   })
 
-  it('resolves and reads an unpinned checkout only once per report', async () => {
+  it('reads an unpinned checkout only once per report, leaving its machine to the git reader', async () => {
     const { svc, deps } = await harness()
     for (const title of ['First', 'Second']) {
-      await svc.crud.create(svc.reports.store.serverWriter, {
+      const issue = await svc.crud.create(svc.reports.store.serverWriter, {
         repoPath: '/r',
         title,
         startNow: false,
       })
+      await svc.crud.update(svc.reports.store.serverWriter, issue.id, { machineId: null })
     }
-    const selected = asMachineId('history-checkout')
-    deps.resolveMachine = vi
-      .fn()
-      .mockResolvedValueOnce(selected)
-      .mockResolvedValue(asMachineId('other-checkout'))
+    // The git reader resolves an unpinned checkout from saved placement; the report neither
+    // asks this process's links resolver nor reads the same checkout twice.
+    deps.resolveMachine = vi.fn(async () => asMachineId('linked-elsewhere'))
     const log = vi
-      .fn<IssueDeps['repoOp']>()
+      .fn<IssueDeps['readRepo']>()
       .mockResolvedValue({ ok: true, output: 'abc issue/1-first issue/2-second' })
-    deps.repoOp = log
+    deps.readRepo = log
 
     expect((await svc.reports.orphans('/r')).map((issue) => issue.seq)).toEqual([1, 2])
-    expect(deps.resolveMachine).toHaveBeenCalledExactlyOnceWith(undefined, '/r')
-    expect(log).toHaveBeenCalledExactlyOnceWith('log', '/r', undefined, selected)
+    expect(deps.resolveMachine).not.toHaveBeenCalled()
+    expect(log).toHaveBeenCalledExactlyOnceWith('log', '/r', undefined, undefined)
   })
 
   it('returns [] when repoOp(log) fails', async () => {
@@ -5235,7 +4808,7 @@ describe('IssueService orphans (P2b)', () => {
       title: 'X',
       startNow: false,
     })
-    ;(deps.repoOp as ReturnType<typeof vi.fn>).mockResolvedValueOnce({ ok: false, output: '' })
+    ;(deps.readRepo as ReturnType<typeof vi.fn>).mockResolvedValueOnce({ ok: false, output: '' })
     expect(await svc.reports.orphans('/r')).toEqual([])
   })
 })
@@ -5731,1235 +5304,7 @@ describe('IssueService.resolveRef (display seq → internal id)', () => {
   })
 })
 
-describe('IssueService worktree reconciliation and root safety (POD-2662)', () => {
-  const WT = '/r/.worktrees/issue-1-x'
-  const BR = 'issue/1-x'
-
-  const prepared = async (h: Awaited<ReturnType<typeof harness>>) => {
-    const issue = await h.svc.crud.create(h.svc.reports.store.serverWriter, {
-      repoPath: '/r',
-      title: 'X',
-      startNow: false,
-    })
-    await h.svc.crud.update(h.svc.reports.store.serverWriter, issue.id, {
-      worktreePath: WT,
-      branch: null,
-    })
-    return issue
-  }
-
-  it('clears an absent worktree path even when no branch was recorded', async () => {
-    const h = await harness()
-    const issue = await prepared(h)
-    h.deps.repoOp = vi.fn(async (op) =>
-      op === 'status'
-        ? { ok: false, output: `fatal: cannot change to '${WT}': No such file or directory` }
-        : { ok: true, output: '' },
-    )
-
-    const result = await h.svc.gitWorkflow.freeWorktreeKeepBranch(issue.id, AS_OPERATOR)
-
-    expect(result).toMatchObject({ ok: true, worktreeFreed: true })
-    expect(await h.svc.reports.get(issue.id)).toMatchObject({ worktreePath: null, branch: null })
-    expect(h.onWorktreesChanged).toHaveBeenCalledWith(
-      '/r',
-      (await h.svc.reports.get(issue.id))?.machineId,
-    )
-    expect(h.deps.repoOp).toHaveBeenCalledTimes(1)
-  })
-
-  it('heals a missing branch from git before freeing the existing worktree', async () => {
-    const h = await harness()
-    const issue = await prepared(h)
-    const calls: string[] = []
-    h.deps.repoOp = vi.fn(async (op) => {
-      calls.push(op)
-      if (op === 'status') return { ok: true, output: '## issue/1-x\n' }
-      if (op === 'worktreeList') {
-        return {
-          ok: true,
-          output: gitWorktreeList([
-            { path: '/r', branch: 'main' },
-            { path: WT, branch: BR },
-          ]),
-        }
-      }
-      return { ok: true, output: '' }
-    })
-
-    const result = await h.svc.gitWorkflow.freeWorktreeKeepBranch(issue.id, AS_OPERATOR)
-
-    expect(result).toMatchObject({ ok: true, worktreeFreed: true })
-    expect(calls).toEqual(['status', 'worktreeList', 'worktreeRemove'])
-    expect(await h.svc.reports.get(issue.id)).toMatchObject({ worktreePath: null, branch: BR })
-  })
-
-  it("routes branch discovery and removal to the row's remote machine", async () => {
-    const h = await harness()
-    const issue = await prepared(h)
-    const remote = asMachineId('flatblock')
-    await h.svc.crud.update(h.svc.reports.store.serverWriter, issue.id, { machineId: remote })
-    const calls: Array<{ op: string; machineId: string | undefined }> = []
-    h.deps.repoOp = vi.fn(async (op, _cwd, _args, machineId) => {
-      calls.push({ op, machineId })
-      if (op === 'status') return { ok: true, output: '## issue/1-x\n' }
-      if (op === 'worktreeList') {
-        return {
-          ok: true,
-          output: gitWorktreeList([
-            { path: '/r', branch: 'main' },
-            { path: WT, branch: BR },
-          ]),
-        }
-      }
-      return { ok: true, output: '' }
-    })
-
-    const result = await h.svc.gitWorkflow.freeWorktreeKeepBranch(issue.id, AS_OPERATOR)
-
-    expect(result.ok).toBe(true)
-    expect(calls).toEqual(
-      ['status', 'worktreeList', 'worktreeRemove'].map((op) => ({ op, machineId: remote })),
-    )
-  })
-
-  it('refuses a detached HEAD whose commits are reachable from no other ref', async () => {
-    const h = await harness()
-    const issue = await prepared(h)
-    const calls: string[] = []
-    h.deps.repoOp = vi.fn(async (op) => {
-      calls.push(op)
-      if (op === 'status') return { ok: true, output: '## HEAD (no branch)\n' }
-      if (op === 'worktreeList') {
-        return {
-          ok: true,
-          output: gitWorktreeList([
-            { path: '/r', branch: 'main' },
-            { path: WT, head: 'abc123', detached: true },
-          ]),
-        }
-      }
-      if (op === 'revListUnreachableCount') return { ok: true, output: '2\n' }
-      return { ok: true, output: '' }
-    })
-
-    const result = await h.svc.gitWorkflow.freeWorktreeKeepBranch(issue.id, AS_OPERATOR)
-
-    expect(result.ok).toBe(false)
-    expect(result.output).toMatch(/detached HEAD carries 2 commits reachable from no other ref/)
-    expect(calls).toEqual(['status', 'worktreeList', 'revListUnreachableCount'])
-    expect(calls).not.toContain('worktreeRemove')
-    expect((await h.svc.reports.get(issue.id))?.worktreePath).toBe(WT)
-  })
-
-  it('rejects repository roots at the write seam and before any removal probe', async () => {
-    const h = await harness()
-    await seedRows(h.store, async () => await h.store.repos.addRepo('/r', h.store.hostMachine!.id))
-    const issue = await prepared(h)
-    await expect(
-      h.svc.crud.update(h.svc.reports.store.serverWriter, issue.id, { worktreePath: '/r' }),
-    ).rejects.toThrow(/repository root/)
-
-    // A historical row the write seam would now refuse, planted in the store.
-    const row = (await h.store.issues.getIssue(issue.id))!
-    row.worktreePath = '/r'
-    row.branch = null
-    await seedRows(h.store, async () => await h.store.issues.upsertIssue(fixtureWriteScope(), row))
-    h.deps.repoOp = vi.fn(async (op) => {
-      if (op === 'worktreeList') {
-        return {
-          ok: true,
-          output: gitWorktreeList([
-            { path: '/other-primary', branch: 'main' },
-            { path: '/r', branch: 'issue/bogus' },
-          ]),
-        }
-      }
-      return { ok: true, output: '' }
-    })
-
-    const result = await h.svc.gitWorkflow.freeWorktreeKeepBranch(issue.id, AS_OPERATOR)
-
-    expect(result.output).toMatch(/registered repository root/)
-    expect(h.deps.repoOp).not.toHaveBeenCalled()
-  })
-
-  it("uses git's primary working tree guard even without a repos-table match", async () => {
-    const h = await harness()
-    const issue = await prepared(h)
-    // The harness reports /r so the issue can be created (2b803efb5); this case is
-    // about a free with NO repos-table match, so the report is withdrawn first.
-    await seedRows(
-      h.store,
-      async () => await h.store.repos.removeRepo('/r', h.store.hostMachine!.id),
-    )
-    // A historical row the write seam would now refuse, planted in the store.
-    const row = (await h.store.issues.getIssue(issue.id))!
-    row.worktreePath = '/r'
-    row.branch = null
-    await seedRows(h.store, async () => await h.store.issues.upsertIssue(fixtureWriteScope(), row))
-    const calls: string[] = []
-    h.deps.repoOp = vi.fn(async (op) => {
-      calls.push(op)
-      if (op === 'status') return { ok: true, output: '## main\n' }
-      if (op === 'worktreeList') {
-        return { ok: true, output: gitWorktreeList([{ path: '/r', branch: 'main' }]) }
-      }
-      return { ok: true, output: '' }
-    })
-
-    const result = await h.svc.gitWorkflow.freeWorktreeKeepBranch(issue.id, AS_OPERATOR)
-
-    expect(result.output).toMatch(/git's primary working tree/)
-    expect(calls).toEqual(['status', 'worktreeList'])
-    expect(calls).not.toContain('worktreeRemove')
-  })
-})
-
-describe('IssueService.cleanup (issue #71)', () => {
-  const WT = '/r/.worktrees/issue-1-x'
-  const BR = 'issue/1-x'
-  const CLEAN_STATUS = '## issue/1-x'
-
-  /** Create a started issue (worktree+branch recorded) and optionally close it. */
-  async function prepared(
-    h: Awaited<ReturnType<typeof harness>>,
-    opts: { closed?: boolean } = { closed: true },
-  ) {
-    const w = await h.svc.crud.create(h.svc.reports.store.serverWriter, {
-      repoPath: '/r',
-      title: 'X',
-      parentBranch: 'main',
-      startNow: false,
-    })
-    await h.svc.crud.update(h.svc.reports.store.serverWriter, w.id, {
-      worktreePath: WT,
-      branch: BR,
-    })
-    if (opts.closed !== false) await h.svc.crud.close(h.svc.reports.store.serverWriter, w.id)
-    return w
-  }
-
-  /** Script repoOp per (op) name; records every call for exact-args assertions. */
-  function scriptRepoOp(
-    deps: IssueDeps,
-    impl: Record<string, { ok: boolean; output: string }>,
-  ): Array<{ op: string; cwd: string; args?: Record<string, string> }> {
-    const calls: Array<{ op: string; cwd: string; args?: Record<string, string> }> = []
-    deps.repoOp = vi.fn(async (op, cwd, args) => {
-      calls.push({ op, cwd, ...(args ? { args } : {}) })
-      return (
-        impl[op] ??
-        (op === 'worktreeList'
-          ? {
-              ok: true,
-              output: gitWorktreeList([
-                { path: '/r', branch: 'main' },
-                { path: WT, branch: BR },
-              ]),
-            }
-          : { ok: true, output: '' })
-      )
-    })
-    return calls
-  }
-
-  it('refuses an OPEN issue with no side effects (no repoOp at all)', async () => {
-    const h = await harness()
-    const w = await prepared(h, { closed: false })
-    const calls = scriptRepoOp(h.deps, {})
-    const r = await h.svc.gitWorkflow.cleanup(w.id, AS_OPERATOR)
-    expect(r.ok).toBe(false)
-    expect(r.output).toMatch(/still open/)
-    expect(calls).toEqual([])
-    expect((await h.store.issues.getIssue(w.id))?.worktreePath).toBe(WT)
-    expect((await h.store.issues.getIssue(w.id))?.branch).toBe(BR)
-  })
-
-  it('refuses when no worktree/branch is recorded', async () => {
-    const h = await harness()
-    const w = await h.svc.crud.create(h.svc.reports.store.serverWriter, {
-      repoPath: '/r',
-      title: 'X',
-      startNow: false,
-    })
-    await h.svc.crud.close(h.svc.reports.store.serverWriter, w.id)
-    const calls = scriptRepoOp(h.deps, {})
-    const r = await h.svc.gitWorkflow.cleanup(w.id, AS_OPERATOR)
-    expect(r.ok).toBe(false)
-    expect(r.output).toMatch(/nothing to clean up/)
-    expect(calls).toEqual([])
-  })
-
-  it('missing worktree on disk: clears the columns, comments, reports already gone', async () => {
-    const h = await harness()
-    const w = await prepared(h)
-    const calls = scriptRepoOp(h.deps, {
-      status: { ok: false, output: `fatal: cannot change to '${WT}': No such file or directory` },
-    })
-    const r = await h.svc.gitWorkflow.cleanup(w.id, AS_OPERATOR)
-    expect(r.ok).toBe(true)
-    expect(r.output).toMatch(/already gone/)
-    expect(calls.map((c) => c.op)).toEqual(['status']) // nothing destructive ran
-    expect((await h.store.issues.getIssue(w.id))?.worktreePath).toBeNull()
-    expect((await h.store.issues.getIssue(w.id))?.branch).toBeNull()
-    const comments = await h.store.issues.listIssueComments(w.id)
-    expect(comments.some((c) => c.author === 'system:cleanup' && /already gone/.test(c.body))).toBe(
-      true,
-    )
-    // second call is a clean no-op refusal
-    const r2 = await h.svc.gitWorkflow.cleanup(w.id, AS_OPERATOR)
-    expect(r2.ok).toBe(false)
-    expect(r2.output).toMatch(/nothing to clean up/)
-  })
-
-  it('cleans an absent worktree whose branch column is empty', async () => {
-    const h = await harness()
-    const w = await prepared(h)
-    await h.svc.crud.update(h.svc.reports.store.serverWriter, w.id, { branch: null })
-    const calls = scriptRepoOp(h.deps, {
-      status: { ok: false, output: `fatal: cannot change to '${WT}': No such file or directory` },
-    })
-
-    const result = await h.svc.gitWorkflow.cleanup(w.id, AS_OPERATOR)
-
-    expect(result.ok).toBe(true)
-    expect(result.output).toMatch(/already gone/)
-    expect(calls.map((call) => call.op)).toEqual(['status'])
-    expect(await h.svc.reports.get(w.id)).toMatchObject({ worktreePath: null, branch: null })
-    expect(h.onWorktreesChanged).toHaveBeenCalledWith(
-      '/r',
-      (await h.svc.reports.get(w.id))?.machineId,
-    )
-  })
-
-  it('refuses an UNMERGED branch (is-ancestor false) before any destructive op', async () => {
-    const h = await harness()
-    const w = await prepared(h)
-    const calls = scriptRepoOp(h.deps, {
-      status: { ok: true, output: CLEAN_STATUS },
-      isMergedInto: { ok: false, output: '' },
-    })
-    const r = await h.svc.gitWorkflow.cleanup(w.id, AS_OPERATOR)
-    expect(r.ok).toBe(false)
-    expect(r.output).toMatch(/not fully merged into 'main'/)
-    expect(calls.map((c) => c.op)).toEqual(['status', 'worktreeList', 'isMergedInto'])
-    // ancestor check is read-only against the repo ROOT ref db
-    expect(calls[2]).toEqual({
-      op: 'isMergedInto',
-      cwd: '/r',
-      args: { branch: BR, parentBranch: 'main' },
-    })
-    expect((await h.store.issues.getIssue(w.id))?.worktreePath).toBe(WT)
-    expect((await h.store.issues.getIssue(w.id))?.branch).toBe(BR)
-  })
-
-  it('refuses a DIRTY worktree before any destructive op', async () => {
-    const h = await harness()
-    const w = await prepared(h)
-    const calls = scriptRepoOp(h.deps, {
-      status: { ok: true, output: `${CLEAN_STATUS}\n M src/a.ts\n?? junk.txt` },
-    })
-    const r = await h.svc.gitWorkflow.cleanup(w.id, AS_OPERATOR)
-    expect(r.ok).toBe(false)
-    expect(r.output).toMatch(/uncommitted changes/)
-    expect(r.output).toContain('M src/a.ts')
-    expect(calls.map((c) => c.op)).toEqual(['status', 'worktreeList', 'isMergedInto'])
-    expect((await h.store.issues.getIssue(w.id))?.worktreePath).toBe(WT)
-  })
-
-  it('happy path: exact op sequence, columns cleared, audit comment, event', async () => {
-    const h = await harness()
-    const w = await prepared(h)
-    const calls = scriptRepoOp(h.deps, { status: { ok: true, output: CLEAN_STATUS } })
-    const r = await h.svc.gitWorkflow.cleanup(w.id, AS_OPERATOR)
-    expect(r.ok).toBe(true)
-    expect(calls).toEqual([
-      { op: 'status', cwd: WT },
-      { op: 'worktreeList', cwd: '/r' },
-      { op: 'isMergedInto', cwd: '/r', args: { branch: BR, parentBranch: 'main' } },
-      { op: 'worktreeRemove', cwd: '/r', args: { path: WT } },
-      { op: 'branchDelete', cwd: '/r', args: { branch: BR } },
-    ])
-    // never touches the root checkout state: no rebase/merge/checkout-style ops at all
-    expect(calls.every((c) => !['rebase', 'mergeFfOnly', 'worktreeAdd'].includes(c.op))).toBe(true)
-    expect((await h.store.issues.getIssue(w.id))?.worktreePath).toBeNull()
-    expect((await h.store.issues.getIssue(w.id))?.branch).toBeNull()
-    const comments = await h.store.issues.listIssueComments(w.id)
-    const audit = comments.find(
-      (c) => c.author === 'system:cleanup' && c.body.includes(WT) && c.body.includes(BR),
-    )
-    expect(audit).toBeDefined()
-    // POD-1344: the transport principal is stamped, not system:cleanup.
-    expect(audit?.actor).toBe(firstAdminMemberId())
-    expect(audit?.onBehalfOf).toBe(firstAdminMemberId())
-    const events = await h.store.events.listEventsSince(0, { kinds: ['issue.cleaned'] })
-    expect(events.length).toBe(1)
-  })
-
-  it('attributes cleanup to the named human who asked, not to system:cleanup (POD-1344)', async () => {
-    const h = await harness()
-    const w = await prepared(h)
-    scriptRepoOp(h.deps, { status: { ok: true, output: CLEAN_STATUS } })
-    const alice = asUserId('user:alice')
-    expect(alice).not.toBe(firstAdminMemberId())
-
-    const r = await h.svc.gitWorkflow.cleanup(
-      w.id,
-      userCommandPrincipal(SELF_HOSTED_WORKSPACE_ID, alice, 'member'),
-    )
-    expect(r.ok).toBe(true)
-    const audit = (await h.store.issues.listIssueComments(w.id)).find(
-      (c) => c.author === 'system:cleanup' && c.body.includes(WT),
-    )
-    expect(audit?.actor).toBe(alice)
-    expect(audit?.onBehalfOf).toBe(alice)
-  })
-
-  it('partial failure: worktree removed but branch delete refused → precise report, branch kept', async () => {
-    const h = await harness()
-    const w = await prepared(h)
-    const calls = scriptRepoOp(h.deps, {
-      status: { ok: true, output: CLEAN_STATUS },
-      branchDelete: { ok: false, output: `error: the branch '${BR}' is not fully merged` },
-    })
-    const r = await h.svc.gitWorkflow.cleanup(w.id, AS_OPERATOR)
-    expect(r.ok).toBe(false)
-    expect(r.output).toMatch(/worktree .* removed, but branch delete refused/)
-    expect(calls.map((c) => c.op)).toEqual([
-      'status',
-      'worktreeList',
-      'isMergedInto',
-      'worktreeRemove',
-      'branchDelete',
-    ])
-    // columns reflect reality: worktree gone, branch still recorded
-    expect((await h.store.issues.getIssue(w.id))?.worktreePath).toBeNull()
-    expect((await h.store.issues.getIssue(w.id))?.branch).toBe(BR)
-    const comments = await h.store.issues.listIssueComments(w.id)
-    expect(comments.some((c) => c.author === 'system:cleanup' && /NOT deleted/.test(c.body))).toBe(
-      true,
-    )
-  })
-
-  it('worktree remove refused by git: surfaces the message, nothing cleared', async () => {
-    const h = await harness()
-    const w = await prepared(h)
-    scriptRepoOp(h.deps, {
-      status: { ok: true, output: CLEAN_STATUS },
-      worktreeRemove: {
-        ok: false,
-        output: `fatal: '${WT}' contains modified or untracked files, use --force to delete it`,
-      },
-    })
-    const r = await h.svc.gitWorkflow.cleanup(w.id, AS_OPERATOR)
-    expect(r.ok).toBe(false)
-    expect(r.output).toMatch(/worktree remove failed/)
-    expect((await h.store.issues.getIssue(w.id))?.worktreePath).toBe(WT)
-    expect((await h.store.issues.getIssue(w.id))?.branch).toBe(BR)
-  })
-})
-
-describe('IssueService.cleanup follow-ups (retry + strict gone detection)', () => {
-  const WT = '/r/.worktrees/issue-1-x'
-  const BR = 'issue/1-x'
-  const CLEAN_STATUS = '## issue/1-x'
-
-  async function prepared(h: Awaited<ReturnType<typeof harness>>) {
-    const w = await h.svc.crud.create(h.svc.reports.store.serverWriter, {
-      repoPath: '/r',
-      title: 'X',
-      parentBranch: 'main',
-      startNow: false,
-    })
-    await h.svc.crud.update(h.svc.reports.store.serverWriter, w.id, {
-      worktreePath: WT,
-      branch: BR,
-    })
-    await h.svc.crud.close(h.svc.reports.store.serverWriter, w.id)
-    return w
-  }
-  function scriptRepoOp(deps: IssueDeps, impl: Record<string, { ok: boolean; output: string }>) {
-    const calls: Array<{ op: string; cwd: string; args?: Record<string, string> }> = []
-    deps.repoOp = vi.fn(async (op, cwd, args) => {
-      calls.push({ op, cwd, ...(args ? { args } : {}) })
-      return (
-        impl[op] ??
-        (op === 'worktreeList'
-          ? {
-              ok: true,
-              output: gitWorktreeList([
-                { path: '/r', branch: 'main' },
-                { path: WT, branch: BR },
-              ]),
-            }
-          : { ok: true, output: '' })
-      )
-    })
-    return calls
-  }
-
-  it('retry after partial failure deletes the branch via the worktree-less path', async () => {
-    const h = await harness()
-    const w = await prepared(h)
-    scriptRepoOp(h.deps, {
-      status: { ok: true, output: CLEAN_STATUS },
-      branchDelete: { ok: false, output: `error: the branch '${BR}' is not fully merged` },
-    })
-    const r1 = await h.svc.gitWorkflow.cleanup(w.id, AS_OPERATOR)
-    expect(r1.ok).toBe(false)
-    expect((await h.store.issues.getIssue(w.id))?.worktreePath).toBeNull()
-    expect((await h.store.issues.getIssue(w.id))?.branch).toBe(BR)
-
-    // second call: parent chain has merged, -d now succeeds
-    const calls2 = scriptRepoOp(h.deps, {})
-    const r2 = await h.svc.gitWorkflow.cleanup(w.id, AS_OPERATOR)
-    expect(r2.ok).toBe(true)
-    expect(r2.output).toContain(`deleted branch ${BR}`)
-    // worktree-less path: NO status/worktreeRemove — just ancestry + delete
-    expect(calls2).toEqual([
-      { op: 'isMergedInto', cwd: '/r', args: { branch: BR, parentBranch: 'main' } },
-      { op: 'branchDelete', cwd: '/r', args: { branch: BR } },
-    ])
-    expect((await h.store.issues.getIssue(w.id))?.branch).toBeNull()
-    const comments = await h.store.issues.listIssueComments(w.id)
-    expect(
-      comments.some((c) => c.author === 'system:cleanup' && /deleted merged branch/.test(c.body)),
-    ).toBe(true)
-  })
-
-  it('stacked retry still refused by -d gives the precise stacked message, not "nothing to clean up"', async () => {
-    const h = await harness()
-    const w = await prepared(h)
-    scriptRepoOp(h.deps, {
-      status: { ok: true, output: CLEAN_STATUS },
-      branchDelete: { ok: false, output: `error: the branch '${BR}' is not fully merged` },
-    })
-    await h.svc.gitWorkflow.cleanup(w.id, AS_OPERATOR) // partial: worktree removed, branch kept
-    const r2 = await h.svc.gitWorkflow.cleanup(w.id, AS_OPERATOR) // retry, -d still refuses (parent not on root HEAD yet)
-    expect(r2.ok).toBe(false)
-    expect(r2.output).not.toMatch(/nothing to clean up/)
-    expect(r2.output).toMatch(/IS merged into 'main'/)
-    expect(r2.output).toMatch(/retry cleanup after|delete the branch manually/)
-    expect((await h.store.issues.getIssue(w.id))?.branch).toBe(BR)
-  })
-
-  it('retry path still refuses an unmerged branch', async () => {
-    const h = await harness()
-    const w = await prepared(h)
-    await h.svc.crud.update(h.svc.reports.store.serverWriter, w.id, { worktreePath: null }) // simulate branch-only state directly
-    const calls = scriptRepoOp(h.deps, { isMergedInto: { ok: false, output: '' } })
-    const r = await h.svc.gitWorkflow.cleanup(w.id, AS_OPERATOR)
-    expect(r.ok).toBe(false)
-    expect(r.output).toMatch(/not fully merged into 'main'/)
-    expect(calls.map((c) => c.op)).toEqual(['isMergedInto'])
-    expect((await h.store.issues.getIssue(w.id))?.branch).toBe(BR)
-  })
-
-  it('permission-denied status error REFUSES and keeps the columns (no false already-gone)', async () => {
-    const h = await harness()
-    const w = await prepared(h)
-    const calls = scriptRepoOp(h.deps, {
-      status: { ok: false, output: `fatal: cannot change to '${WT}': Permission denied` },
-    })
-    const r = await h.svc.gitWorkflow.cleanup(w.id, AS_OPERATOR)
-    expect(r.ok).toBe(false)
-    expect(r.output).toMatch(/cannot inspect worktree/)
-    expect(calls.map((c) => c.op)).toEqual(['status'])
-    expect((await h.store.issues.getIssue(w.id))?.worktreePath).toBe(WT)
-    expect((await h.store.issues.getIssue(w.id))?.branch).toBe(BR)
-  })
-
-  it('"not a working tree" REFUSES with a files-still-on-disk hint', async () => {
-    const h = await harness()
-    const w = await prepared(h)
-    scriptRepoOp(h.deps, {
-      status: { ok: false, output: `fatal: not a working tree: '${WT}'` },
-    })
-    const r = await h.svc.gitWorkflow.cleanup(w.id, AS_OPERATOR)
-    expect(r.ok).toBe(false)
-    expect(r.output).toMatch(/files are still on disk/)
-    expect((await h.store.issues.getIssue(w.id))?.worktreePath).toBe(WT)
-  })
-})
-
-describe('IssueService.integrate (issue #70)', () => {
-  const INT_BR = 'integrate/1-e'
-  const INT_WT = '/r/.worktrees/integrate-1-e'
-  const GONE = {
-    ok: false,
-    output: `fatal: cannot change to '${INT_WT}': No such file or directory`,
-  }
-
-  type Call = { op: string; cwd: string; args?: Record<string, string> }
-
-  /** repoOp stub scripted per call: `impl(op, cwd, args, call#)`; records every call. */
-  function scriptOps(
-    deps: IssueDeps,
-    impl: (
-      op: string,
-      args?: Record<string, string>,
-    ) => { ok: boolean; output: string } | undefined,
-  ): Call[] {
-    const calls: Call[] = []
-    deps.repoOp = vi.fn(async (op, cwd, args) => {
-      calls.push({ op, cwd, ...(args ? { args } : {}) })
-      return (
-        impl(op, args) ?? {
-          ok: true,
-          output:
-            op === 'revParseVerify'
-              ? args?.ref === INT_BR
-                ? 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'
-                : 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb'
-              : '',
-        }
-      )
-    })
-    return calls
-  }
-
-  /** Epic (seq 1, title 'E') + closed children with recorded branches. */
-  async function epicWith(
-    h: Awaited<ReturnType<typeof harness>>,
-    kids: Array<{ branch?: string | null; closed?: boolean }>,
-  ) {
-    const epic = await h.svc.crud.create(h.svc.reports.store.serverWriter, {
-      repoPath: '/r',
-      title: 'E',
-      type: 'task',
-      parentBranch: 'main',
-      startNow: false,
-    })
-    const children = []
-    for (const [i, k] of kids.entries()) {
-      const c = await h.svc.crud.create(h.svc.reports.store.serverWriter, {
-        repoPath: '/r',
-        title: `K${i}`,
-        parentId: epic.id,
-        startNow: false,
-      })
-      if (k.branch !== null) {
-        await h.svc.crud.update(h.svc.reports.store.serverWriter, c.id, {
-          branch: k.branch ?? `issue/${c.seq}-k${i}`,
-        })
-      }
-      if (k.closed !== false) await h.svc.crud.close(h.svc.reports.store.serverWriter, c.id)
-      children.push((await h.svc.reports.get(c.id))!)
-    }
-    return { epic, children }
-  }
-
-  it('refuses a target with no children (no repoOp at all)', async () => {
-    const h = await harness()
-    const epic = await h.svc.crud.create(h.svc.reports.store.serverWriter, {
-      repoPath: '/r',
-      title: 'E',
-      type: 'task',
-      startNow: false,
-    })
-    const calls = scriptOps(h.deps, () => undefined)
-    const r = await h.svc.gitWorkflow.integrate(epic.id, AS_OPERATOR)
-    expect(r.ok).toBe(false)
-    expect(r.output).toMatch(/no children/)
-    expect(calls).toEqual([])
-  })
-
-  it('refuses when no closed child has a recorded branch', async () => {
-    const h = await harness()
-    const { epic } = await epicWith(h, [{ closed: false }, { branch: null, closed: true }])
-    const calls = scriptOps(h.deps, () => undefined)
-    const r = await h.svc.gitWorkflow.integrate(epic.id, AS_OPERATOR)
-    expect(r.ok).toBe(false)
-    expect(r.output).toMatch(/no closed child .* recorded branch/)
-    expect(calls).toEqual([])
-  })
-
-  it('freezes one machine choice for every git call in an unpinned integration', async () => {
-    const h = await harness()
-    const { epic } = await epicWith(h, [{}])
-    const selected = asMachineId('integration-checkout')
-    h.deps.resolveMachine = vi
-      .fn()
-      .mockResolvedValueOnce(selected)
-      .mockResolvedValue(asMachineId('other-checkout'))
-    scriptOps(h.deps, (op) => (op === 'status' ? GONE : undefined))
-
-    const result = await h.svc.gitWorkflow.integrate(epic.id, AS_OPERATOR)
-
-    expect(result.ok).toBe(true)
-    expect(h.deps.resolveMachine).toHaveBeenCalledExactlyOnceWith(undefined, '/r')
-    expect(vi.mocked(h.deps.repoOp).mock.calls.length).toBeGreaterThan(0)
-    expect(vi.mocked(h.deps.repoOp).mock.calls.every((call) => call[3] === selected)).toBe(true)
-  })
-
-  it('fresh run: rebuild-reset op order (worktreeAddReset from root, ff merges in worktree), comment + event', async () => {
-    const h = await harness()
-    const { epic, children } = await epicWith(h, [{}, {}])
-    const calls = scriptOps(h.deps, (op) => (op === 'status' ? GONE : undefined))
-    const r = await h.svc.gitWorkflow.integrate(epic.id, AS_OPERATOR)
-    expect(r.ok).toBe(true)
-    expect(calls).toEqual([
-      { op: 'revParseVerify', cwd: '/r', args: { ref: children[0]!.branch! } },
-      { op: 'revParseVerify', cwd: '/r', args: { ref: children[1]!.branch! } },
-      { op: 'status', cwd: INT_WT },
-      {
-        op: 'worktreeAddReset',
-        cwd: '/r',
-        args: { path: INT_WT, branch: INT_BR, startPoint: 'main' },
-      },
-      {
-        op: 'mergeFfOnly',
-        cwd: INT_WT,
-        args: { branch: 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb' },
-      },
-      {
-        op: 'mergeFfOnly',
-        cwd: INT_WT,
-        args: { branch: 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb' },
-      },
-      { op: 'revParseVerify', cwd: INT_WT, args: { ref: INT_BR } },
-    ])
-    expect(
-      await h.store.shipping.rootIntegrationReceipt(
-        epic.id,
-        'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
-      ),
-    ).toEqual({
-      rootIssueId: epic.id,
-      approvedHeadSha: 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
-      descendants: children
-        .map((child) => ({
-          issueId: child.id,
-          approvedHeadSha: 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb',
-        }))
-        .sort((left, right) => left.issueId.localeCompare(right.issueId)),
-    })
-    // Source snapshots are read from the repo, but the only root mutation is the worktree add.
-    expect(
-      calls.filter((c) => c.cwd === '/r' && c.op !== 'revParseVerify').map((c) => c.op),
-    ).toEqual(['worktreeAddReset'])
-    const comments = await h.store.issues.listIssueComments(epic.id)
-    expect(comments.filter((c) => c.author === 'system:integrate').length).toBe(1)
-    expect(comments[0]!.body).toContain(`rebuilt '${INT_BR}' from 'main'`)
-    expect(comments[0]!.body).toContain(`#${children[0]!.seq}, #${children[1]!.seq}`)
-    // POD-1344: job label stays system:integrate; actor/onBehalfOf name the caller.
-    expect(comments[0]!.actor).toBe(firstAdminMemberId())
-    expect(comments[0]!.onBehalfOf).toBe(firstAdminMemberId())
-    const ev = await h.store.events.listEventsSince(0, { kinds: ['issue.integration'] })
-    expect(ev.length).toBe(1)
-    expect(ev[0]!.payload).toEqual({ epicSeq: 1, integrated: [children[0]!.seq, children[1]!.seq] })
-  })
-
-  it('persists the typed receipt before integration comment/event side effects', async () => {
-    const h = await harness()
-    const { epic } = await epicWith(h, [{}])
-    scriptOps(h.deps, (op) => (op === 'status' ? GONE : undefined))
-    const visibleAtEvent: unknown[] = []
-    // The receipt is read when the integration event is appended, so it must
-    // already be saved by then (the append listener this used is gone, POD-7843).
-    const append = h.store.events.appendEvent.bind(h.store.events)
-    vi.spyOn(h.store.events, 'appendEvent').mockImplementation(async (event) => {
-      if (event.kind === 'issue.integration') {
-        visibleAtEvent.push(
-          await h.store.shipping.rootIntegrationReceipt(
-            epic.id,
-            'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
-          ),
-        )
-      }
-      return await append(event)
-    })
-
-    const result = await h.svc.gitWorkflow.integrate(epic.id, AS_OPERATOR)
-
-    expect(result.ok).toBe(true)
-    expect(visibleAtEvent).toEqual([
-      expect.objectContaining({
-        rootIssueId: epic.id,
-        approvedHeadSha: 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
-      }),
-    ])
-  })
-
-  it('flattens nested tips only from an exact immutable child integration receipt', async () => {
-    const h = await harness()
-    const { epic, children } = await epicWith(h, [{}])
-    const child = children[0]!
-    const grandchild = await h.svc.crud.create(h.svc.reports.store.serverWriter, {
-      repoPath: '/r',
-      title: 'Nested',
-      parentId: child.id,
-      startNow: false,
-    })
-    const grandchildBranch = `issue/${grandchild.seq}-nested`
-    await h.svc.crud.update(h.svc.reports.store.serverWriter, grandchild.id, {
-      branch: grandchildBranch,
-    })
-    await h.svc.crud.close(h.svc.reports.store.serverWriter, grandchild.id)
-    const rootSha = 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'
-    const childSha = 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb'
-    const grandchildSha = 'dddddddddddddddddddddddddddddddddddddddd'
-    await h.store.shipping.recordRootIntegrationReceipt({
-      rootIssueId: child.id,
-      approvedHeadSha: childSha,
-      descendants: [{ issueId: grandchild.id, approvedHeadSha: grandchildSha }],
-    })
-    scriptOps(h.deps, (op, args) => {
-      if (op === 'status') return GONE
-      if (op !== 'revParseVerify') return undefined
-      if (args?.ref === INT_BR) return { ok: true, output: rootSha }
-      if (args?.ref === child.branch) return { ok: true, output: childSha }
-      if (args?.ref === grandchildBranch) return { ok: true, output: grandchildSha }
-      return undefined
-    })
-
-    const result = await h.svc.gitWorkflow.integrate(epic.id, AS_OPERATOR)
-
-    expect(result.ok).toBe(true)
-    const expected: DescendantTip[] = [
-      { issueId: child.id, approvedHeadSha: childSha },
-      { issueId: grandchild.id, approvedHeadSha: grandchildSha },
-    ].sort((left, right) => left.issueId.localeCompare(right.issueId))
-    expect(await h.store.shipping.rootIntegrationReceipt(epic.id, rootSha)).toEqual({
-      rootIssueId: epic.id,
-      approvedHeadSha: rootSha,
-      descendants: expected,
-    })
-  })
-
-  it('uses one frozen source snapshot when direct and nested refs advance during rebuild', async () => {
-    const h = await harness()
-    const { epic, children } = await epicWith(h, [{}])
-    const child = children[0]!
-    const grandchild = await h.svc.crud.create(h.svc.reports.store.serverWriter, {
-      repoPath: '/r',
-      title: 'Nested',
-      parentId: child.id,
-      startNow: false,
-    })
-    const grandchildBranch = `issue/${grandchild.seq}-nested`
-    await h.svc.crud.update(h.svc.reports.store.serverWriter, grandchild.id, {
-      branch: grandchildBranch,
-    })
-    await h.svc.crud.close(h.svc.reports.store.serverWriter, grandchild.id)
-    const rootSha = 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'
-    const frozenChildSha = 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb'
-    const laterChildSha = 'cccccccccccccccccccccccccccccccccccccccc'
-    const frozenGrandchildSha = 'dddddddddddddddddddddddddddddddddddddddd'
-    const laterGrandchildSha = 'eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee'
-    await h.store.shipping.recordRootIntegrationReceipt({
-      rootIssueId: child.id,
-      approvedHeadSha: frozenChildSha,
-      descendants: [{ issueId: grandchild.id, approvedHeadSha: frozenGrandchildSha }],
-    })
-    let sourceRefsAdvanced = false
-    let childRefReads = 0
-    let grandchildRefReads = 0
-    const calls = scriptOps(h.deps, (op, args) => {
-      if (op === 'status') return GONE
-      if (op === 'revParseVerify' && args?.ref === child.branch) {
-        childRefReads++
-        return { ok: true, output: sourceRefsAdvanced ? laterChildSha : frozenChildSha }
-      }
-      if (op === 'revParseVerify' && args?.ref === grandchildBranch) {
-        grandchildRefReads++
-        return {
-          ok: true,
-          output: sourceRefsAdvanced ? laterGrandchildSha : frozenGrandchildSha,
-        }
-      }
-      if (op === 'mergeFfOnly' && args?.branch === frozenChildSha) {
-        sourceRefsAdvanced = true
-        return { ok: true, output: '' }
-      }
-      if (op === 'revParseVerify' && args?.ref === INT_BR) {
-        return { ok: true, output: rootSha }
-      }
-      return undefined
-    })
-
-    const result = await h.svc.gitWorkflow.integrate(epic.id, AS_OPERATOR)
-
-    expect(result.ok).toBe(true)
-    expect(sourceRefsAdvanced).toBe(true)
-    expect(childRefReads).toBe(1)
-    expect(grandchildRefReads).toBe(1)
-    const firstMerge = calls.findIndex((call) => call.op === 'mergeFfOnly')
-    expect(calls.findIndex((call) => call.args?.ref === child.branch)).toBeLessThan(firstMerge)
-    expect(calls.findIndex((call) => call.args?.ref === grandchildBranch)).toBeLessThan(firstMerge)
-    expect(calls).toContainEqual({
-      op: 'mergeFfOnly',
-      cwd: INT_WT,
-      args: { branch: frozenChildSha },
-    })
-    expect(await h.store.shipping.rootIntegrationReceipt(epic.id, rootSha)).toEqual({
-      rootIssueId: epic.id,
-      approvedHeadSha: rootSha,
-      descendants: [
-        { issueId: child.id, approvedHeadSha: frozenChildSha },
-        { issueId: grandchild.id, approvedHeadSha: frozenGrandchildSha },
-      ].sort((left, right) => left.issueId.localeCompare(right.issueId)),
-    })
-  })
-
-  it.each([
-    'missing',
-    'stale',
-  ] as const)('refuses nested integration when the child receipt is %s', async (proof) => {
-    const h = await harness()
-    const { epic, children } = await epicWith(h, [{}])
-    const child = children[0]!
-    const grandchild = await h.svc.crud.create(h.svc.reports.store.serverWriter, {
-      repoPath: '/r',
-      title: 'Nested',
-      parentId: child.id,
-      startNow: false,
-    })
-    const grandchildBranch = `issue/${grandchild.seq}-nested`
-    await h.svc.crud.update(h.svc.reports.store.serverWriter, grandchild.id, {
-      branch: grandchildBranch,
-    })
-    await h.svc.crud.close(h.svc.reports.store.serverWriter, grandchild.id)
-    const rootSha = 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'
-    const childSha = 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb'
-    const currentGrandchildSha = 'dddddddddddddddddddddddddddddddddddddddd'
-    if (proof === 'stale') {
-      await h.store.shipping.recordRootIntegrationReceipt({
-        rootIssueId: child.id,
-        approvedHeadSha: childSha,
-        descendants: [
-          {
-            issueId: grandchild.id,
-            approvedHeadSha: 'eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee',
-          },
-        ],
-      })
-    }
-    scriptOps(h.deps, (op, args) => {
-      if (op === 'status') return GONE
-      if (op !== 'revParseVerify') return undefined
-      if (args?.ref === INT_BR) return { ok: true, output: rootSha }
-      if (args?.ref === child.branch) return { ok: true, output: childSha }
-      if (args?.ref === grandchildBranch) return { ok: true, output: currentGrandchildSha }
-      return undefined
-    })
-
-    const result = await h.svc.gitWorkflow.integrate(epic.id, AS_OPERATOR)
-
-    expect(result.ok).toBe(false)
-    expect(result.output).toMatch(
-      /no current integration receipt for its exact nested descendant tips/,
-    )
-    expect(await h.store.shipping.rootIntegrationReceipt(epic.id, rootSha)).toBeNull()
-    expect(
-      (await h.store.issues.listIssueComments(epic.id)).filter(
-        (comment) => comment.author === 'system:integrate',
-      ),
-    ).toEqual([])
-    expect(await h.store.events.listEventsSince(0, { kinds: ['issue.integration'] })).toEqual([])
-  })
-
-  it('does not publish success side effects when receipt persistence fails', async () => {
-    const h = await harness()
-    const { epic } = await epicWith(h, [{}])
-    scriptOps(h.deps, (op) => (op === 'status' ? GONE : undefined))
-    vi.spyOn(h.store.shipping, 'recordRootIntegrationReceipt').mockImplementationOnce(() => {
-      throw new Error('receipt store unavailable')
-    })
-
-    const result = await h.svc.gitWorkflow.integrate(epic.id, AS_OPERATOR)
-
-    expect(result).toMatchObject({ ok: false })
-    expect(result.output).toMatch(/receipt persistence failed: receipt store unavailable/)
-    expect(
-      (await h.store.issues.listIssueComments(epic.id)).filter(
-        (comment) => comment.author === 'system:integrate',
-      ),
-    ).toEqual([])
-    expect(await h.store.events.listEventsSince(0, { kinds: ['issue.integration'] })).toEqual([])
-  })
-
-  it('attributes integrate to the named human who asked, not to system:integrate (POD-1344)', async () => {
-    const h = await harness()
-    const { epic } = await epicWith(h, [{}, {}])
-    scriptOps(h.deps, (op) => (op === 'status' ? GONE : undefined))
-    const alice = asUserId('user:alice')
-    expect(alice).not.toBe(firstAdminMemberId())
-
-    const r = await h.svc.gitWorkflow.integrate(
-      epic.id,
-      userCommandPrincipal(SELF_HOSTED_WORKSPACE_ID, alice, 'member'),
-    )
-    expect(r.ok).toBe(true)
-    const audit = (await h.store.issues.listIssueComments(epic.id)).find(
-      (c) => c.author === 'system:integrate',
-    )
-    expect(audit?.actor).toBe(alice)
-    expect(audit?.onBehalfOf).toBe(alice)
-  })
-
-  it('existing worktree: resets the integration branch to the parent tip (checkoutReset), no worktreeAdd', async () => {
-    const h = await harness()
-    const { epic, children } = await epicWith(h, [{}])
-    const child = children[0]!
-    const calls = scriptOps(h.deps, () => undefined) // status ok → worktree exists
-    const r = await h.svc.gitWorkflow.integrate(epic.id, AS_OPERATOR)
-    expect(r.ok).toBe(true)
-    expect(calls[0]).toEqual({ op: 'revParseVerify', cwd: '/r', args: { ref: child.branch! } })
-    expect(calls[1]).toEqual({ op: 'status', cwd: INT_WT })
-    // defensive un-wedge before the reset (result ignored; healthy = "no rebase in progress")
-    expect(calls[2]).toEqual({ op: 'rebaseAbort', cwd: INT_WT })
-    expect(calls[3]).toEqual({
-      op: 'checkoutReset',
-      cwd: INT_WT,
-      args: { branch: INT_BR, startPoint: 'main' },
-    })
-    expect(calls.some((c) => c.op === 'worktreeAdd' || c.op === 'worktreeAddReset')).toBe(false)
-  })
-
-  it('in-flight guard: a concurrent second integrate() refuses cleanly; exactly one op sequence runs', async () => {
-    const h = await harness()
-    const { epic } = await epicWith(h, [{}, {}])
-    const calls = scriptOps(h.deps, () => undefined)
-    // NOT `await` inside the array: awaiting each element runs them SEQUENTIALLY,
-    // so the second call never overlaps the first and the guard has nothing to
-    // refuse. The concurrency IS the property under test.
-    const [r1, r2] = await Promise.all([
-      h.svc.gitWorkflow.integrate(epic.id, AS_OPERATOR),
-      h.svc.gitWorkflow.integrate(epic.id, AS_OPERATOR),
-    ])
-    const refused = [r1, r2].filter((r) => /integration already running for #1/.test(r.output))
-    const ran = [r1, r2].filter((r) => r.ok)
-    expect(refused.length).toBe(1)
-    expect(ran.length).toBe(1)
-    expect(calls.filter((c) => c.op === 'status').length).toBe(1) // one rebuild, not two interleaved
-    // guard released: a later run proceeds normally
-    const r3 = await h.svc.gitWorkflow.integrate(epic.id, AS_OPERATOR)
-    expect(r3.ok).toBe(true)
-  })
-
-  it('self-healing: a wedged worktree (failed conflict recovery) is un-wedged by the next run', async () => {
-    const h = await harness()
-    const { epic, children } = await epicWith(h, [{}])
-    const child = children[0]!
-    // Run 1: non-ff, rebase conflicts, and the recovery rebaseAbort ITSELF fails →
-    // worktree left mid-rebase.
-    let run = 1
-    const calls = scriptOps(h.deps, (op, args) => {
-      if (run === 1) {
-        if (op === 'mergeFfOnly' && args?.branch === 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb') {
-          return { ok: false, output: 'fatal: Not possible to fast-forward, aborting.' }
-        }
-        if (op === 'rebase')
-          return { ok: false, output: 'CONFLICT (content): Merge conflict in src/a.ts' }
-        if (op === 'rebaseAbort') return { ok: false, output: 'error: could not abort' }
-      }
-      return undefined
-    })
-    const r1 = await h.svc.gitWorkflow.integrate(epic.id, AS_OPERATOR)
-    expect(r1.ok).toBe(false)
-    // Run 2: worktree exists (status ok) → defensive rebaseAbort BEFORE checkoutReset
-    // un-wedges it and the rebuild completes.
-    run = 2
-    calls.length = 0
-    const r2 = await h.svc.gitWorkflow.integrate(epic.id, AS_OPERATOR)
-    expect(r2.ok).toBe(true)
-    expect(calls.slice(1, 4).map((c) => c.op)).toEqual(['status', 'rebaseAbort', 'checkoutReset'])
-  })
-
-  it('topological order: A blocks B ⇒ A integrates first (beats seq order)', async () => {
-    const h = await harness()
-    const { epic, children } = await epicWith(h, [{}, {}]) // B=children[0] (seq 2), A=children[1] (seq 3)
-    const [b, a] = children
-    await h.svc.hierarchy.addDep(h.svc.reports.store.serverWriter, b!.id, a!.id, 'blocked-by') // B is blocked by A ⇒ A first
-    const aSha = 'dddddddddddddddddddddddddddddddddddddddd'
-    const bSha = 'eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee'
-    const calls = scriptOps(h.deps, (op, args) => {
-      if (op !== 'revParseVerify') return undefined
-      if (args?.ref === a!.branch) return { ok: true, output: aSha }
-      if (args?.ref === b!.branch) return { ok: true, output: bSha }
-      return undefined
-    })
-    await h.svc.gitWorkflow.integrate(epic.id, AS_OPERATOR)
-    const merges = calls.filter((c) => c.op === 'mergeFfOnly').map((c) => c.args?.branch)
-    expect(merges).toEqual([aSha, bSha])
-    const ev = await h.store.events.listEventsSince(0, { kinds: ['issue.integration'] })
-    expect((ev[0]!.payload as { integrated: number[] }).integrated).toEqual([a!.seq, b!.seq])
-  })
-
-  it('non-ff child: rebases a TEMP ref (never the child branch) then ff-merges it', async () => {
-    const h = await harness()
-    const { epic, children } = await epicWith(h, [{}])
-    const child = children[0]!
-    const temp = `integrate-tmp/${child.seq}`
-    const rootSha = 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'
-    const originalChildSha = 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb'
-    const tempResultSha = 'cccccccccccccccccccccccccccccccccccccccc'
-    let ffTried = false
-    let mergedTempResult: string | undefined
-    let tempDeleted = false
-    const calls = scriptOps(h.deps, (op, args) => {
-      if (op === 'mergeFfOnly' && args?.branch === originalChildSha && !ffTried) {
-        ffTried = true
-        return { ok: false, output: 'fatal: Not possible to fast-forward, aborting.' }
-      }
-      if (op === 'mergeFfOnly' && args?.branch === temp) {
-        mergedTempResult = tempResultSha
-        return { ok: true, output: tempResultSha }
-      }
-      if (op === 'branchDeleteForce' && args?.branch === temp) {
-        tempDeleted = true
-        return { ok: true, output: '' }
-      }
-      if (op === 'revParseVerify' && args?.ref === INT_BR) {
-        return { ok: true, output: rootSha }
-      }
-      if (op === 'revParseVerify' && args?.ref === child.branch) {
-        return { ok: true, output: originalChildSha }
-      }
-      return undefined
-    })
-    const r = await h.svc.gitWorkflow.integrate(epic.id, AS_OPERATOR)
-    expect(r.ok).toBe(true)
-    const firstMerge = calls.findIndex((call) => call.op === 'mergeFfOnly')
-    const rootProbe = calls.findIndex(
-      (call) => call.op === 'revParseVerify' && call.args?.ref === INT_BR,
-    )
-    expect(calls.slice(firstMerge, rootProbe)).toEqual([
-      { op: 'mergeFfOnly', cwd: INT_WT, args: { branch: originalChildSha } },
-      { op: 'checkoutReset', cwd: INT_WT, args: { branch: temp, startPoint: originalChildSha } },
-      { op: 'rebase', cwd: INT_WT, args: { parentBranch: INT_BR } },
-      { op: 'checkout', cwd: INT_WT, args: { branch: INT_BR } },
-      { op: 'mergeFfOnly', cwd: INT_WT, args: { branch: temp } },
-      { op: 'branchDeleteForce', cwd: INT_WT, args: { branch: temp } },
-    ])
-    expect(mergedTempResult).toBe(tempResultSha)
-    expect(tempDeleted).toBe(true)
-    expect(new Set([rootSha, originalChildSha, tempResultSha]).size).toBe(3)
-    expect(await h.store.shipping.rootIntegrationReceipt(epic.id, rootSha)).toEqual({
-      rootIssueId: epic.id,
-      approvedHeadSha: rootSha,
-      descendants: [{ issueId: child.id, approvedHeadSha: originalChildSha }],
-    })
-    const ev = await h.store.events.listEventsSince(0, { kinds: ['issue.integration'] })
-    expect((ev[0]!.payload as { integrated: number[] }).integrated).toEqual([child.seq])
-  })
-
-  it('conflict: aborts cleanly, restores the last good head, sets needs_human, stops — later children untouched', async () => {
-    const h = await harness()
-    const { epic, children } = await epicWith(h, [{}, {}, {}])
-    const [ok1, bad, never] = children
-    const temp = `integrate-tmp/${bad!.seq}`
-    const okSha = 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb'
-    const badSha = 'dddddddddddddddddddddddddddddddddddddddd'
-    const neverSha = 'eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee'
-    const calls = scriptOps(h.deps, (op, args) => {
-      if (op === 'revParseVerify' && args?.ref === ok1!.branch) {
-        return { ok: true, output: okSha }
-      }
-      if (op === 'revParseVerify' && args?.ref === bad!.branch) {
-        return { ok: true, output: badSha }
-      }
-      if (op === 'revParseVerify' && args?.ref === never!.branch) {
-        return { ok: true, output: neverSha }
-      }
-      if (op === 'mergeFfOnly' && args?.branch === badSha) {
-        return { ok: false, output: 'fatal: Not possible to fast-forward, aborting.' }
-      }
-      if (op === 'rebase')
-        return {
-          ok: false,
-          output: 'CONFLICT (content): Merge conflict in src/a.ts\nerror: could not apply abc123',
-        }
-      return undefined
-    })
-    const r = await h.svc.gitWorkflow.integrate(epic.id, AS_OPERATOR)
-    expect(r.ok).toBe(false)
-    // cleanup after the conflicted rebase, in order
-    const tail = calls.slice(calls.findIndex((c) => c.op === 'rebase') + 1)
-    expect(tail).toEqual([
-      { op: 'rebaseAbort', cwd: INT_WT },
-      { op: 'checkout', cwd: INT_WT, args: { branch: INT_BR } },
-      { op: 'branchDeleteForce', cwd: INT_WT, args: { branch: temp } },
-    ])
-    // All inputs are snapshotted up front, but the third is never merged after #3 blocks.
-    expect(calls.some((c) => c.op === 'mergeFfOnly' && c.args?.branch === neverSha)).toBe(false)
-    // epic flagged for a human with the precise blocker
-    const row = (await h.store.issues.getIssue(epic.id))!
-    expect(row.needsHuman).toBe(true)
-    expect(row.humanQuestion).toMatch(new RegExp(`integration blocked at #${bad!.seq}: CONFLICT`))
-    // one summary comment: what landed vs what blocked
-    const comments = (await h.store.issues.listIssueComments(epic.id)).filter(
-      (c) => c.author === 'system:integrate',
-    )
-    expect(comments.length).toBe(1)
-    expect(comments[0]!.body).toContain(`integrated #${ok1!.seq}`)
-    expect(comments[0]!.body).toContain(`blocked at #${bad!.seq}`)
-    const ev = await h.store.events.listEventsSince(0, { kinds: ['issue.integration'] })
-    expect(ev[0]!.payload).toEqual({ epicSeq: 1, integrated: [ok1!.seq], blockedAt: bad!.seq })
-    expect(
-      await h.store.shipping.rootIntegrationReceipt(
-        epic.id,
-        'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
-      ),
-    ).toBeNull()
-  })
-
-  it('re-run idempotence: unchanged outcome posts NO duplicate comment (events still record each run)', async () => {
-    const h = await harness()
-    const { epic } = await epicWith(h, [{}, {}])
-    let rootReads = 0
-    scriptOps(h.deps, (op, args) => {
-      if (op !== 'revParseVerify' || args?.ref !== INT_BR) return undefined
-      rootReads++
-      return {
-        ok: true,
-        output:
-          rootReads < 3
-            ? 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'
-            : 'cccccccccccccccccccccccccccccccccccccccc',
-      }
-    })
-    const r1 = await h.svc.gitWorkflow.integrate(epic.id, AS_OPERATOR)
-    const r2 = await h.svc.gitWorkflow.integrate(epic.id, AS_OPERATOR)
-    expect(r1.ok).toBe(true)
-    expect(r2.ok).toBe(true)
-    expect(r2.output).toBe(r1.output)
-    const comments = (await h.store.issues.listIssueComments(epic.id)).filter(
-      (c) => c.author === 'system:integrate',
-    )
-    expect(comments.length).toBe(1)
-    const ev = await h.store.events.listEventsSince(0, { kinds: ['issue.integration'] })
-    expect(ev.length).toBe(2)
-    // a CHANGED outcome (new child closes) does comment again
-    const extra = await h.svc.crud.create(h.svc.reports.store.serverWriter, {
-      repoPath: '/r',
-      title: 'K2',
-      parentId: epic.id,
-      startNow: false,
-    })
-    await h.svc.crud.update(h.svc.reports.store.serverWriter, extra.id, { branch: 'issue/4-k2' })
-    await h.svc.crud.close(h.svc.reports.store.serverWriter, extra.id)
-    await h.svc.gitWorkflow.integrate(epic.id, AS_OPERATOR)
-    expect(
-      (await h.store.issues.listIssueComments(epic.id)).filter(
-        (c) => c.author === 'system:integrate',
-      ).length,
-    ).toBe(2)
-  })
-
-  it('closed-but-branchless siblings are skipped, not fatal', async () => {
-    const h = await harness()
-    const { epic, children } = await epicWith(h, [{}, { branch: null }])
-    const calls = scriptOps(h.deps, () => undefined)
-    const r = await h.svc.gitWorkflow.integrate(epic.id, AS_OPERATOR)
-    expect(r.ok).toBe(true)
-    expect(calls.filter((c) => c.op === 'mergeFfOnly').map((c) => c.args?.branch)).toEqual([
-      'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb',
-    ])
-  })
-})
+// Disk safety and cleanup outcomes run against real git in the daemon's worktree command tests.
 
 describe('IssueService children + depReport (epic ergonomics)', () => {
   it('children lists direct subissues sorted by seq; recursive walks the subtree', async () => {
@@ -7191,7 +5536,7 @@ describe('IssueService panelArtifactAdd/Remove (permanent snapshots)', () => {
         ? { ok: true, output: 'shots/a.png\0a.png\0b.png\0' }
         : { ok: true, output: '' },
     )
-    h.deps.repoOp = repoOp as typeof h.deps.repoOp
+    h.deps.readRepo = repoOp as typeof h.deps.readRepo
     h.deps.artifacts = {
       snapshot,
       upload: vi.fn(async (o: { filename: string; dataBase64: string }) => ({
@@ -7608,11 +5953,15 @@ describe('IssueService panelArtifactAdd/Remove (permanent snapshots)', () => {
 })
 
 describe('IssueService chat upload claims (POD-2148)', () => {
+  const workers: Awaited<ReturnType<typeof uploadMoveTestWorker>>[] = []
+  afterEach(async () => {
+    for (const worker of workers.splice(0)) await worker.close(0)
+  })
   async function claimHarness() {
     const base = mkdtempSync(join(tmpdir(), 'podium-chat-claim-'))
     const h = await harness([sess('/wt')])
     const artifacts = artifactStoreOnDisk(base, {
-      readAsset: async () => ({ ok: false, error: 'no worktree reads here' }),
+      readSlice: async () => ({ ok: false as const, error: 'no worktree reads here' }),
       listDir: async () => ({ ok: false, path: '', entries: [], error: 'not a directory' }),
     })
     const files = new LocalBlobStorage({ stateDir: base }).forWorkspace(SELF_HOSTED_WORKSPACE_ID)
@@ -7620,6 +5969,7 @@ describe('IssueService chat upload claims (POD-2148)', () => {
     h.deps.artifacts = artifacts
     h.deps.pendingUploads = pending
     const svc = await IssueService.create(h.deps)
+    workers.push(await uploadMoveTestWorker(h.deps.store, new LocalBlobStorage({ stateDir: base })))
     const issue = await svc.crud.create(svc.reports.store.serverWriter, {
       repoPath: '/r',
       title: 'X',
@@ -7639,6 +5989,37 @@ describe('IssueService chat upload claims (POD-2148)', () => {
     })
     return { base, svc, issue, other, owner, upload, pending, files }
   }
+
+  it('answers moving during a claim or release instead of reading a partial artifact', async () => {
+    const { base, svc, issue, upload } = await claimHarness()
+    try {
+      const rows = svc.reports.store.deps.store.pendingUploads
+      const artifactId = asArtifactId('moving1')
+      await rows.beginClaim(upload.id, issue.id, artifactId)
+      expect(await svc.crud.chatUploadBytes(issue.id, upload.id)).toBe('moving')
+      await rows.finishClaim(upload.id, issue.id, artifactId)
+      await rows.beginRelease(upload.id, issue.id, artifactId)
+      expect(await svc.crud.chatUploadBytes(issue.id, upload.id)).toBe('moving')
+    } finally {
+      rmSync(base, { recursive: true, force: true })
+    }
+  })
+
+  it('delivers a permanent panel artifact after its pending row expires', async () => {
+    const { base, svc, issue, owner, upload } = await claimHarness()
+    try {
+      await svc.crud.panelChatUploadClaim(svc.reports.store.serverWriter, issue.id, {
+        uploadId: upload.id,
+        ownerUserId: owner,
+      })
+      await svc.reports.store.deps.store.pendingUploads.delete(upload.id)
+      expect(await svc.crud.chatUploadBytes(issue.id, upload.id)).toEqual(
+        new Uint8Array([0x89, 0x50, 0x4e, 0x47]),
+      )
+    } finally {
+      rmSync(base, { recursive: true, force: true })
+    }
+  })
 
   it('moves the upload into the issue as a chat-upload artifact, once', async () => {
     const { base, svc, issue, owner, upload, pending } = await claimHarness()
@@ -7687,7 +6068,10 @@ describe('IssueService chat upload claims (POD-2148)', () => {
       // The first run recorded the claim and copied, then died before deleting the
       // source or committing the panel entry.
       const artifactId = asArtifactId('chatcrash1')
-      await pending.markClaimed(upload.id, { issueId: issue.id, artifactId })
+      await recordUploadClaim(svc.reports.store.deps.store.pendingUploads, upload.id, {
+        issueId: issue.id,
+        artifactId,
+      })
       await files.copy(
         pending.fileKey(upload),
         blobKey(`artifacts/${issue.id}/chatcrash1/shot.png`),
@@ -7741,7 +6125,7 @@ describe('IssueService chat upload claims (POD-2148)', () => {
   it('refuses a claim when another task recorded its claim first', async () => {
     const { base, svc, issue, other, owner, upload, pending } = await claimHarness()
     try {
-      await pending.markClaimed(upload.id, {
+      await recordUploadClaim(svc.reports.store.deps.store.pendingUploads, upload.id, {
         issueId: other.id,
         artifactId: asArtifactId('elsewhere'),
       })
@@ -7963,10 +6347,10 @@ describe('IssueService panelArtifactRead (reading a snapshot back — POD-1999)'
       const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0xff, 0x00, 0xfe])
       const rpc = {
         // The daemon's file surface, stubbed to answer for one source file.
-        readAsset: async (i: { path: string }) =>
-          i.path === '/wt/issue-1/shots/a.png'
-            ? { ok: true, dataBase64: png.toString('base64'), size: png.length }
-            : { ok: false, error: `no such file ${i.path}` },
+        readSlice: async (target: { path: string }) =>
+          target.path === '/wt/issue-1/shots/a.png'
+            ? { ok: true as const, bytes: png, size: png.length, contentType: 'image/png' }
+            : { ok: false as const, error: `no such file ${target.path}` },
         listDir: async () => ({ ok: false, path: '', entries: [], error: 'not a directory' }),
       }
       const h = await harness([sess('/wt')])
@@ -8517,7 +6901,7 @@ describe('IssueService agent mail (#103)', () => {
     await seedRows(
       store,
       async () =>
-        await store.sessions.upsertSession(fixtureWriteScope(), {
+        await seedSessionRow(store, fixtureWriteScope(), {
           id: asSessionId('sNew'),
           ownerUserId: firstAdminMemberId(),
           agentKind: 'claude-code',
@@ -8536,12 +6920,9 @@ describe('IssueService agent mail (#103)', () => {
           // Started AFTER the message was sent and consumed.
           createdAt: '2026-06-30T01:00:00.000Z',
           lastActiveAt: '2026-06-30T01:00:00.000Z',
-          lastOutputAt: null,
-          lastInputAt: null,
           lastResumedAt: null,
           spawnedBy: null,
           machineId: asMachineId('m1'),
-          headless: false,
           issueId: a.id,
         }),
     )
@@ -8563,7 +6944,7 @@ describe('IssueService agent mail (#103)', () => {
     await seedRows(
       store,
       async () =>
-        await store.sessions.upsertSession(fixtureWriteScope(), {
+        await seedSessionRow(store, fixtureWriteScope(), {
           id: asSessionId('sLate'),
           ownerUserId: firstAdminMemberId(),
           agentKind: 'claude-code',
@@ -8581,40 +6962,15 @@ describe('IssueService agent mail (#103)', () => {
           durableLabel: 'podium-sLate',
           createdAt: '2026-06-30T01:00:00.000Z',
           lastActiveAt: '2026-06-30T01:00:00.000Z',
-          lastOutputAt: null,
-          lastInputAt: null,
           lastResumedAt: null,
           spawnedBy: null,
           machineId: asMachineId('m1'),
-          headless: false,
           issueId: a.id,
         }),
     )
     expect(
       (await svc.commentsMail.mailPending(a.id, { sessionId: asSessionId('sLate') })).unread,
     ).toBe(1)
-  })
-})
-
-describe('IssueService surfaces daemon argv-hardening rejections (issue #81)', () => {
-  it('action(pr) with a crafted leading-dash branch returns the readable unsafe-ref error', async () => {
-    const { svc, deps } = await harness()
-    const c = await svc.crud.create(svc.reports.store.serverWriter, {
-      repoPath: '/r',
-      title: 'X',
-      startNow: false,
-    })
-    await svc.gitWorkflow.start(c.id)
-    // A tampered stored branch column. The mock mirrors the daemon: it builds
-    // argv via the real repoOpCommand and returns builder errors as ok:false.
-    await svc.crud.update(svc.reports.store.serverWriter, c.id, { branch: '-D' })
-    ;(deps.repoOp as ReturnType<typeof vi.fn>).mockImplementation(async (op, _cwd, args) => {
-      const cmd = repoOpCommand(op as never, args as never)
-      return 'error' in cmd ? { ok: false, output: cmd.error } : { ok: true, output: '' }
-    })
-    const r = await svc.gitWorkflow.action(c.id, 'pr')
-    expect(r.ok).toBe(false)
-    expect(r.output).toBe("unsafe branch: must not start with '-' (got '-D')")
   })
 })
 
@@ -8660,6 +7016,34 @@ describe('worktree GC sweep for closed work (POD-564)', () => {
     })
     await h.svc.crud.close(h.svc.reports.store.serverWriter, created.id)
     return created.id
+  }
+
+  const seedGcSessions = async (store: SessionStore, sessions: SessionMeta[]) => {
+    await seedRows(store, async () => {
+      for (const meta of sessions)
+        await store.sessions.insertSession(fixtureWriteScope(), {
+          id: meta.sessionId,
+          ownerUserId: firstAdminMemberId(),
+          agentKind: meta.agentKind,
+          cwd: meta.cwd,
+          title: 'Session',
+          name: null,
+          originKind: 'spawn',
+          conversationId: null,
+          resumeKind: null,
+          resumeValue: null,
+          status: meta.status,
+          exitCode: null,
+          durableLabel: meta.sessionId,
+          createdAt: CLOSED_AT,
+          lastActiveAt: CLOSED_AT,
+          lastResumedAt: null,
+          machineId: meta.machineId!,
+          archived: false,
+          workState: null,
+          issueId: meta.issueId,
+        } as never)
+    })
   }
 
   const observationFor = async (
@@ -8719,11 +7103,17 @@ describe('worktree GC sweep for closed work (POD-564)', () => {
       systemPrincipal(SELF_HOSTED_WORKSPACE_ID, 'expiry'),
     )
 
-    expect(result).toEqual({ outcome: 'freed' })
-    expect((await h.svc.reports.get(id))!.worktreePath).toBeNull()
+    expect(result).toEqual({ outcome: 'asked', asked: 1 })
+    expect((await h.svc.reports.get(id))!.worktreePath).toBe(path)
+    const free = (await openFreeCommands(h.store))[0]!
+    expect(JSON.parse((await h.store.machineCommands.get(free))!.bodyJson).forced).not.toBe(true)
+    await endCommandAsMachine(h.store, free, {
+      state: 'succeeded',
+      result: { outcome: 'freed', branch: `issue/${id}` },
+    })
     expect((await h.svc.reports.get(id))!.branch).toBe(`issue/${id}`)
     const remove = ops.find((o) => o.op === 'worktreeRemove')
-    expect(remove?.args).toEqual({ path }) // NO force, ever
+    expect(remove).toBeUndefined()
   })
 
   it('REFUSES a dirty tree and reports it, rather than discarding the work', async () => {
@@ -8737,12 +7127,16 @@ describe('worktree GC sweep for closed work (POD-564)', () => {
       systemPrincipal(SELF_HOSTED_WORKSPACE_ID, 'expiry'),
     )
 
-    expect(result.outcome).toBe('refused')
-    expect(result).toMatchObject({ reason: expect.stringContaining('unsaved.ts') })
+    expect(result.outcome).toBe('asked')
+    const free = (await openFreeCommands(h.store))[0]!
+    await endCommandAsMachine(h.store, free, {
+      state: 'succeeded',
+      result: { outcome: 'kept-dirty', changes: [' M src/unsaved.ts'] },
+    })
     expect((await h.svc.reports.get(id))!.worktreePath).not.toBeNull()
     expect(
       (await h.store.events.listEventsSince(0, { kinds: ['issue.worktree_free_refused'] })).length,
-    ).toBe(1)
+    ).toBe(0)
   })
 
   it('a live session in the path is `precondition` — retried, not reported as a refusal', async () => {
@@ -8763,6 +7157,7 @@ describe('worktree GC sweep for closed work (POD-564)', () => {
       ...sess('/r/.worktrees/shared'),
       issueId: neighbour.id,
     } as unknown as SessionMeta)
+    await seedGcSessions(h.store, sessions)
 
     const result = await h.svc.gitWorkflow.tryWorktreeGcObserved(
       await observationFor(h, id, 'auto'),
@@ -8865,6 +7260,28 @@ describe('worktree GC sweep for closed work (POD-564)', () => {
     })
     const busy = await closedIssueWithCheckout(h, { title: 'Occupied', path: '/r/.worktrees/busy' })
     sessions.push(sess('/r/.worktrees/busy'))
+    await seedSessionRow(h.store, fixtureWriteScope(), {
+      id: asSessionId('persisted-busy'),
+      ownerUserId: firstAdminMemberId(),
+      agentKind: 'claude-code',
+      cwd: '/r/.worktrees/busy',
+      title: 'Occupied checkout',
+      name: null,
+      archived: false,
+      workState: null,
+      originKind: 'spawn',
+      conversationId: null,
+      resumeKind: null,
+      resumeValue: null,
+      status: 'live',
+      exitCode: null,
+      durableLabel: 'podium-persisted-busy',
+      createdAt: CLOSED_AT,
+      lastActiveAt: CLOSED_AT,
+      lastResumedAt: null,
+      spawnedBy: null,
+      machineId: h.store.hostMachine!.id,
+    })
 
     const reclaimable = await h.svc.gitWorkflow.listReclaimableWorktrees(DUE)
 
@@ -8898,7 +7315,7 @@ describe('worktree GC sweep for closed work (POD-564)', () => {
         await h.store.issues.upsertIssue(fixtureWriteScope(), { ...row, machineId: null }),
     )
     h.deps.resolveMachine = vi.fn(async () => undefined)
-    h.deps.repoOp = vi.fn(async () => ({
+    h.deps.readRepo = vi.fn(async () => ({
       ok: true,
       output: gitWorktreeList([
         { path: '/r', branch: 'main' },
@@ -8916,8 +7333,8 @@ describe('worktree GC sweep for closed work (POD-564)', () => {
     expect(inventory.candidates).toHaveLength(2)
     expect(inventory.skippedUnresolvedMachines).toBe(1)
     expect(inventory.orphans).toEqual([])
-    expect(h.deps.repoOp).toHaveBeenCalledWith('worktreeList', '/r', undefined, TEST_MACHINE_ID)
-    expect(h.deps.repoOp).toHaveBeenCalledWith('worktreeList', '/r', undefined, remote)
+    expect(h.deps.readRepo).toHaveBeenCalledWith('worktreeList', '/r', undefined, TEST_MACHINE_ID)
+    expect(h.deps.readRepo).toHaveBeenCalledWith('worktreeList', '/r', undefined, remote)
     const filtered = await h.svc.gitWorkflow.listReclaimableWorktrees(DUE, remote)
     expect(filtered.candidates.map((candidate) => candidate.issueId)).toEqual([other])
   })
@@ -8926,6 +7343,18 @@ describe('worktree GC sweep for closed work (POD-564)', () => {
     const h = await gcHarness({ mode: 'auto', afterDays: 14 })
     const remote = asMachineId('gc-observed-remote')
     await seedRows(h.store, async () => await h.store.repos.addRepo('/r', remote))
+    await seedRows(
+      h.store,
+      async () =>
+        await h.store.machines.upsertMachine({
+          id: remote,
+          name: 'remote-box',
+          hostname: 'remote-box',
+          tokenHash: 'test',
+          ownerUserId: firstAdminMemberId(),
+          assignment: { server: false, agentExecution: true },
+        }),
+    )
     const pinned = await closedIssueWithCheckout(h, {
       title: 'Remote observation',
       machineId: remote,
@@ -8939,15 +7368,16 @@ describe('worktree GC sweep for closed work (POD-564)', () => {
     )
     h.deps.resolveMachine = vi.fn(async () => undefined)
     recordOps(h)
-    const ops = vi.spyOn(h.deps, 'repoOp')
+    const ops = vi.spyOn(h.deps, 'readRepo')
     expect(
       await h.svc.gitWorkflow.tryWorktreeGcObserved(
         await observationFor(h, pinned, 'auto'),
         DUE,
         systemPrincipal(SELF_HOSTED_WORKSPACE_ID, 'expiry'),
       ),
-    ).toEqual({ outcome: 'freed' })
-    expect(ops).toHaveBeenCalledWith('worktreeRemove', '/r', expect.any(Object), remote)
+    ).toEqual({ outcome: 'asked', asked: 1 })
+    expect(ops).not.toHaveBeenCalled()
+    expect(await openFreeCommands(h.store, remote)).toHaveLength(1)
     ops.mockClear()
     expect(
       await h.svc.gitWorkflow.tryWorktreeGcObserved(
@@ -8955,7 +7385,7 @@ describe('worktree GC sweep for closed work (POD-564)', () => {
         DUE,
         systemPrincipal(SELF_HOSTED_WORKSPACE_ID, 'expiry'),
       ),
-    ).toEqual({ outcome: 'refused', reason: 'no machine for this worktree: /r' })
+    ).toEqual({ outcome: 'refused', reason: 'no-machine' })
     expect(ops).not.toHaveBeenCalled()
     expect((await h.svc.reports.get(unresolved))?.worktreePath).toBe(row.worktreePath)
   })
@@ -8972,6 +7402,18 @@ describe('worktree GC sweep for closed work (POD-564)', () => {
       sessions,
     )
     const remote = asMachineId('gc-shared-path-remote')
+    await seedRows(
+      h.store,
+      async () =>
+        await h.store.machines.upsertMachine({
+          id: remote,
+          name: 'remote-box',
+          hostname: 'remote-box',
+          tokenHash: 'test',
+          ownerUserId: firstAdminMemberId(),
+          assignment: { server: false, agentExecution: true },
+        }),
+    )
     const path = '/r/.worktrees/shared'
     await seedRows(h.store, async () => await h.store.repos.addRepo('/r', remote))
     const occupied = await closedIssueWithCheckout(h, {
@@ -8986,7 +7428,8 @@ describe('worktree GC sweep for closed work (POD-564)', () => {
     })
     // An unattached resident still physically occupies the tree.
     sessions.push({ ...sess(`${path}/src`), machineId: TEST_MACHINE_ID })
-    h.deps.repoOp = vi.fn(async (op) => ({
+    await seedGcSessions(h.store, sessions)
+    h.deps.readRepo = vi.fn(async (op) => ({
       ok: true,
       output:
         op === 'worktreeList'
@@ -9010,13 +7453,13 @@ describe('worktree GC sweep for closed work (POD-564)', () => {
           occupied,
           systemPrincipal(SELF_HOSTED_WORKSPACE_ID, 'expiry'),
         ),
-      ).toMatchObject({ freed: false, reason: expect.stringContaining('live session') })
+      ).toMatchObject({ asked: false, reason: 'in-use' })
       expect(
         await h.svc.gitWorkflow.releaseWorktreeIfIdle(
           idle,
           systemPrincipal(SELF_HOSTED_WORKSPACE_ID, 'expiry'),
         ),
-      ).toEqual({ freed: true })
+      ).toEqual({ asked: true })
     } else {
       expect(
         await h.svc.gitWorkflow.tryWorktreeGcObserved(
@@ -9031,23 +7474,18 @@ describe('worktree GC sweep for closed work (POD-564)', () => {
           DUE,
           systemPrincipal(SELF_HOSTED_WORKSPACE_ID, 'expiry'),
         ),
-      ).toEqual({ outcome: operation === 'auto' ? 'freed' : 'proposed' })
+      ).toEqual(operation === 'auto' ? { outcome: 'asked', asked: 1 } : { outcome: 'proposed' })
     }
 
     expect((await h.svc.reports.get(occupied))?.worktreePath).toBe(path)
-    const removes = vi.mocked(h.deps.repoOp).mock.calls.filter(([op]) => op === 'worktreeRemove')
-    expect(removes).toEqual(
-      operation === 'release' || operation === 'auto'
-        ? [['worktreeRemove', '/r', { path }, remote]]
-        : [],
-    )
+    expect(await openFreeCommands(h.store)).toEqual([])
   })
 
   it('reports a git worktree that no issue row claims as an orphan', async () => {
     const h = await gcHarness({ mode: 'propose', afterDays: 14 })
     await seedRows(h.store, async () => await h.store.repos.addRepo('/r', h.store.hostMachine!.id))
     const claimed = await closedIssueWithCheckout(h, { path: '/r/.worktrees/claimed' })
-    h.deps.repoOp = vi.fn(async (op) =>
+    h.deps.readRepo = vi.fn(async (op) =>
       op === 'worktreeList'
         ? {
             ok: true,
@@ -9088,7 +7526,7 @@ describe('worktree GC sweep for closed work (POD-564)', () => {
     await seedRows(h.store, async () => await h.store.repos.addRepo(root, h.store.hostMachine!.id))
     const worktree = root + '/.worktrees/claimed'
     const claimed = await closedIssueWithCheckout(h, { path: worktree })
-    h.deps.repoOp = vi.fn(async (op) =>
+    h.deps.readRepo = vi.fn(async (op) =>
       op === 'worktreeList'
         ? {
             ok: true,
@@ -9105,35 +7543,14 @@ describe('worktree GC sweep for closed work (POD-564)', () => {
     ])
     expect(inventory.orphans).toEqual([])
   })
-
-  it('releases the whole reclaimable list on one click, reporting what refused', async () => {
-    const h = await gcHarness({ mode: 'propose', afterDays: 14 })
-    const clean = await closedIssueWithCheckout(h, { title: 'Clean', path: '/r/.worktrees/clean' })
-    const dirty = await closedIssueWithCheckout(h, { title: 'Dirty', path: '/r/.worktrees/dirty' })
-    recordOps(h, (cwd) =>
-      cwd === '/r/.worktrees/dirty' ? '## issue/d\n M src/unsaved.ts' : '## issue/c\n',
-    )
-
-    const result = await h.svc.gitWorkflow.releaseReclaimableWorktrees(
-      systemPrincipal(SELF_HOSTED_WORKSPACE_ID, 'expiry'),
-      DUE,
-    )
-
-    expect(result.freed).toEqual([clean])
-    expect(result.refused.map((r) => r.issueId)).toEqual([dirty])
-    expect((await h.svc.reports.get(clean))!.worktreePath).toBeNull()
-    expect((await h.svc.reports.get(dirty))!.worktreePath).toBe('/r/.worktrees/dirty')
-    // Reversible on both sides: nothing lost the branch.
-    expect((await h.svc.reports.get(clean))!.branch).toBe(`issue/${clean}`)
-  })
 })
 
 /**
  * POD-3500 — ports declared `void` over async implementations.
  *
  * A slot typed `(args) => void` ACCEPTS an `(args) => Promise<void>`, so the
- * compiler is silent by construction: `requireMachineForRepo`, its homing twin
- * and the hierarchy port's `setParentForUpdate` were all declared `void` while
+ * compiler is silent by construction: the start's machine pre-flight (deleted with
+ * POD-8068), its homing twin and the hierarchy port's `setParentForUpdate` were all declared `void` while
  * the wired implementation was already async, and no call site awaited. TS2801
  * and `lint:promise-truthiness` see nothing either, because nothing reads the
  * promise as a value.
@@ -9146,67 +7563,8 @@ describe('worktree GC sweep for closed work (POD-564)', () => {
  * tell a guard which is waited for from one which is not.
  */
 describe('POD-3500 — async guards behind void ports', () => {
-  /** The refusal the relay's `machines.requireMachineForRepo` actually raises. */
-  const OFFLINE =
-    "machine 'laptop' is offline — bring its daemon online or clear the issue's machine pin"
   /** The refusal `machines.requireRepoHostStructure` actually raises. */
   const NO_DAEMON = "machine 'phone' runs no Podium daemon and can never hold a worktree"
-
-  it('start: a REJECTING requireMachineForRepo refuses the start', async () => {
-    const { svc, deps } = await harness()
-    deps.requireMachineForRepo = vi.fn(async () => {
-      throw new Error(OFFLINE)
-    })
-    const created = await svc.crud.create(svc.reports.store.serverWriter, {
-      repoPath: '/r',
-      title: 'Remote',
-      startNow: false,
-      machineId: asMachineId('mach-b'),
-    })
-    await expect(svc.gitWorkflow.start(created.id)).rejects.toThrow(/machine 'laptop' is offline/)
-    // The guard's whole purpose: nothing downstream of it may have run.
-    expect(deps.repoOp).not.toHaveBeenCalled()
-    expect(deps.spawnSession).not.toHaveBeenCalled()
-  })
-
-  it('ensureWorktree: a REJECTING requireMachineForRepo refuses the recreate', async () => {
-    const { svc, deps } = await harness()
-    const created = await svc.crud.create(svc.reports.store.serverWriter, {
-      repoPath: '/r',
-      title: 'Remote',
-      startNow: false,
-      machineId: asMachineId('mach-b'),
-    })
-    // A branch and no recorded path is the recreate case: the status probe is
-    // skipped and the pre-flight is the next thing the method does.
-    await svc.crud.update(svc.reports.store.serverWriter, created.id, { branch: 'issue/1-remote' })
-    deps.requireMachineForRepo = vi.fn(async () => {
-      throw new Error(OFFLINE)
-    })
-    ;(deps.repoOp as ReturnType<typeof vi.fn>).mockClear()
-    await expect(svc.gitWorkflow.ensureWorktree(created.id, asMachineId('mach-b'))).rejects.toThrow(
-      /machine 'laptop' is offline/,
-    )
-    expect(deps.repoOp).not.toHaveBeenCalled()
-  })
-
-  it('addSession: a REJECTING requireMachineForRepo refuses the add', async () => {
-    const { svc, deps } = await harness()
-    const created = await svc.crud.create(svc.reports.store.serverWriter, {
-      repoPath: '/r',
-      title: 'Remote',
-      startNow: false,
-      machineId: asMachineId('mach-b'),
-    })
-    await svc.gitWorkflow.start(created.id)
-    deps.requireMachineForRepo = vi.fn(async () => {
-      throw new Error("machine 'laptop' has no repo registered at /r")
-    })
-    ;(deps.spawnSession as ReturnType<typeof vi.fn>).mockClear()
-    await expect(svc.gitWorkflow.addSession(created.id)).rejects.toThrow(/no repo registered/)
-    // The guard sits immediately above the spawn; un-awaited it does not gate it.
-    expect(deps.spawnSession).not.toHaveBeenCalled()
-  })
 
   it('addSession: a REJECTING spawnSession reaches the caller', async () => {
     const { svc, deps } = await harness()
@@ -9330,7 +7688,8 @@ describe('POD-3504 — promise-only issue ports', () => {
   })
 
   it('listSessionsForIssue: start reuses resolved members without spawning', async () => {
-    const { svc, deps } = await harness()
+    const { svc, deps, store } = await harness()
+    await hostMachineRow(store)
     const issue = await svc.crud.create(svc.reports.store.serverWriter, {
       repoPath: '/r',
       title: 'Existing',
@@ -9413,23 +7772,33 @@ describe('POD-3504 — promise-only issue ports', () => {
   it.each([
     null,
     '/remote/repo',
-  ])('findRepoOnMachine: resolved %s selects the guard path', async (found) => {
-    const { svc, deps } = await harness()
+  ])('findRepoOnMachine: resolved %s selects the planned repository', async (found) => {
+    const { svc, deps, store } = await harness([], { originUrl: 'https://example.test/r.git' })
     const machine = asMachineId('remote-machine')
+    await seedRows(
+      store,
+      async () => await store.repos.addRepo('/remote/repo', machine, 'https://example.test/r.git'),
+    )
     const issue = await svc.crud.create(svc.reports.store.serverWriter, {
       repoPath: '/r',
       title: 'Repository',
       startNow: false,
       machineId: machine,
     })
-    await svc.gitWorkflow.start(issue.id)
     deps.findRepoOnMachine = vi.fn(async () => found)
-    deps.requireMachineForRepo = vi.fn(async () => {})
+    await svc.crud.update(svc.reports.store.serverWriter, issue.id, {
+      branch: 'issue/1-repository',
+      stage: 'in_progress',
+    })
 
     await svc.gitWorkflow.addSession(issue.id)
 
     expect(deps.findRepoOnMachine).toHaveBeenCalledWith('/r', machine)
-    expect(deps.requireMachineForRepo).toHaveBeenCalledWith(machine, found ?? '/r')
+    expect(deps.spawnSession).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        workFolder: expect.objectContaining({ repoPath: found ?? '/r' }),
+      }),
+    )
   })
 })
 
@@ -9515,7 +7884,7 @@ describe('landing verdict over real git (POD-2151)', () => {
     // The merge stamp reads the wall clock, so the service's must too.
     h.deps.now = () => new Date().toISOString()
     const calls: { op: string; cwd: string }[] = []
-    h.deps.repoOp = vi.fn(async (op: string, cwd: string, args?: Record<string, string>) => {
+    h.deps.readRepo = vi.fn(async (op: string, cwd: string, args?: Record<string, string>) => {
       calls.push({ op, cwd })
       const cmd = repoOpCommand(op as never, args as never)
       if ('error' in cmd) return { ok: false, output: cmd.error }
@@ -9528,8 +7897,30 @@ describe('landing verdict over real git (POD-2151)', () => {
       title: 'Landing',
       startNow: false,
     })
-    await svc.gitWorkflow.start(created.id)
     const id = created.id
+    /** The daemon's first step of the run (POD-8068): make the planned worktree, then the
+     *  run's end clears the pending mark. */
+    const makeFolder = async () => {
+      const row = (await h.store.issues.getIssue(id))!
+      if (!row.worktreePendingSince || !row.worktreePath || !row.branch) return
+      if (!existsSync(row.worktreePath)) {
+        const has = spawnSync('git', ['rev-parse', '--verify', '-q', `refs/heads/${row.branch}`], {
+          cwd: root,
+        })
+        if (has.status === 0) run(root, 'worktree', 'add', '-q', row.worktreePath, row.branch)
+        else run(root, 'worktree', 'add', '-q', '-b', row.branch, row.worktreePath, 'main')
+      }
+      await seedRows(
+        h.store,
+        async () =>
+          await h.store.issues.upsertIssue(fixtureWriteScope(), {
+            ...row,
+            worktreePendingSince: null,
+          }),
+      )
+    }
+    await svc.gitWorkflow.start(id)
+    await makeFolder()
     const worktree = async (): Promise<string> => {
       const path = (await svc.reports.store.row(id))?.worktreePath
       if (!path) throw new Error('no worktree')
@@ -9537,16 +7928,18 @@ describe('landing verdict over real git (POD-2151)', () => {
     }
     const land = async (message: string) => {
       const sha = commit(await worktree(), 'a.txt', message)
-      const merged = await svc.gitWorkflow.action(id, 'merge')
-      expect(merged.ok).toBe(true)
+      // The machine's merge (issue.merge, POD-8067), then the close it schedules.
+      run(root, 'merge', '-q', '--ff-only', sha)
+      await svc.gitWorkflow.finishLanding(id, sha)
       expect((await svc.reports.store.row(id))?.landedSha).toBe(sha)
       return sha
     }
     const reopen = async (path: 'update' | 'start') => {
       if (path === 'update') {
         await svc.crud.update(svc.reports.store.serverWriter, id, { stage: 'in_progress' })
-        await svc.gitWorkflow.ensureWorktree(id)
+        await svc.gitWorkflow.addSession(id)
       } else await svc.gitWorkflow.start(id)
+      await makeFolder()
       expect((await svc.reports.store.row(id))?.landedAt).toBeTruthy()
     }
     const settle = async () => {
@@ -9594,6 +7987,11 @@ describe('landing verdict over real git (POD-2151)', () => {
         r.id,
         systemPrincipal(SELF_HOSTED_WORKSPACE_ID, 'test'),
       )
+      const store = r.svc.reports.store.d.store
+      await endCommandAsMachine(store, (await openFreeCommands(store))[0]!, {
+        state: 'succeeded',
+        result: { outcome: 'gone' },
+      })
       r.calls.length = 0
       await r.svc.gitWorkflow.refreshGitState(r.id, old)
       expect((await r.svc.reports.get(r.id))!.gitState).toMatchObject({ merged: true, ahead: 0 })
@@ -9603,6 +8001,19 @@ describe('landing verdict over real git (POD-2151)', () => {
         systemPrincipal(SELF_HOSTED_WORKSPACE_ID, 'test'),
       )
       expect(cleaned.ok).toBe(true)
+      await endCommandAsMachine(
+        store,
+        (await store.machineCommands.openOfKind(store.hostMachine!.id, 'issue.cleanup'))[0]!.id,
+        {
+          state: 'succeeded',
+          result: {
+            outcome: 'removed',
+            worktreeRemoved: false,
+            branchDeleted: true,
+            branch: (await store.issues.getIssue(r.id))!.branch,
+          },
+        },
+      )
       expect((await r.svc.reports.store.row(r.id))?.branch).toBeNull()
       r.calls.length = 0
       await r.svc.gitWorkflow.refreshGitState(r.id, old)

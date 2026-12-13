@@ -31,6 +31,12 @@ export async function startServerProcess(
     const { startServer } = await import('./server')
     return await startServer(opts)
   }
+  // The Sync process's statements name it (POD-8545, store/executor/query-tags.ts).
+  const { setProcessQueryRole } = await import('./store/executor/query-tags')
+  setProcessQueryRole(roles)
+  // Plugins declare the same kinds in every role. Sync builds no job runner or live parts.
+  const { loadPluginJobKinds } = await import('./plugin-job-kinds')
+  loadPluginJobKinds(opts.plugins)
   const [{ startSyncProcess }, { storeLocation }] = await Promise.all([
     import('./sync-process'),
     import('./store'),
@@ -40,10 +46,12 @@ export async function startServerProcess(
   const mode = opts.mode ?? 'self-hosted'
   return await startSyncProcess({
     location: storeLocation(process.env, config),
+    ...(opts.onServerError ? { onServerError: opts.onServerError } : {}),
     mode,
     ...(opts.port === undefined ? {} : { port: opts.port }),
     host,
-    ...(opts.identity ? { identity: opts.identity } : {}),
+    ...(opts.workspaces ? { workspaces: opts.workspaces } : {}),
+    ...(opts.identityWithoutSeamForTests ? { identityWithoutSeamForTests: true } : {}),
     hostMachine:
       mode === 'hosted' || opts.hostMachine === false
         ? null

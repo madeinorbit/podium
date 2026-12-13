@@ -30,7 +30,6 @@ import { InstancePreferences, PersonalPreferences } from './preferences'
 import {
   IntegrationSecrets,
   NOT_A_SETTINGS_SECRET,
-  NotificationSecrets,
   SECRET_FINGERPRINT_CONTRACT,
   SERVER_SECRET_KEYS,
   SecretPresenceListWire,
@@ -123,12 +122,12 @@ describe('the presence projection is built INDEPENDENTLY of the stored secret', 
     // be indistinguishable from "nobody threaded the value" (the
     // `UserCredential.passwordHash` rule).
     const missing = SecretPresenceWire.safeParse({
-      key: 'notifications.telegramBotToken',
+      key: 'integrations.linearApiKey',
       present: false,
     })
     expect(missing.success).toBe(false)
     const explicit = SecretPresenceWire.safeParse({
-      key: 'notifications.telegramBotToken',
+      key: 'integrations.linearApiKey',
       present: false,
       fingerprint: null,
       updatedAt: null,
@@ -180,7 +179,7 @@ describe('the key-name detector over every projection', () => {
     expect(hits.sort()).toEqual(['apiKey', 'recoveryToken'])
   })
 
-  it('does NOT over-match: `key`, `present` and `telegramChatId` are not material', () => {
+  it('does NOT over-match: join keys, presence and routing are not material', () => {
     // The other half of POD-640's rule. A detector that fired on everything would
     // score green above and prove nothing — `key` (a path name), `present` (a
     // boolean) and the routing chat id must all pass. `key` is the one that
@@ -188,7 +187,6 @@ describe('the key-name detector over every projection', () => {
     // own join column as a leak.
     expect(SECRET_SHAPED.test('key')).toBe(false)
     expect(SECRET_SHAPED.test('present')).toBe(false)
-    expect(SECRET_SHAPED.test('notifications.telegramChatId')).toBe(false)
     expect(SECRET_SHAPED.test('notifications.ntfyTopic')).toBe(false)
     expect(SECRET_SHAPED.test('roles.coding.accountId')).toBe(false)
     // A credential's id, a map of ids and a notice about a credential name no
@@ -219,13 +217,9 @@ describe('the key-name detector over every projection', () => {
     // Proof the detector is pointed at something real, and an honest record of
     // what POD-419 still has to scrub. If this list ever empties, the scrub
     // landed; if it grows, a new secret arrived in the blob.
-    const legacy = [
-      ...settingsLeafPaths(IntegrationSecrets, 'integrations'),
-      ...settingsLeafPaths(NotificationSecrets, 'notifications'),
-    ]
+    const legacy = [...settingsLeafPaths(IntegrationSecrets, 'integrations')]
     expect(legacy.filter((p) => SECRET_SHAPED.test(p)).sort()).toEqual([
       'integrations.linearApiKey',
-      'notifications.telegramBotToken',
     ])
   })
 })

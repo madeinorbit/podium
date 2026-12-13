@@ -1,10 +1,13 @@
 import { randomUUID } from 'node:crypto'
 import { join } from 'node:path'
 import type { IdentityDatabase, PgDb, SqliteDb } from '@podium/identity'
+import { type CountedLimits, createCountedLimits } from '@podium/identity'
 import { createLogger } from '@podium/logger'
-import { asMachineId, type MachineId, type WorkspaceId } from '@podium/model'
+import { runOutsideLogContext } from '@podium/logger/node'
+import { asMachineId, type MachineId, type UserId, type WorkspaceId } from '@podium/model'
 import { QUEUED_MESSAGE_MAX_AGE_MS } from '@podium/protocol'
 import { stateDir } from '@podium/runtime/config'
+import type { InstallationIdentity } from '@podium/runtime/installation-identity'
 import { resolveInstanceId } from '@podium/runtime/instance'
 import { reportLifecycleProgress } from '@podium/runtime/lifecycle-channel'
 import type { SqlDatabase } from '@podium/runtime/sqlite'
@@ -33,43 +36,55 @@ import {
 import { syncServerTables } from './migrations/sync-server-tables'
 import { CREDENTIAL_EXPIRY, credentialExpiryDue } from './modules/credentials/expiry'
 import { importLegacyCredentials, legacyValuesToDestroy } from './modules/credentials/legacy-import'
+import { SECRETS_SEAL } from './modules/credentials/secrets-seal'
 import { Vault } from './modules/credentials/vault'
 import {
   ARTIFACT_UPLOAD_EXPIRY,
   PENDING_UPLOAD_EXPIRY,
   scheduleUploadExpiry,
 } from './modules/files/cleanup-refs'
-import { scheduleHousekeeping, seedHousekeepingJobs } from './modules/housekeeping/schedule'
-import { messageDeliveryJobs } from './modules/messages/delivery-job-schedule'
+import { scheduleHousekeeping } from './modules/housekeeping/schedule'
 import { scheduleJob } from './modules/jobs/schedule'
+import { messageDeliveryJobs } from './modules/messages/delivery-job-schedule'
+import { OPERATIONS_CLEANUP } from './modules/operations/cleanup'
 import { OperationStore } from './modules/operations/store'
 import { UpdateRecoveryStore } from './modules/updates/recovery-store'
 import { SELF_HOSTED_WORKSPACE_ID } from './self-hosted-workspace'
+import { SELF_HOSTED_CAPABILITIES, type ServerCapabilities } from './server-mode'
 import { AgentProfilesRepository } from './store/agent-profiles'
 import { ArtifactUploadsRepository } from './store/artifact-uploads'
 import { AutomationsRepository } from './store/automations'
+import { BlobDeletionsRepository } from './store/blob-deletions'
+import { ChatgptSignInAttemptsRepository } from './store/chatgpt-sign-in-attempts'
 import { CheckoutsRepository } from './store/checkouts'
 import { ConcertmasterRepository } from './store/concertmaster'
 import { ConversationsRepository } from './store/conversations'
+import { CredentialSignInAttemptsRepository } from './store/credential-sign-in-attempts'
 import { CredentialsRepository, type VaultKeyCheck } from './store/credentials'
-import { provisionWorkspaceFeed, workspaceFeedIdentity } from './store/database'
+import {
+  workspaceActiveMemberOfAccount,
+  workspaceFeedIdentity,
+  workspaceMemberExists,
+} from './store/database'
 import { EffectsRepository } from './store/effects'
 import { EventsRepository } from './store/events'
 import type { QueryClient, StoreRefusal, WatchdogOptions } from './store/executor'
-import { runAtRoot } from './store/executor/context'
 import { dialectOf } from './store/executor/dialect-prepared'
 import {
   type RootStoreExecutor,
   type StoreContext,
   workspaceContext,
 } from './store/executor/executor'
+import type { StatementProbe } from './store/executor/statement-probe'
 import {
   fleetDb,
   type GlobalQueries,
-  type LegacyWorkspaceQueries,
-  legacyWorkspaceQueries,
+  type StoreDrizzle,
+  type WorkspaceQueries,
+  workspaceIdentityDrizzle,
+  workspaceQueries,
 } from './store/executor/sync-drizzle'
-import { GLOBAL_CONTEXT } from './store/executor/transaction-context'
+import { GLOBAL_CONTEXT, type LiveOwnership } from './store/executor/transaction-context'
 import { FileAuditRepository } from './store/file-audit'
 import { GitWatchRepository } from './store/git-watch'
 import { GrantsRepository } from './store/grants'
@@ -99,16 +114,21 @@ import {
   type LegacyPlaintextJobRunner,
   withProgressHeartbeat,
 } from './store/legacy-plaintext-jobs'
+import { lifecycleHealthDiagnostics, lifecycleHealthFigures } from './store/lifecycle-health-reads'
+import { LiveHolderRepository, liveHoldersOf } from './store/live-holder'
 import { LocksRepository } from './store/locks'
+import { MachineCommandFilesRepository } from './store/machine-command-files'
 import { MachineCommandsRepository } from './store/machine-commands'
+import { MachineLinksRepository } from './store/machine-links'
+import { MachineMovesRepository } from './store/machine-moves'
 import { MachineNudgesRepository } from './store/machine-nudges'
+import { MachinePairingCodesRepository } from './store/machine-pairing-codes'
 import { MachineReportsRepository } from './store/machine-reports'
 import { MachineSettingStateRepository } from './store/machine-setting-state'
 import { MachinesRepository, RETIRED_MACHINE_SENTINELS } from './store/machines'
 import { MaintenanceRepository } from './store/maintenance'
 import { MemberWindowPresenceRepository } from './store/member-window-presence'
 import { MessagesRepository, messageExpiryDeadline } from './store/messages'
-import { MessagingSessionAttachmentsRepository } from './store/messaging-session-attachments'
 import { NativeLoginsRepository } from './store/native-logins'
 import { NoticesRepository } from './store/notices'
 import { NotificationFactsRepository } from './store/notification-facts'
@@ -120,21 +140,23 @@ import { QueuedInputRepository } from './store/queued-input'
 import { QuotaHistoryRepository } from './store/quota-history'
 import { ReadWatermarksRepository } from './store/read-watermarks'
 import { normalizeRepoPath, ReposRepository } from './store/repos'
-import { ServerSecretsRepository, VAULT_SEALED_SECRET_KEYS } from './store/server-secrets'
+import { runtimeCommandAge } from './store/runtime-health-reads'
+import { SavedReadingsRepository } from './store/saved-readings'
+import {
+  InstallSecrets,
+  ServerSecretsRepository,
+  VAULT_SEALED_SECRET_KEYS,
+} from './store/server-secrets'
 import { SessionToolTokensRepository } from './store/session-tool-tokens'
 import { SessionsRepository } from './store/sessions'
 import { SettingsRepository } from './store/settings'
 import { SettingsAuditRepository } from './store/settings-audit'
-import { ShippingRepository } from './store/shipping'
 import { SignInCarryOverRepository } from './store/sign-in-carry-over'
 import { TableWrites } from './store/table-writes'
-import { TelegramBindingsRepository } from './store/telegram-bindings'
-import { TelegramPollRepository } from './store/telegram-poll'
 import { TranscriptCostsRepository } from './store/transcript-costs'
 import { UserDockShellRepository, UserLayoutRepository } from './store/user-layout'
-
 import { UsersRepository } from './store/users'
-import { feedHeadsOf } from './store/wake-up-reads'
+import { wakeUpPollOf } from './store/wake-up-reads'
 import { WorkflowsRepository } from './store/workflows'
 import {
   inProcessWakeUpTransport,
@@ -149,6 +171,7 @@ import {
 } from './store/workspace-wake-up-local'
 import { pgWakeUpTransport } from './store/workspace-wake-up-pg'
 import { storeEngineFor } from './store-database'
+import { WorkspaceLifecycle } from './workspace-lifecycle'
 
 const log = createLogger('server:store')
 
@@ -265,9 +288,13 @@ export function storeMigratesAtBoot(
 
 /** What {@link StoreDatabase.open} takes beyond the path and the host machine. */
 export type StoreDatabaseOptions = SnapshotVerifierDeps & {
+  /** Deployment capabilities, also enforced when scheduling installation-only work. */
+  capabilities?: ServerCapabilities
   queryOnly?: boolean
   /** The vault's outside key file. Default: `resolveVaultKeyPath` for this instance. */
   vaultKeyFile?: string
+  /** Hosted processes require the shared key before opening the database and never mint one. */
+  createVaultKey?: boolean
   /** Test seams for destroying the old plaintext keys (`store/legacy-plaintext.ts`). */
   legacyPlaintext?: LegacyPlaintextOptions
   /**
@@ -284,8 +311,13 @@ export type StoreDatabaseOptions = SnapshotVerifierDeps & {
    * full-text index, and the imports that predate workspaces (the enrollment
    * ledger) write into it. A self-hosted install passes
    * `SELF_HOSTED_WORKSPACE_ID`; nothing here chooses one.
+   *
+   * Absent (POD-8089): a hosted process that serves many workspaces boots none. The boot
+   * provisions nothing and reads no workspace's settings, so search stays off; each
+   * workspace opens on demand ({@link StoreDatabase.workspace}). A SQLite file and a second
+   * writer need one: their boot imports and search decision are the self-hosted workspace's.
    */
-  bootWorkspace: WorkspaceId
+  bootWorkspace?: WorkspaceId
   /**
    * POSTGRES ONLY: apply pending migrations at boot (tests and local development).
    * Without it a Postgres store checks the migration ledger and refuses a database
@@ -298,6 +330,13 @@ export type StoreDatabaseOptions = SnapshotVerifierDeps & {
    * store opens a small one: a test file may hold many stores at once.
    */
   poolSize?: number
+  /** Apply the hosted Postgres transaction deadline and writer reservation. */
+  hostedWrites?: boolean
+  /**
+   * POSTGRES ONLY: a statement probe attached before the boot's first statement, so a test
+   * counts what the boot itself runs (POD-8089).
+   */
+  bootStatementProbe?: StatementProbe
   /**
    * POSTGRES ONLY: the rows a write transaction writes before it re-plans its statements,
    * doubling after each (`PgDriverOptions.replanRowsWritten`, POD-7587). The driver's
@@ -321,7 +360,16 @@ export type StoreDatabaseOptions = SnapshotVerifierDeps & {
    * file's lock, and its wake-ups connect to the server's local socket.
    */
   secondWriter?: boolean
+  /**
+   * POSTGRES ONLY, HOSTED (POD-8093): read leases per workspace. Each workspace's reads hold at
+   * most three of the pool's read connections at once, except a workspace `exempt` names (one
+   * held permanently). SQLite ignores it.
+   */
+  workspaceReadLeases?: { exempt(workspaceId: string): boolean }
 }
+
+/** A write to a suspended workspace (POD-8490), refused by its write lock; see the class. */
+export { WorkspaceSuspendedError } from './store/executor/errors'
 
 /**
  * A workspace's store was opened before the workspace was provisioned: it has no
@@ -366,7 +414,7 @@ export class StoreDatabase {
   /**
    * The base query capability: the store's one drizzle instance with the global
    * context. Global repositories take it; each workspace's queries are made
-   * from it ({@link legacyWorkspaceQueries}), so every workspace shares its
+   * from it ({@link workspaceQueries}), so every workspace shares its
    * prepared statements.
    */
   readonly queries: GlobalQueries
@@ -376,8 +424,13 @@ export class StoreDatabase {
   }
   /** See {@link SessionStore.hostMachine}; one per process, so one per database. */
   readonly hostMachine: HostMachine
-  /** Each workspace's store, made once: a workspace's repositories hold its caches. */
+  /**
+   * Each workspace's store, made once and kept until {@link releaseWorkspace}: a workspace's
+   * repositories hold its caches.
+   */
   private readonly workspaces = new Map<WorkspaceId, Promise<SessionStore>>()
+  /** A release in progress; an open of the same workspace waits for it (POD-8089). */
+  private readonly releasing = new Map<WorkspaceId, Promise<void>>()
   private closing: Promise<void> | undefined
 
   private searchIndexEnabledValue = false
@@ -395,6 +448,10 @@ export class StoreDatabase {
       onReportFailure: (error) => log.error('transaction watchdog sink failed', { err: error }),
     },
   ): Promise<StoreDatabase> {
+    const vaultKeyPath =
+      options.vaultKeyFile ?? resolveVaultKeyPath(process.env, resolveInstanceId(process.env))
+    const createVaultKey = options.createVaultKey ?? true
+    if (!createVaultKey) await fileKeyProvider(vaultKeyPath, { createIfMissing: false })
     /**
      * The executor's report sinks, defined ONCE for every engine and for both of a
      * SQLite file's connections (migration, then runtime): a connection that logged
@@ -435,38 +492,55 @@ export class StoreDatabase {
     // store-lifecycle port is the engine's; nothing below asks again.
     const lifecycle = await openStoreLifecycle(location, {
       queryOnly: options.queryOnly === true,
-      bootWorkspace: options.bootWorkspace,
+      ...(options.bootWorkspace === undefined ? {} : { bootWorkspace: options.bootWorkspace }),
       sinks,
       snapshotVerifier: options,
       ...(options.migrateAtBoot === undefined ? {} : { migrateAtBoot: options.migrateAtBoot }),
       ...(options.poolSize === undefined ? {} : { poolSize: options.poolSize }),
+      ...(options.hostedWrites ? { hostedWrites: true } : {}),
+      ...(options.bootStatementProbe === undefined
+        ? {}
+        : { bootStatementProbe: options.bootStatementProbe }),
       ...(options.replanRowsWritten === undefined
         ? {}
         : { replanRowsWritten: options.replanRowsWritten }),
       stage: bootStage,
       ...(options.secondWriter === true ? { secondWriter: true } : {}),
       ...(options.readOnly === true ? { readOnly: true } : {}),
+      ...(options.workspaceReadLeases ? { workspaceReads: options.workspaceReadLeases } : {}),
     })
     const executor = lifecycle.executor
     let store: StoreDatabase | undefined
     try {
       if (lifecycle.applied.length > 0)
         log.info('applied migrations', { applied: lifecycle.applied })
-      store = new StoreDatabase(location, hostMachine, lifecycle, options.wakeUp ?? {}, {
-        vaultKeyPath:
-          options.vaultKeyFile ?? resolveVaultKeyPath(process.env, resolveInstanceId(process.env)),
-        queryOnly: options.queryOnly === true || options.readOnly === true,
-        legacyPlaintext: options.legacyPlaintext ?? {},
-        secondWriter: options.secondWriter === true,
-        readOnly: options.readOnly === true,
-      })
+      store = new StoreDatabase(
+        location,
+        hostMachine,
+        lifecycle,
+        options.wakeUp ?? {},
+        {
+          vaultKeyPath,
+          createVaultKey,
+          queryOnly: options.queryOnly === true || options.readOnly === true,
+          legacyPlaintext: options.legacyPlaintext ?? {},
+          secondWriter: options.secondWriter === true,
+          readOnly: options.readOnly === true,
+        },
+        options.capabilities ?? SELF_HOSTED_CAPABILITIES,
+      )
       // The local wake-up socket is served (or connected to) before anything writes, so a
       // further writer never commits while nobody could hear it.
       await store.localWakeUps?.start()
+      // Before anything reads an install secret (POD-8454).
+      await store.openInstallVault()
       const backfillStarted = performance.now()
-      // A reader (POD-7766) boots nothing: its workspaces open on demand, read only.
-      if (options.secondWriter === true) await store.bootSecondWriter(options.bootWorkspace)
-      else if (options.readOnly !== true)
+      // A reader (POD-7766) boots nothing: its workspaces open on demand, read only. Nor does
+      // a store opened with no boot workspace (POD-8089).
+      // A hosted second writer names none either (POD-8102): its workspaces open on demand.
+      if (options.secondWriter === true) {
+        if (options.bootWorkspace !== undefined) await store.bootSecondWriter(options.bootWorkspace)
+      } else if (options.readOnly !== true && options.bootWorkspace !== undefined)
         await store.boot(options.bootWorkspace, options.queryOnly === true)
       bootStage('backfill', backfillStarted)
       // DERIVED CHANGE CAPTURE (POD-6920): from here every write of a row a
@@ -518,12 +592,14 @@ export class StoreDatabase {
      */
     private readonly vaultBoot: {
       readonly vaultKeyPath: string
+      readonly createVaultKey: boolean
       readonly queryOnly: boolean
       readonly legacyPlaintext: LegacyPlaintextOptions
       readonly secondWriter: boolean
       /** POD-7766: a reader's workspaces open with no repair, seed or provisioning. */
       readonly readOnly?: boolean
     },
+    readonly capabilities: ServerCapabilities,
   ) {
     this.hostMachine = hostMachine
     this.executor = lifecycle.executor
@@ -551,24 +627,13 @@ export class StoreDatabase {
       })
       transport = this.localWakeUps
     }
-    // A notice from another writer is also the moment to see its commit: memory derived
-    // from rows (a write hint, a declared cache) forgets what it holds before anyone reads.
-    const checkForeignCommit = () => lifecycle.checkForeignCommit()
-    const notified: WakeUpTransport = {
-      kind: transport.kind,
-      listen: (receive, onReady) =>
-        transport.listen((key, signal) => {
-          checkForeignCommit()
-          receive(key, signal)
-        }, onReady),
-      send: (keys, signal) => transport.send(keys, signal),
-      close: () => transport.close(),
-    }
     this.jobs = new JobsRepository(this.queries)
+    this.installSecrets = new InstallSecrets(this.queries)
+    this.countedLimits = createCountedLimits(this.identityCodesDatabase())
     this.memberWindowPresence = new MemberWindowPresenceRepository(this.queries)
     this.wakeUps = new WakeUpHub({
-      transport: notified,
-      readHeads: async (ids) => await feedHeadsOf(fleet, ids),
+      transport,
+      read: async (ids, machines) => await wakeUpPollOf(fleet, ids, machines),
       ...(wakeUp.pollIntervalMs === undefined ? {} : { pollIntervalMs: wakeUp.pollIntervalMs }),
     })
   }
@@ -590,29 +655,9 @@ export class StoreDatabase {
    * `modules/jobs` (`scheduleJob`), which also wakes the runners after the commit.
    */
   readonly jobs: JobsRepository
+  /** Install-class budgets, outside the workspace write lock. */
+  readonly countedLimits: CountedLimits
   readonly memberWindowPresence: MemberWindowPresenceRepository
-
-  /**
-   * Run `listener` when ANOTHER connection committed to this database since this store's
-   * connection last looked (POD-7704: a SQLite file's second writer, or the server seen
-   * from that writer). It runs when a lease opens and when a write transaction takes the
-   * lock, before the lease's body, when a wake-up notice arrives, and at
-   * {@link checkForeignCommit}: memory derived from the database (a write hint, a declared
-   * cache) forgets what it holds there. A Postgres store never calls it. Returns the
-   * unsubscribe.
-   */
-  onForeignCommit(listener: () => void): () => void {
-    return this.lifecycle.onForeignCommit(listener)
-  }
-
-  /**
-   * Look now whether another connection committed, and run the {@link onForeignCommit}
-   * listeners if so: one `PRAGMA data_version` on SQLite, nothing on Postgres. For a cache
-   * that serves without opening a lease, before it serves.
-   */
-  checkForeignCommit(): void {
-    this.lifecycle.checkForeignCommit()
-  }
 
   /**
    * WHAT EVERY REPOSITORY IS BOUND TO [POD-3254, spec §3.1]: the executor's
@@ -629,6 +674,91 @@ export class StoreDatabase {
    */
   async effectsSettled(): Promise<void> {
     await this.executor.effectsSettled()
+  }
+
+  /**
+   * `workspaceId`'s post-commit external effects have settled, those they start included
+   * (POD-8089). Another workspace's effects in flight are not waited for:
+   * {@link effectsSettled} covers the whole database and, with many workspaces, may never
+   * settle.
+   */
+  async workspaceEffectsSettled(workspaceId: WorkspaceId): Promise<void> {
+    await this.executor.workspaceEffectsSettled(workspaceId)
+  }
+
+  /**
+   * `listener` runs once when a commit application of `workspaceId`'s work fails (POD-8089):
+   * that workspace's statements are refused with `StoreUnhealthyError` until its store is
+   * released ({@link releaseWorkspace}); other workspaces go on. Returns the unsubscribe.
+   */
+  onWorkspaceUnhealthy(
+    listener: (workspaceId: WorkspaceId, error: unknown, label: string) => void,
+  ): () => void {
+    return this.executor.onWorkspaceUnhealthy(listener)
+  }
+
+  /** Whether `workspaceId`'s work is accepted (it is not marked unhealthy). */
+  workspaceHealthy(workspaceId: WorkspaceId): boolean {
+    return this.executor.workspaceHealthy(workspaceId)
+  }
+
+  /**
+   * DROP ONE WORKSPACE'S STORE (POD-8089, design 3.5): wait for its post-commit effects,
+   * write its grouped event appends, end what it registered on the database, and forget it.
+   * A later {@link workspace} call opens a fresh store; its unhealthy mark is cleared, as the
+   * memory that no longer matched the database went with the old store. The database's own
+   * timers and the wake-ups stay. Nothing of the released store fires afterwards. A caller
+   * that still holds the old object must not use it.
+   */
+  async releaseWorkspace(workspaceId: WorkspaceId): Promise<void> {
+    const pending = this.releasing.get(workspaceId)
+    if (pending !== undefined) return await pending
+    const open = this.workspaces.get(workspaceId)
+    if (open === undefined) return
+    // Gone from the map first: an open from here on waits for this release, then opens fresh.
+    this.workspaces.delete(workspaceId)
+    const release = (async () => {
+      let store: SessionStore
+      try {
+        store = await open
+      } catch {
+        return
+      }
+      try {
+        await this.executor.workspaceEffectsSettled(workspaceId)
+        await store.release()
+      } finally {
+        this.executor.clearWorkspaceHealth(workspaceId)
+      }
+    })()
+    this.releasing.set(workspaceId, release)
+    try {
+      await release
+    } finally {
+      if (this.releasing.get(workspaceId) === release) this.releasing.delete(workspaceId)
+    }
+  }
+
+  /**
+   * What the database holds per workspace, for the leak tests: the open stores, the releases
+   * in progress, and the executor's per-workspace counts.
+   */
+  get workspaceDiagnostics(): {
+    readonly stores: number
+    readonly releasing: number
+    readonly workspacesWithEffects: number
+    readonly unhealthyWorkspaces: number
+    readonly leasedWorkspaces: number
+  } {
+    const { workspacesWithEffects, unhealthyWorkspaces, leasedWorkspaces } =
+      this.executor.diagnostics
+    return {
+      stores: this.workspaces.size,
+      releasing: this.releasing.size,
+      workspacesWithEffects,
+      unhealthyWorkspaces,
+      leasedWorkspaces,
+    }
   }
 
   /**
@@ -653,7 +783,7 @@ export class StoreDatabase {
     this.workspaces.set(bootWorkspace, Promise.resolve(store))
     await store.refuseAndRepair()
     const vaultStarted = performance.now()
-    await store.openVault(this.vaultBoot.vaultKeyPath, queryOnly)
+    await store.openVault(this.vaultBoot.vaultKeyPath, queryOnly, this.vaultBoot.createVaultKey)
     // LEGACY(remove-after: 2027-05): moves keys stored before the vault into it; removing it ends direct upgrades from versions before 2026-11 and drops the accounts table
     if (!queryOnly && this.lifecycle.legacyIdentityStorage) {
       await store.importLegacyCredentials()
@@ -706,6 +836,65 @@ export class StoreDatabase {
     })
   }
 
+  /** The installation identity: one row of the database, whatever workspace (POD-8102). */
+  async installationIdentity(): Promise<InstallationIdentity> {
+    return await this.installSecrets.installationIdentity()
+  }
+
+  /**
+   * THE INSTALL'S SECRETS (POD-8454): the rows of `server_secrets`, sealed by the install
+   * vault ({@link openInstallVault}).
+   */
+  readonly installSecrets: InstallSecrets
+
+  /**
+   * Open the install vault: the install's data key in `install_vault_key`, wrapped by the
+   * outside key file every workspace's vault uses. Like a workspace's vault it never fails the
+   * boot because of the key file: a locked or empty vault says why in its status, and a sealed
+   * install secret then fails its read, naming the vault's state. A writer schedules the
+   * sealing of the install secrets still in plain text (`secrets.seal`, install scope).
+   */
+  private async openInstallVault(): Promise<void> {
+    const { vaultKeyPath, createVaultKey, queryOnly } = this.vaultBoot
+    const vault = await Vault.open({
+      keyPath: vaultKeyPath,
+      provider: () => fileKeyProvider(vaultKeyPath, { createIfMissing: createVaultKey }),
+      store: this.installSecrets.keyStore,
+    })
+    this.installSecrets.useVault(vault)
+    const status = vault.loadedStatus()
+    if (status.problem) {
+      log.warn('the install vault cannot use its key', {
+        state: status.state,
+        keyPath: vaultKeyPath,
+        problem: status.problem,
+      })
+    }
+    if (queryOnly) return
+    if (await this.installSecrets.hasPlaintext()) {
+      await scheduleJob(this, SECRETS_SEAL, { payload: undefined })
+    }
+  }
+
+  /** The install job `secrets.seal`'s work: seal the install secrets still in plain text. */
+  async sealInstallSecrets(): Promise<number> {
+    return await this.installSecrets.sealInPlace()
+  }
+
+  /** Queue totals for the workspaces this process already holds; does not open stores. */
+  /** Install lifecycle counts and bounded diagnostics, read afresh for the operator. */
+  async lifecycleHealthFigures(delayMs: number) {
+    return await lifecycleHealthFigures(this.queries, delayMs)
+  }
+
+  async lifecycleHealthDiagnostics() {
+    return await lifecycleHealthDiagnostics(this.queries)
+  }
+
+  async runtimeCommandAge(workspaceIds: readonly WorkspaceId[]) {
+    return await runtimeCommandAge(fleetDb(this.queries), workspaceIds)
+  }
+
   /**
    * `workspaceId`'s feed identity, or null when the workspace is not provisioned (POD-7766). One
    * allowlisted fleet read, so asking about a workspace that does not exist opens no
@@ -719,27 +908,61 @@ export class StoreDatabase {
   }
 
   /**
-   * Create `workspaceId`'s provisioning row (`store/database.ts`), in the global
-   * context. Idempotent: a provisioned workspace keeps its row.
+   * The live holder and owner number of each of `workspaceIds` (POD-8469): one allowlisted
+   * fleet read, the ownership re-check's (`live/ownership-recheck.ts`).
+   */
+  async readLiveHolders(
+    workspaceIds: readonly WorkspaceId[],
+  ): Promise<ReadonlyMap<WorkspaceId, { holder: string | null; epoch: number }>> {
+    return await liveHoldersOf(fleetDb(this.queries), workspaceIds)
+  }
+
+  /**
+   * Whether the named workspace has this member row, in any state. A detached identity
+   * handle can check it without opening a store or holding the workspace in this process.
+   */
+  async memberExists(workspaceId: WorkspaceId, memberId: string): Promise<boolean> {
+    const [row] = await workspaceMemberExists(fleetDb(this.queries)).all({ workspaceId, memberId })
+    return row !== undefined
+  }
+
+  /**
+   * Whether `accountId` has an active member row in `workspaceId` (POD-8491): the membership test
+   * of a suspended workspace, one allowlisted indexed read that opens no store.
+   */
+  async activeMemberOfAccount(workspaceId: WorkspaceId, accountId: string): Promise<boolean> {
+    const [row] = await workspaceActiveMemberOfAccount(fleetDb(this.queries)).all({
+      workspaceId,
+      accountId,
+    })
+    return row !== undefined
+  }
+
+  /**
+   * Provision `workspaceId` (`WorkspaceLifecycle.provision`, POD-8490): its provisioning row
+   * (`store/database.ts`), its state row, its housekeeping jobs and its `provisioned` event, in
+   * the global context. Idempotent: a provisioned workspace keeps its rows.
    */
   async provisionWorkspace(workspaceId: WorkspaceId): Promise<void> {
-    await this.queries.createOrJoinTransaction(async () => {
-      await provisionWorkspaceFeed(this.queries.db).run({
-        workspaceId,
-        feedId: randomUUID(),
-        epoch: randomUUID(),
-        mintedAt: Date.now(),
-      })
-      await seedHousekeepingJobs(this, workspaceId)
-    })
+    await this.workspaceLifecycle.provision(workspaceId)
   }
+
+  /**
+   * WHETHER EACH WORKSPACE MAY BE USED (POD-8490, `workspace-lifecycle.ts`): provisioning,
+   * suspensions and their state, over this database. Made on first use.
+   */
+  get workspaceLifecycle(): WorkspaceLifecycle {
+    this.lifecycleService ??= new WorkspaceLifecycle(this)
+    return this.lifecycleService
+  }
+  private lifecycleService: WorkspaceLifecycle | undefined
 
   /**
    * `workspaceId`'s store: its repositories over this database, made on the
    * first call and the same object on every later one. The first call runs the
-   * workspace's boot steps (the settings snapshot, the identity refusals and
-   * repairs, the global thread). It provisions nothing: a workspace is
-   * provisioned by whoever creates it ({@link provisionWorkspace}).
+   * workspace's boot steps (the identity refusals and repairs, the global thread). It
+   * provisions nothing: a workspace is provisioned by whoever creates it
+   * ({@link provisionWorkspace}).
    *
    * NO SQLITE SEARCH HERE, ON PURPOSE (POD-7022's note, decided in POD-7024). Only
    * the boot workspace opens the FTS5 index (`ensureFts` in the boot above).
@@ -753,12 +976,21 @@ export class StoreDatabase {
   async workspace(workspaceId: WorkspaceId): Promise<SessionStore> {
     const open = this.workspaces.get(workspaceId)
     if (open !== undefined) return await open
+    const released = this.releasing.get(workspaceId)
+    if (released !== undefined) {
+      await released.catch(() => undefined)
+      return await this.workspace(workspaceId)
+    }
     const opening = (async () => {
       const store = new SessionStore(this, workspaceId)
       try {
         // A reader (POD-7766) repairs and seeds nothing: the writers did, and it cannot.
         if (this.vaultBoot.readOnly !== true) await store.refuseAndRepair()
-        await store.openVault(this.vaultBoot.vaultKeyPath, this.vaultBoot.queryOnly)
+        await store.openVault(
+          this.vaultBoot.vaultKeyPath,
+          this.vaultBoot.queryOnly,
+          this.vaultBoot.createVaultKey,
+        )
       } catch (error) {
         // A workspace nobody provisioned has no feed row, and a Postgres store refuses
         // its first transaction there (contract C4). Say that, not the statement it hit.
@@ -946,6 +1178,23 @@ export class StoreDatabase {
     if (options.destroy === false) return { ran: false }
     const state = readLegacyPlaintextState(this.db)
     if (state === 'done' && !hasLegacyPlaintextRows(this.db)) return { ran: false }
+    // When old rows are left to destroy, the file is compacted below: the plain secrets, the
+    // workspace's and the install's, are sealed first, so their old bytes go with it. Otherwise
+    // the job `secrets.seal` does it (POD-8454).
+    if (hasLegacyPlaintextRows(this.db)) {
+      if (store.vault.state() !== 'locked') {
+        try {
+          await store.secrets.sealInPlace()
+        } catch (error) {
+          log.error('sealing the server secrets failed', { err: error })
+        }
+      }
+      try {
+        await this.sealInstallSecrets()
+      } catch (error) {
+        log.error('sealing the install secrets failed', { err: error })
+      }
+    }
     const { destroy, leftInPlace } = await legacyValuesToDestroy({
       users: store.users,
       credentials: store.credentials,
@@ -1068,12 +1317,16 @@ export class StoreDatabase {
 
   /** The installation's update signing key, read or (when `allowCreate`) minted. */
   async updateSigningKey(opts: { allowCreate: boolean }): Promise<UpdateSigningKey> {
-    return await this.lifecycle.updateSigningKey(opts)
+    // Its row is sealed by the install vault (POD-8454).
+    return await this.lifecycle.updateSigningKey({
+      ...opts,
+      secrets: await this.installSecrets.codec(),
+    })
   }
 
   /** Account-level one-time codes have no workspace. Only the cleanup worker uses this port. */
   identityCodesDatabase(): IdentityDatabase {
-    const db = this.queries.rootDb
+    const db = this.queries.db.drizzle
     if (dialectOf(db) === 'pg')
       return {
         dialect: 'pg',
@@ -1127,7 +1380,9 @@ export class StoreDatabase {
    * covers every workspace.
    */
   async attachChangeLog(): Promise<void> {
-    this.changeLogAttached ??= this.lifecycle.attachChangeCapture()
+    // Once per database, by the first workspace that loads: the database's, so outside that
+    // workspace's log context (POD-8104).
+    this.changeLogAttached ??= runOutsideLogContext(() => this.lifecycle.attachChangeCapture())
     await this.changeLogAttached
   }
 
@@ -1147,9 +1402,10 @@ export class StoreDatabase {
 
   /** An external effect after the caller's commit: on the open span, or at once
    *  when none is open, retained, isolated and waited for by {@link close}
-   *  either way [POD-6226]. */
-  effect(step: () => void | Promise<void>, label: string): void {
-    this.executor.effect(step, label)
+   *  either way [POD-6226]. `context` names the workspace it is for when no span is
+   *  open, so {@link workspaceEffectsSettled} counts it (POD-8089). */
+  effect(step: () => void | Promise<void>, label: string, context?: StoreContext): void {
+    this.executor.effect(step, label, context)
   }
 
   private plannerStatisticsTimer: ReturnType<typeof setInterval> | undefined
@@ -1182,6 +1438,11 @@ export class StoreDatabase {
   async close(persist?: () => Promise<void>): Promise<void> {
     this.closing ??= this.closeOnce(persist)
     await this.closing
+  }
+
+  /** An open handle has already passed the schema ledger check or SQLite migrations. */
+  get isOpen(): boolean {
+    return this.closing === undefined
   }
 
   private async closeOnce(persist?: () => Promise<void>): Promise<void> {
@@ -1218,10 +1479,8 @@ export class StoreDatabase {
  * 2.4]. Made by `database.workspace(id)`; callers hold the aggregate repository
  * they need (`store.issues`, `store.sync`, …).
  *
- * Every repository here is handed this workspace's queries: a transaction it
- * opens is for this workspace, and joins only this workspace's work. Until a
- * repository's scoping task lands (POD-7015 to POD-7023) its statements still
- * run unbound on the legacy `rootDb` ({@link LegacyWorkspaceQueries}).
+ * Every repository here is handed this workspace's queries: its statements and
+ * transactions name this workspace, and join only this workspace's work.
  *
  * The lifecycle methods below are the database's, forwarded so a caller holding
  * the store keeps working; on a self-hosted install there is one workspace, so
@@ -1235,7 +1494,9 @@ export class SessionStore {
   /** The connection, for the tests that read rows under the repositories. */
   protected readonly db: SqlDatabase
   /** This workspace's queries; every repository below takes them. */
-  private readonly queries: LegacyWorkspaceQueries
+  private readonly queries: WorkspaceQueries
+  /** Identity builds its own statements, over this workspace-bound ambient client. */
+  private identityDrizzle: StoreDrizzle | undefined
   /** The context of this workspace's transactions. */
   private readonly context: StoreContext
   readonly repos: ReposRepository
@@ -1285,6 +1546,14 @@ export class SessionStore {
     if (!this.openedVault) throw new Error("the vault is opened with the workspace's store")
     return this.openedVault
   }
+  /**
+   * Why the vault cannot use its key, when it cannot (POD-8102): a key file that does not open
+   * this workspace's data key. Undefined while the vault works or before it opened.
+   */
+  get vaultProblem(): string | undefined {
+    return this.openedVault?.loadedStatus().problem ?? undefined
+  }
+
   readonly machines: MachinesRepository
   /** The `(entityRef, granteeUserId, verb)` grant edges (POD-1079, ADR 9 D2) —
    *  read live at every access decision, never cached into a rights snapshot. */
@@ -1294,11 +1563,6 @@ export class SessionStore {
   readonly users: UsersRepository
   /** Old sign-ins from before shared sign-in, and their carry records (POD-6751). */
   readonly signInCarryOver: SignInCarryOverRepository
-  /** `(chatId -> UserId)` bindings (POD-1080, ADR 3 Amendment 1 D22) — the ONLY
-   *  thing an inbound Telegram message may be resolved against. An unbound chat
-   *  gets no principal and is refused; it never falls back to an operator. */
-  readonly telegramBindings: TelegramBindingsRepository
-  readonly telegramPoll: TelegramPollRepository
   readonly events: EventsRepository
   /** Cross-producer notification deduplication. */
   readonly notificationFacts: NotificationFactsRepository
@@ -1311,6 +1575,12 @@ export class SessionStore {
   /** One row per run of a plan quota window (POD-1571) — the only place Podium
    *  keeps a quota number after the live read that produced it goes stale. */
   readonly quotaHistory: QuotaHistoryRepository
+  /** Machine pairing codes, saved as hashes, single use in any process (POD-7998). */
+  readonly machinePairingCodes: MachinePairingCodesRepository
+  /** ChatGPT sign-in attempts, secrets sealed, completed once in any process (POD-7999). */
+  readonly chatgptSignInAttempts: ChatgptSignInAttemptsRepository
+  /** Sign-ins to an agent program on a machine, moved on in any process (POD-8117). */
+  readonly credentialSignInAttempts: CredentialSignInAttemptsRepository
   /** One row per transcript the usage harvest has read (POD-1858) — what a task
    *  cost, after the harvest's 7-day window has rolled past the work. */
   readonly transcriptCosts: TranscriptCostsRepository
@@ -1322,7 +1592,12 @@ export class SessionStore {
   readonly machineSettingState: MachineSettingStateRepository
   /** Machine commands and each machine's command numbers (POD-7688). */
   readonly machineCommands: MachineCommandsRepository
+  /** The files machine commands name (POD-8060). */
+  readonly machineCommandFiles: MachineCommandFilesRepository
+  readonly machineMoves: MachineMovesRepository
   readonly machineReports: MachineReportsRepository
+  /** The last-known values of live readings, outside the change log (POD-8050). */
+  readonly savedReadings: SavedReadingsRepository
   /** The refs each machine watches and their last reported tips (POD-7677). */
   readonly gitWatch: GitWatchRepository
   /** The parking facts of each running session, the daemons' `hibernation-session` settings (POD-7681). */
@@ -1331,6 +1606,12 @@ export class SessionStore {
   readonly sessionToolTokens: SessionToolTokensRepository
   /** Nudges for the process holding a machine's socket (POD-7688). */
   readonly machineNudges: MachineNudgesRepository
+  /** Which server process holds a machine's link, for the machine query relay (POD-8030). */
+  readonly machineLinks: MachineLinksRepository
+  /** Which process has the workspace live, at which owner number (POD-8469). */
+  readonly liveHolder: LiveHolderRepository
+  /** This process's live ownership of the workspace: what its writes are fenced with (POD-8469). */
+  readonly liveOwnership: LiveOwnership
   /** Where queued input waits on a running session: the queued input retry's reads (POD-7916). */
   readonly queuedInput: QueuedInputRepository
   /** Blocking asks (POD-2020, spec §4) — durable so a stuck session is enumerable. */
@@ -1344,6 +1625,7 @@ export class SessionStore {
   /** Files picked in a composer (POD-6963 design 2.5): their records; the bytes are blobs. */
   readonly pendingUploads: PendingUploadsRepository
   readonly fileAudit: FileAuditRepository
+  readonly blobDeletions: BlobDeletionsRepository
   /** Workspace-scoped occurrence receipts for outside effects. */
   readonly maintenance: MaintenanceRepository
   readonly housekeeping: HousekeepingRepository
@@ -1351,14 +1633,9 @@ export class SessionStore {
   readonly automations: AutomationsRepository
   /** One-shot effects as data (ADR 12 D5 E2, POD-6357). */
   readonly effects: EffectsRepository
-  /** Normalized, restart-safe Shipping aggregate family. */
-  readonly shipping: ShippingRepository
   /** Durable long-running operations (POD-2097) — updates now, server moves later. */
   readonly updateRecovery: UpdateRecoveryStore
   readonly operations: OperationStore
-  /** Telegram forum-topic ↔ issue thread bindings. */
-  /** Telegram conversation ↔ directly attached session (POD-6212). */
-  readonly messagingSessionAttachments: MessagingSessionAttachmentsRepository
 
   /**
    * Open a database and return its boot workspace's store: the one-call form
@@ -1382,23 +1659,24 @@ export class SessionStore {
     return await database.workspace(workspace)
   }
 
-  /** Made by {@link StoreDatabase.workspace} only. */
+  /** For the identity worker during suspension only. No host admission, live
+   * services, vault open or repair writes. The caller attaches the ledger. */
+  static forMembershipCatchUp(database: StoreDatabase, id: WorkspaceId): SessionStore {
+    return new SessionStore(database, id)
+  }
+
+  /** Made by the database or for a suspended workspace's membership catch-up. */
   constructor(database: StoreDatabase, workspaceId: WorkspaceId) {
     this.database = database
     this.workspaceId = workspaceId
     this.db = database.db
     // ONE OBJECT PER WORKSPACE: a workspace definition's bound view is cached
     // per handle, so the handle is made once here, never per call.
-    this.queries = legacyWorkspaceQueries(database.queries, workspaceId)
-    this.context = workspaceContext(workspaceId)
-    this.telegramPoll = new TelegramPollRepository(this.queries, database.jobs, () =>
-      database.wakeUps.publishJob(workspaceId),
-    )
-    this.secrets = new ServerSecretsRepository(
-      this.queries,
-      () => database.wakeUps.publishNotificationConfig(workspaceId),
-      async (token) => await this.telegramPoll.configured(token),
-    )
+    this.queries = workspaceQueries(database.queries, workspaceId)
+    // The same ownership cell as the handle's: a write this store opens is fenced as theirs.
+    this.liveOwnership = this.queries.ownership
+    this.context = workspaceContext(workspaceId, this.liveOwnership)
+    this.secrets = new ServerSecretsRepository(this.queries, () => database.installSecrets)
 
     // Compose the per-aggregate repositories. The three cross-aggregate edges are
     // injected as late-bound lambdas, bound WITHIN the set being built: sessions
@@ -1417,7 +1695,6 @@ export class SessionStore {
       this.queries,
       async (repoId, repoPath) => await this.issues.assignRepoIdToIssuesUnder(repoId, repoPath),
       this.tableWrites,
-      () => database.checkForeignCommit(),
     )
     this.checkouts = new CheckoutsRepository(this.queries)
     this.interactions = new InteractionsRepository(this.queries)
@@ -1443,11 +1720,12 @@ export class SessionStore {
     this.identityUpgrade = new IdentityUpgradeRepository(this.queries, {
       legacyStorage: database.legacyIdentityStorage,
     })
-    this.settings = new SettingsRepository(this.queries)
-    // A SECOND WRITER'S COMMITS (POD-7704): what this workspace's repositories remember of
-    // rows forgets it when another connection committed to the file. See
-    // `forgetForeignWrites`, and `docs/agents/server-data.md` ("Caching") for each rule.
-    database.onForeignCommit(() => this.forgetForeignWrites())
+    this.grants = new GrantsRepository(this.queries)
+    this.settings = new SettingsRepository(
+      this.queries,
+      this.grants.machineRecordWrites,
+      !!database.capabilities.noticeEmail,
+    )
     this.layout = new UserLayoutRepository(this.queries)
     this.dockShells = new UserDockShellRepository(this.queries)
     this.settingsAudit = new SettingsAuditRepository(this.queries)
@@ -1468,16 +1746,13 @@ export class SessionStore {
           })
         }
       },
+      (id) => database.wakeUps.publishCredentials(workspaceId, [id]),
     )
-    this.grants = new GrantsRepository(this.queries)
     this.machines = new MachinesRepository(
       this.queries,
       this.grants,
       this.grants.machineRecordWrites,
     )
-    this.machines.setConnectionScheduled(async (machineId) => {
-      await scheduleHousekeeping(this.database, this.workspaceId, 'connect-scans', machineId)
-    })
     this.signInCarryOver = new SignInCarryOverRepository(this.queries)
     this.users = new UsersRepository(
       this.queries,
@@ -1495,16 +1770,26 @@ export class SessionStore {
     this.users.onAccessChange((change) =>
       database.wakeUps.publishMemberAccess(workspaceId, change.memberId),
     )
-    this.users.setMemberRemoved(async (userId) => {
-      await this.personMemory.deleteOwner(userId)
-    })
-    this.telegramBindings = new TelegramBindingsRepository(this.queries)
+    this.users.setMemberRemoved((id, deleted) => this.removeMemberData(id, deleted))
     this.events = new EventsRepository(this.queries)
     this.notificationFacts = new NotificationFactsRepository(this.queries)
     this.notices = new NoticesRepository(this.queries)
     this.concertmaster = new ConcertmasterRepository(this.queries)
     this.personMemory = new PersonMemoryRepository(this.queries)
-    this.quotaHistory = new QuotaHistoryRepository(this.queries, { database, workspaceId })
+    this.quotaHistory = new QuotaHistoryRepository(
+      this.queries,
+      { database, workspaceId },
+      this.grants.machineRecordWrites,
+    )
+    this.machinePairingCodes = new MachinePairingCodesRepository(this.queries, {
+      database,
+      workspaceId,
+    })
+    this.chatgptSignInAttempts = new ChatgptSignInAttemptsRepository(this.queries, {
+      database,
+      workspaceId,
+    })
+    this.credentialSignInAttempts = new CredentialSignInAttemptsRepository(this.queries)
     this.transcriptCosts = new TranscriptCostsRepository(this.queries)
     this.messages = new MessagesRepository(this.queries)
     this.messages.setExpiryScheduled(async (message) => {
@@ -1523,11 +1808,21 @@ export class SessionStore {
     this.readWatermarks = new ReadWatermarksRepository(this.queries)
     this.machineSettingState = new MachineSettingStateRepository(this.queries)
     this.machineCommands = new MachineCommandsRepository(this.queries)
+    this.machineCommandFiles = new MachineCommandFilesRepository(this.queries)
+    this.machineMoves = new MachineMovesRepository(this.queries)
     this.machineReports = new MachineReportsRepository(this.queries)
+    this.savedReadings = new SavedReadingsRepository(this.queries)
     this.gitWatch = new GitWatchRepository(this.queries)
     this.parkingFacts = new ParkingFactsRepository(this.queries)
     this.sessionToolTokens = new SessionToolTokensRepository(this.queries)
     this.machineNudges = new MachineNudgesRepository(this.queries)
+    this.machineLinks = new MachineLinksRepository(this.queries, async (machineId) => {
+      // Only a daemon link can answer a scan. Enrollment and supervisor hellos can
+      // write lastSeenAt before (or without) a link. The local install is exempt.
+      if (this.shouldScanOnConnect(machineId))
+        await scheduleHousekeeping(this.database, this.workspaceId, 'connect-scans', machineId)
+    })
+    this.liveHolder = new LiveHolderRepository(this.queries)
     this.queuedInput = new QueuedInputRepository(this.queries)
     this.workflows = new WorkflowsRepository(this.queries)
     this.agentProfiles = new AgentProfilesRepository(this.queries)
@@ -1546,8 +1841,10 @@ export class SessionStore {
       this.queries,
       async (at) =>
         await scheduleUploadExpiry(this.database, this.workspaceId, PENDING_UPLOAD_EXPIRY.kind, at),
+      () => database.wakeUps.publishJob(workspaceId),
     )
     this.fileAudit = new FileAuditRepository(this.queries)
+    this.blobDeletions = new BlobDeletionsRepository(this.queries)
     this.maintenance = new MaintenanceRepository(this.queries)
     this.housekeeping = new HousekeepingRepository(this.queries)
     this.events.setEventAppended(async () => {
@@ -1557,22 +1854,34 @@ export class SessionStore {
     this.effects = new EffectsRepository(this.queries, (ids) =>
       database.wakeUps.publishEffects(workspaceId, ids),
     )
-    this.shipping = new ShippingRepository(this.queries)
     this.updateRecovery = new UpdateRecoveryStore(this.queries, this.grants.machineRecordWrites)
-    this.operations = new OperationStore(this.queries)
-    this.messagingSessionAttachments = new MessagingSessionAttachmentsRepository(this.queries)
+    // A pending cleanup's job, in the transaction that marks it (POD-8127).
+    this.operations = new OperationStore(this.queries, async () => {
+      await scheduleJob(this.database, OPERATIONS_CLEANUP, {
+        workspaceId: this.workspaceId,
+        payload: undefined,
+      })
+    })
+  }
+
+  async removeMemberData(id: UserId, accountDeleted: boolean): Promise<void> {
+    await this.personMemory.deleteOwner(id)
+    if (accountDeleted) {
+      await this.notices.deleteRecipient(id)
+      await this.database.memberWindowPresence.remove(this.workspaceId, id)
+    }
   }
 
   /**
-   * Open the vault, then seal the server secrets it protects and move the keys
-   * stored before it. A missing or unusable key never fails the boot: the vault
+   * Open the vault, and schedule the sealing of the workspace's secrets still in plain text
+   * (`secrets.seal`, POD-8454). On self-hosted, a missing or unusable key never fails the boot: the vault
    * reports why (`podium vault status`) and the credentials it holds read
    * "needs attention". A read-only (recovery) boot writes nothing.
    */
-  async openVault(keyPath: string, readOnly: boolean): Promise<void> {
+  async openVault(keyPath: string, readOnly: boolean, createKeyIfMissing = true): Promise<void> {
     const vault = await Vault.open({
       keyPath,
-      provider: () => fileKeyProvider(keyPath),
+      provider: () => fileKeyProvider(keyPath, { createIfMissing: createKeyIfMissing }),
       store: {
         readVaultKey: () => this.credentials.readVaultKey(),
         insertVaultKeyIfAbsent: (keyId, wrapped) =>
@@ -1581,6 +1890,7 @@ export class SessionStore {
           this.queries.createOrJoinTransaction(async () => {
             const affected = await this.credentials.deleteVaultKeyAndSecrets(reason)
             await this.secrets.clearSealed()
+            await this.sessionToolTokens.clearAll()
             return affected
           }),
       },
@@ -1588,7 +1898,7 @@ export class SessionStore {
     this.openedVault = vault
     this.vaultKeyCheck = vault
     this.secrets.useVault(vault)
-    const status = vault.status()
+    const status = vault.loadedStatus()
     if (status.problem) {
       log.warn('the credential vault cannot use its key', {
         state: status.state,
@@ -1597,10 +1907,12 @@ export class SessionStore {
       })
     }
     if (readOnly) return
-    try {
-      await this.secrets.sealInPlace()
-    } catch (error) {
-      log.error('sealing the server secrets failed', { err: error })
+    // A row still in plain text is sealed by the job on the worker, not here (POD-8454).
+    if (await this.secrets.hasPlaintext()) {
+      await scheduleJob(this.database, SECRETS_SEAL, {
+        workspaceId: this.workspaceId,
+        payload: undefined,
+      })
     }
   }
 
@@ -1620,43 +1932,25 @@ export class SessionStore {
   }
 
   /**
-   * ANOTHER CONNECTION COMMITTED TO THE FILE (POD-7704): a second writer on SQLite. What this
-   * workspace's repositories hold of rows that writer may have changed goes:
-   *
-   * - the session write hint (`WrittenColumns`) forgets every row: the next upsert of each
-   *   sets every column. Seen before the write's body runs, with the lock held, so no upsert
-   *   is shaped by a hint the other writer made wrong.
-   * - the repos registry drops its held read; it also checks before it serves.
-   * - the settings snapshot is read again, after the lease that saw the commit, at the
-   *   ROOT scope: this runs inside that lease, often a write transaction, and the read must
-   *   not join it. One read at a time; a commit seen while one is pending is covered by it.
-   *
-   * A Postgres store never calls this (see `StoreLifecycle.onForeignCommit`).
+   * End what this workspace's store left running on the database (POD-8089): write its
+   * grouped event appends. Called by {@link StoreDatabase.releaseWorkspace} only, after the
+   * workspace's post-commit effects settled.
    */
-  private forgetForeignWrites(): void {
-    this.sessions.forgetWriteHints()
-    void this.repos.invalidateRegistry()
-    if (this.snapshotRereadPending) return
-    this.snapshotRereadPending = true
-    setImmediate(() => {
-      void runAtRoot(async () => {
-        this.snapshotRereadPending = false
-        try {
-          await this.settings.initializeSnapshot()
-        } catch (err) {
-          log.warn('reading the settings snapshot again after a second writer failed', { err })
-        }
-      })
-    })
+  async release(): Promise<void> {
+    await this.events.settleGroupedAppends()
   }
 
-  /** A settings snapshot read for a second writer's commit is scheduled and not yet begun. */
-  private snapshotRereadPending = false
+  /**
+   * This workspace's post-commit external effects have settled (POD-8089); another
+   * workspace's effects in flight are not waited for.
+   */
+  async effectsSettled(): Promise<void> {
+    await this.database.workspaceEffectsSettled(this.workspaceId)
+  }
 
   /**
-   * The workspace's first boot steps, ahead of every reader of its rows: the
-   * settings snapshot, then the identity refusals and the remaining data heals
-   * — never schema DDL.
+   * The workspace's first boot steps, ahead of every reader of its rows: the identity
+   * refusals, then the remaining data heals — never schema DDL.
    *
    * THE IDENTITY REFUSALS RUN FIRST, ahead of every reader in the process. The
    * one-time rewrites they replaced ran here for a reason that outlived them
@@ -1678,7 +1972,6 @@ export class SessionStore {
    * pointer when it is cleared.
    */
   async refuseAndRepair(): Promise<void> {
-    await this.settings.initializeSnapshot()
     await this.refuseLegacyIdentities()
     await this.backfillLegacyWorktreeMachines(this.hostMachine?.id)
   }
@@ -1750,6 +2043,11 @@ export class SessionStore {
     return this.database.hostMachine
   }
 
+  /** Also checked at execution for saved jobs that predate scheduling on link attachment. */
+  shouldScanOnConnect(machineId: MachineId): boolean {
+    return machineId !== this.hostMachine?.id
+  }
+
   /** This workspace's table writes invalidate only this workspace's listeners. */
   readonly tableWrites = new TableWrites()
 
@@ -1774,13 +2072,19 @@ export class SessionStore {
 
   /**
    * The database port of the identity package (people and sign-in
-   * specification, section 2.2): the store's one drizzle instance and this
+   * specification, section 2.2): a workspace-bound drizzle instance and this
    * workspace's transaction runner. Library statements, the package's statements
    * and the server's own repository writes therefore join one transaction of
    * this workspace and roll back together.
    */
   identityDatabase(): IdentityDatabase {
-    const { rootDb, createOrJoinTransaction } = this.queries
+    this.identityDrizzle ??= workspaceIdentityDrizzle(
+      this.database.queries,
+      this.workspaceId,
+      this.liveOwnership,
+    )
+    const drizzle = this.identityDrizzle
+    const { createOrJoinTransaction } = this.queries
     const expiryCreated: NonNullable<IdentityDatabase['expiryCreated']> = async (expiry) => {
       if (expiry.workspaceId !== undefined && expiry.workspaceId !== this.workspaceId)
         throw new Error('identity expiry belongs to another workspace')
@@ -1796,18 +2100,20 @@ export class SessionStore {
     }
     // The drizzle instance is the engine's own (POD-6979): the package writes each
     // statement for both dialects and picks by the one named here.
-    if (dialectOf(rootDb) === 'pg') {
-      const db = rootDb as unknown as PgDb
+    if (dialectOf(drizzle) === 'pg') {
+      const db = drizzle as unknown as PgDb
       return {
         dialect: 'pg',
+        countedLimits: this.database.countedLimits,
         expiryCreated,
         db,
         transaction: (fn) => createOrJoinTransaction(async () => await fn(db)),
       }
     }
-    const db = rootDb as unknown as SqliteDb
+    const db = drizzle as unknown as SqliteDb
     return {
       dialect: 'sqlite',
+      countedLimits: this.database.countedLimits,
       expiryCreated,
       db,
       transaction: (fn) => createOrJoinTransaction(async () => await fn(db)),
@@ -1872,7 +2178,7 @@ export class SessionStore {
   }
 
   effect(step: () => void | Promise<void>, label: string): void {
-    this.database.effect(step, label)
+    this.database.effect(step, label, this.context)
   }
 
   async refreshPlannerStatistics(when: 'open' | 'periodic'): Promise<void> {

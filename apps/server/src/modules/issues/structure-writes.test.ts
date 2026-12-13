@@ -20,10 +20,10 @@ import { asMachineId, asSessionId, firstAdminMemberId, type SessionId } from '@p
 import type { SyncSubmitInput } from '@podium/protocol'
 import type { ControlMessage } from '@podium/protocol/daemon'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { SessionRegistry } from '../../relay'
+import { SessionRegistry } from '../../live/relay'
 import type { SessionStore } from '../../store'
 import { OPERATOR } from '../../test-support/capabilities'
-import { confirmingRetirement } from '../../test-support/host-daemon'
+import { holdInProcessLink } from '../../test-support/host-daemon'
 import { openTestStore } from '../../test-support/open-test-store'
 import { disposeOracles, makeOracle as makeBareOracle } from '../sessions/oracle-support'
 import {
@@ -60,7 +60,7 @@ describe('the listed issue commands on the entry point', () => {
       ...MAIL_ISSUE_COMMANDS,
     ])
     const o = await makeOracle()
-    const names = o.reg.modules.syncWrite.registry.names()
+    const names = o.reg.services.syncWrite.registry.names()
     for (const proc of SYNCED_ISSUE_COMMANDS) expect(names, proc).toContain(`issues.${proc}`)
   })
 
@@ -128,7 +128,7 @@ describe('the listed issue commands on the entry point', () => {
 
   it('the old route of a listed write is a thin adapter onto the entry point', async () => {
     const o = await makeOracle()
-    const entry = vi.spyOn(o.reg.modules.syncWrite, 'submitDetailed')
+    const entry = vi.spyOn(o.reg.services.syncWrite, 'submitDetailed')
     const created = await o.call.issues.create(newIssue('through the route'))
     await o.call.issues.addComment({ id: created.id, body: 'hi' })
 
@@ -157,24 +157,9 @@ describe('the listed issue commands on the entry point', () => {
     })
   })
 
-  it("a shipping write the handler refuses carries the handler's message (POD-6414)", async () => {
-    const o = await makeOracle()
-    for (const [command, input] of [
-      ['issues.cancelShip', { orderId: 'ord_nope' }],
-      ['issues.resolveShipHold', { orderId: 'ord_nope', action: 'retry', expectedGeneration: 1 }],
-    ] as const) {
-      const reply = await submit(o, envelope(command, input, `mut_${command}`))
-      expect(reply.outcome, command).toBe('rejected')
-      if (reply.outcome === 'rejected') {
-        expect(reply.refusal.kind, command).toBe('target-not-found')
-        expect(reply.refusal.message, command).toBeTruthy()
-      }
-    }
-  })
-
   it('the in-process MCP surface writes through the entry point as MCP', async () => {
     const o = await makeOracle()
-    const entry = vi.spyOn(o.reg.modules.syncWrite, 'submitDetailed')
+    const entry = vi.spyOn(o.reg.services.syncWrite, 'submitDetailed')
     const mcp = o.reg.issueCommands.asIssueTrpc(OPERATOR)
 
     const created = (await mcp.issues.create.mutate(newIssue('from mcp'))) as { id: string }
@@ -211,12 +196,11 @@ describe("an agent's relay through the entry point", () => {
     registry = await SessionRegistry.create(store, undefined, { instanceId: 'default' })
     registries.push(registry)
     replies = []
-    await registry.gateway.attachDaemon(
-      machineId,
-      confirmingRetirement(registry, machineId, (msg) => {
-        if (msg.type === 'agentRelayResult') replies.push(msg)
-      }),
-    )
+    await registry.gateway.attachDaemon(machineId, (msg) => {
+      if (msg.type === 'agentRelayResult') replies.push(msg)
+    })
+    // The link's `machine_links` row, which a server writes on attach (POD-8162).
+    await holdInProcessLink(registry, asMachineId(machineId))
     root = await registry.issues.crud.create(registry.issues.reports.store.serverWriter, {
       repoPath: '/r',
       title: 'root',
@@ -232,7 +216,7 @@ describe("an agent's relay through the entry point", () => {
     })
     agent = asSessionId(
       (
-        await registry.modules.sessions.createSession({
+        await registry.live.sessions.createSession({
           cwd: '/r/.worktrees/issue-1-root',
           agentKind: 'shell',
         })
@@ -268,7 +252,7 @@ describe("an agent's relay through the entry point", () => {
     ({ mutationId, command, version: 1, input }) as SyncSubmitInput
 
   it("the dispatcher's relay path writes through the entry point as the relay", async () => {
-    const entry = vi.spyOn(registry.modules.syncWrite, 'submitDetailed')
+    const entry = vi.spyOn(registry.services.syncWrite, 'submitDetailed')
     const r = await relay('r-state', 'issues', 'setState', { id: root.id, text: 'mine' })
     expect(r.ok).toBe(true)
     expect(entry.mock.calls.map(([env, , transport]) => [env.command, transport])).toEqual([
@@ -311,7 +295,7 @@ describe("an agent's relay through the entry point", () => {
     )
     expect(r.ok).toBe(true)
     expect(r.result).toMatchObject({ outcome: 'applied' })
-    expect((await registry.modules.sessions.sessionById(agent))?.issueId).toBe(outside.id)
+    expect((await registry.live.sessions.sessionById(agent))?.issueId).toBe(outside.id)
   })
 
   it('sync.submit adds no reach: a command the relay does not allow is refused at the gate', async () => {

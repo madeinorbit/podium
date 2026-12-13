@@ -15,7 +15,7 @@ import { DesktopAction } from '@podium/protocol'
 import WebSocket from 'ws'
 import { DesktopManager } from '../apps/daemon/src/desktop/manager'
 import type { GatewaySocket } from '../apps/server/src/gateway/ws-send'
-import { NativeGatewaySocket } from '../apps/server/src/gateway/ws-server'
+import { NativeGatewaySocket } from '../apps/server/src/live/gateway/ws-server'
 import { DesktopService } from '../apps/server/src/modules/desktop/service'
 import {
   type DesktopStreamSocket,
@@ -105,11 +105,12 @@ const manager = new DesktopManager({
 const desktopService = new DesktopService({
   enabled: () => true,
   isConcertmaster: async () => true,
-  live: (id) => ({ sessionId: id, machineId: asMachineId('measurement-machine') }),
-  supports: () => true,
-  supportsStream: () => true,
-  picture: () => newest,
-  run: async (_session, action) => await manager.handle(sessionId, action),
+  live: async (id) => ({ sessionId: id, machineId: asMachineId('measurement-machine') }),
+  picture: async () => newest,
+  act: async (_machineId, request) => ({
+    status: 'answered',
+    answer: await manager.handle(sessionId, request.action),
+  }),
 })
 const relay = new DesktopStreamTransport({
   service: desktopService,

@@ -12,7 +12,7 @@
 import type { AgentRuntimeState, SessionId } from '@podium/model'
 import { describe, expect, it, vi } from 'vitest'
 import { AutoContinueController } from './auto-continue'
-import { SessionRegistry } from './relay'
+import { SessionRegistry } from './live/relay'
 import { attachHostDaemon } from './test-support/host-daemon'
 import { reportToServer } from './test-support/machine-reports'
 import { openTestStore } from './test-support/open-test-store'
@@ -35,7 +35,7 @@ const identity = (sessionId: SessionId, generation: number, providerSessionId: s
 })
 
 async function boundSession(reg: SessionRegistry, cwd: string): Promise<SessionId> {
-  const { sessionId } = await reg.modules.sessions.createSession({ agentKind: 'codex', cwd })
+  const { sessionId } = await reg.live.sessions.createSession({ agentKind: 'codex', cwd })
   await reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, {
     type: 'bind',
     sessionId,
@@ -54,7 +54,7 @@ async function boundSession(reg: SessionRegistry, cwd: string): Promise<SessionI
 }
 
 const sessionOf = async (reg: SessionRegistry, sessionId: SessionId) =>
-  (await reg.modules.sessions.listSessions(undefined, 'rpc')).find((s) => s.sessionId === sessionId)
+  (await reg.live.sessions.listSessions(undefined, 'rpc')).find((s) => s.sessionId === sessionId)
 
 describe('observation checkpoint reads', () => {
   it('follows a session through new, resumed, torn-down and rebooted', async () => {
@@ -96,7 +96,7 @@ describe('observation checkpoint reads', () => {
     })
 
     // Torn down: hibernation keeps the lease as it was.
-    expect(await reg.modules.sessions.hibernateSession({ sessionId })).toMatchObject({ ok: true })
+    expect(await reg.live.sessions.hibernateSession({ sessionId })).toMatchObject({ ok: true })
     expect(await store.observationCheckpoints.get(sessionId)).toEqual(rebound)
 
     // Rebooted: boot restores the agent state the daemon reported (POD-7682), from the row.

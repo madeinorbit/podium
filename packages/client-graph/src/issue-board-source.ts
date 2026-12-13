@@ -98,14 +98,14 @@ export function createIssueBoardSource(
     if (!result) {
       result = createQueryResult<SessionView>({
         name: `IssueBoard@sessions:${id}`,
-        ids: () => pool.graph.many('issue', id, 'missionSessions'),
-        has: (sid) => pool.queries.hasMember('issue', id, 'missionSessions', sid),
+        ids: () => pool.graph.many('issue', id, 'sessions'),
+        has: (sid) => pool.queries.hasMember('issue', id, 'sessions', sid),
         order: (sid) => pool.graph.orderKey('session', sid),
         read: (sid) =>
           pool.graph.isCollapsed('session', sid)
             ? undefined
             : (omitGone(pool.row('session', sid)) as Loaded<SessionView>),
-        subscribe: (changed) => pool.queries.onMembers('issue', id, 'missionSessions', changed),
+        subscribe: (changed) => pool.queries.onMembers('issue', id, 'sessions', changed),
         released: () => rosters.delete(id),
       })
       rosters.set(id, result)

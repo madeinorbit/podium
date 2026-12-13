@@ -1,9 +1,13 @@
+import { ServerCapabilitiesContext } from '@podium/client-core/react/server-capabilities'
+import { cloudServer } from '@/test-support/auth-capabilities'
 import '@/test-support/mock-request-pool.test.fixture'
+import type { MemberView } from '@podium/model'
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import type { ReactNode } from 'react'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import { passwordCapabilities } from '@/test-support/auth-capabilities'
 import { MembersSection } from './members'
+import type { SupportAnswer } from './members-support'
 
 const frame = vi.hoisted(() => ({ openTakeover: vi.fn(), closeTakeover: vi.fn() }))
 const viewer = vi.hoisted(() => ({
@@ -58,9 +62,22 @@ const base = {
   },
 }
 function mockApi(
-  options: { mail?: boolean; password?: boolean; refusal?: { path: string; error: string } } = {},
+  options: {
+    host?: boolean
+    mail?: boolean
+    password?: boolean
+    refusal?: { path: string; error: string; planLimit?: object }
+    /** `GET /auth/members/support`'s answer; absent: the server has no support (404). */
+    support?: SupportAnswer
+    member?: Partial<MemberView>
+    actions?: string[]
+  } = {},
 ) {
   const data = structuredClone(base)
+  const member = data.members.find((person) => person.id === 'anna')
+  if (!member) throw new Error('Expected the Anna fixture')
+  Object.assign(member, options.member)
+  if (options.actions) data.actions.anna = options.actions
   const capabilities = options.mail
     ? { ...passwordCapabilities, invitationDelivery: 'mail' as const }
     : passwordCapabilities
@@ -74,12 +91,21 @@ function mockApi(
     }
     if (!refusal && url.endsWith('/revoke'))
       data.invites = data.invites.filter((invite) => invite.id !== body.id)
+    if (url.endsWith('/members/support')) {
+      const support = options.support
+      return support
+        ? { ok: true, status: 200, json: async () => support }
+        : { ok: false, status: 404, json: async () => ({ error: 'Not found' }) }
+    }
+    if (url.endsWith('/support/end') && options.support) {
+      options.support.grants = options.support.grants.filter((grant) => grant.id !== body.id)
+    }
     return {
       ok: !refusal,
       status: refusal ? 409 : 200,
       json: async () =>
         refusal
-          ? { error: options.refusal?.error }
+          ? { error: options.refusal?.error, ...options.refusal?.planLimit }
           : url.endsWith('/status')
             ? {
                 needsAuth: true,
@@ -107,9 +133,9 @@ function mockApi(
                           id: 'device-anna',
                           current: false,
                           memberId: 'anna',
-                          deviceName: 'Anna’s phone',
+                          deviceName: options.host ? 'Recovery device' : 'Anna’s phone',
                           platform: 'iOS',
-                          kind: 'phone',
+                          kind: options.host ? 'host' : 'phone',
                           createdAt: '2026-01-01',
                           lastSeenAt: '2026-01-02',
                           expiresAt: '2099-01-01',
@@ -126,12 +152,20 @@ function mockApi(
   vi.stubGlobal('fetch', fetchMock)
   return fetchMock
 }
-async function openPerson(name = 'Anna') {
+async function openPerson(name = 'Anna', hosted = false) {
   render(<MembersSection />)
   fireEvent.click(await screen.findByRole('button', { name }))
   const flow = frame.openTakeover.mock.calls.at(-1)?.[0]
   expect(flow.title).toBe(name)
-  const rendered = render(flow.content)
+  const rendered = render(
+    hosted ? (
+      <ServerCapabilitiesContext.Provider value={cloudServer}>
+        {flow.content}
+      </ServerCapabilitiesContext.Provider>
+    ) : (
+      flow.content
+    ),
+  )
   return { ...rendered, ui: within(rendered.container) }
 }
 async function openInvite() {
@@ -182,6 +216,15 @@ test('viewer loading waits before making any privileged request', () => {
   expect(request).not.toHaveBeenCalled()
 })
 
+test.each([
+  true,
+  false,
+])('host recovery is specific to self-hosted member devices (hosted %s)', async (hosted) => {
+  mockApi({ host: true })
+  const { ui } = await openPerson('Anna', hosted)
+  expect(Boolean(ui.queryByText('Recovery device'))).toBe(!hosted)
+})
+
 test('admin rows open a person page and show device counts and disabled state', async () => {
   mockApi()
   const { ui } = await openPerson()
@@ -192,6 +235,93 @@ test('admin rows open a person page and show device counts and disabled state', 
   expect(ui.getByText('Machines they look after')).toBeTruthy()
   expect(ui.getByText('Send a password reset link')).toBeTruthy()
   expect(ui.getByText('Anna’s phone')).toBeTruthy()
+})
+
+test.each([
+  {
+    status: 'active',
+    label: null,
+    note: null,
+    actions: ['disable', 'remove', 'recovery'],
+    access: ['Disable', 'Remove from workspace', 'Send a password reset link'],
+  },
+  {
+    status: 'invited',
+    label: 'Invited',
+    note: 'Invited. They have not joined this workspace yet.',
+    actions: ['invite'],
+    access: ['Send new sign-in link'],
+  },
+  {
+    status: 'disabled',
+    label: 'Disabled',
+    note: 'Disabled. They cannot sign in.',
+    actions: ['enable', 'remove'],
+    access: ['Enable', 'Remove from workspace'],
+  },
+  {
+    status: 'removed',
+    label: 'Removed',
+    note: 'Removed. They no longer have access to this workspace.',
+    actions: ['invite'],
+    access: ['Invite back to workspace'],
+  },
+] as const)('$status has its own list label, detail message and server-authorized actions', async (state) => {
+  mockApi({
+    member: { status: state.status, disabledAt: '2026-01-01' },
+    actions: [...state.actions],
+  })
+  const { ui } = await openPerson()
+  const element = screen.getByRole('button', { name: 'Anna' }).closest('.settings-list-row')
+  if (!(element instanceof HTMLElement)) throw new Error('Expected the member row')
+  const row = within(element)
+  for (const label of ['Invited', 'Disabled', 'Removed'])
+    expect(Boolean(row.queryByText(label, { exact: true }))).toBe(label === state.label)
+  for (const note of [
+    'Invited. They have not joined this workspace yet.',
+    'Disabled. They cannot sign in.',
+    'Removed. They no longer have access to this workspace.',
+  ])
+    expect(Boolean(ui.queryByText(note))).toBe(note === state.note)
+  for (const label of [
+    'Disable',
+    'Enable',
+    'Remove from workspace',
+    'Send a password reset link',
+    'Send new sign-in link',
+    'Invite back to workspace',
+  ])
+    expect(Boolean(ui.queryByText(label, { exact: true }))).toBe(
+      (state.access as readonly string[]).includes(label),
+    )
+})
+
+test('a removed member gets a new invitation with copy about returning to the workspace', async () => {
+  const request = mockApi({
+    member: { status: 'removed', disabledAt: null },
+    actions: ['invite'],
+  })
+  const { ui } = await openPerson()
+  expect(ui.getByText('Removed. They no longer have access to this workspace.')).toBeTruthy()
+  expect(ui.queryByText(/not finished setting up/)).toBeNull()
+  expect(ui.queryByRole('button', { name: 'Enable…' })).toBeNull()
+  fireEvent.click(ui.getByRole('button', { name: 'Create invite link…' }))
+  expect(
+    ui.getByText('Invite Anna back to this workspace? They can join again using a new invitation.'),
+  ).toBeTruthy()
+  fireEvent.click(ui.getByRole('button', { name: 'Create invitation' }))
+  await waitFor(() =>
+    expect(request).toHaveBeenCalledWith(
+      expect.stringMatching(/\/invite$/),
+      expect.objectContaining({
+        body: JSON.stringify({ memberId: 'anna', role: 'member', current: '', sendEmail: false }),
+      }),
+    ),
+  )
+  expect(await ui.findByRole('textbox', { name: 'Sign-in link' })).toHaveProperty(
+    'value',
+    'https://workspace.example/#invite=new-secret',
+  )
 })
 
 test('role selection waits for a filled password and confirms through the existing route', async () => {
@@ -454,6 +584,34 @@ test('new link creates the replacement before revoking and keeps the link copyab
   )
 })
 
+test('a plan refusal in the invite dialog includes current usage and an Upgrade link', async () => {
+  mockApi({
+    password: false,
+    refusal: {
+      path: '/invite',
+      error: 'Plan limit reached',
+      planLimit: {
+        code: 'plan_limit_reached',
+        limit: 'members',
+        allowed: 3,
+        current: 3,
+        upgradeUrl: 'https://plans.example/upgrade',
+      },
+    },
+  })
+  render(<MembersSection />)
+  fireEvent.click(await screen.findByRole('button', { name: 'Invite' }))
+  const takeover = frame.openTakeover.mock.calls.at(-1)?.[0]
+  render(takeover.content)
+  fireEvent.click(screen.getByRole('button', { name: 'Create invite link' }))
+  expect((await screen.findByRole('alert')).textContent).toContain(
+    "This workspace's plan allows 3 members. It has 3.",
+  )
+  expect(screen.getByRole('link', { name: 'Upgrade' }).getAttribute('href')).toBe(
+    'https://plans.example/upgrade',
+  )
+})
+
 test('a failed replacement never revokes the old invite', async () => {
   const request = mockApi({ refusal: { path: '/invite', error: 'Invitation refused' } })
   render(<MembersSection />)
@@ -483,4 +641,71 @@ test('a failed old-link revocation keeps the new result with an explicit warning
   expect(request.mock.calls.some(([url]) => url.endsWith('/revoke'))).toBe(true)
   expect(writeText).not.toHaveBeenCalled()
   expect(screen.getByText('pending@example.com')).toBeTruthy()
+})
+
+// PODIUM SUPPORT (POD-8549)
+
+test('a self-hosted server shows no Podium support section', async () => {
+  const fetchMock = mockApi()
+  render(<MembersSection />)
+  await screen.findByRole('button', { name: 'Anna' })
+  await waitFor(() =>
+    expect(fetchMock.mock.calls.some(([url]) => String(url).endsWith('/members/support'))).toBe(
+      true,
+    ),
+  )
+  expect(screen.queryByText('Podium support')).toBeNull()
+  expect(screen.queryByRole('button', { name: 'Let Podium support in' })).toBeNull()
+})
+
+test('an admin sees open support grants with their expiry and ends one at once', async () => {
+  const support: SupportAnswer = {
+    staff: [{ accountId: 'acct_staff', label: 'Podium support' }],
+    hours: [4, 24, 72],
+    grants: [
+      {
+        id: 'mem_support',
+        accountId: 'acct_staff',
+        name: 'Podium on-call',
+        createdAt: '2099-01-01T10:00:00.000Z',
+        expiresAt: '2099-01-01T14:00:00.000Z',
+        grantedBy: { kind: 'operator', id: null, name: 'Podium (break-glass)' },
+        reason: 'Ticket 4182',
+      },
+    ],
+  }
+  const fetchMock = mockApi({ support })
+  render(<MembersSection />)
+  await screen.findByText('Podium on-call')
+  const text = document.body.textContent ?? ''
+  expect(text).toContain('Can read until')
+  expect(text).toContain('Podium (break-glass)')
+  expect(text).toContain('Ticket 4182')
+  fireEvent.click(screen.getByRole('button', { name: 'End access' }))
+  await waitFor(() => {
+    const ended = fetchMock.mock.calls.find(([url]) => String(url).endsWith('/support/end'))
+    expect(JSON.parse(String(ended?.[1]?.body))).toEqual({ id: 'mem_support' })
+  })
+  await screen.findByRole('button', { name: 'Let Podium support in' })
+})
+
+test('letting support in asks how long, and confirms with the password', async () => {
+  const fetchMock = mockApi({
+    support: {
+      staff: [{ accountId: 'acct_staff', label: 'Podium support' }],
+      hours: [4, 24, 72],
+      grants: [],
+    },
+  })
+  render(<MembersSection />)
+  fireEvent.click(await screen.findByRole('button', { name: 'Let Podium support in' }))
+  fireEvent.click(screen.getByRole('button', { name: '72 hours' }))
+  // One staff account: there is nobody to choose.
+  expect(screen.queryByRole('group', { name: 'Who' })).toBeNull()
+  fireEvent.change(screen.getByLabelText('Your password'), { target: { value: 'pw' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Let support in' }))
+  await waitFor(() => {
+    const granted = fetchMock.mock.calls.find(([url]) => String(url).endsWith('/support/grant'))
+    expect(JSON.parse(String(granted?.[1]?.body))).toEqual({ hours: 72, current: 'pw' })
+  })
 })

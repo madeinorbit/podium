@@ -25,8 +25,6 @@ coalescing model *is* the right contract it already exists in the codebase — s
 | 6 | `SessionRepository.flushActivity` — `modules/sessions/repository.ts` | timer, in-memory mirror + store write | `clearActivityDirty()` runs *after* `persist`, so the dirty flag fences only while the pair is one turn. An overlapping flush writes the row twice for one counter advance. | skip | `flushingActivity` |
 | 7 | `SessionInbox.sweepQueuedInputs` — `modules/sessions/inbox.ts` | timer, enumeration + fenced fan-out | The fan-out into `drain` is already single-flight per session, so no row can double-deliver. What is unfenced is the `sessionsWithPending` store read itself. | skip (outer) | `sweepingQueuedInputs` |
 | 9 | `StewardService.tick` — `steward.ts` | timer, read-decide-write over one durable cursor | The cursor is advanced only after deliveries are durable (deliberately). Two polls therefore both read the pre-advance cursor and handle the same window. Handlers are idempotent, so this is duplicated work rather than corruption — and the timer and the janitor drive the same instance. | skip | `ticking` |
-| 10 | `ShippingService.tick` — `modules/shipping/service.ts` | timer, async today | `admissionsInFlight` and `inFlight` fence the *admission*, not the pass that decides it, and the recovery, the order read and the schedule build all await before the first admission. | skip | `ticking` |
-| 11 | resource-lease renew tick — `modules/shipping/service.ts` (`acquireResources`) | timer → lock service (durable rows) | Fires every ttl/3, so a renew slower than a third of the TTL meets the next tick. Two renews race on `lease.lost` / `lease.expiresAt`; the loser's stale verdict overwrites the winner's. | skip, per lease | `lease.renewing` |
 
 ## B. Reaches the store — already guarded before this issue
 
@@ -45,7 +43,6 @@ These are the models the eleven above were copied from. No change made.
 |---|---|
 | `gateway/daemon-socket.ts` inventory settle | sends an `inventoryRequest` frame over the socket |
 | `gateway/plane-liveness.ts` heartbeat | sweeps socket liveness; no persistence |
-| `modules/messaging/service.ts` typing refresh | `adapter.sendTyping` only |
 | `modules/updates/dev-bundle.ts` lock renew | renews a filesystem `DevBundleLock`, and is **already serialised** by its own promise chain (`renewal = renewal.then(...)`) |
 | `server.ts` attribution window | resets in-memory query/task attribution counters |
 
@@ -75,11 +72,6 @@ All three were vacuous for a fake-timer reason:
   one-shot's pass returns. Re-entering from inside that first pass fires nothing, because
   there is no interval yet. The fix is to advance past the boot delay first, then re-enter
   from inside a pass the interval drives.
-- The shipping resource lease's tick was an anonymous `setInterval` closure. Fake timers will
-  not re-fire an interval that is currently executing, so no nested advance can produce an
-  overlap there at all — the test could only ever pass. The fix was to extract the tick into
-  a named method (`renewResourceLeaseTick`), the same extraction the other guarded passes
-  took, and drive it directly.
 
 The general lesson: a single-flight test that never actually produced a second entry is
 indistinguishable from a passing one. Delete the fence and re-run before believing any of them.

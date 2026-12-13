@@ -43,7 +43,7 @@ import { createLogger, type LogLevel, setLogLevel } from '@podium/logger'
  * Every transition logs at `warn`, which is at or above every default this ships
  * with — so the raise, and its expiry, land in the client's own forwarded log
  * file next to the records they explain. An operator reading
- * `~/.podium/logs/clients/<origin>.ndjson` can therefore tell "this client had
+ * `~/.podium/logs/clients/<workspace>/<origin>.ndjson` can therefore tell "this client had
  * nothing more to say" from "this client was never turned up", which is the
  * question they would otherwise answer by guessing.
  */

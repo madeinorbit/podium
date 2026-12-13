@@ -10,11 +10,10 @@
  * the kind's limit and sets the session's current `sessionTitle` value. The report store stores
  * nothing when the stable title did not change, so a spinning title sends nothing; a title set
  * while the link is down waits, and only the newest one of a session is sent after the
- * reconnect. The same stable title goes to the terminal driver in process, whose runtime event
- * stream carries it as a metadata change of kind `title`.
+ * reconnect. The report is the title's one path (POD-8002): the terminal driver is not handed the
+ * title, and the runtime event stream carries none.
  */
 import { harnessCapabilitiesFor } from '@podium/harness'
-import type { TerminalTitleObservation } from '@podium/harness/driver/host'
 import { stableSessionTitle } from '@podium/harness/metadata'
 import { createLogger } from '@podium/logger'
 import type { AgentKind, SessionId } from '@podium/model'
@@ -35,8 +34,6 @@ export interface SessionTitles {
 export interface SessionTitlesDeps {
   /** The `sessionTitle` report kind. Absent (tests without a database): nothing is reported. */
   readonly report?: Pick<ReportValue<SessionTitleReport>, 'set'> | undefined
-  /** The terminal driver, handed each stable title in process. */
-  readonly observe?: (observation: TerminalTitleObservation) => void
 }
 
 export function createSessionTitles(deps: SessionTitlesDeps): SessionTitles {
@@ -54,7 +51,6 @@ export function createSessionTitles(deps: SessionTitlesDeps): SessionTitles {
         // A failed write loses this title only; the next change reports again.
         log.warn('session title not stored', { err, sessionId })
       }
-      deps.observe?.({ type: 'terminalTitle', sessionId, title, source })
     },
   }
 }

@@ -2,9 +2,10 @@
  * TWO CODEX SESSIONS ON ONE CHATGPT PLAN, THREE HOURS OF TOKEN REPLACEMENTS,
  * THE SERVER'S HALF (epic Task 15, acceptance 3 and 6 with a controlled clock).
  *
- * Everything the server does is real: the store and vault, the keeper renewing
- * against a fake OpenAI, `attachAccess` issuing each session's token, credential
- * health's restart at a turn boundary, and the renewal schedule. The sessions
+ * Everything the server does is real: the store and vault, the keeper and its
+ * renewal job (run by the keeper's wait bound) against a fake OpenAI,
+ * `attachAccess` issuing each session's token, credential health's restart at
+ * a turn boundary, and the renewal schedule. The sessions
  * are simulated: each holds the token its last start delivered and, while a
  * turn runs, calls a fake provider with it once a minute. The provider logs
  * every call with the token's expiry, so "no request with an expired token" is
@@ -22,7 +23,10 @@ import {
 import { CAP_SESSION_ACCESS } from '@podium/protocol'
 import { afterEach, describe, expect, it } from 'vitest'
 import type { SessionStore } from '../../../store'
+import { runJobNow } from '../../../test-support/jobs'
 import { openTestStore } from '../../../test-support/open-test-store'
+import { createJobKinds } from '../../jobs/kinds'
+import { localRefreshOf } from '../../local-refresh'
 import type { SessionAccess } from '../access'
 import { attachAccess } from '../attach-access'
 import { CredentialHealth, type SessionStanding } from '../health'
@@ -31,6 +35,8 @@ import { CHATGPT_PLAN_TYPE } from './authorize'
 import { FAKE_CLIENT_ID, fakeOpenAi } from './fake-openai'
 import { ChatgptPlanKeeper } from './keeper'
 import type { ChatgptTokenSet } from './openai'
+import { defineChatgptRenewJob } from './renew-job'
+import { CHATGPT_RENEW } from './renew-refs'
 import { PlanSessionRenewal, SESSION_TOKEN_MIN_LEFT_MS } from './session-renewal'
 
 const OWNER = asUserId('user:plan-flow-owner')
@@ -82,8 +88,27 @@ async function world() {
   const sessions = new Map<SessionId, SimSession>()
   const timers: { at: number; fn: () => void; live: boolean }[] = []
   const restarts = new Set<Promise<unknown>>()
+  /** Restarts a daemon ended `in-turn`: the newest run, as the rows say it (POD-7832). */
+  const owed = new Set<SessionId>()
 
-  const keeper = new ChatgptPlanKeeper({ store: s, fetch: openai.fetch, now: () => now })
+  // The renewal is a background job (POD-8106): the keeper's wait bound runs its row, as a worker
+  // would, and lets the saved set's `credential` wake-up reach the keeper.
+  const kinds = createJobKinds()
+  defineChatgptRenewJob(kinds, { fetch: openai.fetch, now: () => now })
+  const keeper = new ChatgptPlanKeeper({
+    store: s,
+    fetch: openai.fetch,
+    now: () => now,
+    bound: async () => {
+      await runJobNow(s.database, kinds, {
+        kind: CHATGPT_RENEW.kind,
+        workspace: s.workspaceId,
+        key: credentialId,
+      })
+      await s.database.wakeUps.settled()
+      await localRefreshOf(s).settled()
+    },
+  })
   let health: CredentialHealth
   const renewal = new PlanSessionRenewal({
     now: () => now,
@@ -141,12 +166,19 @@ async function world() {
     sessions: {
       liveSessionIds: async () => [...sessions.keys()],
       standing: async (id) => sessions.get(id)?.standing ?? 'not-running',
+      // As the daemon runs the restart command: a turn running ends it `in-turn`, touching
+      // nothing; otherwise it starts the session again. Either way it is the newest run.
       restartWithResume: async (id) => {
-        if (sessions.get(id)?.standing === 'in-turn') return { ok: false, reason: 'in a turn' }
+        if (sessions.get(id)?.standing === 'in-turn') {
+          owed.add(id)
+          return { ok: true }
+        }
+        owed.delete(id)
         await start(id)
         return { ok: true }
       },
-      accessOf: async () => ({ ok: true }),
+      restartOwed: async (id) => owed.has(id),
+      conversationMovePending: async () => false,
       inputReleased: () => {},
     },
   })

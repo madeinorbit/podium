@@ -99,7 +99,6 @@ export function session(
     status: 'live',
     issueId: null,
     archived: false,
-    headless: false,
     agentKind: 'claude',
     lastActiveAt: LONG_AGO,
     offer: null,

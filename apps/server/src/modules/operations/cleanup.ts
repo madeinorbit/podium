@@ -1,48 +1,20 @@
-import type { OperationClock, OperationEngine, OperationTimerHandle } from './engine'
-import type { OperationRow } from './store'
+/**
+ * Cancellation has two halves (POD-8479). The machine child's engine calls `onCancel`
+ * directly to stop its live runners. A terminal row whose cleanup is pending schedules
+ * this worker retry in the same transaction. The retry reads only rows and installation
+ * files: it never recreates an engine or replays a hook against lost process state.
+ */
+import { NO_PAYLOAD } from '../jobs/kinds'
 
-export const DEFAULT_CLEANUP_INTERVAL_MS = 60_000
+/** One row per workspace (key `''`): a second schedule joins the first. */
+export const OPERATIONS_CLEANUP = {
+  kind: 'operations.cleanup',
+  lane: 'worker',
+  payload: NO_PAYLOAD,
+  selfHostedOnly: true,
+} as const
 
-export class OperationCleanupWorker {
-  private running = false
-  private timer: OperationTimerHandle | undefined
-
-  constructor(
-    private readonly deps: {
-      engine: OperationEngine
-      clock: OperationClock
-      contextFor: (row: OperationRow) => unknown | Promise<unknown>
-      intervalMs?: number
-    },
-  ) {}
-
-  start(): void {
-    if (this.running) return
-    this.running = true
-    queueMicrotask(() => void this.tick())
-  }
-
-  stop(): void {
-    this.running = false
-    if (this.timer !== undefined) this.deps.clock.clearTimeout(this.timer)
-    this.timer = undefined
-  }
-
-  private async tick(): Promise<void> {
-    if (!this.running) return
-    try {
-      await this.deps.engine.retryPendingCleanup(this.deps.contextFor)
-    } catch {
-      // Pending cleanup is durable; the next tick retries it.
-    } finally {
-      if (!this.running) return
-      this.timer = this.deps.clock.setTimeout(
-        () => {
-          this.timer = undefined
-          void this.tick()
-        },
-        this.deps.intervalMs ?? DEFAULT_CLEANUP_INTERVAL_MS,
-      )
-    }
-  }
-}
+/** A missing release proof needs the operator, rather than an invented successful cancel. */
+export type DurableCleanupResult =
+  | { status: 'complete' }
+  | { status: 'needs-attention'; pending: Array<{ what: string }> }

@@ -2,12 +2,17 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { directPtyDurableForTests } from '@podium/process/durable'
-import { type PeerHelloReply, DAEMON_WIRE_VERSION } from '@podium/protocol'
-import { type DaemonMessage, parseDaemonMessage } from '@podium/protocol/daemon'
+import { DAEMON_WIRE_VERSION, type PeerHelloReply } from '@podium/protocol'
+import { CAP_MACHINE_REPORTS_V1, parseDaemonMessage } from '@podium/protocol/daemon'
 import { afterEach, describe, expect, it } from 'vitest'
 import { WebSocketServer, type WebSocket as WS } from 'ws'
 import { startDaemon } from './daemon'
 import { NO_DURABLE_BACKEND_DIAGNOSTIC, noDurableBackendDiagnostic } from './durable-backend'
+import {
+  answerMachineReports,
+  fakeReportServerState,
+  type ReceivedFrame,
+} from './fixtures/report-server'
 import { DiscoveryWorkerClient, type WorkerLike } from './worker-client'
 
 /**
@@ -29,8 +34,9 @@ describe('daemon boot with no durable backend', () => {
     })
   }
 
-  async function fakeServer(): Promise<{ url: string; received: DaemonMessage[] }> {
-    const received: DaemonMessage[] = []
+  async function fakeServer(): Promise<{ url: string; received: ReceivedFrame[] }> {
+    const received: ReceivedFrame[] = []
+    const reports = fakeReportServerState()
     const wss = new WebSocketServer({ port: 0 })
     await new Promise<void>((r) => wss.once('listening', () => r()))
     wss.on('connection', (ws: WS) => {
@@ -38,11 +44,20 @@ describe('daemon boot with no durable backend', () => {
       ws.on('message', (raw) => {
         if (!authed) {
           authed = true
-          const ok: PeerHelloReply = { type: 'peerHelloOk', v: DAEMON_WIRE_VERSION, caps: [], name: 'test' }
+          const ok: PeerHelloReply = {
+            type: 'peerHelloOk',
+            v: DAEMON_WIRE_VERSION,
+            caps: [CAP_MACHINE_REPORTS_V1],
+            name: 'test',
+          }
           ws.send(JSON.stringify(ok))
           return
         }
-        received.push(parseDaemonMessage(raw.toString()))
+        const message = parseDaemonMessage(raw.toString())
+        const saved = answerMachineReports(reports, message, (answer) =>
+          ws.send(JSON.stringify(answer)),
+        )
+        received.push(...(saved ?? [message]))
       })
     })
     cleanup.push(async () => {
@@ -79,9 +94,10 @@ describe('daemon boot with no durable backend', () => {
     cleanup.push(() => daemon.close())
   }
 
-  const diagnostics = (received: DaemonMessage[]) =>
+  const diagnostics = (received: ReceivedFrame[]) =>
     received.filter(
-      (m): m is Extract<DaemonMessage, { type: 'machineDiagnostic' }> => m.type === 'machineDiagnostic',
+      (m): m is Extract<ReceivedFrame, { type: 'machineDiagnostic' }> =>
+        m.type === 'machineDiagnostic',
     )
 
   it('boots, connects, and tells the app this machine cannot start sessions', async () => {
@@ -89,7 +105,11 @@ describe('daemon boot with no durable backend', () => {
     await boot(server.url, false)
     await waitFor(() => diagnostics(server.received).length > 0)
     const [diagnostic] = diagnostics(server.received)
-    expect(diagnostic).toEqual({ type: 'machineDiagnostic', ...noDurableBackendDiagnostic() })
+    expect(diagnostic).toEqual({
+      type: 'machineDiagnostic',
+      seq: expect.any(Number),
+      ...noDurableBackendDiagnostic(),
+    })
     expect(diagnostic?.code).toBe(NO_DURABLE_BACKEND_DIAGNOSTIC)
     expect(diagnostic?.body).toContain('podium-host')
     expect(diagnostic?.description).toContain('podium-host')

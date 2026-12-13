@@ -55,12 +55,20 @@ export interface SystemWriteOriginSpec {
 }
 
 export const SYSTEM_WRITE_ORIGINS = {
+  'files.upload-move': {
+    what: 'the background worker commits a chat upload move and its panel entry',
+    kind: 'server',
+  },
   'credentials.expiry': {
     what: 'credential expiry notices and the attention audit from the background worker',
     kind: 'server',
   },
+  'credentials.chatgpt-renew': {
+    what: 'a ChatGPT sign-in OpenAI refused to renew: the attention mark, its audit and notice, from the background worker',
+    kind: 'server',
+  },
   housekeeping: {
-    what: 'background message expiry and bounded queue retention',
+    what: 'background message expiry, bounded queue retention and stopped session archiving',
     kind: 'server',
   },
   'boot.reconcile': {
@@ -75,8 +83,20 @@ export const SYSTEM_WRITE_ORIGINS = {
     what: 'an approved server op (a one-off automation), run by its approval effect record after the decision commits',
     kind: 'server',
   },
+  'sessions.model-change': {
+    what: "a granted model change's requested model and effort, written in the transaction that ended its session.configure machine command, in any server role (POD-8065)",
+    kind: 'server',
+  },
+  'sessions.workspace-peek': {
+    what: "a workspace fetch's record between two machines (POD-8073): written with its first machine command by the agent's request, and ended in the transaction that ended its last one, in any server role",
+    kind: 'server',
+  },
+  'interactions.answer': {
+    what: "a driver's answer to a question, claimed with its session.answer machine command: the snoozes it ends and the offer it moves past, written by the request in any server role (POD-8064)",
+    kind: 'server',
+  },
   'approvals.results': {
-    what: "the approval broker's own settlements of an approval effect record: a daemon's result, and the boot step that puts rows the POD-6674 migration copied in on the feed",
+    what: "an approved machine operation's approval record, settled in the transaction that ended its machine command, in any server role (POD-8076)",
     kind: 'server',
   },
   'conversations.discovery': {
@@ -87,20 +107,12 @@ export const SYSTEM_WRITE_ORIGINS = {
     what: "the effect runner: claiming a record, its stage and settlement, the deadline and retention sweeps, under the record's own causation",
     kind: 'server',
   },
-  'effects.session-interrupt': {
-    what: "a stop's settlement of its session.interrupt effect record, in the transaction that ended its machine command (POD-7675)",
+  'effects.command-status': {
+    what: "a machine command's effect record (POD-8015): written with the command the server stores, and moved by the command's start and end, in the command's own transaction",
     kind: 'server',
   },
   'effects.system': {
     what: 'an effect record the server itself asks for, with no caller (the connect-scan job)',
-    kind: 'server',
-  },
-  'shipping.lanes': {
-    what: "the order plane's lane machine: train claims, attempts, transitions, effects, holds, repairs and the boot reconcile",
-    kind: 'server',
-  },
-  'settings.preferences': {
-    what: "a personal preference the server writes for a person, outside any command of theirs (the Telegram chat binding): the person's userPreferences record",
     kind: 'server',
   },
   steward: {
@@ -115,8 +127,8 @@ export const SYSTEM_WRITE_ORIGINS = {
     what: "a repo the server registers by itself: one a machine scan discovered or healed, and the clone a handoff makes on its target machine. The logical repo's record commits with the row (POD-6770)",
     kind: 'server',
   },
-  'checkouts.scan': {
-    what: "a machine's checkouts, from its daemon's scans, written only when one is created or removed or a branch is checked out (POD-6644)",
+  'checkouts.report': {
+    what: "a machine's checkout value reports, written only when the root or its worktrees change (POD-8014)",
     kind: 'mirror',
   },
   'events.runtime': {
@@ -164,7 +176,7 @@ export const SYSTEM_WRITE_ORIGINS = {
     kind: 'server',
   },
   'sessions.lifecycle': {
-    what: 'the server acting on a session after a commit: the lifecycle controller, starts, teardown, revival, and the launch, interrupt, configure and handoff executors',
+    what: 'the server acting on a session after a commit: the lifecycle controller, starts, teardown, revival, and the launch, interrupt and handoff executors',
     kind: 'server',
   },
   'messages.daemon': {

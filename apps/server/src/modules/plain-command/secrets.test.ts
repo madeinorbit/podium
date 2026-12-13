@@ -60,8 +60,7 @@ describe('the plain path stores no result', () => {
 
     // settings.setSecret, through the settings family's plain arm: gate, handler
     // and trail, over the real settings and secret stores.
-    const settings = new SettingsService(store.settings, store.secrets, new EventBus(), {
-      telegramBindings: store.telegramBindings,
+    const settings = new SettingsService(store.settings, store.secrets, {
       audit: { repo: store.settingsAudit, now: () => '2026-11-04T00:00:00.000Z' },
       now: () => Date.parse('2026-11-04T00:00:00.000Z'),
     })

@@ -20,14 +20,14 @@ export async function sessionWritesNeedAWriter(
   sessionId: SessionId,
 ): Promise<void> {
   // @ts-expect-error a session row is written with its commit's scope
-  await store.sessions.upsertSession(row)
+  await store.sessions.insertSession(row)
+  // @ts-expect-error and so are its columns
+  await store.sessions.updateColumns(sessionId, { name: 'x' })
   // @ts-expect-error an offer row too
   await store.sessions.clearOffer(sessionId)
   // @ts-expect-error a read mark too
   await store.sessions.markSessionUnread('user' as never, sessionId)
   // @ts-expect-error the service writes with the writer of whoever asked
-  await sessions.renameSession({ sessionId, name: 'x' })
-  // @ts-expect-error an archive too
   await sessions.setArchived({ sessionId, archived: true })
   // @ts-expect-error and the repository underneath
   await sessions.repository.persist(session)

@@ -1,6 +1,8 @@
 import { useUiValue } from '@podium/client-core/react'
+import { UI_STATE_KEYS } from '@podium/client-core/ui-state'
 import { type IssueNavigationModel, planReorderKeys } from '@podium/client-core/values'
 import type { MobxPool } from '@podium/client-graph'
+import { saveWorklistViewport } from '@podium/client-graph/host'
 import { LOADING } from '@podium/client-graph/loading'
 import { myPreferences, pinnedIds } from '@podium/client-graph/per-user-records'
 import {
@@ -15,6 +17,7 @@ import { sidebarView } from '@podium/client-graph/worklist/sidebar'
 import type { SidebarRowValues } from '@podium/client-graph/worklist/sidebar-row'
 import { worklistView } from '@podium/client-graph/worklist/view-model'
 import { machinePathKey, type SessionId } from '@podium/model/browser'
+import { autorun, untracked } from 'mobx'
 import * as m from 'motion/react-m'
 import {
   type AnimationEvent,
@@ -34,7 +37,7 @@ import {
 } from 'react'
 import { toast } from 'sonner'
 import { usePanelVisible } from '@/app/panel-visible'
-import { useWorklistPool } from '@/app/store-worklist-pool'
+import { useStartupWorklistPool, useWorklistPool } from '@/app/store-worklist-pool'
 import { ScreenRefreshMark } from '@/components/ScreenRefreshMark'
 import { MobilePromoCard } from '@/features/mobile-handoff/MobilePromoCard'
 import { PHONE_APP_IN_STORES } from '@/features/mobile-handoff/mobile-handoff'
@@ -58,6 +61,7 @@ import {
   worklistIssueHaystack,
 } from './pool-row-data'
 import { MAX_ROW_SHORTCUTS, useRowShortcuts } from './row-shortcuts'
+import { StartupWorklist } from './StartupWorklist'
 import { useCollapsedKeys } from './sidebar-common'
 import { UnifiedIssueRow, WorklistIssueRow } from './UnifiedIssueRow'
 import {
@@ -160,9 +164,58 @@ const PoolEviction = observer(function PoolEviction({ pool }: { pool: MobxPool }
 /** The lane a slot belongs to, as the top switch names it. Pinned rows are open. */
 const laneOf = (slot: Slot): WorkLane => (slot.lane === 'pinned' ? 'open' : slot.lane)
 
-export const PoolSidebarUnified = observer(function PoolSidebarUnified(): JSX.Element {
+export function PoolSidebarUnified(): JSX.Element {
+  const startup = useStartupWorklistPool()
+  return startup ? <StartupWorklist {...startup} /> : <FullPoolSidebarUnified />
+}
+
+/** Follow the opening intent reactively, then run the ordinary imperative
+ * gesture. Retry a waiting gesture at the pool's coherent publication boundary. */
+export function StartupSelectionReplay({
+  pool,
+  issueId,
+  rootId,
+}: {
+  pool: MobxPool
+  issueId?: string
+  rootId?: string
+}): null {
+  const actions = usePoolUnifiedWork(pool)
+  useEffect(() => {
+    const ui = pool.ui
+    if (!ui) return
+    let stopRows: (() => void) | undefined
+    const attempt = () => {
+      const id = ui.getDevicePref(UI_STATE_KEYS.worklistOpenIntent)
+      if (!id) return
+      if (issueId && id !== issueId && id !== rootId) return
+      if (ui.selectedIssueId !== id || actions.selectIssue(id))
+        ui.setDevicePref(UI_STATE_KEYS.worklistOpenIntent, null)
+    }
+    // untracked-read: worklist-startup-open
+    const replay = () => untracked(attempt)
+    const stop = autorun(() => {
+      const id = ui.getDevicePref(UI_STATE_KEYS.worklistOpenIntent)
+      void ui.selectedIssueId
+      if (!id) {
+        stopRows?.()
+        stopRows = undefined
+        return
+      }
+      stopRows ??= pool.queries.onChange(replay)
+      replay()
+    })
+    return () => {
+      stop()
+      stopRows?.()
+    }
+  }, [pool, actions, issueId, rootId])
+  return null
+}
+
+const FullPoolSidebarUnified = observer(function FullPoolSidebarUnified(): JSX.Element {
   const scrollRef = useRef<HTMLDivElement | null>(null)
-  const pool = useWorklistPool()
+  const pool = useWorklistPool({ releaseStartup: true })
   const state = usePoolLayoutState()
   const model = pool ? worklistView(pool) : null
   // The sidebar is personal on a shared instance (POD-6294): the always-on
@@ -215,6 +268,7 @@ export const PoolSidebarUnified = observer(function PoolSidebarUnified(): JSX.El
   ).get()
   return (
     <WorklistProvider model={model}>
+      {pool && <StartupSelectionReplay pool={pool} />}
       <NewTaskRow />
       <WorkSearchField
         filter={{ ...input, total: count.total, hits: count.hits }}
@@ -224,6 +278,7 @@ export const PoolSidebarUnified = observer(function PoolSidebarUnified(): JSX.El
       <div
         ref={scrollRef}
         data-testid="work-scroll"
+        data-worklist-ready={pool ? 'true' : undefined}
         style={{ overflowAnchor: 'none' }}
         className="work-scroll scroll-none flex min-h-0 flex-1 flex-col overflow-x-clip overflow-y-auto border-t border-hairline-bar pb-2.5"
       >
@@ -552,6 +607,21 @@ const ObservedPoolWorkSections = observer(function ObservedPoolWorkSections({
   const bands = bandList
     .filter((band) => (lane === 'open' && !filtering) || band.rows.length > 0)
     .sort((a, b) => (order ? rank(order, a.key) - rank(order, b.key) : 0))
+  useEffect(() => {
+    if (!pool.ui || lane !== 'open' || filtering || quickFold || folderDrag) return
+    saveWorklistViewport(pool.ui, [
+      {
+        key: 'pinned',
+        ids: collapsed.has(PINNED_FOLD_KEY) ? [] : pinned.map((item) => item.value.id),
+      },
+      ...bands.map((band) => ({
+        key: band.key,
+        ids: collapsed.has(band.foldKey)
+          ? []
+          : band.rows.filter((item) => item.phase !== 'exiting').map((item) => item.value.id),
+      })),
+    ])
+  }, [pool, lane, filtering, quickFold, folderDrag, collapsed, pinned, bands])
   const visibleKeys = bands.map((band) => band.key)
   const commitOrder = (visible: readonly string[], moved: string) => {
     const full = placeInFullOrder(pendingOrder ?? naturalOrder, visible, moved)

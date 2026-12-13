@@ -259,7 +259,6 @@ function renderFeed(items: TranscriptItem[], turnPreview: TurnPreview | null): v
         isOperatorPromptRow={() => false}
         pending={[]}
         onRetractQueued={async () => {}}
-        overlay={null}
         turnPreview={turnPreview}
         activity={null}
         attribution={{} as never}

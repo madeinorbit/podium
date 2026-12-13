@@ -12,7 +12,7 @@
  * stayed GREEN throughout the window in which POD-2114 was reproducible.
  *
  * The bug was reported on the OTHER store. `sessions.read` (and the web chat's
- * `sessions.transcriptRead`) both go through `rpc.readTranscript`, which serves
+ * `sessions.transcriptRead`) both go through the server's transcript read, which serves
  * from the lake mirror or a daemon-resolved harness transcript source — and BOTH
  * of those are keyed on the session row's `resume.value`:
  *
@@ -28,8 +28,8 @@
  * resume-keyed read returns the conversation rather than an empty page.
  */
 
-import { mkdirSync, mkdtempSync, rmSync } from 'node:fs'
 import { execFileSync } from 'node:child_process'
+import { mkdirSync, mkdtempSync, rmSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { gateOpencodeVersion, OPENCODE_VERSION_PROBE_TIMEOUT_MS } from '@podium/harness/driver/host'
@@ -82,7 +82,7 @@ describe.skipIf(!live)('e2e: POD-2114 — a server session is readable through s
     const tmp = mkdtempSync(join(tmpdir(), 'podium-pod2114-'))
     mkdirSync(join(tmp, 'hooks'), { recursive: true })
 
-    const srv = await startServer()
+    const srv = await startServer({ apiAndMachineInOneProcessForTests: true })
     const daemon = await startDaemon({
       serverUrl: `ws://localhost:${srv.port}`,
       machineToken: readOrCreateDaemonSecret(stateDir()),
@@ -115,13 +115,13 @@ describe.skipIf(!live)('e2e: POD-2114 — a server session is readable through s
       agentRelay: { port: 0 },
     })
 
-    const sessions = srv.registry.modules.sessions
+    const sessions = srv.registry.live.sessions
     const gateway = sessions.runtimeGateway
 
     try {
       await waitFor(
         () =>
-          srv.registry.modules.machines.listMachines().find((m) => m.id === hostMachineId())
+          srv.registry.live.machines.listMachines().find((m) => m.id === hostMachineId())
             ?.online === true,
         30_000,
         'machine online',
@@ -170,11 +170,11 @@ describe.skipIf(!live)('e2e: POD-2114 — a server session is readable through s
       // ---- THE READ THAT WAS EMPTY ----------------------------------------
       //
       // `readToolkit.read` is exactly what the `sessions.read` procedure calls
-      // (queries.ts: `s.modules.readToolkit.read(input, …)`), so this is the
+      // (queries.ts: `s.services.readToolkit.read(input, …)`), so this is the
       // reported surface rather than a near neighbour of it. Polled, because the
       // lake mirror and the daemon round-trip are both asynchronous with respect
       // to the turn ending.
-      const readToolkit = srv.registry.modules.readToolkit
+      const readToolkit = srv.registry.services.readToolkit
       let lastRead: Awaited<ReturnType<typeof readToolkit.read>> | undefined
       const start = Date.now()
       while (Date.now() - start < 120_000) {
@@ -190,16 +190,18 @@ describe.skipIf(!live)('e2e: POD-2114 — a server session is readable through s
       console.log('[pod-2114] sessions.read   :', JSON.stringify(lastRead))
       console.log(
         '[pod-2114] transcriptFor  :',
-        JSON.stringify(sessions.transcriptFor(sessionId).map((i) => ({ r: i.role, t: i.text?.slice(0, 60) }))),
+        JSON.stringify(
+          sessions.transcriptFor(sessionId).map((i) => ({ r: i.role, t: i.text?.slice(0, 60) })),
+        ),
       )
       try {
-        const direct = await srv.registry.modules.rpc.readTranscript(
+        const direct = await srv.registry.services.transcripts.read(
           { sessionId, direction: 'before', limit: 20 },
           { kind: 'system', id: 'pod-2114-verify' },
         )
-        console.log('[pod-2114] rpc.readTranscript:', JSON.stringify(direct).slice(0, 2000))
+        console.log('[pod-2114] transcripts.read:', JSON.stringify(direct).slice(0, 2000))
       } catch (err) {
-        console.log('[pod-2114] rpc.readTranscript threw:', String(err))
+        console.log('[pod-2114] transcripts.read threw:', String(err))
       }
 
       // The exact shape the bug report quoted, asserted as an absence.

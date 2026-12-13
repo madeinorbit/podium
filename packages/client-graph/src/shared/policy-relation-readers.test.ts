@@ -67,10 +67,8 @@ it('rejects a comes-with bound keyed by another field, and a declaration that do
     'SidebarRow.children -> issue.bornSessions: bound issueProjection.sidebar > session.ofIssue is keyed by issueId, not by refIssueId, the key issue.bornSessions reads',
   ])
   // A bound that holds only some of the members must say so: asking sessions are not all of them.
-  expect(
-    check({ relation: 'issue.missionSessions', bound: ['session.asking'], covers: '' }),
-  ).toEqual([
-    'SidebarRow.children -> issue.missionSessions: a policy reader must say which records its bounds hold (covers)',
+  expect(check({ relation: 'issue.sessions', bound: ['session.asking'], covers: '' })).toEqual([
+    'SidebarRow.children -> issue.sessions: a policy reader must say which records its bounds hold (covers)',
   ])
 })
 

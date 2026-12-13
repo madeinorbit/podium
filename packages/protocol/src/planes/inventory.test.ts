@@ -179,15 +179,14 @@ describe('ADR 7 D3/D4/D5 — the ambiguous cases ship as resolved', () => {
     'sessionViewDelta',
     'sessionTitleChanged',
     'sessionAgentStateChanged',
-    'conversationsChanged',
     'automationsChanged',
     'automationRunsChanged',
   ])('retires the duplicate server carrier %s', (type) => {
     expect(SERVER_PLANE_CLASS).not.toHaveProperty(type)
   })
 
-  it('retains daemon conversation discovery ingress', () => {
-    expect(DAEMON_PLANE_CLASS.conversationsChanged).toBe('control.entity')
+  it('carries disk discoveries as machine reports', () => {
+    expect(DAEMON_PLANE_CLASS.machineReports).toBe('control.entity')
   })
 
   it('titles: no spinner-rate message; the daemon reports the stable title; the entity field is control', () => {

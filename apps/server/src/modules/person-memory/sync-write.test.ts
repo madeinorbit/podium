@@ -84,7 +84,7 @@ const recall = async (o: Oracle, sessionId: SessionId, input: Record<string, unk
   }
 
 async function agent(o: Oracle): Promise<SessionId> {
-  return (await o.reg.modules.sessions.createSession({ agentKind: 'claude-code', cwd: '/w' }))
+  return (await o.reg.live.sessions.createSession({ agentKind: 'claude-code', cwd: '/w' }))
     .sessionId
 }
 
@@ -114,7 +114,7 @@ const undo = async (o: Oracle, sessionId: SessionId, entryId: string) =>
   await submit(o, envelope('memory.undo', { sessionId, entryId }, `mut-undo-${++request}`))
 
 const receipts = async (o: Oracle, sessionId: SessionId) =>
-  ((await o.reg.modules.concertmaster?.conversation(sessionId)) ?? []).filter(
+  ((await o.reg.live.concertmaster?.conversation(sessionId)) ?? []).filter(
     (entry) => entry.kind === 'memory',
   )
 
@@ -122,7 +122,7 @@ describe('podium memory on the entry point', () => {
   it('are registered sync writes', async () => {
     const o = await makeOracle()
     for (const name of ['write', 'forget', 'undo']) {
-      expect(o.reg.modules.syncWrite.registry.names()).toContain(`memory.${name}`)
+      expect(o.reg.services.syncWrite.registry.names()).toContain(`memory.${name}`)
       expect(FAMILY_COMMAND_NAMES).toContain(`memory.${name}`)
     }
   })
@@ -175,7 +175,7 @@ describe('podium memory on the entry point', () => {
     expect((await recall(o, plain, { query: 'squash' })).facts).toHaveLength(1)
     // `show` prints the section exactly as this session's prompt holds it (POD-7748).
     const shown = (await relay(o, sessionId, 'memory', 'show', {})).result as { text: string }
-    expect(shown.text).toBe(await o.reg.modules.memoryPrompt!.forSession(sessionId))
+    expect(shown.text).toBe(await o.reg.services.memoryPrompt!.forSession(sessionId))
     expect(shown.text).toContain('Posts the changelog on Fridays.')
     expect(shown.text).toContain('Prefers squash merges.')
     // Phase 1 (D2): an ordinary session gets no section, and `show` says so with ''.
@@ -314,7 +314,7 @@ describe("the Memory screen: the person's commands and reads (POD-7748, design Â
   it('are registered sync writes', async () => {
     const o = await makeOracle()
     for (const name of ['edit', 'pin', 'correct', 'remove', 'revert']) {
-      expect(o.reg.modules.syncWrite.registry.names()).toContain(`memory.${name}`)
+      expect(o.reg.services.syncWrite.registry.names()).toContain(`memory.${name}`)
       expect(FAMILY_COMMAND_NAMES).toContain(`memory.${name}`)
     }
   })
@@ -334,7 +334,7 @@ describe("the Memory screen: the person's commands and reads (POD-7748, design Â
     expect(preview.text).not.toContain('changelog')
     expect(preview.tokens).toBe(Math.ceil(preview.text.length / 4))
     // Once memory reaches every session (phase 2), a plain session's `show` is the preview.
-    vi.spyOn(o.reg.modules.memoryPrompt!, 'reaches').mockResolvedValue(true)
+    vi.spyOn(o.reg.services.memoryPrompt!, 'reaches').mockResolvedValue(true)
     const shown = (await relay(o, plain, 'memory', 'show', {})).result as { text: string }
     expect(shown.text).toBe(preview.text)
   })

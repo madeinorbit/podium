@@ -90,10 +90,7 @@ describe('sessionsForIssueNav', () => {
   })
 
   it('excludes archived and headless sessions', () => {
-    const sessions = [
-      sess('arch', WT, { archived: true, issueId: 'i1' }),
-      sess('hl', WT, { headless: true, issueId: 'i1' }),
-    ]
+    const sessions = [sess('arch', WT, { archived: true, issueId: 'i1' })]
     expect(sessionsForIssueNav(issue(), sessions, ROOTS)).toEqual([])
   })
 

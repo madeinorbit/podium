@@ -2,12 +2,13 @@ import { asSessionId } from '@podium/model'
 import { afterEach, describe, expect, it } from 'vitest'
 import { firstAdminMemberId } from './command-principal'
 import type { Capability } from './issue-authz'
-import { SessionRegistry } from './relay'
+import { SessionRegistry } from './live/relay'
 import { appRouter } from './router'
 import { SELF_HOSTED_WORKSPACE_ID } from './self-hosted-workspace'
 import { OPERATOR, permissiveFixturePrincipal } from './test-support/capabilities'
+import { requestPartsOf } from './test-support/request-parts'
 
-// The gate only exercises `issues.*`, which touches `ctx.registry.issues` (an in-memory
+// The gate only exercises `issues.*`, which reads the workspace's issue service (an in-memory
 
 // mirrors router-issues.test.ts and keeps the test off the heavy services.
 const registries: SessionRegistry[] = []
@@ -36,7 +37,7 @@ async function caller(rawCapability: Capability, shared?: SessionRegistry) {
   const registry = shared ?? (await newRegistry()) // in-memory :memory: store
   if (!shared) registries.push(registry)
   return appRouter.createCaller({
-    registry,
+    ...requestPartsOf(registry),
     repos: {} as never,
 
     capability,
@@ -85,9 +86,6 @@ describe('issues.* capability gate', () => {
   it('subtree-scoped worker may start a CHILD inside its subtree without --outside-scope; outside issues are scope-blocked', async () => {
     const registry = await newRegistry()
     registries.push(registry)
-    // No daemon in this harness: a real repoOp would await a machine round-trip forever.
-    // Failing it fast keeps the test on what it proves — the AUTHZ gate decision.
-    registry.modules.rpc.repoOp = async () => ({ ok: false, output: 'no daemon in test harness' })
     const op = await caller(OPERATOR, registry)
     const epic = await op.issues.create({ repoPath: '/r', title: 'Epic', startNow: false })
     const child = await op.issues.create({

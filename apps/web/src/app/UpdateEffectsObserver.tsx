@@ -1,3 +1,4 @@
+import { useServerCapabilities } from '@podium/client-core/react/server-capabilities'
 import { useEffect } from 'react'
 import { updateStatus } from '@/lib/update-status'
 import { useWorklistPool } from './store-worklist-pool'
@@ -10,6 +11,10 @@ import { useWorklistPool } from './store-worklist-pool'
  */
 export function UpdateEffectsObserver(): null {
   const pool = useWorklistPool()
-  useEffect(() => (pool ? updateStatus().followEffects(pool) : undefined), [pool])
+  const { serverUpdates } = useServerCapabilities()
+  useEffect(
+    () => (pool && serverUpdates ? updateStatus().followEffects(pool) : undefined),
+    [pool, serverUpdates],
+  )
   return null
 }

@@ -542,6 +542,11 @@ const deleteFactOfId = prepared((db, t) =>
   ).prepare(),
 )
 
+// Both scopes belong only to one person. "user" is shared among that person's
+// agents, never with colleagues. Leave any workspace-shared scope alone.
+const privateFacts = (t: StoreTables) =>
+  inWorkspace(t.memoryFacts, ownerIs(t), inArray(t.memoryFacts.scope, ['user', 'agent']))
+
 /** Every evidence row of a person's facts: a removed member's memory goes with them (§11). */
 const deleteEvidenceOfOwner = prepared((db, t) =>
   db
@@ -551,10 +556,7 @@ const deleteEvidenceOfOwner = prepared((db, t) =>
         t.memoryFactEvidence,
         inArray(
           t.memoryFactEvidence.factId,
-          db
-            .select({ id: t.memoryFacts.id })
-            .from(t.memoryFacts)
-            .where(inWorkspace(t.memoryFacts, ownerIs(t))),
+          db.select({ id: t.memoryFacts.id }).from(t.memoryFacts).where(privateFacts(t)),
         ),
       ),
     )
@@ -563,10 +565,7 @@ const deleteEvidenceOfOwner = prepared((db, t) =>
 
 const deleteFactsOfOwner = prepared((db, t) =>
   captureWrite(
-    db
-      .delete(t.memoryFacts)
-      .where(inWorkspace(t.memoryFacts, ownerIs(t)))
-      .returning({ id: t.memoryFacts.id }),
+    db.delete(t.memoryFacts).where(privateFacts(t)).returning({ id: t.memoryFacts.id }),
   ).prepare(),
 )
 

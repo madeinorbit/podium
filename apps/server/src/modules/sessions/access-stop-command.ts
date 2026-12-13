@@ -54,6 +54,7 @@ import {
   type MachineCommandView,
   onCommandEnded,
 } from '../machine-commands'
+import { ensureDeliverCommands } from './deliver-command'
 import { createInterruptCommand } from './interrupt-command'
 import { SESSION_PARK_KIND, sessionPartition } from './park-command'
 
@@ -83,7 +84,6 @@ export interface AccessStopTarget {
   readonly sessionId: SessionId
   readonly machineId: MachineId
   readonly durableLabel: string
-  readonly headless?: boolean
 }
 
 export const sameStopFor = (a: AccessStopFor, b: AccessStopFor): boolean =>
@@ -160,25 +160,6 @@ export async function orderAccessStop(
   opts: { readonly now?: number } = {},
 ): Promise<OrderedAccessStop> {
   const now = opts.now ?? Date.now()
-  if (target.headless) {
-    // A headless turn is cut; the next one is judged at its start.
-    if (stop.mode === 'at-turn-end') return { saved: false, reason: 'already' }
-    try {
-      await createInterruptCommand(store, {
-        sessionId: target.sessionId,
-        machineId: target.machineId,
-        now,
-      })
-      return { saved: true, replaced: false }
-    } catch (err) {
-      if (!(err instanceof MachineCommandRefusedError)) throw err
-      log.warn('the stop of a headless session was not saved', {
-        sessionId: target.sessionId,
-        refusal: err.refusal,
-      })
-      return { saved: false, reason: 'refused' }
-    }
-  }
   return await store.transact(async () => {
     const waiting: string[] = []
     for (const { stop: open } of await openParksOf(store, target)) {
@@ -283,10 +264,13 @@ export async function cancelAccessStops(
       )
       cancelled.push(open)
     }
-    if (cancelled.length > 0)
+    if (cancelled.length > 0) {
       await clearStopping(store, target.sessionId, (id) =>
         cancelled.some((open) => open.commandId === id),
       )
+      // The credential is back: the input its stop held goes now (POD-8062).
+      await ensureDeliverCommands(store, target.sessionId)
+    }
     return cancelled
   })
 }
@@ -325,7 +309,7 @@ export function registerAccessStopHandlers(store: SessionStore, h: AccessStopHan
  * stop runs at the next turn boundary or at the ceiling. A cancel (the access came back) and an
  * expiry change nothing more. Every end clears the row's `stopping` when it names this command.
  */
-onCommandEnded(SESSION_PARK_KIND, async (command, store) => {
+onCommandEnded(SESSION_PARK_KIND, async (command, { store }) => {
   const stop = accessStopOf(command)
   if (!stop) return
   // However it ended, the row no longer shows this stop (a re-order below saves its own).

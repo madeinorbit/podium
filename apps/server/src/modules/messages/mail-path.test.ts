@@ -27,12 +27,14 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { failureNoticeId } from '../../message-ids'
 import { SELF_HOSTED_WORKSPACE_ID } from '../../self-hosted-workspace'
 import { permissiveFixturePrincipalAsync } from '../../test-support/capabilities'
+import { sessionColumns } from '../../test-support/session-columns'
+import { followStart } from '../../test-support/session-run'
 import {
   disposeOracles,
   makeOracle as makeBareOracle,
   type Oracle,
 } from '../sessions/oracle-support'
-import { SESSION_LAUNCH_KIND } from '../sessions/session-launch-effect'
+import { SESSION_LAUNCH_KIND } from '../sessions/session-launch-kind'
 import { FAMILY_COMMAND_NAMES } from '../sync-write/family-commands'
 import {
   appliedReply,
@@ -67,7 +69,7 @@ async function makeFixture(): Promise<Fixture> {
   await o.reg.issues.crud.update(o.reg.issues.reports.store.serverWriter, issue.id, {
     worktreePath: worktree,
   })
-  const { sessionId } = await o.reg.modules.sessions.createSession({
+  const { sessionId } = await o.reg.live.sessions.createSession({
     agentKind: 'shell',
     cwd: worktree,
     issueId: issue.id,
@@ -97,7 +99,7 @@ async function relay(f: Fixture, router: string, proc: string, input: unknown) {
 
 /** Which commands reached the entry point, and over which transport. */
 const entryCalls = (o: Oracle) => {
-  const spy = vi.spyOn(o.reg.modules.syncWrite, 'submitDetailed')
+  const spy = vi.spyOn(o.reg.services.syncWrite, 'submitDetailed')
   return () => spy.mock.calls.map(([env, , transport]) => [env.command, transport])
 }
 
@@ -118,7 +120,7 @@ describe('the mail writes are on the sync write entry point', () => {
       MAIL_WRITE_PROCS.map((proc) => MAIL_COMMANDS[proc].contract.name),
     )
     const { o } = await makeFixture()
-    const names = o.reg.modules.syncWrite.registry.names()
+    const names = o.reg.services.syncWrite.registry.names()
     for (const name of [...MAIL_SYNC_COMMANDS, MAIL_AWAIT_OBSERVED]) {
       expect(names, name).toContain(name)
       expect(FAMILY_COMMAND_NAMES, name).toContain(name)
@@ -147,7 +149,7 @@ describe('the mail writes are on the sync write entry point', () => {
     appliedReply(
       await submit(f.o, envelope('mail.send', { to: f.agent, body: 'mine', messageId: id }, id)),
     )
-    await f.o.reg.modules.messages.handOnOf(id)
+    await f.o.store.effectsSettled()
     const rowsFor = async () =>
       (await changeRows(f.o)).filter(
         // The feed's row id names the session, the sender and the message.
@@ -162,11 +164,11 @@ describe('the mail writes are on the sync write entry point', () => {
 
     // A dead letter answered in the write is the send's own write, and the
     // dismissal of its notice is the dismissing command's.
-    const { sessionId: retired } = await f.o.reg.modules.sessions.createSession({
+    const { sessionId: retired } = await f.o.reg.live.sessions.createSession({
       agentKind: 'shell',
       cwd: '/r',
     })
-    await f.o.reg.modules.sessions.setArchived(f.o.reg.modules.sessions.serverWriter, {
+    await sessionColumns(f.o.reg).setArchived(f.o.reg.live.sessions.serverWriter, {
       sessionId: retired,
       archived: true,
     })
@@ -200,7 +202,7 @@ describe('the mail writes are on the sync write entry point', () => {
       startNow: false,
     })
     const calls = entryCalls(f.o)
-    const spy = vi.mocked(f.o.reg.modules.syncWrite.submitDetailed)
+    const spy = vi.mocked(f.o.reg.services.syncWrite.submitDetailed)
     const id = newMessageId()
     const first = await f.o.call.messages.send({ to: lonely.id, body: 'by route', messageId: id })
     const again = await f.o.call.messages.send({ to: lonely.id, body: 'by route', messageId: id })
@@ -212,11 +214,9 @@ describe('the mail writes are on the sync write entry point', () => {
     expect(spy.mock.calls.map(([env]) => env.mutationId)).toEqual([id, id])
     const replies = await Promise.all(spy.mock.results.map(async (r) => await r.value))
     expect(replies.map((r) => (r.reply as { replayed?: boolean }).replayed)).toEqual([false, true])
-    // The write answered at its commit ("queued"); the route answers as it
-    // always did, with what the hand-on after the commit found. The repeat is
-    // the recorded answer, and nothing is handed on twice.
+    // Both adapters read the same saved state, including on a receipt replay.
     expect(first).toMatchObject({ id, ok: true, disposition: 'held' })
-    expect(again).toMatchObject({ id, ok: true, disposition: 'queued' })
+    expect(again).toMatchObject({ id, ok: true, disposition: 'held' })
     expect(
       (await f.o.store.messages.listLedger({ issueId: lonely.id as IssueId })).map((m) => m.id),
     ).toEqual([id])
@@ -392,7 +392,7 @@ describe("an issue's agent mail is on the sync write entry point", () => {
     const sent = (await f.o.call.issues.mailSend({ id: lonely.id, body: 'for the box' })) as {
       id: string
     }
-    // The route answers with the hand-on after the commit, as it did inline.
+    // The route reads the saved state after the write commits.
     expect(sent).toMatchObject({ ok: true, disposition: 'held', body: 'for the box' })
     await vi.waitFor(async () =>
       expect(
@@ -420,7 +420,7 @@ describe("an agent's spawn is a session.launch record", () => {
       .filter((id, i, all) => all.indexOf(id) === i)
       .map(async (id) => await o.store.effects.get(id))
 
-  it('the route answers the old shape once the record settled; a replay starts nothing twice', async () => {
+  it('the route answers at once with its record (POD-8365); a replay starts nothing twice', async () => {
     const f = await makeFixture()
     const calls = entryCalls(f.o)
     const requestId = randomUUID()
@@ -440,7 +440,7 @@ describe("an agent's spawn is a session.launch record", () => {
       sessionId: expect.any(String),
       agentId: expect.any(String),
     })
-    expect(first).not.toHaveProperty('effectId')
+    expect(first).toMatchObject({ effectId: expect.any(String) })
     expect(again.sessionId).toBe(first.sessionId)
     const records = (await Promise.all(await launchesOn(f.o, String(first.sessionId)))).filter(
       (record) => record?.kind === SESSION_LAUNCH_KIND,
@@ -450,7 +450,7 @@ describe("an agent's spawn is a session.launch record", () => {
       status: 'succeeded',
       target: { kind: 'session', id: first.sessionId },
     })
-    const child = await f.o.reg.modules.sessions.sessionById(first.sessionId as SessionId)
+    const child = await f.o.reg.live.sessions.sessionById(first.sessionId as SessionId)
     expect(child).toMatchObject({ issueId: f.issueId, spawnedBy: 'user' })
   })
 
@@ -534,7 +534,11 @@ describe("an await's claim retirement is its own write", () => {
       prompt: 'child work',
     })
     expect(spawned.ok, JSON.stringify(spawned.error)).toBe(true)
-    const child = (spawned.result as { sessionId: string }).sessionId
+    // The spawn answers before its start runs (POD-8365): the child exists once it has.
+    const { sessionId: child } = await followStart(
+      f.o.reg,
+      spawned.result as { sessionId: string; effectId: string },
+    )
     const calls = entryCalls(f.o)
     const awaited = await relay(f, 'messages', 'awaitAgent', {
       sessionId: child,
@@ -543,16 +547,16 @@ describe("an await's claim retirement is its own write", () => {
     expect(awaited.result).toMatchObject({ result: 'working' })
     expect(calls()).toEqual([])
 
-    const retire = vi.spyOn(f.o.reg.modules.messageGate, 'retireParentNudge')
+    const retire = vi.spyOn(f.o.reg.services.messageGate, 'retireParentNudge')
     const principalOf = async (sessionId: SessionId) =>
       await permissiveFixturePrincipalAsync(
         SELF_HOSTED_WORKSPACE_ID,
-        await f.o.reg.modules.sessions.capabilityForSession(sessionId),
+        await f.o.reg.live.sessions.capabilityForSession(sessionId),
         {
           parentSessionOf: async () => undefined,
         },
       )
-    const asParent = await f.o.reg.modules.syncWrite.submit(
+    const asParent = await f.o.reg.services.syncWrite.submit(
       envelope(MAIL_AWAIT_OBSERVED, { sessionId: child }, 'm-observed'),
       await principalOf(f.agent),
       'relay',
@@ -560,11 +564,11 @@ describe("an await's claim retirement is its own write", () => {
     expect(asParent).toMatchObject({ outcome: 'applied' })
     expect(retire).toHaveBeenCalledWith(`sessionparentnudge:phase-reported:${child}`, f.agent)
 
-    const stranger = await f.o.reg.modules.sessions.createSession({
+    const stranger = await f.o.reg.live.sessions.createSession({
       agentKind: 'shell',
       cwd: '/r/.worktrees/issue-1-mail',
     })
-    const asStranger = await f.o.reg.modules.syncWrite.submit(
+    const asStranger = await f.o.reg.services.syncWrite.submit(
       envelope(MAIL_AWAIT_OBSERVED, { sessionId: child }, 'm-observed-stranger'),
       await principalOf(asSessionId(stranger.sessionId)),
       'relay',

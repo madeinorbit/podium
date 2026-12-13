@@ -1,3 +1,4 @@
+import { useServerCapabilities } from '@podium/client-core/react/server-capabilities'
 import {
   preparePrincipalNamespace,
   REPLICA_KEY_PREFIX,
@@ -6,6 +7,7 @@ import {
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { useEffect } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { cloudServer } from '../test-support/auth-capabilities'
 
 // AsyncStorage's CommonJS entry loads Flow-typed React Native under vitest, so
 // every mobile test stands it in. On the phone web it IS localStorage: read
@@ -48,6 +50,39 @@ function response(body: unknown) {
 }
 
 describe('mobile server readiness gate', () => {
+  it.each([
+    ['unconfigured', 'setup_required'],
+    ['activation_pending', 'restart_required'],
+  ])('a blocked hosted %s workspace only offers retry', async (state, reason) => {
+    response({ state, reason, dataPlane: 'blocked', server: { capabilities: cloudServer } })
+    render(
+      <ReadinessGate>
+        <div>APP</div>
+      </ReadinessGate>,
+    )
+    expect(await screen.findByText('PODIUM CLOUD')).toBeTruthy()
+    expect(screen.getByText('Retry')).toBeTruthy()
+    expect(screen.queryByText(/setup|restart|APP/i)).toBeNull()
+  })
+  it('passes the server flags through without parking an empty hosted workspace', async () => {
+    function Workspace() {
+      return <div>{useServerCapabilities().hosted ? 'Podium Cloud' : 'Local'}</div>
+    }
+    response({
+      state: 'degraded',
+      reason: 'agent_unavailable',
+      dataPlane: 'available',
+      server: { capabilities: cloudServer },
+    })
+    render(
+      <ReadinessGate>
+        <Workspace />
+      </ReadinessGate>,
+    )
+    expect(await screen.findByText('Podium Cloud')).toBeTruthy()
+    expect(screen.queryByText('Review work')).toBeNull()
+  })
+
   it('does not mount the operator product while setup is unconfigured', async () => {
     response({ state: 'unconfigured', reason: 'setup_required', dataPlane: 'blocked' })
     render(

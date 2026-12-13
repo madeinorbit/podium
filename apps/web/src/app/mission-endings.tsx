@@ -1,4 +1,5 @@
 import { useCommands, useUiValue } from '@podium/client-core/react'
+import { sessionActivityAt } from '@podium/client-core/session-values'
 import type { IssueNavigationModel } from '@podium/client-core/values'
 import type { MissionScreen } from '@podium/client-graph/mission-screen'
 import type { SessionModel } from '@podium/client-graph/models'
@@ -63,7 +64,7 @@ export function useMissionEndings(screen: MissionScreen): {
     const present = screen.reader.present(issue.id)
     const live = (present === LOADING ? [] : present)
       .filter((session) => (session as SessionModel).open)
-      .sort((a, b) => b.lastActiveAt.localeCompare(a.lastActiveAt))[0]
+      .sort((a, b) => sessionActivityAt(b).localeCompare(sessionActivityAt(a)))[0]
     if (live) {
       openSessionTab(live.sessionId, { permanent: true })
       void markSessionRead(live.sessionId)

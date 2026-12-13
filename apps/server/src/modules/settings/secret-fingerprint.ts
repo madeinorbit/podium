@@ -14,7 +14,7 @@
  * ---------------------------------------------------------------------------
  *
  * A provider API key is SHORT and HIGHLY STRUCTURED: `sk-ant-api03-…`,
- * `sk-proj-…`, a Telegram bot token is `<digits>:<35 chars>`. An unsalted digest
+ * `sk-proj-…`. An unsalted digest
  * of one is brute-forceable offline by anyone holding the projection — the
  * search space is the key's own entropy, and the attacker has the format. A
  * "safe" wire field derived that way is a slower spelling of the secret.

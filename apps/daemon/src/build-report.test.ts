@@ -54,11 +54,10 @@ describe('buildReport', () => {
     expect(boot.build).toMatchObject({ appVersion: '0.4.2', installKind: 'installed' })
     expect(deliveryCaps(boot.build)).toEqual([
       'update.delivery.feed',
-      'update.probe.artifact',
-      'shipping.train.v2',
       'server-move.v1',
       'server-move.vault-key.v1',
       'machine.commands.v1',
+      'machine.queries.v1',
     ])
   })
 
@@ -99,11 +98,10 @@ describe('desktop-supervised build report', () => {
     expect(r).toMatchObject({ installKind: 'installed', supervised: true })
     expect(deliveryCaps(r)).toEqual([
       'update.delivery.feed',
-      'update.probe.artifact',
-      'shipping.train.v2',
       'server-move.v1',
       'server-move.vault-key.v1',
       'machine.commands.v1',
+      'machine.queries.v1',
     ])
   })
 
@@ -111,10 +109,10 @@ describe('desktop-supervised build report', () => {
     const r = buildReport(supervisedEnv, undefined)
     expect(r).toMatchObject({ installKind: 'source', supervised: true })
     expect(deliveryCaps(r)).toEqual([
-      'shipping.train.v2',
       'server-move.v1',
       'server-move.vault-key.v1',
       'machine.commands.v1',
+      'machine.queries.v1',
     ])
   })
 
@@ -123,11 +121,10 @@ describe('desktop-supervised build report', () => {
     expect(r.supervised).toBeUndefined()
     expect(deliveryCaps(r)).toEqual([
       'update.delivery.feed',
-      'update.probe.artifact',
-      'shipping.train.v2',
       'server-move.v1',
       'server-move.vault-key.v1',
       'machine.commands.v1',
+      'machine.queries.v1',
     ])
   })
 
@@ -149,11 +146,10 @@ describe('deliveryCaps', () => {
   it('offers the one surviving delivery kind for an installed build', () => {
     expect(deliveryCaps({ installKind: 'installed' })).toEqual([
       'update.delivery.feed',
-      'update.probe.artifact',
-      'shipping.train.v2',
       'server-move.v1',
       'server-move.vault-key.v1',
       'machine.commands.v1',
+      'machine.queries.v1',
     ])
   })
 
@@ -166,31 +162,29 @@ describe('deliveryCaps', () => {
    * be worse than reporting nothing: it has no install directory, so it would
    * download and verify a quarter of a gigabyte and then throw at the swap.
    *
-   * It keeps the shipping-train capability, which is not about delivery.
    */
   it('offers no delivery for a source run, which has nowhere to install one', () => {
     expect(deliveryCaps({ installKind: 'source' })).toEqual([
-      'shipping.train.v2',
       'server-move.v1',
       'server-move.vault-key.v1',
       'machine.commands.v1',
+      'machine.queries.v1',
     ])
   })
 
   it('treats desktop supervision as process ownership, not delivery ownership', () => {
     expect(deliveryCaps({ installKind: 'installed', supervised: true })).toEqual([
       'update.delivery.feed',
-      'update.probe.artifact',
-      'shipping.train.v2',
       'server-move.v1',
       'server-move.vault-key.v1',
       'machine.commands.v1',
+      'machine.queries.v1',
     ])
     expect(deliveryCaps({ installKind: 'source', supervised: true })).toEqual([
-      'shipping.train.v2',
       'server-move.v1',
       'server-move.vault-key.v1',
       'machine.commands.v1',
+      'machine.queries.v1',
     ])
   })
 })

@@ -5,7 +5,6 @@ import {
   parseMachineAccessRowId,
   parseMessageRecordRowId,
   parseSessionUserStateRowId,
-  parseShipLaneId,
   parseUserPreferencesRowId,
   RECORD_KINDS,
   recordOf,
@@ -26,7 +25,7 @@ import {
   type RecordPage,
 } from '@podium/sync/record-builders'
 
-import type { EffectExecutorRegistry } from '../modules/effects/registry'
+import type { EffectPublication } from '../modules/effects/published-input'
 import { openInteractionRecords } from '../modules/interactions/feed'
 import { interactionWireOf } from '../modules/interactions/service'
 
@@ -43,15 +42,10 @@ import {
   isOpenChat,
   messageRecords,
   messageWindow,
+  queuedIdsOf,
 } from '../modules/message-feed/feed'
 import { SessionRecords } from '../modules/sessions/records'
 import { sessionProjectionPass, wireRecord } from '../modules/sessions/view'
-import {
-  laneDependencyIds,
-  scheduledShippingProjection,
-  shipOrderProjectionRows,
-} from '../modules/shipping/projection'
-import { shipLaneSchedule, withNativeStackEdges } from '../modules/shipping/queue'
 
 import { workflowRunRecordOf } from '../modules/workflows/records'
 import type { SessionStore } from '../store'
@@ -68,7 +62,6 @@ export interface RecordReads {
     | 'issues'
     | 'sessions'
     | 'users'
-    | 'shipping'
     | 'automations'
     | 'layout'
     | 'events'
@@ -83,6 +76,7 @@ export interface RecordReads {
     | 'personMemory'
     | 'settings'
     | 'machines'
+    | 'quotaHistory'
     | 'grants'
     | 'conversations'
     // The session record's satellites and joins (POD-6764).
@@ -90,7 +84,7 @@ export interface RecordReads {
     | 'repos'
     | 'sync'
   >
-  readonly effectExecutors: Pick<EffectExecutorRegistry, 'get'>
+  readonly effectExecutors: EffectPublication
   readonly now: () => number
   /** Window sizes shared with a test's feed publishers. Production uses their defaults. */
   readonly confirmedPerSession?: number
@@ -145,15 +139,15 @@ const machine: Builder = {
   kind: 'machine',
   shape: 'row-and-reads',
   async build({ store }, ids) {
-    return (await storedMachineRecordFacts(store, parsed(ids, asMachineId))).map(
-      ({ machine: value }) => ({ id: value.id, value }),
-    )
+    return (
+      await storedMachineRecordFacts(store, parsed(ids, asMachineId), { models: new Map() })
+    ).map(({ machine: value }) => ({ id: value.id, value }))
   },
   async *streamAll(reads) {
     for await (const page of reads.store.machines.recordPages(RECORD_PAGE_SIZE))
-      yield (await storedMachineRecordFacts(reads.store, undefined, { records: page })).map(
-        ({ machine: value }) => ({ id: value.id, value }),
-      )
+      yield (
+        await storedMachineRecordFacts(reads.store, undefined, { records: page, models: new Map() })
+      ).map(({ machine: value }) => ({ id: value.id, value }))
   },
 }
 
@@ -166,7 +160,11 @@ async function storedAccessRows(
   if (ids.length === 0) return []
   const machineIds = ids.map(asMachineId)
   const edges = await store.grants.loadForResources('machine', machineIds)
-  const facts = await storedMachineRecordFacts(store, machineIds, { grants: edges, records })
+  const facts = await storedMachineRecordFacts(store, machineIds, {
+    grants: edges,
+    records,
+    quota: true,
+  })
   const specs = await machineRecordSpecs({
     workspaceId: store.sync.workspaceId,
     facts: async () => facts,
@@ -332,13 +330,15 @@ const pendingInteraction: Builder = {
     const interactionIds = parsed(ids, parseInteractionRowId).map((key) => key.interactionId)
     if (interactionIds.length === 0) return []
     return openInteractionRecords(
-      await store.interactions.openOfIds(unique(interactionIds)),
+      await store.interactions.onFeedOfIds(unique(interactionIds)),
       interactionWireOf,
     )
   },
   streamAll: ({ store }) =>
     pagesOf(
-      store.interactions.listOpen().then((rows) => openInteractionRecords(rows, interactionWireOf)),
+      store.interactions
+        .listOnFeed()
+        .then((rows) => openInteractionRecords(rows, interactionWireOf)),
     ),
 }
 
@@ -351,15 +351,20 @@ const message: Builder = {
     const open = (
       await store.messages.getMessages(unique(keys.map((key) => key.messageId)))
     ).filter(isOpenChat)
+    // The queued rows that carry them (POD-8292): where the session's queue holds each.
+    const queued = await store.sync.queuedDeliveryOf(queuedIdsOf(open))
     const confirmed = await store.messages.confirmedChatTail(
       confirmedPerSession,
       unique(keys.map((key) => key.sessionId)),
       'live',
     )
-    return [...messageRecords([...open, ...confirmed])].map(([id, value]) => ({ id, value }))
+    return [...messageRecords([...open, ...confirmed], queued)].map(([id, value]) => ({
+      id,
+      value,
+    }))
   },
   async *streamAll({ store, confirmedPerSession }) {
-    const window = await messageWindow(store.messages, confirmedPerSession)
+    const window = await messageWindow(store.messages, store.sync, confirmedPerSession)
     yield* pagesOf([...window].map(([id, value]) => ({ id, value })))
   },
 }
@@ -468,64 +473,6 @@ const sessionUserState: Builder = {
 }
 
 // ---------------------------------------------------------------------------
-// Shipping, automations, effects, checkouts
-// ---------------------------------------------------------------------------
-
-const shipOrder: Builder = {
-  kind: 'shipOrder',
-  shape: 'row-and-reads',
-  async build({ store }, ids) {
-    const orders = await store.shipping.ordersByIds(ids)
-    const orderIds = orders.map((order) => order.id)
-    const holds = await store.shipping.openHoldsForOrders(orderIds)
-    const receipts = await store.shipping.receiptsForOrders(orderIds)
-    return shipOrderProjectionRows(orders, holds.values(), receipts.values())
-  },
-  async *streamAll({ store }) {
-    const orders = await store.shipping.listOrders()
-    const holds = await store.shipping.listHolds()
-    const receipts = await store.shipping.listReceipts()
-    yield* pagesOf(shipOrderProjectionRows(orders, holds, receipts))
-  },
-}
-
-/**
- * A ship lane: the queue of one repo and destination, as its scheduler sees
- * it. A lane is no row of its own: its record is the per-lane plan
- * (`shipLaneSchedule`) over the lane's queued orders, their recorded
- * native-stack edges, and the orders they depend on outside the lane, the same
- * inputs the tick schedules with. A lane with no queued order has no record.
- * A few reads per lane; a write names the one or two lanes it moves.
- */
-const shipLane: Builder = {
-  kind: 'shipLane',
-  shape: 'row-and-reads',
-  async build({ store }, ids) {
-    const out: BuiltRecord[] = []
-    for (const lane of parsed(ids, parseShipLaneId)) {
-      const queued = await store.shipping.queuedLaneOrders(lane.repoId, lane.destination)
-      if (queued.length === 0) continue
-      const edges = await store.shipping.nativeStackEdgesFrom(queued.map((order) => order.id))
-      const merged = withNativeStackEdges(queued, edges)
-      const dependencies = await store.shipping.ordersByIds(laneDependencyIds(merged))
-      const scheduled = shipLaneSchedule({ ...lane, queued: merged, dependencies })
-      out.push({ id: scheduled.lane.id, value: scheduled.lane })
-    }
-    return out
-  },
-  async *streamAll({ store }) {
-    yield* pagesOf(
-      scheduledShippingProjection(
-        await store.shipping.listOrders(),
-        await store.shipping.listHolds(),
-        await store.shipping.listReceipts(),
-        await store.shipping.listNativeStackEdges(),
-      ).lanes,
-    )
-  },
-}
-
-// ---------------------------------------------------------------------------
 // Library records: agent profiles, workflows, instance preferences
 // ---------------------------------------------------------------------------
 
@@ -605,7 +552,8 @@ const session: Builder = {
   },
 }
 
-/** The kinds built from the database: the stored-row kinds (POD-6765), `repo`, the audit's 24 in its order with the joined `shipLane` and `userPreferences` (POD-6769), then `session` (POD-6764), and the issue's brief and description split out of the issue record (POD-6921). */
+/** Database-backed kinds: stored rows, repositories, user preferences, sessions,
+ * and the issue's brief and description split out of its record. */
 export const DATABASE_ONLY_BUILDERS: readonly Builder[] = [
   conversation,
   issueGitState,
@@ -630,8 +578,6 @@ export const DATABASE_ONLY_BUILDERS: readonly Builder[] = [
   ROW_RECORDS.issueDep.builder,
   ROW_RECORDS.issueUserState.builder,
   ROW_RECORDS.subscription.builder,
-  shipOrder,
-  shipLane,
   ROW_RECORDS.automation.builder,
   ROW_RECORDS.automationRun.builder,
   ROW_RECORDS.userLayout.builder,

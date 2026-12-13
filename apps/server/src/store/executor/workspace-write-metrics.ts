@@ -1,7 +1,8 @@
 /**
  * Process-local workspace write diagnostics, not stored facts. No SQL, timers or
- * per-statement samples. Percentiles are computed only on read. At most 128
- * workspace entries survive; a write touches the LRU and evicts the oldest.
+ * per-statement samples. Percentiles are computed only on read. At most `capacity` workspace
+ * entries survive (128, or what a server sets: its live workspace limit, POD-8093); a write
+ * touches the LRU and evicts the oldest.
  */
 import { AsyncLocalStorage } from 'node:async_hooks'
 import type {
@@ -131,20 +132,40 @@ export class WorkspaceWriteMetrics {
   private readonly workspaces = new Map<string, WorkspaceStats>()
   private readonly listeners = new Set<(sample: WorkspaceWriteObservation) => void>()
   private evicted = 0
+  private size: number
 
   constructor(
-    readonly capacity = WORKSPACE_METRICS_CAPACITY,
+    capacity = WORKSPACE_METRICS_CAPACITY,
     private readonly now: () => number = () => performance.now(),
   ) {
     if (!Number.isInteger(capacity) || capacity < 1)
       throw new Error('workspace metric capacity must be positive')
+    this.size = capacity
+  }
+
+  get capacity(): number {
+    return this.size
+  }
+
+  /**
+   * Keep at most `capacity` workspaces from now on (POD-8093: a process sets it to the number of
+   * workspaces it may hold live); the least recently written go first.
+   */
+  resize(capacity: number): void {
+    if (!Number.isInteger(capacity) || capacity < 1)
+      throw new Error('workspace metric capacity must be positive')
+    this.size = capacity
+    while (this.workspaces.size > this.size) {
+      this.workspaces.delete(this.workspaces.keys().next().value!)
+      this.evicted++
+    }
   }
 
   private touch(workspace: string, now: number): WorkspaceStats {
     let stats = this.workspaces.get(workspace)
     if (stats) this.workspaces.delete(workspace)
     else {
-      if (this.workspaces.size === this.capacity) {
+      if (this.workspaces.size >= this.size) {
         this.workspaces.delete(this.workspaces.keys().next().value!)
         this.evicted++
       }
@@ -176,6 +197,16 @@ export class WorkspaceWriteMetrics {
         /* Diagnostics cannot change a committed write's result. */
       }
     }
+  }
+
+  /** Forget a workspace that left the process (POD-8103): its data composition dropped. */
+  forget(workspace: string): void {
+    this.workspaces.delete(workspace)
+  }
+
+  /** How many workspaces have figures now. */
+  get workspaceCount(): number {
+    return this.workspaces.size
   }
 
   recordQueue(workspace: string, ms: number): void {

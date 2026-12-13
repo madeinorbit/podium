@@ -2,14 +2,14 @@ import {
   AgentKind,
   AgentMemoryWire,
   AgentQuotaWire,
+  boundedArray,
   HarnessAgent,
   HostDiskWire,
   HostMemoryWire,
   HostMetricsWire,
   ProjectMemoryWire,
   SessionIdField,
-  UsageBucketWire,
-  UsageSourceWire,
+  WIRE_FRAME_LIST_MAX,
 } from '@podium/model'
 import { z } from 'zod'
 
@@ -45,124 +45,64 @@ export const HostMetricsMessage = z.object({
   ...HostMetricsWire.shape,
 })
 
-/**
- * A host-local integration degraded in a way that needs a person's attention.
- *
- * Machine identity is deliberately absent: the gateway stamps the authenticated
- * machine principal on delivery (ADR 3 D7). A daemon cannot redirect a warning
- * to another machine or name a human in this payload.
- */
-/** Quiet version telemetry; machine identity comes only from the authenticated channel. */
-export const MachineHarnessVersionMessage = z.object({
-  type: z.literal('machineHarnessVersion'),
+/** Quiet version telemetry; machine identity comes from the authenticated report channel. */
+export const MachineHarnessVersionReport = z.object({
   harness: HarnessAgent,
   version: z.string().min(1),
   probedAt: z.string().datetime(),
 })
-export type MachineHarnessVersionMessage = z.infer<typeof MachineHarnessVersionMessage>
+export type MachineHarnessVersionReport = z.infer<typeof MachineHarnessVersionReport>
 
-export const MachineDiagnosticMessage = z.object({
-  type: z.literal('machineDiagnostic'),
+/** A host integration degraded; machine identity is supplied by the report channel (ADR 3 D7). */
+/** Leaves room for the machine id and job envelope within the 16 KiB job payload limit. */
+export const MACHINE_DIAGNOSTIC_REPORT_MAX_BYTES = 12 * 1024
+export const MachineDiagnosticReport = z.object({
   code: z.string().min(1),
   title: z.string().min(1),
   body: z.string().min(1),
-  /**
-   * Plain-language "what happened to me" for the attention item the server
-   * raises. Optional only for compatibility with daemons that predate it;
-   * without it the server has to fall back to a sentence about an unrecognized
-   * integration version, which is a lie for every other kind of degradation.
-   */
+  /** Plain-language description of the degradation, when supplied by the integration. */
   description: z.string().min(1).optional(),
   observedVersion: z.string().optional(),
 })
-export type MachineDiagnosticMessage = z.infer<typeof MachineDiagnosticMessage>
+export type MachineDiagnosticReport = z.infer<typeof MachineDiagnosticReport>
+
+/** One retained diagnostic per code and observed version; diagnostics are never withdrawn. */
+export const machineDiagnosticKey = (body: MachineDiagnosticReport): string =>
+  body.code + '\0' + (body.observedVersion ?? '')
 
 // On-demand (chip click), not periodic — a full /proc walk is too heavy for the
-// 5s hostMetrics heartbeat. `roots` are the repo/worktree paths the client controls;
+// 5s hostMetrics heartbeat. `roots` are the machine’s registered repo/worktree paths selected by the server;
 // the daemon attributes non-agent processes to them by working directory.
-export const MemoryBreakdownRequestMessage = z.object({
-  type: z.literal('memoryBreakdownRequest'),
-  requestId: z.string(),
-  roots: z.array(z.string()),
-})
 
 // Who owns the used memory. Agents are attributed by process tree (the session's
 // PTY/durable-host subtree); projects by working directory under a controlled root.
 // Sizes are PSS where readable (shared pages divided fairly), RSS otherwise.
 
-export const MemoryBreakdownResultMessage = z.object({
-  type: z.literal('memoryBreakdownResult'),
-  requestId: z.string(),
+export const HostMemoryBreakdown = z.object({
   hostname: z.string(),
   sampledAt: z.string(), // ISO 8601
   // False where the breakdown can't be computed (no /proc — macOS/Windows);
   // memory + otherBytes still carry the headline numbers.
   supported: z.boolean(),
   memory: HostMemoryWire,
-  /** Capacity of the volume the daemon's home sits on. Optional: a daemon
-   *  predating the field, or one whose statfs refused, ships the breakdown
-   *  without it and the panel simply has no disk meter to draw. */
+  /** Capacity of the volume the daemon's home sits on. Omitted when statfs
+   *  refuses, leaving the panel without a disk meter. */
   disk: HostDiskWire.optional(),
-  agents: z.array(AgentMemoryWire),
-  projects: z.array(ProjectMemoryWire),
+  agents: boundedArray(AgentMemoryWire, WIRE_FRAME_LIST_MAX),
+  projects: boundedArray(ProjectMemoryWire, WIRE_FRAME_LIST_MAX),
   // used − agents − projects: everything on the box we don't control.
   otherBytes: z.number().int().nonnegative(),
 })
-export type MemoryBreakdownResultMessage = z.infer<typeof MemoryBreakdownResultMessage>
-
-/** The typed tRPC answer after the server removes the daemon-frame plumbing. */
-export type HostMemoryBreakdown = Omit<MemoryBreakdownResultMessage, 'type' | 'requestId'>
+export type HostMemoryBreakdown = z.infer<typeof HostMemoryBreakdown>
 
 // A potentially multi-minute inode walk. The server derives both sets from
 // registered repositories plus git's worktree registry; a web caller cannot
 // point the daemon at an arbitrary path.
-export const ReclaimDiskEstimateRequestMessage = z.object({
-  type: z.literal('reclaimDiskEstimateRequest'),
-  requestId: z.string(),
-  roots: z.array(z.string()),
-  reclaimRoots: z.array(z.string()),
-})
 
-export const ReclaimDiskEstimateResultMessage = z.object({
-  type: z.literal('reclaimDiskEstimateResult'),
-  requestId: z.string(),
+export const ReclaimDiskEstimate = z.object({
   recoverableBytes: z.number().int().nonnegative().optional(),
   measuredAt: z.string().optional(),
   error: z.string().optional(),
-})
-
-// Token-usage harvest from harness transcripts (ccusage-style, in-house so it
-// feeds the same wire). Hourly buckets keep the payload small while supporting
-// 5h/weekly windows and per-day analytics.
-
-export const UsageRequestMessage = z.object({
-  type: z.literal('usageRequest'),
-  requestId: z.string(),
-  /** Only count activity at/after this epoch ms (default: 7 days back). */
-  sinceMs: z.number().optional(),
-  /** Also return the per-file breakdown behind the buckets (POD-1858). Opt-in:
-   *  the status chip polls this message every 90s and wants only the buckets. */
-  withSources: z.boolean().optional(),
-})
-export const UsageResultMessage = z.object({
-  type: z.literal('usageResult'),
-  requestId: z.string(),
-  hostname: z.string(),
-  /** When the daemon completed the transcript scan behind these buckets. */
-  sampledAt: z.string().optional(),
-  buckets: z.array(UsageBucketWire),
-  /** One entry per transcript the scan touched — the same records folded by
-   *  FILE instead of by hour. Present only for a `withSources` request; the
-   *  server folds it into per-task cost and does not pass it to clients. */
-  sources: z.array(UsageSourceWire).optional(),
-  /**
-   * THE WINDOW THE `sources` FOLDS ACTUALLY COVER — which is the memo's, not
-   * the request's. `buckets` are re-filtered to whatever this caller asked for;
-   * a per-file fold cannot be, so within the memo TTL the two can disagree and
-   * the server must stamp the durable rows with THIS rather than its own
-   * `sinceMs` (POD-1858 review).
-   */
-  sourcesSinceMs: z.number().optional(),
 })
 
 // ── Agent plan-quota (rate-limit windows). Distinct from UsageBucketWire, which
@@ -170,17 +110,20 @@ export const UsageResultMessage = z.object({
 // plan window consumed + when it resets, read live from each agent's own usage
 // endpoint on the daemon host. Providers may add/remove scoped windows over time.
 
-export const AgentQuotaRequestMessage = z.object({
-  type: z.literal('agentQuotaRequest'),
-  requestId: z.string(),
-  refresh: z.boolean().optional(),
+/** One newest quota reading per machine, saved until the server confirms it. */
+export const MACHINE_QUOTA_MIN_GAP_MS = 5 * 60_000
+export const MachineQuotaReport = z.object({
+  agents: boundedArray(AgentQuotaWire, WIRE_FRAME_LIST_MAX),
+  sampledAt: z.string().datetime(),
 })
-export const AgentQuotaResultMessage = z.object({
-  type: z.literal('agentQuotaResult'),
-  requestId: z.string(),
-  hostname: z.string(),
-  agents: z.array(AgentQuotaWire),
-})
+export type MachineQuotaReport = z.infer<typeof MachineQuotaReport>
+
+/** Fetch times describe an observation, rather than a change of quota. */
+export function equalMachineQuota(a: MachineQuotaReport, b: MachineQuotaReport): boolean {
+  const readings = (body: MachineQuotaReport) =>
+    body.agents.map(({ fetchedAt: _fetchedAt, ...reading }) => reading)
+  return JSON.stringify(readings(a)) === JSON.stringify(readings(b))
+}
 
 // ── Quota HISTORY backfill (POD-1571). Codex writes its rate-limit state into
 // every session rollout and Grok logs each billing fetch, so weeks of past
@@ -207,15 +150,7 @@ export const QuotaHistorySampleWire = z.object({
 })
 export type QuotaHistorySampleWire = z.infer<typeof QuotaHistorySampleWire>
 
-export const QuotaHistoryRequestMessage = z.object({
-  type: z.literal('quotaHistoryRequest'),
-  requestId: z.string(),
-  /** Oldest sample worth recovering, epoch ms. */
-  sinceMs: z.number(),
-})
-export const QuotaHistoryResultMessage = z.object({
-  type: z.literal('quotaHistoryResult'),
-  requestId: z.string(),
-  hostname: z.string(),
-  samples: z.array(QuotaHistorySampleWire),
+/** Recovered history is an event: every chunk arrives once. */
+export const MachineQuotaHistoryReport = z.object({
+  samples: boundedArray(QuotaHistorySampleWire, WIRE_FRAME_LIST_MAX),
 })

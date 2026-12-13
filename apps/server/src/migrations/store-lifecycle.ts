@@ -22,6 +22,7 @@ import { dirname, join, resolve } from 'node:path'
 import { createLogger } from '@podium/logger'
 import type { WorkspaceId } from '@podium/model'
 import { stateDir } from '@podium/runtime/config'
+import type { InstallSecretCodec } from '@podium/runtime/install-vault'
 import { MACHINE_UPDATE_GRANT_ENV, readMachineUpdateJournal } from '@podium/runtime/machine-update'
 import { openDatabase, type SqlDatabase } from '@podium/runtime/sqlite'
 import { releaseCarriesNewMigrations } from '@podium/runtime/update-schema'
@@ -36,7 +37,6 @@ import { importInstallationIdentity } from '../installation-identity-import'
 import { importConfigSettings } from '../settings-config-import'
 import {
   createBunStoreExecutor,
-  foreignCommitCheck,
   SECOND_WRITER_PAUSE_MS,
   SECOND_WRITER_WAL_AUTOCHECKPOINT_PAGES,
   SecondWriterPausedError,
@@ -44,6 +44,7 @@ import {
 } from '../store/executor/bun-driver'
 import type { DriverSession, QueryClient } from '../store/executor/driver'
 import type { RootStoreExecutor, StoreExecutorOptions } from '../store/executor/executor'
+import type { StatementProbe } from '../store/executor/statement-probe'
 import { sweepOldNativeLoginTransfers } from '../store/native-login-transfer-sweep'
 import { openStoreDatabase, storeEngineFor } from '../store-database'
 import {
@@ -80,8 +81,11 @@ export type StoreLifecycleSinks = Pick<
 export interface StoreLifecycleOptions {
   /** A store that must not be written (a recovery-only boot): no capture switch-off. */
   readonly queryOnly: boolean
-  /** The workspace the boot imports write into (the self-hosted install's). */
-  readonly bootWorkspace: WorkspaceId
+  /**
+   * The workspace the boot imports write into (the self-hosted install's). A SQLite file's
+   * boot needs it; a Postgres store opened for many workspaces names none (POD-8089).
+   */
+  readonly bootWorkspace?: WorkspaceId
   readonly sinks: StoreLifecycleSinks
   /** The recovery-snapshot verifier's seams (SQLite). */
   readonly snapshotVerifier: SnapshotVerifierDeps
@@ -93,6 +97,14 @@ export interface StoreLifecycleOptions {
   readonly migrateAtBoot?: boolean
   /** Postgres only: the connection pool's size. */
   readonly poolSize?: number
+  /** Hosted write policy on the serving Postgres pool only. */
+  readonly hostedWrites?: boolean
+  /**
+   * Postgres only: a statement probe attached before the store's first statement, so a
+   * count covers the boot itself (a test's; POD-8089). A probe attached after the open
+   * misses it: the connection key it attaches to is made here.
+   */
+  readonly bootStatementProbe?: StatementProbe
   /** Postgres only: when a growing write transaction re-plans (`PgDriverOptions`). */
   readonly replanRowsWritten?: number | null
   /** A boot stage's timing, reported as `store.ts` reports its own. */
@@ -112,6 +124,11 @@ export interface StoreLifecycleOptions {
    * open. Nothing of the boot runs, and a write on this store fails at the engine.
    */
   readonly readOnly?: boolean
+  /**
+   * Postgres only, hosted (POD-8093): each workspace's reads hold at most three of the pool's
+   * read connections at once, except a workspace `exempt` names (one held permanently).
+   */
+  readonly workspaceReads?: { exempt(workspaceId: string): boolean }
 }
 
 /**
@@ -128,20 +145,6 @@ export interface StoreLifecycle {
   readonly connection: SqlDatabase
   /** The migrations this open applied, in order. */
   readonly applied: readonly string[]
-  /**
-   * Run `listener` when another connection committed to the database since this store's
-   * connection last looked (POD-7704: a SQLite file's second writer). Seen when a lease
-   * opens, when a write transaction takes the lock (before its body runs), and whenever
-   * {@link checkForeignCommit} runs. A Postgres store never calls it. Returns the
-   * unsubscribe.
-   */
-  onForeignCommit(listener: () => void): () => void
-  /**
-   * Look now whether another connection committed (SQLite: one `PRAGMA data_version`, no
-   * I/O), and run the {@link onForeignCommit} listeners if so. Synchronous, for a cache that
-   * serves without opening a lease. A no-op on Postgres.
-   */
-  checkForeignCommit(): void
   /** Whether the store keeps planner statistics of its own (a SQLite file does). */
   readonly keepsPlannerStatistics: boolean
   /**
@@ -190,7 +193,11 @@ export interface StoreLifecycle {
    * The installation's update signing key, read or (when `allowCreate`) minted, in the
    * store's `server_secrets` (`@podium/runtime/update-signing-key`).
    */
-  updateSigningKey(opts: { allowCreate: boolean }): Promise<UpdateSigningKey>
+  updateSigningKey(opts: {
+    allowCreate: boolean
+    /** Opens and seals the key's row: the server's install vault (POD-8454). */
+    secrets: InstallSecretCodec
+  }): Promise<UpdateSigningKey>
 }
 
 /**
@@ -211,29 +218,6 @@ export async function openStoreLifecycle(
   return await openSqliteStoreLifecycle(location, options)
 }
 
-/** The listeners of {@link StoreLifecycle.onForeignCommit}, each isolated from the others. */
-function foreignCommitListeners(): {
-  readonly notify: () => void
-  readonly subscribe: (listener: () => void) => () => void
-} {
-  const listeners = new Set<() => void>()
-  return {
-    notify() {
-      for (const listener of [...listeners]) {
-        try {
-          listener()
-        } catch (error) {
-          log.warn('a foreign-commit listener threw', { err: error })
-        }
-      }
-    },
-    subscribe(listener) {
-      listeners.add(listener)
-      return () => listeners.delete(listener)
-    },
-  }
-}
-
 /**
  * The SQLite store's lifecycle: the boot `store.ts` ran before the port, step for step.
  * The capture triggers come off, the chain migrates on the boot connection with its
@@ -245,11 +229,11 @@ export async function openSqliteStoreLifecycle(
   path: string,
   options: StoreLifecycleOptions,
 ): Promise<StoreLifecycle> {
-  const { sinks, stage } = options
+  // A hosted process names no workspace (POD-8102): it migrates and imports the install's
+  // receipts, and no workspace's old files (a hosted file has none).
+  const { sinks, stage, bootWorkspace } = options
   const memory = path === ':memory:'
   if (!memory) mkdirSync(dirname(path), { recursive: true })
-  const foreign = foreignCommitListeners()
-  let checkForeignCommit = () => {}
   const openStarted = performance.now()
   let database = await openStoreDatabase(path)
   stage('store open', openStarted)
@@ -268,11 +252,13 @@ export async function openSqliteStoreLifecycle(
       const directory = memory ? undefined : dirname(path)
       // The settings blob and the fingerprint key are the boot workspace's
       // (POD-7013); the import receipts stay the install's.
-      importConfigSettings(database, options.bootWorkspace, directory)
-      importFingerprintKey(database, options.bootWorkspace, directory)
+      if (bootWorkspace !== undefined) {
+        importConfigSettings(database, bootWorkspace, directory)
+        importFingerprintKey(database, bootWorkspace, directory)
+      }
       importInstallationIdentity(database, directory)
       if (directory !== undefined) {
-        importEnrollmentLedger(database, directory, options.bootWorkspace)
+        if (bootWorkspace !== undefined) importEnrollmentLedger(database, directory, bootWorkspace)
         importUpdateSigningKey(database, directory)
       }
       // Before anything else opens the file: the sweep checkpoints the WAL.
@@ -284,15 +270,14 @@ export async function openSqliteStoreLifecycle(
       // Migration owns its connection, including the OFF/ON bracket. Runtime
       // begins on a fresh connection with enforcement enabled. It is a WRITER
       // connection (POD-7704): it waits for the file's write lock without blocking
-      // the event loop, and sees a second writer's commits.
+      // the event loop.
       await executor.close()
       database = openDatabase(path)
-      checkForeignCommit = foreignCommitCheck(database, foreign.notify)
       executor = createBunStoreExecutor({
         database,
         startOpen: true,
         ...sinks,
-        writer: { checkForeignCommit },
+        writer: {},
       })
       const runtime = database
       await executor.exclusive(async () => configureStoreConnection(runtime))
@@ -308,8 +293,6 @@ export async function openSqliteStoreLifecycle(
     executor: store,
     connection: db,
     applied,
-    onForeignCommit: foreign.subscribe,
-    checkForeignCommit: () => checkForeignCommit(),
     keepsPlannerStatistics: !memory,
     legacyIdentityStorage: true,
     async attachChangeCapture() {
@@ -453,9 +436,7 @@ export async function openSqliteSecondWriterLifecycle(
   if (path === ':memory:') {
     throw new SecondWriterRefusedError('an in-memory database has no second connection')
   }
-  const foreign = foreignCommitListeners()
   const database = await openStoreDatabase(path)
-  let checkForeignCommit = () => {}
   let executor: RootStoreExecutor<QueryClient> | undefined
   try {
     const journal = database.prepare('PRAGMA journal_mode').get() as { journal_mode: string }
@@ -481,13 +462,11 @@ export async function openSqliteSecondWriterLifecycle(
         await new Promise((resolve) => setTimeout(resolve, 250))
       }
     }
-    checkForeignCommit = foreignCommitCheck(database, foreign.notify)
     executor = createBunStoreExecutor({
       database,
       startOpen: true,
       ...options.sinks,
       writer: {
-        checkForeignCommit,
         insideLock: guard.checkIfSchemaMoved,
         pauseBetweenTransactionsMs: SECOND_WRITER_PAUSE_MS,
         busyRetry: SQLITE_BACKGROUND_WRITER_BUSY_RETRY,
@@ -507,8 +486,6 @@ export async function openSqliteSecondWriterLifecycle(
     executor: store,
     connection: database,
     applied: [],
-    onForeignCommit: foreign.subscribe,
-    checkForeignCommit: () => checkForeignCommit(),
     keepsPlannerStatistics: false,
     // The imports of the pre-identity tables are the loop's boot.
     legacyIdentityStorage: false,
@@ -530,9 +507,9 @@ export async function openSqliteSecondWriterLifecycle(
     async closeSnapshots() {},
     // The booting server created the key in this file's `server_secrets`: read it, never
     // mint one. On this connection, inside an exclusive lease so nothing else runs on it.
-    updateSigningKey: async () =>
+    updateSigningKey: async (opts) =>
       await store.exclusive(async () =>
-        readOrCreateUpdateSigningKey(database, { allowCreate: false }),
+        readOrCreateUpdateSigningKey(database, { allowCreate: false, secrets: opts.secrets }),
       ),
   }
 }
@@ -542,8 +519,7 @@ export async function openSqliteSecondWriterLifecycle(
  * store booted, opened read only (`SQLITE_OPEN_READONLY`, then `PRAGMA query_only`): a write on
  * it fails in SQLite, whatever code asks for it. It runs none of the boot and is checked as a
  * second writer is (`secondWriterGuard`: the file at this build's head, its change capture
- * installed). It sees the writers' commits (`data_version`) so memory derived from rows is
- * dropped as on a second writer.
+ * installed).
  */
 export async function openSqliteReaderLifecycle(
   path: string,
@@ -552,10 +528,8 @@ export async function openSqliteReaderLifecycle(
   if (path === ':memory:') {
     throw new SecondWriterRefusedError('an in-memory database has no second connection')
   }
-  const foreign = foreignCommitListeners()
   const database = openDatabase(path, { readOnly: true })
   let executor: RootStoreExecutor<QueryClient> | undefined
-  let checkForeignCommit = () => {}
   try {
     database.exec('PRAGMA query_only = ON')
     database.exec(`PRAGMA busy_timeout = ${READER_BUSY_TIMEOUT_MS}`)
@@ -574,14 +548,14 @@ export async function openSqliteReaderLifecycle(
         await new Promise((resolve) => setTimeout(resolve, 250))
       }
     }
-    checkForeignCommit = foreignCommitCheck(database, foreign.notify)
-    // `writer` only for its lease-open hook: seeing another connection's commit. The connection
-    // takes no write lock; a write transaction on it fails at its first statement.
+    // `writer`: a writer connection's busy handling (no wait inside a call, the bounded retry
+    // above it), as the connection had when it also saw the writers' commits. It takes no write
+    // lock; a write transaction on it fails at its first statement.
     executor = createBunStoreExecutor({
       database,
       startOpen: true,
       ...options.sinks,
-      writer: { checkForeignCommit },
+      writer: {},
     })
   } catch (error) {
     if (executor === undefined) database.close()
@@ -596,8 +570,6 @@ export async function openSqliteReaderLifecycle(
     executor: store,
     connection: database,
     applied: [],
-    onForeignCommit: foreign.subscribe,
-    checkForeignCommit: () => checkForeignCommit(),
     keepsPlannerStatistics: false,
     legacyIdentityStorage: false,
     async attachChangeCapture() {},
@@ -613,9 +585,9 @@ export async function openSqliteReaderLifecycle(
     latestDatabaseSnapshot: () => undefined,
     discoverDatabaseSnapshots: () => false,
     async closeSnapshots() {},
-    updateSigningKey: async () =>
+    updateSigningKey: async (opts) =>
       await store.exclusive(async () =>
-        readOrCreateUpdateSigningKey(database, { allowCreate: false }),
+        readOrCreateUpdateSigningKey(database, { allowCreate: false, secrets: opts.secrets }),
       ),
   }
 }

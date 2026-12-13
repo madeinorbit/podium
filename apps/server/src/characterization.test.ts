@@ -20,13 +20,14 @@ import { userCommandPrincipal } from './command-principal'
 import { SELF_HOSTED_WORKSPACE_ID } from './self-hosted-workspace'
 import { loggedRows } from './test-support/logged-rows'
 import { StoreModelLedger as Ledger } from './test-support/model-ledger'
+import { requestPartsOf } from './test-support/request-parts'
 
 /** The fixture's caller. `addComment` requires a principal (POD-1315) — these
  *  tests exercise the operator seam, so they say so rather than defaulting. */
 const AS_OPERATOR = userCommandPrincipal(SELF_HOSTED_WORKSPACE_ID, firstAdminMemberId(), 'admin')
 
 import type { Capability } from './issue-authz'
-import { SessionRegistry } from './relay'
+import { SessionRegistry } from './live/relay'
 import { appRouter } from './router'
 import { OPERATOR, permissiveFixturePrincipal } from './test-support/capabilities'
 import { attachTestClient } from './test-support/client-transport'
@@ -74,7 +75,7 @@ describe('characterization: session roundtrip across daemon reconnect (contract 
     const reg = await SessionRegistry.create(undefined, undefined, { instanceId: 'default' })
     const daemon1: ControlMessage[] = []
     await attachHostDaemon(reg, (m) => daemon1.push(m))
-    const { sessionId } = await reg.modules.sessions.createSession({
+    const { sessionId } = await reg.live.sessions.createSession({
       agentKind: 'claude-code',
       cwd: '/proj',
     })
@@ -111,18 +112,18 @@ describe('characterization: session roundtrip across daemon reconnect (contract 
     // reconnecting from the machine's link (ADR 12 D1).
     reg.gateway.detachDaemon(reg.sessionStore.hostMachine!.id)
     expect(
-      (await reg.modules.sessions.listSessions(undefined, 'rpc')).find(
+      (await reg.live.sessions.listSessions(undefined, 'rpc')).find(
         (s) => s.sessionId === sessionId,
       )?.status,
     ).toBe('live')
-    expect(reg.modules.machines.hasDaemon(reg.sessionStore.hostMachine!.id)).toBe(false)
+    expect(reg.live.machines.linkedHere(reg.sessionStore.hostMachine!.id)).toBe(false)
 
     // A new daemon connection reattaches; bind promotes the session back to live.
     const daemon2: ControlMessage[] = []
     await attachHostDaemon(reg, (m) => daemon2.push(m))
     await reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, bind(sessionId))
     expect(
-      (await reg.modules.sessions.listSessions(undefined, 'rpc')).find(
+      (await reg.live.sessions.listSessions(undefined, 'rpc')).find(
         (s) => s.sessionId === sessionId,
       )?.status,
     ).toBe('live')
@@ -210,7 +211,7 @@ interface LifecycleObservation {
 
 /** Everything observable after the lifecycle ran on one registry. */
 async function observe(reg: SessionRegistry, issueId: string): Promise<LifecycleObservation> {
-  await reg.modules.sessions.flushBroadcasts()
+  await reg.live.sessions.flushBroadcasts()
   const store = reg.sessionStore
   return {
     wire: normalize(await reg.issues.reports.get(issueId)),
@@ -263,9 +264,9 @@ describe('characterization: issue lifecycle equivalence across entry points (con
   }
   const operatorCaller = (reg: SessionRegistry) =>
     appRouter.createCaller({
-      registry: reg,
+      ...requestPartsOf(reg),
       repos: {} as never,
-      
+
       capability: OPERATOR,
       principal: permissiveFixturePrincipal(SELF_HOSTED_WORKSPACE_ID, OPERATOR, {
         parentSessionOf: () => undefined,
@@ -598,7 +599,7 @@ describe('characterization: same-version DB reopen is a no-op (contract 5)', () 
     const store1 = await openTestStore(file)
     const reg1 = await SessionRegistry.create(store1, undefined, { instanceId: 'default' })
     await attachHostDaemon(reg1, () => {}, { repos: ['/repo'] })
-    const { sessionId } = await reg1.modules.sessions.createSession({
+    const { sessionId } = await reg1.live.sessions.createSession({
       agentKind: 'claude-code',
       cwd: '/proj',
     })
@@ -615,11 +616,11 @@ describe('characterization: same-version DB reopen is a no-op (contract 5)', () 
       AS_OPERATOR,
     )
     await reg1.issues.crud.close(reg1.issues.reports.store.serverWriter, issue.id, 'done')
-    await reg1.modules.mutations.once(asMutationId('mut-char-1'), 'issues.close', () => ({
+    await reg1.services.mutations.once(asMutationId('mut-char-1'), 'issues.close', () => ({
       ok: true,
     }))
     await store1.sync.enqueueMessage({ id: 'qm-char-1', sessionId, text: 'queued', queuedAt: 1000 })
-    await reg1.modules.sessions.flushBroadcasts() // oplog `changes` rows
+    await reg1.live.sessions.flushBroadcasts() // oplog `changes` rows
 
     // Capture the observable truth, then shut down cleanly.
     const before = {
@@ -693,9 +694,9 @@ describe('characterization: authz error codes + mailClaim/middleware parity (con
     await reg.sessionStore.repos.addRepo('/r', reg.sessionStore.hostMachine!.id)
     try {
       const op = appRouter.createCaller({
-        registry: reg,
+        ...requestPartsOf(reg),
         repos: {} as never,
-        
+
         capability: OPERATOR,
         principal: permissiveFixturePrincipal(SELF_HOSTED_WORKSPACE_ID, OPERATOR, {
           parentSessionOf: () => undefined,
@@ -703,9 +704,9 @@ describe('characterization: authz error codes + mailClaim/middleware parity (con
       })
       const caller = (capability: Capability, overrideScope = false) =>
         appRouter.createCaller({
-          registry: reg,
+          ...requestPartsOf(reg),
           repos: {} as never,
-          
+
           capability,
           principal: permissiveFixturePrincipal(SELF_HOSTED_WORKSPACE_ID, capability, {
             parentSessionOf: () => undefined,

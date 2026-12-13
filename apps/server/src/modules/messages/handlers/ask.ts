@@ -78,13 +78,14 @@ export async function askAnswer(
     ...(sleep ? { sleep } : {}),
   })
   const target = await deps.sessionById(input.sessionId)
+  const connected = target?.machineId ? await deps.connectedMachines?.() : undefined
   const snapshot = target
     ? {
         sessionId: target.sessionId,
         // As shown: `reconnecting` while the server has no daemon link to its machine.
         status: shownSessionStatus(
           target.status,
-          target.machineId ? deps.machineOnline?.(target.machineId) : undefined,
+          target.machineId ? connected?.has(target.machineId) : undefined,
         ),
         ...(target.agentState?.phase ? { phase: target.agentState.phase } : {}),
         ...(target.issueId ? { issueId: target.issueId } : {}),

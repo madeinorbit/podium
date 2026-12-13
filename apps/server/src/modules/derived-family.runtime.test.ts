@@ -43,7 +43,6 @@ import {
 import { INTERACTION_QUERIES } from './interactions/queries'
 import { INTERACTION_COMMANDS_TRPC } from './interactions/registry'
 import { LOGS_COMMANDS_TRPC } from './logs/registry'
-import { MODEL_COMMANDS_TRPC } from './models/registry'
 import { PERF_COMMANDS_TRPC } from './perf/commands'
 import { VAULT_COMMANDS_TRPC } from './vault/registry'
 
@@ -62,7 +61,6 @@ const FAMILIES = [
   // path §4 promises is a tRPC call and nothing else.
   { router: 'interactions', table: INTERACTION_COMMANDS_TRPC },
   { router: 'perf', table: PERF_COMMANDS_TRPC },
-  { router: 'models', table: MODEL_COMMANDS_TRPC },
   { router: 'files', table: FILE_COMMANDS_TRPC },
   { router: 'hosts', table: HOST_COMMANDS_TRPC },
   { router: 'cloud', table: CLOUD_COMMANDS_TRPC },

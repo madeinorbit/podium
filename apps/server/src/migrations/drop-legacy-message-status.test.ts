@@ -20,7 +20,7 @@ import { getTableConfig } from 'drizzle-orm/sqlite-core'
 import { describe, expect, it, vi } from 'vitest'
 import { SELF_HOSTED_WORKSPACE_ID } from '../self-hosted-workspace'
 import { createBunStoreExecutor } from '../store/executor'
-import { legacyWorkspaceQueries } from '../store/executor/sync-drizzle'
+import { workspaceQueries } from '../store/executor/sync-drizzle'
 import { MessagesRepository } from '../store/messages'
 import { runDrizzleMigrations } from '.'
 import { DRIZZLE_MIGRATIONS } from './drizzle-manifest.generated'
@@ -276,7 +276,7 @@ describe('the drop-legacy-message-status migration', () => {
     if (!raw) throw new Error('expected a bun:sqlite handle')
     const queries = createBunStoreExecutor({ database: upgraded }).queries
     if (!queries) throw new Error('the synchronous query capability is absent on this handle')
-    const repo = new MessagesRepository(legacyWorkspaceQueries(queries, SELF_HOSTED_WORKSPACE_ID))
+    const repo = new MessagesRepository(workspaceQueries(queries, SELF_HOSTED_WORKSPACE_ID))
 
     const prepare = vi.spyOn(raw, 'prepare')
     const session = asSessionId('sess_to')

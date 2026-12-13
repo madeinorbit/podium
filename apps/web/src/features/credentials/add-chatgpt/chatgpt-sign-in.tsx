@@ -22,7 +22,8 @@ export const CHATGPT_USAGE_URL = 'https://chatgpt.com/settings/usage'
 const POLL_MS = 2_000
 
 export type ChatgptStatus =
-  | { state: 'waiting' }
+  /** `notice`: the machine stopped listening, or is not connected; the person pastes instead. */
+  | { state: 'waiting'; notice?: string }
   | {
       state: 'signed-in'
       credentialId: string
@@ -55,7 +56,13 @@ export interface ListeningMachine {
 
 type Phase =
   | { kind: 'choose' }
-  | { kind: 'waiting'; attemptId: string; authorizeUrl: string; via: 'machine' | 'paste' }
+  | {
+      kind: 'waiting'
+      attemptId: string
+      authorizeUrl: string
+      via: 'machine' | 'paste'
+      notice?: string
+    }
   | { kind: 'done'; status: Exclude<ChatgptStatus, { state: 'waiting' }> }
 
 const PASTE = 'paste'
@@ -102,8 +109,12 @@ export function ChatgptSignIn({
 
   // While a machine listens, ask the server where the attempt stands. The
   // latest calls are read through a ref, so one attempt is one poll.
-  const latest = useRef({ query: commands.chatgptSignInStatus, finish })
-  latest.current = { query: commands.chatgptSignInStatus, finish }
+  const noted = (notice: string | undefined) =>
+    setPhase((prior) =>
+      prior.kind === 'waiting' && prior.notice !== notice ? { ...prior, notice } : prior,
+    )
+  const latest = useRef({ query: commands.chatgptSignInStatus, finish, noted })
+  latest.current = { query: commands.chatgptSignInStatus, finish, noted }
   const waitingId = phase.kind === 'waiting' ? phase.attemptId : undefined
   useEffect(() => {
     if (!waitingId) return
@@ -112,7 +123,9 @@ export function ChatgptSignIn({
       void latest.current.query
         .query({ attemptId: waitingId })
         .then((status) => {
-          if (!stopped && status.state !== 'waiting') latest.current.finish(status)
+          if (stopped) return
+          if (status.state === 'waiting') latest.current.noted(status.notice)
+          else latest.current.finish(status)
         })
         .catch(() => {})
     }, pollMs)
@@ -226,7 +239,12 @@ export function ChatgptSignIn({
     const machineName = machines.find((m) => m.id === where)?.name
     return (
       <div className="settings-measure flex flex-col gap-4">
-        {phase.via === 'machine' && (
+        {phase.via === 'machine' && phase.notice && (
+          <p className="settings-prose" role="status">
+            {phase.notice}
+          </p>
+        )}
+        {phase.via === 'machine' && !phase.notice && (
           <p className="settings-prose" role="status">
             Waiting for you to finish signing in to ChatGPT in your browser. Podium on{' '}
             {machineName ?? 'your machine'} receives the answer when the browser returns.
@@ -293,7 +311,7 @@ export function ChatgptSignIn({
     <form className="settings-measure flex flex-col gap-4" onSubmit={(e) => void start(e)}>
       <p className="settings-prose">
         Sign in with your ChatGPT account so Podium can use your ChatGPT plan. Podium keeps the
-        sign-in on this server and renews it; nothing is stored in your browser.
+        sign-in for this workspace and renews it. Nothing is stored in your browser.
       </p>
       {!credentialId && (
         <label className="settings-label flex flex-col gap-1" htmlFor={`${id}-label`}>

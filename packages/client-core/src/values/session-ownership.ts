@@ -21,7 +21,6 @@
 import {
   buildWorktreeRootIndex,
   type IssueId,
-  isHeadlessSession,
   isMachinePathWithinRoot,
   worktreeForCwdIndexed,
 } from '@podium/model'
@@ -152,7 +151,7 @@ export function indexSessionOwnership(
   const sessionsByIssue = new Map<string, SessionView[]>()
   const sessionById = new Map<string, SessionView>()
   for (const session of sessions) {
-    if (session.archived || isHeadlessSession(session)) continue
+    if (session.archived) continue
     sessionById.set(session.sessionId, session)
     const worktreePath = worktreeForCwdIndexed(session.cwd, roots)
     if (worktreePath) appendSession(sessionsByWorktree, worktreePath, session)
@@ -186,7 +185,6 @@ export function sessionsForWorktree(
   return sessions.filter(
     (s) =>
       !s.archived &&
-      !isHeadlessSession(s) &&
       (roots ? worktreeForCwdIndexed(s.cwd, roots) === worktreePath : s.cwd === worktreePath),
   )
 }
@@ -199,9 +197,7 @@ export function sessionsForIssueWorktree(
   worktreePath: string | null,
 ): SessionView[] {
   if (!worktreePath) return []
-  return sessions.filter(
-    (s) => !isHeadlessSession(s) && isMachinePathWithinRoot(worktreePath, s.cwd),
-  )
+  return sessions.filter((s) => isMachinePathWithinRoot(worktreePath, s.cwd))
 }
 
 /** The shape an issue must have to answer membership questions — deliberately
@@ -265,11 +261,11 @@ export function sessionOwnershipStats(): { lookups: number } {
 /** Shared membership predicate after longest-root resolution. Content fields
  * deliberately do not participate. Shell policy belongs to the caller. */
 export function sessionBelongsToIssue(
-  session: Pick<SessionView, 'archived' | 'headless' | 'issueId'>,
+  session: Pick<SessionView, 'archived' | 'issueId'>,
   issue: IssueMembershipRef,
   resolvedWorktree: string | null,
 ): boolean {
-  if (session.archived || isHeadlessSession(session)) return false
+  if (session.archived) return false
   if (session.issueId !== undefined) return session.issueId === issue.id
   return !!issue.worktreePath && resolvedWorktree === issue.worktreePath
 }
@@ -278,7 +274,7 @@ export function sessionBelongsToIssue(
  *  sessions with `issueId === issue.id` are first-class members; sessions with NO
  *  issueId fall back to cwd containment in the issue's worktree (legacy). A session
  *  attached to a DIFFERENT issue never shows here even if its cwd is contained.
- *  Archived + headless sessions are always excluded; shells are excluded by default
+ *  Archived sessions are always excluded; shells are excluded by default
  *  (sidebar policy) — the workspace tab strip opts them back in. */
 export function sessionsForIssueNav(
   issue: IssueMembershipRef,
@@ -303,7 +299,7 @@ export function sessionsForIssueNav(
       if (taken.has(id)) continue
       taken.add(id)
       const s = byId.get(id)
-      if (!s || s.archived || isHeadlessSession(s)) continue
+      if (!s || s.archived) continue
       if (!opts.includeShells && s.agentKind === 'shell') continue
       out.push(s)
     }
@@ -336,12 +332,12 @@ export function archivedSessionsForIssue(
   const memberIds = issue.memberSessionIds
   if (memberIds !== undefined) {
     const ids = new Set(memberIds)
-    return sessions.filter((s) => s.archived && !isHeadlessSession(s) && ids.has(s.sessionId))
+    return sessions.filter((s) => s.archived && ids.has(s.sessionId))
   }
   const wt = issue.worktreePath
   const roots = buildWorktreeRootIndex(wt ? [...allWorktreePaths, wt] : allWorktreePaths)
   return sessions.filter((s) => {
-    if (!s.archived || isHeadlessSession(s)) return false
+    if (!s.archived) return false
     if (s.issueId !== undefined) return s.issueId === issue.id
     if (!wt) return false
     return worktreeForCwdIndexed(s.cwd, roots) === wt
@@ -359,8 +355,6 @@ export function archivedSessionsForWorktreePath(
   return sessions.filter(
     (s) =>
       s.archived &&
-      !isHeadlessSession(s) &&
       (roots ? worktreeForCwdIndexed(s.cwd, roots) === worktreePath : s.cwd === worktreePath),
   )
 }
-

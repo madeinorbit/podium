@@ -38,8 +38,15 @@
  */
 
 import { randomUUID } from 'node:crypto'
+import { isDeepStrictEqual } from 'node:util'
 import { createLogger, describeError } from '@podium/logger'
-import type { AgentRuntimeState, SessionId, SessionMeta } from '@podium/model'
+import {
+  AgentRuntimeState,
+  type MachineId,
+  type SessionId,
+  type SessionMeta,
+  type UserId,
+} from '@podium/model'
 import type {
   InteractionAnswer,
   InteractionAnswerability,
@@ -58,10 +65,11 @@ import type { TurnEvent } from '@podium/protocol/daemon'
 import { TRPCError } from '@trpc/server'
 import { afterCommit } from '../../store/executor/executor'
 import type { InteractionRow, InteractionsRepository } from '../../store/interactions'
-import type { InboxPrincipalReference } from '../sessions/inbox'
 import type { AnswerDeliveryResult } from '../interactions/answer-delivery'
+import type { InboxPrincipalReference } from '../sessions/inbox'
+import type { OrderAnswerInput } from './answer-command'
 import { defaultAnswerFor, resolveAnswerText } from './answers'
-import { driverInteractionId, sessionScopedInteractionId } from './identity'
+import { sessionScopedInteractionId } from './identity'
 import { materializeFailure } from './materialize'
 import {
   hasReliableIdentity,
@@ -149,20 +157,30 @@ const REFUSAL_RETIRES_ASK: ReadonlySet<AnswerRefusalReason> = new Set([
   'expired',
 ])
 
-export interface InteractionServiceDeps {
-  readonly store: InteractionsRepository
-  now(): string
-  /** Serialize an ask/reopen with session end, even when another process ended it. */
-  sessionWrite?<T>(sessionId: SessionId, write: (ended: boolean) => Promise<T>): Promise<T>
-  /**
-   * Optional post-commit observer. The durable feed is captured by the
-   * repository in the source transaction; observers see committed changes only.
-   */
-  publish?(row: InteractionRow): Promise<void>
+/**
+ * THE SESSION'S ROW AS THE DECIDING WRITE TRANSACTION READS IT (POD-8108). Every write
+ * transaction of a workspace takes the workspace's write lock first, so this is every earlier
+ * commit of the session, whichever server process made it.
+ */
+export interface StoredSession {
+  /** The session is gone or exited: nothing it asks is answerable any more. */
+  readonly ended: boolean
+  /** The agent state stored on the row (`sessions.agent_state_json`); `undefined` when none. */
+  readonly agentState: AgentRuntimeState | undefined
+}
+
+/**
+ * THE MACHINE PROCESS'S DELIVERY OF AN ANSWER (POD-8167): the resident session's terminal and its
+ * bound driver. Not a dependency of the service: the machine process passes it to
+ * {@link InteractionService.answer} and {@link InteractionService.onStateChanged}, the two calls
+ * it makes, and no other process holds one. An answer the driver does not apply is refused
+ * without it, before its row is claimed.
+ */
+export interface InteractionDelivery {
   /**
    * THE EXISTING DELIVERY GATE, injected rather than imported so a test can
    * drive the aggregate without a session. This is `deliverAnswerToSession`
-   * bound to its own deps at the composition root — wrap, don't rewrite.
+   * bound to the machine process's resident sessions — wrap, don't rewrite.
    */
   deliver(input: {
     sessionId: SessionId
@@ -170,6 +188,64 @@ export interface InteractionServiceDeps {
     principal: InboxPrincipalReference
     textFallback?: boolean
   }): Promise<AnswerDeliveryResult>
+  /**
+   * IS THIS SESSION'S INPUT THE DRIVER'S TO WRITE (POD-3986)?
+   *
+   * Bound to the session's runtime ownership. A driver-owned question cannot
+   * fall back to the server script when the headed text-delivery rollout is off.
+   *
+   * It exists because the ask's answerability alone cannot decide it. A
+   * terminal ask is raised `keystroke-emulated` — honestly, because the answer
+   * IS keystrokes — and the driver is the thing that types them. Without this
+   * port the aggregate had only the ask's answerability to go on and reached
+   * around the driver to write the PTY itself.
+   *
+   */
+  contractRouted?(sessionId: SessionId): boolean | Promise<boolean>
+  /**
+   * THE MENU THE ASK ITSELF READ — see {@link deliverToNativeMenu}.
+   *
+   * {@link deliver} answers a question by re-deriving its options from the
+   * transcript, which a screen-classified dialog has never been in. Bound at
+   * the composition root to the same keystroke path the transcript route ends
+   * in, differing only in where the options come from.
+   */
+  deliverNativeMenu?(input: {
+    sessionId: SessionId
+    questions: readonly QuestionPrompt[]
+    selections: readonly QuestionSelection[]
+    principal: InboxPrincipalReference
+  }): { ok: boolean; reason?: string } | Promise<{ ok: boolean; reason?: string }>
+}
+
+/**
+ * Runs inside the insert transaction of {@link InteractionService.ask}, before the insert, with
+ * the session's stored row: `false` refuses the ask (nothing is written), `true` lets it in. It
+ * may write in that transaction (a superseded row).
+ */
+export type AskGuard = (stored: StoredSession) => Promise<boolean>
+
+export interface InteractionServiceDeps {
+  readonly store: InteractionsRepository
+  now(): string
+  /**
+   * One write transaction of the session's workspace that first reads the session's row
+   * ({@link StoredSession}): an ask, a reopen and a state handler's close decide in it, so the
+   * order of two handlers is the database's, never a process's (POD-8108).
+   */
+  sessionWrite<T>(sessionId: SessionId, write: (stored: StoredSession) => Promise<T>): Promise<T>
+  /**
+   * The turn the session's runtime event stream is in: its stored checkpoint's `turn_epoch`
+   * (`runtime_event_checkpoints`), saved with each event before the event is projected here.
+   * `undefined` when the session has no checkpoint. Read inside the insert transaction of an ask
+   * a failed turn opens: a later turn that started has closed that ask already.
+   */
+  turnEpochOf(sessionId: SessionId): Promise<number | undefined>
+  /**
+   * Optional post-commit observer. The durable feed is captured by the
+   * repository in the source transaction; observers see committed changes only.
+   */
+  publish?(row: InteractionRow): Promise<void>
   /**
    * Does this session have a causal runtime-event stream? See
    * {@link InteractionService.causalStreamOwnsFailures} — provenance, so the
@@ -205,62 +281,57 @@ export interface InteractionServiceDeps {
   /** The principal an auto-answer acts as. */
   policyPrincipal(): InboxPrincipalReference
   /**
-   * STRUCTURED DELIVERY — the seam W2 left for a protocol driver, filled by W5
-   * (POD-2023).
+   * THE DRIVER'S ANSWERS, AS MACHINE COMMANDS (POD-8064): an answer the session's driver applies
+   * (a `structured` ask, or a menu the driver presses, {@link InteractionService.answeredByDriver})
+   * is the machine command `session.answer`, created in the transaction that claims the row
+   * (`answer-command.ts`). Rows only: any process serves it, an api process included.
    *
-   * Bound at the composition root to the runtime gateway's `runtimeAnswer`,
-   * which reaches the session's driver and replies over the harness's own
-   * protocol: for opencode, `POST /permission/{id}/reply` with once/always/
-   * reject, or `POST /question/{id}/reply` with the selected labels.
-   *
-   * OPTIONAL, and the optionality is honest rather than defensive: a build with
-   * no daemon RPC wired cannot deliver a structured answer, and
-   * {@link unsupportedAnswerReason} refuses in that case exactly as it did
-   * before this existed. What must never happen is accepting the answer and
-   * doing nothing, which is why the refusal is keyed on this being ABSENT rather
-   * than on a hardcoded "not yet".
+   * OPTIONAL, and the optionality is honest rather than defensive: a build with no machine
+   * commands cannot deliver a driver's answer, and {@link unsupportedAnswerReason} refuses a
+   * structured ask in that case. What must never happen is accepting the answer and doing
+   * nothing, which is why the refusal is keyed on this being ABSENT.
    */
-  deliverStructured?(input: {
-    sessionId: SessionId
-    interactionId: string
-    principal: InboxPrincipalReference
-    answer: InteractionAnswer
-  }): Promise<InteractionAnswerOutcome>
-  /**
-   * IS THIS SESSION'S INPUT THE DRIVER'S TO WRITE (POD-3986)?
-   *
-   * Bound to the session's runtime ownership. A driver-owned question cannot
-   * fall back to the server script when the headed text-delivery rollout is off.
-   *
-   * It exists because {@link deliverStructured} alone cannot decide it. A
-   * terminal ask is raised `keystroke-emulated` — honestly, because the answer
-   * IS keystrokes — and the driver is the thing that types them. Without this
-   * port the aggregate had only the ask's answerability to go on and reached
-   * around the driver to write the PTY itself.
-   *
-   * OPTIONAL, and absent means NO: a build that has not wired it behaves
-   * exactly as it did before, on the server keystroke routes.
-   */
-  contractRouted?(sessionId: SessionId): boolean | Promise<boolean>
-  /**
-   * THE MENU THE ASK ITSELF READ — see {@link deliverToNativeMenu}.
-   *
-   * {@link deliver} answers a question by re-deriving its options from the
-   * transcript, which a screen-classified dialog has never been in. Bound at
-   * the composition root to the same keystroke path the transcript route ends
-   * in, differing only in where the options come from.
-   *
-   * OPTIONAL for the same reason {@link deliverStructured} is: a build that has
-   * not wired it falls through to the transcript route and refuses exactly as
-   * it did before, rather than accepting an answer it cannot type.
-   */
-  deliverNativeMenu?(input: {
-    sessionId: SessionId
-    questions: readonly QuestionPrompt[]
-    selections: readonly QuestionSelection[]
-    principal: InboxPrincipalReference
-  }): { ok: boolean; reason?: string } | Promise<{ ok: boolean; reason?: string }>
+  driverAnswers?: {
+    /**
+     * The machine that holds the session, from its row; `undefined` when the session is not
+     * running or starting (or has no owner): the answer can reach no driver.
+     */
+    machineOf(sessionId: SessionId): Promise<MachineId | undefined>
+    /** Create the claim's command and the request's own writes, in the claim's transaction. */
+    order(input: Omit<OrderAnswerInput, 'now'>): Promise<void>
+  }
+  /** The claim and its command commit together (the store's transaction). */
+  transact?<T>(work: () => Promise<T>): Promise<T>
 }
+
+/**
+ * IS `next` STILL THE SESSION'S STORED AGENT STATE (POD-8108)? Read inside a state handler's write
+ * transaction: the same `phase`, the same `since` and an equal `need`. Counters (the working time
+ * total, subagents) do not make another state. An ended session, or one with no stored state,
+ * has none of its states current. Both sides go through the state's schema, so a value the store
+ * parsed and one the report carried compare by what they say.
+ */
+export function stillCurrent(stored: StoredSession, next: AgentRuntimeState): boolean {
+  if (stored.ended || stored.agentState === undefined) return false
+  const was = canonicalState(stored.agentState)
+  const now = canonicalState(next)
+  return (
+    was.phase === now.phase &&
+    was.since === now.since &&
+    isDeepStrictEqual(was.need ?? null, now.need ?? null)
+  )
+}
+
+/** The state as its schema reads it; as JSON carries it when it does not parse. */
+function canonicalState(state: AgentRuntimeState): AgentRuntimeState {
+  const json = JSON.parse(JSON.stringify(state)) as AgentRuntimeState
+  const parsed = AgentRuntimeState.safeParse(json)
+  return parsed.success ? parsed.data : json
+}
+
+/** An answer only the resident session can type, asked of a process that holds none. */
+const NO_DELIVERY_HERE =
+  'this answer is typed into the session, and this server process does not hold it'
 
 /** Everything a caller needs to answer, without knowing the payload union. */
 export interface AnswerInput {
@@ -296,25 +367,6 @@ export class InteractionService {
   private announce(row: InteractionRow): void {
     if (this.deps.publish) afterCommit(() => this.deps.publish?.(row), 'interaction-publish')
   }
-
-  /**
-   * POLICY ANSWERS WHOSE DELIVERY IS STILL IN FLIGHT (POD-2414 review, P1/5).
-   *
-   * The default table CLAIMS a row before delivering, so while delivery is in
-   * flight the row is `answered` — and every closer here guards on
-   * `status = 'asked'`, which means a turn boundary or a state change that
-   * arrives in that window cannot supersede it. Without this set, the reopen
-   * that rescues an undeliverable default would fire afterwards and put a
-   * blocked card back on a session that had demonstrably moved on.
-   *
-   * So a closer that passes while a policy delivery is in flight DROPS the id,
-   * and the reopen only fires for ids still present. In memory rather than in
-   * the row, because it is the lifetime of one delivery: a restart loses it,
-   * and the loss fails toward NOT resurrecting — the honest direction, since
-   * the row is at worst recorded answered-but-unverified, which is visible in
-   * the audit read rather than invented on a running session.
-   */
-  private readonly policyDeliveryInFlight = new Map<string, InteractionRow>()
 
   /**
    * WHO OWNS FAILURES FOR THIS SESSION — PROVENANCE, NOT ARRIVAL ORDER
@@ -356,44 +408,9 @@ export class InteractionService {
     return (await this.deps.causalFailuresOwned?.(sessionId)) ?? false
   }
 
-  /** Every in-flight policy delivery on a session is overtaken at once — the
-   *  closers below can only SEE `asked` rows, and an in-flight one is already
-   *  `answered`, so dropping it has to be keyed on the session rather than
-   *  found in the open list. */
-  private overtakePolicyDeliveries(
-    sessionId: SessionId,
-    only?: (row: InteractionRow) => boolean,
-  ): void {
-    for (const [id, pending] of this.policyDeliveryInFlight) {
-      if (pending.sessionId !== sessionId) continue
-      // THE SAME PREDICATE THE CLOSER USES (POD-2414 re-verdict, P1/4).
-      //
-      // This used to drop every in-flight marker on the session before the
-      // caller's filter was applied, so a closer that deliberately owns only
-      // hook/screen-classifier rows could overtake a PROTOCOL row it would never
-      // have closed. The delivery then came back unverified, found its marker
-      // gone, and declined to reopen — leaving a prompt that is still holding
-      // startup recorded as answered and hidden from every surface.
-      //
-      // A marker may only be dropped by a closer that would have closed the row
-      // it belongs to, which is why the row is kept here rather than the id.
-      if (only && !only(pending)) continue
-      this.policyDeliveryInFlight.delete(id)
-    }
-  }
-
-  private async sessionWrite<T>(
-    sessionId: SessionId,
-    write: (ended: boolean) => Promise<T>,
-  ): Promise<T> {
-    return this.deps.sessionWrite === undefined
-      ? await write(false)
-      : await this.deps.sessionWrite(sessionId, write)
-  }
-
   private async reopen(row: InteractionRow, answeredBy: InteractionAnsweredBy): Promise<boolean> {
-    return await this.sessionWrite(row.sessionId, async (ended) =>
-      ended ? false : await this.deps.store.reopen(row.id, answeredBy),
+    return await this.deps.sessionWrite(row.sessionId, async (stored) =>
+      stored.ended ? false : await this.deps.store.reopen(row.id, answeredBy),
     )
   }
 
@@ -409,6 +426,11 @@ export class InteractionService {
     return (await this.deps.store.listOpen(sessionId)).map(toWire)
   }
 
+  /** Every open ask of the sessions this person owns (POD-8700): a member's enumeration. */
+  async listOpenOwnedBy(ownerUserId: UserId): Promise<PendingInteractionWire[]> {
+    return (await this.deps.store.listOpenOwnedBy(ownerUserId)).map(toWire)
+  }
+
   async get(id: string): Promise<PendingInteractionWire | null> {
     const row = await this.deps.store.get(id)
     return row ? toWire(row) : null
@@ -420,16 +442,6 @@ export class InteractionService {
 
   // -- synthesis ------------------------------------------------------------
 
-  /**
-   * A session's agent state moved. Open an ask if the new state is one, and
-   * close the open ones if it is not.
-   *
-   * BOTH HALVES MATTER. Opening without closing would leave a permission ask
-   * open forever after the operator answered it in the terminal — the aggregate
-   * would then be lying about which sessions are blocked, which is worse than
-   * not having it. Leaving `needs_user` (or `idle`-in-plan-mode) is the
-   * observable proof the ask is gone, whoever resolved it.
-   */
   /**
    * THE INGRESS — record an ask, whoever observed it.
    *
@@ -449,7 +461,12 @@ export class InteractionService {
    * is unreliable (see {@link hasReliableIdentity}).
    *
    * Returns the row now open for this ask — the fresh one, or the duplicate it
-   * collapsed into.
+   * collapsed into — or `null` when `guard` refused it.
+   *
+   * `guard` (POD-8108) is the internal callers' check, run inside the insert's transaction with
+   * the session's stored row ({@link AskGuard}): a state handler asks only while the stored state
+   * is still the state it was called for. A driver passes none. What follows the insert (the
+   * announcement, a default answer) runs after its commit, as without one.
    */
   async ask(input: {
     interaction: InteractionAskSpec & {
@@ -461,7 +478,10 @@ export class InteractionService {
       expiresAt?: string
       fingerprint?: string
     }
-  }): Promise<{ row: PendingInteractionWire; inserted: boolean }> {
+    guard?: AskGuard
+    /** The machine process's delivery, for a default answer the policy types (POD-8167). */
+    delivery?: InteractionDelivery
+  }): Promise<{ row: PendingInteractionWire; inserted: boolean } | null> {
     const a = input.interaction
     const spec = { kind: a.kind, payload: a.payload } as InteractionAskSpec
     const fingerprint =
@@ -474,7 +494,8 @@ export class InteractionService {
         // discriminator, and falling back to the ask instant covers a mint.
         hasReliableIdentity(a.source) ? (a.id ?? this.deps.now()) : undefined,
       )
-    const { row, inserted } = await this.sessionWrite(a.sessionId, async (ended) => {
+    const recorded = await this.deps.sessionWrite(a.sessionId, async (stored) => {
+      if (input.guard && !(await input.guard(stored))) return null
       const saved = await this.deps.store.insert({
         id: a.id === undefined ? `ixn_${randomUUID()}` : await this.rowIdFor(a.sessionId, a.id),
         sessionId: a.sessionId,
@@ -486,60 +507,21 @@ export class InteractionService {
         askedAt: a.askedAt ?? this.deps.now(),
         ...(a.expiresAt ? { expiresAt: a.expiresAt } : {}),
       })
-      if (!ended) return saved
+      if (!stored.ended) return saved
       await this.deps.store.closeSession(a.sessionId, 'expired', this.deps.now())
       return { ...saved, row: (await this.deps.store.get(saved.row.id)) ?? saved.row }
     })
+    if (recorded === null) return null
+    const { row, inserted } = recorded
     // A collapsed duplicate must not re-announce — see the header.
     if (inserted && row.status === 'asked') {
       this.announce(row)
-      await this.applyDefaultAnswer(row, spec)
+      await this.applyDefaultAnswer(row, spec, input.delivery)
     }
     const settled = (await this.deps.store.get(row.id)) ?? row
     return { row: toWire(settled), inserted }
   }
 
-  /**
-   * ONE STATE AT A TIME PER SESSION (POD-2414 re-verdict, P1/5).
-   *
-   * Synthesis is not synchronous — a `needs_user`/`question` state awaits the
-   * transcript before it can name the options — and the bus that drives this
-   * discards the promise, so two states of the SAME session used to run
-   * concurrently. The damaging interleaving is short: state A (question) is
-   * awaiting its read; state B (working) arrives, finds no row to close because
-   * A has not inserted one yet, and does nothing; A then resumes and inserts a
-   * question for a menu that is gone. The result is a card claiming a session is
-   * blocked while it is demonstrably running — the aggregate's own version of
-   * the lie it exists to prevent.
-   *
-   * Serializing per session restores the order the events actually happened in:
-   * A inserts, then B closes it. The alternative — fencing the post-read insert
-   * against a generation — drops the stale ask but leaves the same two handlers
-   * racing for every other effect, so this takes the whole handler.
-   *
-   * Keyed per session, so a slow transcript read on one session cannot delay
-   * another's, and the chain is dropped once it drains.
-   */
-  private readonly sessionChain = new Map<SessionId, Promise<void>>()
-
-  /**
-   * Queue `work` behind everything already running for this session.
-   *
-   * EVERY session-scoped handler goes through here, not just `onStateChanged`
-   * (POD-2414 third pass). Chaining one handler only fixed that handler's race
-   * with itself, and the same interleaving exists between handlers: a session
-   * EXITS while a slow transcript read is still in flight, `onSessionExited`
-   * closes an open list that is still empty, and the read then inserts an ask
-   * for a process that no longer exists. A card for a dead session is the same
-   * lie as a card for a running one.
-   *
-   * A REJECTED PREDECESSOR MUST NOT CANCEL THE WORK QUEUED BEHIND IT, so the
-   * prior link's failure is swallowed here rather than propagated down the
-   * chain; each handler still owns its own errors.
-   *
-   * Keyed per session, so a slow read on one session cannot delay another's,
-   * and the chain is dropped once it drains.
-   */
   /**
    * THIS SESSION'S ROW FOR A DRIVER'S ASK ID (POD-7763) — see `./identity`.
    *
@@ -566,44 +548,49 @@ export class InteractionService {
     throw new TRPCError({ code: 'CONFLICT', message: 'interaction identity collision' })
   }
 
-  private async chain(sessionId: SessionId, work: () => Promise<void> | void): Promise<void> {
-    const prior = this.sessionChain.get(sessionId) ?? Promise.resolve()
-    const next = prior.catch(() => undefined).then(() => work())
-    this.sessionChain.set(sessionId, next)
-    void next.finally(() => {
-      // Only the tail clears itself; an earlier link finishing must not drop a
-      // chain that still has work queued behind it.
-      if (this.sessionChain.get(sessionId) === next) this.sessionChain.delete(sessionId)
-    })
-    await next
-  }
-
-  async onStateChanged(input: {
-    sessionId: SessionId
-    prev: AgentRuntimeState | undefined
-    next: AgentRuntimeState
-  }): Promise<void> {
-    return await this.chain(input.sessionId, async () => await this.applyStateChanged(input))
-  }
-
-  private async applyStateChanged(input: {
-    sessionId: SessionId
-    prev: AgentRuntimeState | undefined
-    next: AgentRuntimeState
-  }): Promise<void> {
+  /**
+   * A session's agent state moved: open an ask if the new state is one, close the open ones if it
+   * is not. Called once per stored live state, after its commit (`agentStateReactions`).
+   *
+   * THE ORDER OF TWO HANDLERS IS THE DATABASE'S (POD-8108). A handler reads slowly first (the
+   * driver family, the routing, a question's options from the transcript, the login provider)
+   * and writes nothing; then ONE write transaction reads the session's stored agent state and
+   * acts only while it is still the state this handler was called for ({@link stillCurrent}).
+   * A newer stored state makes this handler stale: it writes nothing, and the newer state's own
+   * handler makes the rows right. So a slow "asks" cannot insert behind a "works again" that
+   * already ran (a card on a running session), and a slow "works again" cannot close the row of
+   * a newer "asks" (a blocked session with no card), in one process or across two during a
+   * machine link's move. No fingerprint is recomputed in the transaction: a question's
+   * fingerprint hashes the transcript's options, which only the slow read has.
+   *
+   * BOTH HALVES MATTER. Opening without closing would leave a permission ask
+   * open forever after the operator answered it in the terminal — the aggregate
+   * would then be lying about which sessions are blocked, which is worse than
+   * not having it. Leaving `needs_user` (or `idle`-in-plan-mode) is the
+   * observable proof the ask is gone, whoever resolved it.
+   */
+  async onStateChanged(
+    input: {
+      sessionId: SessionId
+      prev: AgentRuntimeState | undefined
+      next: AgentRuntimeState
+    },
+    /** The machine process's delivery: whether the session's driver owns its asks. */
+    delivery?: InteractionDelivery,
+  ): Promise<void> {
     try {
       // The protocol driver already owns server-family asks; don't synthesize
       // a terminal classifier shadow. Unknown families keep legacy behavior.
       if ((await this.deps.driverFamilyForSession?.(input.sessionId)) === 'server') {
-        await this.closeOpen(
+        await this.closeForState(
           input.sessionId,
-          'superseded',
+          input.next,
           'server-family interactions are owned by the protocol driver',
           (row) => STATE_DERIVED_SOURCES.has(row.source),
         )
         return
       }
-      const driverOwned = await this.deps.contractRouted?.(input.sessionId)
+      const driverOwned = await delivery?.contractRouted?.(input.sessionId)
       if (driverOwned && input.next.phase === 'needs_user') return
       const questionOptions =
         input.next.phase === 'needs_user' && input.next.need?.kind === 'question'
@@ -627,38 +614,28 @@ export class InteractionService {
       ) {
         return
       }
+      // Scoped to what this path synthesized — see {@link STATE_DERIVED_SOURCES}. A driver's
+      // own ask is not this path's to close or supersede.
+      const owns = (row: InteractionRow): boolean =>
+        STATE_DERIVED_SOURCES.has(row.source) &&
+        !(driverOwned && (row.kind === 'question' || row.kind === 'permission'))
       if (!ask) {
         // SUPERSEDED, not expired: the overwhelmingly common cause is a person
         // answering at the terminal, which is a resolution. A list that
         // reported those as expirations would read as a pile of failures.
-        //
-        // Scoped to what this path synthesized — see {@link STATE_DERIVED_SOURCES}.
-        await this.closeOpen(
+        await this.closeForState(
           input.sessionId,
-          'superseded',
+          input.next,
           'the session left the asking state',
-          (row) =>
-            STATE_DERIVED_SOURCES.has(row.source) &&
-            !(driverOwned && (row.kind === 'question' || row.kind === 'permission')),
+          owns,
         )
         return
-      }
-      // A state that re-reports the SAME ask leaves the open row alone; a state
-      // that reports a DIFFERENT one closes the stale row first, because two
-      // open asks on one terminal session would both claim the same menu. Same
-      // scoping: a driver's own ask is not this path's to supersede.
-      for (const open of await this.deps.store.listOpen(input.sessionId)) {
-        if (
-          !STATE_DERIVED_SOURCES.has(open.source) ||
-          (driverOwned && (open.kind === 'question' || open.kind === 'permission'))
-        )
-          continue
-        if (open.fingerprint !== ask.fingerprint) await this.supersede(open.id)
       }
       // ONE INTERNAL CALLER of the public ingress: the bus path has no more
       // authority than a driver does, and routing it through `ask()` is what
       // keeps the two from growing separate insert/publish/auto-answer logic.
       await this.ask({
+        delivery,
         interaction: {
           ...ask.spec,
           sessionId: input.sessionId,
@@ -666,12 +643,57 @@ export class InteractionService {
           answerable: ask.answerable,
           fingerprint: ask.fingerprint,
         },
+        guard: async (stored) => {
+          if (!stillCurrent(stored, input.next)) {
+            log.debug('a newer agent state was stored; this ask is not opened', {
+              sessionId: input.sessionId,
+              phase: input.next.phase,
+            })
+            return false
+          }
+          // A state that re-reports the SAME ask leaves the open row alone; a state
+          // that reports a DIFFERENT one closes the stale row first, because two
+          // open asks on one terminal session would both claim the same menu.
+          for (const open of await this.deps.store.listOpen(input.sessionId)) {
+            if (owns(open) && open.fingerprint !== ask.fingerprint) await this.supersede(open.id)
+          }
+          return true
+        },
       })
     } catch (err) {
       // NEVER THROWS INTO THE BUS. This is an observer; a fault here must not
       // break the state-change fan-out that the badge and the inbox ride on.
       log.warn('interaction synthesis failed', { err, sessionId: input.sessionId })
     }
+  }
+
+  /**
+   * A state handler's close (POD-8108): in one write transaction, only while `next` is still the
+   * session's stored state ({@link stillCurrent}).
+   *
+   * A SESSION WITH NOTHING THIS CLOSER OWNS OPENS NO TRANSACTION: most state changes ask nothing
+   * and have nothing open, and this keeps them at the one read they cost before. Skipping is
+   * safe because the rows it owns (`hook`, `screen-classifier`) are inserted by a state handler
+   * only while its own state is the stored one. If this state is current, such an insert after
+   * the read is this state's own (none: it asks nothing); if it is stale, it closes nothing.
+   */
+  private async closeForState(
+    sessionId: SessionId,
+    next: AgentRuntimeState,
+    why: string,
+    only: (row: InteractionRow) => boolean,
+  ): Promise<void> {
+    if (!(await this.deps.store.openOrUnsettled(sessionId)).some(only)) return
+    await this.deps.sessionWrite(sessionId, async (stored) => {
+      if (!stillCurrent(stored, next)) {
+        log.debug('a newer agent state was stored; its handler closes the asks', {
+          sessionId,
+          phase: next.phase,
+        })
+        return
+      }
+      await this.closeOpen(sessionId, 'superseded', why, only)
+    })
   }
 
   /**
@@ -690,6 +712,12 @@ export class InteractionService {
    * so the stale row closes. Without that, the first billing failure of a
    * session's life would pin a row open for the rest of it.
    *
+   * THE OPENING HALF ASKS ONLY WHILE NO LATER TURN IS STORED (POD-8108): its insert transaction
+   * reads the session's runtime event checkpoint ({@link InteractionServiceDeps.turnEpochOf}),
+   * which the gate saves with every event before projecting it. A later turn's start, already
+   * projected or not, has moved it past the failed turn, and that start closes such an ask, so
+   * a slow failure handler never opens one behind it.
+   *
    * DEDUPE IS BY FINGERPRINT AND DELIBERATELY HAS NO OCCURRENCE DISCRIMINATOR.
    * A session hitting the same wall on three consecutive turns is one blocked
    * session, not three asks; the partial unique index collapses them while the
@@ -701,33 +729,32 @@ export class InteractionService {
    * between commit and projection re-delivers the event. Insert-on-conflict and
    * a close that no-ops on an already-closed row are what make that harmless.
    */
-  async onTurnEvent(input: {
-    sessionId: SessionId
-    ev: TurnEvent
-    at: string
-    /** The harness a `login` ask should name as the provider, when the caller
-     *  knows it. */
-    provider?: string
-  }): Promise<void> {
-    return await this.chain(input.sessionId, async () => await this.applyTurnEvent(input))
-  }
-
-  private async applyTurnEvent(input: {
-    sessionId: SessionId
-    ev: TurnEvent
-    at: string
-    provider?: string
-  }): Promise<void> {
+  async onTurnEvent(
+    input: {
+      sessionId: SessionId
+      ev: TurnEvent
+      at: string
+      /** The harness a `login` ask should name as the provider, when the caller
+       *  knows it. */
+      provider?: string
+    },
+    /** The machine process's delivery, for a default answer to the ask a failure opens. */
+    delivery?: InteractionDelivery,
+  ): Promise<void> {
     try {
       if (input.ev.ev !== 'failed') {
-        await this.closeOpen(
-          input.sessionId,
-          'superseded',
-          'a turn boundary passed, so the session is no longer blocked on it',
-          (row) => TURN_BOUNDARY_RESOLVES.has(row.kind),
+        await this.transact(
+          async () =>
+            await this.closeOpen(
+              input.sessionId,
+              'superseded',
+              'a turn boundary passed, so the session is no longer blocked on it',
+              (row) => TURN_BOUNDARY_RESOLVES.has(row.kind),
+            ),
         )
         return
       }
+      const failedTurn = input.ev.turnEpoch
       const provider =
         (await this.deps.loginProviderForSession?.(input.sessionId)) ?? input.provider
       const spec = materializeFailure({
@@ -739,6 +766,7 @@ export class InteractionService {
       })
       if (!spec) return
       await this.ask({
+        delivery,
         interaction: {
           ...spec,
           sessionId: input.sessionId,
@@ -754,6 +782,16 @@ export class InteractionService {
           answerable: 'keystroke-emulated',
           askedAt: input.at,
           fingerprint: interactionFingerprint(input.sessionId, spec),
+        },
+        guard: async () => {
+          const turn = await this.deps.turnEpochOf(input.sessionId)
+          if (turn === undefined || turn <= failedTurn) return true
+          log.debug('a later turn was stored; the failed turn opens no ask', {
+            sessionId: input.sessionId,
+            failedTurn,
+            turn,
+          })
+          return false
         },
       })
     } catch (err) {
@@ -775,41 +813,65 @@ export class InteractionService {
    *
    * Safe to repeat: `close` guards on `status = 'asked'`, so a row this
    * aggregate already answered is untouched, which is exactly the common case —
-   * an answer delivered through `deliverStructured` comes straight back as an
-   * `answered` event from the driver that applied it.
+   * an answer the driver applied (`session.answer`) comes straight back as an
+   * `answered` event from the driver that applied it. Such a row whose delivery
+   * is not proven yet is marked overtaken: the driver settled the ask, so a
+   * failed delivery must not reopen it (POD-8064).
+   *
+   * Each arm writes in one transaction (POD-8108): the replacement menu's close and its insert
+   * in the ask's, the resolution's close of its named row in its own.
    */
-  async onInteractionResolved(input: {
-    sessionId: SessionId
-    ev: InteractionEvent
-  }): Promise<void> {
-    if (input.ev.ev === 'asked') {
-      const interaction = input.ev.interaction
-      if (interaction.sessionId !== input.sessionId)
-        throw new TRPCError({ code: 'BAD_REQUEST', message: 'interaction session mismatch' })
-      return await this.chain(input.sessionId, async () => {
-        // ANOTHER SESSION'S ID IS NOT A CONFLICT (POD-7763): this session's ask
-        // takes its session-scoped id, a distinct interaction. Refusing it
-        // stalled the board projection on 2026-11-30.
-        const own = await this.ownRow(input.sessionId, interaction.id)
-        if (!own) {
-          log.warn('interaction id owned by other sessions; ask not recorded', {
-            sessionId: input.sessionId,
-            interactionId: interaction.id,
-          })
-          return
-        }
-        const existing = own.row
-        if (existing) {
-          if (
-            existing.status === 'asked' &&
-            JSON.stringify(existing.payload) !== JSON.stringify(interaction.payload)
-          ) {
-            if (!(await this.deps.store.enrich(existing.id, interaction.payload))) return
-            const row = await this.deps.store.get(existing.id)
-            if (row) this.announce(row)
-          }
-          return
-        }
+  async onInteractionResolved(
+    input: {
+      sessionId: SessionId
+      ev: InteractionEvent
+    },
+    /** The machine process's delivery, for a default answer to the ask it opens. */
+    delivery?: InteractionDelivery,
+  ): Promise<void> {
+    if (input.ev.ev !== 'asked') {
+      await this.transact(async () => await this.applyInteractionResolved(input))
+      return
+    }
+    const interaction = input.ev.interaction
+    if (interaction.sessionId !== input.sessionId)
+      throw new TRPCError({ code: 'BAD_REQUEST', message: 'interaction session mismatch' })
+    // ANOTHER SESSION'S ID IS NOT A CONFLICT (POD-7763): this session's ask
+    // takes its session-scoped id, a distinct interaction. Refusing it
+    // stalled the board projection on 2026-11-30.
+    const own = await this.ownRow(input.sessionId, interaction.id)
+    if (!own) {
+      log.warn('interaction id owned by other sessions; ask not recorded', {
+        sessionId: input.sessionId,
+        interactionId: interaction.id,
+      })
+      return
+    }
+    const existing = own.row
+    if (existing) {
+      if (
+        existing.status === 'asked' &&
+        JSON.stringify(existing.payload) !== JSON.stringify(interaction.payload)
+      ) {
+        if (!(await this.deps.store.enrich(existing.id, interaction.payload))) return
+        const row = await this.deps.store.get(existing.id)
+        if (row) this.announce(row)
+      }
+      return
+    }
+    await this.ask({
+      delivery,
+      interaction: {
+        ...interaction,
+        id: own.id,
+        // Driver identity is authoritative even when its evidence is classified.
+        // Equal-looking replacement menus must not inherit the old answer authority.
+        fingerprint: `runtime:${own.id}`,
+      },
+      guard: async () => {
+        // The same ask delivered twice at once: the first insert stands, and the second must
+        // not close it as a replacement menu.
+        if (await this.deps.store.get(own.id)) return false
         if (interaction.answerable === 'keystroke-emulated') {
           await this.closeOpen(
             input.sessionId,
@@ -818,25 +880,9 @@ export class InteractionService {
             (row) => row.kind === 'question' || row.kind === 'permission',
           )
         }
-        await this.ask({
-          interaction: {
-            ...interaction,
-            id: own.id,
-            // Driver identity is authoritative even when its evidence is classified.
-            // Equal-looking replacement menus must not inherit the old answer authority.
-            fingerprint: `runtime:${own.id}`,
-          },
-        })
-      })
-    }
-    // EAGER, DELIBERATELY AHEAD OF THE CHAIN. The driver settled it, so an
-    // in-flight policy answer for the same row has been overtaken and must not
-    // reopen behind it — and a reopen races the chain rather than joining it,
-    // so deferring this behind a slow transcript read would let exactly the
-    // resurrection {@link overtakePolicyDeliveries} exists to stop through.
-    this.policyDeliveryInFlight.delete(input.ev.id)
-    this.policyDeliveryInFlight.delete(sessionScopedInteractionId(input.sessionId, input.ev.id))
-    return await this.chain(input.sessionId, async () => await this.applyInteractionResolved(input))
+        return true
+      },
+    })
   }
 
   private async applyInteractionResolved(input: {
@@ -848,6 +894,10 @@ export class InteractionService {
     // A resolution for a row this server never saw is not an error: the ask may
     // predate the aggregate's knowledge of the session, or belong to a replica.
     if (!row) return
+    if (row.status === 'answered') {
+      await this.deps.store.overtake(row.id, this.deps.now())
+      return
+    }
     if (
       !(await this.deps.store.close(
         row.id,
@@ -860,36 +910,29 @@ export class InteractionService {
     if (settled) this.announce(settled)
   }
 
-  /** A session ended: every ask it left behind stops being answerable. EXPIRED
-   *  rather than superseded — the menu went away with the process, and nobody
-   *  answered it. */
-  async onSessionExited(sessionId: SessionId): Promise<void> {
-    return await this.chain(sessionId, async () => {
-      await this.closeOpen(sessionId, 'expired', 'the session ended')
-    })
-  }
-
+  /**
+   * Close the session's open asks the closer owns, in the caller's transaction. An ANSWERED row
+   * of the same set whose delivery is not proven yet (`ordered`, `unverified`) cannot be closed,
+   * and the session is past it all the same: it is marked overtaken
+   * (`InteractionsRepository.overtake`), so a delivery that fails afterwards does not reopen it
+   * on a session that moved on (POD-8064). A session's exit is the reaction
+   * `interactions.close-for-ended-session` (`reactions.ts`), not this.
+   */
   private async closeOpen(
     sessionId: SessionId,
     status: 'expired' | 'superseded',
     why: string,
-    only?: (row: InteractionRow) => boolean,
+    only: (row: InteractionRow) => boolean,
   ): Promise<void> {
-    this.overtakePolicyDeliveries(sessionId, only)
-    if (!only) {
-      for (const id of await this.deps.store.closeSession(sessionId, status, this.deps.now())) {
-        const row = await this.deps.store.get(id)
-        if (row) this.announce(row)
-        log.debug('interaction closed', { id, status, why })
-      }
-      return
-    }
-    // The filtered form closes row by row rather than in one statement. The
-    // set is at most a handful — an open ask means a session is blocked — and a
-    // predicate the caller owns cannot be pushed into SQL without this module
-    // deciding for every future caller which columns a filter may name.
-    for (const row of await this.deps.store.listOpen(sessionId)) {
+    // Row by row rather than in one statement. The set is at most a handful — an open ask means
+    // a session is blocked — and a predicate the caller owns cannot be pushed into SQL without
+    // this module deciding for every future caller which columns a filter may name.
+    for (const row of await this.deps.store.openOrUnsettled(sessionId)) {
       if (!only(row)) continue
+      if (row.status === 'answered') {
+        await this.deps.store.overtake(row.id, this.deps.now())
+        continue
+      }
       if (!(await this.deps.store.close(row.id, status, this.deps.now()))) continue
       const settled = await this.deps.store.get(row.id)
       if (settled) this.announce(settled)
@@ -955,16 +998,25 @@ export class InteractionService {
    * default did". A failed auto-answer leaves the row open — escalating to a
    * human is the correct outcome of a policy that could not act.
    */
-  private async applyDefaultAnswer(row: InteractionRow, spec: InteractionAskSpec): Promise<void> {
+  private async applyDefaultAnswer(
+    row: InteractionRow,
+    spec: InteractionAskSpec,
+    delivery: InteractionDelivery | undefined,
+  ): Promise<void> {
     const answer = defaultAnswerFor(spec)
     if (!answer) return
-    this.policyDeliveryInFlight.set(row.id, row)
-    const outcome = await this.answer({
-      id: row.id,
-      answer,
-      answeredBy: 'policy',
-      principal: this.deps.policyPrincipal(),
-    })
+    const outcome = await this.answer(
+      {
+        id: row.id,
+        answer,
+        answeredBy: 'policy',
+        principal: this.deps.policyPrincipal(),
+      },
+      delivery,
+    )
+    // ORDERED: the driver applies it, and the end of its `session.answer` command decides the
+    // rest, a default that could not be applied included (`answer-command.ts`).
+    if (outcome.ok) return
     // ACCEPTED BUT UNDELIVERED IS THE CASE THAT SWALLOWS THE ASK (POD-2414).
     //
     // `answer()` claims the row BEFORE delivering, so a delivery that fails
@@ -976,34 +1028,22 @@ export class InteractionService {
     // is policy, then triage, then a human — so a policy that could not act
     // hands it back.
     //
-    // THE ROW'S OWN STATE DECIDES THAT, NOT THE OUTCOME BOOLEAN, and reading
-    // the boolean instead was a real hole. Before the delivery-failure report
-    // was corrected, an undeliverable default came back `ok: true` and fell
-    // through to the escalation below. Once it started reporting `ok: false` —
-    // correctly — an early return on `!outcome.ok` caught it and returned,
-    // leaving exactly the answered-and-hidden row this block exists to rescue.
-    // The two failures are told apart by what happened to the ROW: a refusal
-    // that never claimed it (or that reopened it) leaves it open, which IS the
+    // THE ROW'S OWN STATE DECIDES THAT, NOT THE OUTCOME. A refusal that never
+    // claimed the row (or that reopened it) leaves it open, which IS the
     // escalation and needs nothing; a claimed row with an unproven delivery is
     // the one to hand back.
+    if (outcome.reason === 'partial-delivery') return
     const settled = await this.deps.store.get(row.id)
-    if (!outcome.ok && outcome.reason === 'partial-delivery') {
-      this.policyDeliveryInFlight.delete(row.id)
-      return
-    }
     if (settled?.status !== 'answered' || settled.deliveredVia !== 'unverified') {
-      // Every terminal path drops the marker, including the successful one —
-      // it is the lifetime of ONE delivery, and a marker left behind for a
-      // delivered answer is a leak that outlives the ask it described.
-      this.policyDeliveryInFlight.delete(row.id)
-      if (!outcome.ok) log.debug('default answer declined', { id: row.id, reason: outcome.reason })
+      log.debug('default answer declined', { id: row.id, reason: outcome.reason })
       return
     }
-    // OVERTAKEN WHILE DELIVERING — see {@link policyDeliveryInFlight}. A turn
-    // boundary, a state change or the driver's own resolution passed while this
-    // answer was in flight, so the session is not blocked on it any more and
-    // reopening would invent a card on a running session.
-    if (!this.policyDeliveryInFlight.delete(row.id)) return
+    // OVERTAKEN WHILE DELIVERING: a turn boundary, a state change or the
+    // driver's own resolution passed while this answer was out, and marked the
+    // row (`expiredAt`, see {@link closeOpen}). The session is not blocked on it
+    // any more, so reopening would invent a card on a running session. The
+    // reopen below guards on the same mark, in its own statement.
+    if (settled.expiredAt !== null) return
     // A FRESH DUPLICATE IS ALREADY THE ESCALATION. Between the claim and here a
     // re-observation can have opened another row for the same fingerprint, and
     // the partial unique index would refuse a second open one — correctly, since
@@ -1034,43 +1074,57 @@ export class InteractionService {
    * silently reopened. The spec's own send vocabulary draws the same line for
    * the same reason.
    */
-  async answerChoices(input: {
-    sessionId: SessionId
-    interactionId?: string
-    choices?: import('../sessions/inbox').AnswerChoice[]
-    skip?: boolean
-    principal: InboxPrincipalReference
-  }): Promise<InteractionAnswerOutcome> {
+  async answerChoices(
+    input: {
+      sessionId: SessionId
+      interactionId?: string
+      choices?: import('../sessions/inbox').AnswerChoice[]
+      skip?: boolean
+      principal: InboxPrincipalReference
+    },
+    /** The machine process's delivery (see {@link answer}). */
+    delivery?: InteractionDelivery,
+  ): Promise<InteractionAnswerOutcome> {
     if (!input.interactionId) return { ok: false, reason: 'unknown-interaction' }
     const row = (await this.ownRow(input.sessionId, input.interactionId))?.row
     if (row?.kind !== 'question') {
       return { ok: false, reason: 'unknown-interaction' }
     }
-    return await this.answer({
-      id: row.id,
-      answer: {
-        kind: 'question',
-        ...(input.skip ? { skip: true as const } : {}),
-        selections: (input.choices ?? []).map((choice) =>
-          'freeText' in choice
-            ? {
-                optionIndices: choice.otherIndex === undefined ? [] : [choice.otherIndex],
-                text: choice.freeText,
-              }
-            : { optionIndices: choice.optionIndices },
-        ),
+    return await this.answer(
+      {
+        id: row.id,
+        answer: {
+          kind: 'question',
+          ...(input.skip ? { skip: true as const } : {}),
+          selections: (input.choices ?? []).map((choice) =>
+            'freeText' in choice
+              ? {
+                  optionIndices: choice.otherIndex === undefined ? [] : [choice.otherIndex],
+                  text: choice.freeText,
+                }
+              : { optionIndices: choice.optionIndices },
+          ),
+        },
+        principal: input.principal,
+        answeredBy:
+          input.principal.kind === 'user'
+            ? 'human'
+            : input.principal.kind === 'agent'
+              ? 'agent'
+              : 'policy',
       },
-      principal: input.principal,
-      answeredBy:
-        input.principal.kind === 'user'
-          ? 'human'
-          : input.principal.kind === 'agent'
-            ? 'agent'
-            : 'policy',
-    })
+      delivery,
+    )
   }
 
-  async answer(input: AnswerInput): Promise<InteractionAnswerOutcome & { detail?: string }> {
+  async answer(
+    input: AnswerInput,
+    /**
+     * The machine process's delivery (POD-8167): an answer the driver does not apply is typed
+     * through it. Without it such an answer is refused before its row is claimed.
+     */
+    delivery?: InteractionDelivery,
+  ): Promise<InteractionAnswerOutcome & { detail?: string }> {
     const row = await this.deps.store.get(input.id)
     if (!row) return { ok: false, reason: 'unknown-interaction' }
     if (row.status === 'answered') return { ok: false, reason: 'already-answered' }
@@ -1092,7 +1146,7 @@ export class InteractionService {
     // that a blocked session appears in it. The ask stays open and the refusal
     // is typed.
     const unsupported = unsupportedAnswerReason(row, {
-      structuredDelivery: this.deps.deliverStructured !== undefined,
+      structuredDelivery: this.deps.driverAnswers !== undefined,
     })
     if (unsupported) return { ok: false, reason: 'not-yet-supported', detail: unsupported }
 
@@ -1114,6 +1168,15 @@ export class InteractionService {
       answer = resolved.answer
     }
 
+    // THE DRIVER APPLIES IT: the claim and its `session.answer` command commit together, and the
+    // caller hears "ordered", not "delivered" (POD-8064).
+    if (await this.answeredByDriver(row, answer, delivery))
+      return await this.orderDriverAnswer(row, answer, input)
+    // Typed by the resident session only: a process that holds none refuses before the claim.
+    if (delivery === undefined) {
+      return { ok: false, reason: 'not-yet-supported', detail: NO_DELIVERY_HERE }
+    }
+
     const claimed = await this.deps.store.answer({
       id: row.id,
       answer,
@@ -1127,19 +1190,20 @@ export class InteractionService {
     // Lost the race with a concurrent answer — the other one is the answer.
     if (!claimed) return { ok: false, reason: 'already-answered' }
 
-    const delivery = await this.deliver(row, answer, input.principal)
+    const delivered = await this.deliver(row, answer, input.principal, delivery)
     /**
-     * THE DRIVER REFUSED, AND THE REASON DECIDES (POD-2414 re-verdict, P0/1).
+     * A TYPED REFUSAL, AND THE REASON DECIDES (POD-2414 re-verdict, P0/1).
      *
-     * Only the structured path reaches here with a reason: it replies over the
-     * driver's own protocol, so a refusal is the driver SAYING what happened.
-     * The KEYSTROKE path never does — the digits may or may not have landed on
-     * the menu, nothing types an explanation back, and reopening on a guess
-     * could produce a second set of keystrokes at a menu that already moved.
-     * `unverified` is the honest record there, and it stays.
+     * The server's own routes reach here with a reason only for a PRE-SEND
+     * refusal: nothing was typed. A THROWN send never does — the digits may or
+     * may not have landed on the menu, and reopening on a guess could produce a
+     * second set of keystrokes at a menu that already moved. `unverified` is the
+     * honest record there, and it stays. The driver's own answers never come
+     * here: they are the `session.answer` command, whose end applies the same
+     * table (`answer-command.ts`, POD-8064).
      */
-    if (!delivery.ok && delivery.refusal) {
-      if (REFUSAL_KEEPS_ASK_OPEN.has(delivery.refusal)) {
+    if (!delivered.ok && delivered.refusal) {
+      if (REFUSAL_KEEPS_ASK_OPEN.has(delivered.refusal)) {
         if (await this.reopen(row, input.answeredBy)) {
           const reopened = await this.deps.store.get(row.id)
           if (reopened) this.announce(reopened)
@@ -1147,15 +1211,15 @@ export class InteractionService {
         // The refusal is reported as itself, not flattened to one word: a
         // surface renders a permanent limitation differently from a lost reply,
         // and a caller retries only one of them.
-        return { ok: false, reason: delivery.refusal, detail: delivery.detail }
+        return { ok: false, reason: delivered.refusal, detail: delivered.detail }
       }
-      if (REFUSAL_RETIRES_ASK.has(delivery.refusal)) {
+      if (REFUSAL_RETIRES_ASK.has(delivered.refusal)) {
         // The request is gone. `expired` is the session ending under the ask;
         // `already-answered` is somebody reaching it first — which is a
         // supersession, not an expiry, and the row says so.
         const closed = await this.deps.store.retireClaimed(
           row.id,
-          delivery.refusal === 'expired' ? 'expired' : 'superseded',
+          delivered.refusal === 'expired' ? 'expired' : 'superseded',
           this.deps.now(),
           input.answeredBy,
         )
@@ -1163,24 +1227,24 @@ export class InteractionService {
           const retired = await this.deps.store.get(row.id)
           if (retired) this.announce(retired)
         }
-        return { ok: false, reason: delivery.refusal, detail: delivery.detail }
+        return { ok: false, reason: delivered.refusal, detail: delivered.detail }
       }
       // `unknown-interaction` keeps the row as claimed — see the table — but it
       // is still a refusal, and reporting `ok: true` for it would tell an
       // operator their answer landed on a request the driver just said it does
       // not have. Record the (unverified) delivery, then say what happened.
-      await this.deps.store.recordDelivery(row.id, delivery.via)
+      await this.deps.store.recordDelivery(row.id, delivered.via)
       const unresolved = await this.deps.store.get(row.id)
       if (unresolved) this.announce(unresolved)
-      return { ok: false, reason: delivery.refusal, detail: delivery.detail }
+      return { ok: false, reason: delivered.refusal, detail: delivered.detail }
     }
     // `recordDelivery`, not a second `answer`: that one guards on
     // `status = 'asked'` — the guard IS the claim above — so it would update
     // nothing here and leave every delivered answer recorded as unverified.
-    await this.deps.store.recordDelivery(row.id, delivery.via)
+    await this.deps.store.recordDelivery(row.id, delivered.via)
     const settled = await this.deps.store.get(row.id)
     if (settled) this.announce(settled)
-    if (delivery.ok) return { ok: true }
+    if (delivered.ok) return { ok: true }
     /**
      * THE UNTYPED FAILURE, REPORTED AS A FAILURE (POD-2414 third pass).
      *
@@ -1195,24 +1259,83 @@ export class InteractionService {
     return {
       ok: false,
       reason: 'delivery-failed',
-      detail: `recorded, but delivery failed: ${delivery.detail}`,
+      detail: `recorded, but delivery failed: ${delivered.detail}`,
     }
   }
 
   /**
-   * Hand the typed answer to the existing delivery machinery.
+   * CLAIM THE ROW AND ORDER ITS ANSWER, IN ONE TRANSACTION (POD-8064).
    *
-   * Everything Podium can actually deliver today is `keystroke-emulated`, so
-   * every arm ends in text that `deliverAnswerToSession` resolves against the
-   * live menu (or, with `textFallback`, sends as an ordinary message). The
-   * `structured` path exists for a server-family driver and is not reachable
-   * from the terminal sources W2 synthesizes from — which is why there is no
-   * pretend implementation of it here.
+   * The claim writes `deliveredVia: 'ordered'`, and the `session.answer` command that applies it
+   * on the session's machine is created with it. A second answer loses the claim and creates
+   * nothing; the command id is the row's, so the same claim never makes two commands. When the
+   * mechanism refuses the command (a full backlog, a revoked machine) the claim rolls back with
+   * it and the question stays open. A session that runs nowhere answers as the old delivery
+   * did: the claim retires as `expired`.
    */
+  private async orderDriverAnswer(
+    row: InteractionRow,
+    answer: InteractionAnswer,
+    input: AnswerInput,
+  ): Promise<InteractionAnswerOutcome & { detail?: string }> {
+    const driver = this.deps.driverAnswers
+    if (!driver) {
+      return {
+        ok: false,
+        reason: 'not-yet-supported',
+        detail: 'the authoritative answer gateway is unavailable',
+      }
+    }
+    const at = this.deps.now()
+    let ordered: 'ordered' | 'expired' | 'already-answered'
+    try {
+      ordered = await this.transact(async () => {
+        const machineId = await driver.machineOf(row.sessionId)
+        const claimed = await this.deps.store.answer({
+          id: row.id,
+          answer,
+          answeredBy: input.answeredBy,
+          deliveredVia: machineId === undefined ? 'unverified' : 'ordered',
+          at,
+        })
+        if (!claimed) return 'already-answered'
+        if (machineId === undefined) {
+          await this.deps.store.retireClaimed(row.id, 'expired', at, input.answeredBy)
+          return 'expired'
+        }
+        await driver.order({
+          row,
+          answer,
+          answeredBy: input.answeredBy,
+          answeredAt: at,
+          principal: input.principal,
+          machineId,
+        })
+        return 'ordered'
+      })
+    } catch (err) {
+      // Nothing was claimed: the transaction rolled back with the refused command.
+      return {
+        ok: false,
+        reason: 'delivery-failed',
+        detail: `the answer could not be sent to its machine: ${describeError(err)}`,
+      }
+    }
+    if (ordered === 'already-answered') return { ok: false, reason: 'already-answered' }
+    const settled = await this.deps.store.get(row.id)
+    if (settled) this.announce(settled)
+    return ordered === 'expired' ? { ok: false, reason: 'expired' } : { ok: true, ordered: true }
+  }
+
+  private async transact<T>(work: () => Promise<T>): Promise<T> {
+    return this.deps.transact === undefined ? await work() : await this.deps.transact(work)
+  }
+
   /**
    * DOES THIS ANSWER BELONG TO THE DRIVER (POD-3986)?
    *
-   * Two ways an ask reaches the driver's own `answer()`:
+   * Two ways an ask reaches the driver's own `answer()`, through the machine
+   * command `session.answer` ({@link orderDriverAnswer}, POD-8064):
    *
    * `structured` — the ask came from a protocol driver holding a request id
    * open, and answering means replying over that protocol. Unchanged.
@@ -1238,7 +1361,11 @@ export class InteractionService {
    * A `permission` answer never reaches this function at all — POD-707 refuses
    * it before the row is claimed, and that is unchanged.
    */
-  private async answeredByDriver(row: InteractionRow, answer: InteractionAnswer): Promise<boolean> {
+  private async answeredByDriver(
+    row: InteractionRow,
+    answer: InteractionAnswer,
+    delivery: Pick<InteractionDelivery, 'contractRouted'> | undefined,
+  ): Promise<boolean> {
     if (row.answerable === 'structured') return true
     if (row.answerable !== 'keystroke-emulated') return false
     if (answer.kind === 'plan-approval' || answer.kind === 'login' || answer.kind === 'recovery') {
@@ -1247,85 +1374,30 @@ export class InteractionService {
     // Persisted provenance, independent of a later binding's delivery mode.
     // These fingerprints are minted only by the admitted runtime ingress.
     if (row.fingerprint === `runtime:${row.id}`) return true
-    if (!this.deps.contractRouted) return false
-    return await this.deps.contractRouted(row.sessionId)
+    if (delivery?.contractRouted === undefined) return false
+    return await delivery.contractRouted(row.sessionId)
   }
 
+  /**
+   * Hand the typed answer to the server's own delivery machinery: an answer the
+   * driver does not apply ({@link answeredByDriver}). Every arm ends in text that
+   * `deliverAnswerToSession` resolves against the live menu (or, with
+   * `textFallback`, sends as an ordinary message), or in the native menu's keys.
+   */
   private async deliver(
     row: InteractionRow,
     answer: InteractionAnswer,
     principal: InboxPrincipalReference,
+    delivery: InteractionDelivery,
   ): Promise<{
     ok: boolean
     via: NonNullable<PendingInteractionWire['deliveredVia']>
     detail?: string
-    /** The driver's own typed reason, when the driver is the one that refused.
-     *  Absent on the keystroke path, where nothing types a reason back and the
-     *  failure is genuinely unknowable. {@link REFUSAL_KEEPS_ASK_OPEN} decides
-     *  what it does to the row. */
+    /** The typed reason of a pre-send refusal. Absent when the send threw,
+     *  where the failure is genuinely unknowable. {@link REFUSAL_KEEPS_ASK_OPEN}
+     *  decides what it does to the row. */
     refusal?: AnswerRefusalReason
   }> {
-    /**
-     * THE DRIVER'S OWN ANSWER GOES FIRST, and it never falls back to the
-     * server's keystrokes — see {@link answeredByDriver} for which asks reach
-     * it.
-     *
-     * A `structured` ask came from a protocol driver and is answered over that
-     * protocol; if the round-trip fails, the honest report is that delivery
-     * failed and the row stays `unverified`. Degrading to typing digits at a
-     * session that has no terminal would be answering a menu that does not
-     * exist.
-     */
-    if (await this.answeredByDriver(row, answer)) {
-      if (!this.deps.deliverStructured)
-        return {
-          ok: false,
-          via: 'unverified',
-          refusal: 'not-yet-supported',
-          detail: 'the authoritative answer gateway is unavailable',
-        }
-      try {
-        const outcome = await this.deps.deliverStructured({
-          sessionId: row.sessionId,
-          // The driver answers by the id it minted (POD-7763).
-          interactionId: driverInteractionId(row),
-          principal,
-          answer,
-        })
-        return outcome.ok
-          ? {
-              ok: true,
-              // WHAT ACTUALLY HAPPENED, not which port carried it. A
-              // `structured` row was answered over the harness's own protocol;
-              // a `keystroke-emulated` one had its menu PRESSED by the driver,
-              // which is what `menu` has always meant on this field. Reporting
-              // `structured` for the second would tell an operator a protocol
-              // reply happened where digits were typed.
-              via: row.answerable === 'structured' ? 'structured' : 'menu',
-            }
-          : {
-              ok: false,
-              via: 'unverified',
-              detail: outcome.detail ?? outcome.reason,
-              // The reason travels UNINTERPRETED. Deciding here what it means
-              // for the row is what produced the inverted boolean this replaces;
-              // the table above is the single place that reads it.
-              refusal: outcome.reason,
-            }
-      } catch (err) {
-        // A THROWN round-trip is NOT proven: the reply may have been applied
-        // and the transport lost on the way back, so this stays resolved rather
-        // than risking a second application.
-        return {
-          ok: false,
-          via: 'unverified',
-          // The CHAIN, not the outermost message: what refused the round-trip is
-          // routinely one `cause` down, and `detail` is the only thing an
-          // operator gets to read about it [POD-3824].
-          detail: describeError(err),
-        }
-      }
-    }
     // The stored payload is opaque by design — see {@link InteractionRow} — and
     // the cast is the same one {@link unsupportedAnswerReason} makes for the
     // one field it reads. An ask with no readable options falls THROUGH to the
@@ -1360,9 +1432,9 @@ export class InteractionService {
       readOptions.length > 0 &&
       readOptions.some((question) => question.options.length > 0) &&
       !hasTranscriptCard(row) &&
-      this.deps.deliverNativeMenu
+      delivery.deliverNativeMenu
     ) {
-      const typed = await this.deps.deliverNativeMenu({
+      const typed = await delivery.deliverNativeMenu({
         sessionId: row.sessionId,
         questions: readOptions,
         selections: answer.selections,
@@ -1393,7 +1465,7 @@ export class InteractionService {
       }
     }
     try {
-      const result = await this.deps.deliver({
+      const result = await delivery.deliver({
         sessionId: row.sessionId,
         answer: text,
         principal,

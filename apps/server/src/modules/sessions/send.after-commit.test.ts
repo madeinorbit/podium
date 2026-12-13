@@ -13,8 +13,8 @@
  *
  *  - a rollback stores nothing and sends nothing to the daemon;
  *  - a commit sends exactly one hand-on, after the commit;
- *  - a delivery lost between the commit and the hand-on is recovered by the
- *    boot reconcile of stored rows.
+ *  - a delivery lost between the commit and the hand-on is recovered by its
+ *    target's saved delivery job (POD-7917).
  */
 
 import { randomUUID } from 'node:crypto'
@@ -24,11 +24,13 @@ import { join } from 'node:path'
 import { asMachineId, asSessionId, type SessionId } from '@podium/model'
 import type { ControlMessage } from '@podium/protocol/daemon'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { SessionRegistry } from '../../relay'
+import { SessionRegistry } from '../../live/relay'
+import { sessionCommandCtx } from '../../live/session-command-ctx'
 import { OPERATOR } from '../../test-support/capabilities'
 import { attachHostDaemon } from '../../test-support/host-daemon'
+import { runRegistryDeliveryJobs } from '../../test-support/message-delivery-jobs'
 import { openTestStore } from '../../test-support/open-test-store'
-import { sessionCommandCtx } from './command-ctx'
+import { deliverCommandsSent, deliveredTurns } from '../../test-support/session-deliver'
 import { dispatchSessionCommand } from './command-plane'
 import { disposeOracles, makeOracle } from './oracle-support'
 
@@ -37,7 +39,7 @@ afterEach(() => disposeOracles())
 type Oracle = Awaited<ReturnType<typeof makeOracle>>
 
 async function liveSession(o: Oracle): Promise<SessionId> {
-  const { sessionId } = await o.reg.modules.sessions.createSession({
+  const { sessionId } = await o.reg.live.sessions.createSession({
     agentKind: 'claude-code',
     cwd: '/w',
   })
@@ -70,8 +72,9 @@ const bind = (sessionId: SessionId) =>
     geometry: { cols: 80, rows: 24 },
   }) as const
 
+/** The queued rows handed to the daemon: one `session.deliver` command each (POD-8062). */
 const handOns = (daemon: ControlMessage[], sessionId: SessionId) =>
-  daemon.filter((m) => m.type === 'runtimeDurableSendRequest' && m.sessionId === sessionId)
+  deliverCommandsSent(daemon, sessionId)
 
 const newMessageId = () => `msg_${randomUUID()}`
 
@@ -84,7 +87,7 @@ const settle = () => new Promise((resolve) => setTimeout(resolve, 50))
  * after it. The attempt itself can: it is what talks to the machine.
  */
 function watchDeliveryAttempts(o: Oracle) {
-  const messages = o.reg.modules.messages as unknown as {
+  const messages = o.reg.services.messages as unknown as {
     attemptDelivery: (...args: unknown[]) => Promise<unknown>
   }
   return vi.spyOn(messages, 'attemptDelivery')
@@ -102,13 +105,7 @@ async function planeSend(
   input: { sessionId: SessionId; text: string; mutationId?: string },
 ): Promise<unknown> {
   return await dispatchSessionCommand(
-    await sessionCommandCtx(
-      o.reg.modules,
-      OPERATOR,
-      false,
-      'trpc',
-      o.reg.modules.sessions.serverWriter,
-    ),
+    await sessionCommandCtx(o.reg, OPERATOR, false, 'trpc', o.reg.live.sessions.serverWriter),
     key,
     input,
   )
@@ -193,7 +190,7 @@ describe('chat send delivers after the commit (POD-6349)', () => {
     await vi.waitFor(() => expect(handOns(o.daemon, sessionId)).toHaveLength(1))
   })
 
-  it('an attempt lost after the commit is retried by the delivery scheduler', async () => {
+  it("an attempt lost after the commit is retried by its target's delivery job", async () => {
     const o = await makeOracle()
     const sessionId = await liveSession(o)
     const lost = watchDeliveryAttempts(o).mockImplementationOnce(
@@ -204,9 +201,13 @@ describe('chat send delivers after the commit (POD-6349)', () => {
     await o.store.transact(async () => {
       await planeSend(o, 'sendText', { sessionId, text: 'retried', mutationId })
     })
+    await vi.waitFor(() => expect(lost).toHaveBeenCalledTimes(1))
+    await settle()
+    expect(handOns(o.daemon, sessionId)).toHaveLength(0)
 
-    // The send's own session write queued a delivery pass for the session,
-    // and that pass finds the row still stored.
+    // The row's insert scheduled its target's delivery job (POD-7917), a saved due time: its
+    // run finds the row still stored.
+    await runRegistryDeliveryJobs(o.reg, 'all')
     await vi.waitFor(() => expect(handOns(o.daemon, sessionId)).toHaveLength(1), { timeout: 5000 })
     expect(lost.mock.calls.length).toBeGreaterThanOrEqual(2)
     await settle()
@@ -219,31 +220,23 @@ describe('chat send delivers after the commit (POD-6349)', () => {
     const regA = await SessionRegistry.create(storeA, undefined, { instanceId: 'default' })
     const daemonA: ControlMessage[] = []
     await attachHostDaemon(regA, (m) => daemonA.push(m))
-    const { sessionId } = await regA.modules.sessions.createSession({
+    const { sessionId } = await regA.live.sessions.createSession({
       agentKind: 'claude-code',
       cwd: '/w',
     })
     await regA.gateway.routeDaemonFrame(storeA.hostMachine!.id, bind(sessionId))
-    // The crash: every piece of in-process work after the commit is lost —
-    // the after-commit attempt and the delivery passes alike.
-    const messagesA = regA.modules.messages as unknown as {
+    // The crash: every piece of in-process work after the commit is lost — the after-commit
+    // attempt; the target's delivery job is a saved row (POD-7917) and outlives the process.
+    const messagesA = regA.services.messages as unknown as {
       attemptDelivery: (...args: unknown[]) => Promise<unknown>
-      queueDeliveryTarget: (...args: unknown[]) => void
     }
     vi.spyOn(messagesA, 'attemptDelivery').mockImplementation(
       async () => await new Promise(() => {}),
     )
-    vi.spyOn(messagesA, 'queueDeliveryTarget').mockImplementation(() => {})
     const mutationId = newMessageId()
     await storeA.transact(async () => {
       await dispatchSessionCommand(
-        await sessionCommandCtx(
-          regA.modules,
-          OPERATOR,
-          false,
-          'trpc',
-          regA.modules.sessions.serverWriter,
-        ),
+        await sessionCommandCtx(regA, OPERATOR, false, 'trpc', regA.live.sessions.serverWriter),
         'sendText',
         {
           sessionId,
@@ -263,14 +256,17 @@ describe('chat send delivers after the commit (POD-6349)', () => {
       const daemonB: ControlMessage[] = []
       await attachHostDaemon(regB, (m) => daemonB.push(m))
       await regB.gateway.routeDaemonFrame(storeB.hostMachine!.id, bind(sessionId))
+      // The background worker runs the saved delivery job.
+      await runRegistryDeliveryJobs(regB, 'all')
 
+      // The text is a command file the daemon reads, not a field of the frame (POD-8062).
       await vi.waitFor(
-        () =>
+        async () =>
           expect(
-            handOns(daemonB, sessionId).filter(
-              (m) => (m as { text?: string }).text === 'survives a crash',
+            (await deliveredTurns(regB, storeB.hostMachine!.id, daemonB, sessionId)).map(
+              (turn) => turn.text,
             ),
-          ).toHaveLength(1),
+          ).toEqual(['survives a crash']),
         { timeout: 5000 },
       )
     } finally {

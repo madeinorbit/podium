@@ -20,29 +20,32 @@ import type { SyncWriteContext } from '../sync-write/registry'
  */
 
 import { createLogger } from '@podium/logger'
-import type { MachineId, UserId } from '@podium/model'
 import {
   asMachineId,
   HOST_REPOS,
   isMachinePathWithinRoot,
   joinMachinePath,
+  type MachineId,
   machinePathsEqual,
   mintDeviceId,
+  type UserId,
 } from '@podium/model'
 import { TRPCError } from '@trpc/server'
+import type { ApiMachines } from '../../api-services'
 import { failureTextLogged, typedRefusal } from '../../client-error-diagnostics'
 import type { CommandPrincipal } from '../../command-principal'
 import { attributionOf, onBehalfOfUser } from '../../command-principal'
-import type { RegistryModules } from '../../relay'
 import type { MachineDiscoveryResult } from '../../repo-discovery'
 import type { PreparedRepoAdd, RepoRegistry } from '../../repo-registry'
 import { normalizeRepoPath, type SessionStore } from '../../store'
 import { afterCommit } from '../../store/executor/executor'
 import type { Context } from '../../trpc'
-import { mods } from '../../trpc'
+import type { ScanReposResult } from '../checkouts/query'
+import { familyState } from '../derived-family'
 import { awaitEffect } from '../effects/await'
-import type { ScanReposResult } from '../machines/rpc'
 import { linkedOperationId, operationIdForEffect } from '../operations/effects'
+import { SELF_HOSTED_ONLY_MESSAGE } from '../operations/instance-effect-kinds'
+import { cloneThroughCommand } from '../repos/clone-route'
 import { normalizedPublicUrl, resolvedTransferPort } from '../server-transfer/service'
 import { machinesForPrincipal } from '../sessions/command-ctx'
 import { refusalAsTrpcError, submitFromRoute } from '../sync-write/route-adapter'
@@ -54,9 +57,6 @@ import {
   MACHINE_SCAN_KIND,
   MACHINE_SCAN_WAIT_MS,
   type MachineScanInput,
-  REPO_CLONE_KIND,
-  REPO_CLONE_WAIT_MS,
-  type RepoCloneResult,
   runMachineEffect,
   sameScan,
 } from './discovery-effects'
@@ -69,11 +69,7 @@ import {
   REPO_CREATE_KIND,
 } from './folder-effects'
 import { SERVER_MOVE_EFFECT_KIND } from './server-move-effect'
-import {
-  MACHINE_UNINSTALL_KIND,
-  MACHINE_UNINSTALL_WAIT_MS,
-  type MachineUninstallResult,
-} from './uninstall-effect'
+import { uninstallThroughCommand } from './uninstall-route'
 import { MACHINE_UPDATE_KIND, MACHINE_UPDATE_WAIT_MS } from './update-effect'
 
 const log = createLogger('server:fleet')
@@ -116,12 +112,13 @@ export type FleetHandler<In, Out> = (args: FleetArgs<In>) => Out | Promise<Out>
 
 /**
  * What a fleet write ON THE SYNC WRITE ENTRY POINT runs with (POD-6417): the
- * principal the transport resolved, the gate's view of it, and the modules.
+ * principal the transport resolved, the gate's view of it, and the rows.
  * Never a request: the same handler serves `sync.submit` and the old routes'
  * adapters, inside the entry point's one unit of work.
  */
 export interface FleetWriteEnv {
-  readonly modules: RegistryModules
+  /** The machines from rows (`ApiServices.machines`, POD-8188): the machine writes and their answer. */
+  readonly machines: ApiMachines
   readonly principal: CommandPrincipal
   readonly authz: FleetAuthzDeps
   readonly repos: RepoRegistry
@@ -142,7 +139,14 @@ export type FleetSyncHandler<In, Out> = (args: FleetSyncArgs<In>) => Out | Promi
 /** The caller's view of the fleet, which every machine write answers with: read
  *  after the write, so it shows the grants the write changed. */
 const machinesFor = async (env: FleetWriteEnv) =>
-  await machinesForPrincipal(env.modules, env.principal)
+  await machinesForPrincipal({ machines: env.machines }, env.principal)
+
+/** The machines a request's caller sees, from the api services' rows in any process (POD-8127). */
+const machinesOfCaller = async (ctx: Context) =>
+  await machinesForPrincipal(
+    { machines: familyState(ctx).services.machines },
+    (await fleetAuthzDeps(ctx)).principal,
+  )
 
 /** A machine or repository write's failure as its caller gets it: a refusal
  *  (an unknown machine, a relative repo path, a taken prefix) with its own code
@@ -165,17 +169,12 @@ export const machineSetAssignmentHandler = async ({
   assignment: import('@podium/model').MachineServiceAssignment
   requestId: string
 }>) => {
-  await env.modules.machines.changeAssignment(
-    asMachineId(input.id),
-    input.assignment,
-    input.requestId,
-  )
+  await env.machines.changeAssignment(asMachineId(input.id), input.assignment, input.requestId)
   return await machinesFor(env)
 }
 
 /** A `machine.update` effect record (POD-6417): the release feed, then the grant. */
 export const machineApplyUpdateHandler = async ({ ctx, input }: FleetArgs<{ id: string }>) => {
-  const modules = mods(ctx)
   const machineId = asMachineId(input.id)
   const row = await runMachineEffect(ctx, {
     command: 'machines.applyUpdate',
@@ -191,7 +190,7 @@ export const machineApplyUpdateHandler = async ({ ctx, input }: FleetArgs<{ id: 
     throw error
   })
   return {
-    machines: await machinesForPrincipal(modules, (await fleetAuthzDeps(ctx)).principal),
+    machines: await machinesOfCaller(ctx),
     outcome: row.result as MachineApplyOutcome,
   }
 }
@@ -211,7 +210,7 @@ export const machineShareHandler = async ({
   if (attribution.onBehalfOf === null) {
     throw new TRPCError({ code: 'FORBIDDEN', message: 'machine sharing requires a human owner' })
   }
-  await env.modules.machines.shareMachine(asMachineId(input.id), input.grantee, input.verb, {
+  await env.machines.shareMachine(asMachineId(input.id), input.grantee, input.verb, {
     actor: attribution.actor,
     onBehalfOf: attribution.onBehalfOf,
     manage: fleetUsePredicate(authz, 'manage'),
@@ -230,16 +229,10 @@ export const machineUnshareHandler = async ({
   if (owner === null) {
     throw new TRPCError({ code: 'FORBIDDEN', message: 'machine sharing requires a human owner' })
   }
-  await env.modules.machines.unshareMachine(
-    asMachineId(input.id),
-    input.grantee,
-    input.verb,
-    owner,
-    {
-      manage: fleetUsePredicate(authz, 'manage'),
-      attribution: settingsAuditAttribution(authz.principal),
-    },
-  )
+  await env.machines.unshareMachine(asMachineId(input.id), input.grantee, input.verb, owner, {
+    manage: fleetUsePredicate(authz, 'manage'),
+    attribution: settingsAuditAttribution(authz.principal),
+  })
   return await machinesFor(env)
 }
 
@@ -266,7 +259,7 @@ export const machineTransferOwnershipHandler = async ({
     })
   }
   try {
-    await env.modules.machines.transferMachineOwnership(
+    await env.machines.transferMachineOwnership(
       asMachineId(input.id),
       input.newOwnerUserId,
       owner,
@@ -293,7 +286,7 @@ export const machineAdoptHandler = async ({
     throw new TRPCError({ code: 'FORBIDDEN', message: 'adoption requires a human recipient' })
   }
   try {
-    await env.modules.machines.adoptMachine(asMachineId(input.id), recipient, actor, {
+    await env.machines.adoptMachine(asMachineId(input.id), recipient, actor, {
       manage: fleetUsePredicate(authz, 'manage'),
       attribution: settingsAuditAttribution(authz.principal),
     })
@@ -315,7 +308,7 @@ export const machineSupersedeHandler = async ({
       message: 'supersession requires a human administrator',
     })
   try {
-    await env.modules.machines.supersedeMachine(input.id, input.replacementId, actor, {
+    await env.machines.supersedeMachine(input.id, input.replacementId, actor, {
       manage: fleetUsePredicate(authz, 'manage'),
       attribution: settingsAuditAttribution(authz.principal),
     })
@@ -326,32 +319,29 @@ export const machineSupersedeHandler = async ({
 }
 
 export const machineRevokeHandler = async ({ env, input }: FleetSyncArgs<{ id: string }>) => {
-  await env.modules.machines.revokeMachine(asMachineId(input.id), {
+  await env.machines.revokeMachine(asMachineId(input.id), {
     attribution: settingsAuditAttribution(env.principal),
   })
   return await machinesFor(env)
 }
 
 /**
- * Uninstall Podium from a machine and remove it (managed installs §12 item 14).
- * An adapter like `machines.applyUpdate`: a `machine.uninstall` effect record
- * asks the daemon, which answers with each home edit's outcome; the route
- * answers that and the machines the caller sees now.
+ * Uninstall Podium from a machine and remove it (managed installs §12 item 14). An adapter over
+ * the `machine.uninstall` command (POD-8116, `uninstall-route.ts`): the record is created as the
+ * caller and waited for in the database; the route answers each home edit's outcome and the
+ * machines the caller sees now. The machine leaves by the background worker's job.
  */
-export const machineUninstallHandler = async ({
+export const uninstallMachineHandler = async ({
   ctx,
   input,
 }: FleetArgs<{ id: string; force?: boolean }>) => {
-  const row = await runMachineEffect(ctx, {
-    command: 'machines.uninstall',
-    kind: MACHINE_UNINSTALL_KIND,
-    machineId: asMachineId(input.id),
-    input: input.force ? { force: true } : {},
-    waitMs: MACHINE_UNINSTALL_WAIT_MS,
+  const answer = await uninstallThroughCommand(ctx, {
+    id: asMachineId(input.id),
+    ...(input.force ? { force: true } : {}),
   })
   return {
-    machines: await machinesForPrincipal(mods(ctx), (await fleetAuthzDeps(ctx)).principal),
-    ...(row.result as MachineUninstallResult),
+    machines: await machinesOfCaller(ctx),
+    ...answer,
   }
 }
 
@@ -374,11 +364,11 @@ export const machineMoveServerHandler = async ({
   port?: number
   confirmation: 'TRANSFER SERVER'
 }>) => {
-  if (!mods(ctx).machines.hostMachine)
-    throw new TRPCError({
-      code: 'PRECONDITION_FAILED',
-      message: 'Server move is unavailable on this server: it has no host machine.',
-    })
+  // From the data composition's store, in any process (POD-8127); a server without a machine of
+  // its own is not the single-process self-hosted server a move runs on (POD-8160).
+  const store = familyState(ctx).store
+  if (store.hostMachine === null)
+    throw new TRPCError({ code: 'PRECONDITION_FAILED', message: SELF_HOSTED_ONLY_MESSAGE })
   // The input's own checks answer as before, before any record exists.
   resolvedTransferPort(input, normalizedPublicUrl(input))
   const id = mintDeviceId('eff_')
@@ -396,10 +386,7 @@ export const machineMoveServerHandler = async ({
     throw refusalAsTrpcError('machines.moveServer', reply.refusal)
   }
   const row = await awaitEffect(
-    {
-      repo: ctx.registry.sessionStore.effects,
-      localRefresh: localRefreshOf(ctx.registry.sessionStore),
-    },
+    { repo: store.effects, localRefresh: localRefreshOf(store) },
     id,
     (r) => linkedOperationId(r) !== undefined,
     SERVER_MOVE_START_WAIT_MS,
@@ -421,7 +408,6 @@ export const machineMoveServerHandler = async ({
 export const machinePairingCodeHandler = async ({
   ctx,
   input,
-  ports,
 }: FleetArgs<
   | {
       copyAgentCredentials?: boolean
@@ -443,30 +429,31 @@ export const machinePairingCodeHandler = async ({
   // payload (ADR 3 D7). A code minted by nobody — a system principal, which has
   // no human — carries `null`, and a machine paired with it is owned by nobody
   // and usable by nobody, which is the fail-closed arm rather than a crash.
-  const pairer = onBehalfOfUser((await fleetAuthzDeps(ctx)).principal)
-  const principal = (await fleetAuthzDeps(ctx)).principal
+  // The machines from rows (POD-8188): every process mints and checks a code.
+  const machines = familyState(ctx).services.machines
+  const { principal } = await fleetAuthzDeps(ctx)
+  const pairer = onBehalfOfUser(principal)
   if (input?.clientRegistration) {
     if (principal.kind !== 'user' || principal.capability.role !== 'admin' || pairer === null)
       throw new TRPCError({
         code: 'FORBIDDEN',
         message: 'client registration requires an authenticated administrator login',
       })
-    const code = await mods(ctx).machines.mintClientRegistrationCode(
+    const code = await machines.mintClientRegistrationCode(
       { ...input.clientRegistration, machineId: asMachineId(input.clientRegistration.machineId) },
       pairer,
     )
     return { code, joinCommand: null }
   }
   if (input?.replaceMachineId) {
-    const row = (await mods(ctx).machines.ownershipRows()).find(
-      (m) => m.id === input.replaceMachineId,
+    const row = await familyState(ctx).store.machines.getMachine(
+      asMachineId(input.replaceMachineId),
     )
     const authorized =
       principal.kind !== 'system' &&
       (principal.capability.role === 'admin' ||
         (pairer !== null &&
-          (await mods(ctx).machines.effectiveOwner(asMachineId(input.replaceMachineId))) ===
-            pairer))
+          (await machines.effectiveOwner(asMachineId(input.replaceMachineId))) === pairer))
     if (!authorized)
       throw new TRPCError({
         code: 'FORBIDDEN',
@@ -490,7 +477,7 @@ export const machinePairingCodeHandler = async ({
   // The code is bound to the minter as they are now: any change to their
   // authority (disable, removal, role) ends it at redeem (`enrollment.ts`).
   const ownerAuthzGeneration =
-    pairer === null ? undefined : await mods(ctx).machines.ownerAuthzGeneration(pairer)
+    pairer === null ? undefined : await machines.ownerAuthzGeneration(pairer)
   const grant = {
     ...(pairer === null ? {} : { ownerUserId: pairer }),
     ...(ownerAuthzGeneration === undefined ? {} : { ownerAuthzGeneration }),
@@ -498,14 +485,15 @@ export const machinePairingCodeHandler = async ({
     podiumManaged: input?.podiumManaged ?? true,
   }
   const code = input?.replaceMachineId
-    ? await mods(ctx).machines.mintReplacementPairingCode(
+    ? await machines.mintReplacementPairingCode(
         asMachineId(input.replaceMachineId),
         grant,
         principal.capability.role === 'admin',
       )
-    : mods(ctx).machines.mintPairingCode(grant)
+    : await machines.mintPairingCode(grant)
 
-  return { code, joinCommand: pairingJoinCommand({ ctx, input, ports }, code) }
+  // The tRPC adapter adds the join line once, using the router's port.
+  return { code, joinCommand: null }
 }
 
 /**
@@ -513,15 +501,16 @@ export const machinePairingCodeHandler = async ({
  * from the mint because the port is the router's (`router.ts`): the plain
  * registration mints, and its route adds the line (POD-6593).
  */
-export function pairingJoinCommand(
+export async function pairingJoinCommand(
   { ctx, input, ports }: FleetArgs<{ podiumManaged?: boolean } | undefined>,
   code: string,
-): string | null {
+): Promise<string | null> {
   return ports.joinCommand(
     code,
     input?.podiumManaged ?? true,
     ctx.workspaceId,
-    mods(ctx).updates.fleetDefaultChannel(),
+    // The workspace's settings are available even when only another process runs machines.
+    await familyState(ctx).services.machines.fleetChannel(),
   )
 }
 
@@ -545,7 +534,8 @@ const requireRepoHost = async (
   action: string,
 ): Promise<void> => {
   // Its refusals are typed with their words (POD-7617); a fault stays a fault.
-  await mods(ctx).machines.requireCapability(machineId, HOST_REPOS, action)
+  // From the machine rows and `machine_links` (POD-8190), in any process.
+  await familyState(ctx).services.machines.requireCapability(machineId, HOST_REPOS, action)
 }
 
 // ---------------------------------------------------------------------------
@@ -633,39 +623,33 @@ export const repoSetDefaultParentBranchHandler = async ({
   return await env.store.repos.listRepos()
 }
 
-/** A `repo.clone` effect record (POD-6396): the clone, its check, its registration. */
+/**
+ * A clone is the machine command `repo.clone` (POD-8082): the route waits for its record, and the
+ * command's end registered the repository in whichever process ended it.
+ */
 export const repoCloneGithubHandler = async ({
   ctx,
   input,
 }: FleetArgs<{ machineId: MachineId; repository: string; destination: string }>) => {
-  await requireRepoHost(ctx, input.machineId, 'clone repositories')
-  const row = await runMachineEffect(ctx, {
-    command: 'repos.cloneGithub',
-    kind: REPO_CLONE_KIND,
-    machineId: input.machineId,
-    input: { repository: input.repository, destination: input.destination },
-    waitMs: REPO_CLONE_WAIT_MS,
-  })
-  const { path } = row.result as RepoCloneResult
+  const path = await cloneThroughCommand(ctx, input)
   return { path, repos: await ctx.repos.list() }
 }
 
 /**
  * THE PICKER'S WRITE PATH (POD-1295), as effect records (POD-6417).
  *
- * Each of these is one `dirOp` round trip to the machine that owns the disk, so
- * each is a record (`folder-effects.ts`) created through `sync.submit` as this
- * caller, run from the record and waited for here. The daemon owns validation
- * and containment; its refusal is the BAD_REQUEST it always was.
+ * Each asks for a saved machine command through effects.create and waits on its database
+ * record. Creation checks rows; offline machines keep the request waiting for up to 60 s.
  */
 const folderFailure = (code: string | undefined) =>
-  code === DIR_OP_FAILED ? ('BAD_REQUEST' as const) : ('PRECONDITION_FAILED' as const)
+  code === DIR_OP_FAILED || code === 'already-exists'
+    ? ('BAD_REQUEST' as const)
+    : ('PRECONDITION_FAILED' as const)
 
 export const repoCreateFolderHandler = async ({
   ctx,
   input,
 }: FleetArgs<{ machineId: MachineId; parentPath: string; name: string }>) => {
-  await requireRepoHost(ctx, input.machineId, 'hold folders')
   const row = await runMachineEffect(ctx, {
     command: 'repos.createFolder',
     kind: FOLDER_CREATE_KIND,
@@ -681,7 +665,6 @@ export const repoCreateRepoHandler = async ({
   ctx,
   input,
 }: FleetArgs<{ machineId: MachineId; parentPath: string; name: string }>) => {
-  await requireRepoHost(ctx, input.machineId, 'host repositories')
   const row = await runMachineEffect(ctx, {
     command: 'repos.createRepo',
     kind: REPO_CREATE_KIND,
@@ -702,22 +685,6 @@ export const repoRenameFolderHandler = async ({
   currentName: string
   name: string
 }>) => {
-  await requireRepoHost(ctx, input.machineId, 'hold folders')
-  const source = normalizeRepoPath(joinMachinePath(input.parentPath, input.currentName))
-  // The folder itself, or anything registered BELOW it: both sets of rows point
-  // at paths the rename would invalidate.
-  const stranded = (await ctx.repos.list(input.machineId)).filter((repo) =>
-    isMachinePathWithinRoot(source, repo),
-  )
-  if (stranded.length > 0) {
-    throw new TRPCError({
-      code: 'PRECONDITION_FAILED',
-      message: machinePathsEqual(stranded[0]!, source)
-        ? `${input.currentName} is registered in Podium. Remove it from your repositories first, then rename it.`
-        : `${input.currentName} holds a repository Podium has registered (${stranded[0]}). Remove it from your repositories first, then rename it.`,
-    })
-  }
-
   const row = await runMachineEffect(ctx, {
     command: 'repos.renameFolder',
     kind: FOLDER_RENAME_KIND,
@@ -760,10 +727,9 @@ export const discoveryScanFolderHandler = async ({
   input,
 }: FleetArgs<{ path: string; maxDepth?: number; machineId?: MachineId }>) => {
   // The machine is optional here; when it is omitted the scan resolves through
-  // `defaultMachine()`, which POD-2700 also taught to prefer a daemon-bearing
-  // machine — so guard the id that will actually be used, not the one supplied.
-  const machineId = input.machineId ?? (await mods(ctx).machines.defaultMachine())
-  await requireRepoHost(ctx, machineId, 'scan for repositories')
+  // `defaultMachine()`. The checkout query checks hosting and liveness in
+  // the process that runs the effect, so api processes need no local link.
+  const machineId = input.machineId ?? (await familyState(ctx).services.machines.defaultMachine())
   const row = await runMachineEffect(ctx, {
     command: 'discovery.scanFolder',
     kind: FOLDER_SCAN_KIND,
@@ -782,7 +748,6 @@ export const discoveryScanMachineHandler = async ({
   ctx,
   input,
 }: FleetArgs<{ machineId: MachineId; deep?: boolean; atPath?: string }>) => {
-  await requireRepoHost(ctx, input.machineId, 'scan for repositories')
   const scan: MachineScanInput = {
     deep: input.deep ?? true,
     ...(input.atPath === undefined ? {} : { atPath: input.atPath }),

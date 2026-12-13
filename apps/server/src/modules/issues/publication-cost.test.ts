@@ -33,7 +33,7 @@ it.each([16, 64])('publishes only the changed normalized issue among %i rows', a
         sessionDefaults: { agent: 'claude-code' },
       }),
     spawnSession: async () => ({ sessionId: asSessionId('unused'), machine: 'machine-under-test' }),
-    repoOp: async () => ({ ok: true, output: '' }),
+    readRepo: async () => ({ ok: true, output: '' }),
     ...issueTestPlumbing((change) => published.push(change), { store }),
     now: () => '2026-10-02T00:00:00.000Z',
   })
@@ -122,7 +122,7 @@ it('publishes read-only receipts without issue writes or collection discovery', 
     ...sessionReadPorts(() => []),
     getSettings: async () => normalizeSettings({}),
     spawnSession: async () => ({ sessionId: asSessionId('unused'), machine: 'machine-under-test' }),
-    repoOp: async () => ({ ok: true, output: '' }),
+    readRepo: async () => ({ ok: true, output: '' }),
     ...issueTestPlumbing((change) => published.push(change), { store }),
     now: () => '2026-10-29T12:05:00.000Z',
   })
@@ -182,7 +182,7 @@ it('keeps explicit mark-read covering the current issue and descendants', async 
     ...sessionReadPorts(() => []),
     getSettings: async () => normalizeSettings({}),
     spawnSession: async () => ({ sessionId: asSessionId('unused'), machine: 'machine-under-test' }),
-    repoOp: async () => ({ ok: true, output: '' }),
+    readRepo: async () => ({ ok: true, output: '' }),
     ...issueTestPlumbing(() => {}, { store }),
     now: () => now,
   })

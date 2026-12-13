@@ -22,8 +22,7 @@ import {
 } from '@podium/model'
 import { TRPCError } from '@trpc/server'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { SessionRegistry } from '../../relay'
-import { RepoRegistry } from '../../repo-registry'
+import { SessionRegistry } from '../../live/relay'
 import { appRouter } from '../../router'
 import { SELF_HOSTED_WORKSPACE_ID } from '../../self-hosted-workspace'
 import type { SessionStore } from '../../store'
@@ -31,6 +30,7 @@ import { memberFacts } from '../../store/fixtures/test-support'
 import { OPERATOR, permissiveFixturePrincipal } from '../../test-support/capabilities'
 import { acceptingProviderFetch } from '../../test-support/fake-provider'
 import { openTestStore } from '../../test-support/open-test-store'
+import { requestPartsOf } from '../../test-support/request-parts'
 import { mayUse } from './may-use'
 import { sealCredentialSecret, withSecret } from './vault'
 
@@ -74,8 +74,8 @@ async function harness(type: string = 'anthropic.api-key'): Promise<Harness> {
     credentialProviderFetch: acceptingProviderFetch,
   })
   registries.push(registry)
-  const repos = new RepoRegistry(registry, registry.sessionStore)
-  
+  const repos = registry.services.repos
+
   const store = registry.sessionStore
   for (const id of [OWNER, MANAGER, USER, STRANGER, CAROL]) {
     await memberFacts(store).create(
@@ -114,7 +114,7 @@ async function harness(type: string = 'anthropic.api-key'): Promise<Harness> {
   await store.grants.upsert(edge(USER, 'use'))
   const as = (capability: Capability) =>
     appRouter.createCaller({
-      registry,
+      ...requestPartsOf(registry),
       repos,
       users: store.users,
       loginRequired: async () => true,
@@ -190,6 +190,13 @@ function invoke(
       })
     case 'disallowMachine':
       return caller.credentials.disallowMachine({ credentialId, machineId: MACHINE })
+    case 'placementRemoval':
+      return caller.credentials.placementRemoval({
+        credentialId,
+        machineId: MACHINE,
+        placement: 'home',
+        action: 'dismiss',
+      })
     case 'chatgptSignInStart':
       return caller.credentials.chatgptSignInStart({ label: 'Mine' })
     case 'chatgptSignInComplete':
@@ -200,7 +207,7 @@ function invoke(
     case 'signInStart':
       return caller.credentials.signInStart({ type: 'anthropic.claude-login', machineId: MACHINE })
     case 'signInCancel':
-      return caller.credentials.signInCancel({ credentialId })
+      return caller.credentials.signInCancel({ attemptId: 'signin_not-an-attempt' })
   }
 }
 
@@ -243,9 +250,9 @@ describe('acceptance 1: who may run which command', () => {
       // `add` and a ChatGPT sign-in name no credential: every person may add
       // their own. Completing an attempt nobody started is refused for all.
       // A sign-in on a machine (Task 9): MACHINE is the stranger's, so it is
-      // `machine-not-allowed` for everyone else and, for its custodian, refused
-      // because it is not connected; cancelling a sign-in nobody started is
-      // not found for all. A login or a copy with no machine of the caller's to
+      // `machine-not-allowed` for everyone else; for its custodian it is saved
+      // (a machine that is not connected ends the attempt after 30 s, POD-8117);
+      // cancelling a sign-in nobody started is not found for all. A login or a copy with no machine of the caller's to
       // run it on is refused as a precondition (POD-7617), not a server fault.
       expected:
         name === 'login' || name === 'useOnMyMachines'
@@ -256,7 +263,7 @@ describe('acceptance 1: who may run which command', () => {
               ? 'BAD_REQUEST'
               : name === 'signInStart'
                 ? who === 'no grant'
-                  ? 'BAD_REQUEST'
+                  ? 'applied'
                   : 'FORBIDDEN'
                 : name === 'signInCancel'
                   ? 'NOT_FOUND'

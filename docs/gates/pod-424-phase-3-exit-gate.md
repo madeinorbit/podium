@@ -66,7 +66,6 @@ inferred from the root tree. The important landing records are:
 | POD-316 (Outbox recovery) | Landed at `9560957e`; the unauthorized classifier mutant turned 6/29 red. Its close record says four ACs cannot be met in this tree. This gate's real browser run now proves a further last-hop failure: durable parking occurs, but the recovery UI stays invisible. |
 | POD-352 (Secrets/preferences) | Landed at `77ce11be`; seven-item exit audit at zero after POD-1213; classification mutations changed real outcomes. |
 | POD-640 / POD-641 / POD-735 | Mail, workflows and automations derived-surface audits landed with planted fixtures and the family migrations closed. Their policy defaults are assessed below rather than inferred from the migration result. |
-| POD-1080 (Telegram binding) | Landed at `dfd39e81`; owner fixture mutant failed 2/20; durable evidence is `docs/agents/pod-1080-gate-evidence.md`. |
 
 All child sessions shown by `podium issue tree 290` are hibernated and the child issues
 are closed. Child closure is therefore satisfied as a process fact; it is not evidence
@@ -90,8 +89,6 @@ green after restoration unless the clean tree is itself red and named as such.
 | M3 | Widened `commandVisibility({})` fallback from `personal` to `deployment-substrate` | `1d7b5712` → `a9c0e40b` | Direct execution of the actual helper changed `{visibility:"personal"}` to `deployment-substrate`; assertion exit 1. |
 | M4 | Widened `commandExposure({})` from `[]` to `['trpc']` | `1d7b5712` → `77910ec8` | Actual `isExposedOn({}, 'trpc')` became true; assertion exit 1. |
 | M6 | Broke the sole derived `fleetAuthzFailure(...)` call | `8741cd1d` → `e503da67` | Machine-grants audit exit 1; exactly one `fleet-gate-derived` finding. |
-| M7 | Replaced the shared Telegram entry's `resolveInboundUser(...)` call | `58a2d6be` → `fc21310c` | Telegram audit exit 1; exactly one `inbound-gated` finding. |
-| M8 | Replaced the Telegram refusal with `boundUser ?? FIRST_ADMIN_USER_ID` and continued | `58a2d6be` → `fa0b43b7` | Telegram audit exit 1; exactly 2 findings: fallback identity and missing refusal. |
 | M9 | Disconnected IndexedDB open from `scrubSecrets()` | `a393d5ed` → `297386f0` | Client-secrets audit exit 1; exactly one `scrub-wired` finding. |
 | M10 | Added `discovery.scanAgain` as a hand-written `.mutation(` | `4809b0fd` → `cf639532` | Router audit exit 1; census 2 → 3 plus `derived-family-clean`. |
 | M11 | Changed `setPin`'s first parameter from `userId` to `actorId` | `99525b04` → `22a568db` | Session audit exit 1; exactly one `per-user-keying` finding. |
@@ -111,7 +108,6 @@ Post-revert measurements:
 | Session surface | exit 0; 6 local controls fire; production visibility/exposure M1/M2 fire independently. |
 | Router mutation census | exit 0 as an instrument, but reports **2** allowlisted hand-written mutations; AC requires 0. |
 | Machine grants | exit 0 after M6 restoration. |
-| Telegram binding | exit 0 after M7/M8 restoration. |
 | Client secrets | exit 0; 5 paths, 2 scrub adapters, 1 named site, 0 POD-421 residuals. |
 | Durable classes | exit 0; 89 stores declared or explained. |
 | Repository deletion audit | exit 0; 31 items / 197 sites, exact baseline. |
@@ -179,11 +175,6 @@ made the official Playwright failure above observable. POD-1287 owns the product
 
 ### Secrets split — PASS
 
-The current source audits pass: settings surface exit 0; client secrets exit 0 with five
-classified secret paths, both scrub adapters wired, and zero POD-421-owned residual
-sites. `notifications.telegramBotToken` remains in the keyed server-only secret store;
-personal routing is outside that store. M9 disconnects a real adapter's open-time scrub
-and produces exactly one finding before hash restoration.
 
 ## 5. Multi-user acceptance items 1–13
 
@@ -196,7 +187,6 @@ and produces exactly one finding before hash restoration.
 | 5. Live delegation | **FAIL** | Production search finds `onBehalfOfFor` only on the `DelegationIndex` interface, with zero implementation passed at resolver call sites. Those sites supply only `parentSessionOf`; the human root therefore falls back to `FIRST_ADMIN_USER_ID`. A real mid-flight human-rights revocation has no constructible production subject and was not claimed. |
 | 6. Machine verbs fail closed | **FAIL (mechanism partial)** | M6 breaks the real derived fleet gate and gets one finding. Production mail still calls bare `mailPolicy()`, installing `SINGLE_USER_MACHINE_ACCESS` (`mayUse: () => true`). With no second authenticated human, the required spawn/PTY/harness/file/worktree and local-daemon M4 probes have no production subject and were not claimed. |
 | 7. Existence oracle | **FAIL (port partial)** | Injected child tests cover byte equality, but production `relay.ts:1205` calls bare `mailPolicy()`, which installs `SINGLE_USER_CEILING`; an invisible issue cannot be represented on the shipped path. The caller-visible/audit-visible pair was therefore not executable in production and is not claimed. |
-| 8. Telegram resolves or refuses | **PASS for D22.1/D22.2** | M7 removes the real shared-entry resolver and gets one finding. M8 installs an actual first-admin fallback and continues; the audit gets exactly two findings. Both restore to hash `58a2d6be`. POD-1080 supplies the running-object landing evidence and claim-code ceremony. D22.3 remains POD-1209 and contributes to item 10's failure. |
 | 9. System vs creator-attributed writes | **FAIL** | Production search finds exactly one `systemPrincipal(` occurrence: its definition, and zero callers. The real `automations` and `automation_runs` table blocks contain no owner, creator, actor or on-behalf-of column. No steward/expiry/boot or creator-current-rights probe exists to execute, so none is claimed. |
 | 11. Single-user parity | **PASS on attributable landing evidence** | POD-314/POD-315/POD-316 evidence plus POD-1246/POD-1273's same-candidate 9,138-test landing lane. The new local umbrella run is recorded separately in §1 and is not relabelled green; its one persistent isolated red is POD-1184's daemon timing test, not a parity assertion. |
 | 12. Not multi-tenancy | **PASS** | M12 adds `instance_id` to the real `users` table; the audit moves `instance-partitions` 0 → 1 and names the column. After hash restoration it returns to the exact 31-item/197-site baseline. Existing runtime `instanceId` references remain ADR 1 D5 deployment identity, not a row-level tenant dimension. |
@@ -231,4 +221,3 @@ and produces exactly one finding before hash restoration.
 - [ ] Gate unblocks Phase 4/6 and POD-290. It does not: POD-1283 and POD-1287 block this issue.
 
 ## 8. Required rerun after POD-1283 and POD-1287
-

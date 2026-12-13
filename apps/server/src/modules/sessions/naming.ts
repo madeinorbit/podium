@@ -25,10 +25,11 @@
  * carries on; an exception here would abort a turn over a naming collision.
  */
 
+import { RENAME_REJECTIONS } from '@podium/commands'
 import type { SessionId } from '@podium/model'
 import { MAX_AGENT_TITLE_LENGTH } from '@podium/protocol'
-import type { Session, SessionDurableState } from './session'
 import type { SessionWriter } from './session-lifecycle-types'
+import type { SessionRows } from './session-rows'
 
 export type AgentNameResult = { ok: true; name: string } | { ok: false; reason: string }
 
@@ -51,69 +52,41 @@ export function normalizeAgentName(name: string): AgentNameResult {
   return { ok: true, name: clean }
 }
 
-export interface SessionNamingPorts {
-  session(sessionId: SessionId): Session | undefined
-  /**
-   * Apply a metadata write inside the write funnel, persist it, and broadcast.
-   * Both paths go through this one seam so a name change can never persist
-   * without the broadcast that makes it visible.
-   *
-   * The write is handed a DRAFT of the durable half [POD-3330]; what it assigns
-   * becomes visible on the live session when the commit returns.
-   */
-  mutate(
-    writer: SessionWriter,
-    sessionId: SessionId,
-    write: (draft: SessionDurableState) => void | (() => void),
-  ): Promise<void>
-}
+/** What an agent's naming answers: the saved name, or the refusal the CLI prints. */
+export type AgentNameOutcome =
+  | { readonly ok: true; readonly name: string; readonly reason?: undefined }
+  | { readonly ok: false; readonly reason: string; readonly name?: string }
 
-export class SessionNaming {
-  constructor(private readonly ports: SessionNamingPorts) {}
-
-  rename(
-    writer: SessionWriter,
-    { sessionId, name }: { sessionId: SessionId; name: string },
-  ): Promise<void> {
-    return this.ports.mutate(writer, sessionId, (draft) => {
-      const clean = name.trim()
-      draft.name = clean
-      draft.nameSource = clean ? 'user' : undefined
+/**
+ * The AGENT names its own session — `podium session title "…"`, relayed as `sessions.title`
+ * and bound to the calling session by the capability — or an agent renames one through
+ * `sessions.rename`.
+ *
+ * Writes the same curated `name` slot the user writes, so it wins in the UI over the derived
+ * `title`, but stamped 'agent', and REFUSED when the user already named it: the refusal is the
+ * row statement's own condition (`SessionRows.setAgentName`), so two processes cannot both
+ * pass a check and then write.
+ */
+export async function nameByAgent(
+  rows: Pick<SessionRows, 'setAgentName'>,
+  writer: SessionWriter,
+  { sessionId, name }: { readonly sessionId: SessionId; readonly name: string },
+): Promise<AgentNameOutcome> {
+  const norm = normalizeAgentName(name)
+  if (!norm.ok) return { ok: false, reason: norm.reason }
+  const saved = (
+    await writer.commit({
+      write: async (scope) => await rows.setAgentName(scope, sessionId, { name: norm.name }),
     })
-  }
-
-  /**
-   * The AGENT names its own session — `podium session title "…"`, relayed as
-   * sessions.title and bound to the calling session by the capability.
-   *
-   * Writes the same curated `name` slot the user writes, so it wins in the UI
-   * over the derived `title` — but stamped 'agent', and REFUSED when the user
-   * already named it.
-   */
-  async setAgentName(
-    writer: SessionWriter,
-    { sessionId, name }: { sessionId: SessionId; name: string },
-  ): Promise<{
-    ok: boolean
-    name?: string
-    reason?: string
-  }> {
-    const session = this.ports.session(sessionId)
-    if (!session) return { ok: false, reason: 'session not found' }
-    const norm = normalizeAgentName(name)
-    if (!norm.ok) return { ok: false, reason: norm.reason }
-    // User-set names are sovereign: refuse, never throw, never overwrite.
-    if (session.nameSource === 'user') {
-      return {
-        ok: false,
-        name: session.name,
-        reason: `this session was named by the user ("${session.name}") — an agent cannot rename it`,
-      }
+  ).result
+  if (saved === 'absent') return { ok: false, reason: 'session not found' }
+  // User-set names are sovereign: refused, never thrown, never overwritten.
+  if ('userNamed' in saved) {
+    return {
+      ok: false,
+      name: saved.userNamed,
+      reason: RENAME_REJECTIONS.namedByUser(saved.userNamed),
     }
-    await this.ports.mutate(writer, sessionId, (draft) => {
-      draft.name = norm.name
-      draft.nameSource = 'agent'
-    })
-    return { ok: true, name: norm.name }
   }
+  return { ok: true, name: saved.name }
 }

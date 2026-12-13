@@ -14,6 +14,7 @@ import {
   getTableColumns,
   gt,
   isNotNull,
+  ne,
   or,
   type Placeholder,
   type SQL,
@@ -157,6 +158,7 @@ const upsertConversations = prepared((db, t) => {
             updatedAt: sql`${field('updatedAt', 'timestamptz')}`.as('updated_at'),
             messageCount: sql`${field('messageCount', 'bigint')}`.as('message_count'),
             machineId: sql`${field('machineId')}`.as('machine_id'),
+            reportEpoch: sql`${field('reportEpoch', 'bigint')}`.as('report_epoch'),
             parentConversationId: sql`${field('parentConversationId')}`.as(
               'parent_conversation_id',
             ),
@@ -172,6 +174,7 @@ const upsertConversations = prepared((db, t) => {
           agentKind: sql`excluded.agent_kind`,
           providerId: sql`excluded.provider_id`,
           machineId: sql`excluded.machine_id`,
+          reportEpoch: sql`excluded.report_epoch`,
           title: sql`COALESCE(excluded.title,${t.conversations.title})`,
           projectPath: sql`COALESCE(excluded.project_path,${t.conversations.projectPath})`,
           resumeKind: sql`COALESCE(excluded.resume_kind,${t.conversations.resumeKind})`,
@@ -188,6 +191,7 @@ const upsertConversations = prepared((db, t) => {
         setWhere: sql`${t.conversations.agentKind} ${isNot} excluded.agent_kind
          OR ${t.conversations.providerId} ${isNot} excluded.provider_id
          OR ${t.conversations.machineId} ${isNot} excluded.machine_id
+         OR ${t.conversations.reportEpoch} ${isNot} excluded.report_epoch
          OR ${t.conversations.title} ${isNot} COALESCE(excluded.title,${t.conversations.title})
          OR ${t.conversations.projectPath} ${isNot} COALESCE(excluded.project_path,${t.conversations.projectPath})
          OR ${t.conversations.resumeKind} ${isNot} COALESCE(excluded.resume_kind,${t.conversations.resumeKind})
@@ -276,6 +280,22 @@ const deleteMachineConversations = prepared((db, t) =>
           dialectOf(db) === 'pg'
             ? sql`${t.conversations.id} IN (SELECT j.value COLLATE "C" FROM json_array_elements_text(CAST(${sql.placeholder('ids')} AS json)) AS j(value))`
             : sql`${t.conversations.id} in (select value from json_each(${sql.placeholder('ids')}))`,
+        ),
+      )
+      .returning({ id: t.conversations.id }),
+  ).prepare(),
+)
+
+/** The machine has restated its complete set in this epoch. */
+const deleteUnrestatedConversations = prepared((db, t) =>
+  captureWrite(
+    db
+      .delete(t.conversations)
+      .where(
+        inWorkspace(
+          t.conversations,
+          eq(t.conversations.machineId, param(t.conversations.machineId, 'machineId')),
+          ne(t.conversations.reportEpoch, param(t.conversations.reportEpoch, 'epoch')),
         ),
       )
       .returning({ id: t.conversations.id }),
@@ -590,6 +610,7 @@ export class ConversationIndexRepository {
           updatedAt: row.updatedAt ?? null,
           messageCount: row.messageCount ?? null,
           machineId: row.machineId,
+          reportEpoch: row.reportEpoch ?? 0,
           parentConversationId: row.parentConversationId ?? null,
         })),
       ),
@@ -612,6 +633,10 @@ export class ConversationIndexRepository {
       ids: JSON.stringify([...new Set(ids)]),
     })
     return rows.map((row) => row.id)
+  }
+
+  async deleteUnrestated(_scope: WriteScope, machineId: MachineId, epoch: number): Promise<void> {
+    await deleteUnrestatedConversations(this.db).all({ machineId, epoch })
   }
 
   /** The curated name and summary of each of these conversations that has one. */

@@ -5,19 +5,11 @@ export {
   RIGHT_PANEL_KEY,
 } from '@podium/client-core/ui-state'
 
-export type RightPanelTab =
-  | 'issue'
-  | 'concertmaster'
-  | 'git'
-  | 'files'
-  | 'shell'
-  | 'mail'
-  | 'shipping'
+export type RightPanelTab = 'issue' | 'concertmaster' | 'git' | 'files' | 'shell' | 'mail'
 
 export interface RightPanelFeatures {
   git: boolean
   messages: boolean
-  shipping: boolean
   /** The `concertmaster` feature (POD-7524); a caller that does not say hides the tab. */
   concertmaster?: boolean
 }
@@ -28,7 +20,6 @@ export function rightPanelAllowed(
 ): boolean {
   if (panel === 'git') return features.git
   if (panel === 'mail') return features.messages
-  if (panel === 'shipping') return features.shipping
   if (panel === 'concertmaster') return features.concertmaster === true
   return true
 }
@@ -74,8 +65,7 @@ export function readRightPanel(value: string | null): RightPanelTab | null {
     value === 'git' ||
     value === 'files' ||
     value === 'shell' ||
-    value === 'mail' ||
-    value === 'shipping'
+    value === 'mail'
     ? value
     : null
 }

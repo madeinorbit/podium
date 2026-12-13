@@ -16,7 +16,7 @@ import { join } from 'node:path'
 import type { SessionId } from '@podium/model'
 import type { RuntimeEvent } from '@podium/protocol/daemon'
 import { afterEach, describe, expect, it } from 'vitest'
-import { SessionRegistry } from '../../relay'
+import { SessionRegistry } from '../../live/relay'
 import type { SessionStore } from '../../store'
 import { attachHostDaemon } from '../../test-support/host-daemon'
 import { reportToServer } from '../../test-support/machine-reports'
@@ -32,7 +32,7 @@ const at = '2026-10-16T12:00:00.000Z'
 async function runtimeSession(reg: SessionRegistry, store: SessionStore): Promise<SessionId> {
   // The host daemon double confirms process retirement, which hibernation waits for.
   await attachHostDaemon(reg)
-  const { sessionId } = await reg.modules.sessions.createSession({
+  const { sessionId } = await reg.live.sessions.createSession({
     agentKind: 'codex',
     cwd: '/project',
   })
@@ -79,9 +79,7 @@ describe('durable runtime turn state (POD-6160 D2h)', () => {
       sessionId,
       state: waiting,
     })
-    expect((await reg.modules.sessions.sessionById(sessionId))?.agentState?.phase).toBe(
-      'needs_user',
-    )
+    expect((await reg.live.sessions.sessionById(sessionId))?.agentState?.phase).toBe('needs_user')
 
     // A runtime session learns its resume ref from a binding event.
     await send(reg, store, sessionId, {
@@ -97,15 +95,15 @@ describe('durable runtime turn state (POD-6160 D2h)', () => {
       turnEpoch: 1,
     } as RuntimeEvent)
     // The binding reaches the session through the board projection's drain.
-    await reg.modules.sessions.runtimeGateway.replayBoardProjection()
-    expect(await reg.modules.sessions.hibernateSession({ sessionId })).toEqual({ ok: true })
+    await reg.live.sessions.runtimeGateway.replayBoardProjection()
+    expect(await reg.live.sessions.hibernateSession({ sessionId })).toEqual({ ok: true })
 
     // As an evicted session is answered: its durable record, and the facts the
     // notify replay reads for the not-exited sessions.
-    const record = (await reg.modules.sessions.records.read([sessionId])).get(sessionId)
+    const record = (await reg.live.sessions.records.read([sessionId])).get(sessionId)
     expect(record?.status).toBe('hibernated')
     expect(record?.agentState).toMatchObject({ phase: 'needs_user' })
-    const replayed = await reg.modules.sessions.readSessionFactsWithStatuses([
+    const replayed = await reg.live.sessions.readSessionFactsWithStatuses([
       'starting',
       'live',
       'hibernated',
@@ -118,10 +116,8 @@ describe('durable runtime turn state (POD-6160 D2h)', () => {
     const store2 = await openTestStore(file)
     const reg2 = await SessionRegistry.create(store2, undefined, { instanceId: 'default' })
     registries.push(reg2)
-    expect((await reg2.modules.sessions.sessionById(sessionId))?.agentState?.phase).toBe(
-      'needs_user',
-    )
-    const replayedAfterRestart = await reg2.modules.sessions.readSessionFactsWithStatuses([
+    expect((await reg2.live.sessions.sessionById(sessionId))?.agentState?.phase).toBe('needs_user')
+    const replayedAfterRestart = await reg2.live.sessions.readSessionFactsWithStatuses([
       'hibernated',
     ])
     expect(replayedAfterRestart.find((s) => s.sessionId === sessionId)?.agentState?.phase).toBe(

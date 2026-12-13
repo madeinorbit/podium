@@ -9,6 +9,7 @@ import { conversationFamilyProcedures } from './modules/conversations/trpc'
 import { credentialFamilyProcedures } from './modules/credentials/trpc'
 import { familyState, queryProcedures } from './modules/derived-family'
 import { desktopFamilyProcedures } from './modules/desktop/trpc'
+import { EFFECT_QUERIES } from './modules/effects/queries'
 import { fileFamilyProcedures } from './modules/files/trpc'
 import { REPO_QUERIES } from './modules/fleet/queries'
 import { hostFamilyProcedures } from './modules/hosts/trpc'
@@ -24,17 +25,16 @@ import { layoutFamilyProcedures } from './modules/layout/trpc'
 import { lockRegistry } from './modules/lock/registry'
 import { lockRouterFromCommands } from './modules/lock/trpc'
 import { logsFamilyProcedures } from './modules/logs/trpc'
-import { harnessInstallProcedures } from './modules/machines/install-trpc'
+import { MACHINE_QUERY_QUERIES } from './modules/machine-queries/queries'
 import {
   AUTOMATION_QUERIES,
   COST_QUERIES,
   FEATURE_QUERIES,
-  GIT_QUERIES,
   QUOTA_QUERIES,
   SEARCH_QUERIES,
   USAGE_QUERIES,
 } from './modules/misc-queries'
-import { modelFamilyProcedures } from './modules/models/trpc'
+import { MODEL_QUERIES } from './modules/models/queries'
 import { NOTICE_QUERIES } from './modules/notices/queries'
 import { operationProcedures } from './modules/operations/trpc'
 import { perfFamilyProcedures } from './modules/perf/trpc'
@@ -50,7 +50,7 @@ import { vaultFamilyProcedures } from './modules/vault/trpc'
 // The request Context, the shared `t` instance, and the ctx accessors live in
 // ./trpc so the derived issues router (modules/issues/trpc.ts) shares them
 // without a runtime cycle. Re-exported for existing import sites.
-export { type Context, mods } from './trpc'
+export type { Context } from './trpc'
 
 import type { AnyCommandContract } from '@podium/commands'
 /**
@@ -74,7 +74,7 @@ import type { AnyCommandContract } from '@podium/commands'
  */
 import { discoveryReadProcedures, fleetProcedures } from './modules/fleet/trpc'
 import { MAIL_COMMANDS, type MailProcName } from './modules/messages/registry'
-import { visibleMachinesFor } from './modules/sessions/command-ctx'
+import { machinesForPrincipal } from './modules/sessions/command-ctx'
 import { sessionFamilyProcedures } from './modules/sessions/trpc'
 import { workflowFamilyProcedures } from './modules/workflows/trpc'
 import { syncRoute } from './modules/write-routes/sync'
@@ -139,7 +139,7 @@ function mailRun<Out>(name: MailProcName) {
   return async ({ ctx, input }: { ctx: Context; input: unknown }): Promise<Out> =>
     // Non-null asserted because the exposure check already proved the dispatcher
     // will not answer `undefined` for this name on this transport.
-    (await familyState(ctx).modules.messageGate.dispatch(
+    (await familyState(ctx).services.messageGate.dispatch(
       ctx.capability,
       ctx.overrideScope,
       name,
@@ -221,6 +221,13 @@ const fleet = fleetProcedures({
 })
 
 export const appRouter = t.router({
+  workspace: t.router({
+    // The edge admits workspace members; limits and counts are readable by every member.
+    limits: t.procedure.query(async ({ ctx }) => {
+      const usage = await ctx.workspace.planUsage?.()
+      return usage ? { ...usage, canUpgrade: ctx.capability.role === 'admin' } : null
+    }),
+  }),
   /**
    * THE CLOUD SURFACE IS DERIVED (POD-314) — provisioning and lifecycle for
    * HOSTED runtimes. The ~150 lines of `moveSession` logic that used to sit
@@ -263,6 +270,9 @@ export const appRouter = t.router({
   // outbox envelope and replies with the result and a receipt. Every write to
   // synced data moves onto it (POD-6350, POD-6359).
   sync: t.router(syncWriteProcedures()),
+  // A machine command's record (POD-8015): the command line app's wait and list. Its writes
+  // (create, cancel, dismiss) are on `sync.submit`.
+  effects: t.router(queryProcedures('effects', EFFECT_QUERIES)),
   // PER-USER STATE (POD-380 / POD-1350): each list is the CALLER's, not the instance's.
   // layout: sidebar/tab chrome that follows a person across devices (not device-local
   // route/selection/pane geometry — those stay in client ui-state, POD-403).
@@ -283,6 +293,9 @@ export const appRouter = t.router({
 
   conversations: t.router(conversationFamilyProcedures()),
   search: t.router(queryProcedures('search', SEARCH_QUERIES)),
+  // Asking a machine (POD-8022): one query for every machine query kind a member may ask. A
+  // refusal is an answer with its reason, so a client app can say why in words.
+  machineQueries: t.router(queryProcedures('machineQueries', MACHINE_QUERY_QUERIES)),
   settings: t.router({
     /**
      * WHICH SETTINGS COMMANDS THIS CALLER MAY ATTEMPT (POD-421).
@@ -331,7 +344,7 @@ export const appRouter = t.router({
   usage: t.router(queryProcedures('usage', USAGE_QUERIES)),
   cost: t.router(queryProcedures('cost', COST_QUERIES)),
   quota: t.router(queryProcedures('quota', QUOTA_QUERIES)),
-  models: t.router(modelFamilyProcedures()),
+  models: t.router(queryProcedures('models', MODEL_QUERIES)),
   /** Named agent setups (POD-6107): people edit them, agents pick them. */
   agentProfiles: t.router(agentProfileFamilyProcedures()),
   /**
@@ -369,7 +382,6 @@ export const appRouter = t.router({
     ...fleet.discovery,
     ...discoveryReadProcedures(),
   }),
-  harnessInstalls: t.router(harnessInstallProcedures()),
   machines: t.router({
     /**
      * THE ONE READ LEFT HAND-WRITTEN IN THIS FILE, and the reason is worth
@@ -385,13 +397,20 @@ export const appRouter = t.router({
      * costs four lines. When POD-1075 lands a real principal this is where it
      * belongs.
      */
-    list: t.procedure.query(
-      async ({ ctx }) => await visibleMachinesFor(familyState(ctx).modules, ctx.capability),
-    ),
+    list: t.procedure.query(async ({ ctx }) => {
+      // Rows (POD-8162): who is connected is `machine_links`, after one check of each other
+      // link holder, so a killed holder's machines show offline.
+      const services = familyState(ctx).services
+      await services.machines.confirmLinks()
+      return await machinesForPrincipal(
+        services,
+        await services.sessionPrincipals.principalFor(ctx.capability),
+      )
+    }),
     /**
-     * Served harness descriptors for one machine (POD-4475): the daemon's
-     * last `inventoryReport` descriptors, or [] when none arrived (older
-     * daemon, no report yet) — clients fall back to the bundled copy in
+     * Served harness descriptors for one machine (POD-4475): the ones its
+     * daemon last reported (`machineHarnessDescriptors`, saved on the machine
+     * row since POD-8005), or [] before its first report — clients fall back to the bundled copy in
      * `@podium/harness/browser`. Visibility-scoped like `list`: a machine
      * the principal cannot see yields nothing, never an error that leaks
      * its existence.
@@ -399,10 +418,13 @@ export const appRouter = t.router({
     descriptors: t.procedure
       .input(z.object({ machineId: MachineIdField }))
       .query(async ({ ctx, input }) => {
-        const modules = familyState(ctx).modules
-        const visible = await visibleMachinesFor(modules, ctx.capability)
+        const services = familyState(ctx).services
+        const visible = await machinesForPrincipal(
+          services,
+          await services.sessionPrincipals.principalFor(ctx.capability),
+        )
         if (!visible.some((machine) => machine.id === input.machineId)) return []
-        return modules.machines.harnessDescriptorsFor(input.machineId) ?? []
+        return (await services.machines.savedHarnessDescriptors(input.machineId)) ?? []
       }),
     // rename · revoke · pairingCode — DERIVED (POD-384). All three are hub-role
     // by contract (`serverRole: 'hub'`), which is where the 404 now comes from.
@@ -489,7 +511,6 @@ export const appRouter = t.router({
    * server IS the user's server. See `packages/commands/src/logs/contracts.ts`.
    */
   logs: t.router(logsFamilyProcedures()),
-  git: t.router(queryProcedures('git', GIT_QUERIES)),
   files: t.router(fileFamilyProcedures()),
   /**
    * THE WORKFLOW SURFACE IS DERIVED (POD-732, the 3.10 cutover).

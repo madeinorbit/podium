@@ -148,10 +148,6 @@ const store = {
           },
         }),
       },
-      memoryBreakdown: {
-        mutate: async () =>
-          await new Promise((resolve) => setTimeout(() => resolve(breakdown), DELAY)),
-      },
     },
     settings: {
       get: {

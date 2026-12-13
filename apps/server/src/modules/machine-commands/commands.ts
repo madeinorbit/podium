@@ -12,10 +12,32 @@ import {
   type MachineCommandKind,
   type MachineCommandState,
 } from '@podium/protocol/daemon'
+import type { LedgerWriter } from '@podium/sync'
+import { CLIENT_REFUSAL, type RefusalCode } from '../../client-refusal'
+import { composedLedgerOf } from '../../composed-ledger'
+import type { LedgerComposition } from '../../ledger-composition'
 import type { SessionStore } from '../../store'
 import type { MachineCommandRow } from '../../store/machine-commands'
+import { workspaceRates } from '../../workspace-rates'
 import { nudgeMachine } from '../machine-nudges'
-import { type MachineCommandKinds, type MachineCommandView, machineCommandKinds } from './kinds'
+import {
+  commandFilesEnded,
+  commandFilesProblem,
+  insertCommandFiles,
+  type StagedFile,
+} from './command-files'
+import {
+  commandEnded,
+  commandIdOfEffect,
+  insertCommandRecord,
+  mintCommandEffectId,
+} from './command-status'
+import {
+  type CommandEndedContext,
+  type MachineCommandKinds,
+  type MachineCommandView,
+  machineCommandKinds,
+} from './kinds'
 import { scheduleCommandExpiry, scheduleCommandPurge } from './sweep-jobs'
 
 /**
@@ -50,8 +72,15 @@ export type MachineCommandRefusal =
   | 'unknown-kind'
   | 'invalid-body'
   | 'body-too-large'
+  /** The workspace created more commands a second in this process than it may (POD-8459). */
+  | 'workspace-rate-limited'
 
 export class MachineCommandRefusedError extends Error {
+  /** A rate refusal answers 429 where it travels through a procedure; the others keep theirs. */
+  get [CLIENT_REFUSAL](): RefusalCode | undefined {
+    return this.refusal === 'workspace-rate-limited' ? 'TOO_MANY_REQUESTS' : undefined
+  }
+
   constructor(
     readonly refusal: MachineCommandRefusal,
     message: string,
@@ -73,8 +102,16 @@ const BACKLOG_LIMITS: BacklogLimits = {
 }
 
 export interface CreateMachineCommandInput {
-  /** Chosen from the thing the command serves, for example `effect:<effect id>`. */
-  readonly id: string
+  /**
+   * Chosen from the thing the command serves, including an `on-trouble` kind. For an `always` status it is
+   * `effect:<effect id>`, and is derived: leave it out.
+   */
+  readonly id?: string
+  /**
+   * For a kind with an `always` status: the id of its effect record, when a client app minted it (a
+   * person's create). Absent, one is minted.
+   */
+  readonly effectId?: string
   readonly machineId: MachineId
   readonly kind: MachineCommandKind
   /** Commands with the same partition run one at a time in number order. */
@@ -86,12 +123,19 @@ export interface CreateMachineCommandInput {
   readonly startBy?: number
   /** The condition the machine checks with its own facts just before the start. */
   readonly runIf?: unknown
+  /**
+   * The staged files the command names (POD-8060, `stageCommandFile`), by the names its kind
+   * declares. Only rows are written here; the bytes were stored before the transaction.
+   */
+  readonly files?: Readonly<Record<string, StagedFile>>
 }
 
 export interface CreatedMachineCommand {
   readonly command: MachineCommandView
   /** False when a command with this id existed: it is returned and nothing else happens. */
   readonly created: boolean
+  /** The effect record of a kind with a `status`, when this call wrote it. */
+  readonly effectId?: string
 }
 
 const parseJson = (text: string | null): unknown => {
@@ -121,8 +165,29 @@ export function viewOf(row: MachineCommandRow): MachineCommandView {
     reason: row.reason,
     result: parseJson(row.resultJson),
     cancelRequested: row.cancelRequested,
+    handedOver: row.sentAt !== null,
     createdAt: row.createdAt,
     endedAt: row.endedAt,
+  }
+}
+
+/**
+ * The end handlers' context over `store` (POD-8177): the store and the ledger composition this
+ * process built on it. Every role builds one before it ends a command: `composeData` (api and
+ * machine process), and the job runner's `recordWritingStores` (the background worker). It is
+ * read when a handler first asks for it, so a handler that writes no record needs none; a store
+ * with no composition then is a composition fault, never a state of the world.
+ */
+export function commandEndedContext(store: SessionStore): CommandEndedContext {
+  return {
+    store,
+    get ledger(): LedgerComposition {
+      const composition = composedLedgerOf(store)
+      if (composition === undefined) {
+        throw new Error('machine command end: no ledger composition for this store (compose it)')
+      }
+      return composition
+    },
   }
 }
 
@@ -131,19 +196,71 @@ export function viewOf(row: MachineCommandRow): MachineCommandView {
  * the removal of the rows after their retention.
  */
 export async function announceEnded(
-  store: SessionStore,
+  ctx: CommandEndedContext,
   rows: readonly MachineCommandRow[],
   kinds: MachineCommandKinds = machineCommandKinds,
 ): Promise<void> {
+  const { store } = ctx
   // Every end of a command passes here: the removal job is due when the earliest of these
   // leaves its retention (POD-7291).
   await scheduleCommandPurge(store, rows)
+  // Full end texts name the machine. One read for the batch, including a kind's mapped end;
+  // no read at creation, at a start, or when no ending kind declares full end texts.
+  const named = rows.filter((row) => {
+    const status = kinds.get(row.kind)?.status
+    return (
+      status !== undefined &&
+      (status.view.failed !== undefined || status.view.unknown !== undefined) &&
+      status.about(viewOf(row).body, row.machineId) !== undefined
+    )
+  })
+  const machines =
+    named.length === 0
+      ? undefined
+      : await store.machines.getMachines(named.map((row) => row.machineId))
   for (const row of rows) {
+    const kind = kinds.get(row.kind)
     const handlers = kinds.endedHandlers(row.kind)
-    if (handlers.length === 0) continue
+    if (kind?.status === undefined && handlers.length === 0) continue
     const view = viewOf(row)
-    for (const handler of handlers) await handler(view, store)
+    // A kind with a status: its record ends first, then the kind's own handlers (POD-8015). A
+    // kind whose own end decides what the record says runs that end first (POD-8082).
+    const amended = await kind?.status?.ended?.(view, ctx)
+    await commandEnded(
+      store,
+      kind,
+      amended === undefined ? view : { ...view, ...amended },
+      machines?.get(row.machineId)?.name,
+    )
+    for (const handler of handlers) await handler(view, ctx)
   }
+  // After every handler of the batch read them: the command's files go, and a body holding a
+  // person's text is emptied (POD-8060).
+  await commandFilesEnded(store, kinds, rows)
+}
+
+/**
+ * The machine was deleted or revoked, in the caller's transaction: its waiting commands end
+ * `failed` with `machine-deleted`, the ones handed over and not ended `unknown`, and their end
+ * handlers run. Database only, so any process that revokes a machine calls it: the machines
+ * service of a serving process (through `MachineCommandService.onMachineDeleted`, which also
+ * forgets this process's link once the transaction commits), and the background worker's
+ * revoke after an uninstall (POD-8116).
+ */
+export async function endCommandsOfDeletedMachine(
+  store: SessionStore,
+  machineId: MachineId,
+  now: number,
+  kinds: MachineCommandKinds = machineCommandKinds,
+): Promise<void> {
+  const unsent = await store.machineCommands.endUnsentOfMachine(
+    machineId,
+    'failed',
+    'machine-deleted',
+    now,
+  )
+  const sent = await store.machineCommands.endSentOfMachine(machineId, 'machine-deleted', now)
+  await announceEnded(commandEndedContext(store), [...unsent, ...sent], kinds)
 }
 
 /**
@@ -159,23 +276,66 @@ export async function createMachineCommand(
     readonly now?: number
     /** For tests: smaller caps than {@link BACKLOG_LIMITS}. */
     readonly backlog?: BacklogLimits
+    /**
+     * A person's create (`effects.create`): the command's own writer writes the record, and
+     * `actor` is who acted. Absent: the store's system writer, for a command the server decides.
+     */
+    readonly record?: {
+      readonly writer: Pick<LedgerWriter, 'commit'>
+      readonly actor?: string
+      /** What the record holds from its creation (`RequestedCommand.recordResult`). */
+      readonly result?: unknown
+    }
   } = {},
 ): Promise<CreatedMachineCommand> {
   const kinds = opts.kinds ?? machineCommandKinds
+  const kind = kinds.get(input.kind)
+  const status = kind?.status
+  // An always-recorded command names its record. Trouble-only commands keep their own id:
+  // no record exists until a mapped failed or unknown end (POD-8018). A command recorded on
+  // request has a record only when a person's request named one (POD-8016).
+  const effectId =
+    status === undefined || status.record === 'on-trouble'
+      ? undefined
+      : status.record === 'on-request'
+        ? input.effectId
+        : (input.effectId ?? mintCommandEffectId())
+  const id = effectId === undefined ? input.id : commandIdOfEffect(effectId)
+  if (id === undefined) throw new Error(`a '${input.kind}' command needs an id`)
+  if (effectId !== undefined && input.id !== undefined && input.id !== id) {
+    throw new Error(`a '${input.kind}' command's id is its record's: ${id}, not ${input.id}`)
+  }
   return await store.transact(async () => {
-    const existing = await store.machineCommands.get(input.id)
+    const existing = await store.machineCommands.get(id)
     if (existing) return { command: viewOf(existing), created: false }
-    const kind = kinds.get(input.kind)
     if (!kind) {
       throw new MachineCommandRefusedError(
         'unknown-kind',
         `no machine command kind '${input.kind}'`,
       )
     }
+    // THE WORKSPACE'S CREATION RATE IN THIS PROCESS (POD-8459, workspace-rates.ts). A command that
+    // exists already does not count; a kind that stops work is never refused, as for the backlog.
+    if (
+      !kind.neverRefusedForBacklog &&
+      !workspaceRates().admit(store.workspaceId, 'machineCommands')
+    ) {
+      throw new MachineCommandRefusedError(
+        'workspace-rate-limited',
+        'This workspace is creating machine commands too fast. Try again shortly.',
+      )
+    }
     if (!kind.schema.safeParse(input.body).success) {
       throw new MachineCommandRefusedError(
         'invalid-body',
         `the body of a '${input.kind}' command does not have its kind's shape`,
+      )
+    }
+    const files = commandFilesProblem(kind.files, input.files)
+    if (files !== undefined) {
+      throw new MachineCommandRefusedError(
+        files.refusal,
+        `the files of a '${input.kind}' command do not fit its kind: ${files.why}`,
       )
     }
     if (
@@ -213,7 +373,7 @@ export async function createMachineCommand(
     const now = opts.now ?? Date.now()
     const seq = await store.machineCommands.nextSeq(input.machineId, now)
     const row = await store.machineCommands.insert({
-      id: input.id,
+      id,
       machineId: input.machineId,
       seq,
       kind: input.kind,
@@ -224,11 +384,59 @@ export async function createMachineCommand(
       runIfJson: input.runIf === undefined ? null : JSON.stringify(input.runIf),
       now,
     })
+    await insertCommandFiles(store, id, input.files, now)
     // A command that must start by a time expires at that time if it was not handed over: the
     // expiry job is due by then (POD-7291).
     if (row.startBy !== null) await scheduleCommandExpiry(store, row.startBy)
+    let recordId: string | undefined
+    if (status !== undefined && effectId !== undefined) {
+      const record = await insertCommandRecord(
+        store,
+        status as Parameters<typeof insertCommandRecord>[1],
+        {
+          effectId,
+          kind: input.kind,
+          machineId: input.machineId,
+          body: input.body,
+          onBehalfOf: input.onBehalfOf ?? null,
+          startBy: input.startBy,
+          ...(opts.record?.actor !== undefined ? { actor: opts.record.actor } : {}),
+          ...(opts.record?.result !== undefined ? { result: opts.record.result } : {}),
+        },
+        now,
+        opts.record?.writer,
+      )
+      recordId = record?.id
+    }
     await nudgeMachine(store, input.machineId, MACHINE_COMMANDS_NUDGE, now)
-    return { command: viewOf(row), created: true }
+    return {
+      command: viewOf(row),
+      created: true,
+      ...(recordId === undefined ? {} : { effectId: recordId }),
+    }
+  })
+}
+
+/**
+ * STOP WAITING FOR A HANDED-OVER COMMAND (POD-8060, the cancel rule `abandon`): the command ends
+ * at once, `unknown` with `reason`, in the caller's transaction, and its end runs there (its
+ * record, its handlers, its files). The cancel is still stored on the row and sent to the machine
+ * at its next connect; a late result of the machine is dropped. `undefined` when the command was
+ * never handed over or has ended: the caller cancels or leaves it.
+ */
+export async function abandonMachineCommand(
+  store: SessionStore,
+  id: string,
+  reason: string,
+  opts: { readonly kinds?: MachineCommandKinds; readonly now?: number } = {},
+): Promise<MachineCommandView | undefined> {
+  const now = opts.now ?? Date.now()
+  return await store.transact(async () => {
+    const ended = await store.machineCommands.abandonSent(id, reason, now)
+    if (!ended) return undefined
+    await announceEnded(commandEndedContext(store), [ended], opts.kinds)
+    await nudgeMachine(store, ended.machineId, MACHINE_COMMANDS_NUDGE, now)
+    return viewOf(ended)
   })
 }
 
@@ -264,7 +472,7 @@ export async function cancelMachineCommand(
         now,
       })
       if (ended) {
-        await announceEnded(store, [ended], opts.kinds)
+        await announceEnded(commandEndedContext(store), [ended], opts.kinds)
         return viewOf(ended)
       }
     }

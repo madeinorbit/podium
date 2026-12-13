@@ -165,6 +165,11 @@
       "types": "./src/code-highlight.ts",
       "import": "./src/code-highlight.ts"
     },
+    "./react/server-capabilities": {
+      "@podium/source": "./src/react/server-capabilities.ts",
+      "types": "./src/react/server-capabilities.ts",
+      "import": "./src/react/server-capabilities.ts"
+    },
     "./react/transcript-scroll": {
       "@podium/source": "./src/react/use-dom-transcript-scroll.ts",
       "types": "./src/react/use-dom-transcript-scroll.ts",
@@ -219,6 +224,11 @@
       "@podium/source": "./src/live-connection/server-follow.ts",
       "types": "./src/live-connection/server-follow.ts",
       "import": "./src/live-connection/server-follow.ts"
+    },
+    "./workspace-close": {
+      "@podium/source": "./src/live-connection/workspace-close.ts",
+      "types": "./src/live-connection/workspace-close.ts",
+      "import": "./src/live-connection/workspace-close.ts"
     },
     "./test-support/transcript-cache": {
       "@podium/source": "./test-support/transcript-cache.ts",
@@ -330,6 +340,16 @@
       "types": "./src/notices.ts",
       "import": "./src/notices.ts"
     },
+    "./machine-queries": {
+      "@podium/source": "./src/machine-queries.ts",
+      "types": "./src/machine-queries.ts",
+      "import": "./src/machine-queries.ts"
+    },
+    "./file-search": {
+      "@podium/source": "./src/file-search.ts",
+      "types": "./src/file-search.ts",
+      "import": "./src/file-search.ts"
+    },
     "./test-support/command-hooks": {
       "@podium/source": "./test-support/command-hooks.ts",
       "types": "./test-support/command-hooks.ts",
@@ -339,6 +359,11 @@
       "@podium/source": "./test-support/reference-commands.ts",
       "types": "./test-support/reference-commands.ts",
       "import": "./test-support/reference-commands.ts"
+    },
+    "./plan-limits": {
+      "@podium/source": "./src/plan-limits.ts",
+      "types": "./src/plan-limits.ts",
+      "import": "./src/plan-limits.ts"
     }
   },
   "scripts": {

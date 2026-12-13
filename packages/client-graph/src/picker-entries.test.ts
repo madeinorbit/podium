@@ -10,21 +10,43 @@ import { LOADING } from './worklist/rollup'
 const stamp = (minute: number) => `2026-10-09T00:${String(minute).padStart(2, '0')}:00Z`
 type Row = Record<string, unknown>
 const issue = (id: string, seq: number, patch: Row = {}): Row => ({
-  id, seq, title: `Task ${seq}`, repoId: 'repo', repoPath: '/repo', stage: 'in_progress',
-  createdAt: stamp(0), updatedAt: stamp(0), labels: [], deps: [], ...patch,
+  id,
+  seq,
+  title: `Task ${seq}`,
+  repoId: 'repo',
+  repoPath: '/repo',
+  stage: 'in_progress',
+  createdAt: stamp(0),
+  updatedAt: stamp(0),
+  labels: [],
+  deps: [],
+  ...patch,
 })
 const seat = (sessionId: string, issueId: string | undefined, patch: Row = {}): Row => ({
-  sessionId, issueId, cwd: '/repo', agentKind: 'codex', status: 'live', title: sessionId,
-  createdAt: stamp(0), lastActiveAt: stamp(1), ...patch,
+  sessionId,
+  issueId,
+  cwd: '/repo',
+  agentKind: 'codex',
+  status: 'live',
+  title: sessionId,
+  createdAt: stamp(0),
+  lastActiveAt: stamp(1),
+  ...patch,
 })
 
 /** `parents` tasks, each with three children and two seats, plus orders. */
 function catalog(parents: number, extra: { issues?: Row[]; sessions?: Row[] } = {}) {
-  const issues: Row[] = [], sessions: Row[] = []
+  const issues: Row[] = [],
+    sessions: Row[] = []
   for (let n = 0; n < parents; n++) {
     issues.push(issue(`p${n}`, n * 4 + 1))
     for (let c = 0; c < 3; c++)
-      issues.push(issue(`p${n}-c${c}`, n * 4 + 2 + c, { parentId: `p${n}`, stage: c === 0 ? 'done' : 'planning' }))
+      issues.push(
+        issue(`p${n}-c${c}`, n * 4 + 2 + c, {
+          parentId: `p${n}`,
+          stage: c === 0 ? 'done' : 'planning',
+        }),
+      )
     sessions.push(seat(`s${n}-a`, `p${n}`), seat(`s${n}-b`, `p${n}`, { lastActiveAt: stamp(2) }))
   }
   issues.push(...(extra.issues ?? []))
@@ -33,9 +55,23 @@ function catalog(parents: number, extra: { issues?: Row[]; sessions?: Row[] } = 
   pool.apply({
     type: 'replace',
     rows: [
-      { kind: 'worktree', id: '/repo', value: { path: '/repo', repoId: 'repo', repoPath: '/repo', prefix: 'POD', repoName: 'Repo' } },
+      {
+        kind: 'worktree',
+        id: '/repo',
+        value: {
+          path: '/repo',
+          repoId: 'repo',
+          repoPath: '/repo',
+          prefix: 'POD',
+          repoName: 'Repo',
+        },
+      },
       ...issues.map((value) => ({ kind: 'issue' as const, id: value.id as string, value })),
-      ...sessions.map((value) => ({ kind: 'session' as const, id: value.sessionId as string, value })),
+      ...sessions.map((value) => ({
+        kind: 'session' as const,
+        id: value.sessionId as string,
+        value,
+      })),
     ] as never,
   })
   return pool
@@ -56,7 +92,7 @@ function spyReads(pool: MobxPool) {
       const out = new Set<string>()
       for (const spy of [graph, many, size, subset])
         for (const [from, id, relation] of spy.mock.calls)
-          if (from === 'issue' && ['treeChildren', 'pageSessions', 'missionSessions', 'sessions'].includes(relation))
+          if (from === 'issue' && ['treeChildren', 'pageSessions', 'sessions'].includes(relation))
             out.add(id)
       for (const [id] of children.mock.calls) out.add(id)
       return out
@@ -64,7 +100,9 @@ function spyReads(pool: MobxPool) {
     rowIds(kind: string): Set<string> {
       return new Set(rows.mock.calls.filter(([entity]) => entity === kind).map(([, id]) => id))
     },
-    restore() { for (const spy of [rows, graph, many, size, subset, children]) spy.mockRestore() },
+    restore() {
+      for (const spy of [rows, graph, many, size, subset, children]) spy.mockRestore()
+    },
   }
 }
 
@@ -77,7 +115,9 @@ describe('mention search (POD-5831)', () => {
       try {
         picker.search('task', 2)
         expect(picker.issueIds).toHaveLength(2)
-        expect(picker.issueIds).toEqual(chatMentionMatches(pool, 'task', 2).issues.map((row) => row.id))
+        expect(picker.issueIds).toEqual(
+          chatMentionMatches(pool, 'task', 2).issues.map((row) => row.id),
+        )
         const shown = new Set(picker.issueIds)
         for (const id of picker.issueIds) expect(picker.issue(id)).toMatchObject({ id })
         expect(reads.rowIds('issue').size).toBeGreaterThan(0)

@@ -5,13 +5,13 @@ import type { Capability } from '@podium/model'
 import { asUserId, firstAdminMemberId } from '@podium/model'
 import { loadConfig } from '@podium/runtime/config'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { SessionRegistry } from './relay'
-import { RepoRegistry } from './repo-registry'
+import { SessionRegistry } from './live/relay'
 import { appRouter } from './router'
 import { SELF_HOSTED_WORKSPACE_ID } from './self-hosted-workspace'
 import { OPERATOR, permissiveFixturePrincipal } from './test-support/capabilities'
 import { attachHostDaemon } from './test-support/host-daemon'
 import { openTestStore } from './test-support/open-test-store'
+import { requestPartsOf } from './test-support/request-parts'
 import { openTestIdentity } from './test-support/test-identity'
 
 /**
@@ -32,8 +32,8 @@ async function harness(
     memberCredentials: identity.credentials,
   })
   await attachHostDaemon(registry, () => {})
-  const repos = new RepoRegistry(registry, registry.sessionStore)
-  
+  const repos = registry.services.repos
+
   const users = registry.sessionStore.users
   const loginRequired = (): Promise<boolean> => identity.workspace.signInRequired()
   const memberId = member
@@ -53,7 +53,7 @@ async function harness(
       }
     : OPERATOR
   const context = {
-    registry,
+    ...requestPartsOf(registry),
     repos,
     users,
     loginRequired,

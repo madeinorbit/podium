@@ -26,14 +26,13 @@ new line numbers after migration.
 | BrowserOpenOverlay | 60, 61 | Session summaries and stable hub |
 | CommandPaletteBoundary | 18 | Existing command reader, preserved |
 | MachinesPanel | 157 | Pool machine rows and stable settings/API actions |
-| RightDock | 124, 138 | Session/file focus, worktree scope, issues, shipping orders and lanes |
-| RightRail | 125, 137 | Scoped shipping counts |
+| RightDock | 124, 138 | Session/file focus, worktree scope, issues |
 | PodiumLinkHost | 73, 85 | Session/issue summaries; full artifact manifest on demand |
 | use-desktop-close-tab | 19 | Selected workspace layout and file tabs |
 
 `shell-schema.ts` declares window controls, approval/file/workspace/lane entities,
 their resident relations and required issue/session summaries before attaching
-the reader. Shared header sources continue to own machine, repository and order
+the reader. Shared header sources continue to own machine and repository
 rows. `ShellSource` borrows the existing runtime and replica through one
 `sources.ensure('shell-controls', ...)` registration; lane deltas use addressed
 replica rows. Actions and transports are acquired once from the existing owner.
@@ -44,15 +43,13 @@ existing batched loader; artifact links demand a full manifest, retry their
 accepted click and release completed or expired watches. Pending link queues
 and artifact watches are bounded. Relation buckets contain resident rows.
 Large reads run in the component observer, without inline pool projections.
-Cached chrome results contain only consumed window and mission fields. The rail
-uses a separate cached shipping-count result, so pane/clock changes with equal
-counts do not wake its observer.
+Cached chrome results contain only consumed window and mission fields.
 
 ## Browser count and render proof
 
 Real Chromium runs on flatblock in `~/podium-test-5162` with that checkout's
 `.toolchain` Bun 1.4.2 and library path. The offline fixture has 5,600 issues,
-5,016 sessions, three machines, four shipping orders and one lane. Both arms
+5,016 sessions and three machines. Both arms
 enable the previously landed shared-pilot screens; only `mobxShell` changes.
 Two hundred material session feed updates produce 201 runtime publications,
 including the navigation follow-up, in each arm.
@@ -120,8 +117,7 @@ Replay runs only on ludovico. The final count-only report covers 6,051 issues,
 compare 78,617 positions with zero differences and zero pending rows, including
 AppShell's compact/expanded mission decision. Window controls
 and file layouts are constructed in memory; this is not a replay of private
-saved device layouts. The operator corpus currently has no shipping orders or
-lanes; the synthetic fixtures provide that coverage.
+saved device layouts.
 
 Bootstrap and discovery data stay in process memory. The offline parser adapts
 only the bootstrap framing version metadata (operator wire version 4), without
@@ -129,10 +125,10 @@ changing entity payloads. No private rows, names, paths or identifiers are
 exported to flatblock or attached as artifacts. No operator window setting is
 written, and no operator process is restarted.
 
-The replay palette inversion reports seven differences and exits 1. Twelve
+The replay palette inversion reports seven differences and exits 1. Nine
 production-reader faults also reach and fail the parity assertion: window,
 approval order, file path, close workspace, chrome count, dock attachment,
-shipping count, order order, lane destination, machine name, session name and
+machine name, session name and
 issue prefix. Two additional observer controls restore unused chrome dependencies
 and bypass the rail-count cache. The runner restores each source file in
 `finally`. Comparator unit controls additionally verify every diagnostic section.

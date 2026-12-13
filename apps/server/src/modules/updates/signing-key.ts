@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import { stateDir } from '@podium/runtime/config'
 
 export {
+  instanceInstallSecrets,
   readOrCreateUpdateSigningKey,
   rotateUpdateSigningKey,
   type UpdateSigningKey,

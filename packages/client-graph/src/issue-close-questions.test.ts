@@ -77,7 +77,6 @@ it('maintains canonical web session concerns without counting archives, shells o
   const f = fixture([
     issue('target'),
     session('working'),
-    session('headless', { headless: true }),
     session('offer', { offer: { message: 'Choose', actions: [], createdAt: old } }),
     session('archive', { archived: true }),
     session('shell', { agentKind: 'shell', busy: true }),
@@ -94,15 +93,15 @@ it('maintains canonical web session concerns without counting archives, shells o
     expect(f.pool.queries.collapsed('z-twin')).toBe(false)
     expect(issuePages(f.pool).closeFacts('target')).not.toBe(LOADING)
     expect(issuePages(f.pool).closeFacts('absent')).toBeUndefined()
-    // Only live working + headless are green; offers and parked phases are not.
-    expect(f.pool.queries.issueCloseCounts('target')).toEqual({ offers: 1, working: 2 })
+    // Only the live working session is green; offers and parked phases are not.
+    expect(f.pool.queries.issueCloseCounts('target')).toEqual({ offers: 1, working: 1 })
     f.publish({
       type: 'update',
       rows: [
         session('a-twin', { status: 'live', resume: { kind: 'codex-thread', value: 'twins' } }),
       ],
     })
-    expect(f.pool.queries.issueCloseCounts('target')).toEqual({ offers: 1, working: 3 })
+    expect(f.pool.queries.issueCloseCounts('target')).toEqual({ offers: 1, working: 2 })
   } finally {
     f.pool.dispose()
   }
@@ -132,7 +131,7 @@ it('publishes only affected owners across moves, optimism, rollback, deletion an
     expect(seen).toEqual({ offers: 0, working: 0 })
     f.publish({ type: 'update', rows: [{ kind: 'session', id: 'seat', value: undefined }] })
     expect(seen).toEqual({ offers: 0, working: 0 })
-    f.fresh([issue('target'), session('fresh', { headless: true })])
+    f.fresh([issue('target'), session('fresh')])
     expect(seen).toEqual({ offers: 0, working: 1 })
   } finally {
     stop()

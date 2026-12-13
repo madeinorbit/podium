@@ -12,12 +12,12 @@
  *   GET  /state              → { machines, sessions }
  *   POST /spawn   {cwd,title?}          → createSession (claude-code, local)
  *   POST /send    {sessionId,text}      → sendText
- *   POST /handoff {sessionId,machineId} → sessions.handoffSession (awaited)
+ *   POST /handoff {sessionId,machineId} → a session.handoff record (awaited)
  *   POST /scan                          → RepoRegistry.scanReposAll()
  */
-import { createServer } from 'node:http'
-import { handoffControl } from './iso-handoff-control'
+
 import { writeFileSync } from 'node:fs'
+import { createServer } from 'node:http'
 import { join } from 'node:path'
 import {
   agentLaunchCommand,
@@ -25,18 +25,20 @@ import {
   type LaunchOptions,
   type LaunchSpec,
 } from '@podium/harness'
-import type { AgentKind } from '@podium/model'
+import { type AgentKind, firstAdminMemberId, type MachineId, type SessionId } from '@podium/model'
+import { readOrCreateLocalMachineId } from '@podium/runtime/local-machine'
 import { startDaemon } from '../../apps/daemon/src/daemon'
 import { runIndexRefreshJob, runMemoryBreakdownJob } from '../../apps/daemon/src/discovery-jobs'
 import type { WorkerJob } from '../../apps/daemon/src/discovery-worker'
 import { DiscoveryWorkerClient, type WorkerLike } from '../../apps/daemon/src/worker-client'
-import { OPERATOR } from '../../apps/server/src/issue-authz'
-import { readOrCreateLocalMachineId } from '@podium/runtime/local-machine'
+import { userCommandPrincipal } from '../../apps/server/src/command-principal'
 import { sha256 } from '../../apps/server/src/modules/machines/service'
+import { handoffThroughEffect } from '../../apps/server/src/modules/sessions/session-handoff-effect'
 import { RepoRegistry } from '../../apps/server/src/repo-registry'
-import { startServer } from '../../apps/server/src/test-support/enrolled-server'
 import type { SessionStore } from '../../apps/server/src/store'
+import { startServer } from '../../apps/server/src/test-support/enrolled-server'
 import { applyHarnessEnv, reapHarnessSessions } from './harness-env'
+import { handoffControl } from './iso-handoff-control'
 
 function inlineWorkerClient(): DiscoveryWorkerClient {
   return new DiscoveryWorkerClient({
@@ -127,24 +129,30 @@ const daemon = await startDaemon({
   workerClient: inlineWorkerClient(),
 })
 
-const mods = server.registry.modules
+const mods = server.registry.live
 
-const control = createServer(handoffControl({
-  listMachines: () => mods.machines.listMachines(),
-  listSessions: () => mods.sessions.listSessions(),
-  listRepos: () => store.repos.listRepos(),
-  createSession: (body) => mods.sessions.createSession({
-    agentKind: 'claude-code',
-    machineId: readOrCreateLocalMachineId(),
-    ...(body as { cwd: string; title?: string }),
+const control = createServer(
+  handoffControl({
+    listMachines: () => mods.machines.listMachines(),
+    listSessions: () => mods.sessions.listSessions(),
+    listRepos: () => store.repos.listRepos(),
+    createSession: (body) =>
+      mods.sessions.createSession({
+        agentKind: 'claude-code',
+        machineId: readOrCreateLocalMachineId(),
+        ...(body as { cwd: string; title?: string }),
+      }),
+    sendText: (body) => mods.sessions.sendText(body as { sessionId: string; text: string }),
+    // The tRPC route's path: a session.handoff record whose run opens the move (POD-8072).
+    handoffSession: (body) =>
+      handoffThroughEffect(
+        mods,
+        userCommandPrincipal(store.workspaceId, firstAdminMemberId(), 'admin'),
+        body as { sessionId: SessionId; machineId: MachineId },
+      ),
+    scanRepos: () => repoRegistry.scanReposAll(),
   }),
-  sendText: (body) => mods.sessions.sendText(body as { sessionId: string; text: string }),
-  // Match the tRPC operator principal seam on both participating machines.
-  handoffSession: (body) => mods.sessions.handoffSession(
-    body as { sessionId: string; machineId: string }, { capability: OPERATOR },
-  ),
-  scanRepos: () => repoRegistry.scanReposAll(),
-}))
+)
 control.listen(CONTROL_PORT, '127.0.0.1')
 
 console.log(

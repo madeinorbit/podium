@@ -7,11 +7,11 @@
  * capability. `undefined` means the writer may no longer act; the run refuses.
  */
 
-import { asUserId, type SessionId } from '@podium/model'
+import { asUserId, type SessionId, type WorkspaceId } from '@podium/model'
 import { type CommandPrincipal, userCommandPrincipal } from '../../command-principal'
-import type { RegistryModules } from '../../relay'
 import type { EffectRow } from '../../store/effects'
 import type { UsersRepository } from '../../store/users'
+import type { SessionLifecycle } from '../sessions/lifecycle'
 
 /** The refusal a run answers when its writer may no longer act. */
 export const WRITER_NO_LONGER_ALLOWED = 'The writer may no longer do this.'
@@ -22,8 +22,17 @@ export const writingAgentOf = (record: EffectRow): SessionId | undefined =>
     ? (record.actor.slice('session:'.length) as SessionId)
     : undefined
 
+/** What the writer's check reads: the workspace and its sessions' principals. */
+export interface WriterReads {
+  readonly workspaceId: WorkspaceId
+  readonly sessions: Pick<
+    SessionLifecycle,
+    'sessionRowExists' | 'principalFor' | 'capabilityForSession'
+  >
+}
+
 export async function writerPrincipalNow(
-  modules: RegistryModules,
+  modules: WriterReads,
   users: Pick<UsersRepository, 'get'>,
   record: EffectRow,
 ): Promise<CommandPrincipal | undefined> {
@@ -39,7 +48,7 @@ export async function writerPrincipalNow(
 
 /** An agent session's principal as it is now; undefined when it is gone. */
 export async function agentCommandPrincipal(
-  modules: RegistryModules,
+  modules: WriterReads,
   agent: SessionId,
 ): Promise<CommandPrincipal | undefined> {
   const sessions = modules.sessions

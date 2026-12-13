@@ -1,0 +1,324 @@
+{
+  "family": "activity-feed",
+  "note": "Golden wire fixtures (POD-360). Generated — regenerate with `bun run fixtures:wire:update`. `wire` is what a peer sends; `parseAdded` is what the schema defaults in; `parseChanged` must stay empty (parse is value-transparent); `encoded` pins the serialized bytes.",
+  "cases": [
+    {
+      "schema": "ActivityFeedClientMessage",
+      "variant": "minimal",
+      "wire": {
+        "type": "activityFeedSubscribe"
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"type\":\"activityFeedSubscribe\"}"
+    },
+    {
+      "schema": "ActivityFeedClientMessage",
+      "variant": "full/arm0",
+      "wire": {
+        "type": "activityFeedSubscribe",
+        "from": {
+          "epoch": "from.epoch",
+          "seq": 1
+        }
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"type\":\"activityFeedSubscribe\",\"from\":{\"epoch\":\"from.epoch\",\"seq\":1}}"
+    },
+    {
+      "schema": "ActivityFeedClientMessage",
+      "variant": "full/arm1",
+      "wire": {
+        "type": "activityFeedUnsubscribe"
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"type\":\"activityFeedUnsubscribe\"}"
+    },
+    {
+      "schema": "ActivityFeedClosedMessage",
+      "variant": "minimal",
+      "wire": {
+        "type": "activityFeedClosed",
+        "reason": "revoked"
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"type\":\"activityFeedClosed\",\"reason\":\"revoked\"}"
+    },
+    {
+      "schema": "ActivityFeedClosedMessage",
+      "variant": "full",
+      "wire": {
+        "type": "activityFeedClosed",
+        "reason": "revoked"
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"type\":\"activityFeedClosed\",\"reason\":\"revoked\"}"
+    },
+    {
+      "schema": "ActivityFeedEntry",
+      "variant": "minimal",
+      "wire": {
+        "id": "id",
+        "activityAt": null,
+        "busy": true,
+        "live": true
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"id\":\"id\",\"activityAt\":null,\"busy\":true,\"live\":true}"
+    },
+    {
+      "schema": "ActivityFeedEntry",
+      "variant": "full",
+      "wire": {
+        "id": "id",
+        "activityAt": "activityAt",
+        "busy": true,
+        "live": true
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"id\":\"id\",\"activityAt\":\"activityAt\",\"busy\":true,\"live\":true}"
+    },
+    {
+      "schema": "ActivityFeedPosition",
+      "variant": "minimal",
+      "wire": {
+        "epoch": "epoch",
+        "seq": 1
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"epoch\":\"epoch\",\"seq\":1}"
+    },
+    {
+      "schema": "ActivityFeedPosition",
+      "variant": "full",
+      "wire": {
+        "epoch": "epoch",
+        "seq": 1
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"epoch\":\"epoch\",\"seq\":1}"
+    },
+    {
+      "schema": "ActivityFeedServerMessage",
+      "variant": "minimal",
+      "wire": {
+        "type": "activityFeedSnapshot",
+        "position": {
+          "epoch": "position.epoch",
+          "seq": 1
+        },
+        "entries": []
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"type\":\"activityFeedSnapshot\",\"position\":{\"epoch\":\"position.epoch\",\"seq\":1},\"entries\":[]}"
+    },
+    {
+      "schema": "ActivityFeedServerMessage",
+      "variant": "full/arm0",
+      "wire": {
+        "type": "activityFeedSnapshot",
+        "position": {
+          "epoch": "position.epoch",
+          "seq": 1
+        },
+        "entries": [
+          {
+            "id": "entries[0].id",
+            "activityAt": "entries[0].activityAt",
+            "busy": true,
+            "live": true
+          }
+        ],
+        "cut": true
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"type\":\"activityFeedSnapshot\",\"position\":{\"epoch\":\"position.epoch\",\"seq\":1},\"entries\":[{\"id\":\"entries[0].id\",\"activityAt\":\"entries[0].activityAt\",\"busy\":true,\"live\":true}],\"cut\":true}"
+    },
+    {
+      "schema": "ActivityFeedServerMessage",
+      "variant": "full/arm1",
+      "wire": {
+        "type": "activityFeedUpdate",
+        "position": {
+          "epoch": "position.epoch",
+          "seq": 2
+        },
+        "changed": [
+          {
+            "id": "changed[0].id",
+            "activityAt": "changed[0].activityAt",
+            "busy": false,
+            "live": false
+          }
+        ],
+        "removed": ["removed[0]"]
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"type\":\"activityFeedUpdate\",\"position\":{\"epoch\":\"position.epoch\",\"seq\":2},\"changed\":[{\"id\":\"changed[0].id\",\"activityAt\":\"changed[0].activityAt\",\"busy\":false,\"live\":false}],\"removed\":[\"removed[0]\"]}"
+    },
+    {
+      "schema": "ActivityFeedServerMessage",
+      "variant": "full/arm2",
+      "wire": {
+        "type": "activityFeedClosed",
+        "reason": "overflow"
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"type\":\"activityFeedClosed\",\"reason\":\"overflow\"}"
+    },
+    {
+      "schema": "ActivityFeedSnapshotMessage",
+      "variant": "minimal",
+      "wire": {
+        "type": "activityFeedSnapshot",
+        "position": {
+          "epoch": "position.epoch",
+          "seq": 1
+        },
+        "entries": []
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"type\":\"activityFeedSnapshot\",\"position\":{\"epoch\":\"position.epoch\",\"seq\":1},\"entries\":[]}"
+    },
+    {
+      "schema": "ActivityFeedSnapshotMessage",
+      "variant": "full",
+      "wire": {
+        "type": "activityFeedSnapshot",
+        "position": {
+          "epoch": "position.epoch",
+          "seq": 1
+        },
+        "entries": [
+          {
+            "id": "entries[0].id",
+            "activityAt": "entries[0].activityAt",
+            "busy": true,
+            "live": true
+          }
+        ],
+        "cut": true
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"type\":\"activityFeedSnapshot\",\"position\":{\"epoch\":\"position.epoch\",\"seq\":1},\"entries\":[{\"id\":\"entries[0].id\",\"activityAt\":\"entries[0].activityAt\",\"busy\":true,\"live\":true}],\"cut\":true}"
+    },
+    {
+      "schema": "ActivityFeedSubscribeMessage",
+      "variant": "minimal",
+      "wire": {
+        "type": "activityFeedSubscribe"
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"type\":\"activityFeedSubscribe\"}"
+    },
+    {
+      "schema": "ActivityFeedSubscribeMessage",
+      "variant": "full",
+      "wire": {
+        "type": "activityFeedSubscribe",
+        "from": {
+          "epoch": "from.epoch",
+          "seq": 1
+        }
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"type\":\"activityFeedSubscribe\",\"from\":{\"epoch\":\"from.epoch\",\"seq\":1}}"
+    },
+    {
+      "schema": "ActivityFeedUnsubscribeMessage",
+      "variant": "minimal",
+      "wire": {
+        "type": "activityFeedUnsubscribe"
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"type\":\"activityFeedUnsubscribe\"}"
+    },
+    {
+      "schema": "ActivityFeedUnsubscribeMessage",
+      "variant": "full",
+      "wire": {
+        "type": "activityFeedUnsubscribe"
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"type\":\"activityFeedUnsubscribe\"}"
+    },
+    {
+      "schema": "ActivityFeedUpdateMessage",
+      "variant": "minimal",
+      "wire": {
+        "type": "activityFeedUpdate",
+        "position": {
+          "epoch": "position.epoch",
+          "seq": 1
+        },
+        "changed": [],
+        "removed": []
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"type\":\"activityFeedUpdate\",\"position\":{\"epoch\":\"position.epoch\",\"seq\":1},\"changed\":[],\"removed\":[]}"
+    },
+    {
+      "schema": "ActivityFeedUpdateMessage",
+      "variant": "full",
+      "wire": {
+        "type": "activityFeedUpdate",
+        "position": {
+          "epoch": "position.epoch",
+          "seq": 1
+        },
+        "changed": [
+          {
+            "id": "changed[0].id",
+            "activityAt": "changed[0].activityAt",
+            "busy": true,
+            "live": true
+          }
+        ],
+        "removed": ["removed[0]"]
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"type\":\"activityFeedUpdate\",\"position\":{\"epoch\":\"position.epoch\",\"seq\":1},\"changed\":[{\"id\":\"changed[0].id\",\"activityAt\":\"changed[0].activityAt\",\"busy\":true,\"live\":true}],\"removed\":[\"removed[0]\"]}"
+    }
+  ]
+}

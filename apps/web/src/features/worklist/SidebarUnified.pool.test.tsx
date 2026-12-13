@@ -268,7 +268,7 @@ describe('real sidebar pool cutover', () => {
     expect(mode.reads).toBe(0)
   })
 
-  it('preserves legacy navigation membership for exited, headless and archived sessions', async () => {
+  it('preserves navigation membership for exited and archived sessions', async () => {
     vi.useFakeTimers({ toFake: ['Date'] })
     vi.setSystemTime(NOW)
     for (const layer of ['pool'] as const) {
@@ -280,13 +280,8 @@ describe('real sidebar pool cutover', () => {
       fireEvent.click(screen.getByText('Only responsive target'))
       expect(referenceState(runtime).paneA).toBe('synthetic-session-11')
       await act(async () => {
-        fixture.patch('session', 'synthetic-session-11', { status: 'live', headless: true })
+        fixture.patch('session', 'synthetic-session-11', { archived: true })
         referenceState(runtime).setPane('A', asSessionId('synthetic-guest-1'))
-      })
-      fireEvent.click(screen.getByText('Only responsive target'))
-      expect(referenceState(runtime).paneA).toBe('synthetic-guest-1')
-      await act(async () => {
-        fixture.patch('session', 'synthetic-session-11', { headless: false, archived: true })
       })
       fireEvent.click(screen.getByText('Only responsive target'))
       expect(referenceState(runtime).paneA).toBe('synthetic-guest-1')

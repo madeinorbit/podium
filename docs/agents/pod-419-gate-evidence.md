@@ -137,10 +137,6 @@ at its declaration site and in the commit that made it.
 - **It lives in `packages/sync`, not in the clients.** No new `apps/web` or
   `apps/mobile` import, so POD-307 can decide the client→sync platform edge
   either way without touching this diff.
-- **Every dependency added for the relocation is REQUIRED, not optional.** An
-  omitted injection would silently disable Telegram or every one-shot completion
-  on an instance that HAS the material configured. The compiler named all nine
-  call sites; a default would have named none.
 - **`llmClient` takes one resolved key, not the `apiKeys` record.** A function
   that takes every key can be handed the blob again.
 - **The repository has no bulk value accessor.** A

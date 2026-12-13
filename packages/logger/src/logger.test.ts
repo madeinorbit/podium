@@ -1,6 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { configureLevelsFromEnv, setLogLevel, setNamespaceLevel } from './level-control'
-import { createLogger, getProcessContext, resetLogging, setProcessContext } from './logger'
+import {
+  createLogger,
+  getProcessContext,
+  resetLogging,
+  setLogContextSource,
+  setProcessContext,
+} from './logger'
 import type { LogRecord } from './record'
 import { addSink } from './sinks'
 import { createRingBufferSink } from './sinks/ring-buffer'
@@ -214,5 +220,57 @@ describe('level gating, continued', () => {
     expect(log.isLevelEnabled('error')).toBe(true)
     log.error('now it lands')
     expect(seen.map((r) => r.msg)).toEqual(['now it lands'])
+  })
+})
+
+describe('the call context source (POD-8104)', () => {
+  afterEach(() => setLogContextSource(undefined))
+
+  it('merges the source fields into every record', () => {
+    const seen = collector()
+    setLogContextSource(() => ({ workspaceId: 'ws_a' }))
+    createLogger('server:x').warn('w')
+    expect(seen[0]).toMatchObject({ msg: 'w', workspaceId: 'ws_a' })
+  })
+
+  it("keeps the call's own field over the context's: a line about B written while serving A", () => {
+    const seen = collector()
+    setLogContextSource(() => ({ workspaceId: 'ws_a', other: 1 }))
+    createLogger('server:x').warn('about b', { workspaceId: 'ws_b' })
+    createLogger('server:x').child({ workspaceId: 'ws_c' }).warn('bound c')
+    expect(seen[0]).toMatchObject({ workspaceId: 'ws_b', other: 1 })
+    expect(seen[1]).toMatchObject({ workspaceId: 'ws_c', other: 1 })
+  })
+
+  it('keeps the process context over the call context', () => {
+    const seen = collector()
+    setProcessContext({ role: 'server' })
+    setLogContextSource(() => ({ role: 'spoofed', workspaceId: 'ws_a' }))
+    createLogger('server:x').warn('w')
+    expect(seen[0]).toMatchObject({ role: 'server', workspaceId: 'ws_a' })
+  })
+
+  it('reads the source once per built record and never for a gated one', () => {
+    const seen = collector()
+    let reads = 0
+    setLogContextSource(() => {
+      reads += 1
+      return { workspaceId: 'ws_a' }
+    })
+    const log = createLogger('server:x')
+    log.debug('below the default level')
+    log.trace('below too')
+    expect(reads).toBe(0)
+    log.warn('one')
+    log.error('two')
+    expect(reads).toBe(2)
+    expect(seen).toHaveLength(2)
+  })
+
+  it('builds a record without context fields when the source answers nothing', () => {
+    const seen = collector()
+    setLogContextSource(() => undefined)
+    createLogger('server:x').warn('w', { a: 1 })
+    expect(Object.keys(seen[0] ?? {})).toEqual(['ts', 'level', 'ns', 'msg', 'a'])
   })
 })

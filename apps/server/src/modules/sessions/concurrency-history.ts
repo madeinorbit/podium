@@ -1,3 +1,17 @@
+/**
+ * THE FLEET'S WORKING-AGENT COUNT AND ITS HISTORY.
+ *
+ * WHERE THE COUNT IS TAKEN (POD-8049, design "Records and realtime" 7.2): only in the machine
+ * process, on its bus events `session.stateChanged` and `session.exited`, from the sessions it
+ * holds in memory. One machine-role process holds a workspace's live machine traffic, so its
+ * count is the workspace's. Each sample reads the saved activity of the sessions it may count
+ * (`live`, phase `working` or `compacting`) in ONE statement, so an agent that works silently,
+ * its record time standing still, stays counted through its reading.
+ *
+ * THE HISTORY READ (`sessions.concurrencyHistory`) NEVER TAKES A SAMPLE. It is served by an api
+ * process, which holds no session and no machine link: a sample there would count zero and save
+ * a wrong row. The read only reads the saved `fleet.agent_concurrency` events.
+ */
 import { isAgentConfirmedComputing } from '@podium/model'
 import type { EventsRepository, PodiumEventRecord } from '../../store/events'
 import type { EventBus } from '../bus'
@@ -39,18 +53,37 @@ interface ConcurrencyChange {
  * recovery, but it is no longer evidence of work happening now.
  */
 export function workingAgentCount(
-  sessions: Iterable<
-    Pick<Session, 'agentState' | 'status' | 'archived' | 'lastActiveAt' | 'machineId'>
-  >,
+  sessions: Iterable<CountedSession>,
   nowMs: number,
   machineConnected: (machineId: Session['machineId']) => boolean = () => true,
+  readingActivityAt: (sessionId: Session['sessionId']) => string | null | undefined = () =>
+    undefined,
 ): number {
   let count = 0
   for (const session of sessions) {
     const reconnecting = !machineConnected(session.machineId)
-    if (isAgentConfirmedComputing({ ...pickComputing(session), reconnecting }, nowMs)) count += 1
+    if (
+      isAgentConfirmedComputing(
+        { ...pickComputing(session), reconnecting },
+        nowMs,
+        readingActivityAt(session.sessionId),
+      )
+    )
+      count += 1
   }
   return count
+}
+
+/** What the count reads of a session. */
+export type CountedSession = Pick<
+  Session,
+  'sessionId' | 'agentState' | 'status' | 'archived' | 'lastActiveAt' | 'machineId'
+>
+
+/** The sessions whose saved activity a sample reads: those the count could confirm. */
+function mayCount(session: CountedSession): boolean {
+  const phase = session.agentState?.phase
+  return session.status === 'live' && (phase === 'working' || phase === 'compacting')
 }
 
 function pickComputing(s: Pick<Session, 'agentState' | 'status' | 'archived' | 'lastActiveAt'>) {
@@ -118,9 +151,6 @@ export function buildAgentConcurrencyHistory(
   }
 }
 
-/** Rows fetched per page when catching up past the watermark. */
-const CATCH_UP_PAGE = 500
-
 /**
  * The window's rows plus the one carried in from before it — exactly what
  * `listKindSubjectSinceWithPrior` would return for `since` — sorted by (ts, id).
@@ -132,32 +162,43 @@ function trimToWindow(rows: readonly PodiumEventRecord[], since: string): Podium
   return sorted.slice(Math.max(0, firstInWindow - 1))
 }
 
-/** Durable recorder + read model for the shell's fleet-concurrency skyline. */
+/**
+ * THE HISTORY READ (`sessions.concurrencyHistory`), from the saved events only, in any process
+ * (POD-8408). One index search on (kind, subject, ts) for the window and the row carried into it
+ * (POD-4644: never the whole log, no scan, no sort in SQL).
+ */
+export async function readAgentConcurrencyHistory(
+  events: Pick<EventsRepository, 'listKindSubjectSinceWithPrior'>,
+  nowMs: number,
+): Promise<AgentConcurrencyHistoryResult> {
+  const since = new Date(nowMs - AGENT_CONCURRENCY_WINDOW_MS).toISOString()
+  const rows = await events.listKindSubjectSinceWithPrior(
+    AGENT_CONCURRENCY_EVENT,
+    AGENT_CONCURRENCY_SUBJECT,
+    since,
+  )
+  return buildAgentConcurrencyHistory(trimToWindow(rows, since), nowMs)
+}
+
+/** The durable recorder of the shell's fleet-concurrency skyline, in the machine process. */
 export class AgentConcurrencyHistory {
-  /**
-   * The rows the last read answered from, and the highest id it has seen
-   * (POD-4644). Every open shell polls this graph every five minutes, and the
-   * window moves by five minutes per poll, so a poll reads only the rows
-   * appended since the last one (`id > throughId`, a search on the subject
-   * index) instead of the whole window again. Ids only grow, and this recorder
-   * is the only writer of its kind, so nothing can land behind the watermark.
-   */
-  private held: { rows: PodiumEventRecord[]; throughId: number } | undefined
   private lastRecordedCount: number | undefined
   private recording: { count: number } | undefined
   private readonly unsubscribe: () => void
 
   constructor(
     private readonly deps: {
-      sessions: () => Iterable<
-        Pick<Session, 'agentState' | 'status' | 'archived' | 'lastActiveAt' | 'machineId'>
-      >
+      sessions: () => Iterable<CountedSession>
       /** Whether the machine's daemon is connected now (POD-7684). Absent: always. */
       machineConnected?: (machineId: Session['machineId']) => boolean
-      events: Pick<
-        EventsRepository,
-        'appendEventGrouped' | 'listKindSubjectSinceWithPrior' | 'listEventsSince'
-      >
+      /**
+       * The saved fine activity time of these sessions (POD-8049), in one statement; a session
+       * with none is absent. Absent: the record's times alone.
+       */
+      readActivityAt?: (
+        sessionIds: readonly Session['sessionId'][],
+      ) => Promise<ReadonlyMap<string, string | null>>
+      events: Pick<EventsRepository, 'appendEventGrouped'>
       bus: EventBus
       now: () => number
     },
@@ -165,9 +206,9 @@ export class AgentConcurrencyHistory {
     // Phase and liveness are both inputs (see workingAgentCount), so a death is
     // as much a change to the count as a phase flip — a process that dies
     // mid-turn never emits a closing state event. Parking (hibernate/archive)
-    // has no bus event of its own; it lands on the next capture, which the
-    // 5-minute history() read guarantees. Same-value refreshes are common;
-    // capture() deduplicates them before they touch the durable event log.
+    // has no bus event of its own; it lands on the next capture. Same-value
+    // refreshes are common; capture() deduplicates them before they touch the
+    // durable event log.
     const offState = deps.bus.on('session.stateChanged', async () => await this.capture())
     const offExit = deps.bus.on('session.exited', async () => await this.capture())
     this.unsubscribe = () => {
@@ -181,10 +222,21 @@ export class AgentConcurrencyHistory {
   }
 
   async capture(): Promise<number> {
+    const sessions = [...this.deps.sessions()]
+    const counted = sessions.filter(mayCount).map((session) => session.sessionId)
+    let readings: ReadonlyMap<string, string | null> = new Map()
+    if (counted.length > 0 && this.deps.readActivityAt) {
+      try {
+        readings = await this.deps.readActivityAt(counted)
+      } catch {
+        // Unread, the count judges from the record times, as before the readings existed.
+      }
+    }
     const count = workingAgentCount(
-      this.deps.sessions(),
+      sessions,
       this.deps.now(),
       this.deps.machineConnected,
+      (sessionId) => readings.get(sessionId),
     )
     if (count === (this.recording?.count ?? this.lastRecordedCount)) return count
     const recording = { count }
@@ -205,42 +257,5 @@ export class AgentConcurrencyHistory {
       if (this.recording === recording) this.recording = undefined
     }
     return count
-  }
-
-  async history(): Promise<AgentConcurrencyHistoryResult> {
-    const nowMs = this.deps.now()
-    await this.capture()
-    const since = new Date(nowMs - AGENT_CONCURRENCY_WINDOW_MS).toISOString()
-    return buildAgentConcurrencyHistory(await this.windowRows(since), nowMs)
-  }
-
-  private async windowRows(since: string): Promise<PodiumEventRecord[]> {
-    const held = this.held
-    const fetched = held
-      ? await this.rowsAfter(held.throughId)
-      : await this.deps.events.listKindSubjectSinceWithPrior(
-          AGENT_CONCURRENCY_EVENT,
-          AGENT_CONCURRENCY_SUBJECT,
-          since,
-        )
-    const rows = trimToWindow([...(held?.rows ?? []), ...fetched], since)
-    const throughId = fetched.reduce((max, row) => Math.max(max, row.id), held?.throughId ?? 0)
-    this.held = { rows, throughId }
-    return rows
-  }
-
-  private async rowsAfter(afterId: number): Promise<PodiumEventRecord[]> {
-    const rows: PodiumEventRecord[] = []
-    for (let cursor = afterId; ; ) {
-      const page = await this.deps.events.listEventsSince(cursor, {
-        kinds: [AGENT_CONCURRENCY_EVENT],
-        subject: AGENT_CONCURRENCY_SUBJECT,
-        limit: CATCH_UP_PAGE,
-      })
-      rows.push(...page)
-      const last = page.at(-1)
-      if (!last || page.length < CATCH_UP_PAGE) return rows
-      cursor = last.id
-    }
   }
 }

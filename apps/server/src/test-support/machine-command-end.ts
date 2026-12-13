@@ -5,7 +5,7 @@
  * the machine command service does (`announceEnded`).
  */
 import type { MachineCommandReportedEnd } from '@podium/protocol/daemon'
-import { announceEnded } from '../modules/machine-commands'
+import { announceEnded, commandEndedContext } from '../modules/machine-commands'
 import type { SessionStore } from '../store'
 
 export async function endCommandAsMachine(
@@ -35,7 +35,7 @@ export async function endCommandAsMachine(
       now,
     })
     if (!ended) throw new Error(`machine command ${id} could not be ended`)
-    await announceEnded(store, [ended])
+    await announceEnded(commandEndedContext(store), [ended])
   })
 }
 

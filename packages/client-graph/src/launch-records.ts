@@ -119,7 +119,7 @@ export function launchRecords(pool: MobxPool) {
         return scan ? repository(scan) : undefined
       },
       treeAt(path: string, machineId?: string) {
-        const handoff = headerEntities(pool).shippingScope(path, machineId)?.handoff
+        const handoff = headerEntities(pool).repositoryScope(path, machineId)?.handoff
         const scan = handoff ? here(pool.model('repository', handoff.repositoryId)) : undefined
         return scan
           ? repository(scan).worktrees.find(

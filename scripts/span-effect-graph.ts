@@ -423,13 +423,13 @@ export type OpenerExemption = SourceSite & { readonly why: string }
 export const NOT_A_SPAN_OPENER: readonly OpenerExemption[] = [
   {
     file: 'apps/server/src/store/executor/executor.ts',
-    line: 222,
-    why: "the ASYNC executor's own transact, declared on StoreExecutor. It is the MACHINERY under a span, not the span's mouth: after the flip every repository opens its unit of work through `createOrJoinTransaction`, whose implementation in sync-drizzle.ts calls this. Naming it as well would attribute each repository span twice, once at the call site and once at a body argument that arrives here as a parameter and is therefore opaque. (Was 70, then 81; POD-3498's SpanScopeDrizzle comment moved it once and POD-3802's async-store fallout — `afterCommit`, the refusal reporting and the scheduler types now above it — moved it again. The lint REPORTED each move rather than following it silently, which is what pinning by line is for. Then 212: POD-6189's `openSpanFrame` above it. Then 245: POD-7009's StoreContext and its constructors above it. Then 220: extracting that context into its shared leaf removes the same declarations above this unchanged transaction interface. Then 222: POD-7030 imports scoped read batching above this unchanged declaration.)",
+    line: 230,
+    why: "the ASYNC executor's own transact, declared on StoreExecutor. It is the MACHINERY under a span, not the span's mouth: after the flip every repository opens its unit of work through `createOrJoinTransaction`, whose implementation in sync-drizzle.ts calls this. Naming it as well would attribute each repository span twice, once at the call site and once at a body argument that arrives here as a parameter and is therefore opaque. (Was 70, then 81; POD-3498's SpanScopeDrizzle comment moved it once and POD-3802's async-store fallout — `afterCommit`, the refusal reporting and the scheduler types now above it — moved it again. The lint REPORTED each move rather than following it silently, which is what pinning by line is for. Then 212: POD-6189's `openSpanFrame` above it. Then 245: POD-7009's StoreContext and its constructors above it. Then 220: extracting that context into its shared leaf removes the same declarations above this unchanged transaction interface. Then 222: POD-7030 imports scoped read batching above this unchanged declaration. Then 224: POD-8089 imports the WorkspaceId type above it. Then 230: POD-8093 imports the WorkspaceReadLeases type above it.)",
   },
   {
     file: 'apps/server/src/store/executor/executor.ts',
-    line: 1106,
-    why: "the same declaration's implementation. (Was 676, then 680, then 678; POD-3345's idle-gap clock, the flip's own edits and POD-3802's async-store fallout moved it. Reported each time. Then 1026: POD-6189's `openSpanFrame`. Then 1036: POD-6226's root `effect` on RootStoreExecutor. Then 1078: POD-7009's workspace contexts. Then 1092: POD-6979's query-layer check. Then 1067: extracting StoreContext into its shared leaf moves this unchanged transaction machinery. Then 1106: POD-7030 adds scoped read routing above this unchanged implementation.)",
+    line: 1212,
+    why: "the same declaration's implementation. (Was 676, then 680, then 678; POD-3345's idle-gap clock, the flip's own edits and POD-3802's async-store fallout moved it. Reported each time. Then 1026: POD-6189's `openSpanFrame`. Then 1036: POD-6226's root `effect` on RootStoreExecutor. Then 1078: POD-7009's workspace contexts. Then 1092: POD-6979's query-layer check. Then 1067: extracting StoreContext into its shared leaf moves this unchanged transaction machinery. Then 1106: POD-7030 adds scoped read routing above this unchanged implementation. Then 1201: POD-8089's per-workspace health and effect tracking above it. Then 1210: POD-8093 adds workspace read-lease configuration above it. Then 1212: POD-8103's workspace scope check above it.)",
   },
   {
     file: 'packages/sync/src/authority/authority.ts',
@@ -453,23 +453,23 @@ export const NOT_A_SPAN_OPENER: readonly OpenerExemption[] = [
   },
   {
     file: 'packages/sync/src/adapters/indexeddb/schema.ts',
-    line: 127,
-    why: 'The native IndexedDB versionchange transaction supplied by onupgradeneeded. This property holds a transaction handle; it cannot open a server span.',
+    line: 153,
+    why: "The native IndexedDB versionchange transaction supplied by onupgradeneeded. This property holds a transaction handle; it cannot open a server span. POD-8047's reading-cache row type above it moves it from 127 to 153.",
   },
   {
     file: 'packages/sync/src/adapters/indexeddb/store.ts',
-    line: 807,
-    why: 'Native IndexedDB transaction acquisition and connection recovery, taking store names and a mode without a body callback. Logical span bodies enter through the already-declared SyncUnitOfWork.transact port.',
+    line: 816,
+    why: "Native IndexedDB transaction acquisition and connection recovery, taking store names and a mode without a body callback. Logical span bodies enter through the already-declared SyncUnitOfWork.transact port. POD-8047's reading-cache read and write above it move it from 807 to 816.",
   },
   {
     file: 'packages/identity/src/types.ts',
-    line: 160,
-    why: "the identity package's database port, SQLite arm (POD-6744): the property that HOLDS the transaction runner an edition hands in. On the server that runner is `createOrJoinTransaction`, which is named as an opener where the server binds it. POD-7766's readOnly option moves this unchanged declaration from 113 to 118; POD-7947's change notices above it move it to 160.",
+    line: 174,
+    why: "the identity package's database port, SQLite arm (POD-6744): the property that HOLDS the transaction runner an edition hands in. On the server that runner is `createOrJoinTransaction`, which is named as an opener where the server binds it. POD-7766's readOnly option moves this unchanged declaration from 113 to 118; POD-7947's change notices above it move it to 160; later options above it to 166; POD-8439's memberLimit option to 174.",
   },
   {
     file: 'packages/identity/src/types.ts',
-    line: 161,
-    why: "the identity package's database port, Postgres arm: the same property for the cloud's database. No server span exists there. POD-7766's readOnly option moves it from 114 to 119; POD-7947's change notices move it to 161.",
+    line: 175,
+    why: "the identity package's database port, Postgres arm: the same property for the cloud's database. No server span exists there. POD-7766's readOnly option moves it from 114 to 119; POD-7947's change notices move it to 161; later options above it to 167; POD-8439's memberLimit option to 175.",
   },
   {
     file: 'packages/identity/src/runtime.ts',
@@ -483,13 +483,13 @@ export const NOT_A_SPAN_OPENER: readonly OpenerExemption[] = [
   },
   {
     file: 'packages/identity/src/types.ts',
-    line: 206,
-    why: "the identity core's `transaction` (PDM-495): forwards to the edition's port above. The server's self-hosted issue and revoke ceremonies run identity and audit statements on that same store connection, then close sockets after commit. POD-7766's readOnly option and membersOfAccount move it from 149 to 160; POD-7295's expiry scheduling port moves it to 164; POD-7947's change notices move it to 206.",
+    line: 223,
+    why: "the identity core's `transaction` (PDM-495): forwards to the edition's port above. The server's self-hosted issue and revoke ceremonies run identity and audit statements on that same store connection, then close sockets after commit. POD-7766's readOnly option and membersOfAccount move it from 149 to 160; POD-7295's expiry scheduling port moves it to 164; POD-7947's change notices move it to 206; later options above it to 215; POD-8439's memberLimit option to 223.",
   },
   {
     file: 'packages/identity/src/types.ts',
-    line: 506,
-    why: 'AppliedCursor.transaction is the hosted applied-cursor port (PDM-509), bound by the server to SessionStore.transact, already classified above. The forwarding port does not introduce an independent span. POD-7766 moves it from 431 to 442 with the readOnly option and membersOfAccount above it; POD-7295 moves it to 450 with expiry scheduling and workspace binding metadata; POD-7947 moves it to 506 with change notices, followChanges and sweepExpired.',
+    line: 529,
+    why: 'AppliedCursor.transaction is the hosted applied-cursor port (PDM-509), bound by the server to SessionStore.transact, already classified above. The forwarding port does not introduce an independent span. POD-7766 moves it from 431 to 442 with the readOnly option and membersOfAccount above it; POD-7295 moves it to 450 with expiry scheduling and workspace binding metadata; POD-7947 moves it to 506 with change notices, followChanges and sweepExpired; later additions above it to 521; POD-8439 to 529 with the memberLimit option.',
   },
   {
     file: 'apps/daemon/src/db/connection.ts',
@@ -503,8 +503,18 @@ export const NOT_A_SPAN_OPENER: readonly OpenerExemption[] = [
   },
   {
     file: 'apps/daemon/src/db/reports.ts',
-    line: 145,
-    why: "DaemonReports.transaction: forwards to DaemonDatabase.transaction above, so a stored result and its report commit together on the daemon's database. Not a server span, for the reasons that row gives.",
+    line: 157,
+    why: "DaemonReports.transaction: forwards to DaemonDatabase.transaction above, so a stored result and its report commit together on the daemon's database. Not a server span, for the reasons that row gives. (Was 154; POD-8054's at-once report mark and its doc moved it to 157.)",
+  },
+  {
+    file: 'apps/server/src/modules/credentials/chatgpt-plan/keeper.ts',
+    line: 99,
+    why: "the ChatGPT keeper's `transact` dependency (POD-8106): what the renewal's `scheduleJob` runs in. By default it calls its body as it is, one statement on the install table `jobs`, which takes no workspace write lock and opens no span. Only the effect-once restart check passes a store transaction here, to break the schedule.",
+  },
+  {
+    file: 'apps/server/src/modules/credentials/chatgpt-plan/keeper.ts',
+    line: 127,
+    why: 'the field that holds the keeper dependency above; the same pass-through, not a span opener.',
   },
 ]
 
@@ -653,9 +663,25 @@ export interface PortRule {
  * share a member name cannot collapse into one answer.
  */
 export const PORT_CAPABILITIES: Readonly<Record<string, PortRule>> = {
+  'packages/protocol/src/refs.ts#<module>.isTaken': {
+    kind: 'opaque',
+    why: 'The synchronous collision predicate supplied to derivePrefix: the repository passes Set.has over already-read prefixes, and the supplied callback body is walked at its call site, so prefix selection adds no external effect.',
+  },
+  'apps/server/src/modules/machine-queries/stored-access.ts#<module>.check': {
+    kind: 'opaque',
+    why: "memberMay's synchronous access predicate: its callers pass checkMachineUse or checkMachineVerb over the principal and the ownership index already read from stored rows, and the supplied callback body is walked at its call site, so the check adds no external effect (the session handoff move's opening asks it inside its transaction).",
+  },
+  'apps/server/src/store/pending-uploads.ts#PendingUploadsRepository.write': {
+    kind: 'contained',
+    why: 'Only the five guarded pending-upload UPDATE statements are supplied to this private callback, all on the enclosing workspace transaction; rollback undoes them and no storage or wake-up runs before commit.',
+  },
   'apps/server/src/store/messages.ts#MessageDeliveryJobs.inserted': {
     kind: 'contained',
     why: "The send's safety net (POD-7917): the message store's insert hook schedules the target's messages.deliver job row 30 s ahead through jobs.schedule in the insert transaction, so a rollback discards it; a job due later publishes no wake-up, and the runners' poll finds it.",
+  },
+  'apps/server/src/store/credentials.ts#CredentialsRepository.vault': {
+    kind: 'contained',
+    why: "The workspace's opened vault, read through a getter: a credential read asks it only `canOpen(keyId)`, an in-memory check of the data keys it holds. It writes nothing and publishes nothing.",
   },
   'apps/server/src/store/credentials.ts#CredentialsRepository.expiryChanged': {
     kind: 'contained',
@@ -720,6 +746,22 @@ export const PORT_CAPABILITIES: Readonly<Record<string, PortRule>> = {
   'packages/blob-store/src/local.ts#LocalBlobStore.writer': {
     kind: 'opaque',
     why: "The write callback the local blob store hands its transfer fence. Its body is the adapter's own put, delete or copy, declared in the same file and walked there.",
+  },
+  'packages/blob-store/src/local.ts#LocalBlobStore.section': {
+    kind: 'opaque',
+    why: "The work the local blob store runs while it holds a key's lock file (POD-8128): the adapter's own compare and rename or unlink, declared at the call site in local.ts and walked there.",
+  },
+  'packages/blob-store/src/local.ts#LocalBlobStore.stillOurs': {
+    kind: 'opaque',
+    why: "The lock-file token re-read the local blob store hands its locked section (POD-8128); its body is declared in local.ts's underLock and walked there.",
+  },
+  'packages/blob-store/src/local.ts#LocalBlobStore.op': {
+    kind: 'opaque',
+    why: "The single file call the local blob store retries while Windows reports the file busy (POD-8128); the body is the adapter's own call, declared at the call site in local.ts and walked there.",
+  },
+  'packages/blob-store/src/local.ts#LockTuning.onStep': {
+    kind: 'contained',
+    why: 'A test-only hook of the local blob store (POD-8128): the composition root never sets it, so in a server it is undefined and nothing runs.',
   },
   'packages/blob-store/src/internal.ts#KeyedMutex.task': {
     kind: 'opaque',
@@ -936,10 +978,6 @@ export const PORT_CAPABILITIES: Readonly<Record<string, PortRule>> = {
   'apps/server/src/store/guarded-move.ts#GuardedMove.write': {
     kind: 'opaque',
     why: "The owning repository's guarded UPDATE, handed to moveStatus [POD-4765]; each is declared in its repository through that repository's write funnel and is checked there.",
-  },
-  'apps/server/src/store/written-columns.ts#WrittenColumns.write': {
-    kind: 'opaque',
-    why: "The sessions repository's own write of the table outside the upsert (tombstone, issue restore, detach, purge), handed to aside [POD-6234] only to forget what the store knows of those rows; each is declared in sessions.ts and checked there.",
   },
   'apps/server/src/store/guarded-move.ts#GuardedMove.read': {
     kind: 'opaque',
@@ -1195,16 +1233,6 @@ export const PORT_CAPABILITIES: Readonly<Record<string, PortRule>> = {
     kind: 'contained',
     why: 'returns the dialect boolean literal value as a boolean or zero/one; a pure computation with no I/O or publication',
   },
-  // POD-6986: the shipping guards (store/append-only.ts), which captureWrite applies when it
-  // renders a write's Postgres form. Each builds SQL; none runs a statement.
-  'apps/server/src/store/append-only.ts#WriteGuardForm.where': {
-    kind: 'contained',
-    why: "the guard's in-statement refusal ANDed into a write's WHERE, built as SQL from the write's own WHERE; a pure computation, no statement runs",
-  },
-  'apps/server/src/store/append-only.ts#RowRef.RowRef': {
-    kind: 'contained',
-    why: 'a guard rule names one column of the written row as an SQL expression string; a pure computation, no statement runs',
-  },
   'packages/sync/src/adapters/sqlite/sync-repository.ts#<module>.<anonymous>': {
     kind: 'opaque',
     why: 'the memoising wrapper a sync-repository definition is (prepared.ts, typed for the adapter); it adds no I/O of its own, and the builder is judged at its declaration',
@@ -1255,10 +1283,6 @@ export const PORT_CAPABILITIES: Readonly<Record<string, PortRule>> = {
     kind: 'contained',
     why: "the repository's cached prepared sequence write, run on the store's own database inside the span; rollback undoes it",
   },
-  'apps/server/src/store/issues.ts#IssuesRepository.shippingStage': {
-    kind: 'contained',
-    why: "the repository's cached prepared shipping-stage transition, run on the store's own database inside the span; rollback undoes it",
-  },
   'apps/server/src/store/issues.ts#IssuesRepository.repoIdAndSeq': {
     kind: 'contained',
     why: "the repository's cached prepared repo-id and sequence backfill, run on the store's own database inside the span; rollback undoes it",
@@ -1266,6 +1290,10 @@ export const PORT_CAPABILITIES: Readonly<Record<string, PortRule>> = {
   'apps/server/src/store/issues.ts#IssuesRepository.legacyMachine': {
     kind: 'contained',
     why: "the repository's cached prepared legacy-machine backfill, run on the store's own database inside the span; rollback undoes it",
+  },
+  'apps/server/src/store/issues.ts#IssuesRepository.worktreeEnd': {
+    kind: 'contained',
+    why: "the repository's cached prepared worktree-end write, run on the store's own database inside the span; rollback undoes it",
   },
   'apps/server/src/store/messages.ts#MoveSpec.set': {
     kind: 'contained',
@@ -1309,6 +1337,22 @@ export const PORT_CAPABILITIES: Readonly<Record<string, PortRule>> = {
     kind: 'opaque',
     why: 'The repository-root source write handed to its comparison wrapper; its body is supplied and analysed at the call site.',
   },
+  'apps/server/src/modules/checkouts/service.ts#CheckoutsDeps.commitRepoWrite': {
+    kind: 'contained',
+    why: 'The checkout origin write joins the reconciliation transaction through IssueService.commitRepoWrite and its Ledger writer; the supplied write is analysed at its call site and subscriber delivery waits for the outermost commit.',
+  },
+  'apps/server/src/store/repos.ts#RepoWrite.RepoWrite': {
+    kind: 'opaque',
+    why: 'The repository supplies its own prepared SQL write factories in this file; their bodies are analysed where declared and their statements use the enclosing workspace transaction.',
+  },
+  'apps/server/src/store/repos.ts#RepoReturningWrite.RepoReturningWrite': {
+    kind: 'opaque',
+    why: 'The repository supplies its own prepared SQL write factories with returning rows in this file; their bodies are analysed where declared and their statements use the enclosing workspace transaction.',
+  },
+  'apps/server/src/store/repos.ts#ReposRepository.assignRepoIdToIssuesUnder': {
+    kind: 'contained',
+    why: 'The store injects IssuesRepository.assignRepoIdToIssuesUnder, which reads and updates issue identity through the same workspace handle and write funnel; it contacts no machine, provider or file store.',
+  },
   'apps/server/src/store/conversations/registry.ts#ConversationRegistryRepository.sessionRecordWrite':
     {
       kind: 'opaque',
@@ -1322,6 +1366,54 @@ export const PORT_CAPABILITIES: Readonly<Record<string, PortRule>> = {
     kind: 'opaque',
     why: 'The issue source write handed to its dependent-session comparison wrapper; its body is supplied and analysed at the call site.',
   },
+  'apps/server/src/modules/sessions/session-start.ts#SessionStart.withStart': {
+    kind: 'opaque',
+    why: "The caller's additional write inside the session start's commit; its callback body is supplied and analysed at the call site.",
+  },
+  'apps/server/src/modules/sessions/session-start.ts#SessionSpawn.withStart': {
+    kind: 'opaque',
+    why: "The rows-only spawn's (POD-8117) additional write of the caller inside the start's commit; its callback body is supplied and analysed at the call site.",
+  },
+  'apps/server/src/modules/sessions/session-start.ts#SessionStartPorts.now': {
+    kind: 'contained',
+    why: "The start's injected clock (Date.now or a test clock) for the row's and the run's timestamps; it writes nothing and publishes nothing.",
+  },
+  'apps/server/src/modules/sessions/session-start.ts#SessionStartPorts.durableLabelFor': {
+    kind: 'contained',
+    why: "The session's durable process label, computed from its id and the instance id (durableSessionLabel); pure, it writes nothing and publishes nothing.",
+  },
+  'apps/server/src/modules/sessions/session-start.ts#SessionStartPorts.defaultMachine': {
+    kind: 'contained',
+    why: 'The machine a start without one runs on: the rows-only shell spawn answers the machine it was given, the session module reads the machine records and the connected-daemon map and refuses when none fits. A read; it contacts no machine.',
+  },
+  'apps/server/src/modules/sessions/session-start.ts#SessionStartPorts.machineName': {
+    kind: 'contained',
+    why: "The machine's label for the spawn result, read from its machine row; it writes nothing and publishes nothing.",
+  },
+  'apps/server/src/modules/sessions/session-start.ts#SessionStartPorts.ownerMayUseMachine': {
+    kind: 'contained',
+    why: "Whether the owner may use the machine (POD-7758), the machine-command hand-over's own decision over the machine access rows; a read, it sends nothing to the machine.",
+  },
+  'apps/server/src/modules/sessions/session-start.ts#SessionStartPorts.recordIssueParticipation': {
+    kind: 'contained',
+    why: "The issue attention module records the member's participation (POD-6290) through the start's own writer, so the row joins the start's transaction and a rollback discards it; the Ledger publishes after the outermost commit.",
+  },
+  'apps/server/src/modules/credentials/attach-access.ts#AttachAccessDeps.daemonSupports': {
+    kind: 'contained',
+    why: "Whether the machine's connected daemon negotiated a capability: a lookup in the machines service's in-memory capability map (the rows-only shell spawn binds a refusal that throws). It sends nothing over the link.",
+  },
+  'apps/server/src/modules/credentials/attach-access.ts#AttachAccessDeps.daemonLinkKind': {
+    kind: 'contained',
+    why: "The server's judgement of the machine's daemon connection, from the held link and the workspace's trusted networks read now (the rows-only shell spawn binds a refusal that throws). It writes nothing and sends nothing over the link.",
+  },
+  'apps/server/src/modules/sessions/session-rows.ts#SessionRows.plan': {
+    kind: 'opaque',
+    why: "A login switch's move decision (POD-8118), handed to SessionRows.switchCredential with the row's stored move; its callback body is supplied and analysed at the call site.",
+  },
+  'packages/harness/src/adapters/codex/plan-provider.ts#<module>.readTypes': {
+    kind: 'opaque',
+    why: "The credential-type reader codexModelProviderChange calls for a Codex move: planConversationMove supplies two credential reads on the caller's store; its body is supplied and analysed at the call site.",
+  },
   'packages/sync/src/adapters/sqlite/sync-repository.ts#SyncRepository.sessionRecordWrite': {
     kind: 'opaque',
     why: 'The injected queue-write wrapper compares its dependent session records in the source commit; its callback body is supplied and analysed at the call site.',
@@ -1333,10 +1425,6 @@ export const PORT_CAPABILITIES: Readonly<Record<string, PortRule>> = {
   'packages/sync/src/adapters/sqlite/sync-repository.ts#SyncRepository.write': {
     kind: 'opaque',
     why: 'The source queue write passed through writeQueue and sessionRecordWrite; its body is supplied and analysed at the call site.',
-  },
-  'apps/server/src/store/repos.ts#ReposRepository.checkForeignCommit': {
-    kind: 'contained',
-    why: "The store's foreign-commit check (POD-7704): it reads `PRAGMA data_version` on the store's own connection and, when another connection committed, drops held reads (the write hints, the repos registry) and schedules the settings snapshot to be read again. Nothing leaves the process, and dropping a held read is safe to repeat.",
   },
   'apps/server/src/store/repos.ts#ReposRepository.repoIdResolver()': {
     kind: 'contained',
@@ -1390,14 +1478,6 @@ export const PORT_CAPABILITIES: Readonly<Record<string, PortRule>> = {
     kind: 'contained',
     why: 'a clock read for the preference timestamp; a rollback publishes no observation outside this process',
   },
-  'apps/server/src/modules/settings/service.ts#SettingsService.writeBinding': {
-    kind: 'contained',
-    why: 'Both writeTelegramRoute callers supply only a TelegramBindingsRepository upsert or removeForUser statement on the same store transaction, so rollback undoes the binding with its routing preference and no provider I/O or publication occurs inside the span.',
-  },
-  'apps/server/src/store/server-secrets.ts#ServerSecretsRepository.telegramConfigured': {
-    kind: 'contained',
-    why: 'SessionStore binds this callback to TelegramPollRepository.configured, whose cursor and job writes join the token transaction and whose worker wake-up waits for afterCommit, so rollback publishes nothing.',
-  },
   'apps/server/src/modules/lock/service.ts#LockServiceDeps.now': {
     kind: 'contained',
     why: 'a clock read',
@@ -1414,6 +1494,10 @@ export const PORT_CAPABILITIES: Readonly<Record<string, PortRule>> = {
     kind: 'contained',
     why: "publishes `session.routingChanged` on the event bus (POD-6160), which runs its listeners OUTSIDE the emitter's span, after the outermost commit (bus.ts emit, POD-3806); inside the span it only hands the payload over.",
   },
+  'apps/server/src/modules/sessions/repository.ts#SessionRepositoryPorts.savedActivity': {
+    kind: 'contained',
+    why: "The stop rule's input (POD-8055): one read of the session's saved `session.activity` row, in the stopping write's own transaction, through the saved readings module; it writes nothing and publishes nothing.",
+  },
   'apps/server/src/modules/sessions/repository.ts#SessionRepositoryPorts.onStatusChanged': {
     kind: 'contained',
     why: "publishes `session.statusChanged` on the event bus (POD-7681), which runs its listeners OUTSIDE the emitter's span, after the outermost commit (bus.ts emit, POD-3806); its one listener refreshes the parking facts with afterCommit.",
@@ -1425,6 +1509,14 @@ export const PORT_CAPABILITIES: Readonly<Record<string, PortRule>> = {
   'apps/server/src/modules/lock/service.ts#LockServiceDeps.sessionRunning': {
     kind: 'contained',
     why: 'the second in-process liveness read, added by POD-3807 so a WAITER is judged by whether it can take a grant rather than merely by existing. Same shape and same answer as `sessionAlive` above: it asks the live session registry a question and returns a boolean. It writes nothing and nothing outside the process can tell it was called.',
+  },
+  'apps/server/src/modules/issues/service/creation.ts#IssueCreationDeps.now': {
+    kind: 'contained',
+    why: "The shared issue creator's injected clock (POD-8006): IssueStore.now or the wall clock returns an ISO timestamp and has no outside effect.",
+  },
+  'apps/server/src/modules/issues/service/text-revisions.ts#<module>.now': {
+    kind: 'contained',
+    why: "The text revision writer's injected clock, moved from IssueCrudModule (POD-8006): it returns the creation/edit timestamp and changes nothing outside the process.",
   },
   'apps/server/src/modules/issues/service/types.ts#IssueDeps.now': {
     kind: 'contained',
@@ -1454,13 +1546,21 @@ export const PORT_CAPABILITIES: Readonly<Record<string, PortRule>> = {
     kind: 'contained',
     why: 'a machine-identity read',
   },
+  'apps/server/src/modules/issues/service/types.ts#IssueDeps.machineName': {
+    kind: 'contained',
+    why: 'reads the machine label through MachinesService; it writes nothing and publishes nothing',
+  },
+  'apps/server/src/modules/issues/service/types.ts#IssueDeps.findRepoOnMachine': {
+    kind: 'contained',
+    why: 'looks up an existing checkout by repository identity in the workspace store; it clones nothing and contacts no machine',
+  },
+  'apps/server/src/modules/issues/service/types.ts#IssueDeps.spawnSession': {
+    kind: 'contained',
+    why: "POD-8068 creates the session row, its ref, first prompt and session.run command in the caller's transaction; the machine process hands the run to the daemon after commit, so rollback leaves no external start",
+  },
   'apps/server/src/modules/issues/service/types.ts#IssueDeps.requireIssueHomeMachine': {
     kind: 'contained',
     why: 'an authorization check: it refuses, it does not publish',
-  },
-  'apps/server/src/modules/machines/rpc.ts#DaemonRpcDeps.resolveMachine': {
-    kind: 'contained',
-    why: 'a machine-identity read',
   },
   'packages/sync/src/change-log.ts#ChangeLogStore.appendChanges': {
     kind: 'contained',
@@ -1514,6 +1614,26 @@ export const PORT_CAPABILITIES: Readonly<Record<string, PortRule>> = {
     kind: 'contained',
     why: "the machine-command half of a revocation (POD-7688), called inside the revoking transaction. The composition root binds it to `MachineCommandService.onMachineDeleted` (relay.ts): two UPDATEs that end the machine's commands, on the store connection and in the same unit of work, then the kind's ended handlers, which run in that transaction by contract and are classified as `CommandEndedHandler` below. The service forgets its in-memory link to the machine through `afterCommit`, so a revocation that rolls back still hands commands over; nothing is sent to the daemon from here.",
   },
+  'apps/server/src/modules/machines/revoke.ts#<module>.onRevoked': {
+    kind: 'contained',
+    why: "The shared machine revocation's hook (POD-8116) ends machine-command rows in the revoking transaction: the serving process calls MachinesDeps.onMachineRevoked, classified above, and the uninstall job calls endCommandsOfDeletedMachine on the same store. Ended handlers run in that unit of work; transport cleanup waits for commit, so rollback leaves no outside effect.",
+  },
+  'apps/server/src/modules/machines/revoke.ts#<module>.now': {
+    kind: 'contained',
+    why: 'Reads the injected clock for the machine revocation audit timestamp; it writes nothing and publishes nothing.',
+  },
+  'apps/server/src/hub/pairing.ts#PairingManager.now': {
+    kind: 'contained',
+    why: "the pairing manager's clock (`Date.now` unless a test injects one), read by `mint` for the code's creation and expiry times and its rate-limit window. It returns a number and touches nothing.",
+  },
+  'apps/server/src/hub/pairing.ts#PairingManager.randomCode': {
+    kind: 'contained',
+    why: "the pairing manager's code generator (`defaultCode`: eight characters from `randomBytes`, unless a test injects one), called by `mint` before the code's row is inserted in the caller's unit. It returns a string and touches nothing; a rolled-back code was never saved and is never shown.",
+  },
+  'apps/server/src/modules/machines/service.ts#PairingCodes.mint': {
+    kind: 'contained',
+    why: "a pairing code's mint, called inside the transaction that reads the machine row it is bound to (POD-8107: `mintReplacementPairingCode`, `mintClientRegistrationCode`). The composition root injects `PairingManager` (hub/pairing.ts): its `mint` inserts the code's row into the workspace table `machine_pairing_codes` and schedules the expiry job through `createOrJoinTransaction`, so both join the caller's unit and roll back with it; the job's wake-up waits for the outer commit. The per-owner rate-limit counter it bumps is this process's memory. Nothing is sent and nobody is told until the caller returns the code.",
+  },
   'packages/protocol/src/schema-digest.ts#<module>.<anonymous>': {
     kind: 'contained',
     why: "the zod-internal thunks the digest's structural walk calls — `def.shape()` for an object's fields and `def.getter()` for a lazy schema. They are declared as anonymous function types on the casts in this module, which is why they arrive as a port member with no owner. Both return SCHEMA OBJECTS and nothing else: the digest is computed at run time from the schemas themselves and is deliberately used to tell a human that a bundle and a server were built from different protocol source, never to refuse anything. Pure computation, no observer.",
@@ -1525,8 +1645,8 @@ export const PORT_CAPABILITIES: Readonly<Record<string, PortRule>> = {
     why: "its own doc: 'for a composition root that publishes it'",
   },
   'apps/server/src/modules/issues/service/types.ts#IssueDeps.onIssueClosed': {
-    kind: 'observable',
-    why: 'starts session teardown, which tears down processes outside this one',
+    kind: 'contained',
+    why: "The close's cleanup as rows in the issue update's own transaction (POD-8069): stopClosedIssue parks the closer's running sessions through stopIssueRows (each row and its `session.park` command) and stores the worktree's `worktree.free` command when nothing uses it. It asks no machine anything, so a rollback discards all of it. (Was observable while the close tore sessions down in this process.)",
   },
   'apps/server/src/modules/issues/service/types.ts#IssueDeps.onIssueReassigned': {
     kind: 'contained',
@@ -1635,12 +1755,6 @@ export const PORT_CAPABILITIES: Readonly<Record<string, PortRule>> = {
   'apps/server/src/store/executor/context.ts#TransactionFrame.alive': {
     kind: 'contained',
     why: "a liveness predicate on the frame's external lifetime — the same family as `BaselineFoldPort.spanOpen` and `CommitRegistration.live`. It reads whether the scope that owns this frame is still going and returns a boolean; it writes nothing and registers nothing.",
-  },
-
-  /* --- a caller-supplied message BUILDER, not the send --------------------- */
-  'apps/server/src/modules/daemon-request.ts#DaemonRequestSpec.build': {
-    kind: 'opaque',
-    why: "the request spec's own build callback, supplied at the call site the same way `IssueStore.write` is, and analysed there where it is written down. It CONSTRUCTS a control message; the act that leaves the process is the broker's send, which is `ControlSend` and is classified observable above.",
   },
 
   /* --- EXEMPT: another issue owns the model, or it IS the mechanism -------- */
@@ -1767,6 +1881,26 @@ export const PORT_CAPABILITIES: Readonly<Record<string, PortRule>> = {
       kind: 'contained',
       why: "fails every message still waiting for an unresumable parked session, with each sender's notice, inside the park's own commit (POD-5284, POD-6602): database rows only; the notices' delivery waits for that commit.",
     },
+  'apps/server/src/modules/sessions/stop-rows.ts#StopRowsPorts.failMessagesToRemovedSessions': {
+    kind: 'contained',
+    why: "fails every message still waiting for a stopped session that cannot resume, with each sender's notice, inside the stop's own commit (POD-8069): database rows only; the notices' delivery waits for that commit.",
+  },
+  'apps/server/src/modules/sessions/stop-rows.ts#StopRowsPorts.savedActivity': {
+    kind: 'contained',
+    why: "The stop rule's input (POD-8055): one read of the session's saved `session.activity` row, in the stop's own transaction, through the saved readings module; it writes nothing and publishes nothing.",
+  },
+  'apps/server/src/modules/sessions/stop-rows.ts#StopRowsPorts.now': {
+    kind: 'contained',
+    why: "The rows-only stop's injected clock for the row's `stoppedAt`; it writes nothing and publishes nothing.",
+  },
+  'apps/server/src/modules/issues/service/worktree-gc.ts#FreeWorktree.FreeWorktree': {
+    kind: 'contained',
+    why: "The worktree reclaim's injected free (IssueGitWorkflowModule.freeWorktreeKeepBranch): freeWorktreeIfUnused stores the `worktree.free` machine command in the caller's transaction and the issue is read again; it contacts no machine, and a rollback discards the command.",
+  },
+  'apps/server/src/modules/issues/service/attention.ts#IssueAttentionModule.gitWorkflow': {
+    kind: 'contained',
+    why: "The archive's lazy accessor of the git workflow module; the returned module's releaseWorktreeIfIdle is followed structurally, and the getter itself does no I/O.",
+  },
   'apps/server/src/modules/sessions/session-kill.ts#SessionKillPorts.failMessagesToRemovedSessions':
     {
       kind: 'contained',
@@ -1838,7 +1972,7 @@ export const PORT_CAPABILITIES: Readonly<Record<string, PortRule>> = {
     kind: 'opaque',
     why: "Predicate over a command id that says whether the row's stopping view names a stop being cancelled or ended. It is declared beside its callers in this file, decides over values in hand and writes nothing.",
   },
-  'apps/server/src/relay.ts#SessionRegistry.<anonymous>': {
+  'apps/server/src/live/relay.ts#SessionRegistry.<anonymous>': {
     kind: 'opaque',
     why: 'Construction-time notice callbacks assigned in this composition root. Their real bodies and transaction calls are checked at their declarations.',
   },
@@ -1854,6 +1988,10 @@ export const PORT_CAPABILITIES: Readonly<Record<string, PortRule>> = {
     kind: 'contained',
     why: 'Reads the injected clock for message and audit timestamps; it writes nothing and publishes nothing.',
   },
+  'apps/server/src/modules/credentials/sign-in.ts#<module>.now': {
+    kind: 'contained',
+    why: 'Reads the injected clock for the home login verification timestamp saved in its workspace transaction; it writes nothing and publishes nothing.',
+  },
   'apps/server/src/modules/messages/brakes.ts#DeliveryBrakeDeps.now': {
     kind: 'contained',
     why: 'Reads the injected UTC clock to choose the day of a saved spawn-budget unit; it writes nothing and publishes nothing.',
@@ -1862,7 +2000,7 @@ export const PORT_CAPABILITIES: Readonly<Record<string, PortRule>> = {
     kind: 'contained',
     why: 'Reads the injected clock to timestamp and expire a saved claim; it writes nothing and publishes nothing.',
   },
-  'apps/server/src/relay.ts#SessionRegistry.now': {
+  'apps/server/src/live/relay.ts#SessionRegistry.now': {
     kind: 'contained',
     why: 'Reads the injected registry clock to timestamp the audit row in its transaction; no value is published outside the database.',
   },
@@ -1901,6 +2039,10 @@ export const PORT_CAPABILITIES: Readonly<Record<string, PortRule>> = {
   'packages/model/src/state-machine.ts#StateMachine.isTerminal': {
     kind: 'contained',
     why: 'The declared machine tests membership in its immutable terminal-state Set; it is pure computation with no publication.',
+  },
+  'packages/model/src/state-machine.ts#StateMachine.isState': {
+    kind: 'contained',
+    why: 'The declared machine checks a string against its immutable state Set; it performs no I/O or publication.',
   },
   // Machine commands (POD-7688). The kind table is an object literal built by
   // `createMachineCommandKinds`, not a class, so the structural search has no
@@ -1955,10 +2097,32 @@ export const PORT_CAPABILITIES: Readonly<Record<string, PortRule>> = {
     kind: 'opaque',
     why: "a kind's optional hand-over step: it builds the body to send from current data, inside the hand-over transaction, with that transaction's store. The frame goes to the daemon only after that transaction commits (`MachineCommandService.handOver`). The body is the feature's, analysed where the feature writes it down.",
   },
+  // Command status (POD-8015): a kind's declaration and the record writes of its commands.
+  'apps/server/src/modules/machine-commands/command-status.ts#<module>.write': {
+    kind: 'contained',
+    why: "the record write `systemWrite` hands to the store's system writer (`effects.command-status`): it writes the effect row through the scope of that writer's commit, inside the command's own transaction, so a rollback takes it back; the feed publishes it after the outer commit.",
+  },
+  'apps/server/src/modules/machine-commands/command-status.ts#ServerCommandStatus.ended': {
+    kind: 'opaque',
+    why: "a kind's database-only completion before its record settles, called in the ending transaction with its store and ledger. It writes rows that roll back with that transaction and returns an amended record outcome; it never sends to a machine, emits on a bus or runs storage I/O. The feature's body is analysed where it is declared, as CommandEndedHandler is.",
+  },
+  'apps/server/src/modules/machine-commands/command-status.ts#ServerCommandStatus.about': {
+    kind: 'contained',
+    why: "a kind's declared mapping from a command body to its record's target (the issue of a worktree free). It computes and returns; it reads no store and publishes nothing.",
+  },
+  'packages/protocol/src/command-status/define.ts#CommandStatusDeclaration.shortfall': {
+    kind: 'contained',
+    why: "a kind's declared mapping from a succeeded command's result to the reason it fell short (a worktree kept for its changes). It computes and returns; it reads no store and publishes nothing.",
+  },
   'apps/server/src/modules/machine-commands/service.ts#MachineCommandServiceDeps.mayUseMachine': {
     kind: 'contained',
     why: "the hand-over's access recheck for kinds declared with `recheck` (ADR 15). The composition root (relay.ts) reads the member's user row, then the fleet's ownership rows and machine grants, and returns `checkMachineUse`'s answer. Reads only; nothing is written or sent.",
   },
+  'apps/server/src/modules/machine-commands/service.ts#MachineCommandServiceDeps.mayManageMachine':
+    {
+      kind: 'contained',
+      why: "the hand-over's access recheck for kinds declared with `recheck: 'manage'` (POD-8074). The composition root (relay.ts) reads the member's user row, then the fleet's ownership rows and machine grants, and returns `checkMachineVerb`'s answer for `manage`. Reads only; nothing is written or sent.",
+    },
   // Machine reports (POD-7725). A kind is defined once with `defineReportKind`; the mechanism
   // runs its `apply` inside the batch's transaction, by contract, after it checked the report.
   'apps/server/src/modules/machine-reports/service.ts#MachineReportService.now': {
@@ -1968,6 +2132,18 @@ export const PORT_CAPABILITIES: Readonly<Record<string, PortRule>> = {
   'apps/server/src/modules/machine-reports/registry.ts#ReportKindDefinition.apply': {
     kind: 'opaque',
     why: "a report kind's save, run by the machine report mechanism inside the batch's transaction with that transaction's store, after the mechanism checked the report's number, shape, size and ownership: a throw rolls the batch back and the report is parked. By contract it only writes to the database; what follows from the report runs in the kind's `afterCommit`, after the commit. The body is the feature's (`modules/machine-reports/definitions.ts` binds each kind to the feature that owns the record), analysed where the feature writes it down.",
+  },
+  'apps/server/src/modules/machine-reports/registry.ts#ReportKindDefinition.applyMany': {
+    kind: 'opaque',
+    why: "a value report kind's save of a run of its consecutive reports (POD-8012), run by the machine report mechanism inside the batch's transaction with that transaction's store, after each report was checked: a throw rolls the batch back and the whole run is parked. By contract it only writes to the database. The body is the feature's, analysed where the feature writes it down.",
+  },
+  'apps/server/src/modules/machine-reports/registry.ts#ReportKindDefinition.remove': {
+    kind: 'opaque',
+    why: "a value report kind's removal of a key the machine no longer has (POD-8012), run by the machine report mechanism inside the batch's transaction with that transaction's store, after the removal body's shape, size and ownership were checked: a throw rolls the batch back and the removal is parked. By contract it only writes to the database. The body is the feature's, analysed where the feature writes it down.",
+  },
+  'apps/server/src/modules/machine-reports/registry.ts#ReportKindDefinition.restated': {
+    kind: 'opaque',
+    why: "a value report kind's step after the machine reported every current value again in an epoch (POD-8012), run by the machine report mechanism inside the batch's transaction with that transaction's store: it may delete the machine's rows not written in that epoch. A throw rolls the batch back and the mark is parked. By contract it only writes to the database. The body is the feature's, analysed where the feature writes it down.",
   },
   // Machine settings (POD-7689). A definition's members are supplied by the
   // feature that owns the setting, with `defineMachineSetting`; each runs in

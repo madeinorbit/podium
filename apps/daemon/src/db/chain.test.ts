@@ -88,9 +88,11 @@ interface TableShape {
 
 /**
  * Every table's shape as SQLite reports it, ledger excluded. Columns are keyed by name rather
- * than position (ALTER TABLE appends; the schema file may declare the column elsewhere), and
- * index names are SQLite's own for keys and drizzle's for declared indexes, both of which a
- * chain and a fresh build agree on.
+ * than position (ALTER TABLE appends; the schema file may declare the column elsewhere), and so
+ * are an index's columns: `index_xinfo`'s `cid` is the column's position in its TABLE, which an
+ * appended column moves for every index on a column declared after it (POD-8042). Index names
+ * are SQLite's own for keys and drizzle's for declared indexes, both of which a chain and a
+ * fresh build agree on.
  */
 function schemaShape(db: SqlDatabase): Record<string, TableShape> {
   const tables = (
@@ -121,7 +123,9 @@ function schemaShape(db: SqlDatabase): Record<string, TableShape> {
         seq: undefined,
         columns: (
           db.prepare(`PRAGMA index_xinfo("${index.name}")`).all() as Record<string, unknown>[]
-        ).filter((c) => c.key === 1),
+        )
+          .filter((c) => c.key === 1)
+          .map(({ cid: _cid, ...column }) => column),
         sql: (
           db
             .prepare(`SELECT sql FROM sqlite_master WHERE type = 'index' AND name = ?`)

@@ -379,28 +379,16 @@ describe('credential handlers', () => {
     const reportInventory = vi.fn()
     const ports = { homeDir: source, snapshotRuntime: current, reportInventory }
 
-    const exported = await handleCredentialExport(ports, {
-      requestId: 'request-1',
-      kinds: ['codex', 'grok'],
-      propagation: true,
-    })
+    const exported = await handleCredentialExport(ports, { kinds: ['codex', 'grok'] })
 
     expect(current).toHaveBeenCalledOnce()
     expect(exported).toEqual({
-      type: 'credentialExportResult',
-      requestId: 'request-1',
       bundles: [expect.objectContaining({ kind: 'codex' })],
       unavailable: ['grok'],
     })
 
-    const installed = await handleCredentialInstall(ports, {
-      requestId: 'request-2',
-      bundles: exported.bundles,
-      propagation: true,
-    })
+    const installed = await handleCredentialInstall(ports, { bundles: exported.bundles })
     expect(installed).toEqual({
-      type: 'credentialInstallResult',
-      requestId: 'request-2',
       installed: [],
       failed: ['codex'],
     })
@@ -420,11 +408,7 @@ describe('credential handlers', () => {
       kind: 'codex' as const,
       contentBase64: Buffer.from(codexAuth(200, 'donor', 'donor-refresh')).toString('base64'),
     }
-    const installed = await handleCredentialInstall(ports, {
-      requestId: 'request-3',
-      bundles: [candidate],
-      propagation: true,
-    })
+    const installed = await handleCredentialInstall(ports, { bundles: [candidate] })
     expect(installed.installed).toEqual(['codex'])
     expect(reportInventory).toHaveBeenCalledOnce()
   })
@@ -450,7 +434,7 @@ describe('credential handlers', () => {
         reportInventory: () => {},
         ownLoginDir: ownLoginDir(sourceHome),
       },
-      { requestId: 'export', kinds: ['codex'], propagation: true },
+      { kinds: ['codex'] },
     )
     expect(sent.bundles).toHaveLength(1)
 
@@ -461,7 +445,7 @@ describe('credential handlers', () => {
         reportInventory: () => {},
         ownLoginDir: ownLoginDir(targetHome),
       },
-      { requestId: 'install', bundles: sent.bundles, propagation: true },
+      { bundles: sent.bundles },
     )
     expect(installed.installed).toEqual(['codex'])
     const path = join(targetHome, 'auth.json')
@@ -540,7 +524,7 @@ describe('identity-checked native propagation', () => {
 
     const reply = await handleCredentialInstall(
       { homeDir: target, snapshotRuntime: async () => undefined, reportInventory: () => {} },
-      { requestId: 'r', bundles: [bundle], propagation: true, expectedFingerprint: alice },
+      { bundles: [bundle], expectedFingerprint: alice },
     )
     expect(reply).toMatchObject({ installed: [], failed: ['codex'], preserved: ['codex'] })
     expect(readFileSync(join(target, '.codex', 'auth.json'), 'utf8')).toBe(local)

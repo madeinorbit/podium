@@ -1,21 +1,15 @@
-import type { SessionId, UserId } from '@podium/model'
+import type { UserId } from '@podium/model'
 import type { PodiumSettings } from '@podium/runtime'
-import type { AttentionNotice, TelegramConfig } from '../../notify'
+import type { AttentionNotice } from '../../notify'
+import type { MailKind } from './mail'
 
 export interface NotificationPushers {
+  email?(address: string, notice: AttentionNotice): Promise<void>
   ntfy(topic: string, notice: AttentionNotice): void | Promise<void>
-  telegram(config: TelegramConfig, notice: AttentionNotice): void | Promise<void>
 }
 
 export interface NotificationDeliveryDeps {
   getSettings(ownerUserId?: UserId): PodiumSettings | Promise<PodiumSettings>
-  telegramBotToken(): string | Promise<string>
-  telegramRouteAvailable?(ownerUserId: UserId): boolean | Promise<boolean>
-  requestTelegram?(input: {
-    ownerUserId: UserId
-    text: string
-    sessionId?: SessionId
-  }): Promise<void>
 }
 
 /** Shared routing rules for external notices and the background attention push. */
@@ -25,53 +19,35 @@ export class NotificationDelivery {
     private readonly pushers: NotificationPushers,
   ) {}
 
-  async telegramEnabled(
-    ownerUserId: UserId,
-    settings: PodiumSettings['notifications'],
-    botToken: string,
-  ): Promise<boolean> {
-    if (!botToken.trim()) return false
-    return this.deps.telegramRouteAvailable
-      ? await this.deps.telegramRouteAvailable(ownerUserId)
-      : settings.telegramChatId.trim() !== ''
+  static emailEnabled(routes: PodiumSettings['notifications'], kind: MailKind) {
+    if (!routes.email || routes.emailMuted?.includes(kind)) return false
+    switch (kind) {
+      case 'mention':
+        return routes.notices.mention
+      case 'concertmaster-ask':
+        return routes.notices.concertmasterAsk
+      case 'credential-attention':
+        return routes.notices.credentialAttention
+      case 'agent-attention':
+        return true
+    }
   }
 
-  async sendTelegram(
-    ownerUserId: UserId | undefined,
-    config: TelegramConfig,
-    notice: AttentionNotice,
-    sessionId?: SessionId,
-  ): Promise<void> {
-    if (ownerUserId && this.deps.requestTelegram) {
-      await this.deps.requestTelegram({
-        ownerUserId,
-        text: notice.title + '\n\n' + notice.body,
-        ...(sessionId ? { sessionId } : {}),
-      })
-    } else await this.pushers.telegram(config, notice)
+  async notifyEmail(user: UserId, kind: MailKind, address: string, notice: AttentionNotice) {
+    if (!this.pushers.email) return
+    const routes = (await this.deps.getSettings(user)).notifications
+    if (NotificationDelivery.emailEnabled(routes, kind)) await this.pushers.email(address, notice)
   }
 
   async notifyExternal(
     notice: AttentionNotice,
     ownerUserId?: UserId,
-    sessionId?: SessionId,
     /** Checked after route reads, immediately before the first irreversible send. */
     suppressed?: () => Promise<boolean>,
   ): Promise<void> {
     const settings = (await this.deps.getSettings(ownerUserId)).notifications
-    const botToken = await this.deps.telegramBotToken()
-    const telegramEnabled = ownerUserId
-      ? await this.telegramEnabled(ownerUserId, settings, botToken)
-      : botToken.trim() !== '' && settings.telegramChatId.trim() !== ''
-    if (!settings.ntfyTopic && !telegramEnabled) return
+    if (!settings.ntfyTopic) return
     if (await suppressed?.()) return
     if (settings.ntfyTopic) await this.pushers.ntfy(settings.ntfyTopic, notice)
-    if (telegramEnabled)
-      await this.sendTelegram(
-        ownerUserId,
-        { botToken, chatId: settings.telegramChatId },
-        notice,
-        sessionId,
-      )
   }
 }

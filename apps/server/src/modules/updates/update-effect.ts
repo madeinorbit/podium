@@ -13,19 +13,18 @@
  *    restarts the instance for everyone (POD-6358 closed the old routes' gap:
  *    `updates.start`, `retry` and `converge` had no role check).
  *  - PORTS: an update needs the server's process ports (the publisher, the
- *    restart request, the served stamps). The old route hands its own request's
- *    ports to the one record it creates, which is what that route always ran
- *    with; any other record runs with the ports the server bound at boot.
- *    Until one of the two is there, the record is not ready and stays pending.
+ *    restart request, the served stamps). Every record runs with the ports the
+ *    machine process bound at its start; no request hands it any (POD-8127: the
+ *    route runs in any process, an api-only one included). Until they are
+ *    bound, the record is not ready and stays pending.
  */
 
 import { z } from 'zod'
-import type { HostMachine } from '../../host-machine'
+import { defineEffectKind } from '../effects/kinds'
 import type { EffectExecutorRegistry } from '../effects/registry'
-import type { EffectsRunner } from '../effects/runner'
-import { operationEffectExecutor } from '../operations/effects'
+import { OPERATION_EFFECT_DEADLINE_MS, operationEffectExecutor } from '../operations/effects'
 import type { OperationEngine } from '../operations/engine'
-import { UPDATE_EFFECT_KIND } from '../operations/instance-effect-kinds'
+import { NOT_AVAILABLE_REFUSAL, UPDATE_EFFECT_KIND } from '../operations/instance-effect-kinds'
 import { NO_TARGET } from '../sync-write/registry'
 import { logWaveDecision, type UpdateStartPorts, updateStartPlan } from './handlers'
 import { UPDATE_OPERATION_KIND, type UpdateOperationContext, type UpdateSurface } from './operation'
@@ -37,11 +36,11 @@ export { updateEffectTarget } from './effect-target'
 export const UpdateEffectInput = z
   .object({
     /** The surface that asked (`desktop`, `web`, …), for the asks it raises. */
-    surface: z.string().min(1).optional(),
+    surface: z.string().min(1).max(4096).optional(),
     /** A retry's remainder: only these machines. */
-    onlyMachines: z.array(z.string().min(1)).optional(),
+    onlyMachines: z.array(z.string().min(1).max(4096)).max(4096).optional(),
     /** The operation this retries the remainder of. */
-    retryOf: z.string().min(1).optional(),
+    retryOf: z.string().min(1).max(4096).optional(),
   })
   .strict()
 export type UpdateEffectInput = z.infer<typeof UpdateEffectInput>
@@ -49,43 +48,48 @@ export type UpdateEffectInput = z.infer<typeof UpdateEffectInput>
 export interface UpdateEffects {
   /** The server's own ports, once boot has assembled them. */
   bindPorts(ports: UpdateStartPorts): void
-  /**
-   * An old route's own request ports, for the one record it is about to
-   * create. Returns the hand-back the route calls when it has its answer.
-   */
-  handPorts(recordId: string, ports: UpdateStartPorts): () => void
 }
+
+/**
+ * The `server.update` kind's request half (POD-8161): an administrator, on the server's own
+ * machine (the store's host machine, the same in every process of the workspace).
+ */
+export const serverUpdateKind = defineEffectKind<UpdateEffectInput>({
+  kind: UPDATE_EFFECT_KIND,
+  input: UpdateEffectInput,
+  deadlineMs: OPERATION_EFFECT_DEADLINE_MS,
+  target: async (target, principal) =>
+    principal.kind === 'user' && principal.capability.role === 'admin' && target.kind === 'machine'
+      ? NO_TARGET
+      : undefined,
+  admit: async (_input, target, _principal, ctx) =>
+    ctx.store.hostMachine !== null && target.id === ctx.store.hostMachine.id
+      ? undefined
+      : { kind: 'invalid', details: ['target'] },
+})
 
 export function registerUpdateEffect(deps: {
   readonly executors: EffectExecutorRegistry
-  readonly runner: Pick<EffectsRunner, 'poke'>
+  /** The machine process's runner: a record that waited for the ports runs at once. */
+  readonly runner: { poke(kind: string): Promise<unknown> }
   readonly engine: OperationEngine
-  readonly hostMachine: HostMachine
+  /**
+   * Whether this server has the installation's services (POD-8148): the `update` operation
+   * kind is registered only with them. Without them a record fails with
+   * `not_available_on_this_server`; it does not wait for ports that never come.
+   */
+  readonly installed: boolean
 }): UpdateEffects {
   let bound: UpdateStartPorts | undefined
-  /** In-flight route calls' ports, by the record each one created. */
-  const handed = new Map<string, UpdateStartPorts>()
-  const portsFor = (recordId: string) => handed.get(recordId) ?? bound
 
   deps.executors.register(
     operationEffectExecutor<UpdateEffectInput, UpdateOperationContext>(deps.engine, {
       kind: UPDATE_EFFECT_KIND,
       operationKind: UPDATE_OPERATION_KIND,
-      input: UpdateEffectInput,
-      target: async (target, principal) =>
-        principal.kind === 'user' &&
-        principal.capability.role === 'admin' &&
-        target.kind === 'machine'
-          ? NO_TARGET
-          : undefined,
-      admit: async (_input, target) =>
-        deps.hostMachine !== null && target.id === deps.hostMachine.id
-          ? undefined
-          : { kind: 'invalid', details: ['target'] },
-      ready: (record) => portsFor(record.id) !== undefined,
-      prepare: async (record, input) => {
-        const ports = portsFor(record.id)
-        handed.delete(record.id)
+      ready: () => !deps.installed || bound !== undefined,
+      prepare: async (_record, input) => {
+        if (!deps.installed) return { refused: NOT_AVAILABLE_REFUSAL }
+        const ports = bound
         if (ports === undefined) {
           return {
             refused: { code: 'not-ready', message: 'This server is not ready to update yet.' },
@@ -106,12 +110,6 @@ export function registerUpdateEffect(deps: {
       bound = ports
       // A record that waited for the ports runs now, not at the next sweep.
       void deps.runner.poke(UPDATE_EFFECT_KIND)
-    },
-    handPorts: (recordId, ports) => {
-      handed.set(recordId, ports)
-      return () => {
-        handed.delete(recordId)
-      }
     },
   }
 }

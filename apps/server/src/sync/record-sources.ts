@@ -34,14 +34,13 @@
  * before. The drain (`record-source.ts`) refuses a captured row of a workspace
  * other than its transaction's ({@link capturedWorkspace}). A row filter or a
  * derived value that reads another workspace table joins it on the row's
- * workspace. The one install table a kind reads (`meta`, the fleet's update
- * context) captures no workspace: its change reaches the records of the
+ * workspace. The one install table a kind reads (`meta`, whether the server
+ * can move) captures no workspace: its change reaches the records of the
  * workspace whose transaction wrote it.
  */
 
 import {
   asMachineId,
-  canonicalShippingDestination,
   ISSUE_PANEL_KINDS,
   type IssueId,
   interactionRowId,
@@ -49,7 +48,6 @@ import {
   messageRecordRowId,
   type SessionId,
   sessionUserStateRowId,
-  shipLaneId,
   type UserId,
   userPreferencesRowId,
 } from '@podium/model'
@@ -60,7 +58,6 @@ import {
   concertmasterEntries,
   conversationSegments,
   conversations,
-  deliveryReceipts,
   grants,
   issueGitStates,
   issueLabels,
@@ -70,6 +67,7 @@ import {
   issuePanelTodos,
   issues,
   labels,
+  machineQuotaReadings,
   machines,
   messages,
   meta,
@@ -83,9 +81,6 @@ import {
   sessionObservationCheckpoints,
   sessions,
   sessionUserState,
-  shipHolds,
-  shipOrderStackEdges,
-  shipOrders,
   snoozes,
   userPreferences,
   users,
@@ -93,6 +88,7 @@ import {
   workflowRunSteps,
   workflowRuns,
   workflows,
+  workspaceMeta,
 } from '../migrations/schema'
 
 import { CONFIRMED_PER_SESSION } from '../modules/message-feed/feed'
@@ -388,6 +384,28 @@ async function confirmedTailIds(
   })
 }
 
+/** The chat records of the messages these queued rows carry (POD-8292). */
+async function carriedMessageIds(
+  messageIds: readonly string[],
+  reads: RecordReads,
+): Promise<string[]> {
+  if (messageIds.length === 0) return []
+  const rows = await reads.store.messages.getMessages(unique(messageIds))
+  return rows.flatMap((row) => {
+    if (row.fromKind !== 'operator' || row.toKind !== 'session') return []
+    const key = chatKey([
+      row.id,
+      row.toId,
+      row.attribution?.actor?.kind ?? null,
+      row.attribution?.actor && 'id' in row.attribution.actor ? row.attribution.actor.id : null,
+      row.attribution?.onBehalfOf ?? null,
+      row.deliveryStatus,
+      row.createdAt,
+    ])
+    return key?.recordId ? [key.recordId] : []
+  })
+}
+
 // ---------------------------------------------------------------------------
 // Joined reads
 // ---------------------------------------------------------------------------
@@ -450,43 +468,6 @@ async function machineGrantAccessIds(
   return out
 }
 
-/** The ship lanes of these orders, and of the queued orders that depend on them. */
-async function lanesOfOrders(
-  changes: readonly SourceChange[],
-  reads: RecordReads,
-): Promise<string[]> {
-  const out: string[] = []
-  const laneOf = (repoId: unknown, destination: unknown, targetBranch: unknown) => {
-    if (typeof repoId !== 'string' || repoId === '') return
-    const lane = canonicalShippingDestination(
-      typeof destination === 'string' ? destination : '',
-      typeof targetBranch === 'string' ? targetBranch : '',
-    )
-    if (lane !== '') out.push(shipLaneId(repoId as never, lane))
-  }
-  for (const key of keysOf(changes)) laneOf(key[1], key[2], key[3])
-  const ids = firstKeys(changes)
-  for (const order of await reads.store.shipping.queuedDependentsOf(ids))
-    laneOf(order.repoId, order.destination, order.targetBranch)
-  return unique(out)
-}
-
-/** The lanes of the orders these rows belong to (first key column: an order id). */
-async function lanesOfUpperOrders(
-  changes: readonly SourceChange[],
-  reads: RecordReads,
-): Promise<string[]> {
-  const orders = await reads.store.shipping.ordersByIds(firstKeys(changes))
-  return lanesOfOrders(
-    orders.map((order) => ({
-      op: 'u',
-      old: null,
-      new: [order.id, order.repoId, order.destination, order.targetBranch],
-    })),
-    reads,
-  )
-}
-
 // ---------------------------------------------------------------------------
 // The kinds
 // ---------------------------------------------------------------------------
@@ -512,6 +493,13 @@ const MACHINE_ROW_READS = {
       machines.buildReportedAt,
       machines.serviceReportJson,
       machines.harnessVersionsJson,
+      // The expiring daemon setting has its own revision and is on no synced record.
+      machines.logLevelJson,
+      machines.logLevelRevision,
+      // The served descriptors (POD-8005) are on no record: served on request.
+      machines.harnessDescriptors,
+      // Conversation scan diagnostics are saved off the synced record (POD-8013).
+      machines.conversationScanDiagnostics,
     ],
   },
   derived: [
@@ -628,36 +616,43 @@ const RUNTIME_TRANSCRIPT_REMOVALS: RecordSource = own(
 )
 
 /**
- * What a machine record reads of those rows: the channel's whole value, and
- * of the update checkpoint only each channel's published version, so a
- * checkpoint write that moved no version leaves no trace.
+ * What a machine record reads of the workspace's update rows (`workspace_meta`, POD-8192): the
+ * fleet channel's whole value, and of the update checkpoint only each channel's published
+ * version, so a checkpoint write that moved no version leaves no trace.
  */
-const MACHINE_CONTEXT_VALUE = `CASE WHEN {row}.${meta.key.name} = 'updates.execution.v1' AND json_valid({row}.${meta.value.name}) THEN (SELECT group_concat(json_extract(target.value, '$[0]') || '=' || coalesce(json_extract(target.value, '$[1].version'), ''), ',') FROM json_each({row}.${meta.value.name}, '$.targets') AS target) ELSE {row}.${meta.value.name} END`
+const MACHINE_CONTEXT_VALUE = `CASE WHEN {row}.${workspaceMeta.key.name} = 'updates.execution.v1' AND json_valid({row}.${workspaceMeta.value.name}) THEN (SELECT group_concat(json_extract(target.value, '$[0]') || '=' || coalesce(json_extract(target.value, '$[1].version'), ''), ',') FROM json_each({row}.${workspaceMeta.value.name}, '$.targets') AS target) ELSE {row}.${workspaceMeta.value.name} END`
 
 /**
- * The fleet's update channel and published targets (`machine-record-context.ts`).
+ * The workspace's update channel and published targets (`machine-record-context.ts`).
  * An update checkpoint that publishes no target reads as no checkpoint, so its
  * first write (the updates module's boot) reaches no record.
  */
-const MACHINE_CONTEXT_ROWS = `{row}.${meta.key.name} IN ('machines.fleet-channel.v1', 'machines.server-move.v1') OR ({row}.${meta.key.name} = 'updates.execution.v1' AND (${MACHINE_CONTEXT_VALUE}) IS NOT NULL)`
+const MACHINE_CONTEXT_ROWS = `{row}.${workspaceMeta.key.name} = 'machines.fleet-channel.v1' OR ({row}.${workspaceMeta.key.name} = 'updates.execution.v1' AND (${MACHINE_CONTEXT_VALUE}) IS NOT NULL)`
 
 /**
- * {@link MACHINE_CONTEXT_VALUE} on Postgres, where `meta.value` is text: `IS JSON`
+ * {@link MACHINE_CONTEXT_VALUE} on Postgres, where the value is text: `IS JSON`
  * stands for `json_valid`, and only a list of targets is read (SQLite would also walk
  * an object's values; the updates module writes a list).
  */
-const MACHINE_CONTEXT_VALUE_PG = `CASE WHEN {row}.${meta.key.name} = 'updates.execution.v1' AND {row}.${meta.value.name} IS JSON THEN (SELECT string_agg(((target.value ->> 0) || '=' || coalesce(target.value #>> '{1,version}', '')) COLLATE "C", ',' ORDER BY target.n) FROM json_array_elements(CASE WHEN json_typeof({row}.${meta.value.name}::json -> 'targets') = 'array' THEN {row}.${meta.value.name}::json -> 'targets' END) WITH ORDINALITY AS target(value, n)) ELSE {row}.${meta.value.name} END`
+const MACHINE_CONTEXT_VALUE_PG = `CASE WHEN {row}.${workspaceMeta.key.name} = 'updates.execution.v1' AND {row}.${workspaceMeta.value.name} IS JSON THEN (SELECT string_agg(((target.value ->> 0) || '=' || coalesce(target.value #>> '{1,version}', '')) COLLATE "C", ',' ORDER BY target.n) FROM json_array_elements(CASE WHEN json_typeof({row}.${workspaceMeta.value.name}::json -> 'targets') = 'array' THEN {row}.${workspaceMeta.value.name}::json -> 'targets' END) WITH ORDINALITY AS target(value, n)) ELSE {row}.${workspaceMeta.value.name} END`
 
 /** {@link MACHINE_CONTEXT_ROWS} on Postgres. */
-const MACHINE_CONTEXT_ROWS_PG = `{row}.${meta.key.name} IN ('machines.fleet-channel.v1', 'machines.server-move.v1') OR ({row}.${meta.key.name} = 'updates.execution.v1' AND (${MACHINE_CONTEXT_VALUE_PG}) IS NOT NULL)`
+const MACHINE_CONTEXT_ROWS_PG = `{row}.${workspaceMeta.key.name} = 'machines.fleet-channel.v1' OR ({row}.${workspaceMeta.key.name} = 'updates.execution.v1' AND (${MACHINE_CONTEXT_VALUE_PG}) IS NOT NULL)`
 
-/** The machine context rows, captured by key and by {@link MACHINE_CONTEXT_VALUE}. */
-const machineContext = (ids: RecordSource['ids']): RecordSource =>
-  via(meta, [meta.key], [], ids, {
+/**
+ * The machine context rows: the workspace's update rows, captured by key and by
+ * {@link MACHINE_CONTEXT_VALUE}, and the installation's server move row in `meta`.
+ */
+const machineContext = (ids: RecordSource['ids']): RecordSource[] => [
+  via(workspaceMeta, [workspaceMeta.key], [], ids, {
     rows: MACHINE_CONTEXT_ROWS,
     derived: [MACHINE_CONTEXT_VALUE],
     pg: { rows: MACHINE_CONTEXT_ROWS_PG, derived: [MACHINE_CONTEXT_VALUE_PG] },
-  })
+  }),
+  via(meta, [meta.key], [meta.value], ids, {
+    rows: `{row}.${meta.key.name} = 'machines.server-move.v1'`,
+  }),
+]
 
 /** The feed event kinds, as an SQL list. */
 
@@ -701,7 +696,9 @@ export const RECORD_SOURCES: RecordSources = {
     // Not its activity stamps: the index keeps them, the record does not
     // carry them (POD-6768).
     byId(conversations, conversations.id, {
-      reads: { allBut: [conversations.updatedAt, conversations.messageCount] },
+      reads: {
+        allBut: [conversations.updatedAt, conversations.messageCount, conversations.reportEpoch],
+      },
     }),
     // The record carries the Podium id of the segment the conversation is
     // (same machine, native id = conversation id).
@@ -746,12 +743,26 @@ export const RECORD_SOURCES: RecordSources = {
         },
       },
     ),
-    // The fleet's update channel and published targets reach every machine.
-    machineContext(async (_changes, reads) =>
+    // The workspace's update channel and published targets reach every machine.
+    ...machineContext(async (_changes, reads) =>
       (await reads.store.machines.listMachines()).map((machine) => machine.id),
     ),
   ],
   machineAccess: [
+    // The catalog stays in its existing workspace key; its saved value is a USE-level
+    // machine fact, published through the same access rows as inventory and versions.
+    via(
+      workspaceMeta,
+      [workspaceMeta.key],
+      [workspaceMeta.value],
+      (changes, reads) =>
+        accessIds(
+          firstKeys(changes).map((key) => key.slice('model_catalog:'.length)),
+          'all',
+          reads,
+        ),
+      { rows: `substr({row}.${workspaceMeta.key.name}, 1, 14) = 'model_catalog:'` },
+    ),
     // An access row carries what a member may see and use of the machine,
     // not its name, version or update channel (those are the machine record's).
     via(
@@ -786,7 +797,10 @@ export const RECORD_SOURCES: RecordSources = {
     ),
     // The access rows are built from the same machine facts, which read the
     // fleet's update context.
-    machineContext((_changes, reads) => accessIds('all', 'all', reads)),
+    ...machineContext((_changes, reads) => accessIds('all', 'all', reads)),
+    via(machineQuotaReadings, [machineQuotaReadings.machineId], 'all', (changes, reads) =>
+      accessIds(firstKeys(changes), 'all', reads),
+    ),
   ],
   // A repo is a fold of its registrations: a change to one reaches the
   // logical repo it belongs to, before and after.
@@ -818,23 +832,6 @@ export const RECORD_SOURCES: RecordSources = {
   issueDep: ROW_RECORDS.issueDep.sources,
   issueUserState: ROW_RECORDS.issueUserState.sources,
   subscription: ROW_RECORDS.subscription.sources,
-  shipOrder: [
-    byId(shipOrders, shipOrders.id),
-    own(shipHolds, [shipHolds.orderId], (key) => str(key[0])),
-    own(deliveryReceipts, [deliveryReceipts.orderId], (key) => str(key[0])),
-  ],
-  shipLane: [
-    via(
-      shipOrders,
-      [shipOrders.id, shipOrders.repoId, shipOrders.destination, shipOrders.targetBranch],
-      'all',
-      lanesOfOrders,
-    ),
-    via(shipOrderStackEdges, [shipOrderStackEdges.upperOrderId], 'all', lanesOfUpperOrders),
-    // A lane's plan reads its orders' open holds and delivery receipts.
-    via(shipHolds, [shipHolds.orderId], 'all', lanesOfUpperOrders),
-    via(deliveryReceipts, [deliveryReceipts.orderId], 'all', lanesOfUpperOrders),
-  ],
   // A run before its automation: a fire's commit finalizes the run, then
   // re-arms the automation, and one commit's rows come out in this order.
   automationRun: ROW_RECORDS.automationRun.sources,
@@ -904,13 +901,17 @@ export const RECORD_SOURCES: RecordSources = {
   memoryFact: ROW_RECORDS.memoryFact.sources,
 
   pendingInteraction: [
-    // An ask is on the feed while it is open: its answering takes it off,
-    // and what is written to it afterwards reaches no record.
+    // An ask is on the feed while it is open, and while the answer to it waits for its
+    // `session.answer` command (POD-8064: `ordered`, shown as "Answer sent, waiting for
+    // <machine>"); the command's end takes it off, and what is written to it afterwards
+    // reaches no record.
     own(
       pendingInteractions,
       [pendingInteractions.sessionId, pendingInteractions.id],
       (key) => interactionRowId(str(key[0]), str(key[1])),
-      { rows: `{row}.${pendingInteractions.status.name} = 'asked'` },
+      {
+        rows: `({row}.${pendingInteractions.status.name} = 'asked' OR ({row}.${pendingInteractions.status.name} = 'answered' AND {row}.${pendingInteractions.deliveredVia.name} = 'ordered'))`,
+      },
     ),
   ],
   message: [
@@ -945,19 +946,33 @@ export const RECORD_SOURCES: RecordSources = {
       async (changes, reads) => await confirmedTailIds(firstKeys(changes), reads),
       { derived: [LIVE_CONVERSATION], pg: { derived: [LIVE_CONVERSATION_PG] } },
     ),
+    // Where the session's queue holds the message (POD-8292): the queued row that carries it
+    // (its id is the message's), its hand-over to the machine, why it waits and where a
+    // withdraw stands. Last, so the sources above keep their numbers.
+    via(
+      queuedMessages,
+      [queuedMessages.sourceMessageId],
+      [
+        queuedMessages.id,
+        queuedMessages.deliveryOwner,
+        queuedMessages.deliveryWaitingReason,
+        queuedMessages.retractState,
+      ],
+      async (changes, reads) => await carriedMessageIds(firstKeys(changes), reads),
+      { rows: `{row}.${queuedMessages.sourceMessageId.name} IS NOT NULL` },
+    ),
   ],
   session: [
-    // Not the activity and terminal counters and times or the terminal size: these are live
-    // topics, not record fields (POD-6764). The record carries `last_active_at`, which only the
-    // daemon's reports move: sessionLastActive at most once a minute per session (POD-7678).
+    // Not the terminal size: it is a live topic, not a record field (POD-6764). The terminal
+    // activity is the saved reading `session.activity`, in a table of its own outside the change
+    // log (POD-8050). The record carries `last_active_at`, written only on events that matter:
+    // creation, a change of the state word, a submit, a shell's busy edge and the session leaving
+    // the running set; never while an agent works (POD-8055).
     // Nor `asks_user`, which the record does not carry: its triggers derive it
     // from the agent state and the offer (POD-7104). Nor
     // `title_locked`, the server's own lock against the prompt-title fallback
     // (POD-7671), which no published value carries. Nor `agent_state_live`, whether the
-    // stored agent state was reported live, which only the server's boot reads (POD-7757). Nor
-    // the daemon's activity report (`last_human_input_at`, `active`, `busy`, POD-7679), which
-    // client apps read from the `session.condition` topic; `input_count` and `output_count` are
-    // read and written by nothing since then.
+    // stored agent state was reported live, which only the server's boot reads (POD-7757).
     byId(sessions, sessions.id, {
       reads: {
         allBut: [
@@ -966,13 +981,6 @@ export const RECORD_SOURCES: RecordSources = {
           sessions.titleLocked,
           sessions.terminalCols,
           sessions.terminalRows,
-          sessions.inputCount,
-          sessions.outputCount,
-          sessions.lastOutputAt,
-          sessions.lastInputAt,
-          sessions.lastHumanInputAt,
-          sessions.active,
-          sessions.busy,
           sessions.workingMsTotal,
           sessions.conversationBinding,
         ],
@@ -985,10 +993,18 @@ export const RECORD_SOURCES: RecordSources = {
         derived: [`{row}.${sessions.conversationBinding.name} IS NOT DISTINCT FROM 'never'`],
       },
     }),
+    // Every column of the offer, `input_seen_at` included (POD-8050): input that hides the offer
+    // is one captured change of the session record.
     own(offers, [offers.sessionId], (key) => str(key[0]), {
       rows: ofLiveSession(offers.sessionId),
     }),
+    // Of the draft row the record reads only its LISTED time, `draftUpdatedAt`
+    // (POD-8045): an edit that does not move it (text, rev, history and the exact
+    // `updated_at` all change on every saved edit) is not a change of the record.
+    // Appearance and clear move listed_at between a timestamp and NULL. A clear
+    // keeps the empty row as the revision holder (POD-8113).
     own(sessionDrafts, [sessionDrafts.sessionId], (key) => str(key[0]), {
+      reads: [sessionDrafts.listedAt],
       rows: ofLiveSession(sessionDrafts.sessionId),
     }),
     // The record reads of a lease whether it names a provider session

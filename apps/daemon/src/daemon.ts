@@ -6,6 +6,7 @@ import { SUPERVISOR_MACHINE_ID_ENV } from '@podium/runtime/machine-supervisor'
 import { workspaceRequestUrl } from '@podium/runtime/workspace-target'
 import { createAgentStateOwner } from './agent-state'
 import { captureDaemonBootBuild } from './build-report'
+import { createRepositoryCheckoutWatch, type RepositoryCheckoutWatch } from './checkouts/watch'
 import { createDaemonConnection, type DaemonConnection } from './connection-state'
 import { disarmExitSeam } from './convergence'
 import type { DaemonOptions } from './daemon-options'
@@ -27,12 +28,21 @@ import { createDaemonHostRuntime } from './host-runtime'
 import { bootstrapDaemonInstance } from './instance-bootstrap'
 import { importLegacyReportFiles } from './legacy-report-files'
 import { plainRemoteServerWarning } from './link-warning'
-import { createCommandKinds, MachineCommandRunner, machineCommandKinds } from './machine-commands'
+import {
+  CommandFileClient,
+  CommandFileWriter,
+  createCommandKinds,
+  MachineCommandRunner,
+  machineCommandKinds,
+} from './machine-commands'
+import { registerFolderCommands } from './machine-commands/folders'
+import { registerMachineOperationKinds } from './machine-commands/machine-operations'
 import { MachineReportSender } from './machine-reports'
 import type { PortableStateControl } from './portable-state-fence'
 import { createQueueDrainOutbox } from './queue-drain-outbox'
 import { createRuntimeEventOutbox, prepareRuntimeEventDelivery } from './runtime-event-outbox'
-import { createSessionLastActive } from './session-last-active'
+import { createSessionActivityKeeper } from './session-activity'
+import { createSessionContextUse } from './session-context-use'
 import { createDaemonSettings } from './settings'
 
 export type { DurableBackend } from './control/context'
@@ -49,7 +59,7 @@ export {
   noDurableBackendWarning,
   resolveDurableBackend,
 } from './durable-backend'
-export { controlFrameByteLength, payloadRejectionReply } from './frame-guards'
+export { controlFrameByteLength } from './frame-guards'
 export { createLimiter, createReattachGates } from './reattach-gates'
 
 const log = createLogger('daemon')
@@ -106,7 +116,7 @@ export async function startDaemon(opts: DaemonOptions): Promise<DaemonHandle> {
     wireSchemaDigest: build.wireSchemaDigest,
     installKind: build.installKind,
     serverUrl: opts.serverUrl,
-    topology: opts.localLink ? 'local-link' : 'remote-websocket',
+    topology: opts.inServerProcess ? 'server-process' : 'remote-websocket',
     supervised: process.env.PODIUM_DESKTOP_SUPERVISED === '1',
     underParent: process.env.PODIUM_UNDER_PARENT === '1',
     stateDir: process.env.PODIUM_STATE_DIR,
@@ -114,7 +124,7 @@ export async function startDaemon(opts: DaemonOptions): Promise<DaemonHandle> {
   })
   // The server judges the connection and sends no credentials over a plain one
   // (credential management §8); this line tells the person reading the log why.
-  const plainLink = opts.localLink ? undefined : plainRemoteServerWarning(opts.serverUrl)
+  const plainLink = opts.inServerProcess ? undefined : plainRemoteServerWarning(opts.serverUrl)
   if (plainLink !== undefined) log.warn(plainLink, { serverUrl: opts.serverUrl })
   /**
    * THE EXIT SEAM, DISARMED WHERE EXITING IS FATAL (POD-2210).
@@ -178,6 +188,7 @@ export async function startDaemon(opts: DaemonOptions): Promise<DaemonHandle> {
   /** Close the database, then give up the guard that made this process its only writer. */
   const closeDatabaseAndReleaseGuards = (): void => {
     gitRefWatch?.close()
+    repositoryCheckoutWatch?.close()
     machineSettings.close()
     machineCommands.close()
     machineReports.close()
@@ -190,6 +201,7 @@ export async function startDaemon(opts: DaemonOptions): Promise<DaemonHandle> {
     }
   }
   let gitRefWatch: GitRefWatch | undefined
+  let repositoryCheckoutWatch: RepositoryCheckoutWatch | undefined
   // SETTINGS HELD BY THE DAEMON (POD-7689), on the database. Features register their handlers
   // while the host runtime is built; `start` then applies what is pending, link or no link.
   // The database is always open since POD-7687, so the daemon always holds its settings.
@@ -217,23 +229,43 @@ export async function startDaemon(opts: DaemonOptions): Promise<DaemonHandle> {
   // This daemon's kinds: the host registers the ones that need its sessions (POD-7675); the rest
   // come from module load.
   const commandKinds = createCommandKinds(machineCommandKinds)
+  registerFolderCommands(commandKinds, { stateDir: instance.runtimeDir })
+  // An operation on this machine a person approved (POD-8076): its update check reads this
+  // daemon's version.
+  registerMachineOperationKinds(commandKinds, { appVersion: build.appVersion })
   const machineCommands = new MachineCommandRunner({
     store: openMachineCommandStore(reportStore.db, reportStore),
     kinds: commandKinds,
     databaseId,
     send: (message) => connection?.send(message),
     linked: () => connection?.acceptsMachineCommands() ?? false,
+    // A running command's files, read from the server over the link (POD-8060).
+    files: new CommandFileClient({ send: (message) => connection?.send(message) }),
+    fileWriter: new CommandFileWriter({
+      stateDir: instance.runtimeDir,
+      send: (message) => connection?.send(message),
+    }),
   })
   // THE AGENT STATE THE DAEMON OWNS (POD-7682): one state per session, kept in the daemon
   // database with its machine report in one transaction.
   const agentState = createAgentStateOwner({
     store: openAgentStateStore(reportStore.db, reportStore),
   })
-  // THE TIME OF EACH SESSION'S LAST RUNTIME EVENT (POD-7678), set where every runtime event
-  // leaves the daemon; the server stamps no time of its own on an event.
-  const lastActive = createSessionLastActive({
-    report: machineReportsOf(reportStore).kinds.sessionLastActive,
+  // The last real context measurement, beside the unchanged rich runtime path (POD-8046).
+  const contextUse = createSessionContextUse({
+    report: machineReportsOf(reportStore).kinds.sessionContextUse,
+    releaseGap: (key) => machineReports.releaseGap(key),
   })
+  // THE KEEPER OF EACH SESSION'S TERMINAL ACTIVITY (POD-7679), seeded from the values it last
+  // set before any frame passes. Its fine activity time moves where every runtime event leaves
+  // the daemon and where every observation of a working agent is stored (POD-8054); the server
+  // stamps no time of its own on an event and the daemon sends no last-active time (POD-8055).
+  const sessionActivity = createSessionActivityKeeper({
+    report: machineReportsOf(reportStore).kinds.sessionActivity,
+  })
+  agentState.onChange((sessionId, state, replayed) =>
+    sessionActivity.observed(sessionId, state, replayed),
+  )
   const host = await createDaemonHostRuntime({
     options,
     serverUrl: () => connection?.serverUrl ?? options.serverUrl,
@@ -242,8 +274,9 @@ export async function startDaemon(opts: DaemonOptions): Promise<DaemonHandle> {
     installDir,
     deliveryJournal: (sessionId) => runtimeEventOutbox.deliveryJournal(sessionId),
     send: (message) => {
+      contextUse.sent(message)
       if (message.type === 'runtimeEvent') {
-        lastActive.sent(message)
+        sessionActivity.sent(message)
         const outgoing = prepareRuntimeEventDelivery(runtimeEventOutbox, message)
         connection?.send(outgoing)
         return
@@ -263,14 +296,36 @@ export async function startDaemon(opts: DaemonOptions): Promise<DaemonHandle> {
     topicsAccepted: () => connection?.acceptsTopics() ?? false,
     retryHandshake: () => connection?.retryHandshake(),
     machineSettings,
+    refreshCheckouts: async () => (await repositoryCheckoutWatch?.check()) ?? false,
     machineCommands,
     machineCommandKinds: commandKinds,
     agentState,
     machineReports,
+    discoveryReports: machineReportsOf(reportStore),
     observationCheckpoints: openObservationCheckpointStore(reportStore.db, reportStore),
+    quotaReports: {
+      db: reportStore.db,
+      inventory: machineReportsOf(reportStore).kinds.machineInventory,
+      reading: machineReportsOf(reportStore).kinds.machineQuota,
+      history: machineReportsOf(reportStore).kinds.machineQuotaHistory,
+    },
+    inventoryValues: {
+      inventory: machineReportsOf(reportStore).kinds.machineInventory,
+      descriptors: machineReportsOf(reportStore).kinds.machineHarnessDescriptors,
+    },
     sessionTitleReport: machineReportsOf(reportStore).kinds.sessionTitle,
-    sessionActivityReport: machineReportsOf(reportStore).kinds.sessionActivity,
-    sessionLastActive: lastActive,
+    sessionActivity,
+    machineHarnessVersionReport: machineReportsOf(reportStore).kinds.machineHarnessVersion,
+    machineDiagnosticReport: machineReportsOf(reportStore).kinds.machineDiagnostic,
+    machineModelsReport: machineReportsOf(reportStore).kinds.machineModels,
+    sessionAuthReport: machineReportsOf(reportStore).kinds.sessionAuth,
+    sessionCwdReport: machineReportsOf(reportStore).kinds.sessionCwd,
+    sessionFactReports: {
+      model: machineReportsOf(reportStore).kinds.sessionModel,
+      mode: machineReportsOf(reportStore).kinds.sessionMode,
+      color: machineReportsOf(reportStore).kinds.sessionColor,
+    },
+    sessionContextUse: contextUse,
     heldSessionStore: openHeldSessionStore(reportStore.db, reportStore),
     deliveriesInFlight: () => reportStore.sessionsWithDeliveriesInFlight(),
     sessionRecords: openSessionRecordStore(reportStore.db),
@@ -303,6 +358,7 @@ export async function startDaemon(opts: DaemonOptions): Promise<DaemonHandle> {
       },
       quiesceServerEndpoint: (transferId) => connection?.quiesceEndpoint(transferId),
       resumeServerEndpoint: (transferId) => connection?.resumeEndpoint(transferId),
+      committedServerEndpoint: () => connection?.committedEndpoint(),
       prepareServerEndpointCommit: (transferId, publicUrl) => {
         if (!connection) throw new Error('daemon connection is unavailable')
         return connection.prepareEndpointCommit(transferId, publicUrl)
@@ -321,7 +377,13 @@ export async function startDaemon(opts: DaemonOptions): Promise<DaemonHandle> {
     machineId: () => host.machineId,
     tips: machineReportsOf(reportStore).kinds.gitRefTip,
   })
+  repositoryCheckoutWatch = createRepositoryCheckoutWatch({
+    settings: machineSettings,
+    machineId: () => host.machineId,
+    values: machineReportsOf(reportStore).kinds.repositoryCheckouts,
+  })
   machineSettings.start()
+  void repositoryCheckoutWatch.check()
   void gitRefWatch.check()
   connection = createDaemonConnection({
     options: {
@@ -378,7 +440,7 @@ export async function startDaemon(opts: DaemonOptions): Promise<DaemonHandle> {
   log.info('daemon connection start', {
     pid: process.pid,
     serverUrl: options.serverUrl,
-    topology: options.localLink ? 'local-link' : 'remote-websocket',
+    topology: options.inServerProcess ? 'server-process' : 'remote-websocket',
   })
   try {
     await connection.start()

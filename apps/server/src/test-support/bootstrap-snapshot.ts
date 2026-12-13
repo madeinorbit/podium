@@ -2,7 +2,7 @@
 import type * as Model from '@podium/model'
 import type { MetadataEntityKind } from '@podium/protocol'
 import type { BootstrapChunk } from '@podium/sync/replica'
-import type { SessionRegistry } from '../relay'
+import type { SessionRegistry } from '../live/relay'
 
 /** Test-only array view of the worker stream, independent of retired wire results. */
 type Snapshot = {
@@ -26,8 +26,6 @@ type Snapshot = {
   issueGitStates: Model.IssueGitStateProjection[]
   issueDeps: Model.IssueDepProjection[]
   repos: Model.RepoProjection[]
-  shipOrders: Model.ShipOrderProjection[]
-  shipLanes: Model.ShipLaneProjection[]
   conversations: Model.ConversationRecordWire[]
   automations: Model.AutomationWire[]
   automationRuns: Model.AutomationRunWire[]
@@ -73,8 +71,6 @@ export async function snapshotFromBootstrap(
     issueGitStates: values('issueGitState'),
     issueDeps: values('issueDep'),
     repos: values('repo'),
-    shipOrders: values('shipOrder'),
-    shipLanes: values('shipLane'),
     conversations: values('conversation'),
     automations: values('automation'),
     automationRuns: values('automationRun'),

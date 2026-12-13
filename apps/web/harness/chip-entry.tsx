@@ -46,7 +46,7 @@ const ISSUES: Issue[] = [
   issue(103, 'planning', 'Pasted image thumbs go dead'),
   issue(104, 'in_progress', 'Chip liveness relanding'),
   issue(105, 'review', 'Stable dynamic issue chips'),
-  issue(106, 'shipping', 'Machine chip meter tooltips'),
+  issue(106, 'review', 'Machine chip meter tooltips'),
   issue(107, 'done', 'Backticked refs never linkify'),
   issue(108, 'in_progress', 'Archived but still working', { archived: true }),
   issue(109, 'review', 'Deleted mid-review', { deletedAt: '2026-08-24T00:00:00Z' }),

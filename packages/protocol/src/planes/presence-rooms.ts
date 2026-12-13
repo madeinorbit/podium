@@ -110,7 +110,7 @@ export const PresenceSubscribeMessage = z.object({
    * Optional correlation token: a per-frame token INSIDE the stream port, not
    * promotion to control · command (D10.4).
    */
-  token: z.string().min(1).optional(),
+  token: z.string().min(1).max(4096).optional(),
 })
 
 /** Explicit leave. Disconnect and heartbeat-reap leaves are derived (D10.6). */

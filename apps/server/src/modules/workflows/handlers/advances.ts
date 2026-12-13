@@ -26,7 +26,6 @@ import type {
 } from '@podium/commands'
 import { asIssueId } from '@podium/model'
 import { TRPCError } from '@trpc/server'
-import { afterCommit } from '../../../store/executor/executor'
 import { unknownRevision, type WorkflowHandlerContext, WorkflowRefusal } from './context'
 
 export async function checkpointHandler(
@@ -110,20 +109,16 @@ export async function checkpointHandler(
   })
   const worker = caller.actor.id && caller.actor.id !== run.coordinatorSessionId
   if (worker && deps.notifyCoordinator) {
-    // AFTER THE COMMIT, not inside the span [POD-3806]. `notifyCoordinator` is
-    // wired at the composition root to `messagesSvc.send`, which
-    // opens its own store transaction; under the async executor that transaction
-    // JOINS whatever span this checkpoint is running inside, as a savepoint, so
-    // firing it here made the span's next statement address a frame with an open
-    // child (refused) and left the notice's savepoint to die when the span
-    // closed. Same shape as the lock bug (POD-3802).
-    //
-    // Still fire-and-forget, and still not persisted: deferring changes WHEN the
-    // nudge is sent, not whether it survives a restart.
-    const notify = deps.notifyCoordinator
-    const text = `Workflow step "${step.title}" ${input.status}: ${input.summary || '(no summary)'}`
-    const later = ctx.afterCommit ?? afterCommit
-    later(() => notify(run.coordinatorSessionId, text), 'workflow-coordinator-notice')
+    // SAVED WITH THE CHECKPOINT (POD-8188): the notice is a message row written in this
+    // transaction, awaited, so it commits exactly when the step does and a process that dies
+    // after the commit loses nothing; its delivery to the coordinator's machine is the queued
+    // delivery's, from the row. (POD-3806 deferred it because a dropped promise left its
+    // savepoint open inside this span: awaited, it closes before the next statement.)
+    await deps.notifyCoordinator(
+      run.coordinatorSessionId,
+      `Workflow step "${step.title}" ${input.status}: ${input.summary || '(no summary)'}`,
+      ctx.writer,
+    )
   }
   const message =
     input.status === 'complete'

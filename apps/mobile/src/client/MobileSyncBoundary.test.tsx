@@ -1,7 +1,9 @@
+import { ServerCapabilitiesContext } from '@podium/client-core/react/server-capabilities'
 import { act, cleanup, fireEvent, render } from '@testing-library/react'
 import { Platform, Text } from 'react-native'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { refreshToServedBuild } from '../lib/served-build'
+import { cloudServer } from '../test-support/auth-capabilities'
 import { MobileSyncBoundary } from './MobileSyncBoundary'
 import { MobileSyncProgressStore } from './mobile-sync-progress'
 import {
@@ -128,6 +130,27 @@ describe('MobileSyncBoundary', () => {
     expect(view.queryByText('STILL STARTING')).toBeNull()
     expect(view.queryByText('world unavailable')).toBeNull()
     expect(view.queryByText('unfinished workspace')).toBeNull()
+  })
+
+  it('offers retry on a hosted service mismatch without asking for a server update', () => {
+    const store = new MobileSyncProgressStore()
+    const retry = vi.fn()
+    store.begin('cold')
+    const view = render(
+      <ServerCapabilitiesContext.Provider value={cloudServer}>
+        <MobileSyncBoundary
+          store={store}
+          onRetry={retry}
+          versionNotice={{ message: 'Update your server to continue.', update: 'server' }}
+        >
+          <Text>unfinished workspace</Text>
+        </MobileSyncBoundary>
+      </ServerCapabilitiesContext.Provider>,
+    )
+    expect(view.getByText('Workspace temporarily unavailable')).toBeTruthy()
+    expect(view.queryByText(/your server/i)).toBeNull()
+    fireEvent.click(view.getByRole('button', { name: 'Retry' }))
+    expect(retry).toHaveBeenCalledOnce()
   })
 
   it('names the server update and keeps Retry when the server is older', () => {

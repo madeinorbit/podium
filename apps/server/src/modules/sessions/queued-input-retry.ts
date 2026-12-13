@@ -1,21 +1,21 @@
 /**
- * QUEUED INPUT IS TRIED AGAIN BY A JOB AND A MACHINE NUDGE (POD-7916; design POD-7834 D10).
+ * QUEUED INPUT IS TRIED AGAIN BY A JOB (POD-7916; design POD-7834 D10; POD-8062).
  *
- * Text waiting for a session (`queued_messages`) is handed to its machine by the forward pass
- * (`SessionInbox.drain`) in the process that holds the machine. A queued row changes its
- * session's record, so the local refresh of that process runs the pass at once, and a daemon
- * bind and every later change of the session's record run it again. What is left for a retry
- * is a running session (`starting` or `live`) whose pass ended early while nothing about the
- * session changes afterwards: an idle agent.
+ * Text waiting for a session (`queued_messages`) is handed to its machine by one
+ * `session.deliver` command at a time (`deliver-command.ts`), created by `ensureDeliverCommands`
+ * in the transaction that queues a row, that ends the previous delivery, or that changes what
+ * holds the session's input. What is left for a retry is a row that waits for something no
+ * transaction announces: a machine that refused it a moment ago, a full partition, an idle agent
+ * whose session changes no more.
  *
- * That retry is one background job per workspace, `sessions.queued-input` (key `''`, no
- * payload). It is scheduled {@link QUEUED_INPUT_RETRY_MS} ahead by the transaction that queues
- * a row, by the holder's local-refresh pass that ended early on a running session, and due now
- * when the local refresh lost track of the change log. One run reads the machines that have a
- * running session holding a row and raises a machine nudge of topic {@link QUEUED_INPUT_NUDGE}
- * for each; the process that holds that machine runs the pass for its waiting sessions. The job
- * is due again while the read finds any machine, and ends when it finds none: rows of a session
- * that is not running keep no job alive, because its bind forwards them.
+ * That retry is one background job per workspace, `sessions.queued-input` (key `''`, no payload),
+ * a saved due time and never a timer. It is scheduled {@link QUEUED_INPUT_RETRY_MS} ahead by the
+ * transaction that queues a row and by a delivery's end that leaves its row waiting, and due now
+ * when the local refresh lost track of the change log. One run calls `ensureDeliverCommands` for
+ * every running session that holds a row no delivery has taken and has no open
+ * `session.deliver`. The job is due again while the read finds any session, and ends when it
+ * finds none: rows of a session that is not running keep no job alive, because its run creates
+ * their delivery.
  *
  * This module is the scheduling half and imports no handler (`queued-input-job.ts` is the
  * kind), so the session wiring can schedule without an import cycle.
@@ -33,13 +33,10 @@ export const QUEUED_INPUT_JOB: JobKindRef<undefined> = Object.freeze({
 
 /**
  * How long a row waits for its retry (design D10: it heals a person waiting on input that was
- * already accepted). Not shorter: a row the pass genuinely cannot hand over yet (a session
- * mid-start, a machine refusing) is better left to the next change of its session.
+ * already accepted). Not shorter: a row its machine cannot take yet (a session mid-start, a
+ * machine refusing) is better left to the next change of its session.
  */
 export const QUEUED_INPUT_RETRY_MS = 60_000
-
-/** The machine nudge topic: the holder runs the forward pass of the machine's waiting sessions. */
-export const QUEUED_INPUT_NUDGE = 'session-input'
 
 /**
  * Schedule the retry, in the caller's transaction when one is open. An upsert that keeps the

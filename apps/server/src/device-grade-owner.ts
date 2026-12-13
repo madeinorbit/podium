@@ -37,13 +37,12 @@
  * nothing failing.
  */
 
-import { firstAdminMemberId, type FirstAdminSource, type UserId } from '@podium/model'
+import { type FirstAdminSource, firstAdminMemberId, type UserId } from '@podium/model'
 
 /**
  * The user to record when a connection this build cannot attribute to a specific
- * person acts as one — a machine paired or provisioned, or (POD-1080) a Telegram
- * claim code minted, which needs the SAME fact and deliberately does not get a
- * fourth name for it. One name is one deletion when POD-315 lands, and the
+ * person acts as one — a machine paired or provisioned.
+ * One name is one deletion when POD-315 lands, and the
  * allowlist is the census of what that deletion has to visit.
  *
  * A FUNCTION rather than a re-exported constant, for the reason

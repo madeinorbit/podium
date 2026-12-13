@@ -367,11 +367,6 @@ describe('no annotation contradicts the ADR', () => {
       }
       expect(row.owner.kind).toBe('none')
     }
-    // telegramChatId is NOT a secret and IS per-user state (D15's boundary note).
-    const chat = OWNERSHIP_MATRIX_INDEX.get(ROW.telegramChatBinding as string) as MatrixRow
-    expect(chat.secret).toBe('preference')
-    expect(chat.visibility).toBe<VisibilityClass>('per-user-state')
-    expect(chat.secretNote).toMatch(/FAIL CLOSED/)
   })
 
   it('keeps machines owned compute with see/use/manage, and per-machine facts inheriting', () => {

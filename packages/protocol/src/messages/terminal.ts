@@ -1,19 +1,25 @@
 import {
   AgentKind,
   Attribution,
+  boundedArray,
+  boundedRecord,
   DelegationScope,
   Geometry,
   GeometryState,
   HarnessAgent,
   IssueIdField,
   LaunchPostureReport,
+  MACHINE_SESSIONS_MAX,
   MachineIdField,
   ResumeRef,
   SessionDelegation,
   SessionIdField,
   UserIdField,
+  WIRE_CAPS_MAX,
+  WIRE_SHORT_LIST_MAX,
 } from '@podium/model'
 import { z } from 'zod'
+import { DAEMON_PTY_OUTPUT_MAX_SOURCE_FRAMES } from '../binary-envelope'
 import { PresenceIdentity } from '../planes/presence-rooms'
 import { FeedCursorField, SyncKindTokens } from './feed'
 import { ClientLogOrigin } from './logs'
@@ -85,11 +91,11 @@ export const CAP_TERMINAL_INPUT_BINARY_V1 = 'terminal.input.binary.v1'
 
 export const HelloMessage = z.object({
   type: z.literal('hello'),
-  clientId: z.string(),
+  clientId: z.string().max(4096),
   viewport: Viewport,
   // Optional feature negotiation. Absent (older clients) = no capabilities: the
   // server keeps its legacy behavior for this client, so this field is additive.
-  caps: z.array(z.string()).optional(),
+  caps: boundedArray(z.string().max(4096), 4096).optional(),
   /**
    * The wire version this build speaks (POD-308). ABSENT MEANS 1, and that is
    * the only reading available: a pre-cutover client cannot be made to send a
@@ -150,7 +156,7 @@ export const TabReleaseMessage = z.object({
 export const InputMessage = z.object({
   type: z.literal('input'),
   sessionId: SessionIdField,
-  data: z.string(),
+  data: z.string().max(1024 * 1024),
   /** Intended causal source of a provider-confirmed prompt. Optional for mixed
    * deployments; the daemon never treats intent alone as a turn edge. */
   inputOrigin: z
@@ -234,6 +240,19 @@ export const PongMessage = z.object({
    */
   serverTime: z.number().optional(),
 })
+/**
+ * THE SOCKET IS OVER ITS RATE (POD-8459): frames past its limit were dropped. At most one a
+ * second per socket. `limit` names which: the socket's frames, or its workspace's terminal input
+ * bytes. A socket over its frame limit for 30 seconds on end is then closed with 4431
+ * (`WORKSPACE_RATE_LIMITED_CLOSE`). Advisory: a client app may log it and need not act on it.
+ */
+export const RateLimitedMessage = z.object({
+  type: z.literal('rateLimited'),
+  limit: z.enum(['clientFrames', 'terminalInput']),
+  /** About how long until the next frame of that kind would pass. */
+  retryAfterMs: z.number().int().nonnegative(),
+})
+export type RateLimitedMessage = z.infer<typeof RateLimitedMessage>
 // User presence (page visibility) — the smart-notification router skips mobile
 // push while some Podium window is visibly open.
 export const PresenceMessage = z.object({ type: z.literal('presence'), visible: z.boolean() })
@@ -242,14 +261,18 @@ export const PresenceMessage = z.object({ type: z.literal('presence'), visible: 
 // prioritize PTY output relay (focused/visible relayed live; the rest coalesced).
 export const ViewStateMessage = z.object({
   type: z.literal('viewState'),
-  visible: z.array(SessionIdField),
+  visible: boundedArray(SessionIdField, 4096),
   focused: SessionIdField.nullable(),
   // Optional sessionId→rendered-mode map for the visible sessions (native terminal
   // vs chat). Wired through so the rendered mode is AVAILABLE server-side; it is NOT
   // (yet) used to schedule/coalesce output — users bounce back to native, so the
   // terminal stays warm regardless. Optional ⇒ backward compatible (old clients omit
   // it and the server reads `{}`).
-  modes: z.record(z.string(), z.enum(['native', 'chat'])).optional(),
+  modes: boundedRecord(
+    z.string().max(4096),
+    z.enum(['native', 'chat']),
+    MACHINE_SESSIONS_MAX,
+  ).optional(),
 })
 
 // The in-progress chat composer text for a session. A chat composer edit
@@ -259,7 +282,7 @@ export const ViewStateMessage = z.object({
 export const SetSessionDraftMessage = z.object({
   type: z.literal('setSessionDraft'),
   sessionId: SessionIdField,
-  text: z.string(),
+  text: z.string().max(256 * 1024),
 })
 export type SetSessionDraftMessage = z.infer<typeof SetSessionDraftMessage>
 
@@ -273,7 +296,7 @@ export const DraftEditMessage = z.object({
   sessionId: SessionIdField,
   /** The rev the sender believed it was editing from (0 = from-empty). */
   baseRev: z.number().int().nonnegative(),
-  text: z.string(),
+  text: z.string().max(256 * 1024),
 })
 export type DraftEditMessage = z.infer<typeof DraftEditMessage>
 
@@ -300,7 +323,7 @@ export const WelcomeMessage = z.object({
   wireVersion: z.number().int().positive().optional(),
   clientId: z.string(),
   /** Capabilities negotiated for this connection. Absent from older servers. */
-  caps: z.array(z.string()).optional(),
+  caps: boundedArray(z.string(), WIRE_CAPS_MAX).optional(),
   /**
    * Per-kind shape tokens, on the `/feed` welcome only (POD-6772): `/client` carries no saved
    * data since wire 6 (POD-7769), so its welcome has none.
@@ -651,39 +674,6 @@ export const KillMessage = z.object({
   sessionId: SessionIdField,
   durableLabel: z.string().optional(),
 })
-/**
- * Server→daemon: deliberately take the host's writer lease for this session
- * (POD-4434).
- *
- * The host grants exactly one writer; a reattach that lands while a stale
- * daemon still holds it REFUSES with reattachFailed rather than reading
- * silently. This verb is the deliberate counterpart: an explicit operator
- * action that revokes the holder (it hears LEASE_LOST) and wires this
- * daemon's fresh attachment as the writer. Never sent as a retry — a second
- * writer is always a decision, never an accident.
- */
-export const StealWriterMessage = z.object({
-  type: z.literal('stealWriter'),
-  sessionId: SessionIdField,
-  durableLabel: z.string().optional(),
-  /** The row's harness kind — the daemon needs it for the surface it wires. */
-  agentKind: AgentKind,
-  /** The row's persisted cwd — observer wiring reads it, and the daemon never invents one. */
-  cwd: z.string(),
-  /** The server's last-known grid, a hint only (see ReattachMessage). Absent:
-   * the daemon falls back to the screen model's grid. Never reaches the pty. */
-  lastKnownGeometry: Geometry.optional(),
-})
-export type StealWriterMessage = z.infer<typeof StealWriterMessage>
-/** Terminal Session deletion. Unlike `kill`, this ends the binding delegation
- * after the server has durably tombstoned the Session row. */
-export const SessionBindingRetireMessage = z.object({
-  type: z.literal('sessionBindingRetire'),
-  sessionId: SessionIdField,
-  transitionId: z.string().min(1),
-  retiredAt: z.string().min(1),
-  durableLabel: z.string().optional(),
-})
 // Server→daemon: relay priority for one session (0=focused,1=visible,2=attached,
 // 3=unwatched), plus whether any visible client is rendering its native surface.
 // The latter activates an on-demand harness TUI for server-family sessions.
@@ -910,8 +900,8 @@ export const BindMessage = z.object({
    * answer is that this driver changes nothing — a TUI, whose model is an argv
    * fact. Only the second licenses hiding the control.
    */
-  configureFields: z.array(z.string().min(1)).optional(),
-  attachKinds: z.array(z.enum(['engine', 'client'])).optional(),
+  configureFields: boundedArray(z.string().min(1), WIRE_SHORT_LIST_MAX).optional(),
+  attachKinds: boundedArray(z.enum(['engine', 'client']), WIRE_SHORT_LIST_MAX).optional(),
   /**
    * THE OBSERVER GENERATION THE DAEMON USES FOR THIS SESSION (POD-7684). A generation only
    * grows: whoever starts an observer takes the highest it knows plus one. A daemon that picked
@@ -930,7 +920,7 @@ export const AgentFrameBatchMessage = z.object({
   type: z.literal('agentFrameBatch'),
   sessionId: SessionIdField,
   // Coalesced PTY frames (base64 data only — the server assigns its own seq).
-  frames: z.array(z.string()),
+  frames: boundedArray(z.string(), DAEMON_PTY_OUTPUT_MAX_SOURCE_FRAMES),
 })
 export const SpawnErrorMessage = z.object({
   type: z.literal('spawnError'),
@@ -961,41 +951,6 @@ export const SessionKillResultMessage = z.object({
   killed: z.boolean(),
   /** Present when `killed` is false: what is still holding the label. */
   reason: z.string().optional(),
-})
-// Daemon → server: the agent's `/color` accent, parsed from the transcript tail.
-export const AgentColorMessage = z.object({
-  type: z.literal('agentColor'),
-  /** Native record time when available; absent means the source supplied none. */
-  at: z.string().datetime().optional(),
-  sessionId: SessionIdField,
-  color: z.string(),
-})
-// Daemon → server: the model observed producing assistant turns (`message.model`
-// in the transcript). Resolves a spawn-time `auto` to the concrete id and tracks
-// mid-session `/model` switches; rides the same transcript tail as agentColor.
-export const AgentModelMessage = z.object({
-  type: z.literal('agentModel'),
-  /** Native record time when available; absent means the source supplied none. */
-  at: z.string().datetime().optional(),
-  source: z.enum(['transcript', 'native']).optional(),
-  sessionId: SessionIdField,
-  model: z.string(),
-  /** The observed reasoning-effort tier (assistant records' top-level `effort`),
-   *  when the transcript reports one. Optional for wire-compat with older daemons. */
-  effort: z.string().optional(),
-})
-// Daemon → server: the permission mode the HARNESS reports it is in (POD-6858
-// Task 11, harness-session-posture.md §4.9), read from its own records, e.g.
-// Claude Code's `permission-mode` transcript record. The session's mode chip
-// shows it over the mode Podium asked for at launch. An older server drops
-// the frame unparsed and keeps showing the requested mode.
-export const AgentModeMessage = z.object({
-  type: z.literal('agentMode'),
-  /** Native record time when available; absent means the source supplied none. */
-  at: z.string().datetime().optional(),
-  source: z.enum(['transcript', 'native']).optional(),
-  sessionId: SessionIdField,
-  mode: z.string().min(1),
 })
 // Daemon → server: exact context-window usage observed in the harness's native
 // transcript. Harnesses without a reliable numerator + window do not emit it.

@@ -28,22 +28,20 @@
 
 import { z } from 'zod'
 import { ArtifactIdField, IssueIdField, IssuePanelItemIdField } from '../ids'
+import { boundedArray, WIRE_ANSWER_LIST_MAX } from '../wire-bounds'
 import { LABEL_COLOR_SLOTS } from './label-color'
 
 // ---------------------------------------------------------------------------
 // Issue vocabularies
 // ---------------------------------------------------------------------------
 
-// Every durable lifecycle stage. `shipping` is system-owned custody: it is a
-// real issue stage so search/history can name it, but it is deliberately absent
-// from the ordinary board and human-settable vocabularies below.
+// Every durable lifecycle stage.
 export const ALL_ISSUE_STAGES = [
   'proposed',
   'backlog',
   'planning',
   'in_progress',
   'review',
-  'shipping',
   'done',
 ] as const
 export const IssueStage = z.enum(ALL_ISSUE_STAGES)
@@ -54,15 +52,10 @@ export function isIssueStage(value: unknown): value is IssueStage {
   return typeof value === 'string' && (ALL_ISSUE_STAGES as readonly string[]).includes(value)
 }
 
-/** Lifecycle custody owned by a system service, never an ordinary issue edit. */
-export const isSystemOwnedIssueStage = (stage: IssueStage): boolean => stage === 'shipping'
+/** Proposed work does not participate in ready queues. */
+export const isReadyIssueStage = (stage: IssueStage): boolean => stage !== 'proposed'
 
-/** A stage may participate in human/agent ready queues only outside system custody. */
-export const isReadyIssueStage = (stage: IssueStage): boolean =>
-  stage !== 'proposed' && !isSystemOwnedIssueStage(stage)
-
-/** Stages rendered as ordinary task-board lanes. Shipping has its own compact
- * order projection and never becomes another human-managed board column. */
+/** Stages rendered as ordinary task-board lanes. */
 export const ISSUE_BOARD_STAGES = [
   'proposed',
   'backlog',
@@ -74,8 +67,7 @@ export const ISSUE_BOARD_STAGES = [
 export const IssueBoardStage = z.enum(ISSUE_BOARD_STAGES)
 export type IssueBoardStage = z.infer<typeof IssueBoardStage>
 
-/** Direct stage edits may choose only these values. `proposed` has its dedicated
- * promotion flow; `shipping` is entered and settled only by Shipping. */
+/** Direct stage edits may choose only these values. `proposed` has its dedicated promotion flow. */
 export const HUMAN_SETTABLE_ISSUE_STAGES = [
   'backlog',
   'planning',
@@ -195,8 +187,16 @@ export type IssueComment = z.infer<typeof IssueComment>
  *  Distinct from the agent's internal todo list: agents intentionally update
  *  this so the HUMAN can see what's left, review artifacts, decide deferrals. */
 /** Command/report DTOs retain item identity. Synced kinds require it. */
-export const IssuePanelItemIdentity = z.object({ id: IssuePanelItemIdField, issueId: IssueIdField, position: z.number().int().nonnegative() })
-export const IssuePanelTodo = z.object({ text: z.string(), done: z.boolean(), ...IssuePanelItemIdentity.partial().shape })
+export const IssuePanelItemIdentity = z.object({
+  id: IssuePanelItemIdField,
+  issueId: IssueIdField,
+  position: z.number().int().nonnegative(),
+})
+export const IssuePanelTodo = z.object({
+  text: z.string(),
+  done: z.boolean(),
+  ...IssuePanelItemIdentity.partial().shape,
+})
 export type IssuePanelTodo = z.infer<typeof IssuePanelTodo>
 export const IssuePanelArtifact = z.object({
   ...IssuePanelItemIdentity.partial().shape,
@@ -238,7 +238,11 @@ export const IssuePanelArtifact = z.object({
   untrackedPaths: z.array(z.string()).optional(),
 })
 export type IssuePanelArtifact = z.infer<typeof IssuePanelArtifact>
-export const IssuePanelDeferred = z.object({ text: z.string(), addedAt: z.string(), ...IssuePanelItemIdentity.partial().shape })
+export const IssuePanelDeferred = z.object({
+  text: z.string(),
+  addedAt: z.string(),
+  ...IssuePanelItemIdentity.partial().shape,
+})
 export type IssuePanelDeferred = z.infer<typeof IssuePanelDeferred>
 export const IssuePanel = z.object({
   todos: z.array(IssuePanelTodo).default([]),
@@ -271,7 +275,7 @@ export const IssueGitState = z.object({
    *  Absent when the harness has no touched-file set (fallback mode). */
   dirtyOwn: z.number().int().optional(),
   /** Task axis: commit shas attributed to this task's sessions. */
-  commits: z.array(z.string()).optional(),
+  commits: boundedArray(z.string(), WIRE_ANSWER_LIST_MAX).optional(),
   /** ISO committer date of the checkout's last commit. */
   lastCommitAt: z.string().optional(),
   /** Commits not yet on the upstream (@{u}..HEAD). Absent = no upstream. */

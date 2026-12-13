@@ -7,6 +7,7 @@
  */
 
 import {
+  asCredentialId,
   asMachineId,
   asSessionId,
   asUserId,
@@ -35,17 +36,24 @@ export const REMARKED_AT = '2026-11-17T09:30:00.000Z'
 export const TABLES = [
   'recap_watermarks',
   'quota_windows',
+  'machine_quota_readings',
   'operations',
   'notices',
   'concertmaster_entries',
   'machine_setting_state',
   'machine_commands',
+  'machine_command_files',
   'machine_command_heads',
   'machine_nudges',
+  'machine_links',
   'machine_report_heads',
   'machine_reports_parked',
   'memory_facts',
   'memory_fact_evidence',
+  'machine_pairing_codes',
+  'chatgpt_sign_in_attempts',
+  'credential_sign_in_attempts',
+  'machine_moves',
 ] as const
 
 /** One workspace's rows of every table, each in primary-key order, on either engine. */
@@ -54,6 +62,32 @@ export async function rowsOf(store: SessionStore, tag: Tag): Promise<Record<stri
   for (const table of TABLES) out[table] = await workspaceRows(store, table, WS[tag])
   return out
 }
+
+/** Machine pairing codes both workspaces hold (POD-7998): one live at {@link SEEN}, one expired. */
+export const PAIRING_CODE = 'SAME-CODE'
+export const EXPIRED_PAIRING_CODE = 'OLD0-CODE'
+
+/**
+ * ChatGPT sign-in attempts both workspaces hold (POD-7999), the same ids and states: one waiting
+ * and live at {@link SEEN}, one ended and due for deletion.
+ */
+export const CHATGPT_ATTEMPT = 'chatgpt_same-attempt'
+export const CHATGPT_ATTEMPT_STATE = 'same-attempt-state'
+export const ENDED_CHATGPT_ATTEMPT = 'chatgpt_ended-attempt'
+
+/**
+ * Sign-ins to an agent program on a machine both workspaces hold (POD-8117), the same ids,
+ * credentials, home and terminals: one waiting for the person, one waiting for the machine's
+ * login report, one ended.
+ */
+export const SIGN_IN = {
+  open: 'signin_same-open',
+  reporting: 'signin_same-reporting',
+  ended: 'signin_same-ended',
+  credential: (n: number) => asCredentialId(`credential-signin-${n}`),
+  home: 'home-signin-1',
+  terminal: (n: number) => asSessionId(`signin-terminal-${n}`),
+} as const
 
 /** A setting's delivery state on a machine (POD-7689), the same key in both workspaces. */
 export const SETTING = {
@@ -240,7 +274,22 @@ export async function seed(store: SessionStore, tag: Tag): Promise<void> {
     runIfJson: null,
     now: SEEN,
   })
+  // Its file (POD-8060): the same command and name, each workspace's own object.
+  await store.machineCommandFiles.insert(
+    COMMAND_ID,
+    [
+      {
+        name: 'text',
+        size: 3,
+        sha256: tag.repeat(64),
+        storageKey: `machine-command-files/${tag}-object`,
+      },
+    ],
+    SEEN,
+  )
   await store.machineNudges.raise(COMMAND_MACHINE, 'machine-commands', SEEN)
+  // The process that holds the machine's link (POD-8030).
+  await store.machineLinks.hold(COMMAND_MACHINE, `${tag}-holder`, `unix:/run/${tag}.sock`, SEEN)
   // The same machine's report history and one parked report (POD-7725).
   await store.machineReports.heads(COMMAND_MACHINE, SEEN)
   await store.machineReports.writeHeads(
@@ -262,6 +311,83 @@ export async function seed(store: SessionStore, tag: Tag): Promise<void> {
       error: `${tag}: apply failed`,
     },
     SEEN,
+  )
+
+  // A live machine pairing code and an expired one, the same codes (so the same hashes) in both
+  // workspaces, each with a grant of its own (POD-7998).
+  await store.machinePairingCodes.issue(
+    PAIRING_CODE,
+    JSON.stringify({ ownerUserId: `${tag}-owner` }),
+    SEEN,
+    SEEN + 10 * 60_000,
+  )
+  await store.machinePairingCodes.issue(
+    EXPIRED_PAIRING_CODE,
+    JSON.stringify({ ownerUserId: `${tag}-owner` }),
+    SEEN - 20 * 60_000,
+    SEEN - 10 * 60_000,
+  )
+
+  // A live ChatGPT sign-in attempt and an ended one, the same ids and states in both workspaces,
+  // each owned by a member of its own (POD-7999). The sealed value is a stand-in.
+  for (const [id, state, createdAt] of [
+    [CHATGPT_ATTEMPT, CHATGPT_ATTEMPT_STATE, SEEN],
+    [ENDED_CHATGPT_ATTEMPT, `${CHATGPT_ATTEMPT_STATE}-ended`, SEEN - 30 * 60_000],
+  ] as const) {
+    await store.chatgptSignInAttempts.insert({
+      id,
+      ownerUserId: asUserId(`${tag}-owner`),
+      label: `${tag} attempt`,
+      state,
+      redirectUri: 'http://127.0.0.1:1455/auth/callback',
+      returningJson: undefined,
+      sealed: {
+        ciphertext: Buffer.from(`${tag}-sealed`),
+        nonce: Buffer.from(`${tag}-nonce`),
+        keyId: `${tag}-key`,
+      },
+      createdAt,
+      expiresAt: createdAt + 10 * 60_000,
+      deleteAt: createdAt + 20 * 60_000,
+    })
+  }
+
+  // Sign-ins to an agent program (POD-8117), each owned by a member of its own workspace.
+  for (const [n, id] of [SIGN_IN.open, SIGN_IN.reporting, SIGN_IN.ended].entries()) {
+    await store.credentialSignInAttempts.insertOrOpen({
+      id,
+      credentialId: SIGN_IN.credential(n + 1),
+      renews: false,
+      userId: asUserId(`${tag}-owner`),
+      machineId: COMMAND_MACHINE,
+      credentialType: 'anthropic.claude-login',
+      harness: 'claude-code',
+      label: `${tag} sign-in ${n + 1}`,
+      expiresAt: SEEN + 30 * 60_000,
+      now: SEEN,
+    })
+  }
+  for (const [n, id] of [SIGN_IN.open, SIGN_IN.reporting].entries()) {
+    await store.credentialSignInAttempts.homeReady(id, SIGN_IN.home, n === 0, SEEN)
+    await store.credentialSignInAttempts.sessionStarted(id, SIGN_IN.terminal(n + 1), SEEN)
+  }
+  await store.credentialSignInAttempts.exitRecorded(SIGN_IN.reporting, 0, SEEN)
+  await store.credentialSignInAttempts.awaitReport(
+    SIGN_IN.reporting,
+    `${tag}: no login report`,
+    SEEN + 60_000,
+    SEEN,
+  )
+  await store.credentialSignInAttempts.end(
+    SIGN_IN.ended,
+    { state: 'failed', reason: `${tag}: failed`, outcomeJson: null },
+    SEEN,
+  )
+
+  await store.quotaHistory.saveReading(
+    COMMAND_MACHINE,
+    { agents: [], sampledAt: MARKED_AT },
+    MARKED_AT,
   )
 
   // Two series: `main` with one window, `spare` with an older and a newer window.

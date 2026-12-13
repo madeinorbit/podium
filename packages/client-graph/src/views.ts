@@ -138,12 +138,13 @@ export interface ViewInputs {
   issue(id: string): SliceIssue | undefined
   session(id: string): SliceSession | undefined
   /**
-   * A member session's activity stamp (`activityMsOf`): cached on the
-   * session's object in the live pool, so a row re-composing its activity
-   * reads each unchanged member's cached value, not its row. Direct in the
-   * rebuild.
+   * A member session's ACTIVITY time, epoch ms (POD-8048): the newer of its
+   * record's `lastActiveAt` and its activity reading, the session model's
+   * `activityTimeMs` in the live pool, so a row re-composing its activity
+   * reads each unchanged member's cached value, not its row. The row's
+   * order stamp and shown age; never unread.
    */
-  sessionActivity(id: string): number | null
+  sessionActivityTime(id: string): number | null
   repo(id: string): RepoRow | undefined
   /** Whether a row of `entity` is in the pool (tracks presence only). */
   present(entity: EntityName, id: string): boolean
@@ -396,17 +397,17 @@ export function sessionIdsPartOf(input: ViewInputs, id: string): readonly string
   return input.seatList(id)
 }
 
-/** A session's `lastActiveAt`, epoch ms, or null (absent, empty or unparseable). */
+/** A session row's `lastActiveAt`, epoch ms, or null (absent, empty or unparseable): the record's time. */
 export function activityMsOf(session: SliceSession | undefined): number | null {
   return parseMs(session?.lastActiveAt)
 }
 
 /**
- * Max `lastActiveAt` of the row's retained seats, else own `updatedAt`, else
+ * Max activity time of the row's retained seats, else own `updatedAt`, else
  * 0 (`rows.ts:108-116`: `lastSession || updatedAt || 0`, so a zero stamp
  * falls back too). Not every explicit session: archived, shell and decayed
  * ones retain nothing. Re-composed from each seat's cached
- * contribution (`ViewInputs.sessionActivity`): a seat's change re-reads that
+ * contribution (`ViewInputs.sessionActivityTime`): a seat's change re-reads that
  * seat only.
  */
 function activityAtPartOf(input: ViewInputs, id: string): number {
@@ -415,13 +416,13 @@ function activityAtPartOf(input: ViewInputs, id: string): number {
 
 /** `activityAt` from the retained seats' cached stamps, else the own `updatedAt` (asked only then). */
 export function activityAtOf(
-  input: Pick<ViewInputs, 'sessionActivity'>,
+  input: Pick<ViewInputs, 'sessionActivityTime'>,
   retainedSeats: readonly string[],
   updatedMs: () => number | null,
 ): number {
   let latest = 0
   for (const sessionId of retainedSeats) {
-    const at = input.sessionActivity(sessionId)
+    const at = input.sessionActivityTime(sessionId)
     if (at !== null && at > latest) latest = at
   }
   return latest || updatedMs() || 0

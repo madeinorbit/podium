@@ -56,7 +56,11 @@ it('requires actual current administrator HTTP login for revoked recovery, prese
   let connection: ReturnType<typeof createMachineSupervisorConnection> | undefined
   try {
     applyLocalSetupDefault()
-    server = await startServer({ port: 0, skipSyncWorkerForTests: true })
+    server = await startServer({
+      apiAndMachineInOneProcessForTests: true,
+      port: 0,
+      skipSyncWorkerForTests: true,
+    })
     const actor = await firstAdminMemberId(server.registry.sessionStore)
     await server.identity.core.accounts.setPasswordHash(
       (await server.registry.sessionStore.users.get(actor))!.accountId!,
@@ -149,7 +153,7 @@ it('requires actual current administrator HTTP login for revoked recovery, prese
       }
     }
     expect(await start(enrolled.code)).toBe(true)
-    await server.registry.modules.machines.revokeMachine(asMachineId(state.machineId))
+    await server.registry.live.machines.revokeMachine(asMachineId(state.machineId))
     expect(await start()).toBe(false)
     expect(loadSupervisorState(clientDir).registration).toMatchObject({
       state: 'rejected',
@@ -273,7 +277,7 @@ it('requires actual current administrator HTTP login for revoked recovery, prese
       void executor.accept(grant, true, false, authority).then(settled, failUpdate)
     }
     expect(await start()).toBe(true)
-    server.registry.modules.machines.toMachine(state.machineId, {
+    server.registry.live.machines.toMachine(state.machineId, {
       type: 'updateGrant',
       grantId: 'authorized-after-recovery',
       issuedAt: Date.now(),
@@ -321,7 +325,11 @@ for (const release of historical) {
       let server: Awaited<ReturnType<typeof startServer>> | undefined
       let connection: ReturnType<typeof createMachineSupervisorConnection> | undefined
       try {
-        server = await startServer({ port: 0, skipSyncWorkerForTests: true })
+        server = await startServer({
+          apiAndMachineInOneProcessForTests: true,
+          port: 0,
+          skipSyncWorkerForTests: true,
+        })
         const serverUrl = `ws://127.0.0.1:${server.port}`
         for (const [file, expected] of Object.entries({
           'machine-supervisor.ts': '5107c491520ebd26513399e8dc148407193b6b94',
@@ -414,7 +422,7 @@ for (const release of historical) {
           state: 'rejected',
           recovery: { publicKey: identity.publicKey },
         })
-        const code = await server.registry.modules.machines.mintClientRegistrationCode(
+        const code = await server.registry.live.machines.mintClientRegistrationCode(
           { machineId: asMachineId(identity.machineId), publicKey: identity.publicKey },
           await firstAdminMemberId(server.registry.sessionStore),
         )
@@ -466,7 +474,7 @@ for (const release of historical) {
         expect(readMachineState(clientDir)?.role).toEqual(before.role)
         for (const behavior of ['retain-code', 'lose-ack', 'lose-ack-newer', 'pending-rotation']) {
           const oldDir = join(root, behavior)
-          const oldCode = server.registry.modules.machines.mintPairingCode({
+          const oldCode = await server.registry.live.machines.mintPairingCode({
             ownerUserId: await firstAdminMemberId(server.registry.sessionStore),
             podiumManaged: false,
           })

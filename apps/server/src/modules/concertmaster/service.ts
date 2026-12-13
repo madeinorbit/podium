@@ -66,7 +66,6 @@ const log = createLogger('server:concertmaster')
 export interface ConcertmasterSessionFacts {
   readonly concertmaster: boolean
   readonly agentKind: string
-  readonly headless: boolean
   readonly deleted: boolean
 }
 
@@ -109,12 +108,6 @@ export interface ConcertmasterDeps {
   /** A stored message by id, for the delivered-message record. */
   message(id: string): Promise<MessageRow | null>
   /**
-   * An ask was opened: raise its person's attention (POD-7536). Called inside
-   * the ask's write; what it raises goes out once that write commits. Never
-   * fails the ask. Absent = nothing is raised (a test, a hand-built server).
-   */
-  asked?(sessionId: SessionId, ask: { number: number; title: string }): Promise<void>
-  /**
    * The time zone of the session's person (POD-7719): its owner's `timeZone`
    * preference, an IANA name. Undefined or empty: not known, and the rules say
    * so. Absent = never known (a test, a hand-built server).
@@ -141,9 +134,6 @@ export interface ConcertmasterAskSummary {
   readonly askedAt: string
   readonly settledAt?: string
 }
-
-/** A server composed without the service (a hand-built module set). */
-export const CONCERTMASTER_NOT_SERVED = 'Concertmaster is not available on this server.'
 
 const NOT_ENABLED =
   'Concertmaster is not enabled on this Podium instance (Settings → Labs → Concertmaster).'
@@ -383,7 +373,7 @@ export class ConcertmasterService {
       ...(options !== undefined && options.length > 0 ? { options } : {}),
       createdAt,
     })
-    await this.deps.asked?.(sessionId, { number: row.number ?? 0, title })
+    // Its person hears of it from the row: the synced ask, and its notice (`ask-attention.ts`).
     return { number: row.number ?? 0, entryId: row.id }
   }
 
@@ -530,7 +520,7 @@ export class ConcertmasterService {
     if (session === undefined || session.deleted) {
       throw new ConcertmasterRefusal('target-not-found', 'unknown session')
     }
-    if (on && (session.agentKind === 'shell' || session.headless)) {
+    if (on && session.agentKind === 'shell') {
       invalid('Only an agent session with a chat can be a Concertmaster.')
     }
     if (session.concertmaster === on) return { concertmaster: on, changed: false }

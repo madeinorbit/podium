@@ -1,6 +1,5 @@
 /**
- * END A SESSION'S PROCESS FOR A PARK OR A RETIRE (POD-7681; design 9b): the way a
- * `runtimeLifecycleRequest` with the verb `stop` ends it, which is what the server's park sent.
+ * END A SESSION'S PROCESS FOR A PARK OR A RETIRE (POD-7681; design 9b).
  * A terminal-family session goes through its handle's `stop()`; every other family through
  * `stopSessionProcess`. True once the end is confirmed. The server's park command (`session.park`,
  * POD-7756) ends a process the same way, naming the durable label it stored, so a daemon that lost

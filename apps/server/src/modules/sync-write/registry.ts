@@ -108,7 +108,7 @@ export interface SyncWriteContext {
   readonly expectedRevision: number | undefined
   /** The caller's out-of-scope confirmation, as the envelope carried it. The
    *  target check has already honoured it; a family whose service decides
-   *  scope again (shipping) reads it here. */
+   *  scope again reads it here. */
   readonly confirmed: boolean
   readonly ledger: SyncWriteLedger
   /**
@@ -121,6 +121,14 @@ export interface SyncWriteContext {
 }
 
 type MaybePromise<T> = T | Promise<T>
+
+/** Select an idempotent prerequisite only for inputs that need it. A receipt replay skips
+ * it; on a miss it commits its own short write, then waits outside the command's write.
+ * Returning a result refuses this attempt without recording a message or receipt. */
+type BeforeWrite<In> = (
+  ctx: SyncWriteContext,
+  input: In,
+) => (() => Promise<{ result: unknown } | undefined>) | undefined
 
 /**
  * Called when the handler threw, AFTER its unit of work rolled back, with what it
@@ -141,6 +149,7 @@ export interface ContractRegistration<C extends AnyCommandContract, Out> {
   readonly contract: C
   target(input: z.infer<C['input']>, ctx: SyncTargetContext): MaybePromise<SyncWriteTarget>
   handle(ctx: SyncWriteContext, input: z.infer<C['input']>): Promise<Out>
+  readonly beforeWrite?: BeforeWrite<z.infer<C['input']>>
   readonly rolledBack?: RolledBack<z.infer<C['input']>>
   readonly compaction?: Compaction<z.infer<C['input']>>
 }
@@ -151,6 +160,7 @@ export interface DefRegistration<D extends CommandDef, Out> {
   readonly def: D
   target(input: z.infer<D['input']>, ctx: SyncTargetContext): MaybePromise<SyncWriteTarget>
   handle(ctx: SyncWriteContext, input: z.infer<D['input']>): Promise<Out>
+  readonly beforeWrite?: BeforeWrite<z.infer<D['input']>>
   readonly rolledBack?: RolledBack<z.infer<D['input']>>
 }
 
@@ -161,6 +171,7 @@ export interface SyncCommand extends FrontDoorCommand {
   readonly input: z.ZodTypeAny
   target(input: unknown, ctx: SyncTargetContext): MaybePromise<SyncWriteTarget>
   handle(ctx: SyncWriteContext, input: unknown): Promise<unknown>
+  beforeWrite?: BeforeWrite<unknown>
   rolledBack?(ctx: SyncTargetContext, input: unknown, error: unknown): Promise<void>
   compaction?(ctx: SyncWriteContext, input: unknown): ReceiptCompaction | undefined
 }
@@ -201,6 +212,8 @@ function normalise(
   const target = (input: unknown, ctx: SyncTargetContext) =>
     registration.target(input as never, ctx)
   const handle = (ctx: SyncWriteContext, input: unknown) => registration.handle(ctx, input as never)
+  const before = registration.beforeWrite as BeforeWrite<unknown> | undefined
+  const beforeWrite = before === undefined ? {} : { beforeWrite: before }
   const hook = registration.rolledBack as RolledBack<unknown> | undefined
   const rolledBack =
     hook === undefined
@@ -219,6 +232,7 @@ function normalise(
       input: contract.input,
       target,
       handle,
+      ...beforeWrite,
       ...rolledBack,
       ...(compact === undefined ? {} : { compaction: compact }),
     }
@@ -231,6 +245,7 @@ function normalise(
     input: def.input,
     target,
     handle,
+    ...beforeWrite,
     ...rolledBack,
   }
 }

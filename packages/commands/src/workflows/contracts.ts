@@ -84,23 +84,25 @@ export interface WorkflowCommandContract<In extends z.ZodTypeAny = z.ZodTypeAny,
 // step ids are rejected by the SCHEMA, not the service; that stays true here).
 // ---------------------------------------------------------------------------
 
-const workflowSteps = WorkflowStep.array().superRefine((steps, context) => {
-  const seen = new Set<string>()
-  steps.forEach((step, index) => {
-    if (seen.has(step.id)) {
-      context.addIssue({
-        code: 'custom',
-        message: `duplicate workflow step id: ${step.id}`,
-        path: [index, 'id'],
-      })
-    }
-    seen.add(step.id)
+const workflowSteps = WorkflowStep.array()
+  .max(4096)
+  .superRefine((steps, context) => {
+    const seen = new Set<string>()
+    steps.forEach((step, index) => {
+      if (seen.has(step.id)) {
+        context.addIssue({
+          code: 'custom',
+          message: `duplicate workflow step id: ${step.id}`,
+          path: [index, 'id'],
+        })
+      }
+      seen.add(step.id)
+    })
   })
-})
 
 const scopeInput = z.object({
   scope: WorkflowScope,
-  scopeRef: z.string().min(1).nullable().optional(),
+  scopeRef: z.string().min(1).max(4096).nullable().optional(),
 })
 
 /**
@@ -110,7 +112,7 @@ const scopeInput = z.object({
  * this nor a `stepId` is refused by the framework. Optionality here is a
  * compatibility fact — no shipped client mints one — not a licence.
  */
-const mutationIdInput = z.string().min(1).optional()
+const mutationIdInput = z.string().min(1).max(4096).optional()
 
 // ---------------------------------------------------------------------------
 // Shared policy cells, so a repeated rule cannot drift between contracts.
@@ -259,7 +261,10 @@ const WORKFLOW_VISIBILITY = 'personal' as const
 export const workflowCreateInput = scopeInput.extend({
   name: z.string().trim().min(1).max(120),
   description: z.string().max(2_000).default(''),
-  instructions: z.string().default(''),
+  instructions: z
+    .string()
+    .max(256 * 1024)
+    .default(''),
   steps: workflowSteps.default([]),
 })
 
@@ -303,8 +308,11 @@ export const workflowCreateContract = {
 } as const satisfies WorkflowCommandContract
 
 export const workflowReviseInput = z.object({
-  workflowId: z.string().min(1),
-  instructions: z.string().default(''),
+  workflowId: z.string().min(1).max(4096),
+  instructions: z
+    .string()
+    .max(256 * 1024)
+    .default(''),
   steps: workflowSteps.default([]),
 })
 
@@ -340,7 +348,7 @@ export const workflowReviseContract = {
 } as const satisfies WorkflowCommandContract
 
 export const workflowForkInput = scopeInput.extend({
-  revisionId: z.string().min(1),
+  revisionId: z.string().min(1).max(4096),
   name: z.string().trim().min(1).max(120),
   description: z.string().max(2_000).default(''),
 })
@@ -376,7 +384,7 @@ export const workflowForkContract = {
   conflict: 'append',
 } as const satisfies WorkflowCommandContract
 
-export const workflowPublishInput = z.object({ revisionId: z.string().min(1) })
+export const workflowPublishInput = z.object({ revisionId: z.string().min(1).max(4096) })
 
 export const workflowPublishContract = {
   name: 'workflows.publish',
@@ -409,8 +417,8 @@ export const workflowPublishContract = {
 
 export const workflowAssignInput = z.object({
   targetKind: WorkflowBindingTarget,
-  targetId: z.string(),
-  revisionId: z.string().min(1),
+  targetId: z.string().max(4096),
+  revisionId: z.string().min(1).max(4096),
 })
 
 /*
@@ -473,8 +481,8 @@ const RUN_ADVANCE_OWNERSHIP = {
 } as const
 
 export const workflowCheckpointInput = z.object({
-  runId: z.string().optional(),
-  stepId: z.string().optional(),
+  runId: z.string().max(4096).optional(),
+  stepId: z.string().max(4096).optional(),
   mutationId: mutationIdInput,
   status: z.enum(['active', 'blocked', 'complete']),
   summary: z.string().max(16_000).default(''),
@@ -513,8 +521,8 @@ export const workflowCheckpointContract = {
 } as const satisfies WorkflowCommandContract
 
 export const workflowAssignStepInput = z.object({
-  runId: z.string().optional(),
-  stepId: z.string().min(1),
+  runId: z.string().max(4096).optional(),
+  stepId: z.string().min(1).max(4096),
   mutationId: mutationIdInput,
   sessionId: SessionIdField.nullable(),
 })
@@ -554,10 +562,13 @@ export const workflowAssignStepContract = {
 } as const satisfies WorkflowCommandContract
 
 export const workflowSkipInput = z.object({
-  runId: z.string().optional(),
-  stepId: z.string().min(1),
+  runId: z.string().max(4096).optional(),
+  stepId: z.string().min(1).max(4096),
   mutationId: mutationIdInput,
-  reason: z.string().default(''),
+  reason: z
+    .string()
+    .max(256 * 1024)
+    .default(''),
 })
 
 export const workflowSkipContract = {
@@ -588,8 +599,8 @@ export const workflowSkipContract = {
 } as const satisfies WorkflowCommandContract
 
 export const workflowRetryInput = z.object({
-  runId: z.string().optional(),
-  stepId: z.string().min(1),
+  runId: z.string().max(4096).optional(),
+  stepId: z.string().min(1).max(4096),
   mutationId: mutationIdInput,
 })
 
@@ -621,10 +632,10 @@ export const workflowRetryContract = {
 } as const satisfies WorkflowCommandContract
 
 export const workflowAdoptInput = z.object({
-  revisionId: z.string().min(1),
-  runId: z.string().optional(),
+  revisionId: z.string().min(1).max(4096),
+  runId: z.string().max(4096).optional(),
   mutationId: mutationIdInput,
-  startStepId: z.string().optional(),
+  startStepId: z.string().max(4096).optional(),
 })
 
 export const workflowAdoptContract = {

@@ -121,7 +121,7 @@ export async function readDeck(
     for (const s of found) {
       if (facts.has(s.sessionId)) continue
       facts.set(s.sessionId, s)
-      if (!s.resume || s.headless) continue
+      if (!s.resume) continue
       const key = resumeKey(s.resume.kind, s.resume.value)
       const twins = resumeTwins.get(key) ?? []
       twins.push(s.sessionId)
@@ -173,7 +173,7 @@ export async function readDeck(
     const resumes: { kind: string; value: string }[] = []
     for (const id of candidates) {
       const s = facts.get(id)
-      if (!s?.resume || s.headless) continue
+      if (!s?.resume) continue
       const key = resumeKey(s.resume.kind, s.resume.value)
       if (factsOfResumes.has(key)) continue
       factsOfResumes.add(key)
@@ -182,7 +182,7 @@ export async function readDeck(
     if (resumes.length > 0) learn(await store.deps.readSessionSeatFacts({ resumes }))
     for (const id of candidates) {
       const s = facts.get(id)
-      if (!s?.resume || s.headless) continue
+      if (!s?.resume) continue
       for (const twin of resumeTwins.get(resumeKey(s.resume.kind, s.resume.value)) ?? [])
         candidates.add(twin)
     }
@@ -296,19 +296,13 @@ export async function readDeck(
   const kept = new Map(senders().map((s) => [s.sessionId, s]))
   const seats = new Map<IssueId, IssueDeckSession[]>()
   const seatWordsOf = new Map<SessionId, SeatWords>()
+  const connected = await store.deps.connectedMachines?.()
   for (const s of kept.values()) {
-    if (
-      !s.issueId ||
-      !admitted.has(s.issueId) ||
-      s.archived ||
-      s.headless ||
-      s.agentKind === 'shell'
-    )
-      continue
+    if (!s.issueId || !admitted.has(s.issueId) || s.archived || s.agentKind === 'shell') continue
     const row = rows.get(s.issueId)
     if (!row) continue
     const coordinator = row.coordinatorSessionId === s.sessionId
-    const machineOnline = s.machineId ? store.deps.machineOnline?.(s.machineId) : undefined
+    const machineOnline = s.machineId ? connected?.has(s.machineId) : undefined
     const words = seatWords(
       { ...s, reconnecting: isSessionReconnecting(s.status, machineOnline) },
       { issueClosed: store.isClosed(row), pendingInteractions: pending.get(s.sessionId) ?? 0 },

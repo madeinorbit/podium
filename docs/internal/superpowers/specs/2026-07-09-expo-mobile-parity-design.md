@@ -31,7 +31,7 @@ Four research tracks feed this design (2026-07-09):
 | Terminal (Expo web) | Reuse the store's SocketHub (no second socket) if `terminal-client-react` allows hub injection; otherwise add that seam. Key-toolbar parity with web mobile (toolbar groups, Ctrl modifier, arrow D-pad). |
 | Terminal (native) | Orca-style WebView hosting the existing xterm terminal-client with **bundled** assets (never CDN), desktop-dims + fit. Designed here, implemented as the last slice; the stub stays until then. |
 | Question answering | Keep `answerAskUserQuestion` direct/live (web parity), but add answer-and-edit (populate composer) alongside one-tap submit, and an optional steering comment on approvals (Conductor's approve-with-feedback) where the send path allows appending text. |
-| Notifications | Settings UI parity only (ntfy topic, Telegram connect flow, web-push toggle where supported). Native Expo push is a separate future issue (out of scope, as in #80). |
+| Notifications | Settings UI parity only (ntfy topic, web-push toggle where supported). Native Expo push is a separate future issue (out of scope, as in #80). |
 | Specs editor / command palette | Out of scope. BlockNote is web-only and low-value on phones; the palette is hardware-keyboard-only even on web mobile. Omni-search covers palette's mobile job. |
 | Tests | Mobile gets a real vitest suite (pure logic + component tests) and a Playwright phone-viewport spec in `tests/e2e` driving `/mobile`. |
 
@@ -109,7 +109,7 @@ create); agent list derived from settings/machines instead of the hardcoded arra
 
 ### S7 — Settings, search, tools
 Settings restructured as a section list pushing sub-screens (parity with all 14 web tabs,
-including RoleBackendEditor equivalents, Telegram connect flow with polling, machines
+including RoleBackendEditor equivalents, machines
 panel with pairing codes, network step, security/password, updates channel). Omni-search
 screen (sessions/issues/conversations/transcripts/settings with FTS snippets). Usage
 screen. Notification-triggers screen (the real part of AutomationsView). Onboarding/repo

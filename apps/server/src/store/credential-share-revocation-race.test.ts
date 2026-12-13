@@ -7,6 +7,7 @@
 import { asCredentialId, asUserId, type UserId } from '@podium/model'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { CREDENTIAL_COMMANDS_TRPC, type CredentialsState } from '../modules/credentials/commands'
+import { DurableStops } from '../modules/credentials/durable-stops'
 import type { CredentialHealth } from '../modules/credentials/health'
 import { mayUse } from '../modules/credentials/may-use'
 import type { SessionStore } from '../store'
@@ -37,16 +38,17 @@ const edge = (owner: string, grantee: string, verb: 'use' | 'manage'): GrantRow 
   onBehalfOf: owner,
 })
 
-/** Sessions and notices are not under test: the health hooks do nothing. */
+/** Notices are not under test: the health hook does nothing. No session runs here. */
 const health = {
   afterShare: async () => {},
-  afterWithdraw: async () => {},
 } as unknown as CredentialHealth
 
 const as = (store: SessionStore, callerUserId: UserId): CredentialsState => ({
   store,
   callerUserId,
   health,
+  renewal: undefined as never,
+  stops: new DurableStops({ store }),
 })
 
 const share = (store: SessionStore, by: UserId, to: UserId, verb: 'use' | 'manage') =>

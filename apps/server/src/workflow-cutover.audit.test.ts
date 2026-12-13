@@ -87,7 +87,10 @@ describe('POD-732 workflow cutover gate', () => {
   it("each write validates with its CONTRACT's own schema instance, on the entry point", () => {
     const registry = new SyncWriteRegistry()
     registerSyncFamily(registry, WORKFLOW_SYNC_FAMILY, {
-      modules: () => {
+      services: () => {
+        throw new Error('not called while registering')
+      },
+      store: () => {
         throw new Error('not called while registering')
       },
       roleOf: async () => undefined,

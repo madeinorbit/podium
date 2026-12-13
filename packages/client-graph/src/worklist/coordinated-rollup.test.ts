@@ -1,8 +1,8 @@
 import '@podium/client-graph/synced-models'
 import { autorun } from 'mobx'
 import { describe, expect, it } from 'vitest'
-import { MobxPool } from '../pool'
 import { liveFixture } from '../live-fixture'
+import { MobxPool } from '../pool'
 import { aggregatePartOf, ownAttentionPartOf } from './rollup'
 import { worklistView } from './view-model'
 
@@ -616,7 +616,11 @@ describe('review round 3', () => {
   }
   const stale = [
     // Reconnecting: live on a machine the LiveStore reads as offline (ADR 12 D1).
-    { status: 'live', machineId: AWAY, agentState: { phase: 'idle', since: stamp, idle: { kind: 'done' } } },
+    {
+      status: 'live',
+      machineId: AWAY,
+      agentState: { phase: 'idle', since: stamp, idle: { kind: 'done' } },
+    },
     {
       status: 'starting',
       agentState: { phase: 'idle', since: stamp, idle: { kind: 'open_todos' } },
@@ -638,12 +642,14 @@ describe('review round 3', () => {
 
   it('R3-1: the same on a same-row helper: phase and working agree', () => {
     for (const helper of stale) {
-      const pool = away(fixture({
-        ...quiet,
-        reviewed: idleDone,
-        busy: idleDone,
-        extra: [{ kind: 'session', id: 'helper', value: session('helper', 'epic', helper) }],
-      }))
+      const pool = away(
+        fixture({
+          ...quiet,
+          reviewed: idleDone,
+          busy: idleDone,
+          extra: [{ kind: 'session', id: 'helper', value: session('helper', 'epic', helper) }],
+        }),
+      )
       try {
         expectRow(pool, 'epic', { phase: 'working' })
         let working = false
@@ -704,33 +710,6 @@ describe('review round 4', () => {
     })
     Object.defineProperty(pool, 'sessionsWithOpenInteractions', { value: () => ids })
   }
-
-  it('R4-1: a headless helper is no seat, so its open interaction does not ask on the sidebar either', () => {
-    const helper = {
-      headless: true,
-      status: 'exited',
-      stopReason: 'self',
-      exitCode: 0,
-      stoppedAt: stamp,
-      ...idleDone,
-    }
-    const pool = fixture({
-      ...quiet,
-      extra: [{ kind: 'session', id: 'helper', value: session('helper', 'epic', helper) }],
-    })
-    interactions(pool, ['helper'])
-    try {
-      let exceptions: readonly string[] = []
-      const stop = autorun(() => {
-        exceptions = pool.worklistRow('epic')!.exceptionSeatIds
-      })
-      stop()
-      expect(exceptions).toEqual([])
-      expectRow(pool, 'epic', { asking: false, waitingCount: 0 })
-    } finally {
-      pool.dispose()
-    }
-  })
 
   it('R4-2: every row shares one candidate scan', () => {
     const pool = fixture(quiet)

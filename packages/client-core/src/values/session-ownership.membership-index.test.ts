@@ -1,4 +1,4 @@
-import { asIssueId, asSessionId, isHeadlessSession } from '@podium/model'
+import { asIssueId, asSessionId } from '@podium/model'
 import { describe, expect, it } from 'vitest'
 import type { SessionView } from '../session-values'
 import {
@@ -53,7 +53,7 @@ function byFilter(
 ): SessionView[] {
   const ids = new Set(issue.memberSessionIds ?? [])
   return sessions.filter((s) => {
-    if (s.archived || isHeadlessSession(s)) return false
+    if (s.archived) return false
     if (!includeShells && s.agentKind === 'shell') return false
     return ids.has(s.sessionId)
   })
@@ -64,7 +64,6 @@ const slice = [
   session('s-1', { issueId: asIssueId('i-1') }),
   session('s-shell', { agentKind: 'shell', issueId: asIssueId('i-1') }),
   session('s-gone', { archived: true, issueId: asIssueId('i-1') }),
-  session('s-headless', { headless: true, issueId: asIssueId('i-1') } as Partial<SessionView>),
   session('s-2', { issueId: asIssueId('i-1') }),
   session('s-other', { issueId: asIssueId('i-2') }),
 ]

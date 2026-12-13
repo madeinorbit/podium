@@ -29,7 +29,6 @@ function fixture() {
       title,
       agentKind: 'claude-code',
       status,
-      headless: false,
       cwd: '/repo',
       machineId: 'machine',
       issueId: 'issue',
@@ -113,12 +112,10 @@ function oldAnswers(f: ReturnType<typeof fixture>) {
   const session = f.conversation.session,
     p = f.view.presentation
   const reference = chatSessionReference(f.id, session ? [session] : [], () => undefined)
-  const headless = session?.headless === true
   const pendingIndex =
     session?.status === 'live' || session?.status === 'starting' ? p.pendingAskIndex : -1
   return {
     cwd: session?.cwd ?? '/',
-    headless,
     phase: transcriptPhase({
       reference,
       blockCount: p.blockCount,
@@ -127,14 +124,10 @@ function oldAnswers(f: ReturnType<typeof fixture>) {
     }),
     composer: composerState({
       session,
-      headless,
-      turnRunning: f.conversation.turnRunning,
       compact: false,
     }),
     activity: chatActivityState({
       session,
-      headless,
-      turnRunning: f.conversation.turnRunning,
       justSent: f.conversation.sends.justSent,
     }),
     pendingAsk: pendingAskFromState(
@@ -150,7 +143,6 @@ function oldAnswers(f: ReturnType<typeof fixture>) {
 }
 const newAnswers = (view: ChatViewModel) => ({
   cwd: view.cwd,
-  headless: view.headless,
   phase: view.phase,
   composer: view.composer,
   activity: view.activity,

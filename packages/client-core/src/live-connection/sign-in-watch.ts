@@ -28,6 +28,7 @@
 import { SIGN_IN_ENDED_CLOSE } from '@podium/protocol'
 import type { LiveAuthCheck } from '../accounts/auth'
 import type { HubEvents, SocketCloseCause } from '../socket-transport/socket-hub'
+import { workspaceCloseOf } from './workspace-close'
 
 /** Why this device's sign-in ended, as the sign-in screen words it. */
 export type SignedOutReason = 'signed-out' | 'access-ended'
@@ -53,6 +54,7 @@ export interface SignInWatchOptions {
   memberId?: string
   /** Fired at most once, when the server said this device's sign-in is gone. */
   onSignedOut(reason: SignedOutReason): void
+  onWorkspaceClosed?(kind: 'suspended' | 'deleted'): void
   /** A status request that has not answered by then counts as no answer. Default 10 s. */
   timeoutMs?: number
   setTimeout?: (fn: () => void, ms: number) => unknown
@@ -147,6 +149,15 @@ export function watchSignIn(hub: SignInWatchHub, options: SignInWatchOptions): (
     if (stopped) return
     if (state === 'welcomed') {
       // The server just accepted this device's sign-in on a new socket.
+      epoch++
+      closeHint = undefined
+      again = false
+      return
+    }
+    const workspace = workspaceCloseOf(cause)
+    if (workspace !== undefined) {
+      if (workspace === 'deleted' || workspace === 'suspended')
+        options.onWorkspaceClosed?.(workspace)
       epoch++
       closeHint = undefined
       again = false

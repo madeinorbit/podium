@@ -94,7 +94,7 @@ phases and bury them in the human's curation queue, which is the opposite of sur
 are listed instead.
 
 **Top-level product work that is not rewrite work.** 87 open top-level issues were reviewed and
-left alone — Telegram bridge, mobile header navigation, desktop memory balloon, orchestrator
+left alone — mobile header navigation, desktop memory balloon, orchestrator
 agents and so on. They were created during the rewrite window but are independent product work;
 pulling them under POD-279 would inflate the epic with issues that have nothing to do with it.
 Only four top-level issues carry a `discovered-from` edge into the tree and are genuinely rewrite

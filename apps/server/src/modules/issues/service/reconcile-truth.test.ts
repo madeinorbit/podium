@@ -35,7 +35,7 @@ async function serviceOver(store: SessionStore): Promise<IssueService> {
     ...sessionReadPorts(() => []),
     getSettings: async () => normalizeSettings({}),
     spawnSession: vi.fn(async () => ({ sessionId: asSessionId('s1'), machine: 'm' })),
-    repoOp: vi.fn(async () => ({ ok: true, output: '' })),
+    readRepo: vi.fn(async () => ({ ok: true, output: '' })),
     ...issueTestPlumbing(() => {}, { store }),
     setSessionArchived: vi.fn(),
   } as IssueDeps)

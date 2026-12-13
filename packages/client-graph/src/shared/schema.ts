@@ -495,6 +495,20 @@ function link<K extends RecordKind>(kind: K, field: RecordLinkField<K>) {
   return { foreignKey, targetKey }
 }
 
+/**
+ * A machine's relations, declared once: the boot schema carries them so the effect's link has
+ * its inverse from the start, and the deferred machine declaration (`synced-models.ts`) reuses
+ * them when it replaces the identity-only entry.
+ */
+export const MACHINE_RELATIONS = {
+  effects: hasMany({
+    to: 'effect',
+    inverse: 'machine',
+    lazy: false,
+    why: 'The machine commands handed to this machine whose status a person sees (POD-8015).',
+  }),
+}
+
 const derived = (property?: string): FieldSource =>
   recordSource('issueProjection', 'IssueDerived', property)
 const projection = (property?: string): FieldSource =>
@@ -506,11 +520,15 @@ const meta = (property?: string): FieldSource => recordSource('session', 'Sessio
 /** The generic tables can receive these synced rows before a screen loads their
  * model definitions. Only identity/residency is needed for ingestion; the
  * deferred synced-models module installs the complete, cited declarations. */
-function syncedIdentity(schema: ModelSchemaName, arrivesOn: RowArrival) {
+function syncedIdentity<const R extends object = Record<never, never>>(
+  schema: ModelSchemaName,
+  arrivesOn: RowArrival,
+  relations: R = {} as R,
+) {
   return {
     key: 'id',
     components: {},
-    relations: {},
+    relations,
     fields: { id: { type: 'id' as const, source: { schema, arrivesOn } } },
     why: 'Detailed fields and models register from the deferred synced-models module.',
   }
@@ -573,7 +591,7 @@ const SESSION_STATUS_RANK: Readonly<Record<string, number>> = {
   hibernated: 1,
 }
 
-/** `rows.ts:62-69`: archived, deleted, `proposed`, or system-owned (`shipping`). */
+/** `rows.ts:62-69`: archived, deleted, or `proposed`. */
 export { isExcluded as issueExcluded } from './predicates'
 
 // ---------------------------------------------------------------------------
@@ -902,11 +920,18 @@ const DECLARED = defineSchema({
           why: 'missionIssueIds / hasLeftMission: a started spin-off departs even when its origin row is absent.',
         },
       }),
-      missionSessions: hasMany({
+      handoffSessions: hasMany({
         to: 'session',
-        inverse: 'missionIssue',
+        inverse: 'handoffIssue',
         lazy: true,
-        why: 'Every explicit mission sender, including headless and archived sessions; never cwd-only seats.',
+        why: 'An open task menu asks only how many movable senders it has, or for its sole sender.',
+      }),
+      sessions: hasMany({
+        to: 'session',
+        inverse: 'issue',
+        lazy: true,
+        slice: 'R2',
+        why: 'Explicitly attached sessions. Precedence over prefix-owned ones is a view rule (L1b), not a schema rule.',
         subsets: {
           agents: {
             fields: ['agentKind'],
@@ -925,19 +950,6 @@ const DECLARED = defineSchema({
             why: 'The dock counts every retired explicit session, including shells, without loading payloads.',
           },
         },
-      }),
-      handoffSessions: hasMany({
-        to: 'session',
-        inverse: 'handoffIssue',
-        lazy: true,
-        why: 'An open task menu asks only how many movable senders it has, or for its sole sender.',
-      }),
-      sessions: hasMany({
-        to: 'session',
-        inverse: 'issue',
-        lazy: true,
-        slice: 'R2',
-        why: 'Explicitly attached sessions. Precedence over prefix-owned ones is a view rule (L1b), not a schema rule.',
       }),
       discoveredFrom: edge({
         to: 'issue',
@@ -1096,12 +1108,6 @@ const DECLARED = defineSchema({
         source: meta(),
         note: 'Manifest capability used by the task menu handoff relation.',
       },
-      headless: {
-        type: 'boolean',
-        optional: true,
-        source: meta(),
-        note: 'Structural membership filter on both session relations.',
-      },
       concertmaster: {
         type: 'boolean',
         optional: true,
@@ -1257,7 +1263,7 @@ const DECLARED = defineSchema({
         where: {
           fields: ['agentKind'],
           test: (row) => row['agentKind'] !== 'shell',
-          why: 'Replica issue membership includes raw headless/archived/resume-twin rows, excluding shells.',
+          why: 'Replica issue membership includes raw archived/resume-twin rows, excluding shells.',
         },
         why: 'The replica page membership contract before visual resume collapse.',
       }),
@@ -1279,13 +1285,6 @@ const DECLARED = defineSchema({
         lazy: true,
         why: 'Eligible mission provenance candidates, maintained from the declared starter edge.',
       }),
-      missionIssue: belongsTo({
-        to: 'issue',
-        ...link('session', 'issueId'),
-        inverse: 'missionSessions',
-        lazy: true,
-        why: 'missionSessionIndex uses explicit issueId ownership, including headless and archived sessions.',
-      }),
       handoffIssue: belongsTo({
         to: 'issue',
         ...link('session', 'issueId'),
@@ -1294,7 +1293,7 @@ const DECLARED = defineSchema({
         where: {
           fields: ['agentKind', 'harnessHandoff'],
           test: (row) => row['agentKind'] !== 'shell' && row['harnessHandoff'] === true,
-          why: 'The manifest capability decides handoff subjects, including archived and headless attachments.',
+          why: 'The manifest capability decides handoff subjects, including archived attachments.',
         },
         why: 'Menu handoff eligibility without loading the issue session history.',
       }),
@@ -1305,11 +1304,6 @@ const DECLARED = defineSchema({
         lazy: true,
         slice: 'R2',
         why: 'Explicit membership.',
-        where: {
-          fields: ['headless'],
-          test: (row) => row['headless'] !== true,
-          why: 'A headless session is never a member (slice §2 R2).',
-        },
       }),
       worktree: prefix({
         to: 'worktree',
@@ -1321,18 +1315,13 @@ const DECLARED = defineSchema({
         slice: 'R3',
         why: 'Containment ownership: a session whose cwd sits under a checkout belongs to it and never renders orphaned (session-ownership.ts:161-164). The root set is the scanned lanes PLUS every issue\u2019s own worktreePath (session-ownership.ts:128-141), so an unscanned checkout still seats its sessions.',
         alsoRoots: [{ entity: 'issue', field: 'worktreePath' }],
-        where: {
-          fields: ['headless'],
-          test: (row) => row['headless'] !== true,
-          why: 'A headless session is never a member (slice §2 R3).',
-        },
       }),
     },
     collapse: {
-      fields: ['resume', 'headless', 'status', 'lastActiveAt'],
+      fields: ['resume', 'status', 'lastActiveAt'],
       groupKey: (row) => {
         const resume = row['resume'] as { kind?: unknown; value?: unknown } | undefined | null
-        if (row['headless'] === true || resume == null) return null
+        if (resume == null) return null
         return typeof resume.kind === 'string' && typeof resume.value === 'string'
           ? `${resume.kind}\u0000${resume.value}`
           : null
@@ -1343,7 +1332,7 @@ const DECLARED = defineSchema({
       order: 'first-member',
       source:
         'dedupeSessionsByResume (model/src/identity/session-identity.ts), preserved by the pool resumeGroup collapse rule.',
-      why: "Resume twins: session rows pointing at the SAME agent conversation collapse to the most useful one (live > starting > hibernated > exited, then the most recently active), EXCEPT that a group holding an active row is kept in full. A headless row never takes part: it shares its terminal twin's ref by design. On an exact tie of rank and recency the legacy keeps the row earlier in the runtime's list, an order a pool does not have; the lower session id is kept instead.",
+      why: "Resume twins: session rows pointing at the SAME agent conversation collapse to the most useful one (live > starting > hibernated > exited, then the most recently active), EXCEPT that a group holding an active row is kept in full. On an exact tie of rank and recency the legacy keeps the row earlier in the runtime's list, an order a pool does not have; the lower session id is kept instead.",
     },
     loadable:
       'Only the held collections are on the device; any other session loads by id. Sessions have no stub.',
@@ -1555,6 +1544,12 @@ const DECLARED = defineSchema({
         note: 'What the kind publishes of its input.',
       },
       cancelRequested: { type: 'boolean', source: effectWire() },
+      machineId: {
+        type: 'id',
+        optional: true,
+        source: effectWire(),
+        note: 'The machine a machine command is handed to (POD-8015): the key of the `machine` relation. Absent: the server runs it.',
+      },
       decision: {
         type: 'enum',
         values: ['approve', 'deny'],
@@ -1633,6 +1628,14 @@ const DECLARED = defineSchema({
         lazy: true,
         why: 'The issue an effect acts on (a start, a stop), for its `effects` collection.',
       }),
+      machine: belongsTo({
+        to: 'machine',
+        foreignKey: 'machineId',
+        targetKey: 'id',
+        inverse: 'effects',
+        lazy: true,
+        why: 'The machine a machine command runs on (POD-8015): whether it is online, and its name.',
+      }),
     },
   },
   /**
@@ -1674,7 +1677,7 @@ const DECLARED = defineSchema({
       userId: { type: 'id', note: 'Its owner: always the principal. Also the record id.' },
       roles: {
         type: 'object',
-        note: 'Agent and model choices per role (coding, background, shipwright).',
+        note: 'Agent and model choices per role (coding, background).',
       },
       sidebar: { type: 'object', note: 'Repo sort, manual repo order, grouping.' },
       autoContinue: {
@@ -1683,7 +1686,7 @@ const DECLARED = defineSchema({
       },
       notifications: {
         type: 'object',
-        note: 'Where my notifications go (web, ntfy topic, Telegram chat).',
+        note: 'Where my notifications go (web, ntfy topic).',
       },
       credentialDefaults: {
         type: 'object',
@@ -1845,7 +1848,7 @@ const DECLARED = defineSchema({
   ),
   messageRecord: syncedIdentity('MessageRecordWire', 'replica:messageRecords'),
   pendingInteraction: syncedIdentity('PendingInteractionWire', 'replica:pendingInteractions'),
-  machine: syncedIdentity('MachineProjection', 'replica:machines'),
+  machine: syncedIdentity('MachineProjection', 'replica:machines', MACHINE_RELATIONS),
   automation: syncedIdentity('AutomationWire', 'replica:automations'),
   automationRun: syncedIdentity('AutomationRunWire', 'replica:automationRuns'),
   // POD-6676: agent profiles, workflows and trigger subscriptions; their fields

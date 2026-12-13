@@ -1,3 +1,4 @@
+import { useServerCapabilities } from '@podium/client-core/react/server-capabilities'
 /**
  * THE UPDATE SURFACE'S FRONT DOOR — and deliberately nothing else (POD-2190).
  *
@@ -34,6 +35,7 @@ import { throughRestarts } from '@/lib/chunk-recovery'
 import { isIterationMode } from '@/lib/iteration-mode'
 import { lazy } from '@/lib/lazy-surface'
 
+const ClientWorker = lazy(() => throughRestarts(() => import('./ClientWorker')))
 const UpdatesEngine = lazy(() =>
   throughRestarts(() => import('./UpdatesEngine')).then((module) => ({
     default: module.UpdatesEngine,
@@ -69,6 +71,7 @@ export function UpdatesProvider({
   iterating = isIterationMode(),
   children,
 }: UpdatesProviderProps): JSX.Element {
+  const { serverUpdates } = useServerCapabilities()
   if (iterating) return <>{children}</>
   return (
     <>
@@ -76,7 +79,7 @@ export function UpdatesProvider({
           announce yet, and announcing that we are looking would be noise on
           every single load. */}
       <Suspense fallback={null}>
-        <UpdatesEngine httpOrigin={httpOrigin} />
+        {serverUpdates ? <UpdatesEngine httpOrigin={httpOrigin} /> : <ClientWorker />}
       </Suspense>
       {children}
     </>

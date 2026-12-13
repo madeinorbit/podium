@@ -28,11 +28,10 @@ import postgres from 'postgres'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { userCommandPrincipal } from '../command-principal'
 import type { ControlSend } from '../gateway/daemon-ports'
+import { SessionRegistry } from '../live/relay'
 import { migratePg } from '../migrations/pg/index'
 import * as pgSchema from '../migrations/pg/schema'
 import { syncServerTables } from '../migrations/sync-server-tables'
-import { SessionRegistry } from '../relay'
-import { RepoRegistry } from '../repo-registry'
 import { appRouter } from '../router'
 import { SELF_HOSTED_WORKSPACE_ID } from '../self-hosted-workspace'
 import { SessionStore } from '../store'
@@ -47,7 +46,7 @@ import { bindingFor } from '../store/executor/binding'
 import type { QueryClient } from '../store/executor/driver'
 import type { RootStoreExecutor } from '../store/executor/executor'
 import { createPgStoreExecutor } from '../store/executor/pg-driver'
-import { legacyWorkspaceQueries, type StoreDrizzle } from '../store/executor/sync-drizzle'
+import { type StoreDrizzle, workspaceQueries } from '../store/executor/sync-drizzle'
 import { GrantsRepository } from '../store/grants'
 import { InteractionsRepository } from '../store/interactions'
 import { IssuesRepository } from '../store/issues'
@@ -59,17 +58,15 @@ import { PersonMemoryRepository } from '../store/person-memory'
 import { ReposRepository } from '../store/repos'
 import { SessionsRepository } from '../store/sessions'
 import { SettingsRepository } from '../store/settings'
-import { ShippingRepository } from '../store/shipping'
 import { SignInCarryOverRepository } from '../store/sign-in-carry-over'
-
 import { TableWrites } from '../store/table-writes'
 import { UserLayoutRepository } from '../store/user-layout'
-
 import { UsersRepository } from '../store/users'
 import { WorkflowsRepository } from '../store/workflows'
 import { attachHostDaemon } from '../test-support/host-daemon'
 import { emptyPgTestDatabase, testStoreEngine } from '../test-support/pg-test-database'
 import { useRealMigrationChain } from '../test-support/pre-migrated-store'
+import { requestPartsOf } from '../test-support/request-parts'
 import { quietBackgroundWork } from '../test-support/statement-count'
 import { type RecordReads, serverRecordBuilders } from './record-builders'
 
@@ -82,12 +79,16 @@ const NOW = Date.parse('2026-11-17T12:00:00.000Z')
 /** A fake daemon that answers the connect scan as a real one does (as the pin fixtures do). */
 function answeringRepoScans(reg: SessionRegistry): ControlSend {
   return (message) => {
-    if (message.type !== 'scanReposRequest') return
+    if (message.type !== 'machineQuery' || message.kind !== 'checkout.scan') return
+    const request = message.request as { roots: string[] }
     void reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, {
-      type: 'scanReposResult',
-      requestId: message.requestId,
-      repositories: message.roots.map((path) => ({ path, kind: 'repository', worktrees: [] })),
-      diagnostics: [],
+      type: 'machineQueryAnswer',
+      id: message.id,
+      ok: true,
+      answer: {
+        repositories: request.roots.map((path) => ({ path, kind: 'repository', worktrees: [] })),
+        diagnostics: [],
+      },
     })
   }
 }
@@ -143,7 +144,7 @@ async function sqliteCorpus(): Promise<SessionStore> {
       } as never)
       children.push(issue.id)
       const cwd = `/repo/w${i}`
-      const { sessionId } = await reg.modules.sessions.createSession({
+      const { sessionId } = await reg.live.sessions.createSession({
         agentKind: 'codex',
         cwd,
         issueId: issue.id,
@@ -165,10 +166,10 @@ async function sqliteCorpus(): Promise<SessionStore> {
       'blocked-by',
     )
     // Mail through the client's own door, to a session and to an issue.
-    const repos = new RepoRegistry(reg, reg.sessionStore)
+    const repos = reg.services.repos
 
     const call = appRouter.createCaller({
-      registry: reg,
+      ...requestPartsOf(reg),
       repos,
       // The operator as `test-support/capabilities.ts` mints it, for this store's admin.
       capability: {
@@ -188,7 +189,7 @@ async function sqliteCorpus(): Promise<SessionStore> {
       await call.messages.send({ to: children[2] as never, body: `to the issue ${i}` })
     }
     for (let i = 0; i < 20; i++) await new Promise((resolve) => setImmediate(resolve))
-    await reg.modules.sessions.flushBroadcasts()
+    await reg.live.sessions.flushBroadcasts()
   } finally {
     await reg.dispose()
   }
@@ -200,8 +201,8 @@ async function copyInto(
   store: SessionStore,
   executor: RootStoreExecutor<QueryClient>,
 ): Promise<number> {
-  const from = (store as unknown as { queries: { rootDb: StoreDrizzle } }).queries.rootDb
-  const to = executor.queries.rootDb
+  const from = store.database.queries.rootDb
+  const to = executor.queries.db.drizzle
   const copies: { table: PgTable; rows: Record<string, unknown>[] }[] = []
   for (const [key, sqliteTable] of Object.entries(SQLITE_TABLES)) {
     if (!is(sqliteTable, Table)) continue
@@ -230,7 +231,7 @@ async function copyInto(
 
 /** The record builders' reads over the Postgres executor, composed as `store.ts` composes them. */
 function pgRecordReads(executor: RootStoreExecutor<QueryClient>): RecordReads {
-  const queries = legacyWorkspaceQueries(executor.queries, SELF_HOSTED_WORKSPACE_ID)
+  const queries = workspaceQueries(executor.queries, SELF_HOSTED_WORKSPACE_ID)
   const observationCheckpoints = new ObservationCheckpointsRepository(queries)
   const sessions = new SessionsRepository(queries, async (id) => {
     await observationCheckpoints.purge(id)
@@ -258,7 +259,6 @@ function pgRecordReads(executor: RootStoreExecutor<QueryClient>): RecordReads {
     issues,
     sessions,
     users,
-    shipping: new ShippingRepository(queries),
     automations: new AutomationsRepository(queries),
     layout: new UserLayoutRepository(queries),
 

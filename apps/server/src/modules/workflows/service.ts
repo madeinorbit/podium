@@ -41,7 +41,11 @@ import {
   WorkflowRefusal,
 } from './handlers/context'
 import { assignHandler } from './handlers/library'
-import { committedWorkflowWrite, type WorkflowChangeWriter } from './records'
+import {
+  committedWorkflowWrite,
+  type WorkflowChangeWriter,
+  type WorkflowCommandWriter,
+} from './records'
 import { dispatchWorkflowCommand, type WORKFLOW_COMMANDS, type WorkflowProcName } from './registry'
 
 /**
@@ -115,10 +119,10 @@ type IssueInfo = Pick<IssueRow, 'worktreePath'>
 export interface WorkflowServiceDeps {
   store: WorkflowsRepository
   now(): string
-  /** The CALLER's own session. An agent that is calling runs, and a running
-   *  session is resident (POD-6160), so memory answers; any other session is
+  /** The CALLER's own session, while it runs: its row, with a status that is neither exited
+   *  nor hibernated (POD-8187: an api process holds no session); any other session is
    *  {@link readSession}. */
-  session(sessionId: SessionId): SessionInfo | undefined
+  session(sessionId: SessionId): Promise<SessionInfo | undefined>
   /** Any session, running or parked: from the database where it is not
    *  resident (POD-6160). */
   readSession(sessionId: SessionId): Promise<SessionInfo | undefined>
@@ -127,13 +131,18 @@ export interface WorkflowServiceDeps {
   /** An agent profile by id or name (POD-6114); a run pins what this returns. */
   agentProfile(ref: string): Promise<AgentProfileWire | null>
   /**
-   * Out-of-band nudge to the run's coordinator. PROMISE-TYPED BECAUSE IT WRITES
-   * THE STORE [POD-3820]: the composition root wires it to `messagesSvc.send`,
-   * which opens its own transaction. Typed `=> void` that wiring compiled and
-   * the promise was dropped inside the checkpoint's span — the POD-3802 shape.
-   * The honest type forces the `afterCommit` hand-off in `advances.ts`.
+   * A notice to the run's coordinator, saved IN THE CALLER'S TRANSACTION (POD-8188): the
+   * composition root wires it to the message service's `sendInTransaction`, so the notice
+   * commits with the checkpoint that caused it. PROMISE-TYPED BECAUSE IT WRITES THE STORE
+   * [POD-3820]: `advances.ts` awaits it, so its savepoint closes inside the checkpoint's span.
+   * `writer` is the command's own: a write inside a client command belongs to the command,
+   * under its scope. Absent (no command), the notice is the server's own.
    */
-  notifyCoordinator?(sessionId: SessionId, text: string): Promise<void>
+  notifyCoordinator?(
+    sessionId: SessionId,
+    text: string,
+    writer: WorkflowCommandWriter | undefined,
+  ): Promise<void>
   /**
    * The feed's own writer (the `feed.workflows` mirror origin, POD-6676): an
    * operation no command's writer reaches (the run a spawn starts, inside
@@ -232,9 +241,9 @@ export class WorkflowService implements WorkflowEngine {
     return caller.actor
   }
 
-  sessionFor(caller: WorkflowCaller): SessionInfo | undefined {
+  async sessionFor(caller: WorkflowCaller): Promise<SessionInfo | undefined> {
     return caller.actor.kind === 'session' && caller.actor.id
-      ? this.deps.session(caller.actor.id)
+      ? await this.deps.session(caller.actor.id)
       : undefined
   }
 
@@ -397,7 +406,9 @@ export class WorkflowService implements WorkflowEngine {
       if (!live) return []
       const run = await this.toRun(live)
       const ownership = await this.access.ownershipFor(this.access.runEntities([run]))
-      return this.access.canSeeRun(caller, run, ownership) ? [run] : []
+      return this.access.canSeeRun(caller, run, ownership, await this.access.callerSession(caller))
+        ? [run]
+        : []
     }
     if (input.includeTerminal) return await this.runHistoryPage(input, caller)
     return await this.visibleRunsOf(await this.deps.store.listRuns(), caller)
@@ -436,6 +447,7 @@ export class WorkflowService implements WorkflowEngine {
       caller,
       runs,
       await this.access.ownershipFor(this.access.runEntities(runs)),
+      await this.access.callerSession(caller),
     )
   }
 
@@ -694,7 +706,7 @@ export class WorkflowService implements WorkflowEngine {
     if (!row) throw new WorkflowRefusal('not-found', NO_RUN)
     const run = await this.toRun(row)
     const ownership = await this.access.ownershipFor(this.access.runEntities([run]))
-    if (!this.access.canSeeRun(caller, run, ownership))
+    if (!this.access.canSeeRun(caller, run, ownership, await this.access.callerSession(caller)))
       throw new WorkflowRefusal('not-found', NO_RUN)
     return run
   }
@@ -738,7 +750,7 @@ export class WorkflowService implements WorkflowEngine {
     observation: GitObservation | null,
   ): Promise<string[]> {
     const warnings: string[] = []
-    const session = caller.actor.id ? this.deps.session(caller.actor.id) : undefined
+    const session = caller.actor.id ? await this.deps.session(caller.actor.id) : undefined
     const profile = step.agentProfileSnapshot
     if (step.agentProfileId && !profile) {
       warnings.push(`agent profile ${step.agentProfileId} is unavailable`)
@@ -804,10 +816,11 @@ export class WorkflowService implements WorkflowEngine {
     caller: WorkflowCaller,
     proc: N,
     rawInput: unknown,
-    opts: Pick<WorkflowHandlerContext, 'afterCommit'> & {
+    opts: {
       /** The command's writer: the operation's rows and their change entries
-       *  commit on it (POD-6676). Absent: the service's own. */
-      writer?: WorkflowChangeWriter
+       *  commit on it (POD-6676), and so does an advance's coordinator notice
+       *  (POD-8188). Absent: the service's own. */
+      writer?: WorkflowCommandWriter
     } = {},
   ): ReturnType<(typeof WORKFLOW_COMMANDS)[N]['handler']> {
     const ctx: WorkflowHandlerContext = {
@@ -815,7 +828,7 @@ export class WorkflowService implements WorkflowEngine {
       deps: this.deps,
       access: this.access,
       engine: this,
-      ...(opts.afterCommit !== undefined ? { afterCommit: opts.afterCommit } : {}),
+      ...(opts.writer ? { writer: opts.writer } : {}),
     }
     return this.committed(
       opts.writer,
@@ -837,14 +850,12 @@ export class WorkflowService implements WorkflowEngine {
     caller: WorkflowCaller,
     input: { targetKind: WorkflowBindingTarget; targetId: string; revisionId: string },
     writer?: WorkflowChangeWriter,
-    afterCommit?: WorkflowHandlerContext['afterCommit'],
   ): Promise<WorkflowBindingWire> {
     const ctx: WorkflowHandlerContext = {
       caller,
       deps: this.deps,
       access: this.access,
       engine: this,
-      ...(afterCommit !== undefined ? { afterCommit } : {}),
     }
     return await this.committed(writer, async () => await assignHandler(ctx, input))
   }

@@ -3,6 +3,7 @@ import { replicaSourcePorts } from '@podium/client-graph/source-ports'
 
 export const chatContextPoolScreen: PoolScreen = {
   id: 'chatContext',
+  selection: true,
   options: () => ({ header: true }),
   async attach(runtime, pool) {
     const [

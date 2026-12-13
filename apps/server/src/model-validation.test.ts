@@ -2,6 +2,7 @@ import { type AgentKind, asMachineId, firstAdminMemberId } from '@podium/model'
 import type { ControlMessage } from '@podium/protocol/daemon'
 import { normalizeSettings } from '@podium/runtime'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { SessionRegistry } from './live/relay'
 import type { ModelCatalogSnapshot } from './model-catalog'
 import { MODEL_CATALOG_VERSION } from './model-catalog'
 import {
@@ -15,9 +16,8 @@ import {
 } from './model-validation'
 import { type IssueDeps, IssueService } from './modules/issues/service'
 import { issueTestPlumbing } from './modules/issues/service/test-plumbing'
-import { SessionRegistry } from './relay'
 import { decideApproval, fileApproval } from './test-support/approvals'
-import { fixtureInventory } from './test-support/daemon-inventory'
+import { fixtureInventory, reportInventoryToServer } from './test-support/daemon-inventory'
 import { attachHostDaemon } from './test-support/host-daemon'
 import { openTestStore } from './test-support/open-test-store'
 import { sessionReadPorts } from './test-support/session-facts'
@@ -279,7 +279,7 @@ describe('spawn-time Settings defaults (POD-3911)', () => {
     const { reg, machineMessaging } = await launchHarness(coding)
     await started(
       reg,
-      reg.modules.sessions.createSession({
+      reg.live.sessions.createSession({
         agentKind: 'claude-code',
         cwd: '/proj',
         ...explicit,
@@ -337,7 +337,7 @@ async function launchHarness(coding: { model: string; effort: string }) {
   registries.push(reg)
   const machineMessaging = vi.fn<(message: ControlMessage) => void>()
   await attachHostDaemon(reg, machineMessaging, { repos: ['/r'] })
-  await reg.modules.machines.recordInventory(store.hostMachine!.id, fixtureInventory())
+  await reportInventoryToServer(reg, store.hostMachine!.id, fixtureInventory())
   machineMessaging.mockClear()
   return { reg, store, machineMessaging }
 }
@@ -612,10 +612,7 @@ describe('launch selection travels in the spawn call — no machine round trip',
       model: 'claude-opus-4-8',
       effort: 'high',
     })
-    await started(
-      reg,
-      reg.modules.sessions.createSession({ agentKind: 'claude-code', cwd: '/proj' }),
-    )
+    await started(reg, reg.live.sessions.createSession({ agentKind: 'claude-code', cwd: '/proj' }))
     // The first start's own frames (POD-7758) and nothing else: no round trip for the pair.
     expect(framesOf(machineMessaging)).toEqual(FIRST_START_FRAMES)
     expect(machineMessaging).toHaveBeenCalledWith(
@@ -637,7 +634,7 @@ describe('launch selection travels in the spawn call — no machine round trip',
       ...sessionReadPorts(() => []),
       getSettings: () => store.settings.getSettingsFor(firstAdminMemberId()),
       spawnSession: (input) =>
-        reg.modules.sessions.createSession({
+        reg.live.sessions.createSession({
           ...input,
           agentKind: input.agentKind as AgentKind,
           launchSelection: {
@@ -647,7 +644,7 @@ describe('launch selection travels in the spawn call — no machine round trip',
           },
         }),
       // Worktree I/O is unrelated to selection; no daemon transport is needed.
-      repoOp: async () => ({ ok: true, output: '' }),
+      readRepo: async () => ({ ok: true, output: '' }),
       resolveMachine: async () => store.hostMachine!.id,
       ...issueTestPlumbing(() => {}, { store }),
     }
@@ -723,7 +720,7 @@ describe('scheduled one-off selection stays equivalent', () => {
     },
   ])('$name', async ({ pick, expected }) => {
     const { reg, store } = await launchHarness({ model: 'claude-opus-4-8', effort: 'high' })
-    const { sessionId } = await reg.modules.sessions.createSession({
+    const { sessionId } = await reg.live.sessions.createSession({
       agentKind: 'shell',
       cwd: '/r',
     })
@@ -740,6 +737,6 @@ describe('scheduled one-off selection stays equivalent', () => {
       },
     })
     expect((await decideApproval(reg, request.id)).status).toBe('succeeded')
-    expect(await reg.modules.automations.list()).toEqual([expect.objectContaining(expected)])
+    expect(await reg.services.automations.list()).toEqual([expect.objectContaining(expected)])
   })
 })

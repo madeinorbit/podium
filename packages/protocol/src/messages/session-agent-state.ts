@@ -32,7 +32,12 @@ export const CAP_SESSION_AGENT_STATE_V1 = 'session.agent-state.v1' as const
 /** The body of the `sessionAgentState` report, a value: the session's whole agent state. */
 export const SessionAgentStateReport = z.object({
   sessionId: SessionIdField,
-  /** Includes the working time total, the turn marker and the subagents. */
+  /**
+   * Includes the working time total, the turn marker, the subagents and the source of the last
+   * real change. Never how sure or when the machine last observed it (POD-8052): those stay on
+   * the machine, and a state that differs from the one last reported only in them is not
+   * reported at all.
+   */
   state: AgentRuntimeState,
   /**
    * The value came only from history the observer folded again (a bootstrap, or the snapshot of

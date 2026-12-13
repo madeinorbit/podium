@@ -64,8 +64,8 @@ Unchanged in shape from the plan you approved; concrete now that the census is t
 
 - **Wave 1 — small repositories**, in groups of three to five by adjacency. Roughly 25 files with
   fewer than 15 public members each.
-- **Wave 2 — the five large ones**, by family, shared selects and mappers first, cross-family spans
-  last: `shipping.ts` (54 members), `issues.ts` (44), `messages.ts` (42), `sessions.ts` (40),
+- **Wave 2 — the large ones**, by family, shared selects and mappers first, cross-family spans
+  last: `issues.ts` (44), `messages.ts` (42), `sessions.ts` (40),
   `events.ts` (29).
 - Five to eight workers at a time, each in its own worktree, each producing **one commit**:
   repository files, golden tests written first against the synchronous code, and the setup edits of

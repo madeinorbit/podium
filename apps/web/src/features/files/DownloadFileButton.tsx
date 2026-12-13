@@ -20,11 +20,13 @@ export function DownloadFileButton({
   scope,
   path,
   dirty,
+  showLabel = false,
 }: {
   scope: FileScope
   path: string
   /** Warn when the saved bytes are the on-disk ones, not what's in the editor. */
   dirty: boolean
+  showLabel?: boolean
 }): JSX.Element | null {
   const httpOrigin = useHttpOrigin()
   const origin = httpOrigin || (typeof window === 'undefined' ? '' : window.location.origin)
@@ -33,9 +35,13 @@ export function DownloadFileButton({
 
   return (
     <Button
-      render={<a href={target.url} download={target.name} rel="noopener noreferrer" />}
-      variant="ghost"
-      size="icon-xs"
+      nativeButton={false}
+      render={
+        // biome-ignore lint/a11y/useAnchorContent: Button supplies the children and accessible name.
+        <a href={target.url} download={target.name} rel="noopener noreferrer" />
+      }
+      variant={showLabel ? 'outline' : 'ghost'}
+      size={showLabel ? 'sm' : 'icon-xs'}
       aria-label="Download"
       title="Download"
       onClick={() => {
@@ -44,6 +50,7 @@ export function DownloadFileButton({
       }}
     >
       <Download size={14} />
+      {showLabel && 'Download'}
     </Button>
   )
 }

@@ -6,15 +6,16 @@ import type {
   IssueId,
   MachineId,
   ResumeRef,
+  SessionContextUseSaved,
   SessionId,
   SessionMeta,
   UserId,
   WorkState,
 } from '@podium/model'
+import type { SavedReading, SavedReadings } from '../live-readings'
 import type { SeatFactsQuery, SessionRecordReads } from './records'
 import { Session, type SessionDurableFields } from './session'
 import { isRunningStatus, type SessionIdentity, type SessionRecord } from './session-record'
-import { storedBusy } from './stored-activity'
 
 /**
  * THE CHEAP SESSION READ — WHAT THE SERVER KNOWS ABOUT ITSELF [POD-3857].
@@ -89,7 +90,6 @@ export interface SessionFacts {
   machineId: MachineId
   status: SessionMeta['status']
   archived: boolean
-  headless: boolean
   title: string
   /** Curated name; empty string = nobody named it (NOT absent — the empty
    *  string is what `name ?? title` has to fall through on, and `??` does not,
@@ -101,9 +101,6 @@ export interface SessionFacts {
   stoppedAt?: string
   exitCode?: number
   agentState?: AgentRuntimeState
-  /** Terminal busy flag — "a turn is in flight" for a session whose harness
-   *  reports no phase at all. */
-  busy: boolean
   resume?: ResumeRef
   workState?: WorkState
   model?: string
@@ -114,8 +111,9 @@ export interface SessionFacts {
   observedEffort?: string
   requestedModel?: string
   requestedEffort?: string
+  /** The machine's last measurement, with freshness and observation time. */
+  contextUse?: SavedReading<SessionContextUseSaved>
   contextUsagePercent?: number
-  draftUpdatedAt?: string
   refIssueId: IssueId | null
   refLetter: string | null
   refDraft: number | null
@@ -131,7 +129,6 @@ export type SessionSeatFacts = Pick<
   | 'agentKind'
   | 'issueId'
   | 'resume'
-  | 'headless'
   | 'archived'
   | 'status'
   | 'refIssueId'
@@ -145,13 +142,15 @@ export type SessionSeatFacts = Pick<
  *  may never grow a call into the store or another service. */
 export function sessionFactsOf(session: Session): SessionFacts {
   session.freshenDurable()
-  // Busy is the daemon's last activity report, as stored (POD-7679).
-  return factsOf(session, storedBusy(session), session.contextUsagePercent)
+  return factsOf(session)
 }
 
-/** A durable record's facts (POD-6160): busy as the daemon last reported it (POD-7679). */
+/**
+ * A durable record's facts (POD-6160). A shell's busy is no fact: it is the saved reading
+ * `session.activity` (POD-8050), which a reader that needs it asks for.
+ */
 export function recordFactsOf(record: SessionRecord): SessionFacts {
-  return factsOf(record, storedBusy(record))
+  return factsOf(record)
 }
 
 /** Either answer's facts: a resident session's or a durable record's. */
@@ -160,12 +159,7 @@ export function subjectFacts(subject: Session | SessionRecord): SessionFacts {
 }
 
 /** THE facts projection, over a live session or a durable record. */
-function factsOf(
-  session: SessionIdentity & SessionDurableFields,
-  busy: boolean,
-  // A live reading (POD-6764): only a session this process runs has one.
-  contextUsagePercent?: number,
-): SessionFacts {
+function factsOf(session: SessionIdentity & SessionDurableFields): SessionFacts {
   return {
     sessionId: session.sessionId,
     ownerUserId: session.ownerUserId,
@@ -175,16 +169,16 @@ function factsOf(
     machineId: session.machineId,
     status: session.status,
     archived: session.archived === true,
-    headless: session.headless === true,
     title: session.title,
     name: session.name,
     ...(session.spawnedBy ? { spawnedBy: session.spawnedBy } : {}),
     createdAt: session.createdAt,
+    // The record's time, on purpose (POD-8055): written on events that matter, so a session in a
+    // long turn shows the turn's start or its last submit, not its last event. No second read.
     lastActiveAt: session.lastActiveAt,
     ...(session.stoppedAt ? { stoppedAt: session.stoppedAt } : {}),
     ...(session.exitCode !== undefined ? { exitCode: session.exitCode } : {}),
     ...(session.agentState ? { agentState: session.agentState } : {}),
-    busy,
     ...(session.resume ? { resume: session.resume } : {}),
     ...(session.workState ? { workState: session.workState } : {}),
     ...(session.model ? { model: session.model } : {}),
@@ -195,8 +189,6 @@ function factsOf(
     ...(session.observedEffort ? { observedEffort: session.observedEffort } : {}),
     ...(session.requestedModel ? { requestedModel: session.requestedModel } : {}),
     ...(session.requestedEffort ? { requestedEffort: session.requestedEffort } : {}),
-    ...(contextUsagePercent !== undefined ? { contextUsagePercent } : {}),
-    ...(session.draftUpdatedAt !== undefined ? { draftUpdatedAt: session.draftUpdatedAt } : {}),
     refIssueId: session.refIssueId,
     refLetter: session.refLetter,
     refDraft: session.refDraft,
@@ -223,6 +215,7 @@ export class SessionFactsReader {
   constructor(
     private readonly sessions: ReadonlyMap<SessionId, Session>,
     private readonly records?: SessionRecordReads,
+    private readonly readings?: Pick<SavedReadings, 'readSavedReadings'>,
   ) {}
 
   /** The resident sessions that run, in insertion order. */
@@ -235,12 +228,12 @@ export class SessionFactsReader {
   }
 
   async readAll(): Promise<SessionFacts[]> {
-    return (await this.required().all('facts.all')).map(subjectFacts)
+    return this.withContext((await this.required().all('facts.all')).map(subjectFacts))
   }
 
   async readByIds(sessionIds: Iterable<SessionId>): Promise<SessionFacts[]> {
-    return [...(await this.required().resolve(sessionIds, 'facts.byIds')).values()].map(
-      subjectFacts,
+    return this.withContext(
+      [...(await this.required().resolve(sessionIds, 'facts.byIds')).values()].map(subjectFacts),
     )
   }
 
@@ -248,8 +241,10 @@ export class SessionFactsReader {
     worktreePath: string | null,
     issueId: IssueId | undefined,
   ): Promise<SessionFacts[]> {
-    return (await this.required().issueMembers(worktreePath, issueId, 'facts.byIssue')).map(
-      subjectFacts,
+    return this.withContext(
+      (await this.required().issueMembers(worktreePath, issueId, 'facts.byIssue')).map(
+        subjectFacts,
+      ),
     )
   }
 
@@ -258,42 +253,74 @@ export class SessionFactsReader {
     issues: readonly { worktreePath: string | null; issueId: IssueId }[],
   ): Promise<Map<IssueId, SessionFacts[]>> {
     const members = await this.required().issueMembersMany(issues, 'facts.byIssues')
-    return new Map([...members].map(([issueId, subjects]) => [issueId, subjects.map(subjectFacts)]))
+    const enriched = new Map(
+      (await this.withContext([...members.values()].flat().map(subjectFacts))).map((facts) => [
+        facts.sessionId,
+        facts,
+      ]),
+    )
+    return new Map(
+      [...members].map(([issueId, subjects]) => [
+        issueId,
+        subjects.map((subject) => enriched.get(subject.sessionId)!),
+      ]),
+    )
   }
 
   async readByWorktree(worktreePath: string | null): Promise<SessionFacts[]> {
-    return (await this.required().underPath(worktreePath, 'facts.byWorktree')).map(subjectFacts)
-  }
-
-  async readByMachine(machineId: MachineId): Promise<SessionFacts[]> {
-    return (await this.required().onMachine(machineId, 'facts.byMachine')).map(subjectFacts)
+    return this.withContext(
+      (await this.required().underPath(worktreePath, 'facts.byWorktree')).map(subjectFacts),
+    )
   }
 
   /** Sessions in one of these statuses. */
   async readWithStatuses(statuses: readonly SessionFacts['status'][]): Promise<SessionFacts[]> {
-    return (await this.required().withStatuses(statuses, 'facts.withStatuses')).map(subjectFacts)
+    return this.withContext(
+      (await this.required().withStatuses(statuses, 'facts.withStatuses')).map(subjectFacts),
+    )
   }
 
   /** Sessions whose id starts with a short id. */
   async readByIdPrefix(prefix: string): Promise<SessionFacts[]> {
-    return (await this.required().withIdPrefix(prefix, 'facts.byIdPrefix')).map(subjectFacts)
+    return this.withContext(
+      (await this.required().withIdPrefix(prefix, 'facts.byIdPrefix')).map(subjectFacts),
+    )
   }
 
   /** The candidates for a birth ref (see `SessionRecords.birthRefCandidates`). */
   async readBirthRefCandidates(
     ref: { seq: number; letter: string } | { draft: number },
   ): Promise<SessionFacts[]> {
-    return (await this.required().birthRefCandidates(ref, 'facts.birthRef')).map(subjectFacts)
+    return this.withContext(
+      (await this.required().birthRefCandidates(ref, 'facts.birthRef')).map(subjectFacts),
+    )
   }
 
   /** The sessions spawned by any of these sessions. */
   async readChildren(parentIds: readonly SessionId[]): Promise<SessionFacts[]> {
-    return (await this.required().childrenOf(parentIds, 'facts.children')).map(subjectFacts)
+    return this.withContext(
+      (await this.required().childrenOf(parentIds, 'facts.children')).map(subjectFacts),
+    )
   }
 
   /** A flight deck's seat candidates, without satellites (POD-7431). */
   async readSeatFacts(query: SeatFactsQuery): Promise<SessionSeatFacts[]> {
     return await this.required().seatFacts(query)
+  }
+
+  /** One batch read for the selected sessions. The resident runtime summary never wins. */
+  private async withContext(facts: SessionFacts[]): Promise<SessionFacts[]> {
+    if (!this.readings || facts.length === 0) return facts
+    const values = await this.readings.readSavedReadings(
+      'session.contextUse',
+      facts.map((s) => s.sessionId),
+    )
+    return facts.map((fact) => {
+      const contextUse = values.get(fact.sessionId)
+      return contextUse
+        ? { ...fact, contextUse, contextUsagePercent: contextUse.value.percent }
+        : fact
+    })
   }
 
   private required(): SessionRecordReads {

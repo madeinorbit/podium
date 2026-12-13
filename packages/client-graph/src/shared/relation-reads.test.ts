@@ -58,7 +58,7 @@ describe('the classification, from the declarations alone', () => {
       kind: 'holding',
       collection: 'issueDescription.ofIssue',
     })
-    for (const relation of ['sessions', 'missionSessions', 'handoffSessions', 'pageSessions'])
+    for (const relation of ['sessions', 'handoffSessions', 'pageSessions'])
       expect(readOf(`issue.${relation}`), relation).toEqual({
         kind: 'holding',
         collection: 'session.ofIssue',

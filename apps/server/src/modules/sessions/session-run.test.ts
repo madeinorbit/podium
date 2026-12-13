@@ -7,21 +7,19 @@
  * the setup is added at the hand-over from the data of that moment; no Git, conversation or
  * `spawn` frame is sent; the result settles the row, the folder and the desired state.
  */
-import {
-  ACCESS_REFUSAL_MESSAGES,
-  asMachineId,
-  firstAdminMemberId,
-  type SessionId,
-} from '@podium/model'
+import { asMachineId, firstAdminMemberId, type SessionId } from '@podium/model'
 import { CAP_SESSION_ACCESS } from '@podium/protocol'
+import { COMMAND_REASONS, sessionRunStatus } from '@podium/protocol/command-status'
 import {
   CAP_MACHINE_COMMANDS_V1,
   type ControlMessage,
   type SessionRunCommandBody,
 } from '@podium/protocol/daemon'
+import { fixtureWriteScope } from '@podium/sync/testing'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { reportToServer } from '../../test-support/machine-reports'
 import { openParkCommands } from '../../test-support/park-commands'
+import { seedRows } from '../../test-support/seed-rows'
 import {
   completeRun,
   endFirstStart,
@@ -32,7 +30,12 @@ import {
   runStarted,
 } from '../../test-support/session-run'
 import { sealCredentialSecret } from '../credentials/vault'
-import { cancelMachineCommand, expireDueCommands, getMachineCommand } from '../machine-commands'
+import {
+  cancelMachineCommand,
+  expireDueCommands,
+  getMachineCommand,
+  type MachineCommandView,
+} from '../machine-commands'
 import { appliedReply, envelope, submit } from '../sync-write/outbox-test-support'
 import {
   disposeOracles,
@@ -41,7 +44,10 @@ import {
   stateMachineCommandMark,
   waitFor,
 } from './oracle-support'
-import { runFailureText } from './session-run'
+import { runCommandId } from './run-command'
+import { createRunCommand } from './run-request'
+import type { Session } from './session'
+import { runFailureText, SessionRun, type SessionRunPorts } from './session-run'
 
 afterEach(() => disposeOracles())
 
@@ -77,20 +83,19 @@ async function parkedSession(o: Oracle, cwd = '/p'): Promise<SessionId> {
 }
 
 const statusOf = async (o: Oracle, id: SessionId) =>
-  (await o.reg.modules.sessions.desiredStateOf(id))?.status
+  (await o.reg.live.sessions.desiredStateOf(id))?.status
 
-/** Frames a resume of the old design sent: Git, conversation placement and `spawn`. */
+/** The frame a resume of the old design sent: `spawn` (its conversation placement request and
+ *  its git request no longer exist, POD-8118, POD-8067). */
 const oldWakeFrames = (frames: readonly ControlMessage[]) =>
-  frames.filter((frame) =>
-    ['repoOpRequest', 'conversationPrepareRequest', 'spawn'].includes(frame.type),
-  )
+  frames.filter((frame) => frame.type === 'spawn')
 
 describe('a resume is one session.run command', () => {
   it('is created and answered at once; the daemon’s one result makes the session live', async () => {
     const o = await makeOracle({ runSessionRuns: false })
     const id = await parkedSession(o)
 
-    const answer = await o.reg.modules.issueSessionLifecycle.resurrectSession({ sessionId: id })
+    const answer = await o.reg.live.issueSessionLifecycle.resurrectSession({ sessionId: id })
     expect(answer).toMatchObject({ ok: true, requested: true })
     const command = await nextRunCommand(o.daemon, id)
     expect(command.id).toBe(answer.commandId)
@@ -109,7 +114,7 @@ describe('a resume is one session.run command', () => {
   it('carries no secret and no instruction text in its row or its result', async () => {
     const o = await makeOracle({ runSessionRuns: false })
     const id = await parkedSession(o)
-    await o.reg.modules.issueSessionLifecycle.resurrectSession({ sessionId: id })
+    await o.reg.live.issueSessionLifecycle.resurrectSession({ sessionId: id })
     const command = await nextRunCommand(o.daemon, id)
     const run = await completeRun(o.reg, o.machineId, o.daemon, command)
     expect(run.material.ok).toBe(true)
@@ -121,15 +126,15 @@ describe('a resume is one session.run command', () => {
   it('a second resume while the first is open returns the open command', async () => {
     const o = await makeOracle({ machineCommandMark: false, runSessionRuns: false })
     const id = await parkedSession(o)
-    const first = await o.reg.modules.issueSessionLifecycle.resurrectSession({ sessionId: id })
-    const second = await o.reg.modules.issueSessionLifecycle.resurrectSession({ sessionId: id })
+    const first = await o.reg.live.issueSessionLifecycle.resurrectSession({ sessionId: id })
+    const second = await o.reg.live.issueSessionLifecycle.resurrectSession({ sessionId: id })
     expect(second).toMatchObject({ ok: true, requested: true, commandId: first.commandId })
   })
 
   it('builds the setup at the hand-over, not at creation', async () => {
     const o = await makeOracle({ machineCommandMark: false, runSessionRuns: false })
     const id = await parkedSession(o)
-    const answer = await o.reg.modules.issueSessionLifecycle.resurrectSession({ sessionId: id })
+    const answer = await o.reg.live.issueSessionLifecycle.resurrectSession({ sessionId: id })
     const stored = await getMachineCommand(o.store, answer.commandId!)
     // Only the wish is stored: the row is still parked, nothing was fenced or written.
     expect((stored?.body as SessionRunCommandBody).setup).toBeUndefined()
@@ -144,7 +149,7 @@ describe('a resume is one session.run command', () => {
   it('a failure before the daemon held the session puts the row back as it was', async () => {
     const o = await makeOracle({ runSessionRuns: false })
     const id = await parkedSession(o)
-    await o.reg.modules.issueSessionLifecycle.resurrectSession({ sessionId: id })
+    await o.reg.live.issueSessionLifecycle.resurrectSession({ sessionId: id })
     const command = await nextRunCommand(o.daemon, id)
     expect(await statusOf(o, id)).toBe('starting')
     await completeRun(o.reg, o.machineId, o.daemon, command, {
@@ -157,7 +162,7 @@ describe('a resume is one session.run command', () => {
     const o = await makeOracle({ machineCommandMark: false, runSessionRuns: false })
     const id = await parkedSession(o)
     o.reg.gateway.detachDaemon(o.machineId)
-    const answer = await o.reg.modules.issueSessionLifecycle.resurrectSession({ sessionId: id })
+    const answer = await o.reg.live.issueSessionLifecycle.resurrectSession({ sessionId: id })
     expect(answer).toMatchObject({ ok: true, requested: true, offline: true })
     // Thirty days later the command still waits (no start-by, so the sweep has nothing to do).
     await expireDueCommands(o.store, 100, { now: () => Date.now() + 30 * DAY_MS })
@@ -171,7 +176,7 @@ describe('a first start is one session.run command (POD-7758)', () => {
 
   it('is written with the row; the daemon’s one result makes the session live, and no spawn frame is sent', async () => {
     const o = await makeOracle({ runSessionRuns: false })
-    const { sessionId: id } = await o.reg.modules.sessions.createSession({
+    const { sessionId: id } = await o.reg.live.sessions.createSession({
       agentKind: 'opencode',
       cwd: '/p',
       initialPrompt: 'do the task',
@@ -206,7 +211,7 @@ describe('a first start is one session.run command (POD-7758)', () => {
 
   it('a failure before the daemon held the session ends the row with the failure text', async () => {
     const o = await makeOracle({ runSessionRuns: false })
-    const { sessionId: id } = await o.reg.modules.sessions.createSession({
+    const { sessionId: id } = await o.reg.live.sessions.createSession({
       agentKind: 'claude-code',
       cwd: '/p',
     })
@@ -215,7 +220,12 @@ describe('a first start is one session.run command (POD-7758)', () => {
       fail: { step: 'start', reason: 'spawn claude ENOENT' },
     })
     await waitFor(async () => (await statusOf(o, id)) === 'exited', 'the row to end')
-    const listed = (await o.reg.modules.sessions.listSessions(undefined, 'rpc')).find(
+    // The listing follows the row by the session follower (POD-8068): it is not waited for.
+    await waitFor(
+      async () => (await listedStatus(o, id)) === 'exited',
+      'the listing to follow the row',
+    )
+    const listed = (await o.reg.live.sessions.listSessions(undefined, 'rpc')).find(
       (session) => session.sessionId === id,
     )
     expect(JSON.stringify(listed)).toContain('spawn claude ENOENT')
@@ -223,7 +233,7 @@ describe('a first start is one session.run command (POD-7758)', () => {
 
   it('a failure after the daemon held the session leaves the row to the daemon’s reports', async () => {
     const o = await makeOracle({ runSessionRuns: false })
-    const { sessionId: id } = await o.reg.modules.sessions.createSession({
+    const { sessionId: id } = await o.reg.live.sessions.createSession({
       agentKind: 'claude-code',
       cwd: '/p',
     })
@@ -241,7 +251,7 @@ describe('a first start is one session.run command (POD-7758)', () => {
 
   it('waits for an offline machine with no expiry, and is handed over once it connects', async () => {
     const o = await makeOracle({ machineCommandMark: false, runSessionRuns: false })
-    const { sessionId: id } = await o.reg.modules.sessions.createSession({
+    const { sessionId: id } = await o.reg.live.sessions.createSession({
       agentKind: 'claude-code',
       cwd: '/p',
     })
@@ -257,20 +267,23 @@ describe('a first start is one session.run command (POD-7758)', () => {
 
   it('a session that ended before the hand-over ends its run there, unsent', async () => {
     const o = await makeOracle({ machineCommandMark: false, runSessionRuns: false })
-    const { sessionId: id } = await o.reg.modules.sessions.createSession({
+    const { sessionId: id } = await o.reg.live.sessions.createSession({
       agentKind: 'claude-code',
       cwd: '/p',
     })
-    await o.reg.modules.sessions.startFailed(id, 'gave up before the machine came')
+    // The session ended before its machine came (POD-8068: no resident copy until the hand-over).
+    await seedRows(
+      o.store,
+      async () =>
+        await o.store.sessions.updateColumns(fixtureWriteScope(), id, { status: 'exited' }, {}),
+    )
     expect(await statusOf(o, id)).toBe('exited')
     stateMachineCommandMark(o.reg, o.machineId, 0)
     await waitFor(
       async () => (await getMachineCommand(o.store, firstStartRunId(id)))?.state === 'failed',
       'the hand-over to end the run',
     )
-    expect((await getMachineCommand(o.store, firstStartRunId(id)))?.reason).toBe(
-      'the session ended before its start reached the machine',
-    )
+    expect((await getMachineCommand(o.store, firstStartRunId(id)))?.reason).toBe('session-ended')
     expect(runCommandsSent(o.daemon, id)).toEqual([])
   })
 })
@@ -278,7 +291,7 @@ describe('a first start is one session.run command (POD-7758)', () => {
 describe('a first start, its acceptance (POD-7758)', () => {
   const rowOf = async (o: Oracle, id: SessionId) => await o.store.sessions.getSession(id)
   const listedOf = async (o: Oracle, id: SessionId) =>
-    (await o.reg.modules.sessions.listSessions(undefined, 'rpc')).find(
+    (await o.reg.live.sessions.listSessions(undefined, 'rpc')).find(
       (session) => session.sessionId === id,
     )
 
@@ -289,7 +302,7 @@ describe('a first start, its acceptance (POD-7758)', () => {
       new Error('the command insert failed'),
     )
     await expect(
-      o.reg.modules.sessions.createSession({ sessionId: id, agentKind: 'claude-code', cwd: '/p' }),
+      o.reg.live.sessions.createSession({ sessionId: id, agentKind: 'claude-code', cwd: '/p' }),
     ).rejects.toThrow('the command insert failed')
     expect(await rowOf(o, id)).toBeUndefined()
     expect(await getMachineCommand(o.store, firstStartRunId(id))).toBeUndefined()
@@ -299,11 +312,11 @@ describe('a first start, its acceptance (POD-7758)', () => {
   it('1: …and a failed row write leaves no command', async () => {
     const o = await makeOracle({ runSessionRuns: false })
     const id = newSessionId()
-    vi.spyOn(o.store.sessions, 'upsertSession').mockRejectedValueOnce(
+    vi.spyOn(o.store.sessions, 'insertSession').mockRejectedValueOnce(
       new Error('the row write failed'),
     )
     await expect(
-      o.reg.modules.sessions.createSession({ sessionId: id, agentKind: 'claude-code', cwd: '/p' }),
+      o.reg.live.sessions.createSession({ sessionId: id, agentKind: 'claude-code', cwd: '/p' }),
     ).rejects.toThrow('the row write failed')
     expect(await rowOf(o, id)).toBeUndefined()
     expect(await getMachineCommand(o.store, firstStartRunId(id))).toBeUndefined()
@@ -323,7 +336,7 @@ describe('a first start, its acceptance (POD-7758)', () => {
     await o.store.credentials.allowMachine(credential.id, o.machineId, owner)
     // The issue's instructions, as the start material prepares them.
     const ports = (
-      o.reg.modules.sessions.sessionRun as unknown as {
+      o.reg.live.sessions.sessionRun as unknown as {
         ports: { instructionsForStart: (input: unknown) => Promise<unknown> }
       }
     ).ports
@@ -331,7 +344,7 @@ describe('a first start, its acceptance (POD-7758)', () => {
       instructions: [{ source: 'podium:workflow', content: 'the issue instruction text' }],
       commit: async () => {},
     })
-    const { sessionId: id } = await o.reg.modules.sessions.createSession({
+    const { sessionId: id } = await o.reg.live.sessions.createSession({
       agentKind: 'claude-code',
       cwd: '/p',
       credentialId: credential.id,
@@ -357,7 +370,7 @@ describe('a first start, its acceptance (POD-7758)', () => {
 
   it('9: a link that drops after the hand-over, before the daemon stored the command: it is delivered again and starts; the row is not lost', async () => {
     const o = await makeOracle({ runSessionRuns: false })
-    const { sessionId: id } = await o.reg.modules.sessions.createSession({
+    const { sessionId: id } = await o.reg.live.sessions.createSession({
       agentKind: 'claude-code',
       cwd: '/p',
     })
@@ -382,7 +395,7 @@ describe('a first start, its acceptance (POD-7758)', () => {
 
   it('15: an owner who left before the hand-over ends the start with that refusal, unsent', async () => {
     const o = await makeOracle({ machineCommandMark: false, runSessionRuns: false })
-    const { sessionId: id } = await o.reg.modules.sessions.createSession({
+    const { sessionId: id } = await o.reg.live.sessions.createSession({
       agentKind: 'claude-code',
       cwd: '/p',
     })
@@ -399,7 +412,9 @@ describe('a first start, its acceptance (POD-7758)', () => {
     expect((await getMachineCommand(o.store, firstStartRunId(id)))?.reason).toBe('access-ended')
     users.get = get
     await waitFor(async () => (await statusOf(o, id)) === 'exited', 'the row to end')
-    expect(JSON.stringify(await listedOf(o, id))).toContain('no longer allowed to use this machine')
+    expect(JSON.stringify(await listedOf(o, id))).toContain(
+      COMMAND_REASONS['access-ended'].replace('{machine}', 'the machine'),
+    )
     expect(runCommandsSent(o.daemon, id)).toEqual([])
   })
 
@@ -412,7 +427,7 @@ describe('a first start, its acceptance (POD-7758)', () => {
       }
     ).deps.mayUseMachine = async () => false
     await expect(
-      o.reg.modules.sessions.createSession({ sessionId: id, agentKind: 'claude-code', cwd: '/p' }),
+      o.reg.live.sessions.createSession({ sessionId: id, agentKind: 'claude-code', cwd: '/p' }),
     ).rejects.toThrow('no longer allowed to use this machine')
     expect(await rowOf(o, id)).toBeUndefined()
     expect(await getMachineCommand(o.store, firstStartRunId(id))).toBeUndefined()
@@ -422,13 +437,13 @@ describe('a first start, its acceptance (POD-7758)', () => {
 
   it('15: a start cancelled before the hand-over ends the row as a failed start', async () => {
     const o = await makeOracle({ machineCommandMark: false, runSessionRuns: false })
-    const { sessionId: id } = await o.reg.modules.sessions.createSession({
+    const { sessionId: id } = await o.reg.live.sessions.createSession({
       agentKind: 'claude-code',
       cwd: '/p',
     })
     await cancelMachineCommand(o.store, firstStartRunId(id))
     await waitFor(async () => (await statusOf(o, id)) === 'exited', 'the row to end')
-    expect(JSON.stringify(await listedOf(o, id))).toContain('the start was cancelled')
+    expect(JSON.stringify(await listedOf(o, id))).toContain(COMMAND_REASONS['cancel-requested'])
     stateMachineCommandMark(o.reg, o.machineId, 0)
     await pause(20)
     expect(runCommandsSent(o.daemon, id)).toEqual([])
@@ -436,7 +451,7 @@ describe('a first start, its acceptance (POD-7758)', () => {
 
   it('8: a resume by conversation reference with no row is a first start that places the conversation', async () => {
     const o = await makeOracle({ runSessionRuns: false })
-    const { sessionId: id } = await o.reg.modules.issueSessionLifecycle.resumeSession({
+    const { sessionId: id } = await o.reg.live.issueSessionLifecycle.resumeSession({
       agentKind: 'claude-code',
       cwd: '/p',
       resume: RESUME,
@@ -484,7 +499,7 @@ describe('the start material', () => {
     const o = await makeOracle({ runSessionRuns: false })
     const id = await parkedSession(o)
     const other = await parkedSession(o, '/q')
-    await o.reg.modules.issueSessionLifecycle.resurrectSession({ sessionId: id })
+    await o.reg.live.issueSessionLifecycle.resurrectSession({ sessionId: id })
     const command = await nextRunCommand(o.daemon, id)
 
     expect(await ask(o, 'no-such-command', id, 'r1')).toMatchObject({
@@ -538,7 +553,7 @@ describe('the desired state (decisions 8 and 9)', () => {
   it('a running wish is acknowledged by the run’s end, not by its request', async () => {
     const o = await makeOracle({ runSessionRuns: false })
     const id = await parkedSession(o)
-    const revision = (await o.reg.modules.sessions.desiredStateOf(id))?.lifecycle.revision
+    const revision = (await o.reg.live.sessions.desiredStateOf(id))?.lifecycle.revision
     appliedReply(
       await submit(
         o,
@@ -549,12 +564,12 @@ describe('the desired state (decisions 8 and 9)', () => {
         ),
       ),
     )
-    const pass = await o.reg.modules.sessionLifecycleController.reconcile(id)
+    const pass = await o.reg.live.sessionLifecycleController.reconcile(id)
     expect(pass).toMatchObject({ kind: 'waiting', why: 'running' })
     const command = await nextRunCommand(o.daemon, id)
     await completeRun(o.reg, o.machineId, o.daemon, command)
     await waitFor(async () => {
-      const state = await o.reg.modules.sessions.desiredStateOf(id)
+      const state = await o.reg.live.sessions.desiredStateOf(id)
       return (
         state?.status === 'live' && state.lifecycle.observedRevision === state.lifecycle.revision
       )
@@ -564,7 +579,7 @@ describe('the desired state (decisions 8 and 9)', () => {
 
 /** Writes the desired state as the operator, with the current revision, and runs one pass. */
 async function wish(o: Oracle, id: SessionId, desired: 'running' | 'hibernated', tag: string) {
-  const revision = (await o.reg.modules.sessions.desiredStateOf(id))?.lifecycle.revision
+  const revision = (await o.reg.live.sessions.desiredStateOf(id))?.lifecycle.revision
   appliedReply(
     await submit(
       o,
@@ -575,11 +590,17 @@ async function wish(o: Oracle, id: SessionId, desired: 'running' | 'hibernated',
       ),
     ),
   )
-  return await o.reg.modules.sessionLifecycleController.reconcile(id)
+  return await o.reg.live.sessionLifecycleController.reconcile(id)
 }
 
+/** The status the session listing shows: the resident copy where there is one. */
+const listedStatus = async (o: Oracle, id: SessionId) =>
+  (await o.reg.live.sessions.listSessions(undefined, 'rpc')).find(
+    (session) => session.sessionId === id,
+  )?.status
+
 const lifecycleOf = async (o: Oracle, id: SessionId) =>
-  (await o.reg.modules.sessions.desiredStateOf(id))!.lifecycle
+  (await o.reg.live.sessions.desiredStateOf(id))!.lifecycle
 
 async function bind(o: Oracle, id: SessionId, cwd = '/p'): Promise<void> {
   await o.reg.gateway.routeDaemonFrame(o.machineId, {
@@ -666,51 +687,63 @@ describe('a link that drops', () => {
   })
 })
 
-describe('a lost settle', () => {
-  it('a process that dies between the command’s end and the session write is settled by the next pass', async () => {
-    const o = await makeOracle({ runSessionRuns: false })
-    const id = await parkedSession(o)
-    await wish(o, id, 'running', 'lost-settle')
-    const command = await nextRunCommand(o.daemon, id)
-    // The end handler's write fails once, as if its process died after the command ended.
-    const run = o.reg.modules.sessions.sessionRun
-    const settle = run.settle.bind(run)
-    let failed = 0
-    run.settle = async (ended) => {
-      if (failed++ === 0) throw new Error('the process died before the session write')
-      await settle(ended)
-    }
-    await completeRun(o.reg, o.machineId, o.daemon, command, { bind: false })
-    await waitFor(
-      async () => (await getMachineCommand(o.store, command.id))?.state === 'succeeded',
-      'the command to end',
-    )
-    await pause(20)
-    expect(failed).toBe(1)
-    const before = await lifecycleOf(o, id)
-    expect(before.observedRevision).toBeLessThan(before.revision)
-
-    // The machine connects again: the controller's pass settles the session from the command.
-    o.reg.gateway.detachDaemon(o.machineId)
-    await o.reg.gateway.attachDaemon(o.machineId, (m) => o.daemon.push(m), [
-      CAP_SESSION_ACCESS,
-      CAP_MACHINE_COMMANDS_V1,
-    ])
-    await waitFor(async () => {
-      const after = await lifecycleOf(o, id)
-      return after.observedRevision === after.revision
-    }, 'the pass to settle the run')
-    expect(failed).toBe(2)
-    expect((await lifecycleOf(o, id)).failure).toBeNull()
-  })
-})
-
 describe('refusals at the hand-over', () => {
+  it.each([
+    'unknown-session',
+    'session-moved',
+    'session-archived',
+    'not-allowed',
+    'no-resume-ref',
+    'not-running',
+    'invalid-body',
+  ] as const)('refuses the hand-over with the reason name %s', async (reason) => {
+    const sessionId = newSessionId()
+    const machineId = asMachineId('machine')
+    const session = {
+      sessionId,
+      machineId,
+      ownerUserId: firstAdminMemberId(),
+      status: 'hibernated',
+      agentKind: 'claude-code',
+      resume: reason === 'no-resume-ref' ? undefined : RESUME,
+      neverBound: false,
+    } as unknown as Session
+    const run = new SessionRun({
+      sessions: new Map([[sessionId, session]]),
+      store: {
+        sessions: {
+          getSession: async () =>
+            reason === 'unknown-session'
+              ? undefined
+              : {
+                  machineId: reason === 'session-moved' ? asMachineId('other-machine') : machineId,
+                  archived: reason === 'session-archived',
+                  cwd: '/project',
+                  // The hand-over decides on the row's status (POD-8667), parked here.
+                  status: 'hibernated',
+                },
+        },
+        users: { get: async () => (reason === 'not-allowed' ? undefined : {}) },
+      },
+    } as unknown as SessionRunPorts)
+    const command = {
+      machineId,
+      body:
+        reason === 'invalid-body'
+          ? {}
+          : {
+              sessionId,
+              wish: { origin: 'request', ...(reason === 'not-running' ? { replace: true } : {}) },
+            },
+    } as MachineCommandView
+    await expect(run.handOver(command)).rejects.toMatchObject({ reason })
+  })
+
   it('a member who lost the machine ends the run access-ended, unsent, and the wish carries it', async () => {
     const o = await makeOracle({ machineCommandMark: false, runSessionRuns: false })
     const id = await parkedSession(o)
     await wish(o, id, 'running', 'access')
-    const run = await o.reg.modules.sessions.sessionRun.openRun(id)
+    const run = await o.reg.live.sessions.sessionRun.openRun(id)
     expect(run).toBeDefined()
     ;(
       o.reg.machineCommands as unknown as {
@@ -729,30 +762,36 @@ describe('refusals at the hand-over', () => {
       const after = await lifecycleOf(o, id)
       return after.observedRevision === after.revision && after.failure !== null
     }, 'the refusal to be observed')
-    expect((await lifecycleOf(o, id)).failure?.reason).toBe('no longer allowed to use this machine')
+    expect((await lifecycleOf(o, id)).failure?.reason).toBe(
+      runFailureText({ state: 'failed', reason: 'access-ended' }),
+    )
   })
 
   it('a session archived before the hand-over ends the run with that refusal, unsent', async () => {
     const o = await makeOracle({ machineCommandMark: false, runSessionRuns: false })
     const id = await parkedSession(o)
-    const answer = await o.reg.modules.issueSessionLifecycle.resurrectSession({ sessionId: id })
+    const answer = await o.reg.live.issueSessionLifecycle.resurrectSession({ sessionId: id })
     expect(answer).toMatchObject({ ok: true, requested: true })
-    await o.call.sessions.setArchived({ sessionId: id, archived: true })
+    await seedRows(
+      o.store,
+      async () =>
+        await o.store.sessions.updateColumns(fixtureWriteScope(), id, { archived: true }, {}),
+    )
     stateMachineCommandMark(o.reg, o.machineId, 0)
     await waitFor(async () => {
       const state = (await getMachineCommand(o.store, answer.commandId!))?.state
       return state === 'failed' || state === 'cancelled'
     }, 'the run to end at the hand-over')
     const ended = await getMachineCommand(o.store, answer.commandId!)
-    expect(ended?.reason).not.toBe('prepare-failed')
+    expect(ended?.reason).toBe('session-archived')
     expect(runCommandsSent(o.daemon, id)).toEqual([])
     expect(await statusOf(o, id)).toBe('hibernated')
   })
 
-  it('an owner who left ends the run with that refusal’s own text, unsent', async () => {
+  it('an owner who left ends the run with a named refusal, unsent', async () => {
     const o = await makeOracle({ machineCommandMark: false, runSessionRuns: false })
     const id = await parkedSession(o)
-    const answer = await o.reg.modules.issueSessionLifecycle.resurrectSession({ sessionId: id })
+    const answer = await o.reg.live.issueSessionLifecycle.resurrectSession({ sessionId: id })
     const users = o.store.users as unknown as { get: (userId: string) => Promise<unknown> }
     const get = users.get.bind(users)
     const owner = (await o.store.sessions.getSession(id))!.ownerUserId
@@ -764,7 +803,7 @@ describe('refusals at the hand-over', () => {
     )
     const ended = await getMachineCommand(o.store, answer.commandId!)
     expect(ended?.reason).not.toBe('prepare-failed')
-    expect(ended?.reason).toBe(ACCESS_REFUSAL_MESSAGES['not-yours'])
+    expect(ended?.reason).toBe('not-allowed')
     expect(runCommandsSent(o.daemon, id)).toEqual([])
     expect(await statusOf(o, id)).toBe('hibernated')
   })
@@ -779,7 +818,7 @@ describe('a newer wish', () => {
       kind: 'waiting',
       why: 'offline',
     })
-    const run = await o.reg.modules.sessions.sessionRun.openRun(id)
+    const run = await o.reg.live.sessions.sessionRun.openRun(id)
     expect(run).toBeDefined()
     await wish(o, id, 'hibernated', 'offline-park')
     expect((await getMachineCommand(o.store, run!.id))?.state).toBe('cancelled')
@@ -836,7 +875,7 @@ describe('a newer wish', () => {
     expect(await statusOf(o, id)).toBe('starting')
     await bind(o, id)
     await waitFor(async () => {
-      const state = await o.reg.modules.sessions.desiredStateOf(id)
+      const state = await o.reg.live.sessions.desiredStateOf(id)
       return (
         state?.status === 'hibernated' &&
         state.lifecycle.observedRevision === state.lifecycle.revision
@@ -849,9 +888,9 @@ describe('a newer wish', () => {
     const o = await makeOracle({ machineCommandMark: false, runSessionRuns: false })
     const id = await parkedSession(o)
     await wish(o, id, 'running', 'twice-1')
-    const first = await o.reg.modules.sessions.sessionRun.openRun(id)
+    const first = await o.reg.live.sessions.sessionRun.openRun(id)
     await wish(o, id, 'running', 'twice-2')
-    const second = await o.reg.modules.sessions.sessionRun.openRun(id)
+    const second = await o.reg.live.sessions.sessionRun.openRun(id)
     expect(second?.id).toBe(first?.id)
     stateMachineCommandMark(o.reg, o.machineId, 0)
     await nextRunCommand(o.daemon, id)
@@ -865,7 +904,7 @@ describe('a wake cancels a park (POD-7756)', () => {
     const o = await makeOracle({ machineCommandMark: false, runSessionRuns: false })
     const id = await parkedSession(o)
     const [parkId] = await openParkCommands(o.store, id, o.machineId)
-    const answer = await o.reg.modules.issueSessionLifecycle.resurrectSession({ sessionId: id })
+    const answer = await o.reg.live.issueSessionLifecycle.resurrectSession({ sessionId: id })
     expect(answer).toMatchObject({ ok: true, requested: true })
     expect((await getMachineCommand(o.store, parkId!))?.state).toBe('cancelled')
     expect(await openParkCommands(o.store, id, o.machineId)).toEqual([])
@@ -897,7 +936,7 @@ describe('a restart is one session.run command (POD-7759)', () => {
   it('is asked for a live session and handed over with the former status live; its start is its own transition', async () => {
     const o = await makeOracle({ runSessionRuns: false })
     const id = await liveSession(o)
-    const answer = await o.reg.modules.issueSessionLifecycle.resurrectSession({
+    const answer = await o.reg.live.issueSessionLifecycle.resurrectSession({
       sessionId: id,
       replace: true,
     })
@@ -913,11 +952,41 @@ describe('a restart is one session.run command (POD-7759)', () => {
     expect(o.daemon.filter((frame) => frame.type === 'kill')).toEqual([])
   })
 
+  it.each([
+    'source',
+    'target',
+  ] as const)('starts a live handoff session on the %s instead of attaching', async (role) => {
+    const o = await makeOracle({ runSessionRuns: false })
+    const id = await liveSession(o)
+    const peer = asMachineId('handoff-peer')
+    const binding = {
+      transitionId: `adopt:mov_00000000-0000-4000-8000-000000000001:${role}-launch`,
+      machineAccess: 'allowed' as const,
+      transferId: 'mov_00000000-0000-4000-8000-000000000001',
+      role,
+      fromMachineId: role === 'source' ? o.machineId : peer,
+      toMachineId: role === 'target' ? o.machineId : peer,
+    }
+    await createRunCommand(o.store, {
+      id: runCommandId.forTransition(id, binding.transitionId),
+      sessionId: id,
+      machineId: o.machineId,
+      cwd: '/p',
+      wish: { origin: 'request', adoptedBinding: binding },
+    })
+    const body = (await nextRunCommand(o.daemon, id)).body as SessionRunCommandBody
+    expect(body.setup?.attachOnly).toBeUndefined()
+    expect(body.setup?.priorStatus).toBe('live')
+    expect(body.setup?.spawn.adoptedBinding).toEqual(binding)
+    expect(body.setup?.spawn.binding).toBeUndefined()
+    expect(await statusOf(o, id)).toBe('starting')
+  })
+
   it('in-turn puts the row back live; a failure after the stop parks it hibernated', async () => {
     const o = await makeOracle({ runSessionRuns: false })
     const id = await liveSession(o)
     const report = async (state: 'failed', reason: string, result: object) => {
-      await o.reg.modules.issueSessionLifecycle.resurrectSession({ sessionId: id, replace: true })
+      await o.reg.live.issueSessionLifecycle.resurrectSession({ sessionId: id, replace: true })
       const command = await nextRunCommand(o.daemon, id, {
         after: runCommandsSent(o.daemon, id).length,
       })
@@ -935,6 +1004,8 @@ describe('a restart is one session.run command (POD-7759)', () => {
     }
     await report('failed', 'in-turn', { step: 'stop', oldStopped: false })
     await waitFor(async () => (await statusOf(o, id)) === 'live', 'the row to be live again')
+    // The resident copy the next restart reads follows the row (POD-8068).
+    await waitFor(async () => (await listedStatus(o, id)) === 'live', 'the copy to be live again')
     await report('failed', 'the old process did not confirm its end', {
       step: 'stop',
       oldStopped: true,
@@ -946,43 +1017,111 @@ describe('a restart is one session.run command (POD-7759)', () => {
     const o = await makeOracle({ runSessionRuns: false })
     const id = await parkedSession(o)
     expect(
-      await o.reg.modules.issueSessionLifecycle.resurrectSession({ sessionId: id, replace: true }),
+      await o.reg.live.issueSessionLifecycle.resurrectSession({ sessionId: id, replace: true }),
     ).toMatchObject({ ok: false, reason: 'the session is hibernated' })
-    expect(await o.reg.modules.sessions.sessionRun.openRun(id)).toBeUndefined()
+    expect(await o.reg.live.sessions.sessionRun.openRun(id)).toBeUndefined()
   })
 
   it('16: a wish to park while a restart runs: the restart finishes, then the session is parked', async () => {
     const o = await makeOracle()
     const id = await liveSession(o)
-    await o.reg.modules.issueSessionLifecycle.resurrectSession({ sessionId: id, replace: true })
+    await o.reg.live.issueSessionLifecycle.resurrectSession({ sessionId: id, replace: true })
     await runStarted(o.reg, id)
     expect(o.daemon.filter((frame) => frame.type === 'spawn')).toHaveLength(1)
     await wish(o, id, 'hibernated', 'restart-park')
     await bind(o, id)
     await waitFor(async () => {
-      const state = await o.reg.modules.sessions.desiredStateOf(id)
+      const state = await o.reg.live.sessions.desiredStateOf(id)
       return (
         state?.status === 'hibernated' &&
         state.lifecycle.observedRevision === state.lifecycle.revision
       )
     }, 'the session to be parked after its restart')
-    const run = await o.reg.modules.sessions.sessionRun.newestRun(id)
+    const run = await o.reg.live.sessions.sessionRun.newestRun(id)
     expect(run?.state).toBe('succeeded')
     expect(o.daemon.filter((frame) => frame.type === 'spawn')).toHaveLength(1)
   })
 })
 
 describe('runFailureText', () => {
-  it('says why a run ended without a start, in a person’s words', () => {
-    expect(runFailureText({ state: 'failed', reason: 'access-ended' })).toBe(
-      'no longer allowed to use this machine',
-    )
-    expect(runFailureText({ state: 'failed', reason: 'no resume ref' })).toBe('no resume ref')
-    expect(runFailureText({ state: 'cancelled', reason: 'cancel-requested' })).toBe(
-      'the start was cancelled',
-    )
+  it.each([
+    ['session-archived', 'The session is archived. Restore it, then start it again.'],
+    ['no-resume-ref', 'The session has no saved conversation to resume. Start a new session.'],
+    [
+      'session-moved',
+      'The session moved to another machine. Start it again on its current machine.',
+    ],
+    ['unknown-session', 'The session no longer exists. Start a new session.'],
+    [
+      'not-allowed',
+      'You may no longer start this session with its login. Check your workspace access and choose an available login, then try again.',
+    ],
+    ['not-running', 'The session is no longer running, so it was not restarted. Start it again.'],
+    [
+      'session-ended',
+      'The session ended before its start reached the machine. Start a new session.',
+    ],
+    [
+      'invalid-selection',
+      'The selected model or effort is unavailable. Choose another selection and start the session again.',
+    ],
+    [
+      'work-folder-unavailable',
+      'The session’s work folder is unavailable. Check its repository and worktree, then try again.',
+    ],
+    ['invalid-body', 'The server built a command the machine cannot take. Report this as a bug.'],
+    ['body-too-large', 'The command was too large to send to the machine. Report this as a bug.'],
+    [
+      'prepare-failed',
+      'The server could not prepare the command for the machine. Try again, and report it if it happens again.',
+    ],
+    [
+      'access-ended',
+      'The person who asked may no longer use the machine, so it was not sent. Nothing was done.',
+    ],
+  ])('looks up the declared reason %s for a person', (reason, text) => {
+    expect(runFailureText({ state: 'failed', reason })).toBe(text)
+  })
+
+  it.each([
+    [
+      'expired',
+      'start-by-passed',
+      'Too late: the machine did not connect in time. Nothing was done. Try again once it is online.',
+    ],
+    ['cancelled', 'cancel-requested', 'Cancelled before it started. Nothing was done.'],
+    [
+      'unknown',
+      'daemon-history-replaced',
+      'The machine lost its command history (its database was replaced). It may or may not have done this; check, then try again.',
+    ],
+    [
+      'unknown',
+      'machine-deleted',
+      'The machine was removed from the workspace before it reported back.',
+    ],
+  ] as const)('uses the shared text for %s / %s', (state, reason, text) => {
+    expect(runFailureText({ state, reason })).toBe(text)
+  })
+
+  it('uses declared fallbacks when an end has no named reason, and keeps daemon failure detail', () => {
     expect(runFailureText({ state: 'unknown', reason: null })).toBe(
-      'the machine lost the start (unknown)',
+      'The machine lost the start. Check whether the session is running before trying again.',
+    )
+    expect(runFailureText({ state: 'expired', reason: null })).toBe(
+      runFailureText({ state: 'expired', reason: 'start-by-passed' }),
+    )
+    expect(runFailureText({ state: 'cancelled', reason: 'cancelled before the start step' })).toBe(
+      'The session start was cancelled. Start it again when you are ready.',
+    )
+    expect(runFailureText({ state: 'cancelled', reason: null })).toBe(
+      sessionRunStatus.reasons['start-cancelled'],
+    )
+    expect(runFailureText({ state: 'failed', reason: null })).toBe(
+      sessionRunStatus.reasons['start-failed'],
+    )
+    expect(runFailureText({ state: 'failed', reason: 'spawn claude ENOENT' })).toBe(
+      'spawn claude ENOENT',
     )
   })
 })

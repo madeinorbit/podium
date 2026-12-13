@@ -69,6 +69,79 @@ function client(over?: Partial<Record<'spawnAgent' | 'awaitAgent', unknown>>) {
 }
 
 describe('podium agent spawn', () => {
+  it('answers before the child starts: the start line says it waits for its offline machine (POD-8365)', async () => {
+    const c = {
+      ...client({
+        spawnAgent: {
+          ok: true,
+          sessionId: 'child1',
+          issueId: 'iss_a',
+          issueSeq: 228,
+          cwd: '/wt/a',
+          agentId: 'child1',
+          harness: 'codex',
+          model: 'gpt-5.7',
+          effort: 'high',
+          machine: 'm_build',
+          effectId: 'eff_start',
+        },
+      }),
+      effects: {
+        wait: {
+          query: vi.fn(async () => ({
+            record: {
+              id: 'eff_start',
+              kind: 'session.launch',
+              target: { kind: 'session', id: 'child1' },
+              cancelRequested: false,
+              createdAt: '2026-12-11T15:00:00.000Z',
+              updatedAt: '2026-12-11T15:00:00.000Z',
+              revision: 1,
+              effect: { status: 'pending' },
+            },
+            machineOnline: false,
+            machineName: 'buildbox',
+          })),
+        },
+        list: { query: vi.fn() },
+      },
+    }
+    const out = await runAgentCli(
+      ['spawn', '--issue', '228', '--prompt', 'do it', '--harness', 'codex'],
+      c,
+    )
+    expect(c.effects.wait.query).toHaveBeenCalledWith({ id: 'eff_start', waitMs: 0 })
+    expect(out).toContain(
+      'start:  Waiting for buildbox (offline) (follow: podium command show eff_start --wait)',
+    )
+  })
+
+  it('a start that cannot be read still prints how to follow it', async () => {
+    const c = {
+      ...client({
+        spawnAgent: {
+          ok: true,
+          sessionId: 'child1',
+          issueId: 'iss_a',
+          issueSeq: 228,
+          cwd: '/wt/a',
+          agentId: 'child1',
+          harness: 'codex',
+          model: null,
+          effort: null,
+          machine: null,
+          effectId: 'eff_start',
+        },
+      }),
+      effects: {
+        wait: { query: vi.fn(async () => Promise.reject(new Error('gone'))) },
+        list: { query: vi.fn() },
+      },
+    }
+    const out = await runAgentCli(['spawn', '--issue', '228', '--prompt', 'do it'], c)
+    expect(out).toContain('start:  follow: podium command show eff_start --wait')
+  })
+
   it('status reports the observed runtime and context level', async () => {
     const c = client()
     const out = await runAgentCli(['status', 'child1'], c)

@@ -1,5 +1,6 @@
 import { SessionIdField } from '@podium/model'
 import { z } from 'zod'
+import { PlanLimitBody } from '../plan-limits'
 
 // The issue aggregate, its vocabularies (IssueStage/IssueType) and
 // its read projections live in @podium/model (POD-300). What stays here is the
@@ -24,6 +25,8 @@ export const AgentRelayResultMessage = z.object({
   ok: z.boolean(),
   result: z.unknown().optional(),
   error: z.string().optional(),
+  planLimit: PlanLimitBody.optional(),
+  canUpgrade: z.boolean().optional(),
 })
 
 /** How long the loopback agent-relay hub holds a request open for procs that

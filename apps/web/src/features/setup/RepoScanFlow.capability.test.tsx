@@ -25,6 +25,12 @@ const browse = vi.fn(async (input?: { path?: string; machineId?: string }) => ({
   parentPath: '/home',
   entries: [],
 }))
+// Folder browsing is the `dir.browse` machine query (POD-8022): the one tRPC query
+// `machineQueries.ask`, answered here by `browse` with the machine and the request merged.
+const ask = async (input: { machineId: string; kind: string; request: { path?: string } }) => ({
+  ok: true as const,
+  answer: await browse({ ...input.request, machineId: input.machineId }),
+})
 const refreshRepos = vi.fn(async () => undefined)
 
 /** The coordinator: it runs the Podium server, and nothing else. */
@@ -59,11 +65,11 @@ const SLEEPING = {
 const store: { machines: unknown[]; trpc: unknown; uiState: unknown } = {
   machines: [],
   trpc: {
+    machineQueries: { ask: { query: ask } },
     repos: {
       add: { mutate: vi.fn(async () => []) },
       addMany: { mutate: vi.fn(async () => ({ repos: [], failed: [] })) },
       remove: { mutate: vi.fn(async () => []) },
-      browse: { query: browse },
       createRepo: { mutate: vi.fn() },
       createFolder: { mutate: vi.fn() },
       renameFolder: { mutate: vi.fn() },

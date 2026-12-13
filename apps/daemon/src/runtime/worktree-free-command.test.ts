@@ -11,7 +11,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { WorktreeFreeCommandBody } from '@podium/protocol/daemon'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import type { CommandRunContext } from '../machine-commands/kinds'
+import { type CommandRunContext, NO_COMMAND_LINK } from '../machine-commands/kinds'
 import { worktreeFreeCommand } from './worktree-free-command'
 
 const GIT_ENV = {
@@ -34,6 +34,7 @@ function context(opts: { aborted?: boolean } = {}): CommandRunContext {
     partition: 'worktree:x',
     signal: controller.signal,
     repeated: false,
+    ...NO_COMMAND_LINK,
   }
 }
 
@@ -81,13 +82,25 @@ const free = (
 describe('the worktree.free kind on the daemon', () => {
   it('removes a clean linked worktree and keeps its branch', async () => {
     const path = linked('clean')
-    const outcome = await free().run(body(path, 'issue/clean'), context())
+    let looks = 0
+    const kind = worktreeFreeCommand({
+      heldFolders: () => [],
+      runOpen: () => false,
+      checkoutsChanged: async () => {
+        expect(existsSync(path)).toBe(false)
+        looks++
+      },
+    })
+    const outcome = await kind.run(body(path, 'issue/clean'), context())
     expect(outcome).toEqual({
       state: 'succeeded',
       result: { outcome: 'freed', branch: 'issue/clean' },
     })
     expect(existsSync(path)).toBe(false)
     expect(git(repo, 'branch', '--list', 'issue/clean')).toContain('issue/clean')
+    expect(looks).toBe(1)
+    await kind.run(body(path, 'issue/clean'), context())
+    expect(looks).toBe(1)
   })
 
   it('takes the branch git lists when the issue records none', async () => {
@@ -199,6 +212,12 @@ describe('the worktree.free kind on the daemon', () => {
       },
     })
     expect(existsSync(path)).toBe(true)
+    // A saved branch may predate a manual detach. Even a forced free must prove the current
+    // HEAD is held elsewhere instead of treating that old branch as protection.
+    expect(await free().run({ ...body(path, 'main'), forced: true }, context())).toMatchObject({
+      state: 'succeeded',
+      result: { outcome: 'refused', reason: expect.stringContaining('strand that work') },
+    })
     git(path, 'checkout', '-q', '--detach', head)
     expect(await free().run(body(path), context())).toEqual({
       state: 'succeeded',

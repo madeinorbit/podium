@@ -11,11 +11,12 @@ import type { IssueReport } from '@podium/model'
 import { asSessionId, firstAdminMemberId } from '@podium/model'
 import { describe, expect, it } from 'vitest'
 import type { Capability } from './issue-authz'
-import { SessionRegistry } from './relay'
-import { appRouter } from './router'
+import { SessionRegistry } from './live/relay'
 import { SELF_HOSTED_WORKSPACE_ID } from './self-hosted-workspace'
 import { OPERATOR, permissiveFixturePrincipal } from './test-support/capabilities'
+import { followingCaller } from './test-support/following-caller'
 import { attachHostDaemon } from './test-support/host-daemon'
+import { requestPartsOf } from './test-support/request-parts'
 
 const ctx = (registry: SessionRegistry, rawCapability: Capability) => {
   const capability: Capability =
@@ -30,10 +31,10 @@ const ctx = (registry: SessionRegistry, rawCapability: Capability) => {
           actorUser: rawCapability.actorUser ?? firstAdminMemberId(),
           onBehalfOf: rawCapability.onBehalfOf ?? firstAdminMemberId(),
         }
-  return appRouter.createCaller({
-    registry,
+  return followingCaller({
+    ...requestPartsOf(registry),
     repos: {} as never,
-    
+
     capability,
     principal: permissiveFixturePrincipal(SELF_HOSTED_WORKSPACE_ID, capability, {
       parentSessionOf: () => undefined,
@@ -375,7 +376,7 @@ describe('proposed lane bypass paths are closed (B1-B4)', () => {
         'daemon',
       )
       await attachHostDaemon(reg)
-      const actor = await reg.modules.sessions.createSession({
+      const actor = await reg.live.sessions.createSession({
         agentKind: 'claude-code',
         cwd: '/r',
         issueId: proposal.id,
@@ -396,7 +397,7 @@ describe('proposed lane bypass paths are closed (B1-B4)', () => {
       // Inert: never auto-started, never board-facing.
       expect(sub.audience).toBe('agent')
       expect(
-        (await reg.modules.sessions.listSessions(undefined, 'rpc')).filter(
+        (await reg.live.sessions.listSessions(undefined, 'rpc')).filter(
           (session) => session.issueId === sub.id,
         ),
       ).toHaveLength(0)

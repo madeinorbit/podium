@@ -59,7 +59,7 @@ worktree there, and resumes the same conversation.
 
 ## 1. Session package format (canonical, v1)
 
-A gzipped tar, staged on the server under `<state-dir>/handoff/<sessionId>-<ts>.tgz`:
+A gzipped tar, staged on the server under `<state-dir>/handoff/<workspaceId>/<sessionId>-<ts>.tgz`:
 
 ```
 manifest.json          format: 1

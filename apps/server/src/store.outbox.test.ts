@@ -87,17 +87,17 @@ describe('SessionStore queued_messages', () => {
     await store.close()
   })
 
-  it('keeps a retract waiting on the row until the daemon answers it', async () => {
+  it('writes why a row waits on it, and clears it (POD-8062)', async () => {
     const store = await openTestStore(':memory:')
-    const sessionId = asSessionId('retract')
+    const sessionId = asSessionId('waiting')
     await store.sync.enqueueMessage({ id: 'row', sessionId, text: 'waiting', queuedAt: 1 })
-    expect((await store.sync.listQueuedMessages(sessionId))[0]?.retractRequestedAt).toBeNull()
-    await store.sync.requestQueuedRetract('row', 100)
-    // The first request's time is kept.
-    await store.sync.requestQueuedRetract('row', 200)
-    expect((await store.sync.listQueuedMessages(sessionId))[0]?.retractRequestedAt).toBe(100)
-    await store.sync.clearQueuedRetract('row')
-    expect((await store.sync.listQueuedMessages(sessionId))[0]?.retractRequestedAt).toBeNull()
+    expect((await store.sync.listQueuedMessages(sessionId))[0]?.deliveryWaitingReason).toBeNull()
+    await store.sync.markQueuedWaiting('row', 'partition-backlog-full')
+    expect((await store.sync.listQueuedMessages(sessionId))[0]?.deliveryWaitingReason).toBe(
+      'partition-backlog-full',
+    )
+    await store.sync.markQueuedWaiting('row', null)
+    expect((await store.sync.listQueuedMessages(sessionId))[0]?.deliveryWaitingReason).toBeNull()
     await store.close()
   })
 

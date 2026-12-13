@@ -15,7 +15,7 @@ import { SyncRepository } from '@podium/sync/adapters/sqlite/sync-repository'
 import { describe, expect, it } from 'vitest'
 import { SELF_HOSTED_WORKSPACE_ID } from '../self-hosted-workspace'
 import { probeStatements } from '../store/executor/statement-probe'
-import { legacyWorkspaceQueries } from '../store/executor/sync-drizzle'
+import { workspaceQueries } from '../store/executor/sync-drizzle'
 import { openMigratedTestDatabase } from '../test-support/migrated-database'
 import { stageASeam } from '../test-support/stage-a-seam'
 import { syncServerTables } from './sync-server-tables'
@@ -23,7 +23,7 @@ import { syncServerTables } from './sync-server-tables'
 async function plansOf(read: (sync: SyncRepository) => Promise<unknown>): Promise<string[]> {
   const db = openMigratedTestDatabase()
   try {
-    const queries = legacyWorkspaceQueries(stageASeam(db), SELF_HOSTED_WORKSPACE_ID)
+    const queries = workspaceQueries(stageASeam(db), SELF_HOSTED_WORKSPACE_ID)
     const sync = new SyncRepository(queries, syncServerTables, SELF_HOSTED_WORKSPACE_ID)
     const seen: string[] = []
     const detach = probeStatements({ db }, (observation) => seen.push(observation.sql))

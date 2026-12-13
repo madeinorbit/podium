@@ -725,9 +725,10 @@ export interface Rollup
   > {
   readonly loading: boolean
   /**
-   * The latest `lastActiveAt` among the seats of the row's visible subtree
-   * (own seats included), or null: the row view's `activityAt` is the max of
-   * this and its own-row stamp (`rows.ts:336-339`, `attach`).
+   * The latest activity time (record or reading, POD-8048) among the seats of
+   * the row's visible subtree (own seats included), or null: the row view's
+   * `activityAt` is the max of this and its own-row stamp (`rows.ts:336-339`,
+   * `attach`). An order stamp, never unread.
    */
   readonly seatActivity: number | null
 }
@@ -792,7 +793,11 @@ export interface RollupInputs {
   rollupNode(id: string): RollupParts | undefined
   /** A session's cached seat verdict (`LOADING` while its row is cold). */
   seat(id: string): Loaded<SeatVerdict>
-  /** A session's cached `lastActiveAt` (Mb1's `activityMs`). */
+  /**
+   * A session's cached ACTIVITY time (`SessionVisibility.activityTimeMs`, POD-8048): the newer of
+   * its record's `lastActiveAt` and its activity reading. An order stamp; unread reads the
+   * record's time (`recordActivityMs`).
+   */
   seatActivity(id: string): number | null
   spinOffIds(id: string): readonly string[]
 }

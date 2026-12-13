@@ -23,6 +23,7 @@ export default defineConfig(async (env) => {
     ...real,
     plugins,
     root: fileURLToPath(new URL('.', import.meta.url)),
+    optimizeDeps: { entries: [harness('sync-status.html')] },
     resolve: {
       ...(real.resolve as Record<string, unknown>),
       // Stubs first: object aliases are prefix-matched in declaration order.

@@ -8,7 +8,7 @@
 import type { AgentRuntimeState, SessionId } from '@podium/model'
 import type { ControlMessage, MachineReportKindName } from '@podium/protocol/daemon'
 import { describe, expect, it, vi } from 'vitest'
-import { SessionRegistry } from './relay'
+import { SessionRegistry } from './live/relay'
 import type { SessionStore } from './store'
 import type { RootStoreExecutor } from './store/executor/executor'
 import { attachHostDaemon } from './test-support/host-daemon'
@@ -163,11 +163,11 @@ async function fixture(size: number, contract = false): Promise<Fixture> {
   await quietBackgroundWork(reg)
   // Complete the normal startup cursor load explicitly; later frames still
   // exercise the live durable board projection and all of its statements.
-  await reg.modules.sessions.runtimeGateway.replayBoardProjection()
+  await reg.live.sessions.runtimeGateway.replayBoardProjection()
   const ids: SessionId[] = []
   for (let i = 0; i < size; i++) {
     const { sessionId } = await settledCommand(() =>
-      reg.modules.sessions.createSession({
+      reg.live.sessions.createSession({
         agentKind: 'codex',
         cwd: `/w${i}`,
       }),
@@ -204,7 +204,7 @@ async function fixture(size: number, contract = false): Promise<Fixture> {
  */
 async function settle(reg: SessionRegistry): Promise<void> {
   await reg.changeLedger.authority.settled()
-  await settledOperation(() => reg.modules.sessions.flushBroadcasts())
+  await settledOperation(() => reg.live.sessions.flushBroadcasts())
   await reg.changeLedger.authority.settled()
   // POD-7681: finish retained setting notifications, including their machine-routing read.
   await reg.sessionStore.database.effectsSettled()
@@ -247,17 +247,20 @@ const idle: AgentRuntimeState = {
  */
 const IDENTITY_STATEMENTS = 27
 
-/** The activity report of one session (POD-7679), measured on the polaris VM. */
-const ACTIVITY_STATEMENTS = 6
+/**
+ * The activity report of one session (POD-7679), measured on the polaris VM. POD-8050: the value
+ * is the saved reading `session.activity`, read and upserted in its own table; the session row
+ * is written only for the last-active time. Measured on vega2: 6 -> 5.
+ */
+const ACTIVITY_STATEMENTS = 5
 
 /**
- * The last-active report of one session (POD-7678), measured on vega3 over integrate 2bd7423b01
- * (the mail re-check is a local refresh there, POD-7843): the mechanism's
- * statements, the session row's write and, because the session record carries the time, its
- * capture and publication (the projection's reads of the record's other sources). At most one
- * per session per `SESSION_LAST_ACTIVE_MIN_GAP_MS`.
+ * The final activity value of a session that stopped (POD-8055), which arrives after its exit:
+ * the session is made resident again (`loads: 'any'`), the value is saved and the record's
+ * last-active time moves to its `activityAt`, with the record's capture and publication.
+ * Measured on vega.
  */
-const LAST_ACTIVE_STATEMENTS = 15
+const FINAL_ACTIVITY_STATEMENTS = 21
 
 const pin = (
   name: string,
@@ -300,13 +303,15 @@ describe('daemon frames: pinned statement counts at 5 and 200', () => {
             lastInputAt: at(30),
             lastHumanInputAt: at(30),
             lastOutputAt: at(31),
+            activityAt: null,
+            submittedAt: null,
+            personSubmittedAt: null,
+            observedAt: at(31),
           }),
         async (f) => {
-          expect(await f.store.sessions.getSession(f.ids[0]!)).toMatchObject({
-            active: true,
-            busy: true,
-            lastHumanInputAt: at(30),
-          })
+          expect(
+            (await f.store.savedReadings.sessionActivities([f.ids[0]!])).get(f.ids[0]!),
+          ).toMatchObject({ value: { active: true, busy: true, lastHumanInputAt: at(30) } })
         },
       ),
       // POD-7679: the mechanism's statements and the session row's write, constant in the
@@ -317,41 +322,41 @@ describe('daemon frames: pinned statement counts at 5 and 200', () => {
     expectGrantReads(counts, 0)
   })
 
-  it('sessionLastActive (a later runtime event) of one session among many', async () => {
+  it('sessionActivity, the final value of a session that stopped, moves its record (POD-8055)', async () => {
     const counts = await expectConstantStatements(
-      pin(
-        'sessionLastActive',
-        async (f) => await report(f, 'sessionLastActive', { sessionId: f.ids[0], at: LATER(40) }),
-        async (f) => {
-          expect((await f.store.sessions.getSession(f.ids[0]!))?.lastActiveAt).toBe(LATER(40))
-        },
-      ),
-      LAST_ACTIVE_STATEMENTS,
-    )
-    expect(counts.small.statements).toBeGreaterThan(0)
-    expectGrantReads(counts, 0)
-  })
-
-  it('sessionLastActive that is not newer writes no row', async () => {
-    await expectConstantStatements(
       {
         ...pin(
-          'stale sessionLastActive',
-          async (f) => await report(f, 'sessionLastActive', { sessionId: f.ids[0], at: LATER(1) }),
+          'final sessionActivity',
+          async (f) =>
+            await report(f, 'sessionActivity', {
+              sessionId: f.ids[0],
+              active: false,
+              busy: false,
+              lastInputAt: null,
+              lastHumanInputAt: null,
+              lastOutputAt: null,
+              activityAt: LATER(40),
+              submittedAt: null,
+              personSubmittedAt: null,
+              observedAt: LATER(40),
+            }),
           async (f) => {
-            expect((await f.store.sessions.getSession(f.ids[0]!))?.lastActiveAt).toBe(LATER(40))
+            expect(await f.store.sessions.getSession(f.ids[0]!)).toMatchObject({
+              status: 'exited',
+              lastActiveAt: LATER(40),
+            })
           },
         ),
         setup: async (size) => {
           const f = await fixture(size)
-          await report(f, 'sessionLastActive', { sessionId: f.ids[0], at: LATER(40) })
+          await route(f, { type: 'agentExit', sessionId: f.ids[0], code: 0, observerGeneration: 1 })
           return f
         },
       },
-      // The session's read and the mechanism's bookkeeping alone: the time is compared with the
-      // session in memory and nothing is written.
-      3,
+      FINAL_ACTIVITY_STATEMENTS,
     )
+    expect(counts.small.statements).toBeGreaterThan(0)
+    expectGrantReads(counts, 0)
   })
 
   it('sessionObserverIdentity (the observer learned its provider session) of one session among many', async () => {
@@ -401,7 +406,7 @@ describe('daemon frames: pinned statement counts at 5 and 200', () => {
             tail: `c${size - 1}`,
           }),
         async (f) => {
-          const session = f.reg.modules.sessions.sessions.get(f.ids[0]!)
+          const session = f.reg.live.sessions.sessions.get(f.ids[0]!)
           expect(session?.transcriptAvailable).toBe(true)
           expect(session?.terminal.transcriptItems().map((item) => item.id)).toEqual(
             f.ids.map((_, i) => `u${i}`),
@@ -446,7 +451,7 @@ describe('daemon frames: pinned statement counts at 5 and 200', () => {
               turnEpoch: 1,
               cursor: { segmentId: 'runtime-segment', components: { seq: 20 } },
             })
-            expect(f.reg.modules.sessions.sessions.get(f.ids[0]!)?.status).toBe('live')
+            expect(f.reg.live.sessions.sessions.get(f.ids[0]!)?.status).toBe('live')
           },
         ),
         setup: async (size) => await fixture(size, true),
@@ -462,7 +467,9 @@ describe('daemon frames: pinned statement counts at 5 and 200', () => {
       // reactions or session reads around them: 29 -> 9.
       // POD-7678: the server stamps no time on a runtime event, so the session row is not written:
       // 9 -> 8.
-      8,
+      // POD-8045: the session projection reads the draft times from the table, one statement
+      // per pass: 8 -> 9.
+      9,
     )
     expectGrantReads(counts, 0)
   })
@@ -491,16 +498,16 @@ describe('daemon frames: pinned statement counts at 5 and 200', () => {
         setup: async (size) => {
           const f = await fixture(size)
           await route(f, { type: 'agentExit', sessionId: f.ids[0], code: 0 })
-          f.reg.modules.sessions.residency.sweep()
+          f.reg.live.sessions.residency.sweep()
           const id = f.ids[0]
           if (!id) throw new Error('missing stopped session')
-          expect(f.reg.modules.sessions.sessions.has(id)).toBe(false)
+          expect(f.reg.live.sessions.sessions.has(id)).toBe(false)
           return f
         },
         check: (_result, f) => {
           const id = f.ids[0]
           if (!id) throw new Error('missing stopped session')
-          expect(f.reg.modules.sessions.sessions.has(id)).toBe(false)
+          expect(f.reg.live.sessions.sessions.has(id)).toBe(false)
         },
       },
       1,
@@ -541,16 +548,16 @@ describe('daemon frames: pinned statement counts at 5 and 200', () => {
             event,
           })
           await route(f, { type: 'agentExit', sessionId: f.ids[0], code: 0 })
-          f.reg.modules.sessions.residency.sweep()
+          f.reg.live.sessions.residency.sweep()
           const id = f.ids[0]
           if (!id) throw new Error('missing stopped session')
-          expect(f.reg.modules.sessions.sessions.has(id)).toBe(false)
+          expect(f.reg.live.sessions.sessions.has(id)).toBe(false)
           return f
         },
         check: (_result, f) => {
           const id = f.ids[0]
           if (!id) throw new Error('missing stopped session')
-          expect(f.reg.modules.sessions.sessions.has(id)).toBe(false)
+          expect(f.reg.live.sessions.sessions.has(id)).toBe(false)
         },
       },
       3,
@@ -569,7 +576,7 @@ describe('daemon frames: pinned statement counts at 5 and 200', () => {
             sessionId: f.ids[0],
             geometry: { cols: 90, rows: 30 },
           })
-          await f.reg.modules.sessions.repository.flushVolatileSessionCaptures()
+          await f.reg.live.sessions.repository.flushVolatileSessionCaptures()
         },
         async (f) => {
           expect(await f.store.sessions.getSession(f.ids[0]!)).toMatchObject({
@@ -601,7 +608,7 @@ describe('daemon frames that read an observation checkpoint: pinned at 5 and 200
     async (f) => {
       const id = f.ids[0]!
       expect(await f.store.sessions.getSession(id)).toMatchObject({ status: 'exited', exitCode: 0 })
-      expect(f.reg.modules.sessions.sessions.has(id)).toBe(false)
+      expect(f.reg.live.sessions.sessions.has(id)).toBe(false)
       expect(await f.store.observationCheckpoints.get(id)).toMatchObject({
         observationGeneration: 1,
       })
@@ -652,7 +659,7 @@ describe('daemon frames that read an observation checkpoint: pinned at 5 and 200
       release = resolve
     })
     const reaction = vi
-      .spyOn(f.reg.modules.interactions, 'onStateChanged')
+      .spyOn(f.reg.services.interactions, 'onStateChanged')
       .mockImplementation(async () => await gate)
     let completed = false
     // POD-7682: the state reactions run on the daemon's whole-value report.
@@ -667,7 +674,7 @@ describe('daemon frames that read an observation checkpoint: pinned at 5 and 200
     try {
       await vi.waitFor(() => expect(reaction).toHaveBeenCalledOnce())
       expect(completed).toBe(false)
-      expect(f.reg.modules.sessions.sessions.get(f.ids[0]!)?.agentState?.phase).toBe('working')
+      expect(f.reg.live.sessions.sessions.get(f.ids[0]!)?.agentState?.phase).toBe('working')
     } finally {
       release()
       await frame
@@ -693,12 +700,15 @@ describe('daemon frames that read an observation checkpoint: pinned at 5 and 200
     // POD-7843: the mail re-check after a session change is a local refresh now, outside the counted operation: 28 -> 26.
     // POD-7894 (97e45d75d8): lock release, interaction expiry and activity closure are durable
     // reactions now; recording their job replaces the inline follow-ups: 26 -> 22.
-    const counts = await expectConstantStatements(exit, 22)
+    // POD-8045: no session object holds a draft time; the session projection reads the draft
+    // times from the table, one statement per pass: 22 -> 23.
+    // POD-8055: the stop rule reads the session's saved activity in the exit's write: 23 -> 24.
+    const counts = await expectConstantStatements(exit, 24)
     expectGrantReads(counts, 0)
   })
 
   it('agentExit pin is armed', async () => {
-    await expectArmed(exit, 22, (f) => {
+    await expectArmed(exit, 24, (f) => {
       const original = f.reg.gateway.routeDaemonFrame.bind(f.reg.gateway)
       const planted = vi
         .spyOn(f.reg.gateway, 'routeDaemonFrame')
@@ -728,7 +738,7 @@ describe('daemon frames that read an observation checkpoint: pinned at 5 and 200
           expect(await f.store.observationCheckpoints.get(f.ids[0]!)).toMatchObject({
             providerSessionId: 'thread-2',
           })
-          expect(f.reg.modules.sessions.sessions.get(f.ids[0]!)?.resume).toEqual({
+          expect(f.reg.live.sessions.sessions.get(f.ids[0]!)?.resume).toEqual({
             kind: 'codex-thread',
             value: 'thread-2',
           })
@@ -757,7 +767,7 @@ describe('daemon frames that read an observation checkpoint: pinned at 5 and 200
             state: idle,
           }),
         async (f) => {
-          expect(f.reg.modules.sessions.sessions.get(f.ids[0]!)?.agentState).toMatchObject(idle)
+          expect(f.reg.live.sessions.sessions.get(f.ids[0]!)?.agentState).toMatchObject(idle)
         },
       ),
       // As for runtimeEvent: one more grouped queued_messages COUNT supplies
@@ -771,7 +781,9 @@ describe('daemon frames that read an observation checkpoint: pinned at 5 and 200
       // vega VM: the machine's report record, the batch's ownership read and the compare-and-set of
       // saved-through, among others, +4 per BATCH (not per report), constant in the number of sessions: 23 -> 27.
       // POD-7843: the mail re-check after a session change is a local refresh now, outside the counted operation: 27 -> 25.
-      25,
+      // POD-8045: the session projection reads the draft times from the table, one statement
+      // per pass, and this frame projects twice: 25 -> 27.
+      27,
     )
     // The accepted state is part of the existing row upsert, never a second write.
     for (const tally of [counts.small, counts.large])
@@ -809,7 +821,7 @@ describe('daemon frames that read an observation checkpoint: pinned at 5 and 200
               },
             }),
           async (f) => {
-            expect(f.reg.modules.sessions.sessions.get(f.ids[0]!)?.resume).toEqual({
+            expect(f.reg.live.sessions.sessions.get(f.ids[0]!)?.resume).toEqual({
               kind: 'codex-thread',
               value: 'native-thread',
             })

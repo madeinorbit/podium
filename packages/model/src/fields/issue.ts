@@ -170,6 +170,11 @@ export type IssueGraphRefs = z.infer<typeof IssueGraphRefs>
  *  and `machineId` is carved out of the brand flip (ADR 1 Am2 D16.2). */
 export const IssueWorkspace = z.object({
   worktreePath: z.string().nullable(),
+  /**
+   * The worktree at `worktreePath` is planned, not made yet (POD-8068): the start wrote the path
+   * and the machine makes the folder as the first step of the run. Absent once it is made.
+   */
+  worktreePending: z.literal(true).optional(),
   branch: z.string().nullable(),
   parentBranch: z.string(),
   machineId: MachineIdField.optional(),

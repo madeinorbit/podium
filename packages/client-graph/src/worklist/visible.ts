@@ -1,7 +1,8 @@
+import { type MissionTaskBucket, missionTaskBucket } from '@podium/client-core/values'
 import { LOADING } from '../loading'
-import { missionTaskBucket, type MissionTaskBucket } from '@podium/client-core/values'
 import type { IssueSessionFactReader } from '../shared/issue-session-facts'
-import { isFinished, isExcluded } from '../shared/predicates'
+import { isExcluded, isFinished } from '../shared/predicates'
+
 /**
  * The worklist's visible collection and its order, over the pool's graph.
  *
@@ -86,9 +87,15 @@ import { isFinished, isExcluded } from '../shared/predicates'
  * snapshot and the tests do.
  */
 
-import { compareStructural, createAtom, reaction, runInAction } from 'mobx'
-import { type SeatInteractions, type SeatSessionFacts, sessionErrorFact, sessionWorkingFact } from '@podium/model/browser'
 import { matchesWhere, SIDEBAR_STAGES, type Where } from '@podium/model'
+import {
+  type SeatInteractions,
+  type SeatSessionFacts,
+  sessionErrorFact,
+  sessionWorkingFact,
+} from '@podium/model/browser'
+import { SideMap, sideStateUpkeep } from '@podium/sync/side-state'
+import { compareStructural, createAtom, reaction, runInAction } from 'mobx'
 import { debugName } from '../debug-name'
 import { type RelationLinks, refs } from '../shared/links'
 import { compareRank, type RowRank } from '../shared/row-view'
@@ -122,7 +129,6 @@ import {
 } from './rollup'
 import { NO_SEATS, type SeatSummary } from './seat-verdicts'
 import { SortedLanes } from './sorted-lanes'
-import { SideMap, sideStateUpkeep } from '@podium/sync/side-state'
 
 /** `SIDEBAR_FINISHED_UNREAD_WINDOW_MS` (`visibility.ts:22`). */
 export const FINISHED_UNREAD_WINDOW_MS = 7 * 24 * 60 * 60 * 1000
@@ -217,8 +223,6 @@ export interface Standing {
   readonly finishedMs: number
   readonly updatedMs: number | null
   readonly replicaActivityMs?: number | null
-  /** Headless own presence supplements R2 without joining its roster. */
-  readonly headlessStaffed?: boolean
   readonly deleted: boolean
   readonly pinned: boolean
   /**
@@ -229,38 +233,80 @@ export interface Standing {
   readonly formalParent: string | null
 }
 
-export function standingOf(issue: SliceIssue, facts?: Pick<Standing,
-  'excluded' | 'finished' | 'awaitingMerge' | 'parentId' | 'finishedMs' | 'updatedMs' | 'formalParent' |
-  'replicaActivityMs' | 'headlessStaffed' | 'pinned'>, sessionFact?: IssueSessionFactReader,
-  pinnedOf?: (id: string) => boolean): Standing {
+export function standingOf(
+  issue: SliceIssue,
+  facts?: Pick<
+    Standing,
+    | 'excluded'
+    | 'finished'
+    | 'awaitingMerge'
+    | 'parentId'
+    | 'finishedMs'
+    | 'updatedMs'
+    | 'formalParent'
+    | 'replicaActivityMs'
+    | 'pinned'
+  >,
+  sessionFact?: IssueSessionFactReader,
+  pinnedOf?: (id: string) => boolean,
+): Standing {
   // These are plain rule answers. A scalar caller reads only its question;
   // the WorklistIssue/IssueModel @lazy getter owns caching and observation.
   // Eagerly filling this object would observe every supplied shared fact,
   // allocating unrelated field computeds during startup filing.
   return {
-    get excluded() { return facts ? facts.excluded : isExcluded(issue) },
-    get finished() { return facts ? facts.finished : isFinished(issue) },
-    get activeHuman() {
-      return issue.audience === 'human' &&
-        (issue.stage === 'planning' || issue.stage === 'in_progress' || issue.stage === 'review')
+    get excluded() {
+      return facts ? facts.excluded : isExcluded(issue)
     },
-    get awaitingMerge() { return facts ? facts.awaitingMerge : !this.excluded && awaitingMergeOf(issue) },
+    get finished() {
+      return facts ? facts.finished : isFinished(issue)
+    },
+    get activeHuman() {
+      return (
+        issue.audience === 'human' &&
+        (issue.stage === 'planning' || issue.stage === 'in_progress' || issue.stage === 'review')
+      )
+    },
+    get awaitingMerge() {
+      return facts ? facts.awaitingMerge : !this.excluded && awaitingMergeOf(issue)
+    },
     // The sessionless keep, before the clock (rows.ts:86-96). An awaiting
     // merge is kept by flatOf before it reaches this question.
     get sessionless() {
-      return this.activeHuman ? 'keep' : !this.finished ? 'drop'
-        : isClosedTopLevel(issue) ? 'fold'
-        : !issue.parentId || issue.audience === 'agent' ? 'drop' : 'decay'
+      return this.activeHuman
+        ? 'keep'
+        : !this.finished
+          ? 'drop'
+          : isClosedTopLevel(issue)
+            ? 'fold'
+            : !issue.parentId || issue.audience === 'agent'
+              ? 'drop'
+              : 'decay'
     },
-    get rescuable() { return issue.audience === 'human' && !this.finished },
-    get parentId() { return facts ? facts.parentId : issue.parentId || null },
-    get finishedMs() { return facts ? facts.finishedMs : parseMs(issue.closedAt ?? issue.updatedAt) ?? 0 },
-    get updatedMs() { return facts ? facts.updatedMs : parseMs(issue.updatedAt) },
-    get replicaActivityMs() { return facts ? facts.replicaActivityMs : parseMs(sessionFact?.(issue.id, 'replicaActivityAt')) },
-    get headlessStaffed() { return facts ? facts.headlessStaffed : sessionFact?.(issue.id, 'headlessStaffed') === true },
-    get deleted() { return issue.deletedAt != null },
-    get pinned() { return facts ? facts.pinned : pinnedOf?.(issue.id) === true },
-    get formalParent() { return facts ? facts.formalParent : refs.issue.parent(issue) },
+    get rescuable() {
+      return issue.audience === 'human' && !this.finished
+    },
+    get parentId() {
+      return facts ? facts.parentId : issue.parentId || null
+    },
+    get finishedMs() {
+      return facts ? facts.finishedMs : (parseMs(issue.closedAt ?? issue.updatedAt) ?? 0)
+    },
+    get updatedMs() {
+      return facts ? facts.updatedMs : parseMs(issue.updatedAt)
+    },
+    get replicaActivityMs() {
+      return facts ? facts.replicaActivityMs : parseMs(sessionFact?.(issue.id, 'replicaActivityAt'))
+    },
+    get deleted() {
+      return issue.deletedAt != null
+    },
+    get pinned() {
+      return facts ? facts.pinned : pinnedOf?.(issue.id) === true
+    },
+    get formalParent() {
+      return facts ? facts.formalParent : refs.issue.parent(issue)
+    },
   }
 }
 
@@ -409,7 +455,11 @@ export function parkedOnFinishedIssue(
   return issueFinished === true && (status === 'hibernated' || status === 'exited')
 }
 
-/** A session's `lastActiveAt`, epoch ms: the unread rollup's and the row's activity stamp. */
+/**
+ * A row's `lastActiveAt`, epoch ms. The record's time: what the unread roll-up and retention
+ * compare. A stored row carries no reading, so it is also a row's activity time where only rows
+ * are held (the rebuild); the live pool reads the order stamp from the session model.
+ */
 export function activityMsOf(session: SliceSession | undefined): number | null {
   return parseMs(session?.lastActiveAt)
 }
@@ -419,7 +469,17 @@ export function activityMsOf(session: SliceSession | undefined): number | null {
 /** One session's cached parts. */
 export interface SessionVisibility {
   readonly retention: Retention | null
-  readonly activityMs: number | null
+  /**
+   * The RECORD's time (`lastActiveAt`), epoch ms: the unread roll-up compares it with the read
+   * cursor, the same on every client app and offline (POD-8048). Never an order.
+   */
+  readonly recordActivityMs: number | null
+  /**
+   * The ACTIVITY time, epoch ms: the newer of the record's time and the activity reading. The
+   * roll-up's latest seat (`seatActivity`), so the row's order and its recency anchor. Never
+   * unread.
+   */
+  readonly activityTimeMs: number | null
   /** The seat's roll-up verdict, from the RESIDENT row; `LOADING` while it is on its way. */
   readonly verdict: Loaded<SeatVerdict>
 }
@@ -447,7 +507,10 @@ export function withLiveBusy<T extends SliceSession>(
 
 /** A seat's verdict from the resident row. */
 export function verdictPartOf(
-  input: Pick<VisibleInputs, 'loadedSession' | 'openInteractions' | 'issueRow' | 'sessionReconnecting' | 'sessionBusy'>,
+  input: Pick<
+    VisibleInputs,
+    'loadedSession' | 'openInteractions' | 'issueRow' | 'sessionReconnecting' | 'sessionBusy'
+  >,
   id: string,
 ): Loaded<SeatVerdict> {
   const stored = input.loadedSession(id)
@@ -464,20 +527,30 @@ export function verdictPartOf(
 
 /** A session's parts computed directly (the rebuild). */
 export function directSessionVisibility(
-  input: Pick<VisibleInputs, 'sessionRow' | 'loadedSession' | 'openInteractions' | 'issueRow' | 'sessionReconnecting' | 'sessionBusy'>,
+  input: Pick<
+    VisibleInputs,
+    | 'sessionRow'
+    | 'loadedSession'
+    | 'openInteractions'
+    | 'issueRow'
+    | 'sessionReconnecting'
+    | 'sessionBusy'
+  >,
   id: string,
 ): SessionVisibility {
   const row = input.sessionRow(id)
   return {
     retention: retentionOf(row),
-    activityMs: activityMsOf(row),
+    // A row holds no reading: its activity time is its record's time.
+    recordActivityMs: activityMsOf(row),
+    activityTimeMs: activityMsOf(row),
     verdict: verdictPartOf(input, id),
   }
 }
 
 /** The members group (see the header). */
 export interface Members {
-  /** R2: the explicit members (`issue.sessions`: headless out, twins collapsed), id order. */
+  /** R2: the explicit members (`issue.sessions`: twins collapsed), id order. */
   readonly seatIds: readonly string[]
   /** R3 alone: the lane's sessions with no `issueId`, id order. */
   readonly laneMemberIds: readonly string[]
@@ -528,26 +601,37 @@ export interface IssueVisibility extends RollupParts, Members {
 /** The roll-up parts' inputs over the visibility inputs: held issues for rows, sessions for seats. */
 export function rollupInputsOf(input: VisibleInputs): RollupInputs {
   return {
-    missionBucket: input.missionBucket ?? ((id) => {
-      const issue = input.loadedIssue(id)
-      if (issue === LOADING) throw LOADING
-      if (!issue) return null
-      const ids = [...input.links.issue.missionSessions.ids(id)]
-      let working = false
-      for (const sessionId of ids) {
-        const session = input.loadedSession(sessionId)
-        if (session === LOADING) throw LOADING
-        working ||= Boolean(
-          session &&
-            !session.archived &&
-            sessionWorkingFact(withLiveBusy(input, sessionId, session) as SeatSessionFacts, input.sessionReconnecting?.(sessionId) === true),
+    missionBucket:
+      input.missionBucket ??
+      ((id) => {
+        const issue = input.loadedIssue(id)
+        if (issue === LOADING) throw LOADING
+        if (!issue) return null
+        const ids = [...input.links.issue.sessions.ids(id)]
+        let working = false
+        for (const sessionId of ids) {
+          const session = input.loadedSession(sessionId)
+          if (session === LOADING) throw LOADING
+          working ||= Boolean(
+            session &&
+              !session.archived &&
+              sessionWorkingFact(
+                withLiveBusy(input, sessionId, session) as SeatSessionFacts,
+                input.sessionReconnecting?.(sessionId) === true,
+              ),
+          )
+        }
+        return missionTaskBucket(
+          issue,
+          input.links.issue.bornSessions.size(id) > 0 || ids.length > 0,
+          working,
         )
-      }
-      return missionTaskBucket(issue, input.links.issue.bornSessions.size(id) > 0 || ids.length > 0, working)
-    }),
+      }),
     reached: input.reached,
     loadedIssue: (id) => input.loadedIssue(id),
-    tipActivityAt: input.issueSessionFact ? (id) => input.issueSessionFact!(id, 'tipActivityAt') : undefined,
+    tipActivityAt: input.issueSessionFact
+      ? (id) => input.issueSessionFact!(id, 'tipActivityAt')
+      : undefined,
     spinOffCount: (id) => input.links.issue.spinOffs.size(id),
     nested: (id) => input.nested(id),
     formalChildren: function* (id) {
@@ -558,7 +642,7 @@ export function rollupInputsOf(input: VisibleInputs): RollupInputs {
     },
     rollupNode: (id) => input.issue(id),
     seat: (id) => input.session(id).verdict,
-    seatActivity: (id) => input.session(id).activityMs,
+    seatActivity: (id) => input.session(id).activityTimeMs,
     spinOffIds: (id) => input.issue(id)?.spinOffIds ?? [],
   }
 }
@@ -629,13 +713,16 @@ export function openOwnPartOf(
 ): boolean {
   for (const sessionId of seatIds) {
     const retention = input.session(sessionId).retention
-    if (retention !== null && retention.issueId === id && !retention.archived && !retention.exited) {
+    if (
+      retention !== null &&
+      retention.issueId === id &&
+      !retention.archived &&
+      !retention.exited
+    ) {
       return true
     }
   }
-  // Headless seats are absent from R2 and never collapse with resume twins.
-  // Reuse the own-row facts already read by members; no second read or load.
-  return standing?.headlessStaffed === true
+  return false
 }
 
 /** The retained seats not exited, in member order (`sessionVisibleInLiveRoster`). */
@@ -653,7 +740,7 @@ export function rosterIdsPartOf(
  * R2's exited seats, not archived, that may still want the human (POD-2171):
  * the ones that crashed (`crashed`, the live summary's list) and the ones
  * holding an open pending interaction. Both are R2 seats (`seatIds`, the
- * declared `session.issue` membership: headless out, twins collapsed), never a
+ * declared `session.issue` membership: twins collapsed), never a
  * raw `issueId`, and never chosen by the display window. Only candidates: the delegate role verdict
  * (`coordinatedSeat`, through `exceptionSeatsOf`) decides whether one asks, by
  * the same rule as every other seat. The two sources keep the scan small: a
@@ -723,7 +810,7 @@ export function laneRetainedSeatIdsPartOf(
   laneMemberIds: readonly string[],
 ): readonly string[] {
   const seatList = input.seatList(id)
-  const laneOnly = laneMemberIds.filter(sessionId => !sortedHas(seatList, sessionId))
+  const laneOnly = laneMemberIds.filter((sessionId) => !sortedHas(seatList, sessionId))
   return retainedSeatIdsPartOf(input, id, standing, laneOnly)
 }
 
@@ -764,7 +851,7 @@ export function memberVerdictsOf(
     retainedSeatIds = standing === undefined ? [] : mergeIds(summary.retained, laneRetained)
     rosterIds =
       standing === undefined ? [] : mergeIds(summary.roster, rosterIdsPartOf(input, laneRetained))
-    openOwn = summary.present > 0 || standing?.headlessStaffed === true
+    openOwn = summary.present > 0
     exceptionSeatIds = exceptionSeatIdsPartOf(input, seats.seatIds, summary.crashed)
   }
   return {
@@ -811,7 +898,7 @@ export function unreadPartOf(
   for (const sessionId of seatIds) {
     const session = input.session(sessionId)
     if (session.retention === null || session.retention.shell) continue
-    const at = session.activityMs
+    const at = session.recordActivityMs
     if (at !== null && at > readMs) return true
   }
   return false
@@ -880,7 +967,7 @@ function rememberRescueCycle(input: VisibleInputs, walk: RescueWalk, id: string)
 function currentRescueCycle(input: VisibleInputs, walk: RescueWalk, self: object): boolean {
   const cycle = walk.cycles.get(self)
   if (cycle === undefined) return false
-  const parts = cycle.ids.map(id => input.issue(id))
+  const parts = cycle.ids.map((id) => input.issue(id))
   if (parts.every((part, index) => part?.parentRef === cycle.ids[(index + 1) % cycle.ids.length])) {
     for (const part of parts) if (part !== undefined) walk.cycles.set(part, cycle)
     return true
@@ -1015,7 +1102,6 @@ function flatOf(
   standing: Standing,
   self: Pick<IssueVisibility, 'retained' | 'seatIds'>,
 ): boolean {
-  if (self.retained) return true
   // A finished row awaiting merge is kept without limit (`rows.ts:95-104`,
   // `visibility.ts:31-32`): unlanded commits stay unlanded, so no window is
   // read. Before the sessionless switch, as the legacy gate is before its own.
@@ -1025,8 +1111,9 @@ function flatOf(
     case 'fold':
       return true
     case 'drop':
-      return false
+      return self.retained
     case 'decay': {
+      if (self.retained) return true
       // `issueVisibleInSidebar` (`visibility.ts:25-41`) for a finished child.
       const { readMs, hasRead } = readCursorOf(input.issueRead(id))
       if (!hasRead || unreadPartOf(input, id, standing, self.seatIds)) {
@@ -1146,7 +1233,7 @@ export function nestedPartOf(
   self: Pick<IssueVisibility, 'present' | 'nestBelow'>,
 ): readonly string[] {
   if (!self.present) return NONE
-  const nested = self.nestBelow.filter(childId => input.issue(childId)?.nestParent === id)
+  const nested = self.nestBelow.filter((childId) => input.issue(childId)?.nestParent === id)
   return nested.length === 0 ? NONE : nested
 }
 
@@ -1244,7 +1331,9 @@ export function directVisibility(
       return presence().present
     },
     get nestCandidate() {
-      return once('nestCandidate', () => nestCandidatePartOf(input, id, parts.present ? parts.standing : undefined, parts.present))
+      return once('nestCandidate', () =>
+        nestCandidatePartOf(input, id, parts.present ? parts.standing : undefined, parts.present),
+      )
     },
     get nestParent() {
       return nesting().nestParent
@@ -1345,10 +1434,13 @@ export interface HeldIssue extends Omit<IssueVisibility, 'unread'> {
 
 /** Not excluded (`isExcluded`): an absent flag reads as unset, as the rule reads it. */
 const NOT_EXCLUDED = { archived: { not: true }, deletedAt: { empty: true } } as const
-/** Not `proposed` and not `shipping` (system custody): stages the rule excludes. */
-const SHOWN_STAGE = { not: { in: ['proposed', 'shipping'] } } as const
+/** Not `proposed`: the stage the rule excludes. */
+const SHOWN_STAGE = { not: { in: ['proposed'] } } as const
 /** Finished (`isFinished`): done, or closed with a reason. */
-const FINISHED = [{ stage: 'done' }, { stage: SHOWN_STAGE, closedReason: { not: { empty: true } } }] as const
+const FINISHED = [
+  { stage: 'done' },
+  { stage: SHOWN_STAGE, closedReason: { not: { empty: true } } },
+] as const
 
 /**
  * THE SIDEBAR'S FILING CANDIDATES (POD-7148), DECLARED AS DATA: the issues
@@ -1380,32 +1472,48 @@ const FINISHED = [{ stage: 'done' }, { stage: SHOWN_STAGE, closedReason: { not: 
  * pool holds (the transaction log writes the rebased row into the table), so
  * a local create or edit is judged like any other row.
  *
- * A superset, never a subset, of what shows: the rule still decides. One case
- * is left to the seat: a finished agent issue kept only by an issueless
- * session in its checkout (R3, `laneMemberIds`) files once a seat or its row
- * makes it a candidate; the residency rule this replaces counted none
- * (POD-4745).
+ * A remaining checkout is also a candidate: an issueless session can keep
+ * its issue through R3 (`laneMemberIds`), including when a finished branch
+ * has no unmerged work or no branch name remains. Its filing reaction must
+ * observe that prefix membership before the first session arrives.
  */
 export const SIDEBAR_CANDIDATES = {
   issue: [
     // The sidebar collection's rule, the stages the worklist excludes aside.
     {
       ...NOT_EXCLUDED,
-      stage: { in: SIDEBAR_STAGES.filter((stage) => stage !== 'shipping') },
+      stage: { in: SIDEBAR_STAGES },
       closedReason: { empty: true },
     },
     ...FINISHED.map((finished) => ({ ...NOT_EXCLUDED, ...finished, audience: 'human' }) as const),
-    ...FINISHED.map((finished) => ({ ...NOT_EXCLUDED, ...finished, branch: { not: { empty: true } } }) as const),
+    ...FINISHED.map(
+      (finished) => ({ ...NOT_EXCLUDED, ...finished, branch: { not: { empty: true } } }) as const,
+    ),
+    { ...NOT_EXCLUDED, stage: SHOWN_STAGE, worktreePath: { not: { empty: true } } },
   ],
-  keeper: { archived: { not: true }, agentKind: { not: 'shell' }, issueId: { not: { empty: true } } },
+  keeper: {
+    archived: { not: true },
+    agentKind: { not: 'shell' },
+    issueId: { not: { empty: true } },
+  },
 } as const satisfies { readonly issue: Where; readonly keeper: Where }
 
 /** Neither rule tests a time or an argument. */
 const NO_CLOCK = { now: 0, args: {} } as const
 
-/** Whether an issue's own row makes it a filing candidate (`SIDEBAR_CANDIDATES.issue`). */
+/** A finished branch needs unmerged work, or a remaining checkout whose R3 seats may keep it. */
 export function isSidebarCandidate(row: SliceIssue): boolean {
-  return matchesWhere(SIDEBAR_CANDIDATES.issue, row as unknown as Readonly<Record<string, unknown>>, NO_CLOCK)
+  return (
+    matchesWhere(
+      SIDEBAR_CANDIDATES.issue,
+      row as unknown as Readonly<Record<string, unknown>>,
+      NO_CLOCK,
+    ) &&
+    (row.audience === 'human' ||
+      !isFinished(row) ||
+      awaitingMergeOf(row) ||
+      (typeof row.worktreePath === 'string' && row.worktreePath.length > 0))
+  )
 }
 
 /**
@@ -1415,10 +1523,17 @@ export function isSidebarCandidate(row: SliceIssue): boolean {
  * an answer judged earlier is a superset of the rule's later one, never a subset; an idle
  * finished turn, which the rule times from its issue, is kept without the issue.
  */
-export function sidebarKeeperOf(session: SliceSession | undefined, now?: number): string | undefined {
+export function sidebarKeeperOf(
+  session: SliceSession | undefined,
+  now?: number,
+): string | undefined {
   if (
     session === undefined ||
-    !matchesWhere(SIDEBAR_CANDIDATES.keeper, session as unknown as Readonly<Record<string, unknown>>, NO_CLOCK)
+    !matchesWhere(
+      SIDEBAR_CANDIDATES.keeper,
+      session as unknown as Readonly<Record<string, unknown>>,
+      NO_CLOCK,
+    )
   )
     return undefined
   if (now !== undefined) {
@@ -1440,11 +1555,15 @@ export interface VisibleHost {
 /** The order's one key. */
 const VISIBLE = 'visible'
 
+type VisibleFiling = Filing & { readonly parent: string | null }
+
 /** What a row files: its placement and rank while visible, else nothing. */
-function filingOf(issue: HeldIssue): Filing | undefined {
+function filingOf(issue: HeldIssue): VisibleFiling | undefined {
   if (!issue.placed) return undefined
-  const { placement, rank } = issue
-  return placement === undefined || rank === undefined ? undefined : { placement, rank, root: issue.nestParent === null }
+  const { placement, rank, nestParent: parent } = issue
+  return placement === undefined || rank === undefined
+    ? undefined
+    : { placement, rank, root: parent === null, parent }
 }
 
 /**
@@ -1465,7 +1584,15 @@ function filingOf(issue: HeldIssue): Filing | undefined {
  */
 export class VisibleCollection {
   /** The visible ids in rank order, one row moved per filing. */
-  private readonly visible = new SortedLanes<string, RowRank>(compareRank, 'pool.visible', () => this.need())
+  private readonly visible = new SortedLanes<string, RowRank>(compareRank, 'pool.visible', () =>
+    this.need(),
+  )
+  /** The inverse of the same nesting verdict, in the rule's UTF-16 id order. */
+  private readonly nested = new SortedLanes<string, string>(
+    (a, b) => (a < b ? -1 : a > b ? 1 : 0),
+    'pool.worklist.children',
+    () => this.need(),
+  )
   /**
    * Every issue in memory that may file a row, with its filing reaction's
    * stop while the list is live, else null (maintenance only, never read by a
@@ -1491,13 +1618,21 @@ export class VisibleCollection {
     },
   )
 
-  constructor(private readonly host: VisibleHost) {
-
-  }
+  constructor(private readonly host: VisibleHost) {}
 
   /** TRACKED: report a read of the filed lanes (every lane read calls this). */
   need(): void {
     this.demand.reportObserved()
+  }
+
+  /** Borrow the filed children, without walking hidden historical branches. */
+  children(id: string): readonly string[] {
+    return this.nested.lane(id)
+  }
+
+  /** Borrow every filed row, including nested rows, in the maintained order. */
+  ids(): readonly string[] {
+    return this.visible.lane(VISIBLE)
   }
 
   /**
@@ -1508,6 +1643,40 @@ export class VisibleCollection {
   retain(): () => void {
     this.holds += 1
     runInAction(() => this.activate())
+    return this.releaseHold()
+  }
+
+  /** Warm startup files candidates between input turns before publishing the full list. */
+  async retainInBatches(yieldToHost: () => Promise<void>): Promise<() => void> {
+    this.holds += 1
+    const release = this.releaseHold()
+    try {
+      if (this.live) return release
+      this.live = true
+      const ids = this.stops.keys()
+      while (this.live) {
+        const batch: string[] = []
+        let ended = false
+        for (let at = 0; at < 32; at++) {
+          const next = ids.next()
+          if (next.done) {
+            ended = true
+            break
+          }
+          batch.push(next.value)
+        }
+        runInAction(() => this.startPending(() => batch))
+        if (ended) break
+        await yieldToHost()
+      }
+      return release
+    } catch (error) {
+      release()
+      throw error
+    }
+  }
+
+  private releaseHold(): () => void {
     let released = false
     return () => {
       if (released) return
@@ -1549,15 +1718,20 @@ export class VisibleCollection {
     this.stops.clear()
     this.live = false
     this.visible.clear()
+    this.nested.clear()
   }
 
   /** Start every candidate's reaction (they first run when the current batch ends). */
   private activate(): void {
     if (this.live) return
     this.live = true
+    this.startPending(() => this.stops.keys())
+  }
+
+  private startPending(ids: () => Iterable<string>): void {
     // untracked-read: worklist-activate
     sideStateUpkeep(() => {
-      for (const id of this.stops.keys()) this.stops.set(id, this.start(id))
+      for (const id of ids()) if (this.stops.get(id) === null) this.stops.set(id, this.start(id))
     })
   }
 
@@ -1590,8 +1764,9 @@ export class VisibleCollection {
   }
 
   /** Move row `id` to where `filing` puts it (inside an action). */
-  private file(id: string, filing: Filing | undefined): void {
+  private file(id: string, filing: VisibleFiling | undefined): void {
     this.visible.file(id, filing === undefined ? undefined : VISIBLE, filing?.rank)
+    this.nested.file(id, filing?.parent ?? undefined, id)
     this.host.fileGroups(id, filing)
   }
 }

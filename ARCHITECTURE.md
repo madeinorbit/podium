@@ -176,8 +176,8 @@ server's own `src/hub/import-boundary.test.ts`, both reading the `src/roles.ts` 
 | Issue wire publishing, hub-issue mirror + write forwarding, daemon relay gate, in-process issue command surface (router-equal authz) | `apps/server` `src/modules/issues/` |
 | Personal memory: conversation registry, transcript lake/mirror, transcript index, subagent evidence repair, and scoped omni-search | `apps/server` `src/modules/memory/` (wire-only conversation procedures remain in `src/modules/conversations/`) |
 | Host health, auto-hibernate, memory breakdown | `apps/server` `src/modules/hosts/` |
-| Attention notifications (ntfy/telegram/in-app) | `apps/server` `src/modules/notify/` |
-| Settings, model catalog, telegram setup | `apps/server` `src/modules/settings/` |
+| Attention notifications (ntfy/in-app) | `apps/server` `src/modules/notify/` |
+| Settings, model catalog | `apps/server` `src/modules/settings/` |
 | Headless (PTY-less) harness sessions | `apps/server` `src/modules/sessions/headless.ts` |
 | Hub-only modules (inbound daemon pairing, join command) + the core/hub/cloud role manifest | `apps/server` `src/hub/`, `src/roles.ts` |
 | Cloud/private extension seam (`PodiumPlugin`: Hono route registration + module/bus access) | `apps/server` `src/plugins.ts` (composed via `startServer({ plugins })`) |
@@ -206,9 +206,7 @@ but the production authentication edge still resolves human tRPC/MCP calls throu
 single shared-password first-admin `OPERATOR`. Mail and workflow composition retain named
 single-user ceiling/machine-access defaults. Share/unshare commands and their rescope
 emitter do not exist yet; automation persistence is not owner-scoped; and
-system jobs do not yet construct system principals for their writes. Telegram binding is
-the exception: inbound chats resolve through the claim-code binding or are refused, while
-the bot token remains server-only.
+system jobs do not yet construct system principals for their writes.
 
 The browser's flag-off engine classifies definitive outbox refusals and persists them in
 the replica's third, non-drainable `outbox-dead-letter` collection. Its rendered recovery

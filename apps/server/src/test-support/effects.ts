@@ -1,5 +1,5 @@
 /** Drain an effect trigger's wake-ups, refresh reads and executor work in tests. */
-import type { EffectsRunner } from '../modules/effects/runner'
+import type { EffectsRunner } from '../live/effects-runner'
 import { localRefreshOf } from '../modules/local-refresh'
 import type { SessionStore } from '../store'
 

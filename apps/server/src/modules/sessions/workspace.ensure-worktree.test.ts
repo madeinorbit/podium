@@ -1,72 +1,9 @@
-import { asMachineId, asRepoId, asUserId, type MachineId } from '@podium/model'
-
-const OWNER = asUserId('mem_workspace_test_owner')
-
+import { asMachineId, asRepoId, type MachineId } from '@podium/model'
 import { describe, expect, it, vi } from 'vitest'
+import { findRepoOnMachine } from '../repos/identity'
 import type { SessionIssueWorkflowPort } from './issue-workflow-port'
 import type { Session } from './session'
 import { SessionWorkspace, type SessionWorkspacePorts } from './workspace'
-
-describe('prepareTarget reconnect inventory', () => {
-  it('waits for an explicit agent target before resolving its harness or preparing a repo', async () => {
-    const order: string[] = []
-    let reportInventory!: () => void
-    const waitForInventory = vi.fn(async () => {
-      order.push('wait')
-      await new Promise<void>((resolve) => {
-        reportInventory = resolve
-      })
-      order.push('reported')
-    })
-    const resolveMachineForAgent = vi.fn(() => {
-      order.push('resolve')
-      return asMachineId('machine-b')
-    })
-    const listRepos = vi.fn(() => {
-      order.push('repos')
-      return []
-    })
-    const workspace = new SessionWorkspace({
-      machines: { waitForInventory, resolveMachineForAgent },
-      store: { repos: { listRepos } },
-    } as unknown as SessionWorkspacePorts)
-
-    const preparing = workspace.prepareTarget({
-      agentKind: 'claude-code',
-      cwd: '/repo',
-      machineId: asMachineId('machine-b'),
-      owner: OWNER,
-    })
-
-    expect(waitForInventory).toHaveBeenCalledWith('machine-b')
-    expect(resolveMachineForAgent).not.toHaveBeenCalled()
-    expect(listRepos).not.toHaveBeenCalled()
-
-    reportInventory()
-    await expect(preparing).resolves.toEqual({ cwd: '/repo', machineId: 'machine-b' })
-    expect(order).toEqual(['wait', 'reported', 'resolve', 'repos'])
-  })
-
-  it('does not wait for inventory when the explicit target runs a shell', async () => {
-    const waitForInventory = vi.fn(() => new Promise<void>(() => {}))
-    const resolveMachineForAgent = vi.fn(() => asMachineId('machine-b'))
-    const workspace = new SessionWorkspace({
-      machines: { waitForInventory, resolveMachineForAgent },
-      store: { repos: { listRepos: () => [] } },
-    } as unknown as SessionWorkspacePorts)
-
-    await expect(
-      workspace.prepareTarget({
-        agentKind: 'shell',
-        cwd: '/repo',
-        machineId: asMachineId('machine-b'),
-        owner: OWNER,
-      }),
-    ).resolves.toEqual({ cwd: '/repo', machineId: 'machine-b' })
-    expect(waitForInventory).not.toHaveBeenCalled()
-    expect(resolveMachineForAgent).toHaveBeenCalledOnce()
-  })
-})
 
 /**
  * POD-1704, now POD-7680 — `resumeWorkFolder` decides where a resumed session runs and, for an
@@ -162,14 +99,14 @@ describe('resumeWorkFolder plans the worktree regardless of how the process died
     )
     resumeWorktreePlan.mockResolvedValueOnce({
       ok: false,
-      reason: 'shipping stage is system-owned and cannot create an issue worktree',
+      reason: 'the issue has no worktree available on this machine',
     })
 
     const result = await workspace.resumeWorkFolder(session({}), issues)
 
     expect(result).toEqual({
       ok: false,
-      reason: 'shipping stage is system-owned and cannot create an issue worktree',
+      reason: 'the issue has no worktree available on this machine',
     })
   })
 
@@ -234,7 +171,6 @@ it.each([
     },
   ]
   const workspace = new SessionWorkspace({
-    machines: { resolveMachineForAgent: async () => targetMachine },
     store: {
       repos: {
         listRepos: async (machineId?: MachineId) =>
@@ -242,94 +178,76 @@ it.each([
       },
     },
   } as unknown as SessionWorkspacePorts)
+  expect(await workspace.prepareTarget({ cwd, machineId: targetMachine })).toEqual({
+    cwd: expected,
+  })
   expect(
-    await workspace.prepareTarget({
-      agentKind: 'shell',
-      cwd,
-      machineId: targetMachine,
-      owner: OWNER,
-    }),
-  ).toEqual({ cwd: expected, machineId: targetMachine })
-  expect(await workspace.resolveRepoOnMachine(cwd, targetMachine)).toBe(target)
-  expect(await workspace.findRepoOnMachine(root, targetMachine)).toBe(target)
+    await findRepoOnMachine(
+      {
+        listRepos: async (machineId?: MachineId) =>
+          rows.filter((r) => !machineId || r.machineId === machineId),
+      } as never,
+      root,
+      targetMachine,
+    ),
+  ).toBe(target)
 })
 
 it.each([
-  '/home/me',
-  String.raw`C:\Users\Me`,
-])('machine paths: clones into the target machine home %s', async (home) => {
+  ['/home/me', '/home/me/podium-repos/podium-12345678/src/app'],
+  [String.raw`C:\Users\Me`, String.raw`C:\Users\Me\podium-repos\podium-12345678\src\app`],
+  [undefined, '/src/podium/src/app'],
+] as const)('a target without the repository: rows only, the clone to make and the folder under home %s (POD-8115)', async (home, expected) => {
   const source = {
     machineId: asMachineId('source'),
     path: '/src/podium',
-    repoId: asRepoId('repo-12345678'),
+    repoId: asRepoId('repo_0000000012345678'),
     originUrl: 'https://example.test/podium.git',
-    prefix: null,
+    prefix: 'POD',
   }
   const targetMachine = asMachineId('target')
-  const expected = home.startsWith('C:')
-    ? String.raw`C:\Users\Me\podium-repos\podium-12345678`
-    : '/home/me/podium-repos/podium-12345678'
-  const rows = [source]
-  const repoOp = vi.fn(async () => ({ ok: true, output: '' }))
+  const getMachine = vi.fn(async () => ({ inventory: home ? { homePath: home } : undefined }))
   const workspace = new SessionWorkspace({
-    rpc: { browseDirs: async () => ({ listing: { homePath: home } }), repoOp },
     store: {
       repos: {
         listRepos: async (machineId?: MachineId) =>
-          rows.filter((r) => !machineId || r.machineId === machineId),
-        addRepo: async (path: string, machineId: MachineId) => {
-          rows.push({ ...source, path, machineId })
-        },
+          [source].filter((r) => !machineId || r.machineId === machineId),
       },
+      machines: { getMachine },
     },
-    onWorktreesChanged: vi.fn(),
   } as unknown as SessionWorkspacePorts)
-  expect((await workspace.ensureTargetRepo(source, targetMachine)).path).toBe(expected)
-  expect(repoOp).toHaveBeenCalledWith(
-    'clone',
-    home,
-    { originUrl: source.originUrl, path: expected },
-    targetMachine,
-  )
+  expect(
+    await workspace.prepareTarget({ cwd: '/src/podium/src/app', machineId: targetMachine }),
+  ).toEqual({
+    cwd: expected,
+    clone: { sourceRepo: source, cwdSuffix: ['src', 'app'] },
+  })
 })
 
-it('registers a handoff clone through the repo write funnel, so its record is published (POD-6770)', async () => {
+it.each([
+  ['no origin', { originUrl: null }, /no origin/u],
+  [
+    'a secret in its address',
+    { originUrl: 'https://u:pw@example.test/p.git' },
+    /password or token/u,
+  ],
+] as const)('a target without the repository, which has %s: refused at the request (POD-8115)', async (_name, over, text) => {
   const source = {
     machineId: asMachineId('source'),
     path: '/src/podium',
-    repoId: asRepoId('repo-12345678'),
-    originUrl: 'https://example.test/podium.git',
+    repoId: asRepoId('repo_0000000012345678'),
     prefix: null,
+    ...over,
   }
-  const targetMachine = asMachineId('target')
-  const rows = [source]
-  // The funnel as the server wires it: the registry write runs inside it.
-  const order: string[] = []
-  const commitRepoWrite = vi.fn(async <T>(write: () => Promise<T>) => {
-    order.push('commit opens')
-    const result = await write()
-    order.push('commit closes')
-    return result
-  })
   const workspace = new SessionWorkspace({
-    rpc: {
-      browseDirs: async () => ({ listing: { homePath: '/home/me' } }),
-      repoOp: async () => ({ ok: true, output: '' }),
-    },
     store: {
       repos: {
         listRepos: async (machineId?: MachineId) =>
-          rows.filter((r) => !machineId || r.machineId === machineId),
-        addRepo: async (path: string, machineId: MachineId) => {
-          order.push('row written')
-          rows.push({ ...source, path, machineId })
-        },
+          [source].filter((r) => !machineId || r.machineId === machineId),
       },
     },
-    onWorktreesChanged: vi.fn(),
-    commitRepoWrite,
   } as unknown as SessionWorkspacePorts)
-  await workspace.ensureTargetRepo(source, targetMachine)
-  expect(commitRepoWrite).toHaveBeenCalledTimes(1)
-  expect(order).toEqual(['commit opens', 'row written', 'commit closes'])
+  await expect(
+    workspace.prepareTarget({ cwd: '/src/podium', machineId: asMachineId('target') }),
+  ).rejects.toThrow(text)
 })

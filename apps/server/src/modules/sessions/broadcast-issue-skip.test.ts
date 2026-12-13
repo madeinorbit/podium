@@ -1,10 +1,11 @@
 import type { SessionId } from '@podium/model'
 import { CLIENT_WIRE_VERSION, type ServerMessage } from '@podium/protocol'
 import { describe, expect, it, vi } from 'vitest'
-import { SessionRegistry } from '../../relay'
+import { SessionRegistry } from '../../live/relay'
 import { attachTestClient } from '../../test-support/client-transport'
 import { attachHostDaemon } from '../../test-support/host-daemon'
 import { relayFeed } from '../../test-support/relay-feed'
+import { sessionColumns } from '../../test-support/session-columns'
 
 // POD-797: session broadcasts retain their own POD-722 coalescing behavior but never
 // republish the now-session-free issue residue.
@@ -29,13 +30,13 @@ describe('POD-797 session broadcasts never republish issue residue', () => {
       startNow: false,
     })
     const s1 = (
-      await reg.modules.sessions.createSession({
+      await reg.live.sessions.createSession({
         agentKind: 'claude-code',
         cwd: '/repo/w',
       })
     ).sessionId
     await reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, bind(s1))
-    await reg.modules.sessions.flushBroadcasts()
+    await reg.live.sessions.flushBroadcasts()
     const inbox: ServerMessage[] = []
     const clientId = attachTestClient(reg.clientGateway, (m) => inbox.push(m))
     await reg.clientGateway.routeClientFrame(clientId, {
@@ -45,7 +46,7 @@ describe('POD-797 session broadcasts never republish issue residue', () => {
       clientId: '',
       viewport: { cols: 80, rows: 24, dpr: 1 },
     })
-    await reg.modules.sessions.flushBroadcasts()
+    await reg.live.sessions.flushBroadcasts()
     // Saved data comes on the app's `/feed` socket (POD-7769).
     relayFeed(reg).attach((m) => inbox.push(m))
     await vi.waitFor(() => expect(inbox.some((m) => m.type === 'feedResume')).toBe(true))
@@ -61,7 +62,7 @@ describe('POD-797 session broadcasts never republish issue residue', () => {
     // clientCount/controllerId move, so no issue payload can change.
     await reg.clientGateway.routeClientFrame(clientId, { type: 'attach', sessionId: s1 })
     await reg.clientGateway.routeClientFrame(clientId, { type: 'detach', sessionId: s1 })
-    await reg.modules.sessions.flushBroadcasts()
+    await reg.live.sessions.flushBroadcasts()
 
     // WHAT POD-1203 CHANGED, and it is the stronger half of POD-722's claim.
     // Attach-then-detach is an A→B→A on clientCount/controllerId: the volatile
@@ -76,11 +77,11 @@ describe('POD-797 session broadcasts never republish issue residue', () => {
     // The paired half: this client is not simply deaf. A REAL change reaches it
     // through the same sink — without this, the assertions above are equally
     // satisfied by a connection that was never served at all.
-    await reg.modules.sessions.setWorkState(reg.modules.sessions.serverWriter, {
+    await sessionColumns(reg).setWorkState(reg.live.sessions.serverWriter, {
       sessionId: s1,
       workState: 'testing',
     })
-    await reg.modules.sessions.flushBroadcasts()
+    await reg.live.sessions.flushBroadcasts()
     await vi.waitFor(() =>
       expect(
         inbox.some(
@@ -110,11 +111,11 @@ describe('POD-797 session broadcasts never republish issue residue', () => {
     // live state a user sees comes from the `session` entity, which DID update.
     const { reg, s1, inbox } = await setup()
 
-    await reg.modules.sessions.setWorkState(reg.modules.sessions.serverWriter, {
+    await sessionColumns(reg).setWorkState(reg.live.sessions.serverWriter, {
       sessionId: s1,
       workState: 'testing',
     })
-    await reg.modules.sessions.flushBroadcasts()
+    await reg.live.sessions.flushBroadcasts()
 
     await vi.waitFor(() =>
       expect(
@@ -134,7 +135,7 @@ describe('POD-797 session broadcasts never republish issue residue', () => {
     await reg.issues.crud.update(reg.issues.reports.store.serverWriter, issue!.id, {
       title: 'renamed',
     })
-    await reg.modules.sessions.flushBroadcasts()
+    await reg.live.sessions.flushBroadcasts()
     await vi.waitFor(() =>
       expect(
         inbox.some(

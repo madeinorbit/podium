@@ -1,7 +1,7 @@
-// ONE CHILD ENVIRONMENT, FIVE SPAWN PATHS (POD-6535, design §3.5).
+// ONE CHILD ENVIRONMENT, FOUR SPAWN PATHS (POD-6535, design §3.5).
 //
 // For the same inputs — one inventory snapshot, one account home, one harness —
-// the terminal, engine, headless-turn, buffered-exec and attach-client paths
+// the terminal, engine, headless-turn and attach-client paths
 // must hand their child the same environment, apart from each path's
 // documented overlay:
 //
@@ -9,11 +9,10 @@
 //             shim's folder as a PATH prefix)
 //   engine    the same, plus PODIUM_SESSION_ID / PODIUM_INSTANCE_UUID stamps
 //   headless  the same (the `sessionEnv` port's instance env)
-//   buffered  nothing: the old-peer frame carries no Podium session
 //   attach    PODIUM_SESSION_ID / PODIUM_INSTANCE_UUID stamps
 //
 // plus whatever the adapter puts in its own invocation env (none, for the
-// codex invocations below). Codex is the one harness all five paths launch.
+// codex invocations below). Codex is the one harness all four paths launch.
 //
 // Each path is driven through the daemon's own composition. The headless path
 // is the host-runtime port's two lines (context over the snapshot, then
@@ -27,7 +26,6 @@ import { testLaunchPosture } from '@podium/harness/driver/testing'
 import { asSessionId, type SessionId } from '@podium/model'
 import type { SpawnOptions } from '@podium/process/screen'
 import { afterAll, describe, expect, it } from 'vitest'
-import { type BufferedHarnessRequest, executeBufferedHarnessTurn } from './buffered-harness.js'
 import { memoryMarkers, SessionAccessStore } from './control/access'
 import type { DaemonContext } from './control/context'
 import { sessionProcessEnv } from './control/session.js'
@@ -177,29 +175,6 @@ function headlessEnv() {
   return atBoundary(env, strip)
 }
 
-async function bufferedEnv() {
-  let env: NodeJS.ProcessEnv | undefined
-  const result = await executeBufferedHarnessTurn(
-    { homeDir: ACCOUNT_HOME, harnessRuntime: undefined },
-    {
-      type: 'harnessExecRequest',
-      requestId: 'parity',
-      agent: 'codex',
-      prompt: 'p',
-      cwd: '/repo',
-    } as BufferedHarnessRequest,
-    {
-      snapshot: async () => snapshot(),
-      runChild: async (_command, opts) => {
-        env = opts.env
-        return { stdout: '' }
-      },
-    },
-  )
-  if (!result.ok) throw new Error(result.output)
-  return { ...env }
-}
-
 async function attachEnv() {
   const S = snapshot()
   const context = harnessContext(S, 'codex', ACCOUNT_HOME)
@@ -254,15 +229,14 @@ async function attachEnv() {
 }
 
 describe('every spawn path builds the same child env', () => {
-  it('terminal, engine, headless turn, buffered exec and attach agree outside their overlays', async () => {
+  it('terminal, engine, headless turn and attach agree outside their overlays', async () => {
     const envs = {
       terminal: common(await terminalEnv()),
       engine: common(engineEnv()),
       headless: common(headlessEnv()),
-      buffered: common(await bufferedEnv()),
       attach: common(await attachEnv()),
     }
-    // What all five must share: the account home and its selector, the
+    // What all four must share: the account home and its selector, the
     // command env underneath, the inherited key gone, the CLI first on PATH,
     // and codex's declared compat var.
     expect(envs.terminal).toMatchObject({

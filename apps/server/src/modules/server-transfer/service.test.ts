@@ -2,19 +2,19 @@ import { existsSync, readFileSync } from 'node:fs'
 import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { asIssueId, asMachineId } from '@podium/model'
+import { asIssueId, asMachineId, type MachineId } from '@podium/model'
 import type { ControlMessage } from '@podium/protocol/daemon'
 import { vaultCheckValue } from '@podium/runtime/vault-key'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { emptyLocalRefreshStore } from '../../test-support/local-refresh'
 import { openTestStore } from '../../test-support/open-test-store'
-import { DaemonRpcService } from '../machines/rpc'
 import { type MachinesDeps, MachinesService } from '../machines/service'
-import { assertWritableServerBoot } from './journal'
-import { serverTransferRpcAdapter } from './rpc-adapter'
+import { assertWritableServerBoot, TransferJournal } from './journal'
+import { serverMoveLegs } from './legs'
 import { ServerTransferService } from './service'
 import {
   SERVER_TRANSFER_CONFIRMATION,
+  type ServerEndpointHandoff,
   type ServerTransferManifest,
   type ServerTransferRpc,
 } from './types'
@@ -243,7 +243,7 @@ function makeService(
     sourceSchemaVersion: async () => 'schema-1',
     sourceWireSchemaDigest: 'wire-1',
     rpc,
-    targetState: () => ({ exists: true, online: true, capable: true, hasDaemon: true }),
+    targetState: () => ({ exists: true, online: true, capable: true, linkedHere: true }),
     localPromotedTransfer: () => undefined,
     sourceHealthy: vi.fn(async () => undefined),
     checkpoint: vi.fn(async () => undefined),
@@ -330,7 +330,7 @@ describe('ServerTransferService final-fence flow', () => {
     const fence = vi.fn()
     const service = makeService(fake.rpc, {
       fence,
-      targetState: () => ({ exists: true, online: false, capable: true, hasDaemon: true }),
+      targetState: () => ({ exists: true, online: false, capable: true, linkedHere: true }),
     })
 
     await expect(service.transfer(input, allow)).rejects.toMatchObject({ code: 'target-offline' })
@@ -588,14 +588,16 @@ describe('ServerTransferService vault key hand-over', () => {
 
   const vault = (state: 'ready' | 'empty' | 'locked' = 'ready') => ({
     state: () => state,
-    status: () => ({ keyPath }),
+    loadedStatus: () => ({ keyPath }),
     exportDataKey: () => (state === 'ready' ? Buffer.from(dataKey) : null),
+    // The install vault's key (POD-8454): none here, so the promote carries `null`.
+    exportInstallDataKey: () => null,
   })
   const capableTarget = () => ({
     exists: true,
     online: true,
     capable: true,
-    hasDaemon: true,
+    linkedHere: true,
     vaultKeyHandover: true,
   })
 
@@ -632,6 +634,25 @@ describe('ServerTransferService vault key hand-over', () => {
     }
     return found
   }
+
+  it("hands the install vault's data key over with the workspace's (POD-8454)", async () => {
+    const fake = fakeRpc()
+    const inputs = handingOver(fake)
+    const installKey = Buffer.alloc(32, 0x5a)
+    const result = await makeService(fake.rpc, {
+      vault: { ...vault(), exportInstallDataKey: () => Buffer.from(installKey) },
+      targetState: capableTarget,
+      targetLinkKind: async () => 'encrypted',
+    }).transfer(input, allow)
+
+    expect(result).toMatchObject({ ok: true, state: 'committed' })
+    expect(inputs.at(-1)).toMatchObject({
+      vaultDataKey: dataKey.toString('base64'),
+      installVaultDataKey: installKey.toString('base64'),
+      installVaultCheck: vaultCheckValue(installKey, result.transferId),
+    })
+    expect(await filesHolding(join(root, '.server-transfer'), installKey)).toEqual([])
+  })
 
   it('hands the data key over in promotion and deletes its own key file at finalize', async () => {
     const fake = fakeRpc()
@@ -746,7 +767,7 @@ describe('ServerTransferService vault key hand-over', () => {
   })
 
   it('aborts when the promote holding the key is refused at the send; a later attach gets no key', async () => {
-    // The real chain from the adapter down: DaemonRpcService, its broker, and
+    // The real chain from the legs down: the server move's transport and
     // MachinesService.toMachine, with the target's daemon gone since the preflight.
     const machines = new MachinesService({
       instanceId: 'default',
@@ -763,12 +784,13 @@ describe('ServerTransferService vault key hand-over', () => {
       } as unknown as MachinesDeps['store'],
       hostMachine: { id: asMachineId('source-1') },
     } satisfies MachinesDeps)
-    const wire = new DaemonRpcService({
-      toMachine: machines.toMachine,
-      defaultMachine: () => input.targetMachineId,
-    } as never)
+    const legs = serverMoveLegs({
+      send: machines.toMachine,
+      linked: (machineId: MachineId) => machines.linkedHere(machineId),
+      sourceMachineId: () => asMachineId('source-1'),
+    })
     const fake = fakeRpc()
-    fake.rpc.serverTransferPromote = vi.fn(serverTransferRpcAdapter(wire).serverTransferPromote)
+    fake.rpc.serverTransferPromote = vi.fn(legs.rpc.serverTransferPromote)
     const releaseFence = vi.fn()
     const demoteSource = vi.fn()
     const service = makeService(fake.rpc, {
@@ -860,5 +882,208 @@ describe('ServerTransferService vault key hand-over', () => {
     expect(result).toMatchObject({ ok: true, state: 'committed' })
     expect(inputs.at(-1)?.vaultDataKey).toBeNull()
     expect(existsSync(keyPath)).toBe(true)
+  })
+})
+
+describe('the endpoint switch of the other machines (POD-8122)', () => {
+  const M1 = asMachineId('machine-1')
+  const M2 = asMachineId('machine-2')
+
+  /**
+   * Two more machines on this server. A daemon that commits leaves this server's link at once;
+   * the commit to `lose` loses its answer once, and the daemon then has left (`left`) or is
+   * still here without having switched (`stays`).
+   */
+  function twoMachines(lose: MachineId | undefined, after: 'left' | 'stays') {
+    const calls: string[] = []
+    const linked = new Set<MachineId>([M1, M2])
+    let lost = false
+    const handoff: ServerEndpointHandoff = {
+      registeredMachineIds: async () => [asMachineId('source-1'), input.targetMachineId, M1, M2],
+      linkedHereIds: () => [...linked],
+      linkedHere: (machineId) => linked.has(machineId),
+      probeCandidate: async () => {},
+      probeMachine: vi.fn(async (_request, machineId) => {
+        calls.push(`probe:${machineId}`)
+        return { ok: true as const }
+      }),
+      commitMachine: vi.fn(async (_request, machineId) => {
+        calls.push(`commit:${machineId}`)
+        if (machineId === lose && !lost) {
+          lost = true
+          if (after === 'left') linked.delete(machineId)
+          return {
+            ok: false as const,
+            answer: 'unknown' as const,
+            error: 'no answer within 20000 ms',
+          }
+        }
+        linked.delete(machineId)
+        return { ok: true as const }
+      }),
+      resumeMachine: vi.fn(async (_transferId, machineId) => {
+        calls.push(`resume:${machineId}`)
+        return { ok: true as const }
+      }),
+      prepareClientRelocations: async () => {},
+      cancelClientRelocations: async () => {},
+      relocateClients: vi.fn(),
+    }
+    return { handoff, calls, linked }
+  }
+
+  it('a lost commit answer stops the move uncertain, the journal naming the machine commit-sent', async () => {
+    const fleet = twoMachines(M1, 'left')
+    const service = makeService(fakeRpc().rpc, { endpointHandoff: fleet.handoff })
+
+    const outcome = await service.transfer(input, allow)
+
+    expect(outcome).toMatchObject({ ok: false, state: 'commit-uncertain' })
+    expect(fleet.calls.filter((call) => call.startsWith('commit:'))).toEqual([`commit:${M1}`])
+    const record = service.status()?.record
+    expect(service.status()?.state).toBe('commit-uncertain')
+    expect(record?.endpointCommitSentMachineIds).toEqual([M1])
+    expect(record?.endpointCommittedMachineIds).toEqual([])
+  })
+
+  it('after a restart, a machine whose commit answer was lost and that left gets nothing more', async () => {
+    const fleet = twoMachines(M1, 'left')
+    await makeService(fakeRpc().rpc, { endpointHandoff: fleet.handoff }).transfer(input, allow)
+    const before = fleet.calls.length
+
+    // A new process over the same journal: the operator's recovery. Its target knows the
+    // promotion from its inspect only.
+    const fresh = fakeRpc()
+    fresh.rpc.inspectServerTransfer = vi.fn(async (request: { transferId: string }) => {
+      const record = new TransferJournal(join(root, '.server-transfer')).read()?.record
+      const manifest = record?.manifest
+      if (!record || !manifest) throw new Error('no journal')
+      return {
+        ok: true as const,
+        state: 'promoted' as const,
+        transferId: request.transferId,
+        manifestDigest: manifest.digest,
+        proof: {
+          operationId: manifest.operationId,
+          transferId: record.transferId,
+          manifestDigest: manifest.digest,
+          targetMachineId: record.targetMachineId,
+          feedId: manifest.sourceFeedId,
+          feedEpoch: manifest.sourceFeedEpoch,
+          schemaVersion: manifest.schemaVersion,
+          buildVersion: 'test',
+          health: 'serving' as const,
+          publicUrl: record.publicUrl,
+          bindHost: record.bindHost,
+          port: record.port,
+        },
+        sourceConnected: false,
+      }
+    })
+    const restarted = makeService(fresh.rpc, { endpointHandoff: fleet.handoff })
+    await expect(restarted.recover()).resolves.toEqual({ outcome: 'resolved-committed' })
+
+    // No second commit to M1, and nothing else sent to it: M2 is committed once.
+    expect(fleet.calls.slice(before)).toEqual([`commit:${M2}`])
+    expect(restarted.status()?.state).toBe('committed')
+    expect(restarted.status()?.record).toMatchObject({
+      endpointCommitSentMachineIds: [],
+      endpointCommittedMachineIds: [M2],
+      endpointLeftMachineIds: [M1],
+    })
+  })
+
+  it('a machine still here after its lost commit is resumed and probed before a fresh commit', async () => {
+    const fleet = twoMachines(M1, 'stays')
+    const fake = fakeRpc()
+    const service = makeService(fake.rpc, { endpointHandoff: fleet.handoff })
+    await service.transfer(input, allow)
+    const before = fleet.calls.length
+
+    await expect(service.recover()).resolves.toEqual({ outcome: 'resolved-committed' })
+
+    // Never a commit straight after the lost one: resume, then probe, then the new commit.
+    expect(fleet.calls.slice(before)).toEqual([
+      `resume:${M1}`,
+      `probe:${M1}`,
+      `commit:${M1}`,
+      `commit:${M2}`,
+    ])
+    expect(service.status()?.record).toMatchObject({
+      endpointCommitSentMachineIds: [],
+      endpointCommittedMachineIds: [M1, M2],
+      endpointLeftMachineIds: [],
+    })
+    expect(fleet.linked.size).toBe(0)
+  })
+
+  it('a machine that committed and is still on the link answers its resume "already committed": it left', async () => {
+    const fleet = twoMachines(M1, 'stays')
+    vi.mocked(fleet.handoff.resumeMachine).mockImplementationOnce(
+      async (_transferId, machineId) => {
+        fleet.calls.push(`resume:${machineId}`)
+        return {
+          ok: false,
+          answer: 'committed',
+          publicUrl: input.publicUrl,
+          error: `already committed to ${input.publicUrl}; not resumed`,
+        }
+      },
+    )
+    const service = makeService(fakeRpc().rpc, { endpointHandoff: fleet.handoff })
+    await service.transfer(input, allow)
+    const before = fleet.calls.length
+
+    await expect(service.recover()).resolves.toEqual({ outcome: 'resolved-committed' })
+
+    // No probe and no second commit to M1: its resume said it already switched.
+    expect(fleet.calls.slice(before)).toEqual([`resume:${M1}`, `commit:${M2}`])
+    expect(service.status()?.record).toMatchObject({
+      endpointCommitSentMachineIds: [],
+      endpointCommittedMachineIds: [M2],
+      endpointLeftMachineIds: [M1],
+    })
+  })
+
+  it('a resume answered "already committed" to another URL leaves the move uncertain', async () => {
+    const fleet = twoMachines(M1, 'stays')
+    vi.mocked(fleet.handoff.resumeMachine).mockImplementationOnce(
+      async (_transferId, machineId) => {
+        fleet.calls.push(`resume:${machineId}`)
+        return {
+          ok: false,
+          answer: 'committed',
+          publicUrl: 'https://elsewhere.example.test',
+          error: 'already committed to https://elsewhere.example.test; not resumed',
+        }
+      },
+    )
+    const service = makeService(fakeRpc().rpc, { endpointHandoff: fleet.handoff })
+    await service.transfer(input, allow)
+    const before = fleet.calls.length
+
+    await expect(service.recover()).resolves.toEqual({ outcome: 'still-uncertain' })
+    expect(fleet.calls.slice(before)).toEqual([`resume:${M1}`])
+    expect(service.status()?.record.endpointCommitSentMachineIds).toEqual([M1])
+  })
+
+  it('a commit the daemon refused may be asked again; it was never sent blind', async () => {
+    const fleet = twoMachines(undefined, 'stays')
+    vi.mocked(fleet.handoff.commitMachine).mockImplementationOnce(async (_request, machineId) => {
+      fleet.calls.push(`commit:${machineId}`)
+      return {
+        ok: false,
+        answer: 'refused',
+        error: 'endpoint commit does not own this daemon quiesce',
+      }
+    })
+    const service = makeService(fakeRpc().rpc, { endpointHandoff: fleet.handoff })
+    await expect(service.transfer(input, allow)).resolves.toMatchObject({
+      state: 'commit-uncertain',
+    })
+    expect(service.status()?.record.endpointCommitSentMachineIds).toEqual([])
+    const before = fleet.calls.length
+    await expect(service.recover()).resolves.toEqual({ outcome: 'resolved-committed' })
+    expect(fleet.calls.slice(before)).toEqual([`commit:${M1}`, `commit:${M2}`])
   })
 })

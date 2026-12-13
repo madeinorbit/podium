@@ -69,7 +69,7 @@ half as well.
 | Home | Holds | Saved on a person's device | Written by |
 |---|---|---|---|
 | **Synced records** (the pool) | Lasting state with an id that lists, badges, sorting or logic need for every item | yes | spec fields by people and agents (D2); status fields by the server or daemon only (the Authority) |
-| **LiveStore** | Conditions: readings of the present that go stale with time (online, load, quota, presence) | never | the server or daemon, pushed to subscribers |
+| **LiveStore** | Conditions: readings of the present that go stale with time (online, load, quota, presence) | never (amended 2026-12-09, see below) | the server or daemon, pushed to subscribers |
 | **Live streams** | Ordered real-time logs and edits while someone watches: transcript, reply preview, terminal, draft keystrokes | bounded history where useful (POD-5801) | the daemon or the editing device |
 | **Request answers** | One-off answers for one screen | no | nobody (read-only) |
 | **UiStore** | This device's screen state | this device only | the device |
@@ -179,9 +179,9 @@ Request answers never poll. Memory breakdown and reclaim readings use the demand
      "mostly heartbeats and state changes" (POD-6253), and conversations need the "81MB/day
      churn fix".
    - For sessions:
-     - `stateObservedAt` and `stateConfidence` become server-internal;
+     - `stateObservedAt` and `stateConfidence` become server-internal (amended 2026-12-09, see below);
      - `lastActiveAt` changes only on real transitions;
-     - `contextUsagePercent` is written at turn end;
+     - `contextUsagePercent` is written at turn end (amended 2026-12-09, see below);
      - the draft fields follow the drafts rule below.
 2. **Status fields have one writer**, the server or daemon. Clients act through effects.
 3. **Synced does not mean loaded at startup.**
@@ -239,7 +239,6 @@ with the reason it lands where it does.
 - Conversation titles ★.
 
 Superseded 2026-12-05: feature removed.
-- Ship orders and lanes.
 - Effect records, the intent part: merge, scan, clone, interrupt, update, server move ★ (D5).
 - Chat draft checkpoint ★. **Edge:** typing changes it constantly, which looks like a condition.
   But a draft stays until you type more or send; it never goes stale by itself. So the text at
@@ -253,6 +252,7 @@ Superseded 2026-12-05: feature removed.
   device, including a phone that was asleep. Synced, state changes only.
 - Context usage. **Edge:** it is a reading, but it only changes when a turn ends and then holds
   until the next turn. Written at turn end. A mid-turn value would be a LiveStore condition.
+  (amended 2026-12-09, see below)
 - Last active time. **Edge:** a recency signal used for sorting. It is set only on real events
   (agent state change, human input), never on activity ticks.
 - Conversation summaries (last message time, message count). **Edge:** they change with every
@@ -273,7 +273,7 @@ Superseded 2026-12-05: feature removed.
   observed, not set by people, but a logged-out harness stays logged out until someone logs in.
   Lasting.
 
-*LiveStore (conditions: never saved, unknown until the first reading)*
+*LiveStore (conditions: never saved, unknown until the first reading)* (amended 2026-12-09, see below)
 
 - Connection status, ping, clock skew.
 - Machine online or offline, with since when ★. **Edge:** it is needed everywhere, but a saved
@@ -318,14 +318,55 @@ Superseded 2026-12-05: feature removed.
 *Server-internal (never sent)*
 
 - Daemon heartbeats ★, classifier bookkeeping ★ (`stateObservedAt`, `stateConfidence`), dedup
-  receipts, outbox internals.
+  receipts, outbox internals. (amended 2026-12-09, see below)
 
 *Secrets*
 
-- Passwords, login tokens, API keys, git tokens and Telegram binding codes never go to a person's
+- Passwords, login tokens, API keys, git tokens binding codes never go to a person's
   device or into synced data. Apps see only whether a secret is set. A machine's daemon may
   receive what that machine needs.
 
+
+#### Amendment 2026-12-09 (POD-7368): saved readings, and the test in five questions
+
+A piece of data has one home. Ask these five questions in order:
+
+1. **Does a notification, a badge, a filter, a list order, sync membership or a durable server
+   decision depend on it for every item?** It is a record field. If only part of the value is
+   depended on, that part is a record (question 5).
+2. **Is it a count or a function of records?** It is derived and stored nowhere.
+3. **Would a copy be wrong when read tomorrow?** It is a reading. Keep it in memory only when
+   it means nothing without its source connected: who holds the keyboard, machine metrics,
+   machine online. Otherwise save it as a last-known value that always carries its observation
+   time and whether its source is connected.
+4. **Does its rate decide its home?** Rate is not a test: it decides the throttle. A record
+   field may change a few times per turn ([ADR 15 D6](0015-server-and-daemon-work-split.md#d6--send-changes-and-whole-values-at-the-rate-needed)),
+   not at heartbeat rate.
+5. **Does a record value have a fast part?** Split it: a coarse record field written on events
+   that matter, and a fine reading for display.
+
+D1's test stays: **would a saved copy still be right when read offline tomorrow?** What changes
+is that the server may keep the last-known value of a reading in a typed table of its own,
+outside the change log. Once its source is gone or it is too old, it is always delivered as
+last known, never as current.
+
+Client apps may cache saved readings on disk under the same rule. A cached value is always last
+known, never current; show its time, not flags such as busy. A live value always replaces the
+cached one. A part of a reading that sync membership or a server decision depends on is promoted
+to a record field. The first case is an offer hidden by subsequent input: that fact belongs on
+the offer row.
+
+Three applications were decided with this amendment:
+
+- The agent state's observation fields (`stateConfidence`, `stateObservedAt`) stay on the
+  machine. The record's `stateSource` is the source at the last real state change.
+- Last-active time is a record field written only on events that matter, with a fine activity
+  reading beside it for list order and display.
+- Terminal activity and context use are saved readings. Context use keeps its rich live path
+  beside the coarse saved measurement (question 5).
+
+The design and its briefing changes are in
+[Records and realtime](../design/POD-7368-records-and-realtime.md).
 
 ### D2. One sync write path
 
@@ -523,7 +564,6 @@ patches, pending creates and pending effect records alike.
 About 25 commands have no synced effect:
 
 - sign-in, accounts, setup;
-- secrets and the Telegram setup;
 - logs, telemetry, performance reports, model refresh.
 
 Prescribed for them:

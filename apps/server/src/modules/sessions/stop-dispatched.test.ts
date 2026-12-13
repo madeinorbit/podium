@@ -23,9 +23,14 @@
 import { asSessionId, firstAdminMemberId } from '@podium/model'
 import type { ControlMessage } from '@podium/protocol/daemon'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { SessionRegistry } from '../../relay'
+import { SessionRegistry } from '../../live/relay'
 import { attachHostDaemon } from '../../test-support/host-daemon'
 import { openTestStore } from '../../test-support/open-test-store'
+import {
+  deliverBody,
+  deliverCommandsSent,
+  takingDeliveries,
+} from '../../test-support/session-deliver'
 import { runStarted } from '../../test-support/session-run'
 
 const registries: SessionRegistry[] = []
@@ -47,27 +52,16 @@ async function makeRegistry() {
   const reg = await SessionRegistry.create(store, undefined, { instanceId: 'default' })
   registries.push(reg)
   const toDaemon: ControlMessage[] = []
-  await attachHostDaemon(reg, (m) => toDaemon.push(m))
+  // A daemon whose delivery queue takes each row at once, as a real one does (POD-8062).
+  await attachHostDaemon(
+    reg,
+    takingDeliveries(reg, store.hostMachine!.id, (m) => toDaemon.push(m)),
+  )
   await reg.sessionStore.repos.addRepo(
     '/r',
     reg.sessionStore.hostMachine!.id,
     'git@github.com:example/r.git',
   )
-  const rpc = (
-    reg.modules.sessions as unknown as {
-      rpc: {
-        repoOp: (...args: unknown[]) => Promise<{ ok: boolean; output: string }>
-        runtimeLifecycle: (
-          input: { sessionId: string; verb: string },
-          machineId: string,
-        ) => Promise<{ sessionId: string; result: { ok: true; retirement?: 'confirmed' } }>
-      }
-    }
-  ).rpc
-  rpc.repoOp = async () => ({ ok: true, output: '' })
-  rpc.runtimeLifecycle = async (input) => {
-    return { sessionId: input.sessionId, result: { ok: true, retirement: 'confirmed' } }
-  }
   return { reg, store, toDaemon }
 }
 
@@ -100,13 +94,9 @@ async function bindLiveResumable(reg: SessionRegistry, sessionId: string) {
   })
 }
 
-type DurableSendRequest = Extract<ControlMessage, { type: 'runtimeDurableSendRequest' }>
-
-function durableSends(toDaemon: ControlMessage[], sessionId: string): DurableSendRequest[] {
-  return toDaemon.filter(
-    (m): m is DurableSendRequest =>
-      m.type === 'runtimeDurableSendRequest' && m.sessionId === sessionId,
-  )
+/** The rows handed to the daemon, one `session.deliver` body each (POD-8062). */
+function durableSends(toDaemon: ControlMessage[], sessionId: string) {
+  return deliverCommandsSent(toDaemon, sessionId).map(deliverBody)
 }
 
 const AGENT_SENDER = {
@@ -121,14 +111,14 @@ const AGENT_SENDER = {
 describe('POD-5284: stopping an unresumable session settles its dispatched mail', () => {
   it('a dispatched wake message to a no-resume session fails on parent stop', async () => {
     const { reg, store } = await makeRegistry()
-    const { sessionId } = await reg.modules.sessions.createSession({
+    const { sessionId } = await reg.live.sessions.createSession({
       agentKind: 'claude-code',
       cwd: '/r',
     })
     await bindLiveNoResume(reg, sessionId)
 
-    const sent = await reg.modules.messages.send(
-      reg.modules.sessions.serverWriter,
+    const sent = await reg.services.messages.send(
+      reg.live.sessions.serverWriter,
       AGENT_SENDER as never,
       {
         to: { kind: 'session', id: sessionId },
@@ -144,9 +134,9 @@ describe('POD-5284: stopping an unresumable session settles its dispatched mail'
     const queuedBefore = await store.sync.listQueuedMessages(asSessionId(sessionId))
     expect(queuedBefore.map((q) => q.sourceMessageId)).toContain(sent.message.id)
 
-    const stopped = await reg.modules.issueSessionLifecycle.stopSession({ sessionId })
+    const stopped = await reg.live.issueSessionLifecycle.stopSession({ sessionId })
     expect(stopped.ok).toBe(true)
-    const parked = await reg.modules.sessions.sessionById(sessionId)
+    const parked = await reg.live.sessions.sessionById(sessionId)
     expect(parked?.status).toBe('exited')
 
     // The bug: this stays `dispatched` with its queue row present, reading as
@@ -159,14 +149,14 @@ describe('POD-5284: stopping an unresumable session settles its dispatched mail'
 
   it('a hibernated session keeps its dispatched mail, and resume re-forwards it as a recovery', async () => {
     const { reg, store, toDaemon } = await makeRegistry()
-    const { sessionId } = await reg.modules.sessions.createSession({
+    const { sessionId } = await reg.live.sessions.createSession({
       agentKind: 'claude-code',
       cwd: '/r',
     })
     await bindLiveResumable(reg, sessionId)
 
-    const sent = await reg.modules.messages.send(
-      reg.modules.sessions.serverWriter,
+    const sent = await reg.services.messages.send(
+      reg.live.sessions.serverWriter,
       AGENT_SENDER as never,
       {
         to: { kind: 'session', id: sessionId },
@@ -178,25 +168,26 @@ describe('POD-5284: stopping an unresumable session settles its dispatched mail'
     await vi.waitFor(() => expect(durableSends(toDaemon, sessionId)).toHaveLength(1))
     expect(durableSends(toDaemon, sessionId)[0]).toMatchObject({
       rowId: sent.message.id,
-      deliveryRecovery: false,
+      recovery: false,
     })
 
-    const stopped = await reg.modules.issueSessionLifecycle.stopSession({ sessionId })
+    const stopped = await reg.live.issueSessionLifecycle.stopSession({ sessionId })
     expect(stopped.ok).toBe(true)
-    expect((await reg.modules.sessions.sessionById(sessionId))?.status).toBe('hibernated')
+    expect((await reg.live.sessions.sessionById(sessionId))?.status).toBe('hibernated')
 
     // Resumable parks keep the queue: the row must survive for the resume.
     // Prod shape of msg_57ee6766 → 7d1541b0 (still `dispatched`, queue kept).
     expect((await store.messages.getMessage(sent.message.id))?.deliveryStatus).toBe('dispatched')
-    expect(await reg.modules.sessions.hasQueuedMessage(sessionId, sent.message.id)).toBe(true)
+    expect(await reg.live.sessions.hasQueuedMessage(sessionId, sent.message.id)).toBe(true)
 
-    // The resume re-forwards the same row as a recovery — never a fresh write.
+    // The resume hands the same row over again as a recovery — never a fresh write: the new
+    // process's delivery queue holds none of the rows the old one took (POD-8062).
     // (A bare rebind cannot revive a hibernated session — markLive only
     // returns starting/reconnecting/exited to live — so this drives the real
     // resume: resurrect spawns, the daemon binds, the bind-time drain forwards.)
     // The daemon settles a recovery without retyping (possible-write rule,
     // harness delivery-queue.ts), so this is where `dispatched` ends.
-    const resurrected = await reg.modules.issueSessionLifecycle.resurrectSession({ sessionId })
+    const resurrected = await reg.live.issueSessionLifecycle.resurrectSession({ sessionId })
     await runStarted(reg, sessionId)
     expect(resurrected.ok).toBe(true)
     await reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, {
@@ -210,7 +201,7 @@ describe('POD-5284: stopping an unresumable session settles its dispatched mail'
     await vi.waitFor(() => expect(durableSends(toDaemon, sessionId)).toHaveLength(2))
     expect(durableSends(toDaemon, sessionId)[1]).toMatchObject({
       rowId: sent.message.id,
-      deliveryRecovery: true,
+      recovery: true,
     })
 
     // What the real daemon files for that recovery (unverified write): the
@@ -235,6 +226,6 @@ describe('POD-5284: stopping an unresumable session settles its dispatched mail'
     await vi.waitFor(async () =>
       expect((await store.messages.getMessage(sent.message.id))?.deliveryStatus).toBe('unknown'),
     )
-    expect(await reg.modules.sessions.hasQueuedMessage(sessionId, sent.message.id)).toBe(false)
+    expect(await reg.live.sessions.hasQueuedMessage(sessionId, sent.message.id)).toBe(false)
   })
 })

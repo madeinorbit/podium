@@ -21,12 +21,13 @@ import { randomUUID } from 'node:crypto'
 import { machineMoveServerInput } from '@podium/commands'
 import { asMachineId, type UserId, type UserRole } from '@podium/model'
 import type { z } from 'zod'
-import { checkMachineVerb, ownershipSnapshotFromMachines } from '../../machine-access'
-import type { RegistryModules } from '../../relay'
+import { checkMachineVerb } from '../../machine-access'
+import { defineEffectKind } from '../effects/kinds'
 import type { EffectExecutorRegistry } from '../effects/registry'
-import { operationEffectExecutor } from '../operations/effects'
+import type { EffectRun } from '../effects/run-parts'
+import { OPERATION_EFFECT_DEADLINE_MS, operationEffectExecutor } from '../operations/effects'
 import type { OperationEngine } from '../operations/engine'
-import { SERVER_MOVE_EFFECT_KIND } from '../operations/instance-effect-kinds'
+import { NOT_AVAILABLE_REFUSAL, SERVER_MOVE_EFFECT_KIND } from '../operations/instance-effect-kinds'
 import { serverMoveAuthorization } from '../server-transfer/authorization'
 import {
   SERVER_MOVE_OPERATION_KIND,
@@ -34,39 +35,53 @@ import {
   serverMoveFaultHook,
 } from '../server-transfer/operation'
 import { normalizedPublicUrl, resolvedTransferPort } from '../server-transfer/service'
+import { storedMachineOwnership } from '../sessions/session-gate-rows'
 import { NO_TARGET } from '../sync-write/registry'
 
 export { SERVER_MOVE_EFFECT_KIND } from '../operations/instance-effect-kinds'
 
 export type ServerMoveEffectInput = z.infer<typeof machineMoveServerInput>
 
+/**
+ * The `server.move` kind's request half (POD-8161), on the stored machines and grants: an
+ * administrator who may `manage` the destination machine.
+ */
+export const serverMoveKind = defineEffectKind<ServerMoveEffectInput>({
+  kind: SERVER_MOVE_EFFECT_KIND,
+  input: machineMoveServerInput,
+  deadlineMs: OPERATION_EFFECT_DEADLINE_MS,
+  target: async (target, principal, ctx) => {
+    if (target.kind !== 'machine' || principal.kind === 'system') return undefined
+    if (principal.capability.role !== 'admin') return undefined
+    const failure = checkMachineVerb(
+      principal,
+      asMachineId(target.id),
+      await storedMachineOwnership(ctx.store),
+      'manage',
+    )
+    return failure ? undefined : NO_TARGET
+  },
+  admit: async (input, target) =>
+    input.targetMachineId === target.id ? undefined : { kind: 'invalid', details: ['target'] },
+})
+
 export function registerServerMoveEffect(deps: {
   readonly executors: EffectExecutorRegistry
   readonly engine: OperationEngine
-  /** The composed modules, read per call (registered before they exist). */
-  modules(): RegistryModules
+  /** The machine process's live part, read per call (registered before it is complete). */
+  live: EffectRun['live']
   roleOf(userId: UserId): Promise<UserRole | undefined>
 }): void {
+  // The server move is the installation's (POD-8148): absent on a server without its own
+  // machine, where the record fails with `not_available_on_this_server`.
   deps.executors.register(
     operationEffectExecutor<ServerMoveEffectInput, ServerMoveContext>(deps.engine, {
       kind: SERVER_MOVE_EFFECT_KIND,
       operationKind: SERVER_MOVE_OPERATION_KIND,
-      input: machineMoveServerInput,
-      target: async (target, principal) => {
-        if (target.kind !== 'machine' || principal.kind === 'system') return undefined
-        if (principal.capability.role !== 'admin') return undefined
-        const failure = checkMachineVerb(
-          principal,
-          asMachineId(target.id),
-          await ownershipSnapshotFromMachines(deps.modules().machines),
-          'manage',
-        )
-        return failure ? undefined : NO_TARGET
-      },
-      admit: async (input, target) =>
-        input.targetMachineId === target.id ? undefined : { kind: 'invalid', details: ['target'] },
       prepare: async (record, input) => {
-        const modules = deps.modules()
+        const modules = deps.live()
+        const serverTransfer = modules.serverTransfer
+        if (serverTransfer === undefined) return { refused: NOT_AVAILABLE_REFUSAL }
         if (!modules.machines.hostMachine)
           return {
             refused: {
@@ -83,7 +98,7 @@ export function registerServerMoveEffect(deps: {
         )?.id
         return {
           context: {
-            service: modules.serverTransfer,
+            service: serverTransfer,
             engine: deps.engine,
             input: { ...input, publicUrl, port },
             authorization: serverMoveAuthorization({
@@ -95,7 +110,7 @@ export function registerServerMoveEffect(deps: {
             }),
             authorizedBy,
             transferId: randomUUID(),
-            sourceMachineId: modules.serverTransfer.sourceMachineId(),
+            sourceMachineId: serverTransfer.sourceMachineId(),
             publicUrl,
             bindHost: input.bindHost,
             port,

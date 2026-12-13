@@ -9,6 +9,7 @@ import { useClientRuntime } from '@podium/client-core/react'
 import type { IssueViewModel } from '@podium/client-core/replica'
 import type { ClientRuntime } from '@podium/client-core/runtime-root'
 import type { SessionView } from '@podium/client-core/session-values'
+import { fullDevice } from '@podium/client-graph/full-device-fixture'
 import { createPoolHost, type PoolHost } from '@podium/client-graph/host'
 import { ISSUE_BOARD_ENTITIES } from '@podium/client-graph/issue-board-schema'
 import { createIssueBoardSource } from '@podium/client-graph/issue-board-source'
@@ -32,7 +33,6 @@ import { dedupeSessions } from '../../../../../tests/worklist/diagnostics/refere
 import { IssuePage } from './IssuePage'
 import { IssuePanelView } from './IssuePanelView'
 import { PoolIssuePage } from './pool-issue-page'
-import { fullDevice } from '@podium/client-graph/full-device-fixture'
 
 let forbidden = true,
   legacyReads = 0
@@ -296,7 +296,6 @@ function seed(
       session('worker-b', 'root', {
         agentState: { phase: 'waiting', since: STAMP, idle: { kind: 'needs-input' } },
       }),
-      session('headless', 'root', { headless: true }),
       session('shell', 'root', { agentKind: 'shell' }),
       session('twin-a', 'root', {
         status: 'hibernated',

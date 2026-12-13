@@ -66,7 +66,6 @@ function render(bubbles: PendingItem[], items: TranscriptItem[] = []): void {
         isOperatorPromptRow={() => false}
         pending={bubbles}
         onRetractQueued={async () => {}}
-        overlay={null}
         turnPreview={null}
         activity={null}
         attribution={{} as never}

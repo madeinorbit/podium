@@ -37,9 +37,9 @@
  * somewhere else".
  */
 
-import type { HandoffRefusalReason } from '@podium/model'
+import type { HandoffRefusalReason, MachineId } from '@podium/model'
 import { CLIENT_REFUSAL, type RefusalCode } from '../../../client-refusal'
-import type { MachineAccessFailure } from '../../../machine-access'
+import { type MachineAccessFailure, machineAccessMessage } from '../../../machine-access'
 
 /**
  * An Error that also says WHICH KIND of refusal it is.
@@ -75,6 +75,16 @@ export class HandoffRefusalError extends Error {
  */
 export const refusalForMachineAccess = (failure: MachineAccessFailure): HandoffRefusalReason =>
   failure === 'absent' ? 'unknown-target' : 'unauthorized'
+
+/** The refusal for a machine the asker may not use: `absent` names no machine it cannot see. */
+export const machineUseRefusal = (
+  failure: MachineAccessFailure,
+  machineId: MachineId,
+): HandoffRefusalError =>
+  new HandoffRefusalError(
+    machineAccessMessage(failure, machineId, undefined),
+    refusalForMachineAccess(failure),
+  )
 
 /** The refusal reason on an error, when it carries one. */
 export const handoffRefusalOf = (error: unknown): HandoffRefusalReason | undefined =>

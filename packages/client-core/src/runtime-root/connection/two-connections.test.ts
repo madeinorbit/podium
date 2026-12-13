@@ -12,6 +12,11 @@ import {
   encode,
   type ServerMessage,
   SIGN_IN_ENDED_CLOSE,
+  WORKSPACE_CONNECTION_LIMIT_CLOSE,
+  WORKSPACE_HELD_ELSEWHERE_CLOSE,
+  WORKSPACE_MOVED_CLOSE,
+  WORKSPACE_RATE_LIMITED_CLOSE,
+  WORKSPACE_RATE_LIMITED_RETRY_MS,
 } from '@podium/protocol'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { PodiumClientApi } from '../../api'
@@ -20,6 +25,7 @@ import { LiveStore } from '../../live/live-store'
 import { createNativeConnectivity } from '../../live-connection/connectivity'
 import { observeLiveConnection } from '../../live-connection/observe'
 import { watchSignIn } from '../../live-connection/sign-in-watch'
+import { workspaceCloseOf } from '../../live-connection/workspace-close'
 import type { Replica } from '../../replica/kernel/facade'
 import type { FeedServerFrame, FeedSinkPort, WebSocketLike } from '../../socket-transport'
 import { ConnectionService, connectionStateOf, FEED_DOWN_NOTICE_MS } from './connection-service'
@@ -201,6 +207,177 @@ function setup(options: { heartbeatIntervalMs?: number; url?: string } = {}) {
 afterEach(() => {
   for (const service of services.splice(0)) service.dispose()
   vi.useRealTimers()
+})
+
+describe('workspace close decisions on both live sockets', () => {
+  it.each([
+    '/client',
+    '/feed',
+  ] as const)('keeps a %s limit visible while the other socket moves', (limited) => {
+    vi.useFakeTimers()
+    const h = setup()
+    h.up()
+    h.newest(limited).closedBy(WORKSPACE_CONNECTION_LIMIT_CLOSE.code)
+    h.newest(limited === '/client' ? '/feed' : '/client').closedBy(WORKSPACE_MOVED_CLOSE.code)
+    expect(h.state()).toBe('offline')
+    expect(h.live.connection.reason).toBe('connection-limit')
+  })
+
+  for (const path of ['/client', '/feed'] as const) {
+    it.each([
+      [4451, 'suspended'],
+      [4410, 'deleted'],
+    ] as const)(`${path} reports %s without expiring the sign-in or redialling on wake`, (code, kind) => {
+      vi.useFakeTimers()
+      const h = setup({ heartbeatIntervalMs: 120_000 })
+      h.up()
+      const onWorkspaceClosed = vi.fn()
+      const onSignedOut = vi.fn()
+      const check = vi.fn().mockResolvedValue({ kind: 'unreachable' })
+      const stop = watchSignIn(h.connection.hub, { check, onSignedOut, onWorkspaceClosed })
+      h.newest(path).closedBy(code)
+      expect(onWorkspaceClosed).toHaveBeenCalledWith(kind)
+      expect(check).not.toHaveBeenCalled()
+      h.connection.hub.connectNow()
+      vi.advanceTimersByTime(59_999)
+      expect(h.count(path)).toBe(1)
+      vi.advanceTimersByTime(1)
+      expect(h.count(path)).toBe(code === 4451 ? 2 : 1)
+      expect(onSignedOut).not.toHaveBeenCalled()
+      stop()
+    })
+
+    for (const cold of [true, false]) {
+      it.each([
+        WORKSPACE_MOVED_CLOSE,
+        WORKSPACE_HELD_ELSEWHERE_CLOSE,
+      ])(`${path} redials $code within 500 ms without sign-out or a refused-version probe (cold=${cold})`, (close) => {
+        vi.useFakeTimers()
+        const h = setup()
+        if (cold) {
+          h.connection.start()
+          vi.advanceTimersByTime(0)
+        } else h.up()
+        // Grow the ordinary backoff before the move: it must still redial promptly.
+        for (let i = 0; i < 4; i++) {
+          h.newest(path).closedBy(1006)
+          vi.advanceTimersByTime(10_000)
+        }
+        const other = path === '/client' ? '/feed' : '/client'
+        h.newest(other).open()
+        h.newest(other).welcome()
+        const before = h.count(path)
+        const check = vi.fn(),
+          signedOut = vi.fn(),
+          refused = vi.fn(),
+          disconnected = vi.fn()
+        const stopAuth = watchSignIn(h.connection.hub, { check, onSignedOut: signedOut })
+        const stopObserve = observeLiveConnection(h.connection.hub, {
+          onReconnectRefused: refused,
+          onDisconnected: disconnected,
+        })
+        h.newest(path).closedBy(close.code, close.reason)
+        expect(h.state()).toBe('connecting')
+        expect(h.live.connection.reason).toBe('redial-now')
+        expect(check).not.toHaveBeenCalled()
+        expect(signedOut).not.toHaveBeenCalled()
+        expect(refused).not.toHaveBeenCalled()
+        expect(disconnected).not.toHaveBeenCalled()
+        vi.advanceTimersByTime(500)
+        expect(h.count(path)).toBe(before + 1)
+        for (const socketPath of ['/client', '/feed'] as const) {
+          h.newest(socketPath).open()
+          h.newest(socketPath).welcome()
+        }
+        expect(h.state()).toBe('online')
+        expect(h.live.connection.reason).toBeUndefined()
+        stopAuth()
+        stopObserve()
+      })
+
+      it(`${path} redials 5 s after a rate-limit close 4431, as reconnecting, with no sign-in check or error (cold=${cold})`, () => {
+        vi.useFakeTimers()
+        const h = setup()
+        if (cold) {
+          h.connection.start()
+          vi.advanceTimersByTime(0)
+        } else h.up()
+        const before = h.count(path)
+        const check = vi.fn(),
+          signedOut = vi.fn(),
+          refused = vi.fn(),
+          disconnected = vi.fn()
+        const stopAuth = watchSignIn(h.connection.hub, { check, onSignedOut: signedOut })
+        const stopObserve = observeLiveConnection(h.connection.hub, {
+          onReconnectRefused: refused,
+          onDisconnected: disconnected,
+        })
+        h.newest(path).closedBy(
+          WORKSPACE_RATE_LIMITED_CLOSE.code,
+          WORKSPACE_RATE_LIMITED_CLOSE.reason,
+        )
+        expect(h.state()).toBe('connecting')
+        expect(h.live.connection.reason).toBe('rate-limited')
+        expect(check).not.toHaveBeenCalled()
+        expect(signedOut).not.toHaveBeenCalled()
+        expect(refused).not.toHaveBeenCalled()
+        expect(disconnected).not.toHaveBeenCalled()
+        stopAuth()
+        stopObserve()
+        // A wake does not overtake the wait the close asked for.
+        h.connection.hub.wake()
+        vi.advanceTimersByTime(WORKSPACE_RATE_LIMITED_RETRY_MS - 1)
+        expect(h.count(path)).toBe(before)
+        vi.advanceTimersByTime(1)
+        expect(h.count(path)).toBe(before + 1)
+        h.newest(path).open()
+        h.newest(path).welcome()
+        h.state()
+        expect(h.live.connection.reason).toBeUndefined()
+      })
+
+      it(`${path} reports 4429 and holds all wake retries for 30 seconds (cold=${cold})`, () => {
+        vi.useFakeTimers()
+        const h = setup()
+        if (cold) {
+          h.connection.start()
+          vi.advanceTimersByTime(0)
+        } else h.up()
+        const before = h.count(path)
+        h.newest(path).closedBy(WORKSPACE_CONNECTION_LIMIT_CLOSE.code)
+        expect(h.state()).toBe('offline')
+        expect(h.live.connection.reason).toBe('connection-limit')
+        h.connection.hub.connectNow()
+        h.connection.hub.wake()
+        h.connection.hub.connect()
+        vi.advanceTimersByTime(29_999)
+        expect(h.count(path)).toBe(before)
+        vi.advanceTimersByTime(1)
+        expect(h.count(path)).toBe(before + 1)
+        h.newest(path).open()
+        h.newest(path).welcome()
+        h.state()
+        expect(h.live.connection.reason).toBeUndefined()
+      })
+    }
+  }
+
+  it.each([4401, 4403, 4430, 4999])('leaves close %s on its existing retry policy', (code) => {
+    vi.useFakeTimers()
+    const h = setup()
+    h.up()
+    const check = vi.fn(async () => ({ kind: 'unreachable' as const, cause: 'offline' }))
+    const stop = watchSignIn(h.connection.hub, { check, onSignedOut: vi.fn() })
+    const cause = { cause: 'close-event' as const, code, reason: '', wasClean: true }
+    expect(workspaceCloseOf(cause)).toBeUndefined()
+    h.newest('/client').closedBy(code)
+    expect(h.state()).toBe('offline')
+    expect(h.live.connection.reason).toBeUndefined()
+    expect(check).toHaveBeenCalledOnce()
+    vi.advanceTimersByTime(500)
+    expect(h.count('/client')).toBe(2)
+    stop()
+  })
 })
 
 describe('two sockets per signed-in client app (POD-7768)', () => {

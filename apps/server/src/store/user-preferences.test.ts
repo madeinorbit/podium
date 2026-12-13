@@ -81,11 +81,8 @@ describe('a preference row belongs to one person', () => {
     // The leak, stated directly: Alice configures her notification routing, and Bob —
     // who has never opened the settings screen — must not be served it.
     await prefs.set(ALICE, 'notifications.ntfyTopic', 'alice-secret-topic', AT)
-    await prefs.set(ALICE, 'notifications.telegramChatId', '-100alice', AT)
-
     const bob = await settings.getSettingsFor(BOB)
     expect(bob.notifications.ntfyTopic).toBe('')
-    expect(bob.notifications.telegramChatId).toBe('')
     // …and Alice still has hers, so this is not passing because nothing was
     // stored at all.
     expect((await settings.getSettingsFor(ALICE)).notifications.ntfyTopic).toBe(
@@ -98,10 +95,10 @@ describe('a preference row belongs to one person', () => {
     // every other case in this file green, because they all resolve through the
     // bulk read. `preferenceFor` goes through THIS method, so an unscoped
     // single-key read is the same leak reached by a different door.
-    await prefs.set(ALICE, 'notifications.telegramChatId', '-100alice', AT)
-    await prefs.set(BOB, 'notifications.telegramChatId', '-100bob', AT)
-    expect(await prefs.get(ALICE, 'notifications.telegramChatId')).toBe('-100alice')
-    expect(await prefs.get(BOB, 'notifications.telegramChatId')).toBe('-100bob')
+    await prefs.set(ALICE, 'notifications.ntfyTopic', 'alice-topic', AT)
+    await prefs.set(BOB, 'notifications.ntfyTopic', 'bob-topic', AT)
+    expect(await prefs.get(ALICE, 'notifications.ntfyTopic')).toBe('alice-topic')
+    expect(await prefs.get(BOB, 'notifications.ntfyTopic')).toBe('bob-topic')
 
     // …and a person with NO row reads absent even while someone else has one —
     // the direction that fails when the filter is gone and the other person's

@@ -1,4 +1,5 @@
 import { fixtureWriteScope } from '@podium/sync/testing'
+import { seedSessionRows } from './test-support/session-row-seed'
 /**
  * THE BOOTSTRAP MUST NOT BE QUADRATIC IN THE CORPUS (POD-1614).
  *
@@ -45,7 +46,7 @@ import { asCapabilityRef, asDeviceId, type Principal } from '@podium/protocol'
 import { queryAttributionEnabled } from '@podium/runtime/query-attribution'
 import type { EntityChangeSpec, Ledger } from '@podium/sync'
 import { describe, expect, it, vi } from 'vitest'
-import { SessionRegistry } from './relay'
+import { SessionRegistry } from './live/relay'
 import type { SessionStore } from './store'
 import { issueRowFixture } from './test-support/issue-row'
 import { seedRows } from './test-support/seed-rows'
@@ -536,7 +537,8 @@ describe('POD-6155 — feed passes read grants in one grouped query', () => {
             .writes.system('conversations.discovery')
             .commit({
               write: async (scope) =>
-                await store.sessions.upsertSessions(
+                await seedSessionRows(
+                  store,
                   scope,
                   ids.map((id) => ({
                     id,
@@ -554,11 +556,8 @@ describe('POD-6155 — feed passes read grants in one grouped query', () => {
                     durableLabel: id,
                     createdAt: '2026-11-11T00:00:00.000Z',
                     lastActiveAt: '2026-11-11T00:00:00.000Z',
-                    lastOutputAt: null,
-                    lastInputAt: null,
                     lastResumedAt: null,
                     machineId: store.hostMachine!.id,
-                    headless: false,
                     issueId: null,
                     archived: false,
                     workState: null,

@@ -16,46 +16,40 @@
 
 import { createLogger } from '@podium/logger'
 import { AgentKind, asUserId, type MachineId, type SessionId } from '@podium/model'
-import { asDelegationRef } from '@podium/protocol'
-import {
-  CAP_CONTEXT_OBSERVATION_V1,
-  CAP_CONTEXT_READ_V1,
-  RuntimeAttachmentRef,
-  type RuntimeEvent,
-} from '@podium/protocol/daemon'
-import { MutationLedger, type SyncRepository } from '@podium/sync'
+import { CAP_CONTEXT_OBSERVATION_V1, type RuntimeEvent } from '@podium/protocol/daemon'
+import { MutationLedger } from '@podium/sync'
 import { AutoContinueController } from '../../auto-continue'
-import { systemPrincipal, userCommandPrincipal } from '../../command-principal'
+import { userCommandPrincipal } from '../../command-principal'
 import { BrowserOpenGateway } from '../../gateway/browser-open'
 import { ClientRegistry } from '../../gateway/client-registry'
-import { harnessDisplayName, harnessInterrupt } from '../../harness-manifest'
-import { machineUseDecision, ownershipSnapshotFromMachines } from '../../machine-access'
+import { harnessInterrupt } from '../../harness-manifest'
 import type { SessionStore } from '../../store'
 import { afterCommit, applyAfterCommit, spanOpen } from '../../store/executor/executor'
-import { HeadlessService } from '../sessions/headless'
 import { SessionActivityHistory } from './activity-history'
 import { SessionClientControl } from './client-control'
 import { AgentConcurrencyHistory } from './concurrency-history'
-import { SessionContextReads } from './context-reads'
+import { transcriptContext } from './context-reads'
 import { SessionDaemonLifecycle } from './daemon-lifecycle'
 import { SessionDaemonProjection } from './daemon-projection'
 import {
+  ensureDeliverCommands,
+  lapseHeldDeliveries,
+  registerSessionDeliverHandlers,
+  withdrawQueuedRow,
+} from './deliver-command'
+import {
   archivedSessionSendReason,
-  chatUploadStageAnswer,
   type InboxQueuePort,
   inboxActorColumns,
-  inboxActorFromColumns,
-  type QueuedInboxMessage,
+  initialPromptQueueId,
   type QueuedWake,
   SessionInbox,
   SYSTEM_INBOX_PRINCIPAL,
 } from './inbox'
-import { createInterruptCommand } from './interrupt-command'
-import { credentialNamedBy, SessionLaunchConfig } from './launch-config'
+import { SessionLaunchConfig } from './launch-config'
 import type { SessionLifecycle, SessionLifecycleDeps } from './lifecycle'
+import { inboxRowOf, type QueuedMessageRow } from './queued-row'
 import type { Session, SessionDurableState } from './session'
-
-type QueuedMessageRow = Awaited<ReturnType<SyncRepository['listQueuedMessages']>>[number]
 
 /** The message ledger's end for removed sessions (POD-4816), shared by kill and
  *  issue deletion. A lifecycle built without a message ledger (a fixture) has
@@ -68,54 +62,11 @@ function failMessagesToRemovedSessions(
   }
 }
 
-/** A queued row's stored file refs (POD-4795). Only this module writes the
- *  column, from refs already checked against the session; a value that no
- *  longer decodes is reported, and the row goes on as text alone rather than
- *  blocking the session's whole queue. */
 const log = createLogger('server:session-wiring')
-function storedQueueAttachments(json: string | null): {
-  attachments?: readonly RuntimeAttachmentRef[]
-} {
-  if (json === null) return {}
-  try {
-    const parsed = RuntimeAttachmentRef.array().safeParse(JSON.parse(json))
-    if (parsed.success) return parsed.data.length ? { attachments: parsed.data } : {}
-  } catch {}
-  log.error('queued row file refs do not decode; typing its text only')
-  return {}
-}
-
-/** A stored queued row, as the inbox reads it: from the session's list and from its claim. */
-function inboxRowOf(row: QueuedMessageRow): QueuedInboxMessage {
-  return {
-    id: row.id,
-    text: row.text,
-    queuedAt: row.queuedAt,
-    attempts: row.attempts,
-    deliveryOwner: row.deliveryOwner,
-    deliveryJournal: row.deliveryJournal,
-    inputOrigin: row.inputOrigin,
-    principal: {
-      kind: row.principalKind,
-      principalRef: row.principalRef,
-      delegation: row.delegationRef ? asDelegationRef(row.delegationRef) : null,
-      attribution: {
-        actor: inboxActorFromColumns(row.actorKind, row.actorId),
-        onBehalfOf: row.onBehalfOf ? asUserId(row.onBehalfOf) : null,
-      },
-    },
-    sourceMessageId: row.sourceMessageId,
-    delivery: row.delivery,
-    ...storedQueueAttachments(row.attachmentsJson),
-    ...(row.retractRequestedAt != null ? { retractRequestedAt: row.retractRequestedAt } : {}),
-    ...(row.failureReportedAt != null ? { failureReportedAt: row.failureReportedAt } : {}),
-  }
-}
 
 import { freeAfterSessionGone } from '../issues/worktree-free-command'
 import { SessionLiveTopics } from './live-topics'
 import { SessionMachineReconciler } from './machine-reconciler'
-import { SessionNaming } from './naming'
 import { SessionObserverIdentity } from './observer-identity'
 import { sessionsWithOpenPark } from './park-command'
 import { SessionBroadcastCoordinator } from './publication/broadcast'
@@ -135,12 +86,12 @@ import { SessionClientPlane } from './session-client-plane'
 import { SessionKill, type SessionKillPorts } from './session-kill'
 import { SessionMetaOps } from './session-meta-ops'
 import { SessionRevival } from './session-revival'
-import { DEFAULT_GEOMETRY } from './session-shared'
 import { SessionStart } from './session-start'
 import { sessionStatePrincipalFor } from './session-state/registry'
 import { SessionStateService } from './session-state/service'
 import { SessionTeardown } from './session-teardown'
 import { AutoContinueSettingsRefresh } from './settings-refresh'
+import { sessionSnapshot } from './snapshot-query'
 import { TurnPreviewAccumulator } from './turn-preview'
 import { turnPreviewEnabled } from './turn-preview-flag'
 import { SessionView } from './view'
@@ -162,22 +113,28 @@ export function wireSessionLifecycle(life: SessionLifecycle, deps: SessionLifecy
   bag.store = deps.store
   bag.sessions = deps.sessions ?? new Map()
   bag.now = deps.now
-  bag.mutations = deps.mutations ?? new MutationLedger(store.sync, () => bag.now())
+  bag.mutations =
+    deps.mutations ??
+    new MutationLedger(
+      store.sync,
+      () => bag.now(),
+      async (fn) => await store.transact(fn),
+    )
   bag.clients = deps.clients ?? new ClientRegistry()
   bag.bus = deps.bus
   bag.machines = machines
-  bag.rpc = deps.rpc
-  bag.contextReads = new SessionContextReads({
-    session: (id) => bag.sessions.get(id),
-    connected: (id) => machines.hasDaemon(id),
-    supported: (id) => machines.daemonSupports(id, CAP_CONTEXT_READ_V1),
-    read: (input, machineId, signal) => deps.rpc.contextRead(input, machineId, signal),
-  })
   bag.activityFlushTimer?.unref?.()
   bag.funnel = deps.funnel
   bag.concurrencyHistory = new AgentConcurrencyHistory({
     sessions: () => bag.sessions.values(),
-    machineConnected: (machineId) => machines.hasDaemon(machineId),
+    machineConnected: (machineId) => machines.linkedHere(machineId),
+    // POD-8049: one statement per sample, for the sessions it may count.
+    readActivityAt: async (sessionIds) =>
+      new Map(
+        [...(await deps.savedReadings.readSavedReadings('session.activity', sessionIds))].map(
+          ([id, reading]) => [id, reading.value.activityAt],
+        ),
+      ),
     events: store.events,
     bus: bag.bus,
     now: () => bag.now(),
@@ -196,13 +153,6 @@ export function wireSessionLifecycle(life: SessionLifecycle, deps: SessionLifecy
     daemonLinkKind: async (machineId) => await deps.daemonLinkKind?.(machineId),
     ...(deps.issueToken ? { issueToken: deps.issueToken } : {}),
   })
-  bag.naming = new SessionNaming({
-    session: (sessionId) => bag.sessions.get(sessionId),
-    mutate: (writer, sessionId, write) => {
-      const metadata: SessionMetaOps = bag.sessionMetaOps
-      return metadata.mutateSessionMeta(writer, sessionId, write)
-    },
-  })
   const machineReconciler = new SessionMachineReconciler({
     sessions: () => bag.sessions.values(),
     queuedMessageCounts: (sessionIds) => store.sync.queuedMessageCounts(sessionIds),
@@ -212,7 +162,7 @@ export function wireSessionLifecycle(life: SessionLifecycle, deps: SessionLifecy
         SESSION_RUN_KIND,
       )) !== undefined,
     drainInbox: (sessionId) => bag.inbox.drain(sessionId),
-    triggerLakeSweep: (machineId) => bag.deps.memory.triggerLakeSweep(machineId),
+    triggerLakeSweep: (machineId) => bag.deps.transcriptLake.triggerSweep(machineId),
     resetPriorities: () => bag.state.resetPriorities(),
     pushPriorities: () => bag.pushPriorities(),
     parkArchivedSession: (sessionId) => bag.parkArchivedSession(bag.deps.writers.daemon, sessionId),
@@ -238,9 +188,8 @@ export function wireSessionLifecycle(life: SessionLifecycle, deps: SessionLifecy
       // LEGACY(remove-after: 2027-02): names the credential an old account reads as on its row; removing it drops the write-back for sessions from before credentials
       // The process holds this credential's secret from here on, so the row
       // names it: a removal, an unshare or a member leaving finds the session by
-      // it, and its input hold is keyed by it (POD-7594, F5). A headless row
-      // keeps its account; it is found by that.
-      if (!session.credentialId && !session.headless) {
+      // it, and its input hold is keyed by it (POD-7594, F5).
+      if (!session.credentialId) {
         const credentialId = stored.credentialId
         await bag.repository.write(
           bag.deps.writers.daemon,
@@ -285,8 +234,6 @@ export function wireSessionLifecycle(life: SessionLifecycle, deps: SessionLifecy
     endUnheld: (sessionId, reason) => bag.daemonLifecycle.applyRecoveryFailed(sessionId, reason),
     raiseGenerations: (entries) => store.observationCheckpoints.raiseGenerations(entries),
     machineAccess: (machineId) => sessionClientPlane.recoveryMachineAccess(machineId),
-    rebindHeadless: (session) => bag.rebindHeadless(session),
-    reestablishHeadless: (session) => bag.reestablishHeadless(session),
     markVolatileSessionDirty: (sessionId, fields) =>
       bag.repository.markVolatileSessionDirty(sessionId, fields),
     write: (session, mutate) => bag.repository.write(bag.deps.writers.daemon, session, mutate),
@@ -330,14 +277,6 @@ export function wireSessionLifecycle(life: SessionLifecycle, deps: SessionLifecy
   bag.daemonProjection = new SessionDaemonProjection({
     sessions: bag.sessions,
     ensureTranscript: (session) => bag.repository.ensureTranscript(session),
-    recordSessionGitActivity: (sessionId, input) => {
-      if (
-        bag.sessions.get(sessionId)?.hasBoundDriver ||
-        runtimeEventGate?.ready(sessionId) === true
-      )
-        return
-      bag.bus.emit('issue.sessionDerived', { kind: 'gitActivity', sessionId, ...input })
-    },
     binding: bag.bindingReceipts,
     persist: (session) => bag.repository.persist(bag.deps.writers.daemon, session),
     write: (session, mutate) => bag.repository.write(bag.deps.writers.daemon, session, mutate),
@@ -352,20 +291,20 @@ export function wireSessionLifecycle(life: SessionLifecycle, deps: SessionLifecy
         items,
         ...(reset !== undefined ? { reset } : {}),
       }),
-    adoptWorktree: (issueId, machineId, message) =>
-      bag.bus.emit('issue.sessionDerived', { kind: 'adoptWorktree', issueId, machineId, message }),
+    // Awaited in the report's transaction (POD-8004): `emitDurable`, never the deferred `emit`.
+    adoptWorktree: (issueId, machineId, folder) =>
+      bag.bus.emitDurable('issue.sessionDerived', {
+        kind: 'adoptWorktree',
+        issueId,
+        machineId,
+        folder,
+      }),
+    issueIdOf: async (sessionId) => (await store.sessions.getSession(sessionId))?.issueId,
   })
 
-  bag.workspace = new SessionWorkspace({
-    store,
-    readSession: (sessionId) => bag.residency.ensure(sessionId, 'workspace'),
-    rpc: bag.rpc,
-    machines,
-    issueAccess: bag.deps.issueAccess,
-    getSession: (sessionId) => bag.sessions.get(sessionId),
-    onWorktreesChanged: (repoPath, machineId) => bag.deps.onWorktreesChanged(repoPath, machineId),
-    ...(bag.deps.commitRepoWrite ? { commitRepoWrite: bag.deps.commitRepoWrite } : {}),
-  })
+  bag.workspace = new SessionWorkspace({ store, issueAccess: bag.deps.issueAccess })
+  // A person's read marks and snoozes are rows (POD-8157): the api services' member.
+  bag.userState = deps.userState
   bag.state = new SessionStateService({
     store,
     now: () => bag.now(),
@@ -376,19 +315,7 @@ export function wireSessionLifecycle(life: SessionLifecycle, deps: SessionLifecy
     // the port's own comment for why the two-parameter form was unsafe.
     sessionOwner: ({ sessionId, memo }) => ownership.sessionOwner(sessionId, memo),
     primeOwnerMemo: (memo, sessionIds) => bag.primeOwnerMemo(memo, sessionIds),
-    persistSession: async (writer, sessionId, additionalWrite) => {
-      const session = bag.sessions.get(sessionId)
-      if (session) return bag.repository.persist(writer, session, additionalWrite)
-    },
-    writeSession: async (writer, sessionId, mutate) => {
-      const session = bag.sessions.get(sessionId)
-      if (session) await bag.repository.write(writer, session, mutate)
-    },
-    mutateSession: (writer, sessionId, mutate) => {
-      return bag.mutateSessionMeta(writer, sessionId, (draft: SessionDurableState) => mutate(draft))
-    },
     liveWriter: bag.deps.writers.live,
-    broadcastSessions: () => bag.broadcastSessions(),
     broadcastToClients: (message, options) => bag.broadcastToClients(message, options),
     deliverToClient: (clientId, message) => {
       const client = bag.clients.get(clientId)
@@ -397,13 +324,15 @@ export function wireSessionLifecycle(life: SessionLifecycle, deps: SessionLifecy
     toMachine: (machineId, message) => bag.toMachine(machineId, message),
     onNativeViewReleased: (sessionId) => bag.inbox?.drain(sessionId),
     onHeldChanged: (sessionId) => bag.bus.emit('session.heldChanged', { sessionId }),
-    onArchived: async (writer, sessionId) => {
-      await bag.parkArchivedSession(writer, sessionId)
-    },
   })
   // The durable records of sessions read from the database (POD-6160).
   bag.records = new SessionRecords({ store, sessions: bag.sessions })
-  bag.view = new SessionView({ records: bag.records, store, state: bag.state })
+  bag.view = new SessionView({
+    records: bag.records,
+    store,
+    state: bag.state,
+    userState: bag.userState,
+  })
   // A session's live readings, as topics (POD-6764). A session nothing here
   // runs answers from its row, read once per snapshot and never made resident.
   bag.liveTopics = new SessionLiveTopics({
@@ -413,10 +342,10 @@ export function wireSessionLifecycle(life: SessionLifecycle, deps: SessionLifecy
       return row && !row.deletedAt
         ? {
             geometry: row.geometry,
-            lastInputAt: row.lastInputAt,
-            busy: row.busy === true,
             status: row.status,
             exitCode: row.exitCode,
+            contextUse: (await deps.savedReadings.readSavedReading('session.contextUse', sessionId))
+              ?.value,
           }
         : undefined
     },
@@ -426,18 +355,8 @@ export function wireSessionLifecycle(life: SessionLifecycle, deps: SessionLifecy
     transcriptContext: async (sessionId) => {
       const row = await store.sessions.loadSession(sessionId)
       if (!row || row.deletedAt || !row.resumeKind || !row.resumeValue) return undefined
-      const agentKind = AgentKind.safeParse(row.agentKind)
-      if (!agentKind.success) return undefined
-      const observation = await bag.rpc.transcriptContext(
-        {
-          sessionId,
-          agentKind: agentKind.data,
-          cwd: row.cwd,
-          resume: { kind: row.resumeKind, value: row.resumeValue },
-        },
-        row.machineId,
-      )
-      return observation?.context
+      if (!AgentKind.safeParse(row.agentKind).success) return undefined
+      return (await transcriptContext(deps.machineQueries, sessionId, row.machineId))?.context
     },
   })
   bag.repository = new SessionRepository({
@@ -461,6 +380,9 @@ export function wireSessionLifecycle(life: SessionLifecycle, deps: SessionLifecy
     sessionLiveChanged: (sessionId) => bag.liveTopics.changed(sessionId),
     now: () => bag.now(),
     onStatusChanged: (sessionId) => bag.bus.emit('session.statusChanged', { sessionId }),
+    // The stop rule's input (POD-8055): the saved activity, read in the stop's transaction.
+    savedActivity: async (sessionId) =>
+      (await bag.deps.savedReadings.readSavedReading('session.activity', sessionId))?.value,
     records: bag.records,
     withSession: (sessionId, reason, fn) => bag.residency.withSession(sessionId, reason, fn),
   })
@@ -478,12 +400,9 @@ export function wireSessionLifecycle(life: SessionLifecycle, deps: SessionLifecy
       }
       return false
     },
-    holdsWork: (sessionId) =>
-      bag.state.holdsWork(sessionId) ||
-      bag.repository.replayingTranscript(sessionId) ||
-      // A run in flight keeps nothing in memory (POD-7680): its command row is the state, and
-      // the hand-over and the settle load the session again.
-      bag.inbox?.holdsWork(sessionId) === true,
+    // A run in flight keeps nothing in memory (POD-7680), nor a delivery (POD-8062, POD-8383):
+    // the command row is the state, and the hand-over and the settle load the session again.
+    holdsWork: (sessionId) => bag.repository.replayingTranscript(sessionId),
     evict: (session) => bag.repository.evictResident(session),
     evictParked: deps.residency?.evictParked !== false,
     ...(deps.residency?.sweepIntervalMs !== undefined
@@ -502,26 +421,13 @@ export function wireSessionLifecycle(life: SessionLifecycle, deps: SessionLifecy
     now: () => bag.now(),
     writer: bag.deps.writers.lifecycle,
     store,
-    view: bag.view,
-    repository: bag.repository,
-    state: bag.state,
     launchConfig: bag.launchConfig,
     durableLabelFor: (sessionId) => bag.deps.durableLabelFor(sessionId),
-    hasSession: async (sessionId) =>
-      bag.sessions.has(sessionId) ||
-      (await store.sessions.getSession(sessionId))?.deletedAt === null,
-    registerSession: (session) => {
-      bag.registerSession(session)
-    },
-    sessionMachineId: (sessionId) => bag.sessions.get(sessionId)?.machineId,
     defaultMachine: () => machines.defaultMachine(),
     machineName: (machineId) => machines.machineName(machineId),
     resolveMachineForAgent: (requested, cwd, agentKind, use) =>
       machines.resolveMachineForAgent(requested, cwd, agentKind, use),
-    onSpawnTargetLogin: (input) => bag.deps.onSpawnTargetLogin?.(input),
-    toMachine: (machineId, message) => bag.toMachine(machineId, message),
-    toPtyInput: (machineId, input) => bag.toPtyInput(machineId, input),
-    broadcastSessions: () => bag.broadcastSessions(),
+    prepareTarget: (target) => bag.workspace.prepareTarget(target),
     soleOwnerForCwd: async (cwd, machineId) =>
       (await bag.deps.issueAccess.soleOwnerForCwd(cwd, machineId)) ?? undefined,
     // Every active member may put work into every task (design §2.2,
@@ -538,70 +444,37 @@ export function wireSessionLifecycle(life: SessionLifecycle, deps: SessionLifecy
       : {}),
     ...(bag.deps.ownerMayUseMachine ? { ownerMayUseMachine: bag.deps.ownerMayUseMachine } : {}),
     sessionOwner: (sessionId) => ownership.sessionOwner(sessionId),
-    queueInitialPrompt: (i) => bag.inbox.queueInitialPrompt(i),
+    // The first prompt's queued row, in the start's commit (POD-8068): the row and its retry
+    // job, nothing in memory. The machine's bind drains it.
+    queueInitialPrompt: async (i) => {
+      await enqueue({
+        id: i.sourceMessageId ?? initialPromptQueueId(i.sessionId),
+        sessionId: i.sessionId,
+        text: i.text,
+        inputOrigin: i.inputOrigin ?? 'controller',
+        queuedAt: bag.now(),
+        principal: SYSTEM_INBOX_PRINCIPAL,
+        sourceMessageId: i.sourceMessageId ?? null,
+        // The first turn, never a steer into one, whoever wrote it.
+        delivery: 'when-ready',
+        ...(i.attachments?.length ? { attachments: i.attachments } : {}),
+      })
+      return { ok: true, queued: true }
+    },
     ...(bag.deps.recordSpawnPrompt ? { recordSpawnPrompt: bag.deps.recordSpawnPrompt } : {}),
     ...(bag.deps.recordOwnerPrompt ? { recordOwnerPrompt: bag.deps.recordOwnerPrompt } : {}),
-    emitSessionCreated: (payload) => bag.bus.emit('session.created', payload),
-  })
-  bag.headless = new HeadlessService({
-    readSession: (sessionId) => bag.residency.ensure(sessionId, 'headless'),
-    durableLabelFor: (sessionId) => bag.deps.durableLabelFor(sessionId),
-    getSession: (sessionId) => bag.sessions.get(sessionId),
-    registerSession: (session) => bag.registerSession(session),
-    resolveMachine: (requested, cwd, agentKind) =>
-      bag.machines.resolveMachineForAgent(requested, cwd, agentKind),
-    // Headless selection ports remain tracked separately in POD-3605.
-    defaultMachine: () => bag.machines.defaultMachine(),
-    toMachine: (machineId, message) => machines.toMachine(machineId, message),
-    nextRequestId: (prefix) => bag.rpc.nextRequestId(prefix),
-    defaultGeometry: () => ({ ...DEFAULT_GEOMETRY }),
-    // The headless row commits through the writer of whoever asked (POD-6606).
-    persist: (writer, session) => bag.persist(writer, session),
-    write: (writer, session, mutate) => bag.repository.write(writer, session, mutate),
-    broadcastSessions: () => bag.broadcastSessions(),
-    clients: () => bag.clients.values(),
-    // Fenced per frame like the headed paths, so every headless spawn and
-    // reattach carries its own observation generation (POD-4806 review).
-    fenceObservation: (session) => bag.observerIdentity.fence(session),
-    // The same allowed/denied answer the headed reattach probe computes.
-    reattachMachineAccess: async (machineId) =>
-      machineUseDecision(
-        systemPrincipal(store.workspaceId, 'session-rebind'),
-        machineId,
-        await ownershipSnapshotFromMachines(machines),
-      ) === 'granted'
-        ? 'allowed'
-        : 'denied',
-    // The resolver, as a headed launch uses it, for a headless turn's owner
-    // on its machine (POD-6733): the session's account id read as a credential.
-    credentialAccess: async ({ agentKind, accountId, ownerUserId, machineId, sessionId }) => {
-      const stored = await bag.launchConfig.storedCredential({
-        harness: agentKind,
-        accountId,
-        ownerUserId,
-        machineId,
-        sessionId,
-      })
-      if (!stored.ok) return stored
-      return await bag.launchConfig.access({
-        harness: agentKind,
-        credentialId: stored.credentialId,
-        owner: ownerUserId,
-        machineId,
-        sessionId,
-      })
-    },
-    // Late-bound: the gateway is constructed further down; reads inside the
-    // closure stay legal per the file header.
-    relay: () => bag.runtimeGateway,
-    store: () => ({
-      history: (input) => bag.rpc.readTranscript(input, { kind: 'system', id: 'headless-turn' }),
-      snapshot: (sessionId, machineId) => bag.rpc.runtimeSnapshot(sessionId, machineId),
-    }),
   })
   // THE ROW AND ITS RETRY IN ONE TRANSACTION (POD-7916, design POD-7834 D10): every enqueue,
   // the running session's and the parked one's with its wake (POD-7919), upserts the retry job.
-  const enqueue: InboxQueuePort['enqueue'] = (row) => {
+  // THE ROW AND ITS DELIVERY IN ONE TRANSACTION (POD-8062): a session that takes input now gets
+  // its next `session.deliver` with the row; a parked one's is created after its wake's run.
+  const enqueue: InboxQueuePort['enqueue'] = (row) =>
+    store.transact(async () => {
+      const inserted = await enqueueRow(row)
+      if (inserted) await ensureDeliverCommands(store, row.sessionId)
+      return inserted
+    })
+  const enqueueRow: InboxQueuePort['enqueue'] = (row) => {
     const actor = inboxActorColumns(row.principal.attribution.actor)
     return enqueueWithRetry(store, {
       id: row.id,
@@ -622,14 +495,6 @@ export function wireSessionLifecycle(life: SessionLifecycle, deps: SessionLifecy
   }
   const inbox = new SessionInbox({
     getSession: (sessionId) => bag.sessions.get(sessionId),
-    // Rows to a session whose credential was withdrawn stay queued (POD-7591).
-    inputHeld: (session) =>
-      deps.credentialInputHeld?.(session.sessionId, credentialNamedBy(session)) ?? false,
-    // The daemon database behind this process's link to the session's machine (POD-7957).
-    deliveryJournalOf: (sessionId) => {
-      const machineId = bag.sessions.get(sessionId)?.machineId
-      return machineId ? deps.daemonDatabaseIdOf?.(machineId) : undefined
-    },
     queue: {
       enqueue,
       count: async (sessionId) =>
@@ -638,8 +503,6 @@ export function wireSessionLifecycle(life: SessionLifecycle, deps: SessionLifecy
         const rows: Promise<QueuedMessageRow[]> = store.sync.listQueuedMessages(sessionId)
         return (await rows).map(inboxRowOf)
       },
-      reserveDelivery: (id, journal) => store.sync.reserveQueuedDelivery(id, journal ?? null),
-      releaseDelivery: (id, attempts) => store.sync.releaseQueuedDelivery(id, attempts),
       delete: (id) => store.sync.deleteQueuedMessage(id),
       // The saved marks of POD-7911 (design POD-7834 D3, D4): each one guarded statement.
       claim: async (id) => {
@@ -647,16 +510,21 @@ export function wireSessionLifecycle(life: SessionLifecycle, deps: SessionLifecy
         return row === undefined ? undefined : inboxRowOf(row)
       },
       markFailureReported: (id, at) => store.sync.markQueuedFailureReported(id, at),
-      deleteUnreserved: (id) => store.sync.deleteUnreservedQueuedMessage(id),
-      requestRetract: (id, at) => store.sync.requestQueuedRetract(id, at),
-      clearRetract: (id) => store.sync.clearQueuedRetract(id),
     },
-    daemon: {
-      canSendInput: (sessionId) => {
-        const session: Session | undefined = bag.sessions.get(sessionId)
-        return session?.terminal.hasBoundPty === true && machines.hasDaemon(session.machineId)
+    // An agent's rows reach its machine as machine commands (POD-8062): rows only.
+    deliveries: {
+      ensure: async (sessionId, opts) => {
+        await store.transact(async () => {
+          if (opts?.rebound) await lapseHeldDeliveries(store, sessionId)
+          await ensureDeliverCommands(store, sessionId)
+        })
       },
-      sendInput: (machineId, input) => bag.toPtyInput(machineId, input),
+      withdraw: async (session, row) =>
+        await withdrawQueuedRow(
+          store,
+          { id: session.sessionId, machineId: session.machineId },
+          row,
+        ),
     },
     authorization: {
       authorizeAtDrain: (input) => life.authorizeQueuedInputAtApply(input),
@@ -765,14 +633,6 @@ export function wireSessionLifecycle(life: SessionLifecycle, deps: SessionLifecy
     },
     attention: {
       stateChanged: (input) => bag.bus.emit('session.stateChanged', input),
-      answered: async ({ ownerUserId, sessionId, attribution }) => {
-        await store.events.appendEvent({
-          ts: new Date(bag.now()).toISOString(),
-          kind: 'session.inbox.answered',
-          subject: sessionId,
-          payload: { sessionId, ownerUserId, attribution },
-        })
-      },
       promptFailed: async ({
         ownerUserId,
         sessionId,
@@ -828,16 +688,15 @@ export function wireSessionLifecycle(life: SessionLifecycle, deps: SessionLifecy
     persistDraft: (writer, session, draft) => life.repository.persistDraft(writer, session, draft),
     broadcast: () => bag.broadcastSessions(),
     harnessInterrupt,
-    harnessName: harnessDisplayName,
     prepareSend: (writer, sessionId, attribution, kind, origin) =>
       life.prepareInboxSend(writer, sessionId, attribution, kind, origin),
     ownerOf: async (sessionId) => (await ownership.sessionOwner(sessionId))?.owner,
-    setSessionDraft: (input) => life.state.setDraft(input),
-    draftText: (sessionId) => bag.state.draftText(sessionId),
+    clearDraftIfText: (input) => life.state.clearDraftIfText(input),
+    restoreDraftIfEmpty: (input) => life.state.restoreDraftIfEmpty(input),
     enqueueWithWake: async (row, principal) => {
       // Rehearsal queues only: no authorization, command or forward pass.
       if (process.env.PODIUM_REHEARSAL === '1')
-        return { inserted: await enqueue(row), wake: 'requested' }
+        return { inserted: await enqueueRow(row), wake: 'requested' }
       const authorized = await life.authorizeQueuedInputAtApply({
         sessionId: row.sessionId,
         principal,
@@ -853,9 +712,10 @@ export function wireSessionLifecycle(life: SessionLifecycle, deps: SessionLifecy
       }
       // The cause and its saved wake commit together (POD-7919). The insert and
       // every nested run/nudge transaction use this workspace's executor frame.
-      // A repeated id inserts nothing and joins the session's open run.
+      // A repeated id inserts nothing and joins the session's open run. The row's delivery is
+      // created after the run, so it is numbered after it in the session's partition (POD-8062).
       return await store.transact<{ inserted: boolean; wake: QueuedWake }>(async () => {
-        const inserted = await enqueue(row)
+        const inserted = await enqueueRow(row)
         // Late-bound: revival is constructed below; withSession is a residency
         // lease, so it can reenter the session already held by queueText.
         const revival: SessionRevival = bag.sessionRevival
@@ -868,6 +728,7 @@ export function wireSessionLifecycle(life: SessionLifecycle, deps: SessionLifecy
           log.warn('wake-on-queue failed', { sessionId: row.sessionId, reason })
           return { inserted, wake: { failed: reason } }
         }
+        if (inserted) await ensureDeliverCommands(store, row.sessionId)
         return { inserted, wake: result.requested ? 'requested' : 'running' }
       })
     },
@@ -875,56 +736,22 @@ export function wireSessionLifecycle(life: SessionLifecycle, deps: SessionLifecy
       await deps.onWakeUnavailable?.(sessionId, reason),
     // Take-control / hold-control re-auth at every apply (POD-1081).
     authorizeDrive: (principal, sessionId) => ownership.authorizeClientDrive(principal, sessionId),
-    // There is one route (POD-4427): agents go through the runtime gateway and
-    // only plain-terminal shells keep the server's raw transport. The
-    // contractDelivery predicate this replaced is deleted with the routing gate.
+    // There is one route (POD-4427): agents go through the runtime gateway, and a
+    // plain-terminal shell's rows are typed by its machine (POD-8383). The
+    // routing predicate this replaced is deleted with the routing gate.
     contractAnswer: (input) =>
       bag.interactionAnswer?.(input) ??
       Promise.resolve({ ok: false, reason: 'unknown-interaction' }),
-    // Late-bound on purpose: `bag.runtimeGateway` is constructed further down
-    // this function, and the first drain that can need it runs strictly after
-    // a bind frame — long past composition.
-    contractCancel: (sessionId, rowId) => bag.runtimeGateway.cancelDelivery(sessionId, rowId),
-    contractDeliver: (input) =>
-      bag.runtimeGateway.send({
-        sessionId: input.sessionId,
-        turnId: input.turnId,
-        rowId: input.turnId,
-        deliveryRecovery: input.deliveryRecovery,
-        ...(input.held ? { held: input.held } : {}),
-        ...(input.deliveryJournal ? { deliveryJournal: input.deliveryJournal } : {}),
-        initialPrompt: input.initialPrompt,
-        text: input.text,
-        origin: input.origin,
-        delivery: input.delivery,
-        ...(input.attachments?.length ? { attachments: input.attachments } : {}),
-        principal: input.principal,
-      }),
-    // A chat upload held on the server is staged under its own id on the
-    // machine the session runs on NOW (POD-2148). Late-bound like the rest.
-    stageChatUpload: async ({ sessionId, attachment }) => {
-      const issueId = bag.sessions.get(sessionId)?.issueId
-      const bytes =
-        issueId && deps.chatUploads
-          ? await deps.chatUploads.bytes(issueId, attachment.id)
-          : undefined
-      if (!bytes)
-        return { fail: `${attachment.filename} is no longer stored with this session's issue` }
-      const staged = await bag.runtimeGateway.stageAttachment({
-        sessionId,
-        source: {
-          bytes,
-          filename: attachment.filename,
-          mediaType: attachment.mediaType,
-          id: attachment.id,
-        },
-      })
-      return chatUploadStageAnswer(attachment, staged)
-    },
-    // Stop is a machine command (POD-7675), for headed sessions too.
-    contractInterrupt: (sessionId, opts) => bag.runtimeGateway.interrupt(sessionId, opts),
-    // Late-bound for the same reason the two above it are.
-    contractConfigure: (input) => bag.runtimeGateway.configure(input),
+  })
+  // The sender check at a delivery's hand-over (POD-8062): this process holds the machine's
+  // socket where it hands commands over.
+  registerSessionDeliverHandlers(store, {
+    admit: (sessionId, row) => inbox.admitForDelivery(sessionId, row),
+    typed: (sessionId, row) => inbox.shellRowTyped(sessionId, row),
+    held: (sessionId, row) => inbox.shellRowHeld(sessionId, row),
+    reject: (sessionId, row, reason) => inbox.rejectForDelivery(sessionId, row, reason),
+    holding: (sessionId, credential) =>
+      deps.credentialInputHeld?.(sessionId, credential as never) ?? false,
   })
   // A send to a parked session holds it resident while the send is handled
   // (POD-6160 D2f): the queue, the wake it asks for and the receipt read it.
@@ -933,16 +760,10 @@ export function wireSessionLifecycle(life: SessionLifecycle, deps: SessionLifecy
   bag.sendText = (input: any) =>
     leased(input.sessionId, 'sendText', () => bag.inbox.sendText(input))
   bag.interruptText = (input: any) => bag.inbox.interruptText(input)
-  bag.interruptTurn = (input: any) => bag.inbox.interruptTurn(input)
-  bag.configureSession = (input: any) => bag.inbox.configureSession(input)
   bag.queueText = (input: any) =>
     leased(input.sessionId, 'queueText', () => bag.inbox.queueText(input))
-  bag.retractQueuedMessage = (sessionId: SessionId, sourceMessageId: string) =>
-    leased(sessionId, 'retract', () => bag.inbox.retract(sessionId, sourceMessageId))
   bag.hasQueuedMessage = (sessionId: SessionId, sourceMessageId: string) =>
     bag.inbox.hasQueuedMessage(sessionId, sourceMessageId)
-  bag.queuedMessagePosition = (sessionId: SessionId, sourceMessageId: string) =>
-    bag.inbox.queuedMessagePosition(sessionId, sourceMessageId)
   bag.resumeAndSend = (input: any) =>
     leased(input.sessionId, 'resumeAndSend', () => bag.inbox.resumeAndSend(input))
   bag.answerAskUserQuestion = (input: any) =>
@@ -961,6 +782,9 @@ export function wireSessionLifecycle(life: SessionLifecycle, deps: SessionLifecy
     state: bag.state,
     inbox,
     browserOpen: bag.browserOpen,
+    outputSeen: async (sessionId) =>
+      ((await deps.savedReadings.readSavedReading('session.activity', sessionId))?.value
+        .lastOutputAt ?? null) !== null,
     mutate: (sessionId, change, issueRelevant) =>
       bag.repository.mutateSessionView(sessionId, change, issueRelevant),
     broadcastSessions: () => bag.broadcastSessions(),
@@ -1085,7 +909,7 @@ export function wireSessionLifecycle(life: SessionLifecycle, deps: SessionLifecy
     const ticket = session.beginContextBootstrap()
     try {
       if (ticket.changed) bag.broadcastSessions()
-      const reply = await bag.rpc.runtimeSnapshot(sessionId, machineId)
+      const reply = await sessionSnapshot(deps.machineQueries, sessionId, machineId)
       if (
         !session ||
         bag.sessions.get(sessionId) !== session ||
@@ -1114,24 +938,8 @@ export function wireSessionLifecycle(life: SessionLifecycle, deps: SessionLifecy
         await bag.daemonProjection.metadataSnapshot(sessionId, snapshot, {
           contextReplay: machines.daemonSupports(machineId, CAP_CONTEXT_OBSERVATION_V1),
         })
-        // Reconnect: the driver's snapshot binding carries its current
-        // worktree root (session.cwd is kept current on every sessionCwd).
-        // Restamp the row so grouping survives a daemon restart without
-        // waiting for the next move. Adoption itself already happened via the
-        // workspace oplog before the restart (the row and issue worktreePath
-        // persist), and the snapshot carries no kind/branch to re-adopt
-        // safely, so this is grouping only.
-        const workdir = reply.result.snapshot.binding.workdir
-        if (typeof workdir === 'string' && workdir !== '' && session.cwd !== workdir) {
-          await bag.repository.write(
-            bag.deps.writers.daemon,
-            session,
-            (draft: SessionDurableState) => {
-              draft.cwd = workdir
-            },
-          )
-          bag.broadcastSessions()
-        }
+        // The folder is not read from the snapshot: it is the daemon's `sessionCwd` report
+        // (POD-8004), saved on the row already.
       }
     } finally {
       session.finishContextBootstrap(ticket.epoch)
@@ -1214,43 +1022,6 @@ export function wireSessionLifecycle(life: SessionLifecycle, deps: SessionLifecy
     append: (sessionId, write) =>
       bag.repository.commitWithoutRow(bag.deps.writers.daemon, sessionId, write),
     board: (event) => bag.bus.emitDurable('issue.runtimeDerived', event),
-    // Contract-only workspace moves: the single projection that updates the
-    // row and adopts the issue worktree without the legacy sessionCwd frame.
-    // Mirrors SessionDaemonProjection's sessionCwd handling (cwd ask-before-
-    // write, broadcast, adoptWorktree) so contract-only external projections
-    // reproduce the user-visible effect. Safe to repeat: row write asks first,
-    // adoption is guarded on worktreePath null.
-    workspace: async (input) => {
-      const session = bag.sessions.get(input.sessionId)
-      if (!session) return
-      if (input.cwd && session.cwd !== input.cwd) {
-        const cwd = input.cwd
-        await bag.repository.write(
-          bag.deps.writers.daemon,
-          session,
-          (draft: SessionDurableState) => {
-            draft.cwd = cwd
-          },
-        )
-        bag.broadcastSessions()
-      }
-      if (input.cwd && session.issueId) {
-        bag.bus.emit('issue.sessionDerived', {
-          kind: 'adoptWorktree',
-          issueId: session.issueId,
-          machineId: session.machineId,
-          message: {
-            type: 'sessionCwd',
-            sessionId: input.sessionId,
-            cwd: input.cwd,
-            ...(input.kind ? { kind: input.kind } : {}),
-            ...(input.branch ? { branch: input.branch } : {}),
-            ...(input.repoRoot ? { repoRoot: input.repoRoot } : {}),
-            ...(input.explicit ? { explicit: true } : {}),
-          },
-        })
-      }
-    },
     // Contract-only browser opens: how the gateway learns the request without
     // the legacy sessionOpenUrl frame. The daemon's BrowserOpenManager still
     // owns the pending capability and executes the callback; this only routes
@@ -1294,17 +1065,7 @@ export function wireSessionLifecycle(life: SessionLifecycle, deps: SessionLifecy
     now: () => bag.now(),
   })
   bag.runtimeEventGate = runtimeEventGate
-  bag.runtimeGateway = new SessionRuntimeGateway({
-    rpc: bag.rpc,
-    queue: durableQueue,
-    machineOf: (sessionId: SessionId) => bag.sessions.get(sessionId)?.machineId,
-    // Stopping a turn is a machine command (POD-7675), on the machine commands' own clock.
-    createInterruptCommand: async (input) => await createInterruptCommand(bag.store, input),
-    // The one place "an unattributed turn acts as the system" is written down.
-    systemPrincipal: () => SYSTEM_INBOX_PRINCIPAL,
-    now: () => bag.now(),
-    events: runtimeEventGate,
-  })
+  bag.runtimeGateway = new SessionRuntimeGateway({ events: runtimeEventGate })
   // Complete runtime items are the shared terminal-to-transcript bridge. Capture
   // them at the accepted-event seam so live chat and restart hydration agree.
   // A parallel legacy transcriptDelta remains safe: SessionTerminal upserts it.
@@ -1381,7 +1142,8 @@ export function wireSessionLifecycle(life: SessionLifecycle, deps: SessionLifecy
     legacy: inbox,
     queue: durableQueue,
     // Every agent send is one durable row (POD-4795). Agents are always on
-    // the contract (POD-4427); only shells keep the raw transport.
+    // the contract (POD-4427); a shell's send goes through the inbox verbs, a
+    // durable row its machine types (POD-8383).
     onContract: (sessionId: SessionId) => {
       const session = bag.sessions.get(sessionId)
       return session !== undefined && session.agentKind !== 'shell'
@@ -1398,7 +1160,9 @@ export function wireSessionLifecycle(life: SessionLifecycle, deps: SessionLifecy
     },
   })
   bag.daemonLifecycle = new SessionDaemonLifecycle({
-    sessionLiveChanged: (sessionId) => bag.liveTopics.changed(sessionId),
+    savedReadings: deps.savedReadings,
+    markOfferInputSeen: async (sessionId, at) =>
+      await store.sessions.markOfferInputSeen(bag.deps.writers.daemon, sessionId, at),
     readSession: async (sessionId) => {
       const row = await store.sessions.loadSession(sessionId)
       return row && !row.deletedAt
@@ -1414,6 +1178,7 @@ export function wireSessionLifecycle(life: SessionLifecycle, deps: SessionLifecy
     autoContinue: bag.autoContinue,
     inbox,
     state: bag.state,
+    userState: bag.userState,
     projection: bag.daemonProjection,
     store,
     memory: bag.deps.memory,
@@ -1451,7 +1216,7 @@ export function wireSessionLifecycle(life: SessionLifecycle, deps: SessionLifecy
       bag.sessionKill.retiredByMachine(bag.deps.writers.daemon, sessionId),
     // A closed issue's worktree is freed once its last session is gone (POD-7674).
     sessionGone: (session) => freeAfterSessionGone(store, session),
-    rearmUnread: (sessionId) => bag.state.rearmUnreadForAll(bag.deps.writers.daemon, sessionId),
+    rearmUnread: (sessionId) => bag.userState.rearmUnreadForAll(bag.deps.writers.daemon, sessionId),
     onSessionsHeld: (principal, msg) => machineReconciler.onSessionsHeld(principal, msg),
     runtimeEvents: bag.runtimeGateway,
     queueDrainAbandoned: {
@@ -1482,46 +1247,31 @@ export function wireSessionLifecycle(life: SessionLifecycle, deps: SessionLifecy
       ask: (msg) => bag.interactionAsk?.(msg),
     },
   })
-  // Teardown needs repository/view/state and autoContinue/daemonProjection.
+  // Teardown needs repository/state and autoContinue/daemonProjection.
   // Built here so every port target already exists. Early constructor ports
   // still call thin lifecycle facades that forward into this collaborator.
   // No dispose: this module owns no timer, loop, or async work.
   bag.sessionTeardown = new SessionTeardown({
     writer: bag.deps.writers.lifecycle,
     store,
-    residency: bag.residency,
-    view: bag.view,
     repository: bag.repository,
-    state: bag.state,
     autoContinue: bag.autoContinue,
     sessions: bag.sessions,
-    clients: bag.clients,
-    bus: bag.bus,
-    machines,
-    rpc: bag.rpc,
     now: () => bag.now(),
-    runningSessionFacts: () => life.runningSessionFacts(),
-    setArchived: (input) => bag.setArchived(bag.deps.writers.lifecycle, input),
     rearmUnread: (sessionId) => bag.rearmUnread(bag.deps.writers.lifecycle, sessionId),
     broadcastSessions: () => bag.broadcastSessions(),
-    issueAccess: bag.deps.issueAccess,
-    installedIssueProjection: (issueId) => bag.deps.installedIssueProjection(issueId),
-    killSession: (input) => bag.sessionKill.killSession(bag.deps.writers.lifecycle, input),
     failMessagesToRemovedSessions: failMessagesToRemovedSessions(bag.deps),
+    // The stop rule's input (POD-8055), read in the stop's transaction.
+    savedActivity: async (sessionId) =>
+      (await bag.deps.savedReadings.readSavedReading('session.activity', sessionId))?.value,
   })
   bag.sessionKill = new SessionKill({
     store,
-    rpc: bag.rpc,
     repository: bag.repository,
     state: bag.state,
     autoContinue: bag.autoContinue,
-    sessions: bag.sessions,
     clients: bag.clients,
-    bus: bag.bus,
-    machines,
     now: () => bag.now(),
-    toMachine: (machineId, message) => bag.toMachine(machineId, message),
-    broadcastSessions: () => bag.broadcastSessions(),
     failMessagesToRemovedSessions: failMessagesToRemovedSessions(bag.deps),
   })
 
@@ -1530,11 +1280,10 @@ export function wireSessionLifecycle(life: SessionLifecycle, deps: SessionLifecy
     browserOpen: bag.browserOpen,
     clientControl: bag.clientControl,
     clients: bag.clients,
-    headless: bag.headless,
     machineReconciler,
     machines,
     repository: bag.repository,
-    rpc: bag.rpc,
+    memory: bag.deps.memory,
     state: bag.state,
     observerIdentity: bag.observerIdentity,
   })
@@ -1550,29 +1299,20 @@ export function wireSessionLifecycle(life: SessionLifecycle, deps: SessionLifecy
   })
   bag.sessionMetaOps = new SessionMetaOps({
     broadcastSessions: () => bag.broadcastSessions(),
-    records: bag.records,
-    funnel: bag.funnel,
     now: () => bag.now(),
-    prepareSessionRuntimeRemoval: (id: SessionId, ret?: { retiredAt: string }) =>
-      bag.sessionKill.prepareSessionRuntimeRemoval(id, ret),
-    failMessagesToRemovedSessions: failMessagesToRemovedSessions(bag.deps),
     repository: bag.repository,
-    sessionTeardown: bag.sessionTeardown,
     sessions: bag.sessions,
-    state: bag.state,
+    userState: bag.userState,
     store,
     toPtyInput: (mid: string, input: unknown) => bag.toPtyInput(mid, input),
     // An agent's continue is a message from system:auto-continue (POD-4846),
     // sent by the message ledger the composition root wires in.
     ...(bag.deps.sendContinue ? { sendContinue: bag.deps.sendContinue } : {}),
-    ...(bag.deps.recordIssueParticipation
-      ? { recordIssueParticipation: bag.deps.recordIssueParticipation }
-      : {}),
     view: bag.view,
   })
   // Revival needs sessionStart.spawn, workspace, repository, launchConfig,
   // observerIdentity, state, autoContinue — all exist by this point.
-  // No dispose: the coordinator holds only a single-flight map.
+  // No dispose.
   bag.sessionRevival = new SessionRevival({
     writer: bag.deps.writers.lifecycle,
     store,
@@ -1586,16 +1326,11 @@ export function wireSessionLifecycle(life: SessionLifecycle, deps: SessionLifecy
     autoContinue: bag.autoContinue,
     sessions: bag.sessions,
     machines,
-    rpc: bag.rpc,
-    readSessionFactsByMachine: async (machineId) => await life.readSessionFactsByMachine(machineId),
     broadcastSessions: () => bag.broadcastSessions(),
     toMachine: (machineId, message) => bag.toMachine(machineId, message),
     spawn: (input) => bag.sessionStart.spawn(input),
     startTask: (writer, input) => bag.sessionStart.startTask(writer, input),
     discardDraft: (writer, issueId) => bag.sessionStart.discardDraft(writer, issueId),
-    machineUseGate: (caller) => bag.machineUseGate(caller),
-    issueAccess: bag.deps.issueAccess,
     instructionsForStart: (i) => bag.deps.instructionsForStart(i),
-    onWorktreesChanged: (repoPath, machineId) => bag.deps.onWorktreesChanged(repoPath, machineId),
   })
 }

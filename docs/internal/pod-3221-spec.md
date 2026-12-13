@@ -75,9 +75,9 @@ singleton, and the executor carries a context slot, empty today.
 | What | Count | Where |
 |---|---|---|
 | Repository classes | 34 | `apps/server/src/store/*.ts`, `store/conversations/*`, `modules/operations/store.ts`, `packages/sync/src/adapters/sqlite/sync-repository.ts` |
-| `.prepare(` sites in repositories (non-test) | about 570 on `dev/mw` as of 2026-09-03 (529 at the 2026-09-02 audit) | shipping 77, issues 59, sessions 42, workflows 33, messages 33, repos 28 at the audit |
+| `.prepare(` sites in repositories (non-test) | about 570 on `dev/mw` as of 2026-09-03 (529 at the 2026-09-02 audit) | issues 59, sessions 42, workflows 33, messages 33, repos 28 at the audit |
 | Repository method signatures | ~620 | |
-| `transaction(this.db, …)` inside repositories | 41 | shipping 19 |
+| `transaction(this.db, …)` inside repositories | 41 | — |
 | Store call sites in tests | 1,840 | 92 test files |
 | `new SessionStore(` | 475 | 107 test files plus server.ts, relay.ts, the daemon recovery worker, scripts |
 
@@ -916,10 +916,8 @@ remain required by drivers, migrations and fixtures; they are not synchronous st
     must be mutation-checked with the mutation named, and the owning issue must be told even when
     closed, so the record lands where the next reader looks.
 
-    [0.12]'s change qualifies and stands. The coordinator verified it independently: demoting
-    `ship_steps.input_fence` from `mode: 'json'` reddens "keeps mode: 'json' only where the throw is
-    intended" by name, and the replacement catches a case the original could not — the original
-    compared two sets both derived from column type, so a quiet demotion was invisible to it.
+    A classification test should catch a quiet column-mode change even when both existing
+    comparison sets derive from the column type. Pin the intended behavior independently.
 
     THE GENERAL SHAPE, which is the valuable part and applies past this site: a Phase 0 artefact
     that pins TODAY'S behaviour and a later issue that APPLIES a decision are two sides of one
@@ -1905,13 +1903,12 @@ the very path the gateway ruling in the merge steps exists to protect.
 
 ### Rule 55 — SPREADING a value that might be a promise: narrowing is right and NOT sufficient
 
-[POD-3499 found it at `shipping/service.test.ts:535`, generalised it wrongly, corrected itself when
-challenged, and supplied a four-case discriminator. The coordinator reproduced all four under this
+[POD-3499 supplied a four-case discriminator. The coordinator reproduced all four under this
 repo's tsgo. Both of us were wrong first; the measured version is below.]
 
 THE SITE. A test resolver overriding one field of an async provider's result:
 
-    const policy: ShippingPolicyResolver = {
+    const policy: PolicyResolver = {
       resolve: (issue) => ({ ...compatibility.resolve(issue), evidenceOptional: false }),
     }
 
@@ -1935,8 +1932,8 @@ and passes.
 THE DISCRIMINATOR IS INFERRED-VERSUS-ANNOTATED RETURN, NOT THE UNION. This matters because the obvious
 conclusion is wrong: `Promise<T>` hides it just as well as `T | Promise<T>` in the position that
 actually occurs. So NARROWING PER RULE 52b IS STILL RIGHT — it is simply not sufficient here. POD-3499
-verified that on the real code: after widening `resolve` to `Promise<ResolvedShippingPolicy>`, the bad
-stub still typechecked clean, and only a runtime failure revealed it.
+demonstrated the same result after widening the example return to `Promise<ResolvedPolicy>`:
+the bad stub still typechecks, and only runtime behavior reveals the missing fields.
 
 AND THE TRUTHINESS CHECKER CORRECTLY DOES NOT SEE IT. The value is never read as a boolean; it has the
 RIGHT TYPE and the WRONG RUNTIME CONTENTS. No type-directed instrument can be expected to find that.
@@ -2179,10 +2176,9 @@ THE RULE.
   the map leaves them alone. Caveat from POD-3397: `sql.identifier` of an out-of-scope table throws at
   prepare — loud, where the bare form is silent, which is the trade you want.
 - SEVERITY, from POD-3396's site: the bare form was CORRECT until someone adds a column.
-  `ship_train_active_claims` has no `id`, so the bare name fell through to the outer query and counted
-  right. Give that table an `id` and the same code counts 0 — measured, bare 0 against qualified 2. No
-  error, no log, a plausible number, and every train reads as unclaimed. POD-3398's site was already
-  wrong: every workflow reported `latestVersion` 0.
+  An inner table without an `id` lets the bare name fall through to the outer query. Adding that
+  column changes the answer silently. POD-3398's site was already wrong: every workflow reported
+  `latestVersion` 0.
 - Neither typecheck nor the intent lint can see any of it. The SQL is valid and it reads correctly.
 
 ### Rule 37 — a byte-for-byte custody check reads its column as TEXT, whatever mode the schema declares
@@ -2290,12 +2286,8 @@ Each unwraps `.cause` TRANSITIVELY before classifying — do not assume one leve
 that a WRAPPED error still classifies correctly, not only a raw one. That preserves every production
 behaviour, because zero production sites match on error TEXT (checked).
 
-WHAT GENUINELY CHANGES, and it is accepted rather than papered over: a caller that catches and reads
-`.message` now sees "Failed query: …". One test asserts on that message
-(`modules/shipping/service.test.ts`, "rolls back cancellation state when its durable issue event cannot
-commit"). The rollback it actually tests still works; only the message moved. A conversion commit may
-not modify an assertion, so the COORDINATOR updates that one to assert on the cause — it is a real and
-accepted behaviour change at the boundary, not a wave's bookkeeping.
+A caller that catches and reads `.message` now sees "Failed query: …". Tests that
+assert an underlying refusal inspect `.cause`, preserving the boundary claim.
 
 ### Rule 39 — a conversion may not WIDEN a projection; count the columns, do not spread them
 
@@ -2418,8 +2410,7 @@ table first. So it is:
 
 AND THE REAL LATENCY IS THE OTHER EDIT ENTIRELY: the accident ends when someone adds a same-named
 column TO THE INNER TABLE. Nobody touches the fragment, nobody touches the query, and there is no join
-involved. POD-3396's `ship_train_active_claims` case is exactly this — bare because that table has no
-`id`, and it would start counting 0 the day it gained one.
+involved. A bare reference can start counting 0 the day the inner table gains that column.
 
 DRIZZLE'S OWN HELPERS ARE NOT AT RISK, and that is the distinction I collapsed: `max()`,
 `countDistinct()` and a plain column are re-rendered per query shape, so bare output from them is
@@ -2559,12 +2550,12 @@ different rule.
 
 NOT A DEFECT, checked so nobody re-checks it: an explicit `null` into an INTEGER PRIMARY KEY
 AUTOINCREMENT behaves EXACTLY like omitting the column — both auto-assign. POD-3394 offered that as a
-lead for the shipping red and it is measured false:
+lead for the failing test and it is measured false:
 
     insert into ev (ts)       values ('a')     -> id 1
     insert into ev (id, ts)   values (null,'b')-> id 2
 
-THE SHIPPING RED IS THE ERROR WRAPPING, NOT THE NULL ID. `Failed query: insert into "podium_events" …`
+THE FAILURE IS THE ERROR WRAPPING, NOT THE NULL ID. `Failed query: insert into "podium_events" …`
 is DrizzleQueryError's message format; the trigger's 'event refused' is on `.cause`. That is rule 38
 and POD-3412, already filed, and it arrived with wave 6's events.ts as POD-3394 correctly determined
 by name set.
@@ -2872,11 +2863,11 @@ can attribute.
 
 ### Rule 48c — the preamble's "no assertion changes" bar does NOT cover the 48a conversion
 
-POD-3499 flagged that commit `94a0be79b` converted an existing assertion —
+For a typed refusal, a sync-to-async conversion changes the assertion's spelling:
 
 ```ts
-expect(() => …).toThrow(ShippingOrderAccessError)
-await expect(…).rejects.toThrow(ShippingOrderAccessError)
+expect(() => …).toThrow(IssueRefusal)
+await expect(…).rejects.toThrow(IssueRefusal)
 ```
 
 — and that the worker preamble says a conversion commit may not modify an existing test
@@ -2893,7 +2884,7 @@ the test instead, which is strictly worse.
 **SO THE BAR IS ON THE CLAIM, NOT THE CHARACTERS.** An assertion may be re-spelled when
 the subject's mechanism changed under it and the claim is identical; it may not be
 re-aimed. The test is whether you can state the assertion in prose and have the sentence
-come out the same on both sides. "Refuses a nested issue with `ShippingOrderAccessError`"
+come out the same on both sides. "Refuses an invalid issue update with `IssueRefusal`"
 is the same sentence before and after; "no longer throws" is not.
 
 **AND IT MUST BE REPORTED, NOT ABSORBED.** Rule 50 already asks for the mechanism/behaviour
@@ -2988,7 +2979,7 @@ matching `Promise.all(` array literals containing `await`):
 
 ```
 apps/server/src/model-catalog.test.ts:106            modules/operations/engine.test.ts:260
-apps/server/src/migrations/snapshot-verifier.test.ts:431   modules/shipping/service.test.ts:392
+apps/server/src/migrations/snapshot-verifier.test.ts:431
 apps/server/src/gateway/wire-window.integration.test.ts:174 modules/updates/dev-web-build.test.ts:250
 modules/updates/service.test.ts:1234                 modules/updates/head-sha-cache.test.ts:223
 modules/updates/operation.test.ts:1492

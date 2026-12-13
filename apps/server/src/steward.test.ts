@@ -29,6 +29,7 @@ import { TEST_MACHINE_ID } from './test-support/machine-id'
 import { openTestStore } from './test-support/open-test-store'
 import { seedRows } from './test-support/seed-rows'
 import { sessionReadPorts } from './test-support/session-facts'
+import { seedSessionRow } from './test-support/session-row-seed'
 
 /** Canonical instants for the fixtures: a timestamp column refuses anything else on Postgres. */
 const T = '2026-06-30T00:00:00.000Z'
@@ -76,14 +77,14 @@ async function harness(
       sessionId: asSessionId('s1'),
       machine: 'machine-under-test',
     })),
-    repoOp: vi.fn(async () => ({ ok: true, output: '' })),
+    readRepo: vi.fn(async () => ({ ok: true, output: '' })),
     ...issueTestPlumbing(undefined, { store }),
     now,
   }
   const issues = await IssueService.create(issueDeps)
   const sendNotice = vi.fn()
   // The external-notification seam (#470) — injected, so the unit
-  // tests assert the call without ever reaching ntfy/Telegram.
+  // tests assert the call without ever reaching ntfy.
   const notify = vi.fn()
   const deps: StewardDeps = {
     principal: systemPrincipal(SELF_HOSTED_WORKSPACE_ID, 'steward'),
@@ -92,7 +93,7 @@ async function harness(
     facts: store.notificationFacts,
     messages: store.messages,
     issues,
-    runningSessionFacts: () => sessionReadPorts(() => sessions).runningSessionFacts(),
+    readRunningFacts: async () => sessionReadPorts(() => sessions).residentRunningFacts(),
     readSessionFactsByIds: async (ids) =>
       await sessionReadPorts(() => sessions).readSessionFactsByIds(ids),
     sessionById: async (sessionId) => sessions.find((s) => s.sessionId === sessionId),
@@ -447,8 +448,9 @@ describe('StewardService cursor', () => {
       subject: 'iss_live',
       repoPath: '/r',
     })
-    await steward.tick({ owner: 'job', limit: STEWARD_EVENT_LIMIT })
-    expect(await store.events.getStewardState('cursor')).toBe(String(liveEvent))
+    // A job's poll returns its advance; the job writes it with its finish (POD-8659).
+    expect(await steward.tick({ owner: 'job', limit: STEWARD_EVENT_LIMIT })).toBe(liveEvent)
+    expect(await store.events.getStewardState('cursor')).toBe(String(darkHead))
   })
 
   it('bounds later janitor catch-up without changing ordinary steward polls', async () => {
@@ -469,10 +471,13 @@ describe('StewardService cursor', () => {
     }
     const listSpy = vi.spyOn(store.events, 'listEventsSince')
 
-    await steward.tick({ owner: 'job', limit: STEWARD_EVENT_LIMIT })
+    const through = await steward.tick({ owner: 'job', limit: STEWARD_EVENT_LIMIT })
 
     expect(listSpy).toHaveBeenLastCalledWith(0, { limit: STEWARD_EVENT_LIMIT })
-    expect(await store.events.getStewardState('cursor')).toBe(String(ids[STEWARD_EVENT_LIMIT - 1]))
+    expect(through).toBe(ids[STEWARD_EVENT_LIMIT - 1])
+    // The job writes a job poll's advance in its finish transaction (POD-8659).
+    expect(await store.events.getStewardState('cursor')).toBe('0')
+    await store.events.setStewardState('cursor', String(through))
     await steward.tick()
     expect(listSpy).toHaveBeenLastCalledWith(ids[STEWARD_EVENT_LIMIT - 1], undefined)
     expect(await store.events.getStewardState('cursor')).toBe(String(ids.at(-1)))
@@ -1644,7 +1649,7 @@ describe('StewardService stored subscriptions (Phase B)', () => {
     })
     // A session subscriber anchors on the issue its STORED row is bound to:
     // the relationship read finds it through the sessions table.
-    await store.sessions.upsertSession(fixtureWriteScope(), {
+    await seedSessionRow(store, fixtureWriteScope(), {
       id: 'esess',
       ownerUserId: firstAdminMemberId(),
       agentKind: 'claude-code',
@@ -1660,13 +1665,10 @@ describe('StewardService stored subscriptions (Phase B)', () => {
       durableLabel: 'podium-esess',
       createdAt: T,
       lastActiveAt: T,
-      lastOutputAt: null,
-      lastInputAt: null,
       lastResumedAt: null,
       archived: false,
       workState: null,
       machineId: store.hostMachine!.id,
-      headless: false,
       issueId: epic.id,
       stoppedAt: null,
     } as never)
@@ -1880,7 +1882,9 @@ describe('StewardService stored subscriptions (Phase B)', () => {
       ),
     )
     await issues.crud.close(issues.reports.store.serverWriter, x.id)
-    await expect(steward.tick()).resolves.toBeUndefined()
+    const through = await steward.tick()
+    expect(through).toBeDefined()
+    expect(await store.events.getStewardState('cursor')).toBe(String(through))
     expect(await store.events.listEventsSince(0, { kinds: ['steward.notify'] })).toHaveLength(1)
   })
 })
@@ -2017,13 +2021,13 @@ describe('StewardService ack fallback (#237)', () => {
 
   it('is inert without the seam (unwired deployments)', async () => {
     const h = await harness()
-    await h.store.events.appendEvent({
+    const phase = await h.store.events.appendEvent({
       ts: T,
       kind: 'session.phase',
       subject: 's9',
       payload: { phase: 'errored' },
     })
-    await expect(h.steward.tick()).resolves.toBeUndefined()
+    await expect(h.steward.tick()).resolves.toBe(phase)
   })
 })
 

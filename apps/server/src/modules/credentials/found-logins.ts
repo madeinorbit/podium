@@ -12,8 +12,9 @@
  * machine nobody holds custody of, creates nothing.
  *
  * The same report also covers a home Podium made whose sign-in finished while
- * no attempt waited for it (the server restarted mid sign-in): its login is
- * bound like a finished sign-in, for the machine's custodian.
+ * no attempt waited for it (the attempt had ended): its login is bound like a
+ * finished sign-in, for the machine's custodian. A home an open attempt waits
+ * in is the attempt's to bind (`sign-in-attempts.ts`).
  */
 
 import { harnessAccepts } from '@podium/harness/metadata'
@@ -29,16 +30,16 @@ import {
 import { DEFAULT_HOME_ID, HOME_HARNESSES, type HomeHarness, parseHomeId } from '@podium/protocol'
 import type { SessionStore } from '../../store'
 import { recordCredentialEvent } from './events'
-import { bindHomeLogin, defaultLabel, type IdentitySerial, identityKey } from './sign-in'
+import { bindHomeLogin, defaultLabel } from './sign-in'
 
 const log = createLogger('server:credentials')
 
 export interface FoundLoginsDeps {
-  store: Pick<SessionStore, 'credentials' | 'machines' | 'settingsAudit'>
-  serial: IdentitySerial
+  store: Pick<
+    SessionStore,
+    'credentials' | 'machines' | 'settingsAudit' | 'transact' | 'credentialSignInAttempts'
+  >
   now: () => number
-  /** A sign-in waits for a login in this home: it binds it, not this. */
-  isWaitingFor(homeId: string): boolean
 }
 
 /** The credential type a harness keeps in its home, if it keeps one. */
@@ -73,7 +74,7 @@ export async function recordFoundLogins(
       const fingerprint = own.state === 'in' ? own.identity?.fingerprint : undefined
       if (fingerprint) {
         const email = own.identity?.email
-        const id = await deps.serial.run(identityKey(custodian, type, fingerprint), async () => {
+        const id = await deps.store.transact(async () => {
           if (
             await deps.store.credentials.findByIdentity({
               ownerUserId: custodian,
@@ -105,25 +106,33 @@ export async function recordFoundLogins(
         const homeFingerprint = login.identity?.fingerprint
         const named = parseHomeId(login.homeId)
         if (!homeFingerprint || !named || named.harness !== harness) continue
-        if (deps.isWaitingFor(login.homeId)) continue
-        if (await alreadyBound(deps, custodian, type, homeFingerprint, machineId, login.homeId))
-          continue
-        const bound = await bindHomeLogin(deps, {
-          ownerUserId: custodian,
-          actorUserId: custodian,
-          type,
-          machineId,
-          login: {
-            homeId: login.homeId,
-            identity: {
-              fingerprint: homeFingerprint,
-              ...(login.identity?.email ? { email: login.identity.email } : {}),
+        // ONE TRANSACTION (POD-8117): a sign-in that waits for a login in this home binds it
+        // itself (its attempt row is read here, not a process's memory), so the read, the check
+        // and the binding see one state of the attempt.
+        const bound = await deps.store.transact(async () => {
+          if (
+            (await deps.store.credentialSignInAttempts.openInHome(machineId, login.homeId)).length
+          )
+            return undefined
+          if (await alreadyBound(deps, custodian, type, homeFingerprint, machineId, login.homeId))
+            return undefined
+          return await bindHomeLogin(deps, {
+            ownerUserId: custodian,
+            actorUserId: custodian,
+            type,
+            machineId,
+            login: {
+              homeId: login.homeId,
+              identity: {
+                fingerprint: homeFingerprint,
+                ...(login.identity?.email ? { email: login.identity.email } : {}),
+              },
             },
-          },
-          newId: asCredentialId(named.credentialId),
-          existing: asCredentialId(named.credentialId),
+            newId: asCredentialId(named.credentialId),
+            existing: asCredentialId(named.credentialId),
+          })
         })
-        if (bound.outcome === 'new') created.push(bound.credentialId)
+        if (bound?.outcome === 'new') created.push(bound.credentialId)
       }
     }
     return created

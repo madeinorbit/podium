@@ -1,4 +1,5 @@
 import { memberFacts } from '../../store/fixtures/test-support'
+import { reportFoundConversations } from '../../test-support/machine-reports'
 /**
  * THE SYNC FAMILY BUILDER AND ITS FIRST FAMILIES (POD-6412, plan Task 16).
  *
@@ -53,7 +54,7 @@ async function member(o: Oracle, id = 'usr_member_6412'): Promise<UserId> {
 }
 
 const submitAs = async (o: Oracle, principal: CommandPrincipal, command: string, input: unknown) =>
-  await o.reg.modules.syncWrite.submit(
+  await o.reg.services.syncWrite.submit(
     envelope(command, input, `mut_${command}_${Math.random()}`),
     principal,
     'trpc',
@@ -62,7 +63,7 @@ const submitAs = async (o: Oracle, principal: CommandPrincipal, command: string,
 describe('the sync families on the entry point', () => {
   it('the composed registry holds every family command', async () => {
     const o = await makeOracle()
-    const names = o.reg.modules.syncWrite.registry.names()
+    const names = o.reg.services.syncWrite.registry.names()
     for (const name of FAMILY_COMMAND_NAMES) expect(names, name).toContain(name)
   })
 
@@ -106,7 +107,7 @@ describe('the sync families on the entry point', () => {
   it('the target check refuses a member before the handler, with no message', async () => {
     const o = await makeOracle()
     const user = await member(o)
-    const create = vi.spyOn(o.reg.modules.agentProfiles, 'createRecord')
+    const create = vi.spyOn(o.reg.services.agentProfiles, 'createRecord')
 
     const reply = await submitAs(
       o,
@@ -121,13 +122,12 @@ describe('the sync families on the entry point', () => {
   it('conversations.setMeta writes the conversation row with provenance', async () => {
     const o = await makeOracle()
     const machineId = o.store.hostMachine!.id
-    await o.reg.gateway.routeDaemonFrame(machineId, {
-      type: 'conversationsChanged',
+    await reportFoundConversations(o.reg, machineId, {
       conversations: [{ id: 'conv-6412', agentKind: 'claude-code', providerId: 'p' } as never],
       diagnostics: [],
     })
     // A conversation is readable through the session that owns it.
-    const { sessionId } = await o.reg.modules.sessions.createSession({
+    const { sessionId } = await o.reg.live.sessions.createSession({
       agentKind: 'claude-code',
       cwd: '/owned-conversation',
     })
@@ -136,7 +136,7 @@ describe('the sync families on the entry point', () => {
       sessionId,
       resume: { kind: 'claude-session', value: 'conv-6412' },
     })
-    await o.reg.modules.sessions.flushBroadcasts()
+    await o.reg.live.sessions.flushBroadcasts()
     const { rows } = await expectAppliedOnPath(
       o,
       envelope('conversations.setMeta', { id: 'conv-6412', name: 'Renamed' }, 'mut_conv_meta'),

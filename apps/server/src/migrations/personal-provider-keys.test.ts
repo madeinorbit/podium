@@ -28,7 +28,7 @@ function fixture(personal?: string) {
     "INSERT INTO users (id, display_name, role, created_at) VALUES ('mem_first', 'First', 'admin', '2026-01-02'), ('mem_later', 'Later', 'admin', '2026-01-03')",
   )
   db.exec(
-    "INSERT INTO server_secrets (key, value, updated_at) VALUES ('apiKeys.anthropic', 'old-workspace-key', '2026-01-01'), ('notifications.telegramBotToken', 'telegram-token', '2026-01-01')",
+    "INSERT INTO server_secrets (key, value, updated_at) VALUES ('apiKeys.anthropic', 'old-workspace-key', '2026-01-01'), ('integrations.linearApiKey', 'linear-token', '2026-01-01')",
   )
   if (personal)
     db.prepare(
@@ -54,10 +54,8 @@ function adopt(db: ReturnType<typeof openDatabase>) {
     db.prepare("SELECT value FROM server_secrets WHERE key = 'apiKeys.anthropic'").get(),
   ).toBeUndefined()
   expect(
-    db
-      .prepare("SELECT value FROM server_secrets WHERE key = 'notifications.telegramBotToken'")
-      .get(),
-  ).toEqual({ value: 'telegram-token' })
+    db.prepare("SELECT value FROM server_secrets WHERE key = 'integrations.linearApiKey'").get(),
+  ).toEqual({ value: 'linear-token' })
   const first = rows(db)
   // Replay SQL, not just the name-keyed ledger, to prove idempotence.
   db.exec(DRIZZLE_MIGRATIONS[cut]!.sql)

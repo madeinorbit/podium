@@ -5,8 +5,9 @@
  * loaded only for a `postgres://` location, so a SQLite store never loads postgres.js.
  *
  * WHAT IT DOES AT OPEN. The ledger check (`preparePgStoreSchema`): a database behind
- * this build, or carrying a migration it does not know, is refused, because on hosted
- * migrating is a deploy step (`podium server migrate`). With `migrateAtBoot` (tests and
+ * this build is refused, because on hosted migrating is a deploy step (`podium server
+ * migrate`), and so is one whose schema floor is above this build's level; one carrying
+ * migrations of the next build is served (the schema window, `../schema-window.ts`). With `migrateAtBoot` (tests and
  * local development) it migrates instead. Then one pool and the store's executor over it,
  * on the Postgres query layer and the full twin of the store's tables.
  *
@@ -29,6 +30,7 @@
  * attach a write must drain what it captured, on both engines.
  */
 
+import type { InstallSecretCodec } from '@podium/runtime/install-vault'
 import {
   INSTALLATION_META_KEY,
   INSTALLATION_PRIVATE_KEY,
@@ -49,7 +51,7 @@ import {
 } from '../../store/executor/executor'
 import { attachLaneIntentAudit } from '../../store/executor/lane-intent-audit'
 import { captureDetachedDriver } from '../../store/executor/pg-capture-detached'
-import { createPgStoreDriver } from '../../store/executor/pg-driver'
+import { createPgStoreDriver, pgWorkspaceReadLeases } from '../../store/executor/pg-driver'
 import { pgQueryLayer } from '../../store/executor/pg-drizzle'
 import {
   installQueryAttributionProbe,
@@ -123,7 +125,7 @@ export async function ensureInstallationIdentity(
  */
 async function pgUpdateSigningKey(
   executor: RootStoreExecutor<QueryClient>,
-  opts: { allowCreate: boolean },
+  opts: { allowCreate: boolean; secrets: InstallSecretCodec },
 ): Promise<UpdateSigningKey> {
   return await executor.transact(async (tx) => {
     const rows = (await tx.drizzle.all(
@@ -134,8 +136,14 @@ async function pgUpdateSigningKey(
     const stored = new Map(rows.map((row) => [row.key, row.value]))
     const { key, write } = decideUpdateSigningKey(
       {
+        // The key is sealed by the install vault (POD-8454); the anchor is public and plain.
         ...(stored.has(UPDATE_SIGNING_KEY_SECRETS.key)
-          ? { key: stored.get(UPDATE_SIGNING_KEY_SECRETS.key) }
+          ? {
+              key: opts.secrets.open(
+                UPDATE_SIGNING_KEY_SECRETS.key,
+                stored.get(UPDATE_SIGNING_KEY_SECRETS.key) as string,
+              ),
+            }
           : {}),
         ...(stored.has(UPDATE_SIGNING_KEY_SECRETS.anchor)
           ? { anchor: stored.get(UPDATE_SIGNING_KEY_SECRETS.anchor) }
@@ -145,7 +153,12 @@ async function pgUpdateSigningKey(
     )
     const now = new Date().toISOString()
     for (const [name, value] of [
-      [UPDATE_SIGNING_KEY_SECRETS.key, write.key],
+      [
+        UPDATE_SIGNING_KEY_SECRETS.key,
+        write.key === undefined
+          ? undefined
+          : opts.secrets.seal(UPDATE_SIGNING_KEY_SECRETS.key, write.key),
+      ],
       [UPDATE_SIGNING_KEY_SECRETS.anchor, write.anchor],
     ] as const) {
       if (value === undefined) continue
@@ -179,6 +192,7 @@ export async function openPgStoreLifecycle(
   const connection = pgConnectionKey()
   const probes = statementProbeHubFor(connection)
   installQueryAttributionProbe(probes)
+  if (options.bootStatementProbe !== undefined) probes.attach(options.bootStatementProbe)
   // As the SQLite composition root: the lane's audit only when a corpus run asks.
   if (process.env.PODIUM_STATEMENT_INTENT_REPORT) attachLaneIntentAudit(probes)
   const openStarted = performance.now()
@@ -186,6 +200,7 @@ export async function openPgStoreLifecycle(
     createPgStoreDriver({
       url,
       ...(options.poolSize === undefined ? {} : { poolSize: options.poolSize }),
+      ...(options.hostedWrites ? { hostedWrites: true } : {}),
       ...(options.replanRowsWritten === undefined
         ? {}
         : { replanRowsWritten: options.replanRowsWritten }),
@@ -197,6 +212,13 @@ export async function openPgStoreLifecycle(
     queryLayer: pgQueryLayer(PG_STORE_TABLES),
     startOpen: true,
     ...options.sinks,
+    ...(options.workspaceReads
+      ? {
+          workspaceReads: pgWorkspaceReadLeases(
+            (id) => options.workspaceReads?.exempt(id) ?? false,
+          ),
+        }
+      : {}),
   })
   options.stage('store open', openStarted)
   if (!options.queryOnly && options.readOnly !== true) {
@@ -212,10 +234,6 @@ export async function openPgStoreLifecycle(
     connection,
     applied,
     keepsPlannerStatistics: false,
-    // Another process's commits are not watched here: Postgres processes share no
-    // memory derived from rows that this would have to drop (the write hint is off).
-    onForeignCommit: () => () => {},
-    checkForeignCommit: () => {},
     legacyIdentityStorage: false,
     async attachChangeCapture() {
       capture.attach()

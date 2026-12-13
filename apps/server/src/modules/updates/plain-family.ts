@@ -7,12 +7,12 @@ import { serverBuildVersion } from '../../build-version'
 import type { Context } from '../../trpc'
 import { familyState } from '../derived-family'
 import { type PlainDefRegistration, trpcRequest } from '../plain-command/registry'
-import { approveReleaseProposal, assertMayUpdate, updateFleet } from './handlers'
+import { approveReleaseProposal, assertMayUpdate, updateFleet, updateRolloutOf } from './handlers'
 import { legacyInstanceTrustMessage } from './service'
 
 export const updateCommands = defineCommands('updates', {
   approveProposal: {
-    input: z.object({ headSha: z.string().min(1), version: z.string().min(1) }),
+    input: z.object({ headSha: z.string().min(1).max(4096), version: z.string().min(1).max(4096) }),
     action: 'write',
     exposure: ['trpc'],
     conflict: 'n/a',
@@ -26,7 +26,7 @@ export const updateCommands = defineCommands('updates', {
     visibility: 'deployment-substrate',
   },
   repairPayload: {
-    input: z.object({ id: z.string().min(1).optional() }).optional(),
+    input: z.object({ id: z.string().min(1).max(4096).optional() }).optional(),
     action: 'write',
     exposure: ['trpc'],
     conflict: 'n/a',
@@ -57,10 +57,11 @@ export const UPDATE_PLAIN_HANDLERS = {
    * want to wait a day. Rate-limited per channel inside the service, so a
    * held-down button is one feed request, not a loop.
    */
-  checkNow: async (ctx) => await familyState(ctx).modules.updates.checkNow(),
+  checkNow: async (ctx) => await updateRolloutOf(ctx).updates.checkNow(),
   /** Explicit byte repair: same target and same grant machinery, equality notwithstanding. */
   repairPayload: async (ctx, input) => {
     assertMayUpdate(ctx)
+    const { updates } = updateRolloutOf(ctx)
     const state = familyState(ctx)
     const machineId = input?.id ? asMachineId(input.id) : state.store.hostMachine?.id
     if (!machineId)
@@ -68,13 +69,12 @@ export const UPDATE_PLAIN_HANDLERS = {
         code: 'PRECONDITION_FAILED',
         message: 'This server has no host machine to repair. Name a machine to repair its payload.',
       })
-    const outcome = await state.modules.updates.repairMachine(machineId, {
+    const outcome = await updates.repairMachine(machineId, {
       initiator: { kind: 'operator-repair' },
       eligibility: "a person asked for this machine's payload to be re-delivered",
     })
     const machineName =
-      (await state.modules.updates.fleet()).find((machine) => machine.id === machineId)?.name ??
-      machineId
+      (await updates.fleet()).find((machine) => machine.id === machineId)?.name ?? machineId
     if (outcome.result !== 'granted' && outcome.result !== 'in-flight') {
       throw new TRPCError({
         code: 'PRECONDITION_FAILED',

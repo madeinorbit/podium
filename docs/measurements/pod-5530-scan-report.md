@@ -4,7 +4,7 @@
 
 The largest remaining opportunities are the legacy state publication boundary, Tasks board materialization, and mission projection. Fold those into their existing owners. The transcript model migration has landed, but retained merge and row-shaping algorithms still need explicit accounting: replacing subscriptions alone does not remove them. The smallest independent candidates are the shell dock's scope lookup and fetching only the selected diff file.
 
-This is the single reporting deliverable requested by the coordinator's 2026-10-05 16:18 UTC comment. No product fixes, architecture changes, new measurements, or finding issues were made in this reporting slice. There is no unlanded fix WIP; shipping fallback was already landed at `d56b642ec6` before the order changed. POD-4286 owns filing and scheduling the findings below.
+This is the single reporting deliverable requested by the coordinator's 2026-10-05 16:18 UTC comment. No product fixes, architecture changes, new measurements, or finding issues were made in this reporting slice. There is no unlanded fix WIP. POD-4286 owns filing and scheduling the findings below.
 
 ## Evidence and interpretation
 
@@ -12,11 +12,11 @@ This is the single reporting deliverable requested by the coordinator's 2026-10-
 - **Matrix M:** this issue's artifact 13, `structural-scan-inventory.json`, source `78fcb97c5e7c4a955061f9ae01adfbf5ba20c891`: 48 modeled readers, nine actions, 4,870 issues / 4,338 sessions at 1× and 19,471 / 17,346 at 4×. It reported 160 known failing counters, 61 resolved counters, and two unexpected detail-page element counters. This snapshot predates later fixes and the Conversation landing. Numeric estimates below are explicitly historical area envelopes; they are not measurements of the report snapshot or promised savings from one fix.
 - **Traced inventory T:** artifact 1, `whole-data-scan-census.md`, baseline `90f8056a7e`. Its larger starting totals include repairs already landed. Use its call-chain traces and exclusions, not those totals as current costs. Modeled readers can deliberately retain a legacy facade that the production screen has stopped using.
 - **Idle evidence:** artifacts 11 and 14 (`empty-workspace-idle-evidence.json`, `active-conversation-idle-evidence.json`). The latter used an empty transcript and did not mount the complete AppShell. Its quiet windows read zero rows with 11 / 19 derivations; ten unrelated heartbeats read zero rows with 12 / 19 derivations. These narrow fixtures do not establish that the operator's reported 17,888 derivations and approximately 15 seconds per minute have disappeared. Earlier empty-window cache-copy costs were subsequently fixed.
-- **Repair evidence:** artifacts 15 and 16 (`point-lookup-evidence.json`, `header-count-evidence.json`), earlier per-fix artifacts 2–10 and 17–21, plus the shipping fallback guard and local `.review/` proof. These supersede matching old matrix failures.
+- **Repair evidence:** artifacts 15 and 16 (`point-lookup-evidence.json`, `header-count-evidence.json`), earlier per-fix artifacts 2–10 and 17–21, plus local `.review/` proof. These supersede matching old matrix failures.
 
 M estimates are sums of `rowsBy` and `elementsBy` entries with the named `consumer:` prefix in the saved action cell. Attribution buckets overlap between findings; **do not add them**. Derivation counts can remain flat while each body walks four times as many elements. No wall-clock captures were run for this report.
 
-For unmeasured paths, **code-read estimate** means collection visits implied by the current implementation, not measured row calls or elapsed time. Symbols: I/S = all issues/sessions; D/A = mission descendants/member sessions; W = worktrees; Q = shipping orders; R/H = repositories/hosts; N = retained transcript items; P = proposed issues; B = candidates matched by search; F = changed files; L = notice/event history. A pass over X at 1× becomes a pass over 4X in a hypothetical fourfold input with the same visible demand; sorting adds comparison work. A requested full list can legitimately have output proportional to X. Its first enumeration is distinguished from repeatedly rebuilding it on a single-row update or while hidden.
+For unmeasured paths, **code-read estimate** means collection visits implied by the current implementation, not measured row calls or elapsed time. Symbols: I/S = all issues/sessions; D/A = mission descendants/member sessions; W = worktrees; R/H = repositories/hosts; N = retained transcript items; P = proposed issues; B = candidates matched by search; F = changed files; L = notice/event history. A pass over X at 1× becomes a pass over 4X in a hypothetical fourfold input with the same visible demand; sorting adds comparison work. A requested full list can legitimately have output proportional to X. Its first enumeration is distinguished from repeatedly rebuilding it on a single-row update or while hidden.
 
 Effort S = localized existing question or demand bound; M = incremental relation/result plus consumer changes; L = screen/state ownership migration. Ranking weighs repeated update/keystroke exposure and historical work, then confidence and visibility. Unknown-size code estimates are ordered approximately, not presented as measured comparisons.
 
@@ -35,7 +35,7 @@ Effort S = localized existing question or demand bound; M = incremental relation
 | 9 | F09 Phone mission and Tasks projection | Code-read: D+A and matching board set → fourfold sets | M | Fold into POD-5575 / POD-5555 phone follow-up |
 | 10 | F10 Visible waterfall geometry and activity demand | Code-read: D+A → 4D+4A projected geometry/activity IDs | M | Fold into POD-5575 follow-up |
 | 11 | F11 Short-string phone Work search | Code-read: one row paint per candidate; S+I → 4(S+I) | M | Fix now using landed POD-5561 matcher; coordinate POD-5572 |
-| 12 | F12 Addressed shell dock scope and shipping | Code-read: containing candidates + W+Q → fourfold scans | S | Fix now; coordinate POD-5620 |
+| 12 | F12 Addressed shell dock scope | Code-read: containing candidates + W → fourfold scans | S | Fix now; coordinate POD-5620 |
 | 13 | F13 Deferred startup indexes and hydration | Code-read: I+S+edges+joins → fourfold bootstrap input | L | Fold into POD-5592 |
 | 14 | F14 Addressed phone inspector catalogs | Code-read: open inspector I+S → 4I+4S | M | Fold into POD-5623 / POD-5618 |
 | 15 | F15 Addressed workspace/warm-pane membership | Code-read: S+tabs → 4S+fourfold tab set | M | Fold into POD-5620 |
@@ -98,9 +98,9 @@ Effort S = localized existing question or demand bound; M = incremental relation
 
 **Area/files:** mobile `lib/work-sections.ts` (`MobileSearchSections.update`), WorkScreen, graph mobile row readers. **Trigger:** nonempty-query keystroke and candidate row update while searching. **Impact:** code-read estimate one `pool.mobileWork.row`/paint per source row across bands, snoozed and closed sections: I+S/4(I+S) if those sets scale. Historical M mobile-work long-press is flat at 3 rows and 8 elements; it does not exercise text search. **Overlap/recommendation:** M; fix now by sharing POD-5561's landed short title/ref candidate matcher and painting only matched/visible rows. Coordinate POD-5572 for phone visibility; do not optimize a genuine short-string matching pass out of existence or reopen Tasks owner files.
 
-### F12 — The shell dock still rebuilds global worktree/shipping scope for one active cwd
+### F12 — The shell dock still rebuilds global worktree scope for one active cwd
 
-**Area/files:** graph `shell-views.ts` (`dock`, `shipping`, worktrees), web `shell-data.ts`, RightDock/RightRail. **Trigger:** pane/file/session click, active cwd/issue update, observed shipping/worktree update. **Impact:** code-read estimate: iterate `containingIssues` and read its candidates, walk all worktree groups to find one path, then `headerIds('shipOrder').flatMap` and filter for counts. Cost is candidate count + W + Q, fourfold if those grow. Historical M shell navigation elements 1,365/3,194 includes other now-repaired shell consumers and is not an isolated estimate for this fix. **Overlap/recommendation:** S; fix now using existing containingIssueId, addressed path/worktree questions and maintained scope counts; coordinate POD-5620. This is a separate shell facade from **header-views.shipping**, whose fallback was just fixed. Do not report the latter as open.
+**Area/files:** graph `shell-views.ts` (`dock`, worktrees), web `shell-data.ts`, RightDock/RightRail. **Trigger:** pane/file/session click, active cwd/issue update, observed worktree update. **Impact:** code-read estimate: iterate `containingIssues` and read its candidates, walk all worktree groups to find one path. Cost is candidate count + W, fourfold if those grow. Historical M shell navigation elements 1,365/3,194 includes other now-repaired shell consumers and is not an isolated estimate for this fix. **Overlap/recommendation:** S; fix now using existing containingIssueId, addressed path/worktree questions and maintained scope counts; coordinate POD-5620.
 
 ### F13 — Source attachment still seeds global facts and joins before focused demand
 
@@ -116,7 +116,7 @@ Effort S = localized existing question or demand bound; M = incremental relation
 
 ### F16 — Reclaim and occupancy questions aggregate a whole candidate fleet on repeated observed changes
 
-**Area/files:** graph `header-views.ts` (`occupancyKey`, `reclaimCounts`, machines/metrics/quotas list views), header entity/source callbacks. **Trigger:** visible fleet/reclaim panel demand, machine/metric/occupancy update and observed clock deadline. **Impact:** code-read estimate one reclaim-candidate pass with occupied-path `.some` tests, plus metric lists: potentially candidates × occupied paths, not a measured quadratic wall-clock claim. Offline machines, hibernation cap and shipping counters already have addressed/scalar guards and are not open findings. **Overlap/recommendation:** M; fold aggregate/demand work into POD-5424 and coordinate fleet ownership POD-5620. A requested full fleet list is valid output; maintain totals and reevaluate affected deadline/candidate neighbors rather than rebuilding that list for a scalar.
+**Area/files:** graph `header-views.ts` (`occupancyKey`, `reclaimCounts`, machines/metrics/quotas list views), header entity/source callbacks. **Trigger:** visible fleet/reclaim panel demand, machine/metric/occupancy update and observed clock deadline. **Impact:** code-read estimate one reclaim-candidate pass with occupied-path `.some` tests, plus metric lists: potentially candidates × occupied paths, not a measured quadratic wall-clock claim. Offline machines and hibernation cap already have addressed/scalar guards and are not open findings. **Overlap/recommendation:** M; fold aggregate/demand work into POD-5424 and coordinate fleet ownership POD-5620. A requested full fleet list is valid output; maintain totals and reevaluate affected deadline/candidate neighbors rather than rebuilding that list for a scalar.
 
 ### F17 — Open New Work launchers still collect and compare broad option catalogs
 
@@ -172,7 +172,7 @@ Effort S = localized existing question or demand bound; M = incremental relation
 
 ### F30 — Generic collection helpers still lack a proven caller cardinality or demand contract
 
-**Area/files:** graph reader-queries, enumerate, query-result, cached, shared reader-questions/schema/models, mobx-helpers/keyed-computed; generic holder callbacks within the above view files. **Trigger:** invocation at a caller's demand/update; some catalog initialization is F13. **Impact:** C-only transitive debt; there is no defensible numeric row estimate for an arbitrary callback. A `.map` in a generic memo is not itself proof of whole-world work. `knownIds` has test-only callers in this snapshot; headerIds is broad where F12 consumes all shipping orders, and legitimate when a visible catalog really needs IDs. **Overlap/recommendation:** M; fold into POD-5424. One fix boundary is an explicit source/bucket query contract and proof of caller demand/cardinality, preserving all unproven fingerprints until a bounded replacement or valid classification has evidence. POD-5541/5542 helper/derived companions already landed; do not reintroduce private MobX APIs, a second cache layer, or mistake those landings for clearance of every generic flag.
+**Area/files:** graph reader-queries, enumerate, query-result, cached, shared reader-questions/schema/models, mobx-helpers/keyed-computed; generic holder callbacks within the above view files. **Trigger:** invocation at a caller's demand/update; some catalog initialization is F13. **Impact:** C-only transitive debt; there is no defensible numeric row estimate for an arbitrary callback. A `.map` in a generic memo is not itself proof of whole-world work. `knownIds` has test-only callers in this snapshot; a visible catalog can legitimately need IDs. **Overlap/recommendation:** M; fold into POD-5424. One fix boundary is an explicit source/bucket query contract and proof of caller demand/cardinality, preserving all unproven fingerprints until a bounded replacement or valid classification has evidence. POD-5541/5542 helper/derived companions already landed; do not reintroduce private MobX APIs, a second cache layer, or mistake those landings for clearance of every generic flag.
 
 ## Coverage dispositions outside the impact ranking
 
@@ -195,15 +195,14 @@ These are pilot ancestor commits, not outstanding work. A final SHA can contain 
 | Terminal/shared references and notices/menu controls | `35a3842362`, `9755ee65e0`, `9117340cbe`; child `407c7775e7`, `41ffc7c7cc`, `4b58a73e1e` | Painted reference demand, scoped notices, scalar banners and closed menu demand |
 | Setup/settings first-demand aggregate questions | `85bc46b6a7` | Settings/setup counts avoid all-session scans |
 | Issue title worktree, transcript heartbeat position and setting-key deltas | `1674db3041` | Named lookups/deltas; artifact 15 |
-| Header working count, source deltas and shipping counts | `89d3e1aba1`, `0c00bdf154` | First count 1/1 row and 37/37 elements; closed roster zero; artifact 16 |
+| Header working count and source deltas | `89d3e1aba1`, `0c00bdf154` | First count 1/1 row and 37/37 elements; closed roster zero; artifact 16 |
 | Hibernation cap scalar | `d644b49ff7` | Maintained cardinality and inactive-tab demand bound |
 | Root repository change token and unique prefix scalar; canonical catalog fetch removal | `549ba9b995`, `20ff5c092f`, `09d579c169` | 128/512 repositories; changed-path token 1/1 row, 4/4 elements; root prefix fetch demand zero |
 | Closed phone Find, cursor, assistant tail and viewport anchor positions | `3c62e708f6`, `92594b278f`, `cdb338b1a7` | Closed Find zero history; next/previous only cursor question; fixed viewport reads flat at 512/2,048 rows |
 | Closed phone launch fallback sheets and addressed repository choices | `541f3ceee2`, `81614f4fee` | Closed choices no demand; named repository lookup rather than full catalog |
 | Phone Find matched-block row relation | `8244be1bae` | Only matching/visible block relations projected |
-| Shipping scope and file-tab containing-issue winner | `de61ddaace`, `90e61795b4` | Maintained scoped shipping answers and cold addressed path winner |
+| File-tab containing-issue winner | `de61ddaace`, `90e61795b4` | Cold addressed path winner |
 | Offline fleet membership/deadline neighbors | `62a616d61d` | Only affected offline membership/deadline crossings; generic caller debt retained |
-| Shipping fallback via containingIssueId | `d56b642ec6` | First demand 3/3 total rows, one issue summary, 46/46 elements; former loop 133/517 issue summaries and 704/2,624 elements; 16 actions flat |
 | Changed-key client cache publication (child POD-5589) | `7f403f1f49` | Removes whole-Map draft/cache copies seen in earlier idle capture |
 
 Other overlapping work is already integrated: POD-5561 search `faa18afc8a`, POD-5541/POD-5542 shared machinery/companions (including `f83bd8c29c`), and POD-5621 Conversation `a11ccc804a`. Their changes are reflected in the source snapshot; older synthetic envelopes above are not evidence against their completed guards. Reports/idle captures themselves are evidence, not additional fixes.
@@ -419,7 +418,6 @@ The following table accounts for **all 253 files, 2,306 REQUIRED REPAIR fingerpr
 | `packages/client-core/src/values/session-ownership.ts` | 28 | 28 | F01, F15, F26 |
 | `packages/client-core/src/values/session-status.ts` | 1 | 1 | F28 |
 | `packages/client-core/src/values/session-urgency.ts` | 8 | 8 | F28 |
-| `packages/client-core/src/values/shipping-panel.ts` | 2 | 2 | F12 |
 | `packages/client-core/src/values/task-state.ts` | 11 | 11 | F26 |
 | `packages/client-core/src/values/transcript-compute.ts` | 9 | 9 | F06, F07 |
 | `packages/client-core/src/values/tray.ts` | 9 | 9 | F25 |

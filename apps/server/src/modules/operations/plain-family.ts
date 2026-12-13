@@ -21,16 +21,26 @@
 
 import { type CommandDef, defineCommands } from '@podium/commands'
 import { asMachineId } from '@podium/model'
+import { isTerminalOperationState } from '@podium/protocol'
 import { TRPCError } from '@trpc/server'
 import { z } from 'zod'
 import type { CommandPrincipal } from '../../command-principal'
 import { checkMachineVerb, ownershipSnapshotFromMachines } from '../../machine-access'
 import { asSystemWrite } from '../../plain-command-scope'
-import type { RegistryModules } from '../../relay'
-import type { PlainDefRegistration } from '../plain-command/registry'
+import type { PlainContext } from '../../write-contexts'
+import { familyState } from '../derived-family'
+import type { FleetAuthzMachines } from '../fleet/authz'
+import {
+  type PlainCallSource,
+  type PlainDefRegistration,
+  trpcRequest,
+} from '../plain-command/registry'
+import type { ActionDispatchResult, CancelResult } from './engine'
+import { SELF_HOSTED_ONLY_MESSAGE } from './instance-effect-kinds'
+import type { OperationRow } from './store'
 
-const operationRef = z.object({ id: z.string() })
-const operationAction = z.object({ id: z.string(), actionId: z.string() })
+const operationRef = z.object({ id: z.string().max(4096) })
+const operationAction = z.object({ id: z.string().max(4096), actionId: z.string().max(4096) })
 
 export const operationCommands = defineCommands('operations', {
   cancel: {
@@ -53,11 +63,34 @@ export const operationCommands = defineCommands('operations', {
   },
 } satisfies Record<'cancel' | 'settleAsk' | 'action', CommandDef>)
 
+/**
+ * THE ROWS FIRST, IN ANY PROCESS (POD-8127). Who may act and whether the operation is still
+ * live are read from the rows (the data composition's store, the api services' machines), so
+ * an api-only process answers a missing or ended operation itself. Only a live operation
+ * reaches the engine that drives it: `update` and `server-move` run only on the single-process
+ * self-hosted server (POD-8160), where the process that answers the request holds that engine.
+ */
+async function operationRow(source: PlainCallSource, ctx: PlainContext, operationId: string) {
+  return await familyState(trpcRequest(ctx, source)).store.operations.get(operationId)
+}
+
+/**
+ * The engine of a live operation: the self-hosted server's update rollout's (POD-8190,
+ * `updates/update-rollout.ts`); refused with the self-hosted-only answer where there is none.
+ */
+function operationEngine(source: PlainCallSource, ctx: PlainContext) {
+  const rollout = trpcRequest(ctx, source).updateRollout
+  if (rollout === undefined) {
+    throw new TRPCError({ code: 'PRECONDITION_FAILED', message: SELF_HOSTED_ONLY_MESSAGE })
+  }
+  return rollout.operations.engine
+}
+
 /** Recovery needs an admin; a named target machine must be one the caller manages. */
 export async function assertActionAuthorized(
-  modules: RegistryModules,
+  machines: FleetAuthzMachines,
   principal: CommandPrincipal,
-  operationId: string,
+  row: OperationRow | undefined,
 ): Promise<void> {
   if (principal.kind !== 'system' && principal.capability.role !== 'admin') {
     throw new TRPCError({
@@ -66,7 +99,7 @@ export async function assertActionAuthorized(
     })
   }
 
-  const operation = (await modules.operations.engine.get(operationId))?.operation
+  const operation = row?.operation
   const details: Record<string, unknown> =
     operation?.details && typeof operation.details === 'object'
       ? (operation.details as Record<string, unknown>)
@@ -77,7 +110,7 @@ export async function assertActionAuthorized(
   const failure = checkMachineVerb(
     principal,
     asMachineId(targetMachineId),
-    await ownershipSnapshotFromMachines(modules.machines),
+    await ownershipSnapshotFromMachines(machines),
     'manage',
   )
   if (!failure) return
@@ -94,10 +127,13 @@ type OperationActionInput = z.infer<typeof operationAction>
 
 const dispatchAs =
   (settleAsk: boolean): PlainDefRegistration['handle'] =>
-  async (ctx, input, { modules }) => {
+  async (ctx, input, source): Promise<ActionDispatchResult> => {
     const { id, actionId } = input as OperationActionInput
-    await assertActionAuthorized(modules, ctx.principal, id)
-    const { engine } = modules.operations
+    const row = await operationRow(source, ctx, id)
+    await assertActionAuthorized(source.services.machines, ctx.principal, row)
+    if (!row?.operation) return { handled: false, refused: 'not-found' }
+    if (isTerminalOperationState(row.state)) return { handled: false, refused: 'already-finished' }
+    const engine = operationEngine(source, ctx)
     return await asSystemWrite(
       async () => await engine.dispatchAction(id, actionId, ctx.principal, { settleAsk }),
     )
@@ -107,9 +143,13 @@ export const OPERATION_PLAIN_REGISTRATIONS: readonly PlainDefRegistration[] = [
   {
     name: 'operations.cancel',
     def: operationCommands.defs.cancel,
-    handle: async (_ctx, input, { modules }) => {
-      const { engine } = modules.operations
+    handle: async (ctx, input, source): Promise<CancelResult> => {
       const { id } = input as z.infer<typeof operationRef>
+      const row = await operationRow(source, ctx, id)
+      if (!row) return { canceled: false, refused: 'not-found' }
+      if (isTerminalOperationState(row.state))
+        return { canceled: false, refused: 'already-finished' }
+      const engine = operationEngine(source, ctx)
       return await asSystemWrite(async () => await engine.cancel(id))
     },
   },

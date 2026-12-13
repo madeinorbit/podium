@@ -102,12 +102,12 @@ jobs:
           echo "stable_tag=$stable_tag" >> "$GITHUB_OUTPUT"
           echo "checkout_ref=$checkout_ref" >> "$GITHUB_OUTPUT"
           echo "releasing $channel from $checkout_ref"
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           ref: ${{ steps.resolve.outputs.checkout_ref }}
       - name: Install Bun (attempt 1 of 3)
         id: mise_setup_0
-        uses: jdx/mise-action@v2
+        uses: jdx/mise-action@c37c93293d6b742fc901e1406b8f764f6fb19dac # v2
         continue-on-error: true
         with:
           install_args: bun
@@ -118,7 +118,7 @@ jobs:
       - name: Install Bun (attempt 2 of 3, alternate bootstrap host)
         id: mise_setup_0_fallback
         if: steps.mise_setup_0.outcome == 'failure'
-        uses: jdx/mise-action@v2
+        uses: jdx/mise-action@c37c93293d6b742fc901e1406b8f764f6fb19dac # v2
         continue-on-error: true
         with:
           fetch_from_github: false
@@ -130,7 +130,7 @@ jobs:
       - name: Install Bun (attempt 3 of 3, alternate bootstrap host)
         id: mise_setup_0_final
         if: steps.mise_setup_0_fallback.outcome == 'failure'
-        uses: jdx/mise-action@v2
+        uses: jdx/mise-action@c37c93293d6b742fc901e1406b8f764f6fb19dac # v2
         with:
           fetch_from_github: false
           install_args: bun
@@ -242,12 +242,12 @@ jobs:
       MISE_DISABLE_TOOLS: ${{ matrix.target == 'windows-x86_64' && 'zig,rcodesign,pigz' || '' }}
     timeout-minutes: ${{ matrix.timeout_minutes || 360 }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           ref: ${{ needs.validate.outputs.checkout_ref }}
       - name: Install Bun (attempt 1 of 3)
         id: mise_setup_1
-        uses: jdx/mise-action@v2
+        uses: jdx/mise-action@c37c93293d6b742fc901e1406b8f764f6fb19dac # v2
         continue-on-error: true
         with:
           install_args: bun
@@ -258,7 +258,7 @@ jobs:
       - name: Install Bun (attempt 2 of 3, alternate bootstrap host)
         id: mise_setup_1_fallback
         if: steps.mise_setup_1.outcome == 'failure'
-        uses: jdx/mise-action@v2
+        uses: jdx/mise-action@c37c93293d6b742fc901e1406b8f764f6fb19dac # v2
         continue-on-error: true
         with:
           fetch_from_github: false
@@ -270,7 +270,7 @@ jobs:
       - name: Install Bun (attempt 3 of 3, alternate bootstrap host)
         id: mise_setup_1_final
         if: steps.mise_setup_1_fallback.outcome == 'failure'
-        uses: jdx/mise-action@v2
+        uses: jdx/mise-action@c37c93293d6b742fc901e1406b8f764f6fb19dac # v2
         with:
           fetch_from_github: false
           install_args: bun
@@ -380,7 +380,7 @@ jobs:
           security delete-keychain "$RUNNER_TEMP/podium-signing.keychain-db" || true
           rm -f "$RUNNER_TEMP"/AuthKey_*.p8 "$RUNNER_TEMP/certificate.p12"
       - name: Stage desktop bundle
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: desktop-${{ matrix.target }}
           path: ${{ matrix.artifact_paths }}
@@ -392,12 +392,12 @@ jobs:
     if: needs.validate.outputs.build_shell == 'true'
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           ref: ${{ needs.validate.outputs.checkout_ref }}
       - name: Install Bun (attempt 1 of 3)
         id: mise_setup_2
-        uses: jdx/mise-action@v2
+        uses: jdx/mise-action@c37c93293d6b742fc901e1406b8f764f6fb19dac # v2
         continue-on-error: true
         with:
           install_args: bun
@@ -408,7 +408,7 @@ jobs:
       - name: Install Bun (attempt 2 of 3, alternate bootstrap host)
         id: mise_setup_2_fallback
         if: steps.mise_setup_2.outcome == 'failure'
-        uses: jdx/mise-action@v2
+        uses: jdx/mise-action@c37c93293d6b742fc901e1406b8f764f6fb19dac # v2
         continue-on-error: true
         with:
           fetch_from_github: false
@@ -420,12 +420,12 @@ jobs:
       - name: Install Bun (attempt 3 of 3, alternate bootstrap host)
         id: mise_setup_2_final
         if: steps.mise_setup_2_fallback.outcome == 'failure'
-        uses: jdx/mise-action@v2
+        uses: jdx/mise-action@c37c93293d6b742fc901e1406b8f764f6fb19dac # v2
         with:
           fetch_from_github: false
           install_args: bun
       - name: Collect promoted desktop bundles
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           pattern: desktop-*
           path: dist-desktop-input
@@ -448,7 +448,7 @@ jobs:
         run: printf "%s\n" "$SHELL_INPUT_HASH" > dist-desktop/desktop-shell-input.sha256
       - name: Retain unpublished desktop manifest
         if: github.event_name == 'workflow_dispatch' && !inputs.publish_release
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: desktop-candidate-manifest
           path: |

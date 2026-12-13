@@ -51,6 +51,7 @@ import { DRIZZLE_MIGRATIONS } from '../migrations/drizzle-manifest.generated'
 import { sessions as sessionsTable, users } from '../migrations/schema'
 import { SELF_HOSTED_WORKSPACE_ID } from '../self-hosted-workspace'
 import { openMigratedTestDatabase } from '../test-support/migrated-database'
+import { seedSessionRow } from '../test-support/session-row-seed'
 import {
   createBunSqliteDriver,
   createBunStoreExecutor,
@@ -59,7 +60,7 @@ import {
   queryClientOver,
   type StatementObservation,
 } from './executor'
-import { legacyWorkspaceQueries, storeQueriesOver } from './executor/sync-drizzle'
+import { storeQueriesOver, workspaceQueries } from './executor/sync-drizzle'
 import { SessionsRepository } from './sessions'
 import type { SessionRow } from './types'
 import { UsersRepository, userFromRow } from './users'
@@ -94,8 +95,6 @@ const sessionRow = (id: string, owner: UserId, createdAt: string): SessionRow =>
   archived: false,
   workState: null,
   machineId: asMachineId('machine-1'),
-  lastOutputAt: null,
-  lastInputAt: null,
   lastResumedAt: null,
 })
 
@@ -113,7 +112,7 @@ const account = (id: UserId, createdAt: string) => ({
 function migratedStore() {
   const database = openMigratedTestDatabase()
   // The self-hosted workspace's queries, as `SessionStore` builds them (POD-7015).
-  const queries = legacyWorkspaceQueries(
+  const queries = workspaceQueries(
     createBunStoreExecutor({ database }).queries,
     SELF_HOSTED_WORKSPACE_ID,
   )
@@ -129,7 +128,7 @@ describe('POD-3854 — the prepared read answers exactly what the fluent read di
   it('returns the same session row, tombstone and miss as the fluent select', async () => {
     const { queries } = migratedStore()
     const sessions = new SessionsRepository(queries)
-    const db = queries.rootDb
+    const db = queries.db.drizzle
     /** The expression `getSession` replaced, kept as the oracle. */
     const fluent = async (id: string) =>
       (
@@ -141,11 +140,13 @@ describe('POD-3854 — the prepared read answers exactly what the fluent read di
           .all()
       )[0]
 
-    await sessions.upsertSession(
+    await seedSessionRow(
+      { sessions: sessions },
       fixtureWriteScope(),
       sessionRow('sess-a', ALICE, '2026-09-01T10:00:00.000Z'),
     )
-    await sessions.upsertSession(
+    await seedSessionRow(
+      { sessions: sessions },
       fixtureWriteScope(),
       sessionRow('sess-b', BOB, '2026-09-02T10:00:00.000Z'),
     )
@@ -181,7 +182,7 @@ describe('POD-3854 — the prepared read answers exactly what the fluent read di
   it('returns the same account, and the same three refusals, as the fluent select', async () => {
     const { queries } = migratedStore()
     const repo = new UsersRepository(queries)
-    const db = queries.rootDb
+    const db = queries.db.drizzle
     await db.insert(users).values(account(ALICE, '2026-09-01T10:00:00.000Z')).run()
     await db
       .insert(users)
@@ -217,7 +218,7 @@ describe('POD-3854 — the prepared read answers exactly what the fluent read di
 describe('POD-3854 — the executor sees the same statement it saw before', () => {
   it('issues the SAME SQL TEXT as the fluent form, so the cache key and the attribution bucket do not move', async () => {
     const { queries } = migratedStore()
-    const db = queries.rootDb
+    const db = queries.db.drizzle
     // The driver caches one prepared statement PER SQL TEXT per connection, and
     // the query attribution aggregates under that same text. A prepared query
     // that spelled its predicate differently would silently open a second slot
@@ -252,8 +253,9 @@ describe('POD-3854 — the executor sees the same statement it saw before', () =
     const { database, queries } = migratedStore()
     const sessions = new SessionsRepository(queries)
     const repo = new UsersRepository(queries)
-    const db = queries.rootDb
-    await sessions.upsertSession(
+    const db = queries.db.drizzle
+    await seedSessionRow(
+      { sessions: sessions },
       fixtureWriteScope(),
       sessionRow('sess-a', ALICE, '2026-09-01T10:00:00.000Z'),
     )
@@ -320,11 +322,15 @@ describe('POD-3854 — a prepared read follows the transaction it runs in', () =
 
     await expect(
       queries.createOrJoinTransaction(async () => {
-        await sessions.upsertSession(
+        await seedSessionRow(
+          { sessions: sessions },
           fixtureWriteScope(),
           sessionRow('sess-a', ALICE, '2026-09-01T10:00:00.000Z'),
         )
-        await queries.rootDb.insert(users).values(account(ALICE, '2026-09-01T10:00:00.000Z')).run()
+        await queries.db.drizzle
+          .insert(users)
+          .values(account(ALICE, '2026-09-01T10:00:00.000Z'))
+          .run()
         // Only the transaction's own connection, inside its BEGIN, can see these.
         expect((await sessions.getSession(asSessionId('sess-a')))?.id).toBe('sess-a')
         expect((await repo.get(ALICE))?.id).toBe(ALICE)
@@ -338,7 +344,8 @@ describe('POD-3854 — a prepared read follows the transaction it runs in', () =
   it('serves the root again after a transaction closed, with the same query', async () => {
     const { queries } = migratedStore()
     const sessions = new SessionsRepository(queries)
-    await sessions.upsertSession(
+    await seedSessionRow(
+      { sessions: sessions },
       fixtureWriteScope(),
       sessionRow('sess-a', ALICE, '2026-09-01T10:00:00.000Z'),
     )
@@ -389,7 +396,7 @@ describe('POD-3854 — the prepared query runs on every connection role', () => 
       async (statement) => await session.execute(statement),
       async (batch) => await session.executeBatch(batch),
     )
-    const queries = legacyWorkspaceQueries(
+    const queries = workspaceQueries(
       storeQueriesOver(client, async (fn) => await fn()),
       SELF_HOSTED_WORKSPACE_ID,
     )
@@ -404,11 +411,12 @@ describe('POD-3854 — the prepared query runs on every connection role', () => 
     const { driver, prepares } = walStore()
     const owner = await driver.open('write')
     const writer = overSession(owner)
-    await writer.sessions.upsertSession(
+    await seedSessionRow(
+      writer,
       fixtureWriteScope(),
       sessionRow('sess-a', ALICE, '2026-09-01T10:00:00.000Z'),
     )
-    await writer.queries.rootDb
+    await writer.queries.db.drizzle
       .insert(users)
       .values(account(ALICE, '2026-09-01T10:00:00.000Z'))
       .run()
@@ -449,7 +457,7 @@ describe('POD-3854 — the prepared query runs on every connection role', () => 
     const { driver } = walStore()
     const detached = overSession((await driver.openReader?.()) as DriverSession)
     await expect(
-      detached.queries.rootDb
+      detached.queries.db.drizzle
         .insert(users)
         .values(account(ALICE, '2026-09-01T10:00:00.000Z'))
         .run(),

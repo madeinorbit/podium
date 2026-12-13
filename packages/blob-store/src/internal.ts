@@ -48,9 +48,10 @@ export function bytesStream(bytes: Uint8Array): ReadableStream<Uint8Array> {
 }
 
 /**
- * A per-key mutex inside one process. The local adapter checks a condition and
- * renames under it, which is why it assumes one server process per state
- * directory [POD-6963 design 2.1, "Conditional writes"].
+ * A per-key queue inside one process. The local adapter puts it in front of
+ * its per-key lock file so that writes of one key in one process take that lock
+ * one after the other instead of polling it. It is not the guard between
+ * processes: the lock file and `link` are (local.ts, "Conditional writes").
  */
 export class KeyedMutex {
   private readonly tails = new Map<string, Promise<void>>()

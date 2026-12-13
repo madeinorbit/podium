@@ -89,8 +89,8 @@ export const RoleBackend = z.object({
   /** The credential this role's direct model calls run on (credential management
    *  §9). When set it wins over `accountId`; absent: `accountId` decides. */
   credentialId: CredentialIdField.optional(),
-  model: z.string().default('auto'),
-  effort: z.string().default('auto'),
+  model: z.string().max(4096).default('auto'),
+  effort: z.string().max(4096).default('auto'),
   harness: HarnessAgent.optional(),
 })
 export type RoleBackend = z.infer<typeof RoleBackend>
@@ -99,7 +99,7 @@ export type RoleBackend = z.infer<typeof RoleBackend>
  *  apply to the one-shot/orchestrator roles. */
 export const CodingRole = RoleBackend.extend({
   /** Model for the harness's own subagents ('auto' = no override). */
-  subagentModel: z.string().default('auto'),
+  subagentModel: z.string().max(4096).default('auto'),
   /** Which panel a new session opens on. */
   startScreen: z.enum(['native', 'chat', 'auto']).default('native'),
   /** Seed spawned agent CLIs with per-session OFFICIAL theme flags so their
@@ -111,15 +111,10 @@ export const CodingRole = RoleBackend.extend({
 })
 export type CodingRole = z.infer<typeof CodingRole>
 
-/** Personal backends for interactive sessions, one-shot background work and
- * bounded shipping repair. */
+/** Personal backends for interactive sessions and one-shot background work. */
 export const Roles = z.object({
   coding: CodingRole.default({}),
   background: RoleBackend.default({ model: 'google/gemini-2.5-flash' }),
-  /** Personal default for bounded shipping repair. The live router may choose a
-   * different available model for a ladder level, but it always begins with the
-   * requesting human's account preference rather than an instance-wide model. */
-  shipwright: RoleBackend.default({}),
 })
 export type Roles = z.infer<typeof Roles>
 export type RoleName = keyof Roles
@@ -128,7 +123,7 @@ export type RoleName = keyof Roles
  *  chrome in `user_layout` (POD-1350 / matrix `sidebar-tab-layout`). */
 export const Sidebar = z.object({
   repoSort: z.enum(['alphabetical', 'lastUsed', 'custom']).default('lastUsed'),
-  repoOrder: z.array(z.string()).default([]),
+  repoOrder: z.array(z.string().max(4096)).max(4096).default([]),
 })
 export type Sidebar = z.infer<typeof Sidebar>
 
@@ -191,24 +186,9 @@ export const ConcertmasterPreferences = z.object({
 export type ConcertmasterPreferences = z.infer<typeof ConcertmasterPreferences>
 
 /**
- * WHERE A NOTIFICATION GOES — routing, not secrets (ADR 9 D8 S4).
- *
- * `telegramChatId` is on this side deliberately and the matrix records the
- * reason: it is ROUTING CONFIG, and classifying it as a secret would break the
- * per-user notification routing §3.1.6 S3 depends on. The bot TOKEN is the
- * secret and lives in `./secrets.ts` — one nested object in today's blob, two
- * matrix rows, and this file is where that seam is drawn.
- *
- * The consequence recorded on the matrix row and repeated here because it is
- * easy to skip: per-user routing makes the INBOUND Telegram edge an
- * authentication surface. An arriving message must resolve to a USER before
- * anything acts on it, and UNKNOWN CHATS MUST FAIL CLOSED — never fall back to
- * an operator identity.
- */
-/**
  * PUSH PER NOTICE KIND (POD-6881). A mention, a credential that needs
- * attention and a Podium-installed harness that stopped updating are pushed by
- * default; a credential someone shared is not.
+ * attention, a Podium-installed harness that stopped updating and a
+ * Concertmaster's ask are pushed by default; a credential someone shared is not.
  */
 export const NoticePushPreferences = z.object({
   mention: z.boolean().default(true),
@@ -218,15 +198,21 @@ export const NoticePushPreferences = z.object({
   harnessInstalls: z.boolean().default(true),
   /** The server's own health needs an admin: a runtime projection stopped (POD-7765). */
   serverHealth: z.boolean().default(true),
+  /** A Concertmaster of yours asks you something (POD-8422). */
+  concertmasterAsk: z.boolean().default(true),
 })
 export type NoticePushPreferences = z.infer<typeof NoticePushPreferences>
 
 export const NotificationRouting = z.object({
   web: z.boolean().default(true),
+  /** Present only when chosen. A server with mail delivery defaults to on. */
+  email: z.boolean().optional(),
+  emailMuted: z
+    .array(z.enum(['mention', 'concertmaster-ask', 'credential-attention', 'agent-attention']))
+    .max(4)
+    .optional(),
   /** ntfy.sh topic for mobile push (empty = off). */
-  ntfyTopic: z.string().default(''),
-  /** Telegram chat id or @channelusername for global server push (empty = off). */
-  telegramChatId: z.string().default(''),
+  ntfyTopic: z.string().max(4096).default(''),
   /** Which notice kinds are pushed to the channels above (POD-6881, spec §13).
    *  The inbox shows every kind; this only decides the push. */
   notices: NoticePushPreferences.default({}),
@@ -384,7 +370,7 @@ export type WorktreeGcPolicy = z.infer<typeof WorktreeGcPolicy>
  */
 export const GitWorkflowPolicy = z.object({
   /** Parent branch for new issue worktrees + merge target. '' = auto-detect repo default. */
-  defaultParentBranch: z.string().default(''),
+  defaultParentBranch: z.string().max(4096).default(''),
   autoRebaseBeforeMerge: z.boolean().default(true),
 })
 export type GitWorkflowPolicy = z.infer<typeof GitWorkflowPolicy>
@@ -423,7 +409,7 @@ export type StewardPolicy = z.infer<typeof StewardPolicy>
  * openness is why `classification.ts` classifies this leaf as a WHOLE and can
  * make no claim about individual flag ids — see `SETTINGS_OPEN_RECORD_LEAVES`.
  */
-export const ExperimentalFlags = z.record(z.string(), z.boolean())
+export const ExperimentalFlags = z.record(z.string().max(4096), z.boolean())
 export type ExperimentalFlags = z.infer<typeof ExperimentalFlags>
 
 /**
@@ -462,7 +448,7 @@ export const DeploymentPreferences = z.object({
   connectEnabled: z.boolean().optional(),
   telemetryUsage: z.enum(['on', 'off']).optional(),
   telemetryCrash: z.enum(['on', 'off']).optional(),
-  telemetryInstallId: z.string().optional(),
+  telemetryInstallId: z.string().max(4096).optional(),
   telemetrySince: z.number().optional(),
 })
 
@@ -478,7 +464,7 @@ export const DeploymentPreferences = z.object({
  * connections count as safe.
  */
 export const DaemonLinkPolicy = z.object({
-  trustedNetworks: z.array(CidrRange).default([]),
+  trustedNetworks: z.array(CidrRange).max(4096).default([]),
 })
 export type DaemonLinkPolicy = z.infer<typeof DaemonLinkPolicy>
 

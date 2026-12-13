@@ -1,4 +1,5 @@
 import {
+  BlobBusy,
   BlobConditionFailed,
   type BlobKey,
   type BlobStore,
@@ -23,8 +24,8 @@ import type { MachineId, WorkspaceId } from '@podium/model'
  *
  * - **Write** ({@link LakeWriter.append}) reads the open part's kept prefix,
  *   appends, and puts the part with `ifMatch` the etag it read (`ifAbsent` for
- *   a part that does not exist yet). A refused condition is a
- *   {@link LakeWriteConflict}: another writer changed the part, and the caller
+ *   a part that does not exist yet). A refused condition, or a part another
+ *   process keeps busy past the store's wait, is a {@link LakeWriteConflict}: another writer changed the part, and the caller
  *   re-reads the cursor and starts over.
  * - **Durability.** A put is durable when it completes a part or when it
  *   replaces bytes past its own write offset. Every other put only extends the
@@ -270,7 +271,10 @@ export class PartedLake {
     try {
       return (await this.blobs.put(key, body, { ...condition, durable })).etag
     } catch (error) {
-      if (error instanceof BlobConditionFailed) throw new LakeWriteConflict(key)
+      // A busy part (another process holds its lock file) is the same race lost:
+      // the caller re-reads the cursor and tries again.
+      if (error instanceof BlobConditionFailed || error instanceof BlobBusy)
+        throw new LakeWriteConflict(key)
       throw error
     }
   }

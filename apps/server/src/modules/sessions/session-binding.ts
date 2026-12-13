@@ -54,24 +54,30 @@ export class SessionBindingReceipts {
     }
     if (message.receipt) {
       const owner = (await this.deps.sessionOwner(message.sessionId))?.owner
-      if (!owner || message.receipt.ownerId !== owner ||
-          (message.receipt.machineId !== undefined && message.receipt.machineId !== machineId)) return
+      if (
+        !owner ||
+        message.receipt.ownerId !== owner ||
+        (message.receipt.machineId !== undefined && message.receipt.machineId !== machineId)
+      )
+        return
     }
     const confidence = message.confidence ?? 'heuristic'
-    if (confidence !== 'exact' && session.resume &&
-        this.projectedConfidence.get(session) !== 'heuristic') return
-    const conflicts =
-      harnessRequiresExclusiveInteractiveResume(session.agentKind) && !session.headless
-        ? [...this.deps.sessions()].filter(
-            (other) =>
-              other.sessionId !== session.sessionId &&
-              ['starting', 'live'].includes(other.status) &&
-              !other.headless &&
-              harnessRequiresExclusiveInteractiveResume(other.agentKind) &&
-              other.resume?.kind === message.resume.kind &&
-              other.resume.value === message.resume.value,
-          )
-        : []
+    if (
+      confidence !== 'exact' &&
+      session.resume &&
+      this.projectedConfidence.get(session) !== 'heuristic'
+    )
+      return
+    const conflicts = harnessRequiresExclusiveInteractiveResume(session.agentKind)
+      ? [...this.deps.sessions()].filter(
+          (other) =>
+            other.sessionId !== session.sessionId &&
+            ['starting', 'live'].includes(other.status) &&
+            harnessRequiresExclusiveInteractiveResume(other.agentKind) &&
+            other.resume?.kind === message.resume.kind &&
+            other.resume.value === message.resume.value,
+        )
+      : []
     if (conflicts.length > 0) {
       if (confidence !== 'exact') {
         log.warn('ignored a heuristic native identity collision', {

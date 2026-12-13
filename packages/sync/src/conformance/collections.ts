@@ -2242,11 +2242,11 @@ export function describeCollectionStore(instantiation: SyncInstantiation): void 
         const storage = await instantiation.open()
         const server = new CollectionServer()
         withTrees(server)
-        // A headless session on P11: no deck shows it, so only its own view holds it.
+        // An archived session on P11: only its own view holds it.
         server.put(
           SESSION,
           'S5',
-          session('S5', { issueId: 'P11', status: 'ended', headless: true }),
+          session('S5', { issueId: 'P11', status: 'ended', archived: true }),
         )
         const budget = { bytes: Number.MAX_SAFE_INTEGER }
         const options = { warmInstances: 0, diskBytes: () => budget.bytes }

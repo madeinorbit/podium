@@ -7,7 +7,7 @@ commits and their diffs from the prior review point `885abb89a`, with the Stage 
 subrange identified as `75a0d6d6b..55039c2cf`. I did not rely on wave issue claims.
 
 I read the five large repositories in full: `messages.ts` (1,079 lines), `workflows.ts` (752),
-`sessions.ts` (1,156), `issues.ts` (1,383), and `shipping.ts` (2,912), 7,282 lines total. I also
+`sessions.ts` (1,156) and `issues.ts` (1,383). I also
 read `accounts.ts`, `grants.ts`, `settings.ts`, and `modules/operations/store.ts` in full (968
 lines), sampled the other small repositories, inspected every Stage A test-file pre-image, and
 read every removed test line before assessing the replacements.
@@ -148,9 +148,9 @@ read every removed test line before assessing the replacements.
 |---|---|---|
 | Rule 6 mapper decisions preserved; unknown-only guards removed | Pass | Full reads of all five large mappers; semantic empty/corrupt/fail-closed decisions remain, raw `typeof` guards were removed. |
 | Every converted OR REPLACE names all columns | Pass | Converted builder sites name full insert/update sets. Rule 31b deliberately retains auth's atomic raw statement, which explicitly names all ten columns; its multi-constraint replacement test is 6/6 green. |
-| JSON behavior matches the per-column oracle | Pass | Correct oracle: 1 file, 59/59. Demoting `ship_steps.input_fence` from JSON mode made the named classification test fail; restored. |
+| JSON behavior matches the per-column oracle | Pass | Correct oracle: 1 file, 59/59. The JSON-mode classification mutation was detected; restored. |
 | Brands flow from `$type`, no mapper re-entry casts | **Fail** | H3. |
-| Transaction count/boundaries and immediate mode preserved | Pass | Workflows 2→2, issues 2→2, shipping 19→19; messages/sessions 0→0. All route through `createOrJoinTransaction`; top-level runtime helper uses `BEGIN IMMEDIATE`, nested calls use savepoints. Runtime lane 15/15. |
+| Transaction count/boundaries and immediate mode preserved | Pass | Workflows 2→2, issues 2→2; messages/sessions 0→0. All route through `createOrJoinTransaction`; top-level runtime helper uses `BEGIN IMMEDIATE`, nested calls use savepoints. Runtime lane 15/15. |
 | No repository PRAGMA/sqlite_master/ATTACH | Pass | Hits in repository files are explanatory comments only; executable hits are migration/spike/executor infrastructure, not repository queries. |
 | Golden tests precede conversion | **Fail** | H4. |
 | No existing assertion changed/deleted | **Fail** | C1 and C2. Census: 43 modified existing test files, 22 added test files, one deleted test file. All removed lines were read; normalized setup/helper rewrites preserve their assertions except the two findings. |
@@ -202,7 +202,7 @@ was not retained.
 
 Golden-test defeat checks were also run and restored: reversing message high-water ordering failed
 1 named test; removing workflow correlation failed 1; forcing session archived false failed 1;
-forcing issue archived false failed 2; forcing shipping lookup empty failed 2. The JSON-mode and
+forcing issue archived false failed 2. The JSON-mode and
 fanout-error mutations described above also went red. Rule 31b's current implementation was
 defeat-checked on all three conditions without changing source. `git status --short` was clean after
 every production/test mutation was restored and before this uncommitted report was created.

@@ -2,9 +2,14 @@ import {
   type AuthCapabilities,
   type AuthStatus,
   accountPageUrl,
+  eraseGoneWorkspace,
   type SignInPrompt,
 } from '@podium/client-core/accounts'
-import { SIGNED_OUT_COPY, type SignedOutReason } from '@podium/client-core/live-connection'
+import {
+  SIGNED_OUT_COPY,
+  type SignedOutReason,
+  type WorkspaceNoticeState,
+} from '@podium/client-core/live-connection'
 import { httpsRequiredRefusal } from '@podium/protocol'
 import {
   type CSSProperties,
@@ -29,8 +34,11 @@ import { WorkingMark } from '@/lib/motion/WorkingMark'
 import { nativeDesktopBridge } from '@/lib/nativeDesktop'
 import { ServerAuthStatusContext } from '@/lib/server-auth-status'
 import type { AuthBootstrap } from '@/lib/use-kernel-replica'
+import { webWorkspace } from '@/lib/workspace-request'
+import { beginDesktopSignIn } from './DesktopWelcome'
 import { InviteView } from './InviteView'
 import { AsciiWordmark, prefersReducedMotion } from './podium-wordmark'
+import { WorkspaceNotice } from './WorkspaceNotice'
 
 type GatePhase = 'loading' | 'login' | 'success' | 'reveal' | 'ready'
 
@@ -72,7 +80,7 @@ function originHost(httpOrigin: string): string {
 
 /* ── Login view ───────────────────────────────────────────────────────────── */
 
-/** Account providers and native handover use the same server-reported destination. */
+/** Only custom servers supply their own account page to a native Cloud build. */
 function AccountSignInButton({
   capabilities,
   httpOrigin,
@@ -84,11 +92,15 @@ function AccountSignInButton({
 }): ReactNode {
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
-  const destination = accountPageUrl(
-    capabilities,
-    'sign-in',
-    window.location.pathname + window.location.search + window.location.hash,
-  )
+  const origins = nativeDesktopBridge()?.hostedOrigins
+  const destination =
+    origins?.api === httpOrigin
+      ? origins.signIn
+      : accountPageUrl(
+          capabilities,
+          'sign-in',
+          window.location.pathname + window.location.search + window.location.hash,
+        )
   if (!destination) return null
   return (
     <div>
@@ -113,23 +125,7 @@ function AccountSignInButton({
           }
           setBusy(true)
           setError(null)
-          void (async () => {
-            if (!desktop.beginCloudSignIn)
-              throw new Error('Update Podium Desktop to sign in through your browser.')
-            const response = await fetch(`${httpOrigin}/platform/auth/handoff/begin`, {
-              method: 'POST',
-              credentials: 'include',
-              headers: { 'content-type': 'application/json' },
-              body: '{}',
-            })
-            if (!response.ok) throw new Error('Could not start sign-in')
-            const { challenge } = await response.json()
-            if (typeof challenge !== 'string' || !/^[a-f0-9]{64}$/.test(challenge))
-              throw new Error('Invalid sign-in challenge')
-            const page = new URL(destination)
-            page.searchParams.set('handoff', 'desktop')
-            await desktop.beginCloudSignIn(page.href, challenge)
-          })()
+          void beginDesktopSignIn(desktop, httpOrigin, destination)
             .catch((cause) =>
               setError(
                 cause instanceof Error
@@ -161,15 +157,17 @@ export function LoginView({
   prompt,
   membershipError,
   signedOutNotice,
+  server,
 }: {
   httpOrigin: string
   onLoggedIn: (principal: string) => void | Promise<void>
   leaving?: boolean
-  capabilities: AuthCapabilities
-  prompt: SignInPrompt
+  capabilities: AuthCapabilities | undefined
+  prompt: SignInPrompt | undefined
   membershipError?: string
   /** Why the server ended this device's previous sign-in (POD-6910). */
   signedOutNotice?: string
+  server?: AuthStatus['server']
 }): ReactNode {
   const withEmail = prompt === 'email-password'
   const [email, setEmail] = useState('')
@@ -188,7 +186,7 @@ export function LoginView({
   }, [withEmail])
 
   const submit = async (): Promise<void> => {
-    if (!password || busy || ok || !capabilities.passwordSignIn) return
+    if (!password || busy || ok || !capabilities?.passwordSignIn) return
     setBusy(true)
     setError(null)
     try {
@@ -274,7 +272,7 @@ export function LoginView({
       '→'
     )
 
-  const host = originHost(httpOrigin)
+  const host = server?.capabilities.hosted ? 'Podium Cloud' : originHost(httpOrigin)
   const reduced = prefersReducedMotion()
 
   return (
@@ -326,7 +324,7 @@ export function LoginView({
       {!ok && new URLSearchParams(window.location.search).get('handoff') === 'failed' && (
         <p role="alert">That sign-in link expired or was already used. Please try again.</p>
       )}
-      {capabilities.passwordSignIn && !membershipError && (
+      {capabilities?.passwordSignIn && !membershipError && (
         <>
           <form
             onSubmit={(e) => {
@@ -476,9 +474,9 @@ export function LoginView({
           </div>
         </>
       )}
-      {!ok && capabilities.passwordReset === 'admin-link' && !membershipError && (
+      {!ok && capabilities?.passwordReset === 'admin-link' && !membershipError && (
         <p style={{ fontFamily: MONO, fontSize: 11, color: C.textDim, textAlign: 'center' }}>
-          {prompt === 'password' ? (
+          {prompt === 'password' && server?.capabilities.setupRoutes !== false ? (
             <>
               Forgot it? Run <code>podium setup</code> on the machine that runs Podium.
             </>
@@ -487,7 +485,7 @@ export function LoginView({
           )}
         </p>
       )}
-      {!ok && capabilities.accountUrl && (
+      {!ok && capabilities?.accountUrl && (
         <>
           {prompt === 'email-password' &&
             capabilities.providers.map((provider) => (
@@ -593,7 +591,49 @@ export function LoginGate({
     window.addEventListener(SYNC_AUTH_EXPIRED_EVENT, expired)
     return () => window.removeEventListener(SYNC_AUTH_EXPIRED_EVENT, expired)
   }, [])
-  const httpOrigin = serverConfig(window.location).httpOrigin
+  const { httpOrigin, workspaceId, workspaceSlug } = serverConfig(window.location)
+  const [notice, setNotice] = useState<WorkspaceNoticeState>()
+  useEffect(
+    () =>
+      webWorkspace.watch({
+        show: setNotice,
+        check: () => webAuth.checkLiveAuth(httpOrigin, null, workspaceId),
+        settings: () =>
+          webAuth.workspaceSettingsUrl(httpOrigin, null, { workspaceId, workspaceSlug }),
+        erase: async (reason, isCurrent) => {
+          const accounts = webAccounts(httpOrigin)
+          const mounted = mountedAuth.current
+          const saved =
+            mounted?.kind === 'principal'
+              ? undefined
+              : (await accounts.profiles.loadServerProfiles()).profiles[0]
+          const principal =
+            mounted?.kind === 'principal'
+              ? mounted.principal
+              : saved?.syncBoundaryId && saved.memberId
+                ? JSON.stringify([saved.syncBoundaryId, saved.memberId])
+                : undefined
+          return eraseGoneWorkspace({
+            reason,
+            principal,
+            workspaces: () => webAuth.accountWorkspaces(httpOrigin, null),
+            isCurrent,
+            erase: async (refused) => {
+              clientRegistration.invalidateLogin()
+              authGeneration.current += 1
+              setAuth(undefined)
+              await accounts.removePrincipal(refused)
+            },
+          })
+        },
+        resume: () => {
+          setPhase('loading')
+          setNotice(undefined)
+          setAuthAttempt((n) => n + 1)
+        },
+      }),
+    [httpOrigin, workspaceId, workspaceSlug],
+  )
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: authAttempt explicitly re-probes live credentials after sign-out or expiry.
   useEffect(() => {
@@ -665,6 +705,7 @@ export function LoginGate({
 
   // The splash, not nothing: this used to `return null` for a whole network
   // round-trip — the first slice of the boot's black screen (POD-1249).
+  if (notice) return <WorkspaceNotice notice={notice} workspace={workspaceSlug ?? workspaceId} />
   if (inviteToken)
     return (
       <InviteView
@@ -697,7 +738,7 @@ export function LoginGate({
     )
   if (phase === 'ready') return <>{app}</>
 
-  if (!status?.capabilities || !status.prompt)
+  if (!status || (!membershipError && (!status.capabilities || !status.prompt)))
     return <p role="alert">Sign-in options are unavailable. Reload to try again.</p>
   const reduced = prefersReducedMotion()
   const appMounted = phase === 'success' || phase === 'reveal'
@@ -719,6 +760,7 @@ export function LoginGate({
       <LoginView
         httpOrigin={httpOrigin}
         capabilities={status.capabilities}
+        server={status.server}
         prompt={status.prompt}
         membershipError={membershipError}
         {...(signedOutReason ? { signedOutNotice: SIGNED_OUT_COPY[signedOutReason] } : {})}

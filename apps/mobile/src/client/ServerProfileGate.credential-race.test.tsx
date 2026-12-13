@@ -1,5 +1,6 @@
 import { offlineProfileStatus } from '@podium/client-core/accounts'
-import { formatPodiumLink, PODIUM_SCHEME } from '@podium/protocol'
+import { preflightServer } from '@podium/client-core/accounts/pairing'
+import { CLIENT_WIRE_VERSION, formatPodiumLink, PODIUM_SCHEME } from '@podium/protocol'
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { type ReactNode, useState } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -15,6 +16,7 @@ const seams = vi.hoisted(() => ({
   credentials: new Map<string, string>(),
   deleteCredential: vi.fn<(profileId: string) => Promise<void>>(),
   erase: vi.fn(async () => {}),
+  erasePrincipal: vi.fn(async (_principal: string) => {}),
   durableProfiles: null as ServerProfileState | null,
   getCredential: vi.fn<(profileId: string) => Promise<string | null>>(),
   getInitialUrl: vi.fn<() => Promise<string | null>>(),
@@ -160,7 +162,10 @@ vi.mock('./auth', () => ({
   logout: seams.logout,
   fetchAuthStatus: seams.authStatus,
   probeAuth: seams.probeAuth,
+  workspaceSettingsUrl: async () => undefined,
+  accountWorkspaces: async () => undefined,
 }))
+vi.mock('./account-data', () => ({ mobileAccountEraser: { erase: seams.erasePrincipal } }))
 vi.mock('./shell', () => ({ useMobileShell: () => ({ eraseLocalData: seams.erase }) }))
 vi.mock('./hooks', () => ({
   useHttpOrigin: () => 'https://a.example',
@@ -369,6 +374,7 @@ beforeEach(() => {
   seams.logout.mockReset()
   seams.logout.mockResolvedValue(undefined)
   seams.erase.mockClear()
+  seams.erasePrincipal.mockClear()
   seams.saveProfiles.mockReset()
   seams.saveProfiles.mockImplementation(async (state) => {
     seams.durableProfiles = state
@@ -393,6 +399,77 @@ afterEach(() => {
   vi.restoreAllMocks()
   vi.unstubAllGlobals()
   vi.unstubAllEnvs()
+})
+
+it.each([
+  'active',
+  'suspended',
+  'deleted',
+])('checks a saved %s hosted workspace on native cold start', async (state) => {
+  const profile = seams.durableProfiles!.profiles[0]!
+  profile.workspaceId = 'workspace'
+  seams.preflight.mockImplementation((origin, id, savedProfile) =>
+    preflightServer(origin, id, { native: true, savedProfile }),
+  )
+  const auth = await vi.importActual<typeof import('./auth')>('./auth')
+  seams.probeAuth.mockImplementation(auth.probeAuth)
+  const requests: Array<[string, string | null, string | null]> = []
+  vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
+    const headers = new Headers(init.headers)
+    const authorization = headers.get('authorization')
+    requests.push([new URL(url).pathname, headers.get('Podium-Workspace-Id'), authorization])
+    if (url.endsWith('/version'))
+      return Response.json({
+        instanceId: profile.instanceId,
+        wireVersion: CLIENT_WIRE_VERSION,
+        minSupportedVersion: CLIENT_WIRE_VERSION,
+      })
+    if (!authorization)
+      return state === 'active'
+        ? Response.json({ needsAuth: true, authed: false })
+        : Response.json({ error: 'workspace_not_found' }, { status: 404 })
+    if (state === 'suspended')
+      return Response.json({ error: 'workspace_suspended', reason: 'billing' }, { status: 403 })
+    if (state === 'deleted') return Response.json({ error: 'workspace_deleted' }, { status: 410 })
+    return Response.json({
+      needsAuth: true,
+      authed: true,
+      userId: profile.userId,
+      memberId: profile.memberId,
+      syncBoundaryId: profile.syncBoundaryId,
+    })
+  })
+  render(
+    <ServerProfileGate>
+      <AuthGate>
+        <div>APP-READY</div>
+      </AuthGate>
+    </ServerProfileGate>,
+  )
+  if (state === 'deleted') {
+    await waitFor(() =>
+      expect(seams.erasePrincipal).toHaveBeenCalledExactlyOnceWith(
+        JSON.stringify([profile.syncBoundaryId, profile.memberId]),
+      ),
+    )
+    await waitFor(() => expect(seams.deleteCredential).toHaveBeenCalledExactlyOnceWith('profile-a'))
+    expect(seams.durableProfiles?.profiles.find((row) => row.id === 'profile-a')).toMatchObject({
+      httpOrigin: profile.httpOrigin,
+      signedOut: true,
+    })
+    expect(seams.credentials.get('profile-b')).toBe('token-b')
+    expect(screen.queryByText('APP-READY')).toBeNull()
+  } else {
+    await screen.findByText(state === 'active' ? 'APP-READY' : 'This workspace is suspended.')
+    expect(seams.erasePrincipal).not.toHaveBeenCalled()
+    expect(seams.deleteCredential).not.toHaveBeenCalled()
+  }
+  expect(requests.slice(0, 3)).toEqual([
+    ['/version', 'workspace', null],
+    ['/auth/status', 'workspace', null],
+    ['/auth/status', 'workspace', 'Bearer token-a'],
+  ])
+  expect(seams.erase).not.toHaveBeenCalled()
 })
 
 it('keeps the manual server address labelled before and after editing', async () => {

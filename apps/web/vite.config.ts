@@ -43,6 +43,7 @@ const proxy = {
   '/health': { target: BACKEND, changeOrigin: true },
   // The update story reads these frozen server contracts directly. Keep them on the
   // same backend origin in source-mode Vite, just as the production server does.
+  '/readiness': { target: BACKEND, changeOrigin: true },
   '/version': { target: BACKEND, changeOrigin: true },
   '/podium-build.json': { target: BACKEND, changeOrigin: true },
   '/trpc': { target: BACKEND, changeOrigin: true },
@@ -312,9 +313,6 @@ export default defineConfig(({ command, mode }) => {
         '@podium/model/browser': fileURLToPath(
           new URL('../../packages/model/src/browser.ts', import.meta.url),
         ),
-        '@podium/model/shipping-projection': fileURLToPath(
-          new URL('../../packages/model/src/shipping-projection.ts', import.meta.url),
-        ),
         '@podium/model/pending-interaction': fileURLToPath(
           new URL('../../packages/model/src/entities/pending-interaction.ts', import.meta.url),
         ),
@@ -351,6 +349,10 @@ export default defineConfig(({ command, mode }) => {
          */
         '@podium/protocol/server-locate': fileURLToPath(
           new URL('../../packages/protocol/src/server-locate.ts', import.meta.url),
+        ),
+        // What a person reads about a machine command (POD-8015): imports nothing of the wire.
+        '@podium/protocol/command-status': fileURLToPath(
+          new URL('../../packages/protocol/src/command-status/index.ts', import.meta.url),
         ),
         '@podium/protocol': fileURLToPath(
           new URL('../../packages/protocol/src/index.ts', import.meta.url),

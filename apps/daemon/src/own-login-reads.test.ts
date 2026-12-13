@@ -23,17 +23,18 @@ import { chmod, mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/pr
 import { tmpdir } from 'node:os'
 import { join, sep } from 'node:path'
 import type { ResolvedHarnessExecutable, ResolvedHarnessInventory } from '@podium/harness'
-import type { BuiltinHarnessKind } from '@podium/protocol'
+import { type BuiltinHarnessKind, MACHINE_QUERY_KINDS, type QueryRequest } from '@podium/protocol'
 import type { DaemonMessage } from '@podium/protocol/daemon'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { codexAuthPathFor, codexHandlers, resolveCodexDaemonAuth } from './control/codex'
-import { execHandlers } from './control/exec'
-import { inventoryHandlers } from './control/inventory'
+import { codexAuthPathFor, resolveCodexDaemonAuth } from './control/codex'
+import { readUsage } from './control/exec'
+import { probeModelCatalog } from './control/inventory'
 import { managementQuotaFetcher, resolveManagementAccount } from './harness-management'
-import { conversationHandlers } from './homes/conversation'
+import { placeConversationHere } from './homes/conversation'
 import { ownLoginInPodiumHome, snapshotHomeFacts } from './homes/own-login'
 import { homeQuotaReader } from './homes/probes'
 import { HomeRegistry } from './homes/registry'
+import { machineQueryKinds } from './machine-queries/kinds'
 import { testHarnessSnapshot } from './test-support/harness-snapshot'
 
 type MachineState = 'only-managed' | 'both' | 'only-person' | 'none'
@@ -158,12 +159,17 @@ function daemonCtx(snapshot: ResolvedHarnessInventory) {
   return { ctx: ctx as never, sent }
 }
 
-async function waitFor<T extends DaemonMessage['type']>(
-  sent: DaemonMessage[],
-  type: T,
-): Promise<Extract<DaemonMessage, { type: T }>> {
-  await vi.waitFor(() => expect(sent.some((m) => m.type === type)).toBe(true), { timeout: 15_000 })
-  return sent.find((m) => m.type === type) as Extract<DaemonMessage, { type: T }>
+/** The daemon's registered `codex.complete` handler, with the account its runner would bind. */
+async function askCodex(
+  ctx: never,
+  request: QueryRequest<typeof MACHINE_QUERY_KINDS.codexComplete>,
+): Promise<unknown> {
+  const registered = machineQueryKinds.get(MACHINE_QUERY_KINDS.codexComplete.kind)
+  if (!registered) throw new Error('codex.complete is not registered')
+  return await registered.handler(MACHINE_QUERY_KINDS.codexComplete.request.parse(request), {
+    signal: new AbortController().signal,
+    managementAccount: async () => await resolveManagementAccount(ctx),
+  } as never)
 }
 
 /** Where a path lives: `podium`, `person` or `elsewhere`. */
@@ -195,8 +201,7 @@ async function defaultReads(state: MachineState, signedIn: SignedIn) {
   // The model list: which Codex ran, in which folder.
   vi.stubGlobal('fetch', async () => new Response(JSON.stringify({ data: [] }), { status: 200 }))
   const probe = daemonCtx(snapshot)
-  inventoryHandlers.modelProbeRequest(probe.ctx, { type: 'modelProbeRequest', requestId: 'mp' })
-  await waitFor(probe.sent, 'modelProbeResult')
+  await probeModelCatalog(probe.ctx, new AbortController().signal)
   vi.unstubAllGlobals()
 
   // The quota: whose token the usage endpoint was sent.
@@ -212,14 +217,7 @@ async function defaultReads(state: MachineState, signedIn: SignedIn) {
   vi.unstubAllGlobals()
 
   // The usage: which folder the harvested Codex rollouts came from.
-  const usage = daemonCtx(snapshot)
-  execHandlers.usageRequest(usage.ctx, {
-    type: 'usageRequest',
-    requestId: 'u',
-    sinceMs: 0,
-    withSources: true,
-  })
-  const result = await waitFor(usage.sent, 'usageResult')
+  const result = await readUsage(daemonCtx(snapshot).ctx, { sinceMs: 0, withSources: true })
   const usageSides = [
     ...new Set(
       (result.sources ?? []).filter((s) => s.harness === 'codex').map((s) => sideOf(s.path)),
@@ -291,7 +289,7 @@ describe('Codex Responses auth and quota use the same default login', () => {
   ]
 
   it.each(cases)('%s, signed in on %s: Responses reads %s auth', async (state, signedIn, side) => {
-    const { ctx, sent } = daemonCtx(await machine(state, signedIn))
+    const { ctx } = daemonCtx(await machine(state, signedIn))
     const account = await resolveManagementAccount(ctx)
     expect(account).toBeDefined()
     const codexHome = account?.ownLoginHomes?.codex
@@ -315,18 +313,14 @@ describe('Codex Responses auth and quota use the same default login', () => {
     })
     vi.stubGlobal('fetch', fetchImpl)
 
-    codexHandlers.codexCompleteRequest(ctx, {
-      type: 'codexCompleteRequest',
-      requestId: 'complete',
-      model: 'gpt-fixture',
-      messages: [{ role: 'user', content: 'hi' }],
-      tools: [],
-      effort: 'medium',
-    })
-
-    expect(await waitFor(sent, 'codexCompleteResult')).toEqual({
-      type: 'codexCompleteResult',
-      requestId: 'complete',
+    expect(
+      await askCodex(ctx, {
+        model: 'gpt-fixture',
+        messages: [{ role: 'user', content: 'hi' }],
+        tools: [],
+        effort: 'medium',
+      }),
+    ).toEqual({
       ok: true,
       text: '',
       toolCalls: [],
@@ -336,22 +330,15 @@ describe('Codex Responses auth and quota use the same default login', () => {
   })
 
   it('only Podium’s install without its login never falls back to the person’s old login', async () => {
-    const { ctx, sent } = daemonCtx(await machine('only-managed', 'person'))
+    const { ctx } = daemonCtx(await machine('only-managed', 'person'))
     const fetchImpl = vi.fn(() => {
       throw new Error('a missing Podium login must not make a request')
     })
     vi.stubGlobal('fetch', fetchImpl)
 
-    codexHandlers.codexCompleteRequest(ctx, {
-      type: 'codexCompleteRequest',
-      requestId: 'missing',
-      model: 'gpt-fixture',
-      messages: [],
-      tools: [],
-      effort: 'medium',
-    })
-
-    expect(await waitFor(sent, 'codexCompleteResult')).toMatchObject({
+    expect(
+      await askCodex(ctx, { model: 'gpt-fixture', messages: [], tools: [], effort: 'medium' }),
+    ).toMatchObject({
       ok: false,
       error: expect.stringContaining(join(podiumCodex(), 'auth.json')),
     })
@@ -395,17 +382,15 @@ describe('a conversation moved to or from the default account (gap 3)', () => {
     snapshot: ResolvedHarnessInventory,
     to: { toHomeId: string; account: string; fromAccount: string },
   ) {
-    const { ctx, sent } = daemonCtx(snapshot)
-    conversationHandlers.conversationPrepareRequest(ctx, {
-      type: 'conversationPrepareRequest',
-      requestId: 'c',
+    const { ctx } = daemonCtx(snapshot)
+    // Step b of a `session.run` (POD-8118): the run's plan, placed on this machine.
+    return await placeConversationHere(ctx, {
       sessionId: 's-conv',
       agentKind: 'codex',
       cwd: CWD,
       resume: { kind: 'codex-thread', value: THREAD },
       ...to,
-    } as never)
-    return await waitFor(sent, 'conversationPrepareResult')
+    })
   }
   const exists = (path: string) =>
     stat(path).then(

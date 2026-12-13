@@ -63,12 +63,6 @@ async function fixture() {
       findSessionsByResumeValues: async () => new Map([['conversation', session]]),
       findSessionsByIssueIds: async (ids) => (ids.includes(issue.id) ? [session] : []),
     },
-    shipping: {
-      issueIdsForOrders: async () => new Map(),
-      laneMemberIssueIdsMany: async (ids) => new Map([...ids].map((id) => [id, []])),
-      ordersByIds: async () => [],
-      orderIdsForIssues: async () => [],
-    },
     automations: { ownersOf: async () => new Map(), runOwnersOf: async () => new Map() },
     // The workflow kinds' owners (POD-6676): one workflow, its revision, a
     // binding and a run, all the owner's.
@@ -156,6 +150,7 @@ const EFFECT_AUDIENCES = new Map([
     'eff_update',
     { kind: 'server.update', targetKind: 'machine', targetId: 'host', createdBy: firstAdmin },
   ],
+  ['eff_save', { kind: 'file.write', targetKind: 'machine', targetId: 'm1', createdBy: creator }],
   [
     'eff_move',
     { kind: 'server.move', targetKind: 'machine', targetId: 'm2', createdBy: firstAdmin },
@@ -354,6 +349,25 @@ describe('feed visibility grant semantics', () => {
       // Every member reads the issue; sessions still belong to their owner.
       expect(readable(reader)).toEqual(['eff_issue'])
       expect(readable(stranger)).toEqual(['eff_issue'])
+    }
+  })
+
+  it('a machine command record about a machine is read by its creator and the machine’s managers (POD-8060)', async () => {
+    const { policy } = await fixture()
+    const effects: EntityRef[] = ['eff_save', 'eff_machine'].map((entityId) => ({
+      entity: 'effect',
+      entityId,
+    }))
+    for (const prepare of [policy.state.forBootstrap!, policy.state.forBatch!]) {
+      const state = await prepare(effects)
+      const readable = (user: typeof owner) =>
+        effects.filter((ref) => state.mayRead(user, ref)).map((ref) => ref.entityId)
+      expect(readable(creator)).toEqual(['eff_save', 'eff_machine'])
+      // A machine with no custodian is managed by the admins; a kind with no command status
+      // (`machine.scan`) stays its creator's.
+      expect(readable(firstAdmin)).toEqual(['eff_save'])
+      expect(readable(secondAdmin)).toEqual(['eff_save'])
+      for (const member of [owner, reader, stranger]) expect(readable(member)).toEqual([])
     }
   })
 

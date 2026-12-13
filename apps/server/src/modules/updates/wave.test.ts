@@ -3,9 +3,9 @@ import {
   decideWave,
   deliveryRefusalReason,
   machineCanTakeDelivery,
-  machineRefusesDelivery,
   machineCanTakeTargetPlatform,
   machineCanUseTargetTrust,
+  machineRefusesDelivery,
   offeredDeliveries,
   planWave,
   type WaveMachine,
@@ -137,7 +137,7 @@ describe('a machine that cannot take the delivery', () => {
     busy: false,
     // A source daemon offers no delivery at all: no install directory, nowhere
     // to put a verified bundle. It keeps unrelated capabilities.
-    deliveryCaps: ['podium.shipping-train'],
+    deliveryCaps: ['machine.queries.v1'],
     ...over,
   })
   const installed = (over: Partial<WaveMachine> = {}): WaveMachine => ({
@@ -146,7 +146,7 @@ describe('a machine that cannot take the delivery', () => {
     state: 'current',
     online: true,
     busy: false,
-    deliveryCaps: ['update.delivery.feed', 'podium.shipping-train'],
+    deliveryCaps: ['update.delivery.feed', 'machine.queries.v1'],
     ...over,
   })
   const plan = (machines: WaveMachine[], deliveries: string[]) =>
@@ -232,7 +232,10 @@ describe('compatibility-window delivery capability', () => {
     expect(plan([mac])).toEqual([])
     // A 0.1.0 VPS daemon listed its deliveries and stays a normal rollout target.
     expect(
-      machineRefusesDelivery({ ...mac, deliveryCaps: ['update.delivery.feed', 'update.delivery.bundle'] }),
+      machineRefusesDelivery({
+        ...mac,
+        deliveryCaps: ['update.delivery.feed', 'update.delivery.bundle'],
+      }),
     ).toBe(false)
   })
 

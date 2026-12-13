@@ -16,13 +16,35 @@ import { SELF_HOSTED_WORKSPACE_ID } from '../self-hosted-workspace'
 import { noUpgradeExpected } from '../test-support/ws-binding'
 import {
   ACCEPT_PLAIN_DAEMON_LINKS,
-  DaemonLinks,
   daemonLinkFactsOf,
   PLAIN_DAEMON_LINK_REFUSAL,
 } from './daemon-link-kind'
 
 /** A heartbeat that never fires: this test is about one frame, not liveness. */
 const SILENT_TIMERS = { setInterval: () => 0, clearInterval: () => {} }
+
+/**
+ * The process's two hosts (POD-8102), with no workspace loaded: an upgrade holds the bound
+ * workspace's data composition (whose settings name no trusted network) and its live one,
+ * and close() walks the loaded live compositions, of which there are none.
+ */
+function socketHosts(): Parameters<typeof import('../live/gateway/ws-server').attachWebSockets>[0] {
+  const hold = {
+    workspace: {
+      store: { settings: { getSettings: async () => ({ daemonLink: { trustedNetworks: [] } }) } },
+    },
+    release: () => {},
+  }
+  return {
+    data: { acquire: async () => hold },
+    live: {
+      acquire: async () => hold,
+      loaded: () => undefined,
+      loadedIds: () => [],
+      permanent: () => false,
+    },
+  } as never
+}
 
 /**
  * The native handler under a STATED level.
@@ -39,11 +61,11 @@ async function handlerWithBuckets(): Promise<{
   process.env.PODIUM_LOOP_PROFILE = 'attribution'
   vi.resetModules()
   const accounting = await import('@podium/runtime/loop-accounting')
-  const { attachWebSockets } = await import('./ws-server')
+  const { attachWebSockets } = await import('../live/gateway/ws-server')
   const buckets: string[] = []
   accounting.addLoopAccounting({ attribute: (bucket) => buckets.push(bucket) })
   const handle = attachWebSockets(
-    {} as never,
+    socketHosts(),
     { bindWorkspace: noUpgradeExpected },
     {
       timers: SILENT_TIMERS,
@@ -105,10 +127,10 @@ describe('native message attribution', () => {
 
 describe('HTTP sync capability cutover', () => {
   it('refuses cap-less client attaches with 426 and accepts the upgraded client', async () => {
-    const { attachWebSockets } = await import('./ws-server')
+    const { attachWebSockets } = await import('../live/gateway/ws-server')
     // The upgrade is bound to the registry's workspace before anything else.
     const handle = attachWebSockets(
-      { sessionStore: { workspaceId: SELF_HOSTED_WORKSPACE_ID } } as never,
+      socketHosts(),
       { bindWorkspace: async () => ({ workspaceId: SELF_HOSTED_WORKSPACE_ID }) },
       {
         timers: SILENT_TIMERS,
@@ -157,16 +179,10 @@ describe('HTTP sync capability cutover', () => {
 })
 
 describe('a daemon on a plain link from another computer', () => {
-  const linksRegistry = () =>
-    ({
-      daemonLinks: new DaemonLinks({ trustedNetworks: async () => [], kindChanged: () => {} }),
-      sessionStore: { workspaceId: SELF_HOSTED_WORKSPACE_ID },
-    }) as never
-
   async function upgradeFrom(peer: string, accept: boolean | undefined, path = '/daemon') {
-    const { attachWebSockets } = await import('./ws-server')
+    const { attachWebSockets } = await import('../live/gateway/ws-server')
     const handle = attachWebSockets(
-      linksRegistry(),
+      socketHosts(),
       { bindWorkspace: async () => ({ workspaceId: SELF_HOSTED_WORKSPACE_ID }) },
       {
         timers: SILENT_TIMERS,

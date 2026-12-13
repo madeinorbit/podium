@@ -20,6 +20,10 @@
  * OFF-FEED EFFECTS have no log row. Their post-commit workspace wake-up names their ids;
  * this feed queues those names into the same effect listeners and re-reads current rows.
  * A reconnect asks those listeners for `all`; a lost signal is healed by the effect sweep.
+ * CREDENTIALS are no client records either (POD-8106): a saved secret or a status change
+ * publishes the credential's id after its commit, and the feed hands it to `credential`
+ * listeners the same way. A listener that waits bounds its wait itself; that bound is what
+ * heals a lost signal.
  *
  * THE POSITION is the log number up to which the listeners were told, in memory only. The feed
  * starts at the log head; a listener loads its own state when it registers, and is told only
@@ -69,7 +73,12 @@ export const LOCAL_REFRESH_RETRY_MS = 1_000
  * record of `kind` may have changed (the position fell out of the retained log).
  */
 export type LocalRefreshChange =
-  | { readonly kind: string; readonly ids: readonly string[] }
+  | {
+      readonly kind: string
+      readonly ids: readonly string[]
+      /** The log rows the ids come from, by log number (POD-8153: a listener may skip its own). */
+      readonly refs?: readonly LocalRefreshRef[]
+    }
   | { readonly kind: string; readonly all: true }
 
 export type LocalRefreshListener = (change: LocalRefreshChange) => void | Promise<void>
@@ -84,7 +93,7 @@ export interface LocalRefreshRef {
 export interface LocalRefreshDeps {
   readonly workspaceId: WorkspaceId
   readonly wakeUps: Pick<WorkspaceWakeUps, 'subscribe'> &
-    Partial<Pick<WorkspaceWakeUps, 'subscribeEffects' | 'subscribeNotificationConfig'>>
+    Partial<Pick<WorkspaceWakeUps, 'subscribeEffects' | 'subscribeCredentials'>>
   /** The workspace's log head: the highest log number assigned. */
   readonly readHead: () => Promise<number>
   /** The workspace's log floor: the lowest log number still retained (`head + 1` when empty). */
@@ -108,13 +117,17 @@ interface Registration {
 interface Following {
   /** Undefined until the first pass has read the head. */
   position: number | undefined
+  /** Resolves when {@link position} is first set, or when this following stops. */
+  readonly positioned: Promise<void>
+  readonly markPositioned: () => void
   active: Promise<void> | undefined
   again: boolean
   retry: ReturnType<typeof setTimeout> | undefined
   unsubscribe: () => void
   effectIds: Set<string>
   allEffects: boolean
-  notificationConfig: boolean
+  credentialIds: Set<string>
+  allCredentials: boolean
 }
 
 export class LocalRefreshFeed {
@@ -152,6 +165,22 @@ export class LocalRefreshFeed {
   }
 
   /**
+   * Resolves once the feed has read the log head it follows from (at once when it already has,
+   * or has no listener): every commit after that head is told to each listener registered by
+   * then. What a listener that loads its own state from the rows waits for before that load
+   * (`relay.ts` `hydrate`; THE ORDER AT LOAD in `live/session-follower.ts`).
+   *
+   * NOT {@link settled} (POD-8771): settled also waits for the passes the wake-ups ask for,
+   * and a wake-up that arrives during a pass asks for one more. Under a steady stream of
+   * commits from other processes (an api process's writes while a machine process takes a
+   * workspace over) the passes never end, and a load that waited for them waited until the
+   * writes stopped.
+   */
+  async positioned(): Promise<void> {
+    await this.following?.positioned
+  }
+
+  /**
    * Stop reading, keeping the listeners, until one registers again. For the statement-count
    * fixtures (`quietBackgroundWork`): a pass runs after the wake-up, outside the operation being
    * counted, so it would fall inside the counted window on some runs and not others.
@@ -169,15 +198,22 @@ export class LocalRefreshFeed {
   }
 
   private start(): void {
+    let markPositioned!: () => void
+    const positioned = new Promise<void>((resolve) => {
+      markPositioned = resolve
+    })
     const following: Following = {
       position: undefined,
+      positioned,
+      markPositioned,
       active: undefined,
       again: false,
       retry: undefined,
       unsubscribe: () => undefined,
       effectIds: new Set(),
       allEffects: false,
-      notificationConfig: false,
+      credentialIds: new Set(),
+      allCredentials: false,
     }
     this.following = following
     // Subscribed BEFORE the head is read: a commit after that read signals this feed.
@@ -190,24 +226,19 @@ export class LocalRefreshFeed {
       else for (const id of ids) following.effectIds.add(id)
       void this.kick(following)
     })
-    const offNotificationConfig = this.deps.wakeUps.subscribeNotificationConfig?.(
+    const offCredentials = this.deps.wakeUps.subscribeCredentials?.(
       this.deps.workspaceId,
-      () => {
-        if (
-          this.following !== following ||
-          ![...this.registrations].some((registration) =>
-            registration.kinds.includes('notificationConfig'),
-          )
-        )
-          return
-        following.notificationConfig = true
+      (ids) => {
+        if (this.following !== following) return
+        if (ids === undefined) following.allCredentials = true
+        else for (const id of ids) following.credentialIds.add(id)
         void this.kick(following)
       },
     )
     following.unsubscribe = () => {
       offLog()
       offEffects?.()
-      offNotificationConfig?.()
+      offCredentials?.()
     }
     void this.kick(following)
   }
@@ -218,6 +249,8 @@ export class LocalRefreshFeed {
     this.following = undefined
     this.stopping = following.active
     following.unsubscribe()
+    // Nothing will read a head for it any more: a wait for its position ends.
+    following.markPositioned()
     if (following.retry !== undefined) clearTimeout(following.retry)
     following.retry = undefined
   }
@@ -244,13 +277,6 @@ export class LocalRefreshFeed {
 
   private async pass(following: Following): Promise<void> {
     try {
-      if (following.notificationConfig) {
-        following.notificationConfig = false
-        for (const registration of [...this.registrations]) {
-          if (registration.kinds.includes('notificationConfig'))
-            await this.call(registration, { kind: 'notificationConfig', all: true })
-        }
-      }
       if (following.allEffects || following.effectIds.size > 0) {
         const change: LocalRefreshChange = following.allEffects
           ? { kind: 'effect', all: true }
@@ -261,8 +287,19 @@ export class LocalRefreshFeed {
           if (registration.kinds.includes('effect')) await this.call(registration, change)
         }
       }
+      if (following.allCredentials || following.credentialIds.size > 0) {
+        const change: LocalRefreshChange = following.allCredentials
+          ? { kind: 'credential', all: true }
+          : { kind: 'credential', ids: [...following.credentialIds] }
+        following.allCredentials = false
+        following.credentialIds.clear()
+        for (const registration of [...this.registrations]) {
+          if (registration.kinds.includes('credential')) await this.call(registration, change)
+        }
+      }
       if (following.position === undefined) {
         following.position = await this.deps.readHead()
+        following.markPositioned()
         return
       }
       const page = this.deps.pageSize ?? LOCAL_REFRESH_PAGE
@@ -308,19 +345,21 @@ export class LocalRefreshFeed {
   }
 
   private async tell(names: readonly LocalRefreshRef[]): Promise<void> {
-    const byKind = new Map<string, Set<string>>()
+    const byKind = new Map<string, { ids: Set<string>; refs: LocalRefreshRef[] }>()
     for (const name of names) {
-      let ids = byKind.get(name.entity)
-      if (ids === undefined) {
-        ids = new Set()
-        byKind.set(name.entity, ids)
+      let kind = byKind.get(name.entity)
+      if (kind === undefined) {
+        kind = { ids: new Set(), refs: [] }
+        byKind.set(name.entity, kind)
       }
-      ids.add(name.entityId)
+      kind.ids.add(name.entityId)
+      kind.refs.push(name)
     }
     for (const registration of [...this.registrations]) {
       for (const kind of registration.kinds) {
-        const ids = byKind.get(kind)
-        if (ids !== undefined) await this.call(registration, { kind, ids: [...ids] })
+        const named = byKind.get(kind)
+        if (named !== undefined)
+          await this.call(registration, { kind, ids: [...named.ids], refs: named.refs })
       }
     }
   }
@@ -350,7 +389,7 @@ export interface LocalRefreshStore {
   readonly workspaceId: WorkspaceId
   readonly database: {
     readonly wakeUps: Pick<WorkspaceWakeUps, 'subscribe'> &
-      Partial<Pick<WorkspaceWakeUps, 'subscribeEffects' | 'subscribeNotificationConfig'>>
+      Partial<Pick<WorkspaceWakeUps, 'subscribeEffects' | 'subscribeCredentials'>>
   }
   readonly sync: {
     maxChangeSeq(): Promise<number>

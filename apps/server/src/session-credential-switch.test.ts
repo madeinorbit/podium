@@ -3,55 +3,54 @@
  * plan Task 11).
  *
  * `sessions.switchCredential` through the tRPC router, against a fake daemon
- * that runs `session.run` commands (`test-support/session-run.ts`). A running
- * session's switch is ONE restart command (POD-7759): the daemon stops the old
- * process, places the conversation the body names and starts again; the server
- * sends no `kill`, no `conversationPrepareRequest` and no `spawn` for it. Each
- * test reads the command's body (the move, the conversation plan) and the
- * process start the daemon made of it. Planted secrets are obviously fake.
+ * that runs `session.run` commands (`test-support/session-run.ts`). A switch is
+ * saved on the session's row (POD-8118); a running session's switch is ONE
+ * restart command (POD-7759): the daemon stops the old process, places the
+ * conversation the body names and starts again; the server sends no `kill`, no
+ * placement request and no `spawn` for it. Each test reads the command's body
+ * (the conversation plan) and the process start the daemon made of it. Planted
+ * secrets are obviously fake.
  */
 
 import {
   type AgentKind,
   type AgentRuntimeState,
-  asMachineId,
-  asSessionId,
   asUserId,
   type CredentialId,
   firstAdminMemberId,
   type SessionId,
   type UserId,
 } from '@podium/model'
-import {
-  CAP_CONVERSATION_PREPARE,
-  CAP_HARNESS_HOMES,
-  CAP_HARNESS_HOMES_OPENCODE,
-  CAP_SESSION_ACCESS,
-  homeIdFor,
-} from '@podium/protocol'
+import { CAP_MACHINE_QUERIES_V1, CAP_SESSION_ACCESS, homeIdFor } from '@podium/protocol'
 import {
   CAP_MACHINE_COMMANDS_V1,
   type ControlMessage,
+  isMachineCommandEnded,
+  type MachineCommandState,
   type SessionRunCommandBody,
 } from '@podium/protocol/daemon'
 import { afterEach, describe, expect, it } from 'vitest'
+import { SessionRegistry } from './live/relay'
 import { ACCESS_REFUSAL_MESSAGES } from './modules/credentials/access'
 import { sealCredentialSecret } from './modules/credentials/vault'
-import { placeConversation } from './modules/sessions/switch-credential'
-import { SessionRegistry } from './relay'
+import { switchSessionCredential } from './modules/sessions/switch-credential'
 import { appRouter } from './router'
 import { SELF_HOSTED_WORKSPACE_ID } from './self-hosted-workspace'
 import type { SessionStore } from './store'
 import { OPERATOR, permissiveFixturePrincipal } from './test-support/capabilities'
+import { reportInventoryToServer } from './test-support/daemon-inventory'
 import { attachHostDaemon } from './test-support/host-daemon'
 import { reportToServer } from './test-support/machine-reports'
 import { openTestStore } from './test-support/open-test-store'
+import { requestPartsOf } from './test-support/request-parts'
 import {
   type ProcessStartFrame,
   runCommandsSent,
+  runEnded,
   runStarted,
   scriptRestarts,
 } from './test-support/session-run'
+import type { WriteContexts } from './write-contexts'
 
 const FAKE_KEY = 'sk-FAKE-switch-key-0001'
 const registries: SessionRegistry[] = []
@@ -62,12 +61,6 @@ afterEach(async () => {
 type Frame<T extends ControlMessage['type']> = Extract<ControlMessage, { type: T }>
 
 interface DaemonScript {
-  /** The daemon's answer to a placement; default: copied. */
-  prepare?: (request: Frame<'conversationPrepareRequest'>) => {
-    ok: boolean
-    placed?: 'in-place' | 'copied' | 'rewritten'
-    error?: string
-  }
   /** Spawns after which the harness exits at once (a resume that failed). */
   exitOnSpawn?: (frame: Frame<'spawn'>) => boolean
   /** Spawns that never bind (a daemon that never finishes). */
@@ -102,7 +95,12 @@ interface Fixture {
   ): Promise<SessionId>
   state(sessionId: SessionId, phase: AgentRuntimeState['phase']): Promise<void>
   frames<T extends ControlMessage['type']>(type: T): Frame<T>[]
-  row(sessionId: SessionId): Promise<{ credentialId?: string | null; status?: string } | undefined>
+  row(
+    sessionId: SessionId,
+  ): Promise<
+    | { credentialId?: string | null; status?: string; pendingConversationMoveJson?: string }
+    | undefined
+  >
 }
 
 const RESUME_KIND: Record<string, string> = {
@@ -118,13 +116,36 @@ const runtime = (phase: AgentRuntimeState['phase']): AgentRuntimeState => ({
   nativeSubagentCount: 0,
 })
 
+/** A subscription the workspace already holds, signed in in its own home on the machine. */
+interface KnownLogin {
+  id: CredentialId
+  label: string
+  type: 'anthropic.claude-login' | 'openai.chatgpt-login'
+  fingerprint: string
+}
+
 async function fixture(
-  logins: { claude?: string; codex?: string; homes?: Record<string, string> } = {},
+  logins: {
+    claude?: string
+    codex?: string
+    homes?: Record<string, string>
+    /** Stored before the machine reports its homes, as when a person added them earlier. */
+    known?: readonly KnownLogin[]
+  } = {},
 ): Promise<Fixture> {
   const store = await openTestStore(':memory:')
   const reg = await SessionRegistry.create(store, undefined, { instanceId: 'default' })
   registries.push(reg)
   const admin = await firstAdminMemberId(store)
+  for (const known of logins.known ?? []) {
+    await store.credentials.insert({
+      id: known.id,
+      ownerUserId: admin,
+      label: known.label,
+      type: known.type,
+      identity: { fingerprint: known.fingerprint },
+    })
+  }
   const machineId = store.hostMachine!.id
   const daemon: ControlMessage[] = []
   const script: DaemonScript = {}
@@ -134,30 +155,28 @@ async function fixture(
     reg,
     (message) => {
       daemon.push(message)
-      if (message.type === 'repoOpRequest') {
-        route({
-          type: 'repoOpResult',
-          requestId: message.requestId,
+      if (message.type === 'machineQuery' && message.kind === 'git.read') {
+        void reg.gateway.routeDaemonFrame(machineId, {
+          type: 'machineQueryAnswer',
+          id: message.id,
           ok: true,
-          output: message.op === 'revParseVerify' ? 'deadbeef' : '',
+          answer: {
+            ok: true,
+            output: (message.request as { op: string }).op === 'revParseVerify' ? 'deadbeef' : '',
+          },
         })
       }
       // The transcript a hand-off reads: one message, answered at once.
-      if (message.type === 'transcriptRead') {
+      if (message.type === 'machineQuery' && message.kind === 'transcript.read') {
         const answer = () =>
           route({
-            type: 'transcriptReadResult',
-            requestId: message.requestId,
-            sessionId: message.sessionId,
-            items: [{ role: 'user', text: 'the last thing asked' }],
-            hasMore: false,
+            type: 'machineQueryAnswer',
+            id: message.id,
+            ok: true,
+            answer: { items: [{ role: 'user', text: 'the last thing asked' }], hasMore: false },
           } as never)
         if (script.holdTranscripts) script.holdTranscripts.push(answer)
         else answer()
-      }
-      if (message.type === 'conversationPrepareRequest') {
-        const answer = script.prepare?.(message) ?? { ok: true, placed: 'copied' }
-        route({ type: 'conversationPrepareResult', requestId: message.requestId, ...answer })
       }
       // The park ends at once, as a daemon's does for a session it runs (POD-7756).
       if (message.type === 'machineCommand' && message.kind === 'session.park') {
@@ -192,12 +211,7 @@ async function fixture(
     },
     {
       repos: ['/r'],
-      caps: [
-        CAP_SESSION_ACCESS,
-        CAP_HARNESS_HOMES,
-        CAP_CONVERSATION_PREPARE,
-        CAP_MACHINE_COMMANDS_V1,
-      ],
+      caps: [CAP_SESSION_ACCESS, CAP_MACHINE_COMMANDS_V1, CAP_MACHINE_QUERIES_V1],
     },
   )
   // The daemon has run no command yet: everything stored is handed over.
@@ -206,7 +220,7 @@ async function fixture(
     Object.entries(logins.homes ?? {})
       .filter(([homeId]) => homeId.endsWith(`:${harness}`))
       .map(([homeId, fingerprint]) => ({ homeId, state: 'in' as const, identity: { fingerprint } }))
-  await reg.modules.machines.recordInventory(machineId, {
+  await reportInventoryToServer(reg, machineId, {
     os: 'linux',
     arch: 'x64',
     tools: [],
@@ -236,6 +250,21 @@ async function fixture(
       { harness: 'codex', id: 'codex-app-server', family: 'server' },
     ],
   } as never)
+  // The credential turn boundary runs off the state-change bus as a task of its own
+  // (relay.ts, `session.stateChanged`). Counted here so a test acts only after it ended: one
+  // still running takes a restart asked for meanwhile, and the ask answers nothing.
+  const health = reg.live.credentialHealth
+  const onTurnBoundary = health.onTurnBoundary.bind(health)
+  const boundaries = { started: 0, open: 0 }
+  health.onTurnBoundary = async (...args) => {
+    boundaries.started += 1
+    boundaries.open += 1
+    try {
+      return await onTurnBoundary(...args)
+    } finally {
+      boundaries.open -= 1
+    }
+  }
   const f: Fixture = {
     reg,
     store,
@@ -245,9 +274,9 @@ async function fixture(
     restarts: scriptRestarts(reg),
     caller: () =>
       appRouter.createCaller({
-        registry: reg,
+        ...requestPartsOf(reg),
         repos: {} as never,
-        
+
         capability: OPERATOR,
         principal: permissiveFixturePrincipal(SELF_HOSTED_WORKSPACE_ID, OPERATOR, {
           parentSessionOf: () => undefined,
@@ -268,7 +297,7 @@ async function fixture(
         })
       ).id,
     running: async (agentKind, credentialId, opts = {}) => {
-      const { sessionId } = await reg.modules.sessions.createSession({
+      const { sessionId } = await reg.live.sessions.createSession({
         agentKind,
         cwd: '/r',
         ownerUserId: admin,
@@ -292,7 +321,15 @@ async function fixture(
           value: opts.resume ?? `conv-${sessionId.slice(0, 8)}`,
         },
       })
+      // The fixture daemon ends the first run when it sees the bind: until then the row is
+      // `starting`, which a restart reads as a turn (POD-8068).
+      await runEnded(reg, sessionId)
+      const started = boundaries.started
       await f.state(sessionId, 'idle')
+      await until(
+        () => boundaries.started > started && boundaries.open === 0,
+        'the first idle state’s credential turn boundary to end',
+      )
       return sessionId
     },
     state: async (sessionId, phase) => {
@@ -304,22 +341,28 @@ async function fixture(
     frames: (type) => daemon.filter((m) => m.type === type) as never,
     row: async (sessionId) => {
       const row = (await store.sessions.loadSessions()).find((r) => r.id === sessionId)
-      return row ? { credentialId: row.credentialId, status: row.status } : undefined
+      return row
+        ? {
+            credentialId: row.credentialId,
+            status: row.status,
+            ...(row.pendingConversationMoveJson !== undefined
+              ? { pendingConversationMoveJson: row.pendingConversationMoveJson }
+              : {}),
+          }
+        : undefined
     },
   }
   return f
 }
 
 /** What the daemon was asked, in order: `stop` the old process ended by the server (a
- *  `session.park` command, a `kill`, a lifecycle stop), `run` a `session.run` command, `prepare`
- *  a placement by the server, `spawn` a process start. */
+ *  `session.park` command or a `kill`), `run` a `session.run` command, `spawn` a
+ *  process start. */
 const sequence = (f: Fixture, from: number) =>
   f.daemon.slice(from).flatMap((m) => {
     if (m.type === 'machineCommand' && m.kind === 'session.park') return ['stop']
     if (m.type === 'machineCommand' && m.kind === 'session.run') return ['run']
     if (m.type === 'kill') return ['stop']
-    if (m.type === 'runtimeLifecycleRequest' && m.verb === 'stop') return ['stop']
-    if (m.type === 'conversationPrepareRequest') return ['prepare']
     if (m.type === 'spawn') return ['spawn']
     return []
   })
@@ -373,15 +416,13 @@ describe('acceptance 1 and 5: an idle session restarts with resume on the new cr
     const subB = 'cred_00000000-0000-4000-8000-00000000c1ab' as CredentialId
     const homeB = homeIdFor(subB, 'claude-code')
     // The machine reports Sub B signed in in its own home (§10).
-    const f = await fixture({ homes: { [homeB]: 'fp-claude-b' } })
-    const keyA = await f.key('anthropic.api-key', 'Key A')
-    await f.store.credentials.insert({
-      id: subB,
-      ownerUserId: f.admin,
-      label: 'Sub B',
-      type: 'anthropic.claude-login',
-      identity: { fingerprint: 'fp-claude-b' },
+    const f = await fixture({
+      homes: { [homeB]: 'fp-claude-b' },
+      known: [
+        { id: subB, label: 'Sub B', type: 'anthropic.claude-login', fingerprint: 'fp-claude-b' },
+      ],
     })
+    const keyA = await f.key('anthropic.api-key', 'Key A')
     const sessionId = await f.running('claude-code', keyA, { resume: 'claude-conv-1' })
     const before = f.daemon.length
 
@@ -398,7 +439,7 @@ describe('acceptance 1 and 5: an idle session restarts with resume on the new cr
     expect(sequence(f, before)).toEqual(['run', 'spawn'])
     expect(f.restarts.stops).toEqual([sessionId])
     const body = lastRun(f, sessionId)
-    expect(body?.wish).toMatchObject({ replace: true, move: { fromAccount: keyA, by: f.admin } })
+    expect(body?.wish).toEqual({ origin: 'request', replace: true })
     expect(body?.setup?.priorStatus).toBe('live')
     expect(body?.setup?.conversation).toMatchObject({
       sessionId,
@@ -413,6 +454,8 @@ describe('acceptance 1 and 5: an idle session restarts with resume on the new cr
     expect(spawn?.resume).toEqual({ kind: 'claude-session', value: 'claude-conv-1' })
     expect(spawn?.access).toEqual({ credentialId: subB, delivery: { kind: 'home', homeId: homeB } })
     expect(await f.row(sessionId)).toMatchObject({ credentialId: subB, status: 'live' })
+    // The run placed the saved switch: its end cleared it.
+    expect((await f.row(sessionId))?.pendingConversationMoveJson).toBeUndefined()
   })
 
   it('Codex terminal: subscription A in its home → subscription B in another home', async () => {
@@ -420,19 +463,13 @@ describe('acceptance 1 and 5: an idle session restarts with resume on the new cr
     const credB = 'cred_00000000-0000-4000-8000-00000000c0db' as CredentialId
     const homeA = homeIdFor(credA, 'codex')
     const homeB = homeIdFor(credB, 'codex')
-    const f = await fixture({ homes: { [homeA]: 'fp-codex-a', [homeB]: 'fp-codex-b' } })
-    for (const [id, fp, label] of [
-      [credA, 'fp-codex-a', 'Plan A'],
-      [credB, 'fp-codex-b', 'Plan B'],
-    ] as const) {
-      await f.store.credentials.insert({
-        id,
-        ownerUserId: f.admin,
-        label,
-        type: 'openai.chatgpt-login',
-        identity: { fingerprint: fp },
-      })
-    }
+    const f = await fixture({
+      homes: { [homeA]: 'fp-codex-a', [homeB]: 'fp-codex-b' },
+      known: [
+        { id: credA, label: 'Plan A', type: 'openai.chatgpt-login', fingerprint: 'fp-codex-a' },
+        { id: credB, label: 'Plan B', type: 'openai.chatgpt-login', fingerprint: 'fp-codex-b' },
+      ],
+    })
     const sessionId = await f.running('codex', credA, {
       driver: 'codex-pty',
       resume: 'thread-term',
@@ -464,15 +501,13 @@ describe('acceptance 1 and 5: an idle session restarts with resume on the new cr
   it('Codex server: an API key → subscription in its home, on the app-server driver', async () => {
     const credB = 'cred_00000000-0000-4000-8000-00000000c0eb' as CredentialId
     const homeB = homeIdFor(credB, 'codex')
-    const f = await fixture({ homes: { [homeB]: 'fp-codex-srv' } })
-    const key = await f.key('openai.api-key', 'Key')
-    await f.store.credentials.insert({
-      id: credB,
-      ownerUserId: f.admin,
-      label: 'Plan',
-      type: 'openai.chatgpt-login',
-      identity: { fingerprint: 'fp-codex-srv' },
+    const f = await fixture({
+      homes: { [homeB]: 'fp-codex-srv' },
+      known: [
+        { id: credB, label: 'Plan', type: 'openai.chatgpt-login', fingerprint: 'fp-codex-srv' },
+      ],
     })
+    const key = await f.key('openai.api-key', 'Key')
     const sessionId = await f.running('codex', key, {
       driver: 'codex-app-server',
       resume: 'thread-srv',
@@ -545,11 +580,7 @@ describe('acceptance 2: a session in a turn', () => {
     expect(
       await f.store.machineCommands.openOfKindInPartition(`session:${sessionId}`, 'session.run'),
     ).toBeUndefined()
-    expect(
-      f.daemon
-        .slice(before)
-        .some((m) => m.type === 'input' || m.type === 'runtimeLifecycleRequest'),
-    ).toBe(false)
+    expect(f.daemon.slice(before).some((m) => m.type === 'input')).toBe(false)
 
     await f.state(sessionId, 'idle')
     await until(() => sequence(f, before).includes('spawn'), 'the restarted spawn')
@@ -578,9 +609,7 @@ describe('acceptance 2: a session in a turn', () => {
           .slice(before)
           .some(
             (m) =>
-              m.type === 'input' ||
-              m.type === 'runtimeLifecycleRequest' ||
-              (m.type === 'machineCommand' && m.kind === 'session.interrupt'),
+              m.type === 'input' || (m.type === 'machineCommand' && m.kind === 'session.interrupt'),
           ) ||
         (
           await f.reg.sessionStore.machineCommands.waitingAbove(
@@ -658,7 +687,7 @@ describe('acceptance 2: a session in a turn', () => {
     await until(() => sequence(f, before).includes('spawn'), 'the restart at the turn’s end')
     await restarted(f, sessionId)
     expect(f.restarts.stops).toEqual([sessionId])
-    expect(lastRun(f, sessionId)?.wish.move?.fromAccount).toBe(a)
+    expect(lastRun(f, sessionId)?.setup?.conversation?.fromAccount).toBe(a)
     expect(lastSpawn(f)?.access?.credentialId).toBe(b)
   })
 })
@@ -669,7 +698,7 @@ describe('acceptance 3: a stopped session changes only its record', () => {
     const a = await f.key('anthropic.api-key', 'A')
     const b = await f.key('anthropic.api-key', 'B')
     const sessionId = await f.running('claude-code', a)
-    expect(await f.reg.modules.sessions.hibernateSession({ sessionId })).toEqual({ ok: true })
+    expect(await f.reg.live.sessions.hibernateSession({ sessionId })).toEqual({ ok: true })
     const before = f.daemon.length
 
     expect(
@@ -683,7 +712,7 @@ describe('acceptance 3: a stopped session changes only its record', () => {
     expect((await f.row(sessionId))?.credentialId).toBe(b)
     expect((await f.row(sessionId))?.status).toBe('hibernated')
 
-    const woke = await f.reg.modules.sessions.resurrectSession({ sessionId }, {
+    const woke = await f.reg.live.sessions.resurrectSession({ sessionId }, {
       onSessionResurrected: () => {},
     } as never)
     expect(woke.ok).toBe(true)
@@ -783,10 +812,8 @@ describe('acceptance 7: a resume that cannot happen becomes a handoff', () => {
     const get = users.get.bind(users)
     let leave = false
     users.get = async (userId) => (leave && userId === f.admin ? undefined : await get(userId))
-    const handOver = f.reg.modules.sessions.sessionRun.handOver.bind(
-      f.reg.modules.sessions.sessionRun,
-    )
-    f.reg.modules.sessions.sessionRun.handOver = async (command) => {
+    const handOver = f.reg.live.sessions.sessionRun.handOver.bind(f.reg.live.sessions.sessionRun)
+    f.reg.live.sessions.sessionRun.handOver = async (command) => {
       leave = true
       try {
         return await handOver(command)
@@ -883,10 +910,6 @@ describe('what a switch leaves alone', () => {
     await until(() => restartsSent(f, sessionId).length > 0, 'the restart')
 
     const body = lastRun(f, sessionId)
-    expect(body?.wish.move).toMatchObject({
-      fromAccount: key,
-      modelProvider: 'podium_chatgpt_plan',
-    })
     expect(body?.setup?.conversation).toMatchObject({
       account: plan,
       fromAccount: key,
@@ -902,7 +925,7 @@ describe('a restart on renewed access (no switch)', () => {
     const sessionId = await f.running('claude-code', a)
     const before = f.daemon.length
 
-    expect(await f.reg.modules.credentialHealth.restartAtTurnBoundary(sessionId)).toEqual({
+    expect(await f.reg.live.credentialHealth.restartAtTurnBoundary(sessionId)).toEqual({
       ok: true,
     })
     await restarted(f, sessionId)
@@ -910,7 +933,6 @@ describe('a restart on renewed access (no switch)', () => {
     expect(f.restarts.stops).toEqual([sessionId])
     const body = lastRun(f, sessionId)
     expect(body?.wish).toMatchObject({ replace: true })
-    expect(body?.wish.move).toBeUndefined()
     expect(body?.setup?.conversation).toBeUndefined()
     expect(f.restarts.placements).toEqual([])
     expect(lastSpawn(f)?.access?.credentialId).toBe(a)
@@ -918,7 +940,7 @@ describe('a restart on renewed access (no switch)', () => {
     // The new process does not come up this time: logged, and nothing hands off.
     f.script.exitOnSpawn = (frame) => frame.sessionId === sessionId
     const sessionsBefore = (await f.store.sessions.loadSessions()).length
-    await f.reg.modules.credentialHealth.restartAtTurnBoundary(sessionId)
+    await f.reg.live.credentialHealth.restartAtTurnBoundary(sessionId)
     await until(
       async () =>
         (await f.store.machineCommands.openOfKindInPartition(
@@ -951,39 +973,202 @@ describe('acceptance 9: the switch event', () => {
   })
 })
 
-describe('moving an OpenCode conversation (POD-7511)', () => {
-  const session = {
-    sessionId: asSessionId('s-opencode'),
-    agentKind: 'opencode' as const,
-    machineId: asMachineId('m-opencode'),
-    cwd: '/work',
-    resume: { kind: 'opencode-session' as const, value: 'ses_1' },
+describe('a switch saved on the session, placed by its next start (POD-8118)', () => {
+  const PLAN_PROVIDER = 'podium_chatgpt_plan'
+
+  /** A Codex session on an API key, stopped, with a conversation to resume. */
+  const stoppedCodex = async (f: Fixture) => {
+    const key = await f.key('openai.api-key', 'Key')
+    const keyB = await f.key('openai.api-key', 'Key B')
+    const keyC = await f.key('openai.api-key', 'Key C')
+    // The fixture daemon cannot run a plan (it has no token for it): only the plan carried is
+    // asserted for it.
+    const plan = await f.key('openai.chatgpt-plan', 'Plan')
+    const sessionId = await f.running('codex', key, {
+      driver: 'codex-app-server',
+      resume: 'thread-wake',
+    })
+    expect(await f.reg.live.sessions.hibernateSession({ sessionId })).toEqual({ ok: true })
+    return { key, keyB, keyC, plan, sessionId }
   }
-  const port = (caps: string[]) => {
-    const asked: unknown[] = []
-    return {
-      asked,
-      daemonSupports: (_machine: unknown, cap: string) => caps.includes(cap),
-      conversationPrepare: async (input: unknown) => {
-        asked.push(input)
-        return { ok: true, placed: 'in-place' as const }
-      },
-    }
+  const wake = async (f: Fixture, sessionId: SessionId) => {
+    const woke = await f.reg.live.sessions.resurrectSession({ sessionId }, {
+      onSessionResurrected: () => {},
+    } as never)
+    expect(woke.ok).toBe(true)
+  }
+  /** The wakes after the session was stopped: not its first start, not a restart. */
+  const wakes = (f: Fixture, sessionId: SessionId) =>
+    runCommandsSent(f.daemon, sessionId).filter(
+      (command) =>
+        !command.id.endsWith(':first-start') &&
+        (command.body as SessionRunCommandBody).wish.replace !== true,
+    )
+  const lastWake = (f: Fixture, sessionId: SessionId) =>
+    wakes(f, sessionId).at(-1)?.body as SessionRunCommandBody | undefined
+  const move = async (f: Fixture, sessionId: SessionId) =>
+    (await f.row(sessionId))?.pendingConversationMoveJson
+  const moveOf = async (f: Fixture, sessionId: SessionId) =>
+    JSON.parse((await move(f, sessionId)) ?? 'null') as unknown
+  const switchTo = async (f: Fixture, sessionId: SessionId, credentialId: CredentialId) =>
+    await f.caller().sessions.switchCredential({ sessionId, credentialId, whenBusy: 'wait' })
+  const ended = async (f: Fixture, id: string) => {
+    await until(async () => {
+      const state = (await f.store.machineCommands.get(id))?.state
+      return state !== undefined && isMachineCommandEnded(state as MachineCommandState)
+    }, 'the run to end')
+    return (await f.store.machineCommands.get(id))!
   }
 
-  it('never asks a daemon that keeps no OpenCode homes', async () => {
-    const older = port([CAP_HARNESS_HOMES, CAP_CONVERSATION_PREPARE])
-    expect(
-      await placeConversation(older, session, { credentialId: null, homeId: 'default' }),
-    ).toEqual({ kind: 'skipped' })
-    expect(older.asked).toEqual([])
+  it('1: a stopped session switched to another provider wakes with its conversation placed from the old account, with the new provider; nothing asked at the switch', async () => {
+    const f = await fixture()
+    const { key, plan, sessionId } = await stoppedCodex(f)
+    const before = f.daemon.length
+
+    expect(await switchTo(f, sessionId, plan)).toEqual({ continuedAs: 'next-wake' })
+    // Nothing was asked of the machine: the switch is on the row.
+    expect(f.daemon.slice(before)).toEqual([])
+    expect(await moveOf(f, sessionId)).toEqual({
+      fromAccount: key,
+      toAccount: plan,
+      modelProvider: PLAN_PROVIDER,
+    })
+
+    await wake(f, sessionId)
+    await until(() => wakes(f, sessionId).length > 0, 'the wake handed over')
+    expect(lastWake(f, sessionId)?.setup?.conversation).toMatchObject({
+      resume: { kind: 'codex-thread', value: 'thread-wake' },
+      account: plan,
+      fromAccount: key,
+      modelProvider: PLAN_PROVIDER,
+    })
   })
 
-  it('asks a daemon that offers OpenCode homes', async () => {
-    const current = port([CAP_HARNESS_HOMES, CAP_HARNESS_HOMES_OPENCODE, CAP_CONVERSATION_PREPARE])
+  it('1: the wake that placed it runs on the new login, and its end empties the column', async () => {
+    const f = await fixture()
+    const { key, keyB, sessionId } = await stoppedCodex(f)
+    await switchTo(f, sessionId, keyB)
+    expect(await moveOf(f, sessionId)).toEqual({ fromAccount: key, toAccount: keyB })
+
+    await wake(f, sessionId)
+    await runStarted(f.reg, sessionId)
+    const [handed] = wakes(f, sessionId)
+    expect((handed!.body as SessionRunCommandBody).setup?.conversation).toMatchObject({
+      account: keyB,
+      fromAccount: key,
+    })
+    expect((await ended(f, handed!.id)).state).toBe('succeeded')
+    expect(lastSpawn(f)?.access?.credentialId).toBe(keyB)
+    expect(await move(f, sessionId)).toBeUndefined()
+  })
+
+  it('3: two switches before one start: taken from the first login’s account, placed for the last', async () => {
+    const f = await fixture()
+    const { key, keyB, plan, sessionId } = await stoppedCodex(f)
+    await switchTo(f, sessionId, keyB)
+    await switchTo(f, sessionId, plan)
+
+    await wake(f, sessionId)
+    await until(() => wakes(f, sessionId).length > 0, 'the wake handed over')
+    expect(lastWake(f, sessionId)?.setup?.conversation).toMatchObject({
+      account: plan,
+      fromAccount: key,
+      modelProvider: PLAN_PROVIDER,
+    })
+  })
+
+  it('4: a switch during the start is not lost: it moves on to the account the start placed the conversation for', async () => {
+    const f = await fixture()
+    const { key, keyB, keyC, sessionId } = await stoppedCodex(f)
+    const machineId = f.store.hostMachine!.id
+    await switchTo(f, sessionId, keyB)
+    // The start is held before its process binds: a switch arrives meanwhile.
+    f.script.noBind = (frame) => frame.sessionId === sessionId
+    await wake(f, sessionId)
+    await runStarted(f.reg, sessionId)
+    await switchTo(f, sessionId, keyC)
+    expect(await moveOf(f, sessionId)).toEqual({ fromAccount: key, toAccount: keyC })
+    f.script.noBind = undefined
+    await f.reg.gateway.routeDaemonFrame(machineId, {
+      type: 'bind',
+      sessionId,
+      cmd: 'codex',
+      cwd: '/r',
+      agentKind: 'codex',
+      geometry: { cols: 80, rows: 24 },
+    })
+    const [held] = wakes(f, sessionId)
+    expect((held!.body as SessionRunCommandBody).setup?.conversation).toMatchObject({
+      account: keyB,
+      fromAccount: key,
+    })
+    expect((await ended(f, held!.id)).state).toBe('succeeded')
+    // The held start placed the conversation under Key B: the later switch goes on from there,
+    // saved for the next start, or carried by a later run already.
+    const carriedOn = () =>
+      runCommandsSent(f.daemon, sessionId).some((command) => {
+        const conversation = (command.body as SessionRunCommandBody).setup?.conversation
+        return conversation?.account === keyC && conversation.fromAccount === keyB
+      })
+    if (!carriedOn()) {
+      expect(await moveOf(f, sessionId)).toEqual({ fromAccount: keyB, toAccount: keyC })
+    }
+  })
+
+  it('4: a failed run keeps the switch; a switch back to the first login clears it', async () => {
+    const f = await fixture()
+    const { key, keyB, sessionId } = await stoppedCodex(f)
+    await switchTo(f, sessionId, keyB)
+    f.script.exitOnSpawn = (frame) => frame.sessionId === sessionId
+    await wake(f, sessionId)
+    await until(() => wakes(f, sessionId).length > 0, 'the wake handed over')
+    const [failed] = wakes(f, sessionId)
+    expect((failed!.body as SessionRunCommandBody).setup?.conversation).toMatchObject({
+      fromAccount: key,
+    })
+    expect((await ended(f, failed!.id)).state).toBe('failed')
+    expect(await moveOf(f, sessionId)).toEqual({ fromAccount: key, toAccount: keyB })
+
+    // Back to the first login: nothing to move.
+    await switchTo(f, sessionId, key)
+    expect(await move(f, sessionId)).toBeUndefined()
+    expect((await f.row(sessionId))?.credentialId).toBe(key)
+  })
+
+  it('4a, 5: a switch in a turn, served without the session object, is carried with its provider by the restart at the turn end', async () => {
+    const f = await fixture()
+    const key = await f.key('openai.api-key', 'Key')
+    const plan = await f.key('openai.chatgpt-plan', 'Plan')
+    const sessionId = await f.running('codex', key, { driver: 'codex-app-server' })
+    await f.state(sessionId, 'working')
+    const before = f.daemon.length
+
+    // The request as an api process serves it: rows and a writer; no session object is read
+    // and the switcher keeps nothing.
+    const writes = (f.reg as unknown as { writes: WriteContexts }).writes
     expect(
-      await placeConversation(current, session, { credentialId: null, homeId: 'default' }),
-    ).toEqual({ kind: 'placed', placed: 'in-place', droppedReasoning: false })
-    expect(current.asked).toHaveLength(1)
+      await switchSessionCredential(
+        { store: f.store, writer: writes.system('sessions.lifecycle') },
+        { sessionId, credentialId: plan, whenBusy: 'wait' },
+        f.admin,
+      ),
+    ).toEqual({ continuedAs: 'resume', waitingForTurnEnd: true })
+    expect(f.daemon.slice(before)).toEqual([])
+
+    // The machine process hears the turn's end and reads the switch from the row.
+    await f.state(sessionId, 'idle')
+    await until(() => restartsSent(f, sessionId).length > 0, 'the restart at the turn’s end')
+    expect(lastRun(f, sessionId)?.setup?.conversation).toMatchObject({
+      account: plan,
+      fromAccount: key,
+      modelProvider: PLAN_PROVIDER,
+    })
+    // The fixture cannot run a plan: that restart fails, and the switch stays for the next start.
+    expect((await ended(f, restartsSent(f, sessionId)[0]!.id)).state).toBe('failed')
+    expect(await moveOf(f, sessionId)).toEqual({
+      fromAccount: key,
+      toAccount: plan,
+      modelProvider: PLAN_PROVIDER,
+    })
   })
 })

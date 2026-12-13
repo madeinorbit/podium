@@ -9,8 +9,9 @@ import { asMutationId, firstAdminMemberId } from '@podium/model'
 import type { ApprovalWire } from '@podium/protocol'
 import { fixtureCommitWriter } from '@podium/sync/testing'
 import { userCommandPrincipal } from '../command-principal'
-import type { SessionRegistry } from '../relay'
+import type { SessionRegistry } from '../live/relay'
 import { SELF_HOSTED_WORKSPACE_ID } from '../self-hosted-workspace'
+import { settledEffects } from './effects'
 
 /** The person every bare-registry session belongs to. */
 const owner = () => userCommandPrincipal(SELF_HOSTED_WORKSPACE_ID, firstAdminMemberId(), 'admin')
@@ -20,7 +21,7 @@ export async function fileApproval(
   reg: SessionRegistry,
   input: { op: unknown; sessionId: string; machineId: string },
 ): Promise<{ id: string }> {
-  return await reg.modules.approvals.request(input, {
+  return await reg.services.approvals.request(input, {
     ledger: fixtureCommitWriter(),
     principal: owner(),
   })
@@ -33,7 +34,7 @@ export async function decideApproval(
   decision: 'approve' | 'deny' = 'approve',
 ): Promise<ApprovalWire> {
   const shown = await reg.sessionStore.effects.get(id)
-  const reply = await reg.modules.syncWrite.submit(
+  const reply = await reg.services.syncWrite.submit(
     {
       mutationId: asMutationId(`m-${decision}-${id}`),
       command: 'records.effect.edit',
@@ -45,6 +46,6 @@ export async function decideApproval(
   )
   if (reply.outcome !== 'applied')
     throw new Error(`the decision was refused: ${JSON.stringify(reply)}`)
-  await reg.modules.effects?.runner.idle()
-  return await reg.modules.approvals.get({ id })
+  await settledEffects(reg.sessionStore, reg.live.effects?.runner)
+  return await reg.services.approvals.get({ id })
 }

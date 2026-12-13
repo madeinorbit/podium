@@ -61,6 +61,14 @@ const RUN_EVERY_TIME: MutationLedgerPort = {
   }),
   once: async <T>(_id: unknown, _proc: string, body: () => T | Promise<T>): Promise<Awaited<T>> =>
     await body(),
+  applyUnfenced: async <T>(
+    _id: unknown,
+    _proc: string,
+    body: () => T | Promise<T>,
+  ): Promise<{ outcome: 'applied'; value: Awaited<T> }> => ({
+    outcome: 'applied',
+    value: await body(),
+  }),
 }
 
 /** Whose eyes a command's result is for: the person, or an agent's human. A
@@ -84,10 +92,11 @@ export class IssueCommandDispatcher {
   /**
    * This dispatcher with its handlers' dedup turned off, for the sync write
    * entry point (POD-6350). The entry point has already deduplicated the call by
-   * the envelope's mutationId and holds that id in flight while the handler
-   * runs; a handler's own `withMutation` under the same id would join the
-   * in-flight owner, which is itself, and never return. Everything else (the
-   * arbitration, the services) is this dispatcher's.
+   * the envelope's mutationId, inside the unit the handler runs in; a handler's
+   * own `withMutation` under the same id would find no receipt yet (the entry
+   * point records it after the handler) and record a second one under the
+   * handler's name. Everything else (the arbitration, the services) is this
+   * dispatcher's.
    */
   withoutDedup(): IssueCommandDispatcher {
     return new IssueCommandDispatcher({ ...this.deps, mutations: RUN_EVERY_TIME })
@@ -107,10 +116,15 @@ export class IssueCommandDispatcher {
    * This dispatcher for an effect record's run (POD-6603): the commands that
    * act on machines inline ({@link withoutEffects}), writing as the issue
    * service's own work after the record committed (`effectRunWriter`, the
-   * `issues.server` origin) when the caller brings no writer.
+   * `issues.server` origin) when the caller brings no writer. The run is the
+   * machine process's: it hands over what its live services do for a command
+   * (the tray answer's delivery, the assistant's model call; POD-8167).
    */
-  forEffectRun(): IssueCommandDispatcher {
-    const { workEffects: _workEffects, ...deps } = this.deps
+  forEffectRun(
+    live: Pick<IssueCommandDeps, 'answerSessionQuestion' | 'complete'> = {},
+  ): IssueCommandDispatcher {
+    const { workEffects: _workEffects, ...rest } = this.deps
+    const deps = { ...rest, ...live }
     const writer = this.deps.effectRunWriter
     if (writer === undefined) return new IssueCommandDispatcher(deps)
     return new IssueCommandDispatcher({ ...deps, directWriter: writer })

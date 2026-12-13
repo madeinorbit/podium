@@ -294,6 +294,11 @@ export function machineVerbsFor(
     held.add('manage')
     held.add('see')
   }
+  // A SUPPORT MEMBER (POD-8549) sees what the grants let it see and runs nothing: no `use`, no
+  // `manage`, whatever a share "with every member" says. The machine is the customer's computer.
+  if (principal.kind === 'user' && principal.support === true) {
+    return new Set([...held].filter((verb) => verb === 'see'))
+  }
   if (principal.kind !== 'agent') return held
   // The human's CURRENT rights are the ceiling; the agent's own delegation may
   // only narrow, never widen. Every link from the leaf to the root is applied,

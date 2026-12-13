@@ -6,13 +6,12 @@
  *
  *   | What                                   | Held to                                        |
  *   |----------------------------------------|------------------------------------------------|
- *   | `WrittenColumns`, the session hint     | per workspace (repository instance)            |
  *   | the settings snapshot (`committed`)    | per workspace (repository instance)            |
  *   | model catalog snapshots                | per workspace (one catalog per settings store) |
  *   | operation loaders and memos            | per repository instance                        |
  *   | read-scope slots                       | per owner (repository or source object)        |
  *   | committed-row and table-write listeners| per workspace store and repository instance         |
- *   | machine enrolment transitions          | keyed by host object                           |
+ *   | machine credential fence and links     | per workspace (machines service instance)      |
  *   | perf principal digests                 | (workspace, principal)                         |
  *   | update coordinator maps                | install-level, by update id                    |
  *   | kind schemas                           | code; the generations are per workspace        |
@@ -32,10 +31,6 @@
  *   - `FeedIdentityRegistry` (`packages/sync/src/feed/identity.ts`, `cached`): the feed's id and
  *     epoch, from `sync_feed`. Workspace data, one registry per relay over its store's sync
  *     repository; the feed identity case below holds it.
- *   - `GreenPrefixCache` (`modules/shipping/queue.ts`), a field of `ShippingService`: green
- *     train prefixes. Per workspace by construction (one shipping service per workspace's
- *     graph), and since POD-7105 also keyed by the workspace (its validation scope leads with
- *     it), so a cache shared across workspaces stays correct too; the case below holds it.
  *   - `PictureCache` (`modules/sessions/picture-cache.ts`): one per terminal, filled from the
  *     daemon's output stream, not from a table. No workspace key to get wrong.
  *   - Code-derived, holding no rows: `sync/capture-pg.ts` (`tableCache`, `sourceCache`,
@@ -59,15 +54,13 @@ import { sql } from 'drizzle-orm'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { type MachineRowSource, ownershipFromMachinesPerPass } from '../machine-access'
 import { ModelCatalog } from '../model-catalog'
-import { type EnrollmentHost, withMachineTransition } from '../modules/machines/enrollment'
 import { perfPrincipal } from '../modules/perf/principal'
 import { PerfRegistry } from '../modules/perf/registry'
 import { AccessStopHolds } from '../modules/sessions/access-stop-holds'
-import { GreenPrefixCache, isolateShippingTrain } from '../modules/shipping/queue'
 import type { SessionStore } from '../store'
 import { kindGenerationBump } from '../sync/kind-tokens'
-import { testStoreEngine } from '../test-support/pg-test-database'
-import { countStatements } from '../test-support/statement-count'
+import { seedSessionRow } from '../test-support/session-row-seed'
+import { countStatements, type StatementTally } from '../test-support/statement-count'
 import { storeSql } from '../test-support/store-sql'
 import * as issueSeed from '../test-support/workspace-seeds/issues'
 import { openWorkspaceStores } from '../test-support/workspace-stores'
@@ -86,6 +79,19 @@ const ALICE: UserId = asUserId('user:alice')
 const SID: SessionId = asSessionId('s1')
 const ISSUE: IssueId = issueSeed.iss(1)
 const MACHINE: MachineId = asMachineId('machine-1')
+
+function registryReads(tally: StatementTally): Record<string, number> {
+  return Object.fromEntries(
+    ['repos', 'repo_prefixes'].map((table) => [
+      table,
+      [...tally.byQuery].reduce(
+        (total, [query, count]) =>
+          total + (query.startsWith('select ') && query.includes(`from "${table}"`) ? count : 0),
+        0,
+      ),
+    ]),
+  )
+}
 
 let stores: Record<Tag, SessionStore>
 
@@ -121,11 +127,8 @@ function session(tag: Tag, patch: Partial<SessionRow> = {}): SessionRow {
     archived: false,
     workState: null,
     machineId: MACHINE,
-    lastOutputAt: null,
-    lastInputAt: null,
     lastResumedAt: null,
     spawnedBy: null,
-    headless: false,
     issueId: null,
     refIssueId: null,
     refLetter: null,
@@ -146,44 +149,6 @@ function session(tag: Tag, patch: Partial<SessionRow> = {}): SessionRow {
 const issue = (tag: Tag): IssueRow => issueSeed.issue(tag, 1)
 
 describe('the cache table of design 2.8, each row with the same key in both workspaces', () => {
-  // The hint is SQLite's only: a Postgres store builds it off (`WrittenColumns.forDialect`),
-  // because several server processes may write one database (POD-6994).
-  it.runIf(testStoreEngine() !== 'pg')(
-    'WrittenColumns: the session hint is the repository’s, so each workspace remembers its own row',
-    async () => {
-      type Hint = { get(id: string): unknown }
-      const hintOf = (store: SessionStore): Hint =>
-        (store.sessions as unknown as { writtenColumns: Hint }).writtenColumns
-      const inSpan = async <T>(store: SessionStore, fn: () => Promise<T>): Promise<T> =>
-        await (
-          store.sessions as unknown as {
-            createOrJoinTransaction: <R>(run: () => Promise<R>) => Promise<R>
-          }
-        ).createOrJoinTransaction(fn)
-      // The hint remembers the columns an upsert may skip (not the title): the cwd differs.
-      for (const tag of TAGS) {
-        await stores[tag].sessions.upsertSession(scope, session(tag, { cwd: `/repo-${tag}/w1` }))
-      }
-      // A read outside a span records what each workspace's row holds.
-      for (const tag of TAGS) await stores[tag].sessions.getSession(SID)
-      expect(hintOf(stores.a)).not.toBe(hintOf(stores.b))
-      for (const tag of TAGS) {
-        const remembered = JSON.stringify(
-          await inSpan(stores[tag], async () => hintOf(stores[tag]).get(SID)),
-        )
-        expect(remembered).toContain(`/repo-${tag}/w1`)
-        expect(remembered).not.toContain(`/repo-${tag === 'a' ? 'b' : 'a'}/w1`)
-      }
-      // A's next upsert skips by A's hint and changes A's row; B's row and hint are as they were.
-      await stores.a.sessions.upsertSession(scope, session('a', { cwd: '/repo-a/w2' }))
-      expect((await stores.a.sessions.getSession(SID))?.cwd).toBe('/repo-a/w2')
-      expect((await stores.b.sessions.getSession(SID))?.cwd).toBe('/repo-b/w1')
-      expect(
-        JSON.stringify(await inSpan(stores.b, async () => hintOf(stores.b).get(SID))),
-      ).toContain('/repo-b/w1')
-    },
-  )
-
   it('access stop holds are the workspace store’s: a stop in A holds A’s session only', async () => {
     // The load from each store; the refresh is each store's own local refresh
     // (`access-stop-holds.test.ts`), so the same key in B is never read for A.
@@ -193,7 +158,7 @@ describe('the cache table of design 2.8, each row with the same key in both work
       holds.stop()
       return holds
     }
-    for (const tag of TAGS) await stores[tag].sessions.upsertSession(scope, session(tag))
+    for (const tag of TAGS) await seedSessionRow(stores[tag], scope, session(tag))
     await stores.a.sessions.setStopping(SID, {
       commandId: 'stop:s1:a',
       when: 'now',
@@ -212,19 +177,18 @@ describe('the cache table of design 2.8, each row with the same key in both work
     expect((await holdsOf('b')).holds(SID, null)).toBe(true)
   })
 
-  it('the settings snapshot is the repository’s: each workspace serves its own blob', async () => {
+  it('the layered settings are the repository’s: each workspace reads its own blob', async () => {
     const blob = (mirror: boolean) => normalizeSettings({ transcripts: { mirror } })
     await stores.a.settings.setSettings(blob(true))
     await stores.b.settings.setSettings(blob(false))
-    for (const tag of TAGS) await stores[tag].settings.initializeSnapshot()
-    expect(stores.a.settings.layeredSettings().transcriptLake).toBe('on')
-    expect(stores.b.settings.layeredSettings().transcriptLake).toBe('off')
-    // A write in A moves A's snapshot only.
+    expect((await stores.a.settings.layered()).transcriptLake).toBe('on')
+    expect((await stores.b.settings.layered()).transcriptLake).toBe('off')
+    // A write in A moves A's answer only.
     await stores.a.settings.setSettings(blob(false))
-    expect(stores.a.settings.layeredSettings().transcriptLake).toBe('off')
+    expect((await stores.a.settings.layered()).transcriptLake).toBe('off')
     await stores.b.settings.setSettings(blob(true))
-    expect(stores.b.settings.layeredSettings().transcriptLake).toBe('on')
-    expect(stores.a.settings.layeredSettings().transcriptLake).toBe('off')
+    expect((await stores.b.settings.layered()).transcriptLake).toBe('on')
+    expect((await stores.a.settings.layered()).transcriptLake).toBe('off')
   })
 
   it('model catalog snapshots: one catalog per workspace’s settings, by machine id', async () => {
@@ -240,10 +204,7 @@ describe('the cache table of design 2.8, each row with the same key in both work
         const settings = stores[tag].settings
         return [
           tag,
-          new ModelCatalog(async () => ({}), {
-            load: async (machineId) => await settings.getModelCatalog(machineId),
-            save: async (value) => await settings.setModelCatalog(value),
-          }),
+          new ModelCatalog(async (machineId) => await settings.getModelCatalog(machineId)),
         ]
       }),
     ) as Record<Tag, ModelCatalog>
@@ -258,10 +219,8 @@ describe('the cache table of design 2.8, each row with the same key in both work
       const stored = await stores[tag].settings.getModelCatalog(MACHINE)
       expect(JSON.stringify(stored)).toContain(`${tag}-model`)
       expect(JSON.stringify(stored)).not.toContain(`${tag === 'a' ? 'b' : 'a'}-model`)
-      // Its catalog hydrates from its own store: refresh, then read.
-      catalogs[tag].get(MACHINE)
-      await catalogs[tag].refresh(MACHINE)
-      expect(JSON.stringify(catalogs[tag].get(MACHINE))).not.toContain(
+      expect(JSON.stringify(await catalogs[tag].get(MACHINE))).toContain(`${tag}-model`)
+      expect(JSON.stringify(await catalogs[tag].get(MACHINE))).not.toContain(
         `${tag === 'a' ? 'b' : 'a'}-model`,
       )
     }
@@ -284,7 +243,7 @@ describe('the cache table of design 2.8, each row with the same key in both work
 
   it('operation loaders and memos are the repository’s: one operation reading both workspaces gets each its own', async () => {
     for (const tag of TAGS) {
-      await stores[tag].sessions.upsertSession(scope, session(tag))
+      await seedSessionRow(stores[tag], scope, session(tag))
       await stores[tag].issues.upsertIssue(scope, issue(tag))
       await stores[tag].settings.setSettingsFor(
         ALICE,
@@ -395,6 +354,79 @@ describe('the cache table of design 2.8, each row with the same key in both work
     expect(await stores.b.repos.prefixForPath('/repo/src')).toBe('BBB')
   })
 
+  it('registry reads are shared across parallel callers and savepoints, once per workspace transaction', async () => {
+    for (const tag of TAGS) {
+      const store = stores[tag]
+      const prefix = tag === 'a' ? 'AAA' : 'BBB'
+      await store.repos.addRepo('/repo', MACHINE, 'https://example.test/project.git', prefix)
+      // A transaction must read its own snapshot even with a warm outside cache.
+      expect(await store.repos.prefixForPath('/repo/src')).toBe(prefix)
+      const counted = await countStatements(store, () =>
+        store.transact(async () => {
+          const prefixes = await Promise.all(
+            Array.from({ length: 6 }, () => store.repos.prefixForPath('/repo/src')),
+          )
+          expect(prefixes).toEqual(Array(6).fill(prefix))
+          await store.transact(async () => {
+            expect(await store.repos.prefixForPath('/repo/nested')).toBe(prefix)
+          })
+          expect((await store.repos.listRepos())[0]?.prefix).toBe(prefix)
+        }),
+      )
+      expect(registryReads(counted)).toEqual({ repos: 1, repo_prefixes: 1 })
+
+      const next = await countStatements(store, () =>
+        store.transact(() => store.repos.prefixForPath('/repo/src')),
+      )
+      expect(next.result).toBe(prefix)
+      expect(registryReads(next)).toEqual({ repos: 1, repo_prefixes: 1 })
+    }
+  })
+
+  it('a transaction registry read sees root and prefix writes made after its first read', async () => {
+    const store = stores.a
+    await store.repos.addRepo('/repo', MACHINE, 'https://example.test/project.git', 'AAA')
+    await store.transact(async () => {
+      expect(await store.repos.prefixForPath('/repo/src')).toBe('AAA')
+      await store.repos.addRepo('/other', MACHINE, 'https://example.test/other.git', 'NEW')
+      expect(await store.repos.prefixForPath('/other/src')).toBe('NEW')
+      await store.repos.setRepoPrefix(MACHINE, '/repo', 'AAB')
+      expect(await store.repos.prefixForPath('/repo/src')).toBe('AAB')
+      await store.repos.removeRepo('/other', MACHINE)
+      expect((await store.repos.listRepos()).map((repo) => repo.path)).toEqual(['/repo'])
+    })
+    expect(await store.repos.prefixForPath('/repo/src')).toBe('AAB')
+  })
+
+  it('registry reads after savepoint and transaction rollback never reuse uncommitted prefixes', async () => {
+    const store = stores.a
+    await store.repos.addRepo('/repo', MACHINE, 'https://example.test/project.git', 'AAA')
+    expect(await store.repos.prefixForPath('/repo/src')).toBe('AAA')
+    await expect(
+      store.transact(async () => {
+        expect(await store.repos.prefixForPath('/repo/src')).toBe('AAA')
+        await expect(
+          store.transact(async () => {
+            await store.repos.setRepoPrefix(MACHINE, '/repo', 'BAD')
+            expect(await store.repos.prefixForPath('/repo/src')).toBe('BAD')
+            throw new Error('rollback savepoint')
+          }),
+        ).rejects.toThrow('rollback savepoint')
+        expect(await store.repos.prefixForPath('/repo/src')).toBe('AAA')
+        await store.transact(async () => {
+          await store.repos.setRepoPrefix(MACHINE, '/repo', 'AAB')
+          expect(await store.repos.prefixForPath('/repo/src')).toBe('AAB')
+        })
+        expect(await store.repos.prefixForPath('/repo/src')).toBe('AAB')
+        throw new Error('rollback transaction')
+      }),
+    ).rejects.toThrow('rollback transaction')
+    expect(await store.repos.prefixForPath('/repo/src')).toBe('AAA')
+    await store.transact(async () => {
+      expect(await store.repos.prefixForPath('/repo/src')).toBe('AAA')
+    })
+  })
+
   it('the feed identity registry (not in the table) is its store’s: each workspace holds, bumps and re-reads its own', async () => {
     // The same feed id in both workspaces, a different epoch in each.
     for (const tag of TAGS) {
@@ -419,37 +451,10 @@ describe('the cache table of design 2.8, each row with the same key in both work
     expect(await registry('a').resolve()).toEqual({ feedId: 'feed-1', epoch: 'epoch-a-bumped' })
   })
 
-  it('machine enrolment transitions are keyed by host: one machine id in two workspaces does not wait on the other', async () => {
-    const host = (): EnrollmentHost =>
-      ({
-        deps: {},
-        hasSupervisor: () => false,
-        retireIncarnation: () => {},
-      }) as unknown as EnrollmentHost
-    const hosts = { a: host(), b: host() }
-    const order: string[] = []
-    let releaseA!: () => void
-    const heldA = new Promise<void>((resolve) => {
-      releaseA = resolve
-    })
-    const a = withMachineTransition(hosts.a, MACHINE, async () => {
-      order.push('a start')
-      await heldA
-      order.push('a end')
-    })
-    // B's transition of the same machine id runs while A's is held.
-    await withMachineTransition(hosts.b, MACHINE, async () => {
-      order.push('b')
-    })
-    // A second transition on A's host waits for A's.
-    const a2 = withMachineTransition(hosts.a, MACHINE, async () => {
-      order.push('a2')
-    })
-    expect(order).toEqual(['a start', 'b'])
-    releaseA()
-    await Promise.all([a, a2])
-    expect(order).toEqual(['a start', 'b', 'a end', 'a2'])
-  })
+  // Machine credential state (`revokedMachines`, `credentialEpochs`, `credentialConnections`)
+  // is a field of each workspace's machines service; the in-memory transition lock that was
+  // keyed by host is gone (POD-8107). `modules/machines/credential-races.test.ts` holds it: a
+  // revoke in one workspace does not close another workspace's link of the same machine id.
 
   it('perf principal digests are keyed by (workspace, principal): one member id in two workspaces is two partitions', () => {
     const alice = { kind: 'user', user: ALICE } as never
@@ -480,57 +485,6 @@ describe('the cache table of design 2.8, each row with the same key in both work
     expect(again).toEqual(first)
     expect(other.digest).not.toBe(first.digest)
     expect(first.digest).not.toContain(stores.a.workspaceId)
-  })
-
-  it('the green-prefix cache (not in the table) is keyed by workspace: the same repo, target, destination and prefix id', async () => {
-    const shipOrder = {
-      id: 'order-1',
-      repoId: 'repo-1',
-      targetBranch: 'main',
-      destination: 'local:main',
-      approvedBaseSha: 'base',
-      approvedHeadSha: 'head',
-      deliveryDependsOn: [],
-    } as never
-    const scopeIn = (tag: Tag) => ({
-      workspaceId: stores[tag].workspaceId,
-      repoId: 'repo-1' as never,
-      targetBranch: 'main',
-      targetSha: 'base',
-      destination: 'local:main',
-      provider: null,
-      validationProfile: { id: 'podium-agent' },
-      repair: null,
-      members: [
-        {
-          orderId: 'order-1' as never,
-          attemptId: 'attempt-1',
-          generation: 1,
-          approvedHeadSha: 'head',
-        },
-      ],
-    })
-    // One cache for both, as if one shipping service served both workspaces.
-    const cache = new GreenPrefixCache()
-    const validated: Tag[] = []
-    const run = async (tag: Tag) =>
-      await isolateShippingTrain(
-        [shipOrder],
-        async () => {
-          validated.push(tag)
-          return { passed: true }
-        },
-        cache,
-        scopeIn(tag),
-      )
-    await run('a')
-    // A's green does not stand for B's identical prefix: B validates its own.
-    await run('b')
-    expect(validated).toEqual(['a', 'b'])
-    // And each workspace's green is held for it.
-    await run('a')
-    await run('b')
-    expect(validated).toEqual(['a', 'b'])
   })
 
   it('update coordinator state is the install’s: both workspaces read and write the one checkpoint', async () => {

@@ -1,10 +1,11 @@
 import { createHash } from 'node:crypto'
-import { firstAdminMemberId, asUserId } from '@podium/model'
+import { firstAdminMemberId } from '@podium/model'
 import type { PeerBuild } from '@podium/protocol'
 import { describe, expect, it, vi } from 'vitest'
-import { SessionRegistry } from '../relay'
+import { wireMachineSocket } from '../live/gateway/daemon-socket'
+import { SessionRegistry } from '../live/relay'
+import { captureLogs } from '../test-support/capture-logs'
 import { openTestStore } from '../test-support/open-test-store'
-import { wireMachineSocket } from './daemon-socket'
 
 const sha256 = (s: string): string => createHash('sha256').update(s).digest('hex')
 
@@ -24,7 +25,9 @@ function fakeWs() {
     },
     ping: () => {},
     on: (ev: string, cb: (...a: unknown[]) => void) => {
-      ;(handlers[ev] ??= []).push(cb)
+      const listeners = handlers[ev] ?? []
+      listeners.push(cb)
+      handlers[ev] = listeners
     },
     emit: async (ev: string, ...a: unknown[]) => {
       for (const handler of handlers[ev] ?? []) await handler(...a)
@@ -95,7 +98,7 @@ async function registryWithRecoveryOnlyServer() {
   return { store, registry }
 }
 
-const row = async (registry: SessionRegistry) => (await registry.modules.machines.listMachines())[0]
+const row = async (registry: SessionRegistry) => (await registry.live.machines.listMachines())[0]
 
 /** Whose machineReport the machine row is currently carrying. */
 const reportedBy = async (registry: SessionRegistry): Promise<string | undefined> =>
@@ -110,6 +113,35 @@ const reportedBy = async (registry: SessionRegistry): Promise<string | undefined
  * because the build stamped alongside it is read from the map, not the sender.
  */
 describe('machine supervisor socket, after the handshake', () => {
+  it.each([
+    false,
+    true,
+  ])('logs a supervisor close and its heartbeat cause: %s (POD-7994)', async (heartbeat) => {
+    const { registry } = await registryWithMachine()
+    const ws = fakeWs()
+    wireMachineSocket(ws as never, registry)
+    await ws.emit('message', hello(SUCCESSOR))
+    const logs = captureLogs()
+    try {
+      await ws.emit('close', { code: 1001, reason: 'going away', heartbeat })
+      expect(logs.at(heartbeat ? 'warn' : 'info')).toContainEqual(
+        expect.objectContaining({
+          machineId: 'm1',
+          current: true,
+          code: 1001,
+          reason: 'going away',
+          msg: heartbeat
+            ? 'the heartbeat ended a supervisor connection that stopped answering pings'
+            : 'supervisor detached',
+        }),
+      )
+      await ws.emit('close', { code: 1001, heartbeat })
+      expect(logs.records.filter((record) => record.machineId === 'm1')).toHaveLength(1)
+    } finally {
+      logs.restore()
+    }
+  })
+
   it('records a machineReport from the socket that holds the supervisor slot', async () => {
     const { registry } = await registryWithMachine()
     const ws = fakeWs()
@@ -142,7 +174,7 @@ describe('machine supervisor socket, after the handshake', () => {
 
   it('refuses an updateStatus from a supervisor socket that has lost the slot', async () => {
     const { registry } = await registryWithMachine()
-    const onStatus = vi.spyOn(registry.modules.updates, 'onStatus').mockResolvedValue(undefined)
+    const onStatus = vi.spyOn(registry.live.updates, 'onStatus').mockResolvedValue(undefined)
     const outgoing = fakeWs()
     wireMachineSocket(outgoing as never, registry)
     await outgoing.emit('message', hello(OUTGOING))
@@ -168,7 +200,7 @@ describe('machine supervisor socket, after the handshake', () => {
    */
   it('admits a machineReport that arrives before its own attach has landed', async () => {
     const { registry } = await registryWithMachine()
-    const machines = registry.modules.machines
+    const machines = registry.live.machines
     const attachSupervisor = machines.attachSupervisor.bind(machines)
     let attachReached!: () => void
     const reached = new Promise<void>((resolve) => {

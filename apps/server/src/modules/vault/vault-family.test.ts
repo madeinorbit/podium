@@ -11,12 +11,12 @@ import { asIssueId, asSessionId, asUserId, firstAdminMemberId } from '@podium/mo
 import { hashPassword } from '@podium/runtime/auth-store'
 import { TRPCError } from '@trpc/server'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { SessionRegistry } from '../../relay'
-import { RepoRegistry } from '../../repo-registry'
+import { SessionRegistry } from '../../live/relay'
 import { appRouter } from '../../router'
 import { SELF_HOSTED_WORKSPACE_ID } from '../../self-hosted-workspace'
 import { memberFacts } from '../../store/fixtures/test-support'
 import { OPERATOR, permissiveFixturePrincipal } from '../../test-support/capabilities'
+import { requestPartsOf } from '../../test-support/request-parts'
 import { sealCredentialSecret, withSecret } from '../credentials/vault'
 
 const MEMBER = asUserId('user:vault-family-member')
@@ -39,8 +39,8 @@ const AGENT_FOR_ADMIN: Capability = {
 
 async function harness(capability: Capability) {
   const registry = await SessionRegistry.create(undefined, undefined, { instanceId: 'default' })
-  const repos = new RepoRegistry(registry, registry.sessionStore)
-  
+  const repos = registry.services.repos
+
   const users = registry.sessionStore.users
   await memberFacts(registry.sessionStore).create(
     {
@@ -53,7 +53,7 @@ async function harness(capability: Capability) {
     await hashPassword('member-password'),
   )
   const caller = appRouter.createCaller({
-    registry,
+    ...requestPartsOf(registry),
     repos,
     users,
     loginRequired: async () => true,
@@ -113,7 +113,7 @@ describe('vault.status and vault.reset', () => {
     expect(await withSecret(store, fresh.id, async (s) => s)).toBe('FAKE-sk-fresh-0002')
 
     const events = (await store.settingsAudit.list(1000)).filter(
-      (row) => row.command === 'credentials.attention',
+      (row) => row.command === 'credentials.vaultReset',
     )
     expect(events).toHaveLength(1)
     expect(events[0]?.onBehalfOf).toBe(firstAdminMemberId())

@@ -1,10 +1,16 @@
 import { createLogger, describeError, type Logger } from '@podium/logger'
-import { credentialRefusalCode, type ServerReadiness, type WorkspaceId } from '@podium/model'
-import type { MobileWebIdentity, ReleaseProposal } from '@podium/protocol'
+import {
+  credentialRefusalCode,
+  type LoopMinuteWire,
+  type MachineId,
+  type ServerReadiness,
+  type WorkspaceId,
+} from '@podium/model'
+import type { MobileWebIdentity, PerfProcess, ReleaseProposal } from '@podium/protocol'
 import type { LoopAccountingHandle } from '@podium/runtime/loop-accounting'
 import { attribute } from '@podium/runtime/loop-accounting'
 import type { TelemetryEmitter } from '@podium/telemetry'
-import { initTRPC, type TRPCError } from '@trpc/server'
+import { initTRPC, TRPCError } from '@trpc/server'
 import type {
   inferParser,
   MiddlewareBuilder,
@@ -15,6 +21,7 @@ import type {
   Simplify,
   UnsetMarker,
 } from '@trpc/server/unstable-core-do-not-import'
+import type { ApiServices } from './api-services'
 import {
   brandedRefusalInPlaceOfFault,
   CLIENT_ERROR_DIAGNOSTICS,
@@ -25,7 +32,9 @@ import {
 import { clientRefusalCode } from './client-refusal'
 import type { CloudRuntimeProvider } from './cloud-runtime'
 import { actsInOrReport, type CommandPrincipal } from './command-principal'
+import type { MemberCredentials } from './identity/member-credentials'
 import type { Capability } from './issue-authz'
+import { type MachineChildCall, runsInMachineChild } from './machine-child-procedures'
 import type { ConnectPublisher } from './modules/connect/publisher'
 import { credentialRefusalIn, refusalInPlaceOfFault } from './modules/credentials/refusal-error'
 import { foreignPrincipalRefusal } from './modules/front-door'
@@ -34,11 +43,17 @@ import { IssueRevisionConflict } from './modules/issues/conflict'
 import { DEPLOYMENT, perf } from './modules/perf/registry'
 import type { PrepareCoordinatorUpdate } from './modules/updates/installed-restart'
 import type { ServerPlacement } from './modules/updates/service'
-import type { RegistryModules, SessionRegistry } from './relay'
+import type { UpdateRollout } from './modules/updates/update-rollout'
+import { LimitsUnavailable, PlanLimitReached } from './plan-limits'
 import type { RepoRegistry } from './repo-registry'
 import type { ServerRoleConfig } from './roles'
+import { workspaceSuspendedIn } from './store/executor/errors'
 import { withOperation } from './store/executor/operation-scope'
+import { runWithQueryRouteNamed } from './store/executor/query-tags'
 import type { UsersRepository } from './store/users'
+import { isSupportPrincipal, supportMayCall } from './support-access'
+import type { DataComposition } from './workspace-composition'
+import { principalKind, runWithWorkLog } from './workspace-log-context'
 
 const log = createLogger('server:trpc')
 
@@ -50,14 +65,31 @@ const log = createLogger('server:trpc')
  * cycle (router.ts imports the helper).
  */
 
+/**
+ * WHAT A REQUEST READS OF ITS WORKSPACE (POD-8186, POD-8190): the data composition's id, store,
+ * api services, capabilities and member credentials. Never a session object, a terminal or a
+ * machine connection: no member of it reaches the live part, in any process.
+ */
+export type RequestWorkspace = Pick<
+  DataComposition,
+  'id' | 'store' | 'services' | 'capabilities' | 'planUsage'
+> & {
+  readonly credentials?: MemberCredentials | undefined
+}
+
 export interface Context {
-  registry: SessionRegistry
+  /** THE DATA COMPOSITION THE EDGE BOUND (POD-8186): what every procedure reads. */
+  workspace: RequestWorkspace
   repos: RepoRegistry
   /**
-   * The workspace the edge bound this request to (workspace-edge.ts); the
-   * registry above is its. Absent only for callers that are not requests (the
-   * in-process MCP surface, tests); a procedure never reads a workspace from
-   * its input.
+   * The machine query service for a member's ask in this request's workspace (POD-8102): checked
+   * on stored facts and asked over this process's link or relayed to the link holder (POD-8030).
+   */
+  machineQueries: () => import('./modules/machine-queries/service').MachineQueryService
+  /**
+   * The workspace the edge bound this request to (workspace-edge.ts):
+   * {@link Context.workspace}'s id. Absent only for callers that are not
+   * requests (tests); a procedure never reads a workspace from its input.
    */
   boundWorkspace?: WorkspaceId
   /** The workspace selector a joining machine sends (pre-auth join URLs); absent on plain self-hosted. */
@@ -68,12 +100,24 @@ export interface Context {
    *  historical ambient operator. */
   capability: Capability
   principal: CommandPrincipal
+  /**
+   * A support member's request (POD-8549): records one call on the workspace's audit trail.
+   * Present only when {@link principal} is a support member.
+   */
+  supportAccess?: ((route: string, outcome: 'applied' | 'refused') => Promise<void>) | undefined
 
   overrideScope?: boolean
-  /** Typed accessor to the composed services (issue #13 Phase 2). Optional so
-   *  existing context builders keep working — mods() falls back to the
-   *  registry's own composition. */
-  modules?: RegistryModules
+  /**
+   * The self-hosted server's update rollout (`modules/updates/update-rollout.ts`): present only
+   * where this process runs it, the single-process self-hosted server (POD-8160, POD-8190).
+   */
+  updateRollout?: UpdateRollout
+  /**
+   * A self-hosted parent's call to its machine child (POD-8168, `machine-child-procedures.ts`):
+   * present only in a process that starts one. The procedures that read the update rollout or the
+   * installation's emitter are answered there.
+   */
+  machineChildCall?: (call: MachineChildCall) => Promise<unknown>
   /** Runtime role composition (roles.ts): hub-only procs 404 when the hub role
    *  is off. Optional so existing context builders keep the historical shape
    *  (absent = core + hub, exactly as before roles existed). */
@@ -107,11 +151,21 @@ export interface Context {
    * alongside the timings (loop design §7.2).
    *
    * A property of the PROCESS rather than of the registry, which is why it is on
-   * the context rather than in `RegistryModules`. Optional and absent at profile
+   * the context rather than in `ApiServices`. Optional and absent at profile
    * level `off`: at that level nothing is installed and the snapshot omits its
    * whole `loop` section, which is the honest answer.
    */
   loopAccounting?: LoopAccountingHandle
+  /**
+   * THE PROCESS THAT ANSWERS (POD-8164): its id and roles, which `perf.*` names in its answers.
+   * A property of the process, like `loopAccounting`; absent only in a context a test builds.
+   */
+  answeringProcess?: PerfProcess
+  /**
+   * The newest loop minute of each daemon linked to THIS process, for `perf.snapshot`: none in
+   * a process that does not hold the workspace's machine links (POD-8164).
+   */
+  linkedLoopMinutes?: () => Record<MachineId, LoopMinuteWire>
   /** Source-host only: schedule the verified redeploy unit after an operator
    * authorizes a target newer than this server's boot identity. */
   requestCoordinatorRestart?: () => void | Promise<void>
@@ -178,12 +232,6 @@ export function contextPrincipal(
 ): CommandPrincipal {
   if (!actsInOrReport(principal, workspaceId, 'trpc-context')) throw foreignPrincipalRefusal()
   return principal
-}
-
-/** The typed module seam router procs reach services through (ctx.modules when
- *  the context provides it, else the registry's composed set). */
-export function mods(ctx: Context): RegistryModules {
-  return ctx.modules ?? ctx.registry.modules
 }
 
 /** The caller identity issue-command authorization runs against. */
@@ -256,8 +304,21 @@ export function errorShapeWithCause<
     )
   }
   const conflict = error.cause instanceof IssueRevisionConflict ? error.cause.detail : undefined
+  // A plan's limit (POD-8439): the same body the HTTP routes answer.
+  const planLimit =
+    error.cause instanceof PlanLimitReached
+      ? error.cause.body()
+      : error.cause instanceof LimitsUnavailable
+        ? { code: error.cause.code }
+        : undefined
   const refused = credentialRefusalIn(error.cause)
-  const refusalCode = refused ? credentialRefusalCode(refused.refusal) : undefined
+  // A write to a suspended workspace (POD-8490) answers in words, with its code.
+  const suspended = refused ? undefined : workspaceSuspendedIn(error.cause)
+  const refusalCode = refused
+    ? credentialRefusalCode(refused.refusal)
+    : suspended
+      ? suspended.code
+      : undefined
   const causeChain =
     !diagnostics || refused || error.cause === undefined || error.cause === null
       ? undefined
@@ -266,7 +327,12 @@ export function errorShapeWithCause<
   // dropping it here as well keeps one rule for every shape this returns.
   const { stack: _stack, ...rest } = shape.data
   const data = diagnostics ? shape.data : rest
-  if (conflict === undefined && causeChain === undefined && refusalCode === undefined) {
+  if (
+    conflict === undefined &&
+    causeChain === undefined &&
+    refusalCode === undefined &&
+    planLimit === undefined
+  ) {
     return data === shape.data ? shape : { ...shape, data }
   }
   return {
@@ -276,6 +342,7 @@ export function errorShapeWithCause<
       ...(conflict === undefined ? {} : { conflict }),
       ...(causeChain === undefined ? {} : { causeChain }),
       ...(refusalCode === undefined ? {} : { refusalCode }),
+      ...(planLimit === undefined ? {} : { planLimit }),
     },
   }
 }
@@ -408,13 +475,84 @@ const oneOperation = core.middleware(
 const refusals = core.middleware(async ({ next }) => {
   const result = await next()
   if (result.ok) return result
-  const refused = refusalInPlaceOfFault(result.error) ?? brandedRefusalInPlaceOfFault(result.error)
+  const refused =
+    refusalInPlaceOfFault(result.error) ??
+    suspendedInPlaceOfFault(result.error) ??
+    brandedRefusalInPlaceOfFault(result.error)
   return refused ? { ...result, error: refused } : result
 })
 
-/** The base procedure: the always-on timing middleware, the operation scope,
- *  and refusals answered as refusals. */
-const baseProcedure = core.procedure.use(rpcTiming).use(oneOperation).use(refusals)
+/**
+ * A write to a suspended workspace (POD-8490, `WorkspaceSuspendedError`), however deep the
+ * store wrapped it, answers `FORBIDDEN` (403) with its sentence; the shape carries
+ * `refusalCode: 'workspace_suspended'` ({@link errorShapeWithCause}).
+ */
+export function suspendedInPlaceOfFault(error: TRPCError): TRPCError | undefined {
+  if (!isUnexpectedFailure(error)) return undefined
+  const suspended = workspaceSuspendedIn(error.cause)
+  if (suspended === undefined) return undefined
+  return new TRPCError({ code: 'FORBIDDEN', message: suspended.message, cause: suspended })
+}
+
+/**
+ * WHO CALLS AND WHICH PROCEDURE (POD-8545): the call's log records name the kind of principal
+ * it resolved (`member`, `agent`, `system`; never a name), narrowing the edge's guess, and its
+ * database statements name the procedure as their route (`trpc.<path>`,
+ * store/executor/query-tags.ts).
+ */
+const callNamed = core.middleware(async ({ ctx, path, next }) =>
+  // A test's hand-built context may carry none; a request's always does.
+  runWithWorkLog(ctx.principal ? { principal: principalKind(ctx.principal) } : {}, () =>
+    runWithQueryRouteNamed(`trpc.${path}`, () => next()),
+  ),
+)
+
+/**
+ * A procedure the machine child answers (POD-8168): a self-hosted parent passes the call on, with
+ * its raw input, and answers with the child's result. Never a subscription; never in the child,
+ * whose context names no child.
+ */
+const toMachineChild = core.middleware(async ({ ctx, path, type, getRawInput, signal, next }) => {
+  if (ctx.machineChildCall === undefined || type === 'subscription' || !runsInMachineChild(path)) {
+    return await next()
+  }
+  const data = await ctx.machineChildCall({
+    path,
+    type,
+    input: await getRawInput(),
+    ...(signal ? { signal } : {}),
+  })
+  // tRPC's own success result (`{ ok, data, marker }`); the marker is a type brand only.
+  return { ok: true, data, marker: undefined } as unknown as Awaited<ReturnType<typeof next>>
+})
+
+/**
+ * A SUPPORT MEMBER'S CALL (POD-8549, `support-access.ts`): refused unless the procedure's support
+ * rule says `read`, a procedure without a rule included (default deny), and recorded on the
+ * workspace's audit trail either way. Before the machine child: a refused call goes nowhere.
+ */
+const supportRules = core.middleware(async ({ ctx, path, type, next }) => {
+  if (!isSupportPrincipal(ctx.principal)) return await next()
+  const allowed = supportMayCall(path, type)
+  await ctx.supportAccess?.(`trpc ${path}`, allowed ? 'applied' : 'refused')
+  if (!allowed) {
+    throw new TRPCError({
+      code: 'FORBIDDEN',
+      message: 'Podium support can only read this workspace.',
+    })
+  }
+  return await next()
+})
+
+/** The base procedure: the always-on timing middleware, the support rules, the operation
+ *  scope, and refusals answered as refusals. */
+const baseProcedure = core.procedure
+  .use(rpcTiming)
+  .use(callNamed)
+  .use(supportRules)
+  .use(toMachineChild)
+  .use(oneOperation)
+  .use(refusals)
 
 // ---------------------------------------------------------------------------
 // The query-only builder (ADR 12 D9, POD-6593)

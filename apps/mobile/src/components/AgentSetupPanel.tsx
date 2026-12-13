@@ -4,7 +4,7 @@ import type {
   AgentSetupItem,
   AgentSetupView,
 } from '@podium/client-graph/agent-setup-view'
-import type { HarnessInstallAction } from '@podium/protocol'
+import type { HarnessAction } from '@podium/protocol'
 import * as Clipboard from 'expo-clipboard'
 import { observer } from 'mobx-react-lite'
 import { type ReactNode, useState } from 'react'
@@ -498,6 +498,9 @@ const HarnessPage = observer(function HarnessPage({ detail }: { detail: AgentSet
           {detail.error ?? detail.lastError}
         </Text>
       ) : null}
+      {detail.canRetryRead ? (
+        <ActionRow label="Try again" onPress={() => detail.retryRead()} />
+      ) : null}
       {detail.pendingSessionsNote ? (
         <Text style={styles.notice}>{detail.pendingSessionsNote}</Text>
       ) : null}
@@ -508,14 +511,8 @@ const HarnessPage = observer(function HarnessPage({ detail }: { detail: AgentSet
           ) : (
             detail.changes.map((change) => (
               <View key={change.id} style={styles.change}>
-                <Text style={styles.body}>{change.file}</Text>
-                <Text style={styles.caption}>
-                  {change.edit.kind === 'owned-file'
-                    ? 'File created by Podium'
-                    : change.edit.kind === 'hook-handlers'
-                      ? `Podium’s hooks for ${change.edit.events.length} events`
-                      : `${change.edit.path.join('.')} = ${JSON.stringify(change.edit.value)}`}
-                </Text>
+                <Text style={styles.body}>{change.path}</Text>
+                <Text style={styles.caption}>{change.summary}</Text>
                 {change.status ? (
                   <Text style={styles.caption}>
                     {change.status === 'changed'
@@ -550,14 +547,8 @@ const HarnessPage = observer(function HarnessPage({ detail }: { detail: AgentSet
   )
 })
 
-function DetailAction({
-  detail,
-  action,
-}: {
-  detail: AgentSetupDetail
-  action: HarnessInstallAction
-}) {
-  const labels: Partial<Record<HarnessInstallAction, string>> = {
+function DetailAction({ detail, action }: { detail: AgentSetupDetail; action: HarnessAction }) {
+  const labels: Partial<Record<HarnessAction, string>> = {
     check: 'Check for updates',
     'take-settings': 'Copy my settings into Podium’s',
     'remove-changes': 'Undo Podium’s changes',
@@ -706,7 +697,7 @@ function Primary({
   )
 }
 
-const UPDATE_ORDER: Partial<Record<HarnessInstallAction, number>> = {
+const UPDATE_ORDER: Partial<Record<HarnessAction, number>> = {
   check: 0,
   pause: 1,
   resume: 1,

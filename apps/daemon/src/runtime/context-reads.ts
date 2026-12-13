@@ -1,33 +1,28 @@
+import { MACHINE_QUERY_KINDS } from '@podium/protocol'
 import {
   admitContextReadResult,
   type ContextReadResult,
   contextReadFailure,
-  type RuntimeContextReadRequestMessage,
-  SessionContextReadInput,
+  type SessionContextReadInput,
 } from '@podium/protocol/daemon'
-import type { ControlHandlers, DaemonContext } from '../control/context'
+import type { DaemonContext } from '../control/context'
+import { registerQueryKind } from '../machine-queries/kinds'
 
-/** Active reads only, scoped to the daemon lifetime. Completed answers are not
- * cached and no session, process, extension or watch is created here. */
-const active = new WeakMap<
-  DaemonContext,
-  Map<string, { sessionId: string; abort: AbortController }>
->()
-const MAX_ACTIVE_READS = 64
-
+/** A live session's context, from its bound driver. Completed answers are not cached and no
+ * session, process, extension or watch is created here. */
 async function read(
-  ctx: DaemonContext,
-  msg: RuntimeContextReadRequestMessage,
+  agentRuntime: DaemonContext['agentRuntime'],
+  msg: SessionContextReadInput,
   signal: AbortSignal,
 ): Promise<ContextReadResult> {
   const request = msg.read
   const fail = (status: Parameters<typeof contextReadFailure>[1], code: string, message: string) =>
     contextReadFailure(request, status, code, message)
-  const handle = ctx.agentRuntime?.handleFor(msg.sessionId)
+  const handle = agentRuntime?.handleFor(msg.sessionId)
   if (!handle) return fail('unavailable', 'not-running', 'No live context session is bound')
   if (handle.binding.sessionId !== msg.sessionId)
     return fail('refused', 'wrong-session', 'Context handle names another session')
-  const capability = ctx.agentRuntime?.capabilitiesFor(msg.sessionId)?.context
+  const capability = agentRuntime?.capabilitiesFor(msg.sessionId)?.context
   if (
     !handle.context ||
     !capability?.supported ||
@@ -49,7 +44,7 @@ async function read(
     ])
   const capturedBinding = binding()
   const currentHandle = () =>
-    ctx.agentRuntime?.handleFor(msg.sessionId) === handle && binding() === capturedBinding
+    agentRuntime?.handleFor(msg.sessionId) === handle && binding() === capturedBinding
   if (
     request.intent === 'breakdown' &&
     handle.binding.bindingVersion !== request.sample.bindingVersion
@@ -79,74 +74,26 @@ async function read(
   return admitContextReadResult(request, { intent: 'breakdown', result })
 }
 
-export const contextReadHandlers: Pick<
-  ControlHandlers,
-  'runtimeContextReadRequest' | 'runtimeContextReadCancel'
-> = {
-  runtimeContextReadCancel: (ctx, msg) => {
-    const pending = active.get(ctx)?.get(msg.requestId)
-    if (pending?.sessionId === msg.sessionId) pending.abort.abort()
-  },
-  runtimeContextReadRequest: (ctx, msg) => {
-    const answer = (result: ContextReadResult) =>
-      ctx.send({
-        type: 'runtimeContextReadResult',
-        requestId: msg.requestId,
-        sessionId: msg.sessionId,
-        result,
-      })
-    let pending = active.get(ctx)
-    if (!pending) {
-      pending = new Map()
-      active.set(ctx, pending)
-    }
-    if (pending.has(msg.requestId)) return
-    if (!SessionContextReadInput.safeParse(msg).success || pending.size >= MAX_ACTIVE_READS) {
-      answer(
-        contextReadFailure(
-          msg.read,
-          'refused',
-          'request-bounds',
-          'Context read exceeds the request budget',
-        ),
-      )
-      return
-    }
-    const abort = new AbortController()
-    pending.set(msg.requestId, { sessionId: msg.sessionId, abort })
-    let timedOut = false
-    const timer = setTimeout(() => {
-      timedOut = true
-      abort.abort()
-    }, msg.read.timeoutMs)
-    const cancelled = () =>
-      contextReadFailure(
-        msg.read,
-        timedOut ? 'unavailable' : 'cancelled',
-        timedOut ? 'timed-out' : 'cancelled',
-        timedOut ? 'Context read timed out' : 'Context read cancelled',
-      )
-    let stopAbort: () => void = () => {}
-    const aborted = new Promise<ContextReadResult>((resolve) => {
-      stopAbort = () => resolve(cancelled())
-      abort.signal.addEventListener('abort', stopAbort, { once: true })
-    })
-    void Promise.race([read(ctx, msg, abort.signal), aborted])
-      .catch(() =>
-        abort.signal.aborted
-          ? cancelled()
-          : contextReadFailure(
-              msg.read,
-              'unavailable',
-              'read-failed',
-              'Context read did not complete',
-            ),
-      )
-      .then(answer)
-      .finally(() => {
-        clearTimeout(timer)
-        abort.signal.removeEventListener('abort', stopAbort)
-        pending.delete(msg.requestId)
-      })
-  },
-}
+/**
+ * `session.context-read` (POD-8163): the runner applies the caller's time limit and cancels
+ * the handler with it; a read that ends early answers its own refusal in the result.
+ */
+registerQueryKind(MACHINE_QUERY_KINDS.sessionContextRead, async (request, context) => {
+  const signal = context.signal
+  const cancelled = () =>
+    contextReadFailure(request.read, 'cancelled', 'cancelled', 'Context read cancelled')
+  let result: ContextReadResult
+  try {
+    result = await read(context.agentRuntime, request, signal)
+  } catch {
+    result = signal.aborted
+      ? cancelled()
+      : contextReadFailure(
+          request.read,
+          'unavailable',
+          'read-failed',
+          'Context read did not complete',
+        )
+  }
+  return { sessionId: request.sessionId, result }
+})

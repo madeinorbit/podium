@@ -198,13 +198,12 @@ it('preserves source-order defaults, shell/headless usage, archived history and 
     session('first', { cwd: '/shown/sub', lastActiveAt: recent, archived: true }),
     session('tie', { agentKind: 'grok', cwd: '/shown/sub', lastActiveAt: recent }),
     session('headless', {
-      headless: true,
       cwd: '/shown/wt/child',
       lastActiveAt: '2028-01-01T00:00:00Z',
     }),
     session('shell', { agentKind: 'shell', cwd: '/shown', lastActiveAt: '2030-01-01T00:00:00Z' }),
-    session('invalid', { cwd: '/invalid', lastActiveAt: 'invalid', headless: true }),
-    session('negative', { cwd: '/negative', lastActiveAt: '1960-01-01T00:00:00Z', headless: true }),
+    session('invalid', { cwd: '/invalid', lastActiveAt: 'invalid' }),
+    session('negative', { cwd: '/negative', lastActiveAt: '1960-01-01T00:00:00Z' }),
     session('twin-old', {
       cwd: '/twins',
       lastActiveAt: old,

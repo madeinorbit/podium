@@ -105,7 +105,6 @@ export const changes = pgTable(
     primaryKey({ columns: [table.workspaceId, table.seq] }),
     index('changes_entity').on(table.workspaceId, table.entity, table.entityId, table.seq),
     index('changes_event_time').on(table.workspaceId, table.eventTime, table.seq),
-    // POD-7981: the twin of SQLite's covering names index (`../sqlite/schema.ts`).
     index('changes_names').on(
       table.workspaceId,
       table.seq,
@@ -172,6 +171,10 @@ export const syncFeed = pgTable(
     mintedAt: int8('minted_at').notNull().$type<SqliteRow<'syncFeed'>['mintedAt']>(),
     headSeq: int8('head_seq').notNull().$type<SqliteRow<'syncFeed'>['headSeq']>(),
     floorSeq: int8('floor_seq').notNull().$type<SqliteRow<'syncFeed'>['floorSeq']>(),
+    suspendedLevel: textC('suspended_level').$type<SqliteRow<'syncFeed'>['suspendedLevel']>(),
+    liveHolder: textC('live_holder').$type<SqliteRow<'syncFeed'>['liveHolder']>(),
+    liveAddress: textC('live_address').$type<SqliteRow<'syncFeed'>['liveAddress']>(),
+    liveEpoch: int8('live_epoch').notNull().default(0).$type<SqliteRow<'syncFeed'>['liveEpoch']>(),
   },
   (table) => [primaryKey({ name: 'sync_feed_pk', columns: [table.workspaceId] })],
 )

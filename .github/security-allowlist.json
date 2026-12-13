@@ -1,0 +1,380 @@
+{
+  "version": 1,
+  "entries": [
+    {
+      "id": "GHSA-22jm-h49p-29qw",
+      "reason": "@modelcontextprotocol/sdk@1.29.0: Agent integration peer and scaffolding tooling; no SDK import in the hosted server or served browser entrypoints. Follow-up POD-8633.",
+      "reviewBy": "2027-01-11"
+    },
+    {
+      "id": "GHSA-27p8-2357-5qqv",
+      "reason": "@xmldom/xmldom@0.8.13: Development, build, test, mobile or desktop dependency; outside the coordinator-approved hosted/browser runtime patch lane. Follow-up POD-8633.",
+      "reviewBy": "2027-01-11"
+    },
+    {
+      "id": "GHSA-27r3-jxmh-p828",
+      "reason": "body-parser@2.3.0: Development, build, test, mobile or desktop dependency; outside the coordinator-approved hosted/browser runtime patch lane. Follow-up POD-8633.",
+      "reviewBy": "2027-01-11"
+    },
+    {
+      "id": "GHSA-2883-xcg3-v3hh",
+      "reason": "js-yaml@3.14.2: Development, build, test, mobile or desktop dependency; outside the coordinator-approved hosted/browser runtime patch lane. Follow-up POD-8633.",
+      "reviewBy": "2027-01-11"
+    },
+    {
+      "id": "GHSA-28wg-ghj8-5hjv",
+      "reason": "nanoid@3.3.12: Development, build, test, mobile or desktop dependency; outside the coordinator-approved hosted/browser runtime patch lane. Follow-up POD-8633.",
+      "reviewBy": "2027-01-11"
+    },
+    {
+      "id": "GHSA-2g46-22mc-6gwp",
+      "reason": "node-forge@1.4.0: Development, build, test, mobile or desktop dependency; outside the coordinator-approved hosted/browser runtime patch lane. Follow-up POD-8633.",
+      "reviewBy": "2027-01-11"
+    },
+    {
+      "id": "GHSA-2m5v-pch6-74hx",
+      "reason": "undici@7.28.0: Development, build, test, mobile or desktop dependency; outside the coordinator-approved hosted/browser runtime patch lane. Follow-up POD-8633.",
+      "reviewBy": "2027-01-11"
+    },
+    {
+      "id": "GHSA-2v37-7h3g-55p8",
+      "reason": "nanoid@3.3.12: Development, build, test, mobile or desktop dependency; outside the coordinator-approved hosted/browser runtime patch lane. Follow-up POD-8633.",
+      "reviewBy": "2027-01-11"
+    },
+    {
+      "id": "GHSA-37g9-w4hg-h9qr",
+      "reason": "ws@7.5.11: ws 7 is in the mobile/tooling dependency tree; the hosted server ws 8 line is upgraded separately. Follow-up POD-8633.",
+      "reviewBy": "2027-01-11"
+    },
+    {
+      "id": "GHSA-3f7j-7jwc-fxfj",
+      "reason": "systeminformation@5.31.7: Daemon machine diagnostics dependency; not in the hosted server or served browser runtime. Follow-up POD-8633.",
+      "reviewBy": "2027-01-11"
+    },
+    {
+      "id": "GHSA-3jxr-9vmj-r5cp",
+      "reason": "brace-expansion@2.1.1: Development, build, test, mobile or desktop dependency; outside the coordinator-approved hosted/browser runtime patch lane. Follow-up POD-8633.",
+      "reviewBy": "2027-01-11"
+    },
+    {
+      "id": "GHSA-3px3-54cx-rmw9",
+      "reason": "@xmldom/xmldom@0.9.10: Development, build, test, mobile or desktop dependency; outside the coordinator-approved hosted/browser runtime patch lane. Follow-up POD-8633.",
+      "reviewBy": "2027-01-11"
+    },
+    {
+      "id": "GHSA-46jr-4wx8-v453",
+      "reason": "@modelcontextprotocol/sdk@1.29.0: Agent integration peer and scaffolding tooling; no SDK import in the hosted server or served browser entrypoints. Follow-up POD-8633.",
+      "reviewBy": "2027-01-11"
+    },
+    {
+      "id": "GHSA-4c8g-83qw-93j6",
+      "reason": "fast-uri@3.1.2: Development, build, test, mobile or desktop dependency; outside the coordinator-approved hosted/browser runtime patch lane. Follow-up POD-8633.",
+      "reviewBy": "2027-01-11"
+    },
+    {
+      "id": "GHSA-4cwx-7wf7-3272",
+      "reason": "undici@7.28.0: Development, build, test, mobile or desktop dependency; outside the coordinator-approved hosted/browser runtime patch lane. Follow-up POD-8633.",
+      "reviewBy": "2027-01-11"
+    },
+    {
+      "id": "GHSA-4w3w-2rp5-g8jm",
+      "reason": "@xmldom/xmldom@0.8.13: Development, build, test, mobile or desktop dependency; outside the coordinator-approved hosted/browser runtime patch lane. Follow-up POD-8633.",
+      "reviewBy": "2027-01-11"
+    },
+    {
+      "id": "GHSA-4w7w-5xrc-9h26",
+      "reason": "undici@7.28.0: Development, build, test, mobile or desktop dependency; outside the coordinator-approved hosted/browser runtime patch lane. Follow-up POD-8633.",
+      "reviewBy": "2027-01-11"
+    },
+    {
+      "id": "GHSA-52cp-r559-cp3m",
+      "reason": "js-yaml@3.14.2: Development, build, test, mobile or desktop dependency; outside the coordinator-approved hosted/browser runtime patch lane. Follow-up POD-8633.",
+      "reviewBy": "2027-01-11"
+    },
+    {
+      "id": "GHSA-587h-7wmj-h5pm",
+      "reason": "vite@8.0.16: Development, build, test, mobile or desktop dependency; outside the coordinator-approved hosted/browser runtime patch lane. Follow-up POD-8633.",
+      "reviewBy": "2027-01-11"
+    },
+    {
+      "id": "GHSA-5p2g-fcmc-qvqq",
+      "reason": "image-size@1.2.1: Development, build, test, mobile or desktop dependency; outside the coordinator-approved hosted/browser runtime patch lane. Follow-up POD-8633.",
+      "reviewBy": "2027-01-11"
+    },
+    {
+      "id": "GHSA-5p4m-2wfm-xmqj",
+      "reason": "js-yaml@3.14.2: Development, build, test, mobile or desktop dependency; outside the coordinator-approved hosted/browser runtime patch lane. Follow-up POD-8633.",
+      "reviewBy": "2027-01-11"
+    },
+    {
+      "id": "GHSA-5x38-2vff-x55p",
+      "reason": "node-forge@1.4.0: Development, build, test, mobile or desktop dependency; outside the coordinator-approved hosted/browser runtime patch lane. Follow-up POD-8633.",
+      "reviewBy": "2027-01-11"
+    },
+    {
+      "id": "GHSA-68fv-2mgg-jv7q",
+      "reason": "source-map-js@1.2.1: Development, build, test, mobile or desktop dependency; outside the coordinator-approved hosted/browser runtime patch lane. Follow-up POD-8633.",
+      "reviewBy": "2027-01-11"
+    },
+    {
+      "id": "GHSA-6j4f-fj2g-mc7p",
+      "reason": "brace-expansion@2.1.1: Development, build, test, mobile or desktop dependency; outside the coordinator-approved hosted/browser runtime patch lane. Follow-up POD-8633.",
+      "reviewBy": "2027-01-11"
+    },
+    {
+      "id": "GHSA-6mj3-qw4j-hgrw",
+      "reason": "@xmldom/xmldom@0.9.10: Development, build, test, mobile or desktop dependency; outside the coordinator-approved hosted/browser runtime patch lane. Follow-up POD-8633.",
+      "reviewBy": "2027-01-11"
+    },
+    {
+      "id": "GHSA-6qrw-m8cv-hcxf",
+      "reason": "node-forge@1.4.0: Development, build, test, mobile or desktop dependency; outside the coordinator-approved hosted/browser runtime patch lane. Follow-up POD-8633.",
+      "reviewBy": "2027-01-11"
+    },
+    {
+      "id": "GHSA-6qxp-vccf-f47h",
+      "reason": "@modelcontextprotocol/sdk@1.29.0: Agent integration peer and scaffolding tooling; no SDK import in the hosted server or served browser entrypoints. Follow-up POD-8633.",
+      "reviewBy": "2027-01-11"
+    },
+    {
+      "id": "GHSA-73wf-gq98-2v4g",
+      "reason": "browserslist@4.28.2: Development, build, test, mobile or desktop dependency; outside the coordinator-approved hosted/browser runtime patch lane. Follow-up POD-8633.",
+      "reviewBy": "2027-01-11"
+    },
+    {
+      "id": "GHSA-7p8r-x3mc-p8w7",
+      "reason": "fast-uri@3.1.2: Development, build, test, mobile or desktop dependency; outside the coordinator-approved hosted/browser runtime patch lane. Follow-up POD-8633.",
+      "reviewBy": "2027-01-11"
+    },
+    {
+      "id": "GHSA-7wch-p9px-956x",
+      "reason": "node-forge@1.4.0: Development, build, test, mobile or desktop dependency; outside the coordinator-approved hosted/browser runtime patch lane. Follow-up POD-8633.",
+      "reviewBy": "2027-01-11"
+    },
+    {
+      "id": "GHSA-8344-3jmq-59r6",
+      "reason": "@xmldom/xmldom@0.8.13: Development, build, test, mobile or desktop dependency; outside the coordinator-approved hosted/browser runtime patch lane. Follow-up POD-8633.",
+      "reviewBy": "2027-01-11"
+    },
+    {
+      "id": "GHSA-834v-8h66-3h79",
+      "reason": "happy-dom@20.10.2: Development, build, test, mobile or desktop dependency; outside the coordinator-approved hosted/browser runtime patch lane. Follow-up POD-8633.",
+      "reviewBy": "2027-01-11"
+    },
+    {
+      "id": "GHSA-8hrf-8g6f-7xwp",
+      "reason": "node-forge@1.4.0: Development, build, test, mobile or desktop dependency; outside the coordinator-approved hosted/browser runtime patch lane. Follow-up POD-8633.",
+      "reviewBy": "2027-01-11"
+    },
+    {
+      "id": "GHSA-93r5-fhx6-vmg9",
+      "reason": "@xmldom/xmldom@0.8.13: Development, build, test, mobile or desktop dependency; outside the coordinator-approved hosted/browser runtime patch lane. Follow-up POD-8633.",
+      "reviewBy": "2027-01-11"
+    },
+    {
+      "id": "GHSA-965w-775f-mr7g",
+      "reason": "@xmldom/xmldom@0.8.13: Development, build, test, mobile or desktop dependency; outside the coordinator-approved hosted/browser runtime patch lane. Follow-up POD-8633.",
+      "reviewBy": "2027-01-11"
+    },
+    {
+      "id": "GHSA-c7q8-3ch8-vqpv",
+      "reason": "@xmldom/xmldom@0.8.13: Development, build, test, mobile or desktop dependency; outside the coordinator-approved hosted/browser runtime patch lane. Follow-up POD-8633.",
+      "reviewBy": "2027-01-11"
+    },
+    {
+      "id": "GHSA-c83g-rgw3-j3cx",
+      "reason": "browserslist@4.28.2: Development, build, test, mobile or desktop dependency; outside the coordinator-approved hosted/browser runtime patch lane. Follow-up POD-8633.",
+      "reviewBy": "2027-01-11"
+    },
+    {
+      "id": "GHSA-c8p4-j97h-3vg8",
+      "reason": "happy-dom@20.10.2: Development, build, test, mobile or desktop dependency; outside the coordinator-approved hosted/browser runtime patch lane. Follow-up POD-8633.",
+      "reviewBy": "2027-01-11"
+    },
+    {
+      "id": "GHSA-c8x8-7fp4-3x9w",
+      "reason": "prosemirror-view@1.42.0: Unused editor dependency in the manifest; no BlockNote, Tiptap or ProseMirror import exists in shipped app/package sources. Defer the aligned editor-family update to POD-8633.",
+      "reviewBy": "2027-01-11"
+    },
+    {
+      "id": "GHSA-f65p-4m7j-42xc",
+      "reason": "fast-uri@3.1.2: Development, build, test, mobile or desktop dependency; outside the coordinator-approved hosted/browser runtime patch lane. Follow-up POD-8633.",
+      "reviewBy": "2027-01-11"
+    },
+    {
+      "id": "GHSA-f88m-g3jw-g9cj",
+      "reason": "sharp@0.33.5: Development, build, test, mobile or desktop dependency; outside the coordinator-approved hosted/browser runtime patch lane. Follow-up POD-8633.",
+      "reviewBy": "2027-01-11"
+    },
+    {
+      "id": "GHSA-f897-62hf-6gxq",
+      "reason": "@modelcontextprotocol/sdk@1.29.0: Agent integration peer and scaffolding tooling; no SDK import in the hosted server or served browser entrypoints. Follow-up POD-8633.",
+      "reviewBy": "2027-01-11"
+    },
+    {
+      "id": "GHSA-fph4-wmhf-6fwf",
+      "reason": "fast-uri@3.1.2: Development, build, test, mobile or desktop dependency; outside the coordinator-approved hosted/browser runtime patch lane. Follow-up POD-8633.",
+      "reviewBy": "2027-01-11"
+    },
+    {
+      "id": "GHSA-g53g-w8rj-fmg7",
+      "reason": "@xmldom/xmldom@0.9.10: Development, build, test, mobile or desktop dependency; outside the coordinator-approved hosted/browser runtime patch lane. Follow-up POD-8633.",
+      "reviewBy": "2027-01-11"
+    },
+    {
+      "id": "GHSA-ghv9-86vm-4v8m",
+      "reason": "cross-spawn@7.0.6: Development, build, test, mobile or desktop dependency; outside the coordinator-approved hosted/browser runtime patch lane. Follow-up POD-8633.",
+      "reviewBy": "2027-01-11"
+    },
+    {
+      "id": "GHSA-hqq3-7jhf-c5jx",
+      "reason": "node-forge@1.4.0: Development, build, test, mobile or desktop dependency; outside the coordinator-approved hosted/browser runtime patch lane. Follow-up POD-8633.",
+      "reviewBy": "2027-01-11"
+    },
+    {
+      "id": "GHSA-j95f-988m-3j2f",
+      "reason": "@tiptap/core@3.27.3: Unused editor dependency in the manifest; no BlockNote, Tiptap or ProseMirror import exists in shipped app/package sources. Defer the aligned editor-family update to POD-8633.",
+      "reviewBy": "2027-01-11"
+    },
+    {
+      "id": "GHSA-jc66-7q78-782g",
+      "reason": "node-forge@1.4.0: Development, build, test, mobile or desktop dependency; outside the coordinator-approved hosted/browser runtime patch lane. Follow-up POD-8633.",
+      "reviewBy": "2027-01-11"
+    },
+    {
+      "id": "GHSA-jqcg-44mw-7w3h",
+      "reason": "proxy-addr@2.0.7: Development, build, test, mobile or desktop dependency; outside the coordinator-approved hosted/browser runtime patch lane. Follow-up POD-8633.",
+      "reviewBy": "2027-01-11"
+    },
+    {
+      "id": "GHSA-jqff-g426-hqxp",
+      "reason": "fast-uri@3.1.2: Development, build, test, mobile or desktop dependency; outside the coordinator-approved hosted/browser runtime patch lane. Follow-up POD-8633.",
+      "reviewBy": "2027-01-11"
+    },
+    {
+      "id": "GHSA-m6qr-m48x-3xhh",
+      "reason": "cross-spawn@7.0.6: Development, build, test, mobile or desktop dependency; outside the coordinator-approved hosted/browser runtime patch lane. Follow-up POD-8633.",
+      "reviewBy": "2027-01-11"
+    },
+    {
+      "id": "GHSA-mh99-v99m-4gvg",
+      "reason": "brace-expansion@2.1.1: Development, build, test, mobile or desktop dependency; outside the coordinator-approved hosted/browser runtime patch lane. Follow-up POD-8633.",
+      "reviewBy": "2027-01-11"
+    },
+    {
+      "id": "GHSA-mrhx-c7xc-m3w5",
+      "reason": "zod@3.25.76: Zod 3 is a shipped schema dependency; the advisory requires Zod 4, a major API migration outside compatible security bumps. Follow-up POD-8633.",
+      "reviewBy": "2027-01-11"
+    },
+    {
+      "id": "GHSA-mwp4-54f8-5fhr",
+      "reason": "ip-address@10.2.0: Development, build, test, mobile or desktop dependency; outside the coordinator-approved hosted/browser runtime patch lane. Follow-up POD-8633.",
+      "reviewBy": "2027-01-11"
+    },
+    {
+      "id": "GHSA-pqg4-j6r4-53mv",
+      "reason": "shell-quote@1.9.0: Development, build, test, mobile or desktop dependency; outside the coordinator-approved hosted/browser runtime patch lane. Follow-up POD-8633.",
+      "reviewBy": "2027-01-11"
+    },
+    {
+      "id": "GHSA-qhr7-859c-m2p7",
+      "reason": "brace-expansion@2.1.1: Development, build, test, mobile or desktop dependency; outside the coordinator-approved hosted/browser runtime patch lane. Follow-up POD-8633.",
+      "reviewBy": "2027-01-11"
+    },
+    {
+      "id": "GHSA-qr28-fpjm-wq7f",
+      "reason": "decode-uri-component@0.2.2: Development, build, test, mobile or desktop dependency; outside the coordinator-approved hosted/browser runtime patch lane. Follow-up POD-8633.",
+      "reviewBy": "2027-01-11"
+    },
+    {
+      "id": "GHSA-qrxm-fqhp-jwvm",
+      "reason": "undici@7.28.0: Development, build, test, mobile or desktop dependency; outside the coordinator-approved hosted/browser runtime patch lane. Follow-up POD-8633.",
+      "reviewBy": "2027-01-11"
+    },
+    {
+      "id": "GHSA-qw65-cvwx-89v3",
+      "reason": "fast-uri@3.1.2: Development, build, test, mobile or desktop dependency; outside the coordinator-approved hosted/browser runtime patch lane. Follow-up POD-8633.",
+      "reviewBy": "2027-01-11"
+    },
+    {
+      "id": "GHSA-r28c-9q8g-f849",
+      "reason": "postcss@8.5.15: Development, build, test, mobile or desktop dependency; outside the coordinator-approved hosted/browser runtime patch lane. Follow-up POD-8633.",
+      "reviewBy": "2027-01-11"
+    },
+    {
+      "id": "GHSA-rfgv-xxqx-mfg5",
+      "reason": "undici@7.28.0: Development, build, test, mobile or desktop dependency; outside the coordinator-approved hosted/browser runtime patch lane. Follow-up POD-8633.",
+      "reviewBy": "2027-01-11"
+    },
+    {
+      "id": "GHSA-rgj7-g3m4-5g8c",
+      "reason": "sharp@0.33.5: Development, build, test, mobile or desktop dependency; outside the coordinator-approved hosted/browser runtime patch lane. Follow-up POD-8633.",
+      "reviewBy": "2027-01-11"
+    },
+    {
+      "id": "GHSA-rgw5-rvv9-x895",
+      "reason": "brace-expansion@2.1.1: Development, build, test, mobile or desktop dependency; outside the coordinator-approved hosted/browser runtime patch lane. Follow-up POD-8633.",
+      "reviewBy": "2027-01-11"
+    },
+    {
+      "id": "GHSA-rhr8-3pm8-cq29",
+      "reason": "node-forge@1.4.0: Development, build, test, mobile or desktop dependency; outside the coordinator-approved hosted/browser runtime patch lane. Follow-up POD-8633.",
+      "reviewBy": "2027-01-11"
+    },
+    {
+      "id": "GHSA-v2hh-gcrm-f6hx",
+      "reason": "fast-uri@3.1.2: Development, build, test, mobile or desktop dependency; outside the coordinator-approved hosted/browser runtime patch lane. Follow-up POD-8633.",
+      "reviewBy": "2027-01-11"
+    },
+    {
+      "id": "GHSA-vc2v-76pw-4v95",
+      "reason": "compression@1.8.1: Development, build, test, mobile or desktop dependency; outside the coordinator-approved hosted/browser runtime patch lane. Follow-up POD-8633.",
+      "reviewBy": "2027-01-11"
+    },
+    {
+      "id": "GHSA-vr34-hp96-76pp",
+      "reason": "@xmldom/xmldom@0.9.10: Development, build, test, mobile or desktop dependency; outside the coordinator-approved hosted/browser runtime patch lane. Follow-up POD-8633.",
+      "reviewBy": "2027-01-11"
+    },
+    {
+      "id": "GHSA-w293-vg96-wgc3",
+      "reason": "undici@7.28.0: Development, build, test, mobile or desktop dependency; outside the coordinator-approved hosted/browser runtime patch lane. Follow-up POD-8633.",
+      "reviewBy": "2027-01-11"
+    },
+    {
+      "id": "GHSA-w2rr-34g9-rvrj",
+      "reason": "@xmldom/xmldom@0.8.13: Development, build, test, mobile or desktop dependency; outside the coordinator-approved hosted/browser runtime patch lane. Follow-up POD-8633.",
+      "reviewBy": "2027-01-11"
+    },
+    {
+      "id": "GHSA-w3gc-668g-rf8f",
+      "reason": "cross-spawn@7.0.6: Development, build, test, mobile or desktop dependency; outside the coordinator-approved hosted/browser runtime patch lane. Follow-up POD-8633.",
+      "reviewBy": "2027-01-11"
+    },
+    {
+      "id": "GHSA-w3rx-r6r6-pgpr",
+      "reason": "image-size@1.2.1: Development, build, test, mobile or desktop dependency; outside the coordinator-approved hosted/browser runtime patch lane. Follow-up POD-8633.",
+      "reviewBy": "2027-01-11"
+    },
+    {
+      "id": "GHSA-w5hq-g745-h8pq",
+      "reason": "uuid@7.0.3: The installed uuid major is used by tooling; remediation requires a separately reviewed major migration. Follow-up POD-8633.",
+      "reviewBy": "2027-01-11"
+    },
+    {
+      "id": "GHSA-wq5f-xc86-pv6w",
+      "reason": "sharp@0.33.5: Development, build, test, mobile or desktop dependency; outside the coordinator-approved hosted/browser runtime patch lane. Follow-up POD-8633.",
+      "reviewBy": "2027-01-11"
+    },
+    {
+      "id": "GHSA-x4fp-j954-r2f4",
+      "reason": "@xmldom/xmldom@0.8.13: Development, build, test, mobile or desktop dependency; outside the coordinator-approved hosted/browser runtime patch lane. Follow-up POD-8633.",
+      "reviewBy": "2027-01-11"
+    },
+    {
+      "id": "GHSA-xjj6-f33q-929c",
+      "reason": "undici@7.28.0: Development, build, test, mobile or desktop dependency; outside the coordinator-approved hosted/browser runtime patch lane. Follow-up POD-8633.",
+      "reviewBy": "2027-01-11"
+    }
+  ]
+}

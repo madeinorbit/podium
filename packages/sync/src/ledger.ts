@@ -167,14 +167,14 @@ export class AuthorityArbitrationRejected extends Error {
  * ONE SPELLING OF `Ledger.commit`'s OP, so a narrow port cannot omit an arm
  * [POD-3366].
  *
- * Seven interfaces in `apps/server` declare a narrow ledger port for their own
+ * Interfaces in `apps/server` declare a narrow ledger port for their own
  * feature — `IssueLedger`, `SessionLedger`, `MemoryLedger`, `KillLedger`,
- * `ShippingLedgerPort` and the two arbitration wrappers. Each of them restated
+ * and the two arbitration wrappers. Each of them restated
  * `{ write, changes }` by hand, so adding the `apply` arm to the facade left
  * every one of those ports unable to express it, and a call site that tried
- * failed to typecheck with "'apply' does not exist in type". Seven hand-copies
+ * failed to typecheck with "'apply' does not exist in type". Hand-copies
  * of one shape is the same failure this issue exists to remove, one layer up:
- * the next arm would have to be remembered in seven places.
+ * the next arm would have to be remembered in every port.
  *
  * Composed rather than restated from here on. A port that wants to REFUSE an
  * arm now has to say so — `Omit<LedgerCommitOp<T>, 'apply'>` — which is a

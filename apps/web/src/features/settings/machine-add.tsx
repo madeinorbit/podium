@@ -1,6 +1,8 @@
+import { useServerCapabilities } from '@podium/client-core/react/server-capabilities'
 import { observer } from '@podium/client-graph/react'
 import { Check, Copy } from 'lucide-react'
 import { useId, useState } from 'react'
+import { PlanUpgradeLink } from '@/components/PlanUpgradeLink'
 import { Button } from '@/components/ui/button'
 import { Switch } from '@/components/ui/switch'
 import { useMachinePairing } from '@/features/machines/machine-pairing'
@@ -10,7 +12,12 @@ import { useSettingsMachines } from './readers'
 import { useSettingsFrame } from './settings-frame'
 import { useSettingsClient } from './stable-access'
 
-export const AddMachineFlow = observer(function AddMachineFlow() {
+export const AddMachineFlow = observer(function AddMachineFlow({
+  thisComputer = false,
+}: {
+  thisComputer?: boolean
+}) {
+  const { setupRoutes, hosted } = useServerCapabilities()
   const machines = useSettingsMachines()
   const { trpc, setSettingsTab } = useSettingsClient()
   const { closeTakeover, openTakeover } = useSettingsFrame()
@@ -76,9 +83,15 @@ export const AddMachineFlow = observer(function AddMachineFlow() {
           <li className="flex min-w-0 gap-4">
             <StepNumber number={2} complete={pairing.newMachine !== null} />
             <div className="min-w-0 flex-1">
-              <h4 className="settings-h2">Run this on the other machine</h4>
+              <h4 className="settings-h2">
+                {thisComputer
+                  ? 'Run this on this computer'
+                  : hosted
+                    ? 'Run this on the computer you want to add'
+                    : 'Run this on the other machine'}
+              </h4>
               <p className="settings-prose mt-1">
-                Paste it into a terminal there. The code works once and expires in 10 minutes.
+                Paste it into a terminal. The code works once and expires in 10 minutes.
               </p>
               {pairing.loading && (
                 <p className="settings-prose mt-4 flex items-center gap-2" role="status">
@@ -88,7 +101,7 @@ export const AddMachineFlow = observer(function AddMachineFlow() {
               )}
               {pairing.error && (
                 <p className="settings-prose mt-3 text-destructive" role="alert">
-                  {pairing.error}
+                  {pairing.error} <PlanUpgradeLink url={pairing.upgradeUrl} />
                 </p>
               )}
               {!pairing.loading && !pairing.newMachine && pairing.joinCommand && (
@@ -136,11 +149,22 @@ export const AddMachineFlow = observer(function AddMachineFlow() {
               )}
               {!pairing.loading && pairing.pairingCode && !pairing.joinCommand && (
                 <p className="settings-prose mt-3" role="status">
-                  No public address is set. Set a reachable address in Access before adding another
-                  machine.{' '}
-                  <Button type="button" variant="link" size="sm" onClick={access}>
-                    Open Access
-                  </Button>
+                  {!setupRoutes ? (
+                    <>
+                      Could not create a join command.{' '}
+                      <Button type="button" variant="link" size="sm" onClick={mint}>
+                        New code
+                      </Button>
+                    </>
+                  ) : (
+                    <>
+                      No public address is set. Set a reachable address in Access before adding
+                      another machine.{' '}
+                      <Button type="button" variant="link" size="sm" onClick={access}>
+                        Open Access
+                      </Button>
+                    </>
+                  )}
                 </p>
               )}
               {!pairing.loading && pairing.error && (
@@ -189,7 +213,7 @@ export const AddMachineFlow = observer(function AddMachineFlow() {
                   </p>
                 )
               )}
-              {pairing.publicUrl && (
+              {setupRoutes && pairing.publicUrl && (
                 <div className="settings-prose mt-3 flex min-w-0 flex-wrap items-center gap-2">
                   <span className="min-w-0 break-all">
                     Connects to <code>{pairing.publicUrl}</code>

@@ -22,11 +22,9 @@
  *    them that existed there hold is exact `toISOString()` form (counts in
  *    `schema-overrides.ts`); `workspace_secrets.updated_at` came later (POD-7013) and is
  *    filled from `server_secrets.updated_at`, which was counted.
- *  - `json`: the six `mode: 'json'` columns, the `…_json` columns, and the columns
+ *  - `json`: the `mode: 'json'` columns, the `…_json` columns, and the columns
  *    whose every stored value on that database is a JSON object or array and whose
- *    writer is `JSON.stringify` (issues.blocked_by, offers.actions, …), including the
- *    shipping documents, which have no rows there yet but are written and read only as
- *    JSON. A column holding JSON in some rows and plain text in others (meta.value,
+ *    writer is `JSON.stringify` (issues.blocked_by, offers.actions, …). A column holding JSON in some rows and plain text in others (meta.value,
  *    user_layout.value, applied_mutations.result, and so
  *    workspace_meta.value, which is filled from meta.value) is `text`: `json` would refuse
  *    the plain values.
@@ -47,24 +45,30 @@ export type TextColumnClass = 'timestamp' | 'json' | 'text'
 export type TableTextClasses = { readonly [K in TextColumnClass]?: string }
 
 export const TEXT_COLUMN_CLASSES: Readonly<Record<string, TableTextClasses>> = {
+  machine_quota_readings: {
+    text: 'workspace_id machine_id',
+    json: 'body',
+    timestamp: 'reported_at',
+  },
   member_window_presence: {
     text: 'workspace_id member_id',
     json: 'leases_json',
   },
-  telegram_poll_state: { text: 'workspace_id bot_id' },
-  telegram_inbox: {
-    text: 'workspace_id bot_id chat_id',
-    timestamp: 'received_at handled_at',
-    json: 'update_json',
+  chatgpt_sign_in_attempts: {
+    text: 'workspace_id id owner_user_id label state_hash redirect_uri sealed_key_id phase listener_end',
+    json: 'returning_json outcome_json',
   },
-  telegram_setups: {
-    text: 'workspace_id setup_id bot_id user_id code',
-    timestamp: 'created_at expires_at',
+  machine_moves: {
+    text: 'workspace_id id session_id source_machine_id target_machine_id step outcome reason requested_by accountable_member effect_id source_repo_path target_repo_path target_cwd source_abort target_abort',
   },
-  telegram_replies: {
-    text: 'workspace_id bot_id method state',
-    timestamp: 'dispatched_at',
-    json: 'body_json',
+  blob_deletions: { text: 'workspace_id key' },
+  credential_sign_in_attempts: {
+    text: 'workspace_id id credential_id user_id machine_id credential_type harness label home_id session_id state reason',
+    json: 'outcome_json',
+  },
+  machine_pairing_codes: {
+    text: 'workspace_id code_hash',
+    json: 'grant_json',
   },
   account_machine_sends: {
     timestamp: 'sent_at',
@@ -142,7 +146,7 @@ export const TEXT_COLUMN_CLASSES: Readonly<Record<string, TableTextClasses>> = {
   },
   credential_placements: {
     timestamp: 'created_at removed_at',
-    text: 'credential_id machine_id kind home_id state workspace_id',
+    text: 'credential_id machine_id kind home_id state removal_reason workspace_id',
   },
   credential_secrets: {
     timestamp: 'created_at',
@@ -153,19 +157,18 @@ export const TEXT_COLUMN_CLASSES: Readonly<Record<string, TableTextClasses>> = {
     json: 'identity',
     text: 'id owner_user_id label type identity_fingerprint status status_reason legacy_id legacy_key workspace_id',
   },
-  delivery_receipts: {
-    timestamp: 'completed_at',
-    text: 'id order_id approved_base_sha approved_head_sha result_commit_sha tested_integration_sha landed_ref_sha destination_sha validation_profile_id validation_result destination workspace_id',
-  },
   effects: {
     json: 'input_json result_json',
-    text: 'id kind target_kind target_id status error_code error_message stage decision deciders created_by actor workspace_id',
+    text: 'id kind target_kind target_id status error_code error_message stage decision deciders decided_by created_by actor machine_id workspace_id',
   },
   machine_command_heads: {
     text: 'machine_id database_id workspace_id',
   },
   machine_nudges: {
     text: 'machine_id topic workspace_id',
+  },
+  machine_links: {
+    text: 'machine_id holder address workspace_id',
   },
   git_watch_lists: {
     text: 'machine_id refs workspace_id',
@@ -189,6 +192,10 @@ export const TEXT_COLUMN_CLASSES: Readonly<Record<string, TableTextClasses>> = {
     json: 'payload_json',
     text: 'workspace_id kind job_key lane holder last_error',
   },
+  machine_command_files: {
+    json: 'part_digests',
+    text: 'command_id name sha256 storage_key workspace_id',
+  },
   machine_commands: {
     json: 'body_json run_if_json result_json',
     text: 'id machine_id kind partition_key on_behalf_of state reason workspace_id',
@@ -199,6 +206,10 @@ export const TEXT_COLUMN_CLASSES: Readonly<Record<string, TableTextClasses>> = {
   grants: {
     timestamp: 'created_at',
     text: 'resource_kind resource_id grantee verb owner visibility actor_kind actor_id on_behalf_of workspace_id',
+  },
+  install_vault_key: {
+    timestamp: 'created_at',
+    text: 'key_id wrapped_data_key',
   },
   issue_comments: {
     timestamp: 'created_at edited_at',
@@ -252,7 +263,7 @@ export const TEXT_COLUMN_CLASSES: Readonly<Record<string, TableTextClasses>> = {
   },
   issues: {
     timestamp:
-      'due_at closed_at landed_at human_question_asked_at created_at updated_at deleted_at',
+      'due_at closed_at landed_at human_question_asked_at created_at updated_at deleted_at worktree_pending_since',
     json: 'blocked_by human_question_options human_question_attribution',
     text: 'id owner_user_id visibility created_by_actor created_by_on_behalf_of repo_path repo_id title description brief stage worktree_path branch parent_branch default_agent default_model default_effort machine_id agent_profile_id linear_id linear_identifier linear_url suggested_stage suggested_reason dependency_note pr_url type assignee parent_id acceptance defer_until closed_reason closed_by_user_id landed_sha superseded_by duplicate_of sort_key human_question human_question_asked_by actor on_behalf_of origin audience coordinator_session_id started_by_session workspace_id',
   },
@@ -270,7 +281,7 @@ export const TEXT_COLUMN_CLASSES: Readonly<Record<string, TableTextClasses>> = {
   },
   machines: {
     timestamp: 'revoked_at created_at last_seen_at build_reported_at',
-    json: 'inventory_json harness_versions_json delivery_caps_json service_assignment_json assignment_evidence_json availability_json service_report_json components_json',
+    json: 'log_level_json inventory_json harness_versions_json harness_descriptors conversation_scan_diagnostics delivery_caps_json service_assignment_json assignment_evidence_json availability_json service_report_json components_json',
     text: 'superseded_by id name hostname token_hash credential_kind public_key update_channel update_channel_override app_version wire_schema_digest install_kind presence_source workspace_id',
   },
   maintenance_commands: {
@@ -307,12 +318,11 @@ export const TEXT_COLUMN_CLASSES: Readonly<Record<string, TableTextClasses>> = {
     timestamp: 'observed_at',
     text: 'machine_id scope scope_id key outcome reason workspace_id',
   },
-  messaging_session_attachments: {
-    timestamp: 'attached_at',
-    text: 'chat_id thread_ref user_id session_id relayed_item_id workspace_id',
-  },
   meta: {
     text: 'key value',
+  },
+  native_login_attempts: {
+    text: 'workspace_id user_id harness machine_id session_id state error',
   },
   native_login_opt_ins: {
     timestamp: 'updated_at',
@@ -330,7 +340,7 @@ export const TEXT_COLUMN_CLASSES: Readonly<Record<string, TableTextClasses>> = {
     text: 'fact_key target source issue_id workspace_id',
   },
   offers: {
-    timestamp: 'created_at',
+    timestamp: 'created_at input_seen_at',
     json: 'actions artifacts',
     text: 'session_id message workspace_id',
   },
@@ -344,7 +354,7 @@ export const TEXT_COLUMN_CLASSES: Readonly<Record<string, TableTextClasses>> = {
     text: 'id session_id kind source answerable fingerprint status policy_verdict answered_by delivered_via workspace_id',
   },
   pending_uploads: {
-    text: 'id owner_user_id filename entry media_type claimed_issue_id claimed_artifact_id workspace_id',
+    text: 'id owner_user_id filename entry media_type claimed_issue_id claimed_artifact_id move workspace_id',
   },
   pins: {
     timestamp: 'pinned_at',
@@ -356,7 +366,7 @@ export const TEXT_COLUMN_CLASSES: Readonly<Record<string, TableTextClasses>> = {
   },
   queued_messages: {
     json: 'attachments_json',
-    text: 'id session_id text input_origin delivery_owner principal_kind principal_ref delegation_ref actor_kind actor_id on_behalf_of source_message_id delivery workspace_id delivery_journal',
+    text: 'id session_id text input_origin delivery_owner principal_kind principal_ref delegation_ref actor_kind actor_id on_behalf_of source_message_id delivery workspace_id delivery_journal delivery_waiting_reason retract_state',
   },
   quota_windows: {
     json: 'trail_json',
@@ -376,10 +386,6 @@ export const TEXT_COLUMN_CLASSES: Readonly<Record<string, TableTextClasses>> = {
     timestamp: 'added_at',
     text: 'machine_id path origin_url repo_name repo_id workspace_id',
   },
-  root_integration_receipts: {
-    json: 'descendants',
-    text: 'root_issue_id approved_head_sha workspace_id',
-  },
   runtime_event_checkpoints: {
     timestamp: 'updated_at',
     json: 'cursor_json turn_state_json',
@@ -393,8 +399,17 @@ export const TEXT_COLUMN_CLASSES: Readonly<Record<string, TableTextClasses>> = {
     timestamp: 'updated_at',
     text: 'key value',
   },
+  session_activity: {
+    timestamp:
+      'last_input_at last_human_input_at last_output_at activity_at submitted_at person_submitted_at observed_at',
+    text: 'session_id machine_id workspace_id',
+  },
+  session_context_use: {
+    timestamp: 'measured_at observed_at',
+    text: 'session_id machine_id workspace_id',
+  },
   session_drafts: {
-    timestamp: 'updated_at',
+    timestamp: 'updated_at listed_at',
     json: 'history',
     text: 'session_id text origin workspace_id',
   },
@@ -415,75 +430,14 @@ export const TEXT_COLUMN_CLASSES: Readonly<Record<string, TableTextClasses>> = {
     text: 'user_id session_id workspace_id',
   },
   sessions: {
-    timestamp:
-      'created_at last_active_at last_output_at last_input_at last_human_input_at last_resumed_at stopped_at oom_killed_at deleted_at',
-    json: 'agent_state_json delegation launch_posture_json effective_auth credential_mismatch stopping_json',
-    text: 'id owner_user_id agent_kind model effort requested_model requested_effort account_id credential_id login_harness cwd title origin_kind conversation_id resume_kind resume_value selected_driver_id requested_driver_id bound_driver_id bound_driver_capabilities agent_color observed_model observed_effort observed_mode handoff_target_machine_id conversation_binding status spawn_failure durable_label name work_state machine_id spawned_by issue_id stop_reason deleted_by_issue_id deletion_source workflow_run_id workflow_step_id agent_profile_id name_source ref_issue_id ref_letter created_by_actor_kind created_by_actor_id created_by_on_behalf_of desired lifecycle_failure desired_by_user desired_by_agent workspace_id',
+    timestamp: 'created_at last_active_at last_resumed_at stopped_at oom_killed_at deleted_at',
+    json: 'agent_state_json delegation launch_posture_json effective_auth credential_mismatch stopping_json start_run_json',
+    text: 'id owner_user_id agent_kind model effort requested_model requested_effort account_id credential_id login_harness cwd title origin_kind conversation_id resume_kind resume_value selected_driver_id requested_driver_id bound_driver_id bound_driver_capabilities agent_color observed_model observed_effort observed_mode handoff_target_machine_id conversation_binding status spawn_failure durable_label name work_state machine_id spawned_by issue_id stop_reason deleted_by_issue_id deletion_source workflow_run_id workflow_step_id agent_profile_id name_source ref_issue_id ref_letter created_by_actor_kind created_by_actor_id created_by_on_behalf_of desired lifecycle_failure desired_by_user desired_by_agent start_waits_on pending_conversation_move_json adopt_move_id workspace_id',
   },
   settings_audit_events: {
     timestamp: 'created_at',
     json: 'detail_json redacted_paths',
     text: 'command outcome actor_kind actor_id on_behalf_of workspace_id',
-  },
-  ship_attempts: {
-    timestamp: 'started_at finished_at',
-    text: 'id order_id expected_source_base_sha approved_head_sha expected_target_sha machine_id outcome submitted_head_sha tested_integration_sha landed_ref_sha destination_sha validation_profile_id validation_result workspace_id',
-  },
-  ship_effect_envelopes: {
-    timestamp: 'recorded_at',
-    json: 'request_json result_json',
-    text: 'effect_key train_id attempt_id request_digest workspace_id',
-  },
-  ship_evidence: {
-    timestamp: 'materialized_at',
-    text: 'ref custody_digest content_digest source_ref content workspace_id',
-  },
-  ship_holds: {
-    timestamp: 'raised_at resolved_at',
-    json: 'actions',
-    text: 'id order_id reason_code headline detail evidence_refs resolution workspace_id',
-  },
-  ship_lane_revisions: {
-    timestamp: 'updated_at',
-    text: 'lane_key workspace_id',
-  },
-  ship_order_stack_edges: {
-    timestamp: 'recorded_at',
-    text: 'upper_order_id lower_order_id upper_approved_head_sha lower_approved_head_sha workspace_id',
-  },
-  ship_orders: {
-    timestamp: 'requested_at state_changed_at',
-    json: 'descendant_manifest delivery_depends_on current_integration_receipt validation_profile',
-    text: 'id issue_id repo_id repo_path machine_id target_branch destination approved_base_sha approved_head_sha evidence_manifest_ref provider_ref requested_by_actor_kind requested_by_actor_id requested_by_on_behalf_of policy_id validation_profile_digest close_mode state hold_code workspace_id',
-  },
-  ship_recovery_revision: {
-    text: 'workspace_id',
-  },
-  ship_recovery_work: {
-    json: 'payload',
-    text: 'key kind order_id workspace_id',
-  },
-  ship_repair_candidates: {
-    timestamp: 'recorded_at',
-    text: 'order_id attempt_id context_digest repair_ref candidate_head_sha result_token workspace_id',
-  },
-  ship_steps: {
-    timestamp: 'recorded_at started_at finished_at',
-    json: 'input_fence',
-    text: 'id order_id attempt_id effect_key idempotency_key kind state outcome summary artifact_ref workspace_id',
-  },
-  ship_train_active_claims: {
-    text: 'train_id order_id attempt_id workspace_id',
-  },
-  ship_train_manifests: {
-    timestamp: 'created_at released_at',
-    json: 'canonical_json provider_ref validation_profile',
-    text: 'id subset_id canonical_digest repo_id repo_path machine_id lane_key target_branch expected_target_sha destination policy_id validation_profile_digest leader_order_id leader_attempt_id release_reason workspace_id',
-  },
-  ship_train_members: {
-    timestamp: 'released_at',
-    json: 'delivery_depends_on',
-    text: 'train_id issue_id order_id attempt_id machine_id source_branch approved_base_sha approved_head_sha workspace_id',
   },
   snoozes: {
     timestamp: 'created_at',
@@ -504,10 +458,6 @@ export const TEXT_COLUMN_CLASSES: Readonly<Record<string, TableTextClasses>> = {
     timestamp: 'updated_at',
     json: 'ids',
     text: 'user_id worktree workspace_id',
-  },
-  telegram_chat_bindings: {
-    timestamp: 'bound_at',
-    text: 'chat_id user_id actor_kind actor_id on_behalf_of workspace_id',
   },
   transcript_costs: {
     timestamp: 'updated_at',
@@ -572,6 +522,19 @@ export const TEXT_COLUMN_CLASSES: Readonly<Record<string, TableTextClasses>> = {
     timestamp: 'updated_at',
     text: 'workspace_id key value',
   },
+  workspace_state: {
+    text: 'workspace_id',
+  },
+  workspace_usage: {
+    text: 'workspace_id',
+    timestamp: 'measured_at',
+  },
+  workspace_suspensions: {
+    text: 'workspace_id kind level reason set_by',
+  },
+  workspace_lifecycle_events: {
+    text: 'workspace_id id event kind level by detail',
+  },
   applied_mutations: {
     text: 'mutation_id proc result workspace_id',
   },
@@ -584,7 +547,7 @@ export const TEXT_COLUMN_CLASSES: Readonly<Record<string, TableTextClasses>> = {
   },
   sync_capture_guard: {},
   sync_feed: {
-    text: 'workspace_id feed_id epoch',
+    text: 'workspace_id feed_id epoch suspended_level live_holder live_address',
   },
   sync_access_moves: {
     text: 'workspace_id human_id',

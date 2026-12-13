@@ -2,7 +2,7 @@
 import { captureWrite } from '../sync/capture-pg'
 /**
  * Settings/meta aggregate — owns the workspace's key/value rows (`workspace_meta`):
- * the settings blob, the live model-catalog SWR cache, the membership cursor and
+ * the settings blob, the saved machine model lists, the membership cursor and
  * the workspace's upgrade receipts. (It also owned the node⇄hub sync cursor and the
  * received-state blobs until POD-309 retired the dialer that produced them.)
  *
@@ -40,7 +40,13 @@ import { captureWrite } from '../sync/capture-pg'
 
 import { randomUUID } from 'node:crypto'
 import { applySettingsPatch, changedSettingsLeaves, readSettingsLeaf } from '@podium/commands'
-import { asUserId, type MachineId, type UserId, type UserPreferencesWire } from '@podium/model'
+import {
+  asUserId,
+  type MachineId,
+  MachineModelCatalog,
+  type UserId,
+  type UserPreferencesWire,
+} from '@podium/model'
 import { normalizeSettings, type PodiumSettings } from '@podium/runtime'
 import {
   type LayeredKey,
@@ -50,17 +56,25 @@ import {
   resolveSetting,
 } from '@podium/runtime/config'
 import { TIER_DEFAULTS } from '@podium/telemetry'
-import { eq, sql } from 'drizzle-orm'
+import { and, eq, gte, lt, sql } from 'drizzle-orm'
 import type { workspaceMeta } from '../migrations/schema'
 import { CommittedRows } from './committed-rows'
 import { applyAfterCommit, spanOpen } from './executor'
 import { operationLoader } from './executor/operation-loader'
-import type {
-  LegacyWorkspaceQueries,
-  TransactionRunner,
-  WorkspaceDb,
+import type { TransactionRunner, WorkspaceDb, WorkspaceQueries } from './executor/sync-drizzle'
+import {
+  inListOf,
+  inListSize,
+  inListValues,
+  inWorkspace,
+  param,
+  prepared,
+  preparedFamily,
+  preparedGlobal,
+  WORKSPACE,
 } from './executor/sync-drizzle'
-import { inWorkspace, param, prepared, preparedGlobal, WORKSPACE } from './executor/sync-drizzle'
+import { jobDatabaseNow } from './job-clock'
+import { MachineRecordWrites } from './machine-record-writes'
 import { isPersonalPreferenceKey, UserPreferencesRepository } from './user-preferences'
 
 /** What the environment and config.json say about telemetry; `undefined` = no say. */
@@ -88,13 +102,61 @@ function needsTelemetryIdentity(
   return on('usage', deployment.telemetryUsage) || on('crash', deployment.telemetryCrash)
 }
 
+/** The layered view of a settings blob: its deployment values and the transcript lake. */
+function layeredOf({ deployment, transcripts }: PodiumSettings): LayeredSettings {
+  return {
+    ...deployment,
+    transcriptLake:
+      transcripts.mirror === undefined ? undefined : transcripts.mirror ? 'on' : 'off',
+  }
+}
+
+/**
+ * One layered setting as the layers ABOVE the database answer it: the environment, then
+ * config.json, then the default. Pure: no database read, so a boot fact or a read before a
+ * transaction opens.
+ */
+export function resolveAboveDatabase<K extends LayeredKey>(
+  key: K,
+  config: PodiumConfig = loadConfig(),
+) {
+  return resolveSetting(key, config, process.env, {})
+}
+
 // Every query this repository runs, prepared once per store [POD-6147].
 
 /** The workspace key holding the hibernation policy's revision (POD-7681). */
 const HIBERNATION_REVISION_KEY = 'hibernation_revision'
 const APPLIED_MEMBERSHIP_VERSION_KEY = 'identity.appliedMembershipVersion'
+/**
+ * A client app's log level (POD-8164): the raise, and one answer per process holding client
+ * sockets, `client_log_level_reached:<holder>`. The answers are the keys from the first to the
+ * last, `:` and the next character `;` bounding them: no LIKE pattern, whose `_` is a wildcard.
+ */
+const CLIENT_LOG_LEVEL_KEY = 'client_log_level'
+const CLIENT_LOG_ANSWER_FIRST = 'client_log_level_reached:'
+const CLIENT_LOG_ANSWER_END = 'client_log_level_reached;'
 /** An install key of `meta`: the migrator reads it before any repository exists. */
 const LEGACY_LINKS_IMPORTED_KEY = 'identity.legacyLinksImported'
+
+// The worker counts one eligible source row per guarded push finish. Only a pointer
+// to the latest row is needed, never the address, notice text or signed link.
+export interface NoticeMailState {
+  lastSentAt: number
+  pending: number
+  source: string
+  event: string
+}
+const noticeMailState = prepared((db, t) =>
+  db
+    .select({ now: jobDatabaseNow(db).mapWith(Number), value: t.workspaceMeta.value })
+    .from(sql`(SELECT 1) AS mail_clock`)
+    .leftJoin(
+      t.workspaceMeta,
+      inWorkspace(t.workspaceMeta, eq(t.workspaceMeta.key, param(t.workspaceMeta.key, 'key'))),
+    )
+    .prepare(),
+)
 
 /** One workspace key's value: every workspace read here, whichever key it names. */
 const workspaceValue = prepared((db, t) =>
@@ -103,6 +165,42 @@ const workspaceValue = prepared((db, t) =>
     .from(t.workspaceMeta)
     .where(inWorkspace(t.workspaceMeta, eq(t.workspaceMeta.key, param(t.workspaceMeta.key, 'key'))))
     .prepare(),
+)
+
+const modelCatalogValues = preparedFamily((db, t, size: number) =>
+  db
+    .select({ key: t.workspaceMeta.key, value: t.workspaceMeta.value })
+    .from(t.workspaceMeta)
+    .where(inWorkspace(t.workspaceMeta, inListOf(t.workspaceMeta.key, size)))
+    .prepare(),
+)
+
+/** The workspace's keys from `first` (included) to `end` (excluded), with their values. */
+const workspaceValuesBetween = prepared((db, t) =>
+  db
+    .select({ key: t.workspaceMeta.key, value: t.workspaceMeta.value })
+    .from(t.workspaceMeta)
+    .where(
+      inWorkspace(
+        t.workspaceMeta,
+        and(
+          gte(t.workspaceMeta.key, param(t.workspaceMeta.key, 'first')),
+          lt(t.workspaceMeta.key, param(t.workspaceMeta.key, 'end')),
+        ),
+      ),
+    )
+    .prepare(),
+)
+
+const deleteWorkspaceValue = prepared((db, t) =>
+  captureWrite(
+    db
+      .delete(t.workspaceMeta)
+      .where(
+        inWorkspace(t.workspaceMeta, eq(t.workspaceMeta.key, param(t.workspaceMeta.key, 'key'))),
+      )
+      .returning(),
+  ).prepare(),
 )
 
 const upsertWorkspaceValue = prepared((db, t) =>
@@ -151,7 +249,6 @@ export type InstancePreferencesFeedCapture = (
 ) => Promise<void>
 
 export class SettingsRepository {
-  private committed = normalizeSettings(undefined)
   readonly committedRows: CommittedRows<typeof workspaceMeta.$inferSelect>
   private instanceFeedCapture: InstancePreferencesFeedCapture | undefined
 
@@ -163,45 +260,37 @@ export class SettingsRepository {
     }
   }
 
-  async initializeSnapshot(): Promise<void> {
-    this.committed = await this.getSettings()
+  /**
+   * THE DEPLOYMENT'S LAYERED VALUES, READ NOW (POD-8387). Nothing is held between
+   * operations: inside one operation the blob is read once ({@link getSettings}), and the
+   * next operation reads it again, so a write by any process (an api process, the machine
+   * process, a second writer on SQLite) is seen at the next read.
+   */
+  async layered(): Promise<LayeredSettings> {
+    return layeredOf(await this.getSettings())
   }
 
-  /** The last committed settings, for synchronous runtime consumers. */
-  committedSettings(): PodiumSettings {
-    return this.committed
+  /** One layered setting: the environment, then config.json, then the database, then the default. */
+  async resolve<K extends LayeredKey>(key: K, config: PodiumConfig = loadConfig()) {
+    return resolveSetting(key, config, process.env, await this.layered())
   }
 
-  /** Read-only projection of the existing row for synchronous runtime consumers. */
-  layeredSettings(): LayeredSettings {
-    const { deployment, transcripts } = this.committed
-    return {
-      ...deployment,
-      transcriptLake:
-        transcripts.mirror === undefined ? undefined : transcripts.mirror ? 'on' : 'off',
-    }
-  }
-
-  resolve<K extends LayeredKey>(
-    key: K,
-    config: PodiumConfig = loadConfig(),
-    layered: LayeredSettings = this.layeredSettings(),
-  ) {
-    return resolveSetting(key, config, process.env, layered)
-  }
-
-  telemetryConfig(layered: LayeredSettings = this.layeredSettings()) {
+  /** The telemetry configuration every layer resolves to, read now. */
+  async telemetryConfig() {
     const config = loadConfig()
-    const usage = this.resolve('telemetryUsage', config, layered).value
-    const crash = this.resolve('telemetryCrash', config, layered).value
+    const layered = await this.layered()
+    const resolve = <K extends LayeredKey>(key: K) =>
+      resolveSetting(key, config, process.env, layered).value
+    const usage = resolve('telemetryUsage')
+    const crash = resolve('telemetryCrash')
     return {
       ...config,
       telemetry: {
         ...config.telemetry,
         usage: usage === 'absent' ? undefined : usage,
         crash: crash === 'absent' ? undefined : crash,
-        installId: this.resolve('telemetryInstallId', config, layered).value,
-        since: this.resolve('telemetrySince', config, layered).value,
+        installId: resolve('telemetryInstallId'),
+        since: resolve('telemetrySince'),
       },
     }
   }
@@ -217,7 +306,7 @@ export class SettingsRepository {
     const above = <K extends 'telemetryUsage' | 'telemetryCrash' | 'telemetryInstallId'>(
       key: K,
     ) => {
-      const resolved = this.resolve(key, config, {})
+      const resolved = resolveAboveDatabase(key, config)
       return resolved.source === 'env' || resolved.source === 'file' ? resolved.value : undefined
     }
     return {
@@ -284,10 +373,13 @@ export class SettingsRepository {
    * raw handle — so neither branch typechecked alone. Both landed in one window
    * and this line is the join.
    *
-   * The queries are one workspace's (POD-7013); `rootDb` rides along only for the
-   * preference repository, whose own scoping task narrows it.
+   * Both repositories use this workspace's bound queries.
    */
-  constructor(queries: LegacyWorkspaceQueries) {
+  constructor(
+    queries: WorkspaceQueries,
+    private readonly machineRecordWrites = new MachineRecordWrites(),
+    private readonly noticeEmail = false,
+  ) {
     this.scope = queries.db
     this.createOrJoinTransaction = queries.createOrJoinTransaction
     this.userPreferences = new UserPreferencesRepository(queries, () => this.settingsWritten())
@@ -329,6 +421,24 @@ export class SettingsRepository {
       await this.writeMeta(key, String(now))
       return now
     })
+  }
+
+  async noticeMailState(
+    user: UserId,
+    kind: string,
+  ): Promise<{ now: number; state: NoticeMailState }> {
+    const row = await noticeMailState(this.db).get({ key: `notice_mail:${kind}:${user}` })
+    if (!row) throw new Error('Missing notification clock')
+    return {
+      now: row.now,
+      state: row.value
+        ? JSON.parse(row.value)
+        : { lastSentAt: 0, pending: 0, source: '', event: '' },
+    }
+  }
+
+  async saveNoticeMailState(user: UserId, kind: string, state: NoticeMailState) {
+    await this.writeMeta(`notice_mail:${kind}:${user}`, JSON.stringify(state))
   }
 
   /** Setup enrollment receipts share the database transaction with their machine row. */
@@ -376,6 +486,50 @@ export class SettingsRepository {
 
   async recordAppliedMembershipVersion(version: number): Promise<void> {
     await this.writeMeta(APPLIED_MEMBERSHIP_VERSION_KEY, String(version))
+  }
+
+  /**
+   * A CLIENT APP'S LOG LEVEL (POD-8164): the newest raise of the workspace's client apps, as
+   * JSON (`modules/logs/level-director.ts` owns its shape), and the answer of the process that
+   * holds the client sockets: which connections it pushed that raise to. Read and written by any
+   * process; the `client-log-level` wake-up says that one changed.
+   */
+  async clientLogLevel(): Promise<string | undefined> {
+    return (await workspaceValue(this.db).get({ key: CLIENT_LOG_LEVEL_KEY }))?.value
+  }
+
+  async saveClientLogLevel(json: string): Promise<void> {
+    await this.writeMeta(CLIENT_LOG_LEVEL_KEY, json)
+  }
+
+  /** Every socket holder's answer, by holder. */
+  async clientLogLevelAnswers(): Promise<{ holder: string; json: string }[]> {
+    const rows = await workspaceValuesBetween(this.db).all({
+      first: CLIENT_LOG_ANSWER_FIRST,
+      end: CLIENT_LOG_ANSWER_END,
+    })
+    return rows.map((row) => ({
+      holder: row.key.slice(CLIENT_LOG_ANSWER_FIRST.length),
+      json: row.value,
+    }))
+  }
+
+  /** Save `holder`'s answer and delete the answers of `stale` holders, in one transaction. */
+  async saveClientLogLevelAnswer(
+    holder: string,
+    json: string,
+    stale: readonly string[],
+  ): Promise<void> {
+    await this.createOrJoinTransaction(async () => {
+      await this.writeMeta(`${CLIENT_LOG_ANSWER_FIRST}${holder}`, json)
+      for (const other of stale) {
+        await this.committedRows.write(
+          async () =>
+            await deleteWorkspaceValue(this.db).all({ key: `${CLIENT_LOG_ANSWER_FIRST}${other}` }),
+          'delete',
+        )
+      }
+    })
   }
 
   /** Import receipt: prevents replay and permits retirement of the source storage. */
@@ -431,9 +585,6 @@ export class SettingsRepository {
       const capture = this.instanceFeedCapture
       if (capture === undefined) await write()
       else await capture(write, next)
-      applyAfterCommit(() => {
-        this.committed = next
-      }, 'settings-snapshot')
     })
   }
 
@@ -503,6 +654,12 @@ export class SettingsRepository {
   private async resolveSettingsFor(userId: UserId): Promise<PodiumSettings> {
     const base = await this.getSettings()
     const overlay = await this.userPreferences.getFor(userId)
+    if (this.noticeEmail) {
+      if (!overlay.has('notifications.email')) overlay.set('notifications.email', true)
+    } else {
+      overlay.delete('notifications.email')
+      overlay.delete('notifications.emailMuted')
+    }
     if (overlay.size === 0) return base
     return normalizeSettings(applySettingsPatch(base, Object.fromEntries(overlay)))
   }
@@ -638,49 +795,41 @@ export class SettingsRepository {
     return own !== undefined ? own : readSettingsLeaf(await this.getSettings(), path)
   }
 
-  // ---- live model catalog (SWR cache, persisted so it survives restarts and the
-  //      first picker-open after a redeploy is instant, not a cold ~2s probe).
-  //      KEYED BY machineId: which models a harness offers is a per-machine fact
-  //      (ADR 1 Amendment 1 D13.5). The workspace key is `model_catalog:<machineId>`
-  //      so two machines never share a row. Pre-split unkeyed `model_catalog`
-  //      rows are left inert — MODEL_CATALOG_VERSION bumps discard them. ----
-  async getModelCatalog(machineId: MachineId): Promise<{
-    machineId: MachineId
-    byAgent: Record<string, Array<{ value: string; label: string; efforts?: string[] }>>
-    fetchedAt: number
-    version?: number
-  } | null> {
+  /** The machine's last model report, kept in its existing workspace key. */
+  async getModelCatalog(machineId: MachineId): Promise<MachineModelCatalog | null> {
     const row = await workspaceValue(this.db).get({ key: `model_catalog:${machineId}` })
-    if (!row) return null
-    try {
-      const parsed = JSON.parse(row.value) as {
-        machineId?: unknown
-        byAgent?: unknown
-        fetchedAt?: unknown
-        version?: unknown
-      }
-      if (!parsed || typeof parsed !== 'object' || !parsed.byAgent) return null
-      // Reject a row that does not name this machine (or any machine) — an older
-      // unkeyed snapshot must not be served as if it applied here.
-      if (parsed.machineId !== machineId) return null
-      return parsed as {
-        machineId: MachineId
-        byAgent: Record<string, Array<{ value: string; label: string; efforts?: string[] }>>
-        fetchedAt: number
-        version?: number
-      }
-    } catch {
-      return null
-    }
+    return row ? parseModelCatalog(row.value, machineId) : null
   }
 
-  async setModelCatalog(snapshot: {
-    machineId: MachineId
-    byAgent: Record<string, unknown>
-    fetchedAt: number
-    version?: number
-  }): Promise<void> {
-    await this.writeMeta(`model_catalog:${snapshot.machineId}`, JSON.stringify(snapshot))
+  /** A batch read for machine record builders; one statement per 500 machines. */
+  async getModelCatalogs(
+    machineIds: readonly MachineId[],
+  ): Promise<Map<MachineId, MachineModelCatalog>> {
+    const ids = [...new Set(machineIds)]
+    if (ids.length === 0) return new Map()
+    const out = new Map<MachineId, MachineModelCatalog>()
+    for (let at = 0; at < ids.length; at += 500) {
+      const chunk = ids.slice(at, at + 500)
+      const size = inListSize(chunk.length)
+      const rows = await modelCatalogValues(this.db, size).all(
+        inListValues(
+          chunk.map((id) => `model_catalog:${id}`),
+          size,
+        ),
+      )
+      for (const row of rows) {
+        const id = row.key.slice('model_catalog:'.length) as MachineId
+        const snapshot = parseModelCatalog(row.value, id)
+        if (snapshot) out.set(id, snapshot)
+      }
+    }
+    return out
+  }
+
+  async setModelCatalog(snapshot: MachineModelCatalog): Promise<void> {
+    await this.machineRecordWrites.compare(async () => {
+      await this.writeMeta(`model_catalog:${snapshot.machineId}`, JSON.stringify(snapshot))
+    })
   }
 
   // RETIRED at POD-309: the node⇄hub cursor (`upstream_sync_cursor`) and the
@@ -689,4 +838,13 @@ export class SettingsRepository {
   // `workspace_meta` since POD-7013) are left in place rather than deleted — an operator's last-known hub state is data,
   // and ADR 5 D8 forbids silently discarding parked federation work — but nothing
   // reads them, so they are inert until POD-353 decides their fate.
+}
+
+function parseModelCatalog(text: string, machineId: MachineId): MachineModelCatalog | null {
+  try {
+    const parsed = MachineModelCatalog.safeParse(JSON.parse(text))
+    return parsed.success && parsed.data.machineId === machineId ? parsed.data : null
+  } catch {
+    return null
+  }
 }

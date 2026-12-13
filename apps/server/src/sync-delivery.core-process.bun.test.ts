@@ -29,6 +29,7 @@ import {
 } from '@podium/protocol'
 import WebSocket from 'ws'
 import { type CoreTestRoute, startCoreTestCluster } from './test-support/core-test-cluster'
+import { enrollCoreTestMachine } from './test-support/core-test-machine'
 
 type Cluster = Awaited<ReturnType<typeof startCoreTestCluster>>
 
@@ -150,10 +151,10 @@ const profileIds = (count: number, tag: string) =>
   })
 
 test('a write through process A reaches a socket on process B, in order, once; subscriptions follow the socket', async () => {
-  // The default poll (3 s): delivery inside a second can only be the NOTIFY.
+  // The default poll (5 s): delivery inside a second can only be the NOTIFY.
   const cluster = await startCoreTestCluster('pg', {
     postgresProcesses: 2,
-    roles: { 0: 'api,machine', 1: 'sync' },
+    roles: { 0: 'api', 1: 'sync' },
   })
   try {
     expect(await cluster.feedTail(1)).toMatchObject({ following: false, wakeUpSubscriptions: 0 })
@@ -188,11 +189,11 @@ test('a write through process A reaches a socket on process B, in order, once; s
 
 test('a write by a worker-only process, which holds no socket, reaches a device on a Sync process', async () => {
   const cluster = await startCoreTestCluster('pg', {
-    postgresProcesses: 3,
-    roles: { 0: 'api,machine', 1: 'worker', 2: 'sync' },
+    postgresProcesses: 4,
+    roles: { 0: 'api', 1: 'worker', 2: 'sync', 3: 'machine' },
   })
   try {
-    const daemon = await cluster.enrollDaemon(0)
+    const daemon = await enrollCoreTestMachine(cluster, 3)
     const device = await openDevice(cluster.route(2))
     const sessionId = `sess-worker-${mintDeviceId('wk_')}`
     const startedAt = performance.now()
@@ -200,7 +201,7 @@ test('a write by a worker-only process, which holds no socket, reaches a device 
       op: 'seed',
       row: { sessionId, machineId: daemon.machineId, status: 'exited' },
     })
-    await until('the worker write on process 0', () =>
+    await until('the worker write on process 2', () =>
       device.rows('session').some((row) => row.entityId === sessionId),
     )
     expect(performance.now() - startedAt).toBeLessThan(2_000)
@@ -216,13 +217,23 @@ test('a lost wake-up is healed by the poll within its interval', async () => {
   const pollMs = 500
   const cluster = await startCoreTestCluster('pg', {
     postgresProcesses: 2,
-    roles: { 0: 'api,machine', 1: 'sync' },
+    roles: { 0: 'api', 1: 'sync' },
     wakeUpPollMs: pollMs,
   })
   try {
     const device = await openDevice(cluster.route(1))
     // Let the new subscription's first poll pass before the signals are dropped.
     await delay(pollMs * 2)
+    const health = async () => {
+      const response = await fetch(`${cluster.route(1).httpUrl}/version`)
+      expect(response.status).toBe(200)
+      return (await response.json()) as {
+        runtime: {
+          wakeUps: { pollHealedDeliveries: number; latencyMs: { count: number; maxMs: number } }
+        }
+      }
+    }
+    const before = (await health()).runtime.wakeUps
     await cluster.setWakeUpsDropped(1, true)
     const id = profileIds(1, 'lost')[0] as string
     const startedAt = performance.now()
@@ -233,6 +244,10 @@ test('a lost wake-up is healed by the poll within its interval', async () => {
     // The poll runs every `pollMs`; its read and the frame add a little.
     expect(performance.now() - startedAt).toBeLessThan(pollMs + 1_000)
     expect(await cluster.setWakeUpsDropped(1, false)).toBeGreaterThan(0)
+    const after = (await health()).runtime.wakeUps
+    expect(after.pollHealedDeliveries).toBeGreaterThan(before.pollHealedDeliveries)
+    expect(after.latencyMs.count).toBeGreaterThan(before.latencyMs.count)
+    expect(after.latencyMs.maxMs).toBeGreaterThan(0)
     device.expectInOrderOnce()
     await device.close()
   } finally {
@@ -243,7 +258,7 @@ test('a lost wake-up is healed by the poll within its interval', async () => {
 test('a reconnect to another Sync process resumes by cursor, with no gap and no duplicate', async () => {
   const cluster = await startCoreTestCluster('pg', {
     postgresProcesses: 3,
-    roles: { 0: 'api,machine', 1: 'sync', 2: 'sync' },
+    roles: { 0: 'api', 1: 'sync', 2: 'sync' },
   })
   try {
     const first = await openDevice(cluster.route(1))
@@ -284,7 +299,7 @@ test('a reconnect to another Sync process resumes by cursor, with no gap and no 
 test('1,000 concurrent writes on two processes reach a socket on a third in sequence order, no gap, no duplicate', async () => {
   const cluster = await startCoreTestCluster('pg', {
     postgresProcesses: 3,
-    roles: { 0: 'api,machine', 1: 'sync', 2: 'api,machine' },
+    roles: { 0: 'api', 1: 'sync', 2: 'api' },
   })
   try {
     const device = await openDevice(cluster.route(1))
@@ -341,7 +356,11 @@ const roleOn = async (cluster: Cluster, index: number, memberId: string) =>
 test("a member's access changed through process A reaches their socket on process B by the signal", async () => {
   // A poll of a minute: what happens within two seconds is the signal's doing. The heartbeat
   // (15 s) never rewrites a role, it only closes, so the role case cannot be its doing either.
-  const cluster = await startCoreTestCluster('pg', { postgresProcesses: 2, wakeUpPollMs: 60_000 })
+  const cluster = await startCoreTestCluster('pg', {
+    postgresProcesses: 2,
+    roles: { 0: 'api', 1: 'machine' },
+    wakeUpPollMs: 60_000,
+  })
   try {
     const bob = await memberDevice(cluster, 1, 'bob')
     const carol = await memberDevice(cluster, 1, 'carol')
@@ -378,7 +397,11 @@ test("a member's access changed through process A reaches their socket on proces
 test("sign-out-everywhere through process A closes the member's socket on process B at the signal", async () => {
   // A poll of a minute, and a close well inside one heartbeat (15 s); the recheck count says
   // the signal's recheck did it.
-  const cluster = await startCoreTestCluster('pg', { postgresProcesses: 2, wakeUpPollMs: 60_000 })
+  const cluster = await startCoreTestCluster('pg', {
+    postgresProcesses: 2,
+    roles: { 0: 'api', 1: 'machine' },
+    wakeUpPollMs: 60_000,
+  })
   try {
     const erin = await memberDevice(cluster, 1, 'erin')
     const frank = await memberDevice(cluster, 1, 'frank')
@@ -406,7 +429,11 @@ test("sign-out-everywhere through process A closes the member's socket on proces
 
 test("with the signal dropped, a member's access change reaches process B within the poll interval", async () => {
   const pollMs = 500
-  const cluster = await startCoreTestCluster('pg', { postgresProcesses: 2, wakeUpPollMs: pollMs })
+  const cluster = await startCoreTestCluster('pg', {
+    postgresProcesses: 2,
+    roles: { 0: 'api', 1: 'machine' },
+    wakeUpPollMs: pollMs,
+  })
   try {
     const bob = await memberDevice(cluster, 1, 'bob')
     const carol = await memberDevice(cluster, 1, 'carol')

@@ -1,17 +1,13 @@
 import { dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
+  CAP_MACHINE_QUERIES_V1,
   type PeerBuild,
   SERVER_MOVE_CAPABILITY,
   SERVER_MOVE_VAULT_KEY_CAPABILITY,
   wireSchemaDigest,
 } from '@podium/protocol'
-import {
-  ARTIFACT_PROBE_CAPABILITY,
-  CAP_MACHINE_COMMANDS_V1,
-  MACHINE_SETTINGS_CAPABILITY,
-  SHIPPING_TRAIN_CAPABILITY,
-} from '@podium/protocol/daemon'
+import { CAP_MACHINE_COMMANDS_V1, MACHINE_SETTINGS_CAPABILITY } from '@podium/protocol/daemon'
 import { developmentSourceVersion } from '@podium/runtime/source-version'
 
 const DEVELOPMENT_SOURCE_ROOT = fileURLToPath(new URL('../../..', import.meta.url))
@@ -93,27 +89,24 @@ export function captureDaemonBootBuild(
  * transport, while the explicit source install kind lets rollout planning omit
  * it as a non-target rather than misreporting it as behind.
  *
- * It keeps {@link SHIPPING_TRAIN_CAPABILITY}, which is not about delivery: the
- * cap set is open and additive, and stripping an unrelated capability would be
- * a second, unannounced change.
  */
 export function deliveryCaps(build: Pick<PeerBuild, 'installKind' | 'supervised'>): string[] {
   return build.installKind === 'source'
     ? [
-        SHIPPING_TRAIN_CAPABILITY,
         SERVER_MOVE_CAPABILITY,
         SERVER_MOVE_VAULT_KEY_CAPABILITY,
         CAP_MACHINE_COMMANDS_V1,
+        CAP_MACHINE_QUERIES_V1,
       ]
     : [
         'update.delivery.feed',
-        ARTIFACT_PROBE_CAPABILITY,
-        SHIPPING_TRAIN_CAPABILITY,
         SERVER_MOVE_CAPABILITY,
         SERVER_MOVE_VAULT_KEY_CAPABILITY,
         // POD-7688: this daemon runs machine commands; features read it from the stored build
         // report through `machineSupportsCommands`, also while the machine is offline.
         CAP_MACHINE_COMMANDS_V1,
+        // POD-8022: this daemon answers machine queries.
+        CAP_MACHINE_QUERIES_V1,
       ]
 }
 

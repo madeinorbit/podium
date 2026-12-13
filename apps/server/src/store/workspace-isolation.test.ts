@@ -27,6 +27,7 @@
  * production code) by its statement without the workspace term must report that repository.
  */
 
+import { blobKey } from '@podium/blob-store'
 import { asIssueId, asMachineId, asSessionId, asUserId, type MutationId } from '@podium/model'
 import { normalizeSettings } from '@podium/runtime'
 import { type SQL, sql } from 'drizzle-orm'
@@ -34,6 +35,7 @@ import { describe, expect, it } from 'vitest'
 import { MODEL_CATALOG_VERSION } from '../model-catalog'
 import type { SessionStore } from '../store'
 import { testStoreEngine } from '../test-support/pg-test-database'
+import { seedSessionRow } from '../test-support/session-row-seed'
 import { storeSql } from '../test-support/store-sql'
 import * as conversations from '../test-support/workspace-seeds/conversations'
 import * as events from '../test-support/workspace-seeds/events'
@@ -42,7 +44,6 @@ import * as messages from '../test-support/workspace-seeds/messages'
 import * as people from '../test-support/workspace-seeds/people'
 import * as remaining from '../test-support/workspace-seeds/remaining'
 import * as sessions from '../test-support/workspace-seeds/sessions'
-import * as shipping from '../test-support/workspace-seeds/shipping'
 import { openWorkspaceStores } from '../test-support/workspace-stores'
 import { TABLE_MANIFEST, type TableOrigin } from './workspace-manifest'
 
@@ -82,8 +83,6 @@ const INSTALL_REPOSITORIES: Record<string, string> = {
     'the update recovery checkpoint is an install key of meta (remaining.workspace.test.ts)',
   'machines.recordContext':
     'the fleet channel and update execution are install keys of meta (people.workspace.test.ts)',
-  'telegramPoll.jobs':
-    'the database-wide jobs repository writes the install table jobs; jobs.test.ts covers its guarded workspace claims',
 }
 
 /** Repositories that hold no statement of their own: each nested repository is exercised. */
@@ -216,7 +215,8 @@ const sessionsGroup: Group = {
       }),
       write: async ({ store: { sessions: s }, tag }) => {
         // A title applied from a sessionTitle report (POD-7671): the title and its lock.
-        await s.upsertSession(
+        await seedSessionRow(
+          { sessions: s },
           sessions.scope,
           sessions.session(tag, 1, { title: `${tag} renamed`, titleLocked: true }),
         )
@@ -228,8 +228,57 @@ const sessionsGroup: Group = {
         await s.clearAllSnoozes(sessions.scope, sessions.sid(2))
         await s.clearOffer(sessions.scope, sessions.sid(1))
         await s.setTabOrder(sessions.ALICE, sessions.ROOT, [sessions.sid(3)])
-        await s.setDraft(sessions.sid(1), `${tag} typed`)
+        await s.setDraftDoc(sessions.sid(1), {
+          text: `${tag} typed`,
+          updatedAt: AT,
+          rev: 2,
+          origin: null,
+          history: [],
+        })
         await s.detachDanglingIssueReferences()
+      },
+    },
+    savedReadings: {
+      read: async ({ store }) => ({
+        context: [
+          ...(await store.savedReadings.sessionContextUses([
+            sessions.sid(1),
+            sessions.sid(2),
+            sessions.sid(4),
+          ])),
+        ],
+        // Entries, not the Map: the answers are compared as JSON.
+        activity: [
+          ...(await store.savedReadings.sessionActivities([
+            sessions.sid(1),
+            sessions.sid(2),
+            sessions.sid(3),
+            sessions.sid(4),
+          ])),
+        ],
+      }),
+      write: async ({ store }) => {
+        await store.savedReadings.saveSessionContextUse(
+          sessions.sid(1),
+          { usedTokens: 5, capacityTokens: 100, percent: 5, measuredAt: LATER },
+          LATER,
+          sessions.MACHINE,
+        )
+        await store.savedReadings.saveSessionActivity(
+          sessions.sid(1),
+          {
+            busy: false,
+            active: false,
+            lastInputAt: LATER,
+            lastHumanInputAt: null,
+            lastOutputAt: LATER,
+            activityAt: null,
+            submittedAt: null,
+            personSubmittedAt: null,
+          },
+          LATER,
+          sessions.MACHINE,
+        )
       },
     },
     layout: {
@@ -365,23 +414,6 @@ const messagesGroup: Group = {
         await m.clearTurnHop(messages.sid(1))
       },
     },
-
-    messagingSessionAttachments: {
-      read: async ({ store }) => ({
-        one: await store.messagingSessionAttachments.get(messages.CHAT, ''),
-        session: await store.messagingSessionAttachments.listForSession(messages.sid(1)),
-      }),
-      write: async ({ store }) => {
-        await store.messagingSessionAttachments.markRelayed(messages.CHAT, '', messages.sid(1), 'x')
-        await store.messagingSessionAttachments.remove(messages.CHAT, '')
-      },
-    },
-    telegramBindings: {
-      read: async ({ store }) => ({ all: await store.telegramBindings.list() }),
-      write: async ({ store }) => {
-        await store.telegramBindings.removeForUser(messages.ALICE)
-      },
-    },
     notificationFacts: {
       read: async ({ store }) => ({
         active: await store.notificationFacts.hasActive(messages.fact(1), messages.TARGET, AT),
@@ -436,6 +468,10 @@ const peopleGroup: Group = {
     repos: {
       read: async ({ store }) => ({
         all: await store.repos.listRepos(),
+        registeredRevisions: await Promise.all([
+          store.repos.registeredRevision(people.machine()),
+          store.repos.registeredRevision(people.machine(2)),
+        ]),
         prefix: await store.repos.prefixForPath(`${people.ROOT}/src`),
         branch: await store.repos.defaultParentBranchForRepoId(people.repoIdOf()),
       }),
@@ -461,6 +497,9 @@ const peopleGroup: Group = {
       read: async ({ store }) => ({
         optIns: await store.nativeLogins.optInsFor(people.user()),
         transfers: await store.nativeLogins.transfersFor(people.user()),
+        attempt: await store.nativeLogins.attemptOf(people.user(), 'claude-code'),
+        ofTerminal: await store.nativeLogins.attemptOfSession(people.LOGIN_TERMINAL),
+        refreshing: await store.nativeLogins.refreshingOnMachine(people.machine()),
       }),
       write: async ({ store }) => {
         await store.nativeLogins.setOptIn(
@@ -470,6 +509,22 @@ const peopleGroup: Group = {
           false,
           AT,
         )
+        await store.nativeLogins.moveAttempt({
+          userId: people.user(),
+          harness: 'claude-code',
+          sessionId: people.LOGIN_TERMINAL,
+          from: 'refreshing',
+          to: 'succeeded',
+          error: null,
+          now: Date.parse(LATER),
+        })
+        await store.nativeLogins.putAttempt({
+          userId: people.user(),
+          harness: 'codex',
+          machineId: people.machine(),
+          sessionId: asSessionId('login-terminal-2'),
+          now: Date.parse(LATER),
+        })
       },
     },
     credentials: {
@@ -490,7 +545,7 @@ const peopleGroup: Group = {
         await store.credentials.rename(people.CREDENTIAL, `${tag} renamed`)
         await store.credentials.setPlacementState(
           { credentialId: people.CREDENTIAL, machineId: people.machine(), kind: 'home' },
-          'removal-pending',
+          'removed',
         )
         await store.credentials.disallowMachine(people.CREDENTIAL, people.machine())
         await store.credentials.remove(people.CREDENTIAL)
@@ -742,6 +797,81 @@ const remainingGroup: Group = {
         )
       },
     },
+    machineCommandFiles: {
+      read: async ({ store, tag }) => ({
+        file: await store.machineCommandFiles.get(remaining.COMMAND_ID, 'text'),
+        written: await store.machineCommandFiles.get(remaining.COMMAND_ID, 'bundle'),
+        closed: (await store.machineCommands.get(remaining.COMMAND_ID))?.filesClosed,
+        named: [
+          ...(await store.machineCommandFiles.keysStillNamed([
+            `machine-command-files/${tag}-object`,
+            `machine-command-files/${tag === 'a' ? 'b' : 'a'}-object`,
+          ])),
+        ],
+      }),
+      write: async ({ store, tag }) => {
+        // Each removal sees only its own workspace's rows and names only its own objects.
+        expect(
+          await store.machineCommandFiles.deleteFiles([
+            { commandId: remaining.COMMAND_ID, name: 'text' },
+          ]),
+        ).toEqual([{ storageKey: `machine-command-files/${tag}-object`, parts: null }])
+        await store.machineCommandFiles.insert(
+          remaining.COMMAND_ID,
+          [
+            {
+              name: 'text',
+              size: 4,
+              sha256: '0'.repeat(64),
+              storageKey: `machine-command-files/${tag}-new`,
+            },
+          ],
+          remaining.SEEN + 1,
+        )
+        expect(await store.machineCommandFiles.deleteOfCommands([remaining.COMMAND_ID])).toEqual([
+          { storageKey: `machine-command-files/${tag}-new`, parts: null },
+        ])
+        // Identical command ids and names in another workspace must see neither this
+        // generation advance nor the durable flow-close fence.
+        const written = {
+          commandId: remaining.COMMAND_ID,
+          name: 'bundle',
+          size: 2,
+          sha256: null,
+          storageKey: `machine-command-files/${tag}-parts`,
+          createdAt: remaining.SEEN,
+          parts: 1,
+          chunkBytes: 1024 * 1024,
+          generation: 1,
+          partDigests: ['0'.repeat(64)],
+        }
+        await store.machineCommandFiles.saveWritten(written, undefined)
+        await store.machineCommandFiles.saveWritten(
+          { ...written, parts: 2, size: 4, partDigests: ['0'.repeat(64), '1'.repeat(64)] },
+          written,
+        )
+        expect(await store.machineCommandFiles.get(remaining.COMMAND_ID, 'bundle')).toMatchObject({
+          parts: 2,
+        })
+        await store.machineCommandFiles.close([remaining.COMMAND_ID])
+      },
+    },
+    machineLinks: {
+      read: async ({ store }) => ({
+        link: await store.machineLinks.of(remaining.COMMAND_MACHINE),
+      }),
+      write: async ({ store }) => {
+        await store.machineLinks.hold(
+          remaining.COMMAND_MACHINE,
+          'other-holder',
+          'unix:/run/other.sock',
+          remaining.SEEN + 1,
+        )
+        await store.machineLinks.release(remaining.COMMAND_MACHINE, 'other-holder')
+        await store.machineLinks.releaseAll('a-holder')
+        await store.machineLinks.releaseAll('b-holder')
+      },
+    },
     machineNudges: {
       read: async ({ store }) => ({
         nudges: await store.machineNudges.ofMachines([remaining.COMMAND_MACHINE]),
@@ -757,10 +887,100 @@ const remainingGroup: Group = {
     quotaHistory: {
       read: async ({ store }) => ({
         windows: await store.quotaHistory.list(0, remaining.SEEN),
+        readings: await store.quotaHistory.readings([remaining.COMMAND_MACHINE]),
         count: await store.quotaHistory.countAll(),
       }),
       write: async ({ store }) => {
         await store.quotaHistory.prune(Number.MAX_SAFE_INTEGER, 500)
+        await store.quotaHistory.saveReading(
+          remaining.COMMAND_MACHINE,
+          { agents: [], sampledAt: remaining.REMARKED_AT },
+          remaining.REMARKED_AT,
+        )
+      },
+    },
+    machinePairingCodes: {
+      read: async ({ store }) => ({
+        live: await store.machinePairingCodes.peek(remaining.PAIRING_CODE, remaining.SEEN),
+        earliest: await store.machinePairingCodes.earliestExpiry(),
+      }),
+      write: async ({ store, tag }) => {
+        await store.machinePairingCodes.redeem(remaining.PAIRING_CODE)
+        await store.machinePairingCodes.removeExpired(remaining.SEEN, 100)
+        await store.machinePairingCodes.issue(
+          'NEW0-CODE',
+          JSON.stringify({ ownerUserId: `${tag}-new` }),
+          remaining.SEEN,
+          remaining.SEEN + 60_000,
+        )
+      },
+    },
+    chatgptSignInAttempts: {
+      read: async ({ store }) => ({
+        live: await store.chatgptSignInAttempts.get(remaining.CHATGPT_ATTEMPT),
+        ended: await store.chatgptSignInAttempts.get(remaining.ENDED_CHATGPT_ATTEMPT),
+        earliest: await store.chatgptSignInAttempts.earliestDeleteAt(),
+      }),
+      write: async ({ store, tag }) => {
+        await store.chatgptSignInAttempts.noteListenerEnd(remaining.CHATGPT_ATTEMPT, 'timed-out')
+        await store.chatgptSignInAttempts.claim(remaining.CHATGPT_ATTEMPT, remaining.SEEN + 1)
+        await store.chatgptSignInAttempts.finish(
+          remaining.CHATGPT_ATTEMPT,
+          '{}',
+          remaining.SEEN + 2,
+        )
+        await store.chatgptSignInAttempts.removeExpired(remaining.SEEN + 60 * 60_000, 100)
+        await store.chatgptSignInAttempts.insert({
+          id: `chatgpt_${tag}-new`,
+          ownerUserId: asUserId(`${tag}-new`),
+          label: undefined,
+          state: `${tag}-new-state`,
+          redirectUri: 'http://127.0.0.1:1455/auth/callback',
+          returningJson: undefined,
+          sealed: { ciphertext: Buffer.from('s'), nonce: Buffer.from('n'), keyId: 'k' },
+          createdAt: remaining.SEEN,
+          expiresAt: remaining.SEEN + 60_000,
+          deleteAt: remaining.SEEN + 120_000,
+        })
+      },
+    },
+    credentialSignInAttempts: {
+      read: async ({ store }) => ({
+        open: await store.credentialSignInAttempts.get(remaining.SIGN_IN.open),
+        ended: await store.credentialSignInAttempts.get(remaining.SIGN_IN.ended),
+        ofCredential: await store.credentialSignInAttempts.openOf(remaining.SIGN_IN.credential(1)),
+        ofTerminal: await store.credentialSignInAttempts.openOfSession(
+          remaining.SIGN_IN.terminal(1),
+        ),
+        inHome: await store.credentialSignInAttempts.openInHome(
+          remaining.COMMAND_MACHINE,
+          remaining.SIGN_IN.home,
+        ),
+        ofMachine: await store.credentialSignInAttempts.openOfMachine(remaining.COMMAND_MACHINE),
+        reporting: await store.credentialSignInAttempts.waitingForReport(remaining.COMMAND_MACHINE),
+      }),
+      write: async ({ store, tag }) => {
+        await store.credentialSignInAttempts.end(
+          remaining.SIGN_IN.open,
+          { state: 'cancelled', reason: `${tag}: cancelled`, outcomeJson: null },
+          remaining.SEEN + 1,
+        )
+        await store.credentialSignInAttempts.deleteEnded(
+          remaining.SIGN_IN.ended,
+          remaining.SEEN + 60 * 60_000,
+        )
+        await store.credentialSignInAttempts.insertOrOpen({
+          id: 'signin_same-new',
+          credentialId: remaining.SIGN_IN.credential(1),
+          renews: true,
+          userId: asUserId(`${tag}-new`),
+          machineId: remaining.COMMAND_MACHINE,
+          credentialType: 'anthropic.claude-login',
+          harness: 'claude-code',
+          label: null,
+          expiresAt: remaining.SEEN + 30 * 60_000,
+          now: remaining.SEEN + 2,
+        })
       },
     },
     notices: {
@@ -983,41 +1203,22 @@ const conversationsGroup: Group = {
   },
 }
 
-type ShippingSlice = Parameters<typeof shipping.seed>[0]
-const shippingGroup: Group = {
-  name: 'shipping',
-  ws: shipping.WS,
-  seed: async (store, tag) => await shipping.seed(asSlice<ShippingSlice>(store), tag),
-  exercises: {
-    shipping: {
-      read: async ({ store }) => ({
-        orders: await store.shipping.listOrders(),
-        holds: await store.shipping.listHolds(),
-        receipts: await store.shipping.listReceipts(),
-        edges: await store.shipping.listNativeStackEdges(),
-        leaders: await store.shipping.shippedLeadersOfOpenTrains(),
-      }),
-      write: async ({ store, seeded }) => {
-        const mine = seeded as Awaited<ReturnType<typeof shipping.seed>>
-        const at = '2026-11-17T11:00:00.000Z'
-        await store.shipping.cancelAttemptAndOrder(shipping.scope, mine.queued.id, 'queued', at)
-        await store.shipping.releaseTrain(shipping.scope, mine.manifest.id, at, 'done')
-        await store.shipping.resolveHold(shipping.scope, mine.one.id, 2, 'retry', 'queued', at)
-      },
-    },
-  },
-}
-
 /** The repositories no group seeds: one small seed from the sessions and issues seeds' rows. */
 const MACHINE = sessions.MACHINE
 const othersGroup: Group = {
   name: 'others',
   ws: sessions.WS,
   seed: async (store, tag) => {
-    await store.sessions.upsertSession(sessions.scope, sessions.session(tag, 1))
+    await store.blobDeletions.enqueue(
+      [{ key: 'artifacts/shared/file', isPrefix: false }],
+      tag === 'a' ? 1 : 2,
+      10,
+    )
+    await seedSessionRow(store, sessions.scope, sessions.session(tag, 1))
     // POD-7916 (d64ca03fec): queued-input reads must not see the other
     // workspace's exclusive session or machine, even beside the shared ids.
-    await store.sessions.upsertSession(
+    await seedSessionRow(
+      store,
       sessions.scope,
       sessions.session(tag, 2, {
         id: sessions.only(tag),
@@ -1035,32 +1236,7 @@ const othersGroup: Group = {
       version: MODEL_CATALOG_VERSION,
     })
     await store.settings.recordSetupEnrollment('request', `${tag}-receipt`)
-    await store.secrets.set('notifications.telegramBotToken', `${tag}-key`, AT)
-    const pollState = await store.telegramPoll.state()
-    await store.telegramPoll.acceptBatch(
-      'same-bot',
-      pollState!.botId,
-      0,
-      3,
-      [1, 2].map((updateId) => ({
-        botId: 'same-bot',
-        updateId,
-        chatId: '42',
-        update: { text: tag },
-        receivedAt: AT,
-      })),
-    )
-    await store.telegramPoll.handled(
-      { botId: 'same-bot', updateId: 1, chatId: '42' },
-      [{ method: 'sendMessage', body: { text: tag } }],
-      AT,
-    )
-    await store.telegramPoll.mint('same-setup', 'same-bot', {
-      userId: ALICE,
-      code: `${tag}-code`,
-      createdAt: AT,
-      expiresAt: LATER,
-    })
+    await store.secrets.set('integrations.linearApiKey', `${tag}-key`, AT)
     await store.sync.appendChanges(
       [{ entity: 'session', entityId: S1, op: 'upsert', payload: JSON.stringify({ tag }) }],
       1000,
@@ -1118,29 +1294,13 @@ const othersGroup: Group = {
         await store.settings.completeDataMigration('example-v1')
       },
     },
-    telegramPoll: {
-      read: async ({ store }) => ({
-        state: await store.telegramPoll.state(),
-        next: await store.telegramPoll.next('same-bot', '42'),
-        replies: await store.telegramPoll.replies('same-bot', '42', 20),
-        setup: await store.telegramPoll.setup('same-setup'),
-      }),
-      write: async ({ store }) => {
-        await store.telegramPoll.handled(
-          { botId: 'same-bot', updateId: 2, chatId: '42' },
-          [],
-          LATER,
-        )
-        await store.telegramPoll.removeSetup('same-setup')
-      },
-    },
     secrets: {
       read: async ({ store }) => ({
-        key: await store.secrets.get('notifications.telegramBotToken'),
+        key: await store.secrets.get('integrations.linearApiKey'),
         presence: await store.secrets.presence(),
       }),
       write: async ({ store }) => {
-        await store.secrets.clear('notifications.telegramBotToken')
+        await store.secrets.clear('integrations.linearApiKey')
       },
     },
     sync: {
@@ -1169,13 +1329,8 @@ const othersGroup: Group = {
       },
     },
     queuedInput: {
-      read: async ({ store, tag }) => ({
-        machines: await store.queuedInput.machinesWaiting('', 10),
-        sharedMachine: await store.queuedInput.sessionsWaitingOn(MACHINE),
-        ownMachine: await store.queuedInput.sessionsWaitingOn(asMachineId(`only-${tag}`)),
-        otherMachine: await store.queuedInput.sessionsWaitingOn(
-          asMachineId(`only-${sessions.other(tag)}`),
-        ),
+      read: async ({ store }) => ({
+        sessions: await store.queuedInput.sessionsAwaitingDelivery('', 10),
       }),
     },
     artifactUploads: {
@@ -1208,6 +1363,16 @@ const othersGroup: Group = {
         ],
       }),
     },
+    blobDeletions: {
+      read: async ({ store }) => ({
+        rows: await store.blobDeletions.due(10),
+        due: await store.blobDeletions.nextDue(),
+        pending: [...(await store.blobDeletions.pending([blobKey('artifacts/shared/file')]))],
+      }),
+      write: async ({ store }) => {
+        await store.blobDeletions.remove(await store.blobDeletions.due(10))
+      },
+    },
   },
 }
 
@@ -1232,7 +1397,8 @@ const janitorGroup: Group = {
       } as never),
     )
     await store.issues.setIssueUserState(issues.scope, reader, issues.iss(6), { readAt: AT })
-    await store.sessions.upsertSession(
+    await seedSessionRow(
+      store,
       sessions.scope,
       sessions.session(tag, 7, { ownerUserId: reader, status: 'exited', stoppedAt: AT }),
     )
@@ -1353,7 +1519,6 @@ const GROUPS: readonly Group[] = [
   eventsGroup,
   remainingGroup,
   conversationsGroup,
-  shippingGroup,
   othersGroup,
   machineReportsGroup,
 ]

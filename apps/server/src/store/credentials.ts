@@ -21,7 +21,9 @@ import {
   type UserId,
 } from '@podium/model'
 import { and, asc, desc, eq, gt, inArray, isNotNull, lt, ne, or, sql } from 'drizzle-orm'
+import { CLIENT_REFUSAL, type RefusalCode } from '../client-refusal'
 import type { credentialPlacements, credentials } from '../migrations/schema'
+import { afterCommit } from './executor/executor'
 import type {
   StoreTables,
   TransactionRunner,
@@ -107,13 +109,32 @@ export interface LatestSecret {
   openable: boolean
 }
 
-/** The one thing this repository asks of the vault. */
+/** The loaded data key and the exact database row it came from. */
 export interface VaultKeyCheck {
   canOpen(keyId: string): boolean
+  wrappedKeyFor(keyId: string): string | null
+}
+
+/** Roll back a first insert before the caller seals again outside the transaction. */
+export class VaultResetError extends Error {
+  get [CLIENT_REFUSAL](): RefusalCode {
+    return 'CONFLICT'
+  }
+
+  constructor() {
+    super('The vault was reset while saving the secret. Try again.')
+  }
 }
 
 export type PlacementKind = 'home' | 'propagated-file'
-export type PlacementState = 'present' | 'removal-pending' | 'removed'
+/**
+ * - `present`: on the machine;
+ * - `removal-pending`: its removal's machine command waits or runs (POD-8075);
+ * - `removal-failed`: that command ended without the machine confirming; something may remain
+ *   there until the person tries again or dismisses it;
+ * - `removed`.
+ */
+export type PlacementState = 'present' | 'removal-pending' | 'removal-failed' | 'removed'
 
 export interface PlacementRef {
   credentialId: CredentialId
@@ -137,6 +158,10 @@ export interface Placement extends PlacementRecord {
   state: PlacementState
   createdAt: string
   removedAt: string | null
+  /** The removal's run number: the last removal's command is named by it (POD-8075). */
+  removalSeq: number
+  /** Why the last removal failed, with `removal-failed`. */
+  removalReason: string | null
 }
 
 // LEGACY(remove-after: 2027-05): moves keys stored before the vault into it; removing it ends direct upgrades from versions before 2026-11 and drops the accounts table
@@ -217,7 +242,7 @@ function toRecord(r: CredentialRow): CredentialRecord {
 const toPlacementKind = (raw: string): PlacementKind =>
   raw === 'propagated-file' ? 'propagated-file' : 'home'
 const toPlacementState = (raw: string): PlacementState =>
-  raw === 'present' || raw === 'removal-pending' ? raw : 'removed'
+  raw === 'present' || raw === 'removal-pending' || raw === 'removal-failed' ? raw : 'removed'
 
 function toPlacement(r: typeof credentialPlacements.$inferSelect): Placement {
   return {
@@ -228,6 +253,8 @@ function toPlacement(r: typeof credentialPlacements.$inferSelect): Placement {
     state: toPlacementState(r.state),
     createdAt: r.createdAt,
     removedAt: r.removedAt,
+    removalSeq: r.removalSeq,
+    removalReason: r.removalReason,
   }
 }
 
@@ -498,18 +525,32 @@ const newestSecret = prepared((db, t) =>
     .prepare(),
 )
 
+// vault_key.key_id names the *outside* key, which can survive a reset. Match
+// the wrapped data key the vault opened for this secret's keyId instead.
 const insertSecret = prepared((db, t) =>
   db
     .insert(t.credentialSecrets)
-    .values({
-      workspaceId: WORKSPACE,
-      credentialId: sql.placeholder('credentialId'),
-      version: sql.placeholder('version'),
-      ciphertext: sql.placeholder('ciphertext'),
-      nonce: sql.placeholder('nonce'),
-      keyId: sql.placeholder('keyId'),
-      createdAt: sql.placeholder('now'),
-    })
+    .select(
+      db
+        .select({
+          credentialId: sql`${sql.placeholder('credentialId')}`.as('credential_id'),
+          version: sql`${sql.placeholder('version')}`.as('version'),
+          ciphertext: sql`${sql.placeholder('ciphertext')}`.as('ciphertext'),
+          nonce: sql`${sql.placeholder('nonce')}`.as('nonce'),
+          keyId: sql`${sql.placeholder('keyId')}`.as('key_id'),
+          createdAt: sql`${sql.placeholder('now')}`.as('created_at'),
+          workspaceId: t.vaultKey.workspaceId,
+        })
+        .from(t.vaultKey)
+        .where(
+          inWorkspace(
+            t.vaultKey,
+            eq(t.vaultKey.id, 1),
+            eq(t.vaultKey.wrappedDataKey, param(t.vaultKey.wrappedDataKey, 'wrapped')),
+          ),
+        ),
+    )
+    .returning({ version: t.credentialSecrets.version })
     .prepare(),
 )
 
@@ -623,6 +664,7 @@ const livePlacementsOfOwner = prepared((db, t) =>
       kind: t.credentialPlacements.kind,
       homeId: t.credentialPlacements.homeId,
       state: t.credentialPlacements.state,
+      removalReason: t.credentialPlacements.removalReason,
     })
     .from(t.credentials)
     .innerJoin(
@@ -636,7 +678,7 @@ const livePlacementsOfOwner = prepared((db, t) =>
       inWorkspace(
         t.credentials,
         eq(t.credentials.ownerUserId, param(t.credentials.ownerUserId, 'ownerUserId')),
-        sql`${t.credentialPlacements.state} IN ('present', 'removal-pending')`,
+        sql`${t.credentialPlacements.state} IN ('present', 'removal-pending', 'removal-failed')`,
       ),
     )
     // The owner index gives this order; each credential's placements follow
@@ -645,29 +687,69 @@ const livePlacementsOfOwner = prepared((db, t) =>
     .prepare(),
 )
 
-/** A machine's placements still waiting for it to confirm their removal. */
-const pendingPlacementsOn = prepared((db, t) =>
-  db
-    .select()
-    .from(t.credentialPlacements)
-    .where(
-      inWorkspace(
-        t.credentialPlacements,
-        eq(t.credentialPlacements.machineId, param(t.credentialPlacements.machineId, 'machineId')),
-        // The partial index's own literal condition, so the planner can prove
-        // `idx_credential_placements_pending` applies (server-data rule 3).
-        sql`${t.credentialPlacements.state} = 'removal-pending'`,
-      ),
-    )
-    .orderBy(asc(t.credentialPlacements.credentialId), asc(t.credentialPlacements.kind))
-    .prepare(),
-)
-
 const setPlacement = prepared((db, t) =>
   db
     .update(t.credentialPlacements)
     .set({ state: sql.placeholder('state'), removedAt: sql.placeholder('removedAt') })
     .where(placementIs(t))
+    .prepare(),
+)
+
+const placementByKey = prepared((db, t) =>
+  db.select().from(t.credentialPlacements).where(placementIs(t)).prepare(),
+)
+
+/**
+ * A removal starts (POD-8075): the row becomes `removal-pending` with its next run number, in
+ * the transaction that creates the removal's command. Only from `present` or `removal-failed`:
+ * a removal already pending has its command, and a removed row is done.
+ */
+const startPlacementRemoval = prepared((db, t) =>
+  db
+    .update(t.credentialPlacements)
+    .set({
+      state: 'removal-pending',
+      removalSeq: sql`${t.credentialPlacements.removalSeq} + 1`,
+      removalReason: null,
+      removedAt: null,
+    })
+    .where(
+      and(placementIs(t), sql`${t.credentialPlacements.state} IN ('present', 'removal-failed')`),
+    )
+    .returning()
+    .prepare(),
+)
+
+/**
+ * A removal's command ended: the row ends `removed` or `removal-failed`, only while it still
+ * waits for THIS run's command. A row placed again, removed again, dismissed or gone is left.
+ */
+const endPlacementRemoval = prepared((db, t) =>
+  db
+    .update(t.credentialPlacements)
+    .set({
+      state: sql.placeholder('state'),
+      removalReason: sql.placeholder('reason'),
+      removedAt: sql.placeholder('removedAt'),
+    })
+    .where(
+      and(
+        placementIs(t),
+        sql`${t.credentialPlacements.state} = 'removal-pending'`,
+        eq(t.credentialPlacements.removalSeq, param(t.credentialPlacements.removalSeq, 'seq')),
+      ),
+    )
+    .returning()
+    .prepare(),
+)
+
+/** A person dismisses a failed removal: the row ends `removed`. */
+const dismissPlacementRemoval = prepared((db, t) =>
+  db
+    .update(t.credentialPlacements)
+    .set({ state: 'removed', removedAt: sql.placeholder('now') })
+    .where(and(placementIs(t), sql`${t.credentialPlacements.state} = 'removal-failed'`))
+    .returning()
     .prepare(),
 )
 
@@ -837,11 +919,14 @@ export class CredentialsRepository {
    * One workspace's queries: its credentials, their secrets and its vault key are
    * that workspace's (POD-6959).
    * @param vault the workspace's vault, once its store has opened it (undefined before).
+   * @param changed tells every process, after the commit, that a credential's secret or status
+   *   changed (the `credential` wake-up, POD-8106): a caller waiting for a renewal re-reads then.
    */
   constructor(
     queries: WorkspaceQueries,
     private readonly vault: () => VaultKeyCheck | undefined,
     private readonly expiryChanged?: (id: CredentialId, expiresAt: string | null) => Promise<void>,
+    private readonly changed?: (id: CredentialId) => void,
   ) {
     this.scope = queries.db
     this.createOrJoinTransaction = queries.createOrJoinTransaction
@@ -854,6 +939,16 @@ export class CredentialsRepository {
   }
 
   /**
+   * After the outermost commit: `id` changed. Called AFTER the method's own transaction returned,
+   * so the step registers on an enclosing transaction if there is one and otherwise runs now,
+   * after this commit: a reader woken by it in another connection sees the change.
+   */
+  private announce(id: CredentialId): void {
+    const changed = this.changed
+    if (changed !== undefined) afterCommit(() => changed(id), 'credentials:changed-wake-up')
+  }
+
+  /**
    * Insert a credential and its first secret (version 1) in one transaction. The
    * secret was sealed beforehand for `input.id`, so nothing inside waits on the key.
    */
@@ -863,9 +958,9 @@ export class CredentialsRepository {
   ): Promise<CredentialRecord> {
     return await this.createOrJoinTransaction(async () => {
       const record = await this.insert(input)
-      if ((await this.putSecret(input.id, sealed, 0)) !== 1) {
-        throw new Error('a new credential already had a stored secret')
-      }
+      const saved = await this.putSecret(input.id, sealed, 0)
+      if (saved === 'stale-key') throw new VaultResetError()
+      if (saved !== 1) throw new Error('a new credential already had a stored secret')
       return record
     })
   }
@@ -965,6 +1060,7 @@ export class CredentialsRepository {
       await setCredentialStatus(this.db).run({ id, status, statusReason: reason, now: now() })
       if (status === 'revoked') await this.expiryChanged?.(id, null)
     })
+    this.announce(id)
   }
 
   /** It was shown to work at `at` (a provider accepted it). */
@@ -995,6 +1091,7 @@ export class CredentialsRepository {
       statusReason: reason,
       now: now(),
     })
+    if (moved.length > 0) this.announce(id)
     return moved.length > 0
   }
 
@@ -1068,24 +1165,29 @@ export class CredentialsRepository {
         now: now(),
       })
     })
+    this.announce(id)
   }
 
   /**
    * Store a newly sealed secret as version `expectedVersion + 1`, only if the
-   * newest stored version is still `expectedVersion` (0: none yet). Otherwise
-   * `'conflict'`, and nothing changes. Older versions are deleted, so one secret
+   * newest stored version is still `expectedVersion` (0: none yet) and the
+   * data key is still current. Otherwise return 'conflict' or 'stale-key'
+   * without changing anything. Older versions are deleted, so one secret
    * per credential is kept. The caller seals with the version it expects to get.
    */
   async putSecret(
     id: CredentialId,
     sealed: SealedSecret,
     expectedVersion: number,
-  ): Promise<number | 'conflict'> {
-    return await this.createOrJoinTransaction(async () => {
+  ): Promise<number | 'conflict' | 'stale-key'> {
+    const stored = await this.createOrJoinTransaction(async () => {
       const newest = await newestSecret(this.db).get({ credentialId: id })
       if ((newest?.version ?? 0) !== expectedVersion) return 'conflict'
       const version = expectedVersion + 1
-      await insertSecret(this.db).run({
+      const wrapped = this.vault()?.wrappedKeyFor(sealed.keyId)
+      if (!wrapped) return 'stale-key'
+      const [inserted] = await insertSecret(this.db).all({
+        wrapped,
         credentialId: id,
         version,
         ciphertext: sealed.ciphertext.toString('base64'),
@@ -1093,9 +1195,12 @@ export class CredentialsRepository {
         keyId: sealed.keyId,
         now: now(),
       })
+      if (!inserted) return 'stale-key'
       await deleteOlderSecrets(this.db).run({ credentialId: id, version })
       return version
     })
+    if (typeof stored === 'number') this.announce(id)
+    return stored
   }
 
   async latestSecret(id: CredentialId): Promise<LatestSecret | null> {
@@ -1137,23 +1242,28 @@ export class CredentialsRepository {
       kind: PlacementKind
       homeId?: string
       state: Exclude<PlacementState, 'removed'>
+      removalReason?: string
     }[]
   > {
-    return (await livePlacementsOfOwner(this.db).all({ ownerUserId })).map((r) => ({
-      credential: toRecord(r.credential),
-      machineId: r.machineId,
-      kind: toPlacementKind(r.kind),
-      ...(r.homeId ? { homeId: r.homeId } : {}),
-      state: r.state === 'present' ? 'present' : 'removal-pending',
-    }))
+    return (await livePlacementsOfOwner(this.db).all({ ownerUserId })).map((r) => {
+      const state = toPlacementState(r.state)
+      return {
+        credential: toRecord(r.credential),
+        machineId: r.machineId,
+        kind: toPlacementKind(r.kind),
+        ...(r.homeId ? { homeId: r.homeId } : {}),
+        state: state === 'removed' ? 'removal-pending' : state,
+        ...(r.removalReason ? { removalReason: r.removalReason } : {}),
+      }
+    })
   }
 
-  /** Placements on `machineId` still waiting for the machine to confirm their removal. */
-  async listPendingPlacementsOn(machineId: MachineId): Promise<Placement[]> {
-    return (await pendingPlacementsOn(this.db).all({ machineId })).map(toPlacement)
-  }
-
-  async setPlacementState(ref: PlacementRef, state: PlacementState): Promise<void> {
+  /**
+   * Mark a placement `present` or `removed` without asking its machine: a home that became
+   * another credential's. A removal that asks the machine is {@link startPlacementRemoval}, in
+   * the transaction that creates its command (POD-8075).
+   */
+  async setPlacementState(ref: PlacementRef, state: 'present' | 'removed'): Promise<void> {
     await setPlacement(this.db).run({
       credentialId: ref.credentialId,
       machineId: ref.machineId,
@@ -1161,6 +1271,64 @@ export class CredentialsRepository {
       state,
       removedAt: state === 'removed' ? now() : null,
     })
+  }
+
+  /** One placement by its key. */
+  async getPlacement(ref: PlacementRef): Promise<Placement | undefined> {
+    const row = await placementByKey(this.db).get({
+      credentialId: ref.credentialId,
+      machineId: ref.machineId,
+      kind: ref.kind,
+    })
+    return row ? toPlacement(row) : undefined
+  }
+
+  /**
+   * Start a removal of a `present` or `removal-failed` placement (POD-8075): it becomes
+   * `removal-pending` with its next run number. Call it in the transaction that creates the
+   * removal's command. `undefined` when the row is not there, or already pending or removed.
+   */
+  async startPlacementRemoval(ref: PlacementRef): Promise<Placement | undefined> {
+    const [row] = await startPlacementRemoval(this.db).all({
+      credentialId: ref.credentialId,
+      machineId: ref.machineId,
+      kind: ref.kind,
+    })
+    return row ? toPlacement(row) : undefined
+  }
+
+  /**
+   * End run `seq` of a placement's removal: `removed`, or `removal-failed` with `reason`.
+   * `undefined` when the row is not waiting for that run (gone, placed again, a later run).
+   */
+  async endPlacementRemoval(
+    ref: PlacementRef,
+    seq: number,
+    end:
+      | { readonly state: 'removed' }
+      | { readonly state: 'removal-failed'; readonly reason: string },
+  ): Promise<Placement | undefined> {
+    const [row] = await endPlacementRemoval(this.db).all({
+      credentialId: ref.credentialId,
+      machineId: ref.machineId,
+      kind: ref.kind,
+      seq,
+      state: end.state,
+      reason: end.state === 'removal-failed' ? end.reason : null,
+      removedAt: end.state === 'removed' ? now() : null,
+    })
+    return row ? toPlacement(row) : undefined
+  }
+
+  /** A person dismissed a failed removal: the row ends `removed`. `undefined` when it had not failed. */
+  async dismissPlacementRemoval(ref: PlacementRef): Promise<Placement | undefined> {
+    const [row] = await dismissPlacementRemoval(this.db).all({
+      credentialId: ref.credentialId,
+      machineId: ref.machineId,
+      kind: ref.kind,
+      now: now(),
+    })
+    return row ? toPlacement(row) : undefined
   }
 
   async allowMachine(id: CredentialId, machineId: MachineId, allowedBy: UserId): Promise<void> {

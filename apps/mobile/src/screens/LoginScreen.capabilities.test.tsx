@@ -1,6 +1,11 @@
+import { ServerCapabilitiesContext } from '@podium/client-core/react/server-capabilities'
 import { cleanup, render, screen } from '@testing-library/react'
 import { afterEach, expect, test, vi } from 'vitest'
-import { accountCapabilities, passwordCapabilities } from '../test-support/auth-capabilities'
+import {
+  accountCapabilities,
+  cloudServer,
+  passwordCapabilities,
+} from '../test-support/auth-capabilities'
 
 vi.mock('../client/server-profile-context', () => ({
   useServerProfile: () => ({ profile: { id: 'phone', name: 'Phone' } }),
@@ -17,6 +22,21 @@ vi.mock('../components/HostedSignInButton', () => ({
 import { LoginScreen } from './LoginScreen'
 
 afterEach(() => cleanup())
+test('hosted never gives host setup instructions even with an admin-link prompt', () => {
+  render(
+    <ServerCapabilitiesContext.Provider value={cloudServer}>
+      <LoginScreen
+        httpOrigin="https://workspace.example"
+        capabilities={passwordCapabilities}
+        prompt="password"
+        onAuthed={() => {}}
+      />
+    </ServerCapabilitiesContext.Provider>,
+  )
+  expect(screen.getByText(/Sign in to Podium Cloud/i)).toBeTruthy()
+  expect(screen.queryByText(/podium setup/)).toBeNull()
+})
+
 test('phone password-only prompt hides email and shows host reset help', () => {
   render(
     <LoginScreen

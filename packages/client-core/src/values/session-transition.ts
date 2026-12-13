@@ -12,15 +12,34 @@
  *
  * A refusal (`lifecycleFailure`) belongs to one revision: it shows while that
  * is still the current one, and the next edit clears it.
+ *
+ * A STOP OR HIBERNATE THAT NOTHING CAN ACT ON YET (POD-8158): the wish is saved, and the process
+ * that holds the machine's link acts on it. When the machine is not reachable (its daemon is
+ * offline, or this app's live connection to that process is down or not known yet) it says so
+ * instead of "Stopping…": the wish is done when the machine reconnects.
  */
 
-import type { SessionMeta } from '@podium/model'
+import { machinePresence, type SelectableMachine, type SessionMeta } from '@podium/model'
+import { commandStatusText, sessionRunStatus } from '@podium/protocol/command-status'
 
 export type SessionTransition =
   | { readonly kind: 'starting' | 'stopping' | 'hibernating' }
   /** A start or a resume is saved and waits for its machine to connect (POD-7680, POD-7758):
    *  no time limit. */
-  | { readonly kind: 'waiting-for-machine' }
+  | { readonly kind: 'waiting-for-machine'; readonly machine?: string }
+  /** A new session's repository is being cloned onto its machine (POD-8115): its start waits
+   *  for the clone, however long; stopping or deleting the session ends the wait. */
+  | { readonly kind: 'cloning'; readonly machine?: string }
+  /** The issue's branch is being brought to the session's machine (POD-8071): the step, and
+   *  whether that machine is connected (a leg it has not taken waits for it). */
+  | {
+      readonly kind: 'branch-transfer'
+      readonly step: 'tips' | 'export' | 'import'
+      readonly machine?: string
+      readonly waiting?: true
+    }
+  /** A stop or hibernate is saved, and its machine is not reachable now (POD-8158). */
+  | { readonly kind: 'machine-unreachable'; readonly desired: 'stopped' | 'hibernated' }
   | { readonly kind: 'resume-timeout'; readonly retryable: boolean }
   | {
       readonly kind: 'refused'
@@ -32,7 +51,10 @@ type TransitionFields = Pick<
   SessionMeta,
   'desired' | 'revision' | 'observedRevision' | 'lifecycleFailure'
 > &
-  Partial<Pick<SessionMeta, 'status'>>
+  Partial<Pick<SessionMeta, 'status' | 'startWait'>> & {
+    /** The machine the session waits for, by name, when the caller knows it. */
+    readonly machineName?: string
+  }
 
 const ON_ITS_WAY = {
   running: 'starting',
@@ -45,18 +67,35 @@ const ON_ITS_WAY = {
  * session's machine is connected; unknown (undefined) reads as connected. A resume for a machine
  * that is not is saved and waits for it (POD-7680), so it says so instead of "Starting…". So
  * does a new session's first start (POD-7758): its row is `starting` from its creation, with no
- * wish of its own, and a start not yet placed is painted as such a row.
+ * wish of its own, and a start not yet placed is painted as such a row. `machineReachable` is
+ * whether the machine is KNOWN connected now ({@link machineReachable}); `false` turns a pending
+ * stop or hibernate into "not reachable" (POD-8158), and undefined reads as reachable.
  */
 export function sessionTransition(
   session: TransitionFields | undefined,
   machineOnline?: boolean,
+  machineReachable?: boolean,
 ): SessionTransition | undefined {
+  if (session?.status === 'starting' && session.startWait === 'cloning') {
+    return session.machineName
+      ? { kind: 'cloning', machine: session.machineName }
+      : { kind: 'cloning' }
+  }
+  if (session?.status === 'starting' && session.startWait?.startsWith('branch-')) {
+    const step = session.startWait.slice('branch-'.length) as 'tips' | 'export' | 'import'
+    return {
+      kind: 'branch-transfer',
+      step,
+      ...(session.machineName ? { machine: session.machineName } : {}),
+      ...(machineOnline === false && step !== 'export' ? { waiting: true as const } : {}),
+    }
+  }
   if (
     session?.status === 'starting' &&
     machineOnline === false &&
     (session.desired === undefined || session.desired === 'running')
   ) {
-    return { kind: 'waiting-for-machine' }
+    return waitingFor(session)
   }
   if (session?.desired === undefined) return undefined
   if (session.desired === 'running' && session.status === 'live') return undefined
@@ -64,7 +103,10 @@ export function sessionTransition(
   const observed = session.observedRevision ?? 1
   if (revision > observed) {
     if (session.desired === 'running' && machineOnline === false) {
-      return { kind: 'waiting-for-machine' }
+      return waitingFor(session)
+    }
+    if (session.desired !== 'running' && machineReachable === false) {
+      return { kind: 'machine-unreachable', desired: session.desired }
     }
     return { kind: ON_ITS_WAY[session.desired] }
   }
@@ -74,6 +116,12 @@ export function sessionTransition(
   }
   return undefined
 }
+
+/** The wait for a machine, named when the row names it (POD-8068: "Waiting for <machine>"). */
+const waitingFor = (session: TransitionFields): SessionTransition =>
+  session.machineName
+    ? { kind: 'waiting-for-machine', machine: session.machineName }
+    : { kind: 'waiting-for-machine' }
 
 /** The words for a transition, the same on every surface. */
 export function sessionTransitionLabel(t: SessionTransition): string {
@@ -85,7 +133,29 @@ export function sessionTransitionLabel(t: SessionTransition): string {
     case 'hibernating':
       return 'Hibernating…'
     case 'waiting-for-machine':
-      return 'Waiting for the machine…'
+      return commandStatusText(sessionRunStatus, {
+        kind: sessionRunStatus.kind,
+        status: 'pending',
+        cancelRequested: false,
+        machineOnline: false,
+        machineName: t.machine,
+      }).line
+    case 'cloning':
+      return `Cloning onto ${t.machine ?? 'the machine'}… Stop or delete the session to cancel.`
+    case 'branch-transfer': {
+      const target = t.machine ?? 'the machine'
+      const text =
+        t.step === 'tips'
+          ? `Asking ${target} what it has`
+          : t.step === 'export'
+            ? 'Packing the branch on its machine'
+            : `Sending the branch to ${target}`
+      return `${text}…${t.waiting ? ` waiting for ${target}.` : ''} Stop or delete the session to cancel.`
+    }
+    case 'machine-unreachable':
+      return t.desired === 'stopped'
+        ? 'Machine not reachable. The session stops when it reconnects.'
+        : 'Machine not reachable. The session hibernates when it reconnects.'
     case 'resume-timeout':
       return 'Resume timed out waiting for the agent. The request may still complete.'
     case 'refused':
@@ -95,4 +165,16 @@ export function sessionTransitionLabel(t: SessionTransition): string {
           ? `Couldn't end — ${t.reason}`
           : `Couldn't hibernate — ${t.reason}`
   }
+}
+
+/**
+ * Whether a session's machine is KNOWN connected now (POD-8158): its daemon online, as this app's
+ * live connection reads it. Not when that reading is offline, not known yet, or lost with the
+ * connection (the process holding the machine's link is then out of reach). For
+ * {@link sessionTransition}'s `machineReachable`.
+ */
+export function machineReachable(
+  machine: Pick<SelectableMachine, 'online' | 'onlineKnown' | 'availability'>,
+): boolean {
+  return machinePresence(machine) === 'Online' && machine.availability?.daemon !== false
 }

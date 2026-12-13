@@ -5,7 +5,7 @@ import { asIssueId } from '@podium/model'
 import { sql } from 'drizzle-orm'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { SessionStore } from '../../store'
-import { legacyWorkspaceQueries } from '../../store/executor/sync-drizzle'
+import { workspaceQueries } from '../../store/executor/sync-drizzle'
 import { NotificationArbiter } from '../../store/notification-facts'
 import {
   type EffectOnceCase,
@@ -92,10 +92,10 @@ async function spawnCase(): Promise<EffectOnceCase<Instance>> {
 }
 
 async function budgetRows(store: SessionStore) {
-  const queries = legacyWorkspaceQueries(store.database.queries, store.workspaceId)
+  const queries = workspaceQueries(store.database.queries, store.workspaceId)
   return await store.transact(
     async () =>
-      await queries.rootDb.all<{ issue_key: string; day: string; count: number }>(sql`
+      await queries.db.drizzle.all<{ issue_key: string; day: string; count: number }>(sql`
       SELECT issue_key, day, count FROM message_spawn_budgets
       WHERE workspace_id = ${store.workspaceId} ORDER BY issue_key, day
     `),

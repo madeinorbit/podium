@@ -54,7 +54,11 @@ const SIGNALS: ReadonlySet<string> = new Set<WakeUpSignal>([
   'job',
   'visibility',
   'effect',
-  'notification-config',
+  'credential',
+  'saved-reading',
+  'machine-link',
+  'client-log-level',
+  'workspace-state',
 ])
 
 /** A line longer than this is not a notice; the connection that sent it is dropped. */
@@ -129,12 +133,18 @@ function isKey(key: string): boolean {
   return key.length > 0 && !/[\r\n]/.test(key)
 }
 
+/** Whether this build knows `signal`: one it does not is the next build's (POD-8484). */
+function isKnownSignal(signal: string): signal is WakeUpSignal {
+  return SIGNALS.has(signal)
+}
+
 /**
  * Split a socket's bytes into notices. Returns a reader: feed it chunks, it calls `onNotice`
- * per complete line and returns false when a line ran past {@link MAX_LINE_BYTES}.
+ * per complete line, of any signal name (the caller decides what a name it does not know means),
+ * and returns false when a line ran past {@link MAX_LINE_BYTES}.
  */
 function lineReader(
-  onNotice: (key: WakeUpKey, signal: WakeUpSignal) => void,
+  onNotice: (key: WakeUpKey, signal: string) => void,
 ): (chunk: Buffer | string) => boolean {
   let partial = ''
   return (chunk) => {
@@ -146,7 +156,7 @@ function lineReader(
       const space = line.indexOf(' ')
       const signal = space > 0 ? line.slice(0, space) : ''
       const key = space > 0 ? line.slice(space + 1) : ''
-      if (SIGNALS.has(signal) && isKey(key)) onNotice(key, signal as WakeUpSignal)
+      if (/^[a-z][a-z-]*$/.test(signal) && isKey(key)) onNotice(key, signal)
       newline = partial.indexOf('\n')
     }
     return partial.length <= MAX_LINE_BYTES
@@ -190,6 +200,7 @@ export function localWakeUpTransport(options: LocalWakeUpTransportOptions): Loca
   let mode: LocalWakeUpTransport['mode'] = 'connecting'
   let receive: ((key: WakeUpKey, signal: WakeUpSignal) => void) | undefined
   let onReady: (() => void) | undefined
+  let onDisconnected: (() => void) | undefined
   /** Ready happened before `listen` registered: call `onReady` there. */
   let readyPending = false
   const ready = () => {
@@ -210,8 +221,10 @@ export function localWakeUpTransport(options: LocalWakeUpTransportOptions): Loca
     peers.add(peer)
     peer.setNoDelay?.(true)
     const read = lineReader((key, signal) => {
-      // The serving process wakes its own subscribers and every writer, the sender too.
-      deliver(key, signal)
+      // The serving process wakes its own subscribers and every writer, the sender too. A
+      // signal this build does not know is still relayed: the writers of the next build, in a
+      // rolling deploy, listen for it (POD-8484).
+      if (isKnownSignal(signal)) deliver(key, signal)
       broadcast(`${signal} ${key}\n`)
     })
     peer.on('data', (chunk: Buffer) => {
@@ -270,7 +283,9 @@ export function localWakeUpTransport(options: LocalWakeUpTransportOptions): Loca
       const attempt = connect(options.path)
       socket = attempt
       let wasConnected = false
-      const read = lineReader(deliver)
+      const read = lineReader((key, signal) => {
+        if (isKnownSignal(signal)) deliver(key, signal)
+      })
       attempt.once('connect', () => {
         wasConnected = true
         connected = true
@@ -292,6 +307,8 @@ export function localWakeUpTransport(options: LocalWakeUpTransportOptions): Loca
         }
         if (!closed) {
           mode = 'connecting'
+          readyPending = false
+          onDisconnected?.()
           if (wasConnected) log.info('workspace wake-up socket closed; connecting again')
           scheduleReconnect()
         }
@@ -344,9 +361,10 @@ export function localWakeUpTransport(options: LocalWakeUpTransportOptions): Loca
       return dropped
     },
 
-    listen(onReceive, onReadyCallback) {
+    listen(onReceive, onReadyCallback, onDisconnectedCallback) {
       receive = onReceive
       onReady = onReadyCallback
+      onDisconnected = onDisconnectedCallback
       if (readyPending) {
         readyPending = false
         onReadyCallback()

@@ -17,7 +17,12 @@
         "simulator": false
       }
     },
+    "staging": {
+      "distribution": "internal",
+      "env": { "PODIUM_CLOUD_STAGE": "staging" }
+    },
     "production": {
+      "env": { "PODIUM_CLOUD_STAGE": "production" },
       "distribution": "store",
       "autoIncrement": true,
       "ios": {

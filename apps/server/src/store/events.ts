@@ -6,7 +6,8 @@
  * event-subscriptions design Phase B).
  */
 
-import { type SessionId } from '@podium/model'
+import { createLogger } from '@podium/logger'
+import type { SessionId } from '@podium/model'
 import { ISSUE_EVENTS_DEFAULT_LIMIT, ProviderCursor } from '@podium/protocol'
 import { RuntimeEvent } from '@podium/protocol/daemon'
 import {
@@ -55,6 +56,8 @@ import { bareColumns, throughIndex } from './index-hints'
 import { jobDeadlineNeeded } from './job-deadline'
 import { RUNTIME_EVENT_LOG_KIND } from './runtime-event-kind'
 import type { Subscription } from './types'
+
+const log = createLogger('server:store')
 
 /**
  * Captured at load: a test that fakes timers must not stall the store's own
@@ -1007,6 +1010,26 @@ export interface EventPrunePlan {
  */
 export type EventLogCommit = ChangeLogCommit
 
+/** A stored runtime event payload, parsed; its `t` / `ev` / `kind` when it does not parse. */
+function parsedRuntimeEvent(
+  payload: string,
+): { ok: true; event: RuntimeEvent } | { ok: false; type: string } {
+  let raw: unknown
+  try {
+    raw = JSON.parse(payload)
+  } catch {
+    return { ok: false, type: 'unreadable' }
+  }
+  const parsed = RuntimeEvent.safeParse(raw)
+  if (parsed.success) return { ok: true, event: parsed.data }
+  const body = (raw ?? {}) as { t?: unknown; ev?: { ev?: unknown }; change?: { kind?: unknown } }
+  const inner = body.ev?.ev ?? body.change?.kind
+  return {
+    ok: false,
+    type: [body.t, inner].filter((part) => typeof part === 'string').join('/') || 'unknown',
+  }
+}
+
 export class EventsRepository {
   private logCommit: EventLogCommit | undefined
   private eventAppended: (() => Promise<void>) | undefined
@@ -1154,16 +1177,47 @@ export class EventsRepository {
     return row !== undefined && row !== null
   }
 
+  /**
+   * The runtime log after `afterId`, oldest first, for the board projection.
+   *
+   * A ROW THAT NO LONGER PARSES IS SKIPPED, with one warning naming its id and type, and the
+   * read moves past it: a projector that threw on one row would stall for good. Such rows are
+   * events whose arm was deleted (POD-8002's metadata title/model/colour, POD-8004's
+   * `workspace` / `cwd-changed`), saved before the server updated. This is the one path for
+   * every row, not a path for old daemons. A batch made only of skipped rows reads on, so a
+   * run of them never ends the drain early.
+   */
   async listRuntimeEventsAfter(afterId: number, limit = 128): Promise<RuntimeEventLogRecord[]> {
-    const rows = await runtimeEventsAfter(this.db).all({ afterId, limit })
-    return rows.map((row) => ({
-      id: row.id,
-      // POLYMORPHIC BRAND DECODE: `subject` cannot carry one schema brand; the
-      // kind filter above establishes that these subjects are session ids.
-      sessionId: row.subject as SessionId,
-      event: RuntimeEvent.parse(JSON.parse(row.payload)),
-    }))
+    const records: RuntimeEventLogRecord[] = []
+    let from = afterId
+    for (;;) {
+      const rows = await runtimeEventsAfter(this.db).all({ afterId: from, limit })
+      for (const row of rows) {
+        const event = parsedRuntimeEvent(row.payload)
+        if (event.ok) {
+          records.push({
+            id: row.id,
+            // POLYMORPHIC BRAND DECODE: `subject` cannot carry one schema brand; the
+            // kind filter above establishes that these subjects are session ids.
+            sessionId: row.subject as SessionId,
+            event: event.event,
+          })
+        } else if (row.id > this.unparsedWarnedThrough) {
+          this.unparsedWarnedThrough = row.id
+          log.warn('runtime event skipped: it no longer parses', {
+            seq: row.id,
+            type: event.type,
+          })
+        }
+      }
+      const last = rows.at(-1)
+      if (records.length > 0 || rows.length < limit || !last) return records
+      from = last.id
+    }
   }
+
+  /** The highest skipped runtime log id already warned about: one warning per row. */
+  private unparsedWarnedThrough = 0
 
   async runtimeEventProjectionCursor(projector: string): Promise<number> {
     const row = await projectionCursorOf(this.db).get({ projector })

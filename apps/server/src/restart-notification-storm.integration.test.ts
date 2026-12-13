@@ -8,10 +8,10 @@ import type { AgentObservation, ObservationProvider, ServerMessage } from '@podi
 import type { ControlMessage } from '@podium/protocol/daemon'
 import { normalizeSettings } from '@podium/runtime'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { SessionRegistry } from './live/relay'
 import { createJobKinds } from './modules/jobs/kinds'
 import { ATTENTION_PUSH } from './modules/notify/attention-push'
 import { defineAttentionPushJob } from './modules/notify/attention-push-job'
-import { SessionRegistry } from './relay'
 import type { SessionStore } from './store'
 import { attachTestClient } from './test-support/client-transport'
 import { daemonObserver } from './test-support/daemon-observer'
@@ -21,6 +21,7 @@ import { reportAnyToServer, reportToServer } from './test-support/machine-report
 import { pendingMessages } from './test-support/message-delivery-jobs'
 import { openTestStore } from './test-support/open-test-store'
 import { runStarted } from './test-support/session-run'
+import { runStewardPoll } from './test-support/steward-poll'
 
 type RestartKind = 'daemon-only' | 'server-only' | 'server-and-daemon'
 
@@ -128,25 +129,16 @@ describe('isolated restart notification-storm acceptance', () => {
       roots.push(root)
       const dbPath = join(root, 'state', 'podium.db')
       const ntfy = vi.fn()
-      const telegram = vi.fn()
-      const telegramRequest = vi.fn()
       const web: ServerMessage[] = []
       // A server restart reopens the same owned host machine; reminting here
       // would model a replacement machine and invalidate every durable binding.
       const hostMachineId = asMachineId(randomUUID())
       let store = await openTestStore(dbPath, hostMachineId)
-      let registry = await SessionRegistry.create(
-        store,
-        { ntfy, telegram },
-        { instanceId: 'default' },
-      )
-      registry.bus.on('notification.telegramRequested', telegramRequest)
+      let registry = await SessionRegistry.create(store, { ntfy }, { instanceId: 'default' })
       // External attention pushes run as a background job in the worker, not in the serving
       // process (b12a031f1a): a state write schedules one per session and the worker sends it.
       const kinds = createJobKinds()
-      const pushJob = defineAttentionPushJob(kinds, { ntfy, telegram }, async (_store, request) => {
-        telegramRequest(request)
-      })
+      const pushJob = defineAttentionPushJob(kinds, { ntfy })
       /** The worker's turn: run the session's push job if a state write scheduled one. */
       const runScheduledPushes = async (): Promise<void> => {
         for (const sessionId of [parentId, childId]) {
@@ -194,42 +186,26 @@ describe('isolated restart notification-storm acceptance', () => {
         })
       }
       await attach()
-      await registry.modules.settings.setSettingsFor(
+      await registry.services.settings.setSettingsFor(
         firstAdminMemberId(),
         normalizeSettings({
           notifications: {
             web: true,
             ntfyTopic: 'isolated-restart-storm',
-            telegramChatId: 'fixture-chat',
           },
           experimental: { notifications: true },
           autoContinue: { enabled: true, promptDismissed: true },
         }),
       )
-      // The bot token is a server-owned secret and the blob write refuses one
-      // (POD-420): configuring it is `setSecret`'s job, which is the only path
-      // authorized to write credential material.
-      await registry.modules.settings.setSecret('notifications.telegramBotToken', 'fixture-token')
-      // Outbound routing is usable only after the same owner's chat has passed
-      // the binding ceremony; a preference string alone is intentionally inert.
-      await store.telegramBindings.upsert({
-        chatId: 'fixture-chat',
-        userId: firstAdminMemberId(),
-        boundAt: at(0),
-        boundBy: {
-          actor: { kind: 'user', id: firstAdminMemberId() },
-          onBehalfOf: firstAdminMemberId(),
-        },
-      })
       attachTestClient(registry.clientGateway, (message) => web.push(message))
       const parentId = `parent-${provider}`
       const childId = asSessionId(`child-${provider}`)
-      await registry.modules.sessions.createSession({
+      await registry.live.sessions.createSession({
         sessionId: asSessionId(parentId),
         agentKind: 'claude-code',
         cwd: join(root, 'parent'),
       })
-      await registry.modules.sessions.createSession({
+      await registry.live.sessions.createSession({
         sessionId: childId,
         agentKind: provider,
         cwd: join(root, 'child'),
@@ -320,7 +296,6 @@ describe('isolated restart notification-storm acceptance', () => {
       await runScheduledPushes()
       const baseline = {
         ntfy: ntfy.mock.calls.length,
-        telegram: telegramRequest.mock.calls.length,
         attention: web.filter((message) => message.type === 'attentionEvent').length,
       }
 
@@ -339,12 +314,7 @@ describe('isolated restart notification-storm acceptance', () => {
           await registry.dispose()
           await store.close()
           store = await openTestStore(dbPath, hostMachineId)
-          registry = await SessionRegistry.create(
-            store,
-            { ntfy, telegram },
-            { instanceId: 'default' },
-          )
-          registry.bus.on('notification.telegramRequested', telegramRequest)
+          registry = await SessionRegistry.create(store, { ntfy }, { instanceId: 'default' })
           attachTestClient(registry.clientGateway, (message) => web.push(message))
           await attach()
         }
@@ -409,7 +379,7 @@ describe('isolated restart notification-storm acceptance', () => {
       // state commit (POD-6233); settle it so the steward and the empty-log
       // assertions below see every row the restarts could have produced.
       await store.events.settleGroupedAppends()
-      await registry.runStewardTick()
+      await runStewardPoll(store, registry.services)
       await runScheduledPushes()
 
       expect(bootstrapSnapshots).toHaveLength(6)
@@ -423,8 +393,6 @@ describe('isolated restart notification-storm acceptance', () => {
       ).toBe(originalRecency)
       expect(await store.sync.listQueuedMessages(childId)).toEqual([])
       expect(ntfy).toHaveBeenCalledTimes(baseline.ntfy)
-      expect(telegramRequest).toHaveBeenCalledTimes(baseline.telegram)
-      expect(telegram).not.toHaveBeenCalled()
       expect(web.filter((message) => message.type === 'attentionEvent')).toHaveLength(
         baseline.attention,
       )
@@ -471,8 +439,8 @@ describe('isolated restart notification-storm acceptance', () => {
       await deliver(terminal)
       await deliver(terminal)
       await store.events.settleGroupedAppends()
-      await registry.runStewardTick()
-      await registry.runStewardTick()
+      await runStewardPoll(store, registry.services)
+      await runStewardPoll(store, registry.services)
       await runScheduledPushes()
 
       const phaseEvents = await store.events.listEventsSince(0, { kinds: ['session.phase'] })
@@ -481,15 +449,6 @@ describe('isolated restart notification-storm acceptance', () => {
         'errored',
       ])
       expect(ntfy).toHaveBeenCalledTimes(baseline.ntfy + 1)
-      expect(telegramRequest).toHaveBeenCalledTimes(baseline.telegram + 1)
-      expect(telegramRequest).toHaveBeenCalledWith({
-        ownerUserId: firstAdminMemberId(),
-        sessionId: childId,
-        text: expect.any(String),
-      })
-      // Owner-routed requests are consumed by MessagingService at the server
-      // composition root; the legacy ambient pusher must remain unused.
-      expect(telegram).not.toHaveBeenCalled()
       expect(web.filter((message) => message.type === 'attentionEvent')).toHaveLength(
         baseline.attention + 1,
       )
@@ -510,7 +469,6 @@ describe('isolated restart notification-storm acceptance', () => {
 
       const effectsBeforeFinalRestart = {
         ntfy: ntfy.mock.calls.length,
-        telegram: telegram.mock.calls.length,
         web: web.filter((message) => message.type === 'attentionEvent').length,
         facts: await durableCounts(store, childId, parentId),
       }
@@ -521,10 +479,9 @@ describe('isolated restart notification-storm acceptance', () => {
       expect(new Set(bootstrapAcks.map((ack) => ack.generation)).size).toBe(8)
       expect(bootstrapAcks.at(-1)?.result).toBe('rejected')
       await store.events.settleGroupedAppends()
-      await registry.runStewardTick()
+      await runStewardPoll(store, registry.services)
       await runScheduledPushes()
       expect(ntfy).toHaveBeenCalledTimes(effectsBeforeFinalRestart.ntfy)
-      expect(telegram).toHaveBeenCalledTimes(effectsBeforeFinalRestart.telegram)
       expect(web.filter((message) => message.type === 'attentionEvent')).toHaveLength(
         effectsBeforeFinalRestart.web,
       )

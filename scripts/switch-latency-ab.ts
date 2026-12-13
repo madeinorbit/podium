@@ -38,10 +38,10 @@
  * Env: BENCH_SESSIONS (588), BENCH_ISSUES (800), BENCH_CYCLES (250).
  */
 
-import { fixtureWriteScope } from '@podium/sync/testing'
 import type { SessionId } from '@podium/model'
 import { asIssueId, firstAdminMemberId } from '@podium/model'
 import type { PerfPrincipalSlice, PerfSnapshot } from '@podium/protocol'
+import { fixtureWriteScope } from '@podium/sync/testing'
 import type { IssueRow } from '../apps/server/src/store'
 
 // The server is imported DYNAMICALLY, inside `runArm`, and that is load-bearing
@@ -161,7 +161,7 @@ const pickPhases = (
 ): Record<string, { count: number; p50Ms: number; p90Ms: number; p99Ms: number }> => {
   const out: Record<string, { count: number; p50Ms: number; p90Ms: number; p99Ms: number }> = {}
   for (const name of SWITCH_PHASES) {
-    const summary = phases[name]
+    const summary = phases?.[name]
     if (summary === undefined) continue
     out[name] = {
       count: summary.count,
@@ -182,7 +182,9 @@ async function until(check: () => boolean, timeoutMs = 15_000): Promise<void> {
 }
 
 async function runArm(label: string): Promise<ArmReport> {
-  const { SessionRegistry } = await import('../apps/server/src/relay')
+  const { SessionRegistry } = await import('../apps/server/src/live/relay')
+  // The process's own perf registry (POD-8164): no workspace registry holds one.
+  const { perf } = await import('../apps/server/src/modules/perf/registry')
   const { SessionStore } = await import('../apps/server/src/store')
   const store = await SessionStore.open(':memory:')
   await store.transact(async () => {
@@ -195,14 +197,14 @@ async function runArm(label: string): Promise<ArmReport> {
     for (let index = 0; index < SESSION_COUNT; index += 1) {
       sessionIds.push(
         (
-          await registry.modules.sessions.createSession({
+          await registry.live.sessions.createSession({
             agentKind: 'shell',
             cwd: `/switch-latency-bench/session-${index}`,
           })
         ).sessionId,
       )
     }
-    registry.modules.sessions.flushBroadcasts()
+    registry.live.sessions.flushBroadcasts()
 
     const publications: string[] = []
     const clientId = registry.clientGateway.attachClient({
@@ -225,7 +227,7 @@ async function runArm(label: string): Promise<ArmReport> {
 
     // MEASURE FROM HERE. Everything above is fixture construction, and letting it
     // into the window is how a bench reports its own setup as switch cost.
-    registry.modules.perf.reset()
+    perf.reset()
     // The reset threw away the bootstrap's slice-size observation along with
     // everything else, so re-serve one connection to put a MEASURED slice size
     // back in the window. Without this the report would carry `samples: 0` and
@@ -251,14 +253,14 @@ async function runArm(label: string): Promise<ArmReport> {
         const before = publications.length
         const startedAt = performance.now()
         registry.clientGateway.routeClientFrame(clientId, { type, sessionId: target })
-        registry.modules.sessions.flushBroadcasts()
+        registry.live.sessions.flushBroadcasts()
         await until(() => publications.length > before)
         interactionMs.push(performance.now() - startedAt)
       }
       await new Promise((resolve) => setTimeout(resolve, 5))
     }
 
-    const snapshot = registry.modules.perf.snapshot()
+    const snapshot = perf.snapshot()
     return {
       label,
       at: new Date().toISOString(),

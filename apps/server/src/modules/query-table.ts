@@ -22,6 +22,7 @@
 
 import type { TransportTag } from '@podium/commands'
 import type { z } from 'zod'
+import type { DerivedQueryOptions } from './derived-family'
 
 /** Both shipped arms for reads that agents reach too; most families are trpc-only
  *  and say so by naming just that. */
@@ -47,3 +48,23 @@ export const defineQuery =
     run: (service: Svc, input: z.infer<In>, options?: QueryOptions) => Out,
     exposure: readonly TransportTag[] = TRPC_ONLY,
   ): Query<Svc, In, Out> => ({ input, exposure, run })
+
+/**
+ * A query that reads about sessions (POD-8700): its `run` takes the builder's options, whose
+ * `reach` says which sessions the caller may reach, as a required parameter, so the read
+ * cannot be written without it.
+ */
+export interface ReachQuery<Svc, In extends z.ZodTypeAny, Out> {
+  readonly input: In
+  readonly exposure: readonly TransportTag[]
+  readonly run: (service: Svc, input: z.infer<In>, options: DerivedQueryOptions) => Out
+}
+
+/** {@link defineQuery} for a {@link ReachQuery}. */
+export const defineReachQuery =
+  <Svc>() =>
+  <In extends z.ZodTypeAny, Out>(
+    input: In,
+    run: (service: Svc, input: z.infer<In>, options: DerivedQueryOptions) => Out,
+    exposure: readonly TransportTag[] = TRPC_ONLY,
+  ): ReachQuery<Svc, In, Out> => ({ input, exposure, run })

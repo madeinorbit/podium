@@ -1,10 +1,14 @@
 import type { MachineId, UserId } from '@podium/model'
 import { TRPCError } from '@trpc/server'
-import { type EnrollmentHost, type MachineManagementContext, machineTransition } from './enrollment'
+import {
+  type MachineManagementContext,
+  type MachineWriteHost,
+  machineTransition,
+} from './enrollment'
 
 /** An explicit admin decision; cancelling authority never grants it to a new identity. */
 export async function supersedeMachine(
-  host: EnrollmentHost,
+  host: MachineWriteHost,
   id: MachineId,
   replacementId: MachineId,
   actor: UserId,
@@ -22,9 +26,10 @@ export async function supersedeMachine(
   }
   if (id === replacementId)
     throw new TRPCError({ code: 'BAD_REQUEST', message: 'replacement must be a different machine' })
+  // Both rows are read inside the write transaction: of a supersede and a revoke,
+  // transfer or second supersede of either machine, the later one reads the earlier commit.
   await machineTransition(
     host,
-    [id, replacementId],
     async () => {
       await host.deps.store.transact(async () => {
         const old = await host.deps.store.machines.getMachine(id)

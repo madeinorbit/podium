@@ -59,7 +59,6 @@ describe('the vocabulary is derived and non-empty', () => {
     // The provider keys left the vocabulary for credentials (POD-6907).
     expect(tokens).not.toContain('apiKeys')
     expect(tokens).toContain('linearApiKey')
-    expect(tokens).toContain('telegramBotToken')
   })
 })
 
@@ -102,7 +101,6 @@ describe('this gate can say NO', () => {
       "const k = settings['integrations']['linearApiKey']",
       'const { linearApiKey } = settings.integrations',
       'const k = s.integrations.linearApiKey',
-      'const k = s.notifications.telegramBotToken',
       'const k = `${settings.integrations.linearApiKey}`',
     ]
     for (const form of forms) {
@@ -115,10 +113,7 @@ describe('this gate can say NO', () => {
     // gate someone silences. This is the case the first draft failed.
     for (const clean of [
       `const k = store.secrets.get('apiKeys.anthropic')`,
-      `const t = this.secrets.getOrEmpty('notifications.telegramBotToken')`,
       `const k = store.secrets.getOrEmpty("integrations.linearApiKey")`,
-      `telegramBotToken: () => store.secrets.getOrEmpty('notifications.telegramBotToken'),`,
-      `const t = this.deps.telegramBotToken()`,
       `// the material used to live at settings.apiKeys.openai\nconst k = 1`,
       `/* and at integrations.linearApiKey */\nconst k = 1`,
     ]) {

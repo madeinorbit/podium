@@ -8,14 +8,14 @@ import { describe, expect, it, vi } from 'vitest'
 import { DAEMON_WIRE_VERSION } from '../version'
 import { createHandshakeAcceptor } from './acceptor'
 import type { PeerHello } from './envelope'
+import { createDefaultAuthRegistry } from './strategies/default-registry'
 import { createAuthStrategyRegistry } from './strategies/registry'
 import type { AuthOutcome, PeerAuthStrategy } from './strategies/types'
-import { createDefaultAuthRegistry } from './strategies/default-registry'
 import {
   createRecordingMinter,
   fakeMachines,
-  helloFor,
   HOSTILE_CLAIMS,
+  helloFor,
   machineRecord,
   transportFacts,
 } from './test-support'
@@ -39,7 +39,10 @@ const acceptor = (over: Partial<Parameters<typeof createHandshakeAcceptor>[0]> =
 const goodHello = (over: Partial<PeerHello> = {}): string =>
   JSON.stringify(helloFor({ kind: 'machineToken', token: 'tok-ok' }, over))
 
-const APP_FRAME = JSON.stringify({ type: 'inventoryRequest' })
+const APP_FRAME = JSON.stringify({
+  type: 'machineQueryCancel',
+  id: 'a0a00000-0000-4000-8000-000000000001',
+})
 
 describe('handshake order — the gateway end', () => {
   it('rule 1: the first frame must be a hello; application traffic closes the connection', () => {

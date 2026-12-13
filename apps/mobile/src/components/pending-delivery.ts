@@ -7,14 +7,20 @@
  * held by a test without rendering a transcript.
  */
 
-import type { ConversationBubble } from '@podium/client-core/conversation'
+import {
+  type ConversationBubble,
+  retractLine as retractWords,
+  sentToMachineLine,
+  waitingReasonLine,
+} from '@podium/client-core/conversation'
 import { MESSAGE_ACCEPTED_LINE } from '@podium/model'
 import type { PendingTurn } from './TranscriptList'
 
 export type LocalPendingTurn = PendingTurn & { wire: string }
 
-/** The transcript list's row for one bubble. */
-export function pendingTurnOf(bubble: ConversationBubble): LocalPendingTurn {
+/** The transcript list's row for one bubble. `machineName` names the session's
+ *  machine in the lines about it (POD-8292). */
+export function pendingTurnOf(bubble: ConversationBubble, machineName?: string): LocalPendingTurn {
   return {
     id: bubble.id,
     at: bubble.at,
@@ -37,15 +43,18 @@ export function pendingTurnOf(bubble: ConversationBubble): LocalPendingTurn {
     ...(bubble.state === 'retracted' ? { retracted: true } : {}),
     ...(bubble.retract ? { retract: bubble.retract } : {}),
     ...(bubble.retractError ? { retractError: bubble.retractError } : {}),
+    ...(bubble.atMachine ? { atMachine: true as const } : {}),
+    ...(bubble.waitingReason ? { waitingReason: bubble.waitingReason } : {}),
+    ...(machineName ? { machineName } : {}),
   }
 }
 
-/** What the line under a bubble says about a retract of it (POD-4776). */
-export function retractLine(turn: Pick<PendingTurn, 'retracted' | 'retract'>): string | undefined {
+/** What the line under a bubble says about a retract of it (POD-4776, POD-8292). */
+export function retractLine(
+  turn: Pick<PendingTurn, 'retracted' | 'retract' | 'machineName'>,
+): string | undefined {
   if (turn.retracted) return 'retracted'
-  if (turn.retract === 'requested') return 'retracting…'
-  if (turn.retract === 'too-late') return 'too late to retract — already typed'
-  return undefined
+  return turn.retract ? retractWords(turn.retract, turn.machineName) : undefined
 }
 
 /** Why the bubble is drawn as not arriving, or undefined when it is not. */
@@ -67,11 +76,15 @@ export function pendingMetaLine(turn: PendingTurn): string {
     (turn.interrupted
       ? 'interrupted'
       : turn.queued
-        ? 'waiting its turn'
+        ? turn.waitingReason
+          ? `waiting · ${waitingReasonLine(turn.waitingReason, turn.machineName)}`
+          : 'waiting its turn'
         : turn.delivery === 'accepted'
           ? MESSAGE_ACCEPTED_LINE
           : turn.delivery === 'sent'
-            ? 'sent'
+            ? turn.atMachine
+              ? sentToMachineLine(turn.machineName)
+              : 'sent'
             : 'sending…')
   )
 }

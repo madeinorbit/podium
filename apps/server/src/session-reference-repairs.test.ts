@@ -1,17 +1,14 @@
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { asMachineId, asRepoId, firstAdminMemberId } from '@podium/model'
+import { asRepoId } from '@podium/model'
 import { openDatabase } from '@podium/runtime/sqlite'
 import { fixtureWriteScope } from '@podium/sync/testing'
-import { afterEach, describe, expect, it, vi } from 'vitest'
-import type { HandoffPlacement } from './modules/sessions/handoff/placement'
-import type { HandoffInput } from './modules/sessions/handoff/ports'
-import { HandoffPreflight, type HandoffPreflightPorts } from './modules/sessions/handoff/preflight'
-import { Session } from './modules/sessions/session'
-import { SessionRegistry } from './relay'
+import { afterEach, describe, expect, it } from 'vitest'
+import { SessionRegistry } from './live/relay'
 import { attachHostDaemon } from './test-support/host-daemon'
 import { openTestStore } from './test-support/open-test-store'
+import { sessionColumns } from './test-support/session-columns'
 
 const registries: SessionRegistry[] = []
 const dirs: string[] = []
@@ -34,7 +31,7 @@ async function fixture() {
   const registry = await SessionRegistry.create(store, undefined, { instanceId: 'default' })
   registries.push(registry)
   await attachHostDaemon(registry, () => {}, { repos: ['/heal/a', '/heal/b'] })
-  const sessions = registry.modules.sessions
+  const sessions = registry.live.sessions
   const a = await registry.issues.crud.create(registry.issues.reports.store.serverWriter, {
     repoPath: '/heal/a',
     title: 'A',
@@ -51,7 +48,7 @@ async function fixture() {
     await store.issues.upsertIssue(fixtureWriteScope(), { ...row!, seq: 1, repoId })
   }
   const { sessionId } = await sessions.createSession({ agentKind: 'shell', cwd: '/unmapped' })
-  await sessions.setSessionIssueId(sessions.serverWriter, sessionId, b.id)
+  await sessionColumns(registry).setSessionIssueId(sessions.serverWriter, sessionId, b.id)
   return { registry, store, sessions, sessionId, repoId }
 }
 
@@ -88,49 +85,5 @@ describe('S1 rare reference repairs', () => {
     expect(await f.registry.changeLedger.authority.snapshot('session')).toEqual(before)
     expect(await f.registry.changeLedger.cursor()).toBe(cursor)
     expect((await f.sessions.sessionById(f.sessionId))?.refRepoId).toBe(f.repoId)
-  })
-
-  it('handoff target id accompanies the legacy label and clears on failed preflight', async () => {
-    const f = await fixture()
-    const current = new Session({
-      sessionId: f.sessionId,
-      ownerUserId: await firstAdminMemberId(f.store),
-      durableLabel: 'fixture',
-      agentKind: 'shell',
-      cwd: '/p',
-      title: 'Handoff',
-      origin: { kind: 'spawn' },
-      createdAt: '2026-01-01T00:00:00.000Z',
-      geometry: { cols: 80, rows: 24 },
-      machineId: f.store.hostMachine!.id,
-      toDaemon: vi.fn(),
-    })
-    const target = asMachineId('machine:target')
-    const preflight = new HandoffPreflight({
-      mutateSessionView: (_id: Session['sessionId'], mutate: (session: Session) => void) =>
-        mutate(current),
-      broadcastSessions: () => {},
-      ensureTargetRepo: async () => {
-        expect(current.handoffTargetMachineId).toBe(target)
-        expect(current.toMeta()).toMatchObject({
-          handoffTargetMachineId: target,
-        })
-        throw new Error('clone failed')
-      },
-      rpc: {},
-    } as unknown as HandoffPreflightPorts)
-    await expect(
-      preflight.prepare(
-        {
-          session: current,
-          sourceRepo: { path: '/p' },
-          targetMachine: { id: target, name: 'Target' },
-        } as HandoffPlacement,
-        { sessionId: f.sessionId, machineId: target } as HandoffInput,
-        () => {},
-      ),
-    ).rejects.toThrow('clone failed')
-    expect(current.handoffTargetMachineId).toBeUndefined()
-    expect(current.handoffTargetMachineId).toBeUndefined()
   })
 })

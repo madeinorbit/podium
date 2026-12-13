@@ -78,8 +78,6 @@ function mockFetch(body: string, status = 200) {
 }
 
 const REQUEST = {
-  type: 'codexCompleteRequest' as const,
-  requestId: 'cc-1',
   model: 'gpt-5.5',
   messages: [{ role: 'user' as const, content: 'hi' }],
   tools: [],
@@ -275,11 +273,7 @@ describe('runCodexComplete', () => {
           )
 
     const outcome = await runCodexComplete({ credentialHome: home, fetchImpl }, REQUEST)
-    const frame = JSON.stringify({
-      type: 'codexCompleteResult',
-      requestId: REQUEST.requestId,
-      ...outcome,
-    })
+    const frame = JSON.stringify(outcome)
     // Neither half of the refresh lineage nor the provider account id.
     expect(frame).not.toContain(token)
     expect(frame).not.toContain(REFRESH)

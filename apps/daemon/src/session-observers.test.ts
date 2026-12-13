@@ -2439,7 +2439,7 @@ describe('Claude causal daemon emission', () => {
     await writeFile(oldTranscript, rotated ? acceptedText : `${acceptedText}${appendedText}`)
     if (rotated) await writeFile(transcript, appendedText)
     const acceptedOffset = Buffer.byteLength(acceptedText)
-    const liveOffset = Buffer.byteLength(rotated ? appendedText : `${acceptedText}${appendedText}`)
+    const appendedOffset = Buffer.byteLength(rotated ? appendedText : `${acceptedText}${appendedText}`)
     const oldCapture = await captureClaudeTranscript(oldTranscript)
     const acceptedCursor = {
       segmentId: claudeTranscriptSegmentId('claude-1', oldCapture),
@@ -2554,7 +2554,7 @@ describe('Claude causal daemon emission', () => {
       turnEpoch: reconciledEpoch,
       providerPromptId: opensNewEpoch ? null : 'prompt-5',
       nextPhase: reconciledPhase,
-      providerCursor: { components: { transcript: liveOffset, hook: 9 } },
+      providerCursor: { components: { transcript: appendedOffset, hook: 9 } },
     })
     if (rotated) {
       expect(bootstrap.providerCursor.predecessorSegmentId).toBe(acceptedCursor.segmentId)

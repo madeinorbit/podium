@@ -128,6 +128,10 @@ const openNoticeOfKey = prepared((db, t) =>
     .prepare(),
 )
 
+const deleteRecipient = prepared((db, t) =>
+  captureWrite(db.delete(t.notices).where(inWorkspace(t.notices, recipientIs(t)))).prepare(),
+)
+
 const resolveKey = prepared((db, t) =>
   captureWrite(
     db
@@ -349,6 +353,13 @@ export class NoticesRepository {
         throw new Error(`notice ${n.dedupeKey} conflicted but no open notice holds the key`)
       }
       return { notice: existing, created: false }
+    })
+  }
+
+  /** Account deletion removes resolved notices as well as open ones. */
+  async deleteRecipient(recipient: UserId): Promise<void> {
+    await inChangeLogTransaction(this.feedCapture, this.createOrJoinTransaction, async () => {
+      await deleteRecipient(this.db).run({ recipient })
     })
   }
 

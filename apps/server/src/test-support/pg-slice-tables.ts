@@ -33,7 +33,7 @@ import { attachLaneIntentAudit } from '../store/executor/lane-intent-audit'
 import { createPgStoreDriver } from '../store/executor/pg-driver'
 import { pgQueryLayer } from '../store/executor/pg-drizzle'
 import { instrumentDriver, statementProbeHubFor } from '../store/executor/statement-probe'
-import { type LegacyWorkspaceQueries, legacyWorkspaceQueries } from '../store/executor/sync-drizzle'
+import { type WorkspaceQueries, workspaceQueries } from '../store/executor/sync-drizzle'
 import { openMigratedTestDatabase } from './migrated-database'
 import { clonePgTestDatabase, type TestStoreEngine, testStoreEngine } from './pg-test-database'
 import { stageASeam } from './stage-a-seam'
@@ -45,7 +45,7 @@ export const PG_SLICE_TABLES = Object.freeze({ ...pgSchema, ...pgSyncTables })
 export interface SliceStore {
   readonly engine: TestStoreEngine
   /** What the repositories are constructed with, as `store.ts` constructs them. */
-  readonly queries: LegacyWorkspaceQueries
+  readonly queries: WorkspaceQueries
   /** What `countStatements` attaches to: the store's driver, on either engine. */
   readonly probeTarget: { readonly db: object }
   close(): Promise<void>
@@ -57,7 +57,7 @@ export async function openSliceStore(): Promise<SliceStore> {
     const database = openMigratedTestDatabase()
     return {
       engine: 'sqlite',
-      queries: legacyWorkspaceQueries(stageASeam(database), SELF_HOSTED_WORKSPACE_ID),
+      queries: workspaceQueries(stageASeam(database), SELF_HOSTED_WORKSPACE_ID),
       probeTarget: { db: database },
       close: async () => database.close(),
     }
@@ -85,7 +85,7 @@ export async function openSliceStore(): Promise<SliceStore> {
   })
   return {
     engine: 'pg',
-    queries: legacyWorkspaceQueries(executor.queries, SELF_HOSTED_WORKSPACE_ID),
+    queries: workspaceQueries(executor.queries, SELF_HOSTED_WORKSPACE_ID),
     probeTarget: { db: connection },
     close: async () => await executor.close(),
   }

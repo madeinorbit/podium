@@ -14,7 +14,7 @@ import {
   wordWantsAttention,
 } from '@podium/model/browser'
 import { type HarnessDescriptorWire, issueDisplayRef } from '@podium/protocol'
-import type { SessionView, SessionViewWithLink } from '../session-values'
+import { type SessionView, type SessionViewWithLink, sessionActivityAt } from '../session-values'
 import { type IssueNavigationModel, isEmptyDraftVessel, issueAbandoned } from './compose/issues'
 import { sessionParked, sessionPresentOnTask } from './fleet'
 import { agentLabel } from './quota'
@@ -191,7 +191,7 @@ export function missionTaskBucket(
   if (taskHidden(issue)) return null
   if (issueClosed(issue)) return 'done'
   if (issue.stage === 'proposed') return null
-  if (issue.stage === 'shipping' || working) return 'working'
+  if (working) return 'working'
   if (issue.stage === 'backlog' && !hasSessions) return 'todo'
   return 'waiting'
 }
@@ -523,19 +523,16 @@ const UNSTARTED = new Set(['proposed', 'backlog'])
  * Deliberately wider than `in_progress`, and deliberately not the complement of
  * {@link UNSTARTED}: `review` and the closed stages are begun too, and they have
  * their own segments because "waiting for you" and "over" are not "underway".
- * What is left is the three stages that mean someone is on it —
+ * What is left is the two stages that mean someone is on it —
  *
  *   `planning`    an agent is designing; the CLI tells every agent to sit here
  *                 while it investigates and to move to `in_progress` when it
  *                 starts changing code, so this is as picked-up as a stage gets
  *   `in_progress` the obvious one
- *   `shipping`    system-owned custody (`isSystemOwnedIssueStage`), which
- *                 `deckIssueState` and `operationalState` both already read as
- *                 working — the meter was the only surface that did not
  *
  * — and none of them may land in the `wait` remainder, whose word is `to go`.
  */
-const UNDERWAY = new Set(['planning', 'in_progress', 'shipping'])
+const UNDERWAY = new Set(['planning', 'in_progress'])
 
 /**
  * A spin-off the operator has STARTED has left the mission that discovered it.
@@ -588,8 +585,9 @@ export interface MissionSessionIndex {
   /** Issue ids carrying at least one {@link openSession} — the `some(...)`
    *  presence test the staffing rules ask, precomputed. */
   openIssues: Set<string>
-  /** Issue id → the latest `lastActiveAt` among its NON-ARCHIVED sessions, the
-   *  session half of {@link lastActiveAt}'s max. Absent when it has none. */
+  /** Issue id → the latest activity time (`sessionActivityAt`, POD-8048) among
+   *  its NON-ARCHIVED sessions, the session half of {@link lastActiveAt}'s max.
+   *  Absent when it has none. */
   lastActive: Map<string, string>
 }
 
@@ -646,9 +644,8 @@ export function indexMissionSessions(sessions: readonly SessionView[]): MissionS
     if (openSession(session)) openIssues.add(issueId)
     if (session.archived) continue
     const seen = lastActive.get(issueId)
-    if (seen === undefined || session.lastActiveAt > seen) {
-      lastActive.set(issueId, session.lastActiveAt)
-    }
+    const at = sessionActivityAt(session)
+    if (seen === undefined || at > seen) lastActive.set(issueId, at)
   }
   const index: MissionSessionIndex = { byIssue, bornIssues, openIssues, lastActive }
   return index
@@ -1608,7 +1605,7 @@ export function buildFlightDeckRows(
         // This meter's `run` is "started and not done", which is why it takes
         // `review` as well — so it takes every {@link UNDERWAY} stage too, and for
         // the same reason the gauge does (POD-1181): a folded branch hiding a
-        // child in `planning` or `shipping` counted it in `tasks` and in neither
+        // child in `planning` counted it in `tasks` and in neither
         // tier, which paints picked-up work into the trough.
         run: hidden.filter(
           (child) => !issueClosed(child) && (UNDERWAY.has(child.stage) || child.stage === 'review'),
@@ -1703,7 +1700,6 @@ export function operationalState(
   // that (the dim tier, the sort) is right about it. Only the WORD was wrong.
   if (issueClosed(issue))
     return { state: 'done', label: issueAbandoned(issue) ? 'Cancelled' : 'Done' }
-  if (issue.stage === 'shipping') return { state: 'working', label: 'Shipping' }
   if (issue.blocked) return { state: 'waiting', label: blockedByLabel(issue, byId) }
   if (active.length === 0 && sessions.length > 0)
     return { state: 'retired', label: 'Agent retired' }
@@ -2035,7 +2031,6 @@ export type PresenceKind =
   | 'review'
   | 'ready'
   | 'attention'
-  | 'shipping'
 
 export interface PresenceNote {
   kind: PresenceKind
@@ -2195,9 +2190,6 @@ export function presenceNote(
       ? 'Waiting for your review · agent stopped'
       : 'Waiting for your review · no agent on it'
     return { kind: 'review', text, attention: false }
-  }
-  if (issue.stage === 'shipping') {
-    return { kind: 'shipping', text: 'Shipping service has custody', attention: false }
   }
   if (issue.stage === 'planning' || issue.stage === 'backlog') {
     return { kind: 'ready', text: 'Ready to start', attention: false }

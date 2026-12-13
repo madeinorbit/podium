@@ -31,7 +31,7 @@ describe('headless context resume without another process', () => {
         bindHeadlessSession,
       } as unknown as HeadlessDriverHost,
       createMemoryDriverSlots(),
-      { runTurn, acknowledge: vi.fn() },
+      { runTurn },
     )
     releases.push(() => runtime.dispose())
     const sessionId = asSessionId('invented-headless-recovery')

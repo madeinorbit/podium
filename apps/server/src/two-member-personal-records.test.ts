@@ -105,7 +105,7 @@ describe('starting work puts a task in the starterâ€™s set, never the assigneeâ€
     expect(await personalSet('bob')).toContain(task.id)
     expect(await stored('bob', task.id)).toMatchObject({ joinedVia: 'start', assignedAt: null })
     // The session is Bob's, and starting it changed nobody's assignment.
-    expect((await f.handle.registry.modules.sessions.sessionOwner(session))?.owner).toBe(bob)
+    expect((await f.handle.registry.live.sessions.sessionOwner(session))?.owner).toBe(bob)
     expect((await read('bob', task.id)).assignee).toBe(alice)
     expect((await read('alice', task.id)).assignee).toBe(alice)
   })
@@ -258,7 +258,9 @@ describe('taking a task yourself is a join, not an assignment', () => {
 
 describe('creating a task for someone else assigns it to them', () => {
   it('Alice creating a task with Bob as assignee gives Bob the row; Alice keeps her start', async () => {
-    const task = (await (await trpc('alice')).issues.create.mutate({
+    const task = (await (
+      await trpc('alice')
+    ).issues.create.mutate({
       repoPath: REPO_PATH,
       title: 'made for bob',
       startNow: false,

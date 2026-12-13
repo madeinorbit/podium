@@ -1,10 +1,9 @@
-import { lastValue } from '@podium/client-core/live'
 import type { SessionView } from '@podium/client-core/session-values'
 import { occupiedRootKey, reposToViews } from '@podium/client-core/values'
 import { keyedComputed } from '@podium/mobx-helpers'
 import type { HostMetricsWire, MachineId, MachineQuotaWire } from '@podium/model/browser'
 import { machinePathKey } from '@podium/model/browser'
-import { compareStructural, computed, createAtom, reaction } from 'mobx'
+import { autorun, compareStructural, computed, createAtom, reaction } from 'mobx'
 import { debugName } from './debug-name'
 import { headerIds } from './enumerate'
 import { headerModel } from './header-companion'
@@ -26,8 +25,6 @@ import { isSessionWorking, LOADING } from './worklist/rollup'
 import { sidebarIssueProgress } from './worklist/sidebar'
 
 export { EMPTY_HOST_AGGREGATE, type HeaderAggregate } from './header-session'
-
-const EMPTY_QUOTAS: readonly MachineQuotaWire[] = []
 
 const sessionPresentOnTask = (session: SessionView) =>
   !session.archived && session.status !== 'exited'
@@ -282,7 +279,7 @@ function createHeaderViews(pool: MobxPool) {
         }
         if (resident === 'absent') continue
         const member = pool.sessionObject(sid)
-        if (member.archived || member.headless || member.agentKind === 'shell') continue
+        if (member.archived || member.agentKind === 'shell') continue
         sessions.set(sid, member)
         staffed ||= member.open
         asking ||= member.attention
@@ -319,82 +316,12 @@ function createHeaderViews(pool: MobxPool) {
       loading,
     }
   }
-  function shipping() {
-    return memo('shipping', () => {
-      const state = row('window', 'window')
-      let active: { cwd: string; machineId?: string; issueId?: string } | undefined
-      if (state?.paneA) {
-        const selected = sessionSummary(state.paneA)
-        if (selected?.cwd)
-          active = {
-            cwd: selected.cwd,
-            machineId: selected.machineId,
-            issueId: selected.issueId ?? undefined,
-          }
-        else {
-          const tab = state.fileTabs.find((tab) => tab.id === state.paneA)
-          if (tab?.worktreePath)
-            active = {
-              cwd: tab.worktreePath,
-              machineId: tab.scope.kind === 'worktree' ? tab.scope.machineId : undefined,
-              issueId: tab.issueId,
-            }
-        }
-      }
-      if (!active) {
-        let latest: ReturnType<typeof sessionSummary>
-        let latestId: string | undefined
-        const excluded = new Set<string>()
-        for (;;) {
-          const before = excluded.size
-          for (const id of pool.queries.ids({
-            kind: 'headerRecentSession',
-            excluded: [...excluded],
-          })) {
-            const member = sessionSummary(id)
-            if (!member || member.archived) {
-              excluded.add(id)
-              continue
-            }
-            if (
-              !latest ||
-              (member.lastActiveAt ?? '') > (latest.lastActiveAt ?? '') ||
-              ((member.lastActiveAt ?? '') === (latest.lastActiveAt ?? '') && id < latestId!)
-            ) {
-              latest = member
-              latestId = id
-            }
-          }
-          if (excluded.size === before) break
-        }
-        if (latest?.cwd)
-          active = {
-            cwd: latest.cwd,
-            machineId: latest.machineId,
-            issueId: latest.issueId ?? undefined,
-          }
-      }
-      let repoId: string | null = null,
-        scanned = false
-      if (active) {
-        const scope = headerEntities(pool).shippingScope(active.cwd, active.machineId)
-        if (scope) {
-          repoId = scope.repoId
-          scanned = true
-        }
-        if (!scanned && active.issueId) repoId = issueSummary(active.issueId)?.repoId ?? null
-        if (!scanned && !active.issueId) {
-          const id = pool.queries.containingIssueId(active.cwd)
-          repoId = id ? (issueSummary(id)?.repoId ?? null) : null
-        }
-      }
-      return headerEntities(pool).shippingCounts(repoId)
-    })
-  }
   /** My fleet: the machines I may see, those with my own access row
    *  (POD-6644). A machine record alone (every member has it) is not one. */
   const fleetIds = (): readonly string[] =>
-    memo('fleetIds', () => headerIds(pool, 'machine').filter((id) => headerEntities(pool).inFleet(id)))
+    memo('fleetIds', () =>
+      headerIds(pool, 'machine').filter((id) => headerEntities(pool).inFleet(id)),
+    )
   function fleetMetrics(): HostMetricsWire[] {
     return memo('metrics', () =>
       fleetIds().flatMap((id) => {
@@ -404,12 +331,19 @@ function createHeaderViews(pool: MobxPool) {
     )
   }
   return {
+    async prepareStartup(
+      yieldToHost: () => Promise<void>,
+      retain: (stop: () => void) => void,
+      cancelled: () => boolean,
+    ): Promise<void> {
+      retain(autorun(() => sessionDemand.reportObserved()))
+      await sessions?.retainInBatches(yieldToHost, retain, cancelled)
+    },
     row,
     selectedIssue,
     aggregate,
     occupancyKey,
     folded,
-    shipping,
     repositoryCount: () => headerEntities(pool).count('repository'),
     worktreeCount: () => worktreeCount.get(),
     repository: (path: string) =>
@@ -462,8 +396,14 @@ function createHeaderViews(pool: MobxPool) {
         const machine = machineModel(id)
         return machine ? [machine] : []
       }),
-    /** This account's plan quota per machine: the LiveStore's newest reading in this run. */
-    quotas: () => lastValue(pool.live?.quota)?.machines ?? EMPTY_QUOTAS,
+    /** The custodian's saved quota, from each machine's synced access record. */
+    quotas: (): readonly MachineQuotaWire[] =>
+      memo('quotas', () =>
+        fleetIds().flatMap((id) => {
+          const reading = machineModel(id)?.machineQuota
+          return reading ? [reading] : []
+        }),
+      ),
     offlineMachines,
     history: () =>
       memo('history', () => {

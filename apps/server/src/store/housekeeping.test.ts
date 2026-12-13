@@ -1,11 +1,11 @@
 import { asMachineId, asSessionId } from '@podium/model'
 import { normalizeSettings } from '@podium/runtime'
 import { afterEach, expect, it, vi } from 'vitest'
-import { composedLedgerOf, recordWritingStores } from '../ledger-composition'
+import { composedLedgerOf } from '../ledger-composition'
 import { defineHousekeepingJobs } from '../modules/housekeeping/jobs'
 import { housekeepingJob, scheduleHousekeeping } from '../modules/housekeeping/schedule'
 import { createJobKinds } from '../modules/jobs/kinds'
-import { JobRunner } from '../modules/jobs/runner'
+import { heldJobStores, JobRunner } from '../modules/jobs/runner'
 import type { SessionStore } from '../store'
 import {
   expiryMessage,
@@ -16,6 +16,7 @@ import {
 import { runJobTwice } from '../test-support/jobs'
 import { openTestStore } from '../test-support/open-test-store'
 import { testStoreEngine } from '../test-support/pg-test-database'
+import { testRecordWritingStores } from '../test-support/record-writing-stores'
 import { seedMessage } from '../test-support/seed-message'
 import { seedRows } from '../test-support/seed-rows'
 import { countStatements } from '../test-support/statement-count'
@@ -34,7 +35,7 @@ function runner(s: SessionStore) {
     database: s.database,
     kinds,
     lane: 'worker',
-    workspaceStore: recordWritingStores(s.database, compositionOptions).store,
+    workspaceStore: testRecordWritingStores(s.database, compositionOptions).workspaceStore,
   })
 }
 
@@ -89,7 +90,7 @@ it('expires once on replay, re-arms a future deadline and never expires a handed
   )
   const run = runner(store)
   try {
-    await recordWritingStores(store.database, compositionOptions).store(store.workspaceId)
+    await testRecordWritingStores(store.database, compositionOptions).store(store.workspaceId)
     const result = await runJobTwice(store.database, kinds, {
       kind: housekeepingJob('message-expiry').kind,
       workspace: store.workspaceId,
@@ -209,7 +210,7 @@ it('appends covered events without policy reads or housekeeping statements, incl
       workspace: s.workspaceId,
       kind,
       key: '',
-      lane: 'machine-link',
+      lane: 'worker',
       holder: 'other-worker',
       holdMs: 60_000,
     })
@@ -248,7 +249,7 @@ it('keeps already-due steward deadlines, including a pending run saved by anothe
     workspace: s.workspaceId,
     kind,
     key: '',
-    lane: 'machine-link',
+    lane: 'worker',
     holder: 'other-worker',
     holdMs: 60_000,
   })
@@ -292,7 +293,7 @@ it.runIf(testStoreEngine() === 'pg')(
           workspace: s.workspaceId,
           kind,
           key: '',
-          lane: 'machine-link',
+          lane: 'worker',
           holder: 'other-worker',
           holdMs: 60_000,
         })
@@ -338,7 +339,7 @@ it.each([
     workspace: s.workspaceId,
     kind,
     key: '',
-    lane: 'machine-link',
+    lane: 'worker',
     holder: 'other-worker',
     holdMs: 60_000,
   })
@@ -359,7 +360,7 @@ it.each([
 
 it('saves the first notice with one expiry job insert, then no insert while covered', async () => {
   // 3074f7fd7a added the notice's expiry deadline to its insert transaction.
-  // Count that first wake separately from approvalExecResult's steady-state pin.
+  // Count that first wake separately from a steady-state notice pin.
   store = await openTestStore(':memory:')
   const s = store
   const add = (id: string) => seedMessage(s.messages, expiryMessage(id, null))
@@ -449,7 +450,7 @@ it.each([
   }
 })
 
-it('commits connect scans with enrollment and reconnect, including when no device record changed', async () => {
+it('schedules a scan only with a committed daemon link and re-arms it on reconnect', async () => {
   store = await openTestStore(':memory:')
   const s = store
   const machine = {
@@ -464,33 +465,33 @@ it('commits connect scans with enrollment and reconnect, including when no devic
   }
   const kind = housekeepingJob('connect-scans').kind
   const job = () => s.database.jobs.get(s.workspaceId, kind, machine.id)
+  const attach = () => s.machineLinks.hold(machine.id, 'holder', 'unix:/run/holder.sock', 1)
+  expect(await s.machines.enrollMachine(machine)).toBe(true)
+  expect(await job()).toBeUndefined()
   await expect(
     s.transact(async () => {
-      await s.machines.enrollMachine(machine)
+      await attach()
       throw new Error('rollback connect')
     }),
   ).rejects.toThrow('rollback connect')
   expect(await job()).toBeUndefined()
-  expect(await s.machines.enrollMachine(machine)).toBe(true)
-  expect((await job())?.dueAt).toBe(0)
+  expect(await s.machineLinks.of(machine.id)).toBeUndefined()
+  await attach()
+  expect(await job()).toMatchObject({ dueAt: 0, lane: 'worker' })
   const held = await s.database.jobs.claim({
     workspace: s.workspaceId,
     kind,
     key: machine.id,
-    lane: 'machine-link',
+    lane: 'worker',
     holder: 'connect-test',
     holdMs: 60_000,
   })
   expect(held).toBeDefined()
   await s.database.jobs.finish({ ...held!, holder: 'connect-test' }, { kind: 'done' })
-  await expect(
-    s.transact(async () => {
-      await s.machines.touchMachine(machine.id, machine.hostname)
-      throw new Error('rollback reconnect')
-    }),
-  ).rejects.toThrow('rollback reconnect')
-  expect(await job()).toBeUndefined()
+  await s.machineLinks.release(machine.id, 'holder')
   await s.machines.touchMachine(machine.id, machine.hostname)
+  expect(await job()).toBeUndefined()
+  await attach()
   const first = await job()
   expect(first?.dueAt).toBe(0)
   await scheduleHousekeeping(s.database, s.workspaceId, 'connect-scans', machine.id, 60_000)

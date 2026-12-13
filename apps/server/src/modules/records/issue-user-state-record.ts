@@ -15,15 +15,15 @@
 
 import { ISSUE_USER_STATE_RECORD } from '@podium/commands'
 import { type IssueId, parseIssueUserStateRowId, type UserId } from '@podium/model'
+import type { ApiServices } from '../../api-services'
 import { type CommandPrincipal, onBehalfOfUser } from '../../command-principal'
-import type { RegistryModules } from '../../relay'
 import { issueRefusalOf } from '../issues/sync-write'
 import { SyncWriteRefused } from '../sync-write/entry'
 import type { SyncWriteRegistry } from '../sync-write/registry'
 import { registerRecordKind } from './generic'
 
 export interface IssueUserStateRecordDeps {
-  modules(): RegistryModules
+  services(): Pick<ApiServices, 'issues'>
 }
 
 /** The row's issue, when the row is the caller's own; else undefined. */
@@ -58,7 +58,7 @@ export function registerIssueUserStateRecord(
   registry: SyncWriteRegistry,
   deps: IssueUserStateRecordDeps,
 ): void {
-  const attention = () => deps.modules().issues.attention
+  const attention = () => deps.services().issues.attention
 
   registerRecordKind(registry, ISSUE_USER_STATE_RECORD, {
     // As `issues.markRead`: the caller's own row; the family refuses an issue

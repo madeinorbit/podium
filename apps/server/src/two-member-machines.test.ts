@@ -34,6 +34,7 @@ import { sha256 } from './modules/machines/enrollment'
 import { inboxPrincipalFromCommand } from './modules/sessions/inbox'
 import { SELF_HOSTED_WORKSPACE_ID } from './self-hosted-workspace'
 import { attachDaemonWithInventory } from './test-support/daemon-inventory'
+import { followStart } from './test-support/session-run'
 import {
   MEMBERS,
   REPO_PATH,
@@ -78,8 +79,8 @@ function tokenOf(machineId: MachineId): string {
   return `${machineId}-hello-token`
 }
 
-const machines = () => f.handle.registry.modules.machines
-const sessions = () => f.handle.registry.modules.sessions
+const machines = () => f.handle.registry.live.machines
+const sessions = () => f.handle.registry.live.sessions
 // biome-ignore lint/suspicious/noExplicitAny: tRPC procedures addressed by one loose handle
 const trpc = async (who: 'alice' | 'bob'): Promise<any> => (await f.as(who)).trpc
 const UNKNOWN = { owner: null, machineId: null, closed: false }
@@ -250,8 +251,9 @@ describe('MU-10: a `use` grant never grants session access', () => {
       agentKind: 'shell',
       cwd: '/wt/bob-on-alice-machine',
       machineId: f.machines.alice,
-    })) as { sessionId: SessionId }
-    bobOnAliceMachine = created.sessionId
+    })) as { sessionId: SessionId; effectId?: string }
+    // It answers before its start runs (POD-8365): follow the record to the started row.
+    bobOnAliceMachine = (await followStart(f.handle.registry, created)).sessionId
     expect((await sessions().sessionOwner(bobOnAliceMachine))?.owner).toBe(MEMBERS.bob.id)
   })
 
@@ -298,7 +300,9 @@ describe('MU-10: a `use` grant never grants session access', () => {
       prompt: 'child of Bob’s agent',
       issue: f.tasks.alice,
       harness: 'shell',
-    })) as { sessionId: SessionId }
+    })) as { sessionId: SessionId; effectId: string }
+    // The spawn answers before its start runs (POD-8365).
+    await followStart(f.handle.registry, spawned)
     const row = await f.handle.registry.sessionStore.sessions.getSession(spawned.sessionId)
     expect(row?.machineId).toBe(f.machines.alice)
     expect(row?.ownerUserId).toBe(MEMBERS.bob.id)

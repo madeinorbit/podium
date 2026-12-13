@@ -11,11 +11,11 @@
 import type { SqlDatabase } from '@podium/runtime/sqlite'
 import { SELF_HOSTED_WORKSPACE_ID } from '../self-hosted-workspace'
 import {
-  type LegacyWorkspaceQueries,
-  legacyWorkspaceQueries,
   syncQueriesOver,
+  type WorkspaceQueries,
+  workspaceQueries,
 } from '../store/executor/sync-drizzle'
 
-export function selfHostedQueriesOver(db: SqlDatabase): LegacyWorkspaceQueries {
-  return legacyWorkspaceQueries(syncQueriesOver(db), SELF_HOSTED_WORKSPACE_ID)
+export function selfHostedQueriesOver(db: SqlDatabase): WorkspaceQueries {
+  return workspaceQueries(syncQueriesOver(db), SELF_HOSTED_WORKSPACE_ID)
 }

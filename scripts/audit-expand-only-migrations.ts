@@ -27,10 +27,39 @@
  * can drop a column, the daemon has no repair registry, so a rebuild there fails this gate
  * until someone admits it as a reviewed contract step. `--probe` plants a violation in each
  * chain, so a chain the scan stopped reading cannot pass.
+ *
+ * THE SCHEMA WINDOW (POD-8484, apps/server/src/migrations/schema-window.ts). Two consecutive
+ * builds share one database during a rolling deploy, and the previous build is what a rollback
+ * starts. The server's chains (SQLite and Postgres, not the daemon's) are also held to the
+ * window's rules, for every migration from {@link WINDOW_RULES_FROM} on:
+ *
+ * - an admitted contract step carries the line `-- podium:contract` and raises the schema floor
+ *   with the statement `schemaFloorRaise` writes, to a level no higher than this build's
+ *   `SCHEMA_LEVEL` and no lower than an earlier contract step's; the floor is written nowhere
+ *   else;
+ * - DATA MIGRATIONS: an INSERT, UPDATE or DELETE on a table the migration did not create rewrites
+ *   rows the previous build still reads and writes. It is a contract step (option a), or the
+ *   rewrite runs as a job after the deploy (option b): the migration then carries
+ *   `-- podium:backfill-job`, schedules the job (an INSERT INTO jobs) and touches no other rows.
+ *   A job row needs no mark (an older runner skips kinds it does not know), and a reviewed
+ *   exception that writes no row old code writes (a new key, say) is listed in the chain's
+ *   {@link MigrationChain.dmlExemptions} with its reason.
+ *
+ * `--probe` plants each window violation too, and a well-formed contract step, backfill and
+ * trigger that must pass.
  */
 
 import { readdirSync, readFileSync } from 'node:fs'
 import { join, relative } from 'node:path'
+import removedChatStorage from '../apps/server/src/migrations/drizzle/20261210081013_remove-chat-bridge/upgrade-fixture.json'
+import removedDeliveryStorage from '../apps/server/src/migrations/drizzle/20261210094252_remove-shipper/upgrade-fixture.json'
+import {
+  BACKFILL_JOB_MARK,
+  CONTRACT_MARK,
+  SCHEMA_FLOOR_TABLE,
+  SCHEMA_LEVEL,
+  schemaFloorRaise,
+} from '../apps/server/src/migrations/schema-window'
 
 const ROOT = join(import.meta.dirname, '..')
 
@@ -46,8 +75,25 @@ export interface DestructiveDdlFinding {
   kind: DestructiveDdlKind
 }
 
-export interface MigrationFinding extends DestructiveDdlFinding {
+/** What the schema window's rules find (POD-8484); see the header. */
+export type WindowFindingKind =
+  | 'contract-without-mark'
+  | 'contract-without-floor'
+  | 'floor-above-level'
+  | 'floor-lowered'
+  | 'floor-outside-contract'
+  | 'dml-without-marker'
+  | 'backfill-without-job'
+
+export interface WindowFinding {
+  statement: string
+  kind: WindowFindingKind
+}
+
+export interface MigrationFinding {
   where: string
+  statement: string
+  kind: DestructiveDdlKind | WindowFindingKind
 }
 
 /**
@@ -515,6 +561,128 @@ APPROVED_CONTRACT_STEPS.set(
   },
 )
 
+APPROVED_CONTRACT_STEPS.set(
+  'apps/server/src/migrations/drizzle/20261210081013_remove-chat-bridge/migration.sql',
+  {
+    reason:
+      'Operator decision 2026-12-10 (POD-8233): removes the retired integration and its stored credentials, routing and queued work. The upgrade test preserves unrelated workspace data.',
+    admits: Object.keys(removedChatStorage.tables).map((table) => ({
+      kind: 'drop-table' as const,
+      table,
+    })),
+  },
+)
+
+APPROVED_CONTRACT_STEPS.set(
+  'apps/server/src/migrations/drizzle/20261210094252_remove-shipper/migration.sql',
+  {
+    reason:
+      'Operator decision 2026-12-10 (POD-8250): removes the retired delivery feature, its preferences, queued work and data. Old custody stages return to review; ordinary issue landing and its recorded SHA remain. The upgrade test seeds every retired table and preserves unrelated workspace data.',
+    admits: [
+      { kind: 'table-rebuild', table: 'issues' },
+      ...Object.keys(removedDeliveryStorage.tables).map((table) => ({
+        kind: 'drop-table' as const,
+        table,
+      })),
+    ],
+  },
+)
+
+APPROVED_CONTRACT_STEPS.set(
+  'apps/server/src/migrations/drizzle/20261210140239_placement-removal-failed/migration.sql',
+  {
+    reason:
+      'POD-8075 (brief: "removal-failed is a CHECK change: a NEW migration that rebuilds the CHECK on SQLite"): widens the credential_placements.state CHECK by `removal-failed`, which SQLite can only do by a rebuild; every row and the pending index are kept, two nullable/defaulted columns are added. An expand in substance.',
+    admits: [{ kind: 'table-rebuild', table: 'credential_placements' }],
+  },
+)
+
+APPROVED_CONTRACT_STEPS.set(
+  'apps/server/src/migrations/drizzle/20261210142708_remove-headless-sessions/migration.sql',
+  {
+    reason:
+      'Operator decision 2026-12-10 (POD-8253): removes the internal tool-less session path after its sole caller was removed. Workspace-qualified cleanup removes retired rows and linked work before dropping the flag; the populated upgrade preserves ordinary driver-selected sessions and cross-workspace ID twins.',
+    admits: [{ kind: 'drop-column', table: 'sessions', column: 'headless' }],
+  },
+)
+
+APPROVED_CONTRACT_STEPS.set(
+  'apps/server/src/migrations/drizzle/20261210155835_saved-readings/migration.sql',
+  {
+    reason:
+      'POD-8050 (saved readings, design "Records and realtime" POD-7368, operator rule: no legacy paths): a session\'s terminal activity moves to session_activity in the same migration, which copies every value; no server code reads or writes the sessions columns since this release, and the counts had no reader since POD-7679. Whether a session asks the user moves to offers.input_seen_at, filled from the last input before the drop',
+    admits: [
+      { kind: 'drop-column', table: 'sessions', column: 'last_output_at' },
+      { kind: 'drop-column', table: 'sessions', column: 'last_input_at' },
+      { kind: 'drop-column', table: 'sessions', column: 'last_human_input_at' },
+      { kind: 'drop-column', table: 'sessions', column: 'active' },
+      { kind: 'drop-column', table: 'sessions', column: 'busy' },
+      { kind: 'drop-column', table: 'sessions', column: 'input_count' },
+      { kind: 'drop-column', table: 'sessions', column: 'output_count' },
+    ],
+  },
+)
+
+APPROVED_CONTRACT_STEPS.set(
+  'apps/server/src/migrations/drizzle/20261210184035_drop-queued-retract-request/migration.sql',
+  {
+    reason:
+      "Coordinator decision 2026-12-10 (POD-6951, for POD-8062): a queued message's withdraw is the machine command session.retract, so the row no longer stores a pending retract request; no code reads or writes the column since this release. The message ledger's own retract column stays.",
+    admits: [{ kind: 'drop-column', table: 'queued_messages', column: 'retract_requested_at' }],
+  },
+)
+
+APPROVED_CONTRACT_STEPS.set(
+  'apps/server/src/migrations/drizzle/20261210224952_remove-epic-integration/migration.sql',
+  {
+    reason:
+      "Operator decision 2026-12-10 (POD-8264): removes epic integration and its immutable root receipts, with the retired command's effects, events and queued writes. The per-issue merge action and landed SHA remain; the upgrade test preserves issues, comments and merge records in two workspaces.",
+    admits: [{ kind: 'drop-table', table: 'root_integration_receipts' }],
+  },
+)
+
+APPROVED_CONTRACT_STEPS.set(
+  'apps/server/src/migrations/drizzle/20261211125242_chatgpt-listen-command/migration.sql',
+  {
+    reason:
+      'POD-8189 brief (design point 7, coordinator POD-6951): a ChatGPT sign-in listener is the machine command `chatgpt.listen`, whose id is derived from the attempt id, so the attempt no longer stores the listener the old request returned; no code reads or writes the two columns since this release. A waiting attempt keeps working: a paste completes it, and its listener read as stopped.',
+    admits: [
+      { kind: 'drop-column', table: 'chatgpt_sign_in_attempts', column: 'listener_machine_id' },
+      { kind: 'drop-column', table: 'chatgpt_sign_in_attempts', column: 'listener_id' },
+    ],
+  },
+)
+
+APPROVED_CONTRACT_STEPS.set(
+  'apps/server/src/migrations/drizzle/20261204203116_housekeeping-jobs/migration.sql',
+  {
+    reason:
+      'Coordinator assignment 2026-12-11 (POD-6951, for POD-8291): housekeeping runs as workspace background jobs on the jobs table, and the fenced maintenance surface that leased and fenced its commands (apps/server/src/modules/maintenance, the janitor worker) was deleted with them. No code reads or writes the lease table or the fencing token since; the maintenance command rows themselves stay.',
+    admits: [
+      { kind: 'drop-table', table: 'maintenance_leases' },
+      { kind: 'drop-column', table: 'maintenance_commands', column: 'fencing_token' },
+    ],
+  },
+)
+
+APPROVED_CONTRACT_STEPS.set(
+  'apps/server/src/migrations/drizzle/20261210040855_chat-upload-move/migration.sql',
+  {
+    reason:
+      "Coordinator assignment 2026-12-11 (POD-6951, for POD-8291): the rebuild only adds a CHECK on the new nullable `move` column (NULL, 'claiming' or 'releasing'), which SQLite cannot add in place. Every column and row is copied; existing rows hold NULL, which the check accepts, so the rebuild widens nothing away.",
+    admits: [{ kind: 'table-rebuild', table: 'pending_uploads' }],
+  },
+)
+
+APPROVED_CONTRACT_STEPS.set(
+  'apps/server/src/migrations/drizzle/20261210131106_command-file-parts/migration.sql',
+  {
+    reason:
+      'Coordinator assignment 2026-12-11 (POD-6951, for POD-8291): the rebuild relaxes `sha256` from NOT NULL to nullable for a file sent in parts, which SQLite cannot do in place. Every column and row is copied, and a writer that still sets sha256 is unaffected.',
+    admits: [{ kind: 'table-rebuild', table: 'machine_command_files' }],
+  },
+)
+
 /** The daemon chain's contract steps (POD-7685), each one reviewed decision like the server's. */
 export const DAEMON_APPROVED_CONTRACT_STEPS = new Map<string, ApprovedContractStep>([
   [
@@ -581,12 +749,14 @@ interface StatementSpan {
 }
 
 /**
- * Replace comments and SQL string literals with whitespace before matching.
+ * Replace comments, SQL string literals and Postgres dollar-quoted bodies with whitespace
+ * before matching.
  * Newlines are preserved for readable output and semicolons are blanked inside
  * comments/literals so they cannot manufacture statement boundaries.
  */
 export function stripCommentsAndStringLiterals(sql: string): string {
-  let state: 'normal' | 'line-comment' | 'block-comment' | 'string' = 'normal'
+  let state: 'normal' | 'line-comment' | 'block-comment' | 'string' | 'dollar' = 'normal'
+  let dollarTag = ''
   let out = ''
 
   for (let index = 0; index < sql.length; index++) {
@@ -607,6 +777,17 @@ export function stripCommentsAndStringLiterals(sql: string): string {
       if (char === '*' && next === '/') {
         out += '  '
         index++
+        state = 'normal'
+      } else {
+        out += char === '\n' ? '\n' : ' '
+      }
+      continue
+    }
+
+    if (state === 'dollar') {
+      if (sql.startsWith(dollarTag, index)) {
+        out += ' '.repeat(dollarTag.length)
+        index += dollarTag.length - 1
         state = 'normal'
       } else {
         out += char === '\n' ? '\n' : ' '
@@ -638,6 +819,13 @@ export function stripCommentsAndStringLiterals(sql: string): string {
     } else if (char === "'") {
       out += ' '
       state = 'string'
+    } else if (char === '$' && /^\$[A-Za-z_]*\$/.test(sql.slice(index, index + 64))) {
+      // A Postgres dollar-quoted body (`$$ … $$`, `$fn$ … $fn$`): a function's text, not
+      // statements of the migration.
+      dollarTag = (sql.slice(index).match(/^\$[A-Za-z_]*\$/) as RegExpMatchArray)[0]
+      out += ' '.repeat(dollarTag.length)
+      index += dollarTag.length - 1
+      state = 'dollar'
     } else {
       out += char
     }
@@ -815,6 +1003,164 @@ export function findDestructiveDdl(sql: string): DestructiveDdlFinding[] {
   return findings.map(({ finding }) => finding)
 }
 
+/**
+ * The first migration the schema window's rules hold (POD-8484): the one that made the floor.
+ * Older migrations predate the rule and are not read for it.
+ */
+export const WINDOW_RULES_FROM = '20261212192806'
+
+/** The tables a data migration may write without a mark (see the header). */
+const DML_FREE_TABLES: ReadonlySet<string> = new Set(['jobs'])
+
+/** A reviewed data migration that writes no row old code writes, with the tables it writes. */
+export interface DmlExemption {
+  reason: string
+  tables: readonly string[]
+}
+
+/** The 14-digit timestamp of a chain file's folder; `undefined` for any other path. */
+function folderTimestamp(path: string): string | undefined {
+  return /(?:^|\/)(\d{14})_[^/]+\/migration\.sql$/.exec(path)?.[1]
+}
+
+/** Whether the window's rules read `path`. */
+export function underWindowRules(path: string): boolean {
+  const stamp = folderTimestamp(path)
+  return stamp !== undefined && stamp >= WINDOW_RULES_FROM
+}
+
+/** Whether `sql` holds `mark` as a line of its own. */
+function hasMark(sql: string, mark: string): boolean {
+  return sql.split('\n').some((line) => line.trim() === mark)
+}
+
+/** A statement's target table, lower case and unquoted, when it is DML. */
+function dmlTarget(clean: string): string | undefined {
+  const at = new RegExp(
+    `^(?:WITH\\b[\\s\\S]*?\\b)?(?:INSERT(?:\\s+OR\\s+\\w+)?\\s+INTO|REPLACE\\s+INTO|UPDATE(?:\\s+OR\\s+\\w+)?|DELETE\\s+FROM)\\s+(?:ONLY\\s+)?(${IDENTIFIER})`,
+    'i',
+  ).exec(clean.trim())
+  const name = at?.[1]
+  return name === undefined ? undefined : unquoteIdentifier(name).toLowerCase()
+}
+
+/** The tables a migration creates, lower case. */
+function createdTables(spans: readonly StatementSpan[]): Set<string> {
+  const create = new RegExp(
+    `^CREATE\\s+(?:VIRTUAL\\s+)?TABLE\\s+(?:IF\\s+NOT\\s+EXISTS\\s+)?(${IDENTIFIER})`,
+    'i',
+  )
+  const created = new Set<string>()
+  for (const span of spans) {
+    const name = create.exec(span.clean.trim())?.[1]
+    if (name !== undefined) created.add(unquoteIdentifier(name).toLowerCase())
+  }
+  return created
+}
+
+/**
+ * The statements outside SQLite trigger bodies: a trigger's `BEGIN … END` holds statements of
+ * its own, split here at their semicolons, which are not the migration's.
+ */
+function outsideTriggers(spans: readonly StatementSpan[]): StatementSpan[] {
+  const out: StatementSpan[] = []
+  let inTrigger = false
+  for (const span of spans) {
+    const text = span.clean.trim()
+    if (inTrigger) {
+      // The body's own END, alone after its last statement's semicolon (a CASE … END ends
+      // a statement, not the body).
+      if (/^END\s*;?$/i.test(text)) inTrigger = false
+      continue
+    }
+    if (/^CREATE\s+(?:TEMP(?:ORARY)?\s+)?TRIGGER\b/i.test(text)) {
+      // SQLite's body is BEGIN … END; a Postgres trigger names a function and has none.
+      inTrigger = /\bBEGIN\b/i.test(text)
+      continue
+    }
+    out.push(span)
+  }
+  return out
+}
+
+/** The floor levels a migration's SQL raises to, from {@link schemaFloorRaise}'s statement. */
+function floorRaises(spans: readonly StatementSpan[]): Array<{ level: number; statement: string }> {
+  const raises: Array<{ level: number; statement: string }> = []
+  for (const span of spans) {
+    if (dmlTarget(span.clean) !== SCHEMA_FLOOR_TABLE) continue
+    const level = /\bVALUES\s*\(\s*1\s*,\s*(\d+)\s*\)/i.exec(span.clean)?.[1]
+    const normalized = span.clean.replace(/\s+/g, ' ').trim()
+    const expected = level === undefined ? undefined : schemaFloorRaise(Number(level))
+    raises.push({
+      level: normalized === expected ? Number(level) : Number.NaN,
+      statement: span.original,
+    })
+  }
+  return raises
+}
+
+/**
+ * The window's findings in one migration (see the header). `admittedContract`: the expand-only
+ * gate admitted destructive DDL in it as a reviewed contract step. `floorSoFar`: the highest
+ * floor an earlier migration of the chain raised to.
+ */
+export function windowFindings(
+  sql: string,
+  options: {
+    admittedContract: boolean
+    floorSoFar: number
+    exemption?: DmlExemption
+    level?: number
+  },
+): { findings: WindowFinding[]; floor: number | undefined } {
+  const level = options.level ?? SCHEMA_LEVEL
+  const clean = stripCommentsAndStringLiterals(sql)
+  const spans = outsideTriggers(splitStatements(sql, clean))
+  const contract = hasMark(sql, CONTRACT_MARK)
+  const backfill = hasMark(sql, BACKFILL_JOB_MARK)
+  const findings: WindowFinding[] = []
+  const first = spans[0]?.original ?? sql.trim().split('\n')[0] ?? ''
+
+  if (options.admittedContract && !contract) {
+    findings.push({ kind: 'contract-without-mark', statement: first })
+  }
+  const raises = floorRaises(spans)
+  let floor: number | undefined
+  if (contract && raises.length === 0) {
+    findings.push({ kind: 'contract-without-floor', statement: first })
+  }
+  for (const raise of raises) {
+    if (!contract) {
+      findings.push({ kind: 'floor-outside-contract', statement: raise.statement })
+    } else if (!Number.isSafeInteger(raise.level)) {
+      // Not schemaFloorRaise's text: it could lower the floor or write another row.
+      findings.push({ kind: 'contract-without-floor', statement: raise.statement })
+    } else if (raise.level > level) {
+      findings.push({ kind: 'floor-above-level', statement: raise.statement })
+    } else if (raise.level < options.floorSoFar) {
+      findings.push({ kind: 'floor-lowered', statement: raise.statement })
+    } else {
+      floor = Math.max(floor ?? 0, raise.level)
+    }
+  }
+
+  const created = createdTables(spans)
+  const exempt = new Set(options.exemption?.tables.map((table) => table.toLowerCase()) ?? [])
+  let schedulesJob = false
+  for (const span of spans) {
+    const target = dmlTarget(span.clean)
+    if (target === undefined || target === SCHEMA_FLOOR_TABLE) continue
+    if (DML_FREE_TABLES.has(target)) {
+      schedulesJob = true
+      continue
+    }
+    if (created.has(target) || exempt.has(target) || contract) continue
+    findings.push({ kind: 'dml-without-marker', statement: span.original })
+  }
+  if (backfill && !schedulesJob) findings.push({ kind: 'backfill-without-job', statement: first })
+  return { findings, floor }
+}
+
 /** One migration chain the gate reads, with exemption lists of its own. */
 export interface MigrationChain {
   readonly name: string
@@ -822,6 +1168,10 @@ export interface MigrationChain {
   readonly root: string
   readonly historicalAllowlist: ReadonlySet<string>
   readonly approvedContractSteps: ReadonlyMap<string, ApprovedContractStep>
+  /** Whether the schema window's rules hold it: the server's chains, not the daemon's. */
+  readonly window: boolean
+  /** Reviewed data migrations that write no row old code writes, by file. */
+  readonly dmlExemptions: ReadonlyMap<string, DmlExemption>
 }
 
 export const CHAINS: readonly MigrationChain[] = [
@@ -830,6 +1180,19 @@ export const CHAINS: readonly MigrationChain[] = [
     root: 'apps/server/src/migrations/drizzle',
     historicalAllowlist: HISTORICAL_ALLOWLIST,
     approvedContractSteps: APPROVED_CONTRACT_STEPS,
+    window: true,
+    dmlExemptions: new Map(),
+  },
+  {
+    // The server's Postgres chain (POD-6981): the baseline until it is frozen, then each change
+    // under the SQLite migration's folder name. Its DDL differs from SQLite's (ALTER TABLE, no
+    // rebuilds), so it is read on its own; its contract steps are listed one by one.
+    name: 'postgres',
+    root: 'apps/server/src/migrations/pg/drizzle',
+    historicalAllowlist: new Set<string>(),
+    approvedContractSteps: new Map(),
+    window: true,
+    dmlExemptions: new Map(),
   },
   {
     // The daemon's own database (POD-7685). No historical exemptions; its contract steps are
@@ -838,6 +1201,9 @@ export const CHAINS: readonly MigrationChain[] = [
     root: 'apps/daemon/src/db/drizzle',
     historicalAllowlist: new Set<string>(),
     approvedContractSteps: DAEMON_APPROVED_CONTRACT_STEPS,
+    // A daemon is not part of the window: an older one gets the update notice.
+    window: false,
+    dmlExemptions: new Map(),
   },
 ]
 
@@ -875,15 +1241,23 @@ export function chainFindings(
     })),
     ...planted.map((file) => ({ path: file.path, sql: () => file.sql })),
   ]
+  let floorSoFar = 0
   for (const file of files) {
     if (chain.historicalAllowlist.has(file.path)) continue
-    for (const finding of unadmitted(
-      file.path,
-      findDestructiveDdl(file.sql()),
-      chain.approvedContractSteps,
-    )) {
-      findings.push({ where: file.path, ...finding })
-    }
+    const sql = file.sql()
+    const destructive = findDestructiveDdl(sql)
+    const open = unadmitted(file.path, destructive, chain.approvedContractSteps)
+    for (const finding of open) findings.push({ where: file.path, ...finding })
+    if (!chain.window || !underWindowRules(file.path)) continue
+    const window = windowFindings(sql, {
+      admittedContract: open.length < destructive.length,
+      floorSoFar,
+      ...(chain.dmlExemptions.has(file.path)
+        ? { exemption: chain.dmlExemptions.get(file.path) as DmlExemption }
+        : {}),
+    })
+    for (const finding of window.findings) findings.push({ where: file.path, ...finding })
+    if (window.floor !== undefined) floorSoFar = Math.max(floorSoFar, window.floor)
   }
   return findings
 }
@@ -945,6 +1319,104 @@ ALTER TABLE __new_probe_table RENAME TO probe_table;`,
   },
 ]
 
+/**
+ * THE WINDOW PROBES (POD-8484): each plants one migration into the server's SQLite chain, under
+ * the window's rules, and names what the gate must say about it: one finding kind, or `null`
+ * for a well-formed migration the gate must pass. `admits` makes the planted file an approved
+ * contract step for the probe alone.
+ */
+export const WINDOW_PROBES: ReadonlyArray<{
+  name: string
+  sql: string
+  expect: WindowFindingKind | null
+  admits?: ApprovedContractStep['admits']
+}> = [
+  {
+    name: 'DML rewrite without a marker',
+    sql: "UPDATE issues SET stage = 'planning' WHERE stage = 'design';",
+    expect: 'dml-without-marker',
+  },
+  {
+    name: 'admitted contract step without -- podium:contract',
+    sql: 'ALTER TABLE probe_table DROP COLUMN old_value;',
+    admits: [{ kind: 'drop-column', table: 'probe_table', column: 'old_value' }],
+    expect: 'contract-without-mark',
+  },
+  {
+    name: '-- podium:contract without the floor raise',
+    sql: `${CONTRACT_MARK}\nALTER TABLE probe_table DROP COLUMN old_value;`,
+    admits: [{ kind: 'drop-column', table: 'probe_table', column: 'old_value' }],
+    expect: 'contract-without-floor',
+  },
+  {
+    name: 'a floor raised above this build',
+    sql: `${CONTRACT_MARK}\n${schemaFloorRaise(SCHEMA_LEVEL + 1)}`,
+    expect: 'floor-above-level',
+  },
+  {
+    name: 'the floor written outside a contract step',
+    sql: schemaFloorRaise(SCHEMA_LEVEL),
+    expect: 'floor-outside-contract',
+  },
+  {
+    name: '-- podium:backfill-job that schedules no job',
+    sql: `${BACKFILL_JOB_MARK}\nUPDATE issues SET stage = 'planning' WHERE stage = 'design';`,
+    expect: 'backfill-without-job',
+  },
+  {
+    name: 'a well-formed contract step (passes)',
+    sql: `${CONTRACT_MARK}\n${schemaFloorRaise(SCHEMA_LEVEL)}\n--> statement-breakpoint\nALTER TABLE probe_table DROP COLUMN old_value;\n--> statement-breakpoint\nUPDATE issues SET stage = 'planning' WHERE stage = 'design';`,
+    admits: [{ kind: 'drop-column', table: 'probe_table', column: 'old_value' }],
+    expect: null,
+  },
+  {
+    name: 'a backfill scheduled as a job (passes)',
+    sql: `${BACKFILL_JOB_MARK}\nINSERT INTO jobs (workspace_id, kind, job_key, lane, due_at, created_at, updated_at) SELECT workspace_id, 'probe.backfill', '', 'worker', 0, 0, 0 FROM sync_feed;`,
+    expect: null,
+  },
+  {
+    name: 'a new table, its seed rows and a trigger body (passes)',
+    sql: `CREATE TABLE probe_new (id text PRIMARY KEY);
+INSERT INTO probe_new SELECT id FROM issues;
+CREATE TRIGGER probe_new_copy AFTER INSERT ON issues BEGIN
+  INSERT INTO probe_new VALUES (NEW.id);
+  UPDATE issues SET title = CASE WHEN title = '' THEN 'untitled' ELSE title END WHERE id = NEW.id;
+END;`,
+    expect: null,
+  },
+]
+
+/** The planted path of a window probe: under the window's rules, after every real file. */
+const WINDOW_PROBE_PATH =
+  'apps/server/src/migrations/drizzle/99991231235959_window-probe/migration.sql'
+
+/** What the gate says about one window probe, planted into the server chain. */
+export function windowProbeKinds(probe: (typeof WINDOW_PROBES)[number]): string[] {
+  const [server] = CHAINS as [MigrationChain]
+  const chain: MigrationChain =
+    probe.admits === undefined
+      ? server
+      : {
+          ...server,
+          approvedContractSteps: new Map([
+            ...server.approvedContractSteps,
+            [WINDOW_PROBE_PATH, { reason: 'window probe', admits: probe.admits }],
+          ]),
+        }
+  return chainFindings(chain, [{ path: WINDOW_PROBE_PATH, sql: probe.sql }])
+    .filter((finding) => finding.where === WINDOW_PROBE_PATH)
+    .map((finding) => finding.kind)
+}
+
+/** A window probe's failure, or `undefined` when the gate said what it must. */
+function windowProbeFailure(probe: (typeof WINDOW_PROBES)[number]): string | undefined {
+  const kinds = windowProbeKinds(probe)
+  const ok = probe.expect === null ? kinds.length === 0 : kinds.includes(probe.expect)
+  return ok
+    ? undefined
+    : `${probe.name} → expected ${probe.expect ?? 'no finding'}, got [${kinds.join(', ')}]`
+}
+
 export function probeFailures(): string[] {
   return [
     ...PROBES.flatMap((probe) => {
@@ -953,6 +1425,7 @@ export function probeFailures(): string[] {
         ? []
         : [`${probe.name} → expected ${probe.expect}, got [${findings.map((f) => f.kind)}]`]
     }),
+    ...WINDOW_PROBES.flatMap((probe) => windowProbeFailure(probe) ?? []),
     ...chainProbeFailures(),
   ]
 }
@@ -967,6 +1440,12 @@ if (import.meta.main) {
       const ok = findings.some((finding) => finding.kind === probe.expect)
       console.log(
         `${ok ? 'PASS' : 'FAIL'}  ${probe.name} → expected ${probe.expect}, got [${findings.map((f) => f.kind)}]`,
+      )
+    }
+    for (const probe of WINDOW_PROBES) {
+      const failure = windowProbeFailure(probe)
+      console.log(
+        `${failure === undefined ? 'PASS' : 'FAIL'}  window: ${probe.name} → expected ${probe.expect ?? 'no finding'}, got [${windowProbeKinds(probe).join(', ')}]`,
       )
     }
     for (const chain of CHAINS) {

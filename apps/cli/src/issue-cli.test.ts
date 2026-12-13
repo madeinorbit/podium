@@ -61,15 +61,6 @@ describe('parseIssueArgs', () => {
     expect(positionals).toEqual(['2602'])
     expect(args.terminalEvidence).toBe(true)
   })
-
-  it('parses ship with an optional positional id and outside-scope confirmation', () => {
-    expect(parseIssueArgs(['ship'])).toMatchObject({ command: 'ship', positionals: [] })
-    expect(parseIssueArgs(['ship', 'POD-830', '--outside-scope'])).toMatchObject({
-      command: 'ship',
-      positionals: ['POD-830'],
-      args: { outsideScope: true },
-    })
-  })
 })
 
 describe('runIssueCli', () => {
@@ -127,12 +118,6 @@ describe('runIssueCli', () => {
     }
   })
 
-  it('ship help renders the optional id and shared outside-scope convention', async () => {
-    const out = await runIssueCli(['ship', '--help'], client)
-    expect(out).toContain('podium issue ship [<id>]')
-    expect(out).toContain('--outside-scope')
-  })
-
   it('artifact help names the sanctioned terminal screenshot path', async () => {
     const out = await runIssueCli(['artifact', '--help'], client)
     expect(out).toContain('--terminal-evidence')
@@ -184,86 +169,6 @@ describe('runIssueCli', () => {
     }
   })
 
-  it('ship forwards no client-derived target when omitted and renders service custody', async () => {
-    const ship = vi.fn(async () => ({
-      created: true,
-      order: {
-        id: 'ship_order',
-        issueId: 'iss_attached',
-        destination: 'local:main',
-      },
-    }))
-    const c = { issues: { ship: { mutate: ship } } } as any
-    const out = await runIssueCli(['ship'], c)
-    expect(ship).toHaveBeenCalledWith({})
-    expect(out).toBe('shipping iss_attached → local:main\nPodium owns it now.')
-  })
-
-  it('ship maps an explicit positional id while outside-scope stays on the transport', async () => {
-    const ship = vi.fn(async () => ({
-      created: false,
-      order: { id: 'ship_order', issueId: 'iss_root', destination: 'local:main' },
-    }))
-    const c = { issues: { ship: { mutate: ship } } } as any
-    await runIssueCli(['ship', 'POD-830', '--outside-scope'], c)
-    expect(ship).toHaveBeenCalledWith({ id: 'POD-830' })
-  })
-
-  it('cancel and hold commands forward only durable order identity and typed generation action', async () => {
-    const cancelShip = vi.fn(async () => ({
-      id: 'ship_order',
-      issueId: 'iss_root',
-      state: 'cancelled',
-    }))
-    const resolveShipHold = vi.fn(async () => ({
-      order: { id: 'ship_order', state: 'queued' },
-    }))
-    const c = {
-      issues: {
-        cancelShip: { mutate: cancelShip },
-        resolveShipHold: { mutate: resolveShipHold },
-      },
-    } as any
-
-    await runIssueCli(['cancel-ship', 'ship_order', '--outside-scope'], c)
-    expect(cancelShip).toHaveBeenCalledWith({ orderId: 'ship_order' })
-    await runIssueCli(['resolve-ship-hold', 'ship_order', 'retry', '4'], c)
-    expect(resolveShipHold).toHaveBeenCalledWith({
-      orderId: 'ship_order',
-      action: 'retry',
-      expectedGeneration: 4,
-    })
-  })
-
-  it('delivery-receipt exposes the full immutable proof by order identity', async () => {
-    const receipt = {
-      id: 'receipt_order',
-      orderId: 'ship_order',
-      approvedBaseSha: 'base',
-      approvedHeadSha: 'head',
-      resultCommitSha: 'landed',
-      testedIntegrationSha: 'tested',
-      landedRefSha: 'landed',
-      destinationSha: 'destination',
-      validationProfileId: 'lean',
-      validationResult: 'passed',
-      destination: 'origin/main',
-      completedAt: '2026-08-13T10:00:00.000Z',
-    }
-    const deliveryReceipt = vi.fn(async () => receipt)
-    const c = { issues: { deliveryReceipt: { query: deliveryReceipt } } } as any
-
-    const out = await runIssueCli(['delivery-receipt', 'ship_order'], c)
-    expect(deliveryReceipt).toHaveBeenCalledWith({ orderId: 'ship_order' })
-    expect(out).toContain('approved: base..head')
-    expect(out).toContain('tested: tested')
-    expect(out).toContain('landed: landed')
-    expect(out).toContain('destination: destination')
-    expect(out).toContain('validation: passed (lean)')
-
-    await expect(runIssueCli(['delivery-receipt'], c)).rejects.toThrow(/orderId/)
-  })
-
   it('help for an unknown command throws', async () => {
     await expect(runIssueCli(['help', 'nope'], client)).rejects.toThrow(/unknown command/i)
   })
@@ -309,6 +214,79 @@ describe('runIssueCli', () => {
       id: '3',
       defaultModel: 'unlisted',
       forceUnknownModel: true,
+    })
+  })
+
+  /** POD-8365: a start answers at once with its record; the command follows it while the
+   *  issue's machine is there, and says what it waits for when it is away. */
+  describe('a start that answers at once with its record (POD-8365)', () => {
+    const record = (status: string, extra: object = {}) => ({
+      record: {
+        id: 'eff_s',
+        kind: 'issue.begin',
+        target: { kind: 'issue', id: 'iss_3' },
+        cancelRequested: false,
+        createdAt: '2026-12-11T00:00:00Z',
+        updatedAt: '2026-12-11T00:00:00Z',
+        revision: 1,
+        effect: { status },
+        ...extra,
+      },
+      machineName: 'buildbox',
+    })
+    const accepted = { ok: true, seq: 3, sessionId: 's1', effectId: 'eff_s' }
+
+    it('prints the started worktree once the record ran on an online machine', async () => {
+      const wait = vi
+        .fn()
+        .mockResolvedValueOnce({ ...record('pending'), machineOnline: true })
+        .mockResolvedValueOnce({
+          ...record('succeeded', { result: { seq: 3, branch: 'issue/3-x', worktreePath: '/w' } }),
+          machineOnline: true,
+        })
+      const c = {
+        issues: { start: { mutate: vi.fn(async () => accepted) } },
+        effects: { wait: { query: wait } },
+      } as any
+      expect(await runIssueCli(['start', '3'], c)).toContain('started #3 (issue/3-x @ /w)')
+      expect(wait).toHaveBeenLastCalledWith({ id: 'eff_s', waitMs: expect.any(Number) })
+    })
+
+    it('answers at once with what it waits for when the machine is away', async () => {
+      const wait = vi.fn(async () => ({ ...record('pending'), machineOnline: false }))
+      const c = {
+        issues: {
+          start: { mutate: vi.fn(async () => accepted) },
+          addShell: { mutate: vi.fn(async () => accepted) },
+        },
+        effects: { wait: { query: wait } },
+      } as any
+      expect(await runIssueCli(['start', '3'], c)).toBe(
+        'starting #3: Waiting for buildbox (offline) (follow: podium command show eff_s --wait)',
+      )
+      expect(await runIssueCli(['add-shell', '3'], c)).toBe(
+        'shell for #3: Waiting for buildbox (offline) (follow: podium command show eff_s --wait)',
+      )
+      expect(wait).toHaveBeenCalledTimes(2)
+      expect(wait).toHaveBeenCalledWith({ id: 'eff_s', waitMs: 0 })
+    })
+
+    it("fails with the record's words when the start was refused", async () => {
+      const c = {
+        issues: { addSession: { mutate: vi.fn(async () => accepted) } },
+        effects: {
+          wait: {
+            query: vi.fn(async () => ({
+              ...record('failed'),
+              record: {
+                ...record('failed').record,
+                effect: { status: 'failed', error: { code: 'refused', message: 'no worktree' } },
+              },
+            })),
+          },
+        },
+      } as any
+      await expect(runIssueCli(['add-session', '3'], c)).rejects.toThrow('no worktree')
     })
   })
 

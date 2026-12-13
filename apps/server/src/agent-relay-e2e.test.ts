@@ -4,7 +4,7 @@ import type { ControlMessage, DaemonMessage } from '@podium/protocol/daemon'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { runIssueCli } from '../../cli/src/issue-cli'
 import { createAgentRelayHub, startAgentRelayServer } from '../../daemon/src/agent-relay'
-import { SessionRegistry } from './relay'
+import { SessionRegistry } from './live/relay'
 import { attachHostDaemon } from './test-support/host-daemon'
 
 /**
@@ -57,7 +57,7 @@ describe('agent relay end-to-end (CLI → daemon relay → server capability gat
       title: 'unrelated B',
       startNow: false,
     })
-    sA = (await registry.modules.sessions.createSession({ cwd: wtA, agentKind: 'shell' })).sessionId
+    sA = (await registry.live.sessions.createSession({ cwd: wtA, agentKind: 'shell' })).sessionId
 
     // The capability-scoped command service is built into the registry (issue #13
     // Phase 2 step 4) — the P1a gate (checkIssueAccess) runs on every relayed op

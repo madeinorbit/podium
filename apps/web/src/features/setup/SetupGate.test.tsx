@@ -1,7 +1,9 @@
 import { LiveStore } from '@podium/client-core/live'
+import { useServerCapabilities } from '@podium/client-core/react/server-capabilities'
+import { CLIENT_WIRE_VERSION } from '@podium/protocol'
 import { act, cleanup, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { CLIENT_WIRE_VERSION } from '@podium/protocol'
+import { cloudServer } from '@/test-support/auth-capabilities'
 
 const connect = vi.hoisted(() => vi.fn().mockResolvedValue({ mode: 'all-in-one' }))
 
@@ -57,6 +59,53 @@ async function exhaustRetries(): Promise<void> {
 }
 
 describe('SetupGate', () => {
+  it.each([
+    false,
+    true,
+  ])('reads hosted flags without probing setup (remote desktop %s)', async (remote) => {
+    function Workspace() {
+      return <div>{useServerCapabilities().hosted ? 'Podium Cloud' : 'Local'}</div>
+    }
+    vi.stubGlobal('__PODIUM_SKIP_SETUP__', remote)
+    const request = vi.fn(async () =>
+      Response.json({
+        state: 'degraded',
+        dataPlane: 'available',
+        reason: 'agent_unavailable',
+        server: { capabilities: cloudServer },
+      }),
+    )
+    vi.stubGlobal('fetch', request)
+    render(
+      <SetupGate>
+        <Workspace />
+      </SetupGate>,
+    )
+    expect(await screen.findByText('Podium Cloud')).toBeTruthy()
+    expect(request.mock.calls.flat().join(' ')).not.toContain('/setup/')
+    expect(connect).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ['unconfigured', 'setup_required'],
+    ['activation_pending', 'restart_required'],
+  ])('a blocked hosted %s workspace only offers retry', async (state, reason) => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () =>
+        Response.json(
+          { state, reason, dataPlane: 'blocked', server: { capabilities: cloudServer } },
+          { status: 503 },
+        ),
+      ),
+    )
+    render(<SetupGate>{child}</SetupGate>)
+    expect(await screen.findByText('Podium Cloud')).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Retry' })).toBeTruthy()
+    expect(screen.queryByText(/setup|restart|APP-READY/i)).toBeNull()
+    expect(connect).not.toHaveBeenCalled()
+  })
+
   it('starts version and setup together, but waits for version before revealing the app', async () => {
     /**
      * THREE PROBES, AND `/version` IS ASKED TWICE ON PURPOSE.
@@ -85,7 +134,7 @@ describe('SetupGate', () => {
           versionResolvers.push(resolve)
         })
       }
-      if (path === '/setup/config') {
+      if (path === '/readiness') {
         return new Promise<Response>((resolve) => {
           resolveSetup = resolve
         })
@@ -96,10 +145,10 @@ describe('SetupGate', () => {
 
     render(<SetupGate>{child}</SetupGate>)
     await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(3))
-    expect(order).toEqual(['/version', '/setup/config', '/version'])
+    expect(order).toEqual(['/version', '/readiness', '/version'])
 
     resolveSetup(
-      new Response(JSON.stringify({ needsSetup: false }), {
+      new Response(JSON.stringify({ state: 'ready', reason: null, dataPlane: 'available' }), {
         status: 200,
         headers: { 'content-type': 'application/json' },
       }),

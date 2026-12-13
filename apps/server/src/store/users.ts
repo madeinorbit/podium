@@ -7,7 +7,7 @@ import { MachinesRepository } from './machines'
 import { SignInCarryOverRepository } from './sign-in-carry-over'
 /** Member rows and authority. Identity changes arrive only through apply-membership. */
 
-import type { MemberRows, MemberWrite } from '@podium/identity'
+import { type MemberRows, type MemberWrite, PLATFORM_SYSTEM_ACTORS } from '@podium/identity'
 import type { UserId, UserRole, WorkspaceId } from '@podium/model'
 import { asUserId, LoginEmail, USER_ROLES } from '@podium/model'
 import { asc, eq, inArray, isNull, type SQL, sql } from 'drizzle-orm'
@@ -400,7 +400,7 @@ export class UsersRepository {
 
   private readonly accessListeners = new Set<MemberAccessListener>()
   private memberCreated: ((userId: UserId) => Promise<void>) | undefined
-  private memberRemoved: ((userId: UserId) => Promise<void>) | undefined
+  private memberRemoved: ((userId: UserId, accountDeleted: boolean) => Promise<void>) | undefined
 
   /** Create member defaults in the account's source transaction. */
   setMemberCreated(capture: (userId: UserId) => Promise<void>): void {
@@ -412,7 +412,7 @@ export class UsersRepository {
    * person memory (POD-7745, person memory design §11), so nothing of it
    * outlives the removal even if the work after the commit never runs.
    */
-  setMemberRemoved(remove: (userId: UserId) => Promise<void>): void {
+  setMemberRemoved(remove: (userId: UserId, accountDeleted: boolean) => Promise<void>): void {
     this.memberRemoved = remove
   }
 
@@ -789,8 +789,9 @@ export class UsersRepository {
         return
       }
       const at = new Date().toISOString()
-      const actor = 'memberId' in change.actor ? asUserId(change.actor.memberId) : null
+      const actor = change.actor
       const removed = change.state === 'removed'
+      const accountDeleted = removed && 'system' in actor && actor.system === 'account-deleted'
 
       // The address and the account id are unique among member rows. A removed
       // member keeps neither, so the person can come back as a new member. A
@@ -834,7 +835,7 @@ export class UsersRepository {
         )
         this.accountsWritten()
         await this.memberCreated?.(memberId)
-        await this.audit('members.join', actor, { memberId, role: change.role }, at)
+        await this.auditChange('members.join', actor, { memberId, role: change.role }, at)
         return
       }
 
@@ -860,8 +861,10 @@ export class UsersRepository {
           role: change.role,
           disabledAt: disabled ? (existing.disabledAt ?? at) : null,
           removedAt: removed ? (existing.removedAt ?? at) : null,
-          displayName: change.profile?.name ?? existing.displayName,
-          avatar: change.profile ? change.profile.image : existing.avatar,
+          displayName: accountDeleted
+            ? existing.displayName
+            : (change.profile?.name ?? existing.displayName),
+          avatar: accountDeleted ? null : change.profile ? change.profile.image : existing.avatar,
           email,
           accountId,
           membershipVersion: change.version,
@@ -877,7 +880,7 @@ export class UsersRepository {
       if (disabled) await this.oldSignIns.endForMember(memberId)
 
       if (roleChanged) {
-        await this.audit(
+        await this.auditChange(
           'members.setRole',
           actor,
           { memberId, from: existing.role, to: change.role },
@@ -885,7 +888,7 @@ export class UsersRepository {
         )
       }
       if (disabled !== wasDisabled && !removed) {
-        await this.audit(
+        await this.auditChange(
           disabled ? 'members.disable' : 'members.enable',
           actor,
           { memberId, runningAgentPolicy: 'let-finish' },
@@ -897,7 +900,7 @@ export class UsersRepository {
         // A custody release is its own event, with no recipient.
         for (const machine of held) {
           await this.machinesRepository.setMachineOwner(machine.id, null)
-          await this.audit(
+          await this.auditChange(
             'machines.transferOwnership',
             actor,
             {
@@ -911,7 +914,7 @@ export class UsersRepository {
         }
         // One member event per successful removal, even when no custody changed.
         // Detail contains only the public id, never credentials or profile data.
-        await this.audit('members.remove', actor, { memberId }, at)
+        await this.auditChange('members.remove', actor, { memberId }, at)
         // Keep other members' shares, including the shares this member granted
         // as a manager on someone else's key (operator decision, POD-7594):
         // those edges are handed to the key's owner first, who can revoke them
@@ -927,8 +930,50 @@ export class UsersRepository {
         })
         await this.grantsRepository.removeAllForGrantee(memberId)
         await this.grantsRepository.removeCredentialGrantsOfOwner(memberId)
-        await this.memberRemoved?.(memberId)
+        await this.memberRemoved?.(memberId, accountDeleted)
       }
+    })
+  }
+
+  /**
+   * An invitation another process issued, which the identity catch-up applies (POD-8457):
+   * no member row changes, and the trail records who invited whom with which role. The
+   * caller notes each version once.
+   */
+  async noteInvitation(change: MemberWrite): Promise<void> {
+    await this.auditChange(
+      'members.invite',
+      change.actor,
+      { memberId: asUserId(change.memberId), role: change.role },
+      new Date().toISOString(),
+    )
+  }
+
+  /**
+   * One applied membership change on the trail, attributed to the change's actor
+   * (POD-8457): a member as `user`; the hosted platform's own rules (an organisation's,
+   * an account's deletion) as `platform`, named by the rule, with no human; anything else
+   * the server did (`setup`, `upgrade`, an account's profile) as `system`.
+   */
+  private async auditChange(
+    command: string,
+    actor: MemberWrite['actor'],
+    detail: Record<string, unknown>,
+    at: string,
+  ): Promise<void> {
+    if ('memberId' in actor) {
+      await this.audit(command, asUserId(actor.memberId), detail, at)
+      return
+    }
+    const platform = PLATFORM_SYSTEM_ACTORS.has(actor.system)
+    await insertSettingsAudit(this.db).run({
+      command,
+      outcome: 'applied',
+      actorKind: platform ? 'platform' : 'system',
+      actorId: platform ? actor.system : null,
+      onBehalfOf: null,
+      detailJson: JSON.stringify(detail),
+      createdAt: at,
     })
   }
 

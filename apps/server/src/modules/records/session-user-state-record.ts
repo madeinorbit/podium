@@ -10,12 +10,15 @@
  * An edit writes exactly the patched values: the read mark, and the snooze
  * (`null` until the next message; cleared, no snooze: POD-6404). A remove
  * forgets the caller's read mark and snooze together.
+ *
+ * BY ROW (POD-8157): the api services' `SessionUserState`, with no session object, so every
+ * process serves it. Registered by the api services (`api-services.ts`).
  */
 
 import { SESSION_USER_STATE_RECORD } from '@podium/commands'
 import { parseSessionUserStateRowId, type SessionId } from '@podium/model'
+import type { ApiServices } from '../../api-services'
 import type { CommandPrincipal } from '../../command-principal'
-import type { RegistryModules } from '../../relay'
 import {
   type SessionStatePrincipal,
   sessionStatePrincipalFor,
@@ -23,10 +26,6 @@ import {
 import { SyncWriteRefused } from '../sync-write/entry'
 import type { SyncWriteRegistry } from '../sync-write/registry'
 import { registerRecordKind } from './generic'
-
-export interface SessionUserStateRecordDeps {
-  modules(): RegistryModules
-}
 
 /** The row's session, when the row is the caller's own; else undefined. */
 function ownRow(
@@ -50,16 +49,16 @@ const gone = (): never => {
 
 export function registerSessionUserStateRecord(
   registry: SyncWriteRegistry,
-  deps: SessionUserStateRecordDeps,
+  services: Pick<ApiServices, 'sessionUserState'>,
 ): void {
-  const state = () => deps.modules().sessions.state
+  const state = () => services.sessionUserState
   const rowFor = (id: string, principal: CommandPrincipal) => ownRow(id, principal) ?? gone()
 
   registerRecordKind(registry, SESSION_USER_STATE_RECORD, {
     target: async (_op, id, { principal }) => {
       const row = ownRow(id, principal)
       if (row === undefined) return undefined
-      if (!(await state().canReadSession(row.caller, row.sessionId))) return undefined
+      if (!(await state().mayRead(row.caller, row.sessionId))) return undefined
       return { kind: 'per-user-row', userId: row.caller.userId }
     },
     edit: async (ctx, id, patch, _expected, unset) => {

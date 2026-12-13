@@ -3,7 +3,14 @@ import type { ChatRow } from '@podium/client-core/values'
 import type { AgentError, TranscriptItem } from '@podium/model'
 import { describe, expect, it } from 'vitest'
 import { processClass, turnClass } from './ChatBlockView'
-import { isProcessRow, processPosition, queuedDeliveryLabel, turnPosition } from './TranscriptFeed'
+import {
+  isProcessRow,
+  processPosition,
+  queuedDeliveryLabel,
+  retractCaption,
+  turnPosition,
+  waitingCaption,
+} from './TranscriptFeed'
 
 // TURN STRUCTURE (POD-376). What the feed spaces tightly and what it spaces
 // apart — the rule that turns thirty-one identical siblings into exchanges.
@@ -109,6 +116,31 @@ describe('queuedDeliveryLabel', () => {
   it('keeps the returned FIFO position in the delivery label', () => {
     expect(queuedDeliveryLabel(undefined, 2)).toBe(
       'pending · sends after this turn · queue position 2',
+    )
+  })
+})
+
+describe('a queued message’s caption (POD-8292)', () => {
+  const studio = { machineName: 'studio' } as SessionView
+
+  it('names the machine a withdraw waits for, and says when it could not be withdrawn', () => {
+    expect(retractCaption('waiting-for-machine', studio)).toBe('withdrawing, waiting for studio')
+    expect(retractCaption('failed', studio)).toBe('could not be withdrawn')
+    expect(retractCaption('requested', studio)).toBe('retracting…')
+    expect(retractCaption('waiting-for-machine', undefined)).toBe(
+      'withdrawing, waiting for its machine',
+    )
+  })
+
+  it('says why the server cannot hand a message on, and keeps the queue position', () => {
+    expect(
+      waitingCaption({ waitingReason: 'partition-backlog-full', queuePosition: 2 }, studio, false),
+    ).toBe('pending · studio has too much waiting · queue position 2')
+  })
+
+  it('without a reason, says where the session stands as before', () => {
+    expect(waitingCaption({ queuePosition: 2 }, undefined, false)).toBe(
+      'pending · queue position 2',
     )
   })
 })

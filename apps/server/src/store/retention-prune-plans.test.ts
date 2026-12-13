@@ -107,7 +107,7 @@ describe('the mutation receipt prune (POD-7035)', () => {
     // A receipt far past any horizon survives a boot of the session registry:
     // the background worker prunes it, in batches, while the server runs.
     await s.sync.recordAppliedMutation(asMutationId('ancient'), 'p', '"x"', 1)
-    const { SessionRegistry } = await import('../relay')
+    const { SessionRegistry } = await import('../live/relay')
     const registry = await SessionRegistry.create(s, undefined, { instanceId: 'default' })
     try {
       expect(await s.sync.getAppliedMutation(asMutationId('ancient'))).toBe('"x"')

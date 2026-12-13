@@ -45,17 +45,31 @@ import { randomBytes } from 'node:crypto'
 import { createLogger } from '@podium/logger'
 import { SERVER_SECRET_KEYS, type SecretPresenceWire, type ServerSecretKey } from '@podium/model'
 import {
+  type InstallSecretCodec,
+  openInstallValue,
+  sealInstallValue,
+} from '@podium/runtime/install-vault'
+import {
   INSTALLATION_META_KEY,
   INSTALLATION_PRIVATE_KEY,
   type InstallationIdentity,
   parseInstallationIdentity,
 } from '@podium/runtime/installation-identity'
+import { UPDATE_SIGNING_KEY_SECRETS } from '@podium/runtime/update-signing-key'
+import {
+  ENVELOPE_PREFIX,
+  envelopeOf,
+  parseEnvelope,
+  serverSecretBinding,
+} from '@podium/runtime/vault-envelope'
 import { TRPCError } from '@trpc/server'
-import { eq, sql } from 'drizzle-orm'
+import { and, eq, sql } from 'drizzle-orm'
 import { FINGERPRINT_SECRET_KEY } from '../fingerprint-key-import'
-import type { SealedSecret, SecretBinding, Vault } from '../modules/credentials/vault'
-import { afterCommit } from './executor/executor'
+import { type Vault, VaultLockedError, type VaultState } from '../modules/credentials/vault'
+import type { StoredVaultKey } from './credentials'
 import type {
+  GlobalQueries,
+  StoreDb,
   StoreTables,
   TransactionRunner,
   WorkspaceDb,
@@ -69,48 +83,53 @@ export const IDENTITY_SIGNING_SECRET_KEY = 'identity.signingSecret'
 /** Internal key of the session tool token key (POD-7776); not a settings secret. */
 export const SESSION_TOOL_TOKEN_SECRET_KEY = 'sessionTools.tokenKey'
 
-/** Internal key of the self-hosted live grant key ring (POD-7311); not a settings secret. */
-export const LIVE_GRANT_KEYS_SECRET_KEY = 'liveGrants.signingKeys'
-
 const log = createLogger('server:secrets')
 
 /**
- * The server secrets the credential vault seals (design §7: "the same primitive
+ * The settings secrets the credential vault seals (design §7: "the same primitive
  * covers two other server secrets"). Their rows hold an envelope, never the
  * plaintext; {@link ServerSecretsRepository.get} opens it for the callers that
  * always had the plaintext.
  */
 export const VAULT_SEALED_SECRET_KEYS = [
   'integrations.linearApiKey',
-  'notifications.telegramBotToken',
 ] as const satisfies readonly ServerSecretKey[]
+
+/**
+ * Every row of `workspace_secrets` a server reads back, sealed under the workspace's data key
+ * (POD-8454): the settings secrets above and the two internal keys. The `apiKeys.*` rows are
+ * the legacy step's (they become credentials and are then destroyed); nothing writes a
+ * `native-login-transfer:` row any more, and the boot sweep deletes an old one
+ * (`native-login-transfer-sweep.ts`).
+ */
+export const SEALED_WORKSPACE_SECRET_KEYS = [
+  ...VAULT_SEALED_SECRET_KEYS,
+  FINGERPRINT_SECRET_KEY,
+  SESSION_TOOL_TOKEN_SECRET_KEY,
+] as const
 
 const isVaultSealedKey = (key: string): boolean =>
   (VAULT_SEALED_SECRET_KEYS as readonly string[]).includes(key)
 
-const ENVELOPE_PREFIX = 'vault:v1:'
-
-/** The binding for a sealed server secret: the key name, so two rows cannot swap. */
-const bindingFor = (key: string): SecretBinding => ({
-  credentialId: `server-secret:${key}`,
-  type: 'server-secret',
-  version: 1,
-})
-
-function envelopeOf(sealed: SealedSecret): string {
-  return `${ENVELOPE_PREFIX}${sealed.keyId}:${sealed.nonce.toString('base64')}:${sealed.ciphertext.toString('base64')}`
-}
-
-function parseEnvelope(value: string): SealedSecret | undefined {
-  if (!value.startsWith(ENVELOPE_PREFIX)) return undefined
-  const [keyId, nonce, ciphertext] = value.slice(ENVELOPE_PREFIX.length).split(':')
-  if (!keyId || !nonce || !ciphertext) return undefined
-  return {
-    keyId,
-    nonce: Buffer.from(nonce, 'base64'),
-    ciphertext: Buffer.from(ciphertext, 'base64'),
+/**
+ * A sealed secret the server needs cannot be opened: the vault is locked, has no data key, or
+ * its key was reset. Names the vault's state and never carries the value.
+ */
+export class SealedSecretUnavailableError extends VaultLockedError {
+  constructor(
+    readonly key: string,
+    readonly vaultState: VaultState,
+    problem: string | null,
+  ) {
+    super(
+      `The sealed secret ${key} cannot be opened: the vault is ${vaultState}.${problem ? ` ${problem}` : ''}`,
+    )
+    this.name = 'SealedSecretUnavailableError'
   }
 }
+
+/** The binding for a sealed server secret: the key name, so two rows cannot swap. */
+const bindingFor = serverSecretBinding
 
 // Every query this repository runs, prepared once per store [POD-6147].
 
@@ -156,6 +175,21 @@ const insertSecretIfAbsent = prepared((db, t) =>
     .prepare(),
 )
 
+/** Seal a row in place only while it still holds the plain value read: a write in between wins. */
+const sealSecretIfUnchanged = prepared((db, t) =>
+  db
+    .update(t.workspaceSecrets)
+    .set({ value: sql.placeholder('sealed') })
+    .where(
+      inWorkspace(
+        t.workspaceSecrets,
+        eq(t.workspaceSecrets.key, param(t.workspaceSecrets.key, 'key')),
+        eq(t.workspaceSecrets.value, param(t.workspaceSecrets.value, 'plain')),
+      ),
+    )
+    .prepare(),
+)
+
 const secretUpdatedAt = prepared((db, t) =>
   db
     .select({ updatedAt: t.workspaceSecrets.updatedAt })
@@ -187,7 +221,8 @@ const identitySecretValue = preparedGlobal((db, t) =>
     .prepare(),
 )
 
-const insertIdentitySecret = preparedGlobal((db, t) =>
+/** The first identity signing secret; a row another process wrote first is kept. */
+const insertIdentitySecretIfAbsent = preparedGlobal((db, t) =>
   db
     .insert(t.serverSecrets)
     .values({
@@ -195,38 +230,67 @@ const insertIdentitySecret = preparedGlobal((db, t) =>
       value: sql.placeholder('value'),
       updatedAt: sql.placeholder('updatedAt'),
     })
-    .onConflictDoUpdate({
-      target: t.serverSecrets.key,
-      set: { value: sql.placeholder('value'), updatedAt: sql.placeholder('updatedAt') },
-    })
+    .onConflictDoNothing({ target: t.serverSecrets.key })
     .prepare(),
 )
 
-/** The self-hosted live grant key ring, one per install (POD-7311). */
-const liveGrantKeysValue = preparedGlobal((db, t) =>
+/** One install secret's value by key. */
+const installSecretValue = preparedGlobal((db, t) =>
   db
     .select({ value: t.serverSecrets.value })
     .from(t.serverSecrets)
-    .where(eq(t.serverSecrets.key, LIVE_GRANT_KEYS_SECRET_KEY))
+    .where(eq(t.serverSecrets.key, param(t.serverSecrets.key, 'key')))
     .prepare(),
 )
 
-/** Minted once: a second process that mints at the same time keeps the first row. */
-const insertLiveGrantKeysIfAbsent = preparedGlobal((db, t) =>
+/** Every install secret's key and value: the seal job's scan. */
+const installSecretRows = preparedGlobal((db, t) =>
   db
-    .insert(t.serverSecrets)
+    .select({ key: t.serverSecrets.key, value: t.serverSecrets.value })
+    .from(t.serverSecrets)
+    .prepare(),
+)
+
+/** Seal an install row in place only while it still holds the plain value read. */
+const sealInstallSecretIfUnchanged = preparedGlobal((db, t) =>
+  db
+    .update(t.serverSecrets)
+    .set({ value: sql.placeholder('sealed') })
+    .where(
+      and(
+        eq(t.serverSecrets.key, param(t.serverSecrets.key, 'key')),
+        eq(t.serverSecrets.value, param(t.serverSecrets.value, 'plain')),
+      ),
+    )
+    .prepare(),
+)
+
+/** The install's wrapped data key (POD-8454). */
+const installVaultKeyRow = preparedGlobal((db, t) =>
+  db
+    .select({ keyId: t.installVaultKey.keyId, wrappedDataKey: t.installVaultKey.wrappedDataKey })
+    .from(t.installVaultKey)
+    .where(eq(t.installVaultKey.id, 1))
+    .prepare(),
+)
+
+/** The install's first data key; a row another process stored first is kept. */
+const insertInstallVaultKey = preparedGlobal((db, t) =>
+  db
+    .insert(t.installVaultKey)
     .values({
-      key: LIVE_GRANT_KEYS_SECRET_KEY,
-      value: sql.placeholder('value'),
-      updatedAt: sql.placeholder('updatedAt'),
+      id: 1,
+      keyId: sql.placeholder('keyId'),
+      wrappedDataKey: sql.placeholder('wrapped'),
+      createdAt: sql.placeholder('now'),
     })
-    .onConflictDoNothing({ target: t.serverSecrets.key })
+    .onConflictDoNothing({ target: t.installVaultKey.id })
     .prepare(),
 )
 
 // Both tables call the column `value`; explicit aliases keep the executor's
 // named-row adapter from collapsing them before Drizzle decodes the result.
-const installationRow = preparedGlobal((db, t) =>
+export const installationRow = preparedGlobal((db, t) =>
   db
     .select({
       metadata: sql<string>`${t.meta.value}`.as('installation_metadata'),
@@ -238,18 +302,249 @@ const installationRow = preparedGlobal((db, t) =>
     .prepare(),
 )
 
+/**
+ * The installation identity: one row of the database, the same in every workspace (POD-8102:
+ * a process that holds no workspace reads it on the database's own handle).
+ */
+export async function readInstallationIdentity(
+  db: Parameters<typeof installationRow>[0],
+  open: (key: string, stored: string) => Promise<string>,
+): Promise<InstallationIdentity> {
+  // Aliased columns: see `installationRow`.
+  const row = await installationRow(db).get()
+  if (!row) throw new Error('installation identity is missing from the database')
+  const privateKey = await open(INSTALLATION_PRIVATE_KEY, row.privateKey)
+  return parseInstallationIdentity(
+    'database',
+    JSON.stringify({ ...JSON.parse(row.metadata), privateKey }),
+  )
+}
+
+/**
+ * The rows of `server_secrets` the install vault seals (POD-8454), each under the install's
+ * own data key and bound to its key name. Not `updates.signingKeyAnchor`: it is the update
+ * key's PUBLIC half, a trust anchor, and sealing it would only add a way to lose it.
+ */
+export const SEALED_INSTALL_SECRET_KEYS = [
+  INSTALLATION_PRIVATE_KEY,
+  UPDATE_SIGNING_KEY_SECRETS.key,
+  IDENTITY_SIGNING_SECRET_KEY,
+] as const
+
+/**
+ * THE INSTALL'S SECRETS (POD-8454): the rows of `server_secrets`, opened and sealed by the
+ * install vault, a {@link Vault} over `install_vault_key` wrapped by the same outside key as
+ * the workspaces' data keys. One per database, built by `StoreDatabase`. A value stored before
+ * its key was sealed (plain text: a mint on the migration connection, an upgraded database)
+ * reads as it is until the job `secrets.seal` seals it. A sealed value that cannot be opened is
+ * never returned: {@link SealedSecretUnavailableError} names the vault's state.
+ */
+export class InstallSecrets {
+  private vault: Vault | undefined
+
+  constructor(private readonly queries: GlobalQueries) {}
+
+  private get db(): StoreDb {
+    return this.queries.db
+  }
+
+  /** The install vault's rows; it has no reset (rotation is POD-8455's). */
+  readonly keyStore = {
+    readVaultKey: async (): Promise<StoredVaultKey | null> => {
+      const row = await installVaultKeyRow(this.db).get()
+      return row ? { keyId: row.keyId, wrapped: Buffer.from(row.wrappedDataKey, 'base64') } : null
+    },
+    insertVaultKeyIfAbsent: async (keyId: string, wrapped: Buffer): Promise<void> => {
+      await this.queries.createOrJoinTransaction(async () => {
+        await insertInstallVaultKey(this.db).run({
+          keyId,
+          wrapped: wrapped.toString('base64'),
+          now: new Date().toISOString(),
+        })
+      })
+    },
+    deleteVaultKeyAndSecrets: async (): Promise<never> => {
+      throw new Error('the install vault has no reset: restore its key file')
+    },
+  }
+
+  /** Set by the database once its install vault is open. */
+  useVault(vault: Vault): void {
+    this.vault = vault
+  }
+
+  /** The install vault; throws before the database opened it. */
+  get installVault(): Vault {
+    if (!this.vault) throw new Error('the install vault is opened with the database')
+    return this.vault
+  }
+
+  /** A stored value's plaintext; see the class comment. */
+  async open(key: string, stored: string): Promise<string> {
+    const sealed = parseEnvelope(stored)
+    if (!sealed) {
+      if (stored.startsWith(ENVELOPE_PREFIX)) {
+        throw new Error(`the stored envelope of ${key} is malformed`)
+      }
+      return stored
+    }
+    const vault = this.vault
+    if (!vault) throw new SealedSecretUnavailableError(key, 'empty', 'The vault is not open yet.')
+    await vault.refreshForKey(sealed.keyId)
+    if (!vault.canOpen(sealed.keyId)) {
+      const status = vault.loadedStatus()
+      throw new SealedSecretUnavailableError(
+        key,
+        status.state,
+        status.problem ??
+          (status.state === 'ready'
+            ? 'It was sealed under a data key the install vault does not hold.'
+            : null),
+      )
+    }
+    const plaintext = vault.open(bindingFor(key), sealed)
+    try {
+      return plaintext.toString('utf8')
+    } finally {
+      plaintext.fill(0)
+    }
+  }
+
+  /** The envelope to store for `plaintext` under `key`; creates the data key on the first seal. */
+  async seal(key: string, plaintext: string): Promise<string> {
+    const buffer = Buffer.from(plaintext, 'utf8')
+    try {
+      return envelopeOf(await this.installVault.seal(bindingFor(key), buffer))
+    } finally {
+      buffer.fill(0)
+    }
+  }
+
+  /**
+   * A synchronous codec over the open install vault, for the update signing key's read-or-create
+   * (`@podium/runtime/update-signing-key`), which decides inside one transaction of its own.
+   * Readies the data key first, so its seal does not wait.
+   */
+  async codec(): Promise<InstallSecretCodec> {
+    const vault = this.installVault
+    // A locked vault still reads a row not sealed yet; a sealed one then fails naming the state.
+    await vault.ready().catch((error: unknown) => {
+      if (!(error instanceof VaultLockedError)) throw error
+    })
+    const dataKey = vault.exportDataKey()
+    const status = vault.loadedStatus()
+    return {
+      state: status.state,
+      open: (key, stored) => openInstallValue(dataKey, status.state, status.problem, key, stored),
+      seal: (key, plaintext) => {
+        if (dataKey) return sealInstallValue(dataKey, key, plaintext)
+        // An empty vault that cannot seal keeps the value plain, for the seal job to seal at the
+        // next start that can (as `identitySigningSecret` does); a locked one refuses.
+        if (status.state !== 'empty') {
+          throw new SealedSecretUnavailableError(key, status.state, status.problem)
+        }
+        log.warn('wrote an install secret in plain text: the install vault cannot seal yet', {
+          key,
+          problem: status.problem,
+        })
+        return plaintext
+      },
+    }
+  }
+
+  /** The installation identity, its private key opened. */
+  async installationIdentity(): Promise<InstallationIdentity> {
+    return await readInstallationIdentity(this.db, (key, stored) => this.open(key, stored))
+  }
+
+  /**
+   * The sign-in signing secret, read or made on the first call (see
+   * {@link ServerSecretsRepository.identitySigningSecret}); made sealed. An empty install vault
+   * that cannot seal mints it plain, for the seal job to seal later (as
+   * `ServerSecretsRepository.internalKey` explains).
+   */
+  async identitySigningSecret(opts: { create: boolean }): Promise<string | undefined> {
+    const read = async () => {
+      const row = await identitySecretValue(this.db).get()
+      return row ? await this.open(IDENTITY_SIGNING_SECRET_KEY, row.value) : undefined
+    }
+    if (!opts.create) return await read()
+    const existing = await read()
+    if (existing !== undefined) return existing
+    const plaintext = randomBytes(32).toString('base64url')
+    let value: string
+    try {
+      value = await this.seal(IDENTITY_SIGNING_SECRET_KEY, plaintext)
+    } catch (error) {
+      if (!(error instanceof VaultLockedError) || this.installVault.state() !== 'empty') throw error
+      log.warn(
+        'minted the sign-in signing secret in plain text: the install vault cannot seal yet',
+        {
+          problem: this.installVault.loadedStatus().problem,
+        },
+      )
+      value = plaintext
+    }
+    await this.queries.createOrJoinTransaction(async () => {
+      await insertIdentitySecretIfAbsent(this.db).run({
+        value,
+        updatedAt: new Date().toISOString(),
+      })
+    })
+    // Two first calls: the row the first wrote is the secret.
+    const kept = await read()
+    if (kept === undefined)
+      throw new Error('the identity signing secret is missing from the database')
+    return kept
+  }
+
+  /** Whether a row of {@link SEALED_INSTALL_SECRET_KEYS} is still stored as plain text. */
+  async hasPlaintext(): Promise<boolean> {
+    const sealedKeys = new Set<string>(SEALED_INSTALL_SECRET_KEYS)
+    return (await installSecretRows(this.db).all()).some(
+      (row) => sealedKeys.has(row.key) && !row.value.startsWith(ENVELOPE_PREFIX),
+    )
+  }
+
+  /**
+   * Seal, in place, every row of {@link SEALED_INSTALL_SECRET_KEYS} still in plain text: the
+   * install job `secrets.seal`'s work. A row is replaced only while it still holds the plain
+   * value read; each is read back before it counts. Safe to repeat. Returns how many it sealed.
+   */
+  async sealInPlace(): Promise<number> {
+    let count = 0
+    for (const key of SEALED_INSTALL_SECRET_KEYS) {
+      const row = await installSecretValue(this.db).get({ key })
+      if (!row || row.value.startsWith(ENVELOPE_PREFIX)) continue
+      const plain = row.value
+      const envelope = await this.seal(key, plain)
+      const written = await this.queries.createOrJoinTransaction(async () => {
+        await sealInstallSecretIfUnchanged(this.db).run({ key, plain, sealed: envelope })
+        return (await installSecretValue(this.db).get({ key }))?.value === envelope
+      })
+      if (!written) continue
+      if ((await this.open(key, envelope)) !== plain) {
+        throw new Error(`sealing ${key} did not read back`)
+      }
+      count += 1
+    }
+    return count
+  }
+}
+
 export class ServerSecretsRepository {
   private readonly scope: WorkspaceDb
   protected readonly createOrJoinTransaction: TransactionRunner
   private vault: Vault | undefined
   private readonly unopenedReported = new Set<string>()
 
-  /** One workspace's queries: its secrets are that workspace's (POD-7013). */
+  /**
+   * One workspace's queries: its secrets are that workspace's (POD-7013). The install's
+   * secrets are the database's ({@link InstallSecrets}), reached through `install`.
+   */
   constructor(
     queries: WorkspaceQueries,
-    private readonly notificationConfigChanged?: () => void,
-    /** Telegram's token and poll row change in the same transaction (POD-7296). */
-    private readonly telegramConfigured?: (token: string | undefined) => Promise<void>,
+    private readonly install: () => InstallSecrets,
   ) {
     this.scope = queries.db
     this.createOrJoinTransaction = queries.createOrJoinTransaction
@@ -272,13 +567,7 @@ export class ServerSecretsRepository {
   /** Installation key is outside the settings-secret vocabulary and presence projection.
    * Read both rows in one statement so callers never observe mismatched halves. */
   async installationIdentity(): Promise<InstallationIdentity> {
-    // Aliased columns: see `installationRow`.
-    const row = await installationRow(this.db).get()
-    if (!row) throw new Error('installation identity is missing from the database')
-    return parseInstallationIdentity(
-      'database',
-      JSON.stringify({ ...JSON.parse(row.metadata), privateKey: row.privateKey }),
-    )
+    return await this.install().installationIdentity()
   }
 
   /**
@@ -289,18 +578,7 @@ export class ServerSecretsRepository {
    * keeps the row the other wrote.
    */
   async fingerprintKey(): Promise<Buffer> {
-    const row = await secretValue(this.db).get({ key: FINGERPRINT_SECRET_KEY })
-    if (row) return Buffer.from(row.value, 'hex')
-    return await this.createOrJoinTransaction(async () => {
-      await insertSecretIfAbsent(this.db).run({
-        key: FINGERPRINT_SECRET_KEY,
-        value: randomBytes(32).toString('hex'),
-        updatedAt: new Date().toISOString(),
-      })
-      const minted = await secretValue(this.db).get({ key: FINGERPRINT_SECRET_KEY })
-      if (!minted) throw new Error('secret fingerprint key is missing from the database')
-      return Buffer.from(minted.value, 'hex')
-    })
+    return await this.internalKey(FINGERPRINT_SECRET_KEY)
   }
 
   /**
@@ -310,17 +588,90 @@ export class ServerSecretsRepository {
    * presence; minted on first use, once: a concurrent first use keeps the row the other wrote.
    */
   async sessionToolTokenKey(): Promise<Buffer> {
-    const row = await secretValue(this.db).get({ key: SESSION_TOOL_TOKEN_SECRET_KEY })
-    if (row) return Buffer.from(row.value, 'hex')
-    return await this.createOrJoinTransaction(async () => {
-      await insertSecretIfAbsent(this.db).run({
-        key: SESSION_TOOL_TOKEN_SECRET_KEY,
-        value: randomBytes(32).toString('hex'),
-        updatedAt: new Date().toISOString(),
+    return await this.internalKey(SESSION_TOOL_TOKEN_SECRET_KEY)
+  }
+
+  /**
+   * A 32-byte internal key of the workspace, sealed by the vault (POD-8454): opened from its row,
+   * or minted sealed on first use. The seal runs outside the writer; the insert keeps a row a
+   * concurrent first use wrote, and the key read back from the row is the one returned. A row
+   * written before the vault sealed it (plain hex) reads as it is until the seal job seals it.
+   * Throws {@link SealedSecretUnavailableError} when the row cannot be opened, and the vault's
+   * refusal when a locked vault cannot seal a new key.
+   *
+   * An EMPTY vault that cannot seal (its key file unusable, say readable by others, before the
+   * first data key exists) mints the key plain, as a start before the vault did: a self-hosted
+   * server starts whatever state its key file is in (POD-6889). Nothing sealed exists to
+   * conflict with it, and the seal job seals it at the next start that can.
+   */
+  private async internalKey(key: string): Promise<Buffer> {
+    const row = await secretValue(this.db).get({ key })
+    if (row) return Buffer.from(await this.openRequired(key, row.value), 'hex')
+    const vault = this.requireVault()
+    const updatedAt = new Date().toISOString()
+    const plaintext = randomBytes(32).toString('hex')
+    try {
+      await vault.sealAndStore(bindingFor(key), plaintext, (sealed) =>
+        this.createOrJoinTransaction(async () => {
+          await vault.assertCurrentKey(sealed.keyId)
+          await insertSecretIfAbsent(this.db).run({ key, value: envelopeOf(sealed), updatedAt })
+        }),
+      )
+    } catch (error) {
+      if (!(error instanceof VaultLockedError) || vault.state() !== 'empty') throw error
+      log.warn('minted an internal key in plain text: the vault cannot seal yet', {
+        key,
+        problem: vault.loadedStatus().problem,
       })
-      const minted = await secretValue(this.db).get({ key: SESSION_TOOL_TOKEN_SECRET_KEY })
-      if (!minted) throw new Error('session tool token key is missing from the database')
-      return Buffer.from(minted.value, 'hex')
+      await this.createOrJoinTransaction(async () => {
+        await insertSecretIfAbsent(this.db).run({ key, value: plaintext, updatedAt })
+      })
+    }
+    const kept = await secretValue(this.db).get({ key })
+    if (!kept) throw new Error(`${key} is missing from the database`)
+    return Buffer.from(await this.openRequired(key, kept.value), 'hex')
+  }
+
+  /**
+   * The plaintext of a sealed row the server cannot do without. A plain row (from before the
+   * seal job) is returned as it is. A sealed row is opened under the data key it names, after
+   * reading the key again if another process created it since this one opened its vault.
+   */
+  private async openRequired(key: string, value: string): Promise<string> {
+    const sealed = parseEnvelope(value)
+    if (!sealed) {
+      if (value.startsWith(ENVELOPE_PREFIX)) {
+        throw new Error(`the stored envelope of ${key} is malformed`)
+      }
+      return value
+    }
+    const vault = this.vault
+    if (!vault) throw new SealedSecretUnavailableError(key, 'empty', 'The vault is not open yet.')
+    await vault.refreshForKey(sealed.keyId)
+    if (!vault.canOpen(sealed.keyId)) {
+      const status = vault.loadedStatus()
+      throw new SealedSecretUnavailableError(
+        key,
+        status.state,
+        status.problem ??
+          (status.state === 'ready'
+            ? 'It was sealed under a data key the vault no longer holds.'
+            : null),
+      )
+    }
+    const plaintext = vault.open(bindingFor(key), sealed)
+    try {
+      return plaintext.toString('utf8')
+    } finally {
+      plaintext.fill(0)
+    }
+  }
+
+  private requireVault(): Vault {
+    if (this.vault) return this.vault
+    throw new TRPCError({
+      code: 'SERVICE_UNAVAILABLE',
+      message: 'The vault is not open, so this secret cannot be stored.',
     })
   }
 
@@ -335,39 +686,9 @@ export class ServerSecretsRepository {
   async identitySigningSecret(opts?: { create?: true }): Promise<string>
   async identitySigningSecret(opts: { create?: boolean } = {}): Promise<string | undefined> {
     // A store that cannot be written (transfer recovery, the Sync process, POD-7766) only
-    // reads: no write transaction, which a read-only connection refuses to open.
-    if (opts.create === false) return (await identitySecretValue(this.db).get())?.value
-    return await this.createOrJoinTransaction(async () => {
-      const row = await identitySecretValue(this.db).get()
-      if (row) return row.value
-      const value = randomBytes(32).toString('base64url')
-      await insertIdentitySecret(this.db).run({ value, updatedAt: new Date().toISOString() })
-      return value
-    })
-  }
-
-  /**
-   * The self-hosted install's live grant key ring, as key-file JSON with the
-   * private halves (POD-7311): read, or minted with `mint` on the first call.
-   * In the database, like the identity signing secret, so it moves with the
-   * install. A hosted server never calls this: its ring comes from
-   * configuration (POD-6954 design 4.5).
-   */
-  async liveGrantKeys(opts: { mint?: () => string }): Promise<string | undefined> {
-    const row = await liveGrantKeysValue(this.db).get()
-    if (row || !opts.mint) return row?.value
-    // Minted before the transaction: the span runs statements only. A ring another
-    // process stored first wins, and this one is dropped unused.
-    const value = opts.mint()
-    return await this.createOrJoinTransaction(async () => {
-      await insertLiveGrantKeysIfAbsent(this.db).run({
-        value,
-        updatedAt: new Date().toISOString(),
-      })
-      const minted = await liveGrantKeysValue(this.db).get()
-      if (!minted) throw new Error('the live grant key ring is missing from the database')
-      return minted.value
-    })
+    // reads: no write transaction, which a read-only connection refuses to open. Sealed by the
+    // install vault (POD-8454); a hosted server never calls this (its identity is the seam).
+    return await this.install().identitySigningSecret({ create: opts.create !== false })
   }
 
   async get(key: ServerSecretKey): Promise<string | undefined> {
@@ -383,7 +704,7 @@ export class ServerSecretsRepository {
 
   /**
    * A sealed key's plaintext. A row from before the vault (plain text) is
-   * returned as it is until the boot seals it. A sealed row the vault cannot open
+   * returned as it is until the job `secrets.seal` seals it. A sealed row the vault cannot open
    * (locked, or reset) reads as absent, which every caller already treats as "not
    * configured"; it is reported once, without the value.
    */
@@ -406,53 +727,68 @@ export class ServerSecretsRepository {
     }
   }
 
-  /** The stored form of a value: sealed for the vault's keys, refused when it cannot seal. */
-  private async storedForm(key: ServerSecretKey, value: string): Promise<string> {
-    if (!isVaultSealedKey(key)) return value
-    if (!this.vault)
-      throw new TRPCError({
-        code: 'SERVICE_UNAVAILABLE',
-        message: 'The vault is not open, so this secret cannot be stored.',
-      })
-    const plaintext = Buffer.from(value, 'utf8')
-    try {
-      return envelopeOf(await this.vault.seal(bindingFor(key), plaintext))
-    } finally {
-      plaintext.fill(0)
-    }
+  /** Seal outside the writer, then check the key under the same lock as reset. */
+  private async storeSealed(key: ServerSecretKey, value: string, updatedAt: string): Promise<void> {
+    const vault = this.requireVault()
+    await vault.sealAndStore(bindingFor(key), value, (sealed) =>
+      this.createOrJoinTransaction(async () => {
+        await vault.assertCurrentKey(sealed.keyId)
+        await upsertSecret(this.db).run({ key, value: envelopeOf(sealed), updatedAt })
+      }),
+    )
+  }
+
+  /** Whether a row of {@link SEALED_WORKSPACE_SECRET_KEYS} is still stored as plain text. */
+  async hasPlaintext(): Promise<boolean> {
+    const sealedKeys = new Set<string>(SEALED_WORKSPACE_SECRET_KEYS)
+    return (await secretPresence(this.db).all()).some(
+      (row) => sealedKeys.has(row.key) && !row.value.startsWith(ENVELOPE_PREFIX),
+    )
   }
 
   /**
-   * Seal, in place, any of the vault's keys still stored as plain text (rows
-   * written before the vault existed). Keeps each row's `updated_at`. Returns how
-   * many rows it sealed. Each is read back through the vault before it counts.
+   * Seal, in place, every row of {@link SEALED_WORKSPACE_SECRET_KEYS} still stored as plain
+   * text (rows written before the vault sealed them): the job `secrets.seal`'s work, and the
+   * legacy step's before it compacts the file. Keeps each row's value bytes and `updated_at`.
+   * A row is replaced only while it still holds the plain value read, so a write in between
+   * wins; each sealed row is read back through the vault before it counts. Safe to repeat.
+   * Returns how many rows it sealed.
    */
   async sealInPlace(): Promise<number> {
-    let sealed = 0
-    for (const key of VAULT_SEALED_SECRET_KEYS) {
+    let count = 0
+    for (const key of SEALED_WORKSPACE_SECRET_KEYS) {
       const row = await secretValue(this.db).get({ key })
       if (!row || row.value.startsWith(ENVELOPE_PREFIX)) continue
-      const updatedAt = (await secretUpdatedAt(this.db).get({ key }))?.updatedAt ?? ''
-      await upsertSecret(this.db).run({
-        key,
-        value: await this.storedForm(key, row.value),
-        updatedAt: updatedAt || new Date().toISOString(),
-      })
-      if ((await this.get(key)) !== row.value) {
+      const vault = this.requireVault()
+      const plain = row.value
+      // The envelope this run wrote, or undefined when another write replaced the row first.
+      const written = await vault.sealAndStore(bindingFor(key), plain, (sealed) =>
+        this.createOrJoinTransaction(async () => {
+          await vault.assertCurrentKey(sealed.keyId)
+          const envelope = envelopeOf(sealed)
+          await sealSecretIfUnchanged(this.db).run({ key, plain, sealed: envelope })
+          const now = await secretValue(this.db).get({ key })
+          return now?.value === envelope ? envelope : undefined
+        }),
+      )
+      if (written === undefined) continue
+      if ((await this.openRequired(key, written)) !== plain) {
         throw new Error(`sealing ${key} did not read back`)
       }
-      sealed += 1
+      count += 1
     }
-    return sealed
+    return count
   }
 
-  /** Vault reset: delete the vault's keys that are stored sealed (they can no longer open). */
+  /**
+   * Vault reset: delete the rows sealed under the data key being deleted (they can no longer
+   * open). The internal keys are minted again on their next use.
+   */
   async clearSealed(): Promise<void> {
-    for (const key of VAULT_SEALED_SECRET_KEYS) {
+    for (const key of SEALED_WORKSPACE_SECRET_KEYS) {
       const row = await secretValue(this.db).get({ key })
       if (row?.value.startsWith(ENVELOPE_PREFIX)) {
-        if (key === 'notifications.telegramBotToken') await this.clear(key)
-        else await deleteSecret(this.db).run({ key })
+        await deleteSecret(this.db).run({ key })
       }
     }
   }
@@ -477,24 +813,12 @@ export class ServerSecretsRepository {
       await this.clear(key)
       return
     }
-    const stored = await this.storedForm(key, value)
-    if (key === 'notifications.telegramBotToken') {
-      await this.createOrJoinTransaction(async () => {
-        await upsertSecret(this.db).run({ key, value: stored, updatedAt })
-        await this.telegramConfigured?.(value)
-        afterCommit(() => this.notificationConfigChanged?.(), 'settings:notification-config')
-      })
-    } else await upsertSecret(this.db).run({ key, value: stored, updatedAt })
+    if (isVaultSealedKey(key)) return this.storeSealed(key, value, updatedAt)
+    await upsertSecret(this.db).run({ key, value, updatedAt })
   }
 
   async clear(key: ServerSecretKey): Promise<void> {
-    if (key === 'notifications.telegramBotToken') {
-      await this.createOrJoinTransaction(async () => {
-        await deleteSecret(this.db).run({ key })
-        await this.telegramConfigured?.(undefined)
-        afterCommit(() => this.notificationConfigChanged?.(), 'settings:notification-config')
-      })
-    } else await deleteSecret(this.db).run({ key })
+    await deleteSecret(this.db).run({ key })
   }
 
   /** When this key's secret was last replaced, or `undefined` when absent. */

@@ -135,7 +135,7 @@ describe('flag-on delivery: an unconfirmed row is unknown, never a retry (R2)', 
     await h.svc.onQueuedInputUnknown(
       r.id,
       target,
-      "the agent's machine did not answer the forward in time",
+      "the agent's machine could not confirm the message",
     )
     await h.runDelivery()
 

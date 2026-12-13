@@ -109,8 +109,6 @@ export function referenceState<T extends import('@podium/client-core/api').Podiu
       'issueDeps',
       'pendingInteractions',
       'messageRecords',
-      'shipOrders',
-      'shipLanes',
       'conversations',
       'automations',
       'automationRuns',

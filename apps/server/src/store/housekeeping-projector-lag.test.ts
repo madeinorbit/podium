@@ -1,7 +1,6 @@
 import { asUserId } from '@podium/model'
 import { PROJECTOR_LAG_CHECK_EVERY_MS, PROJECTOR_LAG_MAX_ROWS } from '@podium/protocol'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { recordWritingStores } from '../ledger-composition'
 import { effectPublication } from '../modules/effects/published-input'
 import { defineHousekeepingJobs } from '../modules/housekeeping/jobs'
 import {
@@ -22,6 +21,7 @@ import type { SessionStore } from '../store'
 import { seedHousekeepingBacklog } from '../test-support/housekeeping'
 import { runJobNow } from '../test-support/jobs'
 import { openTestStore } from '../test-support/open-test-store'
+import { testRecordWritingStores } from '../test-support/record-writing-stores'
 import { countStatements } from '../test-support/statement-count'
 import { openWorkspaceStores } from '../test-support/workspace-stores'
 import { RUNTIME_EVENT_LOG_KIND } from './runtime-event-kind'
@@ -41,10 +41,10 @@ const stalled: ProjectorLagFacts = {
   ],
 }
 let store: SessionStore | undefined
-let stores: ReturnType<typeof recordWritingStores> | undefined
+let stores: ReturnType<typeof testRecordWritingStores> | undefined
 afterEach(async () => {
   vi.restoreAllMocks()
-  await stores?.flush()
+  await stores?.close()
   await store?.close()
   stores = undefined
   store = undefined
@@ -54,7 +54,7 @@ async function fixture() {
   const s = await openTestStore(':memory:')
   store = s
   // The actual worker composition, with no relay or machine-housekeeping adapter.
-  stores = recordWritingStores(
+  stores = testRecordWritingStores(
     { workspace: async () => s },
     {
       now: Date.now,

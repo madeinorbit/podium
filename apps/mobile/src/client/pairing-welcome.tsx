@@ -7,7 +7,7 @@ import { Icon } from '../components/Icon'
 import { Activity, BellRing, Plus, QrCode } from '../components/icons'
 import { PressableScale } from '../components/PressableScale'
 import { color, font, radius, sans, space } from '../theme/theme'
-import { PODIUM_CLOUD_AVAILABLE } from './hosted-sign-in'
+import { hostedBuild } from './hosted-build'
 
 export const WELCOME_TITLE = 'Welcome to Podium'
 
@@ -20,9 +20,7 @@ const PAIRING_HELP = 'In Podium on your computer, open Settings → Account → 
  * the bottom where the thumb already is — and explains the two ways in before
  * asking the user to pick one:
  *
- *   • Podium Cloud: sign in, nothing to run. The primary action — once the
- *     hosted service exists ({@link PODIUM_CLOUD_AVAILABLE}); until then the
- *     screen leads with the user's own server.
+ *   • Podium Cloud: sign in with the account in the browser.
  *   • Your own server: scan the code Podium shows on the computer, or type the
  *     address when there is no camera (or no code) at hand.
  *
@@ -30,7 +28,7 @@ const PAIRING_HELP = 'In Podium on your computer, open Settings → Account → 
  * and promotes it to the primary action.
  */
 export function PairingWelcome({
-  cloudAvailable = PODIUM_CLOUD_AVAILABLE,
+  cloudAvailable = hostedBuild.cloudAvailable,
   canCancel,
   error,
   onCancel,

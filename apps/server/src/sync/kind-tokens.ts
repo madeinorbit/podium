@@ -21,6 +21,7 @@ import {
   schemaDigest,
   wireSchemaDigest,
 } from '@podium/protocol'
+import { commandStatusKinds } from '@podium/protocol/command-status'
 import { DEFAULT_SETTINGS } from '@podium/runtime'
 import type { SyncRepository } from '@podium/sync'
 import type { z } from 'zod'
@@ -167,6 +168,8 @@ export async function readKindTokens(
     rules: EFFECT_PUBLISHED_INPUT,
     systemOffFeed: SYSTEM_EFFECT_KINDS_OFF_FEED,
     served: [...new Set(effectKinds)].sort(),
+    // The machine command kinds whose records publish their body (POD-8015).
+    commandStatus: commandStatusKinds(),
   })
   return Object.fromEntries(
     kinds.map((kind, index) => [

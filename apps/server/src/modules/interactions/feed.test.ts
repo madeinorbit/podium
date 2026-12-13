@@ -4,11 +4,15 @@ import { testLedgerWriter } from '@podium/sync/testing'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { SessionStore } from '../../store'
 import { afterCommit, applyAfterCommit, spanOpen } from '../../store/executor/executor'
+import { deliveringThrough } from '../../test-support/interaction-delivery'
 import { openTestStore } from '../../test-support/open-test-store'
 import { expectRecordLogParity } from '../../test-support/record-log-parity'
 import { logStoreRecords } from '../../test-support/record-writer'
+import { seedLiveSession } from '../../test-support/session-follow-ups'
 import { InteractionFeedPublisher } from './feed'
 import { InteractionService, interactionWireOf } from './service'
+import { closeInteractionsOfSession } from './session-ended'
+import { storedSessionDeps } from './stored-session'
 
 const SESSION = asSessionId('ses_interaction_feed')
 const stores: SessionStore[] = []
@@ -19,6 +23,7 @@ afterEach(async () => {
 async function harness() {
   const store = await openTestStore(':memory:')
   stores.push(store)
+  await seedLiveSession(store, SESSION)
   const ledger = new Ledger({
     repo: store.sync,
     records: await logStoreRecords(store),
@@ -31,19 +36,22 @@ async function harness() {
     ledger: testLedgerWriter(ledger),
   })
   store.interactions.setFeedCapture(feed.capture)
-  const service = new InteractionService({
-    store: store.interactions,
-    now: () => '2026-11-11T00:00:00.000Z',
-    deliver: async () => ({ ok: true, via: 'menu', choices: [] }),
-    readTranscript: async () => ({ items: [] }),
-    causalFailuresOwned: () => false,
-    policyPrincipal: () => ({
-      kind: 'system',
-      attribution: { actor: { kind: 'system', job: 'interaction-test' }, onBehalfOf: null },
-      principalRef: 'interaction-test',
-      delegation: null,
+  const service = deliveringThrough(
+    new InteractionService({
+      store: store.interactions,
+      ...storedSessionDeps(store),
+      now: () => '2026-11-11T00:00:00.000Z',
+      readTranscript: async () => ({ items: [] }),
+      causalFailuresOwned: () => false,
+      policyPrincipal: () => ({
+        kind: 'system',
+        attribution: { actor: { kind: 'system', job: 'interaction-test' }, onBehalfOf: null },
+        principalRef: 'interaction-test',
+        delegation: null,
+      }),
     }),
-  })
+    { deliver: async () => ({ ok: true, via: 'menu', choices: [] }) },
+  )
   const ask = async () =>
     await service.ask({
       interaction: {
@@ -60,8 +68,8 @@ async function harness() {
 
 describe('the pending interaction feed', () => {
   it('builds a changed ask from its table and logs nothing for a repeated ask or close', async () => {
-    const { store, ledger, service, ask } = await harness()
-    expect((await ask()).inserted).toBe(true)
+    const { store, ledger, ask } = await harness()
+    expect((await ask())?.inserted).toBe(true)
     await vi.waitFor(async () => {
       const row = await store.interactions.get('ixn_feed')
       if (!row) throw new Error('the ask was not stored')
@@ -77,16 +85,16 @@ describe('the pending interaction feed', () => {
     })
     await expectRecordLogParity(store, ledger, 'pendingInteraction')
     const asked = await ledger.cursor()
-    expect((await ask()).inserted).toBe(false)
+    expect((await ask())?.inserted).toBe(false)
     expect(await ledger.cursor()).toBe(asked)
-    await service.onSessionExited(SESSION)
+    await closeInteractionsOfSession(store, SESSION)
     await vi.waitFor(async () =>
       expect(await ledger.changesSince(asked)).toMatchObject([
         { entity: 'pendingInteraction', id: interactionRowId(SESSION, 'ixn_feed'), op: 'remove' },
       ]),
     )
     const closed = await ledger.cursor()
-    await service.onSessionExited(SESSION)
+    await closeInteractionsOfSession(store, SESSION)
     expect(await ledger.cursor()).toBe(closed)
     await expectRecordLogParity(store, ledger, 'pendingInteraction')
   })

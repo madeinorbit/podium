@@ -8,7 +8,6 @@
  * and never for a request that already has a device sign-in.
  */
 import { createHash, createHmac, randomBytes } from 'node:crypto'
-import type { WorkspaceIdentity } from '@podium/identity'
 import { CLIENT_WIRE_VERSION, SECURE_DEVICE_SIGN_IN_COOKIE } from '@podium/protocol'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import WebSocket from 'ws'
@@ -348,62 +347,5 @@ describe('boundaries that do carry, next to the ones that do not', () => {
       authed: true,
       memberId: ALICE,
     })
-  }, 120_000)
-
-  it('test 28: hosted requests use no retired credential, invitation or session repository', async () => {
-    // Only what the status route and the boot call is stood in: a hosted
-    // workspace where nobody is signed in.
-    const hosted = {
-      workspaceId: 'ws_hosted',
-      core: {
-        accounts: {},
-        capabilities: () => ({ adminEndDeviceSignIn: false }),
-        signIn: {
-          prompt: async () => 'email-password',
-          signOut: async () => ({ deviceSignInId: null, headers: new Headers() }),
-        },
-        sweep: async () => {},
-      },
-      resolve: async () => ({ kind: 'unauthenticated' }),
-      signInRequired: async () => true,
-      catchUp: async () => ({ applied: 0 }),
-    } as unknown as WorkspaceIdentity
-    f = await startUpgradedInstance('two-members', { identity: () => hosted })
-    const i = f
-    expect(i.handle.signInCarryOver).toBeUndefined()
-    expect(i.handle.registry.sessionStore).not.toHaveProperty('auth')
-    const rowsBefore = oldRows(i)
-    const importSources = () => ({
-      credentials: i.rows('SELECT * FROM user_credentials ORDER BY user_id'),
-      invitations: i.rows('SELECT * FROM member_invites ORDER BY id'),
-    })
-    const sourcesBefore = importSources()
-    expect(sourcesBefore.credentials).toHaveLength(2)
-    expect(sourcesBefore.invitations).toEqual([])
-    const sourceOrSession = /user_credentials|member_invites|client_sessions|carried_sign_ins/
-    expect(rowsBefore.length).toBeGreaterThan(0)
-    expect(i.rows('SELECT 1 FROM workspace_meta WHERE key = ?', 'signInCarryOver.endsAt')).toEqual(
-      [],
-    )
-
-    const none = await i.status(undefined, https)
-    for (const headers of [https, {}]) {
-      const { answer, queries } = await observed(i, () =>
-        i.status(oldCookie(OLD_TOKENS.aliceBrowser), headers),
-      )
-      expect(answer.body).toMatchObject({ authed: false })
-      expect(answer.setCookies).toEqual([])
-      expect(queries.filter((sql) => sourceOrSession.test(sql))).toEqual([])
-      if (headers === https) expect(answer.text).toBe(none.text)
-    }
-    // Sign-out does not look at it either.
-    const out = await observed(i, () =>
-      i.request('/auth/logout', { method: 'POST', cookie: oldCookie(OLD_TOKENS.aliceBrowser) }),
-    )
-    expect(out.answer.status).toBe(200)
-    expect(out.answer.setCookies).toEqual([])
-    expect(out.queries.filter((sql) => sourceOrSession.test(sql))).toEqual([])
-    expect(oldRows(i)).toEqual(rowsBefore)
-    expect(importSources()).toEqual(sourcesBefore)
   }, 120_000)
 })

@@ -1,3 +1,4 @@
+import { MachineQueryError } from '@podium/client-core/machine-queries'
 import type { MachineId } from '@podium/model'
 import type { HostMemoryBreakdown } from '@podium/protocol'
 import { describe, expect, it } from 'vitest'
@@ -8,8 +9,8 @@ import {
   CapacityRefreshScheduler,
   isCapacityAuthenticationFailure,
   selectCapacityRefreshMachineIds,
-  settleWithConcurrency,
   settleCapacityRefresh,
+  settleWithConcurrency,
 } from './capacity-refresh'
 
 const machineId = 'machine:one' as MachineId
@@ -227,5 +228,17 @@ describe('CapacityRefreshScheduler', () => {
     release()
     await queuedStarted
     expect(forces).toEqual([false, true])
+  })
+})
+
+it('drops cached memory when a machine query refuses use', () => {
+  const reason = new MachineQueryError('forbidden', 'You cannot use this machine.')
+  const result = settleCapacityRefresh({ [machineId]: { state: 'ready', value: sample } }, [
+    [machineId, { status: 'rejected', reason }],
+  ])
+  expect(result[machineId]).toEqual({
+    state: 'unavailable',
+    value: null,
+    error: { reason: 'forbidden', message: reason.message },
   })
 })

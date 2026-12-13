@@ -6,7 +6,11 @@ import {
   machinePathSegments,
   machinePathsEqual,
 } from '@podium/model'
-import type { ScanReposResult } from './relay'
+import type {
+  CheckoutScanResult,
+  CheckoutScanUnavailable,
+  ScanReposResult,
+} from './modules/checkouts/query'
 import { canonicalizeRepoOrigin } from './repo-id'
 import { normalizeRepoPath } from './store'
 
@@ -34,10 +38,9 @@ import { normalizeRepoPath } from './store'
  * anything else is returned as a candidate for the user to confirm — never a
  * silent add.
  *
- * A scan runs as a `machine.scan` effect record (POD-6396,
- * `modules/fleet/discovery-effects.ts`): the record says that it runs and what
- * it found, so this service holds no state of its own — no map of running
- * scans, no last results.
+ * A person's scan runs as a `machine.scan` effect. For a connect scan the
+ * background worker writes the succeeded record with the run key. Both paths
+ * read the newest saved result, so this service holds no state.
  */
 
 export type DiscoveredRepo = {
@@ -56,6 +59,11 @@ export type MachineDiscoveryResult = {
   deep: boolean
   repos: DiscoveredRepo[]
   diagnostics: GitDiscoveryDiagnosticWire[]
+}
+
+/** Internal outcome; failed queries never become a discovery result on the wire. */
+export type MachineDiscoveryScan = MachineDiscoveryResult & {
+  unavailable?: CheckoutScanUnavailable
 }
 
 type RepoRow = { machineId: MachineId; path: string; originUrl: string | null }
@@ -132,12 +140,13 @@ export interface RepoDiscoveryDeps {
    * would deregister healthy repos across the fleet. Absent (undefined) = we cannot
    * tell, and the heal must then do nothing.
    */
-  pathExists?(path: string, machineId: MachineId): Promise<boolean>
+  pathExists?(path: string, machineId: MachineId, signal?: AbortSignal): Promise<boolean>
   scanRepos(
     roots: string[],
     opts: { includeHome?: boolean; maxDepth?: number },
     machineId: MachineId,
-  ): Promise<ScanReposResult>
+    signal?: AbortSignal,
+  ): Promise<CheckoutScanResult>
   /** Display names for many machines in one read; every asked id gets an entry. */
   machineNames(machineIds: readonly MachineId[]): Promise<ReadonlyMap<string, string>>
   log?: (message: string) => void
@@ -175,6 +184,7 @@ export class MachineRepoDiscovery {
     machineId: MachineId,
     rows: RepoRow[],
     found: Map<string, GitRepositoryWire>,
+    signal?: AbortSignal,
   ): Promise<boolean> {
     const { removeRepo, pathExists } = this.deps
     if (!removeRepo || !pathExists) return false
@@ -204,11 +214,13 @@ export class MachineRepoDiscovery {
       // asking about every registered repo on every scan would be both slow and noisy.
       let stillThere: boolean
       try {
-        stillThere = await pathExists(rowPath, machineId)
+        stillThere = await pathExists(rowPath, machineId, signal)
       } catch {
+        signal?.throwIfAborted()
         // Cannot tell ⇒ do nothing. An unreachable machine must never look like a move.
         continue
       }
+      signal?.throwIfAborted()
       if (stillThere) continue
 
       await removeRepo(rowPath, machineId)
@@ -230,13 +242,24 @@ export class MachineRepoDiscovery {
    *  which is the "known repo locations" the user asked to always include). */
   async scan(
     machineId: MachineId,
-    opts: { deep: boolean; atPath?: string },
-  ): Promise<MachineDiscoveryResult> {
+    opts: { deep: boolean; atPath?: string; signal?: AbortSignal },
+  ): Promise<MachineDiscoveryScan> {
+    const scanRepos: RepoDiscoveryDeps['scanRepos'] = (roots, options, id) =>
+      this.deps.scanRepos(roots, options, id, opts.signal)
     const startedAt = this.deps.now?.() ?? Date.now()
     let rows = await this.deps.listRepos()
     const diagnostics: GitDiscoveryDiagnosticWire[] = []
     const found = new Map<string, GitRepositoryWire>()
 
+    const unavailable = (result: CheckoutScanUnavailable): MachineDiscoveryScan => ({
+      machineId,
+      startedAt,
+      durationMs: (this.deps.now?.() ?? Date.now()) - startedAt,
+      deep: opts.deep,
+      repos: [],
+      diagnostics: [],
+      unavailable: result,
+    })
     const collect = (result: ScanReposResult): void => {
       diagnostics.push(...result.diagnostics)
       for (const repo of result.repositories) {
@@ -249,38 +272,45 @@ export class MachineRepoDiscovery {
       }
     }
 
-    // T0 — "scan here": the folder the user is browsing, walked as deep as a folder
-    // scan (POD-855). First, so its repos anchor the origin-grouping below.
+    // T0 — the folder chosen by the caller anchors origin grouping.
     if (opts.atPath) {
-      collect(
-        await this.deps.scanRepos([opts.atPath], { includeHome: false, maxDepth: 6 }, machineId),
-      )
+      const result = await scanRepos([opts.atPath], { includeHome: false, maxDepth: 6 }, machineId)
+      if ('reason' in result) return unavailable(result)
+      collect(result)
     }
-
-    // T1 — exact probes of other machines' repo paths (maxDepth 0 = stat only).
+    // T1 — exact probes of repository paths known on other machines.
     const probes = probeRootsFor(machineId, rows)
     if (probes.length > 0) {
-      collect(await this.deps.scanRepos(probes, { includeHome: false, maxDepth: 0 }, machineId))
+      const result = await scanRepos(probes, { includeHome: false, maxDepth: 0 }, machineId)
+      if ('reason' in result) return unavailable(result)
+      collect(result)
     }
-
-    // T2 — shallow walk around everything known on this machine so far.
-    const knownOnMachine = [
+    // T2 — shallow walk around this machine's known paths.
+    const adjacent = adjacentRootsFor([
       ...rows.filter((r) => r.machineId === machineId).map((r) => r.path),
       ...Array.from(found.values(), (repo) => repo.path),
-    ]
-    const adjacent = adjacentRootsFor(knownOnMachine)
+    ])
     if (adjacent.length > 0) {
-      collect(await this.deps.scanRepos(adjacent, { includeHome: false, maxDepth: 2 }, machineId))
+      const result = await scanRepos(adjacent, { includeHome: false, maxDepth: 2 }, machineId)
+      if ('reason' in result) return unavailable(result)
+      collect(result)
     }
-
+    if (!opts.atPath && !opts.deep && probes.length === 0 && adjacent.length === 0) {
+      const result = await scanRepos([], { includeHome: false, maxDepth: 0 }, machineId)
+      if ('reason' in result) return unavailable(result)
+      collect(result)
+    }
     // T3 — bounded home sweep, explicit scans only.
     if (opts.deep) {
-      collect(await this.deps.scanRepos([], { includeHome: true, maxDepth: 4 }, machineId))
+      const result = await scanRepos([], { includeHome: true, maxDepth: 4 }, machineId)
+      if ('reason' in result) return unavailable(result)
+      collect(result)
     }
 
+    opts.signal?.throwIfAborted()
     // Heal a moved repo BEFORE classifying (POD-1498): the stale row would otherwise
     // make originAlreadyRegisteredHere true and demote its own replacement to a candidate.
-    if (await this.healMovedRepos(machineId, rows, found)) {
+    if (await this.healMovedRepos(machineId, rows, found, opts.signal)) {
       rows = await this.deps.listRepos()
     }
 
@@ -317,6 +347,7 @@ export class MachineRepoDiscovery {
 
     const repos: DiscoveredRepo[] = []
     for (const [key, repo] of found) {
+      opts.signal?.throwIfAborted()
       const path = repo.path
       const origin = canonicalizeRepoOrigin(repo.originUrl ?? null)
       const elsewhere = (origin ? (byOrigin.get(origin) ?? []) : []).filter(

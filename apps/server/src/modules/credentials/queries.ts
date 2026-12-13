@@ -12,10 +12,12 @@
  */
 
 import type { TransportTag } from '@podium/commands'
+import { signInAttemptId } from '@podium/commands'
 import { z } from 'zod'
 import type { CredentialsState } from './commands'
 import { listCredentials } from './list'
 import { withNativeLoginViews } from './native-login-views'
+import { signInStatus } from './sign-in-attempts'
 
 export { listCredentials }
 
@@ -35,28 +37,33 @@ const query = <I extends z.ZodTypeAny, Out>(
 export const CREDENTIAL_QUERIES = {
   list: query(z.object({}).passthrough().optional(), async (state) => {
     const views = await listCredentials(state.store, state.callerUserId)
-    return state.native ? withNativeLoginViews(views, state.native, state.callerUserId) : views
+    if (!state.nativeViews) return views
+    // Who is connected is `machine_links`, after one check of each other link holder (POD-8162).
+    await state.confirmLinks?.()
+    return withNativeLoginViews(views, state.nativeViews, state.callerUserId)
   }),
   /** The background role's native transport and last refusal, independently of credential identity. */
   serverAiStatus: query(z.object({}).passthrough().optional(), async (state) =>
     state.resolveServerAi ? state.resolveServerAi().catch(() => undefined) : undefined,
   ),
   /** Where the caller's sign-in on a machine stands (§6 way 2): waiting, signed in as an account, or failed. */
-  signInStatus: query(z.object({ credentialId: z.string().min(1).max(100) }), (state, input) =>
-    state.signIn
-      ? state.signIn.status(input.credentialId, state.callerUserId)
+  signInStatus: query(z.object({ attemptId: signInAttemptId }), (state, input) =>
+    state.signInStore
+      ? signInStatus(state.signInStore, input.attemptId, state.callerUserId)
       : ({
           state: 'failed',
           reason: 'Signing in on a machine is not available on this server.',
         } as const),
   ),
   /** Where the caller's ChatGPT sign-in attempt stands (§11): waiting, signed in, or failed. */
-  chatgptSignInStatus: query(z.object({ attemptId: z.string().min(1).max(100) }), (state, input) =>
-    state.chatgpt
-      ? state.chatgpt.status(input.attemptId, state.callerUserId)
-      : ({
-          state: 'failed',
-          reason: 'Sign in with ChatGPT is not available on this server.',
-        } as const),
+  chatgptSignInStatus: query(
+    z.object({ attemptId: z.string().min(1).max(100) }),
+    async (state, input) =>
+      state.chatgpt
+        ? await state.chatgpt.status(input.attemptId, state.callerUserId)
+        : ({
+            state: 'failed',
+            reason: 'Sign in with ChatGPT is not available on this server.',
+          } as const),
   ),
 }

@@ -58,7 +58,6 @@ inferred, and "when in doubt, declare write" is applied.
 | Repository | reads (`get`/`all`) | writes (`run`) | writes returning rows |
 | --- | --- | --- | --- |
 | `accounts.ts` | `list`, `get` | `upsert`, `remove` | none |
-| `telegram-bindings.ts` | `list`, `listForUser` | `upsert`, `remove` | none |
 | `user-preferences.ts` | `getFor`, `get`, `keysFor` | `set`, `clear` | none |
 | `read-watermarks.ts` | `getRecapWatermark` | `setRecapWatermark` | none |
 | `settings-audit.ts` | `list` | `append` | none |
@@ -85,7 +84,6 @@ chain, plus an `INTEGER PRIMARY KEY` scan of the DDL for the rowid case):
 | Table | uniqueness constraints | columns named by the INSERT | inbound foreign keys |
 | --- | --- | --- | --- |
 | `accounts` | 1 — pk `(id)` | 7 of 7 | none |
-| `telegram_chat_bindings` | 1 — pk `(chat_id)` | 6 of 6 | none |
 | `user_preferences` | 1 — pk `(user_id, key)` | 4 of 4 | none |
 | `recap_watermarks` | 1 — pk `(reader, session_id)` | 4 of 4 (already `ON CONFLICT`) | none |
 | `server_secrets` | 1 — pk `(key)` | 3 of 3 (already `ON CONFLICT`) | none |
@@ -100,8 +98,6 @@ into a child table the `DO UPDATE` form would have left alone. That third check 
 would most likely skip; it is included because `OR REPLACE`'s cascade is a real behaviour change and
 it is invisible in the statement itself.
 
-A correction for wave 2's mail: `telegram-bindings.ts` has ONE `INSERT OR REPLACE` (`:120`), not two.
-The other write in that file is a `DELETE` (`:138`). Four sites in this wave, not five.
 
 ## Checklist item 2 — JSON columns, quarantine or throw
 
@@ -123,9 +119,6 @@ a mapper line that is a DECISION under rule 6 and it stays with its comment.
 
 ## Checklist item 3 — mapper lines that are decisions, and item 4 — brands
 
-The mapper lines that go are the ones that exist only because the driver returned `unknown`: the
-`as Record<string, unknown>` reads and the per-field casts in `settings-audit.list`, and the `Row`
-interfaces in `accounts.ts` and `telegram-bindings.ts` that restate the physical column names.
 
 The ones that STAY, each a decision:
 
@@ -174,7 +167,6 @@ From the coverage census (POD-3244), for these eight files:
 | `quota-history.ts` | 5 | 0 | 0 |
 | `user-preferences.ts` | 5 | 0 | 1 |
 | `accounts.ts` | 4 | 0 | 0 |
-| `telegram-bindings.ts` | 4 | 0 | 0 |
 | **`read-watermarks.ts`** | **2** | **2** | **2** |
 | `settings-audit.ts` | 2 | 0 | 0 |
 
@@ -255,15 +247,12 @@ using one — POD-3396's argument, adopted as the standard in rule 34a.
 | Repository | takes | uses `transact` |
 | --- | --- | --- |
 | `AccountsRepository` | `SyncQueries` | no |
-| `TelegramBindingsRepository` | `SyncQueries` | no |
 | `UserPreferencesRepository` | `SyncQueries` | no — was a raw `SqlDatabase`, not an executor |
 | `ReadWatermarksRepository` | `SyncQueries` | no |
 | `SettingsAuditRepository` | `SyncQueries` | no |
 | `ServerSecretsRepository` | `SyncQueries` | no |
 | `QuotaHistoryRepository` | `SyncQueries` | yes — `record` is read-decide-write |
 
-Constructor lines changed in `store.ts`: `readPositions`, `secrets`, `settingsAudit`, `accounts`,
-`telegramBindings`, `quotaHistory`, `readWatermarks` — my own seven and nothing else in that file.
 
 ## Rule 28 — the declared modes, derived rather than assumed
 
@@ -370,7 +359,6 @@ Requested because wave 7 recorded a pre-existing red here.
 | --- | --- | --- | --- |
 | `store.ts` | 579 | 579 | 0 |
 | `accounts.ts` | 77 | 105 | +28 |
-| `telegram-bindings.ts` | 140 | 156 | +16 |
 | `user-preferences.ts` | 147 | 167 | +20 |
 | `read-watermarks.ts` | 37 | 48 | +11 |
 | `settings-audit.ts` | 193 | 194 | +1 |
@@ -508,4 +496,3 @@ name-set comparison above is about this conversion only.
   Four signals, all flipping in the direction the conversion goes. Rule 42a's consistency tell also
   holds the right way round: this branch ADDS a test file to the `store` lane, and the arms' totals
   differ by exactly that file's tests rather than matching.
-

@@ -5,7 +5,7 @@ import type { z } from 'zod'
 /**
  * Adapt a zod schema into a lenient `parse` function: pull the first fenced or
  * braced JSON object out of the model's text and validate it. New structured
- * features (the issue assistant, shipwright) pass `jsonSchema(MySchema)` as `parse`.
+ * features such as the issue assistant pass `jsonSchema(MySchema)` as `parse`.
  */
 export function jsonSchema<T>(schema: z.ZodType<T>): (text: string) => T | null {
   return (text: string) => {

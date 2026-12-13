@@ -25,8 +25,7 @@ import {
 import { fixtureWriteScope } from '@podium/sync/testing'
 import { describe, expect, it, vi } from 'vitest'
 import { userCommandPrincipal } from '../../command-principal'
-import { SessionRegistry } from '../../relay'
-import { RepoRegistry } from '../../repo-registry'
+import { SessionRegistry } from '../../live/relay'
 import { appRouter } from '../../router'
 import { SELF_HOSTED_WORKSPACE_ID } from '../../self-hosted-workspace'
 import type { MessageRow, SessionStore } from '../../store'
@@ -34,6 +33,7 @@ import { OPERATOR } from '../../test-support/capabilities'
 import { attachHostDaemon } from '../../test-support/host-daemon'
 import { deliveryJobs } from '../../test-support/message-delivery-jobs'
 import { openTestStore } from '../../test-support/open-test-store'
+import { requestPartsOf } from '../../test-support/request-parts'
 import { expectConstantStatements, quietBackgroundWork } from '../../test-support/statement-count'
 import { WAKE_COOLDOWN_MS } from './brakes'
 import { type MailHarness, mailHarness } from './characterization-support'
@@ -50,8 +50,13 @@ const SENDER = asSessionId('sFrom')
  *  run (-3); the flush's folder read of unbound sessions is gone (-1); the check of which targets
  *  have mail moved to the trigger (-1); the read back of the page's rows, which decides when the
  *  job is due again, is new (+1). POD-7974: 6, the read back is skipped when every row of the
- *  pass waits for its recipient (-1): such rows have no time, and the pass wrote none of them. */
-const PASS_STATEMENTS = 6
+ *  pass waits for its recipient (-1): such rows have no time, and the pass wrote none of them.
+ *  POD-8045: 7, the session projection reads the members' draft times from the table (+1).
+ *  POD-8162: 10, the delivery reads its sessions from rows, never from a resident object (+3): an
+ *  id read of the members, their offers and their observation checkpoints, once a pass.
+ *  POD-8378: 12, the projection reads the repo registry once a pass (repos, repo_prefixes), where
+ *  a read held between operations answered (+2). */
+const PASS_STATEMENTS = 12
 
 const row = (
   id: string,
@@ -387,7 +392,7 @@ interface HeldIssueMail {
 
 async function settle(reg: SessionRegistry): Promise<void> {
   for (let i = 0; i < 20; i++) await new Promise((resolve) => setImmediate(resolve))
-  await reg.modules.sessions.flushBroadcasts()
+  await reg.live.sessions.flushBroadcasts()
   await new Promise((resolve) => setTimeout(resolve, 20))
   for (let i = 0; i < 20; i++) await new Promise((resolve) => setImmediate(resolve))
 }
@@ -411,7 +416,7 @@ async function heldIssueMail(size: number): Promise<HeldIssueMail> {
     worktreePath: '/repo/.worktrees/mail',
   })
   const cwd = '/repo/.worktrees/mail'
-  const { sessionId } = await reg.modules.sessions.createSession({
+  const { sessionId } = await reg.live.sessions.createSession({
     agentKind: 'shell',
     cwd,
     issueId: issue.id,
@@ -424,10 +429,10 @@ async function heldIssueMail(size: number): Promise<HeldIssueMail> {
     agentKind: 'shell',
     geometry: { cols: 80, rows: 24 },
   } as never)
-  const repos = new RepoRegistry(reg, reg.sessionStore)
+  const repos = reg.services.repos
 
   const call = appRouter.createCaller({
-    registry: reg,
+    ...requestPartsOf(reg),
     repos,
     capability: OPERATOR,
     principal: userCommandPrincipal(SELF_HOSTED_WORKSPACE_ID, firstAdminMemberId(), 'admin'),
@@ -468,7 +473,7 @@ describe('a pass over held issue mail: pinned statement counts at 5 and 150 held
         setup: heldIssueMail,
         target: (f) => f.store,
         run: async (f) => {
-          await f.reg.modules.messages.deliverTarget({ kind: 'issue', id: f.issueId })
+          await f.reg.services.messages.deliverTarget({ kind: 'issue', id: f.issueId })
         },
         check: async (_result, f, size) => await stillHeld(f, size),
         teardown: releaseHeld,

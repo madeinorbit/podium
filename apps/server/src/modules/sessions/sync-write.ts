@@ -9,9 +9,10 @@
  * envelope's dedup: a second `apply` under the same mutationId, inside the entry
  * point's, would wait on itself.
  *
- *  - SESSION STATE (`session-state/registry.ts`): pins, tab order, snoozes, read
- *    marks, archive, work state, offer dismissal. The target is everything that
- *    envelope checks before `authorize`.
+ *  - SESSION STATE (`session-state/registry.ts`): archive, work state, offer
+ *    dismissal and the issue are row writes registered by the api services
+ *    (`session-column-sync-write.ts`, POD-8156); snoozes and read marks are rows of
+ *    the person, registered there too (`session-user-state-sync-write.ts`, POD-8157).
  *  - RENAME (`rename-target-path.ts`, POD-351's target path): the owned target
  *    and the live delegation ceiling. A rename the precedence rule refuses
  *    (SP-eb60) is a definitive `conflict`.
@@ -27,24 +28,18 @@
  *
  * And the command plane's writes that the apps send at once (POD-6416, plan
  * Task 16), on the same registration: `sessions.continue` (a stored `continue`
- * message for an agent; a keystroke for a shell, typed after the commit) and
- * `sessions.setIssueId` (the session-state envelope's own target and handler).
- * Their old routes are adapters onto `submit` ({@link submitPlaneCommand}).
+ * message for an agent; a keystroke for a shell, typed after the commit). Its old
+ * route is an adapter onto `submit` ({@link submitPlaneCommand}).
  */
 
 import { randomUUID } from 'node:crypto'
-import {
-  type CommandDef,
-  type SessionRenameInput,
-  sessionCommandPlane,
-  sessionRenameContract,
-} from '@podium/commands'
+import { type CommandDef, sessionCommandPlane } from '@podium/commands'
 import { asMutationId, MessageId, type SessionId } from '@podium/model'
 import type { SyncSubmitRefusal } from '@podium/protocol'
-import { TRPCError } from '@trpc/server'
+import type { ApiServices } from '../../api-services'
 import type { CommandPrincipal } from '../../command-principal'
 import { ModelValidationError } from '../../model-validation'
-import type { RegistryModules } from '../../relay'
+import type { SessionStore } from '../../store'
 import { commandAccess } from '../issues/command-ctx'
 import { SyncWriteRefused } from '../sync-write/entry'
 import { trpcErrorRefusal } from '../sync-write/family'
@@ -57,19 +52,14 @@ import {
   type SyncWriteTransport,
 } from '../sync-write/registry'
 import { refusalAsTrpcError } from '../sync-write/route-adapter'
-import { sessionCommandCtx } from './command-ctx'
+import { sessionCommandCtxOnRows } from './command-ctx-rows'
 import {
+  prepareSendUploads,
   SESSION_COMMAND_HANDLERS,
   type SessionCommandCtx,
   type SessionCommandKey,
 } from './command-plane'
 import type { SessionWriter } from './lifecycle'
-import { applyRename, mayWrite, ownedTarget } from './rename-target-path'
-import {
-  type SessionStateDeps,
-  sessionStateCommandForSync,
-  sessionStatePrincipalFor,
-} from './session-state/registry'
 
 /** The session-state commands the apps queue (client `OUTBOX_COMMANDS`). */
 export const QUEUED_SESSION_STATE_COMMANDS = [
@@ -88,7 +78,7 @@ export const QUEUED_SEND_COMMANDS = ['sendText', 'resumeAndSend'] as const
 /**
  * The session-state writes the apps send at once rather than queue. No shipped
  * client calls `sessions.setIssueId`, so it has no route: `sync.submit` is its
- * only door (POD-6416).
+ * only door (POD-6416). Registered by the api services (POD-8156).
  */
 export const IMMEDIATE_SESSION_STATE_COMMANDS = ['sessions.setIssueId'] as const
 
@@ -96,76 +86,14 @@ export const IMMEDIATE_SESSION_STATE_COMMANDS = ['sessions.setIssueId'] as const
 export const IMMEDIATE_PLANE_COMMANDS = ['continue'] as const
 
 export interface SessionSyncWriteDeps {
-  modules(): RegistryModules
+  /** The workspace's database services (`api-services.ts`): the plane commands' writes. */
+  services(): ApiServices
+  /** The workspace's rows: the plane's gate reads them (POD-8161). */
+  store(): SessionStore
 }
 
-function sessionStateDeps(modules: RegistryModules): SessionStateDeps {
-  return {
-    sessions: modules.sessions,
-    state: modules.sessions.state,
-    mutations: modules.mutations,
-  }
-}
-
-function registerSessionState(
-  registry: SyncWriteRegistry,
-  deps: SessionSyncWriteDeps,
-  names: readonly string[],
-): void {
-  for (const name of names) {
-    const command = sessionStateCommandForSync(name)
-    if (!command) throw new Error(`sync write: no session-state command named ${name}`)
-    registry.register({
-      name,
-      def: command.def,
-      target: async (input, { principal }) =>
-        (await command.target(
-          input as Record<string, unknown>,
-          sessionStatePrincipalFor(principal),
-          sessionStateDeps(deps.modules()),
-        )) ?? undefined,
-      handle: async (ctx, input) =>
-        await command.handle(
-          input as Record<string, unknown>,
-          sessionStatePrincipalFor(ctx.principal),
-          sessionStateDeps(deps.modules()),
-          ctx.ledger,
-        ),
-    })
-  }
-}
-
-function registerRename(registry: SyncWriteRegistry, deps: SessionSyncWriteDeps): void {
-  registry.register({
-    contract: sessionRenameContract,
-    target: async (input, { principal }) => {
-      const target = await ownedTarget(
-        { sessions: deps.modules().sessions },
-        (input as SessionRenameInput).sessionId,
-      )
-      // The live delegation ceiling: an agent's human must still hold the
-      // session. `authorize` alone cannot ask that.
-      return target !== undefined && mayWrite(principal, target) ? target : undefined
-    },
-    handle: async (ctx, input) => {
-      const outcome = await applyRename(
-        { sessions: deps.modules().sessions },
-        ctx.ledger,
-        input as SessionRenameInput,
-        ctx.principal,
-      )
-      if (!outcome.ok) {
-        throw new SyncWriteRefused(
-          { kind: 'conflict' },
-          { cause: new TRPCError({ code: 'CONFLICT', message: outcome.reason }) },
-        )
-      }
-      return outcome
-    },
-  })
-}
-
-/** The plane's per-call context for a principal: its gates and its mail port. */
+/** The plane's per-call context for a principal, on rows (POD-8161): its gates and its mail
+ *  port, in any process. */
 async function planeCtx(
   deps: SessionSyncWriteDeps,
   principal: CommandPrincipal,
@@ -174,8 +102,8 @@ async function planeCtx(
   writer?: SessionWriter,
 ) {
   if (principal.kind === 'system') throw new Error('a system principal has no chat send')
-  return await sessionCommandCtx(
-    deps.modules(),
+  return await sessionCommandCtxOnRows(
+    { store: deps.store(), services: deps.services() },
     principal.capability,
     overrideScope,
     'relay',
@@ -193,7 +121,7 @@ async function planeCtx(
  * have run already.
  */
 async function sessionIssueTarget(
-  modules: RegistryModules,
+  modules: Pick<ApiServices, 'issues'>,
   principal: CommandPrincipal,
   session: { issueId?: string | null; cwd: string },
 ): Promise<SyncWriteTarget> {
@@ -273,8 +201,30 @@ function registerPlaneCommand(
         return scopeByAuthorize ? undefined : refuseTarget(planeGateRefusal(error))
       }
       if (row === undefined || !scopeByAuthorize) return NO_TARGET
-      return await sessionIssueTarget(deps.modules(), principal, row)
+      return await sessionIssueTarget(deps.services(), principal, row)
     },
+    ...(key === 'sendText' || key === 'resumeAndSend'
+      ? {
+          beforeWrite: (ctx: SyncWriteContext, raw: unknown) => {
+            const input = prepare(ctx, raw as Record<string, unknown>) as unknown as Parameters<
+              typeof prepareSendUploads
+            >[1]
+            if (!input.attachments?.some((attachment) => attachment.path === undefined)) return
+            return async () => {
+              const plane = await planeCtx(
+                deps,
+                ctx.principal,
+                overrideFor(ctx.confirmed),
+                ctx.ledger,
+              )
+              const refusal = await prepareSendUploads(plane, input, name)
+              return refusal === undefined
+                ? undefined
+                : { result: { ok: false, reason: refusal, disposition: 'dead_letter' } }
+            }
+          },
+        }
+      : {}),
     handle: async (ctx, raw) => {
       const input = prepare(ctx, raw as Record<string, unknown>) as Record<string, unknown> & {
         sessionId: SessionId
@@ -282,23 +232,16 @@ function registerPlaneCommand(
       // The scope was decided at the target check (and confirmed, when it had
       // to be); the handler's own gate must not ask a second time.
       const plane = await planeCtx(deps, ctx.principal, overrideFor(ctx.confirmed), ctx.ledger)
-      const residency = deps.modules().sessions.residency
-      const run = async () => {
-        try {
-          return await handler(plane, input)
-        } catch (error) {
-          // An explicit wake's invalid model or effort (POD-6415) is the
-          // caller's to fix, refused with its own words; the route throws it.
-          if (error instanceof ModelValidationError) {
-            throw new SyncWriteRefused(
-              { kind: 'invalid', message: error.message },
-              { cause: error },
-            )
-          }
-          throw error
+      try {
+        return await handler(plane, input)
+      } catch (error) {
+        // An explicit wake's invalid model or effort (POD-6415) is the
+        // caller's to fix, refused with its own words; the route throws it.
+        if (error instanceof ModelValidationError) {
+          throw new SyncWriteRefused({ kind: 'invalid', message: error.message }, { cause: error })
         }
+        throw error
       }
-      return residency ? await residency.withSession(input.sessionId, name, run) : await run()
     },
   })
 }
@@ -334,7 +277,7 @@ function registerSends(registry: SyncWriteRegistry, deps: SessionSyncWriteDeps):
  * what a call without one always meant.
  */
 export async function submitPlaneCommand(
-  modules: RegistryModules,
+  modules: Pick<ApiServices, 'syncWrite'>,
   principal: CommandPrincipal,
   transport: SyncWriteTransport,
   call: { command: string; input: unknown; confirmed?: boolean },
@@ -364,8 +307,9 @@ export function registerSessionCommands(
   registry: SyncWriteRegistry,
   deps: SessionSyncWriteDeps,
 ): void {
-  registerSessionState(registry, deps, QUEUED_SESSION_STATE_COMMANDS)
-  registerRename(registry, deps)
+  // Every queued session-state command is a row write of the api services, registered there in
+  // every process: a person's read mark and snooze (POD-8157), and the session's columns
+  // (POD-8156, `session-column-sync-write.ts`).
   registerSends(registry, deps)
 }
 
@@ -374,7 +318,6 @@ export function registerSessionFamilyCommands(
   registry: SyncWriteRegistry,
   deps: SessionSyncWriteDeps,
 ): void {
-  registerSessionState(registry, deps, IMMEDIATE_SESSION_STATE_COMMANDS)
   for (const key of IMMEDIATE_PLANE_COMMANDS) {
     registerPlaneCommand(registry, deps, key, (_ctx, input) => input, 'authorize')
   }

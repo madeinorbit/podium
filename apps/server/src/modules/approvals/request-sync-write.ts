@@ -27,8 +27,8 @@
 import { type CommandDef, defineCommands } from '@podium/commands'
 import type { SessionId } from '@podium/model'
 import { z } from 'zod'
+import type { ApiServices } from '../../api-services'
 import type { CommandPrincipal } from '../../command-principal'
-import type { RegistryModules } from '../../relay'
 import { NO_TARGET, refuseTarget, type SyncWriteRegistry } from '../sync-write/registry'
 
 /** The op and the relay context; the service parses the op with its own schema,
@@ -67,7 +67,8 @@ const NOT_YOURS = refuseTarget({
 })
 
 export interface ApprovalRequestDeps {
-  modules(): RegistryModules
+  /** The workspace's database services (`api-services.ts`, POD-8187). */
+  services(): Pick<ApiServices, 'approvals'>
 }
 
 export function registerApprovalRequest(
@@ -82,6 +83,6 @@ export function registerApprovalRequest(
       if (actor === undefined) return NO_ACTOR
       return input.sessionId === actor ? NO_TARGET : NOT_YOURS
     },
-    handle: async (ctx, input) => await deps.modules().approvals.request(input, ctx),
+    handle: async (ctx, input) => await deps.services().approvals.request(input, ctx),
   })
 }

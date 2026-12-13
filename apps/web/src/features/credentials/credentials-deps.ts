@@ -21,6 +21,7 @@ export type CredentialCommands = Pick<
   | 'unshare'
   | 'allowMachine'
   | 'disallowMachine'
+  | 'placementRemoval'
   | 'chatgptSignInStart'
   | 'chatgptSignInComplete'
   | 'chatgptSignInStatus'

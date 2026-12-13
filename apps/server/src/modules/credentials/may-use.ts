@@ -58,8 +58,9 @@ export async function accessFrom(
     deps.users.get(userId),
     ...givers.map((id) => deps.users.hasMemberRow(id)),
   ])
-  // Someone who may not act uses nothing, their own included.
-  if (acting === undefined) return null
+  // Someone who may not act uses nothing, their own included. Nor does Podium support
+  // (POD-8549): a credential shared with every member is not shared with a support grant.
+  if (acting === undefined || acting.role === 'support') return null
   if (userId === credential.ownerUserId) return 'owner'
   // A grant outlives the person who gave it (spec §12, operator decision
   // POD-7594): a disabled member's row counts here, and a removal hands what

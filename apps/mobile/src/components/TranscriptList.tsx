@@ -1,4 +1,5 @@
 import {
+  type ConversationRetract,
   conversationBubblePosition,
   type TranscriptActivityRun,
   type TranscriptLog,
@@ -193,9 +194,17 @@ export interface PendingTurn {
   retractable?: boolean
   /** Taken back before the agent's machine started typing it (POD-4776). */
   retracted?: boolean
-  /** A retract of it is on its way to the agent's machine (`requested`), or
-   *  came too late: the machine had already started typing it (POD-4776). */
-  retract?: 'requested' | 'too-late'
+  /** A retract of it is on its way to the agent's machine (`requested`), waits
+   *  for that machine (`waiting-for-machine`), came too late: the machine had
+   *  already started typing it (POD-4776), or ended with no answer (`failed`,
+   *  POD-8292). */
+  retract?: ConversationRetract
+  /** Its session's machine holds it (POD-8292). */
+  atMachine?: true
+  /** Why the server cannot hand it on yet (POD-8292). */
+  waitingReason?: string
+  /** The session's machine, for the lines that name it (POD-8292). */
+  machineName?: string
   /** Why this phone's retract of it did not go through. */
   retractError?: string
 }

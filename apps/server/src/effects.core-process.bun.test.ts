@@ -25,18 +25,25 @@ async function until<T>(read: () => Promise<T | undefined>, withinMs = 2_000): P
   } while (Date.now() - started < withinMs)
   throw new Error(`effect did not reach its expected state within ${withinMs} ms`)
 }
-const succeeded = async (c: Cluster, process: number, id: string) =>
-  await until(async () => {
-    const row = await record(c, process, id)
-    return row?.status === 'succeeded' ? row : undefined
-  })
+const succeeded = async (c: Cluster, process: number, id: string) => {
+  let last: EffectRow | null = null
+  try {
+    return await until(async () => {
+      last = await record(c, process, id)
+      return last?.status === 'succeeded' ? last : undefined
+    })
+  } catch (error) {
+    // The record as last read says why it never succeeded (its status and error).
+    throw new Error(`${(error as Error).message}; last read: ${JSON.stringify(last)}`)
+  }
+}
 
 for (const engine of ['sqlite', 'pg'] as const) {
   test(`${engine}: another process starts, cancels and finishes an effect promptly; restart sweeps pending work`, async () => {
     const c = await startCoreTestCluster(engine, {
       // Neither process runs a background job lane or the ordinary effects runner.
       // Only process 1 holds the controlled executor, using the production runner and feed.
-      roles: { 0: 'api,machine', 1: 'api,machine' },
+      roles: { 0: 'machine', 1: 'machine' },
       effectExecutors: [1],
       wakeUpPollMs: 60_000,
     })
@@ -84,7 +91,7 @@ for (const engine of ['sqlite', 'pg'] as const) {
 
   test(`${engine}: an off-feed system machine.scan starts and settles on the other process`, async () => {
     const c = await startCoreTestCluster(engine, {
-      roles: { 0: 'api,machine', 1: 'api,machine' },
+      roles: { 0: 'machine', 1: 'machine' },
       effectExecutors: [1],
       wakeUpPollMs: 60_000,
     })
@@ -108,7 +115,7 @@ for (const engine of ['sqlite', 'pg'] as const) {
 
   test(`${engine}: an effect saved by a worker-only job starts on the serving process`, async () => {
     const c = await startCoreTestCluster(engine, {
-      roles: { 0: 'api,machine', 1: 'worker' },
+      roles: { 0: 'machine', 1: 'worker' },
       effectExecutors: [0],
       wakeUpPollMs: 60_000,
       jobPollMs: 200,
@@ -129,7 +136,7 @@ for (const engine of ['sqlite', 'pg'] as const) {
 
   test(`${engine}: both processes refresh one effect, and exactly one claims and runs it`, async () => {
     const c = await startCoreTestCluster(engine, {
-      roles: { 0: 'api,machine', 1: 'api,machine' },
+      roles: { 0: 'machine', 1: 'machine' },
       effectExecutors: [0, 1],
       wakeUpPollMs: 60_000,
     })

@@ -26,6 +26,7 @@ import {
   insertPasswordMethod,
   liveResetCode,
   openAttemptByChallenge,
+  pairingCodeByHash,
   pendingClaim,
   recordWrongVerifier,
   signInById,
@@ -37,6 +38,7 @@ import {
   type DeviceSignInOperations,
   IdentityRefused,
   type OneTimeCodeOperations,
+  type SignInOrigin,
 } from './types'
 
 const MINUTE = 60_000
@@ -52,6 +54,8 @@ const LONGEST_MS = 24 * 60 * MINUTE
 
 /** What the `device` column holds: the receiving device and how its sign-in is made. */
 interface StoredDevice {
+  /** The workspace that issued a phone pairing code. Absent codes cannot be paired. */
+  workspaceId?: string | undefined
   device?: DeviceDescription
   delivery?: 'cookie' | 'bearer'
   phrase?: [string, string, string]
@@ -84,22 +88,32 @@ class Refused extends Error {
 export function oneTimeCodeOperations(
   runtime: Runtime,
   deviceSignIns: DeviceSignInOperations,
+  workspaceId?: string,
 ): OneTimeCodeOperations {
+  const inWorkspace = (row: CodeRow): boolean =>
+    workspaceId !== undefined && storedDevice(row).workspaceId === workspaceId
   return {
+    forWorkspace: (id) => oneTimeCodeOperations(runtime, deviceSignIns, id),
     async issue(input) {
+      // A workspace admin must never reset a password shared with other workspaces.
+      if (input.purpose === 'password-reset' && runtime.config.accounts !== 'local')
+        throw new IdentityRefused('not-allowed', 'Password-reset codes require local accounts')
+      if (input.purpose === 'pair-device' && !workspaceId)
+        throw new Error('identity: phone pairing requires a workspace')
       const now = runtime.now()
       const ttl = Math.min(Math.max(input.ttlMs ?? LIFETIME_MS[input.purpose], 1), LONGEST_MS)
       const expiresAt = new Date(now.getTime() + ttl)
       const id = newPublicId()
       const code = newSecret()
       const stored: StoredDevice = input.signInLife ? { life: input.signInLife } : {}
+      if (input.purpose === 'pair-device') stored.workspaceId = workspaceId
       await saveCode(runtime, {
         id,
         purpose: input.purpose,
         accountId: input.accountId,
         codeHash: sha256Hex(code),
         receiverChallenge: null,
-        device: input.signInLife ? JSON.stringify(stored) : null,
+        device: input.signInLife || input.purpose === 'pair-device' ? JSON.stringify(stored) : null,
         createdBy: input.createdBy,
         now,
         expiresAt,
@@ -108,26 +122,37 @@ export function oneTimeCodeOperations(
     },
 
     async claim(input) {
-      const claimId = newPublicId()
-      const phrase = (input.phrase ?? defaultPhrase)(claimId, input.challenge)
-      const stored: StoredDevice = {
-        device: { ...input.device, kind: 'phone' },
-        delivery: input.delivery,
-        phrase,
-      }
-      const [claimed] = await claimPairingCode(runtime.db()).run({
-        codeHash: sha256Hex(input.code),
-        now: runtime.now(),
-        claimId,
-        challenge: input.challenge,
-        device: JSON.stringify(stored),
+      return await runtime.transaction(async () => {
+        const codeHash = sha256Hex(input.code)
+        const [row] = await pairingCodeByHash(runtime.db()).run({ codeHash })
+        if (!row || !inWorkspace(row)) return undefined
+        const claimId = newPublicId()
+        const phrase = (input.phrase ?? defaultPhrase)(claimId, input.challenge)
+        const stored: StoredDevice = {
+          workspaceId,
+          device: { ...input.device, kind: 'phone' },
+          delivery: input.delivery,
+          phrase,
+        }
+        const [claimed] = await claimPairingCode(runtime.db()).run({
+          codeHash,
+          now: runtime.now(),
+          claimId,
+          challenge: input.challenge,
+          device: JSON.stringify(stored),
+        })
+        return claimed ? { claimId, phrase, expiresAt: claimed.expiresAt } : undefined
       })
-      return claimed ? { claimId, phrase, expiresAt: claimed.expiresAt } : undefined
     },
 
     async status(id, accountId): Promise<CodeStatus> {
       const [row] = await codeById(runtime.db()).run({ id })
-      if (!row || row.accountId !== accountId || row.purpose !== 'pair-device') {
+      if (
+        !row ||
+        row.accountId !== accountId ||
+        row.purpose !== 'pair-device' ||
+        !inWorkspace(row)
+      ) {
         return { state: 'expired' }
       }
       if (row.consumedAt) return { state: 'completed' }
@@ -146,14 +171,28 @@ export function oneTimeCodeOperations(
       }
     },
 
-    async decide(id, accountId, decision) {
-      const decided = await decideCode(runtime.db()).run({
-        id,
-        accountId,
-        decision,
-        now: runtime.now(),
+    async decide(id, approver, decision) {
+      const { accountId } = approver
+      const now = runtime.now()
+      return await runtime.transaction(async () => {
+        const [row] = await codeById(runtime.db()).run({ id })
+        if (!row || row.purpose !== 'pair-device' || !inWorkspace(row)) return false
+        // An approval names the live sign-in of the account that gave it (POD-8686).
+        let sourceSignInId: string | null = null
+        if (decision === 'approved') {
+          const [source] = await signInById(runtime.db()).run({ id: approver.signInId, now })
+          if (!source || source.accountId !== accountId) return false
+          sourceSignInId = source.id
+        }
+        const decided = await decideCode(runtime.db()).run({
+          id,
+          accountId,
+          decision,
+          now,
+          sourceSignInId,
+        })
+        return decided.length > 0
       })
-      return decided.length > 0
     },
 
     async discardTransferClaim(id) {
@@ -235,6 +274,7 @@ export function oneTimeCodeOperations(
               })
               if (
                 waiting &&
+                inWorkspace(waiting) &&
                 (storedDevice(waiting).delivery === 'cookie' || delivery === 'bearer')
               ) {
                 requireVerifier(waiting)
@@ -253,6 +293,7 @@ export function oneTimeCodeOperations(
             }
           } else if (
             row.purpose !== 'pair-device' ||
+            !inWorkspace(row) ||
             !stored.delivery ||
             (stored.delivery === 'bearer' && delivery !== 'bearer')
           ) {
@@ -261,18 +302,30 @@ export function oneTimeCodeOperations(
           // Step 2: a receiver-bound code needs the receiver's own verifier.
           requireVerifier(row)
           let life: { expiresAt: Date; fixed: boolean } | undefined
+          let origin: SignInOrigin | undefined
           if (row.purpose === 'hand-over') {
-            // Step 3: the authorising sign-in must still exist; the new one ends with it.
+            // Step 3: the authorising sign-in must still exist; the new one ends
+            // with it, and is no fresher than it (POD-8686).
             const [source] = row.sourceSignInId
               ? await signInById(runtime.db()).run({ id: row.sourceSignInId, now })
               : []
             if (!source) throw new Refused()
             life = { expiresAt: source.expiresAt, fixed: true }
+            origin = { authenticatedAt: source.authenticatedAt, sourceSignInId: source.id }
           } else if (stored.life) {
             life = {
               expiresAt: new Date(now.getTime() + stored.life.ttlMs),
               fixed: stored.life.fixed,
             }
+          }
+          if (row.purpose === 'pair-device') {
+            // Step 3: so must the sign-in that approved the pairing. The phone's
+            // sign-in is no fresher than it and ends with it (POD-8686).
+            const [source] = row.sourceSignInId
+              ? await signInById(runtime.db()).run({ id: row.sourceSignInId, now })
+              : []
+            if (!source || source.accountId !== row.accountId) throw new Refused()
+            origin = { authenticatedAt: source.authenticatedAt, sourceSignInId: source.id }
           }
           // Step 4: the account must still exist and, with local accounts, may sign in.
           const accountId = row.accountId as string
@@ -295,6 +348,7 @@ export function oneTimeCodeOperations(
             claimed ? (stored.delivery ?? delivery) : delivery,
             facts,
             life,
+            origin,
           )
           // Pairing keeps a short-lived completion marker so the approving
           // device can update its screen. These direct exchanges need none.
@@ -309,7 +363,7 @@ export function oneTimeCodeOperations(
         // counted in a transaction of its own; the fifth denies the attempt.
         if (error.wrongVerifierOf) {
           await recordWrongVerifier(runtime.db()).run({ id: error.wrongVerifierOf })
-          if ('claimId' in input) input.onWrongVerifier?.()
+          if ('claimId' in input) await input.onWrongVerifier?.()
         }
         return undefined
       }

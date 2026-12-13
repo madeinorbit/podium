@@ -151,7 +151,7 @@ describe.skipIf(!live)('e2e: an opencode session on the SERVER driver', () => {
     // carries the measurement, including the part of the report it disproved.
     seedOpencodeLogin(tmp)
 
-    const srv = await startServer()
+    const srv = await startServer({ apiAndMachineInOneProcessForTests: true })
     const daemon = await startDaemon({
       serverUrl: `ws://localhost:${srv.port}`,
       machineToken: readOrCreateDaemonSecret(stateDir()),
@@ -168,14 +168,14 @@ describe.skipIf(!live)('e2e: an opencode session on the SERVER driver', () => {
       agentRelay: { port: 0 },
     })
 
-    const sessions = srv.registry.modules.sessions
+    const sessions = srv.registry.live.sessions
     const gateway = sessions.runtimeGateway
-    const interactions = srv.registry.modules.interactions
+    const interactions = srv.registry.services.interactions
 
     try {
       await waitFor(
         () =>
-          srv.registry.modules.machines.listMachines().find((m) => m.id === hostMachineId())
+          srv.registry.live.machines.listMachines().find((m) => m.id === hostMachineId())
             ?.online === true,
         30_000,
         'machine online',
@@ -268,9 +268,7 @@ describe.skipIf(!live)('e2e: an opencode session on the SERVER driver', () => {
       )
       // …and the user's own turn is there too, which is what proves the item
       // stream is the session's and not a one-way echo of the model.
-      expect(
-        sessions.transcriptFor(sessionId).some((item) => item.role === 'user'),
-      ).toBe(true)
+      expect(sessions.transcriptFor(sessionId).some((item) => item.role === 'user')).toBe(true)
 
       // ---- 5. INTERRUPT ----------------------------------------------------
       //

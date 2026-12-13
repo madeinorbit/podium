@@ -187,6 +187,24 @@ it('keeps a plain task list with no headers or rails when no phases exist', asyn
   capture('No phases · plain list', f.ui.container)
 })
 
+it.each([
+  20, 200,
+])('draws %i tasks and their phases without rich navigation rows', async (count) => {
+  const phases = Array.from({ length: count / 10 }, (_, index) =>
+    issue(`phase-${index}`, 'root', String(index).padStart(3, '0'), phase),
+  )
+  const tasks = Array.from({ length: count }, (_, index) =>
+    issue(`task-${index}`, `phase-${Math.floor(index / 10)}`, String(index).padStart(3, '0')),
+  )
+  const f = await open([issue('root', null, 'a'), ...phases, ...tasks])
+  await waitFor(() => expect(f.order()).toHaveLength(count + phases.length))
+  expect(f.full.counts.all).toBe(count)
+  expect(f.ui.container.textContent).toContain(`task-${count - 1}`)
+  // The root's readiness may read its navigation row. Strips and searchable
+  // placeholders use narrow model fields, independent of mission size.
+  expect(f.screen.reader.stats.issueReads).toBeLessThan(5)
+})
+
 it('counts phase direct children separately from done leaf tasks and hides done grandchildren', async () => {
   const f = await open()
   // Done work shows by default (POD-6245); these rows are the hidden-done view.

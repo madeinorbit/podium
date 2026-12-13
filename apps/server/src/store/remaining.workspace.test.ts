@@ -34,10 +34,15 @@ import type { SessionStore } from '../store'
 import { storeSql } from '../test-support/store-sql'
 import {
   account,
+  CHATGPT_ATTEMPT,
+  CHATGPT_ATTEMPT_STATE,
+  ENDED_CHATGPT_ATTEMPT,
+  EXPIRED_PAIRING_CODE,
   MARKED_AT,
   operation,
   opId,
   other,
+  PAIRING_CODE,
   READER,
   REMARKED_AT,
   RESETS,
@@ -52,6 +57,7 @@ import {
   WS,
 } from '../test-support/workspace-seeds/remaining'
 import { openWorkspaceStores } from '../test-support/workspace-stores'
+import { signInStateHash } from './chatgpt-sign-in-attempts'
 
 let stores: Record<Tag, SessionStore>
 
@@ -79,6 +85,8 @@ describe('each workspace holds its own rows', () => {
       expect(rows.recap_watermarks).toHaveLength(1)
       expect(rows.quota_windows).toHaveLength(3)
       expect(rows.operations).toHaveLength(5)
+      expect(rows.machine_pairing_codes).toHaveLength(2)
+      expect(rows.chatgpt_sign_in_attempts).toHaveLength(2)
     }
   })
 })
@@ -180,6 +188,124 @@ describe('quota windows (store/quota-history.ts)', () => {
   })
 })
 
+describe('machine pairing codes (store/machine-pairing-codes.ts)', () => {
+  const owner = (json: string | undefined) =>
+    json === undefined ? undefined : (JSON.parse(json) as { ownerUserId: string }).ownerUserId
+
+  it.each(TAGS)('peek and earliestExpiry in %s read only its own codes', async (tag) => {
+    const store = stores[tag]
+    // The same code, so the same hash, in both: each reads its own grant.
+    expect(owner(await store.machinePairingCodes.peek(PAIRING_CODE, SEEN))).toBe(`${tag}-owner`)
+    expect(await store.machinePairingCodes.peek(EXPIRED_PAIRING_CODE, SEEN)).toBeUndefined()
+    expect(await store.machinePairingCodes.earliestExpiry()).toBe(SEEN - 10 * 60_000)
+    // A code only the other workspace holds is not there.
+    await stores[other(tag)].machinePairingCodes.issue('ONLY-OTHR', '{}', SEEN, SEEN + 60_000)
+    expect(await store.machinePairingCodes.peek('ONLY-OTHR', SEEN)).toBeUndefined()
+    expect(await store.machinePairingCodes.redeem('ONLY-OTHR')).toBeUndefined()
+  })
+
+  it.each(
+    TAGS,
+  )("redeem in %s burns only its own code; the other's row is untouched", async (tag) => {
+    await leavesOtherUnchanged(tag, async (store) => {
+      const redeemed = await store.machinePairingCodes.redeem(PAIRING_CODE)
+      expect(owner(redeemed?.grantJson)).toBe(`${tag}-owner`)
+      expect(await store.machinePairingCodes.redeem(PAIRING_CODE)).toBeUndefined()
+    })
+    expect(owner(await stores[other(tag)].machinePairingCodes.peek(PAIRING_CODE, SEEN))).toBe(
+      `${other(tag)}-owner`,
+    )
+  })
+
+  it.each(TAGS)('removeExpired in %s deletes only its own expired codes', async (tag) => {
+    await leavesOtherUnchanged(tag, async (store) => {
+      expect(await store.machinePairingCodes.removeExpired(SEEN, 100)).toBe(1)
+    })
+    expect((await rowsOf(stores[tag], tag)).machine_pairing_codes).toHaveLength(1)
+    expect((await rowsOf(stores[other(tag)], other(tag))).machine_pairing_codes).toHaveLength(2)
+  })
+
+  it.each(TAGS)('issue in %s of a code the other holds makes a row of its own', async (tag) => {
+    await leavesOtherUnchanged(tag, async (store) => {
+      // The other workspace's row of the same hash is no collision here.
+      expect(await store.machinePairingCodes.redeem(PAIRING_CODE)).toBeDefined()
+      expect(await store.machinePairingCodes.issue(PAIRING_CODE, '{}', SEEN, SEEN + 1)).toBe(true)
+      // Its own row is.
+      expect(await store.machinePairingCodes.issue(PAIRING_CODE, '{}', SEEN, SEEN + 1)).toBe(false)
+    })
+  })
+})
+
+describe('ChatGPT sign-in attempts (store/chatgpt-sign-in-attempts.ts)', () => {
+  it.each(TAGS)('get and earliestDeleteAt in %s read only its own attempts', async (tag) => {
+    const store = stores[tag]
+    // The same id in both: each reads its own owner, label and sealed value.
+    const row = await store.chatgptSignInAttempts.get(CHATGPT_ATTEMPT)
+    expect(row).toMatchObject({ ownerUserId: `${tag}-owner`, label: `${tag} attempt` })
+    expect(row?.stateHash).toBe(signInStateHash(CHATGPT_ATTEMPT_STATE))
+    expect(row?.sealed?.ciphertext.toString()).toBe(`${tag}-sealed`)
+    expect(row?.listenerEnd).toBeNull()
+    expect(await store.chatgptSignInAttempts.earliestDeleteAt()).toBe(SEEN - 10 * 60_000)
+  })
+
+  it.each(TAGS)('noteListenerEnd in %s changes only its own waiting attempt', async (tag) => {
+    await leavesOtherUnchanged(tag, async (store) => {
+      expect(
+        await store.chatgptSignInAttempts.noteListenerEnd(CHATGPT_ATTEMPT, 'interrupted'),
+      ).toBe(true)
+      expect(
+        await store.chatgptSignInAttempts.noteListenerEnd('unknown-attempt', 'interrupted'),
+      ).toBe(false)
+    })
+    const attempts = stores[tag].chatgptSignInAttempts
+    expect((await attempts.get(CHATGPT_ATTEMPT))?.listenerEnd).toBe('interrupted')
+    await attempts.claim(CHATGPT_ATTEMPT, SEEN + 1)
+    const claimed = await attempts.get(CHATGPT_ATTEMPT)
+    expect(await attempts.noteListenerEnd(CHATGPT_ATTEMPT, 'timed-out')).toBe(false)
+    expect(await attempts.get(CHATGPT_ATTEMPT)).toEqual(claimed)
+    await attempts.finish(CHATGPT_ATTEMPT, '{}', SEEN + 2)
+    const done = await attempts.get(CHATGPT_ATTEMPT)
+    expect(await attempts.noteListenerEnd(CHATGPT_ATTEMPT, 'timed-out')).toBe(false)
+    expect(await attempts.get(CHATGPT_ATTEMPT)).toEqual(done)
+  })
+
+  it.each(TAGS)("claim in %s takes only its own attempt; the other's is untouched", async (tag) => {
+    await leavesOtherUnchanged(tag, async (store) => {
+      const claimed = await store.chatgptSignInAttempts.claim(CHATGPT_ATTEMPT, SEEN + 1)
+      expect(claimed).toMatchObject({ phase: 'completing', ownerUserId: `${tag}-owner` })
+      expect(await store.chatgptSignInAttempts.claim(CHATGPT_ATTEMPT, SEEN + 1)).toBeUndefined()
+    })
+    // The other workspace's attempt of the same id is still waiting and can be claimed there.
+    expect(
+      await stores[other(tag)].chatgptSignInAttempts.claim(CHATGPT_ATTEMPT, SEEN + 1),
+    ).toMatchObject({ phase: 'completing', ownerUserId: `${other(tag)}-owner` })
+  })
+
+  it.each(TAGS)('finish in %s changes only its own attempt', async (tag) => {
+    await stores[tag].chatgptSignInAttempts.claim(CHATGPT_ATTEMPT, SEEN + 1)
+    await stores[other(tag)].chatgptSignInAttempts.claim(CHATGPT_ATTEMPT, SEEN + 1)
+    await leavesOtherUnchanged(tag, async (store) => {
+      expect(await store.chatgptSignInAttempts.finish(CHATGPT_ATTEMPT, '{}', SEEN + 2)).toBe(true)
+    })
+    expect(await stores[tag].chatgptSignInAttempts.get(CHATGPT_ATTEMPT)).toMatchObject({
+      phase: 'done',
+      sealed: null,
+    })
+    expect(await stores[other(tag)].chatgptSignInAttempts.get(CHATGPT_ATTEMPT)).toMatchObject({
+      phase: 'completing',
+      sealed: { keyId: `${other(tag)}-key` },
+    })
+  })
+
+  it.each(TAGS)('removeExpired in %s deletes only its own ended attempts', async (tag) => {
+    await leavesOtherUnchanged(tag, async (store) => {
+      expect(await store.chatgptSignInAttempts.removeExpired(SEEN, 100)).toBe(1)
+    })
+    expect(await stores[tag].chatgptSignInAttempts.get(ENDED_CHATGPT_ATTEMPT)).toBeUndefined()
+    expect((await rowsOf(stores[other(tag)], other(tag))).chatgpt_sign_in_attempts).toHaveLength(2)
+  })
+})
+
 /** The id of an operation row's first step: the workspace's own content (in its payload). */
 const stepOf = (row: { payload: string } | undefined): string | undefined =>
   row && (JSON.parse(row.payload) as PersistedOperation).steps?.[0]?.id
@@ -203,6 +329,25 @@ describe('operations (modules/operations/store.ts)', () => {
       [opId('cleanup'), own],
     ])
     expect((await ops.approvedTarget('dev'))?.version).toBe(`${tag}-2`)
+  })
+
+  it.each(TAGS)('a cleanup pending in %s schedules its own operations.cleanup job', async (tag) => {
+    // The write that first leaves a finished operation's cleanup pending schedules the retry
+    // job (POD-8127) in the same transaction, in its own workspace only.
+    await stores[tag].operations.update(
+      operation(tag, 'live', {
+        state: 'canceled',
+        finishedAt: 2000,
+        updatedAt: 2000,
+        details: { cleanup: { status: 'pending' } },
+      }),
+    )
+    expect(await stores[tag].database.jobs.get(WS[tag], 'operations.cleanup', '')).toMatchObject({
+      kind: 'operations.cleanup',
+    })
+    expect(
+      await stores[tag].database.jobs.get(WS[other(tag)], 'operations.cleanup', ''),
+    ).toBeUndefined()
   })
 
   it.each(TAGS)('a group held in the other workspace is free in %s', async (tag) => {
@@ -254,8 +399,8 @@ describe('operations (modules/operations/store.ts)', () => {
   })
 })
 
-describe('update recovery (modules/updates/recovery-store.ts) is the install’s', () => {
-  it('both workspaces read and write the one checkpoint', async () => {
+describe('update recovery (modules/updates/recovery-store.ts) is the workspace’s (POD-8192)', () => {
+  it('each workspace reads and writes its own checkpoint', async () => {
     const snapshot = (lastGrantAuthority: number): UpdateRecoverySnapshot => ({
       format: 1,
       lastGrantAuthority,
@@ -266,13 +411,24 @@ describe('update recovery (modules/updates/recovery-store.ts) is the install’s
     })
     expect(await stores.a.updateRecovery.read()).toBeUndefined()
     await stores.a.updateRecovery.write(() => snapshot(1))
-    expect(await stores.b.updateRecovery.read()).toEqual(snapshot(1))
+    expect(await stores.b.updateRecovery.read()).toBeUndefined()
     await stores.b.updateRecovery.write(() => snapshot(2))
-    expect(await stores.a.updateRecovery.read()).toEqual(snapshot(2))
+    expect(await stores.a.updateRecovery.read()).toEqual(snapshot(1))
+    expect(await stores.b.updateRecovery.read()).toEqual(snapshot(2))
     const rows = await storeSql(stores.a).all(
-      sql`SELECT key FROM meta WHERE key = 'updates.execution.v1'`,
+      sql`SELECT workspace_id FROM workspace_meta WHERE key = 'updates.execution.v1' ORDER BY workspace_id`,
     )
-    expect(rows).toHaveLength(1)
+    expect(rows).toHaveLength(2)
+    expect(
+      await storeSql(stores.a).all(sql`SELECT key FROM meta WHERE key = 'updates.execution.v1'`),
+    ).toEqual([])
+  })
+
+  it('each workspace keeps its own fleet channel', async () => {
+    expect(await stores.a.machines.recordContext.setFleetChannel('dev')).toBe(true)
+    expect(await stores.b.machines.recordContext.setFleetChannel('edge')).toBe(true)
+    expect((await stores.a.machines.recordContext.read()).fleetChannel).toBe('dev')
+    expect((await stores.b.machines.recordContext.read()).fleetChannel).toBe('edge')
   })
 })
 

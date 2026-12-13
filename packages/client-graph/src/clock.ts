@@ -2,6 +2,7 @@ export { DeadlineClock, deadlineClock, nextUp } from '@podium/mobx-helpers'
 
 /** Every production untracked()/peek call site has a unique untracked-read tag.
  * A peek avoids loading; it still tracks the addressed row/residency when read in a derivation. */
+// biome-ignore format: Keep this audit inventory one entry per line.
 export const UNTRACKED_READS: Readonly<Record<string, string>> = {
   // POD-7454: side state read behind a signal the reader observes (`signalledRead`),
   // or bookkeeping a derivation runs that decides no answer (`sideStateUpkeep`).
@@ -27,6 +28,8 @@ export const UNTRACKED_READS: Readonly<Record<string, string>> = {
   'collections-reload': "Upkeep: queues an unloaded record's disk read; the record arrives through the tracked tables.",
   'collections-retry': "Upkeep: forgets a refusal on a view's retry; the loader's markers notification wakes the readers, which ask again.",
   'row-exit-kind': "A found exit observes its row's exit signal, moved by every publication naming the row; a new exit also deletes the table slot the reader observes.",
+  'issue-page-exit': "The issue exit's per-ID demand atom is moved by every addressed issue publication and replacement.",
+  'worklist-startup-open': 'The observed opening intent and coherent pool publications trigger retries; navigation itself is an imperative gesture.',
   'collections-keyed-read': "Keyed marker/stub reads observe the key's demand atom; loader notifications reread each observed key and report only changed ones.",
   'collections-loader-read': 'PoolCollections TRACKED answers observe the marker, stub, connection or attachment atom they depend on; loader notifications report those atoms.',
   'collections-unloaded': 'Whether a record is on disk only changes with its table slot: an unload deletes the row the reader observes, a load adds it.',
@@ -41,6 +44,9 @@ export const UNTRACKED_READS: Readonly<Record<string, string>> = {
   'warmup-slice-next': 'Schedule the next warm-up slice from a slice\'s first run; the slice tracks only its rows.',
   'reader-identity-seed': 'Seed identity membership after watch registers invalidation; avoid tracking every history table entry.',
   'reader-resident-maintenance': 'Copy addressed resident facts during publication; maintained question atoms report changes.',
+  'reader-activity-refile': 'Re-file one resident session when its activity feed entry changes; the feed observer is the subscription.',
+  'reader-activity-filing': 'File a resident row with its model\'s activity time during maintenance; the feed observer re-files it.',
+  'reader-startup-activity': 'Compare incoming session activity with its model during initial publication; activity observers maintain later changes.',
   'reader-repo-identity': 'Refresh a changed repository identity during publication; identity question atoms notify readers.',
   'query-membership-seed': 'Seed declared query membership; table and feed subscriptions maintain the result atom.',
   'query-membership-probe': 'Check addressed query membership during maintenance; the query subscription reports membership changes.',

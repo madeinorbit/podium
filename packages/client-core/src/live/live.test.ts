@@ -2,6 +2,7 @@ import { asMutationId, type HostMetricsWire } from '@podium/model'
 import { encode, type ServerMessage, type TopicKind } from '@podium/protocol'
 import { autorun } from 'mobx'
 import { describe, expect, it } from 'vitest'
+import type { ActivityFeedListener } from '../socket-transport/activity-feed-subscription'
 import { SocketHub, type WebSocketLike } from '../socket-transport/socket-hub'
 import type { TopicListener, TopicState } from '../socket-transport/subscriptions'
 import {
@@ -77,6 +78,17 @@ class FakeMachines implements LiveFeedMachines {
 
 class FakeHub implements LiveFeedHub {
   readonly held = new Map<string, TopicListener<unknown>>()
+  /** The activity feed's holder, while held (POD-8049). */
+  activityFeed: ActivityFeedListener | undefined
+  activityFeedHolds = 0
+  subscribeActivityFeed(listener: ActivityFeedListener): () => void {
+    this.activityFeed = listener
+    this.activityFeedHolds += 1
+    return () => {
+      this.activityFeedHolds -= 1
+      this.activityFeed = undefined
+    }
+  }
   private handlers = new Map<string, Set<(...args: unknown[]) => void>>()
   subscribeTopic<K extends TopicKind>(
     kind: K,
@@ -119,6 +131,7 @@ function setup() {
     now: () => 1_000,
     onRecordDemand: (kind, id, on) => feed?.watchRecord(kind, id, on),
     onUsageDemand: (on) => feed?.watchUsage(on),
+    onActivityFeedDemand: (on) => feed?.watchActivityFeed(on),
   })
   // The machines the feed follows are the replica's machine records (POD-6644).
   const machines = new FakeMachines()
@@ -268,13 +281,13 @@ describe('LiveStore', () => {
 })
 
 describe('LiveFeed', () => {
-  it('holds account.quota and every known machine for its lifetime, and releases them on stop', () => {
+  it('holds every known machine for its lifetime, and releases them on stop', () => {
     const { hub, machines, feed } = setup()
     machines.list = ['m1']
     feed.start()
-    expect([...hub.held.keys()].sort()).toEqual(['account.quota:me', 'machine.condition:m1'])
+    expect([...hub.held.keys()].sort()).toEqual(['machine.condition:m1'])
     machines.set(['m2'])
-    expect([...hub.held.keys()].sort()).toEqual(['account.quota:me', 'machine.condition:m2'])
+    expect([...hub.held.keys()].sort()).toEqual(['machine.condition:m2'])
     feed.stop()
     expect(hub.held.size).toBe(0)
   })
@@ -332,11 +345,11 @@ describe('LiveFeed', () => {
     // Nothing is held for a session nobody looks at: the keys follow the screen.
     expect([...hub.held.keys()].filter((key) => key.startsWith('session.'))).toEqual([])
 
-    let busy: boolean | undefined
+    let gated: number | undefined
     let cols: number | undefined
     const stopCondition = autorun(() => {
       const reading = live.sessionConditionOf('s1')
-      busy = reading?.known ? reading.value.busy : undefined
+      gated = reading?.known ? reading.value.requestsGated : undefined
     })
     const stopTerminal = autorun(() => {
       const reading = live.sessionTerminalStateOf('s1')
@@ -345,12 +358,12 @@ describe('LiveFeed', () => {
     expect(hub.held.has('session.condition:s1')).toBe(true)
     expect(hub.held.has('session.terminalState:s1')).toBe(true)
     // Unknown until the first reading.
-    expect(busy).toBeUndefined()
+    expect(gated).toBeUndefined()
     expect(cols).toBeUndefined()
 
     hub.state('session.condition:s1', {
       status: 'value',
-      value: { busy: true, requestsGated: 0 },
+      value: { requestsGated: 2 },
       position,
     })
     hub.state('session.terminalState:s1', {
@@ -359,13 +372,13 @@ describe('LiveFeed', () => {
       position,
     })
     frames.flush()
-    expect(busy).toBe(true)
+    expect(gated).toBe(2)
     expect(cols).toBe(132)
 
     // The connection is declared lost: the hub says unknown, keeping the last value.
     hub.state('session.condition:s1', {
       status: 'unknown',
-      last: { busy: true, requestsGated: 0 },
+      last: { requestsGated: 2 },
       since: 5,
     })
     hub.state('session.terminalState:s1', {
@@ -374,7 +387,7 @@ describe('LiveFeed', () => {
       since: 5,
     })
     frames.flush()
-    expect(busy).toBeUndefined()
+    expect(gated).toBeUndefined()
     expect(live.sessionTerminalStates.get('s1')).toEqual({
       known: false,
       since: 5,
@@ -451,5 +464,121 @@ describe('LiveFeed', () => {
     expect(hub.held.size).toBe(0)
     expect(live.isDisposed).toBe(true)
     expect(live.quota.known).toBe(false)
+  })
+})
+
+describe('the activity feed (POD-8049)', () => {
+  const entry = (id: string, over: Partial<{ busy: boolean; live: boolean }> = {}) => ({
+    id,
+    activityAt: '2026-12-10T12:00:00.000Z',
+    busy: false,
+    live: true,
+    ...over,
+  })
+
+  it('(11) any number of readers hold one feed; the last one leaving releases it', () => {
+    const { hub, live, feed } = setup()
+    feed.start()
+    const stops = Array.from({ length: 200 }, (_, n) =>
+      autorun(() => {
+        live.sessionActivityOf(`s${n}`)
+      }),
+    )
+    expect(hub.activityFeedHolds).toBe(1)
+    expect([...hub.held.keys()].filter((key) => key.startsWith('session.activity'))).toEqual([])
+    for (const stop of stops) stop()
+    expect(hub.activityFeedHolds).toBe(0)
+  })
+
+  it('applies a snapshot and updates once per frame; not live is last known, with its time', () => {
+    const { hub, frames, live, feed } = setup()
+    feed.start()
+    const seen: unknown[] = []
+    const stop = autorun(() => {
+      const reading = live.sessionActivityOf('s1')
+      seen.push(reading?.known ? reading.value.busy : reading && 'last')
+    })
+    hub.activityFeed?.onSnapshot([entry('s1'), entry('s2')])
+    hub.activityFeed?.onUpdate([entry('s1', { busy: true })], [])
+    expect(seen).toEqual([undefined])
+    frames.flush()
+    expect(seen).toEqual([undefined, true])
+    expect(frames.frames).toBe(1)
+    hub.activityFeed?.onUpdate([entry('s1', { busy: true, live: false })], ['s2'])
+    frames.flush()
+    const reading = live.sessionActivityOf('s1')
+    expect(reading).toMatchObject({
+      known: false,
+      last: { busy: true },
+      lastAt: Date.parse('2026-12-10T12:00:00.000Z'),
+    })
+    expect(live.sessionActivityFeed.has('s2')).toBe(false)
+    stop()
+  })
+
+  it('a snapshot replaces the map; unknown keeps each last value; stopping the feed marks it unknown', () => {
+    const { hub, frames, live, feed } = setup()
+    feed.start()
+    const stop = autorun(() => {
+      live.sessionActivityOf('s1')
+    })
+    hub.activityFeed?.onSnapshot([entry('gone'), entry('s1')])
+    frames.flush()
+    hub.activityFeed?.onSnapshot([entry('s1', { busy: true })])
+    frames.flush()
+    expect([...live.sessionActivityFeed.keys()]).toEqual(['s1'])
+    hub.activityFeed?.onUnknown()
+    frames.flush()
+    expect(live.sessionActivityOf('s1')).toMatchObject({ known: false, last: { busy: true } })
+    hub.activityFeed?.onSnapshot([entry('s1')])
+    frames.flush()
+    feed.stop()
+    frames.flush()
+    expect(hub.activityFeedHolds).toBe(0)
+    expect(live.sessionActivityOf('s1')?.known).toBe(false)
+    // Started again while still watched: it holds the feed again.
+    feed.start()
+    expect(hub.activityFeedHolds).toBe(1)
+    stop()
+  })
+
+  it('the hub asks the server once, applies its frames, and unsubscribes at the last release', () => {
+    const socket = new FakeSocket()
+    const hub = new SocketHub({ url: 'ws://x', makeSocket: () => socket })
+    hub.connect()
+    socket.open()
+    const heard: unknown[] = []
+    const listener: ActivityFeedListener = {
+      onSnapshot: (entries) => heard.push(entries.map((e) => e.id)),
+      onUpdate: (changed) => heard.push(changed.map((e) => e.id)),
+      onUnknown: () => heard.push('unknown'),
+    }
+    const asked = () =>
+      socket.sent
+        .map((frame) => JSON.parse(frame) as { type: string })
+        .filter((frame) => frame.type.startsWith('activityFeed'))
+    const release = hub.subscribeActivityFeed(listener)
+    const second = hub.subscribeActivityFeed({
+      onSnapshot: () => {},
+      onUpdate: () => {},
+      onUnknown: () => {},
+    })
+    expect(asked()).toEqual([{ type: 'activityFeedSubscribe' }])
+    socket.recv({
+      type: 'activityFeedSnapshot',
+      position: { epoch: 'e', seq: 0 },
+      entries: [entry('s1')],
+    })
+    socket.recv({
+      type: 'activityFeedUpdate',
+      position: { epoch: 'e', seq: 1 },
+      changed: [entry('s2')],
+      removed: [],
+    })
+    expect(heard).toEqual([['s1'], ['s2']])
+    release()
+    second()
+    expect(asked().at(-1)).toEqual({ type: 'activityFeedUnsubscribe' })
+    hub.dispose()
   })
 })

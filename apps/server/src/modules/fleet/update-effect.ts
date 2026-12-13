@@ -20,20 +20,15 @@
  * POD-6358): that one replaces the server under its own feet.
  */
 
-import {
-  asMachineId,
-  type EffectTarget,
-  resolveMachineChannel,
-  type UserId,
-  type UserRole,
-} from '@podium/model'
+import { asMachineId, type EffectTarget, resolveMachineChannel } from '@podium/model'
 import { TRPCError } from '@trpc/server'
 import { z } from 'zod'
 import { type CommandPrincipal, onBehalfOfUser } from '../../command-principal'
-import type { RegistryModules } from '../../relay'
+import { defineEffectKind, type EffectKindContext } from '../effects/kinds'
+import type { EffectRun } from '../effects/run-parts'
 import { trpcErrorRefusal } from '../sync-write/family'
 import { NO_TARGET, refuseTarget, type SyncWriteTarget } from '../sync-write/registry'
-import { fleetAuthzDepsFor, fleetAuthzFailure } from './authz'
+import { fleetAuthzDepsFromRows, fleetAuthzFailure } from './authz'
 
 export const MACHINE_UPDATE_KIND = 'machine.update'
 
@@ -47,22 +42,18 @@ export const MACHINE_UPDATE_WAIT_MS = 60_000
 export const MachineUpdateInput = z.object({}).strict()
 export type MachineUpdateInput = z.infer<typeof MachineUpdateInput>
 
-export interface MachineUpdateEffectDeps {
-  modules(): RegistryModules
-  roleOf(user: UserId): Promise<UserRole | undefined>
-  servesHub(): boolean
-}
+export type MachineUpdateEffectDeps = Pick<EffectRun, 'live'>
 
-/** The apply gate for `principal` on machine `id`, as the target's answer. */
+/** The apply gate for `principal` on machine `id`, as the target's answer: rows only. */
 export async function machineUpdateTarget(
-  deps: MachineUpdateEffectDeps,
+  ctx: EffectKindContext,
   t: EffectTarget,
   principal: CommandPrincipal,
 ): Promise<SyncWriteTarget> {
   if (t.kind !== 'machine' || principal.kind === 'system') return undefined
   const refuse = (error: TRPCError) =>
     refuseTarget(trpcErrorRefusal(error) ?? { kind: 'unauthorized' })
-  if (!deps.servesHub()) {
+  if (!ctx.servesHub) {
     return refuse(
       new TRPCError({
         code: 'NOT_FOUND',
@@ -71,25 +62,29 @@ export async function machineUpdateTarget(
     )
   }
   const user = onBehalfOfUser(principal)
-  const authz = await fleetAuthzDepsFor(
-    deps.modules().machines,
+  const authz = await fleetAuthzDepsFromRows(
+    ctx.store,
     principal,
-    user === null ? undefined : await deps.roleOf(user),
+    user === null ? undefined : await ctx.store.users.roleOf(user),
   )
   const refusal = await fleetAuthzFailure('machines.applyUpdate', { id: t.id }, authz)
   return refusal === undefined ? NO_TARGET : refuse(refusal)
 }
 
+/** The `machine.update` kind's request half (POD-8161). */
+export const machineUpdateKind = defineEffectKind<MachineUpdateInput>({
+  kind: MACHINE_UPDATE_KIND,
+  input: MachineUpdateInput,
+  deadlineMs: MACHINE_UPDATE_DEADLINE_MS,
+  target: async (t, principal, ctx) => await machineUpdateTarget(ctx, t, principal),
+})
+
 export function registerMachineUpdateEffect(deps: MachineUpdateEffectDeps): void {
-  const effects = deps.modules().effects
-  if (effects === undefined) throw new Error('machine update effect: no effects module')
+  const effects = deps.live().effects
   effects.executors.register<MachineUpdateInput>({
     kind: MACHINE_UPDATE_KIND,
-    input: MachineUpdateInput,
-    target: async (t, principal) => await machineUpdateTarget(deps, t, principal),
-    deadlineMs: MACHINE_UPDATE_DEADLINE_MS,
     run: async (ctx) => {
-      const { machines, updates } = deps.modules()
+      const { machines, updates } = deps.live()
       const machineId = asMachineId(ctx.record.target.id)
       const machine = (await machines.listMachines()).find(
         (candidate) => candidate.id === machineId,
@@ -97,8 +92,8 @@ export function registerMachineUpdateEffect(deps: MachineUpdateEffectDeps): void
       if (!machine)
         return { status: 'failed', error: { code: 'not-found', message: 'machine not found' } }
       await ctx.stage('resolving')
-      await updates.refreshTarget(
-        resolveMachineChannel(machine.updateChannel, updates.fleetDefaultChannel()),
+      await updates.targets.refreshTarget(
+        resolveMachineChannel(machine.updateChannel, await updates.fleetDefaultChannel()),
       )
       await ctx.stage('granting')
       // The outcome is what this machine's row will say. Callers must not infer

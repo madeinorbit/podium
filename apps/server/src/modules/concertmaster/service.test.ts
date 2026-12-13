@@ -122,8 +122,8 @@ function memoryEntries() {
 function harness() {
   const entries = memoryEntries()
   const sessions = new Map<SessionId, ConcertmasterSessionFacts>([
-    [S, { concertmaster: true, agentKind: 'claude-code', headless: false, deleted: false }],
-    [OTHER, { concertmaster: false, agentKind: 'claude-code', headless: false, deleted: false }],
+    [S, { concertmaster: true, agentKind: 'claude-code', deleted: false }],
+    [OTHER, { concertmaster: false, agentKind: 'claude-code', deleted: false }],
   ])
   const sent: MessageSendInput[] = []
   const messages = new Map<string, MessageRow>()
@@ -309,7 +309,6 @@ describe('ConcertmasterService', () => {
     h.sessions.set(OTHER, {
       concertmaster: false,
       agentKind: 'shell',
-      headless: false,
       deleted: false,
     })
     await expect(h.service.assign(h.writer, OTHER, true)).rejects.toThrow(/agent session/)

@@ -2,8 +2,12 @@ import { createLogger } from '@podium/logger'
 import type { IssueProjection, SessionId } from '@podium/model'
 import { firstAdminMemberId, isMachinePathWithinRoot } from '@podium/model'
 import { buildAssistantMessages, parseAssistantJson } from '../../../issueAssistant'
-import { complete } from '../../inference/complete'
+import { resolveGitMachine } from '../../git/read'
+import { type CompleteInput, type CompleteResult, complete } from '../../inference/complete'
 import type { IssueStore } from './core'
+
+/** Podium's own model call, as the machine process makes it (credential management §9). */
+export type ModelCall = (input: CompleteInput) => Promise<CompleteResult>
 
 const log = createLogger('server:issues')
 
@@ -11,18 +15,17 @@ const log = createLogger('server:issues')
  * THE ISSUE ACTIVITY DIGEST — the second job the git-workflow capability was doing.
  *
  * `IssueGitWorkflowModule` owns the git side of an issue: branch/worktree lifecycle,
- * PR/merge actions, epic integration, and the per-session git projection its debounce
- * coalesces. This module owns something else entirely — asking an LLM what has been
+ * PR/merge actions, and the per-session git projection its debounce coalesces.
+ * This module owns something else entirely — asking an LLM what has been
  * happening on an issue and writing its prose onto the row (`activityNotes`,
  * `blockedBy`, `dependencyNote`, and the stage SUGGESTION the user can apply or
  * dismiss).
  *
  * The seam is real rather than cosmetic, and POD-1606 cut here for that reason. The
- * cohesive-owner argument POD-1385 accepted for `workflow.ts` says its fields "are one
- * debounce mechanism over one subject" — `gitRefreshes` holding the in-flight refresh
- * per repo, `gitCommitsBySession`/`gitTouchedBySession` the accumulations it publishes.
- * `assistantTimers` was never part of that mechanism: it debounces an LLM call, not a
- * git probe, and nothing here reads or writes any of the three git maps. Two debounces
+ * cohesive-owner argument POD-1385 accepted for `workflow.ts` was about its git fields
+ * (`gitCommitsBySession`/`gitTouchedBySession`, the accumulations a probe publishes).
+ * `assistantTimers` was never part of that: it debounces an LLM call, not a git probe,
+ * and nothing here reads or writes the git maps. Two debounces
  * over two subjects were sharing one owner because both happened to be triggered by
  * session activity, which is a trigger they have in common, not state.
  *
@@ -55,7 +58,7 @@ export class IssueAssistantDigestModule {
 
   /** A member session did something. Debounce a digest refresh for the issue that
    *  owns its worktree — 120s after the LAST activity, not once per event. */
-  async onSessionActivity(sessionId: SessionId): Promise<void> {
+  async onSessionActivity(sessionId: SessionId, modelCall?: ModelCall): Promise<void> {
     if (!(await this.store.d.getSettings()).issues?.assistantEnabled) return
     const sess = await this.store.d.sessionById(sessionId)
     if (!sess) return
@@ -74,19 +77,23 @@ export class IssueAssistantDigestModule {
       row.id,
       setTimeout(() => {
         this.assistantTimers.delete(row.id)
-        void this.refreshAssistant(row.id).catch(() => {})
+        void this.refreshAssistant(row.id, modelCall).catch(() => {})
       }, 120_000),
     )
   }
 
-  async refreshAssistant(id: string): Promise<IssueProjection> {
+  /**
+   * `modelCall` is the machine process's (its credential keeper and machine transport,
+   * POD-8167); absent, the call runs over HTTP credentials only, on this store.
+   */
+  async refreshAssistant(id: string, modelCall?: ModelCall): Promise<IssueProjection> {
     // `let`, because this draft does NOT survive the awaits below — the status/log
     // probes and the LLM completion — and is re-cut after them (POD-3375).
     let row = await this.store.draftOrThrow(id)
     if (!row.worktreePath) return await this.store.projection(row)
-    const machineId = await this.store
-      .resolveWorktreeMachine(row.machineId, row.worktreePath)
-      .catch(() => undefined)
+    const machineId =
+      row.machineId ??
+      (await resolveGitMachine(this.store.d.store, row.worktreePath).catch(() => undefined))
     if (machineId === undefined) return await this.store.projection(row)
     // WHOSE ROLE, WHOSE KEY (POD-469). The digest has no requesting user, so it
     // acts for the member whose settings name the background role, the first
@@ -100,10 +107,10 @@ export class IssueAssistantDigestModule {
     }))
     const [status, history] = await Promise.all([
       this.store.d
-        .repoOp('status', row.worktreePath, undefined, machineId)
+        .readRepo('status', row.worktreePath, undefined, machineId)
         .catch(() => ({ ok: false, output: '' })),
       this.store.d
-        .repoOp('log', row.worktreePath, undefined, machineId)
+        .readRepo('log', row.worktreePath, undefined, machineId)
         .catch(() => ({ ok: false, output: '' })),
     ])
     // The repository's other live, unarchived issues, in one SQL listing.
@@ -141,9 +148,7 @@ export class IssueAssistantDigestModule {
         messages: buildAssistantMessages(ctx),
         actingUserId: actor,
       }
-      const resp = this.store.d.complete
-        ? await this.store.d.complete(input)
-        : await complete({ store }, input)
+      const resp = modelCall ? await modelCall(input) : await complete({ store }, input)
       result = parseAssistantJson(resp.text)
     } catch (err) {
       // A refused server-AI call must not vanish (POD-4805): one warn line

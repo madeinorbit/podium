@@ -1,11 +1,11 @@
 /**
- * SCANS AND CLONES AS EFFECT RECORDS (POD-6396).
+ * SCANS AS EFFECT RECORDS (POD-6396).
  *
- * Through the composed server: the old routes create `folder.scan`,
- * `machine.scan` and `repo.clone` records, the executors talk to the daemon
- * through its RPC (stubbed here: the one boundary these tests do not cross),
- * and the routes answer as before. The machine's last scan is its newest
- * succeeded record.
+ * Through the composed server: the old routes create `folder.scan` and
+ * `machine.scan` records, the executors ask the daemon through its queries
+ * (stubbed here: the one boundary these tests do not cross), and the routes
+ * answer as before. The machine's last scan is its newest succeeded record. A
+ * clone is the machine command `repo.clone` (POD-8082, `../repos/clone-command.test.ts`).
  */
 
 import type { GitRepositoryWire } from '@podium/model'
@@ -13,31 +13,22 @@ import { asMachineId, mintDeviceId } from '@podium/model'
 import { connectScanRunKey } from '@podium/protocol'
 import { fixtureCommitWriter, fixtureWriteScope } from '@podium/sync/testing'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { EffectsRunner } from '../effects/runner'
+import { EffectsRunner } from '../../live/effects-runner'
+import type { ScanReposResult } from '../checkouts/query'
 import { defineHousekeepingJobs } from '../housekeeping/jobs'
-import { registerMachineHousekeeping } from '../housekeeping/machine-work'
 import { housekeepingJob, scheduleHousekeeping } from '../housekeeping/schedule'
 import { createJobKinds } from '../jobs/kinds'
 import { JobRunner } from '../jobs/runner'
 import { localRefreshOf } from '../local-refresh'
-import type { ScanReposResult } from '../machines/rpc'
+import { MachineQueryRefused } from '../machine-queries/refusal'
 import { disposeOracles, makeOracle, type Oracle } from '../sessions/oracle-support'
 import { changeRows } from '../sync-write/outbox-test-support'
-import {
-  connectScanThroughEffect,
-  FOLDER_SCAN_KIND,
-  GITHUB_CLI_TIMEOUT,
-  MACHINE_SCAN_KIND,
-  MAX_KEPT,
-  REPO_CLONE_KIND,
-} from './discovery-effects'
+import { FOLDER_SCAN_KIND, MACHINE_SCAN_KIND, MAX_KEPT } from './discovery-effects'
 
 afterEach(() => {
   vi.restoreAllMocks()
   return disposeOracles()
 })
-
-const rpc = (o: Oracle) => o.reg.modules.rpc
 
 const repo = (path: string, originUrl?: string): GitRepositoryWire => ({
   path,
@@ -51,7 +42,35 @@ const scanned = (repositories: GitRepositoryWire[]): ScanReposResult => ({
   diagnostics: [],
 })
 
-const READY = { state: 'ready' as const, login: 'mike' }
+const remote = asMachineId('scan-machine')
+const connectKind = housekeepingJob('connect-scans').kind
+async function connected() {
+  const o = await makeOracle({ offlineMachines: [{ id: remote, name: 'remote' }] })
+  await o.store.machineLinks.hold(remote, 'holder', 'unix:/run/holder.sock', Date.now())
+  const kinds = createJobKinds()
+  defineHousekeepingJobs(kinds)
+  const runner = () =>
+    new JobRunner({
+      database: o.store.database,
+      kinds,
+      lane: 'worker',
+      workspaceStore: async () => ({
+        store: o.store,
+        services: async () => o.reg.services,
+        release: () => undefined,
+      }),
+    })
+  const run = async (target = remote) => {
+    const worker = runner()
+    try {
+      const result = await worker.runNow(connectKind, o.store.workspaceId, target)
+      expect(result?.outcome, result?.error).toBe('done')
+    } finally {
+      await worker.close()
+    }
+  }
+  return { o, runner, run }
+}
 
 async function records(o: Oracle) {
   const ids = [
@@ -63,9 +82,10 @@ async function records(o: Oracle) {
 }
 
 async function stoppedRunner(o: Oracle) {
-  const effects = o.reg.modules.effects
+  const effects = o.reg.services.effects
+  const liveEffects = o.reg.live.effects
   if (effects === undefined) throw new Error('no effects module')
-  await effects.runner.stop()
+  await liveEffects.runner.stop()
   return {
     effects,
     sweep: async () => {
@@ -73,7 +93,7 @@ async function stoppedRunner(o: Oracle) {
         writer: fixtureCommitWriter(),
         repo: o.store.effects,
         localRefresh: localRefreshOf(o.store),
-        registry: effects.executors,
+        registry: liveEffects.executors,
         now: Date.now,
         every: () => () => undefined,
       })
@@ -104,13 +124,16 @@ async function leftRunning(o: Oracle, kind: string, input: unknown): Promise<str
 describe('discovery.scanFolder runs as a folder.scan record', () => {
   it('answers the scan, and the record holds it on the machine it scanned', async () => {
     const o = await makeOracle()
-    const scan = vi.spyOn(rpc(o), 'scanRepos').mockResolvedValue(scanned([repo('/src/a')]))
+    const scan = vi
+      .spyOn(o.reg.live.machineQueries, 'ask')
+      .mockResolvedValue(scanned([repo('/src/a')]))
     const answer = await o.call.discovery.scanFolder({ path: '/src' })
     expect(answer).toEqual(scanned([repo('/src/a')]))
     expect(scan).toHaveBeenCalledWith(
-      ['/src'],
-      { includeHome: false, maxDepth: 6 },
+      expect.objectContaining({ kind: 'checkout.scan' }),
       o.store.hostMachine!.id,
+      { roots: ['/src'], includeHome: false, maxDepth: 6 },
+      { signal: expect.any(AbortSignal) },
     )
     const [record] = await records(o)
     expect([record?.kind, record?.status]).toEqual([FOLDER_SCAN_KIND, 'succeeded'])
@@ -121,7 +144,7 @@ describe('discovery.scanFolder runs as a folder.scan record', () => {
   it('keeps a bounded result and says what it left out', async () => {
     const o = await makeOracle()
     const many = Array.from({ length: MAX_KEPT + 7 }, (_, i) => repo(`/src/r${i}`))
-    vi.spyOn(rpc(o), 'scanRepos').mockResolvedValue(scanned(many))
+    vi.spyOn(o.reg.live.machineQueries, 'ask').mockResolvedValue(scanned(many))
     const answer = await o.call.discovery.scanFolder({ path: '/src' })
     expect(answer.repositories).toHaveLength(MAX_KEPT)
     expect(answer.diagnostics).toEqual([
@@ -135,10 +158,11 @@ describe('discovery.scanMachine runs as a machine.scan record', () => {
     const other = asMachineId('other-box')
     const o = await makeOracle({ offlineMachines: [{ id: other, name: 'other' }] })
     await o.store.repos.addRepo('/home/u/src/x', other, 'git@github.com:o/x.git')
-    vi.spyOn(rpc(o), 'scanRepos').mockImplementation(async (roots) =>
-      roots.includes('/home/u/src/x')
-        ? scanned([repo('/home/u/src/x', 'https://github.com/o/x.git')])
-        : scanned([]),
+    vi.spyOn(o.reg.live.machineQueries, 'ask').mockImplementation(
+      async (_kind, _machineId, { roots }: { roots: string[] }) =>
+        roots.includes('/home/u/src/x')
+          ? scanned([repo('/home/u/src/x', 'https://github.com/o/x.git')])
+          : scanned([]),
     )
     const host = o.store.hostMachine!.id
     expect(await o.call.discovery.lastMachineScan({ machineId: host })).toBeNull()
@@ -158,7 +182,9 @@ describe('discovery.scanMachine runs as a machine.scan record', () => {
     const gate = new Promise<ScanReposResult>((resolve) => {
       release = resolve
     })
-    const scan = vi.spyOn(rpc(o), 'scanRepos').mockImplementation(async () => await gate)
+    const scan = vi
+      .spyOn(o.reg.live.machineQueries, 'ask')
+      .mockImplementation(async () => await gate)
     const host = o.store.hostMachine!.id
     const first = o.call.discovery.scanMachine({ machineId: host, deep: true })
     await vi.waitFor(() => expect(scan).toHaveBeenCalled())
@@ -172,11 +198,22 @@ describe('discovery.scanMachine runs as a machine.scan record', () => {
     expect(await records(o)).toHaveLength(2)
   })
 
-  it("the server's connect scan is a record with no creator, read as the last scan", async () => {
-    const o = await makeOracle()
-    vi.spyOn(rpc(o), 'scanRepos').mockResolvedValue(scanned([]))
+  it('skips the local install even for a saved job from before the lane change', async () => {
+    const { o, run } = await connected()
     const host = o.store.hostMachine!.id
-    await connectScanThroughEffect(o.reg.modules, host)
+    const ask = vi.spyOn(o.reg.services.machineQueries, 'ask').mockResolvedValue(scanned([]))
+    await o.store.machineLinks.hold(host, 'holder', 'unix:/run/holder.sock', Date.now())
+    expect(await o.store.database.jobs.get(o.store.workspaceId, connectKind, host)).toBeUndefined()
+    await scheduleHousekeeping(o.store.database, o.store.workspaceId, 'connect-scans', host)
+    await run(host)
+    expect(ask).not.toHaveBeenCalled()
+  })
+
+  it("the server's connect scan is a record with no creator, read as the last scan", async () => {
+    const { o, run } = await connected()
+    vi.spyOn(o.reg.services.machineQueries, 'ask').mockResolvedValue(scanned([]))
+    const host = remote
+    await run()
     const record = await o.store.effects.newestOnTarget(
       MACHINE_SCAN_KIND,
       { kind: 'machine', id: host },
@@ -194,106 +231,80 @@ describe('discovery.scanMachine runs as a machine.scan record', () => {
     })
   })
 
-  it('stops a pending connect scan within 200 ms and leaves it due for a later runner', async () => {
-    const o = await makeOracle()
-    const host = o.store.hostMachine!.id
-    // A shallow connect scan walks around known repositories.
-    await o.store.repos.addRepo('/src/project/repo', host)
-    const effects = o.reg.modules.effects!
-    let release: (result: ScanReposResult) => void = () => {}
-    const gate = new Promise<ScanReposResult>((resolve) => {
-      release = resolve
-    })
-    const scan = vi.spyOn(rpc(o), 'scanRepos').mockImplementation(async () => await gate)
-    const wait = vi.spyOn(effects, 'awaitSettled')
-    registerMachineHousekeeping(o.store, {
-      modules: o.reg.modules,
-      stewardTick: async () => {},
-      connectScan: async (id, signal) => await connectScanThroughEffect(o.reg.modules, id, signal),
-    })
-    const kinds = createJobKinds()
-    defineHousekeepingJobs(kinds)
-    const runners: JobRunner[] = []
-    const pending: Array<ReturnType<JobRunner['runNow']>> = []
-    const runner = () => {
-      const run = new JobRunner({
-        database: o.store.database,
-        kinds,
-        lane: 'machine-link',
-        workspace: o.store.workspaceId,
-        modules: o.reg.modules,
-        workspaceStore: async () => o.store,
-      })
-      runners.push(run)
-      return run
-    }
-    const kind = housekeepingJob('connect-scans').kind
-    const target = { kind: 'machine', id: host } as const
-    const machine = await o.store.machines.getMachine(host)
+  it('cancels the query on shutdown and leaves the scan due without a receipt', async () => {
+    const { o, runner, run } = await connected()
+    const worker = runner()
+    const machine = await o.store.machines.getMachine(remote)
     const runKey = connectScanRunKey({
-      machineId: host,
+      machineId: remote,
       lastSeenAt: machine!.lastSeenAt,
       deep: false,
     })
-    const job = () => o.store.database.jobs.get(o.store.workspaceId, kind, host)
+    const job = () => o.store.database.jobs.get(o.store.workspaceId, connectKind, remote)
     const receipt = () => o.store.maintenance.getCommand('connect-scan', runKey)
+    const scan = vi
+      .spyOn(o.reg.services.machineQueries, 'ask')
+      .mockImplementationOnce(async (_kind, _id, _request, options) => {
+        const signal = options!.signal!
+        return await new Promise<never>((_, reject) => {
+          signal.addEventListener('abort', () => reject(signal.reason), { once: true })
+        })
+      })
+      .mockResolvedValue(scanned([]))
+    const running = worker.runNow(connectKind, o.store.workspaceId, remote)
     try {
-      expect(machine).toMatchObject({ id: host, revokedAt: null })
-      expect(o.reg.modules.machines.onlineMachineIds()).toContain(host)
-      expect(await receipt()).toBeUndefined()
-      await scheduleHousekeeping(o.store.database, o.store.workspaceId, 'connect-scans', host)
-      const first = runner()
-      const running = first.runNow(kind, o.store.workspaceId, host)
-      pending.push(running)
-      let finished: Awaited<typeof running>
-      void running.then((result) => {
-        finished = result
-      })
-      await vi.waitFor(() => {
-        expect(finished).toBeUndefined()
-        expect(scan).toHaveBeenCalled()
-        expect(wait).toHaveBeenCalledOnce()
-      })
-      const effect = await effects.newestOnTarget(MACHINE_SCAN_KIND, target, 'active')
-      expect(effect?.status).toBe('running')
-
+      await vi.waitFor(() => expect(scan).toHaveBeenCalledOnce())
       const stoppingAt = performance.now()
-      await first.close()
+      await worker.close()
       expect(performance.now() - stoppingAt).toBeLessThan(200)
       expect((await running)?.outcome).toBe('released')
       expect(await job()).toMatchObject({ holder: null, parkedAt: null })
       expect((await job())!.dueAt).toBeLessThanOrEqual(Date.now())
       expect(await receipt()).toBeUndefined()
-      expect((await effects.get(effect!.id))?.status).toBe('running')
-
-      const retrying = runner().runNow(kind, o.store.workspaceId, host)
-      pending.push(retrying)
-      await vi.waitFor(() => expect(wait).toHaveBeenCalledTimes(2))
-      expect((await effects.newestOnTarget(MACHINE_SCAN_KIND, target, 'active'))?.id).toBe(
-        effect!.id,
-      )
-      release(scanned([]))
-      expect((await retrying)?.outcome).toBe('done')
-      expect((await effects.get(effect!.id))?.status).toBe('succeeded')
+      await run()
+      expect(scan).toHaveBeenCalledTimes(2)
       expect(await receipt()).toBeDefined()
       expect(await job()).toBeUndefined()
     } finally {
-      release(scanned([]))
-      await Promise.allSettled(pending)
-      for (const run of runners) await run.close(0)
+      await worker.close()
+      await running
     }
   })
 
-  it("an hour of connect scans adds no effect row to the log; a person's scan still does (POD-6941)", async () => {
-    const o = await makeOracle()
-    vi.spyOn(rpc(o), 'scanRepos').mockResolvedValue(scanned([repo('/src/a')]))
+  it('finishes a scan that loses its link without a receipt or a retry', async () => {
+    const { o, run } = await connected()
+    const ask = vi
+      .spyOn(o.reg.services.machineQueries, 'ask')
+      .mockRejectedValueOnce(new MachineQueryRefused('link-lost'))
+      .mockResolvedValue(scanned([]))
+    await run()
+    expect(
+      await o.store.database.jobs.get(o.store.workspaceId, connectKind, remote),
+    ).toBeUndefined()
+    const last = () =>
+      o.store.effects.newestOnTarget(
+        MACHINE_SCAN_KIND,
+        { kind: 'machine', id: remote },
+        'succeeded',
+      )
+    expect(await last()).toBeUndefined()
+    await o.store.machineLinks.hold(remote, 'next', 'unix:/run/next.sock', Date.now())
+    await run()
+    expect(await last()).toBeDefined()
+    await scheduleHousekeeping(o.store.database, o.store.workspaceId, 'connect-scans', remote)
+    await run()
+    expect(ask).toHaveBeenCalledTimes(2)
+  })
+
+  it("connect scans stay off the feed while a person's scan publishes its result", async () => {
+    const { o, run } = await connected()
+    vi.spyOn(o.reg.live.machineQueries, 'ask').mockResolvedValue(scanned([repo('/src/a')]))
     const host = o.store.hostMachine!.id
     const effectRows = async () => (await changeRows(o)).filter((row) => row.entity === 'effect')
-    // The janitor scans each connected machine about once a minute.
-    for (let minute = 0; minute < 60; minute++) await connectScanThroughEffect(o.reg.modules, host)
+    await run()
     const last = await o.store.effects.newestOnTarget(
       MACHINE_SCAN_KIND,
-      { kind: 'machine', id: host },
+      { kind: 'machine', id: remote },
       'succeeded',
     )
     expect(last?.createdBy).toBeNull()
@@ -314,7 +325,7 @@ describe('discovery.scanMachine runs as a machine.scan record', () => {
     const o = await makeOracle()
     const { sweep } = await stoppedRunner(o)
     const id = await leftRunning(o, MACHINE_SCAN_KIND, { deep: true })
-    const scan = vi.spyOn(rpc(o), 'scanRepos')
+    const scan = vi.spyOn(o.reg.live.machineQueries, 'ask')
     await sweep()
     const row = await o.store.effects.get(id)
     expect([row?.status, row?.error?.code]).toEqual(['failed', 'interrupted'])
@@ -322,117 +333,30 @@ describe('discovery.scanMachine runs as a machine.scan record', () => {
   })
 })
 
-describe('repos.cloneGithub runs as a repo.clone record', () => {
-  const input = (o: Oracle) => ({
-    machineId: o.store.hostMachine!.id,
-    repository: 'octo/app',
-    destination: '/src/app',
-  })
-
-  it('clones, registers the checkout with its origin, and answers as before', async () => {
-    const o = await makeOracle()
-    vi.spyOn(rpc(o), 'scanRepos').mockResolvedValue(scanned([]))
-    const clone = vi
-      .spyOn(rpc(o), 'githubCli')
-      .mockResolvedValue({ status: READY, path: '/src/app' })
-    const answer = await o.call.repos.cloneGithub(input(o))
-    expect(clone).toHaveBeenCalledWith('clone', o.store.hostMachine!.id, {
-      repository: 'octo/app',
-      destination: '/src/app',
-    })
-    expect(answer.path).toBe('/src/app')
-    expect(answer.repos).toContain('/src/app')
-    const registered = await o.store.repos.listRepos(o.store.hostMachine!.id)
-    expect(registered.find((r) => r.path === '/src/app')?.originUrl).toBe(
-      'https://github.com/octo/app.git',
-    )
-    const [record] = await records(o)
-    expect([record?.kind, record?.status]).toEqual([REPO_CLONE_KIND, 'succeeded'])
-  })
-
-  it("the GitHub CLI's refusal answers as the precondition it always was", async () => {
-    const o = await makeOracle()
-    vi.spyOn(rpc(o), 'scanRepos').mockResolvedValue(scanned([]))
-    vi.spyOn(rpc(o), 'githubCli').mockResolvedValue({ status: { state: 'logged-out' } })
-    await expect(o.call.repos.cloneGithub(input(o))).rejects.toMatchObject({
-      code: 'PRECONDITION_FAILED',
-      message: 'GitHub CLI is not signed in on this machine',
-    })
-    const [record] = await records(o)
-    expect([record?.status, record?.error?.code]).toEqual(['failed', 'clone'])
-  })
-
-  it('a timed-out clone is checked: a checkout of that repository there is registered', async () => {
-    const o = await makeOracle()
-    const probe = vi
-      .spyOn(rpc(o), 'scanRepos')
-      .mockResolvedValueOnce(scanned([]))
-      .mockResolvedValue(scanned([repo('/src/app', 'git@github.com:octo/app.git')]))
-    vi.spyOn(rpc(o), 'githubCli').mockResolvedValue({
-      status: { state: 'logged-out' },
-      error: GITHUB_CLI_TIMEOUT,
-    })
-    expect((await o.call.repos.cloneGithub(input(o))).path).toBe('/src/app')
-    expect(probe).toHaveBeenLastCalledWith(
-      ['/src/app'],
-      { includeHome: false, maxDepth: 0 },
-      o.store.hostMachine!.id,
-    )
-    expect((await o.store.repos.listRepos(o.store.hostMachine!.id)).map((r) => r.path)).toContain(
-      '/src/app',
-    )
-  })
-
-  it('a checkout of another repository at the destination is not taken for the clone', async () => {
-    const o = await makeOracle()
-    vi.spyOn(rpc(o), 'scanRepos').mockResolvedValue(
-      scanned([repo('/src/app', 'https://github.com/someone/else.git')]),
-    )
-    vi.spyOn(rpc(o), 'githubCli').mockResolvedValue({
-      status: { state: 'logged-out' },
-      error: GITHUB_CLI_TIMEOUT,
-    })
-    await expect(o.call.repos.cloneGithub(input(o))).rejects.toMatchObject({
-      code: 'INTERNAL_SERVER_ERROR',
-    })
-    const [record] = await records(o)
-    expect([record?.status, record?.error?.code]).toEqual(['unknown', 'lost-track'])
-    expect(
-      (await o.store.repos.listRepos(o.store.hostMachine!.id)).map((r) => r.path),
-    ).not.toContain('/src/app')
-  })
-
-  it('a clone left running by a stopped server is registered when the checkout is there', async () => {
-    const o = await makeOracle()
-    const { sweep } = await stoppedRunner(o)
-    const id = await leftRunning(o, REPO_CLONE_KIND, {
-      repository: 'octo/app',
-      destination: '/src/app',
-    })
-    vi.spyOn(rpc(o), 'scanRepos').mockResolvedValue(
-      scanned([repo('/src/app', 'https://github.com/octo/app.git')]),
-    )
-    const clone = vi.spyOn(rpc(o), 'githubCli')
-    await sweep()
-    const row = await o.store.effects.get(id)
-    expect(row?.status).toBe('succeeded')
-    expect(row?.result).toEqual({ path: '/src/app' })
-    expect((await o.store.repos.listRepos(o.store.hostMachine!.id)).map((r) => r.path)).toContain(
-      '/src/app',
-    )
-    // Checked, never cloned again.
-    expect(clone).not.toHaveBeenCalled()
-  })
-
-  it('a clone left running with nothing at the destination is unknown', async () => {
-    const o = await makeOracle()
-    const { sweep } = await stoppedRunner(o)
-    const id = await leftRunning(o, REPO_CLONE_KIND, {
-      repository: 'octo/app',
-      destination: '/src/app',
-    })
-    vi.spyOn(rpc(o), 'scanRepos').mockResolvedValue(scanned([]))
-    await sweep()
-    expect((await o.store.effects.get(id))?.status).toBe('unknown')
-  })
+it.each([
+  'machine-offline',
+  'timeout',
+  'link-lost',
+] as const)('scan effects fail with an unavailable query: %s', async (reason) => {
+  const o = await makeOracle()
+  vi.spyOn(o.reg.live.machineQueries, 'ask').mockRejectedValue(new MachineQueryRefused(reason))
+  const expected =
+    reason === 'timeout'
+      ? 'repos scan timed out'
+      : reason === 'machine-offline'
+        ? 'offline'
+        : 'dropped'
+  await expect(o.call.discovery.scanFolder({ path: '/src' })).rejects.toThrow(expected)
+  await expect(
+    o.call.discovery.scanMachine({
+      machineId: o.store.hostMachine!.id,
+      deep: false,
+      atPath: '/src',
+    }),
+  ).rejects.toThrow(expected)
+  const scans = (await records(o)).filter(
+    (row) => row?.kind === FOLDER_SCAN_KIND || row?.kind === MACHINE_SCAN_KIND,
+  )
+  expect(scans).toHaveLength(2)
+  expect(scans.every((row) => row?.status === 'failed')).toBe(true)
 })

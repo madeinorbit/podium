@@ -523,7 +523,7 @@ construction**; conflict rule **`single-writer`**.
 | Issue pin flag | `issues.pinned` column | `IssueWire.pinned` | `(userId, issueId)` — **note it is a *second* pin mechanism; POD-1076 should collapse the two** |
 | Tab order | `tab_order` table, PK `worktree` | UI state | `(userId, worktree)` |
 | Sidebar / tab layout (replicated) | `user_layout` keyed `(user_id, key)` (POD-1350); closed vocabulary in `packages/model/src/user-state/layout-state.ts` | `layout.get` bootstrap snapshot + `layout.set` / `layout.clear` commands | `(userId, key)` — shell chrome follows the user across devices. Device-local route/selection/pane/split/geometry stay in client ui-state (POD-403). |
-| Personal preference keys | `PodiumSettings` (session defaults, sidebar, autoContinue, `telegramChatId`, ntfy topic) | settings | `(userId, key)`; `telegramChatId` explicitly per ADR 9 D8 S4 |
+| Personal preference keys | `PodiumSettings` (session defaults, sidebar, autoContinue, ntfy topic) | settings | `(userId, key)` |
 | Client outbox / replica cursor | device-local | — | `per-user-state`, device-local, never replicated (ADR 1 Am1 §10) |
 
 ### 7.2 Open questions — recorded, NOT answered here (POD-1076 owns them)

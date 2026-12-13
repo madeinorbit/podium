@@ -435,6 +435,68 @@ describe('comments, git states, uploads and the upsert', () => {
   })
 })
 
+describe('the end of a planned worktree (POD-8068)', () => {
+  const PLANNED = '/r/.worktrees/planned'
+  const PENDING = at(1)
+
+  it('stores the pending mark, and puts back only the columns that still hold what was written', async () => {
+    const store = await openStore()
+    const host = store.hostMachine!.id
+    const planned = { worktreePath: PLANNED, worktreePendingSince: PENDING, stage: 'in_progress' }
+    await seed(store, {
+      id: asIssueId('iss_a'),
+      seq: 1,
+      ...planned,
+      branch: 'issue/1',
+      machineId: host,
+    })
+    // A neighbour holding the same values: one issue's end never writes another's row.
+    await seed(store, {
+      id: asIssueId('iss_b'),
+      seq: 2,
+      ...planned,
+      branch: 'issue/2',
+      machineId: host,
+    })
+    expect((await store.issues.getIssue(asIssueId('iss_a')))?.worktreePendingSince).toBe(PENDING)
+    // A person moved the stage while the run waited.
+    await store.issues.upsertIssue(scope, {
+      ...(await store.issues.getIssue(asIssueId('iss_a')))!,
+      stage: 'review',
+    })
+    const write = {
+      worktreePath: { wrote: PLANNED, to: null },
+      worktreePendingSince: { wrote: PENDING, to: null },
+      stage: { wrote: 'in_progress', to: 'proposed' },
+      branch: { wrote: 'issue/1', to: null },
+    }
+    const ended = await store.issues.applyWorktreeEnd(asIssueId('iss_a'), write, at(2))
+    expect(ended).toMatchObject({ kind: 'written', movedOn: ['stage'] })
+    expect(await store.issues.getIssue(asIssueId('iss_a'))).toMatchObject({
+      worktreePath: null,
+      worktreePendingSince: null,
+      branch: null,
+      stage: 'review',
+    })
+    expect(await store.issues.getIssue(asIssueId('iss_b'))).toMatchObject({
+      worktreePath: PLANNED,
+      worktreePendingSince: PENDING,
+      branch: 'issue/2',
+      stage: 'in_progress',
+    })
+    // The same end again changes nothing; a missing issue is an answer, not a throw.
+    const revision = (await store.issues.getIssue(asIssueId('iss_a')))?.revision
+    expect(await store.issues.applyWorktreeEnd(asIssueId('iss_a'), write, at(3))).toMatchObject({
+      kind: 'unchanged',
+    })
+    expect((await store.issues.getIssue(asIssueId('iss_a')))?.revision).toBe(revision)
+    expect(await store.issues.applyWorktreeEnd(asIssueId('iss_gone'), write, at(3))).toEqual({
+      kind: 'absent',
+    })
+    await store.close()
+  })
+})
+
 describe('change capture on Postgres (design 2.5)', () => {
   it("captures an issue's insert, update and delete in the write statements", async () => {
     const store = await openStore()

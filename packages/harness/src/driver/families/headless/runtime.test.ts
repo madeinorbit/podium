@@ -104,19 +104,10 @@ interface FakeTurn {
   reject: (error: unknown) => void
 }
 
-interface FakeAck {
-  label: string
-  identity: HostedTurnIdentity
-}
-
 function makeRunners(): HeadlessDriverRunners & {
   turns: FakeTurn[]
-  acks: FakeAck[]
-  /** The identity whose host the fake holds: an ack for anything else refuses. */
-  held?: HostedTurnIdentity
 } {
   const turns: FakeTurn[] = []
-  const acks: FakeAck[] = []
   const start = (
     identity: HostedTurnIdentity,
     deps: HostedTurnDeps,
@@ -160,25 +151,9 @@ function makeRunners(): HeadlessDriverRunners & {
   }
   const runners: HeadlessDriverRunners & {
     turns: FakeTurn[]
-    acks: FakeAck[]
-    held?: HostedTurnIdentity
   } = {
     turns,
-    acks,
     runTurn: (deps, input) => start(input.identity, deps, input.spec, input.emit, input.hooks),
-    acknowledge: async (_owner, label, identity) => {
-      const held = runners.held
-      if (
-        held &&
-        (held.sessionId !== identity.sessionId ||
-          held.turnId !== identity.turnId ||
-          held.requestDigest !== identity.requestDigest ||
-          held.accountId !== identity.accountId)
-      ) {
-        throw new Error('refusing mismatched durable headless acknowledgement')
-      }
-      acks.push({ label, identity })
-    },
   }
   return runners
 }
@@ -1898,32 +1873,6 @@ describe('headless history and rebind', () => {
       await expect(handle.export()).rejects.toMatchObject({
         refusal: { reason: 'unsupported' },
       })
-    } finally {
-      runtime.dispose()
-    }
-  })
-
-  it("acknowledges a turn's host only on exact identity, under the session label", async () => {
-    const { runtime, runners } = makeRuntime()
-    try {
-      const { handle, sessionId } = await createHandle(runtime)
-      const turnId = 'ack-turn'
-      const accountId = asAccountId(ACCOUNT)
-      const requestDigest = 'a'.repeat(64)
-      runners.held = { sessionId, turnId, requestDigest, accountId }
-      // Another identity: refused, and nothing is released.
-      await expect(
-        runtime.acknowledge({ sessionId, turnId, requestDigest: 'b'.repeat(64), accountId }),
-      ).rejects.toThrow(/mismatched/)
-      expect(runners.acks).toHaveLength(0)
-      // Exact identity releases the host under THIS session's label.
-      await runtime.acknowledge({ sessionId, turnId, requestDigest, accountId })
-      expect(runners.acks).toEqual([
-        {
-          label: handle.binding.process.key,
-          identity: { sessionId, turnId, requestDigest, accountId },
-        },
-      ])
     } finally {
       runtime.dispose()
     }

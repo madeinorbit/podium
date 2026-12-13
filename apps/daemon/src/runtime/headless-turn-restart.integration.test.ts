@@ -18,17 +18,26 @@
  * processes, real sockets); never unit. No skip: without a host binary this
  * must fail, not report a pass it never ran.
  */
-import { spawn, type ChildProcess } from 'node:child_process'
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { type ChildProcess, spawn } from 'node:child_process'
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { clearTestManifests } from '@podium/harness'
+import type { HeadlessTurnEvent } from '@podium/harness/driver/host'
 import { acknowledgeHostedTurn } from '@podium/harness/driver/host'
 import { createDurableProcess, hostHasSession, liveHostSocket } from '@podium/process/durable'
-import type { HeadlessTurnEvent } from '@podium/protocol'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { createSessionEngineScope } from '../session/engines.js'
+import { SessionRegistry } from '../session/registry.js'
 import {
   FIXTURE_AGENT_SCRIPT,
   fixtureSnapshot,
@@ -36,9 +45,10 @@ import {
   restartTurn,
   runRestartTurn,
 } from '../test-support/headless-turn-restart.shared.js'
-import { SessionRegistry } from '../session/registry.js'
 
-const GEN1 = fileURLToPath(new URL('../test-support/headless-turn-restart.gen1.ts', import.meta.url))
+const GEN1 = fileURLToPath(
+  new URL('../test-support/headless-turn-restart.gen1.ts', import.meta.url),
+)
 
 let root = ''
 let hostSockets = ''
@@ -58,7 +68,11 @@ function shortSockRoot(tag: string): string {
 
 const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
 
-async function waitFor(predicate: () => boolean | Promise<boolean>, ms: number, what: string): Promise<void> {
+async function waitFor(
+  predicate: () => boolean | Promise<boolean>,
+  ms: number,
+  what: string,
+): Promise<void> {
   const deadline = Date.now() + ms
   while (!(await predicate())) {
     if (Date.now() > deadline) throw new Error(`timed out waiting for ${what}`)
@@ -73,7 +87,13 @@ function lines(path: string): string[] {
 beforeAll(() => {
   root = mkdtempSync(join(tmpdir(), 'podium-4614-restart-'))
   mkdirSync(join(root, 'bin'), { recursive: true })
-  for (const key of ['HOME', 'PODIUM_STATE_DIR', 'PODIUM_HOST_SOCKET_DIR', 'PODIUM_INSTANCE', 'PODIUM_NO_SCOPE']) {
+  for (const key of [
+    'HOME',
+    'PODIUM_STATE_DIR',
+    'PODIUM_HOST_SOCKET_DIR',
+    'PODIUM_INSTANCE',
+    'PODIUM_NO_SCOPE',
+  ]) {
     savedEnv[key] = process.env[key]
   }
   hostSockets = shortSockRoot('pod-4614-hs-')
@@ -195,7 +215,9 @@ describe('a real daemon restart replays a one-shot headless turn (POD-4614)', ()
       expect(await hostHasSession(turn.label)).toBe(true)
 
       // Generation 2: new objects, the same turn from the server again.
-      const engines = createSessionEngineScope(createDurableProcess(), { sessions: new SessionRegistry() })
+      const engines = createSessionEngineScope(createDurableProcess(), {
+        sessions: new SessionRegistry(),
+      })
       const events: HeadlessTurnEvent[] = []
       const handle = runRestartTurn(engines, turn, snapshot, events)
       await wait(300)
@@ -218,7 +240,11 @@ describe('a real daemon restart replays a one-shot headless turn (POD-4614)', ()
       // The result is kept until the server acknowledges it; then released.
       expect(await liveHostSocket(turn.label)).toBeDefined()
       await acknowledgeHostedTurn(engines, turn.label, turn.identity)
-      await waitFor(async () => (await liveHostSocket(turn.label)) === undefined, 10_000, 'host release')
+      await waitFor(
+        async () => (await liveHostSocket(turn.label)) === undefined,
+        10_000,
+        'host release',
+      )
     } finally {
       gen1.kill('SIGKILL')
       await createDurableProcess().kill(turn.label)
@@ -238,7 +264,9 @@ describe('a real daemon restart replays a one-shot headless turn (POD-4614)', ()
       await waitFor(async () => !(await hostHasSession(turn.label)), 10_000, 'the child to exit')
       await wait(500)
 
-      const engines = createSessionEngineScope(createDurableProcess(), { sessions: new SessionRegistry() })
+      const engines = createSessionEngineScope(createDurableProcess(), {
+        sessions: new SessionRegistry(),
+      })
       const outcome = await runRestartTurn(engines, turn, snapshot).done
       expect(outcome).toEqual({
         harnessSessionId: `uuid-${c.sessionId}`,
@@ -246,7 +274,11 @@ describe('a real daemon restart replays a one-shot headless turn (POD-4614)', ()
       })
       expect(lines(c.files.incarnations)).toHaveLength(1)
       await acknowledgeHostedTurn(engines, turn.label, turn.identity)
-      await waitFor(async () => (await liveHostSocket(turn.label)) === undefined, 10_000, 'host release')
+      await waitFor(
+        async () => (await liveHostSocket(turn.label)) === undefined,
+        10_000,
+        'host release',
+      )
     } finally {
       gen1.kill('SIGKILL')
       await createDurableProcess().kill(turn.label)

@@ -29,8 +29,9 @@ export const CLOUD_QUERIES = {
    *  false) when no provider is configured, rather than failing — which is what
    *  lets the UI hide the cloud surface instead of erroring in it. */
   capabilities: query(noInput, async (service) => await service.capabilities()),
-  runtime: query(z.object({ id: z.string().min(1) }), async (service, input) =>
-    await service.getRuntime(input.id),
+  runtime: query(
+    z.object({ id: z.string().min(1).max(4096) }),
+    async (service, input) => await service.getRuntime(input.id),
   ),
 } as const
 

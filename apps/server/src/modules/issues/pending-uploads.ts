@@ -3,6 +3,8 @@ import { type BlobKey, type BlobStore, joinKey, keySegment } from '@podium/blob-
 import type { IssueId, UserId } from '@podium/model'
 import { TRPCError } from '@trpc/server'
 import type { PendingUploadRow, PendingUploadsRepository } from '../../store/pending-uploads'
+import { type BlobDeletions, immediateBlobDeletions } from '../files/immediate-blob-deletions'
+import { putUpload, type UploadBytes } from '../files/stored-bytes'
 import { artifactContentType } from './artifact-store'
 
 /**
@@ -19,10 +21,9 @@ import { artifactContentType } from './artifact-store'
  * delivered.
  *
  * The bytes are one object at `pending-uploads/<id>/file/<entry>`; the record is
- * a row of `pending_uploads`. A claim records the issue and artifact in the row
- * before the copy, by a conditional update, so a claim retried after a crash
- * copies to the same artifact key, two processes claiming one upload agree on
- * one artifact, and a different issue is refused. An upload nobody claimed, and
+ * a row of `pending_uploads`. The move state and a files.upload-move job commit
+ * together before any bytes move. Only the worker copies and deletes; a restart
+ * continues the direction the row names, using the same issue and artifact. An upload nobody claimed, and
  * a claimed one's row and leftover source, go after a day.
  *
  * Blob writes are fenced by the local adapter during a server transfer (design
@@ -50,14 +51,7 @@ export type PendingUploadMeta = PendingUploadRow
 /** The records this store needs (`PendingUploadsRepository`, structurally). */
 export type PendingUploadRecords = Pick<
   PendingUploadsRepository,
-  | 'insert'
-  | 'get'
-  | 'claimedBy'
-  | 'claim'
-  | 'unclaim'
-  | 'deleteUnclaimed'
-  | 'delete'
-  | 'createdBefore'
+  'insert' | 'get' | 'claimedBy' | 'deleteUnclaimed' | 'delete' | 'createdBefore'
 >
 
 export interface PendingUploadStoreOptions {
@@ -65,6 +59,8 @@ export interface PendingUploadStoreOptions {
   files: BlobStore
   /** This workspace's `pending_uploads` rows. */
   records: PendingUploadRecords
+  deletions?: BlobDeletions
+  uploadBytes?: UploadBytes
   now?: () => number
 }
 
@@ -94,11 +90,15 @@ export class PendingUploadStore {
   private readonly files: BlobStore
   private readonly records: PendingUploadRecords
   private readonly now: () => number
+  private readonly deletions: BlobDeletions
+  private readonly uploadBytes: UploadBytes | undefined
 
   constructor(options: PendingUploadStoreOptions) {
     this.files = options.files
     this.records = options.records
     this.now = options.now ?? Date.now
+    this.deletions = options.deletions ?? immediateBlobDeletions(options.files)
+    this.uploadBytes = options.uploadBytes
   }
 
   /** Where the upload's bytes are; what a claim copies from and a relinquish back to. */
@@ -115,6 +115,8 @@ export class PendingUploadStore {
     filename: string
     mediaType: string
     bytes: Uint8Array
+    /** Trusted caller intent; agent output is never limited. */
+    memberStarted?: boolean
   }): Promise<PendingUploadMeta> {
     const meta: PendingUploadMeta = {
       id: randomUUID(),
@@ -134,11 +136,19 @@ export class PendingUploadStore {
         message: `the file name ${meta.entry} is too long to store`,
       })
     }
-    await this.files.put(key, input.bytes, { contentType: artifactContentType(meta.entry) })
+    await putUpload(
+      this.files,
+      this.uploadBytes,
+      key,
+      input.bytes,
+      { contentType: artifactContentType(meta.entry) },
+      input.memberStarted,
+    )
     try {
       await this.records.insert(meta)
     } catch (error) {
-      await this.files.delete(key).catch(() => {})
+      await this.deletions.delete([key]).catch(() => {})
+      await this.uploadBytes?.releaseUploadBytes(meta.size)
       throw error
     }
     return meta
@@ -155,31 +165,9 @@ export class PendingUploadStore {
     return stored === undefined ? undefined : await bytesOf(stored.body)
   }
 
-  /**
-   * Record a claim before the file is copied (see the class note), and answer
-   * the claim the row holds afterwards: this one, or the one a concurrent claim
-   * recorded first, which may name another issue. Undefined when the upload is
-   * gone.
-   */
-  async markClaimed(
-    id: string,
-    claimed: NonNullable<PendingUploadMeta['claimed']>,
-  ): Promise<PendingUploadMeta['claimed']> {
-    if (!isPendingUploadId(id)) return undefined
-    if (await this.records.claim(id, claimed.issueId, claimed.artifactId)) return claimed
-    return (await this.records.get(id))?.claimed
-  }
-
   /** Every upload whose row records a claim into this issue. */
   async claimedBy(issueId: IssueId): Promise<PendingUploadMeta[]> {
     return await this.records.claimedBy(issueId)
-  }
-
-  /** Forget this issue's claim on a file that was copied back (a task that
-   *  failed to launch). */
-  async markUnclaimed(id: string, issueId: IssueId): Promise<void> {
-    if (!isPendingUploadId(id)) return
-    await this.records.unclaim(id, issueId)
   }
 
   /** Drop an upload the composer no longer carries. A claimed one stays: its
@@ -188,14 +176,17 @@ export class PendingUploadStore {
   async discard(id: string, ownerUserId: UserId): Promise<boolean> {
     const meta = await this.meta(id)
     if (!meta || meta.ownerUserId !== ownerUserId || meta.claimed) return false
-    if (!(await this.records.deleteUnclaimed(id, ownerUserId))) return false
-    await this.files.delete(this.fileKey(meta))
-    return true
+    return await this.deletions.transact(async () => {
+      if (!(await this.records.deleteUnclaimed(id, ownerUserId))) return false
+      await this.deletions.delete([this.fileKey(meta)])
+      await this.uploadBytes?.releaseUploadBytes(meta.size)
+      return true
+    })
   }
 
   /**
-   * Delete everything older than `maxAgeMs`: the bytes (a claimed upload's
-   * leftover source included), then the row. A failed delete, such as a
+   * Delete everything older than `maxAgeMs`: request removal of the bytes (a claimed
+   * upload's leftover source included) in the row's transaction. A failed delete, such as a
    * server-transfer fence on the local disk, ends the pass rather than failing
    * it: the next one picks up the rest.
    */
@@ -213,8 +204,11 @@ export class PendingUploadStore {
           key = undefined
         }
         try {
-          if (key !== undefined) await this.files.delete(key)
-          await this.records.delete(upload.id)
+          await this.deletions.transact(async () => {
+            if (key !== undefined) await this.deletions.delete([key])
+            const bytes = await this.records.delete(upload.id)
+            await this.uploadBytes?.releaseUploadBytes(bytes)
+          })
           removed += 1
         } catch {
           return removed

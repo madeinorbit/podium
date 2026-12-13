@@ -3,6 +3,8 @@ import type { MachineId, SessionId, WorkspaceId } from '@podium/model'
 import type { ControlMessage, DaemonMessage } from '@podium/protocol/daemon'
 import { CLIENT_ERROR_DIAGNOSTICS, failureForClient } from '../../client-error-diagnostics'
 import type { Capability } from '../../issue-authz'
+import { planLimitIn } from '../../plan-limits'
+import { machineCommandKinds } from '../machine-commands/kinds'
 
 const log = createLogger('server:issues')
 
@@ -17,6 +19,11 @@ export const RELAY_ALLOWED: Readonly<Record<string, ReadonlySet<string> | null>>
   // one this list allows directly, and the entry point then checks its exposure
   // on the relay, its role and its target, as for any caller.
   sync: new Set(['submit']),
+  // A machine command's record (POD-8015): `podium command` and `podium issue
+  // remove-worktree`. The reads check the caller as a cancel does; a cancel and a
+  // create go inside a `sync.submit` envelope, and a create only for a kind a person
+  // may ask for directly ({@link relayCreatesEffect}), never an executor's kind.
+  effects: new Set(['create', 'cancel', 'wait', 'list']),
   // null = every issues.* command, which includes the agent-mail procs
   // (mailSend/mailInbox/mailClaim/mailPending, issue #103).
   issues: null,
@@ -64,7 +71,6 @@ export const RELAY_ALLOWED: Readonly<Record<string, ReadonlySet<string> | null>>
   // would hand over every row on every machine, unscoped. The reprobe is the bounded
   // recovery write: it reaches only an online machine with this caller's live use grant.
   machines: new Set(['list', 'listWithRepos', 'reprobe']),
-  harnessInstalls: new Set(['action']),
   // Unified messaging (#237): podium mail, cross-harness child
   // spawn/bounded await, and the stop-hook's single-reminder query. Sender and
   // parent identity are stamped from the capability; MessageGate owns target-
@@ -167,6 +173,16 @@ function relayAllows(router: string, proc: string): boolean {
   if (!Object.hasOwn(RELAY_ALLOWED, router)) return false
   const allowed = RELAY_ALLOWED[router]
   return allowed === null || (allowed !== undefined && allowed.has(proc))
+}
+
+/**
+ * Whether an agent may create this effect record over the relay (POD-8015): only a machine
+ * command kind whose status a person may ask for. The executors' kinds keep their own routes.
+ */
+function relayCreatesEffect(envelope: unknown): boolean {
+  const input = (envelope as { input?: unknown } | null | undefined)?.input
+  const kind = (input as { kind?: unknown } | null | undefined)?.kind
+  return typeof kind === 'string' && machineCommandKinds.get(kind)?.status?.request !== undefined
 }
 
 /** The command a `sync.submit` envelope names, split at its first dot. */
@@ -280,7 +296,10 @@ export class AgentRelayGate {
     /** The workspace the sending daemon's socket was bound to (POD-7558). */
     boundWorkspace?: WorkspaceId,
   ): Promise<void> {
-    const reply = (r: { ok: boolean; result?: unknown; error?: string }): void =>
+    let capability: Capability | undefined
+    const reply = (
+      r: Omit<Extract<ControlMessage, { type: 'agentRelayResult' }>, 'type' | 'requestId'>,
+    ): void =>
       this.deps.toMachine(machineId, { type: 'agentRelayResult', requestId: msg.requestId, ...r })
     try {
       // RELAY_ALLOWED is a plain object; index it only for OWN keys so a router of
@@ -301,7 +320,9 @@ export class AgentRelayGate {
         msg.router === 'sync' && msg.proc === 'submit' ? envelopeCommand(msg.input) : undefined
       if (
         msg.router === 'sync' &&
-        (inner === undefined || !relayAllows(inner.router, inner.proc))
+        (inner === undefined ||
+          !relayAllows(inner.router, inner.proc) ||
+          (inner.router === 'effects' && inner.proc === 'create' && !relayCreatesEffect(msg.input)))
       ) {
         const name = inner === undefined ? 'this command' : `${inner.router}.${inner.proc}`
         reply({ ok: false, error: `${name} is not permitted via relay` })
@@ -314,22 +335,22 @@ export class AgentRelayGate {
         msg.router === 'sync' && msg.proc === 'submit'
           ? bindEnvelopeContext(msg.input, msg.sessionId, machineId)
           : bindRelayContext(msg.router, msg.proc, msg.input, msg.sessionId, machineId)
-      const result = this.deps.dispatch(
-        await this.deps.capabilityForSession(msg.sessionId, machineId, boundWorkspace),
-        msg.outsideScope,
-        msg.router,
-        msg.proc,
-        input,
-      )
+      capability = await this.deps.capabilityForSession(msg.sessionId, machineId, boundWorkspace)
+      const result = this.deps.dispatch(capability, msg.outsideScope, msg.router, msg.proc, input)
       const value = await result
       if (value === NO_SUCH_PROCEDURE) {
         reply({ ok: false, error: `no such procedure: ${msg.router}.${msg.proc}` })
         return
       }
-      // Reply FIRST so the agent CLI observes success before any self-stop kill.
-      reply({ ok: true, result: value })
-      const done = submittedCommand(msg, value)
-      if (done !== undefined) this.deps.afterSuccessfulReply?.(done.msg, done.result)
+      // Reply FIRST so the agent CLI observes success before any self-stop kill. The hook runs
+      // even when the reply could not be sent: the command succeeded, and a self-stop's mark in
+      // the lifecycle controller ends only here (POD-8158).
+      try {
+        reply({ ok: true, result: value })
+      } finally {
+        const done = submittedCommand(msg, value)
+        if (done !== undefined) this.deps.afterSuccessfulReply?.(done.msg, done.result)
+      }
     } catch (err) {
       // THE ONLY RECORD THIS FAILURE LEAVES, and until POD-3805 there was none
       // at all: the agent got a reply and the server logged nothing, so a day of
@@ -349,7 +370,12 @@ export class AgentRelayGate {
         ...(answer.reference === undefined ? {} : { reference: answer.reference }),
         err,
       })
-      reply({ ok: false, error: answer.text })
+      const planLimit = planLimitIn(err)
+      reply({
+        ok: false,
+        error: answer.text,
+        ...(planLimit ? { planLimit, canUpgrade: capability?.role === 'admin' } : {}),
+      })
     }
   }
 }

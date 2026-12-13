@@ -442,7 +442,7 @@ describe('context freshness and reader isolation', () => {
       f.publish(contextSample)
       expect(f.model.contextState).toBe('available')
       f.advanceTime()
-      f.live.sessionCondition('s2', { busy: true, requestsGated: 0 })
+      f.live.sessionCondition('s2', { requestsGated: 0 })
       expect(f.model.contextState).toBe('available')
       f.live.online('m1', false)
       expect(f.model.contextState).toBe('stale')

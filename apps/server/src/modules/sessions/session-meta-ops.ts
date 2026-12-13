@@ -1,73 +1,34 @@
 /**
- * Session meta mutations and issue session plans (POD-1396).
- * Offers, snooze, read/unread, issue attach, work state, archive, continue,
- * transcript path, issue delete/restore plans.
+ * Session meta mutations (POD-1396): the machine process's offer clear, snooze,
+ * read/unread, continue and transcript path. A request's archive,
+ * work state, issue and offer are row writes (`session-column-writes.ts`, POD-8156).
  * Dispose: none.
  */
 
-import { createLogger } from '@podium/logger'
-import type {
-  Attribution,
-  IssueId,
-  SessionId,
-  SessionMeta,
-  TranscriptItem,
-  UserId,
-  WorkState,
-} from '@podium/model'
+import type { Attribution, SessionId, TranscriptItem, UserId } from '@podium/model'
 import { asUserId } from '@podium/model'
 import type { ObservationInputOrigin } from '@podium/protocol'
 import type { MutationLedgerPort } from '@podium/sync'
-import { sessionsForIssue } from '../../issue-util'
-import type { SessionRow, SessionStore } from '../../store'
+import type { SessionStore } from '../../store'
 import { afterCommit } from '../../store/executor/executor'
-import type { WriteFunnel } from '../funnel'
 import type { MachinesService } from '../machines/service'
 import type { MessageWriter } from '../messages/writer'
-import type { SessionDeletePlan, SessionRestorePlan } from './lifecycle'
-import type { SessionRecordReads } from './records'
 import type { SessionRepository } from './repository'
 import type { Session, SessionDurableState } from './session'
-import type { SessionKill, SessionKillPorts } from './session-kill'
 import type { SessionWriter } from './session-lifecycle-types'
-import type { SessionStartPorts } from './session-start'
 import type { SessionStateRegistry } from './session-state/registry'
-import type { SessionStateService } from './session-state/service'
-import { ownedSessions, type SessionTeardown } from './session-teardown'
+import type { SessionUserState } from './session-user-state'
 import type { SessionView } from './view'
-
-const log = createLogger('server:sessions:meta')
 
 export interface SessionMetaOpsPorts {
   broadcastSessions(): void
-  /** An issue's member sessions, parked ones read from the database (POD-6160). */
-  records?: Pick<SessionRecordReads, 'issueMembers'>
-  funnel: Pick<WriteFunnel, 'run'>
   now(): number
-  prepareSessionRuntimeRemoval: SessionKill['prepareSessionRuntimeRemoval']
-  failMessagesToRemovedSessions: SessionKillPorts['failMessagesToRemovedSessions']
-  repository: Pick<
-    SessionRepository,
-    | 'write'
-    | 'draft'
-    | 'persistDraft'
-    | 'sessionFromStoredRow'
-    | 'prepareStoredSessionInstall'
-    | 'publishSessionProjection'
-  >
-  sessionTeardown: Pick<SessionTeardown, 'tryAutoArchiveStoppedObserved'>
+  repository: Pick<SessionRepository, 'write'>
   sessions: Map<SessionId, Session>
-  state: Pick<
-    SessionStateService,
-    | 'setSnooze'
-    | 'clearSnooze'
-    | 'markRead'
-    | 'markUnread'
-    | 'setWorkState'
-    | 'setConcertmaster'
-    | 'setArchived'
-    | 'clearAllSnoozes'
-    | 'prepareStoredDrafts'
+  /** A person's read marks and snoozes, by row (POD-8157). */
+  userState: Pick<
+    SessionUserState,
+    'markRead' | 'markUnread' | 'setSnooze' | 'clearSnooze' | 'clearAllSnoozes'
   >
   store: SessionStore
   toPtyInput: MachinesService['toPtyInput']
@@ -84,60 +45,11 @@ export interface SessionMetaOpsPorts {
       erroredTurn: string
     },
   ) => Promise<{ ok: boolean; reason?: string }>
-  view: Pick<
-    SessionView,
-    'principalForTrustedUser' | 'prepareRefAllocation' | 'overlay' | 'wire' | 'buildProjectionPass'
-  >
-  /** The owner's start record on a task the session is attached to (POD-6290). */
-  recordIssueParticipation?: SessionStartPorts['recordIssueParticipation']
+  view: Pick<SessionView, 'principalForTrustedUser' | 'overlay' | 'wire' | 'buildProjectionPass'>
 }
 
 export class SessionMetaOps {
   constructor(private readonly ports: SessionMetaOpsPorts) {}
-
-  /** Set (replace) a session's agent action offer. A subsequent
-   *  offer replaces the previous one. Persisted in the `offers` table (off-row,
-   *  like snooze) and broadcast so every client's chat bar updates. */
-  async setOffer(
-    writer: SessionWriter,
-    {
-      sessionId,
-      message,
-      actions,
-      artifacts,
-    }: {
-      sessionId: SessionId
-      message: string
-      actions: { label: string; prompt: string; input?: boolean }[]
-      /** Issue-artifact paths named as evidence [POD-120]; resolved client-side. */
-      artifacts?: string[]
-    },
-  ): Promise<void> {
-    const offer = {
-      message,
-      actions,
-      ...(artifacts && artifacts.length > 0 ? { artifacts } : {}),
-      createdAt: new Date().toISOString(),
-    }
-    const session = this.ports.sessions.get(sessionId)
-    if (!session) {
-      // A parked session is still a record: compare its offer from the tables
-      // around the source write, just as for a resident session.
-      await writer.commit({
-        write: async (scope) => await this.ports.store.sessions.setOffer(scope, sessionId, offer),
-      })
-      return
-    }
-    await this.ports.repository.write(
-      writer,
-      session,
-      (draft: SessionDurableState) => {
-        draft.offer = offer
-      },
-      (scope) => this.ports.store.sessions.setOffer(scope, sessionId, offer),
-    )
-    this.ports.broadcastSessions()
-  }
 
   /** Clear a session's agent action offer (explicit `offer clear`
    *  or auto-clear on the next user turn). Skips work when nothing changes. */
@@ -193,33 +105,6 @@ export class SessionMetaOps {
     this.ports.broadcastSessions()
   }
 
-  /**
-   * The USER's dismissal of one named offer — "none of these".
-   *
-   * Distinct from {@link clearOffer} by the STAMP, not by the effect. `clearOffer`
-   * is the system's own clear: the agent replaced the offer, or the conversation
-   * moved past it, and whatever is standing goes. A dismissal names the offer the
-   * user was looking at, so an offer posted between the render and the click
-   * survives instead of being swallowed by a click aimed at its predecessor.
-   *
-   * Returns whether anything was dismissed, so a stale click is a no-op the caller
-   * can see rather than an indistinguishable success.
-   */
-  async dismissOffer(
-    writer: SessionWriter,
-    sessionId: SessionId,
-    offerCreatedAt: string,
-  ): Promise<boolean> {
-    const session = this.ports.sessions.get(sessionId)
-    // The in-memory session is the live truth; the row behind it is what a
-    // session that has left memory still has (`setOffer` writes it either way).
-    const stamp =
-      session?.offer?.createdAt ?? (await this.ports.store.sessions.offerCreatedAt(sessionId))
-    if (stamp !== offerCreatedAt) return false
-    await this.clearOffer(writer, sessionId)
-    return true
-  }
-
   /** Agent kind may be omitted — the settings default decides ('auto' = Claude Code).
    *  `initialPrompt` hands the fresh session the human's first prompt: for argv-capable
    *  agents (claude/codex/grok) it rides the launch command (`claude "<prompt>"`,
@@ -249,7 +134,7 @@ export class SessionMetaOps {
       until: string | null
     },
   ): Promise<void> {
-    return this.ports.state
+    return this.ports.userState
       .setSnooze(
         writer,
         await this.ports.view.principalForTrustedUser(asUserId(userId)),
@@ -260,7 +145,7 @@ export class SessionMetaOps {
   }
 
   async clearSnooze(writer: SessionWriter, userId: UserId, sessionId: SessionId): Promise<void> {
-    return this.ports.state
+    return this.ports.userState
       .clearSnooze(
         writer,
         await this.ports.view.principalForTrustedUser(asUserId(userId)),
@@ -286,7 +171,7 @@ export class SessionMetaOps {
     userId: UserId,
     sessionId: SessionId,
   ): Promise<void> {
-    return this.ports.state
+    return this.ports.userState
       .markRead(writer, await this.ports.view.principalForTrustedUser(asUserId(userId)), sessionId)
       .then(() => undefined)
   }
@@ -300,113 +185,13 @@ export class SessionMetaOps {
     userId: UserId,
     sessionId: SessionId,
   ): Promise<void> {
-    return this.ports.state
+    return this.ports.userState
       .markUnread(
         writer,
         await this.ports.view.principalForTrustedUser(asUserId(userId)),
         sessionId,
       )
       .then(() => undefined)
-  }
-
-  /**
-   * Re-arm unread for EVERY reader of a session (POD-1076).
-   *
-   * A terminal transition used to null the one `read_at` column, which re-armed
-   * unread for the whole instance because there was only one marker. Per-user
-   * that is a delete across every reader's row, which is what this does — the
-   * behaviour is unchanged; what changed is that it is now a statement about all
-   * readers rather than an accident of there being one.
-   */
-
-  /** Set (or clear with null) a session's explicit issue attachment. */
-  async setSessionIssueId(
-    writer: SessionWriter,
-    sessionId: SessionId,
-    issueId: IssueId | null,
-  ): Promise<void> {
-    const session = this.ports.sessions.get(sessionId)
-    if (!session) return
-    const draft = this.ports.repository.draft(session)
-    draft.issueId = issueId ?? undefined
-    // Naming point (#474): the first attach on a still-unnamed session brands
-    // it with that issue's letter. A detach (null) is NOT a naming point —
-    // the session stays unnamed rather than getting a spurious DRAFT ordinal.
-    //
-    // THE DRAFT, not the session: the attachment this decides on is the one
-    // assigned one line above, and it exists nowhere else until the commit.
-    const additionalWrite = issueId ? await this.ports.view.prepareRefAllocation(draft) : undefined
-    await this.ports.repository.persistDraft(writer, session, draft, additionalWrite)
-    this.ports.broadcastSessions()
-    // An attach lands the session on a task, which puts the task in its owner's
-    // set (POD-6290): their own start, or their agent's for a session an agent
-    // spawned. A detach records nothing and removes nothing.
-    const owner = session.delegation?.onBehalfOf ?? session.ownerUserId
-    if (issueId && owner) {
-      await this.ports
-        .recordIssueParticipation?.(
-          writer,
-          issueId,
-          owner,
-          session.delegation?.parentBindingId ? 'agent' : 'start',
-        )
-        .catch((error) => log.warn('failed to record the start on the task', { error, sessionId }))
-    }
-  }
-
-  /** Restamp the session's cwd after a hopscotch start minted a new checkout. */
-  setSessionCwd(writer: SessionWriter, sessionId: SessionId, cwd: string): Promise<void> {
-    if (!cwd) return Promise.resolve()
-    return this.mutateSessionMeta(writer, sessionId, (draft) => {
-      draft.cwd = cwd
-    })
-  }
-
-  setWorkState(
-    writer: SessionWriter,
-    {
-      sessionId,
-      workState,
-    }: {
-      sessionId: SessionId
-      workState: WorkState | null
-    },
-  ): Promise<void> {
-    return this.ports.state.setWorkState(writer, sessionId, workState)
-  }
-
-  /** Set or clear the Concertmaster mark (POD-7211). */
-  setConcertmaster(
-    writer: SessionWriter,
-    { sessionId, concertmaster }: { sessionId: SessionId; concertmaster: boolean },
-  ): Promise<void> {
-    return this.ports.state.setConcertmaster(writer, sessionId, concertmaster)
-  }
-
-  /**
-   * Cleanly end a session. Survival table lives on SessionTeardown.
-   */
-
-  setArchived(
-    writer: SessionWriter,
-    { sessionId, archived }: { sessionId: SessionId; archived: boolean },
-  ): Promise<void> {
-    return this.ports.state.setArchived(writer, sessionId, archived)
-  }
-
-  /** Archive parks a running process (POD-108). See SessionTeardown survival table. */
-
-  tryAutoArchiveStoppedObserved(
-    observed: {
-      sessionId: SessionId
-      issueId: IssueId | null
-      stoppedAt: string
-      readerUserId: UserId
-      archived: false
-    },
-    nowMs: number,
-  ): ReturnType<SessionTeardown['tryAutoArchiveStoppedObserved']> {
-    return this.ports.sessionTeardown.tryAutoArchiveStoppedObserved(observed, nowMs)
   }
 
   /** `writer` is whoever asked: the `sessions.continue` command's own, or the
@@ -478,32 +263,6 @@ export class SessionMetaOps {
    *  why it stays a method rather than becoming a call to `registry.broadcast`
    *  at 8 sites — the registry deliberately has no opinion about message class. */
 
-  /**
-   * The write funnel's session-metadata face: apply the field write, persist the
-   * row (repository write), then enter the coalesced broadcast — whose trailing
-   * run is the funnel's oplog-append → fan-out tail. Every plain metadata
-   * mutation (rename/archive/read/issue attachment/work state) goes through
-   * here instead of hand-rolling persist+broadcast.
-   */
-  async mutateSessionMeta(
-    writer: SessionWriter,
-    sessionId: SessionId,
-    write: Parameters<SessionRepository['write']>[2],
-  ): Promise<void> {
-    const session = this.ports.sessions.get(sessionId)
-    if (!session) return
-    // THE CALLBACK GETS A DRAFT [POD-3330], not the live session. Every field a
-    // caller assigns here lands on a copy that only this write can see, and the
-    // copy is installed on the live object after the commit returns — so a
-    // second writer committing inside this span can no longer capture these
-    // fields off the shared object and make somebody else's half-finished
-    // change durable.
-    await this.ports.funnel.run({
-      write: () => this.ports.repository.write(writer, session, write),
-    })
-    this.ports.broadcastSessions()
-  }
-
   private readonly mutations!: MutationLedgerPort
 
   /**
@@ -521,14 +280,6 @@ export class SessionMetaOps {
    * for the session-state envelope it builds and offers no public wrapper.
    */
 
-  /**
-   * The write funnel's session-metadata face: apply the field write, persist the
-   * row (repository write), then enter the coalesced broadcast — whose trailing
-   * run is the funnel's oplog-append → fan-out tail. Every plain metadata
-   * mutation (rename/archive/read/issue attachment/work state) goes through
-   * here instead of hand-rolling persist+broadcast.
-   */
-
   async prepareInboxSend(
     writer: SessionWriter,
     sessionId: SessionId,
@@ -538,7 +289,7 @@ export class SessionMetaOps {
   ): Promise<void> {
     const session = this.ports.sessions.get(sessionId)
     if (!session) return
-    await this.ports.state.clearAllSnoozes(writer, sessionId)
+    await this.ports.userState.clearAllSnoozes(writer, sessionId)
     // A PERSON sending into the session moves the conversation past the offer.
     // Mail delivery, a cron/automation wake or an auto-continue is not a person
     // — it must leave a standing offer for the human who has not seen it yet
@@ -552,84 +303,4 @@ export class SessionMetaOps {
       payload: { sessionId, attribution },
     })
   }
-
-  async prepareIssueSessionDelete(
-    issueId: IssueId,
-    worktreePath: string | null,
-    /** Only this member's sessions (POD-6287, MU-24); absent, every member's. */
-    ownedBy?: UserId,
-  ): Promise<SessionDeletePlan> {
-    // Every member, parked ones included: each is tombstoned, failed and killed.
-    // A deletion by a person ends only that person's sessions on the task.
-    const members: { sessionId: SessionId }[] = this.ports.records
-      ? await this.ports.records.issueMembers(worktreePath, issueId, 'prepareIssueSessionDelete')
-      : sessionsForIssue(
-          worktreePath,
-          [...this.ports.sessions.values()].map((s) => s.toMeta()),
-          issueId,
-        )
-    const sessionIds = (
-      ownedBy === undefined ? members : await ownedSessions(this.ports.store, members, ownedBy)
-    ).map((s) => s.sessionId)
-    const deletedAt = new Date(this.ports.now()).toISOString()
-    const removals: (() => void)[] = []
-    for (const sessionId of sessionIds)
-      removals.push(await this.ports.prepareSessionRuntimeRemoval(sessionId))
-    return {
-      sessionIds,
-      write: async (scope) => {
-        // The messages still waiting for these sessions end with them, and
-        // their senders are told, in this same write (POD-4816).
-        await this.ports.failMessagesToRemovedSessions(scope, sessionIds, { endedIssueId: issueId })
-        await this.ports.store.sessions.softDeleteForIssue(scope, sessionIds, issueId, deletedAt)
-        for (const sessionId of sessionIds) {
-          await this.ports.store.sync.deleteQueuedMessagesForSession(sessionId)
-          // The session's turn hop goes with its queue (POD-7911, design POD-7834 D6).
-          await this.ports.store.messages.clearTurnHop(sessionId)
-        }
-      },
-      apply: (changes, ledgerCursor) => {
-        for (const remove of removals) remove()
-        this.ports.repository.publishSessionProjection(changes, ledgerCursor)
-      },
-    }
-  }
-
-  /** Prepare restoration of the sessions tombstoned by one issue deletion. The
-   *  durable rows and ledger upserts commit with the issue restore; runtime
-   *  installation follows only after that transaction succeeds. */
-  async prepareIssueSessionRestore(issueId: IssueId): Promise<SessionRestorePlan> {
-    const rows = await this.ports.store.sessions.loadDeletedSessionsForIssue(issueId)
-    const restored: { row: SessionRow; session: Session }[] = []
-    for (const row of rows) {
-      const session = await this.ports.repository.sessionFromStoredRow(row, 'restore')
-      if (session) restored.push({ row, session })
-    }
-    // Read before apply because that post-commit closure must remain synchronous.
-    // The commit cannot change this answer: restoreDeletedForIssue updates only
-    // the sessions table, and loadFromStore does not touch offers.
-    const offers = await this.ports.store.sessions.offersOf(
-      restored.map(({ session }) => session.sessionId),
-    )
-    const installDrafts = await this.ports.state.prepareStoredDrafts(
-      restored.map(({ session }) => session.sessionId),
-    )
-    const installs: Awaited<ReturnType<SessionRepository['prepareStoredSessionInstall']>>[] = []
-    for (const { session } of restored)
-      installs.push(await this.ports.repository.prepareStoredSessionInstall(session, offers))
-    return {
-      sessionIds: restored.map(({ session }) => session.sessionId),
-      write: async (scope) => {
-        await this.ports.store.sessions.restoreDeletedForIssue(scope, issueId)
-        for (const install of installs) await install.write(scope)
-      },
-      apply: (changes, ledgerCursor) => {
-        installDrafts()
-        for (const install of installs) install.apply()
-        this.ports.repository.publishSessionProjection(changes, ledgerCursor)
-      },
-    }
-  }
-
-  /** Runtime half of a durable session removal. */
 }

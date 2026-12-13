@@ -1,0 +1,1 @@
+ALTER TABLE `session_drafts` ADD `listed_at` text;

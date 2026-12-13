@@ -8,10 +8,15 @@ import { omitGone } from '@podium/client-graph/lookup'
 import { missions } from '@podium/client-graph/mission'
 import { missionView, readMissionActionInputs } from '@podium/client-graph/mission-view'
 import type { SliceIssue } from '@podium/client-graph/shared/slice-types'
-import { sidebarView } from '@podium/client-graph/worklist/sidebar'
 import { worklistView } from '@podium/client-graph/worklist/view-model'
 import { allowImperativeRead } from '@podium/mobx-helpers'
-import { asIssueId, asSessionId, type IssueId, type SessionId } from '@podium/model/browser'
+import {
+  asIssueId,
+  asSessionId,
+  type IssueId,
+  issueReturnedFromDefer,
+  type SessionId,
+} from '@podium/model/browser'
 import { runInAction } from 'mobx'
 import { useMemo, useRef } from 'react'
 import { useOperatorFocus } from '@/app/operator-focus'
@@ -198,14 +203,16 @@ export function createPoolWorkActions(
     if (target && target !== runtime.ui.paneA && !target.startsWith('file:'))
       beginSwitch({ sessionId: asSessionId(target), issueId })
   }
-  const selectIssue = (id: string, paneSession?: SessionId): void => {
-    const clicked = sidebarView(pool).row(id)
-    if (clicked === undefined || clicked === LOADING) return
+  const selectIssue = (id: string, paneSession?: SessionId): boolean => {
+    // Navigation needs identity, membership and a saved layout. Presentation
+    // rollups can still be loading while those addressed records are ready.
+    const clicked = omitGone(pool.row('issue', id)) as SliceIssue | typeof LOADING | undefined
+    if (clicked === undefined || clicked === LOADING || pool.issueObject(id).excluded) return false
     const mission = missions(pool)
     const rootId = mission.rootFor(id)
-    if (rootId === undefined || rootId === LOADING) return
+    if (rootId === undefined || rootId === LOADING) return false
     const issueIds = mission.members(rootId)
-    if (issueIds === LOADING) return
+    if (issueIds === LOADING) return false
     const members = new Map<string, SessionView>()
     // R2 already applies resume collapse. Headless provenance remains raw;
     // it never participates in collapse or supplies a workspace pane.
@@ -222,7 +229,7 @@ export function createPoolWorkActions(
       // excludes dock shells. Cwd-only seats can draw a row but do not become
       // workspace pane candidates for an issue.
       for (const session of sessions.get(member) ?? []) {
-        if (!session.archived && session.headless !== true && session.agentKind !== 'shell')
+        if (!session.archived && session.agentKind !== 'shell')
           members.set(session.sessionId, session)
       }
     }
@@ -255,19 +262,21 @@ export function createPoolWorkActions(
       const wasFolded = worklist.wasFoldedBeforeSelection(rootId)
       const changed = runtime.ui.navigateWorkspace({
         selectedIssueId: asIssueId(rootId),
-        ...(clicked.issue.worktreePath ? { selectedWorktree: clicked.issue.worktreePath } : {}),
+        ...(clicked.worktreePath ? { selectedWorktree: clicked.worktreePath } : {}),
         tabId: target,
         firstPane: true,
       })
       worklist.setFolded(wasFolded)
-      const commandKey = JSON.stringify([id, paneSession, clicked.issue.updatedAt])
+      const commandKey = JSON.stringify([id, paneSession, clicked.updatedAt])
       if (!changed && lastIssueNavigation === commandKey) return
       lastIssueNavigation = commandKey
       void commands.issues.markRead(id)
-      if (clicked.returnedFromDefer) void commands.issues.defer(id, null)
+      if (issueReturnedFromDefer(clicked, pool.clock.peekNow()))
+        void commands.issues.defer(id, null)
       if (paneSession) void commands.sessions.markRead(paneSession)
     })
     focus(id)
+    return true
   }
   return {
     selectIssue: (id: string, paneSession?: SessionId) =>

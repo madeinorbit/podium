@@ -1,6 +1,9 @@
+import type { BlobStore } from '@podium/blob-store'
 import type { CommandPrincipal } from '../../command-principal'
 import { attachTestClient } from '../../test-support/client-transport'
 import { relayFeed } from '../../test-support/relay-feed'
+import { requestPartsOf, selfHostedRolloutOf } from '../../test-support/request-parts'
+import { followerCaughtUp } from '../../test-support/session-name'
 import { clientSessionViews } from '../../test-support/session-views'
 /**
  * SessionService ORACLE support (POD-392, the decomposition oracle for
@@ -52,15 +55,20 @@ import { CAP_SESSION_ACCESS, CLIENT_WIRE_VERSION, type ServerMessage } from '@po
 import { CAP_MACHINE_COMMANDS_V1, type ControlMessage } from '@podium/protocol/daemon'
 
 import { IN_PROCESS_DAEMON_LINK } from '../../gateway/daemon-link-kind'
-import { SessionRegistry } from '../../relay'
-import { RepoRegistry } from '../../repo-registry'
+import { SessionRegistry } from '../../live/relay'
 import { appRouter } from '../../router'
 import type { SessionStore } from '../../store'
 import { OPERATOR } from '../../test-support/capabilities'
-import { confirmingRetirement } from '../../test-support/host-daemon'
+import { reportInventoryToServer } from '../../test-support/daemon-inventory'
+import { holdInProcessLink } from '../../test-support/host-daemon'
 import { TEST_MACHINE_ID } from '../../test-support/machine-id'
 import { openTestStore } from '../../test-support/open-test-store'
-import { runningSessionRuns } from '../../test-support/session-run'
+import {
+  followIssueStart,
+  followingStarts,
+  followStart,
+  runningSessionRuns,
+} from '../../test-support/session-run'
 import type { PortableStateFence } from '../server-transfer/portable-fence'
 
 // ---------------------------------------------------------------------------
@@ -143,8 +151,13 @@ export interface Oracle {
   daemon: ControlMessage[]
   /** The authenticated principal captured by the tRPC caller. */
   principal: CommandPrincipal
-  /** tRPC caller with the OPERATOR capability — the human seam. */
+  /**
+   * tRPC caller with the OPERATOR capability — the human seam. Its `sessions.create` and
+   * `sessions.resume` follow their start to its end (`followingStarts`, POD-8365).
+   */
   call: ReturnType<typeof appRouter.createCaller>
+  /** The same caller as a client app sends: a start answers at once with its pending record. */
+  callAtOnce: ReturnType<typeof appRouter.createCaller>
   /** Session facts joined with the actual feed homes, as the client sees them. */
   meta(sessionId: SessionId): Promise<Awaited<ReturnType<typeof clientSessionViews>>[number]>
   /**
@@ -158,6 +171,9 @@ export interface Oracle {
 }
 
 export type RelayReply = Extract<ControlMessage, { type: 'agentRelayResult' }>
+
+/** An issue's starts, which answer at once with their record (POD-8365). */
+const ISSUE_STARTS = new Set(['start', 'addSession', 'addShell', 'create'])
 
 export interface RelayRequest {
   requestId: string
@@ -182,6 +198,8 @@ export interface OfflineMachine {
     probeError?: AgentProbeError
     login: { state: 'in' | 'out' }
   }[]
+  /** Paired, and its daemon has never reported an inventory (POD-8005). */
+  neverReported?: true
 }
 
 /**
@@ -196,6 +214,8 @@ export async function makeOracle(
     machineId?: MachineId
     offlineMachines?: OfflineMachine[]
     portableStateFence?: PortableStateFence
+    /** A workspace file store supplied by focused file-flow tests. */
+    files?: BlobStore
     /**
      * The registry's clock, when a test needs to age something rather than wait
      * for it (POD-2836). The composer-readiness window is measured from the
@@ -224,8 +244,12 @@ export async function makeOracle(
      * (`test-support/session-run.ts`).
      */
     runSessionRuns?: false
-    /** {@link SessionRegistryOptions.sessionInterruptGraceMs}. */
-    sessionInterruptGraceMs?: number
+    /**
+     * False: the registry is built without the installation's services (POD-8148), as on a
+     * server without its own machine: no server move, no update reconciler, no `update` or
+     * `server-move` operation kind.
+     */
+    installation?: false
   } = {},
 ): Promise<Oracle> {
   const machineId = opts.machineId ?? TEST_MACHINE_ID
@@ -243,6 +267,7 @@ export async function makeOracle(
       // rather than offline since 34aa06cf2.
       assignment: { server: false, agentExecution: true },
     })
+    if (machine.neverReported) continue
     await store.machines.setMachineInventory(
       machine.id,
       JSON.stringify({
@@ -266,12 +291,11 @@ export async function makeOracle(
   })
   const reg = await SessionRegistry.create(store, undefined, {
     instanceId: 'default',
+    ...(opts.files ? { files: opts.files } : {}),
     ...(opts.portableStateFence ? { portableStateFence: opts.portableStateFence } : {}),
     ...(opts.now ? { now: opts.now } : {}),
     ...(opts.mailAwait ? { mailAwait: opts.mailAwait } : {}),
-    ...(opts.sessionInterruptGraceMs !== undefined
-      ? { sessionInterruptGraceMs: opts.sessionInterruptGraceMs }
-      : {}),
+    ...(opts.installation === false ? { installation: null } : {}),
   })
   registries.push(reg)
   const daemon: ControlMessage[] = []
@@ -286,46 +310,25 @@ export async function makeOracle(
   const record = (msg: ControlMessage): void => {
     daemon.push(msg)
     for (const waiter of relayWaiters) waiter(msg)
-    // Answer the one RPC a session write makes of its daemon: `stop` inspects the
-    // worktree for unsaved work. A clean tree is the ordinary case; leaving it
-    // unanswered would turn every stop test into a 20s RPC timeout rather than a
-    // characterization. Tests that want the dirty-tree refusal drive it explicitly.
-    if (msg.type === 'repoOpRequest') {
-      reg.gateway.routeDaemonFrame(machineId, {
-        type: 'repoOpResult',
-        requestId: msg.requestId,
-        ok: true,
-        output: '',
-      })
-    }
   }
-  const peer = confirmingRetirement(
-    reg,
-    machineId,
-    opts.runSessionRuns === false ? record : runningSessionRuns(reg, machineId, record),
-  )
+  const peer = opts.runSessionRuns === false ? record : runningSessionRuns(reg, machineId, record)
   reg.daemonLinks.connected(machineId, IN_PROCESS_DAEMON_LINK, peer)
   await reg.gateway.attachDaemon(machineId, peer, [CAP_SESSION_ACCESS, CAP_MACHINE_COMMANDS_V1])
+  await holdInProcessLink(reg, machineId)
   // It runs machine commands (POD-7688): it states its mark, so the server hands them over.
   if (opts.machineCommandMark !== false) stateMachineCommandMark(reg, machineId, 0)
-  // A real daemon reports its current inventory immediately after attaching.
-  // Without this frame the fixture describes a connection that is permanently
-  // mid-probe, and every harness-gated command exercises reconnect timing
-  // rather than the behavior its oracle case names.
-  reg.gateway.routeDaemonFrame(machineId, {
-    type: 'inventoryReport',
-    machineId,
-    inventory: {
-      os: 'linux',
-      arch: 'x64',
-      homePath: '/home/u',
-      agents: BUILTIN_HARNESS_KINDS.map((kind) => ({
-        kind,
-        installed: true,
-        login: { state: 'in' as const },
-      })),
-      tools: [],
-    },
+  // The machine's inventory report (POD-8005): every harness installed and signed in, so a
+  // harness-gated command exercises the behavior its oracle case names.
+  await reportInventoryToServer(reg, machineId, {
+    os: 'linux',
+    arch: 'x64',
+    homePath: '/home/u',
+    agents: BUILTIN_HARNESS_KINDS.map((kind) => ({
+      kind,
+      installed: true,
+      login: { state: 'in' as const },
+    })),
+    tools: [],
   })
   const clientId = attachTestClient(reg.clientGateway, (msg) => client.push(msg))
   reg.clientGateway.routeClientFrame(clientId, {
@@ -338,17 +341,20 @@ export async function makeOracle(
   })
   // The same app's `/feed` socket: saved data reaches `client` there (POD-7769).
   relayFeed(reg).attach((msg) => client.push(msg))
-  const repos = new RepoRegistry(reg, reg.sessionStore)
-  
+  const repos = reg.services.repos
+
   // The oracle's own teardown is `reg.dispose()`; adoption is what makes that
   // stop the turn reaper too (POD-2772).
-  const principal = await reg.modules.sessions.principalFor(OPERATOR)
-  const call = appRouter.createCaller({
-    registry: reg,
+  const principal = await reg.live.sessions.principalFor(OPERATOR)
+  const callAtOnce = appRouter.createCaller({
+    ...requestPartsOf(reg),
+    // The oracle stands for the self-hosted server: one process with every role (POD-8190).
+    ...selfHostedRolloutOf(reg),
     repos,
     capability: OPERATOR,
     principal,
   })
+  const call = followingStarts(callAtOnce, reg)
   return {
     reg,
     store,
@@ -357,13 +363,17 @@ export async function makeOracle(
     daemon,
     principal,
     call,
+    callAtOnce,
     meta: async (sessionId) => {
+      // A request's write is a row statement (POD-8186): the resident copy a view reads has it
+      // once the follower read the change, as a client app has it from the feed.
+      await followerCaughtUp(reg, sessionId)
       const found = (await clientSessionViews(reg)).find((row) => row.sessionId === sessionId)
       if (!found) throw new Error(`no session meta for ${sessionId}`)
       return found
     },
-    relay: (req) =>
-      new Promise<RelayReply>((resolve) => {
+    relay: async (req) => {
+      const reply = await new Promise<RelayReply>((resolve) => {
         relayWaiters.push((msg) => {
           if (msg.type === 'agentRelayResult' && msg.requestId === req.requestId) resolve(msg)
         })
@@ -376,7 +386,21 @@ export async function makeOracle(
           input: req.input,
           ...(req.outsideScope ? { outsideScope: true } : {}),
         })
-      }),
+      })
+      // An agent's spawn answers before its start runs (POD-8365): follow it, as `call` does.
+      if (req.router === 'messages' && req.proc === 'spawnAgent' && reply.ok) {
+        await followStart(reg, reply.result as { sessionId: string; effectId?: string })
+      }
+      // An issue's start over the relay is followed as `podium issue start` follows it.
+      if (req.router === 'issues' && ISSUE_STARTS.has(req.proc) && reply.ok) {
+        try {
+          return { ...reply, result: await followIssueStart(reg, reply.result as object) }
+        } catch (error) {
+          return { ...reply, ok: false, result: undefined, error: (error as Error).message }
+        }
+      }
+      return reply
+    },
     dispose: () => reg.dispose(),
   }
 }

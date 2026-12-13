@@ -23,17 +23,18 @@
  * so a target that keeps failing shows in the job diagnostics. A run that dies in the middle is
  * run again: every effect of a hand-on is safe to repeat.
  *
- * EXCEPTION, temporary (`needsMachineLink`, removed by POD-7344): the pass is the message
- * service's, and only a serving process builds it (`ctx.modules.messages`), so the kind runs on
- * lane `machine-link`. It does NOT need this process to hold the target's machine: a row it
- * queues for a session on another machine changes that session's record, and the process that
- * holds the machine forwards it at once (POD-7852); a wake is a saved `session.run` machine
- * command (POD-7680). So any serving process of the workspace may run it.
+ * ON THE BACKGROUND WORKER, FOR EVERY WORKSPACE (POD-8471): lane `worker`, whether or not a
+ * machine of the workspace is connected. The pass is the workspace's api services' message
+ * service (`ctx.services`), which reads and writes rows and machine commands only: a turn for a
+ * session is its queued row and the `session.deliver` that hands it to the session's machine
+ * (POD-8372), a parked session's wake is a saved `session.run` (POD-8383), a spawn is a
+ * `session.launch` record (POD-8388), and the wake's placement reads the machine link rows. The
+ * process that holds the machine forwards each command; a machine that is off gets it when it
+ * connects. Nothing here holds a session object or a daemon link.
  *
- * HELD, so it does not stall the lane. Lane `machine-link` runs its ordinary kinds one at a time;
- * a pass that waits on a machine's answer (up to 12 s a row) or on a spawn would hold every other
- * flagged kind behind it. A held kind runs in the held pool beside them, and the runner renews its
- * hold while it walks; `ctx.signal` stops the walk between pages when the hold is lost.
+ * HELD, so it does not stall the worker. A long walk (pages of a target's rows) runs in the held
+ * pool, beside the worker's ordinary runs, and the runner renews its hold while it walks;
+ * `ctx.signal` stops the walk between pages when the hold is lost.
  */
 import type { JobKind, JobKinds, JobRunContext } from '../jobs/kinds'
 import { jobKinds } from '../jobs/kinds'
@@ -43,10 +44,13 @@ import { DELIVERY_TARGET_PAGE_LIMIT, type DeliveryTarget } from './targets'
 
 export { DELIVERY_RECHECK_MS }
 
-/** The message service a run uses; the server's is the process's (`ctx.modules`). */
+/** The message service a run uses: the server's is its workspace's api services' (`ctx.services`). */
 export type DeliveryServiceOf = (
   ctx: JobRunContext<DeliveryTarget>,
-) => Pick<MessageDeliveryService, 'deliverTarget'> | undefined
+) =>
+  | Pick<MessageDeliveryService, 'deliverTarget'>
+  | undefined
+  | Promise<Pick<MessageDeliveryService, 'deliverTarget'> | undefined>
 
 /** Declare the kind with `registry`; tests pass their own registry, service, hold and page. */
 export function defineMessageDeliveryJob(
@@ -57,17 +61,17 @@ export function defineMessageDeliveryJob(
     readonly maxItems?: number
   } = {},
 ): JobKind<DeliveryTarget> {
-  const serviceOf: DeliveryServiceOf = options.serviceOf ?? ((ctx) => ctx.modules?.messages)
+  const serviceOf: DeliveryServiceOf =
+    options.serviceOf ?? (async (ctx) => (await ctx.services?.())?.messages)
   return registry.define({
     ...MESSAGE_DELIVERY_JOB,
     maxItems: options.maxItems ?? DELIVERY_TARGET_PAGE_LIMIT,
     held: true,
     atLimit: 'park',
-    needsMachineLink: { removedBy: 'POD-7344' },
     ...(options.holdMs !== undefined ? { holdMs: options.holdMs } : {}),
     run: async (ctx) => {
-      const service = serviceOf(ctx)
-      if (!service) throw new Error(`${ctx.kind} runs where the message service is`)
+      const service = await serviceOf(ctx)
+      if (!service) throw new Error(`${ctx.kind} runs where a workspace's api services are`)
       return await service.deliverTarget(ctx.payload, {
         pageSize: ctx.maxItems,
         signal: ctx.signal,

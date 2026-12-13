@@ -1,6 +1,13 @@
-import { relativeTime } from '@podium/client-core/focus'
 import type { IssueViewModel } from '@podium/client-core/replica'
-import { agentColorHex, type DotTone, panelLabel, type SessionCardModel } from '@podium/client-core/values'
+import type { SessionView } from '@podium/client-core/session-values'
+import {
+  agentColorHex,
+  type DotTone,
+  panelLabel,
+  type SessionCardModel,
+  sessionActiveAgo,
+  sessionActivityMs,
+} from '@podium/client-core/values'
 import { observer } from '@podium/client-graph/react'
 import type { SessionMeta } from '@podium/model'
 import { StyleSheet, Text, View } from 'react-native'
@@ -102,19 +109,11 @@ export function SessionCard({
       accessibilityLabel={model.title}
       onPress={onPress}
       onLongPress={onLongPress}
-      style={[
-        styles.row,
-        styles.rowNeutral,
-        needsYou && styles.rowNeedsYou,
-      ]}
+      style={[styles.row, styles.rowNeutral, needsYou && styles.rowNeedsYou]}
     >
       <View style={styles.topRow}>
         {issue ? (
-          <IdSquare
-            issue={issue}
-            state={SQUARE_STATE[model.dotTone]}
-            ringColor={color.surface}
-          />
+          <IdSquare issue={issue} state={SQUARE_STATE[model.dotTone]} ringColor={color.surface} />
         ) : (
           <View style={[styles.avatar, { borderColor: alpha(identity, 0.45) }]}>
             <Text style={[mono(600), styles.avatarText, { color: identity }]}>{initial}</Text>
@@ -124,13 +123,14 @@ export function SessionCard({
           <Text style={styles.title} numberOfLines={1}>
             {model.title}
           </Text>
-          <Text
-            style={styles.subtitle}
-            numberOfLines={1}
-          >
+          <Text style={styles.subtitle} numberOfLines={1}>
             {session ? <SessionSubtitle session={session} /> : model.subtitle}
           </Text>
-          {session ? <NotSavedMark kind="session" id={session.sessionId} /> : issue ? <NotSavedMark kind="issue" id={issue.id} /> : null}
+          {session ? (
+            <NotSavedMark kind="session" id={session.sessionId} />
+          ) : issue ? (
+            <NotSavedMark kind="issue" id={issue.id} />
+          ) : null}
         </View>
         <View style={styles.status}>
           {working ? (
@@ -248,6 +248,10 @@ const styles = StyleSheet.create({
   },
 })
 
-const SessionSubtitle = observer(function SessionSubtitle({ session }: { session: SessionMeta }) {
-  return `${panelLabel(session.agentKind)} · ${session.status} · ${relativeTime(session.lastActiveAt, useAgeNow(session.lastActiveAt))}`
+const SessionSubtitle = observer(function SessionSubtitle({
+  session,
+}: {
+  session: SessionMeta & Pick<SessionView, 'activityTimeMs'>
+}) {
+  return `${panelLabel(session.agentKind)} · ${session.status} · ${sessionActiveAgo(session, useAgeNow(sessionActivityMs(session)))}`
 })

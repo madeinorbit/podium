@@ -1,26 +1,36 @@
-/** Fleet execution is one per installation (POD-6959 design 2.1). The
- * checkpoint is an install key of meta, shared by every workspace. */
+// workspace-scoped (POD-6959)
+
+/** A workspace's update checkpoint (POD-8192): what its machines did with the process's update
+ * targets: their rows, grants and rollouts. One per workspace, in `workspace_meta`; the
+ * targets themselves are the process's (`modules/updates/channel-targets.ts`). */
 import { eq, sql } from 'drizzle-orm'
 import { captureWrite } from '../sync/capture-pg'
-import { preparedGlobal, type StoreDb } from './executor/sync-drizzle'
+import { inWorkspace, prepared, WORKSPACE, type WorkspaceDb } from './executor/sync-drizzle'
 
 const CHECKPOINT_KEY = 'updates.execution.v1'
-const checkpoint = preparedGlobal((db, t) =>
-  db.select({ value: t.meta.value }).from(t.meta).where(eq(t.meta.key, CHECKPOINT_KEY)).prepare(),
+const checkpoint = prepared((db, t) =>
+  db
+    .select({ value: t.workspaceMeta.value })
+    .from(t.workspaceMeta)
+    .where(inWorkspace(t.workspaceMeta, eq(t.workspaceMeta.key, CHECKPOINT_KEY)))
+    .prepare(),
 )
-const saveCheckpoint = preparedGlobal((db, t) =>
+const saveCheckpoint = prepared((db, t) =>
   captureWrite(
     db
-      .insert(t.meta)
-      .values({ key: CHECKPOINT_KEY, value: sql.placeholder('value') })
-      .onConflictDoUpdate({ target: t.meta.key, set: { value: sql.placeholder('value') } }),
+      .insert(t.workspaceMeta)
+      .values({ workspaceId: WORKSPACE, key: CHECKPOINT_KEY, value: sql.placeholder('value') })
+      .onConflictDoUpdate({
+        target: [t.workspaceMeta.workspaceId, t.workspaceMeta.key],
+        set: { value: sql.placeholder('value') },
+      }),
   ).prepare(),
 )
 
-export async function readUpdateRecoveryValue(db: StoreDb): Promise<string | undefined> {
+export async function readUpdateRecoveryValue(db: WorkspaceDb): Promise<string | undefined> {
   return (await checkpoint(db).get())?.value
 }
 
-export async function writeUpdateRecoveryValue(db: StoreDb, value: string): Promise<void> {
+export async function writeUpdateRecoveryValue(db: WorkspaceDb, value: string): Promise<void> {
   await saveCheckpoint(db).run({ value })
 }

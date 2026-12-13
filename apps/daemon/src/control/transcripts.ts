@@ -24,34 +24,32 @@ import {
 } from '@podium/harness/store'
 import { createLogger } from '@podium/logger'
 import type { AgentKind, SessionId } from '@podium/model'
+import { fitTranscriptPage, MACHINE_QUERY_KINDS, type TranscriptPage } from '@podium/protocol'
 import {
   admitContextReadResult,
   type ContextReadResult,
-  type ControlMessage,
   contextReadFailure,
 } from '@podium/protocol/daemon'
 import { stateDir } from '@podium/runtime/config'
 import { managementAccountFor, resolveManagementAccount } from '../harness-management.js'
+import { QueryFailure, type QueryRunContext, registerQueryKind } from '../machine-queries/kinds'
 import { sessionHomeFor } from '../session-harness-context'
-import type { ControlHandlers, DaemonContext } from './context'
+import type { DaemonContext } from './context'
 
 const log = createLogger('daemon:transcripts')
 
 /** Retained native archive service, independent of runtime handles, bridges and
  * process inventory. Keep this boundary when removing legacy session control.
- * Ownership and server lake integration: docs/architecture/transcript-archive.md. */
+ * Ownership and server lake integration: docs/architecture/transcript-archive.md.
+ * It names the account a read is for (POD-6534); the machine queries answer it. */
 export type TranscriptArchiveContext = Pick<
-  DaemonContext,
-  'homeDir' | 'accountHome' | 'harnessRuntime' | 'send'
-> &
-  Partial<Pick<DaemonContext, 'access' | 'homes'>>
-
-/** What a transcript read needs to name the account (POD-6534). */
-export type TranscriptAccountContext = Pick<
   DaemonContext,
   'homeDir' | 'accountHome' | 'harnessRuntime'
 > &
   Partial<Pick<DaemonContext, 'access' | 'homes'>>
+
+/** What a transcript read needs to name the account (POD-6534). */
+export type TranscriptAccountContext = TranscriptArchiveContext
 
 /**
  * Resolve a session's TRUE harness for the transcript-source layer, which routes
@@ -156,21 +154,35 @@ async function grammarForRead(
 
 const TRANSCRIPT_CONTEXT_READ = { intent: 'summary', timeoutMs: 5_000 } as const
 
+/** The session a transcript query names, with the server's fields it needs. */
+function addressOf(request: {
+  sessionId: SessionId
+  agentKind?: AgentKind | undefined
+  cwd?: string | undefined
+  resume?: { kind: string; value: string } | undefined
+  pathHint?: string | undefined
+}): TranscriptReadAddress {
+  // The server fills these from the session's row; a query without them was not asked by it.
+  if (request.agentKind === undefined || request.cwd === undefined)
+    throw new QueryFailure('The server did not say where the transcript is.')
+  return {
+    sessionId: request.sessionId,
+    agentKind: request.agentKind,
+    cwd: request.cwd,
+    ...(request.resume ? { resume: request.resume } : {}),
+    ...(request.pathHint ? { pathHint: request.pathHint } : {}),
+  }
+}
+
 /**
- * The last context measurement in a stopped session's transcript (POD-7657),
- * answered on the context-read reply frame. Must-answer, like every read here:
- * a failure is a refusal, never a hang. Nothing is started.
+ * The last context measurement in a stopped session's transcript (POD-7657), the
+ * `transcript.context` query. A failure is a refusal in the answer, never a hang. Nothing is
+ * started.
  */
 export async function readTranscriptContext(
-  ctx: TranscriptArchiveContext,
-  msg: Extract<ControlMessage, { type: 'transcriptContextRequest' }>,
-): Promise<void> {
-  let result: ContextReadResult = contextReadFailure(
-    TRANSCRIPT_CONTEXT_READ,
-    'unavailable',
-    'no-measurement',
-    'The transcript holds no context measurement',
-  )
+  ctx: TranscriptAccountContext,
+  msg: TranscriptReadAddress,
+): Promise<ContextReadResult> {
   try {
     const resolved = await grammarForRead(ctx, msg)
     if (resolved && msg.resume?.value) {
@@ -180,7 +192,7 @@ export async function readTranscriptContext(
         paths: await transcriptChainPathsFromGrammar(resolved.grammar, resolved.input),
       })
       if (observation)
-        result = admitContextReadResult(TRANSCRIPT_CONTEXT_READ, {
+        return admitContextReadResult(TRANSCRIPT_CONTEXT_READ, {
           intent: 'summary',
           result: { status: 'observation', observation },
         })
@@ -188,12 +200,12 @@ export async function readTranscriptContext(
   } catch (err) {
     log.warn('transcript context read failed', { err, sessionId: msg.sessionId })
   }
-  ctx.send({
-    type: 'runtimeContextReadResult',
-    requestId: msg.requestId,
-    sessionId: msg.sessionId,
-    result,
-  })
+  return contextReadFailure(
+    TRANSCRIPT_CONTEXT_READ,
+    'unavailable',
+    'no-measurement',
+    'The transcript holds no context measurement',
+  )
 }
 
 /**
@@ -216,63 +228,74 @@ function inReadHome(
   }
 }
 
-// Unified cursor-anchored read (replaces the old parked-tail + scroll-back-page
-// handlers): resolve the right TranscriptSource and serve a SliceResult for ANY
-// harness, opencode included (the source layer hides the storage difference).
-// No anchor + 'before' = newest window; an anchor + 'before' pages older; 'after'
-// pages newer. Items carry cursors that interoperate with the live deltas.
+// Unified cursor-anchored read, the `transcript.read` query (POD-8163): resolve the right
+// TranscriptSource and serve a page for ANY harness, opencode included (the source layer hides
+// the storage difference). No anchor + 'before' = newest window; an anchor + 'before' pages
+// older; 'after' pages newer. Items carry cursors that interoperate with the live deltas. A page
+// over the kind's answer limit is read again with fewer items (`fitTranscriptPage`).
 export async function readTranscript(
-  ctx: TranscriptArchiveContext,
-  msg: Extract<ControlMessage, { type: 'transcriptRead' }>,
-): Promise<void> {
-  let res: SliceResult = { items: [], hasMore: false }
+  ctx: TranscriptAccountContext,
+  msg: TranscriptReadAddress & {
+    anchor?: string | undefined
+    direction: 'before' | 'after'
+    limit: number
+  },
+): Promise<TranscriptPage> {
   try {
     const source = await sourceForRead(ctx, msg)
-    res = await source.readSlice({
-      ...(msg.anchor ? { anchor: msg.anchor } : {}),
-      direction: msg.direction,
-      limit: msg.limit,
-      // POD-724: this on-switch read re-parses an unchanged file every switch
-      // (measured p50 458ms / p90 1s). Opt into the parsed-slice cache — an
-      // append changes size/mtime and misses naturally, so results stay
-      // byte-identical. The parallel boot re-seed (control/session.ts) leaves
-      // this off so it never retains memory.
-      cached: true,
-    })
+    const page = await fitTranscriptPage(async (limit) => {
+      const res: SliceResult = await source.readSlice({
+        ...(msg.anchor ? { anchor: msg.anchor } : {}),
+        direction: msg.direction,
+        limit,
+        // POD-724: this on-switch read re-parses an unchanged file every switch
+        // (measured p50 458ms / p90 1s). Opt into the parsed-slice cache — an
+        // append changes size/mtime and misses naturally, so results stay
+        // byte-identical. The parallel boot re-seed (control/session.ts) leaves
+        // this off so it never retains memory.
+        cached: true,
+      })
+      return {
+        items: res.items,
+        ...(res.head ? { head: res.head } : {}),
+        ...(res.tail ? { tail: res.tail } : {}),
+        hasMore: res.hasMore,
+      }
+    }, msg.limit)
+    return page
   } catch (err) {
-    // A read failure (missing file/DB, decode error) must still answer the
-    // server's pending request — reply with an empty page rather than hang it.
+    // A read failure (missing file/DB, decode error) answers an empty page, as it always has:
+    // the server then serves its mirrored copy.
     log.warn('transcript read failed', { err, sessionId: msg.sessionId })
+    return { items: [], hasMore: false }
   }
-  ctx.send({
-    type: 'transcriptReadResult',
-    requestId: msg.requestId,
-    sessionId: msg.sessionId,
-    items: res.items,
-    ...(res.head ? { head: res.head } : {}),
-    ...(res.tail ? { tail: res.tail } : {}),
-    hasMore: res.hasMore,
-  })
 }
 
-// Transcript-mirror ranged read (docs/spec/transcript-mirror.md §2.3): serve a byte
-// range of a native transcript so the server can keep a verbatim lake copy. Guarded
-// to discovery-provider roots via realpath prefix check — the mirror can never be
-// used as an arbitrary file reader (spec invariant 3). Must-answer posture (like
-// readTranscript): every requestId gets a reply, an error one rather than a hang.
+/** What a transcript-mirror read answers. */
+export interface TranscriptMirrorChunk {
+  data: string
+  fileSize: number
+  eof: boolean
+  device?: string
+  inode?: string
+  error?: string
+}
+
+// Transcript-mirror ranged read (docs/spec/transcript-mirror.md §2.3), the
+// `transcript.mirror-read` query: serve a byte range of a native transcript so the server
+// can keep a verbatim lake copy. Guarded to discovery-provider roots via realpath prefix
+// check — the mirror can never be used as an arbitrary file reader (spec invariant 3). Every
+// read answers, an `error` one rather than a hang.
 export async function readTranscriptMirror(
-  ctx: TranscriptArchiveContext,
-  msg: Extract<ControlMessage, { type: 'transcriptMirrorRead' }>,
-): Promise<void> {
-  const reply = (r: {
-    data: string
-    fileSize: number
-    eof: boolean
-    device?: string
-    inode?: string
-    error?: string
-  }): void => ctx.send({ type: 'transcriptMirrorResult', requestId: msg.requestId, ...r })
-  const refuse = (error: string): void => reply({ data: '', fileSize: 0, eof: false, error })
+  ctx: TranscriptAccountContext,
+  msg: { path: string; offset: number; maxBytes: number },
+): Promise<TranscriptMirrorChunk> {
+  const refuse = (error: string): TranscriptMirrorChunk => ({
+    data: '',
+    fileSize: 0,
+    eof: false,
+    error,
+  })
   try {
     // The account's home (POD-6534), the one the transcript reads use.
     const account = await resolveManagementAccount(ctx, { wait: false })
@@ -281,32 +304,27 @@ export async function readTranscriptMirror(
       // Podium's homes hold transcripts too (credential management §10).
       ...(ctx.homes?.list().map((home) => home.dir) ?? []),
     ])
-    if (!real) {
-      refuse('denied') // outside every discovery root, or vanished — never read
-      return
-    }
+    // Outside every discovery root, or vanished — never read.
+    if (!real) return refuse('denied')
     const handle = await open(real, 'r')
     try {
       const stats = await handle.stat({ bigint: true })
       const fileSize = Number(stats.size)
       const identity = { device: stats.dev.toString(), inode: stats.ino.toString() }
-      if (msg.offset >= fileSize) {
-        reply({ data: '', fileSize, eof: true, ...identity })
-        return
-      }
+      if (msg.offset >= fileSize) return { data: '', fileSize, eof: true, ...identity }
       const buf = Buffer.alloc(Math.min(msg.maxBytes, fileSize - msg.offset))
       const { bytesRead } = await handle.read(buf, 0, buf.length, msg.offset)
-      reply({
+      return {
         data: buf.subarray(0, bytesRead).toString('base64'),
         fileSize,
         eof: msg.offset + bytesRead >= fileSize,
         ...identity,
-      })
+      }
     } finally {
       await handle.close()
     }
   } catch (err) {
-    refuse(String(err))
+    return refuse(String(err))
   }
 }
 
@@ -314,10 +332,9 @@ export async function readTranscriptMirror(
  * Only ENOENT/ENOTDIR prove absence; permissions and I/O errors leave the path
  * recorded so an uncertain answer cannot become a permanent-looking gap. */
 export async function checkTranscriptPaths(
-  ctx: Pick<DaemonContext, 'send'>,
-  msg: Extract<ControlMessage, { type: 'transcriptPathsRequest' }>,
-): Promise<void> {
-  const paths = [...new Set(msg.paths)]
+  requestedPaths: string[],
+): Promise<{ missingPaths: string[] }> {
+  const paths = [...new Set(requestedPaths)]
   const missingPaths: string[] = []
   let next = 0
   await Promise.all(
@@ -334,23 +351,39 @@ export async function checkTranscriptPaths(
       }
     }),
   )
-  ctx.send({ type: 'transcriptPathsResult', requestId: msg.requestId, missingPaths })
+  return { missingPaths }
 }
 
-export const transcriptHandlers: Pick<
-  ControlHandlers,
-  'transcriptRead' | 'transcriptMirrorRead' | 'transcriptPathsRequest' | 'transcriptContextRequest'
-> = {
-  transcriptContextRequest: (ctx, msg) => {
-    void readTranscriptContext(ctx, msg)
-  },
-  transcriptRead: (ctx, msg) => {
-    void readTranscript(ctx, msg)
-  },
-  transcriptMirrorRead: (ctx, msg) => {
-    void readTranscriptMirror(ctx, msg)
-  },
-  transcriptPathsRequest: (ctx, msg) => {
-    void checkTranscriptPaths(ctx, msg)
-  },
+/** The daemon's side of a transcript query: its accounts and homes, bound by its runner. */
+function archiveOf(context: QueryRunContext): TranscriptAccountContext {
+  if (!context.archive) throw new QueryFailure('This machine cannot read transcripts.')
+  return context.archive
 }
+
+registerQueryKind(MACHINE_QUERY_KINDS.transcriptRead, (request, context) =>
+  readTranscript(archiveOf(context), { ...addressOf(request), ...pageOf(request) }),
+)
+
+registerQueryKind(MACHINE_QUERY_KINDS.transcriptMirrorRead, (request, context) =>
+  readTranscriptMirror(archiveOf(context), request),
+)
+
+registerQueryKind(MACHINE_QUERY_KINDS.transcriptContext, async (request, context) => ({
+  result: await readTranscriptContext(archiveOf(context), addressOf(request)),
+}))
+
+function pageOf(request: {
+  anchor?: string | undefined
+  direction: 'before' | 'after'
+  limit: number
+}) {
+  return {
+    ...(request.anchor ? { anchor: request.anchor } : {}),
+    direction: request.direction,
+    limit: request.limit,
+  }
+}
+
+registerQueryKind(MACHINE_QUERY_KINDS.transcriptPaths, (request) =>
+  checkTranscriptPaths(request.paths),
+)

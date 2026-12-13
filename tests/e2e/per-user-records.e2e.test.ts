@@ -60,6 +60,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import WebSocket from 'ws'
 import type { AppRouter } from '../../apps/server/src/router'
 import { startServer } from '../../apps/server/src/server'
+import { seedSessionRow } from '../../apps/server/src/test-support/session-row-seed'
 import { cookieOf } from '../../apps/server/src/test-support/test-identity'
 // The kernel queue alone: the engine's index also loads the decorated client
 // models, which this node lane does not transform.
@@ -86,7 +87,11 @@ describe('POD-6673 · my per-user records on my other device (live server)', () 
     process.env.PODIUM_MODE = 'server'
     // The Sync child serves `/feed`, as a self-hosted server's does (POD-7769: the main
     // process serves no saved data); a test runner turns it off unless asked.
-    server = await startServer({ port: 0, syncChild: 'child' })
+    server = await startServer({
+      apiAndMachineInOneProcessForTests: true,
+      port: 0,
+      syncChild: 'child',
+    })
     while (server.syncChild?.status().ready !== true) await new Promise((r) => setTimeout(r, 10))
     ME = await firstAdminMemberId(server.registry.sessionStore)
     const { invitation } = await server.identity.memberships.invite({
@@ -283,7 +288,7 @@ describe('POD-6673 · my per-user records on my other device (live server)', () 
     const sessionId = asSessionId('00000000-0000-4000-8000-0000000066a3')
     const store = server.registry.sessionStore
     const at = new Date().toISOString()
-    await store.sessions.upsertSession(fixtureWriteScope(), {
+    await seedSessionRow(store, fixtureWriteScope(), {
       id: sessionId,
       ownerUserId: ME,
       agentKind: 'shell',
@@ -299,8 +304,6 @@ describe('POD-6673 · my per-user records on my other device (live server)', () 
       durableLabel: 'podium-e2e-6673',
       createdAt: at,
       lastActiveAt: at,
-      lastOutputAt: null,
-      lastInputAt: null,
       lastResumedAt: null,
       archived: false,
       workState: null,

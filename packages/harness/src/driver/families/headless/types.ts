@@ -8,10 +8,19 @@
 // session layer's process owner).
 
 import type { AccountId, HarnessAgent, SessionId } from '@podium/model'
-import type { HeadlessTurnEvent } from '@podium/protocol'
 import type { HarnessContext } from '../../../harness-context-types.js'
 import type { LaunchPosture } from '../../../launch-terms.js'
 import { HeadlessTurnFailure } from '../turn-error.js'
+
+/** Local progress from a one-shot driver; runtime events carry activity to clients. */
+export type HeadlessTurnEvent =
+  | { kind: 'partial-text'; text: string; itemHint?: string }
+  | {
+      kind: 'status'
+      status: 'starting' | 'running' | 'tool'
+      label?: string
+      harnessSessionId?: string
+    }
 
 export interface HeadlessTurnSpec {
   agent: HarnessAgent

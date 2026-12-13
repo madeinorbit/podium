@@ -31,24 +31,18 @@ import { AUTOMATION_ENTITIES } from '@podium/client-graph/automation-schema'
 import { AutomationSource } from '@podium/client-graph/automation-source'
 import { automationViews } from '@podium/client-graph/automation-views'
 import { createChatContextReader } from '@podium/client-graph/chat-context'
-import {
-  CHAT_CONTEXT_ENTITIES,
-} from '@podium/client-graph/chat-context-schema'
+import { CHAT_CONTEXT_ENTITIES } from '@podium/client-graph/chat-context-schema'
 import { ChatContextSource } from '@podium/client-graph/chat-context-source'
 import { attachCommandLaunchSource } from '@podium/client-graph/command-launch-source'
 import { boardCards } from '@podium/client-graph/issue-board-cards'
 import { readBoardCatalog } from '@podium/client-graph/issue-board-readers'
-import {
-  ISSUE_BOARD_ENTITIES,
-} from '@podium/client-graph/issue-board-schema'
+import { ISSUE_BOARD_ENTITIES } from '@podium/client-graph/issue-board-schema'
 import { createIssueBoardSource } from '@podium/client-graph/issue-board-source'
 import { issuePages } from '@podium/client-graph/issue-page'
 import { attachIssuePageSource } from '@podium/client-graph/issue-page-source'
 import { missionRootId } from '@podium/client-graph/mission-screen'
 import { missionView, readMissionActionInputs } from '@podium/client-graph/mission-view'
-import {
-  MOBILE_INBOX_ENTITIES,
-} from '@podium/client-graph/mobile-inbox-schema'
+import { MOBILE_INBOX_ENTITIES } from '@podium/client-graph/mobile-inbox-schema'
 import { MobileInboxSource } from '@podium/client-graph/mobile-inbox-source'
 import { createMobileInboxViews } from '@podium/client-graph/mobile-inbox-views'
 import { createMobileSessionReader } from '@podium/client-graph/mobile-session-context'
@@ -56,7 +50,7 @@ import {
   createMobileSettingsSource,
   MOBILE_SETTINGS_ENTITIES,
 } from '@podium/client-graph/mobile-settings'
-import { NOTICE_ENTITIES, } from '@podium/client-graph/notice-schema'
+import { NOTICE_ENTITIES } from '@podium/client-graph/notice-schema'
 import { NoticeSource } from '@podium/client-graph/notice-source'
 import {
   noticeContinuity,
@@ -69,11 +63,9 @@ import {
   createRuntimeWorklistPool,
   samePoolProjection,
 } from '@podium/client-graph/runtime-pool'
-import {
-  SESSION_PANE_ENTITIES,
-} from '@podium/client-graph/session-pane-schema'
+import { SESSION_PANE_ENTITIES } from '@podium/client-graph/session-pane-schema'
 import { SessionPaneSource } from '@podium/client-graph/session-pane-source'
-import { SHELL_ENTITIES, } from '@podium/client-graph/shell-schema'
+import { SHELL_ENTITIES } from '@podium/client-graph/shell-schema'
 import { ShellSource } from '@podium/client-graph/shell-source'
 import { shellViews } from '@podium/client-graph/shell-views'
 import { workflowMachines, workflowSubject } from '@podium/client-graph/workflow-views'
@@ -201,7 +193,6 @@ function seedNeighbourhood(ctx: ScenarioEngine, scale: FixtureScale): string {
       cwd: guardSource,
       machineId: ctx.corpus.machines[0]!.id,
       archived: false,
-      headless: false,
       status: 'live',
       // The guard seat runs the product default harness, as an identifier:
       // the flip below must toggle this seat's own kind (POD-5614).
@@ -232,7 +223,6 @@ function seedNeighbourhood(ctx: ScenarioEngine, scale: FixtureScale): string {
       issueId: ROOT,
       archived: true,
       status: 'exited',
-      headless: false,
       lastActiveAt: old,
       finishedAt: old,
       createdAt: old,
@@ -480,7 +470,6 @@ async function measureScreenCells(
           })
     })
     add('header.folded', ['FoldedFlightDeckBar'], () => headerView(pool).folded())
-    add('header.shipping', ['useShippingCounts'], () => headerView(pool).shipping())
     add('header.fleet', ['FleetOverview'], () => ({
       aggregate: headerView(pool).aggregate(undefined),
       history: headerView(pool).history(),
@@ -521,8 +510,6 @@ async function measureScreenCells(
       repos: shell.repositories(),
       approvals: pendingApprovals(pool),
       files: shell.files(),
-      lanes: shell.lanes(),
-      shipping: shell.dock.shipping,
     }))
     launchOptionViews(pool)
     add('launcher.launch', ['NewIssueDialog'], () =>
@@ -830,19 +817,15 @@ async function measureScreenCells(
       session: workflowSubject(pool, workflowRun),
       issue: workflowSubject(pool, { ...workflowRun, subjectKind: 'issue', subjectId: selected() }),
     }))
-    add(
-      'mobile-inbox',
-      ['ScreeningScreen', 'PodiumLinkHost'],
-      () => ({
-        screening: {
-          queue: mobileInbox.screening().queue,
-          booting: mobileInbox.screening().booting,
-        },
-        row: mobileInbox.issue(ROOT),
-        ref: mobileInbox.session(ref),
-        route: mobileInbox.route({ kind: 'issue', issue: '#999999', search: '', hash: '' }),
-      }),
-    )
+    add('mobile-inbox', ['ScreeningScreen', 'PodiumLinkHost'], () => ({
+      screening: {
+        queue: mobileInbox.screening().queue,
+        booting: mobileInbox.screening().booting,
+      },
+      row: mobileInbox.issue(ROOT),
+      ref: mobileInbox.session(ref),
+      route: mobileInbox.route({ kind: 'issue', issue: '#999999', search: '', hash: '' }),
+    }))
     add('mobile-session', ['SessionScreen', 'TerminalScreen', 'SessionConversation'], () => ({
       session: mobileSession.session(SESSION),
       issue: mobileSession.issue(selected()),

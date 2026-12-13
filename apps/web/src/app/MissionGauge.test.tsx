@@ -27,7 +27,7 @@ it('shows task counts above wordless proportional segments and no crew chip', ()
   expect(screen.queryByTestId('mission-live-chip')).toBeNull()
 })
 
-it('gates animation on computing sessions, including shipping without a session', () => {
+it('gates animation on computing sessions, including underway work without a session', () => {
   const data = full({ total: 1, done: 0, working: 1, waiting: 0, todo: 0 })
   const view = render(<MissionGauge full={data} working={0} />)
   expect(screen.getByTestId('mission-gauge-band').getAttribute('data-working')).toBe('false')

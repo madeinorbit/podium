@@ -19,8 +19,14 @@ const shots = [
   { name: 'local-light', query: 'theme=light' },
   { name: 'github-dark', query: 'source=github' },
   { name: 'github-light', query: 'source=github&theme=light' },
+  { name: 'github-offline', query: 'source=github&refuse=machine-offline' },
+  // A refused listing (POD-8022): the reason's sentence with "Try again".
+  ...['machine-offline', 'timeout', 'failed', 'forbidden'].map((reason) => ({
+    name: `refused-${reason}`,
+    query: `refuse=${reason}`,
+  })),
 ]
-for (const shot of shots) {
+for (const shot of shots.filter((shot) => !process.argv[3] || shot.name === process.argv[3])) {
   const page = await browser.newPage({ viewport: { width: 760, height: 720 } })
   page.on('pageerror', (error) => errors.push(`${shot.name}: ${error.message}`))
   await page.goto(`http://localhost:55661/harness/repo-picker.html?${shot.query}`)
@@ -28,7 +34,15 @@ for (const shot of shots) {
   await page
     .getByText('Podium tells each agent the folder is trusted', { exact: false })
     .filter({ visible: true })
-    .waitFor()
+    // A cold Vite server optimizes its dependencies on the first page; that can take a while.
+    .waitFor({ timeout: 180_000 })
+    .catch((error: unknown) => {
+      console.error(errors.join('\n'))
+      throw error
+    })
+  if (shot.query.includes('refuse=')) {
+    await page.getByRole('button', { name: 'Try again' }).waitFor()
+  }
   await page.screenshot({ path: `${out}/repo-picker-${shot.name}.png` })
   await page.close()
 }

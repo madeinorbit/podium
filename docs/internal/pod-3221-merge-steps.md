@@ -59,33 +59,6 @@ whether `followUpAfterCommit` must await inline (POD-3468's no-span path) or onl
 in-span path) — and pin whichever with a test that fails when the await is removed. Do not let a
 textual merge pick.
 
-## 3. CONFLICT: `modules/messaging/service.ts` — B1 and POD-3467 both converted it
-
-Verified with `git merge-tree` on 2026-09-06: merging POD-3467 onto B1 produces exactly ONE content
-conflict, and this is it.
-
-| branch | commits touching the file | diffstat |
-|---|---|---|
-| B1 `3263` | `4439fa19a` await messaging request ports, `000e7b672` await messaging event lookups, `8608e2824` (coordinator wip) | +89 −70 |
-| POD-3467 | `822bf97d6` settings hydration, `a20d6a954` thread resolution, `12e7fc343` durable notice topic lookup, `1ebaead73` drop redundant re-read guard | +143 −69 |
-
-HOW IT HAPPENED, so the lesson is recorded rather than the blame: `MessagingService` was assigned to
-POD-3467, but B1's in-flight tree already contained messaging conversions when its codex session
-wedged, and I committed that tree as `8608e2824` to protect it before restarting. Two workers
-converting one file independently is the cost of the boundary relaxation, and it is the coordinator's
-to resolve, not theirs.
-
-RESOLUTION AT MERGE — DO NOT LET A TEXTUAL MERGE PICK. POD-3467 is the assigned owner and its version
-is both larger and carries deliberate design decisions (the boot-hydrate / settings.changed producer
-PAIR required by rule 51a; the awaited durable notice topic lookup). Take POD-3467's file as the base,
-then walk B1's three commits hunk by hunk and graft any conversion POD-3467 did not make — B1's are
-mechanical awaits on request ports and event lookups, so a missing one shows up as a compiler error
-rather than silently.
-
-AFTER GRAFTING, RE-RUN THE CENSUS. A conversion dropped in this merge is exactly the shape rule 52
-warns about: the call still compiles, and the promise is used as a value. `messaging/service.ts` must
-be at zero errors on the merged tree before the flip is called green.
-
 ## 4. DESIGN DECISION: the gateway handshake — POD-3469's shape lands, B1's is dropped
 
 Raised by POD-3469, 2026-09-06, which stopped and asked rather than merging. `git merge-tree` reports
@@ -330,25 +303,6 @@ MEASURED CONFIRMATION of the framing above, from POD-3469: hello, routable frame
 routable frame again gives routed=1 before and routed=0 after, replies
 `[peerHelloOk, peerHelloRejected, peerHelloRejected]`. After the second hello nothing is served. The
 protocol connection is dead and only the socket survives, which is what makes this rule-3 compliant.
-
-## 8. CORRECTION: the third lease boundary is type-guarded, so the gap is BEHAVIOURAL not total
-
-`12f2fd8ac`'s message records `service.ts:2633` (the `isolateShippingTrain` boundary) as "NOT GUARDED",
-which overstates the exposure. POD-3488 checked what I did not, and the coordinator verified it on the
-epic branch: with the await dropped at that site, POD-3483's `lint:promise-truthiness` reports
-
-    apps/server/src/modules/shipping/service.ts:2633  negation [promise-of-boolean]   exit 1
-
-and passes clean otherwise (3507 files, 19 projects, probe green). So a dropped await there FAILS CI at
-the type level even though no test names the behaviour.
-
-WHY THIS MATTERS RATHER THAN BEING A FOOTNOTE: it changes what POD-3494 unblocks. Not "the only thing
-standing between that site and a silent regression" — a behavioural test for a site that CI already
-guards. That is a lower priority and a different justification.
-
-AND IT IS THE TWO PIECES OF TOOLING COMPOSING: the boundary POD-3488 could not reach with a test is
-exactly the one POD-3483's type-directed check sees, because the spelling there is a NEGATION — the
-form TS2801 never flags and the form that check exists for. Neither instrument covers it alone.
 
 ## 9. COORDINATOR ERROR: whole-file ownership dropped 19 conversions and made 3 tests vacuous
 

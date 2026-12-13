@@ -6,6 +6,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { systemPrincipal } from './command-principal'
 import { machineVerbsFor, ownershipSnapshotFromMachines } from './machine-access'
 import { MachinesService } from './modules/machines/service'
+import { MACHINE_ASSIGNMENT_NUDGE } from './modules/machines/writes'
 import { SELF_HOSTED_WORKSPACE_ID } from './self-hosted-workspace'
 import { memberFacts } from './store/fixtures/test-support'
 import { openTestStore } from './test-support/open-test-store'
@@ -103,7 +104,10 @@ describe('desired assignment and observed availability', () => {
         hostMachine: { id: store.hostMachine!.id },
         instanceId: 'test',
         installationId,
-        pairing: { mint: () => 'valid', redeem: () => ({ ownerUserId, installationId }) },
+        pairing: {
+          mint: async () => 'valid',
+          redeem: async () => ({ ownerUserId, installationId }),
+        },
       })
       try {
         expect(
@@ -173,6 +177,42 @@ describe('desired assignment and observed availability', () => {
     }
   })
 
+  // POD-8188: the write is rows; the daemon hears it from the process that holds its link.
+  it('an assignment change raises a machine nudge with the row; the link holder sends the row', async () => {
+    const { store, service } = await fixture(combinations[2]!)
+    try {
+      const send = vi.fn()
+      await service.attachSupervisor(id, send, {}, [])
+      send.mockClear()
+      const nudges = async () =>
+        (await store.machineNudges.ofMachines([id])).filter(
+          (row) => row.topic === MACHINE_ASSIGNMENT_NUDGE,
+        )
+      await service.changeAssignment(id, combinations[0]!, 'remove-1')
+      expect((await nudges()).map((row) => row.version)).toEqual([1])
+      // Nothing is pushed by the write itself.
+      expect(send).not.toHaveBeenCalled()
+      await service.sendServiceAssignment(id)
+      expect(send).toHaveBeenCalledWith({
+        type: 'serviceAssignment',
+        assignment: combinations[0],
+      })
+      // A refused change writes neither the row nor a nudge.
+      await expect(service.changeAssignment(id, combinations[3]!, 'server-add')).rejects.toThrow(
+        'server transfer',
+      )
+      expect((await nudges()).map((row) => row.version)).toEqual([1])
+      // No supervisor link here: nothing to send.
+      await service.detachSupervisor(id, send)
+      send.mockClear()
+      await service.sendServiceAssignment(id)
+      expect(send).not.toHaveBeenCalled()
+    } finally {
+      service.dispose()
+      await store.close()
+    }
+  })
+
   it('a new service cannot use persisted observations from the old run', async () => {
     const { store, service } = await fixture(combinations[2]!)
     await service.attach(id, () => {})
@@ -188,6 +228,40 @@ describe('desired assignment and observed availability', () => {
       await expect(fresh.defaultMachine()).rejects.toThrow()
     } finally {
       fresh.dispose()
+      await store.close()
+    }
+  })
+
+  it('a late detach of another registry changes nothing once this one attached (POD-8180)', async () => {
+    const { store, service: old } = await fixture(combinations[2]!)
+    const current = new MachinesService({
+      store,
+      hostMachine: { id: store.hostMachine!.id },
+      instanceId: 'test',
+    })
+    try {
+      const oldLink = vi.fn()
+      await old.attach(id, oldLink)
+      const oldEpoch = (await store.machines.getMachine(id))?.availability?.epoch
+      await current.attach(id, () => {})
+      const attached = (await store.machines.getMachine(id))?.availability
+      expect(attached?.daemon).toBe(true)
+      expect(attached?.epoch).not.toBe(oldEpoch)
+      // The old registry's socket closes late: its detach write finds another epoch.
+      expect(old.detach(id, oldLink)).toBe(true)
+      // Its availability writes go one after another: wait for the last.
+      await (old as unknown as { availabilityWrites: Promise<void> }).availabilityWrites
+      expect((await store.machines.getMachine(id))?.availability).toEqual(attached)
+      // The same write replayed with the old epoch changes nothing either.
+      await store.machines.setAvailability(
+        id,
+        { epoch: oldEpoch as string, server: false, daemon: false, supervisor: false },
+        { onlyInEpoch: oldEpoch as string },
+      )
+      expect((await store.machines.getMachine(id))?.availability).toEqual(attached)
+    } finally {
+      old.dispose()
+      current.dispose()
       await store.close()
     }
   })

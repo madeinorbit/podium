@@ -1,16 +1,11 @@
-import { randomBytes, randomUUID } from 'node:crypto'
-import { ISSUE_FIELD_DEFAULTS, ISSUE_FRESH_CELLS } from '@podium/commands'
+import { randomUUID } from 'node:crypto'
 import {
   type ArtifactId,
   type ArtifactUploadPacket,
   type Attribution,
-  asArtifactId,
   asIssueId,
-  asRepoId,
-  asSessionId,
   asUserId,
   canonicalIssueCloseReason,
-  firstAdminMemberId,
   type IssueId,
   IssuePanelArtifactWire,
   IssuePanelDeferredWire,
@@ -19,9 +14,7 @@ import {
   IssuePanelTodoWire,
   type IssueProjection,
   isAbsoluteMachinePath,
-  isIssueStage,
   isSortKey,
-  isSystemOwnedIssueStage,
   type MachineId,
   machinePathBasename,
   machinePathRelativeToRoot,
@@ -29,11 +22,9 @@ import {
   normalizeClosedPatch,
   type RepoId,
   type SessionId,
-  SORT_KEY_COMPACT_LEN,
   SORT_KEY_MAX_LEN,
   sameWorktreePath,
   sortKeyBetween,
-  spreadSortKeys,
   type UserId,
 } from '@podium/model'
 import { resolveSpawnDefaults } from '@podium/runtime'
@@ -41,13 +32,20 @@ import type { WriteScope } from '@podium/sync'
 import { TRPCError } from '@trpc/server'
 import type { IssueRow } from '../../../store'
 import { afterCommit, followUpAfterCommit, spanOpen } from '../../../store/executor/executor'
-import { type StoredIssue, toStorage } from '../../../store/issue-storage'
 import type { IssueTextField, IssueTextRevisionRow } from '../../../store/types'
-import { readIssue } from '../issue-reader'
+import {
+  chatUploadsAtRest,
+  claimChatUploads,
+  releaseChatUploads,
+  type UploadClaim,
+} from '../../files/upload-move'
+import { cancelIssueWorktreeFrees } from '../worktree-free-command'
 import type { IssueStore } from './core'
+import { createIssueRow } from './creation'
 import { IssueNotFound } from './not-found'
-import { defaultParentBranchFor } from './parent-branch'
 import { IssueRefusal } from './refusal'
+import { compactSortKeys, orderedSortRows, type SortScopeRow, sortScopeRows } from './sort-keys'
+import { issueTexts, recordIssueTextRevisions } from './text-revisions'
 import type { CreateIssueInput, IssueDeps, IssuePanelOp, IssuePatch, IssueWriter } from './types'
 import { UNSNOOZE_BACKDATE_MS } from './types'
 
@@ -57,14 +55,6 @@ import { UNSNOOZE_BACKDATE_MS } from './types'
  * `computeUnread`: lastActivity > readAt). Whitelist: any new IssuePatch field
  * defaults to content/activity behavior so accidental omission stays safe.
  */
-/** The task texts that keep a revision history (POD-6289). */
-const ISSUE_TEXT_FIELDS = ['description', 'brief'] as const satisfies readonly IssueTextField[]
-
-/** A row's description and brief, absent spelled `''` so a compare sees text. */
-function issueTexts(row: IssueRow): Record<IssueTextField, string> {
-  return { description: row.description ?? '', brief: row.brief ?? '' }
-}
-
 const ORGANIZATIONAL_PATCH_KEYS = new Set<keyof IssuePatch>(['sortKey'])
 
 function isOrganizationalOnlyPatch(patch: IssuePatch): boolean {
@@ -145,6 +135,7 @@ export interface ArtifactAddInput {
 
 /** An artifact-add checked and resolved, before any byte moves (POD-6420). */
 export interface ArtifactAddPlan {
+  memberStarted?: boolean
   issueId: IssueId
   seq: number
   /** The checkout the daemon reads from. */
@@ -188,38 +179,12 @@ export interface IssueLifecyclePlan {
   publish(): Promise<void>
 }
 
-/** Internal custody mutation used only by the shipping control plane. The
- * normalized repository write and its compact shipOrder row ride the same
- * outer Ledger transaction as any issue stage/attention change. */
-export interface ShippingIssueMutation {
-  expectedStage: 'review' | 'shipping' | 'done' | readonly ('review' | 'shipping' | 'done')[]
-  nextStage?: 'shipping' | 'review' | 'done'
-  nextStageForResult?: (result: unknown) => 'shipping' | 'review' | 'done' | undefined
-  needsHuman?: boolean
-  event?:
-    | { kind: string; payload: Record<string, unknown> }
-    | ((
-        result: unknown,
-      ) =>
-        | { kind: string; payload: Record<string, unknown> }
-        | undefined
-        | Promise<{ kind: string; payload: Record<string, unknown> } | undefined>)
-}
-
 /**
  * CRUD and stage-machine capability:
  * create/update and every close/reopen path, dependency + hierarchy edits,
  * labels/comments/panel/state, and the attention-state event emissions that
  * update() detects. Every mutation ends in persist()/broadcastList() (core).
  */
-/** The columns a manual-order key space is ordered and measured by. */
-interface SortScopeRow {
-  id: IssueId
-  sortKey: string | null
-  createdAt: string
-  seq: number
-}
-
 interface IssueCrudHierarchyPort {
   reparent(writer: IssueWriter, id: string, parentId: string | null): Promise<IssueProjection>
   setParentForUpdate(row: IssueRow, parentId: import('@podium/model').IssueId | null): Promise<void>
@@ -243,137 +208,6 @@ export class IssueCrudModule {
     private readonly gitWorkflow: () => IssueCrudGitWorkflowPort,
     private readonly onIssueClosed?: IssueDeps['onIssueClosed'],
   ) {}
-
-  async shippingCommit<T>(
-    writer: IssueWriter,
-    id: IssueId,
-    mutation: ShippingIssueMutation,
-    write: (scope: WriteScope) => T | Promise<T>,
-  ): Promise<{ issue: IssueProjection; result: T }> {
-    const row = await this.store.draftOrThrow(await this.store.resolveRef(id))
-    const expectedStages = Array.isArray(mutation.expectedStage)
-      ? mutation.expectedStage
-      : [mutation.expectedStage]
-    const needsHumanBefore = row.needsHuman
-    let result: T | undefined
-    const issue = await this.store.persistWith(writer, row, async (scope) => {
-      if (!(expectedStages as readonly string[]).includes(row.stage)) {
-        throw new IssueRefusal(
-          `issue ${row.id} shipping stage fence failed: expected ${expectedStages.join(' or ')}`,
-        )
-      }
-      result = await write(scope)
-      const nextStage = mutation.nextStageForResult?.(result as T) ?? mutation.nextStage
-      if (nextStage) {
-        const legal =
-          (row.stage === 'review' && nextStage === 'shipping') ||
-          (row.stage === 'shipping' &&
-            (nextStage === 'review' || nextStage === 'done' || nextStage === 'shipping'))
-        if (!legal) {
-          throw new Error(`illegal shipping issue-stage transition ${row.stage} → ${nextStage}`)
-        }
-        row.stage = nextStage
-      }
-      if (mutation.needsHuman !== undefined) {
-        row.needsHuman = mutation.needsHuman
-        // A ship hold is typed on ShipOrderProjection, never a fake session question.
-        row.humanQuestion = null
-        row.humanQuestionOptions = null
-        row.humanQuestionAskedBy = null
-        row.humanQuestionAskedAt = null
-        row.humanQuestionAttribution = null
-      }
-    })
-    const event =
-      typeof mutation.event === 'function' ? await mutation.event(result as T) : mutation.event
-    if (event) await this.store.emitEvent(event.kind, row.id, event.payload)
-    if (!needsHumanBefore && mutation.needsHuman === true) {
-      await this.store.emitEvent('issue.needs_human', row.id, { seq: row.seq, kind: 'ship-hold' })
-    } else if (needsHumanBefore && mutation.needsHuman === false) {
-      await this.store.emitEvent('issue.needs_human_cleared', row.id, {
-        seq: row.seq,
-        kind: 'ship-hold',
-      })
-    }
-    return { issue, result: result as T }
-  }
-
-  async shippingCommitMany<T>(
-    writer: IssueWriter,
-    entries: readonly { id: IssueId; mutation: ShippingIssueMutation }[],
-    write: (scope: WriteScope) => T | Promise<T>,
-  ): Promise<{ issues: IssueProjection[]; result: T }> {
-    if (entries.length === 0) throw new Error('shipping batch requires an affected issue')
-    const rows = await Promise.all(
-      entries.map(async ({ id }) => await this.store.draftOrThrow(await this.store.resolveRef(id))),
-    )
-    if (new Set(rows.map((row) => row.id)).size !== rows.length) {
-      throw new Error('shipping batch contains a duplicate issue')
-    }
-    const needsHumanBefore = new Map(rows.map((row) => [row.id, row.needsHuman] as const))
-    for (const [index, row] of rows.entries()) {
-      const mutation = entries[index]!.mutation
-      const expectedStages = Array.isArray(mutation.expectedStage)
-        ? mutation.expectedStage
-        : [mutation.expectedStage]
-      if (!(expectedStages as readonly string[]).includes(row.stage)) {
-        throw new IssueRefusal(
-          `issue ${row.id} shipping stage fence failed: expected ${expectedStages.join(' or ')}`,
-        )
-      }
-      const nextStage = mutation.nextStage
-      if (nextStage) {
-        const legal =
-          (row.stage === 'review' && nextStage === 'shipping') ||
-          (row.stage === 'shipping' &&
-            (nextStage === 'review' || nextStage === 'done' || nextStage === 'shipping'))
-        if (!legal) {
-          throw new Error(`illegal shipping issue-stage transition ${row.stage} → ${nextStage}`)
-        }
-      }
-    }
-    for (const [index, row] of rows.entries()) {
-      const mutation = entries[index]!.mutation
-      if (mutation.nextStage) row.stage = mutation.nextStage
-      if (mutation.needsHuman === undefined) continue
-      row.needsHuman = mutation.needsHuman
-      row.humanQuestion = null
-      row.humanQuestionOptions = null
-      row.humanQuestionAskedBy = null
-      row.humanQuestionAskedAt = null
-      row.humanQuestionAttribution = null
-    }
-    const committed = await this.store.persistManyWith(writer, rows, write, async (result) =>
-      (
-        await Promise.all(
-          entries.map(async ({ mutation }, index) => {
-            const row = rows[index]!
-            const event =
-              typeof mutation.event === 'function' ? await mutation.event(result) : mutation.event
-            const attention =
-              !needsHumanBefore.get(row.id) && mutation.needsHuman === true
-                ? {
-                    kind: 'issue.needs_human',
-                    subject: row.id,
-                    payload: { seq: row.seq, kind: 'ship-hold' },
-                  }
-                : needsHumanBefore.get(row.id) && mutation.needsHuman === false
-                  ? {
-                      kind: 'issue.needs_human_cleared',
-                      subject: row.id,
-                      payload: { seq: row.seq, kind: 'ship-hold' },
-                    }
-                  : undefined
-            return [
-              ...(event ? [{ ...event, subject: row.id }] : []),
-              ...(attention ? [attention] : []),
-            ]
-          }),
-        )
-      ).flat(),
-    )
-    return committed
-  }
 
   /** Agent-posted "where things stand" — writes activityNotes directly (the same
    *  field the assistant digest maintains; an explicit agent post is fresher truth
@@ -445,7 +279,12 @@ export class IssueCrudModule {
                     ('artifactId' in r && r.artifactId === op.artifactId)),
               )
             : at()
-        if (record) await repo.remove(scope, entity, row.id, record.id)
+        if (record) {
+          await repo.remove(scope, entity, row.id, record.id)
+          if (entity === 'issuePanelArtifact' && 'artifactId' in record && record.artifactId) {
+            await this.store.deps.artifacts?.remove(row.id, record.artifactId)
+          }
+        }
       } else {
         const existing =
           op.op === 'artifact-add'
@@ -473,6 +312,15 @@ export class IssueCrudModule {
                 })
               : IssuePanelArtifactWire.parse({ ...op, ...identity, addedAt: this.store.now() })
         await repo.save(scope, entity, value)
+        if (
+          existing &&
+          'artifactId' in existing &&
+          existing.artifactId &&
+          op.op === 'artifact-add' &&
+          existing.artifactId !== op.artifactId
+        ) {
+          await this.store.deps.artifacts?.remove(row.id, existing.artifactId)
+        }
       }
       return await this.store.projection(row)
     })
@@ -511,12 +359,21 @@ export class IssueCrudModule {
       })
     }
     const staged = await this.snapshotArtifact(plan)
-    const wire = await this.panelApply(writer, plan.issueId, {
-      op: 'artifact-add',
-      ...staged.entry,
-    })
-    if (plan.replaces) void store.remove(plan.issueId, plan.replaces).catch(() => {})
-    return wire
+    try {
+      return await this.panelApply(writer, plan.issueId, {
+        op: 'artifact-add',
+        ...staged.entry,
+      })
+    } catch (error) {
+      await store
+        .remove(
+          plan.issueId,
+          staged.entry.artifactId,
+          staged.entry.files.reduce((sum, file) => sum + file.size, 0),
+        )
+        .catch(() => {})
+      throw error
+    }
   }
 
   /**
@@ -615,6 +472,7 @@ export class IssueCrudModule {
       issueId: row.id,
       seq: row.seq,
       root,
+      memberStarted: opts?.actorSessionId === undefined,
       ...(machineId ? { machineId } : {}),
       sourcePath,
       ...(extraPaths?.length ? { extraPaths } : {}),
@@ -640,6 +498,7 @@ export class IssueCrudModule {
         message: 'permanent issue artifact storage is unavailable',
       })
     const snap = await store.snapshot({
+      memberStarted: plan.memberStarted,
       issueId: plan.issueId,
       root: plan.root,
       ...(plan.machineId ? { machineId: plan.machineId } : {}),
@@ -648,7 +507,13 @@ export class IssueCrudModule {
       ...(artifactId ? { artifactId } : {}),
     })
     if (plan.terminalEvidence && !snap.files.every((file) => isTerminalEvidenceImage(file.path))) {
-      await store.remove(plan.issueId, snap.artifactId).catch(() => {})
+      await store
+        .remove(
+          plan.issueId,
+          snap.artifactId,
+          snap.files.reduce((sum, file) => sum + file.size, 0),
+        )
+        .catch(() => {})
       throw new IssueRefusal(
         `terminal evidence accepts raster image files only; raw terminal text and scrollback ` +
           `are refused. ${terminalEvidenceHelp(plan.seq)}`,
@@ -702,8 +567,12 @@ export class IssueCrudModule {
   }
 
   /** Delete one snapshot's store dir; best-effort, nothing to delete is fine. */
-  async discardArtifact(issueId: IssueId, artifactId: ArtifactId): Promise<void> {
-    await this.store.deps.artifacts?.remove(issueId, artifactId).catch(() => {})
+  async discardArtifact(
+    issueId: IssueId,
+    artifactId: ArtifactId,
+    abandonedBytes?: number,
+  ): Promise<void> {
+    await this.store.deps.artifacts?.remove(issueId, artifactId, abandonedBytes).catch(() => {})
   }
 
   /** The issue's artifact entries as the panel holds them now. */
@@ -725,7 +594,11 @@ export class IssueCrudModule {
    * write: nothing synced changes and nothing shows until a `commit` publishes
    * the staged upload (an `issue.artifactPublish` record). Takes no writer.
    */
-  async stageArtifactUpload(id: string, packet: ArtifactUploadPacket): Promise<IssueProjection> {
+  async stageArtifactUpload(
+    id: string,
+    packet: ArtifactUploadPacket,
+    memberStarted = true,
+  ): Promise<IssueProjection> {
     if (packet.action === 'commit') {
       throw new IssueRefusal('an upload commit publishes through an issue.artifactPublish record')
     }
@@ -733,7 +606,7 @@ export class IssueCrudModule {
     const artifacts = this.store.deps.artifacts
     if (!artifacts?.transfer)
       throw new IssueRefusal('direct artifact uploads are unavailable on this server')
-    await artifacts.transfer(row.id, packet)
+    await artifacts.transfer(row.id, packet, memberStarted)
     return await this.store.projection(await this.store.rowOrThrow(row.id))
   }
 
@@ -770,10 +643,15 @@ export class IssueCrudModule {
         entry: snapshot.entry,
         files: snapshot.files,
       })
-      if (existing?.artifactId) void artifacts.remove(row.id, existing.artifactId).catch(() => {})
       return wire
     } catch (error) {
-      await artifacts.remove(row.id, snapshot.artifactId).catch(() => {})
+      await artifacts
+        .remove(
+          row.id,
+          snapshot.artifactId,
+          snapshot.files.reduce((sum, file) => sum + file.size, 0),
+        )
+        .catch(() => {})
       throw error
     }
   }
@@ -785,6 +663,7 @@ export class IssueCrudModule {
     writer: IssueWriter,
     id: string,
     input: { id: string; filename: string; dataBase64: string },
+    memberStarted = true,
   ): Promise<IssueProjection> {
     const row = await this.store.rowOrThrow(await this.store.resolveRef(id))
     const store = this.store.deps.artifacts
@@ -795,6 +674,7 @@ export class IssueCrudModule {
       })
     if (!/^[A-Za-z0-9._-]+$/.test(input.id)) throw new IssueRefusal('invalid draft artifact id')
     const snap = await store.upload({
+      memberStarted,
       issueId: row.id,
       filename: input.filename,
       dataBase64: input.dataBase64,
@@ -816,64 +696,45 @@ export class IssueCrudModule {
       if (existing?.artifactId) void store.remove(row.id, existing.artifactId).catch(() => {})
       return wire
     } catch (error) {
-      void store.remove(row.id, snap.artifactId).catch(() => {})
+      await store
+        .remove(
+          row.id,
+          snap.artifactId,
+          snap.files.reduce((sum, file) => sum + file.size, 0),
+        )
+        .catch(() => {})
       throw error
     }
   }
 
-  /**
-   * CLAIM A COMPOSER UPLOAD INTO THIS ISSUE (POD-2148): the message that
-   * carries it was sent, or the task it was picked for was created. Only the
-   * person who uploaded it may claim it, and only into one issue; claiming it
-   * again into the same issue is the claim already made (a replayed send).
-   *
-   * The bytes move by rename (no re-read) under the server-transfer write
-   * fence, so a fenced store refuses the claim rather than losing the file.
-   * The panel entry carries the upload id: it is what the chat finds the
-   * thumbnail by, and what delivery stages the file from.
-   */
+  /** The worker owns storage; callers begin all rows, then wait once outside a write. */
   async panelChatUploadClaim(
     writer: IssueWriter,
     issueId: IssueId,
-    input: { uploadId: string; ownerUserId: UserId },
+    input: UploadClaim,
   ): Promise<void> {
-    // The uploader is checked before either shortcut (a claim already made, or
-    // one in flight), so a reader of a shared issue cannot reuse an id it sees.
-    await this.assertChatUploadOwner(issueId, input)
-    const key = `${issueId}\0${input.uploadId}`
-    const running = this.chatUploadClaims.get(key)
-    if (running) return await running
-    const claim = this.underChatUploadLock(key, () =>
-      this.claimChatUpload(writer, issueId, input),
-    ).finally(() => {
-      this.chatUploadClaims.delete(key)
-    })
-    this.chatUploadClaims.set(key, claim)
-    return await claim
+    await this.panelChatUploadsClaim(writer, issueId, [input])
   }
 
-  /** Claim, release and the delivery read of one upload on one issue run one
-   *  at a time, so none sees another's half-moved file. */
-  private readonly chatUploadLocks = new Map<string, Promise<void>>()
-
-  private async underChatUploadLock<T>(key: string, run: () => Promise<T>): Promise<T> {
-    const previous = this.chatUploadLocks.get(key) ?? Promise.resolve()
-    const current = previous.then(run)
-    const tail = current.then(
-      () => {},
-      () => {},
-    )
-    this.chatUploadLocks.set(key, tail)
-    try {
-      return await current
-    } finally {
-      if (this.chatUploadLocks.get(key) === tail) this.chatUploadLocks.delete(key)
-    }
+  async panelChatUploadsClaim(
+    _writer: IssueWriter,
+    issueId: IssueId,
+    inputs: readonly UploadClaim[],
+  ): Promise<void> {
+    // Owner first, before a replay or joining a move in progress.
+    for (const input of inputs) await this.assertChatUploadOwner(issueId, input)
+    if (!this.store.deps.pendingUploads || !this.store.deps.artifacts)
+      throw new IssueRefusal('chat uploads are not stored on this server')
+    await claimChatUploads(this.store.deps.store, issueId, inputs)
   }
 
-  /** In-flight claims by issue + upload id: two overlapping sends of one
-   *  upload share a single move. */
-  private readonly chatUploadClaims = new Map<string, Promise<void>>()
+  /**
+   * Every upload is claimed into the issue and at rest there: a read only, for a message write
+   * whose prerequisite claimed the files before it opened (POD-8109, POD-8062).
+   */
+  async panelChatUploadsAtRest(issueId: IssueId, inputs: readonly UploadClaim[]): Promise<boolean> {
+    return await chatUploadsAtRest(this.store.deps.store, issueId, inputs)
+  }
 
   private async assertChatUploadOwner(
     issueId: IssueId,
@@ -891,120 +752,9 @@ export class IssueCrudModule {
     }
   }
 
-  /**
-   * Undo a discarded draft's claims before its purge deletes its artifacts
-   * (POD-2148): each chat upload's file moves back to pending and forgets the
-   * claim, so retrying the same create claims it again. Claims are found from
-   * the panel AND from the pending rows naming this issue, so one whose panel
-   * commit never landed is returned too. Answers whether every one came back;
-   * when not, the caller keeps the artifact dir, which may hold its only copy.
-   * Only for a draft whose launch failed with no session on it.
-   */
+  /** Return all at-rest claims together; an in-flight claim keeps its artifact directory. */
   async panelChatUploadRelease(issueId: IssueId): Promise<boolean> {
-    const pending = this.store.deps.pendingUploads
-    const store = this.store.deps.artifacts
-    if (!pending || !store?.relinquish) return true
-    const row = await this.store.rowOrThrow(issueId).catch(() => undefined)
-    const uploadIds = new Set([
-      ...(row
-        ? (await this.store.parsePanel(row)).artifacts.flatMap((a) =>
-            a.chatUploadId ? [a.chatUploadId] : [],
-          )
-        : []),
-      ...(await pending.claimedBy(issueId)).map((meta) => meta.id),
-    ])
-    let returned = true
-    for (const uploadId of uploadIds) {
-      try {
-        await this.underChatUploadLock(`${issueId}\0${uploadId}`, async () => {
-          const meta = await pending.meta(uploadId)
-          if (meta?.claimed?.issueId !== issueId) return
-          await store.relinquish?.({
-            issueId,
-            artifactId: meta.claimed.artifactId,
-            to: pending.fileKey(meta),
-          })
-          await pending.markUnclaimed(uploadId, issueId)
-        })
-      } catch {
-        returned = false
-      }
-    }
-    return returned
-  }
-
-  private async claimChatUpload(
-    writer: IssueWriter,
-    issueId: IssueId,
-    input: { uploadId: string; ownerUserId: UserId },
-  ): Promise<void> {
-    const row = await this.store.rowOrThrow(issueId)
-    const pending = this.store.deps.pendingUploads
-    const store = this.store.deps.artifacts
-    const meta = await pending?.meta(input.uploadId)
-    // Claimed already — unless a failed launch handed the file back since.
-    const entry = (await this.store.parsePanel(row)).artifacts.some(
-      (a) => a.chatUploadId === input.uploadId,
-    )
-    if (entry && (!meta || meta.claimed?.issueId === issueId)) return
-    if (!pending || !store?.adopt)
-      throw new IssueRefusal('chat uploads are not stored on this server')
-    if (!meta || meta.ownerUserId !== input.ownerUserId) {
-      throw new IssueRefusal('this attachment is no longer available; attach the file again')
-    }
-    if (meta.claimed && meta.claimed.issueId !== issueId) {
-      throw new IssueRefusal(
-        'this attachment was already sent with another task; attach the file again',
-      )
-    }
-    // Recorded before the copy, by a conditional update: a claim another
-    // process recorded first wins, and this one copies to its artifact.
-    const claimed =
-      meta.claimed ??
-      (await pending.markClaimed(input.uploadId, {
-        issueId,
-        artifactId: asArtifactId(randomBytes(6).toString('hex')),
-      }))
-    if (!claimed) {
-      throw new IssueRefusal('this attachment is no longer available; attach the file again')
-    }
-    if (claimed.issueId !== issueId) {
-      throw new IssueRefusal(
-        'this attachment was already sent with another task; attach the file again',
-      )
-    }
-    const snap = await store.adopt({
-      issueId,
-      artifactId: claimed.artifactId,
-      from: pending.fileKey(meta),
-      entry: meta.entry,
-    })
-    try {
-      await this.panelApply(writer, issueId, {
-        op: 'artifact-add',
-        path: `chat-uploads/${input.uploadId}/${snap.entry}`,
-        title: meta.filename,
-        artifactId: snap.artifactId,
-        entry: snap.entry,
-        files: snap.files,
-        chatUploadId: input.uploadId,
-        chatUploadOwner: input.ownerUserId,
-      })
-    } catch (error) {
-      // No entry names the moved file: put it back in pending and forget the
-      // claim (still under this upload's lock), so the same ref can be claimed
-      // again. If that fails too, the row still names this issue, and a draft
-      // discard finds it there and keeps the artifact rather than purge it.
-      try {
-        await store.relinquish?.({
-          issueId,
-          artifactId: snap.artifactId,
-          to: pending.fileKey(meta),
-        })
-        await pending.markUnclaimed(input.uploadId, issueId)
-      } catch {}
-      throw error
-    }
+    return await releaseChatUploads(this.store.deps.store, issueId)
   }
 
   /** Who uploaded the chat upload this issue holds under this id (POD-2148):
@@ -1022,9 +772,11 @@ export class IssueCrudModule {
 
   /** A claimed chat upload's bytes, for staging on the agent's machine at
    *  delivery (POD-2148). Undefined when the issue no longer holds them. */
-  async chatUploadBytes(issueId: IssueId, uploadId: string): Promise<Uint8Array | undefined> {
-    // Never mid-move: wait out a claim or release of this upload.
-    await this.chatUploadLocks.get(`${issueId}\0${uploadId}`)
+  async chatUploadBytes(
+    issueId: IssueId,
+    uploadId: string,
+  ): Promise<Uint8Array | 'moving' | undefined> {
+    if ((await this.store.deps.store.pendingUploads.get(uploadId))?.move) return 'moving'
     const row = await this.store.rowOrThrow(issueId).catch(() => undefined)
     const store = this.store.deps.artifacts
     if (!row || !store) return undefined
@@ -1037,11 +789,14 @@ export class IssueCrudModule {
       entry.artifactId,
       entry.entry ?? machinePathBasename(entry.path) ?? '',
     )
-    return found ? new Uint8Array(await new Response(found.body).arrayBuffer()) : undefined
+    const bytes = found ? new Uint8Array(await new Response(found.body).arrayBuffer()) : undefined
+    const current = await this.store.deps.store.pendingUploads.get(uploadId)
+    if (current?.move) return 'moving'
+    // The day-old pending row may have expired while its permanent panel artifact stays.
+    return current && current.claimed?.issueId !== issueId ? undefined : bytes
   }
 
-  /** artifact-remove that also deletes the snapshot's store dir.
-   *  The dir delete is best-effort AFTER the committed panel update. */
+  /** Artifact removal and its blob deletion request share the panel transaction. */
   async panelArtifactRemove(
     writer: IssueWriter,
     id: string,
@@ -1059,9 +814,6 @@ export class IssueCrudModule {
       path: removed.path,
       artifactId: removed.artifactId,
     })
-    if (removed?.artifactId && this.store.deps.artifacts) {
-      void this.store.deps.artifacts.remove(row.id, removed.artifactId).catch(() => {})
-    }
     return wire
   }
 
@@ -1221,7 +973,7 @@ export class IssueCrudModule {
       }
       // The sessions attached to this child, from the database (POD-6160): with
       // no worktree path, membership is exactly `issueId === child.id`.
-      const live = (await this.store.deps.readSessionFactsByIssue(null, child.id)).some(
+      const live = (await this.store.memberRows({ ...child, worktreePath: null })).some(
         (s) => s.issueId === child.id && !s.archived && s.status !== 'exited',
       )
       if (live) {
@@ -1287,23 +1039,11 @@ export class IssueCrudModule {
    */
   private async sortScopeRows(
     repoId: RepoId | null | undefined,
-    repoPath: string,
+    _repoPath: string,
     parentId: string | null,
     opts: { includePinned: true } | { unpinnedFor: UserId },
   ): Promise<SortScopeRow[]> {
-    // One narrow read of the key space (POD-6192): every stored issue has a
-    // repository id, so the top level is the repository's issues without a
-    // parent; the viewer's pins are left out in SQL.
-    const issues = this.store.deps.store.issues
-    const rows = parentId
-      ? await issues.sortScope({ parentId: asIssueId(parentId) })
-      : repoId
-        ? await issues.sortScope({
-            repoId,
-            ...('unpinnedFor' in opts ? { unpinnedFor: opts.unpinnedFor } : {}),
-          })
-        : []
-    return rows
+    return await sortScopeRows(this.store.deps.store, repoId, parentId, opts)
   }
 
   /** The rows a compaction of this scope must renumber — the whole key space,
@@ -1314,30 +1054,6 @@ export class IssueCrudModule {
     parentId: string | null,
   ): Promise<SortScopeRow[]> {
     return await this.sortScopeRows(repoId, repoPath, parentId, { includePinned: true })
-  }
-
-  /** The scope's current top key, corrupt/legacy keys ignored. */
-  private minSortKey(scope: readonly SortScopeRow[]): string | null {
-    let min: string | null = null
-    for (const r of scope) {
-      const k = r.sortKey
-      if (isSortKey(k) && (min === null || k < min)) min = k
-    }
-    return min
-  }
-
-  private orderedSortRows<T extends SortScopeRow>(scope: readonly T[]): T[] {
-    return [...scope].sort((a, b) => {
-      const ka = isSortKey(a.sortKey) ? a.sortKey : null
-      const kb = isSortKey(b.sortKey) ? b.sortKey : null
-      if (ka !== null && kb !== null && ka !== kb) return ka < kb ? -1 : 1
-      if (ka !== null && kb === null) return -1
-      if (ka === null && kb !== null) return 1
-      const dt = Date.parse(b.createdAt) - Date.parse(a.createdAt)
-      if (dt) return dt
-      if (a.seq !== b.seq) return b.seq - a.seq
-      return a.id.localeCompare(b.id)
-    })
   }
 
   /** Resolve a sibling-relative position server-side, without making callers mint keys. */
@@ -1361,18 +1077,13 @@ export class IssueCrudModule {
       }
       if (row.id === anchor.id)
         throw new IssueRefusal('an issue cannot be moved relative to itself')
-      if (isIssueStage(row.stage) && isSystemOwnedIssueStage(row.stage)) {
-        throw new IssueRefusal(
-          'shipping stage is system-owned and cannot be changed by an issue move',
-        )
-      }
       const keySpace = async () =>
         await this.sortKeySpaceRows(row.repoId, row.repoPath, row.parentId ?? null)
       let scope = await keySpace()
       if (!scope.some((sibling) => sibling.id === anchor.id)) {
         throw new IssueRefusal('move requires siblings with the same parent and repository')
       }
-      let siblings = this.orderedSortRows(scope).filter((sibling) => sibling.id !== row.id)
+      let siblings = orderedSortRows(scope).filter((sibling) => sibling.id !== row.id)
       // Old rows may lack keys, and reparenting can bring equal keys into one space.
       // Repair only when a strict midpoint cannot represent the existing order.
       const seen = new Set<string>()
@@ -1386,7 +1097,7 @@ export class IssueCrudModule {
       ) {
         await this.compactSortKeys(writer, scope)
         scope = await keySpace()
-        siblings = this.orderedSortRows(scope).filter((sibling) => sibling.id !== row.id)
+        siblings = orderedSortRows(scope).filter((sibling) => sibling.id !== row.id)
       }
       const anchorIndex = siblings.findIndex((sibling) => sibling.id === anchor.id)
       const insertionIndex = anchorIndex + (placement.after !== undefined ? 1 : 0)
@@ -1400,91 +1111,15 @@ export class IssueCrudModule {
     })
   }
 
-  /**
-   * Renumber a whole key space with fresh evenly-spread keys, in the order it
-   * already renders (POD-1102).
-   *
-   * NOT A REPAIR OF CORRUPTION — the keys being replaced are perfectly valid,
-   * just LONG. `mintSortKey` puts every new row above the scope's minimum, so a
-   * repo that keeps making work keeps pushing its own top key down toward zero:
-   * one character longer every five creates, forever. The growth is silent,
-   * because the writer doing it mints server-side inside this service where no
-   * schema is checked — and the only party a length limit could ever refuse is
-   * the DRAG, whose key merely inherited the scope's history.
-   *
-   * Ordering is read back off the rows rather than passed in, so this stays
-   * callable from anywhere the scope is known: valid keys ascending first (the
-   * manual order), then unkeyed legacy rows in creation order, newest first —
-   * the same fallback `compareManualOrder` uses on the client, so a compaction
-   * FREEZES the order the operator is looking at instead of reshuffling it.
-   *
-   * ONE COMMIT FOR THE WHOLE SCOPE, and that is not a micro-optimisation. Row by
-   * row through `persist`, this workspace's 921-row space took EIGHT SECONDS —
-   * measured — because each row paid its own transaction, its own `toWire` and
-   * its own change append. Batched, the same repair is ~2s.
-   */
   private async compactSortKeys(
     writer: IssueWriter,
     scope: readonly SortScopeRow[],
   ): Promise<void> {
-    const ordered = this.orderedSortRows(scope)
-    const keys = spreadSortKeys(ordered.length)
-    const moving = ordered.flatMap((row, i) => {
-      const next = keys[i]
-      return next === undefined || row.sortKey === next ? [] : [{ id: row.id, next }]
-    })
-    if (moving.length === 0) return
-    // The scope is read narrow; each row that actually moves is read whole once
-    // and drafted before its key is written [POD-3259].
-    const full = await this.store.rowsByIds(moving.map((m) => m.id))
-    const changed: IssueRow[] = []
-    for (const { id, next } of moving) {
-      const row = full.get(id)
-      if (!row) continue
-      const draft = this.store.draftOf(row)
-      draft.sortKey = next
-      changed.push(draft)
-    }
-    if (changed.length === 0) return
-    // `touch: false` for the same reason the reorder itself carries it: a scope
-    // repair is organizational, and stamping `updatedAt` across a repo would
-    // mark every issue in it unread (POD-325).
-    await this.store.persistManyWith(
-      writer,
-      changed,
-      () => undefined,
-      () => [],
-      { touch: false },
+    await compactSortKeys(
+      this.store.deps.store,
+      this.store.deps.arbitrate?.(writer) ?? writer,
+      scope,
     )
-  }
-
-  /** Mint a manual-order key ABOVE the sibling scope's current top (POD-168):
-   *  "new appears at top" (R2) is the sort's natural behavior, no special case.
-   *  Compacts first when the scope's top key has grown long enough that another
-   *  head-insert would push it toward the wire cap (POD-1102) — see
-   *  {@link compactSortKeys} for why an ever-growing key breaks the DRAG rather
-   *  than the create that grew it. */
-  private async mintSortKey(
-    writer: IssueWriter,
-    repoId: RepoId,
-    repoPath: string,
-    parentId: string | null,
-    /** Whose list the new task tops: its assignee's (POD-6291). Pins are per
-     *  member, so "the unpinned rows" is always somebody's. */
-    assignee: UserId,
-  ): Promise<string> {
-    // Measured over the unpinned rows, renumbered over the whole key space —
-    // see `sortScopeRows` for why those two sets differ.
-    let min = this.minSortKey(
-      await this.sortScopeRows(repoId, repoPath, parentId, { unpinnedFor: assignee }),
-    )
-    if (min !== null && min.length >= SORT_KEY_COMPACT_LEN) {
-      await this.compactSortKeys(writer, await this.sortKeySpaceRows(repoId, repoPath, parentId))
-      min = this.minSortKey(
-        await this.sortScopeRows(repoId, repoPath, parentId, { unpinnedFor: assignee }),
-      )
-    }
-    return sortKeyBetween(null, min)
   }
 
   /** `--profile <name|id>` → the profile id (POD-6107), or a refusal naming
@@ -1527,188 +1162,33 @@ export class IssueCrudModule {
     )
   }
 
-  /**
-   * The parent an issue in `repoPath` is cut from when the caller named none
-   * [POD-2065]: the repository's base branch, else the instance default — both as
-   * configured, unprobed, so a missing one is the start refusal's to explain —
-   * else, with neither set, the repository's detected base. Detection probes the
-   * machine that holds the source repo, which is where a start resolves the start
-   * point before shipping it to a pinned target.
-   */
-  private async defaultParentBranch(
-    repoId: RepoId,
-    repoPath: string,
-    machineId: MachineId | null | undefined,
-  ): Promise<string> {
-    const repoDefault = await this.store.deps.store.repos.defaultParentBranchForRepoId(repoId)
-    if (repoDefault) return repoDefault
-    const configured = (await this.store.deps.getSettings()).gitWorkflow.defaultParentBranch.trim()
-    if (configured) return configured
-    const readRepo = this.store.deps.readRepo
-    if (!readRepo) return 'main'
-    // Ask a machine that reported THIS repository at this path: the same path on
-    // another machine can be a different repository with a different base. With no
-    // such machine there is nobody to ask — routing by path alone could probe that
-    // other repository — so the issue takes `main`, and start explains if it lacks it.
-    const at = await this.store.deps.store.repos.reportingMachineFor(repoId, repoPath, machineId)
-    if (!at) return 'main'
-    return await defaultParentBranchFor((op, cwd, args) => readRepo(op, cwd, args, at), repoPath)
-  }
-
   async create(writer: IssueWriter, input: CreateIssueInput): Promise<IssueProjection> {
-    if ((input as { stage?: string }).stage === 'shipping') {
-      throw new IssueRefusal('shipping stage is system-owned and requires a ship order')
-    }
-    // Same gate as `update` below, at the other door an issue can be homed
-    // through (`podium issue create --machine`, the new-issue dialog):
-    // POD-2700 §2.5 lists issue homing as an enforcement site, and refusing only
-    // one of the two entry points is how a guard becomes decorative.
-    if (input.machineId != null) await this.store.d.requireIssueHomeMachine?.(input.machineId)
-    // Server-minted ids are unique by construction; a client-minted optimistic
-    // insert is not. Refuse it before allocating a sequence or touching storage:
-    // IssuesRepository upserts by id for ordinary updates, so allowing create to
-    // reach that seam would turn an additive command into an overwrite.
-    if (input.id && (await readIssue(this.store.deps.store.issues, input.id)) !== null) {
-      throw new IssueRefusal(`refusing to reuse an existing issue id: ${input.id}`)
-    }
-    // Allocate the #N off the stable repo_id so all checkouts of one origin share a
-    // single sequence (#140) — resolve the path to its repo_id first, then allocate.
-    const repoId = await this.store.deps.store.repos.resolveIssueRepoId(
-      input.repoPath,
-      input.machineId,
+    const { row, wire: created } = await createIssueRow(
+      {
+        store: this.store.deps.store,
+        now: () => this.store.now(),
+        getSettings: this.store.deps.getSettings,
+        readRepo: this.store.deps.readRepo,
+        requireIssueHomeMachine: this.store.deps.requireIssueHomeMachine,
+      },
+      this.store.deps.arbitrate?.(writer) ?? writer,
+      input,
+      {
+        ...(input.parentId
+          ? { parentId: asIssueId(await this.store.resolveRef(input.parentId, input.repoPath)) }
+          : {}),
+        ...(input.agentProfile
+          ? { agentProfileId: await this.agentProfileIdFor(input.agentProfile) }
+          : {}),
+      },
     )
-    const seq = await this.store.deps.store.issues.nextIssueSeq(repoId)
-    const ts = this.store.now()
-    const agentProfileId = input.agentProfile
-      ? await this.agentProfileIdFor(input.agentProfile)
-      : undefined
-    // What a new issue holds where the input is silent is DECLARED once
-    // (POD-6400, `@podium/commands` `records/issue-fresh.ts`): the creating
-    // device paints the same values before this answers.
-    const FIELD = ISSUE_FIELD_DEFAULTS
-    const CELL = ISSUE_FRESH_CELLS
-    // Built as the IN-MEMORY issue (R1) and encoded ONCE, through the pair that
-    // owns the R1 <-> R3 splits (ADR 4 §4.1). Everything absent here is absent by
-    // R1's own optionality — the storage nulls are `toStorage`'s to write, and
-    // spelling them out again is the restatement this issue deletes.
-    const issue: StoredIssue = {
-      id: asIssueId(input.id ?? `iss_${randomUUID()}`),
-      repoId: asRepoId(repoId),
-      seq,
-      title: input.title,
-      description: { value: input.description ?? FIELD.description },
-      ...(input.brief != null ? { brief: input.brief } : {}),
-      stage: (input.stage ?? CELL.stage) as StoredIssue['stage'],
-      worktreePath: null,
-      branch: null,
-      parentBranch:
-        input.parentBranch ||
-        (await this.defaultParentBranch(repoId, input.repoPath, input.machineId)),
-      // The issue stores picks only (POD-6133): an unnamed harness, model or effort
-      // stays `auto`, so the profile and then the Settings current at each
-      // session start decide it, and a stored harness is always a real pick.
-      defaultAgent: input.defaultAgent || CELL.defaultAgent,
-      defaultModel: input.defaultModel || CELL.defaultModel,
-      defaultEffort: input.defaultEffort || CELL.defaultEffort,
-      ...(agentProfileId ? { agentProfileId } : {}),
-      ...(input.machineId != null ? { machineId: input.machineId } : {}),
-      ...(input.linear?.id != null ? { linearId: input.linear.id } : {}),
-      ...(input.linear?.identifier != null ? { linearIdentifier: input.linear.identifier } : {}),
-      ...(input.linear?.url != null ? { linearUrl: input.linear.url } : {}),
-      blockedByNotes: [...CELL.blockedByNotes],
-      priority: input.priority ?? FIELD.priority,
-      // NOT AN ID CAST — this site carried an edge-cast marker that POD-362 read and
-      // removed: `type`/`stage` are ENUM-ish text, not entity ids, so no brand applies.
-      // They stay unvalidated here because the DDL CHECK is the constraint and
-      // validating at this seam would turn a create the tracker accepts today into
-      // a throw — a decoder/encoder change, and not this issue's.
-      type: (input.type || FIELD.type) as StoredIssue['type'],
-      // No `assignee`: a new task's assignee is its owner, the creating human
-      // (POD-6287). The column is only a legacy display label now.
-      // Keyed into the scope it will LAND in: the parent's children when this
-      // is a subtask create (parentId is applied after persist via reparent,
-      // so the scope is resolved from the input here).
-      sortKey: await this.mintSortKey(
-        writer,
-        repoId,
-        input.repoPath,
-        input.parentId ? await this.store.resolveRef(input.parentId, input.repoPath) : null,
-        input.ownerUserId ?? (await firstAdminMemberId(this.store.deps.store)),
-      ),
-      needsHuman: CELL.needsHuman,
-      createdAt: ts,
-      updatedAt: ts,
-      archived: FIELD.archived,
-      // D-2's renames: the input keeps the wire's names, R1 uses the qualified
-      // ones, and the pair maps them back onto the columns.
-      intentOrigin: input.origin ?? CELL.intentOrigin,
-      audience: input.audience ?? CELL.audience,
-      isDraftVessel: input.draft ?? CELL.isDraftVessel,
-      // Bare session id (same format as humanQuestionAskedBy / coordinatorSessionId).
-      // Absent for operator creates; registry stamps agent creates from actorSessionId.
-      ...(input.startedBySession != null
-        ? { startedBySession: asSessionId(input.startedBySession) }
-        : {}),
-    }
-    // The one R3-only column is not R1's to hold (see IssueStorageOnly): the repo
-    // spelling is the registry's. A fresh issue is unread, untucked and unpinned
-    // FOR EVERY USER, which after POD-1076 is expressed by writing no per-user row
-    // rather than by three nulls on the shared row.
-    // A CREATE IS A DRAFT WITH NO PREDECESSOR [POD-3259]: pinning it to `null`
-    // makes `upsertIssue` refuse rather than overwrite if a row with this id
-    // somehow already exists by the time the write reaches the database.
-    const row: IssueRow = this.store.registerNewDraft(
-      toStorage(issue, { repoPath: input.repoPath }),
-    )
-    // THE OWNER, WHEN THE CALLER DID NOT NAME ONE. It spelled the raw literal
-    // `'user:sole'` until A2 — a string this build compiled in, which after the
-    // migration names no member, so a row created without an owner would be
-    // owned by nobody and visible to nobody. Resolved now, like every other
-    // ambient site; a caller that knows whose issue it is still says so.
-    row.ownerUserId = input.ownerUserId ?? (await firstAdminMemberId(this.store.deps.store))
-    row.visibility = input.visibility ?? CELL.visibility
-    row.createdByActor = input.createdByActor ?? row.ownerUserId
-    row.createdByOnBehalfOf = input.createdByOnBehalfOf ?? row.ownerUserId
-    // parentId handled after persist via reparent (edge-maintaining): the row
-    // must exist first so wouldCycle/rowOrThrow find it.
-    // The first text of each field is its first revision, the creator's (POD-6289).
-    let wire = await this.store.persist(writer, row, {
-      afterWrite: async (committed) =>
-        await this.recordTextRevisions(
-          committed,
-          { description: '', brief: '' },
-          {
-            actor: committed.createdByActor ?? null,
-            onBehalfOf: committed.createdByOnBehalfOf ?? null,
-            source: 'create',
-            restoredFrom: null,
-          },
-        ),
-    })
-    // New list MEMBERSHIP: single-issue deltas only patch known ids on legacy
-    // clients, so a create still fans out the full list once (#22).
-
-    await this.store.emitEvent('issue.created', row.id, { seq: row.seq, title: row.title })
-    // Creating a task starts it for the creating human (POD-6290): their own
-    // start, or their agent's when an agent created it for them.
-    if (row.createdByOnBehalfOf) {
-      await this.store.recordParticipation(
-        writer,
-        row.id,
-        row.createdByOnBehalfOf,
-        row.createdByActor && row.createdByActor !== row.createdByOnBehalfOf ? 'agent' : 'start',
-      )
-    }
-    // Created FOR someone else: that person gets an "assigned to you" row.
-    if (row.ownerUserId && row.createdByOnBehalfOf && row.ownerUserId !== row.createdByOnBehalfOf) {
-      await this.store.recordAssignment(writer, row.id, row.ownerUserId, row.createdByOnBehalfOf)
-    }
+    let wire = created
     // Best-effort, isolated: an observer must never fail a create.
     try {
       this.store.deps.onIssueCreated?.({
         issueId: row.id,
         title: row.title,
-        ownerUserId: row.ownerUserId,
+        ownerUserId: created.owner,
       })
     } catch {}
     if (input.parentId) wire = await this.hierarchy().reparent(writer, row.id, input.parentId)
@@ -1790,18 +1270,6 @@ export class IssueCrudModule {
     const row = await this.store.draft(await this.store.resolveRef(id))
     if (!row) throw new IssueNotFound(id)
     if (row.deletedAt) throw new IssueRefusal(`issue ${id} is deleted and cannot be updated`)
-    // `shipping` is lifecycle custody, not an ordinary board value. The
-    // purpose-built Shipping service owns both directions; every existing
-    // update/claim/start path converges here and is therefore unable to enter or
-    // leave the stage accidentally.
-    if (
-      (isIssueStage(row.stage) && isSystemOwnedIssueStage(row.stage)) ||
-      patch.stage === 'shipping'
-    ) {
-      throw new IssueRefusal(
-        'shipping stage is system-owned and cannot be changed by an issue update',
-      )
-    }
     if (opts?.repoPath !== undefined) row.repoPath = opts.repoPath
     if (opts?.clearSuggestion) {
       row.suggestedStage = null
@@ -1931,11 +1399,24 @@ export class IssueCrudModule {
         ...(reassigned ? { reassign: true as const } : {}),
         // In the row's own transaction: the history never disagrees with the text.
         afterWrite: async (committed) => {
-          revised = await this.recordTextRevisions(committed, textBefore, {
-            ...attribution,
-            source: opts?.restoredFrom !== undefined ? 'restore' : 'edit',
-            restoredFrom: opts?.restoredFrom ?? null,
-          })
+          revised = await recordIssueTextRevisions(
+            this.store.deps.store,
+            () => this.store.now(),
+            committed,
+            textBefore,
+            {
+              ...attribution,
+              source: opts?.restoredFrom !== undefined ? 'restore' : 'edit',
+              restoredFrom: opts?.restoredFrom ?? null,
+            },
+          )
+          // The close and all of its park/free intent are one database write. No process
+          // owns a tail that a restart could lose (POD-8069).
+          const closedBy = opts?.caller ?? committed.ownerUserId
+          if (!wasClosed && this.store.isClosed(committed) && closedBy)
+            await this.onIssueClosed?.({ writer, issueId: committed.id, closedBy })
+          if (wasClosed && !this.store.isClosed(committed))
+            await cancelIssueWorktreeFrees(this.store.deps.store, committed.id)
           if (reassigned && previousOwner && committed.ownerUserId) {
             await this.announceReassignment(
               writer,
@@ -2029,13 +1510,6 @@ export class IssueCrudModule {
       // delegate's "Merge / Send back" cannot demand a decision forever after
       // the coordinator finished through another session (POD-290).
       await this.attention().retireIssueOffers(writer, row)
-      // AWAITED [POD-3820]. The hook opens its own store work; dropping the
-      // promise inside this span is the shape that wedged the lock queue
-      // (POD-3802). Awaiting is cheap: the cleanup registers its own tail with
-      // `afterCommit` and returns, so the close still does not wait for the
-      // worktree stop.
-      const closedBy = opts?.caller ?? row.ownerUserId
-      if (closedBy) await this.onIssueClosed?.({ issueId: row.id, closedBy })
 
       try {
         // AWAITED inside the try: with no span open the follow-up runs here and
@@ -2108,52 +1582,6 @@ export class IssueCrudModule {
    * replaced as its `baseline`, whose author is unknown. Runs inside the
    * row's transaction. Returns the fields it recorded.
    */
-  private async recordTextRevisions(
-    row: IssueRow,
-    before: Record<IssueTextField, string>,
-    rev: {
-      actor: string | null
-      onBehalfOf: string | null
-      source: 'create' | 'edit' | 'restore'
-      restoredFrom: number | null
-    },
-  ): Promise<IssueTextField[]> {
-    const issues = this.store.deps.store.issues
-    const after = issueTexts(row)
-    const at = this.store.now()
-    const recorded: IssueTextField[] = []
-    for (const field of ISSUE_TEXT_FIELDS) {
-      if (after[field] === before[field]) continue
-      if (rev.source !== 'create' && before[field] !== '') {
-        if (!(await issues.hasIssueTextRevisions(row.id, field))) {
-          await issues.appendIssueTextRevision({
-            issueId: row.id,
-            field,
-            body: before[field],
-            source: 'baseline',
-            restoredFrom: null,
-            issueRevision: null,
-            actor: null,
-            onBehalfOf: null,
-            createdAt: at,
-          })
-        }
-      }
-      await issues.appendIssueTextRevision({
-        issueId: row.id,
-        field,
-        body: after[field],
-        source: rev.source,
-        restoredFrom: rev.restoredFrom,
-        issueRevision: row.revision ?? null,
-        actor: rev.actor,
-        onBehalfOf: rev.onBehalfOf,
-        createdAt: at,
-      })
-      recorded.push(field)
-    }
-    return recorded
-  }
 
   /** A task's description or brief history, oldest first (POD-6289). */
   async textRevisions(id: string, field: IssueTextField): Promise<IssueTextRevisionRow[]> {
@@ -2369,14 +1797,11 @@ export class IssueCrudModule {
         // a half-deleted issue must never be observable.
         await this.store.deps.store.sessions.detachTombstonesFromIssue(scope, id)
         await this.store.deps.store.issues.deleteIssue(id)
+        // A restored draft must still find its files; retain the prefixes with its removal.
+        // Keep them when an upload could not be handed back: they may hold its only copy.
+        if (!opts?.keepArtifacts) await this.store.deps.artifacts?.removeIssue(id)
       },
     })
-    // Hard delete: drop any artifact snapshots too (, best-effort).
-    // Awaited: a retry that reuses the client-minted id must not move files
-    // into a directory this is still deleting (POD-2148).
-    // Kept when a chat upload could not be handed back: the dir may hold its
-    // only copy, and a retry under this id re-adopts it in place.
-    if (!opts?.keepArtifacts) await this.store.deps.artifacts?.removeIssue(id).catch(() => {})
   }
 
   /** Build the issue half of a cross-aggregate restore without exposing the row
@@ -2660,9 +2085,6 @@ export class IssueCrudModule {
 
   async applySuggestion(writer: IssueWriter, id: string): Promise<IssueProjection> {
     const row = await this.store.draftOrThrow(id)
-    if (isIssueStage(row.stage) && isSystemOwnedIssueStage(row.stage)) {
-      throw new IssueRefusal('shipping stage is system-owned and cannot apply an issue suggestion')
-    }
     const stage = row.suggestedStage
     // Route the stage move through update() so the #24 closed-state normalization
     // (and its closed/reopened event flips) applies — a suggested reopen must not
@@ -2683,11 +2105,6 @@ export class IssueCrudModule {
   }
   async dismissSuggestion(writer: IssueWriter, id: string): Promise<IssueProjection> {
     const row = await this.store.draftOrThrow(id)
-    if (isIssueStage(row.stage) && isSystemOwnedIssueStage(row.stage)) {
-      throw new IssueRefusal(
-        'shipping stage is system-owned and cannot dismiss an issue suggestion',
-      )
-    }
     row.suggestedStage = null
     row.suggestedReason = null
     return await this.store.persistRow(writer, row)

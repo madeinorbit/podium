@@ -13,9 +13,12 @@ import { existsSync, mkdtempSync, readFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { asMachineId, asUserId, firstAdminMemberId, primeFirstAdminMember } from '@podium/model'
-import type { PortableCredentialBundle } from '@podium/protocol'
+import type { AnyMachineQueryKind, PortableCredentialBundle } from '@podium/protocol'
 import { openDatabase } from '@podium/runtime/sqlite'
 import { afterEach, describe, expect, it } from 'vitest'
+import { createJobKinds } from '../modules/jobs/kinds'
+import { JobRunner } from '../modules/jobs/runner'
+import { defineLoginCopyJob, LOGIN_COPY, loginCopyKey } from '../modules/machines/login-copy-job'
 import { LoginPropagationService } from '../modules/machines/login-propagation'
 import { SessionStore } from '../store'
 
@@ -178,30 +181,39 @@ describe('a native login transfer at rest', () => {
       bytes: -1,
       received: [],
     }
-    const svc = new LoginPropagationService({
-      store,
-      machines: {
-        hasDaemon: () => true,
-        capabilityRejection: async () => undefined,
-        daemonSupports: () => true,
-        // Both links are safe: this test is about the database, not the link.
-        loginLinkUnsafe: async () => undefined,
-      },
-      rpc: {
-        credentialExport: async () => ({ bundles: [bundle], unavailable: [] }),
-        // The moment the old code held the row: between export and install.
-        credentialInstall: async (bundles) => {
-          atInstall.received.push(...bundles)
-          atInstall.rows = rawSecretRows(dbPath).map((row) => row.key)
-          atInstall.bytes = heldIn(databaseBytes(dbPath), bundle)
-          return { installed: ['codex'], failed: [] }
-        },
-      },
-    })
-
+    // The decision schedules the copy job; the background worker's run asks the two machines
+    // (POD-8027). The questions are answered here, as the link holder would relay them.
+    const svc = new LoginPropagationService({ store, linked: () => true })
     await expect(
-      svc.propagate({ targetMachineId: asMachineId('target'), agentKind: 'codex' }),
-    ).resolves.toMatchObject({ status: 'propagated' })
+      svc.schedule({ targetMachineId: asMachineId('target'), agentKind: 'codex' }),
+    ).resolves.toMatchObject({ status: 'scheduled' })
+    const kinds = createJobKinds()
+    defineLoginCopyJob(kinds)
+    const ask = async (kind: AnyMachineQueryKind, _machineId: unknown, request: unknown) => {
+      if (kind.kind === 'login.export') return { bundles: [bundle], unavailable: [] }
+      // The moment the old code held the row: between export and install.
+      atInstall.received.push(...(request as { bundles: PortableCredentialBundle[] }).bundles)
+      atInstall.rows = rawSecretRows(dbPath).map((row) => row.key)
+      atInstall.bytes = heldIn(databaseBytes(dbPath), bundle)
+      return { installed: ['codex'], failed: [] }
+    }
+    const runner = new JobRunner({
+      database: store.database,
+      kinds,
+      lane: 'worker',
+      holder: 'at-rest-worker',
+      machineQueries: () => ({ ask }) as never,
+    })
+    try {
+      const run = await runner.runNow(
+        LOGIN_COPY.kind,
+        store.workspaceId,
+        loginCopyKey({ targetMachineId: 'target', harness: 'codex', fingerprint: 'same-account' }),
+      )
+      expect(run?.outcome).toBe('done')
+    } finally {
+      await runner.close(0)
+    }
 
     // The target received the exact bytes the donor exported.
     expect(atInstall.received).toEqual([bundle])

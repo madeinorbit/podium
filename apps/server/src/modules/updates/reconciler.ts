@@ -1,7 +1,7 @@
 import { createLogger } from '@podium/logger'
-import { type UpdateChannel } from '@podium/model'
-import { type UpdateTarget } from '@podium/protocol'
-import { type UpdatesService } from './service'
+import type { UpdateChannel } from '@podium/model'
+import type { UpdateTarget } from '@podium/protocol'
+import type { UpdatesService } from './service'
 
 const log = createLogger('server:updates')
 
@@ -20,7 +20,11 @@ export class UpdateReconciler {
     await this.reportDrift(machineId)
   }
 
-  async onOperationSettled(channel: UpdateChannel, _target: UpdateTarget, _outcome?: string): Promise<void> {
+  async onOperationSettled(
+    channel: UpdateChannel,
+    _target: UpdateTarget,
+    _outcome?: string,
+  ): Promise<void> {
     await this.reportDrift(undefined, channel)
   }
 
@@ -34,9 +38,9 @@ export class UpdateReconciler {
     if (await this.deps.operationActive()) return
     for (const machine of await this.deps.updates.observedFleet()) {
       if (machineId !== undefined && machine.id !== machineId) continue
-      const selectedChannel = this.deps.updates.channelOf(machine)
+      const selectedChannel = await this.deps.updates.channelOf(machine)
       if (channel !== undefined && selectedChannel !== channel) continue
-      const withdrawn = this.deps.updates.withdrawnTarget(selectedChannel)
+      const withdrawn = this.deps.updates.targets.withdrawnTarget(selectedChannel)
       const target = this.deps.updates.target(selectedChannel) ?? withdrawn
       if (!target || machine.version === target.version) continue
       log.info('machine is behind update target; a human must start an operation', {
@@ -45,7 +49,9 @@ export class UpdateReconciler {
         version: machine.version,
         targetVersion: target.version,
         withdrawn: withdrawn !== undefined,
-        reason: withdrawn ? this.deps.updates.targetUnavailableReasonForChannel(selectedChannel) : undefined,
+        reason: withdrawn
+          ? this.deps.updates.targets.targetUnavailableReasonForChannel(selectedChannel)
+          : undefined,
       })
     }
   }

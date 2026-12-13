@@ -64,6 +64,18 @@ const updateWindow = preparedGlobal((db, t) => {
     .prepare()
 })
 
+const removeMember = preparedGlobal((db, t) =>
+  db
+    .delete(t.memberWindowPresence)
+    .where(
+      and(
+        eq(t.memberWindowPresence.workspaceId, P('workspace')),
+        eq(t.memberWindowPresence.memberId, P('member')),
+      ),
+    )
+    .prepare(),
+)
+
 const visibleMember = preparedGlobal((db, t) =>
   db
     .select({ memberId: t.memberWindowPresence.memberId })
@@ -101,6 +113,10 @@ export class MemberWindowPresenceRepository {
       ttlMs,
     })
     return result.changes === 1
+  }
+
+  async remove(workspace: WorkspaceId, member: UserId): Promise<void> {
+    await removeMember(this.db).run({ workspace, member })
   }
 
   async isVisible(workspace: WorkspaceId, member: UserId): Promise<boolean> {

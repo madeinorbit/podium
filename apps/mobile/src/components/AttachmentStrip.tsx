@@ -1,4 +1,4 @@
-import { Image, ScrollView, StyleSheet, Text, View } from 'react-native'
+import { Image, Linking, ScrollView, StyleSheet, Text, View } from 'react-native'
 import { color, font, radius, sans, space } from '../theme/theme'
 import { Icon } from './Icon'
 import { FileText, X } from './icons'
@@ -24,60 +24,82 @@ export function AttachmentStrip({
 }) {
   if (attachments.length === 0) return null
   return (
-    <ScrollView
-      horizontal
-      showsHorizontalScrollIndicator={false}
-      keyboardShouldPersistTaps="handled"
-      contentContainerStyle={styles.strip}
-      style={styles.scroller}
-    >
-      {attachments.map((attachment) => {
-        const failed = attachment.state === 'failed'
-        return (
-          <View
-            key={attachment.id}
-            testID="composer-attachment"
-            style={[styles.chip, failed && styles.chipFailed]}
-          >
-            {attachment.previewUri ? (
-              <Image
-                source={{ uri: attachment.previewUri }}
-                accessibilityLabel={attachment.name}
-                resizeMode="cover"
-                style={[styles.thumb, attachment.state === 'uploading' && styles.pending]}
-              />
-            ) : (
-              <View style={[styles.doc, attachment.state === 'uploading' && styles.pending]}>
-                <Icon as={FileText} size={14} color={color.textDim} />
-                <Text style={styles.docName} numberOfLines={1}>
-                  {attachment.name}
+    <View>
+      <ScrollView
+        horizontal
+        showsHorizontalScrollIndicator={false}
+        keyboardShouldPersistTaps="handled"
+        contentContainerStyle={styles.strip}
+        style={styles.scroller}
+      >
+        {attachments.map((attachment) => {
+          const failed = attachment.state === 'failed'
+          return (
+            <View
+              key={attachment.id}
+              testID="composer-attachment"
+              style={[styles.chip, failed && styles.chipFailed]}
+            >
+              {attachment.previewUri ? (
+                <Image
+                  source={{ uri: attachment.previewUri }}
+                  accessibilityLabel={attachment.name}
+                  resizeMode="cover"
+                  style={[styles.thumb, attachment.state === 'uploading' && styles.pending]}
+                />
+              ) : (
+                <View style={[styles.doc, attachment.state === 'uploading' && styles.pending]}>
+                  <Icon as={FileText} size={14} color={color.textDim} />
+                  <Text style={styles.docName} numberOfLines={1}>
+                    {attachment.name}
+                  </Text>
+                </View>
+              )}
+              {failed && !attachment.planLimitReached ? (
+                <Text
+                  accessibilityLabel={`${attachment.name}: ${attachment.error ?? 'Upload failed.'}`}
+                  style={styles.failedMark}
+                  numberOfLines={2}
+                >
+                  {attachment.error ?? 'Upload failed.'}
                 </Text>
-              </View>
-            )}
-            {failed ? (
-              <Text
-                accessibilityLabel={`${attachment.name}: ${attachment.error ?? 'Upload failed.'}`}
-                style={styles.failedMark}
-                numberOfLines={2}
+              ) : null}
+              <PressableScale
+                accessibilityRole="button"
+                accessibilityLabel={`Remove ${attachment.name}`}
+                onPress={() => onRemove(attachment.id)}
+                hitSlop={8}
+                style={styles.remove}
               >
-                {attachment.error ?? 'Upload failed.'}
+                <View pointerEvents="none" style={styles.removeBadge}>
+                  <Icon as={X} size={11} color={color.bg} />
+                </View>
+              </PressableScale>
+            </View>
+          )
+        })}
+      </ScrollView>
+      {attachments
+        .filter((attachment) => attachment.state === 'failed' && attachment.planLimitReached)
+        .map((attachment) => (
+          <Text
+            key={attachment.id}
+            accessibilityRole="alert"
+            style={{ color: color.dangerText, fontSize: font.small, paddingVertical: space.sm }}
+          >
+            {attachment.error}
+            {attachment.upgradeUrl ? (
+              <Text
+                accessibilityRole="link"
+                onPress={() => void Linking.openURL(attachment.upgradeUrl!)}
+              >
+                {' '}
+                Upgrade
               </Text>
             ) : null}
-            <PressableScale
-              accessibilityRole="button"
-              accessibilityLabel={`Remove ${attachment.name}`}
-              onPress={() => onRemove(attachment.id)}
-              hitSlop={8}
-              style={styles.remove}
-            >
-              <View pointerEvents="none" style={styles.removeBadge}>
-                <Icon as={X} size={11} color={color.bg} />
-              </View>
-            </PressableScale>
-          </View>
-        )
-      })}
-    </ScrollView>
+          </Text>
+        ))}
+    </View>
   )
 }
 

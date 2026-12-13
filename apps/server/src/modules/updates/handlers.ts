@@ -6,6 +6,7 @@ import { stateDir } from '@podium/runtime/config'
 import { TRPCError } from '@trpc/server'
 import { serverBuildSourceDigest, serverBuildVersion } from '../../build-version'
 import { attributionOf } from '../../command-principal'
+import { SELF_HOSTED_CAPABILITIES } from '../../server-mode'
 import type { SessionStore } from '../../store'
 import type { EffectRow } from '../../store/effects'
 import type { Context } from '../../trpc'
@@ -18,9 +19,14 @@ import {
   type OperationStartPlan,
   operationIdForEffect,
 } from '../operations/effects'
+import {
+  NOT_AVAILABLE_ON_THIS_SERVER,
+  SELF_HOSTED_ONLY_MESSAGE,
+} from '../operations/instance-effect-kinds'
 import { LIFECYCLE_EXCLUSION_GROUP } from '../operations/lifecycle'
 import { legacyTransferInProgress } from '../server-transfer/journal'
 import { refusalAsTrpcError, submitFromRoute } from '../sync-write/route-adapter'
+import type { ChannelCheckRecord } from './channel-targets'
 import { UPDATE_EFFECT_KIND, updateEffectTarget } from './effect-target'
 import type { PrepareCoordinatorUpdate } from './installed-restart'
 import {
@@ -29,14 +35,13 @@ import {
   planUpdateOperation,
   UPDATE_OPERATION_KIND,
   UPDATE_STEP_MACHINES,
-  UPDATE_STEP_PREPARE,
   type UpdateOperationContext,
   type UpdatePlanInput,
   type UpdateSurface,
-  updateOperationDetails,
 } from './operation'
 import { ReleaseApprovalRefusal } from './release-approval'
-import type { ChannelCheckRecord, ServerPlacement, UpdatesService } from './service'
+import type { ServerPlacement, UpdatesService } from './service'
+import type { UpdateRollout } from './update-rollout'
 import {
   isPackagedRolloutTarget,
   machineCanTakeTargetPlatform,
@@ -60,12 +65,12 @@ const FAILED: ReadonlySet<ConvergenceState> = new Set(['rejected', 'stuck'])
  * could still be counted into the authority wave the dialog reports on.
  * `channelOf` is now the single resolution site for everyone.
  */
-function isOnChannel(
+async function isOnChannel(
   updates: UpdatesService,
   machine: WaveMachine,
   channel: UpdateChannel,
-): boolean {
-  return updates.channelOf(machine) === channel
+): Promise<boolean> {
+  return (await updates.channelOf(machine)) === channel
 }
 
 /**
@@ -190,7 +195,7 @@ export interface UpdateFleetSnapshot {
  *
  * The widening is exactly one channel wide, and the invariant it preserves is
  * the one POD-2100 was protecting: the set counted here is the set
- * `updates.converge`/`updates.start` would grant, because both ask
+ * `updates.start` would grant, because both ask
  * {@link UpdatesService.operationChannel}. Machines pinned elsewhere are still
  * left out of these counts and still keep their own per-row target, action and
  * standing reconciliation — they remain in `allMachines`, which is where
@@ -222,9 +227,13 @@ export async function fleetSnapshot(
    * It stays in `allMachines`, which is the Settings inventory — the same split
    * a source checkout gets. This is about what may be OFFERED.
    */
+  // Each machine's channel, asked once: the offer and the blockers below count the same set.
+  const onChannel = new Set<string>()
+  for (const machine of allMachines)
+    if (await isOnChannel(updates, machine, channel)) onChannel.add(machine.id)
   const machines = allMachines.filter(
     (machine) =>
-      isOnChannel(updates, machine, channel) &&
+      onChannel.has(machine.id) &&
       isPackagedRolloutTarget(machine) &&
       (target === undefined ||
         (machineCanUseTargetTrust(machine, target.trust) &&
@@ -236,7 +245,7 @@ export async function fleetSnapshot(
       ? allMachines
           .filter(
             (machine) =>
-              isOnChannel(updates, machine, channel) &&
+              onChannel.has(machine.id) &&
               isPackagedRolloutTarget(machine) &&
               machine.version !== targetVersion &&
               !machineCanUseTargetTrust(machine, target.trust),
@@ -266,7 +275,7 @@ export async function fleetSnapshot(
     blockers,
     machines,
     allMachines,
-    channelChecks: updates.channelChecks(),
+    channelChecks: updates.targets.channelChecks(),
   }
 }
 
@@ -391,9 +400,10 @@ export interface UpdateStartPorts {
 /** A request's update ports, read off its tRPC context. */
 export function updateStartPortsOf(ctx: Context): UpdateStartPorts {
   const state = familyState(ctx)
+  const rollout = updateRolloutOf(ctx)
   return {
-    updates: state.modules.updates,
-    operations: state.modules.operations,
+    updates: rollout.updates,
+    operations: rollout.operations,
     store: state.store,
     serverPlacement: serverPlacementOf(ctx),
     ...(ctx.serverInstallKind ? { serverInstallKind: ctx.serverInstallKind } : {}),
@@ -492,7 +502,7 @@ export async function updateStartPlan(
 ): Promise<OperationStartPlan<UpdateOperationContext>> {
   const context = await contextFromPorts(ports, extra, { includeDatabaseSnapshot: true })
   const updates = ports.updates
-  await updates.reapproveTarget(context.channel)
+  await updates.targets.reapproveTarget(context.channel)
   if (!updates.target(context.channel)) {
     return {
       refused: {
@@ -608,15 +618,38 @@ export function assertMayUpdate(ctx: Context): void {
   })
 }
 
+/**
+ * Server updates and their rollout run only on a self-hosted server (POD-8160, operator option
+ * c; POD-8408): a hosted installation is updated by its deployment, so the fleet's panel, a
+ * check and the fleet's channel refuse there before any machine process is asked.
+ */
+export function assertServerUpdatesHere(ctx: Context): void {
+  if ((familyState(ctx).capabilities ?? SELF_HOSTED_CAPABILITIES).serverUpdates) return
+  throw new TRPCError({ code: 'PRECONDITION_FAILED', message: SELF_HOSTED_ONLY_MESSAGE })
+}
+
+/**
+ * The self-hosted server's update rollout (`update-rollout.ts`), which its installation hands to
+ * the requests it serves; refused with the self-hosted-only answer where there is none.
+ */
+export function updateRolloutOf(ctx: Context): UpdateRollout {
+  assertServerUpdatesHere(ctx)
+  if (ctx.updateRollout) return ctx.updateRollout
+  throw new TRPCError({ code: 'PRECONDITION_FAILED', message: SELF_HOSTED_ONLY_MESSAGE })
+}
+
 /** How long the old route waits for its record to name its operation. */
 export const UPDATE_START_WAIT_MS = 60_000
 
 /**
  * START ONE UPDATE (§3.2, P6) — the single-flight entry point, as an adapter
  * (POD-6358). The click is an effect record (`server.update`) created through
- * `sync.submit` as this caller; the Operations engine is its executor. The
- * route hands the record its own request ports, waits until the record names
- * its operation, and answers as it always did.
+ * `sync.submit` as this caller; the Operations engine of the machine process is
+ * its executor, with the ports that process bound at its start. The route waits
+ * until the record names its operation and answers from the rows, so it runs in
+ * any server process, an api-only one included (POD-8127). Where the `update`
+ * kind is not registered (a hosted installation) it is refused at once with
+ * {@link SELF_HOSTED_ONLY_MESSAGE}.
  *
  * A second caller is not told "no": its record follows the operation that is
  * already running, which is what makes two tabs pressing Update render the same
@@ -636,59 +669,52 @@ export async function startUpdateOperation(
 }> {
   assertMayUpdate(ctx)
   const state = familyState(ctx)
-  const updateEffects = state.modules.updateEffects
-  if (updateEffects === undefined || state.store.hostMachine === null) {
-    throw new TRPCError({
-      code: 'PRECONDITION_FAILED',
-      message: 'This server cannot run update operations.',
-    })
+  const hostMachine = state.store.hostMachine
+  if (hostMachine === null) {
+    throw new TRPCError({ code: 'PRECONDITION_FAILED', message: SELF_HOSTED_ONLY_MESSAGE })
   }
   const id = mintDeviceId('eff_')
-  const handBack = updateEffects.handPorts(id, updateStartPortsOf(ctx))
-  try {
-    const { reply, cause } = await submitFromRoute(ctx, {
-      command: 'effects.create',
-      input: {
-        id,
-        kind: UPDATE_EFFECT_KIND,
-        target: updateEffectTarget(state.store.hostMachine.id),
-        input: {
-          ...(extra.surface ? { surface: extra.surface } : {}),
-          ...(extra.onlyMachines ? { onlyMachines: [...extra.onlyMachines] } : {}),
-          ...(extra.retryOf ? { retryOf: extra.retryOf } : {}),
-        },
-      },
-    })
-    if (reply.outcome !== 'applied') {
-      if (cause !== undefined) throw cause
-      throw refusalAsTrpcError('updates.start', reply.refusal)
-    }
-    const row = await awaitEffect(
-      { repo: state.store.effects, localRefresh: localRefreshOf(state.store) },
+  const { reply, cause } = await submitFromRoute(ctx, {
+    command: 'effects.create',
+    input: {
       id,
-      (r) => linkedOperationId(r) !== undefined,
-      UPDATE_START_WAIT_MS,
-    )
-    const operationId = row === undefined ? undefined : linkedOperationId(row)
-    if (operationId !== undefined) {
-      const engine = state.modules.operations.engine
-      return {
-        operationId,
-        operation: (await engine.get(operationId))?.operation ?? null,
-        alreadyRunning: operationId !== operationIdForEffect(id),
-      }
-    }
-    throw startFailure(id, row)
-  } finally {
-    handBack()
+      kind: UPDATE_EFFECT_KIND,
+      target: updateEffectTarget(hostMachine.id),
+      input: {
+        ...(extra.surface ? { surface: extra.surface } : {}),
+        ...(extra.onlyMachines ? { onlyMachines: [...extra.onlyMachines] } : {}),
+        ...(extra.retryOf ? { retryOf: extra.retryOf } : {}),
+      },
+    },
+  })
+  if (reply.outcome !== 'applied') {
+    if (cause !== undefined) throw cause
+    throw refusalAsTrpcError('updates.start', reply.refusal)
   }
+  const row = await awaitEffect(
+    { repo: state.store.effects, localRefresh: localRefreshOf(state.store) },
+    id,
+    (r) => linkedOperationId(r) !== undefined,
+    UPDATE_START_WAIT_MS,
+  )
+  const operationId = row === undefined ? undefined : linkedOperationId(row)
+  if (operationId !== undefined) {
+    return {
+      operationId,
+      operation: (await state.store.operations.get(operationId))?.operation ?? null,
+      alreadyRunning: operationId !== operationIdForEffect(id),
+    }
+  }
+  throw startFailure(id, row)
 }
 
 /** A record that ended, or never got going, without naming an operation. */
 function startFailure(id: string, row: EffectRow | undefined): TRPCError {
   if (row?.status === 'failed' && row.error !== undefined) {
     const precondition =
-      row.error.code === UPDATE_PRECONDITION || row.error.code === 'no-operation-kind'
+      row.error.code === UPDATE_PRECONDITION ||
+      row.error.code === 'no-operation-kind' ||
+      row.error.code === NOT_AVAILABLE_ON_THIS_SERVER
     return new TRPCError({
       code: precondition ? 'PRECONDITION_FAILED' : 'INTERNAL_SERVER_ERROR',
       message: row.error.message,
@@ -778,22 +804,22 @@ async function describeWaveDecision(
 
 /** The fleet read model used by the dialog and Settings. */
 export async function updateFleet(ctx: Context): Promise<UpdateFleetSnapshot> {
-  const state = familyState(ctx)
-  const updates = state.modules.updates
+  const rollout = updateRolloutOf(ctx)
+  const updates = rollout.updates
   const fleet = await fleetSnapshot(updates, serverPlacementOf(ctx))
   const preparation = ctx.updatePreparation?.()
-  const active = await state.modules.operations.engine.active(LIFECYCLE_EXCLUSION_GROUP)
+  const active = await rollout.operations.engine.active(LIFECYCLE_EXCLUSION_GROUP)
   // The queued version belongs to the same authority as the counts above: a dev
   // publication is not what a stable host is waiting its turn for (POD-2222).
   const hostChannel = await updates.operationChannel(serverPlacementOf(ctx))
-  const queued = updates.nextTarget(hostChannel)
+  const queued = updates.targets.nextTarget(hostChannel)
   const target = updates.target(hostChannel)
   const startability = target
     ? updateStartability(await planInputFrom(await contextFor(ctx)))
     : {
         startable: false as const,
         reason:
-          updates.targetUnavailableReasonForChannel(hostChannel) ??
+          updates.targets.targetUnavailableReasonForChannel(hostChannel) ??
           missingTargetReason(hostChannel, preparation?.failureDetail),
       }
   let servedWebDigest: string | undefined
@@ -811,7 +837,7 @@ export async function updateFleet(ctx: Context): Promise<UpdateFleetSnapshot> {
   const operationRow =
     active?.kind === UPDATE_OPERATION_KIND
       ? active
-      : (await state.modules.operations.engine.history(UPDATE_OPERATION_KIND, 1))[0]
+      : (await rollout.operations.engine.history(UPDATE_OPERATION_KIND, 1))[0]
   const operation = operationRow?.operation
   const failedStep = operation?.steps?.find((step) => step.state === 'failed')
   const failure = failedStep?.error ?? operation?.error
@@ -845,65 +871,6 @@ export async function updateFleet(ctx: Context): Promise<UpdateFleetSnapshot> {
 }
 
 /**
- * THE LEGACY SHAPE, computed from the operation.
- *
- * `updates.converge` is kept for one release so the shipped dialog and Settings
- * keep working while the panel is built (its own issue). Every number here now
- * comes from the operation's plan — which is the point of P2: there is one
- * computation of update progress, and this is a projection of it rather than a
- * fourth opinion.
- */
-export async function legacyConvergeResult(
-  updates: UpdatesService,
-  operation: Operation | null,
-  fallbackVersion: string,
-  serverPlacement: ServerPlacement,
-): Promise<{
-  state: 'in-progress'
-  version: string
-  done: number
-  total: number
-  fleet: UpdateFleetSnapshot
-  grantedMachineIds: string[]
-  includesBundle: boolean
-}> {
-  const steps = operation?.steps ?? []
-  const done = steps.filter((step) => step.state === 'done' || step.state === 'skipped').length
-  const fleet = await fleetSnapshot(updates, serverPlacement)
-  return {
-    state: 'in-progress',
-    version:
-      updateOperationDetails(operation ?? ({} as Operation))?.target.version ?? fallbackVersion,
-    done,
-    total: Math.max(1, steps.length),
-    fleet,
-    grantedMachineIds: fleet.machines
-      .filter((machine) => IN_FLIGHT.has(machine.state))
-      .map((machine) => machine.id),
-    includesBundle: steps.some((step) => step.id === UPDATE_STEP_PREPARE),
-  }
-}
-
-/**
- * A failure the FIRST PASS of the plan produced has to reach the OLD client as a
- * thrown error, because a thrown error is the only failure channel it has (see
- * `use-update-state.ts`'s catch → `describeUpdateFailure`). An operation that
- * failed that early failed before anything was handed out — a target the
- * transport cannot deliver, a publisher that refused outright — so throwing is
- * not losing it: it is recorded, retryable and in history either way.
- *
- * `updates.start`, the endpoint that replaces this one, never throws for a
- * failure: it answers the operation, and the panel renders the typed error.
- */
-export function throwIfFailedOnStart(operation: Operation | null): void {
-  if (operation?.state !== 'failed') return
-  throw new TRPCError({
-    code: 'PRECONDITION_FAILED',
-    message: operation.error?.detail ?? operation.error?.message ?? 'The update could not start.',
-  })
-}
-
-/**
  * THE UPDATE PANEL'S FOUR PLAIN COMMANDS (ADR 12 D8, POD-6419).
  *
  * Approving a development release, checking the release feed now, re-delivering
@@ -913,7 +880,7 @@ export function throwIfFailedOnStart(operation: Operation | null): void {
  * (exposure, the member floor, the action's role, then the parse) and a plain
  * handler that cannot write synced data. Their routes are their real doors.
  * Each handler keeps the administrator check and the words it always had.
- * Starting, retrying and converging an update are effect records (POD-6358).
+ * Starting and retrying an update are effect records (POD-6358).
  */
 /** Read policy: a non-admin sees absence, not a control they cannot use. */
 export async function releaseProposalFor(ctx: Context) {

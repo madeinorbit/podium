@@ -1,4 +1,5 @@
 import { DRIZZLE_MIGRATIONS } from '../migrations/drizzle-manifest.generated'
+import { seedSessionRow } from '../test-support/session-row-seed'
 /**
  * GOLDEN TESTS FOR THE SESSIONS AGGREGATE — written BEFORE the drizzle
  * conversion, against the synchronous code, so they are the oracle it is judged
@@ -123,8 +124,6 @@ function row(input: Omit<Partial<SessionRow>, 'id'> & { id: string }): SessionRo
     archived: false,
     workState: null,
     machineId: asMachineId('machine-1'),
-    lastOutputAt: null,
-    lastInputAt: null,
     lastResumedAt: null,
     ...input,
     id: asSessionId(input.id),
@@ -132,7 +131,7 @@ function row(input: Omit<Partial<SessionRow>, 'id'> & { id: string }): SessionRo
 }
 
 const put = async (input: Omit<Partial<SessionRow>, 'id'> & { id: string }): Promise<void> => {
-  await sessions.upsertSession(fixtureWriteScope(), row(input))
+  await seedSessionRow({ sessions: sessions }, fixtureWriteScope(), row(input))
 }
 
 /** A stored draft history no write path produces, on `sess-1`. */
@@ -173,7 +172,8 @@ function sqliteOf(store: SliceStore): ReturnType<typeof openDatabase> {
 describe('last bound driver capabilities', () => {
   it('round-trips reported empty sets and unknown-driver fields without inference', async () => {
     const report = { configureFields: ['future-control'], attachKinds: [] }
-    await sessions.upsertSession(
+    await seedSessionRow(
+      { sessions: sessions },
       fixtureWriteScope(),
       row({
         id: 'driver-report',
@@ -185,7 +185,8 @@ describe('last bound driver capabilities', () => {
       boundDriverId: 'future-driver',
       boundDriverCapabilities: report,
     })
-    await sessions.upsertSession(
+    await seedSessionRow(
+      { sessions: sessions },
       fixtureWriteScope(),
       row({
         id: 'driver-report',
@@ -200,7 +201,8 @@ describe('last bound driver capabilities', () => {
   })
 
   it('quarantines a corrupt report without losing the session or guessing an empty set', async () => {
-    await sessions.upsertSession(
+    await seedSessionRow(
+      { sessions: sessions },
       fixtureWriteScope(),
       row({ id: 'driver-report', boundDriverId: 'claude-sdk' }),
     )
@@ -236,13 +238,11 @@ describe('boolean columns round-trip at their NON-DEFAULT value', () => {
    * satisfy a truthiness check while still being the wrong thing to hand a
    * consumer that compares against `true`.
    */
-  it('persists and reads archived and headless as true, not as 1', async () => {
-    await put({ id: 'flagged', archived: true, headless: true })
+  it('persists and reads archived as true, not as 1', async () => {
+    await put({ id: 'flagged', archived: true })
     const back = await sessions.getSession(asSessionId('flagged'))
     expect(back?.archived).toBe(true)
-    expect(back?.headless).toBe(true)
     expect(typeof back?.archived).toBe('boolean')
-    expect(typeof back?.headless).toBe('boolean')
   })
 
   it('keeps the default FALSE distinguishable, and an upsert can clear a set flag', async () => {
@@ -250,13 +250,12 @@ describe('boolean columns round-trip at their NON-DEFAULT value', () => {
     // pass against an implementation that hard-coded it.
     await put({ id: 'plain' })
     expect((await sessions.getSession(asSessionId('plain')))?.archived).toBe(false)
-    expect((await sessions.getSession(asSessionId('plain')))?.headless).toBe(false)
 
     // `archived` is in the ON CONFLICT set, so a second upsert must be able to
     // move it back down — a write path that only ever ORs the flag on would pass
     // every test above.
-    await put({ id: 'flagged', archived: true, headless: true })
-    await put({ id: 'flagged', archived: false, headless: true })
+    await put({ id: 'flagged', archived: true })
+    await put({ id: 'flagged', archived: false })
     expect((await sessions.getSession(asSessionId('flagged')))?.archived).toBe(false)
   })
 
@@ -505,7 +504,7 @@ describe('setDraftDoc', () => {
     expect(docs[asSessionId('sess-1')]?.rev).toBe(2)
   })
 
-  it('DELETES the row on empty text, so a cleared draft never lingers', async () => {
+  it('keeps only the revision holder on clear, omitting it from draft lists', async () => {
     await put({ id: 'sess-1' })
     await sessions.setDraftDoc(asSessionId('sess-1'), {
       text: 'hello',
@@ -521,7 +520,8 @@ describe('setDraftDoc', () => {
       origin: null,
       history: [],
     })
-    // Absent, not an empty-text row: the same rule `setDraft` follows.
+    expect(await sessions.draftDocOf(asSessionId('sess-1'))).toMatchObject({ text: '', rev: 2 })
+    expect(await sessions.draftTimesOf([asSessionId('sess-1')])).toEqual(new Map())
     expect(await sessions.loadDraftDocs()).toEqual({})
     expect(await sessions.loadDrafts()).toEqual({})
   })

@@ -1,7 +1,6 @@
 import { mkdir, writeFile } from 'node:fs/promises'
 import { dirname, resolve } from 'node:path'
 import {
-  type DeliveryReceipt,
   HOST_REPOS,
   ISSUE_TYPES,
   type IssueDeck,
@@ -44,6 +43,14 @@ import {
   uploadArtifact,
 } from './artifact-upload.js'
 import type { IssueTrpc } from './client.js'
+import {
+  type CommandStatusClient,
+  EXIT_NOT_ENDED,
+  EXIT_USAGE,
+  removeWorktree,
+  startOutcome,
+  waitSecondsOf,
+} from './command-status.js'
 import { renderIssueDeck } from './deck.js'
 import { newMessageId, repeatUntilAnswered } from './send-once.js'
 
@@ -81,6 +88,9 @@ import { newMessageId, repeatUntilAnswered } from './send-once.js'
 export interface IssueCommandResult {
   text: string
   data?: unknown
+  /** The process exit code when it is not 0 for a command that ran (POD-8015: a machine
+   *  command that failed is 1, one that had not ended when the wait ran out is 75). */
+  exitCode?: number
 }
 
 export interface IssueCommand {
@@ -93,6 +103,8 @@ export interface IssueCommand {
   /** Variadic tail: positionals beyond `positionals` join (comma-separated) into this
    *  arg key, so `show 1 2 3` ≡ `show 1 --ids 2,3`. An explicit flag wins. */
   restKey?: string
+  /** The exit code of a usage error (an argument that does not parse); default 1. */
+  usageExitCode?: number
   run(
     client: IssueTrpc,
     args: Record<string, unknown>,
@@ -317,6 +329,21 @@ export function mailSendOutcomeText(ref: string, id: string, disposition?: strin
 
 /** A start's shared-machine warning (POD-6296), on its own line after the result. */
 const warned = (i: { warning?: string }): string => (i.warning ? `\nWARNING: ${i.warning}` : '')
+
+/**
+ * A start that answered at once with its record (POD-8365), followed while its machine is there
+ * ({@link startOutcome}): the answer with the start's result, or with the line it waits on.
+ */
+async function followed<T extends object>(
+  c: unknown,
+  answer: T & { effectId?: string },
+): Promise<{ readonly i: T; readonly waiting?: string }> {
+  if (typeof answer.effectId !== 'string') return { i: answer }
+  const outcome = await startOutcome(c as CommandStatusClient, answer.effectId)
+  return 'waiting' in outcome
+    ? { i: answer, waiting: outcome.waiting }
+    : { i: { ...answer, ...(outcome.result as object) } }
+}
 
 type Row = Parameters<typeof line>[0]
 const listResult = (rows: Row[], empty: string): IssueCommandResult => ({
@@ -835,7 +862,7 @@ export const ISSUE_COMMANDS: IssueCommand[] = [
       // that nothing printed; `podium machine list` prints the names.
       const machineId = a.machine ? await machineIdForRef(c, a.machine as string) : undefined
       const type = issueTypeArg(a.type)
-      const i = (await c.issues.create.mutate({
+      const created = (await c.issues.create.mutate({
         repoPath: a.repoPath as string,
         title: a.title as string,
         startNow: a.start === true,
@@ -869,8 +896,15 @@ export const ISSUE_COMMANDS: IssueCommand[] = [
         worktreePath?: string | null
         warning?: string
         coordinator?: string
+        effectId?: string
       }
-      const started = a.start === true && i.worktreePath ? ` (started in ${i.worktreePath})` : ''
+      const { i, waiting } = await followed(c, created)
+      const started =
+        a.start === true && i.worktreePath
+          ? ` (started in ${i.worktreePath})`
+          : waiting
+            ? `\n  start: ${waiting}`
+            : ''
       const coordinator = i.coordinator ? `\n${i.coordinator}` : ''
       const warn = i.warning ? `\n⚠ ${i.warning}` : ''
       // Print PREFIX-seq as one token (`POD-12`). `#seq` is ambiguous across
@@ -884,7 +918,7 @@ export const ISSUE_COMMANDS: IssueCommand[] = [
   {
     name: 'start',
     summary:
-      "Start an issue: create its worktree+branch, claim it, spawn its agent. start <id> [--agent claude-code] [--model <slug>] [--effort low|medium|high] [--profile <name>] [--machine <name|id>] [--credential <label | id | none>] [--force-unknown-model]. --credential picks the login or key the session runs on: a credential label (any case) or id you can use, or `none` for the harness's own login; without it your default for the harness applies, and it is not stored on the issue. --profile/--model/--effort take the same values as create/update and PERSIST onto the issue, so later sessions on it run the same; without them the issue's stored model/effort is used (`auto` = the CLI default). An unknown model or effort is refused before anything is created. --machine HOMES the issue on that machine (see `podium machine list`) — its worktree, branch and agent all live there from now on.",
+      "Start an issue: create its worktree+branch, claim it, spawn its agent. start <id> [--agent claude-code] [--model <slug>] [--effort low|medium|high] [--profile <name>] [--machine <name|id>] [--credential <label | id | none>] [--force-unknown-model]. --credential picks the login or key the session runs on: a credential label (any case) or id you can use, or `none` for the harness's own login; without it your default for the harness applies, and it is not stored on the issue. --profile/--model/--effort take the same values as create/update and PERSIST onto the issue, so later sessions on it run the same; without them the issue's stored model/effort is used (`auto` = the CLI default). An unknown model or effort is refused before anything is created. --machine HOMES the issue on that machine (see `podium machine list`) — its worktree, branch and agent all live there from now on. It answers once the start ran; when the issue's machine is away it answers at once with what the start waits for and how to follow it (`podium command show <id> --wait`).",
     args: z.strictObject({
       id: idArg,
       agent: z.string().min(1).optional(),
@@ -907,7 +941,7 @@ export const ISSUE_COMMANDS: IssueCommand[] = [
         const machineId = await machineIdForRef(c, a.machine as string)
         await c.issues.update.mutate({ id: a.id as string, patch: { machineId } })
       }
-      const i = (await c.issues.start.mutate({
+      const answer = (await c.issues.start.mutate({
         id: a.id as string,
         ...(a.agent ? { agentKind: a.agent as string } : {}),
         ...(a.model ? { defaultModel: a.model as string } : {}),
@@ -925,7 +959,10 @@ export const ISSUE_COMMANDS: IssueCommand[] = [
         effort?: string | null
         machine?: string
         warning?: string
+        effectId?: string
       }
+      const { i, waiting } = await followed(c, answer)
+      if (waiting) return { text: `starting #${i.seq}: ${waiting}${warned(i)}`, data: i }
       const placement = i.agentId
         ? `\n  ${i.agentId} (${i.harness ?? 'unknown'}) model=${i.model ?? 'default'} effort=${i.effort ?? 'default'} machine=${i.machine ?? 'unknown'}`
         : ''
@@ -1121,81 +1158,6 @@ export const ISSUE_COMMANDS: IssueCommand[] = [
     },
   },
   {
-    name: 'ship',
-    summary:
-      'Hand an approved top-level issue to Shipping: ship [<id>] [--outside-scope]. An attached agent may omit id for its own issue; operator/unattached callers and slice-1 operator MCP must name it.',
-    args: z.strictObject({ id: idArg.optional() }),
-    positionals: ['id'],
-    async run(c, a) {
-      const accepted = (await c.issues.ship.mutate(a.id != null ? { id: a.id as string } : {})) as {
-        order: { id: string; issueId: string; destination: string }
-        created: boolean
-      }
-      return {
-        text: `shipping ${a.id ?? accepted.order.issueId} → ${accepted.order.destination}\nPodium owns it now.`,
-        data: accepted,
-      }
-    },
-  },
-  {
-    name: 'cancel-ship',
-    summary:
-      'Cancel a live Shipping order through its durable custody path: cancel-ship <orderId> [--outside-scope].',
-    args: z.strictObject({ orderId: z.string().min(1) }),
-    positionals: ['orderId'],
-    async run(c, a) {
-      const order = (await c.issues.cancelShip.mutate({
-        orderId: a.orderId as string,
-      })) as { id: string; issueId: string; state: string }
-      return { text: `shipping order ${order.id} → ${order.state}`, data: order }
-    },
-  },
-  {
-    name: 'resolve-ship-hold',
-    summary:
-      'Resolve a Shipping hold with its generation fence: resolve-ship-hold <orderId> <action> <expectedGeneration> [--outside-scope].',
-    args: z.strictObject({
-      orderId: z.string().min(1),
-      action: z.enum(['retry', 'open-repair', 'return-to-issue']),
-      expectedGeneration: z.coerce.number().int().positive(),
-    }),
-    positionals: ['orderId', 'action', 'expectedGeneration'],
-    async run(c, a) {
-      const resolved = (await c.issues.resolveShipHold.mutate({
-        orderId: a.orderId as string,
-        action: a.action as 'retry' | 'open-repair' | 'return-to-issue',
-        expectedGeneration: a.expectedGeneration as number,
-      })) as { order: { id: string; state: string } }
-      return {
-        text: `shipping hold ${resolved.order.id} → ${resolved.order.state}`,
-        data: resolved,
-      }
-    },
-  },
-  {
-    name: 'delivery-receipt',
-    summary: 'Read immutable delivery proof: delivery-receipt <orderId>.',
-    args: z.strictObject({ orderId: z.string().min(1) }),
-    positionals: ['orderId'],
-    async run(c, a) {
-      const receipt = (await c.issues.deliveryReceipt.query({
-        orderId: a.orderId as string,
-      })) as DeliveryReceipt | null
-      if (!receipt) return { text: `no delivery receipt for ${a.orderId}`, data: null }
-      return {
-        text: [
-          `${receipt.id} (${receipt.orderId})`,
-          `approved: ${receipt.approvedBaseSha}..${receipt.approvedHeadSha}`,
-          `tested: ${receipt.testedIntegrationSha}`,
-          `landed: ${receipt.landedRefSha}`,
-          `destination: ${receipt.destinationSha}`,
-          `validation: ${receipt.validationResult} (${receipt.validationProfileId})`,
-        ].join('\n'),
-        data: receipt,
-      }
-    },
-  },
-  {
     name: 'claim',
     summary:
       'Claim an issue (in_progress): claim <id> [--assignee me|<member id>]. A person claiming becomes its assignee (or names one); an agent claiming starts work and never changes the assignee.',
@@ -1250,21 +1212,23 @@ export const ISSUE_COMMANDS: IssueCommand[] = [
   },
   {
     name: 'action',
-    summary:
-      'Run a git action on an issue: action <id> <kind: rebase|pr|merge|integrate>. integrate (epics only) rebuilds the integration branch from closed children — local-only, never merges to the parent branch.',
-    args: z.strictObject({ id: idArg, kind: z.enum(['rebase', 'pr', 'merge', 'integrate']) }),
+    summary: 'Run a git action on an issue: action <id> <kind: rebase|pr|merge>.',
+    args: z.strictObject({ id: idArg, kind: z.enum(['rebase', 'pr', 'merge']) }),
     positionals: ['id', 'kind'],
     async run(c, a) {
-      // integrate is its own local-only proc (like cleanup): it must never be
-      // hub-forwarded, while the other kinds go through the forwarding action proc.
-      const r = (
-        a.kind === 'integrate'
-          ? await c.issues.integrate.mutate({ id: a.id as string })
-          : await c.issues.action.mutate({
-              id: a.id as string,
-              kind: a.kind as 'rebase' | 'pr' | 'merge',
-            })
-      ) as { ok: boolean; output: string }
+      const r = (await c.issues.action.mutate({
+        id: a.id as string,
+        kind: a.kind as 'rebase' | 'pr' | 'merge',
+      })) as { ok: boolean; output: string; waiting?: boolean }
+      // Still waiting for its machine, or still running there (POD-8067): not a failure, and
+      // nothing is done yet; the output names the record to cancel or follow.
+      if (r.waiting) {
+        return {
+          text: `${a.kind}: STILL WAITING\n${r.output}`.trim(),
+          data: r,
+          exitCode: EXIT_NOT_ENDED,
+        }
+      }
       return { text: `${a.kind}: ${r.ok ? 'OK' : 'FAILED'}\n${r.output}`.trim(), data: r }
     },
   },
@@ -1280,6 +1244,30 @@ export const ISSUE_COMMANDS: IssueCommand[] = [
         output: string
       }
       return { text: `cleanup: ${r.ok ? 'OK' : 'REFUSED'}\n${r.output}`.trim(), data: r }
+    },
+  },
+  {
+    name: 'remove-worktree',
+    summary:
+      "Ask for a closed issue's worktree to be removed from its machine: remove-worktree <id> [--force] [--wait[=seconds]] [--json]. The server checks it as for its own removal (no session running there, …) and says why when it refuses; the machine keeps a worktree with changes unless --force discards the working copy (the branch is kept). --wait follows it (60 s without a value). Exit 0 removed, 1 failed/cancelled/expired, 75 not ended in time, 2 usage. Follow later with `podium command show <command id>`.",
+    args: z.strictObject({
+      id: idArg,
+      force: z.boolean().optional(),
+      wait: z.union([z.boolean(), z.string()]).optional(),
+    }),
+    positionals: ['id'],
+    usageExitCode: EXIT_USAGE,
+    async run(c, a) {
+      const wait = waitSecondsOf(a.wait)
+      const issue = (await c.issues.get.query({ id: a.id as string })) as { id: string } | null
+      if (!issue) throw new Error(`unknown issue ${String(a.id)}`)
+      return await removeWorktree(
+        c as unknown as CommandStatusClient,
+        issue.id,
+        wait,
+        () => `eff_${globalThis.crypto.randomUUID()}`,
+        a.force === true,
+      )
     },
   },
   {
@@ -1325,13 +1313,21 @@ export const ISSUE_COMMANDS: IssueCommand[] = [
     }),
     positionals: ['id'],
     async run(c, a) {
-      const i = (await c.issues.addSession.mutate({
-        id: a.id as string,
-        ...(a.agent ? { agentKind: a.agent as string } : {}),
-        ...(a.credential ? { credential: a.credential as string } : {}),
-        ...(a.forceUnknownModel ? { forceUnknownModel: true } : {}),
-      })) as { seq: number; warning?: string }
-      return { text: `session added to #${i.seq}${warned(i)}`, data: i }
+      const { i, waiting } = await followed(
+        c,
+        (await c.issues.addSession.mutate({
+          id: a.id as string,
+          ...(a.agent ? { agentKind: a.agent as string } : {}),
+          ...(a.credential ? { credential: a.credential as string } : {}),
+          ...(a.forceUnknownModel ? { forceUnknownModel: true } : {}),
+        })) as { seq: number; warning?: string; effectId?: string },
+      )
+      return {
+        text: waiting
+          ? `session for #${i.seq}: ${waiting}${warned(i)}`
+          : `session added to #${i.seq}${warned(i)}`,
+        data: i,
+      }
     },
   },
   {
@@ -1340,11 +1336,20 @@ export const ISSUE_COMMANDS: IssueCommand[] = [
     args: z.strictObject({ id: idArg }),
     positionals: ['id'],
     async run(c, a) {
-      const i = (await c.issues.addShell.mutate({ id: a.id as string })) as {
-        seq: number
-        warning?: string
+      const { i, waiting } = await followed(
+        c,
+        (await c.issues.addShell.mutate({ id: a.id as string })) as {
+          seq: number
+          warning?: string
+          effectId?: string
+        },
+      )
+      return {
+        text: waiting
+          ? `shell for #${i.seq}: ${waiting}${warned(i)}`
+          : `shell added to #${i.seq}${warned(i)}`,
+        data: i,
       }
-      return { text: `shell added to #${i.seq}${warned(i)}`, data: i }
     },
   },
   {

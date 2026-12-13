@@ -31,7 +31,7 @@ A one-person instance runs exactly the same model, so nothing here may change ho
 - **Editing.** Every active member can edit ordinary task content and properties and comment (D5). Description and brief edits are kept as attributed revisions that can be restored. Only a comment's author edits that comment.
 - **The assignee.** Each task has exactly one accountable human, shown as **Assignee** (D1, D10). Any active member can reassign a task to any active member (D2). Agents never change the human assignee.
 - **Creator and collaborators.** The creator is recorded separately and never changes. In the first release a task's collaborators are the members who explicitly joined it or started work on it (their personal start or join records). There is no separate add-collaborator command; naming someone else as a collaborator comes with following, which is deferred. Collaborators gain no access.
-- **Lifecycle commands.** Destructive or operational commands (delete, restore, shipping, stage transitions with gates) keep their own command contracts. Being able to edit a task is not enough to run them.
+- **Lifecycle commands.** Destructive or operational commands (delete, restore, stage transitions with gates) keep their own command contracts. Being able to edit a task is not enough to run them.
 - **The sidebar is personal (D3).** It shows tasks the person started or joined, plus a removable "assigned to you by X" row for tasks assigned to them. Seeing a task, searching for it or opening it adds nothing to the sidebar.
 
 ### 2.3 Sessions and agents are private

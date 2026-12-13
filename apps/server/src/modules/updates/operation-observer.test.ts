@@ -6,9 +6,10 @@ import type { UpdatesService } from './service'
 
 describe('update operation transition effects', () => {
   it('ignores terminal restatement and running metadata, and settles only update transitions', async () => {
+    const targets = { publishNextTargets: vi.fn(), withdrawFailedTarget: vi.fn() }
     const updates = {
       withdrawAuthorization: vi.fn(),
-      publishNextTargets: vi.fn(),
+      targets,
       releaseInFlightGrants: vi.fn(),
       approvedTarget: vi.fn(),
     }
@@ -28,17 +29,17 @@ describe('update operation transition effects', () => {
     await observe({ ...row, state: 'running' }, 'running')
     await observe({ ...row, kind: 'other' }, 'running')
     expect(updates.withdrawAuthorization).not.toHaveBeenCalled()
-    expect(updates.publishNextTargets).not.toHaveBeenCalled()
+    expect(targets.publishNextTargets).not.toHaveBeenCalled()
     expect(reconciler.onOperationStarted).not.toHaveBeenCalled()
     expect(reconciler.onOperationSettled).not.toHaveBeenCalled()
     await observe({ ...row, state: 'running' }, undefined)
     expect(reconciler.onOperationStarted).toHaveBeenCalledOnce()
     await observe(row, 'running')
     expect(updates.withdrawAuthorization).toHaveBeenCalledOnce()
-    expect(updates.publishNextTargets).toHaveBeenCalledOnce()
+    expect(targets.publishNextTargets).toHaveBeenCalledOnce()
     expect(reconciler.onOperationSettled).toHaveBeenCalledExactlyOnceWith('dev', target, 'done')
     expect(updates.withdrawAuthorization.mock.invocationCallOrder[0]).toBeLessThan(
-      updates.publishNextTargets.mock.invocationCallOrder[0]!,
+      targets.publishNextTargets.mock.invocationCallOrder[0]!,
     )
   })
 })

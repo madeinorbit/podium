@@ -429,14 +429,16 @@ describe('customer upgrade skew lane', () => {
       () => `enrolled v0.1.0 ready after upgrade\n${daemon.log()}`,
     )
     expect(online.id).toBe(asMachineId(identity.machineId))
-    // v0.1.0 predates daemonReadiness telemetry. Readiness here is an actual
-    // request/reply through this exact daemon, not a fabricated newer report.
-    mkdirSync(join(daemon.stateDir, 'ready-proof'), { recursive: true })
-    const listing = await server.api.repos.browse.query({
+    // v0.1.0 predates daemonReadiness telemetry, and machine queries (POD-8022).
+    // A folder listing asked of it is refused as too old, which the server can
+    // only say of a link it holds to this exact daemon: an offline machine is
+    // refused `machine-offline` instead.
+    const asked = await server.api.machineQueries.ask.query({
       machineId: asMachineId(identity.machineId),
-      path: daemon.stateDir,
+      kind: 'dir.browse',
+      request: { path: daemon.stateDir },
     })
-    expect(listing.entries.some((entry) => entry.name === 'ready-proof')).toBe(true)
+    expect(asked).toMatchObject({ ok: false, reason: 'machine-too-old' })
     expect(daemon.exitCode(), daemon.log()).toBeNull()
     const upgraded = openDatabase(join(stateDir, 'podium.db'))
     try {
@@ -725,12 +727,13 @@ exec ${shell(process.execPath)} --conditions=@podium/source ${shell(currentCli)}
         ),
       () => restored.log(),
     )
-    mkdirSync(join(restored.stateDir, 'candidate-ready'), { recursive: true })
-    const listing = await server.api.repos.browse.query({
+    // The retained v0.1.0 daemon holds the link again: refused as too old, not offline.
+    const asked = await server.api.machineQueries.ask.query({
       machineId: asMachineId(restored.machineId),
-      path: restored.stateDir,
+      kind: 'dir.browse',
+      request: { path: restored.stateDir },
     })
-    expect(listing.entries.some((entry) => entry.name === 'candidate-ready')).toBe(true)
+    expect(asked).toMatchObject({ ok: false, reason: 'machine-too-old' })
     expect(await server.reachable()).toBe(true)
   }, 120_000)
 

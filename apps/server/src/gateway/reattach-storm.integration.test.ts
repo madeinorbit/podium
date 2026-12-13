@@ -46,6 +46,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { asSessionId, type MachineId } from '@podium/model'
 import {
+  CAP_MACHINE_QUERIES_V1,
   CAP_METADATA_DELTA,
   CAP_TERMINAL_OUTPUT_BINARY_V1,
   CLIENT_WIRE_VERSION,
@@ -88,6 +89,7 @@ describe('a daemon reattach storm', () => {
     // The Sync child serves `/feed`, as a self-hosted server's does (POD-7769: the main
     // process serves no saved data); a test runner turns it off unless asked.
     handle = await startServer({
+      apiAndMachineInOneProcessForTests: true,
       skipSyncWorkerForTests: true,
       port: 0,
       syncChild: 'child',
@@ -95,7 +97,7 @@ describe('a daemon reattach storm', () => {
     while (handle.syncChild?.status().ready !== true) {
       await new Promise((resolve) => setTimeout(resolve, 10))
     }
-    machineId = handle.registry.modules.machines.hostMachine!.id
+    machineId = handle.registry.live.machines.hostMachine!.id
     // A session can only be created on an ONLINE machine, so the host has to be
     // attached before the fixture exists. This sink is superseded by the storm's
     // first round, which is exactly the reattach shape under test.
@@ -105,7 +107,7 @@ describe('a daemon reattach storm', () => {
         { length: SESSIONS },
         async (_, i) =>
           (
-            await handle.registry.modules.sessions.createSession({
+            await handle.registry.live.sessions.createSession({
               agentKind: 'shell',
               cwd: `/repo/w${i}`,
               machineId,
@@ -113,7 +115,7 @@ describe('a daemon reattach storm', () => {
           ).sessionId,
       ),
     )
-    handle.registry.modules.sessions.flushBroadcasts()
+    handle.registry.live.sessions.flushBroadcasts()
   })
 
   afterAll(async () => {
@@ -180,7 +182,7 @@ describe('a daemon reattach storm', () => {
     // This fixture owns the in-process gateway, with worker threads suppressed.
     // Seed the consumer from the same scoped session query as the HTTP list;
     // real worker bootstrapping has its own socket/HTTP integration fixture.
-    for (const row of await handle.registry.modules.sessions.listSessions(undefined, 'rpc')) {
+    for (const row of await handle.registry.live.sessions.listSessions(undefined, 'rpc')) {
       sessions.set(row.sessionId, row)
     }
     return {
@@ -360,7 +362,7 @@ describe('a daemon reattach storm', () => {
           // served — a storm that never yields is a different (and unshipped) bug.
           await Promise.resolve()
         }
-        handle.registry.modules.sessions.flushBroadcasts()
+        handle.registry.live.sessions.flushBroadcasts()
 
         // AC 1: /health stayed responsive. Every probe issued mid-storm resolved,
         // and resolved with the real body — a 500 or an empty response would satisfy
@@ -421,30 +423,38 @@ describe('a daemon reattach storm', () => {
     // reconnect. That is the daemon plane's 10s sweep, and if the sink identity
     // were not checked the sweep's own reaping would leave the machine
     // permanently unroutable while its daemon sits happily connected.
-    const machines = handle.registry.modules.machines
+    const machines = handle.registry.live.machines
     const stale: ControlMessage[] = []
     const fresh: ControlMessage[] = []
     const staleSend = (msg: ControlMessage): void => void stale.push(msg)
     const freshSend = (msg: ControlMessage): void => void fresh.push(msg)
 
-    await handle.registry.gateway.attachDaemon(machineId, staleSend)
-    await handle.registry.gateway.attachDaemon(machineId, freshSend) // reconnect wins the slot
+    // Both links take machine queries: the cancel below is refused on a link that does not
+    // (POD-8022), which would say nothing about which socket holds the slot.
+    await handle.registry.gateway.attachDaemon(machineId, staleSend, [CAP_MACHINE_QUERIES_V1])
+    // reconnect wins the slot
+    await handle.registry.gateway.attachDaemon(machineId, freshSend, [CAP_MACHINE_QUERIES_V1])
     handle.registry.gateway.detachDaemon(machineId, staleSend) // …then the late close arrives
-    expect(machines.hasDaemon(machineId)).toBe(true)
+    expect(machines.linkedHere(machineId)).toBe(true)
 
     // Routed to the LIVE socket, and the counterfactual: the superseded sink must
     // receive nothing. Asserting only "fresh got it" would pass for a fan-out to
     // both, which is a different bug (a detached daemon still being written to).
     stale.length = 0
     fresh.length = 0
-    machines.toMachine(machineId, { type: 'inventoryRequest' })
-    expect(fresh).toEqual([{ type: 'inventoryRequest' }])
+    machines.toMachine(machineId, {
+      type: 'machineQueryCancel',
+      id: 'a0a00000-0000-4000-8000-000000000001',
+    })
+    expect(fresh).toEqual([
+      { type: 'machineQueryCancel', id: 'a0a00000-0000-4000-8000-000000000001' },
+    ])
     expect(stale).toEqual([])
 
     // The instrument must be able to say YES: a close from the CURRENT socket
-    // does detach. Without this, "hasDaemon stayed true" is equally satisfied by
+    // does detach. Without this, "linkedHere stayed true" is equally satisfied by
     // a detach path that never removes anything.
     handle.registry.gateway.detachDaemon(machineId, freshSend)
-    expect(machines.hasDaemon(machineId)).toBe(false)
+    expect(machines.linkedHere(machineId)).toBe(false)
   })
 })

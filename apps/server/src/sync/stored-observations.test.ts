@@ -6,12 +6,13 @@ import { openDatabase } from '@podium/runtime/sqlite'
 import { collectRecords } from '@podium/sync/record-builders'
 import { sql } from 'drizzle-orm'
 import { describe, expect, it } from 'vitest'
-import { SessionRegistry } from '../relay'
+import { SessionRegistry } from '../live/relay'
 import { SELF_HOSTED_WORKSPACE_ID } from '../self-hosted-workspace'
 import { recordReadsOver } from '../sync-worker/record-reads'
 import { assignHostMachine } from '../test-support/host-daemon'
 import { rawSql } from '../test-support/issue-corpus'
 import { loggedRows } from '../test-support/logged-rows'
+import { reportToServer } from '../test-support/machine-reports'
 import { openTestStore } from '../test-support/open-test-store'
 import { quietBackgroundWork } from '../test-support/statement-count'
 import { type RecordReads, serverRecordBuilders } from './record-builders'
@@ -32,7 +33,7 @@ describe('stored observations (POD-6765)', () => {
     const machine = store.hostMachine!.id
     const reads: RecordReads = {
       store,
-      effectExecutors: registry.modules.effects!.executors,
+      effectExecutors: registry.live.effects.executors,
       now: Date.now,
     }
     let expected: Map<string, unknown[]>
@@ -83,8 +84,7 @@ describe('stored observations (POD-6765)', () => {
       ).toBe(false)
       expect(await store.sync.maxChangeSeq()).toBe(afterGit)
 
-      await registry.modules.memory.onDiscovery(
-        machine,
+      await registry.services.memory.indexConversations(
         [
           ConversationDiscoveryWire.parse({
             id: 'native-1',
@@ -99,9 +99,10 @@ describe('stored observations (POD-6765)', () => {
             updatedAt: AT,
           }),
         ],
-        [],
+        machine,
+        1,
       )
-      await registry.modules.memory.setConversationMeta(
+      await registry.services.memory.setConversationMeta(
         registry.issues.reports.store.serverWriter,
         { kind: 'system', id: 'stored-observations-test' },
         { id: 'native-1', name: 'Curated', summary: 'Kept' },
@@ -119,15 +120,17 @@ describe('stored observations (POD-6765)', () => {
       )
 
       // A repeated harness observation advances internal lastSeen only.
-      await registry.modules.machines.recordHarnessVersion(machine, {
-        type: 'machineHarnessVersion',
+      await reportToServer(registry, machine, 'machineHarnessVersion', {
         harness: 'codex',
         version: '0.154.0',
         probedAt: AT,
       })
+      await reportToServer(registry, machine, 'machineQuota', {
+        agents: [],
+        sampledAt: AT,
+      })
       const beforeRepeat = await store.sync.maxChangeSeq()
-      await registry.modules.machines.recordHarnessVersion(machine, {
-        type: 'machineHarnessVersion',
+      await reportToServer(registry, machine, 'machineHarnessVersion', {
         harness: 'codex',
         version: '0.154.0',
         probedAt: '2026-11-10T13:00:00.000Z',
@@ -138,6 +141,7 @@ describe('stored observations (POD-6765)', () => {
       )[0]!.value
       expect(access).toMatchObject({
         hostsServer: true,
+        machineQuota: { machineId: machine, agents: [], reportedAt: expect.any(String) },
         harnessVersions: [expect.objectContaining({ version: '0.154.0', firstSeen: AT })],
       })
       expect(access).not.toHaveProperty('harnessVersions.0.lastSeen')

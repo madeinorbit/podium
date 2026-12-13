@@ -46,10 +46,6 @@ export const LOCAL_MACHINE_ALLOWLIST: readonly HostAccessException[] = [
     path: 'gateway/mobile-client-versions.ts',
     reason: 'Persists the installation mobile-client compatibility ledger.',
   },
-  {
-    path: 'modules/sessions/handoff-transfer.ts',
-    reason: 'Stages temporary files for daemon-to-daemon handoff transfers.',
-  },
   { path: 'server.ts', reason: 'Reads installation TLS files at the server composition root.' },
   {
     path: 'setup-enrollment.ts',
@@ -68,6 +64,10 @@ export const LOCAL_MACHINE_ALLOWLIST: readonly HostAccessException[] = [
     reason: "Makes the Sync child's owner-only socket beside the database it serves.",
   },
   {
+    path: 'modules/machine-queries/pipe.ts',
+    reason: "Makes the link holder's owner-only machine query socket in the state directory.",
+  },
+  {
     path: 'store/executor/lane-intent-audit.ts',
     reason: 'Writes the opt-in statement-intent test-lane report.',
   },
@@ -84,7 +84,28 @@ export const HOST_MACHINE_ALLOWLIST: readonly HostAccessException[] = [
     reason: 'Composes nullable installation identity, install features and maintenance.',
   },
   {
-    path: 'relay.ts',
+    path: 'installation.ts',
+    reason:
+      'Starts the installation: enrollment, update keys, server moves and the control socket.',
+  },
+  {
+    path: 'installation-services.ts',
+    reason: 'Builds the server move on the installation machine and checks it is capable.',
+  },
+  {
+    path: 'workspace-composition.ts',
+    reason: "Hands the installation machine to the workspace's same-machine sign-in rule.",
+  },
+  {
+    path: 'api-services.ts',
+    reason: 'Hands the installation machine to host setup, a row write of the api services.',
+  },
+  {
+    path: 'modules/machines/host-setup.ts',
+    reason: 'Completes host setup: grants the unowned installation machine to its first admin.',
+  },
+  {
+    path: 'live/relay.ts',
     reason: 'Injects installation identity into machine, update and server-move services.',
   },
   {
@@ -116,7 +137,7 @@ export const HOST_MACHINE_ALLOWLIST: readonly HostAccessException[] = [
     reason: 'Refuses host enrollment when the installation has no machine.',
   },
   {
-    path: 'modules/fleet/uninstall-effect.ts',
+    path: 'modules/fleet/uninstall-command.ts',
     reason: 'Refuses to uninstall Podium from the machine the server runs on.',
   },
   {

@@ -2,6 +2,7 @@ import {
   type Capabilities,
   MembershipRefused,
   type MembershipView,
+  type SupportGrantView,
   type WorkspaceIdentity,
 } from '@podium/identity'
 import { asUserId, LoginEmail, type UserId } from '@podium/model'
@@ -9,10 +10,22 @@ import { type Context, Hono } from 'hono'
 import { z } from 'zod'
 import { isAllowedHttpOrigin } from './http-cors'
 import { CreateMemberInvite, InvitePassword, memberLinks } from './member-links'
+import {
+  LimitsUnavailable,
+  PlanLimitReached,
+  planLimitAnswer,
+  type WorkspaceLimitsOf,
+} from './plan-limits'
+import { type SettingsAuditRow, supportAccessRow } from './store/settings-audit'
 import type { UsersRepository } from './store/users'
+import { SUPPORT_CONSENT_HOURS, type SupportStaffOf } from './support-access'
+import { workspaceSuspendedAnswer } from './workspace-suspended-answer'
 
 export const REAUTH_REQUIRED = 'reauth_required'
-const MemberTarget = z.object({ id: z.string().min(1), current: z.string().max(1024).optional() })
+const MemberTarget = z.object({
+  id: z.string().min(1).max(4096),
+  current: z.string().max(1024).optional(),
+})
 export const MEMBER_ACTIONS = [
   'setRole',
   'disable',
@@ -54,15 +67,30 @@ export function memberActions(
   )
 }
 
+/**
+ * The server's refusal for an identity refusal of a plan's limit: `plan-limit` names the
+ * seats, and the plan's upgrade link is asked for only now, on the refusal's path.
+ */
+async function planLimitOf(
+  error: unknown,
+  workspaceLimits: WorkspaceLimitsOf | undefined,
+): Promise<unknown> {
+  if (!(error instanceof MembershipRefused)) return error
+  if (error.code === 'limits-unavailable') return new LimitsUnavailable()
+  if (error.code !== 'plan-limit' || error.seats === undefined) return error
+  const upgradeUrl = (await workspaceLimits?.().catch(() => null))?.upgradeUrl
+  return new PlanLimitReached('members', error.seats.allowed, error.seats.current, upgradeUrl)
+}
+
 export function registerMemberRoutes(
   app: Hono,
-  options: {
+  deps: (request: Request) => {
     users: UsersRepository
     identity: WorkspaceIdentity
     resolveUserId: (request: Request) => Promise<UserId | undefined>
     appUrl: () => string | undefined
     allowedOrigins?: ReadonlySet<string>
-    onDeviceSignInEnded?: (id: string, accountId: string | null) => void
+    onDeviceSignInEnded?: (id: string, accountId: string | null) => void | Promise<void>
     /**
      * After sign-out-everywhere committed: tell every process holding the member's sockets,
      * so the ones whose sign-ins ended close now (POD-7288).
@@ -74,17 +102,25 @@ export function registerMemberRoutes(
      * holds a sign-in. `desktop` labels the row (see `browserSignInDevice`).
      */
     signInOfOwn?: (request: Request, desktop: boolean) => Promise<Headers | undefined>
-    onMembershipChanged?: (
-      memberId: string,
-      change: 'remove' | 'disable' | 'enable' | 'role',
-    ) => void
+    /** The workspace's plan limits (POD-8439): a `plan-limit` refusal names its upgrade link. */
+    workspaceLimits?: WorkspaceLimitsOf
+    /**
+     * The Podium staff accounts that may hold a support grant (POD-8549, the plugins'
+     * `supportStaff`). Absent on a self-hosted server: the support routes answer 404.
+     */
+    supportStaff?: SupportStaffOf
+    /** Appends one row to the workspace's audit trail (a grant opened or closed). */
+    appendAudit?: (row: SettingsAuditRow) => Promise<void>
   },
 ) {
-  const { users, identity } = options
-  const { core, memberships } = identity
-  const links = memberLinks(options)
   const routes = new Hono()
-  routes.onError((error, c) => {
+  routes.onError(async (error, c) => {
+    const suspended = workspaceSuspendedAnswer(error)
+    if (suspended !== undefined) return c.json(suspended.body, suspended.status)
+    // A plan's limit (POD-8439): the one refusal every transport answers.
+    const limited = await planLimitOf(error, deps(c.req.raw).workspaceLimits)
+    const answer = planLimitAnswer(limited)
+    if (answer) return c.json(answer.body, answer.status)
     if (error instanceof MembershipRefused) {
       const status =
         error.code === 'admin-required'
@@ -93,9 +129,11 @@ export function registerMemberRoutes(
             ? 409
             : error.code === 'unavailable'
               ? 404
-              : error.code === 'not-allowed'
-                ? 403
-                : 400
+              : error.code === 'support-active'
+                ? 409
+                : error.code === 'not-allowed'
+                  ? 403
+                  : 400
       const messages: Partial<Record<MembershipRefused['code'], string>> = {
         'last-admin': 'The last administrator cannot be demoted, disabled or removed',
         'admin-required': 'Administrator required',
@@ -104,6 +142,8 @@ export function registerMemberRoutes(
         'email-mismatch': 'Use the invited email',
         'not-allowed': 'This action is unavailable for this membership',
         'invitation-invalid': 'Link is invalid or no longer available',
+        'support-active': 'Podium support already has access; end it first',
+        'support-invalid': 'Choose 4, 24 or 72 hours',
       }
       return c.json(
         { error: messages[error.code] ?? 'Membership change refused', code: error.code },
@@ -121,6 +161,7 @@ export function registerMemberRoutes(
     )
   })
   routes.use('*', async (c, next) => {
+    const options = deps(c.req.raw)
     c.header('Cache-Control', 'no-store')
     const origin = c.req.header('origin')
     if (origin && !isAllowedHttpOrigin(origin, new URL(c.req.url).host, options.allowedOrigins))
@@ -128,6 +169,8 @@ export function registerMemberRoutes(
     await next()
   })
   const actorMembership = async (request: Request) => {
+    const options = deps(request)
+    const { memberships } = options.identity
     const id = await options.resolveUserId(request)
     if (!id) return undefined
     return (await memberships.list()).find((m) => m.memberId === id && m.status === 'active')
@@ -136,12 +179,12 @@ export function registerMemberRoutes(
     const member = await actorMembership(request)
     return member?.role === 'admin' ? member : undefined
   }
-  const confirmed = async (member: MembershipView, current: string | undefined) =>
+  const confirmed = async (request: Request, member: MembershipView, current: string | undefined) =>
     !member.hasPassword ||
     Boolean(
       member.account &&
         current !== undefined &&
-        (await core.accounts.verifyPassword(member.account.id, current)),
+        (await deps(request).identity.core.accounts.verifyPassword(member.account.id, current)),
     )
   const reauthRequired = (c: Context) =>
     c.json({ error: 'Confirm with your current password', code: REAUTH_REQUIRED }, 403)
@@ -149,10 +192,14 @@ export function registerMemberRoutes(
     const actor = await admin(c.req.raw)
     if (!actor) return { refusal: c.json({ error: 'Administrator required' }, 403) }
     const body = MemberTarget.passthrough().parse(await c.req.json())
-    if (!(await confirmed(actor, body.current))) return { refusal: reauthRequired(c) }
+    if (!(await confirmed(c.req.raw, actor, body.current))) return { refusal: reauthRequired(c) }
     return { actor: { memberId: actor.memberId }, body, target: body.id }
   }
   routes.get('/list', async (c) => {
+    const {
+      users,
+      identity: { core, memberships },
+    } = deps(c.req.raw)
     const actor = await admin(c.req.raw)
     if (!actor) return c.json({ error: 'Administrator required' }, 403)
     const members = await memberships.list()
@@ -183,6 +230,8 @@ export function registerMemberRoutes(
     })
   })
   routes.get('/directory', async (c) => {
+    const options = deps(c.req.raw)
+    const { users } = options
     const actor = await options.resolveUserId(c.req.raw)
     const self = actor ? await users.get(actor) : undefined
     if (!actor || !self || self.disabledAt) return c.json({ error: 'Sign in required' }, 401)
@@ -194,13 +243,19 @@ export function registerMemberRoutes(
     return c.json({ members, currentMemberId: actor })
   })
   routes.post('/invite', async (c) => {
+    const options = deps(c.req.raw)
+    const {
+      users,
+      identity: { memberships },
+    } = options
     const actor = await admin(c.req.raw)
     if (!actor) return c.json({ error: 'Administrator required' }, 403)
     const { current, deviceKind, ...data } = CreateMemberInvite.extend({
       current: z.string().max(1024).optional(),
       deviceKind: z.literal('desktop').optional(),
     }).parse(await c.req.json())
-    if (data.role === 'admin' && !(await confirmed(actor, current))) return reauthRequired(c)
+    if (data.role === 'admin' && !(await confirmed(c.req.raw, actor, current)))
+      return reauthRequired(c)
     const result = await memberships.invite({ actor: { memberId: actor.memberId }, ...data })
     // A FIRST INVITATION MUST NOT SIGN ITS ADMIN OUT (POD-7838). An admin who
     // never set a password is served by the same-machine rule, which holds no
@@ -215,48 +270,61 @@ export function registerMemberRoutes(
       email: result.membership.invitedEmail,
       role: result.membership.role,
     }
-    await users.audit('members.invite', asUserId(actor.memberId), {
-      inviteId: invite.id,
-      memberId: invite.memberId,
-      role: invite.role,
-    })
+    // Memberships in a database of their own reach this workspace through the identity
+    // catch-up, which records every invitation, this one included (POD-8457).
+    if (options.identity.membershipStorage !== 'separate')
+      await users.audit('members.invite', asUserId(actor.memberId), {
+        inviteId: invite.id,
+        memberId: invite.memberId,
+        role: invite.role,
+      })
     return c.json({ invite, url: linkFor(c, invite.token).href, mailSent: result.mailed })
   })
   routes.post('/revoke', async (c) => {
+    const {
+      users,
+      identity: { memberships },
+    } = deps(c.req.raw)
     const actor = await admin(c.req.raw)
     if (!actor) return c.json({ error: 'Administrator required' }, 403)
-    const { id } = z.object({ id: z.string().min(1) }).parse(await c.req.json())
+    const { id } = z.object({ id: z.string().min(1).max(4096) }).parse(await c.req.json())
     await memberships.revokeInvitation({ actor: { memberId: actor.memberId }, invitationId: id })
     await users.audit('members.inviteRevoked', asUserId(actor.memberId), { inviteId: id })
     return c.json({ ok: true })
   })
   for (const action of ['remove', 'disable', 'enable'] as const)
     routes.post(`/${action}`, async (c) => {
+      const { memberships } = deps(c.req.raw).identity
       const change = await confirmedAdmin(c)
       if ('refusal' in change) return change.refusal
       await memberships[action]({ actor: change.actor, memberId: change.target })
-      options.onMembershipChanged?.(change.target, action)
       return c.json({ ok: true })
     })
   routes.post('/role', async (c) => {
+    const { memberships } = deps(c.req.raw).identity
     const change = await confirmedAdmin(c)
     if ('refusal' in change) return change.refusal
     const { role } = z.object({ role: z.enum(['admin', 'member']) }).parse(change.body)
     await memberships.setRole({ actor: change.actor, memberId: change.target, role })
-    options.onMembershipChanged?.(change.target, 'role')
     return c.json({ ok: true })
   })
   routes.post('/recovery', async (c) => {
+    const links = memberLinks(deps(c.req.raw))
     const change = await confirmedAdmin(c)
     if ('refusal' in change) return change.refusal
     const invite = await links.createRecovery(asUserId(change.actor.memberId), change.target)
     return c.json({ invite, url: linkFor(c, invite.token).href })
   })
   routes.post('/sign-out-everywhere', async (c) => {
+    const options = deps(c.req.raw)
+    const {
+      users,
+      identity: { core, memberships },
+    } = options
     const actor = await actorMembership(c.req.raw)
     if (!actor?.account) return c.json({ error: 'Sign in required' }, 401)
     const { id } = z
-      .object({ id: z.string().min(1).optional() })
+      .object({ id: z.string().min(1).max(4096).optional() })
       .parse(await c.req.json().catch(() => ({})))
     const target = id ?? actor.memberId
     if (
@@ -280,15 +348,17 @@ export function registerMemberRoutes(
       await users.audit('members.signOut', asUserId(actor.memberId), { memberId: target })
       return { ids, accountId }
     })
-    for (const id of ended.ids) options.onDeviceSignInEnded?.(id, ended.accountId)
+    for (const id of ended.ids) await options.onDeviceSignInEnded?.(id, ended.accountId)
     options.onSignedOutEverywhere?.(asUserId(target))
     return c.json({ ok: true })
   })
   routes.post('/inspect', async (c) => {
+    const links = memberLinks(deps(c.req.raw))
     const { token } = z.object({ token: z.string().max(100) }).parse(await c.req.json())
     return c.json(await links.inspect(token))
   })
   routes.post('/complete', async (c) => {
+    const links = memberLinks(deps(c.req.raw))
     const body = z
       .object({
         token: z.string().max(100),
@@ -300,7 +370,117 @@ export function registerMemberRoutes(
       .parse(await c.req.json())
     return c.json(await links.complete(body))
   })
+  // -------------------------------------------------------------------------
+  // PODIUM SUPPORT ACCESS (POD-8549): an admin lets a Podium staff account in for 4, 24 or 72
+  // hours, sees the grants that admit someone now, and ends one at once. Only the staff the
+  // plugins name may hold one; with no plugin (self-hosted) these routes do not answer.
+  // -------------------------------------------------------------------------
+  const supportUnavailable = (c: Context) =>
+    c.json({ error: 'Podium support access is not available', code: 'support-unavailable' }, 404)
+  /** A grant as the People screen shows it: who, until when, who let them in, and why. */
+  const grantJson = async (
+    users: UsersRepository,
+    staff: readonly { accountId: string; label: string }[],
+    grant: SupportGrantView,
+  ) => {
+    const admin = grant.grantedBy.startsWith('member:')
+      ? grant.grantedBy.slice('member:'.length)
+      : undefined
+    const adminName = admin ? (await users.get(asUserId(admin)))?.displayName : undefined
+    return {
+      id: grant.memberId,
+      accountId: grant.accountId,
+      name:
+        staff.find((entry) => entry.accountId === grant.accountId)?.label ??
+        grant.account?.name ??
+        'Podium support',
+      createdAt: grant.createdAt.toISOString(),
+      expiresAt: grant.expiresAt.toISOString(),
+      grantedBy: admin
+        ? { kind: 'member' as const, id: admin, name: adminName ?? 'Removed member' }
+        : { kind: 'operator' as const, id: null, name: 'Podium (break-glass)' },
+      reason: grant.reason,
+    }
+  }
+  routes.get('/support', async (c) => {
+    const options = deps(c.req.raw)
+    const actor = await admin(c.req.raw)
+    if (!actor) return c.json({ error: 'Administrator required' }, 403)
+    if (!options.supportStaff) return supportUnavailable(c)
+    const [staff, grants] = await Promise.all([
+      options.supportStaff(),
+      options.identity.memberships.supportGrants(),
+    ])
+    return c.json({
+      staff,
+      hours: SUPPORT_CONSENT_HOURS,
+      grants: await Promise.all(grants.map((grant) => grantJson(options.users, staff, grant))),
+    })
+  })
+  routes.post('/support/grant', async (c) => {
+    const options = deps(c.req.raw)
+    const actor = await admin(c.req.raw)
+    if (!actor) return c.json({ error: 'Administrator required' }, 403)
+    if (!options.supportStaff) return supportUnavailable(c)
+    const body = z
+      .object({
+        accountId: z.string().min(1).max(4096).optional(),
+        hours: z.number().int(),
+        current: z.string().max(1024).optional(),
+      })
+      .parse(await c.req.json())
+    if (!(SUPPORT_CONSENT_HOURS as readonly number[]).includes(body.hours))
+      throw new MembershipRefused('support-invalid')
+    // Letting someone into the workspace is confirmed like the other admin changes.
+    if (!(await confirmed(c.req.raw, actor, body.current))) return reauthRequired(c)
+    const staff = await options.supportStaff()
+    // With one staff account there is nothing to choose: it is that one.
+    const accountId = body.accountId ?? (staff.length === 1 ? staff[0]?.accountId : undefined)
+    if (!accountId || !staff.some((entry) => entry.accountId === accountId)) {
+      return c.json({ error: 'Choose a Podium support account', code: 'support-staff' }, 400)
+    }
+    const grant = await options.identity.memberships.grantSupport({
+      actor: { memberId: actor.memberId },
+      accountId,
+      hours: body.hours,
+      kind: 'consent',
+    })
+    await options.appendAudit?.(
+      supportAccessRow({
+        action: 'opened',
+        grantId: grant.memberId,
+        by: grant.grantedBy,
+        expiresAt: grant.expiresAt.toISOString(),
+        now: new Date().toISOString(),
+      }),
+    )
+    return c.json({ grant: await grantJson(options.users, staff, grant) })
+  })
+  routes.post('/support/end', async (c) => {
+    const options = deps(c.req.raw)
+    const actor = await admin(c.req.raw)
+    if (!actor) return c.json({ error: 'Administrator required' }, 403)
+    if (!options.supportStaff) return supportUnavailable(c)
+    const { id } = z.object({ id: z.string().min(1).max(4096) }).parse(await c.req.json())
+    // Ending access is never confirmed: it must be one click.
+    const ended = await options.identity.memberships.endSupport({
+      actor: { memberId: actor.memberId },
+      memberId: id,
+    })
+    if (ended) {
+      await options.appendAudit?.(
+        supportAccessRow({
+          action: 'closed',
+          grantId: ended.memberId,
+          by: `member:${actor.memberId}`,
+          now: new Date().toISOString(),
+        }),
+      )
+    }
+    return c.json({ ok: true, ended: ended !== undefined })
+  })
   function linkFor(c: Context, token: string): URL {
+    const options = deps(c.req.raw)
     const origin = c.req.header('origin')
     const browserOrigin = origin && /^https?:\/\//.test(origin) ? origin : undefined
     const url = new URL(options.appUrl() || browserOrigin || new URL(c.req.url).origin)

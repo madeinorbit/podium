@@ -115,6 +115,8 @@ import {
   unloadResident,
 } from '../../replica/disk-index'
 import type {
+  CachedReading,
+  CachedReadingKey,
   CacheMutation,
   OwnedSyncSpan,
   ReplicaCacheStore,
@@ -149,18 +151,21 @@ import {
   isQuotaError,
   requestAsPromise,
 } from './idb'
+import { readStoredEntities } from './read-rows'
 import {
   ALL_STORES,
   ENTITY_STORE,
   INDEX_STORE,
   META_STORE,
   OUTBOX_STORE,
+  READING_STORE,
   REPLICA_DB_NAME,
   REPLICA_SCHEMA_VERSION,
   type StoredEntity,
   type StoredIndexRow,
   type StoredMeta,
   type StoredOutboxRecord,
+  type StoredReadingRow,
   upgradeSchema,
 } from './schema'
 import { enqueueWrites } from './write-batch'
@@ -304,7 +309,12 @@ function scopeOf(draft: SpanDraft): string[] {
 function lanesOf(draft: SpanDraft): readonly CommitLane[] {
   const scope = scopeOf(draft)
   const lanes: CommitLane[] = []
-  if (scope.includes(ENTITY_STORE) || scope.includes(META_STORE) || scope.includes(INDEX_STORE))
+  if (
+    scope.includes(ENTITY_STORE) ||
+    scope.includes(META_STORE) ||
+    scope.includes(INDEX_STORE) ||
+    scope.includes(READING_STORE)
+  )
     lanes.push('cache')
   if (scope.includes(OUTBOX_STORE)) lanes.push('outbox')
   return lanes.length === 0 ? COMMIT_LANES : lanes
@@ -402,7 +412,7 @@ function opIdentity(op: IdbOp): string | undefined {
   if (op.kind === 'delete')
     return Array.isArray(op.key) ? JSON.stringify([op.store, ...op.key]) : undefined
   const value = op.value as Record<string, unknown>
-  if (op.store === ENTITY_STORE)
+  if (op.store === ENTITY_STORE || op.store === READING_STORE)
     return JSON.stringify([op.store, value['principal'], value['entity'], value['entityId']])
   if (op.store === OUTBOX_STORE)
     return JSON.stringify([op.store, value['principal'], value['mutationId']])
@@ -1376,8 +1386,151 @@ export class IndexedDbSyncStore {
       const { entity, entityId } = splitRowKey(key)
       draft.ops.push({ kind: 'delete', store: ENTITY_STORE, key: [principal, entity, entityId] })
     }
+    this.stageClearReadings(draft, principal, keys)
     index.clearAll()
     draft.touchedCache = true
+  }
+
+  /**
+   * POD-8047 — stage the deletion of every cached reading of a principal, in
+   * the draft's own transaction. One range delete; a store opened without a
+   * key range deletes the row of every record it holds (a reading is written
+   * only while its record's row is on disk), given or read from the index.
+   */
+  stageClearReadings(draft: SpanDraft, principal: string, keys?: ReadonlySet<string>): void {
+    const range = this.options.keyRange?.bound([principal, ''], [principal, KEY_END])
+    if (range !== undefined) {
+      draft.ops.push({ kind: 'delete', store: READING_STORE, key: range })
+      return
+    }
+    const records = new Set(keys ?? this.indexDraft(draft, principal).recordKeys())
+    const staged = draft.entities.get(principal)
+    const mirror = this.entitiesOf(principal)
+    for (const row of staged === undefined ? mirror.values() : staged.values(mirror))
+      records.add(rowKey(row.entity, row.entityId))
+    for (const key of records) {
+      const { entity, entityId } = splitRowKey(key)
+      draft.ops.push({ kind: 'delete', store: READING_STORE, key: [principal, entity, entityId] })
+    }
+  }
+
+  /** POD-8047 — every cached reading of a principal, read from disk after the cache region's queued commits. */
+  async readReadings(principal: string): Promise<CachedReading[]> {
+    this.guardReadable()
+    await this.laneTails.cache
+    if (this.durability() !== 'durable') return []
+    const tx = await this.transaction([READING_STORE], 'readonly')
+    const rows = (await requestAsPromise(
+      tx.objectStore(READING_STORE).getAll(),
+    )) as StoredReadingRow[]
+    return rows.flatMap((row) =>
+      row.principal !== principal
+        ? []
+        : Object.entries(row.readings).map(([topic, reading]) => ({
+            entity: row.entity,
+            entityId: row.entityId,
+            topic,
+            value: reading.value,
+            observedAt: reading.observedAt,
+            writtenAt: reading.writtenAt,
+          })),
+    )
+  }
+
+  /**
+   * POD-8047 — write cached readings on the cache region's queue, so it comes
+   * after every commit queued before it (a record's delete included). Degraded,
+   * nothing is written: the cache is not worth a write the store refused.
+   */
+  writeReadings(
+    principal: string,
+    batch: readonly CachedReading[],
+    removed: readonly CachedReadingKey[],
+  ): Promise<void> {
+    this.guardReadable()
+    if (batch.length === 0 && removed.length === 0) return Promise.resolve()
+    // A commit of the cache region queued after the open group comes after it.
+    this.cacheGroup = null
+    const run = this.laneTails.cache.then(async () => {
+      if (this.durability() !== 'durable') return
+      await this.commitReadings(principal, batch, removed)
+    })
+    this.laneTails.cache = run.then(
+      () => undefined,
+      () => undefined,
+    )
+    return run
+  }
+
+  /**
+   * One native transaction over the entity rows and the reading rows: a reading
+   * is written only while its record's entity row is there and only over an
+   * older `observedAt`, both read inside this transaction. Another tab's newer
+   * value, or a delete committed first, therefore wins without a leader.
+   */
+  private async commitReadings(
+    principal: string,
+    batch: readonly CachedReading[],
+    removed: readonly CachedReadingKey[],
+  ): Promise<void> {
+    const byRecord = new Map<
+      string,
+      { entity: string; entityId: string; puts: CachedReading[]; gone: string[] }
+    >()
+    const groupOf = (entity: string, entityId: string) => {
+      const key = rowKey(entity, entityId)
+      let group = byRecord.get(key)
+      if (group === undefined) {
+        group = { entity, entityId, puts: [], gone: [] }
+        byRecord.set(key, group)
+      }
+      return group
+    }
+    for (const gone of removed) groupOf(gone.entity, gone.entityId).gone.push(gone.topic)
+    for (const reading of batch) groupOf(reading.entity, reading.entityId).puts.push(reading)
+    const tx = await this.transaction([ENTITY_STORE, READING_STORE], 'readwrite')
+    const completion = transactionCompletion(tx)
+    try {
+      const readings = tx.objectStore(READING_STORE)
+      const entities = tx.objectStore(ENTITY_STORE)
+      for (const group of byRecord.values()) {
+        const id = [principal, group.entity, group.entityId]
+        // Requests of THIS transaction keep it alive across these awaits.
+        const stored = (await requestAsPromise(readings.get(id))) as StoredReadingRow | undefined
+        const next: Record<string, StoredReadingRow['readings'][string]> = {
+          ...stored?.readings,
+        }
+        for (const topic of group.gone) delete next[topic]
+        if (group.puts.length > 0 && (await requestAsPromise(entities.get(id))) !== undefined) {
+          for (const reading of group.puts) {
+            const held = next[reading.topic]
+            if (held !== undefined && held.observedAt >= reading.observedAt) continue
+            next[reading.topic] = {
+              value: reading.value,
+              observedAt: reading.observedAt,
+              writtenAt: reading.writtenAt,
+            }
+          }
+        }
+        if (Object.keys(next).length > 0)
+          readings.put({
+            principal,
+            entity: group.entity,
+            entityId: group.entityId,
+            readings: next,
+          } satisfies StoredReadingRow)
+        else if (stored !== undefined) readings.delete(id)
+      }
+      await completion
+    } catch (error) {
+      try {
+        tx.abort()
+      } catch {
+        // Already aborted by the failing request.
+      }
+      await completion.catch(() => undefined)
+      throw error
+    }
   }
 
   /** The index draft of a principal inside a span's draft. */
@@ -1520,11 +1673,12 @@ export class IndexedDbSyncStore {
     // Old caches remain readable: retire excluded rows before the first read.
     // Their index entries go with the next write of their bucket.
     if (excluded.length > 0) {
-      const retire = await this.transaction([ENTITY_STORE], 'readwrite')
+      const retire = await this.transaction([ENTITY_STORE, READING_STORE], 'readwrite')
       const completion = transactionCompletion(retire)
       for (const row of excluded) {
         const { entity, entityId } = splitRowKey(row.key)
         retire.objectStore(ENTITY_STORE).delete([row.principal, entity, entityId])
+        retire.objectStore(READING_STORE).delete([row.principal, entity, entityId])
       }
       await completion
     }
@@ -1557,7 +1711,7 @@ export class IndexedDbSyncStore {
    * download). The outbox stays: the user's unsent writes are not cache.
    */
   private async clearCacheRegion(outbox: readonly StoredOutboxRecord[]): Promise<void> {
-    const stores = [ENTITY_STORE, META_STORE, INDEX_STORE]
+    const stores = [ENTITY_STORE, META_STORE, INDEX_STORE, READING_STORE]
     const tx = await this.transaction(stores, 'readwrite')
     const completion = transactionCompletion(tx)
     for (const name of stores) tx.objectStore(name).clear()
@@ -1748,14 +1902,19 @@ export class IndexedDbSyncStore {
       }
     }
     try {
-      const write = await this.transaction([ENTITY_STORE, META_STORE, INDEX_STORE], 'readwrite')
+      const write = await this.transaction(
+        [ENTITY_STORE, META_STORE, INDEX_STORE, READING_STORE],
+        'readwrite',
+      )
       const completion = transactionCompletion(write)
       try {
         const indexStore = write.objectStore(INDEX_STORE)
         // A rebuild interrupted earlier may have left part of an index: start clean.
         indexStore.clear()
-        for (const row of excluded)
+        for (const row of excluded) {
           write.objectStore(ENTITY_STORE).delete([row.principal, row.entity, row.entityId])
+          write.objectStore(READING_STORE).delete([row.principal, row.entity, row.entityId])
+        }
         for (const rewrite of scrubbed.rewrites) {
           const { principal, record } = rewrite.row
           write
@@ -1821,14 +1980,7 @@ export class IndexedDbSyncStore {
     if (this.durability() === 'unavailable') return []
     const tx = await this.transaction([ENTITY_STORE], 'readonly')
     const store = tx.objectStore(ENTITY_STORE)
-    const found = await Promise.all(
-      keys.map((key) => {
-        const { entity, entityId } = splitRowKey(key)
-        return requestAsPromise(store.get([principal, entity, entityId])) as Promise<
-          StoredEntity | undefined
-        >
-      }),
-    )
+    const found = await readStoredEntities(store, principal, keys, this.options.keyRange)
     const rows: EntityRecord[] = []
     for (const row of found) if (row !== undefined) rows.push(entityRecordOf(row))
     const scrub = planSecretScrub(
@@ -2309,9 +2461,25 @@ class IndexedDbCacheStore implements ReplicaCacheStore {
     return this.store.durability()
   }
 
+  readReadingCache(): Promise<readonly CachedReading[]> {
+    return this.store.readReadings(this.principal)
+  }
+
+  writeReadingCache(
+    batch: readonly CachedReading[],
+    removed: readonly CachedReadingKey[],
+  ): Promise<void> {
+    return this.store.writeReadings(this.principal, batch, removed)
+  }
+
   private stage(draft: SpanDraft, mutation: CacheMutation): void {
     this.store.expectCacheGeneration(draft, this.principal)
     if (mutation.operations.length > 0) this.applyOperations(draft, this.slice(draft), mutation)
+    // POD-8047: a feed gap or a rights change takes every cached reading with it.
+    if (mutation.instances?.some((op) => op.kind === 'dropAll') === true) {
+      this.store.stageClearReadings(draft, this.principal)
+      draft.touchedCache = true
+    }
     this.stageMeta(draft, mutation)
     // The disk index after the rows: a marker's members are rows it can see.
     if ((mutation.instances?.length ?? 0) > 0 || (mutation.comesWith?.length ?? 0) > 0) {
@@ -2391,6 +2559,12 @@ class IndexedDbCacheStore implements ReplicaCacheStore {
       draft.ops.push({
         kind: 'delete',
         store: ENTITY_STORE,
+        key: [this.principal, op.entity, op.entityId],
+      })
+      // POD-8047: its cached readings go in the same transaction, by the same key.
+      draft.ops.push({
+        kind: 'delete',
+        store: READING_STORE,
         key: [this.principal, op.entity, op.entityId],
       })
     }

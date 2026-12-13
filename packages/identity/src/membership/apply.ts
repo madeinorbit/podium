@@ -11,17 +11,27 @@
  *
  * Nothing else may call `MemberRows.write`.
  */
-import type { MemberRows, MembershipSnapshot } from '../types'
+import type { MemberRows, MembershipSnapshot, MemberWrite } from '../types'
 
 export async function applyMembership(
   rows: MemberRows,
   membership: MembershipSnapshot,
+  options: { caughtUp?: boolean } = {},
 ): Promise<void> {
   // Inviting does not write a member row. During an upgrade the writer stamps
-  // the version on a pre-existing row without changing its member facts.
+  // the version on a pre-existing row without changing its member facts. An
+  // invitation the catch-up applies is noted (POD-8457), wherever it was issued:
+  // members in the membership database record theirs where they are issued.
   const upgrade = 'system' in membership.actor && membership.actor.system === 'upgrade'
-  if (membership.status === 'invited' && !upgrade) return
-  await rows.write({
+  if (membership.status === 'invited' && !upgrade) {
+    if (options.caughtUp && rows.invited) await rows.invited(memberWriteOf(membership))
+    return
+  }
+  await rows.write(memberWriteOf(membership))
+}
+
+function memberWriteOf(membership: MembershipSnapshot): MemberWrite {
+  return {
     memberId: membership.memberId,
     version: membership.version,
     authorizationVersion: membership.authorizationVersion ?? 0,
@@ -30,5 +40,5 @@ export async function applyMembership(
     accountId: membership.accountId,
     profile: membership.profile,
     actor: membership.actor,
-  })
+  }
 }

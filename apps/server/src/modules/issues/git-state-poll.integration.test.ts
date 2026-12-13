@@ -61,7 +61,13 @@ it('polls a real worktree without journaling checks, then journals each git chan
     })
     const published = vi.fn()
     ledger.onAppended(published)
-    const repoOp = vi.fn<IssueDeps['repoOp']>(async (op, cwd, args) => {
+    const repoOp = vi.fn<
+      (
+        op: import('@podium/protocol').RepoOp,
+        cwd: string,
+        args?: Record<string, string>,
+      ) => Promise<{ ok: boolean; output: string }>
+    >(async (op, cwd, args) => {
       const command = repoOpCommand(op, args)
       if ('error' in command) throw new Error(command.error)
       try {
@@ -82,7 +88,7 @@ it('polls a real worktree without journaling checks, then journals each git chan
       }),
       ...issueTestPlumbing(undefined, { store: db }),
       ledger: testLedgerWriter(ledger),
-      repoOp,
+      readRepo: repoOp,
       now: () => now,
     })
     const { id } = await svc.crud.create(svc.reports.store.serverWriter, {

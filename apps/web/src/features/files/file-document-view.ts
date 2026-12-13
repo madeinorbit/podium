@@ -1,13 +1,14 @@
 import type { FileScope } from '@podium/client-core/values'
 import { RequestAnswer } from '@podium/client-graph/request-answer'
 import { lazy } from '@podium/mobx-helpers'
+import { FILE_READ_TOO_LARGE, type FileReadAnswer } from '@podium/protocol'
 import { action, observable, observableRef, runInAction } from 'mobx'
 import type { Trpc } from '@/app/trpc'
 import { isArtifactsTabScope } from './artifacts-tab-id'
 import { canSave } from './editor-save'
 
 type ReadResult = Pick<
-  Awaited<ReturnType<Trpc['files']['read']['query']>>,
+  FileReadAnswer,
   'ok' | 'content' | 'baseHash' | 'tooLarge' | 'binary' | 'error'
 >
 type WriteResult = Awaited<ReturnType<Trpc['files']['write']['mutate']>>
@@ -70,7 +71,7 @@ export class FileDocumentView extends RequestAnswer<ReadResult> {
       this.error ??
       (!r?.ok
         ? r?.tooLarge
-          ? 'File too large'
+          ? FILE_READ_TOO_LARGE
           : r?.binary
             ? 'Binary file'
             : (r?.error ?? 'Failed to open')

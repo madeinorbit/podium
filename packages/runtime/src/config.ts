@@ -34,7 +34,7 @@
  * | PODIUM_ALLOWED_ORIGINS        | config.allowedOrigins   | `resolveAllowedOrigins()` — credentialed CORS list      |
  * | PODIUM_UPDATE_SCOPE           | config.updateScope      | `resolveUpdateScope()` — 'fleet-only' = CI owns server  |
  * | PODIUM_TRANSCRIPT_LAKE        | config.transcriptLake   | `resolveTranscriptLake()` — 'off' = no mirroring        |
- * | PODIUM_SERVER_ROLES           | — (env-only, per process)| `resolveServerProcessRoles()` — api,machine,worker,sync; api,machine,worker if unset |
+ * | PODIUM_SERVER_ROLES           | — (env-only, per process)| `resolveServerProcessRoles()` — api,machine,worker,sync; api,worker (+ children) if unset |
  * | PODIUM_MCP_URL                | — (env-only, per process)| apps/server `configuredMcpUrl()` — where agents reach `/mcp` |
  * | PODIUM_FILE_STORAGE_BACKEND   | config.fileStorage      | `resolveFileStorage()` — 'local' (default) or 's3'     |
  * | PODIUM_FILE_STORAGE_ENDPOINT/_BUCKET/_REGION | config.fileStorage.* | `resolveFileStorage()` — the bucket, for 's3' |
@@ -143,6 +143,7 @@
  * |                        |       | socket (apps/server/src/server.ts says so)      |
  * | loopProfile            | BOOT  | the sampler is armed once, at startup           |
  * | fileStorage            | BOOT  | the server builds its blob storage once         |
+ * | usage                  | BOOT  | the background worker registers the cadence     |
  * | updateChannel          | LIVE  | every machine listing; `podium channel` writes  |
  * |                        |       | it from another process entirely                |
  * | publicUrl / appUrl     | LIVE  | thunks, per request (`serverIdentity`, the      |
@@ -384,6 +385,8 @@ export const PodiumConfig = z.object({
       region: z.string().optional(),
     })
     .optional(),
+  /** Storage measurement cadence; independent of the hosted plan catalog. */
+  usage: z.object({ measureEveryHours: z.number().positive().finite().default(6) }).optional(),
   /** How the reachable URL is exposed. Saved so Settings can restore the operator's choice. */
   networkOption: z
     .enum(['tailscale-funnel', 'tailscale-serve', 'cloudflare-tunnel', 'manual'])
@@ -2628,46 +2631,49 @@ export function resolveLoggingMode(
 // ---------------------------------------------------------------------------
 
 /**
- * The parts one server binary can run. `api` serves HTTP; `machine` holds the client
- * request socket (`/client`) and the daemon links (`/daemon`, `/machine`); `sync` is the
- * Sync process, which only pushes saved changes to client apps over `/feed` and never
- * writes (POD-7766); `worker` runs background jobs; `room` carries live traffic. A
- * self-hosted server runs `api`, `machine` and `worker` in one process; a hosted
- * deployment runs pools that each name theirs. Migrating the database is not a role: it is
- * the `podium server migrate` deploy step.
+ * The parts one server binary can run. `api` serves HTTP from the database and holds no
+ * session object; `machine` holds the live traffic: the client request socket (`/client`)
+ * and the daemon links (`/daemon`, `/machine`); `sync` is the Sync process, which only
+ * pushes saved changes to client apps over `/feed` and never writes (POD-7766); `worker`
+ * runs background jobs. No process runs `api` and `machine` together (POD-8168): a hosted
+ * deployment runs pools that each name theirs, and a self-hosted server (named by no list)
+ * runs `api` itself and the machine role, Sync and the background worker in child processes
+ * of its own. Migrating the database is not a role: it is the `podium server migrate` deploy
+ * step.
  *
  * Until POD-7766 `sync` named what `machine` names now. A list that still says `sync` with
  * another role is refused (see {@link parseServerProcessRoles}), so a deployment that kept
  * the old name cannot come up without its daemon links.
  */
-export const SERVER_PROCESS_ROLES = ['api', 'sync', 'machine', 'worker', 'room'] as const
+export const SERVER_PROCESS_ROLES = ['api', 'sync', 'machine', 'worker'] as const
 export type ServerProcessRole = (typeof SERVER_PROCESS_ROLES)[number]
 
-/** The roles this build can run. `room` keeps its name until POD-7313 adds it. */
-export const AVAILABLE_SERVER_PROCESS_ROLES: readonly ServerProcessRole[] = [
-  'api',
-  'sync',
-  'machine',
-  'worker',
-]
+/**
+ * What a process named by no role list runs ITSELF: the self-hosted server's parent. It serves
+ * the HTTP app (`api`) and supervises the background worker child (`worker`); the machine role
+ * and Sync run in child processes of their own (POD-8168, POD-7767).
+ */
+export const DEFAULT_SERVER_PROCESS_ROLES: readonly ServerProcessRole[] = ['api', 'worker']
 
 /**
- * What a process named by no role list runs: every available role but `sync`, which is a
- * process of its own (the self-hosted Sync child is POD-7767's).
+ * The refusal of a list that names `api` and `machine` together (POD-8168): an api process
+ * never holds a workspace's session objects, on hosted and on self-hosted alike.
  */
-export const DEFAULT_SERVER_PROCESS_ROLES: readonly ServerProcessRole[] = [
-  'api',
-  'machine',
-  'worker',
-]
+export function apiWithMachineRefusal(source: string): string {
+  return (
+    `${source}: the 'api' and 'machine' roles never run in one process. Run them in separate ` +
+    `processes (a hosted deployment's pools), or name no role list: a self-hosted server runs ` +
+    `'api' itself and the machine role in a child process of its own`
+  )
+}
 
 /** The variable a process names its roles in: a comma-separated list. */
 export const SERVER_ROLES_ENV = 'PODIUM_SERVER_ROLES'
 
 /**
- * Parse a list of role names: `"api,machine"` or `['api', 'machine']`. An unknown name, a role
- * this build does not have, an empty list, or `sync` together with any other role throws,
- * naming what is accepted: a process that runs less than it was asked to must not boot.
+ * Parse a list of role names: `"api,machine"` or `['api', 'machine']`. An unknown name, an
+ * empty list, or `sync` together with any other role throws, naming what is accepted: a
+ * process that runs less than it was asked to must not boot.
  */
 export function parseServerProcessRoles(
   raw: string | readonly string[],
@@ -2676,18 +2682,14 @@ export function parseServerProcessRoles(
   const names = (typeof raw === 'string' ? raw.split(',') : raw)
     .map((name) => name.trim())
     .filter((name) => name !== '')
-  const accepted = AVAILABLE_SERVER_PROCESS_ROLES.join(', ')
+  const accepted = SERVER_PROCESS_ROLES.join(', ')
   if (names.length === 0) throw new Error(`${source} names no server role; accepted: ${accepted}`)
   const roles = new Set<ServerProcessRole>()
   for (const name of names) {
     if (!(SERVER_PROCESS_ROLES as readonly string[]).includes(name)) {
       throw new Error(`${source}: unknown server role '${name}'; accepted: ${accepted}`)
     }
-    const role = name as ServerProcessRole
-    if (!AVAILABLE_SERVER_PROCESS_ROLES.includes(role)) {
-      throw new Error(`${source}: the '${role}' role is not in this build; accepted: ${accepted}`)
-    }
-    roles.add(role)
+    roles.add(name as ServerProcessRole)
   }
   if (roles.has('sync') && roles.size > 1) {
     throw new Error(
@@ -2696,6 +2698,7 @@ export function parseServerProcessRoles(
         `role now: name 'machine' instead of 'sync' in this list, and run 'sync' by itself`,
     )
   }
+  if (roles.has('api') && roles.has('machine')) throw new Error(apiWithMachineRefusal(source))
   return roles
 }
 
@@ -2710,8 +2713,8 @@ export function isSyncProcess(roles: ReadonlySet<ServerProcessRole>): boolean {
  * PODIUM_SERVER_ROLES, else {@link DEFAULT_SERVER_PROCESS_ROLES}.
  *
  * Deliberately not a `config.json` key: a role belongs to a process, and every
- * process of an instance reads the same file. Self-hosted names nothing and
- * runs `api`, `machine` and `worker` in one process.
+ * process of an instance reads the same file. Self-hosted names nothing: its parent runs
+ * `api` and `worker`, and starts the machine role as a child process (POD-8168).
  */
 export function resolveServerProcessRoles(
   explicit: string | readonly string[] | undefined,

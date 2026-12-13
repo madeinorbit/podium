@@ -133,10 +133,9 @@ describe('shared focus selectors', () => {
     expect(groupSessions([old, draft]).needsYou.map((s) => s.sessionId)).toEqual(['draft', 'old'])
   })
 
-  it('drops shells and headless sessions from command-center lists', () => {
+  it('drops shells from command-center lists', () => {
     const agent = meta({ sessionId: asSessionId('agent') })
     const shell = meta({ sessionId: asSessionId('shell'), agentKind: 'shell' })
-    const headless = meta({ sessionId: asSessionId('headless'), headless: true })
-    expect(withoutShells([agent, shell, headless]).map((s) => s.sessionId)).toEqual(['agent'])
+    expect(withoutShells([agent, shell]).map((s) => s.sessionId)).toEqual(['agent'])
   })
 })

@@ -68,6 +68,8 @@ Finish the issue's work and publish its handoff before the runner starts.
    its lock with `podium merge-lock release <parent-branch>`. Check ancestry even if the action
    reports an error before considering a retry. Release the held lock on refusals and failures too.
    If session-exit cleanup already released it, confirm that with the named lock's status.
+   On "still waiting" (exit 75), cancel with `podium command cancel <id>` before releasing the
+   lock, or keep the lock and wait for it with `podium command show <id> --wait`.
 
 Never reset the parent branch to a remote-tracking ref. Never cherry-pick onto it or land the
 same content under a different SHA. In the shared checkout, advance only the issue's parent;
@@ -150,6 +152,7 @@ model per record, `@lazy` derived fields, and view models and companions.
 Before changing how server code (`apps/server`, `packages/sync`) reads, writes or caches data,
 read [docs/agents/server-data.md](docs/agents/server-data.md). The database is the only source
 of truth: no table copies in memory, the nine query rules, declared caches only.
+For a new machine command kind, declare its status as [command-status.md](docs/agents/command-status.md) describes.
 
 ## Legacy code with a removal date
 
@@ -165,6 +168,7 @@ or move the date and say why in the same commit.
 - [delegating.md](docs/agents/delegating.md): spawning agents, placement, naming, locks.
 - [frontend-data.md](docs/agents/frontend-data.md): client data models in the MobX pool.
 - [server-data.md](docs/agents/server-data.md): server reads, writes and caches; statement-count and query-plan checks.
+- [command-status.md](docs/agents/command-status.md): declaring a machine command's status, reasons, cancellation and tests.
 - [driving-podium.md](docs/agents/driving-podium.md) and [driving-desktop.md](docs/agents/driving-desktop.md): runtime verification.
 - [multi-instance.md](docs/agents/multi-instance.md): independent instances on one machine.
 - [boat-windows.md](docs/agents/boat-windows.md): the Windows sandbox.

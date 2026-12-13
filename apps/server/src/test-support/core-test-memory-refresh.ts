@@ -3,12 +3,12 @@ import { type AgentRuntimeState, asMachineId, asSessionId, asUserId } from '@pod
 import { fixtureWriteScope } from '@podium/sync/testing'
 import type { AutoContinueController, AutoContinueDeps } from '../auto-continue'
 import type { DaemonLinks } from '../gateway/daemon-link-kind'
+import type { SessionRegistry } from '../live/relay'
 import { localRefreshOf } from '../modules/local-refresh'
-import { MessagingService } from '../modules/messaging/service'
 import type { SessionRepository } from '../modules/sessions/repository'
 import type { AutoContinueSettingsRefresh } from '../modules/sessions/settings-refresh'
-import type { SessionRegistry } from '../relay'
 import { probeStatements, type StatementProbeHolder } from '../store/executor/statement-probe'
+import { seedSessionRow } from './session-row-seed'
 
 export type CoreMemoryRefreshOp =
   | { op: 'diagnostics' }
@@ -16,12 +16,6 @@ export type CoreMemoryRefreshOp =
   | { op: 'unrelatedSettings' }
   | { op: 'autoContinue'; memberId: string; enabled: boolean }
   | { op: 'holdRetryable'; sessionId: string }
-  | { op: 'telegramRoute'; memberId: string; chatId: string }
-  | { op: 'secret'; token: string; rollback?: boolean }
-  | { op: 'telegramState' }
-  | { op: 'telegramNext'; botId: string; chatId: string }
-  | { op: 'telegramSetupStart'; userId: string }
-  | { op: 'telegramSetupPoll'; setupId: string; userId: string }
   | { op: 'seal'; value: string }
   | { op: 'revoke'; machineId: string }
   | { op: 'linkKind'; machineId: string }
@@ -34,8 +28,6 @@ export type CoreMemoryRefreshOp =
 export interface CoreMemoryRefreshState {
   networksChanged: number
   conditions: string[]
-  configured: number
-  adapterStarts: number
   rearmed: { enabled: boolean; ids: readonly string[]; only: readonly string[] }[]
   continued: string[]
   gitSessions: string[]
@@ -53,13 +45,13 @@ export async function coreTestMemoryRefresh(registry: SessionRegistry) {
   const store = registry.sessionStore
   const feed = localRefreshOf(store)
   const links = (registry as unknown as { daemonLinks: DaemonLinks }).daemonLinks
-  const life = registry.modules.sessions
+  const life = registry.live.sessions
   const controls = life as unknown as {
     repository: SessionRepository
     autoContinue: AutoContinueController
     autoContinueSettings: AutoContinueSettingsRefresh
   }
-  const workflow = registry.modules.issues.gitWorkflow
+  const workflow = registry.services.issues.gitWorkflow
   const activity = workflow as unknown as {
     gitCommitsBySession: Map<string, string[]>
     gitTouchedBySession: Map<string, Set<string>>
@@ -67,8 +59,6 @@ export async function coreTestMemoryRefresh(registry: SessionRegistry) {
   const state: CoreMemoryRefreshState = {
     networksChanged: 0,
     conditions: [],
-    configured: 0,
-    adapterStarts: 0,
     rearmed: [],
     continued: [],
     gitSessions: [],
@@ -79,7 +69,7 @@ export async function coreTestMemoryRefresh(registry: SessionRegistry) {
     state.networksChanged++
     settingsChanged()
   }
-  const offCondition = registry.modules.bus.on('machine.conditionChanged', ({ machineId }) => {
+  const offCondition = registry.live.bus.on('machine.conditionChanged', ({ machineId }) => {
     state.conditions.push(machineId)
   })
   const onSettingsChanged = controls.autoContinue.onSettingsChanged.bind(controls.autoContinue)
@@ -91,35 +81,8 @@ export async function coreTestMemoryRefresh(registry: SessionRegistry) {
   const controllerDeps = (controls.autoContinue as unknown as { deps: AutoContinueDeps }).deps
   controllerDeps.sendContinue = (id) => state.continued.push(id)
 
-  // API/machine Cores have no worker Telegram bridge. The same service, with only the external
-  // adapter replaced, exercises its real reads, fingerprint and local-refresh registration.
-  const messaging = new MessagingService({
-    bus: registry.modules.bus,
-    localRefresh: feed,
-    routing: {
-      chatIdForUser: async (id) => (await store.telegramBindings.listForUser(id))[0]?.chatId,
-    },
-    telegramBotToken: async () => await store.secrets.getOrEmpty('notifications.telegramBotToken'),
-    telegramBindings: store.telegramBindings,
-
-    createTelegram: () => ({
-      channel: 'telegram',
-      start: () => {
-        state.adapterStarts++
-      },
-      stop: () => {},
-      send: async () => {},
-    }),
-    registerTelegramCommands: async () => {},
-  })
-  await messaging.configure()
-  const configure = messaging.configure.bind(messaging)
-  messaging.configure = async () => {
-    state.configured++
-    await configure()
-  }
   const offRefresh = feed.on(
-    ['instancePreferences', 'userPreferences', 'notificationConfig', 'machine', 'session', 'repo'],
+    ['instancePreferences', 'userPreferences', 'machine', 'session', 'repo'],
     (change) => {
       state.refreshes[change.kind] = (state.refreshes[change.kind] ?? 0) + 1
     },
@@ -130,16 +93,8 @@ export async function coreTestMemoryRefresh(registry: SessionRegistry) {
     close() {
       offRefresh()
       offCondition()
-      messaging.stop()
     },
     async run(op: CoreMemoryRefreshOp): Promise<unknown> {
-      if (op.op === 'telegramState') return (await store.telegramPoll.state()) ?? null
-      if (op.op === 'telegramNext')
-        return (await store.telegramPoll.next(op.botId, op.chatId)) ?? null
-      if (op.op === 'telegramSetupStart')
-        return await registry.modules.settings.startTelegramSetup(asUserId(op.userId))
-      if (op.op === 'telegramSetupPoll')
-        return await registry.modules.settings.pollTelegramSetup(op.setupId, asUserId(op.userId))
       if (op.op === 'diagnostics') {
         state.gitSessions = [
           ...new Set([
@@ -176,44 +131,6 @@ export async function coreTestMemoryRefresh(registry: SessionRegistry) {
         await controls.autoContinue.onStateChange(id, retryable)
         return null
       }
-      if (op.op === 'telegramRoute') {
-        const member = asUserId(op.memberId)
-        await store.transact(async () => {
-          await store.telegramBindings.upsert({
-            chatId: op.chatId,
-            userId: member,
-            boundAt: new Date().toISOString(),
-            boundBy: { actor: { kind: 'user', id: member }, onBehalfOf: member },
-          })
-          const settings = await store.settings.getSettingsFor(member)
-          settings.notifications.telegramChatId = op.chatId
-          await store.settings.setSettingsFor(member, settings, new Date().toISOString())
-        })
-        return null
-      }
-      if (op.op === 'secret') {
-        const before = await store.sync.maxChangeSeq()
-        const write = async () => {
-          if (op.token)
-            await store.secrets.set(
-              'notifications.telegramBotToken',
-              op.token,
-              new Date().toISOString(),
-            )
-          else await store.secrets.clear('notifications.telegramBotToken')
-        }
-        if (op.rollback) {
-          try {
-            await store.transact(async () => {
-              await write()
-              throw new Error('test rollback')
-            })
-          } catch (error) {
-            if (!(error instanceof Error) || error.message !== 'test rollback') throw error
-          }
-        } else await write()
-        return { before, after: await store.sync.maxChangeSeq() }
-      }
       if (op.op === 'seal') {
         const bound = { credentialId: 'core-test-secret', type: 'server-secret', version: 1 }
         const sealed = await store.vault.seal(bound, Buffer.from(op.value))
@@ -233,7 +150,7 @@ export async function coreTestMemoryRefresh(registry: SessionRegistry) {
       if (op.op === 'archive') {
         const row = await store.sessions.getSession(asSessionId(op.sessionId))
         if (!row) throw new Error('archive row missing')
-        await store.sessions.upsertSession(fixtureWriteScope(), { ...row, archived: true })
+        await seedSessionRow(store, fixtureWriteScope(), { ...row, archived: true })
         return null
       }
       if (op.op === 'unheldStatements') {

@@ -8,6 +8,7 @@
  * which fall back to the module-load ones.
  */
 import type { MachineCommandKind } from '@podium/protocol/daemon'
+import type { WrittenCommandFile } from './command-file-writes'
 
 /** What `run` and `check` get besides the body. */
 export interface CommandRunContext {
@@ -20,6 +21,54 @@ export interface CommandRunContext {
    * earlier run may have done part of the work.
    */
   readonly repeated: boolean
+  /**
+   * The command's file `name` (POD-8060), read from the server over the link while it runs. It
+   * rejects when the signal aborts or the server refuses (`command-ended`, `no-such-file`, ...).
+   */
+  readFile(name: string, opts?: CommandFileReadOptions): Promise<Uint8Array>
+  /** The command's file `name`, written to `path` (created or replaced); its size. */
+  readFileTo(name: string, path: string, opts?: CommandFileReadOptions): Promise<number>
+  /** Upload bytes for this command. No result is reported until its completeness mark is durable. */
+  writeFile(
+    name: string,
+    source: Uint8Array | { readonly path: string },
+    opts?: CommandFileReadOptions,
+  ): Promise<WrittenCommandFile>
+  /** A restart check's durable evidence that the server acknowledged the whole file. */
+  writtenFile(name: string): Promise<WrittenCommandFile | undefined>
+  /**
+   * The step the command is at now ("downloading", "installing"), a name its kind's status
+   * declares in `stages` (POD-8017); at most 64 characters. It never throws and never waits.
+   * Only the newest step goes to the server, at most one per 2 seconds; a call after the
+   * command ended, or with the step it is already at, does nothing.
+   */
+  progress(stage: string): void
+}
+
+export interface CommandFileReadOptions {
+  /** Stops the read too (the kind's own time limit); the command's signal always does. */
+  readonly signal?: AbortSignal
+}
+
+/**
+ * What a context with no link to the server does (a test of a kind): it reads and writes no
+ * file, and its steps go nowhere.
+ */
+export const NO_COMMAND_LINK: Pick<
+  CommandRunContext,
+  'readFile' | 'readFileTo' | 'writeFile' | 'writtenFile' | 'progress'
+> = {
+  readFile: async (name) => {
+    throw new Error(`this command cannot read its file '${name}' here`)
+  },
+  readFileTo: async (name) => {
+    throw new Error(`this command cannot read its file '${name}' here`)
+  },
+  writeFile: async (name) => {
+    throw new Error(`this command cannot write its file '${name}' here`)
+  },
+  writtenFile: async () => undefined,
+  progress: () => {},
 }
 
 /**
@@ -61,6 +110,8 @@ export interface CommandKindDefinition<Body = unknown> {
   /** Do all the work. A throw ends the command `failed` with the error's message. */
   readonly run: (body: Body, context: CommandRunContext) => Promise<CommandRunOutcome>
   readonly onRestart: CommandRestartRule<Body>
+  /** Optional cleanup after the runner has durably saved the result and its report. */
+  readonly resultSaved?: (body: Body, context: CommandRunContext) => Promise<void>
   /**
    * Evaluate the command's `run_if` with this machine's own facts, just before it starts.
    * False ends the command `skipped`. A kind without it cannot take a command with a condition.

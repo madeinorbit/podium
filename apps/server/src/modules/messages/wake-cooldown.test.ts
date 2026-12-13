@@ -97,6 +97,42 @@ async function fixture(spawn = false) {
 }
 
 describe('wake cooldown claim', () => {
+  it('issue-addressed wake picks the later final runtime event when parked agents end 30 s apart (POD-8051)', async () => {
+    const h = await mailHarness()
+    try {
+      const issue = await h.createIssue({ title: 'Final activity recipient' })
+      // The final reports have been flushed at park. The previous five-minute reports
+      // could rank these sessions differently; the production pick compares the final times.
+      h.put(
+        {
+          sessionId: asSessionId('sLaterFinal'),
+          issueId: issue.id,
+          status: 'hibernated',
+          lastActiveAt: '2026-07-20T12:00:40.000Z',
+        },
+        {
+          sessionId: asSessionId('sEarlierFinal'),
+          issueId: issue.id,
+          status: 'hibernated',
+          lastActiveAt: '2026-07-20T12:00:10.000Z',
+        },
+      )
+      const result = await h.svc.send(
+        messageTestWriter(h.store),
+        { kind: 'operator' },
+        {
+          to: { kind: 'issue', id: issue.id },
+          body: 'Continue',
+          lifecycle: 'wake',
+        },
+      )
+      expect(h.pushes.map((push) => push.sessionId)).toEqual(['sLaterFinal'])
+      expect(result.message.deliveryStatus).toBe('dispatched')
+    } finally {
+      await h.store.close()
+    }
+  })
+
   for (const spawn of [false, true]) {
     const path = spawn ? 'spawn' : 'parked resume'
     it(`${path}: a repeated trigger wakes once in the window`, async () => {

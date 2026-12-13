@@ -41,7 +41,6 @@ export const SESSION_PANE_SCHEMA = {
       'title',
       'displayRef',
       'agentKind',
-      'headless',
       'concertmaster',
       'driverFamily',
       'transcriptAvailable',

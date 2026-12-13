@@ -9,15 +9,15 @@ import {
   type UpdateGrantMessage,
   type UpdateTarget,
 } from '@podium/protocol'
-import { attachWebSockets, serveNative } from '../../apps/server/src/gateway/ws-server'
+import { attachWebSockets, serveNative } from '../../apps/server/src/live/gateway/ws-server'
+import { SessionRegistry } from '../../apps/server/src/live/relay'
 import type { UpdateOperationContext } from '../../apps/server/src/modules/updates/operation'
-import { SessionRegistry } from '../../apps/server/src/relay'
-import { bindToRegistry } from '../../apps/server/src/test-support/ws-binding'
+import { bindToRegistry, registryHosts } from '../../apps/server/src/test-support/ws-binding'
 
 console.error('[machine-events] constructing registry')
 const registry = await SessionRegistry.create(undefined, undefined, { instanceId: 'blue' })
 console.error('[machine-events] registry ready')
-const { machines, updates, operations } = registry.modules
+const { machines, updates, operations } = registry.live
 const machineId = asMachineId(randomUUID())
 const token = randomUUID()
 registry.sessionStore.machines.upsertMachine({
@@ -57,7 +57,9 @@ const context: UpdateOperationContext = {
   surface: 'policy',
 }
 // Every socket is bound to the registry's own workspace, as the edge binds it.
-const transport = attachWebSockets(registry, { bindWorkspace: bindToRegistry(registry) })
+const transport = attachWebSockets(registryHosts(registry), {
+  bindWorkspace: bindToRegistry(registry),
+})
 const server = serveNative({
   port: 0,
   hostname: '127.0.0.1',
@@ -151,7 +153,7 @@ try {
     'presence grace expires before offline approval',
     35_000,
   )
-  await updates.setTarget('dev', target)
+  await updates.targets.setTarget('dev', target)
   const offlineOperation = await start()
   assert.equal((await registry.sessionStore.operations.get(offlineOperation))?.state, 'done')
   assert.deepEqual(await registry.sessionStore.operations.approvedTarget('dev'), target)
@@ -212,7 +214,7 @@ try {
   assert.equal(machines.hasSupervisor(machineId), false)
 
   // A publication with different exact bytes has no standing authorization.
-  await updates.setTarget('dev', { ...target, version: '3.0.0' })
+  await updates.targets.setTarget('dev', { ...target, version: '3.0.0' })
   const unapproved = await connect()
   // The reconciler only reports drift since POD-4167; nothing queues a grant here.
   assert.equal(unapproved.grants().length, 0)

@@ -20,29 +20,28 @@
 
 import { EFFECT_RECORD } from '@podium/commands'
 import type { EffectDecision } from '@podium/model'
-import type { RegistryModules } from '../../relay'
 import type { EffectRow } from '../../store/effects'
+import type { EffectKindContext, EffectKinds } from '../effects/kinds'
 import { SyncWriteRefused } from '../sync-write/entry'
 import type { SyncWriteRegistry } from '../sync-write/registry'
 import { registerRecordKind } from './generic'
 
 export interface EffectRecordDeps {
-  modules(): RegistryModules
+  /** One record from its row, tombstones included. */
+  get(id: string): Promise<EffectRow | undefined>
+  /** The kinds' request halves (POD-8161): the gate is data, the same in every process. */
+  readonly effectKinds: EffectKinds
+  kindContext(): EffectKindContext
 }
 
 export function registerEffectRecord(registry: SyncWriteRegistry, deps: EffectRecordDeps): void {
-  const effects = () => {
-    const module = deps.modules().effects
-    if (module === undefined) throw new Error('records: no effects module is composed')
-    return module
-  }
-  /** A live record and the executor of its kind, when the kind has a gate. */
+  /** A live record and its kind, when the kind has a gate. */
   const gated = async (id: string) => {
-    const record = await effects().get(id)
+    const record = await deps.get(id)
     if (record === undefined || record.deletedAt !== undefined) return undefined
-    const executor = effects().executors.get(record.kind)
-    if (executor?.gate === undefined || executor.onRecord === undefined) return undefined
-    return { record, executor, gate: executor.gate }
+    const kind = deps.effectKinds.get(record.kind)
+    if (kind?.gate === undefined || kind.onRecord === undefined) return undefined
+    return { record, onRecord: kind.onRecord, gate: kind.gate }
   }
 
   registerRecordKind(registry, EFFECT_RECORD, {
@@ -50,11 +49,11 @@ export function registerEffectRecord(registry: SyncWriteRegistry, deps: EffectRe
       // A decision is made, never taken back.
       if ((edited?.unset.length ?? 0) > 0) return undefined
       const found = await gated(id)
-      if (found === undefined || found.executor.onRecord === undefined) return undefined
-      return await found.executor.onRecord(found.record, principal)
+      if (found === undefined) return undefined
+      return await found.onRecord(found.record, principal, deps.kindContext())
     },
     read: async (id) => {
-      const record = await effects().get(id)
+      const record = await deps.get(id)
       return record === undefined || record.deletedAt !== undefined
         ? undefined
         : { revision: record.revision }
@@ -70,7 +69,13 @@ export function registerEffectRecord(registry: SyncWriteRegistry, deps: EffectRe
       }
       const found = await gated(id)
       if (found === undefined) throw new SyncWriteRefused({ kind: 'target-not-found' })
-      const decided: EffectRow = await found.gate.decide(ctx, found.record, decision, expected)
+      const decided: EffectRow = await found.gate.decide(
+        ctx,
+        found.record,
+        decision,
+        expected,
+        deps.kindContext(),
+      )
       return { revision: decided.revision }
     },
   })

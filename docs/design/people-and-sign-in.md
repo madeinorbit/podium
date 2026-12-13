@@ -264,8 +264,8 @@ export interface IdentityConfig {
 export type HostPolicy =
   /** Any host over HTTPS, and plain HTTP only on a same-machine connection. Cookies are host-only. */
   | { kind: 'self-hosted' }
-  /** One sign-in origin and a cookie shared by its subdomains. */
-  | { kind: 'fixed'; authUrl: string; appOrigin: string; cookieDomain: string }
+  /** One sign-in origin. Cookies are host-only on its API host. */
+  | { kind: 'fixed'; authUrl: string; appOrigin: string }
 ```
 
 The two editions:
@@ -380,7 +380,7 @@ Because the library no longer sees the caller's origin, the server checks it fir
 
 Plain HTTP on a same-machine connection is the all-in-one app talking to its embedded server. A browser or the `podium` command on the same machine reaches the same listener and is treated the same: the server cannot tell them apart and none of them crosses a network. This is listed for the coordinator (section 17, question 2).
 
-For `hosts.kind = 'fixed'` there is one configuration, as the cloud has today: base address `authUrl`, trusted origin `appOrigin`, a secure cookie shared across `cookieDomain`.
+For `hosts.kind = 'fixed'` there is one configuration: base address `authUrl`, trusted origin `appOrigin`, and a secure, host-only cookie on the API host. The app uses credentialed requests to the API; it does not need the cookie on its own host. Hosted environments use separate API hosts, signing secrets and databases. No parent-domain cookie is issued.
 
 Direct library calls that pass a request set `asResponse: false` (spike, P6).
 
@@ -721,8 +721,8 @@ export interface Capabilities {
   selfSignUp: boolean
   /** 'link': the admin copies a link. 'mail': the server mails the invitee. */
   invitationDelivery: 'link' | 'mail'
-  /** 'admin-link': an admin or the host issues a link. 'mail': the person asks for a mail. */
-  passwordReset: 'admin-link' | 'mail'
+  /** 'admin-link': local accounts only. 'mail': the person asks for a mail. 'none': unavailable. */
+  passwordReset: 'admin-link' | 'mail' | 'none'
   emailVerification: boolean
   organisations: boolean
   /** A one-person server may waive sign-in on its own machine. */
@@ -742,7 +742,7 @@ export interface Capabilities {
 | `providers` | `[]` | the configured ones | `loginMethods` |
 | `selfSignUp` | false | true | `selfSignUp` |
 | `invitationDelivery` | `link` | `mail` | `mail` |
-| `passwordReset` | `admin-link` | `mail` | `mail` |
+| `passwordReset` | `admin-link` | `mail`, or `none` without mail | `mail`, `accounts`; admin links require local accounts |
 | `emailVerification` | false | true | `mail` |
 | `organisations` | false | true | the organisation extension is present |
 | `sameMachineSignIn` | true | false | `sameMachine` |
@@ -1227,7 +1227,7 @@ When Postgres cannot be reached, catch-up fails and is retried with the job's ba
 
 Cost while idle: no statement on Postgres, and on the workspace database at most one due-row scan and one next-due read an hour per process (a backstop for a lost wake-up). The listen is one idle connection to Postgres per process that holds a seam. The old timer cost each workspace two reads every 10 seconds, one of them on Postgres.
 
-Where it runs: the target is the background worker, given the seam (`startBackgroundWorker({ identity })`, the server started with `backgroundWorker: { command, identity: 'in-worker' }`). A serving process never runs it: a hosted root that hands a seam announcing changes to its server without `identity: 'in-worker'` fails the server's boot (POD-7954 ended the temporary exception in `modules/jobs/inline-lane-allowlist.ts`). One-time codes belong to no workspace: only the process whose `changeNotices.installScope` is set sweeps them, and a deployment sets it on at most one.
+Where it runs: the `machine` process that holds a hosted workspace live listens for its notices and turns each into a job row (POD-8406); lane `identity` runs on the background worker given every workspace's seams (`startBackgroundWorker({ workspaces })`, POD-8092). A serving process never runs the lane. One-time codes belong to no workspace: only the process whose `changeNotices.installScope` is set sweeps them, and a deployment sets it on at most one.
 
 ### 11.4 What each layer guarantees
 

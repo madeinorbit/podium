@@ -44,6 +44,7 @@ import type { SyncJob } from '../sync-worker/types'
 import { type CorpusIssue, foldedDeps, prefixOf, rowOf } from '../test-support/issue-corpus'
 import { openTestStore } from '../test-support/open-test-store'
 import type { CorpusSession } from '../test-support/session-corpus'
+import { seedSessionRow } from '../test-support/session-row-seed'
 import { measureAtSizes, type StatementPin, tallyOf } from '../test-support/statement-count'
 import { resolveRule, ruleStatement } from './collection-shapes'
 import { ancestorsStatement } from './collection-sql'
@@ -135,7 +136,7 @@ async function world(history: number): Promise<World> {
   for (let start = 0; start < corpus.sessions.length; start += 500) {
     await store.transact(async () => {
       for (const s of corpus.sessions.slice(start, start + 500)) {
-        await store.sessions.upsertSession(fixtureWriteScope(), {
+        await seedSessionRow(store, fixtureWriteScope(), {
           id: asSessionId(s.id),
           ownerUserId: admin,
           agentKind: s.agentKind,
@@ -151,13 +152,10 @@ async function world(history: number): Promise<World> {
           durableLabel: `podium-${s.id}`,
           createdAt: s.createdAt,
           lastActiveAt: s.lastActiveAt,
-          lastOutputAt: null,
-          lastInputAt: null,
           lastResumedAt: null,
           archived: s.archived,
           workState: null,
           machineId: store.hostMachine!.id,
-          headless: s.headless,
           issueId: s.issueId !== null && ids.has(s.issueId) ? asIssueId(s.issueId) : null,
           stoppedAt: s.stoppedAt,
         } as never)

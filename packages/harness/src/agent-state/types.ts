@@ -6,6 +6,20 @@ import type {
 } from '@podium/model'
 import type { HarnessAccountScope } from '../manifest.js'
 
+/**
+ * THE AGENT STATE AS THE MACHINE OBSERVES IT (POD-8052): the state that leaves the machine
+ * (`AgentRuntimeState`) plus how sure and when the machine last observed it. The reducer folds the
+ * next event from it (its confidence rule compares both), the daemon stores it, and the observers
+ * and the terminal driver read it. The two fields never cross the wire: the daemon reports the
+ * state without them, so a poll that sees the same state again changes nothing off the machine.
+ */
+export type ObservedAgentState = AgentRuntimeState & {
+  /** The confidence of the channel that last observed the state (`STATE_CHANNEL_CONFIDENCE`). */
+  stateConfidence?: number | undefined
+  /** When the state was last observed, ISO 8601. */
+  stateObservedAt?: string | undefined
+}
+
 /** State-channel provenance. Confidence orders competing observations; source never names a person. */
 export type AgentStateEventSource = 'hook' | 'poll' | 'classifier'
 
@@ -24,7 +38,7 @@ export interface AgentStateEventProvenance {
 export type AgentStateEvent =
   /** Already folded driver state. Admission/fencing belongs to the runtime stream. */
   (
-    | { kind: 'state_snapshot'; state: AgentRuntimeState }
+    | { kind: 'state_snapshot'; state: ObservedAgentState }
     | { kind: 'session_started' }
     /** The harness explicitly disabled a channel Podium normally observes. */
     | {

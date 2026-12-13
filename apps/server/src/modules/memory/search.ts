@@ -158,6 +158,7 @@ export class MemorySearchService {
         id: row.id,
         title: row.name ?? row.title,
         snippet: cwdHit && !nameHit && !titleHit ? row.cwd : undefined,
+        // The record's time (POD-8055): in a long turn, the turn's start or the last submit.
         score: score('session', nameHit || titleHit ? 1 : 0.7, row.lastActiveAt, now),
         ts: row.lastActiveAt,
         sessionId: row.id,

@@ -25,7 +25,10 @@ import {
 import { fixtureWriteScope } from '@podium/sync/testing'
 import { TRPCError } from '@trpc/server'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { PlanLimitReached } from '../../plan-limits'
+import { WorkspaceUsageStatements } from '../../store/workspace-usage'
 import { OPERATOR } from '../../test-support/capabilities'
+import { storedByteUploads, type UploadBytes } from '../files/stored-bytes'
 import {
   disposeOracles,
   makeOracle as makeBareOracle,
@@ -43,16 +46,15 @@ const WORKTREE = '/r/.worktrees/art'
 function fakeRpc(files: Record<string, Buffer>): ArtifactRpc & { reads: number } {
   const rpc = {
     reads: 0,
-    async readAsset(input: { path: string; offset?: number; length?: number }) {
+    async readSlice(target: { path: string }, offset: number, length: number) {
       rpc.reads++
-      const buf = files[input.path]
-      if (!buf) return { ok: false, error: 'not found' }
-      const offset = input.offset ?? 0
-      const length = input.length ?? buf.length
+      const buf = files[target.path]
+      if (!buf) return { ok: false as const, error: 'not found' }
       return {
-        ok: true,
-        dataBase64: buf.subarray(offset, offset + length).toString('base64'),
+        ok: true as const,
+        bytes: buf.subarray(offset, offset + length),
         size: buf.length,
+        contentType: 'application/octet-stream',
       }
     },
     async listDir(input: { path?: string; root: string }) {
@@ -72,7 +74,7 @@ async function setup(files: Record<string, string> = {}) {
       Object.entries(files).map(([rel, text]) => [`${WORKTREE}/${rel}`, Buffer.from(text)]),
     ),
   )
-  ;(o.reg.modules.issueArtifacts as unknown as { rpc: ArtifactRpc }).rpc = rpc
+  ;(o.reg.services.issueArtifacts as unknown as { rpc: ArtifactRpc }).rpc = rpc
   const issue = await o.reg.issues.crud.create(o.reg.issues.reports.store.serverWriter, {
     repoPath: '/r',
     title: 'art',
@@ -92,14 +94,71 @@ const recordsOf = async (o: Oracle, kind: string, id: IssueId) =>
   (await o.store.effects.newestOnTarget(kind, { kind: 'issue', id }, 'succeeded')) ?? undefined
 
 const stored = async (o: Oracle, id: IssueId, artifactId: ArtifactId, file: string) => {
-  const found = await o.reg.modules.issueArtifacts.readStream(id, artifactId, file)
+  const found = await o.reg.services.issueArtifacts.readStream(id, artifactId, file)
   return found ? await new Response(found.body).text() : null
 }
 
 describe('artifact-add as an issue.artifactAdd record', () => {
+  it('preserves the storedBytes plan refusal through the artifact effect and tRPC route', async () => {
+    const { o, issueId } = await setup({ 'report.md': 'x'.repeat(200) })
+    const workspaceId = o.store.workspaceId
+    await o.store.database.queries.createOrJoinTransaction(
+      async () =>
+        await new WorkspaceUsageStatements(o.store.database.queries.db).measured(
+          workspaceId,
+          900,
+          0,
+          0,
+          '2026-12-01T00:00:00.000Z',
+        ),
+    )
+    const uploadBytes = storedByteUploads(
+      workspaceId,
+      o.store.database.workspaceLifecycle,
+      async () => ({ storedBytes: 1000, upgradeUrl: 'https://example.com/upgrade' }),
+    )
+    ;(o.reg.services.issueArtifacts as unknown as { uploadBytes: UploadBytes }).uploadBytes =
+      uploadBytes
+    const submitted = vi.spyOn(o.reg.services.syncWrite, 'submitDetailed')
+    let caught: unknown
+    try {
+      await o.call.issues.panelApply({ id: issueId, op: 'artifact-add', path: 'report.md' })
+    } catch (error) {
+      caught = error
+    }
+    expect(caught).toBeInstanceOf(TRPCError)
+    expect(caught).toMatchObject({
+      code: 'FORBIDDEN',
+      cause: {
+        code: 'plan_limit_reached',
+        limit: 'storedBytes',
+        allowed: 1000,
+        current: 900,
+        upgradeUrl: 'https://example.com/upgrade',
+      },
+    })
+    expect((caught as TRPCError).cause).toBeInstanceOf(PlanLimitReached)
+    const created = submitted.mock.calls.find(([envelope]) => envelope.command === 'effects.create')
+    const recordId = (created?.[0].input as { id?: string } | undefined)?.id
+    expect(recordId).toBeDefined()
+    const record = await o.store.effects.get(recordId ?? '')
+    expect(record?.status).toBe('failed')
+    expect(record?.result).toEqual({
+      planLimit: {
+        code: 'plan_limit_reached',
+        limit: 'storedBytes',
+        allowed: 1000,
+        current: 900,
+        upgradeUrl: 'https://example.com/upgrade',
+      },
+    })
+    expect(await entries(o, issueId)).toEqual([])
+    expect((await o.store.database.workspaceLifecycle.usageOf(workspaceId)).storedBytes).toBe(900)
+  })
+
   it('the old route creates the record, copies the bytes, and answers the issue', async () => {
     const { o, issueId } = await setup({ 'shots/a.png': 'PNG-1' })
-    const entry = vi.spyOn(o.reg.modules.syncWrite, 'submitDetailed')
+    const entry = vi.spyOn(o.reg.services.syncWrite, 'submitDetailed')
 
     const answer = await o.call.issues.panelApply({
       id: issueId,
@@ -176,7 +235,7 @@ describe('artifact-add as an issue.artifactAdd record', () => {
     await o.call.issues.panelApply({ id: issueId, op: 'artifact-add', path: 'a.png' })
     const record = await recordsOf(o, ISSUE_ARTIFACT_EFFECT_KIND.add, issueId)
     const reads = rpc.reads
-    const executor = o.reg.modules.effects?.executors.get(ISSUE_ARTIFACT_EFFECT_KIND.add)
+    const executor = o.reg.live.effects?.executors.get(ISSUE_ARTIFACT_EFFECT_KIND.add)
 
     const again = await executor?.run({
       record: { ...record, status: 'running' },
@@ -197,7 +256,7 @@ describe('artifact-add with no daemon to read the source', () => {
     await s.o.reg.issues.crud.update(s.o.reg.issues.reports.store.serverWriter, s.issueId, {
       machineId: OFFLINE,
     })
-    const entry = vi.spyOn(s.o.reg.modules.syncWrite, 'submitDetailed')
+    const entry = vi.spyOn(s.o.reg.services.syncWrite, 'submitDetailed')
     const pull = vi.spyOn(s.o.reg.issues.crud, 'panelArtifactAdd')
     const nothingWritten = async () => {
       expect(entry).not.toHaveBeenCalled()
@@ -264,7 +323,7 @@ describe('recovering an artifact record the server lost mid-run', () => {
 
   it('a snapshot staged but not committed is committed on recovery', async () => {
     const { o, issueId } = await setup({ 'a.png': 'one' })
-    const executor = o.reg.modules.effects?.executors.get(ISSUE_ARTIFACT_EFFECT_KIND.add)
+    const executor = o.reg.live.effects?.executors.get(ISSUE_ARTIFACT_EFFECT_KIND.add)
     // Stop the record before its own run: the runner picks it up after commit.
     // Held until the oracle stops, then left `running`, as a lost run is.
     vi.spyOn(executor as NonNullable<typeof executor>, 'run').mockImplementation(
@@ -291,7 +350,7 @@ describe('recovering an artifact record the server lost mid-run', () => {
 
   it('nothing staged: failed as interrupted, the partial copy removed, nothing added', async () => {
     const { o, issueId } = await setup({ 'a.png': 'one' })
-    const executor = o.reg.modules.effects?.executors.get(ISSUE_ARTIFACT_EFFECT_KIND.add)
+    const executor = o.reg.live.effects?.executors.get(ISSUE_ARTIFACT_EFFECT_KIND.add)
     const id = 'eff_lost'
     const plan = await o.reg.issues.crud.planArtifactAdd(issueId, { path: 'a.png' })
     await o.reg.issues.crud.snapshotArtifact(plan, artifactIdOfEffect(id))
@@ -321,7 +380,7 @@ describe('a CLI upload published by an issue.artifactPublish record', () => {
 
   it('the byte packets stage privately; the commit publishes through a record', async () => {
     const { o, issueId } = await setup()
-    const entry = vi.spyOn(o.reg.modules.syncWrite, 'submitDetailed')
+    const entry = vi.spyOn(o.reg.services.syncWrite, 'submitDetailed')
     await send(o, issueId, {
       action: 'begin',
       uploadId,
@@ -363,7 +422,7 @@ describe('a CLI upload published by an issue.artifactPublish record', () => {
 
   it('an abort drops the staged upload without a write; its commit then finds nothing', async () => {
     const { o, issueId } = await setup()
-    const entry = vi.spyOn(o.reg.modules.syncWrite, 'submitDetailed')
+    const entry = vi.spyOn(o.reg.services.syncWrite, 'submitDetailed')
     await send(o, issueId, {
       action: 'begin',
       uploadId,

@@ -7,17 +7,12 @@
  * driver, in `packages/harness/src/driver/families/terminal/paste.ts`. Read it
  * there; this file is deliberately the same rule and not a second opinion.
  *
- * WHY A SECOND COPY EXISTS AT ALL. The injection mechanics were ported to the
- * driver while `inbox.ts` stayed authoritative for the flag-off path — and then
- * POD-4414 Phase 0 (POD-4427) deleted the server's delivery copy instead of
- * retiring it. So this file is no longer one of two delivery paths: it is the
- * envelope constructor for shell raw transport (`SessionInbox.sendShellText`)
- * plus the shared sanitize rule (`sanitizeForInjection`, borrowed by the
- * message renderer). A boundary applied at the driver alone would leave shell
- * sends — the one write path with no harness behind it — unwrapped, which is
- * why this copy stays.
+ * WHAT IS LEFT ON THIS SIDE. The server builds no envelope any more: an agent's turn is typed by
+ * its driver, and a shell's by its machine's `session.deliver` with the driver's builder
+ * (POD-8383). What stays is the shared sanitize rule (`sanitizeForInjection`, borrowed by the
+ * message renderer), so a body is shown as it will be typed.
  *
- * A THIRD BUILDER EXISTS AND IS NOT COVERED: the shared composer vocabulary (`packages/harness/src/adapters/shared/composer.ts`) exports the two
+ * ANOTHER BUILDER EXISTS AND IS NOT COVERED: the shared composer vocabulary (`packages/harness/src/adapters/shared/composer.ts`) exports the two
  * markers publicly and wraps text in them without a strip. It ships dark, so it
  * is not the live hole this closes, but it is the copy the next person reaches
  * for — filed as POD-2733 rather than fixed here.
@@ -29,11 +24,6 @@
  * rendering layer is a rule every non-rendering caller can miss.
  */
 
-/** The bracketed-paste envelope. MODULE-PRIVATE: a caller holding these can
- *  build an envelope without the boundary, which is the defect being removed. */
-const PASTE_START = '\x1b[200~'
-const PASTE_END = '\x1b[201~'
-
 /** C0 minus TAB and LF, DEL, and the C1 block — everything a CLI's key parser
  *  would read as control rather than content. */
 // biome-ignore lint/suspicious/noControlCharactersInRegex: removing control characters is the point
@@ -44,21 +34,3 @@ const CONTROL_CHARACTERS = /[\u0000-\u0008\u000b-\u001f\u007f\u0080-\u009f]/g
 export function sanitizeForInjection(text: string): string {
   return text.replace(CONTROL_CHARACTERS, '')
 }
-
-/**
- * Build the bytes for one typed turn. THE ONLY CONSTRUCTOR OF THE ENVELOPE on
- * this side.
- *
- * `rawFirstTurn` is grok's cold TUI, which ignores bracketed paste until a native
- * first turn (POD-549/POD-901). It is guarded identically — with no envelope to
- * break out of, an unsanitized ESC is just an interrupt and an unsanitized CR
- * just submits, so that path needs the boundary at least as much.
- */
-export function injectionPayload(text: string, options: { rawFirstTurn: boolean }): string {
-  const body = sanitizeForInjection(text)
-  return options.rawFirstTurn ? body : `${PASTE_START}${body}${PASTE_END}`
-}
-
-/** The boundary's postcondition, stated so tests can assert it rather than
- *  believe it: no text that has crossed the boundary can close a paste. */
-export const closesPasteEnvelope = (text: string): boolean => text.includes(PASTE_END)

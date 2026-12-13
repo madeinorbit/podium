@@ -18,13 +18,16 @@
  */
 
 import type { MessageRecordWire, SessionId, UserId } from '@podium/model'
+import type { SyncRepository } from '@podium/sync'
 import type { MessagesRepository } from '../../store/messages'
 import type { SessionsRepository } from '../../store/sessions'
-import { messageRecordOf } from './feed'
+import { messageRecordOf, queuedIdsOf } from './feed'
 
 export interface MessageRecordReadDeps {
   readonly messages: Pick<MessagesRepository, 'getMessages' | 'getTranscriptAttachmentMessages'>
   readonly sessions: Pick<SessionsRepository, 'getSessions'>
+  /** The queued rows that carry open messages (POD-8292). */
+  readonly queued: Pick<SyncRepository, 'queuedDeliveryOf'>
 }
 
 /** Read visible messages by id, or attachment messages by transcript item id
@@ -39,8 +42,9 @@ export async function readMessageRecords(
   const rows = sessionId
     ? await deps.messages.getTranscriptAttachmentMessages(sessionId, ids)
     : await deps.messages.getMessages(ids)
+  const queued = await deps.queued.queuedDeliveryOf(queuedIdsOf(rows))
   for (const row of rows) {
-    const record = messageRecordOf(row)
+    const record = messageRecordOf(row, queued)
     if (record !== null) records.push(record)
   }
   const others = [

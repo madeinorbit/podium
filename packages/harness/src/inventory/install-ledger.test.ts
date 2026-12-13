@@ -26,6 +26,7 @@ import {
   InstallLedgerTooNewError,
   type InstallLock,
   InstallLockLostError,
+  readLedgerHomeEdits,
 } from './install-ledger'
 import { type InstallReceipt, releaseFolderName, writeInstallReceipt } from './install-receipt'
 
@@ -697,5 +698,41 @@ describe('schema version', () => {
     expect(readdirSync(harnessesDir).filter((name) => name.startsWith('ledger.db'))).toEqual([
       'ledger.db',
     ])
+  })
+})
+
+describe('read-only home edit queries', () => {
+  it('does not create a missing harness directory or ledger', () => {
+    const missing = join(root, 'uninitialized-harnesses')
+    expect(readLedgerHomeEdits(missing, 'codex')).toEqual([])
+    expect(existsSync(missing)).toBe(false)
+  })
+
+  it('does not repair or rename a damaged ledger', () => {
+    mkdirSync(harnessesDir, { recursive: true })
+    const path = join(harnessesDir, 'ledger.db')
+    const damaged = 'This is not a SQLite ledger.'
+    writeFileSync(path, damaged)
+    expect(() => readLedgerHomeEdits(harnessesDir, 'codex')).toThrow()
+    expect(readFileSync(path, 'utf8')).toBe(damaged)
+    expect(readdirSync(harnessesDir)).toEqual(['ledger.db'])
+  })
+
+  it('returns the same records without changing the existing database', () => {
+    const ledger = InstallLedger.open({ harnessesDir })
+    const expected = ledger.recordHomeEdit({
+      harness: 'codex',
+      file: '/home/fixture/.codex/config.toml',
+      edit: { kind: 'toml-array-entry', path: ['hooks'], value: 'podium-hook' },
+      prior: { absent: true },
+      serves: 'session-state',
+      appliedAt: '2026-12-09T00:00:00.000Z',
+    })
+    ledger.close()
+    const path = join(harnessesDir, 'ledger.db')
+    const before = readFileSync(path)
+    expect(readLedgerHomeEdits(harnessesDir, 'codex')).toEqual([expected])
+    expect(readLedgerHomeEdits(harnessesDir, 'claude-code')).toEqual([])
+    expect(readFileSync(path)).toEqual(before)
   })
 })

@@ -2,11 +2,13 @@
  * ACCOUNT-SCOPED HARNESS OPERATIONS READ THE ACCOUNT (POD-6534, F06-F09).
  *
  * Operations with no session — the model probe (CLI children and Claude's
- * OAuth token), the Codex Responses call, quota, the usage scan, credential
- * export and transcript reads — must answer for the ACCOUNT the session child
+ * OAuth token), the Codex Responses call, quota, the usage scan and transcript
+ * reads — must answer for the ACCOUNT the session child
  * runs as. Each is driven through the daemon entry point production calls,
  * and the test reads back WHICH folder it touched: a distinct token, rollout,
- * transcript and credential sits in every candidate folder.
+ * transcript and credential sits in every candidate folder. (The login copy's
+ * export reads the machine's own login, guarded by identity, since POD-8027; its
+ * tests are in `@podium/harness` inventory/credentials.test.ts.)
  *
  * Setup: machine home M (the daemon's HOME), account home A (the credential
  * home), and sentinel folders S. CODEX_HOME, GROK_HOME and PI_CODING_AGENT_DIR
@@ -55,10 +57,9 @@ vi.mock('@podium/harness/store', async (original) => {
   }
 })
 
-import { codexHandlers } from './control/codex'
-import { execHandlers } from './control/exec'
-import { inventoryHandlers } from './control/inventory'
-import { CONTROL_HANDLERS } from './control/registry'
+import { answerCodexTurn } from './control/codex'
+import { readUsage } from './control/exec'
+import { probeModelCatalog } from './control/inventory'
 import { readTranscript } from './control/transcripts'
 import {
   managementAccountFor,
@@ -262,6 +263,34 @@ function folderOf(w: World, path: string | undefined): Label {
   return best?.label ?? 'none'
 }
 
+/**
+ * The model listing's own temporary folder (POD-7390): a probe child's harness folder
+ * variable names it, so the listing writes nothing into a person's folders; only the login
+ * file is linked in, from the account's roots (asserted on the context). Neither A nor a
+ * sentinel.
+ */
+const LISTING_FOLDER = join(tmpdir(), 'podium-models-')
+
+/** {@link folderOf} for a probe child's folder variable, which may name the listing's own. */
+function probeFolderOf(w: World, path: string | undefined): Label {
+  return path?.startsWith(LISTING_FOLDER) ? 'contained' : folderOf(w, path)
+}
+
+/** The rows a probe child answers with its listing's own folder. */
+const CONTAINED_ROWS = new Set([
+  'probe codex CODEX_HOME',
+  'probe grok GROK_HOME',
+  'probe pi PI_CODING_AGENT_DIR',
+  'probe opencode child XDG_DATA_HOME',
+])
+
+/** Every row reads `label`, except a probe child's own listing folder. */
+function allRead(rows: Record<string, Label>, label: Label): Record<string, Label> {
+  return Object.fromEntries(
+    Object.keys(rows).map((row) => [row, CONTAINED_ROWS.has(row) ? 'contained' : label]),
+  )
+}
+
 /** Ambient decoys in the daemon's own environment. */
 function stubDaemonEnv(w: World): void {
   vi.stubEnv('HOME', w.machineHome)
@@ -352,14 +381,6 @@ async function recordOf(w: World, kind: string): Promise<Record<string, string>>
   )
 }
 
-async function waitFor<T extends DaemonMessage['type']>(
-  sent: DaemonMessage[],
-  type: T,
-): Promise<Extract<DaemonMessage, { type: T }>> {
-  await vi.waitFor(() => expect(sent.some((m) => m.type === type)).toBe(true), { timeout: 15_000 })
-  return sent.find((m) => m.type === type) as Extract<DaemonMessage, { type: T }>
-}
-
 /** Run one group of rows; a throw becomes a row of its own, so every other
  *  row still reports (the base-failure evidence reads row by row). */
 async function block(
@@ -383,9 +404,8 @@ async function matrix(w: World, snapshot: ResolvedHarnessInventory, home: string
   // Model probe: each CLI child's HOME and own selector; Claude's OAuth token.
   await block(rows, 'probe', async () => {
     const seen = stubFetch()
-    const { ctx, sent } = daemonCtx(w, snapshot, home)
-    inventoryHandlers.modelProbeRequest(asAny(ctx), { type: 'modelProbeRequest', requestId: 'mp' })
-    await waitFor(sent, 'modelProbeResult')
+    const { ctx } = daemonCtx(w, snapshot, home)
+    await probeModelCatalog(asAny(ctx), new AbortController().signal)
     const own: Record<(typeof PROBED)[number], string | undefined> = {
       codex: 'CODEX_HOME',
       grok: 'GROK_HOME',
@@ -397,7 +417,7 @@ async function matrix(w: World, snapshot: ResolvedHarnessInventory, home: string
       const record = await recordOf(w, kind).catch(() => ({}) as Record<string, string>)
       rows[`probe ${kind} HOME`] = folderOf(w, record.HOME)
       const selector = own[kind]
-      if (selector) rows[`probe ${kind} ${selector}`] = folderOf(w, record[selector])
+      if (selector) rows[`probe ${kind} ${selector}`] = probeFolderOf(w, record[selector])
     }
     const models = [...seen].find(([url]) => url.includes('api.anthropic.com/v1/models'))
     rows['probe claude OAuth token'] = bearerLabel(models?.[1])
@@ -407,16 +427,19 @@ async function matrix(w: World, snapshot: ResolvedHarnessInventory, home: string
   // Codex Responses call (stubbed fetch): whose token goes out.
   await block(rows, 'codex responses', async () => {
     const seen = stubFetch()
-    const { ctx, sent } = daemonCtx(w, snapshot, home)
-    codexHandlers.codexCompleteRequest(asAny(ctx), {
-      type: 'codexCompleteRequest',
-      requestId: 'cx',
-      model: 'gpt-fixture',
-      messages: [{ role: 'user', content: 'hi' }],
-      tools: [],
-      effort: 'low',
-    })
-    await waitFor(sent, 'codexCompleteResult')
+    const { ctx } = daemonCtx(w, snapshot, home)
+    await answerCodexTurn(
+      {
+        model: 'gpt-fixture',
+        messages: [{ role: 'user', content: 'hi' }],
+        tools: [],
+        effort: 'low',
+      },
+      {
+        signal: new AbortController().signal,
+        managementAccount: async () => await resolveManagementAccount(asAny(ctx)),
+      },
+    )
     rows['codex responses token'] = bearerLabel(seen.get(CODEX_RESPONSES_URL))
     vi.unstubAllGlobals()
   })
@@ -435,14 +458,8 @@ async function matrix(w: World, snapshot: ResolvedHarnessInventory, home: string
 
   // Usage scan: which folders the harvested files came from, per harness.
   await block(rows, 'usage', async () => {
-    const { ctx, sent } = daemonCtx(w, snapshot, home)
-    execHandlers.usageRequest(asAny(ctx), {
-      type: 'usageRequest',
-      requestId: 'u',
-      sinceMs: 0,
-      withSources: true,
-    })
-    const result = await waitFor(sent, 'usageResult')
+    const { ctx } = daemonCtx(w, snapshot, home)
+    const result = await readUsage(asAny(ctx), { sinceMs: 0, withSources: true })
     for (const harness of ['claude-code', 'codex', 'grok']) {
       const labels = [
         ...new Set(
@@ -452,23 +469,6 @@ async function matrix(w: World, snapshot: ResolvedHarnessInventory, home: string
         ),
       ]
       rows[`usage ${harness}`] = labels.join('+') || 'none'
-    }
-  })
-
-  // Credential export (an account operation, not guarded propagation).
-  await block(rows, 'credential export', async () => {
-    const { ctx, sent } = daemonCtx(w, snapshot, home)
-    CONTROL_HANDLERS.credentialExportRequest(asAny(ctx), {
-      type: 'credentialExportRequest',
-      requestId: 'ce',
-      kinds: ['codex', 'claude-code', 'grok'],
-    })
-    const result = await waitFor(sent, 'credentialExportResult')
-    for (const kind of ['codex', 'claude-code', 'grok'] as const) {
-      const bundle = result.bundles.find((b) => b.kind === kind)
-      const text = bundle ? Buffer.from(bundle.contentBase64, 'base64').toString() : ''
-      const match = /(?:codex|claude|grok)-(account|machine|sentinel|selected)/.exec(text)
-      rows[`credential export ${kind}`] = match?.[1] ?? 'none'
     }
   })
 
@@ -483,8 +483,6 @@ async function matrix(w: World, snapshot: ResolvedHarnessInventory, home: string
     for (const [name, agentKind, resumeKind, value] of reads) {
       const { ctx } = daemonCtx(w, snapshot, home)
       await readTranscript(asAny(ctx), {
-        type: 'transcriptRead',
-        requestId: `t-${name}`,
         sessionId: asSessionId(`t-${name}`),
         agentKind,
         cwd: CWD,
@@ -505,7 +503,7 @@ describe('account-scoped operations read the account home, never a sentinel', ()
     const w = await world()
     stubDaemonEnv(w)
     const rows = await matrix(w, snapshotFor(w, decoyCommandEnv(w)))
-    expect(rows).toEqual(Object.fromEntries(Object.keys(rows).map((row) => [row, 'account'])))
+    expect(rows).toEqual(allRead(rows, 'account'))
     // The matrix is complete: one row per operation and harness.
     expect(Object.keys(rows)).toEqual([
       'probe codex HOME',
@@ -524,9 +522,6 @@ describe('account-scoped operations read the account home, never a sentinel', ()
       'usage claude-code',
       'usage codex',
       'usage grok',
-      'credential export codex',
-      'credential export claude-code',
-      'credential export grok',
       'transcript claude-code',
       'transcript codex',
       'transcript grok',
@@ -551,11 +546,11 @@ describe('account-scoped operations read the account home, never a sentinel', ()
     const claude = managementAccountFor(account, 'claude-code')
     const opencode = managementContextFor(account, 'opencode')
     const rows = await matrix(w, snapshot)
-    expect(Object.keys(rows)).toHaveLength(23)
+    expect(Object.keys(rows)).toHaveLength(20)
     // The OpenCode probe CHILD: its HOME, and the operator's XDG folders.
     const record = await recordOf(w, 'opencode')
     const unsetOr = (value: string | undefined) =>
-      value === '<unset>' ? 'account' : folderOf(w, value)
+      value === '<unset>' ? 'account' : probeFolderOf(w, value)
     const observed: Record<string, Label> = {
       'context claude-code roots.state': folderOf(w, claude.roots.state),
       'context claude-code env CLAUDE_CONFIG_DIR': unsetOr(
@@ -568,10 +563,8 @@ describe('account-scoped operations read the account home, never a sentinel', ()
       'probe opencode child XDG_CONFIG_HOME': unsetOr(record.XDG_CONFIG_HOME),
     }
     // Every observation reads A ("account" for an unset selector: the child
-    // then derives the folder from its HOME, which is A).
-    expect(observed).toEqual(
-      Object.fromEntries(Object.keys(observed).map((row) => [row, 'account'])),
-    )
+    // then derives the folder from its HOME, which is A), or the listing's own folder.
+    expect(observed).toEqual(allRead(observed, 'account'))
   }, 60_000)
 
   it("the machine's own account keeps following a command-env CLAUDE_CONFIG_DIR / XDG_DATA_HOME, in the context and every reader (guard)", async () => {
@@ -600,18 +593,19 @@ describe('account-scoped operations read the account home, never a sentinel', ()
       'probe claude OAuth token',
       'quota claude',
       'usage claude-code',
-      'credential export claude-code',
       'transcript claude-code',
     ]
     expect(Object.fromEntries(claudeRows.map((row) => [row, rows[row]]))).toEqual(
       Object.fromEntries(claudeRows.map((row) => [row, 'selected'])),
     )
-    expect(folderOf(w, (await recordOf(w, 'opencode')).XDG_DATA_HOME)).toBe('selected')
+    // The OpenCode listing moves its data folder into its own; the login it links in comes
+    // from the selected data folder (the context's roots.state, above).
+    expect(probeFolderOf(w, (await recordOf(w, 'opencode')).XDG_DATA_HOME)).toBe('contained')
     // Everything else reads the machine home (its own selectors overridden).
-    const others = Object.entries(rows).filter(([row]) => !claudeRows.includes(row))
-    expect(Object.fromEntries(others)).toEqual(
-      Object.fromEntries(others.map(([row]) => [row, 'machine'])),
+    const others = Object.fromEntries(
+      Object.entries(rows).filter(([row]) => !claudeRows.includes(row)),
     )
+    expect(others).toEqual(allRead(others, 'machine'))
   }, 60_000)
 })
 
@@ -625,51 +619,11 @@ describe('model probe ANTHROPIC_API_KEY (pinned, POD-6534 decision: unchanged)',
       ANTHROPIC_API_KEY: 'sk-command-env',
     })
     const seen = stubFetch()
-    const { ctx, sent } = daemonCtx(w, snapshot)
-    inventoryHandlers.modelProbeRequest(asAny(ctx), { type: 'modelProbeRequest', requestId: 'key' })
-    await waitFor(sent, 'modelProbeResult')
+    const { ctx } = daemonCtx(w, snapshot)
+    await probeModelCatalog(asAny(ctx), new AbortController().signal)
     const headers = [...seen].find(([url]) => url.includes('api.anthropic.com/v1/models'))?.[1]
     // The process env's key, sent as x-api-key; the OAuth token is not sent.
     expect(headers?.['x-api-key']).toBe('sk-daemon-process')
     expect(headers?.authorization).toBeUndefined()
-  }, 30_000)
-})
-
-describe('credential operations without an inventory snapshot', () => {
-  it('refuse instead of reading the daemon env (export and install)', async () => {
-    const w = await world()
-    stubDaemonEnv(w)
-    const { ctx, sent } = daemonCtx(w, undefined)
-    CONTROL_HANDLERS.credentialExportRequest(asAny(ctx), {
-      type: 'credentialExportRequest',
-      requestId: 'ce-none',
-      kinds: ['codex', 'grok'],
-    })
-    expect(await waitFor(sent, 'credentialExportResult')).toEqual({
-      type: 'credentialExportResult',
-      requestId: 'ce-none',
-      bundles: [],
-      unavailable: ['codex', 'grok'],
-    })
-
-    const before = await readFile(join(w.sentinel.codex, 'auth.json'), 'utf8')
-    const donor = Buffer.from(
-      JSON.stringify({ tokens: { access_token: 'codex-donor', account_id: 'acct-donor' } }),
-    ).toString('base64')
-    CONTROL_HANDLERS.credentialInstallRequest(asAny(ctx), {
-      type: 'credentialInstallRequest',
-      requestId: 'ci-none',
-      bundles: [{ kind: 'codex', contentBase64: donor }],
-    })
-    expect(await waitFor(sent, 'credentialInstallResult')).toEqual({
-      type: 'credentialInstallResult',
-      requestId: 'ci-none',
-      installed: [],
-      failed: ['codex'],
-    })
-    expect(await readFile(join(w.sentinel.codex, 'auth.json'), 'utf8')).toBe(before)
-    expect(await readFile(join(w.accountHome, '.codex', 'auth.json'), 'utf8')).not.toContain(
-      'codex-donor',
-    )
   }, 30_000)
 })

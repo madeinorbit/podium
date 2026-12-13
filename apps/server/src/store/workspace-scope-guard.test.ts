@@ -79,7 +79,7 @@ const WORKSPACE_MINTERS = new Map<string, string>([
     'worker child startup (POD-7291): restore the boot workspace passed as text through the process environment',
   ],
   [
-    'apps/server/src/server.ts',
+    'apps/server/src/live/live-composition.ts',
     'identity revocation edge (POD-7766): brand workspace strings from identity-core memberships before publishing access wake-ups',
   ],
 ])

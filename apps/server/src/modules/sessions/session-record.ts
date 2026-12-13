@@ -59,17 +59,19 @@ export interface SessionIdentity {
   readonly workflowRunId: string | undefined
   readonly workflowStepId: string | undefined
   readonly agentProfileId: string | undefined
-  readonly headless: boolean
 }
 
 /**
  * A SESSION THAT DOES NOT RUN: its identity and durable state, read from the
- * database, exactly as a freshly restored `Session` reports it. Its activity is
- * the daemon's last report as stored (POD-7679), read through `stored-activity.ts`.
+ * database, exactly as a freshly restored `Session` reports it. Its terminal
+ * activity is the saved reading `session.activity`, not part of it (POD-8050).
  */
 export interface SessionRecord extends SessionIdentity, SessionDurableState {
   /** The row's open access stop (POD-7880): on the record only, never on a resident session. */
   stopping?: SessionStopping
+  /** The command the row's start waits on (POD-8115): on the record only; such a session is
+   *  not resident before its run is handed over. */
+  startWaitsOn?: string
 }
 
 export function identityFromInit(init: StoredSessionInit): SessionIdentity {
@@ -90,7 +92,6 @@ export function identityFromInit(init: StoredSessionInit): SessionIdentity {
     workflowRunId: init.workflowRunId,
     workflowStepId: init.workflowStepId,
     agentProfileId: init.agentProfileId,
-    headless: init.headless ?? false,
   }
 }
 
@@ -152,14 +153,6 @@ export function durableStateFromInit(init: StoredSessionInit): SessionDurableSta
     resume: init.resume,
     conversationBinding: init.resume ? 'bound' : init.conversationBinding,
     lastActiveAt: init.lastActiveAt ?? init.createdAt,
-    // The daemon's last activity report (POD-7679), as stored.
-    activity: {
-      lastInputAt: init.lastInputAt ?? null,
-      lastHumanInputAt: init.lastHumanInputAt ?? null,
-      lastOutputAt: init.lastOutputAt ?? null,
-      active: init.active === true,
-      busy: init.busy === true,
-    },
     title: init.title,
     titleLocked: init.titleLocked === true,
     name: init.name || '',
@@ -193,7 +186,6 @@ export function durableStateFromInit(init: StoredSessionInit): SessionDurableSta
     credentialId: init.credentialId,
     handoffTargetMachineId: init.handoffTargetMachineId,
     conversationPodiumId: undefined,
-    draftUpdatedAt: undefined,
     offer: undefined,
     transcriptAvailable: false,
   }
@@ -207,6 +199,100 @@ export function recordFromInit(init: StoredSessionInit): SessionRecord {
 /** A session's construction input, without the daemon closures only a resident session has. */
 export type StoredSessionInit = Omit<SessionInit, 'toDaemon' | 'sendInput'>
 
+/** First starts use only values. Constructing even a temporary Session would build a terminal. */
+export function startSessionRow(init: StoredSessionInit): SessionRow {
+  return projectSessionRow(
+    identityFromInit(init),
+    durableStateFromInit(init),
+    init.geometry,
+    init.lastResumedAt ? Date.parse(init.lastResumedAt) : 0,
+  )
+}
+
+/** One mapping for a new session and every later save by its machine process. */
+export function projectSessionRow(
+  s: SessionIdentity,
+  d: SessionDurableFields,
+  geometry: StoredSessionInit['geometry'],
+  lastResumedAtMs: number,
+): SessionRow {
+  return {
+    id: s.sessionId,
+    ownerUserId: s.ownerUserId,
+    agentKind: s.agentKind,
+    model: s.model ?? null,
+    effort: s.effort ?? null,
+    // POD-3081. The launch pair above is immutable; this pair is the last
+    // runtime change this server made and is the ONLY record of it — no
+    // harness stamps a REQUEST anywhere a reattach could re-learn it, which is
+    // what separates this from the observed pair (no column, re-learned from
+    // the transcript tail).
+    requestedModel: d.requestedModel ?? null,
+    requestedEffort: d.requestedEffort ?? null,
+    effectiveAuth: d.effectiveAuth ?? null,
+    credentialMismatch: d.credentialMismatch ?? null,
+    accountId: s.accountId ?? null,
+    credentialId: d.credentialId ?? null,
+    loginHarness: s.loginHarness ?? null,
+    cwd: d.cwd,
+    title: d.title,
+    name: d.name || null,
+    nameSource: d.nameSource ?? null,
+    archived: d.archived,
+    concertmaster: d.concertmaster,
+    titleLocked: d.titleLocked,
+    workState: d.workState ?? null,
+    originKind: s.origin.kind,
+    conversationId: s.origin.kind === 'resume' ? s.origin.conversationId : null,
+    resumeKind: d.resume?.kind ?? null,
+    resumeValue: d.resume?.value ?? null,
+    // The daemon's DECISION survives the process that made it (POD-2290 round
+    // 2). `driverId` deliberately does not appear here and must not: it names
+    // a live handle, and a row that claimed one across a restart would send
+    // W4's migrated callers down the receipt path for a driver that is gone.
+    selectedDriverId: d.selectedDriverId ?? null,
+    requestedDriverId: d.requestedDriverId ?? null,
+    boundDriverId: d.boundDriverId ?? null,
+    boundDriverCapabilities: d.boundDriverCapabilities ?? null,
+    // Stored so the record builds from the row alone (POD-6764): the daemon's
+    // last bind report, what the transcript tail last showed, and a move in
+    // flight. A bind and the tail's seed window restate them after a restart.
+    agentState: d.agentState ?? null,
+    agentStateLive: d.agentStateLive,
+    agentColor: d.agentColor ?? null,
+    observedModel: d.observedModel ?? null,
+    observedEffort: d.observedEffort ?? null,
+    observedMode: d.observedMode ?? null,
+    launchPosture: d.launchPosture ?? null,
+    handoffTargetMachineId: d.handoffTargetMachineId ?? null,
+    conversationBinding: d.conversationBinding ?? null,
+    status: d.status,
+    exitCode: d.exitCode ?? null,
+    spawnFailure: d.spawnFailure ?? null,
+    durableLabel: s.durableLabel,
+    createdAt: s.createdAt,
+    lastActiveAt: d.lastActiveAt,
+    geometry: { ...geometry },
+    ...(d.workingMsTotal !== undefined ? { workingMsTotal: d.workingMsTotal } : {}),
+    lastResumedAt: lastResumedAtMs > 0 ? new Date(lastResumedAtMs).toISOString() : null,
+    spawnedBy: s.spawnedBy ?? null,
+    ...(s.delegation ? { delegation: s.delegation } : {}),
+    ...(s.createdBy ? { createdBy: s.createdBy } : {}),
+    machineId: d.machineId,
+    issueId: d.issueId ?? null,
+    refIssueId: d.refIssueId,
+    refLetter: d.refLetter,
+    refDraft: d.refDraft,
+    stoppedAt: d.stoppedAt ?? null,
+    stopReason: d.stopReason ?? null,
+    oomKilledAt: d.oomKilledAt ?? null,
+    lifecycle: d.lifecycle,
+    workflowRunId: s.workflowRunId ?? null,
+    workflowStepId: s.workflowStepId ?? null,
+    agentProfileId: s.agentProfileId ?? null,
+  }
+}
+
 /** Parse a persisted work_state column; unknown strings read as unsorted. */
 export function parseWorkState(raw: string | null): WorkState | undefined {
   if (raw === null) return undefined
@@ -215,24 +301,22 @@ export function parseWorkState(raw: string | null): WorkState | undefined {
 }
 
 /**
- * HOW A STORED ROW IS RESTORED — the one mapping the boot load, an issue
- * restore and a durable record share. `undefined` for a row whose agent kind
- * is not one this build knows (the caller logs it).
+ * HOW A STORED ROW IS RESTORED — the one mapping the boot load, a materialized
+ * parked session and a durable record share. `undefined` for a row whose agent
+ * kind is not one this build knows (the caller logs it).
  *
- * A boot restore keeps a live or starting row's status: its process may have
- * survived the restart, and the list its machine's daemon sends after its next
- * connect decides (POD-7684). An issue restore brings a tombstone back as `exited`: deletion killed its
- * runtime.
+ * A live or starting row keeps its status: its process may have survived the
+ * restart, and the list its machine's daemon sends after its next connect
+ * decides (POD-7684). An issue restore writes its tombstones back as `exited`
+ * rows (`restoreSessionsOfIssue`): deletion killed their runtime.
  */
 export function storedSessionInit(
   r: SessionRow,
-  mode: 'boot' | 'restore',
   ownerFallback: UserId,
 ): StoredSessionInit | undefined {
   const kind = AgentKind.safeParse(r.agentKind)
   if (!kind.success) return undefined
-  const reloadStatus = mode === 'restore' ? 'exited' : r.status
-  const exitCode = mode === 'restore' || r.status !== 'exited' ? null : r.exitCode
+  const exitCode = r.status !== 'exited' ? null : r.exitCode
   return {
     sessionId: r.id,
     ownerUserId: r.ownerUserId ?? ownerFallback,
@@ -249,13 +333,8 @@ export function storedSessionInit(
     durableLabel: r.durableLabel,
     lastActiveAt: r.lastActiveAt,
     ...(r.workingMsTotal != null ? { workingMsTotal: r.workingMsTotal } : {}),
-    lastOutputAt: r.lastOutputAt,
-    lastInputAt: r.lastInputAt,
-    lastHumanInputAt: r.lastHumanInputAt ?? null,
-    ...(r.active === true ? { active: true } : {}),
-    ...(r.busy === true ? { busy: true } : {}),
     lastResumedAt: r.lastResumedAt,
-    status: reloadStatus,
+    status: r.status,
     exitCode: exitCode ?? undefined,
     ...(exitCode === -1 && r.spawnFailure ? { spawnFailure: r.spawnFailure } : {}),
     ...(r.name ? { name: r.name } : {}),
@@ -290,7 +369,6 @@ export function storedSessionInit(
     // from ownerUserId or spawnedBy, which would invent one.
     ...(r.delegation ? { delegation: r.delegation } : {}),
     ...(r.createdBy ? { createdBy: r.createdBy } : {}),
-    ...(r.headless ? { headless: true } : {}),
     ...(r.issueId ? { issueId: r.issueId } : {}),
     ...(r.refIssueId ? { refIssueId: r.refIssueId } : {}),
     ...(r.refLetter ? { refLetter: r.refLetter } : {}),
@@ -419,7 +497,6 @@ export function projectSessionMeta(s: SessionIdentity, d: SessionDurableFields):
     // "nobody told me" would hide the control on both.
     ...(configureFields ? { configureFields: [...configureFields] } : {}),
     ...(attachKinds ? { attachKinds: [...attachKinds] } : {}),
-    ...(d.draftUpdatedAt !== undefined ? { draftUpdatedAt: d.draftUpdatedAt } : {}),
     ...(d.offer !== undefined ? { offer: d.offer } : {}),
     ...(d.handoffTargetMachineId ? { handoffTargetMachineId: d.handoffTargetMachineId } : {}),
     ...(driverId ? { driverId } : {}),
@@ -446,7 +523,6 @@ export function projectSessionMeta(s: SessionIdentity, d: SessionDurableFields):
     // absence means, because the spawn path always stamps one.
     ...(s.delegation ? { delegation: s.delegation } : {}),
     ...(s.createdBy ? { createdBy: s.createdBy } : {}),
-    ...(s.headless ? { headless: true } : {}),
     ...(d.concertmaster ? { concertmaster: true } : {}),
     ...(d.issueId ? { issueId: d.issueId } : {}),
     ...(d.refIssueId ? { refIssueId: d.refIssueId } : {}),

@@ -85,7 +85,7 @@ export const LaunchConfigurationFields = observer(function LaunchConfigurationFi
   // An unpinned launch is validated by the server's own authority/default
   // catalog. Never substitute the first eligible repo machine: it may expose a
   // different harness or model set than the host that validates the spawn.
-  const { catalog, status: catalogStatus } = useModelCatalogState<MobileTrpc>(
+  const { catalog, status: catalogStatus } = useModelCatalogState(
     value.machineId ? (value.machineId as MachineId) : undefined,
   )
   // Served harness descriptors for the launch target (POD-4475): harness

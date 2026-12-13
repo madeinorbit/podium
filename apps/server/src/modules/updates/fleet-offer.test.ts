@@ -3,8 +3,8 @@ import { describe, expect, it, vi } from 'vitest'
 import { userCommandPrincipal } from '../../command-principal'
 import { SELF_HOSTED_WORKSPACE_ID } from '../../self-hosted-workspace'
 import { OPERATOR } from '../../test-support/capabilities'
+import { updatesWithTargets } from '../../test-support/updates-service'
 import { type Context, t } from '../../trpc'
-import { UpdatesService } from './service'
 import { fleetSnapshot, updateProcedures } from './trpc'
 
 /**
@@ -51,7 +51,7 @@ const machine = (id: string, over: Record<string, unknown> = {}) => ({
 })
 
 async function serviceFor(machines: unknown[], platforms: readonly string[]) {
-  const svc = new UpdatesService({
+  const svc = updatesWithTargets({
     machines: () => machines as never,
     send: vi.fn(),
     now: () => 1_000,
@@ -59,7 +59,7 @@ async function serviceFor(machines: unknown[], platforms: readonly string[]) {
     concurrency: 3,
     fleetChannel: () => 'dev',
   })
-  await svc.setTarget('dev', feedTarget(platforms))
+  await svc.targets.setTarget('dev', feedTarget(platforms))
   return svc
 }
 
@@ -72,7 +72,10 @@ describe('the update offer', () => {
       version: '0.4.1',
       detail: 'Disk is full.',
     })
-    await svc.setTargetUnavailable('dev', 'Update op_failed failed: package preparation failed.')
+    await svc.targets.setTargetUnavailable(
+      'dev',
+      'Update op_failed failed: package preparation failed.',
+    )
     const operation = {
       id: 'op_failed',
       kind: 'update',
@@ -94,7 +97,7 @@ describe('the update offer', () => {
       capability: OPERATOR,
       serverPlacement: { kind: 'fleet', machineId: 'vps' },
       registry: {
-        modules: {
+        live: {
           updates: svc,
           operations: {
             engine: {
@@ -182,7 +185,7 @@ describe('the update offer', () => {
       platform: 'linux-x86_64',
       deliveryCaps: ['update.delivery.feed', 'update.delivery.bundle'],
     })
-    const svc = new UpdatesService({
+    const svc = updatesWithTargets({
       machines: () => [legacy] as never,
       send: vi.fn(),
       now: () => 1_000,
@@ -190,7 +193,7 @@ describe('the update offer', () => {
       concurrency: 3,
       fleetChannel: () => 'dev',
     })
-    await svc.setTarget('dev', feedTarget(['linux-x86_64'], 'instance'))
+    await svc.targets.setTarget('dev', feedTarget(['linux-x86_64'], 'instance'))
 
     const snapshot = await fleetSnapshot(svc, { kind: 'external' })
     expect(snapshot.behind).toBe(0)
@@ -212,7 +215,7 @@ describe('the update offer', () => {
       ],
       ['linux-x86_64'],
     )
-    await svc.setTarget('dev', feedTarget(['linux-x86_64'], 'release'))
+    await svc.targets.setTarget('dev', feedTarget(['linux-x86_64'], 'release'))
     const snapshot = await fleetSnapshot(svc, { kind: 'external' })
     expect(snapshot.behind).toBe(1)
     expect(snapshot.blocked).toBe(0)

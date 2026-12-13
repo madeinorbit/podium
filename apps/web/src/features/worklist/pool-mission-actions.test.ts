@@ -31,14 +31,13 @@ it('selects a spin-off pane through the cached mission with zero legacy mission 
   const sender = {
     sessionId: 'headless',
     issueId: 'root',
-    headless: true,
     cwd: '/synthetic',
     status: 'live',
     agentKind: 'codex',
     createdAt: stamp,
     lastActiveAt: stamp,
   } satisfies SliceSession
-  const pane = { ...sender, sessionId: 'pane', issueId: 'spin', headless: false }
+  const pane = { ...sender, sessionId: 'pane', issueId: 'spin' }
   const unrelated = { ...root, id: 'unrelated' }
   const unrelatedPane = { ...pane, sessionId: 'unrelated-pane', issueId: unrelated.id }
   const pool = new MobxPool({ selectedIssueId: null, coarseNow: Date.parse(stamp) })

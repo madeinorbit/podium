@@ -9,7 +9,7 @@
  * learns nothing from validation errors.
  */
 
-import { type Context, issueCaller, mods } from '../../trpc'
+import { type Context, issueCaller } from '../../trpc'
 import { plainCommands } from '../plain-command/commands'
 import type { PlainCommandRefusal } from '../plain-command/entry'
 import { buildWriteRoute, type RouteMiddleware, unparsed, type WriteRoute } from './builder'
@@ -57,13 +57,15 @@ export function plainRoute<In = unknown, Out = unknown>(
     async (call) => {
       let reply: Awaited<ReturnType<typeof registry.run>>
       try {
+        // The workspace and its services from the data composition (POD-8158, POD-8190): every
+        // plain command runs in any process that serves the request.
         reply = await registry.run(name, {
           principal: call.ctx.principal,
-          workspaceId: call.ctx.registry.workspaceId,
+          workspaceId: call.ctx.workspace.id,
           transport: 'trpc',
           input: call.input,
           caller: issueCaller(call.ctx),
-          modules: mods(call.ctx),
+          services: call.ctx.workspace.services,
           request: call.ctx,
         })
       } catch (error) {
@@ -71,7 +73,7 @@ export function plainRoute<In = unknown, Out = unknown>(
         throw spec.failed(error, call)
       }
       if (reply.outcome === 'applied') {
-        return spec.answer === undefined ? reply.result : spec.answer(reply.result, call)
+        return spec.answer === undefined ? reply.result : await spec.answer(reply.result, call)
       }
       if (spec.refused !== undefined) return await spec.refused(reply.refusal, call)
       throw plainRefusalAsTrpcError(name, reply.refusal)

@@ -15,8 +15,10 @@ import {
   type SessionStartMaterialMessage,
 } from '@podium/protocol/daemon'
 import { vi } from 'vitest'
+import type { SessionRegistry } from '../live/relay'
 import { cancelMachineCommand, getMachineCommand } from '../modules/machine-commands'
-import type { SessionRegistry } from '../relay'
+import { SESSION_LAUNCH_KIND } from '../modules/sessions/session-launch-kind'
+import type { EffectRow } from '../store/effects'
 import { reportToServer } from './machine-reports'
 
 /**
@@ -282,6 +284,169 @@ const reachedStart = new Set<string>()
 const progress = new Map<string, string>()
 
 /**
+ * WAIT FOR THE STARTS STILL WAITING TO RUN (POD-8365): a start answers before its
+ * `session.launch` record runs, and the run command a wait below reads is made by that run. This
+ * waits until no such record is open, for one session or (none named) for any.
+ */
+async function launchesRun(
+  registry: SessionRegistry,
+  deadline: number,
+  sessionId?: SessionId | string,
+): Promise<void> {
+  for (;;) {
+    const open: EffectRow[] = []
+    for (const status of ['pending', 'running'] as const) {
+      for (const row of await registry.sessionStore.effects.listInStatus(status, 1_000)) {
+        if (row.kind !== 'session.launch') continue
+        if (sessionId !== undefined && row.target.id !== sessionId) continue
+        open.push(row)
+      }
+    }
+    if (open.length === 0) return
+    if (realNow() > deadline) {
+      throw new Error(
+        `the start of ${open.map((row) => `${row.target.id} (${row.status})`).join(', ')} did not run`,
+      )
+    }
+    await step(registry)
+  }
+}
+
+/**
+ * A composed server's start answer, with its record (POD-8365). The plane's hand-built test
+ * contexts start without one, so the route's type also allows a bare result; this says which.
+ */
+export function accepted<A extends object>(answer: A): Extract<A, { effectId: string }> {
+  if (!('effectId' in answer) || typeof answer.effectId !== 'string') {
+    throw new Error('the start answered without its record')
+  }
+  return answer as Extract<A, { effectId: string }>
+}
+
+/** The ended record of a start (POD-8365): the start runs, and the test reads how it ended. */
+export async function endOfStart(
+  registry: SessionRegistry,
+  effectId: string,
+  timeoutMs = 5_000,
+): Promise<EffectRow> {
+  const deadline = realNow() + timeoutMs
+  for (;;) {
+    const row = await registry.sessionStore.effects.get(effectId)
+    if (row !== undefined && row.status !== 'pending' && row.status !== 'running') return row
+    if (realNow() > deadline) {
+      throw new Error(`the start ${effectId} did not run (${row?.status ?? 'no record'})`)
+    }
+    await step(registry)
+  }
+}
+
+/**
+ * FOLLOW A START TO ITS END (POD-8365): `sessions.create` and `sessions.resume` answer at once
+ * with their `session.launch` record. A test that then reads the session the start made follows
+ * the record, as a client app does, and reads the session id it settled on (a resume's is the
+ * row that holds the conversation). A start that ended otherwise answers as it was given.
+ */
+export async function followStart<A extends { sessionId: string; effectId?: string }>(
+  registry: SessionRegistry,
+  answer: A,
+  timeoutMs = 5_000,
+): Promise<A> {
+  if (answer.effectId === undefined) return answer
+  const row = await endOfStart(registry, answer.effectId, timeoutMs)
+  const settled = (row.result as { sessionId?: unknown } | null | undefined)?.sessionId
+  return row.status === 'succeeded' && typeof settled === 'string'
+    ? { ...answer, sessionId: settled }
+    : answer
+}
+
+type StartAnswer = { sessionId: string; effectId?: string }
+
+/**
+ * FOLLOW AN ISSUE'S START TO ITS END (POD-8365): `issues.start`, `addSession`, `addShell` and a
+ * create with `startNow` answer at once with their record. Followed as `podium issue start`
+ * follows it: the answer with the start's result once it started, its failure thrown with the
+ * record's message.
+ */
+export async function followIssueStart<A>(
+  registry: SessionRegistry,
+  answer: A,
+  timeoutMs = 5_000,
+): Promise<A> {
+  const effectId = (answer as { effectId?: unknown }).effectId
+  if (typeof effectId !== 'string') return answer
+  const row = await endOfStart(registry, effectId, timeoutMs)
+  if (row.status !== 'succeeded') {
+    throw new Error(row.error?.message ?? `the start ${effectId} ended ${row.status}`)
+  }
+  // The issue's session is a `session.launch` record of its own (POD-8400): followed too.
+  const started = row.result as { agentId?: unknown; sessionId?: unknown } | null
+  const sessionId =
+    started?.agentId ??
+    started?.sessionId ??
+    (row.input as { sessionId?: unknown } | null)?.sessionId
+  if (typeof sessionId === 'string') {
+    const store = registry.sessionStore
+    const onTarget = await store.effects.liveOnTargets([{ kind: 'session', id: sessionId }])
+    const launch = (await store.effects.getMany(onTarget.map((r) => r.id))).find(
+      (r) => r.kind === SESSION_LAUNCH_KIND,
+    )
+    if (launch !== undefined) {
+      const ended = await endOfStart(registry, launch.id, timeoutMs)
+      if (ended.status !== 'succeeded') {
+        throw new Error(ended.error?.message ?? `the launch ${launch.id} ended ${ended.status}`)
+      }
+    }
+  }
+  return { ...(answer as object), ...(row.result as object | null) } as A
+}
+
+/** The procedures that answer a start at once, by router, and how each is followed (POD-8365). */
+const STARTS: Readonly<
+  Record<
+    string,
+    ReadonlyMap<PropertyKey, (registry: SessionRegistry, a: never) => Promise<unknown>>
+  >
+> = {
+  sessions: new Map([
+    ['create', followStart],
+    ['resume', followStart],
+  ]),
+  messages: new Map([['spawnAgent', followStart]]),
+  issues: new Map([
+    ['start', followIssueStart],
+    ['addSession', followIssueStart],
+    ['addShell', followIssueStart],
+    ['create', followIssueStart],
+  ]),
+}
+
+/**
+ * A tRPC caller whose starts (`sessions.create`, `sessions.resume`, `messages.spawnAgent`, and
+ * an issue's) follow their record to its end ({@link followStart}, {@link followIssueStart});
+ * every other procedure is the caller's own.
+ */
+export function followingStarts<C extends object>(call: C, registry: SessionRegistry): C {
+  return new Proxy(call, {
+    get(target, key, receiver) {
+      const value = Reflect.get(target, key, receiver)
+      const starts = typeof key === 'string' ? STARTS[key] : undefined
+      if (starts === undefined) return value
+      return new Proxy(value as object, {
+        get(router, name, inner) {
+          const procedure = Reflect.get(router, name, inner)
+          const follow = starts.get(name)
+          if (follow === undefined) return procedure
+          return async (input: unknown) => {
+            const answer = await (procedure as (i: unknown) => Promise<StartAnswer>)(input)
+            return await follow(registry, answer as never)
+          }
+        },
+      })
+    },
+  })
+}
+
+/**
  * WAIT FOR A RESUME TO REACH ITS START (POD-7680). A resume answers once its `session.run`
  * command is created; the hand-over, the start material and the process start follow. This
  * waits until the session has no open run, or the fixture daemon started the open one's process
@@ -294,6 +459,7 @@ export async function runStarted(
   timeoutMs = 5_000,
 ): Promise<void> {
   const deadline = realNow() + timeoutMs
+  await launchesRun(registry, deadline, sessionId)
   for (;;) {
     const open = await registry.sessionStore.machineCommands.openOfKindInPartition(
       `session:${sessionId}`,
@@ -334,6 +500,7 @@ export async function machineRunsStarted(
   timeoutMs = 5_000,
 ): Promise<void> {
   const deadline = realNow() + timeoutMs
+  await launchesRun(registry, deadline)
   for (;;) {
     const open = await registry.sessionStore.machineCommands.openOfKind(
       machineId as MachineId,
@@ -484,7 +651,7 @@ export function runningSessionRuns(
   }
 
   const statusOf = async (sessionId: string): Promise<string | undefined> =>
-    (await registry.modules.sessions.desiredStateOf(sessionId as SessionId))?.status
+    (await registry.live.sessions.desiredStateOf(sessionId as SessionId))?.status
 
   const run = async (command: MachineCommandMessage): Promise<void> => {
     const body = command.body as SessionRunCommandBody
@@ -519,7 +686,7 @@ export function runningSessionRuns(
       if (setup.conversation) {
         script.placements?.push(setup.conversation)
         const placed = script.place?.(setup.conversation) ?? { ok: true }
-        if (!placed.ok && body.wish.move) {
+        if (!placed.ok && setup.conversation.fromAccount !== undefined) {
           const error = placed.error ?? 'not placed'
           await report(
             command,

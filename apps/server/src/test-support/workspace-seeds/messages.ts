@@ -18,6 +18,7 @@ import { fixtureWriteScope } from '@podium/sync/testing'
 import { sql } from 'drizzle-orm'
 import type { MessageRow, SessionRow } from '../../store/types'
 import type { WorkspaceMessageSlice } from '../message-store-slice'
+import { seedSessionRows } from '../session-row-seed'
 
 export type Tag = 'a' | 'b'
 export const WS: Record<Tag, string> = { a: 'ws_a', b: 'ws_b' }
@@ -60,8 +61,6 @@ export const TABLES = [
   'message_wake_cooldowns',
   'session_message_hops',
   'message_spawn_budgets',
-  'messaging_session_attachments',
-  'telegram_chat_bindings',
   'notification_facts',
 ] as const
 
@@ -109,11 +108,8 @@ export function session(tag: Tag, n: number): SessionRow {
     archived: false,
     workState: null,
     machineId: asMachineId('machine-1'),
-    lastOutputAt: null,
-    lastInputAt: null,
     lastResumedAt: null,
     spawnedBy: null,
-    headless: false,
     issueId: null,
     refIssueId: null,
     refLetter: null,
@@ -245,12 +241,11 @@ export async function seedMessages(
 
 /**
  * One workspace's rows, written through its own repositories: the messages above, s1's
- * receipt of its own message, a wake cooldown, s1's turn hop, a spawn budget, a chat topic, a
- * chat attachment, a Telegram binding, and two notification facts (one live, one expired).
+ * receipt of its own message, a wake cooldown, s1's turn hop, a spawn budget, and two notification facts (one live, one expired).
  */
 export async function seed(store: WorkspaceMessageSlice, tag: Tag): Promise<void> {
   const at = AT_OF[tag]
-  await store.sessions.upsertSessions(scope, [session(tag, 1), session(tag, 2)])
+  await seedSessionRows(store, scope, [session(tag, 1), session(tag, 2)])
   await seedMessages(store, tag)
   const m = store.messages
   await m.recordRead(receipt(tag), sid(1), at)
@@ -259,20 +254,6 @@ export async function seed(store: WorkspaceMessageSlice, tag: Tag): Promise<void
   await m.setTurnHop(sid(1), HOP_OF[tag], at)
   await m.takeSpawnBudget(BUDGET_KEY, DAY_OF[tag], 5)
 
-  await store.messagingSessionAttachments.upsert({
-    chatId: CHAT,
-    threadRef: '',
-    userId: ALICE,
-    sessionId: sid(1),
-    attachedAt: at,
-    relayedItemId: null,
-  })
-  await store.telegramBindings.upsert({
-    chatId: CHAT,
-    userId: ALICE,
-    boundAt: at,
-    boundBy: { actor: { kind: 'user', id: ALICE }, onBehalfOf: null },
-  })
   const facts = store.notificationFacts
   await facts.claim({
     factKey: fact(1),

@@ -87,12 +87,12 @@ async function serverModules() {
   )
   const { z } = await import(Bun.resolveSync('zod', serverPath))
   const { SessionStore } = await import('../apps/server/src/store')
-  const { SessionRegistry } = await import('../apps/server/src/relay')
+  const { SessionRegistry } = await import('../apps/server/src/live/relay')
   const { appRouter } = await import('../apps/server/src/router')
-  const { RepoRegistry } = await import('../apps/server/src/repo-registry')
   const { userCommandPrincipal } = await import('../apps/server/src/command-principal')
   const { attachHostDaemon } = await import('../apps/server/src/test-support/host-daemon')
   const { NO_TARGET } = await import('../apps/server/src/modules/sync-write/registry')
+  const { declareEffectKind } = await import('../apps/server/src/modules/effects/declared-kinds')
   const probes = await import('../apps/server/src/store/executor/statement-probe')
   const { workspaceWriteMetrics } = await import(
     '../apps/server/src/store/executor/workspace-write-metrics'
@@ -103,10 +103,10 @@ async function serverModules() {
     SessionStore,
     SessionRegistry,
     appRouter,
-    RepoRegistry,
     userCommandPrincipal,
     attachHostDaemon,
     NO_TARGET,
+    declareEffectKind,
     probes,
     workspaceWriteMetrics,
   }
@@ -122,13 +122,20 @@ async function worker(config: Config, workerIndex: number): Promise<void> {
     SessionStore,
     SessionRegistry,
     appRouter,
-    RepoRegistry,
     userCommandPrincipal,
     attachHostDaemon,
     NO_TARGET,
+    declareEffectKind,
     probes,
     workspaceWriteMetrics,
   } = modules
+  // The measured effect kind: declared once per worker process, beside the server's table.
+  declareEffectKind({
+    kind: 'measurement.write',
+    input: z.object({ n: z.number() }),
+    target: async () => NO_TARGET,
+    deadlineMs: 600_000,
+  })
   type Registry = Awaited<ReturnType<typeof SessionRegistry.create>>
   type Store = InstanceType<typeof SessionStore>
   const contexts: {
@@ -159,9 +166,9 @@ async function worker(config: Config, workerIndex: number): Promise<void> {
 
   const settle = async () => {
     for (const { registry } of contexts) {
-      await registry.modules.effects?.runner.idle()
+      await registry.live.effects?.runner.idle()
       await registry.changeLedger.authority.settled()
-      await registry.modules.sessions.flushBroadcasts()
+      await registry.live.sessions.flushBroadcasts()
       await new Promise((resolve) => setImmediate(resolve))
     }
   }
@@ -202,10 +209,8 @@ async function worker(config: Config, workerIndex: number): Promise<void> {
     for (const { store, workspaceIndex } of workspaceStores) {
       const registry = await SessionRegistry.create(store, undefined, { instanceId: 'default' })
       await attachHostDaemon(registry)
-      registry.shipping.dispose()
-      await registry.shipping.reconcile()
       const owner = await model.firstAdminMemberId(store)
-      const repos = new RepoRegistry(registry, store)
+      const repos = registry.services.repos
       const call = appRouter.createCaller({
         registry,
         repos,
@@ -220,13 +225,9 @@ async function worker(config: Config, workerIndex: number): Promise<void> {
       } as never)
       const context = { store, registry, call }
       contexts.push(context)
-      const effects = registry.modules.effects
-      if (!effects) throw new Error('effects module was not composed')
+      const effects = registry.live.effects
       effects.executors.register({
         kind: 'measurement.write',
-        input: z.object({ n: z.number() }),
-        target: async () => NO_TARGET,
-        deadlineMs: 600_000,
         run: async () => ({ status: 'succeeded' }),
       })
 
@@ -246,7 +247,7 @@ async function worker(config: Config, workerIndex: number): Promise<void> {
       }
       for (const index of mine.filter((i) => i % config.workspaces === workspaceIndex)) {
         const cwd = `/measurement/session-${index}`
-        const { sessionId } = await registry.modules.sessions.createSession({
+        const { sessionId } = await registry.live.sessions.createSession({
           agentKind: HarnessAgent.enum.codex,
           cwd,
         })

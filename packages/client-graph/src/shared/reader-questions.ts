@@ -1,6 +1,11 @@
 /** History questions, answered by the row source. Results contain identities,
  * never rows or a map. The same questions can later be answered from storage. */
-import { issueStatusOf, machinePathAncestors, machinePathKey, machinePathSeparator } from '@podium/model/browser'
+import {
+  issueStatusOf,
+  machinePathAncestors,
+  machinePathKey,
+  machinePathSeparator,
+} from '@podium/model/browser'
 import { parseSessionRef } from '@podium/protocol'
 import { createIssueMentionIndex, type IssueMentionQuestion } from './issue-mention-question'
 import { isFinished } from './predicates'
@@ -10,12 +15,7 @@ import type { RowSourceEvent } from './source'
 export type ReaderQuestion =
   | IssueMentionQuestion
   | {
-      kind:
-        | 'residentIssues'
-        | 'commandIssues'
-        | 'mentionIssues'
-        | 'pageIssues'
-        | 'proposedIssues'
+      kind: 'residentIssues' | 'commandIssues' | 'mentionIssues' | 'pageIssues' | 'proposedIssues'
     }
   | {
       kind:
@@ -97,20 +97,33 @@ export function createReaderIndex(options: { targetSearch?: boolean; recent?: bo
   const changed = (key: string) => {
     if (!changeReaders) return
     let ids = changes.get(key)
-    if (!ids) changes.set(key, ids = new Set())
+    if (!ids) changes.set(key, (ids = new Set()))
     ids.add(changedId)
   }
   const mentions = options.targetSearch === false ? undefined : createIssueMentionIndex()
   const repoPaths = new Map<string, string>()
   const reposAtPath = new Map<string, Set<string>>()
-  const pathKeys = (path: string) => [`issue:path:${machinePathKey(path)}`, ...[...(reposAtPath.get(machinePathKey(path)) ?? [])].map(id => `issue:repo:${id}`)]
-  const targetPathKeys = (path: string) => [`issue:path:${machinePathKey(path)}`, ...[...(reposAtPath.get(machinePathKey(path)) ?? [])].map(id => `issue:targetRepo:${id}`)]
-  const pathMembers = (path: string) => new Set(pathKeys(path).flatMap(key => [...bucket(key)]))
+  const pathKeys = (path: string) => [
+    `issue:path:${machinePathKey(path)}`,
+    ...[...(reposAtPath.get(machinePathKey(path)) ?? [])].map((id) => `issue:repo:${id}`),
+  ]
+  const targetPathKeys = (path: string) => [
+    `issue:path:${machinePathKey(path)}`,
+    ...[...(reposAtPath.get(machinePathKey(path)) ?? [])].map((id) => `issue:targetRepo:${id}`),
+  ]
+  const pathMembers = (path: string) => new Set(pathKeys(path).flatMap((key) => [...bucket(key)]))
   const repoPrefixes = new Map<string, string>()
   const prefixRepos = new Map<string, Set<string>>()
   const referenceKeys = (ref: string) => {
     const prefix = parseSessionRef(ref)?.prefix
-    return prefix ? [`session:ref:${directSessionReferenceKey(ref)}`, ...[...(prefixRepos.get(prefix) ?? [])].map(id => `session:ref:${referenceKey(id, ref)}`)] : []
+    return prefix
+      ? [
+          `session:ref:${directSessionReferenceKey(ref)}`,
+          ...[...(prefixRepos.get(prefix) ?? [])].map(
+            (id) => `session:ref:${referenceKey(id, ref)}`,
+          ),
+        ]
+      : []
   }
   const buckets = new Map<string, Set<string>>()
   const repos = new Set<string>()
@@ -123,17 +136,24 @@ export function createReaderIndex(options: { targetSearch?: boolean; recent?: bo
   // ordered ID array per path keeps empty-query opens bounded by the window.
   // Text questions scan these scalars instead of retaining every row's grams
   // in facet Sets, membership buckets and duplicate ordered posting arrays.
-  const targetDetails = new Map<string, { seq: number; title: string; repoId: string; ref: string }>()
+  const targetDetails = new Map<
+    string,
+    { seq: number; title: string; repoId: string; ref: string }
+  >()
   const targetPostings = new Map<string, string[]>()
   const targetRepos = new Map<string, Map<string, number>>()
   const targetCounts = { visits: 0 }
   let replacement = 0
   let repoRevision = 0
   let version = 0
-  const touch = (key: string) => { revisions.set(key, ++version); changed(key) }
+  const touch = (key: string) => {
+    revisions.set(key, ++version)
+    changed(key)
+  }
   const compareTargets = (a: string, b: string) =>
     (targetDetails.get(b)?.seq ?? 0) - (targetDetails.get(a)?.seq ?? 0) || byId(a, b)
-  const orderedTargetKey = (key: string) => key.startsWith('issue:path:') || key.startsWith('issue:targetRepo:')
+  const orderedTargetKey = (key: string) =>
+    key.startsWith('issue:path:') || key.startsWith('issue:targetRepo:')
   function removeTarget(key: string, id: string) {
     const ids = targetPostings.get(key)
     if (!ids) return
@@ -193,16 +213,24 @@ export function createReaderIndex(options: { targetSearch?: boolean; recent?: bo
     return buckets.get(key) ?? new Set<string>()
   }
   function keys(kind: string, row: Row, previous?: Row, previousKeys?: Set<string>): Set<string> {
-    const out = previous
-      ? new Set(previousKeys)
-      : new Set<string>([`${kind}:all`])
+    const out = previous ? new Set(previousKeys) : new Set<string>([`${kind}:all`])
     if (kind === 'issue') {
       // Read the source scalars once, even when the source is a counted proxy.
-      const { repoId, repoPath, priority, stage, closedReason, blocked, archived,
-        deletedAt, worktreePath } = row
+      const {
+        repoId,
+        repoPath,
+        priority,
+        stage,
+        closedReason,
+        blocked,
+        archived,
+        deletedAt,
+        worktreePath,
+      } = row
       const path = machinePathKey(String(repoPath ?? ''))
       out.add(`issue:repo:${repoId ?? ''}`)
-      if (repoPath === undefined && typeof repoId === 'string') out.add(`issue:targetRepo:${repoId}`)
+      if (repoPath === undefined && typeof repoId === 'string')
+        out.add(`issue:targetRepo:${repoId}`)
       out.add(`issue:path:${path}`)
       out.add(`issue:priority:${priority}`)
       out.add(
@@ -230,14 +258,25 @@ export function createReaderIndex(options: { targetSearch?: boolean; recent?: bo
         if (status === 'hibernated') out.add('session:paused')
         else out.delete('session:paused')
       }
-      if (!previous || row.refRepoId !== previous.refRepoId || row.refSeq !== previous.refSeq ||
-        row.refLetter !== previous.refLetter || row.refDraft !== previous.refDraft || row.displayRef !== previous.displayRef) {
+      if (
+        !previous ||
+        row.refRepoId !== previous.refRepoId ||
+        row.refSeq !== previous.refSeq ||
+        row.refLetter !== previous.refLetter ||
+        row.refDraft !== previous.refDraft ||
+        row.displayRef !== previous.displayRef
+      ) {
         const beforeRef = previous && sessionReferenceKey(previous)
         if (beforeRef) out.delete(`session:ref:${beforeRef}`)
         const reference = sessionReferenceKey(row)
         if (reference) out.add(`session:ref:${reference}`)
       }
-      if (!previous || issueId !== previous.issueId || agentKind !== previous.agentKind || archived !== previous.archived) {
+      if (
+        !previous ||
+        issueId !== previous.issueId ||
+        agentKind !== previous.agentKind ||
+        archived !== previous.archived
+      ) {
         if (typeof previous?.issueId === 'string') {
           out.delete(`session:commandIssueWithShells:${previous.issueId}`)
           out.delete(`session:commandIssue:${previous.issueId}`)
@@ -265,8 +304,10 @@ export function createReaderIndex(options: { targetSearch?: boolean; recent?: bo
       mentions?.set(id, row)
       if (beforeMention !== mentions?.revision) touch('issue:mentions')
       const scope = row
-        ? Number(Boolean(row.isDraftVessel)) | (Number(Boolean(row.deletedAt)) << 1) |
-          (Number(Boolean(row.archived)) << 2) | (Number(row.audience === 'agent') << 3)
+        ? Number(Boolean(row.isDraftVessel)) |
+          (Number(Boolean(row.deletedAt)) << 1) |
+          (Number(Boolean(row.archived)) << 2) |
+          (Number(row.audience === 'agent') << 3)
         : undefined
       if (issueScopes.get(id) !== scope) {
         if (scope === undefined) issueScopes.delete(id)
@@ -305,17 +346,22 @@ export function createReaderIndex(options: { targetSearch?: boolean; recent?: bo
       if (options.targetSearch !== false) {
         const previous = targetDetails.get(id)
         const seq = row ? Number(row.seq ?? 0) : undefined
-        const next = row && afterEligible
-          ? {
-              seq: seq!,
-              title: String(row.title ?? '').toLocaleLowerCase(),
-              repoId: nextRepo!,
-              ref: referenceText(String(seq)),
-            }
-          : undefined
+        const next =
+          row && afterEligible
+            ? {
+                seq: seq!,
+                title: String(row.title ?? '').toLocaleLowerCase(),
+                repoId: nextRepo!,
+                ref: referenceText(String(seq)),
+              }
+            : undefined
         const moved = previous?.seq !== next?.seq
         for (const key of before)
-          if (beforeEligible && orderedTargetKey(key) && (!afterEligible || moved || !after.has(key)))
+          if (
+            beforeEligible &&
+            orderedTargetKey(key) &&
+            (!afterEligible || moved || !after.has(key))
+          )
             removeTarget(key, id)
         if (next) targetDetails.set(id, next)
         else targetDetails.delete(id)
@@ -329,8 +375,10 @@ export function createReaderIndex(options: { targetSearch?: boolean; recent?: bo
           )
             addTarget(key, id)
         if (
-          moved || previous?.title !== next?.title ||
-          before.size !== after.size || [...before].some((key) => !after.has(key))
+          moved ||
+          previous?.title !== next?.title ||
+          before.size !== after.size ||
+          [...before].some((key) => !after.has(key))
         )
           for (const key of new Set([...before, ...after]))
             if (orderedTargetKey(key)) touch(`mobileTargets:${key}`)
@@ -342,8 +390,10 @@ export function createReaderIndex(options: { targetSearch?: boolean; recent?: bo
         ids?.delete(id)
         if (ids?.size === 0) {
           buckets.delete(key)
-          if (key.startsWith('issue:repo:') && repos.delete(key.slice('issue:repo:'.length)))
-            { repoRevision++; changed('issue:repos') }
+          if (key.startsWith('issue:repo:') && repos.delete(key.slice('issue:repo:'.length))) {
+            repoRevision++
+            changed('issue:repos')
+          }
         }
         touch(key)
       }
@@ -437,10 +487,14 @@ export function createReaderIndex(options: { targetSearch?: boolean; recent?: bo
     },
     issueScope(id: string): IssueScopeFacts | undefined {
       const bits = issueScopes.get(id)
-      return bits === undefined ? undefined : {
-        draft: Boolean(bits & 1), deleted: Boolean(bits & 2),
-        archived: Boolean(bits & 4), agent: Boolean(bits & 8),
-      }
+      return bits === undefined
+        ? undefined
+        : {
+            draft: Boolean(bits & 1),
+            deleted: Boolean(bits & 2),
+            archived: Boolean(bits & 4),
+            agent: Boolean(bits & 8),
+          }
     },
     changes,
     updates,
@@ -449,12 +503,21 @@ export function createReaderIndex(options: { targetSearch?: boolean; recent?: bo
     updateSession(id: string, row: Row | undefined, previous?: Row) {
       changes.clear()
       changedId = id
-      if (row && previous && filed.has(`session:${id}`) &&
-        row.archived === previous.archived && row.headless === previous.headless &&
-        row.agentKind === previous.agentKind && row.status === previous.status &&
-        row.issueId === previous.issueId && row.refRepoId === previous.refRepoId &&
-        row.refSeq === previous.refSeq && row.refLetter === previous.refLetter &&
-        row.refDraft === previous.refDraft && options.recent === false) return
+      if (
+        row &&
+        previous &&
+        filed.has(`session:${id}`) &&
+        row.archived === previous.archived &&
+        row.agentKind === previous.agentKind &&
+        row.status === previous.status &&
+        row.issueId === previous.issueId &&
+        row.refRepoId === previous.refRepoId &&
+        row.refSeq === previous.refSeq &&
+        row.refLetter === previous.refLetter &&
+        row.refDraft === previous.refDraft &&
+        options.recent === false
+      )
+        return
       set('session', id, row, row && previous && filed.has(`session:${id}`) ? previous : undefined)
     },
     watchChanges(): () => void {
@@ -468,8 +531,10 @@ export function createReaderIndex(options: { targetSearch?: boolean; recent?: bo
       const keys = [`${questionEntity(question)}:all`]
       switch (question.kind) {
         case 'mobileIssueTargets':
-          return [`issueRepoPath:${machinePathKey(question.repoPath)}`,
-            ...targetPathKeys(question.repoPath).map(key => `mobileTargets:${key}`)]
+          return [
+            `issueRepoPath:${machinePathKey(question.repoPath)}`,
+            ...targetPathKeys(question.repoPath).map((key) => `mobileTargets:${key}`),
+          ]
         case 'proposedIssues':
           keys.push('issue:proposed')
           break
@@ -484,7 +549,10 @@ export function createReaderIndex(options: { targetSearch?: boolean; recent?: bo
           keys.push('session:recent')
           break
         case 'sessionReference':
-          keys.push(...referenceKeys(question.ref), `session:prefix:${parseSessionRef(question.ref)?.prefix}`)
+          keys.push(
+            ...referenceKeys(question.ref),
+            `session:prefix:${parseSessionRef(question.ref)?.prefix}`,
+          )
           break
         case 'commandIssueSessions':
           keys.push(commandIssueKey(question))
@@ -492,29 +560,43 @@ export function createReaderIndex(options: { targetSearch?: boolean; recent?: bo
         case 'containingIssues':
           keys.push(`issue:root:${machinePathKey(question.cwd)}`)
           if (machinePathSeparator(question.cwd) === '\\') {
-            for (const path of machinePathAncestors(question.cwd)) keys.push(`issue:root:${machinePathKey(path)}`)
-          } else for (let at = question.cwd.indexOf('/'); at >= 0; at = question.cwd.indexOf('/', at + 1))
-            keys.push(
-              `issue:root:${question.cwd.slice(0, at)}`,
-              `issue:root:${question.cwd.slice(0, at + 1)}`,
+            for (const path of machinePathAncestors(question.cwd))
+              keys.push(`issue:root:${machinePathKey(path)}`)
+          } else
+            for (
+              let at = question.cwd.indexOf('/');
+              at >= 0;
+              at = question.cwd.indexOf('/', at + 1)
             )
+              keys.push(
+                `issue:root:${question.cwd.slice(0, at)}`,
+                `issue:root:${question.cwd.slice(0, at + 1)}`,
+              )
           break
         case 'spawnIssues':
-          keys.push(`issue:repo:${question.repoId ?? ''}`, 'issue:repo:',
-            `issue:path:${machinePathKey(question.repoPath)}`, 'issue:undeleted')
+          keys.push(
+            `issue:repo:${question.repoId ?? ''}`,
+            'issue:repo:',
+            `issue:path:${machinePathKey(question.repoPath)}`,
+            'issue:undeleted',
+          )
           break
         case 'boardIssues':
           if (question.priority != null) keys.push(`issue:priority:${question.priority}`)
           if (question.stage) keys.push(`issue:status:${question.stage}`)
           if (question.status) keys.push(`issue:${question.status}`)
-          for (const path of question.projectPaths ?? []) keys.push(...pathKeys(path), `issueRepoPath:${machinePathKey(path)}`)
+          for (const path of question.projectPaths ?? [])
+            keys.push(...pathKeys(path), `issueRepoPath:${machinePathKey(path)}`)
           keys.push('issue:live', 'issue:unarchived', 'issue:undeleted')
           break
       }
       return keys
     },
     revision(question: ReaderQuestion): number {
-      return Math.max(replacement, ...this.revisionKeys(question).map(key => revisions.get(key) ?? 0))
+      return Math.max(
+        replacement,
+        ...this.revisionKeys(question).map((key) => revisions.get(key) ?? 0),
+      )
     },
     apply(event: RowSourceEvent) {
       changes.clear()
@@ -541,80 +623,133 @@ export function createReaderIndex(options: { targetSearch?: boolean; recent?: bo
         changedId = record.id
         if (record.kind === 'repo' || record.kind === 'worktree') {
           const row = record.value as Row | undefined
-          const id = record.kind === 'repo' || typeof row?.path !== 'string' ? record.id : row.repoId
+          const id =
+            record.kind === 'repo' || typeof row?.path !== 'string' ? record.id : row.repoId
           if (typeof id !== 'string') continue
-          const oldPath = repoPaths.get(id), newPath = typeof row?.repoPath === 'string' ? machinePathKey(row.repoPath) : undefined
+          const oldPath = repoPaths.get(id),
+            newPath = typeof row?.repoPath === 'string' ? machinePathKey(row.repoPath) : undefined
           if (oldPath !== newPath) {
-            if (oldPath !== undefined) { reposAtPath.get(oldPath)?.delete(id); touch(`issueRepoPath:${oldPath}`) }
+            if (oldPath !== undefined) {
+              reposAtPath.get(oldPath)?.delete(id)
+              touch(`issueRepoPath:${oldPath}`)
+            }
             if (newPath !== undefined) {
               let ids = reposAtPath.get(newPath)
-              if (!ids) reposAtPath.set(newPath, ids = new Set())
-              ids.add(id); repoPaths.set(id, newPath); touch(`issueRepoPath:${newPath}`)
+              if (!ids) reposAtPath.set(newPath, (ids = new Set()))
+              ids.add(id)
+              repoPaths.set(id, newPath)
+              touch(`issueRepoPath:${newPath}`)
             } else repoPaths.delete(id)
           }
           if (record.kind === 'worktree' && row && !Object.hasOwn(row, 'prefix')) continue
-          const before = repoPrefixes.get(id), next = typeof row?.prefix === 'string' ? row.prefix : undefined
+          const before = repoPrefixes.get(id),
+            next = typeof row?.prefix === 'string' ? row.prefix : undefined
           if (before !== next) {
             touch('issue:localText')
-            if (before) { prefixRepos.get(before)?.delete(id); touch(`session:prefix:${before}`) }
+            if (before) {
+              prefixRepos.get(before)?.delete(id)
+              touch(`session:prefix:${before}`)
+            }
             if (next) {
               let ids = prefixRepos.get(next)
-              if (!ids) prefixRepos.set(next, ids = new Set())
-              ids.add(id); repoPrefixes.set(id, next); touch(`session:prefix:${next}`)
+              if (!ids) prefixRepos.set(next, (ids = new Set()))
+              ids.add(id)
+              repoPrefixes.set(id, next)
+              touch(`session:prefix:${next}`)
             } else repoPrefixes.delete(id)
           }
-        } else if (record.kind === 'session' || record.kind === 'issue') set(record.kind, record.id, record.value as Row | undefined)
+        } else if (record.kind === 'session' || record.kind === 'issue')
+          set(record.kind, record.id, record.value as Row | undefined)
       }
     },
     repoIds(path?: string): string[] {
       if (path !== undefined) path = machinePathKey(path)
-      return [...(path === undefined ? repos : new Set([...(targetRepos.get(path)?.keys() ?? []), ...[...(reposAtPath.get(path) ?? [])].filter(id => bucket(`issue:repo:${id}`).size)]))].sort(byId)
+      return [
+        ...(path === undefined
+          ? repos
+          : new Set([
+              ...(targetRepos.get(path)?.keys() ?? []),
+              ...[...(reposAtPath.get(path) ?? [])].filter((id) => bucket(`issue:repo:${id}`).size),
+            ])),
+      ].sort(byId)
     },
     contains(question: ReaderQuestion, id: string): boolean {
       const has = (key: string) => bucket(key).has(id)
       if (!has(`${questionEntity(question)}:all`)) return false
       switch (question.kind) {
-        case 'issueMentionMatches': return mentions?.ids(question).includes(id) ?? false
-        case 'residentIssues': return false
+        case 'issueMentionMatches':
+          return mentions?.ids(question).includes(id) ?? false
+        case 'residentIssues':
+          return false
         case 'mobileIssueTargets':
         case 'headerRecentSession':
           // Ordered windows are answered by their existing bounded indexes.
           return this.ids(question).includes(id)
-        case 'proposedIssues': return has('issue:proposed')
+        case 'proposedIssues':
+          return has('issue:proposed')
         case 'headerSessions':
-        case 'headerOccupancy': return has('session:host')
-        case 'pausedSessions': return has('session:paused')
-        case 'sessionReference': return referenceKeys(question.ref).some(has)
-        case 'commandIssueSessions': return has(commandIssueKey(question))
+        case 'headerOccupancy':
+          return has('session:host')
+        case 'pausedSessions':
+          return has('session:paused')
+        case 'sessionReference':
+          return referenceKeys(question.ref).some(has)
+        case 'commandIssueSessions':
+          return has(commandIssueKey(question))
         case 'spawnIssues':
-          return has('issue:undeleted') &&
+          return (
+            has('issue:undeleted') &&
             ((question.repoId !== undefined && has(`issue:repo:${question.repoId}`)) ||
               (has('issue:repo:') && has(`issue:path:${machinePathKey(question.repoPath)}`)))
+          )
         case 'containingIssues': {
           if (has(`issue:root:${machinePathKey(question.cwd)}`)) return true
-          if (machinePathSeparator(question.cwd) === '\\') return machinePathAncestors(question.cwd).some(path => has(`issue:root:${machinePathKey(path)}`))
+          if (machinePathSeparator(question.cwd) === '\\')
+            return machinePathAncestors(question.cwd).some((path) =>
+              has(`issue:root:${machinePathKey(path)}`),
+            )
           for (let at = question.cwd.indexOf('/'); at >= 0; at = question.cwd.indexOf('/', at + 1))
-            if (has(`issue:root:${question.cwd.slice(0, at)}`) ||
-              has(`issue:root:${question.cwd.slice(0, at + 1)}`)) return true
+            if (
+              has(`issue:root:${question.cwd.slice(0, at)}`) ||
+              has(`issue:root:${question.cwd.slice(0, at + 1)}`)
+            )
+              return true
           return false
         }
         case 'boardIssues':
           if (question.priority != null && !has(`issue:priority:${question.priority}`)) return false
           if (question.stage && !has(`issue:status:${question.stage}`)) return false
-          if (['open', 'closed', 'blocked'].includes(question.status ?? '') && !has(`issue:${question.status}`)) return false
-          if (question.projectPaths?.length && !question.projectPaths.some(path => pathKeys(path).some(has))) return false
-          return (question.archived || has('issue:unarchived')) &&
+          if (
+            ['open', 'closed', 'blocked'].includes(question.status ?? '') &&
+            !has(`issue:${question.status}`)
+          )
+            return false
+          if (
+            question.projectPaths?.length &&
+            !question.projectPaths.some((path) => pathKeys(path).some(has))
+          )
+            return false
+          return (
+            (question.archived || has('issue:unarchived')) &&
             (question.deleted || has('issue:undeleted'))
-        default: return true
+          )
+        default:
+          return true
       }
     },
     ids(question: ReaderQuestion): string[] {
       switch (question.kind) {
-        case 'issueMentionMatches': return mentions?.ids(question) ?? []
+        case 'issueMentionMatches':
+          return mentions?.ids(question) ?? []
         case 'mobileIssueTargets': {
           const keys = targetPathKeys(question.repoPath)
-          const postings = keys.map(key => targetPostings.get(key) ?? []).filter(ids => ids.length)
-          const ids = postings.length <= 1 ? postings[0] ?? [] : [...new Set(postings.flat())].sort(compareTargets)
+          const postings = keys
+            .map((key) => targetPostings.get(key) ?? [])
+            .filter((ids) => ids.length)
+          const ids =
+            postings.length <= 1
+              ? (postings[0] ?? [])
+              : [...new Set(postings.flat())].sort(compareTargets)
           const needle = question.query.trim().toLocaleLowerCase()
           const refNeedle = normalizeIssueRef(needle)
           const prefixes = new Map<string, string>()
@@ -658,8 +793,10 @@ export function createReaderIndex(options: { targetSearch?: boolean; recent?: bo
         case 'pausedSessions':
           return [...bucket('session:paused')]
         case 'headerRecentSession': {
-          const excluded = question.excluded && 'has' in question.excluded
-            ? question.excluded : new Set(question.excluded),
+          const excluded =
+              question.excluded && 'has' in question.excluded
+                ? question.excluded
+                : new Set(question.excluded),
             frontier = recent.length ? [0] : []
           while (frontier.length) {
             frontier.sort((a, b) => (better(recent[a]!, recent[b]!) ? -1 : 1))
@@ -672,7 +809,7 @@ export function createReaderIndex(options: { targetSearch?: boolean; recent?: bo
           return []
         }
         case 'sessionReference':
-          return referenceKeys(question.ref).flatMap(key => [...bucket(key)])
+          return referenceKeys(question.ref).flatMap((key) => [...bucket(key)])
         case 'commandIssueSessions':
           return [...bucket(commandIssueKey(question))]
         case 'containingIssues': {
@@ -683,14 +820,15 @@ export function createReaderIndex(options: { targetSearch?: boolean; recent?: bo
           add(question.cwd)
           if (machinePathSeparator(question.cwd) === '\\') {
             for (const path of machinePathAncestors(question.cwd)) add(path)
-          } else for (
-            let at = question.cwd.indexOf('/');
-            at >= 0;
-            at = question.cwd.indexOf('/', at + 1)
-          ) {
-            add(question.cwd.slice(0, at))
-            add(question.cwd.slice(0, at + 1))
-          }
+          } else
+            for (
+              let at = question.cwd.indexOf('/');
+              at >= 0;
+              at = question.cwd.indexOf('/', at + 1)
+            ) {
+              add(question.cwd.slice(0, at))
+              add(question.cwd.slice(0, at + 1))
+            }
           return [...ids]
         }
         case 'spawnIssues': {
@@ -711,9 +849,7 @@ export function createReaderIndex(options: { targetSearch?: boolean; recent?: bo
           )
             sets.push(bucket(`issue:${question.status}`))
           if (question.projectPaths?.length)
-            sets.push(
-              new Set(question.projectPaths.flatMap((path) => [...pathMembers(path)])),
-            )
+            sets.push(new Set(question.projectPaths.flatMap((path) => [...pathMembers(path)])))
           if (!question.archived) sets.push(bucket('issue:unarchived'))
           if (!question.deleted) sets.push(bucket('issue:undeleted'))
           return intersection(sets)

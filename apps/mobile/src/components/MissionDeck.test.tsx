@@ -662,11 +662,6 @@ it('keeps attention on a task while its working seat still gets the indicator', 
   expect(within(screen.getByTestId('deck-agent')).getByTestId('working-word')).toBeTruthy()
 })
 
-it('uses the task word for shipping, even without a computing seat', async () => {
-  await mount([root, { ...quiet, stage: 'shipping' }])
-  expect(within(screen.getByTestId('deck-task')).getByTestId('working-word')).toBeTruthy()
-})
-
 it.each([
   1, 2.35,
 ])('keeps the done count and priority words beside the done toggle at scale %s', async (scale) => {

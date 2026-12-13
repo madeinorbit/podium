@@ -6,7 +6,10 @@
  */
 export { IDENTITY_CHANGE_CHANNEL } from './change-notices'
 export { createIdentityCore } from './core'
+export type { CountedAttempt, CountedLimits, LimitKey, LimitState } from './counted-limits'
+export { createCountedLimits } from './counted-limits'
 export { sweepIdentityExpiry } from './expiry'
 export { applyMembership } from './membership/apply'
+export { decodeChangeActor, encodeChangeActor } from './membership/engine'
 export { generatedIdentifier, isGeneratedIdentifier } from './secrets'
 export * from './types'

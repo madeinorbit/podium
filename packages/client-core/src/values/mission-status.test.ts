@@ -6,8 +6,8 @@ describe('mission task counts', () => {
   it.each([
     ['closed wins over working', { stage: 'done' }, true, true, 'done'],
     [
-      'explicit close wins over shipping',
-      { stage: 'shipping', closedReason: 'done' },
+      'explicit close wins over an open stage',
+      { stage: 'review', closedReason: 'done' },
       true,
       true,
       'done',
@@ -16,7 +16,6 @@ describe('mission task counts', () => {
     ['duplicate is excluded', { stage: 'done', closedReason: 'duplicate' }, false, false, null],
     ['superseded is excluded', { stage: 'done', closedReason: 'superseded' }, true, false, null],
     ['proposal is excluded while computing', { stage: 'proposed' }, true, true, null],
-    ['shipping works without a session', { stage: 'shipping' }, false, false, 'working'],
     ['backlog with a computing session', { stage: 'backlog' }, true, true, 'working'],
     ['review with a computing session', { stage: 'review' }, true, true, 'working'],
     ['backlog without history', { stage: 'backlog' }, false, false, 'todo'],

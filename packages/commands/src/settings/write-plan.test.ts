@@ -35,7 +35,7 @@ const base = {
   gitWorkflow: { defaultParentBranch: '' },
   experimental: { someFlag: true },
   integrations: { linearApiKey: 'linear-old' },
-  notifications: { telegramChatId: '', telegramBotToken: '' },
+  notifications: {},
 }
 
 const edit = (patch: Record<string, unknown>): Record<string, unknown> => ({ ...base, ...patch })
@@ -44,11 +44,7 @@ const ONLINE = { online: true }
 const OFFLINE = { online: false }
 
 describe('role harness deletion survives JSON', () => {
-  it.each([
-    'coding',
-    'background',
-    'shipwright',
-  ])('encodes an absent %s harness as an explicit clear', (role) => {
+  it.each(['coding', 'background'])('encodes an absent %s harness as an explicit clear', (role) => {
     const previous = { roles: { [role]: { harness: 'claude-code' } } }
     // Both an explicit editor clear and an omitted default leaf mean absence.
     for (const backend of [{ harness: undefined }, {}]) {
@@ -274,34 +270,6 @@ describe('online, a secret write IS issued — the refusal above is not vacuous'
     ])
     expect(Object.keys(plan.intents[0] ?? {})).not.toContain('value')
   })
-
-  it('two rotated secrets are two commands, never one batched write', () => {
-    const plan = planSettingsWrite(
-      base,
-      edit({
-        integrations: { linearApiKey: 'linear-new' },
-        notifications: { telegramChatId: '', telegramBotToken: 'bot-1' },
-      }),
-      ONLINE,
-    )
-    expect(plan.refusals).toEqual([])
-    expect(plan.intents).toEqual([
-      {
-        kind: 'secret',
-        command: 'settings.setSecret',
-        delivery: 'online-sensitive',
-        key: 'integrations.linearApiKey',
-        value: 'linear-new',
-      },
-      {
-        kind: 'secret',
-        command: 'settings.setSecret',
-        delivery: 'online-sensitive',
-        key: 'notifications.telegramBotToken',
-        value: 'bot-1',
-      },
-    ])
-  })
 })
 
 describe('tiers are separated, and an unclassified change is refused', () => {
@@ -386,10 +354,6 @@ describe('the online-only set is derived and non-empty', () => {
       'settings.clearSecret',
       'settings.secretPresence',
       'settings.setSecret',
-      'settings.telegramBotPresence',
-      'settings.telegramDisconnect',
-      'settings.telegramSetupPoll',
-      'settings.telegramSetupStart',
     ])
   })
 

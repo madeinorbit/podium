@@ -50,7 +50,7 @@ import type { TestStoreEngine } from './pg-test-database'
 
 /** What the issue tests use of the repository registry. */
 export interface IssueRepoRegistry {
-  addRepo(path: string, machineId: MachineId): Promise<void>
+  addRepo(path: string, machineId: MachineId): Promise<unknown>
   resolveRepoIdForPath(repoPath: string, machineId?: MachineId | null): Promise<RepoId>
 }
 

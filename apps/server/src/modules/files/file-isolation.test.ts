@@ -68,7 +68,7 @@ const text = (s: string) => new TextEncoder().encode(s)
 /** Exactly 20 bytes: three parts at P = 8. */
 const lakeBytes = (tag: string) => `lake bytes of ws ${tag}!!`
 const noRpc: ArtifactRpc = {
-  readAsset: async () => ({ ok: false, error: 'unused' }),
+  readSlice: async () => ({ ok: false as const, error: 'unused' }),
   listDir: async (input) => ({ ok: false, path: input.root, entries: [] }),
 }
 
@@ -280,12 +280,13 @@ describe('two workspaces over one bucket, with the same ids', () => {
     await t.a.files.put(blobKey(`artifacts/${ISSUE}/${ARTIFACT}/r.md`), text('rewritten'))
     const writer = await t.a.lake.openWriter(SEGMENT, 20)
     await writer.append(text('-more'))
-    await t.a.artifacts.adopt({
+    await t.a.artifacts.adoptCopy({
       issueId: ISSUE,
       artifactId: asArtifactId('art2'),
       from: t.a.pending.fileKey({ id: t.a.uploadId, entry: 'pic.png' }),
       entry: 'pic.png',
     })
+    await t.a.artifacts.adoptDelete(t.a.pending.fileKey({ id: t.a.uploadId, entry: 'pic.png' }))
     expect(await readText(t.a)).toBe('rewritten')
     await t.a.artifacts.remove(ISSUE, ARTIFACT)
     await t.a.artifacts.removeIssue(ISSUE)

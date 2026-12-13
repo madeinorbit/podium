@@ -1,5 +1,6 @@
 import { testEngineTerms } from '@podium/harness/driver/testing'
 import { type AgentRuntimeState, firstAdminMemberId } from '@podium/model'
+import { MACHINE_QUERY_KINDS as K } from '@podium/protocol'
 import type { ControlMessage, RuntimeEvent } from '@podium/protocol/daemon'
 import { describe, expect, it } from 'vitest'
 import type { AgentSessionHandle } from '../../../../packages/harness/src/driver/driver.js'
@@ -29,7 +30,7 @@ import {
   testHarnessContext,
   testSessionTerms,
 } from '../../../../packages/harness/src/driver/testing/index.js'
-import { SessionRegistry } from '../relay'
+import { SessionRegistry } from '../live/relay'
 import { daemonAgentState } from '../test-support/daemon-agent-state'
 import { attachHostDaemon } from '../test-support/host-daemon'
 import { openTestStore } from '../test-support/open-test-store'
@@ -79,7 +80,7 @@ async function sessionWorld(agentKind: 'grok' | 'opencode' | 'codex', driverId: 
   await attachHostDaemon(registry, (message) => {
     commands.push(message)
   })
-  const { sessionId } = await registry.modules.sessions.createSession({
+  const { sessionId } = await registry.live.sessions.createSession({
     agentKind,
     cwd: '/ordering-fixture',
   })
@@ -101,17 +102,19 @@ async function sessionWorld(agentKind: 'grok' | 'opencode' | 'codex', driverId: 
     async observe(handle: AgentSessionHandle) {
       const snapshot = await handle.snapshot()
       // Answer the bind's real snapshot request with this driver's binding and generation.
-      const request = commands.find((message) => message.type === 'runtimeSnapshotRequest')
-      if (!request || request.type !== 'runtimeSnapshotRequest')
+      const request = commands.find(
+        (message) => message.type === 'machineQuery' && message.kind === K.sessionSnapshot.kind,
+      )
+      if (!request || request.type !== 'machineQuery')
         throw new Error('the bind did not ask for its runtime snapshot')
       await registry.gateway.routeDaemonFrame(store.hostMachine!.id, {
-        type: 'runtimeSnapshotResult',
-        requestId: request.requestId,
-        sessionId,
-        result: { snapshot },
+        type: 'machineQueryAnswer',
+        id: request.id,
+        ok: true,
+        answer: { sessionId, result: { snapshot } },
       })
       await expect
-        .poll(() => registry.modules.sessions.sessions.get(sessionId)?.contextBootstrapPending())
+        .poll(() => registry.live.sessions.sessions.get(sessionId)?.contextBootstrapPending())
         .toBe(false)
       let after = snapshot.cursor
       const forwarded: RuntimeEvent[] = []
@@ -172,7 +175,7 @@ async function sessionWorld(agentKind: 'grok' | 'opencode' | 'codex', driverId: 
         async agree(phase: AgentRuntimeState['phase']) {
           const local = await handle.state()
           expect(local.phase).toBe(phase)
-          const visible = await registry.modules.sessions.sessionById(sessionId)
+          const visible = await registry.live.sessions.sessionById(sessionId)
           expect(visible?.agentState).toMatchObject(local)
         },
         async started(epoch: number, origin = 'human') {

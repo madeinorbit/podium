@@ -30,13 +30,13 @@ import { TRPCError } from '@trpc/server'
 import { type CommandPrincipal, onBehalfOfUser } from '../../command-principal'
 import { authorize, type Capability, type IssueAccessReader } from '../../issue-authz'
 import type { IssueRow } from '../../store/types'
+import type { CompleteInput, CompleteResult } from '../inference/complete'
 import {
   type MessageSender,
   type MessageSendInput,
   type MessageSendResult,
   senderFromPrincipal,
 } from '../messages/service'
-import type { ShippingService } from '../shipping'
 import type { SyncWriteEntry } from '../sync-write/entry'
 import type { IssueArtifactEffectPort } from './artifact-effect-record'
 import type { IssueAuthorityArbitration } from './authority-arbitration'
@@ -104,7 +104,7 @@ export interface IssueCommandDeps {
    */
   effectRunWriter?: IssueWriter
   /**
-   * Merge, rebase, PR and integrate as effect records (POD-6394): the command
+   * Merge, rebase and PR as effect records (POD-6394): the command
    * creates the record and answers once it settles. Absent only in a dispatcher
    * a test builds by hand, which then runs the git work inline as before.
    */
@@ -132,9 +132,6 @@ export interface IssueCommandDeps {
   artifactEffects?: IssueArtifactEffectPort
   /** Fully constructed tracker; command dispatch is activated after features. */
   issues: IssueTrackerCapabilities
-  /** Cross-aggregate Shipping application port. Command handlers may nominate
-   * or resolve once; atomic issue/order mutation stays inside the service. */
-  shipping: Pick<ShippingService, 'enqueueCurrent' | 'resolveHold' | 'cancel' | 'deliveryReceipt'>
   /** Request-local bridge that binds exp-rev commands to their issue commit. */
   arbitration: Pick<IssueAuthorityArbitration, 'run'>
   /**
@@ -226,34 +223,45 @@ export interface IssueCommandDeps {
   /** What a send's hand-on after its commit found (POD-6525,
    *  `MessageDeliveryService.handOnOf`): `mailSend`'s old doors answer with it. */
   mailHandOnOf?(messageId: string): Promise<MailHandOn | undefined>
+  /** Whether the caller may answer this session's question (design §2.3, POD-6283): only the
+   *  session's own human, read from rows. Absent in bare tests: anyone may. */
+  mayAnswerSession?(caller: IssueCaller, sessionId: SessionId): Promise<boolean>
   /** Deliver a Tray answer to the asking agent session (issue #53): the shared
    *  answer_question matching path (modules/interactions/answer-delivery) with
-   *  text fallback for sessions without a live menu. Injected by the relay;
-   *  optional so existing test deps literals stay valid. */
+   *  text fallback for sessions without a live menu. The machine process's own: an effect
+   *  record's run hands it over ({@link IssueCommandDispatcher.forEffectRun}, POD-8167). */
   answerSessionQuestion?(
     writer: IssueWriter,
     sessionId: SessionId,
     answer: string,
     caller: IssueCaller,
   ): Promise<{ ok: true; via: 'menu' | 'text' } | { ok: false; message: string }>
+  /** Podium's own model call through the machine process's credential keeper and machine
+   *  transport (the assistant's digest): an effect record's run hands it over (POD-8167).
+   *  Absent, the call runs over HTTP credentials only. */
+  complete?(i: CompleteInput): Promise<CompleteResult>
   /** Whether the session is a Concertmaster right now (POD-7211): its `seat`
    *  then refuses a harness's own ask-the-user tool. Optional in bare tests. */
   isConcertmaster?(sessionId: SessionId): Promise<boolean>
   /** Stop every session on an issue and free its worktree (keep branch)
    * Injected from SessionLifecycle; optional in bare tests. */
-  stopIssueSessions?(input: {
-    issueId: IssueId
-    force?: boolean
-    callerSessionId?: SessionId
-    /** Stop only this member's sessions on the task (POD-6287, MU-24). */
-    ownedBy?: import('@podium/model').UserId
-    /** Who asked for the stop — stamped onto the free-worktree audit comment (POD-1344). */
-    principal: CommandPrincipal
-  }): Promise<{
+  stopIssueSessions?(
+    /** The command's writer: the stop is in its transaction (POD-8156). */
+    writer: IssueWriter,
+    input: {
+      issueId: IssueId
+      force?: boolean
+      callerSessionId?: SessionId
+      /** Stop only this member's sessions on the task (POD-6287, MU-24). */
+      ownedBy?: import('@podium/model').UserId
+      /** Who asked for the stop — stamped onto the free-worktree audit comment (POD-1344). */
+      principal: CommandPrincipal
+    },
+  ): Promise<{
     ok: boolean
     reason?: string
     stopped: string[]
-    worktreeFreed: boolean
+    worktreeFreed: boolean | 'asked'
   }>
 }
 
@@ -355,11 +363,6 @@ const ATTENTION_WRITES = [
   'markIssueUnread',
   'setIssueTucked',
 ] as const satisfies readonly (keyof IssueAttentionCapability)[]
-const SHIPPING_WRITES = [
-  'enqueueCurrent',
-  'resolveHold',
-  'cancel',
-] as const satisfies readonly (keyof IssueCommandDeps['shipping'])[]
 const WORKFLOW_WRITES = [
   'rehome',
   'createAndMaybeStart',
@@ -412,10 +415,6 @@ export class IssueCommandCtx {
   }
   get reports(): IssueReportsCapability {
     return this.deps.issues.reports
-  }
-  /** The ship commands, bound to this command's writer like the capabilities. */
-  get shipping(): Bound<IssueCommandDeps['shipping'], (typeof SHIPPING_WRITES)[number]> {
-    return bindWriter(this.deps.shipping, () => this.writer, SHIPPING_WRITES)
   }
   get access(): IssueCommandAccess {
     return commandAccess(this.deps.issues)
@@ -531,12 +530,32 @@ export class IssueCommandCtx {
     return this.deps.restoreIssue(this.writer, id)
   }
 
-  /** Framework idempotency, bound to this command's wire name (issues.<name>). */
+  /**
+   * Framework idempotency, bound to this command's wire name (issues.<name>).
+   * The receipt is read, `fn` runs and the receipt is written in ONE write
+   * transaction of the workspace (POD-8100), so `fn` reads and writes the
+   * database only: a body that acts on a machine or on git takes
+   * {@link withMutationUnfenced}.
+   */
   async withMutation<T>(
     mutationId: MutationId | undefined,
     fn: () => T | Promise<T>,
   ): Promise<Awaited<T>> {
     return await this.deps.mutations.once(mutationId, `issues.${this.name}`, fn)
+  }
+
+  /**
+   * {@link withMutation} for a body that cannot run inside a write transaction
+   * (`start`: git and a session on a machine). The receipt only answers a later
+   * retry; it orders nothing (POD-7832). A start's "once" is its `issue.begin`
+   * record, written through the sync write entry point under the command's
+   * mutation id, and the session id that record carries (`work-effects.ts`).
+   */
+  async withMutationUnfenced<T>(
+    mutationId: MutationId | undefined,
+    fn: () => T | Promise<T>,
+  ): Promise<Awaited<T>> {
+    return (await this.deps.mutations.applyUnfenced(mutationId, `issues.${this.name}`, fn)).value
   }
 
   // RETIRED at POD-309: `issueWrite(input, local)` sat between every issue mutation
@@ -610,26 +629,6 @@ export class IssueCommandCtx {
   mailOwnIssue(id?: string): string {
     if (id) return id
     if (this.caller.capability.scope.kind === 'subtree') return this.caller.capability.scope.rootId
-    throw new TRPCError({
-      code: 'BAD_REQUEST',
-      message: 'no issue bound to this caller; pass an issue id',
-    })
-  }
-
-  /** Resolve `issues.ship`'s optional target only from authenticated server
-   * scope. Operators and unattached agents have no implicit issue. */
-  async shipIssue(id?: string): Promise<IssueId> {
-    if (id) {
-      const scopeRepoPath =
-        this.caller.capability.scope.kind === 'subtree'
-          ? ((await this.reports.getMeta(this.caller.capability.scope.rootId))?.repoPath ??
-            undefined)
-          : undefined
-      return await this.reports.resolveRef(id, scopeRepoPath)
-    }
-    if (this.caller.capability.scope.kind === 'subtree') {
-      return this.caller.capability.scope.rootId
-    }
     throw new TRPCError({
       code: 'BAD_REQUEST',
       message: 'no issue bound to this caller; pass an issue id',

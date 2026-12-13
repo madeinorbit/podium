@@ -22,7 +22,7 @@ import { createServer, type RequestListener } from 'node:http'
 import { dirname } from 'node:path'
 import type { SessionId } from '@podium/model'
 import { asSessionId } from '@podium/model'
-import type { DaemonMessage } from '@podium/protocol/daemon'
+import type { MachineDiagnosticReport } from '@podium/protocol/daemon'
 import { listenUserSocket, type UserSocketServer } from '@podium/runtime/user-socket'
 import type {
   HarnessInstrumentation,
@@ -578,7 +578,7 @@ export function reportInstrumentationDegradation(
   owner: object,
   harness: string,
   installation: InstalledTerminalInstrumentation,
-  send: (message: DaemonMessage) => void,
+  report: (diagnostic: MachineDiagnosticReport) => void,
 ): void {
   const reason = installation.degradedReason
   if (!reason) return
@@ -598,8 +598,7 @@ export function reportInstrumentationDegradation(
   // (spec §4.1). POD-4076's installed-but-dead arm is still poll-only; only
   // the words moved.
   const description = `${harness} hook installation failed; sessions can still start.`
-  send({
-    type: 'machineDiagnostic',
+  report({
     code,
     title: `${harness} hooks unavailable`,
     description,

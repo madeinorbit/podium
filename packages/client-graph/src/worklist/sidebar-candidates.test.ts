@@ -5,10 +5,11 @@
  * collection (open, not proposed) never holds, because they reach the device
  * through another collection (recent, or a session's comes-with).
  */
-import { runInAction } from 'mobx'
-import { afterEach, describe, expect, it } from 'vitest'
+import { autorun, runInAction } from 'mobx'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { MobxPool } from '../pool'
 import { sidebarNested, sidebarView } from './sidebar'
+import { worklistView } from './view-model'
 import { isSidebarCandidate, sidebarKeeperOf } from './visible'
 
 const stamp = '2026-10-05T12:00:00Z'
@@ -66,7 +67,7 @@ const closedAgentTask = (id: string, patch: object = {}) =>
     parentId: 'open-1',
     ...patch,
   })
-const session = (id: string, issueId: string | null, patch: object = {}): Row => ({
+const session = (id: string, issueId: string | null | undefined, patch: object = {}): Row => ({
   kind: 'session',
   id,
   value: {
@@ -82,8 +83,12 @@ const session = (id: string, issueId: string | null, patch: object = {}): Row =>
   },
 })
 
-function poolWith(rows: Row[]): MobxPool {
-  const pool = new MobxPool({ selectedIssueId: null, coarseNow: Date.parse(stamp) })
+function poolWith(rows: Row[], demand = false): MobxPool {
+  const pool = new MobxPool(
+    { selectedIssueId: null, coarseNow: Date.parse(stamp) },
+    undefined,
+    demand ? { worklist: 'demand', load: () => undefined, schedule: () => () => {} } : undefined,
+  )
   pools.push(pool)
   runInAction(() => pool.apply({ type: 'replace', rows: [root, ...rows] as never }))
   return pool
@@ -111,14 +116,29 @@ describe('the declared candidates, by row', () => {
     // The closed fold and a finished child's window: human.
     expect(isSidebarCandidate(value({ stage: 'done', closedReason: 'completed' }))).toBe(true)
     expect(isSidebarCandidate(value({ stage: 'review', closedReason: 'cancelled' }))).toBe(true)
-    // Awaiting merge: a private branch keeps a finished agent row.
-    expect(isSidebarCandidate(value({ stage: 'done', audience: 'agent', branch: 'issue/1' }))).toBe(
+    // Only unlanded commits keep a finished agent branch, not the branch name alone.
+    const branch = { stage: 'done', audience: 'agent', branch: 'issue/1' }
+    expect(isSidebarCandidate(value(branch))).toBe(false)
+    expect(isSidebarCandidate(value({ ...branch, gitState: { shared: false, ahead: 1 } }))).toBe(
       true,
     )
-    // Never shown: a finished agent task, proposed, system custody, archived, deleted.
+    expect(isSidebarCandidate(value({ ...branch, gitState: { shared: false, ahead: 0 } }))).toBe(
+      false,
+    )
+    expect(isSidebarCandidate(value({ ...branch, gitState: { shared: true, ahead: 1 } }))).toBe(
+      false,
+    )
+    expect(
+      isSidebarCandidate(value({ ...branch, gitState: { shared: false, ahead: 1, merged: true } })),
+    ).toBe(false)
+    expect(
+      isSidebarCandidate(
+        value({ ...branch, closedReason: 'cancelled', gitState: { shared: false, ahead: 1 } }),
+      ),
+    ).toBe(false)
+    // Never shown: a finished agent task, proposed, archived, deleted.
     expect(isSidebarCandidate(value({ stage: 'done', audience: 'agent' }))).toBe(false)
     expect(isSidebarCandidate(value({ stage: 'proposed' }))).toBe(false)
-    expect(isSidebarCandidate(value({ stage: 'shipping' }))).toBe(false)
     expect(isSidebarCandidate(value({ archived: true }))).toBe(false)
     expect(isSidebarCandidate(value({ deletedAt: stamp }))).toBe(false)
     expect(
@@ -150,7 +170,10 @@ describe('the declared candidates, by row', () => {
     expect(sidebarKeeperOf(ended(lastMonth), now)).toBeUndefined()
     // The ended phase dates the finish when no stop time is recorded.
     expect(
-      sidebarKeeperOf(value({ status: 'exited', agentState: { phase: 'ended', since: lastMonth } }), now),
+      sidebarKeeperOf(
+        value({ status: 'exited', agentState: { phase: 'ended', since: lastMonth } }),
+        now,
+      ),
     ).toBeUndefined()
     // Read since: the grace runs from the read.
     expect(sidebarKeeperOf(ended(lastMonth, { readAt: anHourAgo }), now)).toBe('t')
@@ -160,6 +183,102 @@ describe('the declared candidates, by row', () => {
 })
 
 describe('the pool files only candidates', () => {
+  it.each([
+    'issue/3',
+    null,
+  ])('keeps a remaining checkout eligible for a prefix-owned session with branch %s', (name) => {
+    const branch = { branch: name, gitState: { shared: false, ahead: 1, merged: true } }
+    const pool = poolWith([
+      issue('open-1'),
+      closedAgentTask('done-3', { ...branch, worktreePath: '/code/alpha' }),
+    ])
+    expect(pool.worklist.tracks('done-3')).toBe(true)
+    expect(shown(pool)).not.toContain('done-3')
+    // R3 requires an absent issueId; explicit null retains the legacy claimed meaning.
+    update(pool, [session('loose-3', null)])
+    expect(shown(pool)).not.toContain('done-3')
+    update(pool, [session('loose-3', undefined)])
+    expect(shown(pool)).toContain('done-3')
+    update(pool, [session('loose-3', undefined, { archived: true })])
+    expect(shown(pool)).not.toContain('done-3')
+    update(pool, [closedAgentTask('done-3', { ...branch, worktreePath: null })])
+    expect(pool.worklist.tracks('done-3')).toBe(false)
+  })
+
+  it('keeps self-sufficient rows without reading seat history, then observes seats when needed', () => {
+    const pool = poolWith(
+      [
+        issue('open-1'),
+        issue('fold-2', { stage: 'done', closedReason: 'completed', parentId: null }),
+        closedAgentTask('merge-3', { branch: 'issue/3', gitState: { shared: false, ahead: 1 } }),
+      ],
+      true,
+    )
+    const seats = vi.spyOn(pool.visibleInputs, 'seatList')
+    const values: boolean[][] = []
+    const stop = autorun(() =>
+      values.push(
+        ['open-1', 'fold-2', 'merge-3'].map((id) => worklistView(pool).knownRow(id)!.flat),
+      ),
+    )
+    try {
+      expect(values.at(-1)).toEqual([true, true, true])
+      expect(seats).not.toHaveBeenCalled()
+      update(pool, [issue('open-1', { audience: 'agent' })])
+      expect(values.at(-1)).toEqual([false, true, true])
+      expect(seats).toHaveBeenCalled()
+      update(pool, [session('live-1', 'open-1')])
+      expect(values.at(-1)).toEqual([true, true, true])
+      update(pool, [session('live-1', 'open-1', { archived: true })])
+      expect(values.at(-1)).toEqual([false, true, true])
+    } finally {
+      stop()
+      seats.mockRestore()
+    }
+  })
+
+  it('does not activate rich rows for merged historical branches when the list opens', () => {
+    const history = Array.from({ length: 2048 }, (_, at) =>
+      closedAgentTask(`history-${at}`, {
+        branch: `issue/${at}`,
+        gitState: { shared: false, ahead: 1, merged: true },
+      }),
+    )
+    const pool = poolWith([issue('open-1'), ...history], true)
+    const row = vi.spyOn(worklistView(pool), 'row')
+    const release = pool.worklist.retain()
+    try {
+      expect(history.every(({ id }) => !pool.worklist.tracks(id))).toBe(true)
+      expect(row.mock.calls.map(([model]) => model.id)).toEqual(['open-1'])
+      expect(shown(pool)).toEqual(['open-1'])
+    } finally {
+      release()
+      row.mockRestore()
+    }
+  })
+
+  it('files a historical branch when unmerged work arrives and releases it after landing', () => {
+    const merged = { branch: 'issue/3', gitState: { shared: false, ahead: 1, merged: true } }
+    const pending = { ...merged, gitState: { shared: false, ahead: 1, merged: false } }
+    const pool = poolWith([issue('open-1'), closedAgentTask('done-3', merged)])
+    const release = pool.worklist.retain()
+    try {
+      expect(pool.worklist.tracks('done-3')).toBe(false)
+      update(pool, [closedAgentTask('done-3', pending)])
+      expect(pool.worklist.tracks('done-3')).toBe(true)
+      expect(shown(pool)).toContain('done-3')
+      update(pool, [closedAgentTask('done-3', merged)])
+      expect(pool.worklist.tracks('done-3')).toBe(false)
+      expect(shown(pool)).not.toContain('done-3')
+      // A retained seat still keeps a merged issue, regardless of its own candidate rule.
+      update(pool, [session('asking-3', 'done-3')])
+      expect(pool.worklist.tracks('done-3')).toBe(true)
+      expect(shown(pool)).toContain('done-3')
+    } finally {
+      release()
+    }
+  })
+
   it('leaves an issue that can never show out of the filing, whatever brought it', () => {
     const pool = poolWith([
       issue('open-1'),

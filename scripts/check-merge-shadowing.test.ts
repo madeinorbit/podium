@@ -74,7 +74,7 @@ describe('scanSource — module exports', () => {
  *  legal TypeScript. Pinning the literal text is the point: a paraphrase would
  *  drift away from the shape that actually fooled it. */
 describe('scanSource — class members that legally share a name (POD-2817)', () => {
-  it('does not flag a method overload set — apps/server/src/gateway/ws-server.ts `on`', () => {
+  it('does not flag a method overload set — apps/server/src/live/gateway/ws-server.ts `on`', () => {
     const src = [
       'class Socket {',
       '  terminate(): void {',
@@ -139,7 +139,9 @@ describe('scanSource — class members that legally share a name (POD-2817)', ()
   })
 
   it('does not flag an abstract member declared beside nothing else', () => {
-    const src = ['abstract class Base {', '  abstract load(id: string): Promise<void>', '}'].join('\n')
+    const src = ['abstract class Base {', '  abstract load(id: string): Promise<void>', '}'].join(
+      '\n',
+    )
     expect(scanSource('base.ts', src)).toEqual([])
   })
 })
@@ -231,10 +233,21 @@ describe('main — the exit code the lint aggregate reads', () => {
   it('exits 1 and names the file when a class carries two bodies for one method', () => {
     const path = fixture(
       'repo.ts',
-      ['class SyncRepository {', '  read(): string {', '    return "a"', '  }', '  read(): string {', '    return "b"', '  }', '}'].join('\n'),
+      [
+        'class SyncRepository {',
+        '  read(): string {',
+        '    return "a"',
+        '  }',
+        '  read(): string {',
+        '    return "b"',
+        '  }',
+        '}',
+      ].join('\n'),
     )
     const errors: string[] = []
-    const spy = vi.spyOn(console, 'error').mockImplementation((m: unknown) => void errors.push(String(m)))
+    const spy = vi
+      .spyOn(console, 'error')
+      .mockImplementation((m: unknown) => void errors.push(String(m)))
     try {
       expect(main([path])).toBe(1)
     } finally {
@@ -246,10 +259,19 @@ describe('main — the exit code the lint aggregate reads', () => {
   it('exits 0 on the same class once the duplicate body is an overload signature', () => {
     const path = fixture(
       'repo.ts',
-      ['class SyncRepository {', '  read(): string', '  read(): string {', '    return "b"', '  }', '}'].join('\n'),
+      [
+        'class SyncRepository {',
+        '  read(): string',
+        '  read(): string {',
+        '    return "b"',
+        '  }',
+        '}',
+      ].join('\n'),
     )
     const logs: string[] = []
-    const spy = vi.spyOn(console, 'log').mockImplementation((m: unknown) => void logs.push(String(m)))
+    const spy = vi
+      .spyOn(console, 'log')
+      .mockImplementation((m: unknown) => void logs.push(String(m)))
     try {
       expect(main([path])).toBe(0)
     } finally {

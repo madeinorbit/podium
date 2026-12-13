@@ -153,10 +153,12 @@ describe('development artifact route', () => {
     }
     expect((await wireDevBundlePublisher(base)).enabled).toBe(true)
     expect(
-      (await wireDevBundlePublisher({
-        ...base,
-        artifactOrigin: undefined,
-      })).enabled,
+      (
+        await wireDevBundlePublisher({
+          ...base,
+          artifactOrigin: undefined,
+        })
+      ).enabled,
     ).toBe(true)
     expect((await wireDevBundlePublisher({ ...base, sourceRoot: undefined })).enabled).toBe(false)
   })
@@ -211,7 +213,7 @@ describe('development artifact route', () => {
     const machines = [
       { id: 'source-host', deliveryCaps: ['update.delivery.feed'] },
       { id: 'careful-remote', deliveryCaps: ['update.delivery.feed'] },
-      { id: 'managed-nonconsumer', deliveryCaps: ['shipping.train.v2'] },
+      { id: 'managed-nonconsumer', deliveryCaps: ['machine.queries.v1'] },
     ]
 
     expect(
@@ -371,10 +373,12 @@ describe('development artifact route', () => {
 
     it('names NO feed rather than a loopback one once a remote machine is registered', async () => {
       expect(
-        (await wiringFor({
-          artifactOrigin: undefined,
-          hasRemoteUpdateConsumers: async () => true,
-        })).channelFeed(),
+        (
+          await wiringFor({
+            artifactOrigin: undefined,
+            hasRemoteUpdateConsumers: async () => true,
+          })
+        ).channelFeed(),
       ).toBeUndefined()
     })
 

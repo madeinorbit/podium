@@ -12,7 +12,6 @@ import {
 } from '../../host.js'
 import type { SessionDriverSlots } from '../session-slots.js'
 import type {
-  TerminalDriverReport,
   TerminalHostPorts,
   TerminalObservationLease,
   TerminalRecover,
@@ -51,7 +50,7 @@ import { respondToMailBoundary } from './mail-boundary.js'
  * `agentObservation` carries the whole causal envelope (cursor, observer
  * generation, turn epoch, provenance, event time) plus the phase transition;
  * `transcriptDelta` carries items; `agentExit` carries process death;
- * `sessionCwd` and `sessionGitActivity` carry workspace moves; `agentContext`
+ * the daemon's git attribution (`terminalGitActivity`, in process) carries commits; `agentContext`
  * carries usage.
  *
  * So the driver TAPS that stream (see {@link TerminalRuntime.observe}) and
@@ -88,18 +87,13 @@ import {
 } from '@podium/protocol/daemon'
 import type {
   AgentStateEvent,
+  ObservedAgentState,
   TerminalAcceptCorrelation,
   TerminalAcceptCorrelations,
   TerminalEchoCorrelation,
   TranscriptTimestampFidelity,
 } from '../../../index.js'
 import { podiumFrameId } from '../../../index.js'
-import {
-  isCommandWrapperText,
-  isGenericClaudeTitle,
-  isTransientTitle,
-  stripSpinnerFrame,
-} from '../../../metadata.js'
 import { decodeCursor } from '../../../store/cursor-codec.js'
 import type {
   AcceptPort,
@@ -355,7 +349,7 @@ interface DriverSession {
   resume: ResumeRef | null
   bindingVersion: number
   observerGeneration: number
-  state?: AgentRuntimeState
+  state?: ObservedAgentState
   stateGeneration?: number
   lastEmittedCursor?: ProviderCursor
   turnEpoch: number
@@ -546,7 +540,7 @@ export function turnEventForObservation(observation: AgentObservation): RuntimeE
 
 export interface TerminalStateObservation {
   sessionId: SessionId
-  state: AgentRuntimeState
+  state: ObservedAgentState
   observerGeneration: number
   bindingVersion: number
   bootstrap?: boolean
@@ -556,23 +550,31 @@ export interface TerminalStateObservation {
  * What the driver observes: the daemon's outbound frames, the observers' folded state, and
  * (POD-7682) each causal observation the observers made, handed over in process. The
  * observation used to reach the driver as the `agentObservation` frame on its way to the server;
- * the daemon now accepts it itself and nothing about it is sent. The same holds for a session's
- * stable terminal title (POD-7671): the daemon filters it, reports it as the `sessionTitle`
- * value and hands it here; no `title` frame exists.
+ * the daemon now accepts it itself and nothing about it is sent. A session's title, model, mode
+ * and colour never reach the driver: the daemon keeps them as machine report values (POD-7671,
+ * POD-8002), and this stream carries no metadata of theirs.
  */
 type TerminalObservation =
   | DaemonMessage
   | ({ type: 'terminalState' } & TerminalStateObservation)
   | { type: 'terminalObservation'; observation: AgentObservation }
-  | TerminalTitleObservation
+  | TerminalWorkspaceObservation
 
-/** A session's stable terminal title, filtered by the daemon (POD-7671). */
-export interface TerminalTitleObservation {
-  readonly type: 'terminalTitle'
-  readonly sessionId: SessionId
-  readonly title: string
-  readonly source: 'osc' | 'native'
-}
+/**
+ * What the daemon learns about a session's checkout, handed over in process (POD-8004): the
+ * root of the checkout it now works in, kept for the snapshot's `binding.workdir` (the server
+ * learns the folder from the daemon's `sessionCwd` report, never from this driver), and the
+ * commits and files its hooks attributed to it, which this driver turns into the `git-activity`
+ * workspace event. Neither is a frame any more.
+ */
+export type TerminalWorkspaceObservation =
+  | { type: 'terminalCwd'; sessionId: SessionId; cwd: string }
+  | {
+      type: 'terminalGitActivity'
+      sessionId: SessionId
+      commits?: readonly string[]
+      touched?: readonly string[]
+    }
 
 export interface TerminalRuntime {
   contextIdentity(
@@ -764,17 +766,17 @@ export function createTerminalRuntime(
   /**
    * The stamp for an event whose FRAME CARRIES NO EVENT TIME.
    *
-   * Four kinds are in this position — process exit, cwd change, git activity and
-   * a forwarded browser open. Each is derived from a daemon frame that reports
-   * WHAT happened and not WHEN: `agentExit` carries a code, `sessionCwd` a path,
-   * `sessionGitActivity` a list of shas, `sessionOpenUrl` a url. The observation
+   * Three kinds are in this position — process exit, git activity and a
+   * forwarded browser open. Each is derived from a daemon observation that reports
+   * WHAT happened and not WHEN: `agentExit` carries a code, `terminalGitActivity`
+   * a list of shas, `sessionOpenUrl` a url. The observation
    * moment is therefore the only time that exists for them, and the envelope
    * requires one.
    *
    * NAMED RATHER THAN INLINED so the exception is legible as a decision. The
    * codebase's rule is that `at` is EVENT time, because observe-time stamping is
    * what makes a reattach re-date every session to "now" — and the transcript
-   * path above honours it by preferring the record's own `ts`. These four have
+   * path above honours it by preferring the record's own `ts`. These three have
    * nothing to prefer. The cost is bounded in the way that matters: none of them
    * is replayed on a reattach, so none can restamp a session's history. If a
    * frame later grows a real event time, it stops calling this.
@@ -990,7 +992,7 @@ export function createTerminalRuntime(
    */
   function syncScreenAsk(
     session: DriverSession,
-    state: AgentRuntimeState,
+    state: ObservedAgentState,
     provenance: ObservationProvenance,
   ): void {
     if (state.phase !== 'needs_user') {
@@ -1204,26 +1206,6 @@ export function createTerminalRuntime(
     at?: string,
   ): void {
     const prior = session.metadata.get(change.kind)
-    if (change.kind === 'title') {
-      if (isCommandWrapperText(change.title)) return
-      const title = stripSpinnerFrame(change.title)
-      if (isTransientTitle(title)) return
-      if (
-        isGenericClaudeTitle(title) &&
-        prior?.change.kind === 'title' &&
-        !isGenericClaudeTitle(prior.change.title)
-      )
-        return
-      change = { ...change, title }
-    }
-    // Omitted effort is not a reset. Keep the latest pair in the snapshot even
-    // when the next assistant record names only its model.
-    if (change.kind === 'model' && change.effort === undefined && prior?.change.kind === 'model') {
-      change = {
-        ...change,
-        ...(prior.change.effort !== undefined ? { effort: prior.change.effort } : {}),
-      }
-    }
     if (JSON.stringify(prior?.change) === JSON.stringify(change)) return
     // Prefer the native record's time. OSC and native callbacks without a
     // timestamp have only a sighting time; snapshot/reconnect preserves it.
@@ -1388,32 +1370,12 @@ export function createTerminalRuntime(
         )
         return
       }
-      case 'sessionCwd': {
-        // Track the worktree root the daemon resolved: the snapshot's
-        // binding.workdir must stay current for reconnect, and the contract
-        // event must carry the full native facts (kind/branch/repoRoot/
-        // explicit) so the server's contract-only projection can update the
-        // row and adopt the issue worktree without the legacy frame.
+      case 'terminalCwd':
+        // The snapshot's binding.workdir stays current for reconnect. No event: the folder
+        // reaches the server only as the daemon's `sessionCwd` report (POD-8004).
         session.cwd = msg.cwd
-        emit(
-          session,
-          {
-            t: 'workspace',
-            ev: {
-              ev: 'cwd-changed',
-              cwd: msg.cwd,
-              ...(msg.kind ? { kind: msg.kind } : {}),
-              ...(msg.branch ? { branch: msg.branch } : {}),
-              ...(msg.repoRoot ? { repoRoot: msg.repoRoot } : {}),
-              ...(msg.explicit ? { explicit: true } : {}),
-            },
-          },
-          observedAt(),
-          'live',
-        )
         return
-      }
-      case 'sessionGitActivity': {
+      case 'terminalGitActivity': {
         // Late attribution travels here: git-capture's async rev-parse/rev-list
         // can resolve after the turn completed or the next turn started. The
         // event carries the session's identity, not a turn's — the server
@@ -1457,29 +1419,6 @@ export function createTerminalRuntime(
           },
           new Date(host.now()).toISOString(),
           'live',
-        )
-        return
-      }
-      case 'terminalTitle': {
-        // Filtered on the daemon already (`stableSessionTitle`, `oscTitle` included);
-        // `observeMetadata` keeps its own generic-title rule.
-        observeMetadata(session, { kind: 'title', source: msg.source, title: msg.title })
-        return
-      }
-      case 'agentColor': {
-        observeMetadata(session, { kind: 'color', source: 'transcript', color: msg.color }, msg.at)
-        return
-      }
-      case 'agentModel': {
-        observeMetadata(
-          session,
-          {
-            kind: 'model',
-            source: msg.source ?? 'transcript',
-            model: msg.model,
-            ...(msg.effort !== undefined ? { effort: msg.effort } : {}),
-          },
-          msg.at,
         )
         return
       }
@@ -1585,7 +1524,7 @@ export function createTerminalRuntime(
 
   function publishState(
     session: DriverSession,
-    state: AgentRuntimeState,
+    state: ObservedAgentState,
     at: string,
     provenance: ObservationProvenance,
     cursor?: ProviderCursor,
@@ -3415,8 +3354,8 @@ export function createTerminalRuntime(
           spec,
           () => host.installInstrumentation(sessionId, spec),
         )
-        reportInstrumentationDegradation(host, spec.harness, instrumentation, (message) =>
-          host.send(message as TerminalDriverReport),
+        reportInstrumentationDegradation(host, spec.harness, instrumentation, (diagnostic) =>
+          host.reportDiagnostic(diagnostic),
         )
         const launched = await host.launch({
           sessionId,

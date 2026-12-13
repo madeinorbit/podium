@@ -14,7 +14,7 @@ beforeAll(async () => {
 }, 60_000)
 afterAll(async () => await f?.close())
 const store = () => f.handle.registry.sessionStore
-const machines = () => f.handle.registry.modules.machines
+const machines = () => f.handle.registry.live.machines
 
 describe('client registration member authority', () => {
   it('refuses an ordinary member without enrolling or changing machine custody', async () => {

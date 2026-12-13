@@ -7,6 +7,8 @@
 import { createLogger } from '@podium/logger'
 import { CLIENT_ERROR_DIAGNOSTICS } from '../client-error-diagnostics'
 import { CLIENT_PLANE_LIVENESS } from './plane-liveness'
+import { PIPE_PRESSURE_PREFIX } from './relay-facts'
+import { HELLO_TIMEOUT_MS } from './socket-limits'
 import {
   type GatewaySocket,
   type SocketClose,
@@ -76,6 +78,7 @@ export interface NativeServeOptions<T> {
   unix?: string
   /** Seconds; see {@link HTTP_IDLE_TIMEOUT_S}. Bun's maximum is 255. */
   idleTimeout?: number
+  maxRequestBodySize?: number
   tls?: { key: string; cert: string }
   /** Absent in a server process without the `sync` role (POD-7332): it upgrades nothing. */
   websocket?: NativeWebSocketHandler<T>
@@ -137,15 +140,55 @@ export class NativeGatewaySocket implements GatewaySocket {
   private readonly listeners = new Map<SocketEvent, SocketListener[]>()
   /** Set by {@link end}: nothing the client sends after it is handled. */
   private ended = false
+  private helloTimer?: ReturnType<typeof setTimeout> | undefined
 
-  constructor(private readonly native: NativeServerWebSocket<unknown>) {}
+  /** One absolute deadline per transport, including admission and challenge/response. */
+  expectHello(): void {
+    this.helloTimer = setTimeout(() => this.end(1008, 'hello timeout'), HELLO_TIMEOUT_MS)
+    this.helloTimer.unref?.()
+  }
+
+  helloComplete(): void {
+    if (this.helloTimer !== undefined) clearTimeout(this.helloTimer)
+    this.helloTimer = undefined
+  }
+  /** The client leg's buffered bytes, as the parent's pipe last reported them (POD-8168). */
+  private relayed = 0
+
+  constructor(
+    private readonly native: NativeServerWebSocket<unknown>,
+    private readonly options: {
+      /**
+       * The socket is a machine child's, piped by its parent (`child-pipe.ts`): its pressure is
+       * the client leg's too, which the parent reports in pressure frames.
+       */
+      readonly relayedPressure?: boolean
+    } = {},
+  ) {}
 
   get readyState(): number {
     return this.native.readyState
   }
 
+  /** What waits on this socket: Bun's buffer, plus the client leg's behind a pipe. */
   get bufferedAmount(): number {
-    return this.native.getBufferedAmount()
+    return this.native.getBufferedAmount() + this.relayed
+  }
+
+  /**
+   * A PRESSURE FRAME of the parent's pipe (POD-8168): the client leg's buffered bytes. Taken
+   * here, never handled as the client's: true when `message` was one. A report that went down
+   * is a drain: a paused sender looks again, as on Bun's own `drain`.
+   */
+  takePressureFrame(message: string | Buffer): boolean {
+    if (this.options.relayedPressure !== true || typeof message !== 'string') return false
+    if (!message.startsWith(PIPE_PRESSURE_PREFIX)) return false
+    const bytes = Number(message.slice(PIPE_PRESSURE_PREFIX.length))
+    if (!Number.isSafeInteger(bytes) || bytes < 0) return true
+    const drained = bytes < this.relayed
+    this.relayed = bytes
+    if (drained) void this.emit('drain')
+    return true
   }
 
   send(data: string, compress = shouldCompressWebSocketFrame(data)): number {
@@ -196,8 +239,20 @@ export class NativeGatewaySocket implements GatewaySocket {
     return this
   }
 
-  emit(event: SocketEvent, ...args: unknown[]): void {
-    if (this.ended && event === 'message') return
-    for (const listener of this.listeners.get(event) ?? []) listener(...(args as never[]))
+  /**
+   * Call the event's listeners. A listener that returns a promise (a frame handler that awaits)
+   * makes `emit` return one that settles when they all did, so the socket plane can count a
+   * frame's wall time to its settle (POD-8104); otherwise undefined. Rejections are not caught.
+   */
+  emit(event: SocketEvent, ...args: unknown[]): Promise<unknown> | undefined {
+    if (event === 'close') this.helloComplete()
+    if (this.ended && event === 'message') return undefined
+    const pending: Promise<unknown>[] = []
+    for (const listener of this.listeners.get(event) ?? []) {
+      const result: unknown = (listener as (...all: unknown[]) => unknown)(...args)
+      if (result instanceof Promise) pending.push(result)
+    }
+    if (pending.length === 0) return undefined
+    return pending.length === 1 ? pending[0] : Promise.all(pending)
   }
 }

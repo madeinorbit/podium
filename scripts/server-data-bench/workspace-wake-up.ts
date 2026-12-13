@@ -21,7 +21,7 @@ import '../../test-hermetic-env'
 import { asWorkspaceId, type WorkspaceId } from '@podium/model'
 import { SessionStore } from '../../apps/server/src/store'
 import { fleetDb } from '../../apps/server/src/store/executor/sync-drizzle'
-import { feedHeadsOf } from '../../apps/server/src/store/wake-up-reads'
+import { wakeUpPollOf } from '../../apps/server/src/store/wake-up-reads'
 import { WakeUpHub, type WakeUpTransport } from '../../apps/server/src/store/workspace-wake-up'
 import { pgWakeUpTransport } from '../../apps/server/src/store/workspace-wake-up-pg'
 import { bunPgTestDatabase } from '../../apps/server/src/test-support/pg-test-host'
@@ -85,10 +85,10 @@ try {
     await first.database.provisionWorkspace(id)
     stores.push(await first.database.workspace(id))
   }
-  const readHeads = async (list: readonly WorkspaceId[]) =>
-    await feedHeadsOf(fleetDb(first.database.queries), list)
+  const read = async (list: readonly WorkspaceId[]) =>
+    await wakeUpPollOf(fleetDb(first.database.queries), list)
   const hub = (transport: WakeUpTransport, batching: 'tick' | 'each') => {
-    const made = new WakeUpHub({ transport, readHeads, pollIntervalMs: 0, batching })
+    const made = new WakeUpHub({ transport, read, pollIntervalMs: 0, batching })
     closers.push(async () => await made.close())
     return made
   }

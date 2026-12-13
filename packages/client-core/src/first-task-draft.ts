@@ -55,6 +55,9 @@ export interface ComposerAttachment {
   ref?: RuntimeAttachmentRef
   state: 'uploading' | 'ready' | 'failed'
   error?: string
+  /** Present only for an admin's plan-limit refusal. */
+  upgradeUrl?: string
+  planLimitReached?: boolean
 }
 
 export type FirstTaskDraft = {

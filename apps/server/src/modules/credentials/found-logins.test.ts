@@ -7,6 +7,7 @@
  */
 
 import {
+  asCredentialId,
   asMachineId,
   asUserId,
   type CredentialId,
@@ -20,7 +21,6 @@ import { memberFacts } from '../../store/fixtures/test-support'
 import { openTestStore } from '../../test-support/open-test-store'
 import { type FoundLoginsDeps, recordFoundLogins } from './found-logins'
 import { listCredentials } from './queries'
-import { IdentitySerial } from './sign-in'
 
 const OWNER = asUserId('user:found-owner')
 const OTHER = asUserId('user:found-other')
@@ -58,7 +58,7 @@ async function setup(): Promise<{ store: SessionStore; deps: FoundLoginsDeps }> 
   await machine(NOBODYS)
   return {
     store,
-    deps: { store, serial: new IdentitySerial(), now: Date.now, isWaitingFor: () => false },
+    deps: { store, now: Date.now },
   }
 }
 
@@ -184,13 +184,31 @@ describe('a Podium home signed in with no sign-in waiting (server restart)', () 
     expect(await store.credentials.listVisibleTo(OWNER)).toHaveLength(1)
   })
 
-  it('leaves a home a waiting sign-in will bind', async () => {
+  it('leaves a home an open sign-in attempt will bind, read from its row (POD-8117)', async () => {
     const { store, deps } = await setup()
-    await recordFoundLogins(
-      { ...deps, isWaitingFor: () => true },
-      ONE,
-      report({ state: 'out' }, [HOME]),
-    )
+    const now = Date.now()
+    const saved = await store.credentialSignInAttempts.insertOrOpen({
+      id: 'signin_found',
+      credentialId: asCredentialId('cred_00000000-0000-4000-8000-0000000000f1'),
+      renews: false,
+      userId: OWNER,
+      machineId: ONE,
+      credentialType: 'anthropic.claude-login',
+      harness: 'claude-code',
+      label: null,
+      expiresAt: now + 60_000,
+      now,
+    })
+    if (!saved) throw new Error('the attempt was not saved')
+    await store.credentialSignInAttempts.homeReady(saved.attempt.id, HOME_ID, true, now)
+    await recordFoundLogins(deps, ONE, report({ state: 'out' }, [HOME]))
     expect(await store.credentials.listVisibleTo(OWNER)).toEqual([])
+    // Once the attempt ended, the same report binds the home for the custodian.
+    await store.credentialSignInAttempts.end(
+      saved.attempt.id,
+      { state: 'failed', reason: null, outcomeJson: null },
+      now,
+    )
+    expect(await recordFoundLogins(deps, ONE, report({ state: 'out' }, [HOME]))).toHaveLength(1)
   })
 })

@@ -1,12 +1,10 @@
 import { randomBytes } from 'node:crypto'
-import { asMachineId } from '@podium/model'
+import { asMachineId, PRE_AUTH_VALUE_BUDGET, withinValueBudget } from '@podium/model'
 import {
   CAP_CONTEXT_OBSERVATION_V1,
-  CAP_CONTEXT_READ_V1,
   CAP_MACHINE_COMMANDS_V1,
   CAP_MACHINE_REPORTS_V1,
   CAP_MACHINE_SESSIONS_HELD_V1,
-  CAP_RUNTIME_COMPACT,
   CAP_SESSION_AGENT_STATE_V1,
   MACHINE_SETTINGS_CAPABILITY,
 } from '@podium/protocol/daemon'
@@ -27,28 +25,16 @@ import type { MachineId, UserId } from '@podium/model'
 import {
   type AcceptorStep,
   CAP_CHECKOUT_CHANGED_V1,
-  CAP_CONVERSATION_PREPARE,
   CAP_CREDENTIAL_IDENTITY_GUARD,
   CAP_DAEMON_GEOMETRY_APPLIED,
-  CAP_DESKTOP_HOME_V1,
-  CAP_DESKTOP_STREAM_V1,
-  CAP_DESKTOP_V1,
-  CAP_HARNESS_HOMES,
-  CAP_HARNESS_HOMES_GROK,
-  CAP_HARNESS_HOMES_OPENCODE,
-  CAP_HARNESS_HOMES_PI,
-  CAP_HARNESS_INSTALL_CANCEL,
-  CAP_HARNESS_INSTALLS,
   CAP_MACHINE_PROCESSES_V1,
-  CAP_MACHINE_UNINSTALL,
+  CAP_MACHINE_QUERIES_V1,
   CAP_REPO_ROOT_CHECK,
   CAP_SESSION_ACCESS,
   CAP_TERMINAL_INPUT_BINARY_V1,
   CAP_TERMINAL_OUTPUT_BINARY_V1,
   CAP_TERMINAL_PICTURE_V1,
   CAP_TOPICS_V1,
-  CAP_TRANSCRIPT_CONTEXT,
-  CAP_TRANSCRIPT_PATHS,
   type CapabilityRef,
   createDefaultAuthRegistry,
   createHandshakeAcceptor,
@@ -138,7 +124,6 @@ const createResolvedDaemonAcceptor = (deps: ResolvedDaemonAcceptorDeps): Handsha
     }),
     supportedCaps: [
       CAP_CONTEXT_OBSERVATION_V1,
-      CAP_CONTEXT_READ_V1,
       CAP_TERMINAL_OUTPUT_BINARY_V1,
       CAP_TERMINAL_PICTURE_V1,
       CAP_TERMINAL_INPUT_BINARY_V1,
@@ -150,28 +135,6 @@ const createResolvedDaemonAcceptor = (deps: ResolvedDaemonAcceptorDeps): Handsha
       // Credential management §8: this server sends a session's credential in
       // `access`, only to a daemon that accepted this.
       CAP_SESSION_ACCESS,
-      // Credential management §10: this server asks for homes and for a
-      // propagated login's removal only from a daemon that accepted this.
-      CAP_HARNESS_HOMES,
-      // Managed installs §4.7: this server asks a daemon for a Grok home only
-      // when it accepted this.
-      CAP_HARNESS_HOMES_GROK,
-      // And a Pi home only when it accepted this.
-      CAP_HARNESS_HOMES_PI,
-      // And an OpenCode home only when it accepted this.
-      CAP_HARNESS_HOMES_OPENCODE,
-      CAP_HARNESS_INSTALLS,
-      // POD-7471: this server relays a cancel of a running harness install,
-      // only to a daemon that accepted this.
-      CAP_HARNESS_INSTALL_CANCEL,
-      // POD-7526: this server sends `desktopRequest` only to a daemon that accepted this.
-      CAP_DESKTOP_V1,
-      CAP_DESKTOP_STREAM_V1,
-      // POD-7732: `person` on `desktopRequest`, and `desktopHomeRequest`.
-      CAP_DESKTOP_HOME_V1,
-      // Credential management §9: this server asks for a conversation to be
-      // placed before a switched session resumes, only from a daemon that accepted this.
-      CAP_CONVERSATION_PREPARE,
       // POD-4886: this server reads the delivery outcome `accepted`; a daemon
       // sends it only once this is accepted.
       CAP_DELIVERY_ACCEPTED,
@@ -183,20 +146,12 @@ const createResolvedDaemonAcceptor = (deps: ResolvedDaemonAcceptorDeps): Handsha
       CAP_TOPICS_V1,
       CAP_CHECKOUT_CHANGED_V1,
       CAP_MACHINE_PROCESSES_V1,
-      // Managed installs §12 item 14: this server asks a daemon that accepted
-      // this to uninstall Podium from its machine (the machine menu).
-      CAP_MACHINE_UNINSTALL,
       // POD-7689: this server sends settings to, and reads the held list of, a daemon that
       // accepted this.
       MACHINE_SETTINGS_CAPABILITY,
-      CAP_TRANSCRIPT_PATHS,
       // POD-7503: root-addressed file and repo-op requests are checked against
       // their repository on disk; the server sends them only when accepted.
       CAP_REPO_ROOT_CHECK,
-      // POD-7657: a stopped session's last context measurement, read from its
-      // transcript on disk; and compacting a session's context on request.
-      CAP_TRANSCRIPT_CONTEXT,
-      CAP_RUNTIME_COMPACT,
       // POD-7688: this server hands machine commands to a daemon that accepted this, and
       // reads its marks and command reports.
       CAP_MACHINE_COMMANDS_V1,
@@ -208,6 +163,9 @@ const createResolvedDaemonAcceptor = (deps: ResolvedDaemonAcceptorDeps): Handsha
       // POD-7725: this server answers a daemon's report handshake and saves its report batches;
       // a daemon sends its reports only to a server that accepted this.
       CAP_MACHINE_REPORTS_V1,
+      // POD-8022: this server asks a daemon that accepted this machine queries, on the two
+      // generic frames, and reads their answers.
+      CAP_MACHINE_QUERIES_V1,
     ],
     transport: {
       endpoint: '/daemon',
@@ -351,7 +309,11 @@ export async function prepareDaemonFrame(
   } catch {
     decoded = null
   }
-  const inventoryHello = PeerHello.safeParse(decoded)
+  // Nobody is authenticated yet: a frame holding more values than a full hello is
+  // never walked by a schema here (POD-8679). The acceptor below refuses it too.
+  const inventoryHello = withinValueBudget(decoded, PRE_AUTH_VALUE_BUDGET)
+    ? PeerHello.safeParse(decoded)
+    : ({ success: false } as const)
   if (inventoryHello.success && inventoryHello.data.credential.kind === 'machineKey') {
     const hello = inventoryHello.data
     const credential = inventoryHello.data.credential
@@ -457,6 +419,17 @@ export async function prepareDaemonFrame(
   // authenticator bare performs the row touch this flag exists to prevent -- and
   // a recovery-only handshake, which holds a QUERY-ONLY database, must not write.
   const result = await prepared.deps.machines.authenticateDaemon(requested, carried)
+  // A PAIRING REFUSED BY THE WORKSPACE'S PLAN (POD-8439) says so: the code was valid, so the
+  // words disclose nothing about any identity, and `podium machine pair` prints them.
+  if (requested.type === 'pair' && !result.ok && result.peerMessage !== undefined) {
+    const reply: PeerHelloReply = {
+      type: 'peerHelloRejected',
+      reason: 'auth-failed',
+      message: result.peerMessage,
+    }
+    const legacy = asLegacyFrame(raw)
+    return { outcome: { kind: 'rejected', reply: legacy ? legacyReplyFor(legacy, reply) : reply } }
+  }
   const acceptor = createResolvedDaemonAcceptor({
     connectionId: prepared.deps.connectionId,
     ...carried,
@@ -483,6 +456,52 @@ export function receiveDaemonFrame(
 ): DaemonFrameOutcome | Promise<DaemonFrameOutcome> {
   if ('receive' in acceptor) return receiveResolvedDaemonFrame(acceptor, raw)
   return prepareDaemonFrame(acceptor, raw).then((prepared) => prepared.outcome)
+}
+
+/** A frame on an established link, its text parsed once (POD-8714). */
+export type EstablishedDaemonFrame =
+  | { readonly kind: 'deliver'; readonly decoded: unknown; readonly type: string | undefined }
+  | { readonly kind: 'rejected'; readonly reply: DaemonHandshakeReply | PeerHelloReply }
+  | { readonly kind: 'malformed'; readonly error: unknown }
+  | { readonly kind: 'ignored' }
+
+/** The frame types the acceptor must see on a live link: each one is a second handshake. */
+const HANDSHAKE_FRAME_TYPES: ReadonlySet<string> = new Set(['peerHello', 'hello', 'pair'])
+
+/**
+ * ONE PARSE PER FRAME ON AN ESTABLISHED LINK (POD-8714). Through {@link receiveDaemonFrame}, the
+ * legacy adapter and the acceptor's order check each parsed the text to read its `type`, and the
+ * message schema parsed it a third time. Here it is parsed once, and the decoded value is what the
+ * caller validates. Only a frame typed as a handshake, or any frame once the acceptor has refused,
+ * still goes through the acceptor, which refuses it exactly as before.
+ */
+export function receiveEstablishedDaemonFrame(
+  acceptor: HandshakeAcceptor,
+  raw: string,
+): EstablishedDaemonFrame {
+  const slow = (): EstablishedDaemonFrame | undefined => {
+    const outcome = receiveResolvedDaemonFrame(acceptor, raw)
+    if (outcome.kind === 'rejected') return outcome
+    return outcome.kind === 'deliver' ? undefined : { kind: 'ignored' }
+  }
+  if (acceptor.state !== 'established') return slow() ?? { kind: 'ignored' }
+  let decoded: unknown
+  try {
+    decoded = JSON.parse(raw)
+  } catch (error) {
+    return { kind: 'malformed', error }
+  }
+  const type =
+    typeof decoded === 'object' &&
+    decoded !== null &&
+    typeof (decoded as { type?: unknown }).type === 'string'
+      ? (decoded as { type: string }).type
+      : undefined
+  if (type !== undefined && HANDSHAKE_FRAME_TYPES.has(type)) {
+    const refused = slow()
+    if (refused) return refused
+  }
+  return { kind: 'deliver', decoded, type }
 }
 
 const asLegacyFrame = (raw: string): DaemonHandshake | null => {

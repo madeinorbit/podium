@@ -147,14 +147,15 @@
                 "error": "machines[0].agents[0].error",
                 "fetchedAt": "machines[0].agents[0].fetchedAt"
               }
-            ]
+            ],
+            "reportedAt": "2026-01-02T03:04:05.000Z"
           }
         ]
       },
       "parseAdded": {},
       "parseChanged": {},
       "parseDropped": {},
-      "encoded": "{\"machines\":[{\"machineId\":\"machines[0].machineId\",\"machineName\":\"machines[0].machineName\",\"hostname\":\"machines[0].hostname\",\"agents\":[{\"agent\":\"claude-code\",\"homeId\":\"machines[0].agents[0].homeId\",\"status\":\"ok\",\"account\":{\"email\":\"machines[0].agents[0].account.email\",\"plan\":\"machines[0].agents[0].account.plan\"},\"windows\":[{\"key\":\"machines[0].agents[0].windows[0].key\",\"label\":\"machines[0].agents[0].windows[0].label\",\"usedPercent\":1,\"resetsAt\":\"machines[0].agents[0].windows[0].resetsAt\",\"windowMinutes\":1,\"scopeModel\":\"machines[0].agents[0].windows[0].scopeModel\",\"pool\":\"machines[0].agents[0].windows[0].pool\"}],\"credits\":{\"remaining\":1},\"error\":\"machines[0].agents[0].error\",\"fetchedAt\":\"machines[0].agents[0].fetchedAt\"}]}]}"
+      "encoded": "{\"machines\":[{\"machineId\":\"machines[0].machineId\",\"machineName\":\"machines[0].machineName\",\"hostname\":\"machines[0].hostname\",\"agents\":[{\"agent\":\"claude-code\",\"homeId\":\"machines[0].agents[0].homeId\",\"status\":\"ok\",\"account\":{\"email\":\"machines[0].agents[0].account.email\",\"plan\":\"machines[0].agents[0].account.plan\"},\"windows\":[{\"key\":\"machines[0].agents[0].windows[0].key\",\"label\":\"machines[0].agents[0].windows[0].label\",\"usedPercent\":1,\"resetsAt\":\"machines[0].agents[0].windows[0].resetsAt\",\"windowMinutes\":1,\"scopeModel\":\"machines[0].agents[0].windows[0].scopeModel\",\"pool\":\"machines[0].agents[0].windows[0].pool\"}],\"credits\":{\"remaining\":1},\"error\":\"machines[0].agents[0].error\",\"fetchedAt\":\"machines[0].agents[0].fetchedAt\"}],\"reportedAt\":\"2026-01-02T03:04:05.000Z\"}]}"
     },
     {
       "schema": "AccountUsagePayload",
@@ -737,24 +738,51 @@
       "encoded": "{\"candidates\":[{\"issueId\":\"candidates[0].issueId\",\"title\":\"candidates[0].title\",\"worktreePath\":\"candidates[0].worktreePath\",\"closedAt\":\"candidates[0].closedAt\",\"machineId\":\"candidates[0].machineId\",\"present\":true,\"protectedReason\":\"candidates[0].protectedReason\"}],\"orphans\":[{\"path\":\"orphans[0].path\",\"branch\":\"orphans[0].branch\",\"headSha\":\"orphans[0].headSha\",\"machineId\":\"orphans[0].machineId\",\"repoPath\":\"orphans[0].repoPath\"}],\"diagnostics\":[{\"repoPath\":\"diagnostics[0].repoPath\",\"machineId\":\"diagnostics[0].machineId\",\"reason\":\"diagnostics[0].reason\"}],\"estimate\":{\"status\":\"ready\",\"recoverableBytes\":3,\"measuredAt\":\"estimate.measuredAt\"}}"
     },
     {
-      "schema": "SessionConditionPayload",
+      "schema": "SessionActivityPayload",
       "variant": "minimal",
       "wire": {
         "busy": true,
+        "active": true,
+        "lastInputAt": null,
+        "lastOutputAt": null,
+        "activityAt": null
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"busy\":true,\"active\":true,\"lastInputAt\":null,\"lastOutputAt\":null,\"activityAt\":null}"
+    },
+    {
+      "schema": "SessionActivityPayload",
+      "variant": "full",
+      "wire": {
+        "busy": true,
+        "active": true,
+        "lastInputAt": "lastInputAt",
+        "lastOutputAt": "lastOutputAt",
+        "activityAt": "activityAt"
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"busy\":true,\"active\":true,\"lastInputAt\":\"lastInputAt\",\"lastOutputAt\":\"lastOutputAt\",\"activityAt\":\"activityAt\"}"
+    },
+    {
+      "schema": "SessionConditionPayload",
+      "variant": "minimal",
+      "wire": {
         "requestsGated": 1
       },
       "parseAdded": {},
       "parseChanged": {},
       "parseDropped": {},
-      "encoded": "{\"busy\":true,\"requestsGated\":1}"
+      "encoded": "{\"requestsGated\":1}"
     },
     {
       "schema": "SessionConditionPayload",
       "variant": "full/arm0",
       "wire": {
-        "busy": true,
         "requestsGated": 1,
-        "lastInputAt": "lastInputAt",
         "context": {
           "sample": {
             "observerGeneration": 1,
@@ -828,15 +856,13 @@
       "parseAdded": {},
       "parseChanged": {},
       "parseDropped": {},
-      "encoded": "{\"busy\":true,\"requestsGated\":1,\"lastInputAt\":\"lastInputAt\",\"context\":{\"sample\":{\"observerGeneration\":1,\"turnEpoch\":1,\"bindingVersion\":1,\"contextRevision\":1,\"id\":\"context.sample.id\",\"at\":\"2026-01-02T03:04:05.000Z\",\"turnRevision\":\"context.sample.turnRevision\",\"nativeSessionId\":\"context.sample.nativeSessionId\",\"nativeSampleId\":\"context.sample.nativeSampleId\"},\"model\":{\"modelId\":\"context.model.modelId\",\"providerId\":\"context.model.providerId\"},\"occupancy\":{\"basis\":\"current-context\",\"usedTokens\":{\"value\":1,\"accuracy\":\"reported\",\"source\":\"context.occupancy.usedTokens.source\"},\"remainingTokens\":{\"value\":1,\"accuracy\":\"reported\",\"source\":\"context.occupancy.remainingTokens.source\"},\"percent\":{\"value\":1,\"accuracy\":\"reported\",\"source\":\"context.occupancy.percent.source\"}},\"effectiveCapacity\":{\"value\":1,\"accuracy\":\"reported\",\"source\":\"context.effectiveCapacity.source\",\"basis\":\"native\"},\"modelCapacity\":{\"value\":1,\"accuracy\":\"reported\",\"source\":\"context.modelCapacity.source\",\"basis\":\"native\"},\"compaction\":{\"source\":\"context.compaction.source\",\"enabled\":true,\"thresholdTokens\":{\"value\":1,\"accuracy\":\"reported\",\"source\":\"context.compaction.thresholdTokens.source\"},\"thresholdPercent\":{\"value\":1,\"accuracy\":\"reported\",\"source\":\"context.compaction.thresholdPercent.source\"},\"reserveTokens\":{\"value\":1,\"accuracy\":\"reported\",\"source\":\"context.compaction.reserveTokens.source\"}},\"version\":1,\"status\":\"available\"},\"contextUsagePercent\":1}"
+      "encoded": "{\"requestsGated\":1,\"context\":{\"sample\":{\"observerGeneration\":1,\"turnEpoch\":1,\"bindingVersion\":1,\"contextRevision\":1,\"id\":\"context.sample.id\",\"at\":\"2026-01-02T03:04:05.000Z\",\"turnRevision\":\"context.sample.turnRevision\",\"nativeSessionId\":\"context.sample.nativeSessionId\",\"nativeSampleId\":\"context.sample.nativeSampleId\"},\"model\":{\"modelId\":\"context.model.modelId\",\"providerId\":\"context.model.providerId\"},\"occupancy\":{\"basis\":\"current-context\",\"usedTokens\":{\"value\":1,\"accuracy\":\"reported\",\"source\":\"context.occupancy.usedTokens.source\"},\"remainingTokens\":{\"value\":1,\"accuracy\":\"reported\",\"source\":\"context.occupancy.remainingTokens.source\"},\"percent\":{\"value\":1,\"accuracy\":\"reported\",\"source\":\"context.occupancy.percent.source\"}},\"effectiveCapacity\":{\"value\":1,\"accuracy\":\"reported\",\"source\":\"context.effectiveCapacity.source\",\"basis\":\"native\"},\"modelCapacity\":{\"value\":1,\"accuracy\":\"reported\",\"source\":\"context.modelCapacity.source\",\"basis\":\"native\"},\"compaction\":{\"source\":\"context.compaction.source\",\"enabled\":true,\"thresholdTokens\":{\"value\":1,\"accuracy\":\"reported\",\"source\":\"context.compaction.thresholdTokens.source\"},\"thresholdPercent\":{\"value\":1,\"accuracy\":\"reported\",\"source\":\"context.compaction.thresholdPercent.source\"},\"reserveTokens\":{\"value\":1,\"accuracy\":\"reported\",\"source\":\"context.compaction.reserveTokens.source\"}},\"version\":1,\"status\":\"available\"},\"contextUsagePercent\":1}"
     },
     {
       "schema": "SessionConditionPayload",
       "variant": "full/arm1",
       "wire": {
-        "busy": false,
         "requestsGated": 2,
-        "lastInputAt": "lastInputAt",
         "context": {
           "sample": {
             "observerGeneration": 2,
@@ -914,15 +940,13 @@
       "parseAdded": {},
       "parseChanged": {},
       "parseDropped": {},
-      "encoded": "{\"busy\":false,\"requestsGated\":2,\"lastInputAt\":\"lastInputAt\",\"context\":{\"sample\":{\"observerGeneration\":2,\"turnEpoch\":2,\"bindingVersion\":2,\"contextRevision\":2,\"id\":\"context.sample.id\",\"at\":\"2026-01-02T03:04:05.000Z\",\"turnRevision\":\"context.sample.turnRevision\",\"nativeSessionId\":\"context.sample.nativeSessionId\",\"nativeSampleId\":\"context.sample.nativeSampleId\"},\"model\":{\"modelId\":\"context.model.modelId\",\"providerId\":\"context.model.providerId\"},\"occupancy\":{\"basis\":\"last-request\",\"usedTokens\":{\"value\":2,\"accuracy\":\"estimated\",\"source\":\"context.occupancy.usedTokens.source\"},\"remainingTokens\":{\"value\":2,\"accuracy\":\"estimated\",\"source\":\"context.occupancy.remainingTokens.source\"},\"percent\":{\"value\":2,\"accuracy\":\"estimated\",\"source\":\"context.occupancy.percent.source\"}},\"effectiveCapacity\":{\"value\":2,\"accuracy\":\"estimated\",\"source\":\"context.effectiveCapacity.source\",\"basis\":\"configured\"},\"modelCapacity\":{\"value\":2,\"accuracy\":\"estimated\",\"source\":\"context.modelCapacity.source\",\"basis\":\"configured\"},\"compaction\":{\"source\":\"context.compaction.source\",\"enabled\":false,\"thresholdTokens\":{\"value\":2,\"accuracy\":\"estimated\",\"source\":\"context.compaction.thresholdTokens.source\"},\"thresholdPercent\":{\"value\":2,\"accuracy\":\"estimated\",\"source\":\"context.compaction.thresholdPercent.source\"},\"reserveTokens\":{\"value\":2,\"accuracy\":\"estimated\",\"source\":\"context.compaction.reserveTokens.source\"}},\"version\":1,\"status\":\"stale\",\"reason\":{\"code\":\"context.reason.code\",\"message\":\"context.reason.message\"}},\"contextUsagePercent\":2}"
+      "encoded": "{\"requestsGated\":2,\"context\":{\"sample\":{\"observerGeneration\":2,\"turnEpoch\":2,\"bindingVersion\":2,\"contextRevision\":2,\"id\":\"context.sample.id\",\"at\":\"2026-01-02T03:04:05.000Z\",\"turnRevision\":\"context.sample.turnRevision\",\"nativeSessionId\":\"context.sample.nativeSessionId\",\"nativeSampleId\":\"context.sample.nativeSampleId\"},\"model\":{\"modelId\":\"context.model.modelId\",\"providerId\":\"context.model.providerId\"},\"occupancy\":{\"basis\":\"last-request\",\"usedTokens\":{\"value\":2,\"accuracy\":\"estimated\",\"source\":\"context.occupancy.usedTokens.source\"},\"remainingTokens\":{\"value\":2,\"accuracy\":\"estimated\",\"source\":\"context.occupancy.remainingTokens.source\"},\"percent\":{\"value\":2,\"accuracy\":\"estimated\",\"source\":\"context.occupancy.percent.source\"}},\"effectiveCapacity\":{\"value\":2,\"accuracy\":\"estimated\",\"source\":\"context.effectiveCapacity.source\",\"basis\":\"configured\"},\"modelCapacity\":{\"value\":2,\"accuracy\":\"estimated\",\"source\":\"context.modelCapacity.source\",\"basis\":\"configured\"},\"compaction\":{\"source\":\"context.compaction.source\",\"enabled\":false,\"thresholdTokens\":{\"value\":2,\"accuracy\":\"estimated\",\"source\":\"context.compaction.thresholdTokens.source\"},\"thresholdPercent\":{\"value\":2,\"accuracy\":\"estimated\",\"source\":\"context.compaction.thresholdPercent.source\"},\"reserveTokens\":{\"value\":2,\"accuracy\":\"estimated\",\"source\":\"context.compaction.reserveTokens.source\"}},\"version\":1,\"status\":\"stale\",\"reason\":{\"code\":\"context.reason.code\",\"message\":\"context.reason.message\"}},\"contextUsagePercent\":2}"
     },
     {
       "schema": "SessionConditionPayload",
       "variant": "full/arm2",
       "wire": {
-        "busy": true,
         "requestsGated": 3,
-        "lastInputAt": "lastInputAt",
         "context": {
           "model": {
             "modelId": "context.model.modelId",
@@ -990,15 +1014,13 @@
       "parseAdded": {},
       "parseChanged": {},
       "parseDropped": {},
-      "encoded": "{\"busy\":true,\"requestsGated\":3,\"lastInputAt\":\"lastInputAt\",\"context\":{\"model\":{\"modelId\":\"context.model.modelId\",\"providerId\":\"context.model.providerId\"},\"effectiveCapacity\":{\"value\":3,\"accuracy\":\"estimated\",\"source\":\"context.effectiveCapacity.source\",\"basis\":\"model-metadata\"},\"modelCapacity\":{\"value\":3,\"accuracy\":\"estimated\",\"source\":\"context.modelCapacity.source\",\"basis\":\"model-metadata\"},\"compaction\":{\"source\":\"context.compaction.source\",\"enabled\":true,\"thresholdTokens\":{\"value\":3,\"accuracy\":\"estimated\",\"source\":\"context.compaction.thresholdTokens.source\"},\"thresholdPercent\":{\"value\":3,\"accuracy\":\"estimated\",\"source\":\"context.compaction.thresholdPercent.source\"},\"reserveTokens\":{\"value\":3,\"accuracy\":\"estimated\",\"source\":\"context.compaction.reserveTokens.source\"}},\"version\":1,\"status\":\"pending\",\"revision\":{\"observerGeneration\":3,\"turnEpoch\":3,\"bindingVersion\":3,\"contextRevision\":3},\"reason\":{\"code\":\"context.reason.code\",\"message\":\"context.reason.message\"},\"invalidation\":{\"cause\":\"reset\",\"previousSample\":{\"observerGeneration\":3,\"turnEpoch\":3,\"bindingVersion\":3,\"contextRevision\":3,\"id\":\"context.invalidation.previousSample.id\",\"at\":\"2026-01-02T03:04:05.000Z\",\"turnRevision\":\"context.invalidation.previousSample.turnRevision\",\"nativeSessionId\":\"context.invalidation.previousSample.nativeSessionId\",\"nativeSampleId\":\"context.invalidation.previousSample.nativeSampleId\"}}}}"
+      "encoded": "{\"requestsGated\":3,\"context\":{\"model\":{\"modelId\":\"context.model.modelId\",\"providerId\":\"context.model.providerId\"},\"effectiveCapacity\":{\"value\":3,\"accuracy\":\"estimated\",\"source\":\"context.effectiveCapacity.source\",\"basis\":\"model-metadata\"},\"modelCapacity\":{\"value\":3,\"accuracy\":\"estimated\",\"source\":\"context.modelCapacity.source\",\"basis\":\"model-metadata\"},\"compaction\":{\"source\":\"context.compaction.source\",\"enabled\":true,\"thresholdTokens\":{\"value\":3,\"accuracy\":\"estimated\",\"source\":\"context.compaction.thresholdTokens.source\"},\"thresholdPercent\":{\"value\":3,\"accuracy\":\"estimated\",\"source\":\"context.compaction.thresholdPercent.source\"},\"reserveTokens\":{\"value\":3,\"accuracy\":\"estimated\",\"source\":\"context.compaction.reserveTokens.source\"}},\"version\":1,\"status\":\"pending\",\"revision\":{\"observerGeneration\":3,\"turnEpoch\":3,\"bindingVersion\":3,\"contextRevision\":3},\"reason\":{\"code\":\"context.reason.code\",\"message\":\"context.reason.message\"},\"invalidation\":{\"cause\":\"reset\",\"previousSample\":{\"observerGeneration\":3,\"turnEpoch\":3,\"bindingVersion\":3,\"contextRevision\":3,\"id\":\"context.invalidation.previousSample.id\",\"at\":\"2026-01-02T03:04:05.000Z\",\"turnRevision\":\"context.invalidation.previousSample.turnRevision\",\"nativeSessionId\":\"context.invalidation.previousSample.nativeSessionId\",\"nativeSampleId\":\"context.invalidation.previousSample.nativeSampleId\"}}}}"
     },
     {
       "schema": "SessionConditionPayload",
       "variant": "full/arm3",
       "wire": {
-        "busy": false,
         "requestsGated": 4,
-        "lastInputAt": "lastInputAt",
         "context": {
           "model": {
             "modelId": "context.model.modelId",
@@ -1066,15 +1088,13 @@
       "parseAdded": {},
       "parseChanged": {},
       "parseDropped": {},
-      "encoded": "{\"busy\":false,\"requestsGated\":4,\"lastInputAt\":\"lastInputAt\",\"context\":{\"model\":{\"modelId\":\"context.model.modelId\",\"providerId\":\"context.model.providerId\"},\"effectiveCapacity\":{\"value\":4,\"accuracy\":\"estimated\",\"source\":\"context.effectiveCapacity.source\",\"basis\":\"fallback\"},\"modelCapacity\":{\"value\":4,\"accuracy\":\"estimated\",\"source\":\"context.modelCapacity.source\",\"basis\":\"fallback\"},\"compaction\":{\"source\":\"context.compaction.source\",\"enabled\":false,\"thresholdTokens\":{\"value\":4,\"accuracy\":\"estimated\",\"source\":\"context.compaction.thresholdTokens.source\"},\"thresholdPercent\":{\"value\":4,\"accuracy\":\"estimated\",\"source\":\"context.compaction.thresholdPercent.source\"},\"reserveTokens\":{\"value\":4,\"accuracy\":\"estimated\",\"source\":\"context.compaction.reserveTokens.source\"}},\"version\":1,\"status\":\"unavailable\",\"revision\":{\"observerGeneration\":4,\"turnEpoch\":4,\"bindingVersion\":4,\"contextRevision\":4},\"reason\":{\"code\":\"context.reason.code\",\"message\":\"context.reason.message\"},\"invalidation\":{\"cause\":\"rewind\",\"previousSample\":{\"observerGeneration\":4,\"turnEpoch\":4,\"bindingVersion\":4,\"contextRevision\":4,\"id\":\"context.invalidation.previousSample.id\",\"at\":\"2026-01-02T03:04:05.000Z\",\"turnRevision\":\"context.invalidation.previousSample.turnRevision\",\"nativeSessionId\":\"context.invalidation.previousSample.nativeSessionId\",\"nativeSampleId\":\"context.invalidation.previousSample.nativeSampleId\"}}}}"
+      "encoded": "{\"requestsGated\":4,\"context\":{\"model\":{\"modelId\":\"context.model.modelId\",\"providerId\":\"context.model.providerId\"},\"effectiveCapacity\":{\"value\":4,\"accuracy\":\"estimated\",\"source\":\"context.effectiveCapacity.source\",\"basis\":\"fallback\"},\"modelCapacity\":{\"value\":4,\"accuracy\":\"estimated\",\"source\":\"context.modelCapacity.source\",\"basis\":\"fallback\"},\"compaction\":{\"source\":\"context.compaction.source\",\"enabled\":false,\"thresholdTokens\":{\"value\":4,\"accuracy\":\"estimated\",\"source\":\"context.compaction.thresholdTokens.source\"},\"thresholdPercent\":{\"value\":4,\"accuracy\":\"estimated\",\"source\":\"context.compaction.thresholdPercent.source\"},\"reserveTokens\":{\"value\":4,\"accuracy\":\"estimated\",\"source\":\"context.compaction.reserveTokens.source\"}},\"version\":1,\"status\":\"unavailable\",\"revision\":{\"observerGeneration\":4,\"turnEpoch\":4,\"bindingVersion\":4,\"contextRevision\":4},\"reason\":{\"code\":\"context.reason.code\",\"message\":\"context.reason.message\"},\"invalidation\":{\"cause\":\"rewind\",\"previousSample\":{\"observerGeneration\":4,\"turnEpoch\":4,\"bindingVersion\":4,\"contextRevision\":4,\"id\":\"context.invalidation.previousSample.id\",\"at\":\"2026-01-02T03:04:05.000Z\",\"turnRevision\":\"context.invalidation.previousSample.turnRevision\",\"nativeSessionId\":\"context.invalidation.previousSample.nativeSessionId\",\"nativeSampleId\":\"context.invalidation.previousSample.nativeSampleId\"}}}}"
     },
     {
       "schema": "SessionConditionPayload",
       "variant": "full/arm4",
       "wire": {
-        "busy": true,
         "requestsGated": 5,
-        "lastInputAt": "lastInputAt",
         "context": {
           "version": 1,
           "status": "unsupported",
@@ -1087,7 +1107,7 @@
       "parseAdded": {},
       "parseChanged": {},
       "parseDropped": {},
-      "encoded": "{\"busy\":true,\"requestsGated\":5,\"lastInputAt\":\"lastInputAt\",\"context\":{\"version\":1,\"status\":\"unsupported\",\"reason\":{\"code\":\"context.reason.code\",\"message\":\"context.reason.message\"}}}"
+      "encoded": "{\"requestsGated\":5,\"context\":{\"version\":1,\"status\":\"unsupported\",\"reason\":{\"code\":\"context.reason.code\",\"message\":\"context.reason.message\"}}}"
     },
     {
       "schema": "SessionMurmurLabelPayload",
@@ -1367,13 +1387,15 @@
         "payload": {
           "unknownFixture": "payload"
         },
+        "state": "live",
+        "observedAt": "observedAt",
         "reset": true,
         "hasOlder": true
       },
       "parseAdded": {},
       "parseChanged": {},
       "parseDropped": {},
-      "encoded": "{\"type\":\"topicSnapshot\",\"key\":\"machine.condition:machineId\",\"position\":{\"epoch\":\"position.epoch\",\"seq\":1},\"payload\":{\"unknownFixture\":\"payload\"},\"reset\":true,\"hasOlder\":true}"
+      "encoded": "{\"type\":\"topicSnapshot\",\"key\":\"machine.condition:machineId\",\"position\":{\"epoch\":\"position.epoch\",\"seq\":1},\"payload\":{\"unknownFixture\":\"payload\"},\"state\":\"live\",\"observedAt\":\"observedAt\",\"reset\":true,\"hasOlder\":true}"
     },
     {
       "schema": "TopicServerMessage",
@@ -1387,12 +1409,14 @@
         },
         "payload": {
           "unknownFixture": "payload"
-        }
+        },
+        "state": "lastKnown",
+        "observedAt": "observedAt"
       },
       "parseAdded": {},
       "parseChanged": {},
       "parseDropped": {},
-      "encoded": "{\"type\":\"topicUpdate\",\"key\":\"machine.condition:machineId\",\"position\":{\"epoch\":\"position.epoch\",\"seq\":2},\"payload\":{\"unknownFixture\":\"payload\"}}"
+      "encoded": "{\"type\":\"topicUpdate\",\"key\":\"machine.condition:machineId\",\"position\":{\"epoch\":\"position.epoch\",\"seq\":2},\"payload\":{\"unknownFixture\":\"payload\"},\"state\":\"lastKnown\",\"observedAt\":\"observedAt\"}"
     },
     {
       "schema": "TopicServerMessage",
@@ -1451,13 +1475,15 @@
         "payload": {
           "unknownFixture": "payload"
         },
+        "state": "live",
+        "observedAt": "observedAt",
         "reset": true,
         "hasOlder": true
       },
       "parseAdded": {},
       "parseChanged": {},
       "parseDropped": {},
-      "encoded": "{\"type\":\"topicSnapshot\",\"key\":\"machine.condition:machineId\",\"position\":{\"epoch\":\"position.epoch\",\"seq\":1},\"payload\":{\"unknownFixture\":\"payload\"},\"reset\":true,\"hasOlder\":true}"
+      "encoded": "{\"type\":\"topicSnapshot\",\"key\":\"machine.condition:machineId\",\"position\":{\"epoch\":\"position.epoch\",\"seq\":1},\"payload\":{\"unknownFixture\":\"payload\"},\"state\":\"live\",\"observedAt\":\"observedAt\",\"reset\":true,\"hasOlder\":true}"
     },
     {
       "schema": "TopicSubscribeMessage",
@@ -1539,12 +1565,32 @@
         },
         "payload": {
           "unknownFixture": "payload"
-        }
+        },
+        "state": "live",
+        "observedAt": "observedAt"
       },
       "parseAdded": {},
       "parseChanged": {},
       "parseDropped": {},
-      "encoded": "{\"type\":\"topicUpdate\",\"key\":\"machine.condition:machineId\",\"position\":{\"epoch\":\"position.epoch\",\"seq\":1},\"payload\":{\"unknownFixture\":\"payload\"}}"
+      "encoded": "{\"type\":\"topicUpdate\",\"key\":\"machine.condition:machineId\",\"position\":{\"epoch\":\"position.epoch\",\"seq\":1},\"payload\":{\"unknownFixture\":\"payload\"},\"state\":\"live\",\"observedAt\":\"observedAt\"}"
+    },
+    {
+      "schema": "TopicValueState",
+      "variant": "minimal",
+      "wire": "live",
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "\"live\""
+    },
+    {
+      "schema": "TopicValueState",
+      "variant": "full",
+      "wire": "live",
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "\"live\""
     },
     {
       "schema": "TopicWatchMessage",

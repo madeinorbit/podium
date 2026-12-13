@@ -53,7 +53,7 @@ describe('draft-then-install', () => {
     })
     registry.seed('i1', { id: 'i1', stage: 'review', revision: 1 })
 
-    const first = registry.update('i1', (row) => ({ ...row, stage: 'shipping' }))
+    const first = registry.update('i1', (row) => ({ ...row, stage: 'review' }))
     const second = registry.update('i1', (row) => ({ ...row, stage: 'done' }))
 
     // Both read revision 1 before either persisted.
@@ -61,12 +61,12 @@ describe('draft-then-install', () => {
 
     parked[0]?.release()
     await first
-    expect(registry.snapshot('i1')).toEqual({ id: 'i1', stage: 'shipping', revision: 2 })
+    expect(registry.snapshot('i1')).toEqual({ id: 'i1', stage: 'review', revision: 2 })
 
     parked[1]?.release()
     await expect(second).rejects.toBeInstanceOf(StaleRevisionError)
     // The winner's row survives intact: the loser never touched it.
-    expect(registry.snapshot('i1')).toEqual({ id: 'i1', stage: 'shipping', revision: 2 })
+    expect(registry.snapshot('i1')).toEqual({ id: 'i1', stage: 'review', revision: 2 })
   })
 
   it('leaves the installed row untouched while the failing write is in flight, and after', async () => {
@@ -82,7 +82,7 @@ describe('draft-then-install', () => {
     })
     const seeded = { id: 'i1', stage: 'review', revision: 1 }
     registry.seed('i1', seeded)
-    const failing = registry.update('i1', (row) => ({ ...row, stage: 'shipping' }))
+    const failing = registry.update('i1', (row) => ({ ...row, stage: 'review' }))
 
     await parked.reached()
     await settle()

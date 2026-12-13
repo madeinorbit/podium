@@ -23,6 +23,12 @@ export const SERVER_TIMER_ALLOWLIST: readonly { file: string; name: string; reas
     reason: 'stays: monitor and restart this process’s sync worker child.',
   },
   {
+    file: 'store/executor/scheduler.ts',
+    name: 'createScheduler.pump:reserveTimer',
+    reason:
+      'stays: wake this process’s write queue when a workspace qualifies for the reserved slot.',
+  },
+  {
     file: 'store/legacy-plaintext-jobs.ts',
     name: 'withProgressHeartbeat:timer',
     reason: 'stays: progress heartbeat of this process’s legacy snapshot conversion.',
@@ -48,11 +54,6 @@ export const SERVER_TIMER_ALLOWLIST: readonly { file: string; name: string; reas
     reason: 'stays: reconnect this process’s local change-notice socket.',
   },
   {
-    file: 'gateway/daemon-socket.ts',
-    name: 'wireDaemonSocket.receiveDaemonMessage:settle',
-    reason: 'stays: inventory settling on the daemon socket held by this process.',
-  },
-  {
     file: 'gateway/feed-serving.ts',
     name: 'FeedServing.owe:retry',
     reason: 'stays: retry this process’s owed feed delivery.',
@@ -63,14 +64,21 @@ export const SERVER_TIMER_ALLOWLIST: readonly { file: string; name: string; reas
     reason: 'stays: clock adapter for flow control on this process’s client socket.',
   },
   {
-    file: 'gateway/topic-routing.ts',
-    name: 'setTimeout:handle',
-    reason: 'stays: coalesce and retry live topic values for this process’s subscribers.',
+    file: 'live/live-census.ts',
+    name: 'liveInterval:timer',
+    reason: 'stays: the one way a file under live/ arms an interval, so the live census counts it.',
   },
   {
-    file: 'gateway/topic-routing.ts',
-    name: 'TopicRouting.publish:state.timer',
-    reason: 'stays: coalesce and retry live topic values for this process’s subscribers.',
+    file: 'gateway/daemon-frame-meter.ts',
+    name: 'DaemonFrameMeter.arm:this.timer',
+    reason:
+      'stays: armed only while one daemon link holds frames over its rate (POD-8459); it ends when the held frames are handled or the link closes.',
+  },
+  {
+    file: 'gateway/rate-gate.ts',
+    name: 'setTimeout:handle',
+    reason:
+      'stays: clock adapter for the rate limit of this process’s outgoing streams (topic keys, the activity feed).',
   },
   {
     file: 'gateway/topic-routing.ts',
@@ -103,23 +111,8 @@ export const SERVER_TIMER_ALLOWLIST: readonly { file: string; name: string; reas
     reason: 'stays: checkpoint versions seen by this process’s client sockets.',
   },
   {
-    file: 'modules/effects/runner.ts',
-    name: 'defaultEvery:timer',
-    reason: 'owned by POD-7294: durable effect recovery replaces the sweep.',
-  },
-  {
-    file: 'modules/messaging/session-attachment.ts',
-    name: 'SessionAttachments.relayNow:timer',
-    reason: 'owned by POD-7829: attachment delivery depends on the session’s machine link.',
-  },
-  {
-    file: 'modules/messaging/service.ts',
-    name: 'MessagingService.acquireTyping:interval',
-    reason: 'stays: typing indicator of one live conversation held by this process.',
-  },
-  {
     file: 'modules/jobs/runner.ts',
-    name: 'JobRunner.start:this.summaryTimer',
+    name: 'JobRunner.startOutside:this.summaryTimer',
     reason: 'stays: job runner polling, summary, live hold renewal and loop probe in this process.',
   },
   {
@@ -148,11 +141,6 @@ export const SERVER_TIMER_ALLOWLIST: readonly { file: string; name: string; reas
     reason: 'stays: expiry of one live view grant on this process’s stream.',
   },
   {
-    file: 'modules/operations/cleanup.ts',
-    name: 'OperationCleanupWorker.tick:this.timer',
-    reason: 'stays, self-hosted only; the operator has not confirmed yet',
-  },
-  {
     file: 'modules/operations/engine.ts',
     name: 'setTimeout:handle',
     reason: 'stays, self-hosted only; the operator has not confirmed yet',
@@ -178,26 +166,9 @@ export const SERVER_TIMER_ALLOWLIST: readonly { file: string; name: string; reas
     reason: 'stays, self-hosted only; the operator has not confirmed yet',
   },
   {
-    file: 'modules/quota-history/backfill.ts',
-    name: 'QuotaBackfill.start:this.timer',
-    reason: 'owned by POD-7830: boot quota backfill becomes a machine report.',
-  },
-  {
-    file: 'modules/quota-history/service.ts',
-    name: 'QuotaSampler.start:this.bootTimer',
-    reason:
-      'owned by POD-7830: quota sampling becomes a machine report; retention belongs to POD-7920.',
-  },
-  {
-    file: 'modules/quota-history/service.ts',
-    name: 'QuotaSampler.start:this.timer',
-    reason:
-      'owned by POD-7830: quota sampling becomes a machine report; retention belongs to POD-7920.',
-  },
-  {
     file: 'modules/quota-history/quota-topic.ts',
     name: 'HeldAccountTopic.start:this.timer',
-    reason: 'stays: live quota value only while this process has a subscriber.',
+    reason: 'owned by POD-7339 and POD-7327: token usage while this process has a subscriber.',
   },
   {
     file: 'modules/issues/git-ref-watch-refresh.ts',
@@ -243,11 +214,6 @@ export const SERVER_TIMER_ALLOWLIST: readonly { file: string; name: string; reas
       'stays: coalesce volatile session publication in this process; no periodic activity flush.',
   },
   {
-    file: 'modules/sessions/session-state/service.ts',
-    name: 'SessionStateService.persistDraftDoc:timer',
-    reason: 'owned by POD-7829: session settling depends on the machine link.',
-  },
-  {
     file: 'modules/sessions/residency.ts',
     name: 'SessionResidency.constructor:this.sweepTimer',
     reason: 'stays: evict only this process’s session registry entries until the registry retires.',
@@ -263,31 +229,25 @@ export const SERVER_TIMER_ALLOWLIST: readonly { file: string; name: string; reas
     reason: 'stays: one deferred shutdown or restart of the source process.',
   },
   {
+    file: 'workspace-host.ts',
+    name: 'setTimeout:handle',
+    reason:
+      'stays: clock adapter for this process’s workspace idle expiry and bounded drain waits.',
+  },
+  {
+    file: 'modules/machine-queries/service.ts',
+    name: 'MachineQueryService.send:timer',
+    reason: 'stays: one bounded query deadline on the machine socket held by this process.',
+  },
+  {
     file: 'modules/machine-nudges/index.ts',
     name: 'MachineNudges.start:this.pollTimer',
     reason: 'stays: safety poll of commands for machine sockets held by this process.',
   },
   {
-    file: 'modules/shipping/service.ts',
-    name: 'ShippingService.armLeaseDeadline:this.leaseDeadline',
-    reason:
-      'stays: one single-shot timer of the process that runs shipping (a lease deadline or a failed pass’s retry).',
-  },
-  {
-    file: 'modules/shipping/service.ts',
-    name: 'ShippingService.acquireResources:lease.timer',
-    reason:
-      'stays: heartbeat of the locks a shipping run in this process holds; dies with the run.',
-  },
-  {
     file: 'modules/credentials/chatgpt-plan/session-renewal.ts',
     name: 'realTimer:timer',
     reason: 'owned by POD-7829: renew the token on the session’s machine.',
-  },
-  {
-    file: 'modules/credentials/sign-in.ts',
-    name: 'HomeSignInService.after:timer',
-    reason: 'owned by POD-7829: expire a sign-in running on a machine.',
   },
   {
     file: 'modules/connect/publisher.ts',
@@ -305,18 +265,18 @@ export const SERVER_TIMER_ALLOWLIST: readonly { file: string; name: string; reas
     reason: 'stays: renew the lock held by this process’s build run.',
   },
   {
-    file: 'server.ts',
-    name: 'startServer:signInCarryOverSweep',
+    file: 'installation.ts',
+    name: 'startInstallation:signInCarryOverSweep',
     reason: 'stays: LEGACY(remove-after: 2027-06) sign-in carry-over expiry.',
   },
   {
-    file: 'server.ts',
-    name: 'startServer:poll',
+    file: 'installation.ts',
+    name: 'startLiveInstallation:poll',
     reason: 'stays, self-hosted only; the operator has not confirmed yet',
   },
   {
-    file: 'server.ts',
-    name: 'startServer.startDeferredSourceMovePoll:poll',
+    file: 'installation.ts',
+    name: 'startLiveInstallation.startDeferredSourceMovePoll:poll',
     reason: 'stays, self-hosted only; the operator has not confirmed yet',
   },
   {

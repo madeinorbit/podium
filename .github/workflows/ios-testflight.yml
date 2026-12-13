@@ -53,11 +53,11 @@ jobs:
           fi
           printf '## Podium iOS %s\n\nRef: `%s` (%s)\n\n' "$RELEASE_MODE" "$GITHUB_REF" "$GITHUB_SHA" >> "$GITHUB_STEP_SUMMARY"
 
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
 
-      - uses: jdx/mise-action@v2
+      - uses: jdx/mise-action@c37c93293d6b742fc901e1406b8f764f6fb19dac # v2
         with:
           install_args: bun
 
@@ -115,7 +115,7 @@ jobs:
 
       - name: Save the IPA and dSYMs
         if: always() && inputs.mode != 'check'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: podium-ios-${{ env.PODIUM_IOS_BUILD_NUMBER }}-${{ github.run_attempt }}
           retention-days: 14

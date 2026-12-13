@@ -134,7 +134,7 @@ The old record is **load-bearing**. What depends on it:
   memory cutoff design, which comes later.
 - The MobX sidebar pilot (POD-4948). It reads the normalized record already, and step
   1 removes its one temporary adapter (POD-4953).
-- Sessions and ship orders. They are planned separately in step 8.
+- Sessions. They are planned separately in step 8.
 
 ## 5. Target design
 
@@ -216,7 +216,7 @@ nothing is removed.
   collection and their tests are deleted.
 - 7f. The web drop switch from step 4 goes.
 
-**Step 8: sessions and ship orders (POD-4974), planned first.** `SessionMeta` carries
+**Step 8: sessions (POD-4974), planned first.** `SessionMeta` carries
 server-computed extras:
 
 - `displayRef`;
@@ -226,8 +226,7 @@ server-computed extras:
 - the `offer` and `snoozedUntil` overlays;
 - per-user `readAt` and `unread`.
 
-`ShipOrderProjection` carries cross-order ranks. This step writes a plan like this one
-for the operator's approval before any code.
+This step writes a plan like this one for the operator's approval before any code.
 
 **Order:**
 

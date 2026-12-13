@@ -51,7 +51,7 @@ import {
   WriterLeaseRefusedError,
 } from '@podium/process/durable'
 import type { AgentPicture, TerminalScreen } from '@podium/process/screen'
-import type { ControlMessage } from '@podium/protocol/daemon'
+import { type ControlMessage, handoffTransitionId } from '@podium/protocol/daemon'
 import { stateDir } from '@podium/runtime/config'
 import { measureTask } from '@podium/runtime/task-attribution'
 import type { SessionBindingTransitionOutcome } from '../binding-store'
@@ -1299,6 +1299,32 @@ async function handleSpawn(ctx: DaemonContext, msg: SpawnControl): Promise<void>
   })
   const label = msg.durableLabel ?? ctx.durableLabelFor(msg.sessionId)
   if (msg.adoptedBinding) {
+    const adopted = msg.adoptedBinding
+    // A TARGET THE SERVER KEPT (POD-8072 `target-kept`): the move's target commit did not answer,
+    // and the server only sends a target launch for a move whose target won. A claim of that move
+    // still open here is made final first, under the commit leg's own transition id, so a commit
+    // that did run answers `unchanged`.
+    if (adopted.role === 'target') {
+      const current = await ctx.sessionBinding.read(msg.sessionId)
+      if (
+        current?.transfer?.transferId === adopted.transferId &&
+        current.transfer.side === 'target' &&
+        current.transfer.phase === 'claimed'
+      ) {
+        await ctx.sessionBinding.transition({
+          event: 'adopt',
+          transitionId: handoffTransitionId(adopted.transferId, 'target', 'commit'),
+          sessionId: msg.sessionId,
+          machineAccess: adopted.machineAccess,
+          transferId: adopted.transferId,
+          role: 'target',
+          phase: 'commit',
+          fromMachineId: asMachineId(adopted.fromMachineId),
+          toMachineId: asMachineId(adopted.toMachineId),
+          at: new Date().toISOString(),
+        })
+      }
+    }
     const outcome = await ctx.sessionBinding.transition({
       event: 'adopt',
       transitionId: msg.adoptedBinding.transitionId,
@@ -2126,7 +2152,7 @@ const reportedHarnessVersions = new Set<string>()
 
 /** One notice per machine, harness and version, across sessions and probe retries. */
 export function reportHarnessVersionDiagnostic(
-  ctx: Pick<DaemonContext, 'machineId' | 'send'>,
+  ctx: Pick<DaemonContext, 'machineId' | 'machineDiagnosticReport'>,
   harness: string,
   diagnostic: HarnessVersionDiagnostic,
 ): void {
@@ -2146,7 +2172,7 @@ export function reportHarnessVersionDiagnostic(
     : 'unparseable'
   const key = JSON.stringify([ctx.machineId, harness, observed])
   if (reportedHarnessVersions.has(key)) return
-  ctx.send({ type: 'machineDiagnostic', ...diagnostic })
+  ctx.machineDiagnosticReport?.set(diagnostic)
   reportedHarnessVersions.add(key)
 }
 
@@ -3016,87 +3042,6 @@ export async function recoverTerminalProcess(
 }
 
 /**
- * Deliberate writer-lease takeover (POD-4434): the explicit operator verb that
- * pairs with the lease refusal above. Refusal says "another writer holds it, I
- * will not read silently"; steal says "take it anyway, on purpose".
- *
- * Locate the master, take the lease over a fresh attachment (the revoked
- * holder hears LEASE_LOST on its own connection), and wire the stolen surface
- * through the same ONE construction site as spawn and reattach. The session
- * never changes owner; only the attachment is replaced. A missing master
- * answers 'session not found'.
- * Success reports a bind (the attach applied nothing, so it carries no
- * geometry); failure answers reattachFailed with the reason named.
- */
-export async function stealTerminalWriter(
-  ctx: DaemonContext,
-  msg: Extract<ControlMessage, { type: 'stealWriter' }>,
-): Promise<void> {
-  const owned = ctx.sessions.ensure(msg.sessionId)
-  const label = msg.durableLabel ?? owned.label ?? ctx.durableLabelFor(msg.sessionId)
-  owned.label = label
-  // Park first: the losing attachment detaches while the master and screen
-  // stay owned. The stolen attachment
-  // replaces the surface below; nothing is reaped. The slot would park it on
-  // replace too — first is about ORDER: the old connection lets go before the
-  // lease is taken over.
-  owned.park()
-  const durable = durableProcessFor(ctx)
-  if (!durable) throw new Error('durable backend unavailable')
-  const env = ctx.homeDir ? { ...process.env, HOME: ctx.homeDir } : process.env
-  const located = await durable.locate(label, env, { waitMs: 1500 })
-  if (!located) throw new Error('session not found')
-  const modelSize = owned.peekScreen()?.modelSize
-  const found = await located.adapter.steal({
-    label,
-    socketPath: located.socketPath,
-    lastKnownGeometry: msg.lastKnownGeometry ?? modelSize ?? { cols: 80, rows: 24 },
-  })
-  log.warn('writer lease stolen on operator action', { sessionId: msg.sessionId, label })
-  // The stolen connection's WELCOME states the size through the size event.
-  const terminal = wireBridge(ctx, msg.sessionId, found.attachment, msg.agentKind, label)
-  // The observers were subscribed to the parked attachment: re-subscribe them
-  // to the stolen one through the same path spawn and reattach use. The
-  // synthetic reattach carries only daemon-held or operator-authored facts —
-  // no binding or resume fencing, which the live row never lost.
-  const observerMsg = {
-    type: 'reattach',
-    sessionId: msg.sessionId,
-    durableLabel: label,
-    agentKind: msg.agentKind,
-    cwd: msg.cwd,
-    lastKnownGeometry: msg.lastKnownGeometry ?? modelSize ?? { cols: 80, rows: 24 },
-  } as const
-  const harnessContext = await sessionHarnessContextFor(ctx, msg.sessionId, msg.agentKind)
-  ctx.observers.initSessionObservers(
-    observerMsg,
-    found.attachment,
-    agentStateProviderFor(msg.agentKind),
-    { seedOnFrame: false, ...(harnessContext ? { harnessContext } : {}) },
-  )
-  const screens = terminal.size() ?? observerMsg.lastKnownGeometry
-  ctx.observers.onResize?.(msg.sessionId, screens.cols, screens.rows)
-  const recoveryProfile = terminalProfileFor(msg.agentKind)
-  if (recoveryProfile) requireTerminalHandle(ctx, observerMsg, recoveryProfile)
-  const driverId = runtimeDriverIdFor(ctx, msg.sessionId)
-  sendBind(ctx, {
-    sessionId: msg.sessionId,
-    cmd: found.cmd,
-    cwd: msg.cwd,
-    agentKind: msg.agentKind,
-    ...(driverId
-      ? {
-          driverId,
-          configureFields: [
-            ...configureFieldsForDriver(driverId, handleFor(ctx, msg.sessionId)?.binding.harness),
-          ],
-          attachKinds: [...attachKindsForDriver(driverId)],
-        }
-      : {}),
-  })
-}
-
-/**
  * The daemon half of the survival table: drop the bridge, stop the observers,
  * reap the durable host, and clean the session's per-session dirs.
  *
@@ -3288,6 +3233,59 @@ async function reapDurableHost(
     return alive === false
   }
 }
+/**
+ * A STANDALONE DELETE ENDS HERE (POD-8066, the `session.remove` command with `retire`): the
+ * server tombstoned the row, and no restore brings it back. The daemon stops holding the
+ * session, ends its process (a terminal-family session through its handle's `kill()`), retires
+ * its binding at `retiredAt`, and reaps what is left the way a retirement does. Every step is
+ * safe to repeat: a gone process, a released row and a retired binding change nothing.
+ *
+ * `ended`: the process's end is confirmed (false also when there was none to measure; the
+ * command reads that with whether one ran). `retired`: the binding transition was accepted.
+ */
+export async function retireDeletedSession(
+  ctx: DaemonContext,
+  msg: { sessionId: SessionId; durableLabel?: string; retiredAt: string },
+): Promise<{ ended: boolean; retired: boolean }> {
+  ctx.heldSessions?.release(msg.sessionId)
+  const handle = handleFor(ctx, msg.sessionId)
+  const killed =
+    handle?.binding.family === 'terminal'
+      ? await handle.kill().then(
+          () => true,
+          (err: unknown) => {
+            log.warn('could not end the process of a deleted session', {
+              err,
+              sessionId: msg.sessionId,
+            })
+            return false
+          },
+        )
+      : undefined
+  let retired = false
+  try {
+    const outcome = await ctx.sessionBinding.transition({
+      event: 'retire',
+      transitionId: `retire:${msg.sessionId}`,
+      sessionId: msg.sessionId,
+      retiredAt: msg.retiredAt,
+    })
+    const failure = bindingFailureMessage(outcome)
+    if (failure) log.warn('could not retire the binding', { sessionId: msg.sessionId, failure })
+    else retired = true
+  } catch (err) {
+    log.warn('could not retire the binding', { err, sessionId: msg.sessionId })
+  }
+  const stopped = await stopSessionProcess(
+    ctx,
+    { sessionId: msg.sessionId, ...(msg.durableLabel ? { durableLabel: msg.durableLabel } : {}) },
+    { retire: true },
+  )
+  forgetSessionPosture(msg.sessionId)
+  announcedDrivers.delete(msg.sessionId)
+  return { ended: killed ?? stopped, retired }
+}
+
 /** A reattach or a recovery threw: reap what it acquired, and report it failed. */
 function reattachThrew(ctx: DaemonContext, msg: ReattachControl, error: unknown): void {
   // A refused writer lease belongs to another/newer owner: nothing was
@@ -3321,9 +3319,7 @@ export const sessionHandlers: Pick<
   ControlHandlers,
   | 'spawn'
   | 'reattach'
-  | 'stealWriter'
   | 'kill'
-  | 'sessionBindingRetire'
   | 'sessionResumeRefConflict'
   | 'input'
   | 'resize'
@@ -3336,15 +3332,6 @@ export const sessionHandlers: Pick<
   // it carries no secret, no instructions and no first prompt. Every other start is a
   // `session.run` command.
   spawn: (ctx, msg) => startSessionProcess(ctx, msg),
-  stealWriter: (ctx, msg) => {
-    void stealTerminalWriter(ctx, msg).catch((error) => {
-      ctx.send({
-        type: 'reattachFailed',
-        sessionId: msg.sessionId,
-        reason: error instanceof Error ? error.message : String(error),
-      })
-    })
-  },
   reattach: (ctx, msg) => {
     ctx.agentState?.onReattach(msg.sessionId, msg.workingMsTotal)
     // The daemon holds the session from here (POD-7684): the server ordered it picked up again.
@@ -3356,31 +3343,6 @@ export const sessionHandlers: Pick<
     // The server stopped the session: the daemon no longer holds it (POD-7684).
     ctx.heldSessions?.release(msg.sessionId)
     stopSessionProcess(ctx, msg)
-  },
-  sessionBindingRetire: (ctx, msg) => {
-    ctx.heldSessions?.release(msg.sessionId)
-    void ctx.sessionBinding
-      .transition({
-        event: 'retire',
-        transitionId: msg.transitionId,
-        sessionId: msg.sessionId,
-        retiredAt: msg.retiredAt,
-      })
-      .then((outcome) => {
-        const failure = bindingFailureMessage(outcome)
-        if (failure) {
-          log.warn('could not retire the binding', { sessionId: msg.sessionId, reason: failure })
-        }
-        stopSessionProcess(ctx, msg, { retire: true })
-        forgetSessionPosture(msg.sessionId)
-        announcedDrivers.delete(msg.sessionId)
-      })
-      .catch((err) => {
-        log.warn('could not retire the binding', { err, sessionId: msg.sessionId })
-        stopSessionProcess(ctx, msg, { retire: true })
-        forgetSessionPosture(msg.sessionId)
-        announcedDrivers.delete(msg.sessionId)
-      })
   },
   sessionResumeRefConflict: (ctx, msg) => {
     void ctx.sessionBinding

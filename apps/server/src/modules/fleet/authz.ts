@@ -44,6 +44,7 @@ import { FLEET_CONTRACTS, type FleetContractName } from '@podium/commands'
 import { asMachineId, isAdminGrade, type MachineId, type UserRole } from '@podium/model'
 import type { MachineVerb } from '@podium/protocol'
 import { TRPCError } from '@trpc/server'
+import type { ApiMachines } from '../../api-services'
 import { type CommandPrincipal, onBehalfOfUser } from '../../command-principal'
 import {
   canManageMachineCustody,
@@ -53,9 +54,10 @@ import {
   machineAccessMessage,
   ownershipSnapshotFromMachines,
 } from '../../machine-access'
-import type { RegistryModules } from '../../relay'
+import type { SessionStore } from '../../store'
 import type { Context } from '../../trpc'
-import { mods } from '../../trpc'
+import { familyState } from '../derived-family'
+import { storedMachineOwnership } from '../sessions/session-gate-rows'
 
 // ---------------------------------------------------------------------------
 // WHICH MACHINE a command is about — declared per command, never guessed
@@ -168,7 +170,7 @@ async function accountRoleOf(
 ): Promise<UserRole | undefined> {
   const user = onBehalfOfUser(principal)
   if (user === null) return undefined
-  return await ctx.registry.sessionStore.users.roleOf(user)
+  return await familyState(ctx).store.users.roleOf(user)
 }
 
 // ---------------------------------------------------------------------------
@@ -395,8 +397,14 @@ export async function machineRefusal(
 export async function fleetAuthzDeps(ctx: Context): Promise<FleetAuthzDeps> {
   // The capability's own workspace must be this registry's, and its human a
   // member here (POD-7558).
-  const principal = await mods(ctx).sessions.principalFor(ctx.capability)
-  return await fleetAuthzDepsFor(mods(ctx).machines, principal, await accountRoleOf(principal, ctx))
+  // From rows (POD-8187, POD-8162): the api services' principals and machines.
+  const state = familyState(ctx)
+  const principal = await state.services.sessionPrincipals.principalFor(ctx.capability)
+  return await fleetAuthzDepsFor(
+    state.services.machines,
+    principal,
+    await accountRoleOf(principal, ctx),
+  )
 }
 
 /**
@@ -404,8 +412,14 @@ export async function fleetAuthzDeps(ctx: Context): Promise<FleetAuthzDeps> {
  * sync write entry point's (POD-6417), which has no request. `role` is the
  * account's role NOW (ADR 3 D16).
  */
+/** What the gate reads of the machines: `ApiServices.machines` (rows and the machine ports). */
+export type FleetAuthzMachines = Pick<
+  ApiMachines,
+  'ownershipRows' | 'grantsForMachines' | 'defaultMachine' | 'effectiveOwner'
+>
+
 export async function fleetAuthzDepsFor(
-  machines: RegistryModules['machines'],
+  machines: FleetAuthzMachines,
   principal: CommandPrincipal,
   role: UserRole | undefined,
 ): Promise<FleetAuthzDeps> {
@@ -418,6 +432,33 @@ export async function fleetAuthzDepsFor(
     machineName: async (machineId) =>
       (await machines.ownershipRows()).find((r) => r.id === machineId)?.name,
     effectiveOwner: async (machineId) => await machines.effectiveOwner(machineId),
+  }
+}
+
+/**
+ * The gate's dependencies from the stored machines and grants alone (POD-8161): what an effect
+ * record's target check decides on in any process. Its command names its machine, so the
+ * default machine (an online choice, the machine process's) is never asked for.
+ */
+export async function fleetAuthzDepsFromRows(
+  store: Pick<SessionStore, 'machines' | 'grants'>,
+  principal: CommandPrincipal,
+  role: UserRole | undefined,
+): Promise<FleetAuthzDeps> {
+  const rows = async () => await store.machines.listMachines()
+  return {
+    principal,
+    ownership: await storedMachineOwnership(store),
+    role,
+    defaultMachine: async () => {
+      throw new TRPCError({ code: 'BAD_REQUEST', message: 'name the machine' })
+    },
+    allMachineIds: async () => (await rows()).map((row) => row.id),
+    machineName: async (machineId) => (await rows()).find((r) => r.id === machineId)?.name,
+    effectiveOwner: async (machineId) =>
+      (await store.machines.getMachine(machineId))
+        ? await store.machines.custodian(machineId)
+        : undefined,
   }
 }
 

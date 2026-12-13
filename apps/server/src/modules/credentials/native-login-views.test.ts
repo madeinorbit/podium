@@ -66,7 +66,7 @@ function fixture(enabled = false) {
     machineStanding: vi.fn(
       async () => new Map(machines.map((m) => [m.id, m.name === 'shared' ? 'use' : 'custody'])),
     ),
-    nativeLogin: { attempt: vi.fn(), isRequired: vi.fn(() => false) },
+    nativeLogin: { attempt: vi.fn(async () => undefined) },
   }
   return { state: state as unknown as NativeLoginState, machines }
 }
@@ -80,7 +80,7 @@ describe('native controls on found-login credentials', () => {
       machineName: 'empty',
       status: 'running' as const,
     }
-    vi.mocked(state.nativeLogin.attempt).mockReturnValue(attempt)
+    vi.mocked(state.nativeLogin.attempt).mockResolvedValue(attempt)
     const [row] = await withNativeLoginViews([view()], state, OWNER)
     // The previous accounts row carried these same facts for this identity.
     const previous = {

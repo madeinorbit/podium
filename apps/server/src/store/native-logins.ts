@@ -7,9 +7,13 @@
  * login to each machine was decided (`native_login_transfers`). Login
  * propagation reads and writes them (`modules/machines/login-propagation.ts`).
  * They lived beside the old managed keys until those were removed (plan Task 21).
+ *
+ * And a member's latest login in a harness's own directory (`native_login_attempts`, POD-8117):
+ * one row per (member, harness), moved on by whichever process has the fact
+ * (`modules/credentials/native-login.ts`).
  */
 
-import type { MachineId, UserId } from '@podium/model'
+import type { MachineId, SessionId, UserId } from '@podium/model'
 import { asc, eq, sql } from 'drizzle-orm'
 import type {
   StoreTables,
@@ -161,6 +165,115 @@ const upsertTransfer = prepared((db, t) =>
 )
 
 /** One member's D11 choices and the copies made under them. */
+/** Where a member's latest login in a harness's own directory stands (POD-8117). */
+export type NativeLoginAttemptState = 'running' | 'refreshing' | 'succeeded' | 'failed'
+
+/** A member's latest login in a harness's own directory, as saved. */
+export interface NativeLoginAttemptRow {
+  readonly userId: UserId
+  readonly harness: string
+  readonly machineId: MachineId
+  readonly sessionId: SessionId
+  readonly state: NativeLoginAttemptState
+  readonly error: string | null
+  readonly updatedAt: number
+}
+
+const la = (t: StoreTables) => t.nativeLoginAttempts
+
+const attemptColumns = (t: StoreTables) => ({
+  userId: la(t).userId,
+  harness: la(t).harness,
+  machineId: la(t).machineId,
+  sessionId: la(t).sessionId,
+  state: la(t).state,
+  error: la(t).error,
+  updatedAt: la(t).updatedAt,
+})
+
+const attemptKeyIs = (t: StoreTables) => [
+  eq(la(t).userId, param(la(t).userId, 'userId')),
+  eq(la(t).harness, param(la(t).harness, 'harness')),
+]
+
+const attemptOf = prepared((db, t) =>
+  db
+    .select(attemptColumns(t))
+    .from(la(t))
+    .where(inWorkspace(la(t), ...attemptKeyIs(t)))
+    .prepare(),
+)
+
+const attemptOfSession = prepared((db, t) =>
+  db
+    .select(attemptColumns(t))
+    .from(la(t))
+    .where(inWorkspace(la(t), eq(la(t).sessionId, param(la(t).sessionId, 'sessionId'))))
+    .prepare(),
+)
+
+const refreshingOnMachine = prepared((db, t) =>
+  db
+    .select(attemptColumns(t))
+    .from(la(t))
+    .where(
+      inWorkspace(
+        la(t),
+        eq(la(t).machineId, param(la(t).machineId, 'machineId')),
+        eq(la(t).state, 'refreshing'),
+      ),
+    )
+    .prepare(),
+)
+
+// The next login of the member in the harness replaces the last.
+const putAttempt = prepared((db, t) =>
+  db
+    .insert(la(t))
+    .values({
+      workspaceId: WORKSPACE,
+      userId: sql.placeholder('userId'),
+      harness: sql.placeholder('harness'),
+      machineId: sql.placeholder('machineId'),
+      sessionId: sql.placeholder('sessionId'),
+      state: 'running',
+      error: null,
+      updatedAt: sql.placeholder('now'),
+    })
+    .onConflictDoUpdate({
+      target: [la(t).workspaceId, la(t).userId, la(t).harness],
+      set: {
+        machineId: sql`excluded.machine_id`,
+        sessionId: sql`excluded.session_id`,
+        state: 'running',
+        error: null,
+        updatedAt: sql`excluded.updated_at`,
+      },
+    })
+    .prepare(),
+)
+
+// One move, only from the state it moves from, only of the terminal it was started with.
+const moveAttempt = prepared((db, t) =>
+  db
+    .update(la(t))
+    .set({
+      state: sql.placeholder('to'),
+      error: sql.placeholder('error'),
+      updatedAt: sql.placeholder('now'),
+    })
+    .where(
+      inWorkspace(
+        la(t),
+        ...attemptKeyIs(t),
+        eq(la(t).sessionId, param(la(t).sessionId, 'sessionId')),
+        eq(la(t).state, param(la(t).state, 'from')),
+      ),
+    )
+    .returning({ userId: la(t).userId })
+    .prepare(),
+)
+
 export class NativeLoginsRepository {
   private readonly scope: WorkspaceDb
   protected readonly createOrJoinTransaction: TransactionRunner
@@ -174,6 +287,45 @@ export class NativeLoginsRepository {
   /** The query builder, resolved on every access [POD-3221 spec rule 34a]. */
   protected get db(): WorkspaceDb {
     return this.scope
+  }
+
+  /** The member's latest login in the harness, if any. One read. */
+  async attemptOf(userId: UserId, harness: string): Promise<NativeLoginAttemptRow | undefined> {
+    return (await attemptOf(this.db).get({ userId, harness })) as NativeLoginAttemptRow | undefined
+  }
+
+  /** The login whose terminal is `sessionId`, if any. One read. */
+  async attemptOfSession(sessionId: SessionId): Promise<NativeLoginAttemptRow | undefined> {
+    return (await attemptOfSession(this.db).get({ sessionId })) as NativeLoginAttemptRow | undefined
+  }
+
+  /** The logins on a machine whose terminal exited 0 and that wait for its inventory. One read. */
+  async refreshingOnMachine(machineId: MachineId): Promise<NativeLoginAttemptRow[]> {
+    return (await refreshingOnMachine(this.db).all({ machineId })) as NativeLoginAttemptRow[]
+  }
+
+  /** A new login of the member in the harness, `running`, replacing the last. One write. */
+  async putAttempt(i: {
+    readonly userId: UserId
+    readonly harness: string
+    readonly machineId: MachineId
+    readonly sessionId: SessionId
+    readonly now: number
+  }): Promise<void> {
+    await putAttempt(this.db).run(i)
+  }
+
+  /** Move the login of `sessionId` from `from` to `to`. `false` when it was not there. */
+  async moveAttempt(i: {
+    readonly userId: UserId
+    readonly harness: string
+    readonly sessionId: SessionId
+    readonly from: NativeLoginAttemptState
+    readonly to: NativeLoginAttemptState
+    readonly error: string | null
+    readonly now: number
+  }): Promise<boolean> {
+    return (await moveAttempt(this.db).all(i)).length > 0
   }
 
   /** Every D11 choice the owner made, ticked or not. Nobody else's. */

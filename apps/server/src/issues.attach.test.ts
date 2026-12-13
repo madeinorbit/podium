@@ -19,6 +19,7 @@ import { issueTestPlumbing } from './modules/issues/service/test-plumbing'
 import { openTestStore } from './test-support/open-test-store'
 import { seedRows } from './test-support/seed-rows'
 import { sessionReadPorts } from './test-support/session-facts'
+import { seedSessionRow } from './test-support/session-row-seed'
 
 // issue-as-workspace: attachSession / drafts / origin persistence (spec
 // docs/internal/superpowers/specs/2026-07-06-issue-as-workspace-design.md).
@@ -55,7 +56,7 @@ async function harness(
       sessionId: asSessionId('s1'),
       machine: 'machine-under-test',
     })),
-    repoOp: vi.fn(async () => ({ ok: true, output: '' })),
+    readRepo: vi.fn(async () => ({ ok: true, output: '' })),
     resolveMachine: vi.fn(async () => store.hostMachine!.id),
     broadcast,
     ...issueTestPlumbing((msg) => broadcast(msg), { store }),
@@ -560,7 +561,7 @@ describe('attachSession', () => {
     const { svc, issueBySession, deps } = await harness([
       sess(asSessionId('s1'), '/r/.worktrees/o'),
     ])
-    deps.repoOp = repoOp
+    deps.readRepo = repoOp
     const origin = await svc.crud.create(svc.reports.store.serverWriter, {
       repoPath: '/r',
       title: 'Origin work',
@@ -595,7 +596,7 @@ describe('attachSession', () => {
     const { svc, issueBySession, deps } = await harness([
       sess(asSessionId('s1'), '/r/.worktrees/o'),
     ])
-    deps.repoOp = repoOp
+    deps.readRepo = repoOp
     const origin = await svc.crud.create(svc.reports.store.serverWriter, {
       repoPath: '/r',
       title: 'Origin work',
@@ -626,7 +627,7 @@ describe('attachSession', () => {
       sess(asSessionId('s1'), '/r/.worktrees/o'),
       sess(asSessionId('s2'), '/r/.worktrees/o'),
     ])
-    deps.repoOp = repoOp
+    deps.readRepo = repoOp
     const origin = await svc.crud.create(svc.reports.store.serverWriter, {
       repoPath: '/r',
       title: 'Origin work',
@@ -883,7 +884,7 @@ describe('store: sessions.issue_id round-trip', () => {
   it('persists and reloads issueId on session rows', async () => {
     const store = await openTestStore(':memory:')
     await seedRows(store, () =>
-      store.sessions.upsertSession(fixtureWriteScope(), {
+      seedSessionRow(store, fixtureWriteScope(), {
         id: asSessionId('sx'),
         ownerUserId: firstAdminMemberId(),
         agentKind: 'claude-code',
@@ -900,8 +901,6 @@ describe('store: sessions.issue_id round-trip', () => {
         durableLabel: 'podium-sx',
         createdAt: '2026-06-30T00:00:00.000Z',
         lastActiveAt: '2026-06-30T00:00:00.000Z',
-        lastOutputAt: null,
-        lastInputAt: null,
         lastResumedAt: null,
         archived: false,
         workState: null,
@@ -912,7 +911,7 @@ describe('store: sessions.issue_id round-trip', () => {
     expect(rows.find((r) => r.id === 'sx')?.issueId).toBe('iss_1')
     // clearing round-trips too
     await seedRows(store, () =>
-      store.sessions.upsertSession(fixtureWriteScope(), {
+      seedSessionRow(store, fixtureWriteScope(), {
         ...rows.find((r) => r.id === 'sx')!,
         issueId: null,
       }),

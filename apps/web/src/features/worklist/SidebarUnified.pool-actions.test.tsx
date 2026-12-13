@@ -500,7 +500,6 @@ describe('pool navigation uses the existing gesture semantics', () => {
   it.each([
     'grandchild',
     'filed-chain',
-    'headless-starter',
     'archived-starter',
     'unstarted-spin',
     'departed-spin',
@@ -525,16 +524,11 @@ describe('pool navigation uses the existing gesture semantics', () => {
         })
         if (scenario.includes('spin')) discoveredFrom(fixture, 'synthetic-7', 'synthetic-3')
       }
-      if (['filed-chain', 'headless-starter', 'archived-starter'].includes(scenario)) {
+      if (['filed-chain', 'archived-starter'].includes(scenario)) {
         patchIssue(fixture, 'synthetic-8', { startedBySession: 'synthetic-session-7' })
         fixture.patch('session', 'synthetic-session-8', {
           lastActiveAt: new Date(NOW - 10).toISOString(),
         })
-        if (scenario === 'headless-starter') {
-          fixture.patch('session', 'synthetic-session-7', { headless: true })
-          patchIssue(fixture, 'synthetic-8', { stage: 'backlog' })
-          discoveredFrom(fixture, 'synthetic-8', 'synthetic-7')
-        }
         if (scenario === 'archived-starter')
           fixture.patch('session', 'synthetic-session-7', { archived: true })
       }

@@ -16,9 +16,9 @@ export const TAB_PATHS = {
   memory: ['memory'],
   notifications: [
     'notifications.web',
+    'notifications.email',
+    'notifications.emailMuted',
     'notifications.ntfyTopic',
-    'notifications.telegramChatId',
-    'notifications.telegramBotToken',
     // Which notice kinds are pushed (POD-6881).
     'notifications.notices',
   ],
@@ -83,12 +83,6 @@ export const PAGE_SETTINGS_TIER = {
 } as const
 
 export const NOT_ON_THIS_SCREEN: Readonly<Record<string, string>> = {
-  ...Object.fromEntries(
-    ['accountId', 'credentialId', 'model', 'effort', 'harness'].map((leaf) => [
-      `roles.shipwright.${leaf}`,
-      'Retained for the dormant Shipwright engine; no shipping engine is offered on Agents.',
-    ]),
-  ),
   'sidebar.repoOrder': 'Set by dragging project headers in the sidebar.',
   'autoContinue.promptDismissed':
     'Written by dismissing the auto-continue prompt. A readAt/snooze-shaped fact (POD-351, POD-731): it records that THIS user dismissed something, and a settings row for it would invite an admin to un-dismiss it for everyone.',

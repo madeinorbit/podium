@@ -104,7 +104,7 @@ export function defineMachine<const S extends string>(
 }
 
 /** True when no sequence of moves returns to a state it left: status only
- *  moves forward. Not every machine is one (ship orders loop through `held`);
+ *  moves forward. State machines with retry loops do not satisfy this;
  *  a forward-only lifecycle asserts it in its own tests. */
 export function isForwardOnly<S extends string>(machine: StateMachine<S>): boolean {
   const done = new Set<S>()

@@ -19,6 +19,7 @@ import { deriveRepoId } from './repo-id'
 import type { SessionRow } from './store'
 import { openTestStore } from './test-support/open-test-store'
 import { testStoreEngine } from './test-support/pg-test-database'
+import { seedSessionRow, seedSessionRows } from './test-support/session-row-seed'
 import { storeSql } from './test-support/store-sql'
 
 /** One person's pins by kind, read the way the boot reconcile reads them. */
@@ -199,8 +200,6 @@ function row(overrides: Partial<SessionRow> = {}): SessionRow {
     createdAt: '2026-06-09T00:00:00.000Z',
     lastActiveAt: '2026-06-09T00:00:00.000Z',
     geometry: { cols: 80, rows: 24 },
-    lastOutputAt: null,
-    lastInputAt: null,
     lastResumedAt: null,
     // The machine column is NOT NULL with no default (POD-318), so every row —
     // including this fixture — names the machine it belongs to.
@@ -208,7 +207,6 @@ function row(overrides: Partial<SessionRow> = {}): SessionRow {
     // Same for provenance (issue #60): loadSessions always returns it (null = legacy).
     spawnedBy: null,
     // And the headless flag: always present, default false.
-    headless: false,
     // And the explicit issue attachment (issue-as-workspace): always present, null = unattached.
     issueId: null,
     // Human-facing nice-name fields (#474): always projected, null = not yet named.
@@ -251,7 +249,7 @@ describe('SessionStore sessions', () => {
     const s = await openTestStore(':memory:')
     const credentialId = asCredentialId('cred_00000000-0000-4000-8000-000000006900')
     const other = asCredentialId('cred_00000000-0000-4000-8000-000000006901')
-    await s.sessions.upsertSessions(fixtureWriteScope(), [
+    await seedSessionRows(s, fixtureWriteScope(), [
       row({ id: asSessionId('on-b'), durableLabel: 'podium-on-b', credentialId }),
       row({ id: asSessionId('on-a'), durableLabel: 'podium-on-a', credentialId }),
       row({ id: asSessionId('elsewhere'), durableLabel: 'podium-x', credentialId: other }),
@@ -273,7 +271,7 @@ describe('SessionStore sessions', () => {
     // blanks every client. Fail loudly at the source instead.
     const s = await openTestStore(':memory:')
     await expect(
-      s.sessions.upsertSession(fixtureWriteScope(), row({ agentKind: 'auto' })),
+      seedSessionRow(s, fixtureWriteScope(), row({ agentKind: 'auto' })),
     ).rejects.toThrow(/agentKind/i)
     await s.close()
   })
@@ -288,23 +286,22 @@ describe('SessionStore sessions', () => {
       loginHarness: 'claude-code',
     })
     const batch = [
-      row({ id: asSessionId('a'), title: 'first', busy: true }),
+      row({ id: asSessionId('a'), title: 'first' }),
       row({
         id: asSessionId('b'),
         createdAt: '2026-06-10T00:00:00.000Z',
         conversationBinding: 'never',
         loginHarness: null,
         status: 'live',
-        lastHumanInputAt: '2026-06-10T00:00:07.000Z',
       }),
       row({ id: asSessionId('c'), geometry: { cols: 120, rows: 40 } }),
     ]
     const control = await openTestStore(':memory:')
     const candidate = await openTestStore(':memory:')
     for (const store of [control, candidate])
-      await store.sessions.upsertSession(fixtureWriteScope(), existing)
-    for (const r of batch) await control.sessions.upsertSession(fixtureWriteScope(), r)
-    await candidate.sessions.upsertSessions(fixtureWriteScope(), batch)
+      await seedSessionRow(store, fixtureWriteScope(), existing)
+    for (const r of batch) await seedSessionRow(control, fixtureWriteScope(), r)
+    await seedSessionRows(candidate, fixtureWriteScope(), batch)
     const byId = (rows: SessionRow[]) => [...rows].sort((x, y) => x.id.localeCompare(y.id))
     const written = byId(await candidate.sessions.loadSessions())
     expect(written).toEqual(byId(await control.sessions.loadSessions()))
@@ -313,12 +310,11 @@ describe('SessionStore sessions', () => {
       conversationBinding: 'bound',
       loginHarness: 'claude-code',
       status: 'live',
-      lastHumanInputAt: '2026-06-10T00:00:07.000Z',
     })
 
     // Every row is checked before the first is written.
     await expect(
-      candidate.sessions.upsertSessions(fixtureWriteScope(), [
+      seedSessionRows(candidate, fixtureWriteScope(), [
         row({ id: asSessionId('d') }),
         row({ id: asSessionId('e'), agentKind: 'auto' }),
       ]),
@@ -330,10 +326,10 @@ describe('SessionStore sessions', () => {
 
   it('round-trips optional cumulative compute time and preserves legacy absence', async () => {
     const store = await openTestStore(':memory:')
-    await store.sessions.upsertSession(fixtureWriteScope(), row({ workingMsTotal: 123_456 }))
+    await seedSessionRow(store, fixtureWriteScope(), row({ workingMsTotal: 123_456 }))
     expect((await store.sessions.loadSessions())[0]?.workingMsTotal).toBe(123_456)
 
-    await store.sessions.upsertSession(fixtureWriteScope(), row())
+    await seedSessionRow(store, fixtureWriteScope(), row())
     expect((await store.sessions.loadSessions())[0]).not.toHaveProperty('workingMsTotal')
     await store.close()
   })
@@ -341,8 +337,9 @@ describe('SessionStore sessions', () => {
   it('upserts, loads, updates in place (preserving created_at), and deletes', async () => {
     const file = await tmpDbPath()
     const a = await openTestStore(file)
-    await a.sessions.upsertSession(fixtureWriteScope(), row())
-    await a.sessions.upsertSession(
+    await seedSessionRow(a, fixtureWriteScope(), row())
+    await seedSessionRow(
+      a,
       fixtureWriteScope(),
       row({ status: 'live', title: 'renamed', lastActiveAt: '2026-06-09T00:05:00.000Z' }),
     )
@@ -360,11 +357,13 @@ describe('SessionStore sessions', () => {
   it('persists a cwd change when an existing session moves machines', async () => {
     const file = await tmpDbPath()
     const source = await openTestStore(file)
-    await source.sessions.upsertSession(
+    await seedSessionRow(
+      source,
       fixtureWriteScope(),
       row({ cwd: '/source/repo/.worktrees/x', machineId: asMachineId('m1') }),
     )
-    await source.sessions.upsertSession(
+    await seedSessionRow(
+      source,
       fixtureWriteScope(),
       row({ cwd: '/target/repo/.worktrees/x', machineId: asMachineId('m2') }),
     )
@@ -380,7 +379,7 @@ describe('SessionStore sessions', () => {
   it('round-trips the last authoritative terminal geometry', async () => {
     const s = await openTestStore(':memory:')
     const resized = row({ geometry: { cols: 173, rows: 47 } })
-    await s.sessions.upsertSession(fixtureWriteScope(), resized)
+    await seedSessionRow(s, fixtureWriteScope(), resized)
     expect(await s.sessions.loadSessions()).toEqual([resized])
     await s.close()
   })
@@ -391,15 +390,15 @@ describe('SessionStore sessions', () => {
     // SOURCE has to survive the write → restart → read cycle.
     const user = row({ id: asSessionId('u'), name: 'Merge lock lease expiry', nameSource: 'user' })
     const agent = row({ id: asSessionId('a'), name: 'Session title slot', nameSource: 'agent' })
-    await s.sessions.upsertSession(fixtureWriteScope(), user)
-    await s.sessions.upsertSession(fixtureWriteScope(), agent)
+    await seedSessionRow(s, fixtureWriteScope(), user)
+    await seedSessionRow(s, fixtureWriteScope(), agent)
     // `loadSessions` orders by `created_at ASC, id ASC` (one order on both engines):
     // the two share a created_at, so 'a' comes first.
     expect(await s.sessions.loadSessions()).toEqual([agent, user])
 
     // A value that is neither must never read back as one that could out-rank the
     // user — an unknown source degrades to "nobody named it".
-    await s.sessions.upsertSession(fixtureWriteScope(), {
+    await seedSessionRow(s, fixtureWriteScope(), {
       ...user,
       nameSource: 'root',
     } as unknown as SessionRow)
@@ -413,7 +412,7 @@ describe('SessionStore sessions', () => {
       workflowRunId: 'run_9',
       workflowStepId: 'step_3',
     })
-    await s.sessions.upsertSession(fixtureWriteScope(), r)
+    await seedSessionRow(s, fixtureWriteScope(), r)
     expect(await s.sessions.loadSessions()).toEqual([r])
     await s.close()
   })
@@ -421,7 +420,7 @@ describe('SessionStore sessions', () => {
   it('round-trips the agent profile a session started from (POD-6107)', async () => {
     const s = await openTestStore(':memory:')
     const r = row({ agentProfileId: 'agp_seed_review' })
-    await s.sessions.upsertSession(fixtureWriteScope(), r)
+    await seedSessionRow(s, fixtureWriteScope(), r)
     expect(await s.sessions.loadSessions()).toEqual([r])
     await s.close()
   })
@@ -429,7 +428,8 @@ describe('SessionStore sessions', () => {
   it('hides issue-deleted session tombstones and restores them as exited records', async () => {
     const store = await openTestStore(':memory:')
     const deletedAt = '2026-07-13T10:00:00.000Z'
-    await store.sessions.upsertSession(
+    await seedSessionRow(
+      store,
       fixtureWriteScope(),
       row({ issueId: asIssueId('iss_1'), status: 'live' }),
     )
@@ -474,11 +474,13 @@ describe('SessionStore sessions', () => {
     const parkedAt = '2026-07-13T09:00:00.000Z'
     const running = ['starting', 'live'] as const
     for (const [i, status] of running.entries())
-      await store.sessions.upsertSession(
+      await seedSessionRow(
+        store,
         fixtureWriteScope(),
         row({ id: asSessionId(`run-${i}`), durableLabel: `podium-run-${i}`, status }),
       )
-    await store.sessions.upsertSession(
+    await seedSessionRow(
+      store,
       fixtureWriteScope(),
       row({
         id: asSessionId('parked'),
@@ -488,7 +490,8 @@ describe('SessionStore sessions', () => {
         stopReason: 'self',
       }),
     )
-    await store.sessions.upsertSession(
+    await seedSessionRow(
+      store,
       fixtureWriteScope(),
       row({
         id: asSessionId('dead'),
@@ -536,12 +539,13 @@ describe('SessionStore sessions', () => {
   it('keeps standalone session tombstones out of active loads and issue restoration', async () => {
     const store = await openTestStore(':memory:')
     const deletedAt = '2026-07-13T11:00:00.000Z'
-    await store.sessions.upsertSession(
+    await seedSessionRow(
+      store,
       fixtureWriteScope(),
       row({ issueId: asIssueId('iss_1'), status: 'live' }),
     )
     await store.sessions.addPin(firstAdminMemberId(), 'panel', 'id-1', '2026-11-08T00:00:00.000Z')
-    await store.sessions.setDraft(asSessionId('id-1'), 'recoverable input')
+    await store.sessions.setDraftDoc(asSessionId('id-1'), draftDoc('recoverable input'))
     await store.sessions.setSnooze(
       fixtureWriteScope(),
       firstAdminMemberId(),
@@ -587,46 +591,43 @@ describe('SessionStore sessions', () => {
       resumeValue: 't9',
       durableLabel: 'podium-id-2',
     })
-    await store.sessions.upsertSession(fixtureWriteScope(), r)
+    await seedSessionRow(store, fixtureWriteScope(), r)
     expect(await store.sessions.loadSessions()).toEqual([r])
     await store.close()
   })
 
-  it('round-trips the activity timestamps (output/input/resumed)', async () => {
+  it('round-trips the resumed timestamp (activity is a saved reading, POD-8050)', async () => {
     const store = await openTestStore(':memory:')
-    await store.sessions.upsertSession(
+    await seedSessionRow(
+      store,
       fixtureWriteScope(),
       row({
         id: asSessionId('s1'),
         durableLabel: 'podium-s1',
-        lastOutputAt: '2026-06-29T01:00:00.000Z',
-        lastInputAt: '2026-06-29T02:00:00.000Z',
         lastResumedAt: '2026-06-29T03:00:00.000Z',
       }),
     )
     const [r] = await store.sessions.loadSessions()
-    expect(r?.lastOutputAt).toBe('2026-06-29T01:00:00.000Z')
-    expect(r?.lastInputAt).toBe('2026-06-29T02:00:00.000Z')
     expect(r?.lastResumedAt).toBe('2026-06-29T03:00:00.000Z')
     await store.close()
   })
 
-  it('reads null activity timestamps for a row that never had them', async () => {
+  it('reads a null resumed timestamp for a row that never had one', async () => {
     const store = await openTestStore(':memory:')
-    await store.sessions.upsertSession(
+    await seedSessionRow(
+      store,
       fixtureWriteScope(),
       row({ id: asSessionId('s2'), durableLabel: 'podium-s2' }),
     )
     const [r] = await store.sessions.loadSessions()
-    expect(r?.lastOutputAt).toBeNull()
-    expect(r?.lastInputAt).toBeNull()
     expect(r?.lastResumedAt).toBeNull()
     await store.close()
   })
 
   it('round-trips spawnedBy provenance (issue #60)', async () => {
     const store = await openTestStore(':memory:')
-    await store.sessions.upsertSession(
+    await seedSessionRow(
+      store,
       fixtureWriteScope(),
       row({ id: asSessionId('s1'), durableLabel: 'podium-s1', spawnedBy: 'issue:iss_9' }),
     )
@@ -636,7 +637,8 @@ describe('SessionStore sessions', () => {
 
   it('round-trips the native login-shell purpose', async () => {
     const store = await openTestStore(':memory:')
-    await store.sessions.upsertSession(
+    await seedSessionRow(
+      store,
       fixtureWriteScope(),
       row({
         id: asSessionId('login-shell'),
@@ -655,7 +657,8 @@ describe('SessionStore sessions', () => {
   // row from before the column must not read as proof of anything.
   it('round-trips the conversation-binding claim', async () => {
     const store = await openTestStore(':memory:')
-    await store.sessions.upsertSession(
+    await seedSessionRow(
+      store,
       fixtureWriteScope(),
       row({ id: asSessionId('s1'), durableLabel: 'podium-s1', conversationBinding: 'never' }),
     )
@@ -666,24 +669,25 @@ describe('SessionStore sessions', () => {
   it('refuses to walk a bound conversation back to never', async () => {
     const store = await openTestStore(':memory:')
     const base = row({ id: asSessionId('s1'), durableLabel: 'podium-s1' })
-    await store.sessions.upsertSession(fixtureWriteScope(), {
+    await seedSessionRow(store, fixtureWriteScope(), {
       ...base,
       conversationBinding: 'bound',
     })
     // A later writer holding a stale copy of the session — a status flush, a
     // rename, a reattach — persists the whole row, `never` and all.
-    await store.sessions.upsertSession(fixtureWriteScope(), {
+    await seedSessionRow(store, fixtureWriteScope(), {
       ...base,
       conversationBinding: 'never',
     })
-    await store.sessions.upsertSession(fixtureWriteScope(), { ...base, conversationBinding: null })
+    await seedSessionRow(store, fixtureWriteScope(), { ...base, conversationBinding: null })
     expect((await store.sessions.loadSessions())[0]?.conversationBinding).toBe('bound')
     await store.close()
   })
 
   it('reads a rogue conversation-binding value as no claim, not as proof', async () => {
     const store = await openTestStore(':memory:')
-    await store.sessions.upsertSession(
+    await seedSessionRow(
+      store,
       fixtureWriteScope(),
       row({
         id: asSessionId('s1'),
@@ -703,7 +707,7 @@ describe('SessionStore sessions', () => {
       id: asSessionId('s2'),
       durableLabel: 'podium-s2',
     })
-    await store.sessions.upsertSession(fixtureWriteScope(), legacy)
+    await seedSessionRow(store, fixtureWriteScope(), legacy)
     expect((await store.sessions.loadSessions())[0]?.spawnedBy).toBeNull()
     await store.close()
   })
@@ -717,7 +721,7 @@ describe('SessionStore sessions', () => {
       stoppedAt: '2026-07-18T12:00:00.000Z',
       stopReason: 'forced',
     })
-    await store.sessions.upsertSession(fixtureWriteScope(), stopped)
+    await seedSessionRow(store, fixtureWriteScope(), stopped)
     expect(await store.sessions.loadSessions()).toEqual([stopped])
     await store.close()
   })
@@ -735,7 +739,7 @@ describe('SessionStore sessions', () => {
         ],
       },
     })
-    await store.sessions.upsertSession(fixtureWriteScope(), launched)
+    await seedSessionRow(store, fixtureWriteScope(), launched)
     expect(await store.sessions.loadSessions()).toEqual([launched])
     await store.close()
   })
@@ -746,11 +750,13 @@ describe('SessionStore sessions', () => {
   // the single-spelling rule the repository enforces.
   it('round-trips per-user readAt; a session this user never opened has NO row', async () => {
     const store = await openTestStore(':memory:')
-    await store.sessions.upsertSession(
+    await seedSessionRow(
+      store,
       fixtureWriteScope(),
       row({ id: asSessionId('s_read'), durableLabel: 'podium-s_read' }),
     )
-    await store.sessions.upsertSession(
+    await seedSessionRow(
+      store,
       fixtureWriteScope(),
       row({ id: asSessionId('s_unread'), durableLabel: 'podium-s_unread' }),
     )
@@ -796,35 +802,30 @@ describe('SessionStore sessions', () => {
   })
 })
 
+/** A versioned draft document with `text`, edited at `updatedAt`. */
+function draftDoc(text: string, updatedAt = '2026-07-13T10:00:00.000Z') {
+  return { text, updatedAt, rev: 1, origin: null, history: [] }
+}
+
 describe('SessionStore drafts', () => {
   it('round-trips, overwrites, and clears a draft on empty text', async () => {
     const file = await tmpDbPath()
     const a = await openTestStore(file)
-    await a.sessions.setDraft(asSessionId('sess'), 'half typed')
-    await a.sessions.setDraft(asSessionId('sess'), 'half typed and more') // overwrite, not append
+    await a.sessions.setDraftDoc(asSessionId('sess'), draftDoc('half typed'))
+    await a.sessions.setDraftDoc(asSessionId('sess'), draftDoc('half typed and more')) // overwrite, not append
     await a.close()
 
     const b = await openTestStore(file) // survives a "restart"
     expect(await b.sessions.loadDrafts()).toEqual({ sess: 'half typed and more' })
-    await b.sessions.setDraft(asSessionId('sess'), '') // composer cleared on send
+    await b.sessions.setDraftDoc(asSessionId('sess'), draftDoc('')) // composer cleared on send
     expect(await b.sessions.loadDrafts()).toEqual({})
     await b.close()
   })
 
-  it('exposes draft edit times: setDraft returns the timestamp (undefined on clear) and loadDraftTimes round-trips it', async () => {
-    const store = await openTestStore(':memory:')
-    const at = await store.sessions.setDraft(asSessionId('sess'), 'typing')
-    expect(typeof at).toBe('string')
-    expect(await store.sessions.loadDraftTimes()).toEqual({ sess: at })
-    expect(await store.sessions.setDraft(asSessionId('sess'), '')).toBeUndefined()
-    expect(await store.sessions.loadDraftTimes()).toEqual({})
-    await store.close()
-  })
-
   it('drops a session draft when the session is deleted', async () => {
     const store = await openTestStore(':memory:')
-    await store.sessions.upsertSession(fixtureWriteScope(), row())
-    await store.sessions.setDraft(asSessionId('id-1'), 'work in progress')
+    await seedSessionRow(store, fixtureWriteScope(), row())
+    await store.sessions.setDraftDoc(asSessionId('id-1'), draftDoc('work in progress'))
     await store.sessions.purgeSession(fixtureWriteScope(), asSessionId('id-1'))
     expect(await store.sessions.loadDrafts()).toEqual({})
     await store.close()
@@ -832,7 +833,7 @@ describe('SessionStore drafts', () => {
 
   it('ignores a blank session id', async () => {
     const store = await openTestStore(':memory:')
-    await store.sessions.setDraft(asSessionId('  '), 'orphan')
+    await store.sessions.setDraftDoc(asSessionId('  '), draftDoc('orphan'))
     expect(await store.sessions.loadDrafts()).toEqual({})
     await store.close()
   })
@@ -886,7 +887,7 @@ describe('SessionStore pins', () => {
 
   it('removes a panel pin when the session is deleted', async () => {
     const store = await openTestStore(':memory:')
-    await store.sessions.upsertSession(fixtureWriteScope(), row({ id: asSessionId('session-1') }))
+    await seedSessionRow(store, fixtureWriteScope(), row({ id: asSessionId('session-1') }))
     await store.sessions.addPin(
       firstAdminMemberId(),
       'panel',
@@ -968,7 +969,7 @@ describe('SessionStore snoozes', () => {
 
   it('removes a snooze when the session is deleted', async () => {
     const store = await openTestStore(':memory:')
-    await store.sessions.upsertSession(fixtureWriteScope(), row({ id: asSessionId('s1') }))
+    await seedSessionRow(store, fixtureWriteScope(), row({ id: asSessionId('s1') }))
     await store.sessions.setSnooze(
       fixtureWriteScope(),
       firstAdminMemberId(),
@@ -1023,7 +1024,7 @@ describe('SessionStore offers', () => {
 
   it('removes an offer when the session is purged', async () => {
     const store = await openTestStore(':memory:')
-    await store.sessions.upsertSession(fixtureWriteScope(), row({ id: asSessionId('s1') }))
+    await seedSessionRow(store, fixtureWriteScope(), row({ id: asSessionId('s1') }))
     await store.sessions.setOffer(fixtureWriteScope(), asSessionId('s1'), OFFER)
     await store.sessions.purgeSession(fixtureWriteScope(), asSessionId('s1'))
     expect(await store.sessions.listOffers()).toEqual({})
@@ -1073,7 +1074,7 @@ describe('SessionStore tab order', () => {
 
   it('scrubs a session from every order when it is deleted', async () => {
     const store = await openTestStore(':memory:')
-    await store.sessions.upsertSession(fixtureWriteScope(), row({ id: asSessionId('s1') }))
+    await seedSessionRow(store, fixtureWriteScope(), row({ id: asSessionId('s1') }))
     await store.sessions.setTabOrder(firstAdminMemberId(), '/repo/a', ['s2', 's1'])
     await store.sessions.setTabOrder(firstAdminMemberId(), '/repo/b', ['s1'])
 

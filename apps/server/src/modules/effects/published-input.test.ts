@@ -1,10 +1,17 @@
 import { describe, expect, it } from 'vitest'
+import { EFFECT_KINDS } from './kind-table'
 import {
   EFFECT_PUBLISHED_INPUT,
   effectPublication,
   type PublishingEffectKind,
-  publishedInputOf,
+  SERVED_EFFECT_KINDS,
 } from './published-input'
+
+/** A kind's rule, as every process applies it to a stored input. */
+const publishedBy =
+  (kind: PublishingEffectKind) =>
+  (input: Record<string, unknown>): unknown =>
+    effectPublication([kind]).get(kind)?.publish?.(input)
 
 const cases: { kind: PublishingEffectKind; input: Record<string, unknown>; expected: unknown }[] = [
   {
@@ -23,14 +30,32 @@ const cases: { kind: PublishingEffectKind; input: Record<string, unknown>; expec
     expected: { machineId: 'machine', cwd: '/repo' },
   },
   {
+    // The record's input is the command body (POD-8060): no text, and no folders.
     kind: 'file.write',
-    input: { path: 'note.txt', content: 'private bytes', root: '/repo', baseHash: 'before' },
-    expected: { path: 'note.txt', size: 13, root: '/repo', baseHash: 'before' },
+    input: {
+      cwd: '/repo',
+      repoRoot: '/repo',
+      path: '/repo/note.txt',
+      size: 13,
+      baseHash: 'before',
+    },
+    expected: { path: '/repo/note.txt', size: 13, baseHash: 'before' },
   },
   {
     kind: 'session.handoff',
     input: { machineId: 'machine', cwd: '/private', sessionId: 'session' },
     expected: { machineId: 'machine' },
+  },
+  {
+    kind: 'upload.place',
+    input: {
+      sessionId: 'shell',
+      fileId: 'server-id',
+      filename: 'shot.png',
+      mimeType: 'image/png',
+      size: 12,
+    },
+    expected: { filename: 'shot.png', mimeType: 'image/png', size: 12 },
   },
   {
     kind: 'session.launch',
@@ -68,30 +93,35 @@ describe('effect input publication policy', () => {
     input,
     expected,
   }) => {
-    expect(publishedInputOf(kind)(input)).toEqual(expected)
-    const worker = effectPublication([kind]).get(kind)
-    expect(worker?.publish?.(input)).toEqual(expected)
+    expect(publishedBy(kind)(input)).toEqual(expected)
   })
 
   it('keeps omitted optional fields absent and false/present fields intact', () => {
-    expect(publishedInputOf('session.answer')({ via: 'cli' })).toEqual({ via: 'cli' })
+    expect(publishedBy('session.answer')({ via: 'cli' })).toEqual({ via: 'cli' })
     expect(
-      publishedInputOf('file.write')({ path: 'empty', content: '', root: false, baseHash: '' }),
+      publishedBy('file.write')({ cwd: '/r', path: '/r/empty', size: 0, baseHash: '' }),
     ).toEqual({
-      path: 'empty',
+      path: '/r/empty',
       size: 0,
-      root: false,
     })
   })
 
   it('publishes only served kinds, with whole inputs for kinds without a reduction rule', () => {
-    const worker = effectPublication(['session.answer', 'issue.merge'])
+    const worker = effectPublication(['session.answer', 'issue.stop'])
     expect(worker.get('file.write')).toBeUndefined()
-    expect(worker.get('issue.merge')?.publish).toBeUndefined()
-    expect(worker.get('issue.merge')?.kind).toBe('issue.merge')
+    expect(worker.get('issue.stop')?.publish).toBeUndefined()
+    expect(worker.get('issue.stop')?.kind).toBe('issue.stop')
   })
 
   it('keeps the fingerprinted policy serializable across compiled processes', () => {
     expect(JSON.parse(JSON.stringify(EFFECT_PUBLISHED_INPUT))).toEqual(EFFECT_PUBLISHED_INPUT)
+  })
+})
+
+describe('the effect kinds as data (POD-8161)', () => {
+  it('serves exactly the kinds of the static table, each once', () => {
+    const names = EFFECT_KINDS.map((kind) => kind.kind)
+    expect(new Set(names).size).toBe(names.length)
+    expect([...names].sort()).toEqual([...SERVED_EFFECT_KINDS].sort())
   })
 })

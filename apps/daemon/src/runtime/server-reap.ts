@@ -1,9 +1,10 @@
 /**
  * TEARING DOWN A SERVER-FAMILY SESSION'S PROCESS (POD-2249).
  *
- * The server's whole teardown vocabulary toward a daemon is two frames — the
- * generic `kill` (hibernate, stop, archive-park, shell-park, stale-park) and
- * `sessionBindingRetire` (row deleted) — and both land in `stopSessionProcess`,
+ * The server's whole teardown vocabulary toward a daemon is two — the generic
+ * process end (a park, an issue's delete, a handoff's `kill` frame) and the
+ * retirement of a deleted session (`session.remove` with `retire`, POD-8066) —
+ * and both land in `stopSessionProcess`,
  * which reaped the PTY family's identities: the bridge and the durable
  * host. A server-driver session has neither. Its process lives behind a
  * handle in `ctx.opencodeRuntime`/`ctx.codexRuntime`/`ctx.grokRuntime`, and
@@ -65,7 +66,7 @@
  */
 
 import { spawn } from 'node:child_process'
-import { readFileSync, readdirSync } from 'node:fs'
+import { readdirSync, readFileSync } from 'node:fs'
 import { setTimeout as sleepFor } from 'node:timers/promises'
 import type { AgentSessionHandle, DriverId } from '@podium/harness/driver/host'
 import { probeHealth } from '@podium/harness/driver/host'
@@ -130,9 +131,12 @@ const defaultIo: ServerReapIo = {
     // Inspect the whole scope, including children left after its leader exits.
     // Failure to census is not proof that the scope is empty.
     try {
-      return readdirSync('/proc').some((entry) => /^\d+$/.test(entry) &&
-        defaultIo.pidInUnit(Number(entry), scopeUnit))
-    } catch { return true }
+      return readdirSync('/proc').some(
+        (entry) => /^\d+$/.test(entry) && defaultIo.pidInUnit(Number(entry), scopeUnit),
+      )
+    } catch {
+      return true
+    }
   },
   pidAlive(pid) {
     try {
@@ -225,7 +229,8 @@ function journalledServerProcess(
  * runtime maps. Returns false untouched for a session the server family never
  * held.
  *
- * `retire` is `sessionBindingRetire`'s arm — the row is deleted, so the binding
+ * `retire` is a standalone delete's arm (`session.remove` with `retire`) — the
+ * row is deleted, so the binding
  * journal must go with the process (a deleted session must never leave a
  * credentialed child, and a journal entry is the credential's address). The
  * generic kill keeps the park semantics: SIGTERM first, because codex flushes
@@ -277,9 +282,13 @@ async function pollDead(
   io: ServerReapIo,
 ): Promise<boolean | undefined> {
   if (identity.pid === undefined && (!identity.scopeUnit || !io.scopeAlive)) return undefined
-  return pollGone(() =>
-    (identity.pid !== undefined && io.pidAlive(identity.pid)) ||
-    Boolean(identity.scopeUnit && io.scopeAlive?.(identity.scopeUnit)), windowMs, io)
+  return pollGone(
+    () =>
+      (identity.pid !== undefined && io.pidAlive(identity.pid)) ||
+      Boolean(identity.scopeUnit && io.scopeAlive?.(identity.scopeUnit)),
+    windowMs,
+    io,
+  )
 }
 
 /** Driver verbs are cooperative code at the edge of teardown. A wedged
@@ -471,15 +480,28 @@ async function reapByIdentity(
     if (ours) {
       if (identity.pid !== undefined) io.signal(identity.pid, 'SIGTERM')
       await reclaimScope(identity, io)
-      dead = await pollGone(async () => (await corroboratedAlive(reap, io)) || Boolean(identity.scopeUnit && io.scopeAlive?.(identity.scopeUnit)), TERM_GRACE_MS, io)
+      dead = await pollGone(
+        async () =>
+          (await corroboratedAlive(reap, io)) ||
+          Boolean(identity.scopeUnit && io.scopeAlive?.(identity.scopeUnit)),
+        TERM_GRACE_MS,
+        io,
+      )
       if (!dead) {
         log.warn('the journalled server-driver process survived SIGTERM — escalating', {
           sessionId,
           driver: reap.driver,
           processKey: identity.key,
         })
-        if (identity.pid !== undefined && await corroboratedAlive(reap, io)) io.signal(identity.pid, 'SIGKILL')
-        dead = await pollGone(async () => (await corroboratedAlive(reap, io)) || Boolean(identity.scopeUnit && io.scopeAlive?.(identity.scopeUnit)), KILL_GRACE_MS, io)
+        if (identity.pid !== undefined && (await corroboratedAlive(reap, io)))
+          io.signal(identity.pid, 'SIGKILL')
+        dead = await pollGone(
+          async () =>
+            (await corroboratedAlive(reap, io)) ||
+            Boolean(identity.scopeUnit && io.scopeAlive?.(identity.scopeUnit)),
+          KILL_GRACE_MS,
+          io,
+        )
       }
     }
     let ambiguity: string | undefined
@@ -490,7 +512,11 @@ async function reapByIdentity(
       // reports killed rather than inverting into the permanent `killed:false`
       // that would make `reviveParkedButAlive` resurrect a long-dead session.
       await reclaimScope(identity, io)
-      dead = await pollGone(() => Boolean(identity.scopeUnit && io.scopeAlive?.(identity.scopeUnit)), KILL_GRACE_MS, io)
+      dead = await pollGone(
+        () => Boolean(identity.scopeUnit && io.scopeAlive?.(identity.scopeUnit)),
+        KILL_GRACE_MS,
+        io,
+      )
       // THE AMBIGUOUS CORNER, SAID OUT LOUD (review residual). A pid that is
       // PRESENT but uncorroborable is genuinely unknown — for an unscoped
       // wedged opencode (the one driver whose child outlives the daemon) it
@@ -561,7 +587,11 @@ function sendKillResult(
     sessionId,
     durableLabel: processKey,
     killed: dead === true,
-    ...(reason ? { reason } : dead === undefined ? { reason: 'process retirement could not be measured' } : {}),
+    ...(reason
+      ? { reason }
+      : dead === undefined
+        ? { reason: 'process retirement could not be measured' }
+        : {}),
   })
   return dead === true
 }

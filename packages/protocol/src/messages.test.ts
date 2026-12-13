@@ -1,9 +1,7 @@
 import {
   AgentKind,
   AgentRuntimeState,
-  asAccountId,
   asSessionId,
-  asThreadId,
   asUserId,
   ConversationDiscoveryWire,
   ConversationSummaryWire,
@@ -23,7 +21,6 @@ import {
   parseDaemonMessage,
 } from './daemon'
 import {
-  AgentQuotaResultMessage,
   ApprovalOp,
   ClientMessage,
   describeApprovalOp,
@@ -36,6 +33,7 @@ import {
   parseServerMessageLenient,
   ServerMessage,
 } from './messages'
+import { MACHINE_QUERY_KINDS } from './messages/machine-queries'
 // Daemon-plane frame: reachable only through the daemon subpath since POD-2470.
 import { SessionEndedReport } from './messages/machine-sessions-held'
 import { RuntimeQueueDrainAbandonedMessage } from './messages/runtime'
@@ -512,34 +510,15 @@ describe('ControlMessage (server -> daemon)', () => {
       resume: { kind: 'grok-session', value: 'g9' },
       geometry,
     },
-    {
-      type: 'harnessExecRequest',
-      requestId: 'hx-grok',
-      agent: 'grok',
-      prompt: 'summarize this repo',
-      cwd: '/w',
-    },
-    {
-      type: 'harnessExecRequest',
-      requestId: 'hx-sa',
-      agent: 'codex',
-      prompt: 'orchestrate',
-      mcpConfig: '{"mcpServers":{}}',
-      timeoutMs: 600_000,
-    },
     { type: 'kill', sessionId: asSessionId('s1') },
-    { type: 'scanRequest', requestId: 'r1' },
-    { type: 'scanReposRequest', requestId: 'rr1', roots: ['/home/u/src'] },
-    { type: 'browseDirsRequest', requestId: 'bd1' },
-    { type: 'browseDirsRequest', requestId: 'bd2', path: '~/src', includeHidden: true },
-    { type: 'githubCliRequest', requestId: 'gh1', action: 'status' },
     {
-      type: 'githubCliRequest',
-      requestId: 'gh2',
-      action: 'clone',
-      repository: 'octocat/hello-world',
-      destination: '/home/u/podium-repos/hello-world',
+      type: 'machineQuery',
+      id: '6f1c2a4e-1b7d-4c55-9a3e-2d8f0b6c7e91',
+      kind: 'dir.browse',
+      request: { path: '~/src', includeHidden: true },
+      timeoutMs: 20_000,
     },
+    { type: 'machineQueryCancel', id: '6f1c2a4e-1b7d-4c55-9a3e-2d8f0b6c7e91' },
     { type: 'input', sessionId: asSessionId('s1'), data: 'aGk=' },
     { type: 'resize', sessionId: asSessionId('s1'), cols: 100, rows: 30 },
     { type: 'redraw', sessionId: asSessionId('s1') },
@@ -612,51 +591,23 @@ describe('DaemonMessage (daemon -> server)', () => {
       ackRequested: true,
     },
     { type: 'spawnError', sessionId: asSessionId('s1'), message: 'enoent' },
-    { type: 'scanResult', requestId: 'r1', conversations: [], diagnostics: [] },
-    { type: 'conversationsChanged', conversations: [conversation], diagnostics: [] },
     {
-      type: 'scanReposResult',
-      requestId: 'rr1',
-      repositories: [
-        {
-          path: '/home/u/src/app',
-          kind: 'repository',
-          branch: 'main',
-          headSha: 'abc',
-          worktrees: [{ path: '/home/u/src/app-feat', branch: 'feat', locked: false }],
-        },
-      ],
-      diagnostics: [{ severity: 'warning', path: '/bad', message: 'nope' }],
+      type: 'machineReports',
+      epoch: 1,
+      items: [{ seq: 1, kind: 'foundConversation', body: conversation }],
     },
     {
-      type: 'browseDirsResult',
-      requestId: 'bd1',
-      listing: {
-        path: '/home/u/src',
-        homePath: '/home/u',
-        parentPath: '/home',
-        entries: [{ name: 'app', path: '/home/u/src/app' }],
-      },
+      type: 'machineQueryAnswer',
+      id: '6f1c2a4e-1b7d-4c55-9a3e-2d8f0b6c7e91',
+      ok: true,
+      answer: { path: '/', homePath: '/home/u', parentPath: null, entries: [] },
     },
     {
-      type: 'browseDirsResult',
-      requestId: 'bd2',
-      listing: { path: '/', homePath: '/home/u', parentPath: null, entries: [] },
-    },
-    { type: 'browseDirsResult', requestId: 'bd3', error: 'Could not open directory /nope' },
-    {
-      type: 'githubCliResult',
-      requestId: 'gh1',
-      status: { state: 'ready', login: 'octocat' },
-      repositories: [
-        {
-          nameWithOwner: 'octocat/hello-world',
-          description: 'Hello',
-          isPrivate: false,
-          url: 'https://github.com/octocat/hello-world',
-          pushedAt: null,
-        },
-      ],
+      type: 'machineQueryAnswer',
+      id: '6f1c2a4e-1b7d-4c55-9a3e-2d8f0b6c7e91',
+      ok: false,
+      reason: 'failed',
+      message: 'Could not open directory /nope',
     },
     {
       type: 'sessionOpenUrl',
@@ -678,28 +629,16 @@ describe('DaemonMessage (daemon -> server)', () => {
   })
 })
 
-describe('browseDirsResult listing', () => {
+describe('the dir.browse answer', () => {
+  const listing = MACHINE_QUERY_KINDS.dirBrowse.answer
   it('defaults entries to [] so a producer may omit an empty directory', () => {
-    const msg = parseDaemonMessage(
-      JSON.stringify({
-        type: 'browseDirsResult',
-        requestId: 'bd1',
-        listing: { path: '/srv', homePath: '/home/u', parentPath: '/' },
-      }),
+    expect(listing.parse({ path: '/srv', homePath: '/home/u', parentPath: '/' }).entries).toEqual(
+      [],
     )
-    expect(msg.type === 'browseDirsResult' && msg.listing?.entries).toEqual([])
   })
 
   it('rejects a listing missing homePath — the picker Home button needs it', () => {
-    expect(() =>
-      parseDaemonMessage(
-        JSON.stringify({
-          type: 'browseDirsResult',
-          requestId: 'bd1',
-          listing: { path: '/srv', parentPath: '/', entries: [] },
-        }),
-      ),
-    ).toThrow()
+    expect(listing.safeParse({ path: '/srv', parentPath: '/', entries: [] }).success).toBe(false)
   })
 })
 
@@ -919,51 +858,18 @@ describe('host metrics messages', () => {
   })
 })
 
-describe('memory breakdown messages', () => {
-  it('round-trips a memoryBreakdownRequest control message', () => {
-    const msg = {
-      type: 'memoryBreakdownRequest' as const,
-      requestId: 'mb1',
-      roots: ['/src/app', '/src/lib'],
-    }
-    expect(parseControlMessage(encode(msg))).toEqual(msg)
-  })
-
-  it('round-trips a memoryBreakdownResult daemon message', () => {
-    const msg = {
-      type: 'memoryBreakdownResult' as const,
-      requestId: 'mb1',
-      hostname: 'podium-host',
+describe('memory breakdown query payload', () => {
+  it.each([true, false])('parses a supported=%s answer', (supported) => {
+    const answer = {
+      hostname: 'machine',
       sampledAt: '2026-06-11T00:00:00.000Z',
-      supported: true,
-      memory: { totalBytes: 32, availableBytes: 16, swapTotalBytes: 0, swapFreeBytes: 0 },
-      agents: [{ sessionId: asSessionId('s1'), bytes: 4, processCount: 3 }],
-      projects: [
-        {
-          root: '/src/app',
-          bytes: 2,
-          processCount: 2,
-          topProcesses: [{ name: 'node', bytes: 2 }],
-        },
-      ],
-      otherBytes: 10,
-    }
-    expect(parseDaemonMessage(encode(msg))).toEqual(msg)
-  })
-
-  it('round-trips an unsupported (non-Linux) result with empty groups', () => {
-    const msg = {
-      type: 'memoryBreakdownResult' as const,
-      requestId: 'mb2',
-      hostname: 'mac',
-      sampledAt: '2026-06-11T00:00:00.000Z',
-      supported: false,
+      supported,
       memory: { totalBytes: 32, availableBytes: 16, swapTotalBytes: 0, swapFreeBytes: 0 },
       agents: [],
       projects: [],
       otherBytes: 16,
     }
-    expect(parseDaemonMessage(encode(msg))).toEqual(msg)
+    expect(MACHINE_QUERY_KINDS.hostMemoryBreakdown.answer.parse(answer)).toEqual(answer)
   })
 })
 
@@ -1034,43 +940,6 @@ describe('multi-machine protocol', () => {
       MachineWire.parse({ id: 'm1', name: 'box', hostname: 'box', online: true, lastSeenAt: 'x' })
         .id,
     ).toBe('m1')
-  })
-})
-
-describe('image upload messages', () => {
-  it('round-trips an imageUploadRequest control message', () => {
-    const msg = {
-      type: 'imageUploadRequest' as const,
-      requestId: 'iu1',
-      sessionId: asSessionId('s1'),
-      filename: 'screenshot.png',
-      mimeType: 'image/png',
-      dataBase64: 'aGVsbG8=',
-    }
-    expect(parseControlMessage(encode(msg))).toEqual(msg)
-  })
-
-  it('round-trips an imageUploadResult daemon message', () => {
-    const msg = {
-      type: 'imageUploadResult' as const,
-      requestId: 'iu1',
-      path: '/home/u/.podium/uploads/s1/abc.png',
-    }
-    expect(parseDaemonMessage(encode(msg))).toEqual(msg)
-  })
-
-  it('rejects imageUploadRequest missing mimeType', () => {
-    expect(() =>
-      parseControlMessage(
-        JSON.stringify({
-          type: 'imageUploadRequest',
-          requestId: 'r1',
-          sessionId: asSessionId('s1'),
-          filename: 'f.png',
-          dataBase64: 'x',
-        }),
-      ),
-    ).toThrow()
   })
 })
 
@@ -1174,46 +1043,6 @@ describe('agent runtime state', () => {
   })
 })
 
-describe('agent quota messages', () => {
-  it('round-trips an agentQuotaRequest through the control union', () => {
-    const msg = { type: 'agentQuotaRequest' as const, requestId: 'aq1' }
-    expect(parseControlMessage(encode(msg))).toEqual(msg)
-  })
-
-  it('round-trips an agentQuotaResult over encode/decode', () => {
-    const msg = {
-      type: 'agentQuotaResult' as const,
-      requestId: 'aq1',
-      hostname: 'box',
-      agents: [
-        {
-          agent: 'claude-code' as const,
-          status: 'ok' as const,
-          windows: [
-            {
-              key: '5h' as const,
-              label: '5-hour',
-              usedPercent: 42.5,
-              resetsAt: '2026-06-19T20:00:00.000Z',
-              windowMinutes: 300,
-            },
-            {
-              key: 'weekly-scoped:model:fable',
-              label: 'Fable',
-              usedPercent: 83,
-              resetsAt: '2026-06-24T00:00:00.000Z',
-              windowMinutes: 10080,
-            },
-          ],
-          fetchedAt: '2026-06-19T18:00:00.000Z',
-        },
-      ],
-    }
-    expect(parseDaemonMessage(encode(msg))).toEqual(msg)
-    expect(AgentQuotaResultMessage.parse(msg)).toEqual(msg)
-  })
-})
-
 describe('output-scheduling protocol', () => {
   it('round-trips agentFrameBatch (daemon→server)', () => {
     // Per-field `as const` (not whole-object) keeps `frames` a mutable string[] so it
@@ -1310,113 +1139,7 @@ describe('agent relay messages', () => {
   })
 })
 
-describe('headless harness frames', () => {
-  it('round-trips a headlessTurnRequest through the ControlMessage codec', () => {
-    const msg: ControlMessage = {
-      type: 'headlessTurnRequest',
-      requestId: 'ht1',
-      turnId: 'turn-1',
-      sessionId: asSessionId('s1'),
-      accountId: asAccountId('native:claude-code:fingerprint'),
-      requestDigest: 'a'.repeat(64),
-      threadId: asThreadId('shipping:order-one'),
-      agent: 'claude-code',
-      model: 'opus',
-      effort: 'low',
-      cwd: '/repo',
-      prompt: 'hello',
-      systemPrompt: 'be the orchestrator',
-      mcpConfig: '{"mcpServers":{}}',
-      allowedTools: ['Read'],
-      permissionMode: 'bypassPermissions',
-      sessionUuid: '11111111-2222-3333-4444-555555555555',
-      timeoutMs: 600_000,
-    }
-    expect(parseControlMessage(encode(msg))).toEqual(msg)
-  })
-
-  it('round-trips a minimal resume-turn request (only required fields + resumeValue)', () => {
-    const msg: ControlMessage = {
-      type: 'headlessTurnRequest',
-      requestId: 'ht2',
-      turnId: 'turn-2',
-      sessionId: asSessionId('s1'),
-      accountId: asAccountId('native:codex:fingerprint'),
-      requestDigest: 'b'.repeat(64),
-      threadId: asThreadId('shipping:order-two'),
-      agent: 'codex',
-      cwd: '/repo',
-      prompt: 'continue',
-      resumeValue: '019f0000-aaaa-bbbb-cccc-000000000000',
-    }
-    expect(parseControlMessage(encode(msg))).toEqual(msg)
-  })
-
-  it('round-trips headlessInterrupt and headlessBind', () => {
-    const interrupt: ControlMessage = {
-      type: 'headlessInterrupt',
-      requestId: 'hi1',
-      sessionId: asSessionId('s1'),
-    }
-    expect(parseControlMessage(encode(interrupt))).toEqual(interrupt)
-    const bind: ControlMessage = {
-      type: 'headlessBind',
-      requestId: 'hb1',
-      sessionId: asSessionId('s1'),
-      agentKind: 'grok',
-      cwd: '/repo',
-      resumeValue: 'abc',
-    }
-    expect(parseControlMessage(encode(bind))).toEqual(bind)
-  })
-
-  it('round-trips headlessTurnEvent/Result/BindResult through the DaemonMessage codec', () => {
-    const partial: DaemonMessage = {
-      type: 'headlessTurnEvent',
-      requestId: 'ht1',
-      sessionId: asSessionId('s1'),
-      event: { kind: 'partial-text', text: 'Hel', itemHint: 'u1' },
-    }
-    expect(parseDaemonMessage(encode(partial))).toEqual(partial)
-    const status: DaemonMessage = {
-      type: 'headlessTurnEvent',
-      requestId: 'ht1',
-      sessionId: asSessionId('s1'),
-      event: { kind: 'status', status: 'tool', label: 'Bash' },
-    }
-    expect(parseDaemonMessage(encode(status))).toEqual(status)
-    const result: DaemonMessage = {
-      type: 'headlessTurnResult',
-      requestId: 'ht1',
-      ok: true,
-      harnessSessionId: 'abc',
-      output: 'done',
-      accountId: asAccountId('native:claude-code:fingerprint'),
-      requestDigest: 'a'.repeat(64),
-    }
-    expect(parseDaemonMessage(encode(result))).toEqual(result)
-    const bindResult: DaemonMessage = {
-      type: 'headlessBindResult',
-      requestId: 'hb1',
-      ok: false,
-      error: 'no such kind',
-    }
-    expect(parseDaemonMessage(encode(bindResult))).toEqual(bindResult)
-  })
-
-  it('rejects a turn event with an unknown kind', () => {
-    expect(() =>
-      parseDaemonMessage(
-        encode({
-          type: 'headlessTurnEvent',
-          requestId: 'x',
-          sessionId: asSessionId('s'),
-          event: { kind: 'bogus' },
-        } as unknown as DaemonMessage),
-      ),
-    ).toThrow()
-  })
-
+describe('approval operations', () => {
   // POD-2199: the brokered channel op is the AGENT's only way to pin a machine's
   // update channel, and it admitted only the two published channels — so a source
   // machine could not be pinned to `dev`, the one channel its own `dev+<sha>`
@@ -1447,27 +1170,6 @@ describe('headless harness frames', () => {
     expect(description).toContain('2026-07-17T02:00:00.000Z')
     expect(description).toContain('sess_sleeping')
     expect(description).toContain('Continue during the quota window.')
-  })
-
-  it('round-trips headlessActivity (turn boundaries) through the ServerMessage codec', () => {
-    const start: ServerMessage = {
-      type: 'headlessActivity',
-      sessionId: asSessionId('s1'),
-      event: { kind: 'turn-start' },
-    }
-    expect(parseServerMessage(encode(start))).toEqual(start)
-    const end: ServerMessage = {
-      type: 'headlessActivity',
-      sessionId: asSessionId('s1'),
-      event: { kind: 'turn-end', error: 'boom' },
-    }
-    expect(parseServerMessage(encode(end))).toEqual(end)
-    const text: ServerMessage = {
-      type: 'headlessActivity',
-      sessionId: asSessionId('s1'),
-      event: { kind: 'partial-text', text: 'hi' },
-    }
-    expect(parseServerMessage(encode(text))).toEqual(text)
   })
 })
 
@@ -1540,30 +1242,14 @@ describe('parseServerMessageLenient (wire v2 feed frames)', () => {
   })
 })
 
-describe('reclaim disk estimate messages', () => {
-  it('round-trips the server-derived root sets', () => {
-    const msg = {
-      type: 'reclaimDiskEstimateRequest' as const,
-      requestId: 'rd1',
-      roots: ['/r', '/r/.worktrees/a'],
-      reclaimRoots: ['/r/.worktrees/a'],
-    }
-    expect(parseControlMessage(encode(msg))).toEqual(msg)
-  })
-
-  it('round-trips measured bytes and an unknown/error result', () => {
-    const ready = {
-      type: 'reclaimDiskEstimateResult' as const,
-      requestId: 'rd1',
-      recoverableBytes: 7 * 1024 ** 3,
-      measuredAt: '2026-08-23T12:00:00.000Z',
-    }
-    expect(parseDaemonMessage(encode(ready))).toEqual(ready)
-    const unknown = {
-      type: 'reclaimDiskEstimateResult' as const,
-      requestId: 'rd2',
-      error: 'timed out',
-    }
-    expect(parseDaemonMessage(encode(unknown))).toEqual(unknown)
+describe('reclaim disk estimate query payload', () => {
+  it('parses server-derived root sets and measured or unknown answers', () => {
+    const request = { roots: ['/r', '/r/tree'], reclaimRoots: ['/r/tree'] }
+    expect(MACHINE_QUERY_KINDS.hostDiskReclaimEstimate.request.parse(request)).toEqual(request)
+    for (const answer of [
+      { recoverableBytes: 7, measuredAt: '2026-08-23T12:00:00.000Z' },
+      { error: 'timed out' },
+    ])
+      expect(MACHINE_QUERY_KINDS.hostDiskReclaimEstimate.answer.parse(answer)).toEqual(answer)
   })
 })

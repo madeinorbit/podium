@@ -19,12 +19,12 @@ import {
 } from '@podium/model'
 import { TRPCError } from '@trpc/server'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { SessionRegistry } from '../../../relay'
-import { RepoRegistry } from '../../../repo-registry'
+import { SessionRegistry } from '../../../live/relay'
 import { appRouter } from '../../../router'
 import { SELF_HOSTED_WORKSPACE_ID } from '../../../self-hosted-workspace'
 import { memberFacts } from '../../../store/fixtures/test-support'
 import { permissiveFixturePrincipal } from '../../../test-support/capabilities'
+import { requestPartsOf } from '../../../test-support/request-parts'
 import { FAKE_ACCOUNT, FAKE_CLIENT_ID, fakeOpenAi } from './fake-openai'
 
 const OWNER = asUserId('user:chatgpt-cmd-owner')
@@ -64,8 +64,8 @@ async function harness() {
     instanceId: 'default',
     credentialProviderFetch: openai.fetch,
   })
-  const repos = new RepoRegistry(registry, registry.sessionStore)
-  
+  const repos = registry.services.repos
+
   const store = registry.sessionStore
   for (const id of [OWNER, STRANGER]) {
     await memberFacts(store).create(
@@ -81,7 +81,7 @@ async function harness() {
   }
   const as = (capability: Capability) =>
     appRouter.createCaller({
-      registry,
+      ...requestPartsOf(registry),
       repos,
       users: store.users,
       loginRequired: async () => true,

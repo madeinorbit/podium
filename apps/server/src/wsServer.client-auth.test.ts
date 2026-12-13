@@ -10,12 +10,13 @@ import {
   serveNative,
   type WsAuthOptions,
   type WsHandle,
-} from './gateway/ws-server'
-import { SessionRegistry } from './relay'
+} from './live/gateway/ws-server'
+import { SessionRegistry } from './live/relay'
 import type { SessionStore } from './store'
 import { openTestStore } from './test-support/open-test-store'
+import { nameSessionRow } from './test-support/session-name'
 import { testWorkspaceId } from './test-support/workspace-binding'
-import { bindToRegistry } from './test-support/ws-binding'
+import { bindToRegistry, registryHosts } from './test-support/ws-binding'
 
 let server: Pick<NativeServer<never>, 'port' | 'stop'> | undefined
 let handle: WsHandle | undefined
@@ -44,7 +45,7 @@ async function start(
   store = await openTestStore(':memory:')
   registry = await SessionRegistry.create(store, undefined, { instanceId: 'default' })
   handle = attachWebSockets(
-    registry,
+    registryHosts(registry, now),
     {
       bindWorkspace: bindToRegistry(registry),
       authorizeClient,
@@ -78,7 +79,7 @@ async function start(
 async function startNotReady() {
   store = await openTestStore(':memory:')
   registry = await SessionRegistry.create(store, undefined, { instanceId: 'default' })
-  handle = attachWebSockets(registry, {
+  handle = attachWebSockets(registryHosts(registry), {
     bindWorkspace: bindToRegistry(registry),
     readinessForClient: () => ({
       state: 'activation_pending',
@@ -187,12 +188,12 @@ describe('/client WS auth gate', () => {
       undefined,
       undefined,
       () => ({
-        refused: { status: 403, body: { error: 'not_workspace_member' } },
+        refused: { status: 404, body: { error: 'workspace_not_found' } },
       }),
     )
     const response = await rejectedHandshake(url)
-    expect(response.status).toBe(403)
-    expect(JSON.parse(response.body)).toEqual({ error: 'not_workspace_member' })
+    expect(response.status).toBe(404)
+    expect(JSON.parse(response.body)).toEqual({ error: 'workspace_not_found' })
   })
 
   test('accepts the client when the gate authorizes it', async () => {
@@ -298,6 +299,9 @@ describe('/client WS auth gate', () => {
       }),
     )
     const socket = new WebSocket(url)
+    const closed = new Promise<{ code: number; reason: string }>((resolve) =>
+      socket.once('close', (code, reason) => resolve({ code, reason: reason.toString() })),
+    )
     await new Promise<void>((resolve, reject) => {
       socket.once('open', resolve)
       socket.once('error', reject)
@@ -310,6 +314,10 @@ describe('/client WS auth gate', () => {
     ticks[0]?.()
     await until(() => socket.readyState === WebSocket.CLOSED, 1_000)
     expect(checks).toBe(2)
+    // POD-8449: an ended sign-in closes in words the app shows; a failed check only drops it.
+    expect(await closed).toEqual(
+      failure === 'revoked' ? SIGN_IN_ENDED_CLOSE.signedOut : { code: 1006, reason: '' },
+    )
   })
 
   test('a stalled provider expires without blocking another socket maintenance pass', async () => {
@@ -438,20 +446,20 @@ describe('/client WS auth gate', () => {
     })
     await registry.gateway.attachDaemon(store.hostMachine!.id, () => {})
     const sessionId = (
-      await registry.modules.sessions.createSession({
+      await registry.live.sessions.createSession({
         agentKind: 'shell',
         cwd: '/feed-only',
       })
     ).sessionId
-    registry.modules.sessions.flushBroadcasts()
+    registry.live.sessions.flushBroadcasts()
 
     const client = await connectDeltaClient(url)
     await until(() => client.frames.some((raw) => JSON.parse(raw).type === 'welcome'))
-    await registry.modules.sessions.renameSession(registry.modules.sessions.serverWriter, {
+    await nameSessionRow(registry, {
       sessionId,
       name: 'feed-only-renamed',
     })
-    registry.modules.sessions.flushBroadcasts()
+    registry.live.sessions.flushBroadcasts()
     // Long enough for a publication the request socket must not carry to have arrived.
     await new Promise((resolve) => setTimeout(resolve, 200))
 
@@ -474,7 +482,7 @@ describe('the workspace binding of an upgrade (POD-7309)', () => {
   ) {
     store = await openTestStore(':memory:')
     registry = await SessionRegistry.create(store, undefined, { instanceId: 'default' })
-    handle = attachWebSockets(registry, {
+    handle = attachWebSockets(registryHosts(registry), {
       bindWorkspace: bind,
       ...(principalForClient ? { principalForClient } : {}),
       userForClient: () => firstAdminMemberId(),
@@ -498,7 +506,7 @@ describe('the workspace binding of an upgrade (POD-7309)', () => {
     for (const path of PATHS) {
       const response = await fetch(`http://${host}${path}`)
       expect(response.status, path).toBe(404)
-      expect(await response.json(), path).toEqual({ error: 'workspace_not_served' })
+      expect(await response.json(), path).toEqual({ error: 'workspace_not_found' })
       expect(await attempt(`ws://${host}${path}`), path).toBe('rejected')
     }
   })
@@ -527,5 +535,145 @@ describe('the workspace binding of an upgrade (POD-7309)', () => {
       workspaceId: registry?.sessionStore.workspaceId ?? testWorkspaceId('unopened'),
     }))
     expect(await attempt(`ws://${host}/client?cap=sync.http.v1`)).toBe('open')
+  })
+})
+
+describe('the socket limits of one workspace (POD-8093)', () => {
+  let hosts: ReturnType<typeof registryHosts>
+
+  async function startLimited(limits: { clientSockets: number; daemonLinks: number }) {
+    store = await openTestStore(':memory:')
+    registry = await SessionRegistry.create(store, undefined, { instanceId: 'default' })
+    hosts = registryHosts(registry)
+    handle = attachWebSockets(
+      hosts,
+      {
+        bindWorkspace: bindToRegistry(registry),
+        authorizeClient: () => true,
+        userForClient: () => firstAdminMemberId(),
+        roleForClient: () => 'admin',
+      },
+      { limits },
+    )
+    server = serveNative({
+      port: 0,
+      hostname: '127.0.0.1',
+      websocket: handle.websocket,
+      async fetch(request, nativeServer) {
+        const result = await handle?.handleRequest(request, nativeServer)
+        return result === null ? new Response('not found', { status: 404 }) : result
+      },
+    })
+    return `ws://127.0.0.1:${server.port}`
+  }
+
+  /** A socket and how it ended: its close code and reason, and whether it ever opened. */
+  function dial(url: string, firstFrame?: unknown) {
+    const ws = new WebSocket(url)
+    const frames: string[] = []
+    ws.on('message', (raw) => frames.push(raw.toString()))
+    const opened = new Promise<boolean>((resolve) => {
+      ws.once('open', () => {
+        if (firstFrame !== undefined) ws.send(JSON.stringify(firstFrame))
+        resolve(true)
+      })
+      ws.once('error', () => resolve(false))
+    })
+    const closed = new Promise<{ code: number; reason: string }>((resolve) =>
+      ws.once('close', (code, reason) => resolve({ code, reason: reason.toString() })),
+    )
+    return { ws, opened, closed, frames }
+  }
+
+  const clientsOf = () => {
+    const id = registry?.sessionStore.workspaceId
+    const sockets = id === undefined ? undefined : hosts.live.loaded(id)?.sockets
+    if (!sockets) throw new Error('the workspace is not live')
+    return sockets
+  }
+
+  test('a client socket past the limit is accepted and closed 4429; a freed place is taken again', async () => {
+    const base = await startLimited({ clientSockets: 2, daemonLinks: 1 })
+    const url = `${base}/client?cap=sync.http.v1`
+    const first = dial(url)
+    const second = dial(url)
+    expect(await first.opened).toBe(true)
+    expect(await second.opened).toBe(true)
+    const deadline = Date.now() + 5_000
+    while (clientsOf().clients.size < 2 && Date.now() < deadline)
+      await new Promise((resolve) => setTimeout(resolve, 10))
+    expect(clientsOf().clients.size).toBe(2)
+    const third = dial(url)
+    expect(await third.opened).toBe(true)
+    expect(await third.closed).toEqual({ code: 4429, reason: 'workspace_connection_limit' })
+    expect(clientsOf().clients.size).toBe(2)
+    expect(handle?.limitCloses()).toEqual({
+      workspace_connection_limit: 1,
+      workspace_machine_limit: 0,
+    })
+    // One of the two leaves: the next socket is served.
+    first.ws.close()
+    await first.closed
+    while (clientsOf().clients.size > 1 && Date.now() < deadline)
+      await new Promise((resolve) => setTimeout(resolve, 10))
+    const fourth = dial(url)
+    expect(await fourth.opened).toBe(true)
+    while (clientsOf().clients.size < 2 && Date.now() < deadline)
+      await new Promise((resolve) => setTimeout(resolve, 10))
+    expect(clientsOf().clients.size).toBe(2)
+    second.ws.close()
+    fourth.ws.close()
+    await Promise.all([second.closed, fourth.closed])
+  })
+
+  test('a daemon link past the limit is closed 4430 after its first frame, never wired', async () => {
+    const base = await startLimited({ clientSockets: 2, daemonLinks: 1 })
+    // The workspace's one daemon link, already open.
+    const standIn = { terminate() {}, close() {} } as never
+    clientsOf().daemons.add(standIn)
+    try {
+      // A credential kind the read-only check does not read passes it: the limit is next.
+      const daemon = dial(`${base}/daemon`, {
+        type: 'peerHello',
+        credential: { kind: 'operatorChannel' },
+      })
+      expect(await daemon.opened).toBe(true)
+      expect(await daemon.closed).toEqual({ code: 4430, reason: 'workspace_machine_limit' })
+      expect(daemon.frames).toEqual([])
+      expect(clientsOf().daemons.size).toBe(1)
+      expect(handle?.limitCloses().workspace_machine_limit).toBe(1)
+    } finally {
+      clientsOf().daemons.delete(standIn)
+    }
+  })
+
+  test('no limits: a process serves as many sockets as it is asked for', async () => {
+    store = await openTestStore(':memory:')
+    registry = await SessionRegistry.create(store, undefined, { instanceId: 'default' })
+    hosts = registryHosts(registry)
+    handle = attachWebSockets(hosts, {
+      bindWorkspace: bindToRegistry(registry),
+      authorizeClient: () => true,
+      userForClient: () => firstAdminMemberId(),
+      roleForClient: () => 'admin',
+    })
+    server = serveNative({
+      port: 0,
+      hostname: '127.0.0.1',
+      websocket: handle.websocket,
+      async fetch(request, nativeServer) {
+        const result = await handle?.handleRequest(request, nativeServer)
+        return result === null ? new Response('not found', { status: 404 }) : result
+      },
+    })
+    const url = `ws://127.0.0.1:${server.port}/client?cap=sync.http.v1`
+    const sockets = Array.from({ length: 5 }, () => dial(url))
+    expect(await Promise.all(sockets.map((socket) => socket.opened))).toEqual(Array(5).fill(true))
+    const deadline = Date.now() + 5_000
+    while (clientsOf().clients.size < 5 && Date.now() < deadline)
+      await new Promise((resolve) => setTimeout(resolve, 10))
+    expect(clientsOf().clients.size).toBe(5)
+    for (const socket of sockets) socket.ws.close()
+    await Promise.all(sockets.map((socket) => socket.closed))
   })
 })

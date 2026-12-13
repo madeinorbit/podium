@@ -1,11 +1,14 @@
 import { createHash } from 'node:crypto'
-import { asMachineId, asSessionId, asUserId, firstAdminMemberId } from '@podium/model'
-import { CAP_MACHINE_COMMANDS_V1 } from '@podium/protocol/daemon'
+import { asMachineId, asSessionId, firstAdminMemberId } from '@podium/model'
+import { DAEMON_WIRE_VERSION } from '@podium/protocol'
+import { CAP_MACHINE_COMMANDS_V1, CAP_MACHINE_REPORTS_V1 } from '@podium/protocol/daemon'
 import { describe, expect, it, vi } from 'vitest'
-import { wireDaemonSocket } from './gateway/daemon-socket'
 import { PairingManager } from './hub/pairing'
-import { SessionRegistry } from './relay'
+import { wireDaemonSocket } from './live/gateway/daemon-socket'
+import { SessionRegistry } from './live/relay'
+import { createInterruptCommand } from './modules/sessions/interrupt-command'
 import { captureLogs } from './test-support/capture-logs'
+import { settleLocalRefresh } from './test-support/local-refresh'
 import { openTestStore } from './test-support/open-test-store'
 
 const sha256 = (s: string): string => createHash('sha256').update(s).digest('hex')
@@ -33,7 +36,9 @@ function fakeWs() {
     terminate: vi.fn(),
     send: (s: string) => sent.push(s),
     on: (ev: string, cb: (...a: unknown[]) => void) => {
-      ;(handlers[ev] ??= []).push(cb)
+      const listeners = handlers[ev] ?? []
+      listeners.push(cb)
+      handlers[ev] = listeners
     },
     emit: async (ev: string, ...a: unknown[]) => {
       for (const handler of handlers[ev] ?? []) await handler(...a)
@@ -73,16 +78,18 @@ describe('a dropped daemon frame that can carry a login file', () => {
     try {
       await ws.emit(
         'message',
+        // A machine query answer carries the login file of `login.export` (POD-8027).
         frame({
-          type: 'credentialExportResult',
-          requestId: 'rpc-cred-export-1',
-          bundles: [{ kind: planted, contentBase64: planted }],
-          unavailable: [],
+          type: 'machineQueryAnswer',
+          id: '00000000-0000-4000-8000-000000007043',
+          ok: false,
+          reason: planted,
+          answer: { bundles: [{ kind: 'codex', contentBase64: planted }], unavailable: [] },
         }),
       )
       const drops = logs.at('warn').filter((r) => r.msg === 'dropped a malformed frame')
       expect(drops).toEqual([
-        expect.objectContaining({ kind: 'daemon', frameType: 'credentialExportResult' }),
+        expect.objectContaining({ kind: 'daemon', frameType: 'machineQueryAnswer' }),
       ])
       expect(drops[0]).not.toHaveProperty('err')
       expect(logs.text()).not.toContain(planted)
@@ -225,10 +232,10 @@ describe('daemon socket auth', () => {
     // Pairing is a hub-role capability, injected the way server assembly does it.
     const reg = await SessionRegistry.create(store, undefined, {
       instanceId: 'default',
-      pairing: new PairingManager(),
+      pairing: new PairingManager({ store }),
     })
     const attach = vi.spyOn(reg.gateway, 'attachDaemon')
-    const code = reg.modules.machines.mintPairingCode()
+    const code = await reg.live.machines.mintPairingCode()
     const ws = fakeWs()
     wireDaemonSocket(ws as never, reg, reg.workspaceId)
 
@@ -295,7 +302,6 @@ describe('daemon socket auth', () => {
     await ws.emit('close')
     expect(detach).not.toHaveBeenCalled()
   })
-
   // POD-7994: the reply goes out before the attach, and a daemon answers it at once. A machine
   // command mark read while the registry did not hold the daemon yet was dropped, and the
   // machine's commands waited for the next reconnect.
@@ -322,7 +328,7 @@ describe('daemon socket auth', () => {
     vi.spyOn(reg.gateway, 'routeDaemonFrame').mockImplementation(async (_principal, message) => {
       routed.push({
         type: message.type,
-        attached: reg.modules.machines.hasDaemon(asMachineId('m1')),
+        attached: reg.live.machines.linkedHere(asMachineId('m1')),
       })
     })
     const ws = fakeWs()
@@ -368,39 +374,150 @@ describe('daemon socket auth', () => {
   })
 })
 
-// POD-7994: `machine.disconnected` also fires when the machine's parent supervisor socket closes.
-// The daemon's command link used to be forgotten then, while its socket stayed up; only a
-// reconnect states the mark again, so every machine command for the machine waited unsent.
-describe('the machine command link', () => {
-  it('outlives a disconnect announced while the daemon stays attached, and ends with the daemon', async () => {
+/**
+ * THE FIRST FRAMES AFTER THE HANDSHAKE REPLY (POD-8655). The reply goes out before the attach,
+ * and an attach with frames queued for the machine judges them first (POD-6293), with the
+ * machine not yet linked here. A daemon answers the reply at once with its report handshake;
+ * handled in that gap, the server's answer (`machineReportsResume`) was dropped for want of a
+ * link, and the machine's reports never started.
+ */
+describe('a daemon frame that arrives while the attach judges queued frames', () => {
+  it('is handled once the machine is linked, so the report handshake is answered', async () => {
     const store = await openTestStore(':memory:')
     await store.machines.upsertMachine({
-      id: 'm1',
-      name: 'h',
-      hostname: 'h',
+      id: 'm-fenced',
+      name: 'box',
+      hostname: 'box',
       tokenHash: sha256('tok'),
       ownerUserId: firstAdminMemberId(),
     })
     const reg = await SessionRegistry.create(store, undefined, { instanceId: 'default' })
-    const machineId = asMachineId('m1')
-    const transport = { send: vi.fn(), sendInput: vi.fn() }
-    await reg.gateway.attachDaemon(machineId, transport as never, [CAP_MACHINE_COMMANDS_V1])
-    await reg.gateway.routeDaemonFrame(machineId, {
-      type: 'machineCommandsReceived',
-      databaseId: 'db-1',
-      epoch: 0,
-      mark: 0,
+    const machineId = asMachineId('m-fenced')
+    const machines = reg.live.machines
+    // A priority queued while the machine was away: the attach must judge it.
+    await machines.toMachine(machineId, {
+      type: 'sessionPriority',
+      sessionId: asSessionId('s-queued'),
+      priority: 0,
+      nativeView: false,
+      attached: false,
     })
-    await reg.machineCommands.settled()
-    expect(reg.machineCommands.linkDatabaseId(machineId)).toBe('db-1')
+    // The judgement is held until the test lets it go, so the gap is not a matter of timing.
+    let releaseFence!: () => void
+    const fenceHeld = new Promise<void>((resolve) => {
+      releaseFence = resolve
+    })
+    const judge = machines.fenceQueued.bind(machines)
+    const fence = vi.spyOn(machines, 'fenceQueued').mockImplementation(async (id) => {
+      await fenceHeld
+      return await judge(id)
+    })
+    // Whether the machine was linked here when each frame reached the gateway.
+    const linkedAtRoute: Array<{ type: string; linked: boolean }> = []
+    const route = reg.gateway.routeDaemonFrame.bind(reg.gateway)
+    vi.spyOn(reg.gateway, 'routeDaemonFrame').mockImplementation((peer, message, workspace) => {
+      linkedAtRoute.push({ type: message.type, linked: machines.linkedHere(machineId) })
+      return route(peer, message, workspace)
+    })
+    const ws = fakeWs()
+    wireDaemonSocket(ws as never, reg, reg.workspaceId)
+
+    const hello = ws.emit(
+      'message',
+      frame({
+        type: 'peerHello',
+        v: DAEMON_WIRE_VERSION,
+        peerRole: 'machine',
+        caps: [CAP_MACHINE_REPORTS_V1],
+        credential: { kind: 'machineToken', token: 'tok', machineHint: 'm-fenced' },
+        claims: { machineId: 'm-fenced', hostname: 'box' },
+      }),
+    )
+    await vi.waitFor(() => expect(fence).toHaveBeenCalled())
+    expect(ws.sent[0]).toContain('peerHelloOk')
+    expect(machines.linkedHere(machineId)).toBe(false)
+
+    const state = ws.emit(
+      'message',
+      frame({
+        type: 'machineReportsState',
+        databaseId: 'fenced-daemon-database',
+        epoch: 0,
+        issued: 0,
+        confirmed: 0,
+        waiting: 0,
+      }),
+    )
+    releaseFence()
+    await Promise.all([hello, state])
+
+    expect(linkedAtRoute).toEqual([{ type: 'machineReportsState', linked: true }])
+    await vi.waitFor(() =>
+      expect(ws.sent.filter((sent) => sent.includes('machineReportsResume'))).toHaveLength(1),
+    )
+  })
+})
+
+// POD-7994: a supervisor disconnect must not forget a daemon's machine command link.
+describe('the machine command link', () => {
+  it('outlives a disconnect announced while the daemon stays attached, and ends with the daemon', async () => {
+    const store = await openTestStore(':memory:')
+    const machineId = asMachineId('m-command-link')
+    await store.machines.upsertMachine({
+      id: machineId,
+      name: 'box',
+      hostname: 'box',
+      tokenHash: sha256('tok'),
+      ownerUserId: firstAdminMemberId(),
+    })
+    const reg = await SessionRegistry.create(store, undefined, { instanceId: 'default' })
+    const transport = { send: vi.fn(), sendInput: vi.fn() }
+    const attach = () => reg.gateway.attachDaemon(machineId, transport, [CAP_MACHINE_COMMANDS_V1])
+    const mark = (received: number) =>
+      reg.gateway.routeDaemonFrame(machineId, {
+        type: 'machineCommandsReceived',
+        databaseId: 'db-1',
+        epoch: 0,
+        mark: received,
+      })
+    const flush = async () => {
+      await store.database.wakeUps.settled()
+      await reg.machineNudges.settled()
+      await reg.machineCommands.settled()
+    }
+    const create = () =>
+      createInterruptCommand(store, { machineId, sessionId: asSessionId('s-command-link') })
+    await attach()
+    await mark(0)
+    await flush()
+    transport.send.mockClear()
 
     // What a parent supervisor's socket closing announces; the daemon is still attached.
     reg.bus.emit('machine.disconnected', { machineId })
-    expect(reg.machineCommands.linkDatabaseId(machineId)).toBe('db-1')
+    const first = await create()
+    await vi.waitFor(async () => {
+      await flush()
+      expect(transport.send).toHaveBeenCalledWith(
+        expect.objectContaining({ type: 'machineCommand', id: first.id }),
+      )
+    })
 
-    // The daemon's own detach ends the link.
-    reg.gateway.detachDaemon(machineId, transport as never)
-    expect(reg.machineCommands.linkDatabaseId(machineId)).toBeUndefined()
+    // A real daemon detach forgets the mark: a new socket cannot receive commands until
+    // it states its own mark, even though its capabilities already allow them.
+    reg.gateway.detachDaemon(machineId, transport)
+    await attach()
+    transport.send.mockClear()
+    const second = await create()
+    await flush()
+    expect(transport.send.mock.calls.flat()).not.toContainEqual(
+      expect.objectContaining({ type: 'machineCommand', id: second.id }),
+    )
+    await mark(first.seq)
+    await flush()
+    expect(transport.send).toHaveBeenCalledWith(
+      expect.objectContaining({ type: 'machineCommand', id: second.id }),
+    )
+    reg.gateway.detachDaemon(machineId, transport)
   })
 })
 
@@ -424,11 +541,17 @@ describe('revoked daemon connection', () => {
     )
     expect(ws.sent.some((s) => s.includes('helloOk'))).toBe(true)
     const route = vi.spyOn(reg.gateway, 'routeDaemonFrame')
-    await reg.modules.machines.revokeMachine(id)
+    await reg.live.machines.revokeMachine(id)
+    await settleLocalRefresh(store)
     expect(ws.terminate).toHaveBeenCalledOnce()
     await ws.emit(
       'message',
-      frame({ type: 'inventoryReport', inventory: { os: 'linux', arch: 'x64', agents: [] } }),
+      frame({
+        type: 'machineQueryAnswer',
+        id: 'a0a00000-0000-4000-8000-000000000001',
+        ok: true,
+        answer: { byAgent: {} },
+      }),
     )
     expect(route).not.toHaveBeenCalled()
     const retry = fakeWs()
@@ -438,6 +561,128 @@ describe('revoked daemon connection', () => {
       frame({ type: 'hello', machineId: id, token: 'old-token', hostname: 'box' }),
     )
     expect(retry.sent.some((s) => s.includes('helloRejected'))).toBe(true)
+    await ws.emit('close')
+  })
+})
+
+/**
+ * ONE PARSE, AND THE HANDLER'S PROMISE, PER FRAME (POD-8714). An established link's frame text is
+ * parsed once (the legacy adapter, the acceptor's order check and the schema each parsed it before);
+ * a large frame admitted by the type it led with must parse as that type; and the socket's listener
+ * returns the handler's promise, so the socket plane holds the frame in flight until it settled.
+ */
+describe('an established daemon link (POD-8714)', () => {
+  const answer = (id = 'a0a00000-0000-4000-8000-000000000001') =>
+    frame({ type: 'machineQueryAnswer', id, ok: true, answer: { byAgent: {} } })
+
+  async function established(machine: string) {
+    const store = await openTestStore(':memory:')
+    await store.machines.upsertMachine({
+      id: machine,
+      name: 'box',
+      hostname: 'box',
+      tokenHash: sha256('tok'),
+      ownerUserId: firstAdminMemberId(),
+    })
+    const reg = await SessionRegistry.create(store, undefined, { instanceId: 'default' })
+    const handlers: Array<(raw: string | Buffer) => unknown> = []
+    const ws = fakeWs()
+    const on = ws.on
+    ws.on = (ev: string, cb: (...a: unknown[]) => void) => {
+      if (ev === 'message') handlers.push(cb as (raw: string | Buffer) => unknown)
+      on(ev, cb)
+    }
+    wireDaemonSocket(ws as never, reg, reg.workspaceId)
+    await ws.emit(
+      'message',
+      frame({ type: 'hello', machineId: machine, token: 'tok', hostname: 'box' }),
+    )
+    expect(ws.sent.some((s) => s.includes('helloOk'))).toBe(true)
+    await vi.waitFor(() => expect(handlers).toHaveLength(1))
+    return { reg, ws, listener: handlers[0] as (raw: string | Buffer) => unknown }
+  }
+
+  it("parses a frame's text once", async () => {
+    const { reg, ws } = await established('m-parse-once')
+    const route = vi.spyOn(reg.gateway, 'routeDaemonFrame').mockResolvedValue(undefined)
+    const parse = vi.spyOn(JSON, 'parse')
+    try {
+      await ws.emit('message', answer())
+      expect(parse).toHaveBeenCalledTimes(1)
+    } finally {
+      parse.mockRestore()
+    }
+    expect(route).toHaveBeenCalledOnce()
+    await ws.emit('close')
+  })
+
+  it('still refuses a second hello, and every frame after it', async () => {
+    const { reg, ws } = await established('m-second-hello')
+    const route = vi.spyOn(reg.gateway, 'routeDaemonFrame')
+    await ws.emit(
+      'message',
+      frame({ type: 'hello', machineId: 'm-second-hello', token: 'tok', hostname: 'box' }),
+    )
+    expect(ws.sent.filter((s) => s.includes('Rejected'))).toHaveLength(1)
+    await ws.emit('message', answer())
+    expect(route).not.toHaveBeenCalled()
+    expect(ws.sent.filter((s) => s.includes('Rejected'))).toHaveLength(2)
+    await ws.emit('close')
+  })
+
+  it('closes a link whose large frame led with one type and parsed as another', async () => {
+    const { reg, ws } = await established('m-two-types')
+    const route = vi.spyOn(reg.gateway, 'routeDaemonFrame')
+    // JSON takes the last of two keys: this parses as a `transcriptDelta` of 2 MiB.
+    const twoTypes = `{"type":"machineQueryAnswer","type":"transcriptDelta","pad":"${'x'.repeat(2 * 1024 * 1024)}"}`
+    await ws.emit('message', twoTypes)
+    expect(ws.terminate).toHaveBeenCalledOnce()
+    expect(route).not.toHaveBeenCalled()
+    await ws.emit('close')
+  })
+
+  it("returns the handler's promise, settled when the handler settled", async () => {
+    const { reg, ws, listener } = await established('m-in-flight')
+    let finish!: () => void
+    vi.spyOn(reg.gateway, 'routeDaemonFrame').mockReturnValue(
+      new Promise<void>((resolve) => {
+        finish = resolve
+      }),
+    )
+    const settled = listener(answer())
+    expect(settled).toBeInstanceOf(Promise)
+    let done = false
+    void (settled as Promise<unknown>).then(() => {
+      done = true
+    })
+    for (let i = 0; i < 5; i++) await Promise.resolve()
+    expect(done).toBe(false)
+    finish()
+    await settled
+    expect(done).toBe(true)
+    await ws.emit('close')
+  })
+
+  it("does not hold an agent's command in flight: it may wait for later frames of its link", async () => {
+    const { reg, ws, listener } = await established('m-relay')
+    const route = vi
+      .spyOn(reg.gateway, 'routeDaemonFrame')
+      .mockReturnValue(new Promise<void>(() => {}))
+    const settled = listener(
+      frame({
+        type: 'agentRelayRequest',
+        requestId: 'r1',
+        sessionId: 's1',
+        router: 'issues',
+        proc: 'show',
+        input: {},
+      }),
+    )
+    expect(route).toHaveBeenCalledOnce()
+    // Settled although the command never ends.
+    await expect(
+      Promise.race([settled, new Promise((r) => setTimeout(() => r('pending'), 50))]),
+    ).resolves.toBeUndefined()
     await ws.emit('close')
   })
 })

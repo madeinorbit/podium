@@ -9,57 +9,102 @@
  */
 
 import { startCoreTestCluster } from './core-test-cluster'
+import { enrollCoreTestMachine } from './core-test-machine'
 import type { TestStoreEngine } from './pg-test-database'
 
 /** What the check saw, for a test's own assertions. */
 export interface EffectOnceAcrossProcesses {
-  /** The effect's count each process read after both triggers settled. */
+  /** The effect's count each triggered process read after both triggers settled. */
   readonly counts: readonly number[]
   /** How each trigger ended: `ok`, or the error it threw. */
   readonly triggers: readonly string[]
+  /** What each trigger answered, in the order of {@link EffectOnceProcessOptions.triggerAt}. */
+  readonly answers: readonly unknown[]
+}
+
+/** Who runs what in the check; every field has the two-process default. */
+export interface EffectOnceProcessOptions {
+  /** One local file store shared by every process, including on Postgres. */
+  readonly sharedStateDirectory?: boolean
+  /**
+   * The server roles of each process, by index (`PODIUM_SERVER_ROLES`). Default: two
+   * machine-only processes. A request from a client app goes to two `api` processes
+   * beside one `machine,worker` process (POD-8100): `{ 0: 'api', 1: 'api', 2: 'machine,worker' }`.
+   */
+  readonly roles?: Readonly<Record<number, string>>
+  /** The two processes that get the trigger at the same moment. Default: 0 and 1. */
+  readonly triggerAt?: readonly [number, number]
+  /** The process the test daemon enrolls on, one with the `machine` role. Default: 0. */
+  readonly machineAt?: number
+  /**
+   * Where a process runs lane `worker` (`startCoreTestCluster`'s option): a role list that is
+   * not worker-only runs none unless it is asked to, e.g. `{ 2: 'inline' }` for `machine,worker`.
+   */
+  readonly backgroundWorker?: Readonly<Record<number, 'child' | 'inline' | 'off'>>
+  /** More environment per process, passed through the cluster's existing override. */
+  readonly env?: Readonly<Record<number, Readonly<Record<string, string>>>>
 }
 
 /**
- * Seed `scenario` in process 0, send its trigger to processes 0 and 1 at the same moment, and
- * throw unless the effect happened exactly once (as each process reads it). A trigger that throws
- * fails the check too: the loser of a guard stops, it does not fail.
+ * Seed `scenario` in the first trigger process, send its trigger to both trigger processes at
+ * the same moment, and throw unless the effect happened exactly once (as each of them reads it).
+ * A trigger that throws fails the check too: the loser of a guard stops, it does not fail.
  */
 export async function expectEffectOnceAcrossProcesses(
   engine: TestStoreEngine,
   scenario: string,
   verify?: (cluster: Awaited<ReturnType<typeof startCoreTestCluster>>) => Promise<void>,
+  options: EffectOnceProcessOptions = {},
 ): Promise<EffectOnceAcrossProcesses> {
+  // Two writing processes, neither holding a machine link the test would have to serve.
+  const roles = options.roles ?? { 0: 'machine', 1: 'machine' }
+  const size = Math.max(...Object.keys(roles).map(Number)) + 1
+  const triggerAt = options.triggerAt ?? [0, 1]
   const cluster = await startCoreTestCluster(engine, {
-    // Two writing processes, neither holding a machine link the test would have to serve.
-    roles: { 0: 'api,machine,worker', 1: 'api,machine,worker' },
+    postgresProcesses: size,
+    sqliteProcesses: size,
+    roles,
+    sharedStateDirectory: options.sharedStateDirectory,
     wakeUpPollMs: 60_000,
+    env: options.env,
+    ...(options.backgroundWorker ? { backgroundWorker: options.backgroundWorker } : {}),
   })
   try {
-    const daemon = await cluster.enrollDaemon(0)
-    await cluster.effectOnce(0, { op: 'seed', scenario, machineId: daemon.machineId })
-    const before = Number(await cluster.effectOnce(1, { op: 'count', scenario }))
+    const [first, second] = triggerAt
+    const machineAt = options.machineAt ?? 0
+    const daemon = await enrollCoreTestMachine(cluster, machineAt)
+    await cluster.effectOnce(first, { op: 'seed', scenario, machineId: daemon.machineId })
+    const before = Number(await cluster.effectOnce(second, { op: 'count', scenario }))
     if (before !== 0) throw new Error(`${scenario}: ${before} effects before the trigger`)
-    const triggers = await Promise.all(
-      [0, 1].map(async (index) => {
+    const settled = await Promise.all(
+      triggerAt.map(async (index) => {
         try {
-          await cluster.effectOnce(index, { op: 'trigger', scenario })
-          return 'ok'
+          return {
+            outcome: 'ok',
+            answer: await cluster.effectOnce(index, { op: 'trigger', scenario }),
+          }
         } catch (error) {
-          return error instanceof Error ? error.message : String(error)
+          return {
+            outcome: error instanceof Error ? error.message : String(error),
+            answer: undefined,
+          }
         }
       }),
     )
+    const triggers = settled.map((one) => one.outcome)
     const counts = await Promise.all(
-      [0, 1].map(async (index) =>
+      triggerAt.map(async (index) =>
         Number(await cluster.effectOnce(index, { op: 'count', scenario })),
       ),
     )
     if (triggers.some((outcome) => outcome !== 'ok'))
       throw new Error(`${scenario}: a trigger failed: ${JSON.stringify(triggers)}`)
     if (counts.some((count) => count !== 1))
-      throw new Error(`${scenario}: the effect happened ${JSON.stringify(counts)} times, not once`)
+      throw new Error(
+        `${scenario}: the effect happened ${JSON.stringify(counts)} times, not once; answers ${JSON.stringify(settled.map((one) => one.answer))}; worker log ${cluster.output(options.machineAt ?? 0).slice(-4000)}`,
+      )
     await verify?.(cluster)
-    return { counts, triggers }
+    return { counts, triggers, answers: settled.map((one) => one.answer) }
   } finally {
     await cluster.close()
   }

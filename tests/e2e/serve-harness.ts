@@ -12,6 +12,7 @@
  * this automatically (harness only — package/web/mobile builds live in browser-lane);
  * the specs connect via `?server=ws://localhost:8799`.
  */
+
 import { execFileSync } from 'node:child_process'
 import { appendFileSync, chmodSync, existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -53,11 +54,16 @@ import {
 import type { WorkerJob } from '../../apps/daemon/src/discovery-worker'
 import { runReclaimDiskEstimateJob } from '../../apps/daemon/src/reclaim-disk-estimate'
 import { DiscoveryWorkerClient, type WorkerLike } from '../../apps/daemon/src/worker-client'
-import { inProcessMachinePrincipal } from '../../apps/server/src/gateway/daemon-mux'
+import { inProcessMachinePrincipal } from '../../apps/server/src/live/gateway/daemon-mux'
 import { MODEL_CATALOG_VERSION } from '../../apps/server/src/model-catalog'
 import { SELF_HOSTED_WORKSPACE_ID } from '../../apps/server/src/self-hosted-workspace'
+import { reportInventoryToServer } from '../../apps/server/src/test-support/daemon-inventory'
 import { startServer } from '../../apps/server/src/test-support/enrolled-server'
-import { applySessionAgentState } from '../../apps/server/src/test-support/machine-reports'
+import {
+  applySessionAgentState,
+  reportToServer,
+} from '../../apps/server/src/test-support/machine-reports'
+import { nameSessionRow } from '../../apps/server/src/test-support/session-name'
 import {
   E2E_IDENTITY_FINGERPRINT,
   E2E_IDENTITY_MACHINE_ID,
@@ -360,7 +366,7 @@ const launch = (kind: AgentKind, requested: LaunchOptions): LaunchSpec => {
 let machineToken: string | undefined
 const startHarnessServer = async (): Promise<Awaited<ReturnType<typeof startServer>>> => {
   const started = await startServer({ port: PORT, redirectPhoneRootToMobile: false })
-  const machines = started.registry.modules.machines
+  const machines = started.registry.live.machines
   const machineId = hostMachineId()
   if (machineToken === undefined) machineToken = started.machineToken
   else await machines.ensureHostMachine('transport-test-host', machineToken)
@@ -399,55 +405,49 @@ let server = await startHarnessServer()
 // a health chip. Keep it deterministic (and make mixed-pool UI testable) unless
 // the explicitly opt-in real-agent lane is running.
 if (!REAL_AGENTS) {
-  server.registry.modules.rpc.agentQuotaAll = async () => {
-    const now = Date.now()
-    return [
+  const now = Date.now()
+  await reportToServer(server.registry, hostMachineId(), 'machineQuota', {
+    sampledAt: new Date(now).toISOString(),
+    agents: [
       {
-        machineId: hostMachineId(),
-        machineName: 'podium-e2e',
-        hostname: 'podium-e2e',
-        agents: [
+        agent: 'claude-code',
+        status: 'ok',
+        account: { email: 'claude@example.com', plan: 'max' },
+        windows: [
           {
-            agent: 'claude-code',
-            status: 'ok',
-            account: { email: 'claude@example.com', plan: 'max' },
-            windows: [
-              {
-                key: '5h',
-                label: '5-hour',
-                usedPercent: 3,
-                resetsAt: new Date(now + 4.6 * 60 * 60_000).toISOString(),
-                windowMinutes: 300,
-              },
-              {
-                key: 'weekly-scoped:model:fable',
-                label: 'Fable',
-                usedPercent: 98,
-                resetsAt: new Date(now + 5 * 24 * 60 * 60_000).toISOString(),
-                windowMinutes: 10080,
-              },
-            ],
-            fetchedAt: new Date(now).toISOString(),
+            key: '5h',
+            label: '5-hour',
+            usedPercent: 3,
+            resetsAt: new Date(now + 4.6 * 60 * 60_000).toISOString(),
+            windowMinutes: 300,
           },
           {
-            agent: 'codex',
-            status: 'ok',
-            account: { email: 'codex@example.com', plan: 'plus' },
-            windows: [
-              {
-                key: 'weekly',
-                label: 'Weekly',
-                usedPercent: 10,
-                resetsAt: new Date(now + 6.9 * 24 * 60 * 60_000).toISOString(),
-                windowMinutes: 10080,
-              },
-            ],
-            fetchedAt: new Date(now).toISOString(),
+            key: 'weekly-scoped:model:fable',
+            label: 'Fable',
+            usedPercent: 98,
+            resetsAt: new Date(now + 5 * 24 * 60 * 60_000).toISOString(),
+            windowMinutes: 10080,
           },
         ],
+        fetchedAt: new Date(now).toISOString(),
       },
-    ]
-  }
+      {
+        agent: 'codex',
+        status: 'ok',
+        account: { email: 'codex@example.com', plan: 'plus' },
+        windows: [
+          {
+            key: 'weekly',
+            label: 'Weekly',
+            usedPercent: 10,
+            resetsAt: new Date(now + 6.9 * 24 * 60 * 60_000).toISOString(),
+            windowMinutes: 10080,
+          },
+        ],
+        fetchedAt: new Date(now).toISOString(),
+      },
+    ],
+  })
 }
 
 /**
@@ -507,7 +507,7 @@ if (E2E_ACCOUNT_ROLE === 'member' || E2E_ACCOUNT_ROLE === 'none') {
   })
   // Personal logins are derived only from online machines in the caller's custody.
   await server.registry.gateway.attachDaemon(identityId, () => {})
-  await server.registry.modules.machines.recordInventory(identityId, {
+  await reportInventoryToServer(server.registry, identityId, {
     os: 'linux',
     arch: 'x64',
     tools: [],
@@ -543,28 +543,35 @@ if (process.env.PODIUM_E2E_HANDOFF === '1' || process.env.PODIUM_E2E_MULTI_MACHI
   })
   await harnessStore.repos.updateRepoOrigin(hostMachineId(), SCRATCH_REPO, E2E_ORIGIN)
   await harnessStore.repos.addRepo(E2E_TARGET_REPO, targetId, E2E_ORIGIN)
-  await server.registry.gateway.attachDaemon(targetId, (msg) => {
-    if (msg.type === 'scanReposRequest') {
-      void server.registry.gateway.routeDaemonFrame(targetId, {
-        type: 'scanReposResult',
-        requestId: msg.requestId,
-        repositories: [
-          {
-            path: E2E_TARGET_REPO,
-            kind: 'repository',
-            branch: 'main',
-            headSha: execFileSync('git', ['-C', E2E_TARGET_REPO, 'rev-parse', 'HEAD'], {
-              encoding: 'utf8',
-            }).trim(),
-            originUrl: E2E_ORIGIN,
-            worktrees: [],
+  await server.registry.gateway.attachDaemon(
+    targetId,
+    (msg) => {
+      if (msg.type === 'machineQuery' && msg.kind === 'checkout.scan') {
+        void server.registry.gateway.routeDaemonFrame(targetId, {
+          type: 'machineQueryAnswer',
+          id: msg.id,
+          ok: true,
+          answer: {
+            repositories: [
+              {
+                path: E2E_TARGET_REPO,
+                kind: 'repository',
+                branch: 'main',
+                headSha: execFileSync('git', ['-C', E2E_TARGET_REPO, 'rev-parse', 'HEAD'], {
+                  encoding: 'utf8',
+                }).trim(),
+                originUrl: E2E_ORIGIN,
+                worktrees: [],
+              },
+            ],
+            diagnostics: [],
           },
-        ],
-        diagnostics: [],
-      })
-    }
-  })
-  await server.registry.modules.machines.recordInventory(targetId, {
+        })
+      }
+    },
+    ['machine.queries.v1'],
+  )
+  await reportInventoryToServer(server.registry, targetId, {
     os: 'linux',
     arch: 'x64',
     tools: [],
@@ -604,16 +611,16 @@ const daemonOptions: Parameters<typeof startDaemon>[0] = {
 let daemon = await startDaemon(daemonOptions)
 const QUEUE_POSITION_ISSUE_TITLE = 'POD-2920 A1b production queue'
 if (process.env.PODIUM_E2E_QUEUE_POSITION === '1') {
-  const issue = await server.registry.modules.issues.crud.create(
-    server.registry.modules.issues.reports.store.serverWriter,
+  const issue = await server.registry.services.issues.crud.create(
+    server.registry.services.issues.reports.store.serverWriter,
     {
       repoPath: REPO_ROOT,
       title: QUEUE_POSITION_ISSUE_TITLE,
       startNow: false,
     },
   )
-  server.registry.modules.issues.crud.update(
-    server.registry.modules.issues.reports.store.serverWriter,
+  server.registry.services.issues.crud.update(
+    server.registry.services.issues.reports.store.serverWriter,
     issue.id,
     { stage: 'in_progress' },
   )
@@ -629,7 +636,7 @@ if (process.env.PODIUM_E2E_QUEUE_POSITION === '1') {
     for (let attempt = 0; attempt < 80 && sessionId === undefined; attempt++) {
       try {
         sessionId = (
-          await server.registry.modules.sessions.createSession({
+          await server.registry.live.sessions.createSession({
             agentKind: subject.agentKind,
             cwd: REPO_ROOT,
             issueId: issue.id,
@@ -647,13 +654,10 @@ if (process.env.PODIUM_E2E_QUEUE_POSITION === '1') {
         `PODIUM_E2E_QUEUE_POSITION: ${subject.agentKind} inventory never arrived — ${String(lastError)}`,
       )
     }
-    await server.registry.modules.sessions.renameSession(
-      server.registry.modules.sessions.serverWriter,
-      { sessionId, name: subject.label },
-    )
+    await nameSessionRow(server.registry, { sessionId, name: subject.label })
     let live = false
     for (let attempt = 0; attempt < 80 && !live; attempt++) {
-      live = server.registry.modules.sessions.sessions.get(sessionId)?.status === 'live'
+      live = server.registry.live.sessions.sessions.get(sessionId)?.status === 'live'
       if (!live) await new Promise((resolve) => setTimeout(resolve, 250))
     }
     if (!live) {
@@ -668,7 +672,7 @@ if (process.env.PODIUM_E2E_QUEUE_POSITION === '1') {
       },
     })
     setTimeout(() => {
-      if (server.registry.modules.sessions.sessions.get(sessionId)?.status !== 'live') return
+      if (server.registry.live.sessions.sessions.get(sessionId)?.status !== 'live') return
       void applySessionAgentState(server.registry, principal.machine, {
         sessionId,
         state: {
@@ -697,8 +701,8 @@ if (process.env.PODIUM_E2E_QUEUE_POSITION === '1') {
 // `requireAgent`, which THROWS (and takes the whole harness down) for a harness
 // that is not installed on the host, and codex often is not.
 if (process.env.PODIUM_E2E_PANEL_LIFECYCLE === '1') {
-  const issue = await server.registry.modules.issues.crud.create(
-    server.registry.modules.issues.reports.store.serverWriter,
+  const issue = await server.registry.services.issues.crud.create(
+    server.registry.services.issues.reports.store.serverWriter,
     {
       repoPath: REPO_ROOT,
       title: 'Panel lifecycle arbitration',
@@ -716,7 +720,7 @@ if (process.env.PODIUM_E2E_PANEL_LIFECYCLE === '1') {
   for (let attempt = 0; attempt < 80 && sessionId === undefined; attempt++) {
     try {
       sessionId = (
-        await server.registry.modules.sessions.createSession({
+        await server.registry.live.sessions.createSession({
           agentKind: 'claude-code',
           cwd: REPO_ROOT,
           issueId: issue.id,
@@ -733,13 +737,10 @@ if (process.env.PODIUM_E2E_PANEL_LIFECYCLE === '1') {
       `PODIUM_E2E_PANEL_LIFECYCLE: the agent inventory never arrived — ${String(lastError)}`,
     )
   }
-  await server.registry.modules.sessions.renameSession(
-    server.registry.modules.sessions.serverWriter,
-    {
-      sessionId,
-      name: 'Lifecycle panel subject',
-    },
-  )
+  await nameSessionRow(server.registry, {
+    sessionId,
+    name: 'Lifecycle panel subject',
+  })
   // NO hand-sent `bind` frame. `createSession` already makes the server MINT a
   // SessionBinding and the daemon launch the keyecho jig for a claude-code kind;
   // a synthetic bind on top of that overwrites the minted binding, and the
@@ -754,7 +755,7 @@ if (process.env.PODIUM_E2E_PANEL_LIFECYCLE === '1') {
   const principal = inProcessMachinePrincipal(hostMachineId())
   // A resume ref is what makes a session RESUMABLE, which is what makes manual
   // hibernation eligible at all (`sessionMenuEligibility.canHibernate`).
-  await server.registry.modules.sessions.onSessionDaemonFrame(principal, {
+  await server.registry.live.sessions.onSessionDaemonFrame(principal, {
     type: 'sessionResumeRef',
     sessionId,
     resume: { kind: 'claude-session', value: 'e2e-panel-lifecycle' },
@@ -782,8 +783,8 @@ if (process.env.PODIUM_E2E_PANEL_LIFECYCLE === '1') {
  * first constructed grid names its own source.
  */
 if (process.env.PODIUM_E2E_TERMINAL_SIZING === '1') {
-  const issue = await server.registry.modules.issues.crud.create(
-    server.registry.modules.issues.reports.store.serverWriter,
+  const issue = await server.registry.services.issues.crud.create(
+    server.registry.services.issues.reports.store.serverWriter,
     {
       repoPath: REPO_ROOT,
       title: 'Terminal sizing subject',
@@ -796,7 +797,7 @@ if (process.env.PODIUM_E2E_TERMINAL_SIZING === '1') {
   for (let attempt = 0; attempt < 80 && sessionId === undefined; attempt++) {
     try {
       sessionId = (
-        await server.registry.modules.sessions.createSession({
+        await server.registry.live.sessions.createSession({
           agentKind: 'claude-code',
           cwd: REPO_ROOT,
           issueId: issue.id,
@@ -813,10 +814,7 @@ if (process.env.PODIUM_E2E_TERMINAL_SIZING === '1') {
       `PODIUM_E2E_TERMINAL_SIZING: the agent inventory never arrived — ${String(lastError)}`,
     )
   }
-  await server.registry.modules.sessions.renameSession(
-    server.registry.modules.sessions.serverWriter,
-    { sessionId, name: 'Sizing panel subject' },
-  )
+  await nameSessionRow(server.registry, { sessionId, name: 'Sizing panel subject' })
   const principal = inProcessMachinePrincipal(hostMachineId())
   await applySessionAgentState(server.registry, principal.machine, {
     sessionId,
@@ -833,7 +831,7 @@ if (process.env.PODIUM_E2E_TERMINAL_SIZING === '1') {
   // correctly overwritten. Wait for the session to go live, then report.
   let live = false
   for (let attempt = 0; attempt < 80 && !live; attempt++) {
-    live = server.registry.modules.sessions.sessions.get(sessionId)?.status === 'live'
+    live = server.registry.live.sessions.sessions.get(sessionId)?.status === 'live'
     if (!live) await new Promise((resolve) => setTimeout(resolve, 250))
   }
   if (!live) throw new Error('PODIUM_E2E_TERMINAL_SIZING: the session never became live')
@@ -841,7 +839,7 @@ if (process.env.PODIUM_E2E_TERMINAL_SIZING === '1') {
   // the terminal's geometry directly would be the fixture asserting a value the
   // production path is supposed to own, and would not exercise the broadcast the
   // client's row depends on.
-  await server.registry.modules.sessions.onSessionDaemonFrame(principal, {
+  await server.registry.live.sessions.onSessionDaemonFrame(principal, {
     type: 'geometryApplied',
     sessionId,
     geometry: { cols: 132, rows: 43 },
@@ -856,8 +854,8 @@ if (process.env.PODIUM_E2E_TERMINAL_SIZING === '1') {
 // Nothing about that is reproducible on a fresh session: with no verdict to be
 // stale, the old order and the new one agree.
 if (process.env.PODIUM_E2E_STALE_VERDICT === '1') {
-  const issue = await server.registry.modules.issues.crud.create(
-    server.registry.modules.issues.reports.store.serverWriter,
+  const issue = await server.registry.services.issues.crud.create(
+    server.registry.services.issues.reports.store.serverWriter,
     {
       repoPath: REPO_ROOT,
       title: 'Stale verdict under a send',
@@ -871,7 +869,7 @@ if (process.env.PODIUM_E2E_STALE_VERDICT === '1') {
   for (let attempt = 0; attempt < 80 && sessionId === undefined; attempt++) {
     try {
       sessionId = (
-        await server.registry.modules.sessions.createSession({
+        await server.registry.live.sessions.createSession({
           agentKind: 'claude-code',
           cwd: REPO_ROOT,
           issueId: issue.id,
@@ -888,10 +886,7 @@ if (process.env.PODIUM_E2E_STALE_VERDICT === '1') {
       `PODIUM_E2E_STALE_VERDICT: the agent inventory never arrived — ${String(lastError)}`,
     )
   }
-  await server.registry.modules.sessions.renameSession(
-    server.registry.modules.sessions.serverWriter,
-    { sessionId, name: 'Stale verdict subject' },
-  )
+  await nameSessionRow(server.registry, { sessionId, name: 'Stale verdict subject' })
   const principal = inProcessMachinePrincipal(hostMachineId())
   // `idle` + `question` is what `agentBadge` turns into `needs answer`, and the
   // tail into "Waiting for your answer". Stamped an hour ago, because the point
@@ -911,8 +906,8 @@ if (process.env.PODIUM_E2E_STALE_VERDICT === '1') {
 // browser spec opens the real AgentPanel, which must render both files as one
 // transcript and keep the wake action visible.
 if (process.env.PODIUM_E2E_TRANSCRIPT_INCARNATION === '1') {
-  const issue = await server.registry.modules.issues.crud.create(
-    server.registry.modules.issues.reports.store.serverWriter,
+  const issue = await server.registry.services.issues.crud.create(
+    server.registry.services.issues.reports.store.serverWriter,
     {
       repoPath: REPO_ROOT,
       title: 'Completed transcript incarnation',
@@ -924,7 +919,7 @@ if (process.env.PODIUM_E2E_TRANSCRIPT_INCARNATION === '1') {
   for (let attempt = 0; attempt < 80 && sessionId === undefined; attempt++) {
     try {
       sessionId = (
-        await server.registry.modules.sessions.createSession({
+        await server.registry.live.sessions.createSession({
           agentKind: 'claude-code',
           cwd: REPO_ROOT,
           issueId: issue.id,
@@ -941,16 +936,13 @@ if (process.env.PODIUM_E2E_TRANSCRIPT_INCARNATION === '1') {
       `PODIUM_E2E_TRANSCRIPT_INCARNATION: the agent inventory never arrived — ${String(lastError)}`,
     )
   }
-  await server.registry.modules.sessions.renameSession(
-    server.registry.modules.sessions.serverWriter,
-    {
-      sessionId,
-      name: 'Incarnation chain subject',
-    },
-  )
+  await nameSessionRow(server.registry, {
+    sessionId,
+    name: 'Incarnation chain subject',
+  })
   let live = false
   for (let attempt = 0; attempt < 80 && !live; attempt++) {
-    live = server.registry.modules.sessions.sessions.get(sessionId)?.status === 'live'
+    live = server.registry.live.sessions.sessions.get(sessionId)?.status === 'live'
     if (!live) await new Promise((resolve) => setTimeout(resolve, 250))
   }
   if (!live) {
@@ -958,7 +950,7 @@ if (process.env.PODIUM_E2E_TRANSCRIPT_INCARNATION === '1') {
   }
   const nativeId = 'e2e-reused-native-id'
   const principal = inProcessMachinePrincipal(hostMachineId())
-  await server.registry.modules.sessions.onSessionDaemonFrame(principal, {
+  await server.registry.live.sessions.onSessionDaemonFrame(principal, {
     type: 'sessionResumeRef',
     sessionId,
     resume: { kind: 'claude-session', value: nativeId },
@@ -1025,20 +1017,20 @@ if (process.env.PODIUM_E2E_TRANSCRIPT_INCARNATION === '1') {
     Buffer.byteLength(current),
     '2026-08-08T21:57:01Z',
   )
-  const hibernated = await server.registry.modules.sessions.hibernateSession({ sessionId })
+  const hibernated = await server.registry.live.sessions.hibernateSession({ sessionId })
   if (!hibernated.ok) {
     throw new Error(
       `PODIUM_E2E_TRANSCRIPT_INCARNATION: hibernate refused — ${hibernated.reason ?? 'unknown'}`,
     )
   }
-  await server.registry.modules.issues.crud.close(
-    server.registry.modules.issues.reports.store.serverWriter,
+  await server.registry.services.issues.crud.close(
+    server.registry.services.issues.reports.store.serverWriter,
     issue.id,
     'done',
   )
 }
 if (process.env.PODIUM_E2E_HANDOFF === '1') {
-  await server.registry.modules.sessions.createSession({
+  await server.registry.live.sessions.createSession({
     agentKind: 'claude-code',
     cwd: SCRATCH_FEAT,
     machineId: hostMachineId(),
@@ -1058,8 +1050,8 @@ if (process.env.PODIUM_E2E_HANDOFF === '1') {
 // onBehalfOf=<the delegating human> — two DIFFERENT values, which is the only
 // arrangement in which a collapsed renderer is visibly wrong.
 if (process.env.PODIUM_E2E_SESSION_ATTRIBUTION === '1') {
-  const issue = await server.registry.modules.issues.crud.create(
-    server.registry.modules.issues.reports.store.serverWriter,
+  const issue = await server.registry.services.issues.crud.create(
+    server.registry.services.issues.reports.store.serverWriter,
     {
       repoPath: REPO_ROOT,
       title: 'Session attribution rows',
@@ -1075,7 +1067,7 @@ if (process.env.PODIUM_E2E_SESSION_ATTRIBUTION === '1') {
   for (let attempt = 0; attempt < 80 && parentId === undefined; attempt++) {
     try {
       parentId = (
-        await server.registry.modules.sessions.createSession({
+        await server.registry.live.sessions.createSession({
           agentKind: 'claude-code',
           cwd: REPO_ROOT,
           issueId: issue.id,
@@ -1092,13 +1084,10 @@ if (process.env.PODIUM_E2E_SESSION_ATTRIBUTION === '1') {
       `PODIUM_E2E_SESSION_ATTRIBUTION: the agent inventory never arrived — ${String(lastError)}`,
     )
   }
-  await server.registry.modules.sessions.renameSession(
-    server.registry.modules.sessions.serverWriter,
-    {
-      sessionId: parentId,
-      name: 'Attribution host',
-    },
-  )
+  await nameSessionRow(server.registry, {
+    sessionId: parentId,
+    name: 'Attribution host',
+  })
   // WAIT FOR THE PARENT'S BINDING, WHICH IS NOT A RETRY (POD-1526).
   //
   // `createSession` for an AGENT principal SUCCEEDS synchronously and then fails
@@ -1124,11 +1113,11 @@ if (process.env.PODIUM_E2E_SESSION_ATTRIBUTION === '1') {
   // row from a lost race is not a fixture the spec should have to reason about.
   // From the database where the session is not in memory (an exited one).
   const statusOf = async (id: SessionId): Promise<string | undefined> =>
-    (await server.registry.modules.sessions.readSessionFactsById(id))?.status
+    (await server.registry.live.sessions.readSessionFactsById(id))?.status
   let childId: SessionId | undefined
   for (let attempt = 0; attempt < 30 && childId === undefined; attempt++) {
     const candidate = (
-      await server.registry.modules.sessions.createSession({
+      await server.registry.live.sessions.createSession({
         agentKind: 'claude-code',
         cwd: REPO_ROOT,
         issueId: issue.id,
@@ -1141,9 +1130,10 @@ if (process.env.PODIUM_E2E_SESSION_ATTRIBUTION === '1') {
       await new Promise((resolve) => setTimeout(resolve, 250))
     }
     if ((await statusOf(candidate)) === 'exited') {
-      await server.registry.modules.sessions.setArchived(
-        server.registry.modules.sessions.serverWriter,
-        { sessionId: candidate, archived: true },
+      await server.registry.services.sessionColumns.setArchived(
+        server.registry.live.sessions.serverWriter,
+        candidate,
+        true,
       )
       continue
     }
@@ -1154,13 +1144,10 @@ if (process.env.PODIUM_E2E_SESSION_ATTRIBUTION === '1') {
       'PODIUM_E2E_SESSION_ATTRIBUTION: no delegated child survived its spawn, so there is no delegated pair to render',
     )
   }
-  await server.registry.modules.sessions.renameSession(
-    server.registry.modules.sessions.serverWriter,
-    {
-      sessionId: childId,
-      name: 'Delegated worker',
-    },
-  )
+  await nameSessionRow(server.registry, {
+    sessionId: childId,
+    name: 'Delegated worker',
+  })
 }
 console.log(
   `harness relay on ws://localhost:${server.port} (shell=real, else=keyecho); state=${stateDir}`,

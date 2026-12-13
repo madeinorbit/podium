@@ -37,7 +37,7 @@ import {
 import { fixtureWriteScope } from '@podium/sync/testing'
 import { describe, expect, it, vi } from 'vitest'
 import { userCommandPrincipal } from '../command-principal'
-import { SessionRegistry } from '../relay'
+import { SessionRegistry } from '../live/relay'
 import { SELF_HOSTED_WORKSPACE_ID } from '../self-hosted-workspace'
 import type { SessionStore } from '../store'
 import type { MessageRow } from '../store/types'
@@ -70,7 +70,7 @@ const POPULATED = [
 
 async function settle(reg: SessionRegistry): Promise<void> {
   for (let i = 0; i < 20; i++) await new Promise((resolve) => setImmediate(resolve))
-  await reg.modules.sessions.flushBroadcasts()
+  await reg.live.sessions.flushBroadcasts()
   await new Promise((resolve) => setTimeout(resolve, 20))
   for (let i = 0; i < 20; i++) await new Promise((resolve) => setImmediate(resolve))
 }
@@ -106,7 +106,7 @@ function chat(id: string, sessionId: SessionId, sender: UserId, n: number): Mess
 
 /** An open ask in a session, as a protocol driver raises it. */
 async function ask(reg: SessionRegistry, sessionId: SessionId, id: string): Promise<void> {
-  await reg.modules.interactions.ask({
+  await reg.services.interactions.ask({
     interaction: {
       id,
       sessionId,
@@ -276,7 +276,7 @@ describe('record builders (POD-6763)', () => {
     try {
       const loaded = await loadRecords(reg, {
         store,
-        effectExecutors: reg.modules.effects!.executors,
+        effectExecutors: reg.live.effects.executors,
         now: Date.now,
       })
       await attachHostDaemon(reg, () => {}, { repos: [] })
@@ -302,13 +302,13 @@ describe('record builders (POD-6763)', () => {
       await reg.issues.hierarchy.addDep(writer, ids[1]!, ids[0]!)
       await reg.issues.crud.markIssueRead(writer, ids[2]!, undefined, owner)
       await reg.issues.crud.markIssueRead(writer, ids[3]!, undefined, owner)
-      const { sessionId } = await reg.modules.sessions.createSession({
+      const { sessionId } = await reg.live.sessions.createSession({
         agentKind: 'codex',
         cwd: '/other/w1',
       })
-      await reg.modules.sessions.state.markRead(
-        reg.modules.sessions.serverWriter,
-        await reg.modules.sessions.view.principalForTrustedUser(owner),
+      await reg.live.sessions.userState.markRead(
+        reg.live.sessions.serverWriter,
+        await reg.live.sessions.view.principalForTrustedUser(owner),
         sessionId,
       )
       await ask(reg, sessionId, 'ixn_open')
@@ -328,7 +328,7 @@ describe('record builders (POD-6763)', () => {
         parentBranch: 'main',
       })
       const writes = (reg as unknown as { writes: WriteContexts }).writes
-      await reg.modules.automations.create(
+      await reg.services.automations.create(
         writes.sync(asMutationId('m-pod-6763-automation')),
         {
           name: 'Nightly sweep',
@@ -340,7 +340,7 @@ describe('record builders (POD-6763)', () => {
         },
         userCommandPrincipal(SELF_HOSTED_WORKSPACE_ID, owner, 'admin'),
       )
-      await reg.modules.layout.set(
+      await reg.services.layout.set(
         writes.sync(asMutationId('m-pod-6763-layout')),
         owner,
         { dockTab: 'chat' },
@@ -352,7 +352,7 @@ describe('record builders (POD-6763)', () => {
         store,
         {
           store,
-          effectExecutors: reg.modules.effects!.executors,
+          effectExecutors: reg.live.effects.executors,
           now: Date.now,
         },
         loaded,
@@ -362,7 +362,7 @@ describe('record builders (POD-6763)', () => {
       const session = await openWorkerReadSession(store.database.location)
       const reads = recordReadsOf(session.executor.queries, {
         workspaceId: store.workspaceId,
-        effectExecutors: reg.modules.effects!.executors,
+        effectExecutors: reg.live.effects.executors,
       })
       let onWorkerConnection: KindParity[]
       try {
@@ -373,7 +373,7 @@ describe('record builders (POD-6763)', () => {
 
       // The parts a record carries are the declared ones (POD-7084): a built
       // record never carries a live field or a body field.
-      const recordReads = { store, effectExecutors: reg.modules.effects!.executors, now: Date.now }
+      const recordReads = { store, effectExecutors: reg.live.effects.executors, now: Date.now }
       for (const kind of ['session', 'issueProjection', 'machine'] as const) {
         const declaration = recordOf(kind)
         const notCarried = [
@@ -425,13 +425,13 @@ describe('record builders (POD-6763)', () => {
         startNow: false,
         parentBranch: 'main',
       })
-      const { sessionId } = await reg.modules.sessions.createSession({
+      const { sessionId } = await reg.live.sessions.createSession({
         agentKind: 'codex',
         cwd: '/other/w1',
       })
-      await reg.modules.sessions.state.markRead(
-        reg.modules.sessions.serverWriter,
-        await reg.modules.sessions.view.principalForTrustedUser(owner),
+      await reg.live.sessions.userState.markRead(
+        reg.live.sessions.serverWriter,
+        await reg.live.sessions.view.principalForTrustedUser(owner),
         sessionId,
       )
       await ask(reg, sessionId, 'ixn_open')
@@ -473,7 +473,7 @@ describe('record builders (POD-6763)', () => {
       reg = await SessionRegistry.create(store, undefined, { instanceId: 'default' })
       await settle(reg)
 
-      const reads = { store, effectExecutors: reg.modules.effects!.executors, now: Date.now }
+      const reads = { store, effectExecutors: reg.live.effects.executors, now: Date.now }
       const results = await parityOf(store, reads)
       const windows = results.filter((result) =>
         ['pendingInteraction', 'message'].includes(result.kind),

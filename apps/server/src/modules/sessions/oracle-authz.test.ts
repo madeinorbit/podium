@@ -119,7 +119,7 @@ async function twoIssueOracle() {
     worktreePath: '/r/.worktrees/b',
   })
   // The AGENT: a session inside A's worktree ⇒ capability scoped to A's subtree.
-  const agent = await o.reg.modules.sessions.createSession({
+  const agent = await o.reg.live.sessions.createSession({
     agentKind: 'shell',
     cwd: '/r/.worktrees/a',
   })
@@ -140,7 +140,7 @@ describe('oracle: the authenticated admin seam', () => {
       onBehalfOf: firstAdminMemberId(),
     })
     // And it writes sessions it has no relationship to whatsoever.
-    const foreign = await o.reg.modules.sessions.createSession({
+    const foreign = await o.reg.live.sessions.createSession({
       agentKind: 'shell',
       cwd: '/somebody/elses/tree',
       spawnedBy: 'session:someone-else',
@@ -425,12 +425,12 @@ describe('oracle: how a relayed call ends — refused, absent, or handled', () =
 describe('oracle: continue and stop ARE reachable by an agent, under different gates', () => {
   it(`${AGENT_ONLY}: continue rides the same scope gate as the sends — in-subtree accepted, cross-issue refused`, async () => {
     const { o, a, b, agentSessionId } = await twoIssueOracle()
-    const peer = await o.reg.modules.sessions.createSession({
+    const peer = await o.reg.live.sessions.createSession({
       agentKind: 'shell',
       cwd: '/r/.worktrees/a',
       issueId: a.id,
     })
-    const stranger = await o.reg.modules.sessions.createSession({
+    const stranger = await o.reg.live.sessions.createSession({
       agentKind: 'shell',
       cwd: '/r/.worktrees/b',
       issueId: b.id,
@@ -503,18 +503,12 @@ describe('oracle: continue and stop ARE reachable by an agent, under different g
       return parks.length > 0
     }, 'the deferred park to be stored')
     expect(parks).toHaveLength(1)
-    expect(
-      o.daemon.some(
-        (m) =>
-          (m.type === 'runtimeLifecycleRequest' || m.type === 'kill') &&
-          m.sessionId === agentSessionId,
-      ),
-    ).toBe(false)
+    expect(o.daemon.some((m) => m.type === 'kill' && m.sessionId === agentSessionId)).toBe(false)
 
     // A shell parks as 'hibernated' (a fresh spawn IS its recovery, so stop keeps
     // it resumable) — the row survives the self-stop.
     expect(
-      (await o.reg.modules.sessions.listSessions(undefined, 'rpc')).find(
+      (await o.reg.live.sessions.listSessions(undefined, 'rpc')).find(
         (s) => s.sessionId === agentSessionId,
       )?.status,
     ).toBe('hibernated')
@@ -522,7 +516,7 @@ describe('oracle: continue and stop ARE reachable by an agent, under different g
 
   it(`${AGENT_ONLY}: stopping an ISSUELESS stranger is refused with a message DIFFERENT from the send path's — and --outside-scope DOES lift it here`, async () => {
     const { o, agentSessionId } = await twoIssueOracle()
-    const orphan = await o.reg.modules.sessions.createSession({
+    const orphan = await o.reg.live.sessions.createSession({
       agentKind: 'shell',
       cwd: '/elsewhere',
     })
@@ -556,7 +550,7 @@ describe('oracle: continue and stop ARE reachable by an agent, under different g
 describe('oracle: the writes an agent CAN make, and what gates them', () => {
   it(`${AGENT_ONLY}: sendText to a session in the caller's own subtree is ACCEPTED`, async () => {
     const { o, a, agentSessionId } = await twoIssueOracle()
-    const peer = await o.reg.modules.sessions.createSession({
+    const peer = await o.reg.live.sessions.createSession({
       agentKind: 'shell',
       cwd: '/r/.worktrees/a',
       issueId: a.id,
@@ -575,7 +569,7 @@ describe('oracle: the writes an agent CAN make, and what gates them', () => {
 
   it(`${AGENT_ONLY}: sendText ACROSS issues is refused as a scope violation, overridable with --outside-scope`, async () => {
     const { o, b, agentSessionId } = await twoIssueOracle()
-    const stranger = await o.reg.modules.sessions.createSession({
+    const stranger = await o.reg.live.sessions.createSession({
       agentKind: 'shell',
       cwd: '/r/.worktrees/b',
       issueId: b.id,
@@ -607,7 +601,7 @@ describe('oracle: the writes an agent CAN make, and what gates them', () => {
 
   it(`${AGENT_ONLY}: an ISSUELESS target is parent-or-operator only, and --outside-scope does NOT substitute`, async () => {
     const { o, agentSessionId } = await twoIssueOracle()
-    const orphan = await o.reg.modules.sessions.createSession({
+    const orphan = await o.reg.live.sessions.createSession({
       agentKind: 'shell',
       cwd: '/elsewhere',
     })
@@ -642,7 +636,7 @@ describe('oracle: the writes an agent CAN make, and what gates them', () => {
 
   it(`${AGENT_ONLY}: the PARENT of an issueless session may message it (spawnedBy provenance is the grant)`, async () => {
     const { o, agentSessionId } = await twoIssueOracle()
-    const child = await o.reg.modules.sessions.createSession({
+    const child = await o.reg.live.sessions.createSession({
       agentKind: 'shell',
       cwd: '/elsewhere',
       spawnedBy: `session:${agentSessionId}`,
@@ -661,7 +655,7 @@ describe('oracle: the writes an agent CAN make, and what gates them', () => {
 
   it(`${MUST_NOT_CHANGE}: sessions.title targets the CALLING session — a sessionId in the payload is ignored, never honoured`, async () => {
     const { o, a, agentSessionId } = await twoIssueOracle()
-    const victim = await o.reg.modules.sessions.createSession({
+    const victim = await o.reg.live.sessions.createSession({
       agentKind: 'shell',
       cwd: '/r/.worktrees/a',
       issueId: a.id,

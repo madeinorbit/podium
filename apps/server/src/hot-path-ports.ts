@@ -29,10 +29,6 @@ export interface FeedVisibilityStore {
     SessionStore['sessions'],
     'getSessions' | 'findSessionsByResumeValues' | 'findSessionsByIssueIds'
   >
-  readonly shipping: Pick<
-    SessionStore['shipping'],
-    'issueIdsForOrders' | 'laneMemberIssueIdsMany' | 'ordersByIds' | 'orderIdsForIssues'
-  >
   readonly automations: Pick<SessionStore['automations'], 'ownersOf' | 'runOwnersOf'>
   readonly effects: Pick<SessionStore['effects'], 'audiencesOf' | 'liveOnTargets'>
   /** The owners workflow-family rows are decided by (POD-6676). */

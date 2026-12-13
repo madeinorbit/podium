@@ -28,8 +28,9 @@ import type { AnyCommandContract, RoleFloor } from '@podium/commands'
 import type { UserId, UserRole } from '@podium/model'
 import type { SyncSubmitRefusal } from '@podium/protocol'
 import { TRPCError } from '@trpc/server'
+import type { ApiServices } from '../../api-services'
 import { type CommandPrincipal, onBehalfOfUser } from '../../command-principal'
-import type { RegistryModules } from '../../relay'
+import type { SessionStore } from '../../store'
 import type { AnyDerivedCommand, FamilyState, MutationProcedures } from '../derived-family'
 import { sessionStatePrincipalFor } from '../sessions/session-state/registry'
 import { syncRoute } from '../write-routes/sync'
@@ -46,7 +47,8 @@ type MaybePromise<T> = T | Promise<T>
 
 /** What a sync family's service may be selected from (see the header). */
 export interface SyncFamilyState {
-  readonly modules: RegistryModules
+  /** The workspace's database services (`api-services.ts`, POD-8187): every process has them. */
+  readonly services: ApiServices
   readonly caller: FamilyState['caller']
   /** Who is asking, whole: a family whose service takes the principal itself
    *  (automations, workflows) reads it here, never from the input. */
@@ -78,7 +80,7 @@ type WriteContextPart = Pick<SyncWriteContext, 'principal' | 'confirmed' | 'afte
  * principal without reaching here is a wiring fault, not a refusal.
  */
 export function syncFamilyState(
-  modules: RegistryModules,
+  deps: Pick<SyncFamilyDeps, 'services'>,
   ctx: WriteContextPart,
   roleOf: SyncFamilyState['roleOf'],
 ): SyncFamilyState {
@@ -88,7 +90,7 @@ export function syncFamilyState(
     throw new Error('sync family: a write reached its handler without a human')
   }
   return {
-    modules,
+    services: deps.services(),
     caller: {
       userId,
       sessionState: sessionStatePrincipalFor(principal),
@@ -102,10 +104,10 @@ export function syncFamilyState(
   }
 }
 
-/** What a family's target check may read: who is asking, the modules, and the
+/** What a family's target check may read: who is asking, the services, and the
  *  account's role NOW (ADR 3 D16). */
 export interface SyncFamilyTargetContext extends SyncTargetContext {
-  readonly modules: RegistryModules
+  readonly services: ApiServices
   roleOf(user: UserId): Promise<UserRole | undefined>
 }
 
@@ -144,9 +146,20 @@ export interface SyncFamily<Svc, C extends Record<string, AnyDerivedCommand>> {
 }
 
 export interface SyncFamilyDeps {
-  /** The composed modules, read per call: handlers reach services composed later. */
-  modules(): RegistryModules
+  /** The workspace's database services (`api-services.ts`). */
+  services(): ApiServices
+  /** The workspace's rows: the session plane's gate reads them (POD-8161). */
+  store(): SessionStore
   roleOf(user: UserId): Promise<UserRole | undefined>
+}
+
+/** The target check's context: who is asking, the services and the role. */
+function targetContext(ctx: SyncTargetContext, deps: SyncFamilyDeps): SyncFamilyTargetContext {
+  return {
+    ...ctx,
+    services: deps.services(),
+    roleOf: deps.roleOf,
+  }
 }
 
 /** Register every command of `family` on the entry point. */
@@ -158,14 +171,9 @@ export function registerSyncFamily<Svc, C extends Record<string, AnyDerivedComma
   for (const { contract, handler } of Object.values(family.commands)) {
     registry.register({
       contract,
-      target: async (input, ctx) =>
-        await family.target(contract, input, {
-          ...ctx,
-          modules: deps.modules(),
-          roleOf: deps.roleOf,
-        }),
+      target: async (input, ctx) => await family.target(contract, input, targetContext(ctx, deps)),
       handle: async (ctx, input) => {
-        const service = family.service(syncFamilyState(deps.modules(), ctx, deps.roleOf))
+        const service = family.service(syncFamilyState(deps, ctx, deps.roleOf))
         try {
           return await handler(service, input)
         } catch (error) {
@@ -178,17 +186,14 @@ export function registerSyncFamily<Svc, C extends Record<string, AnyDerivedComma
         ? {}
         : {
             rolledBack: async (ctx, input, error) =>
-              await family.rolledBack?.(contract, input, error, {
-                ...ctx,
-                modules: deps.modules(),
-                roleOf: deps.roleOf,
-              }),
+              await family.rolledBack?.(contract, input, error, targetContext(ctx, deps)),
           }),
     })
   }
 }
 
-const ROLE_RANK: Readonly<Record<UserRole, number>> = { member: 1, admin: 2 }
+/** A support grant (POD-8549) ranks below every floor: it reads, and holds no role. */
+const ROLE_RANK: Readonly<Record<UserRole, number>> = { support: 0, member: 1, admin: 2 }
 
 /**
  * The common target check for a family whose records belong to the deployment or

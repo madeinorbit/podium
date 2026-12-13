@@ -17,7 +17,7 @@ import {
   SocketHub,
   type WebSocketLike,
 } from '@podium/client-core/socket-transport'
-import { SIGN_IN_ENDED_CLOSE } from '@podium/protocol'
+import { SIGN_IN_ENDED_CLOSE, WORKSPACE_DELETED_CLOSE } from '@podium/protocol'
 import { act, cleanup, render, screen } from '@testing-library/react'
 import { useEffect } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -145,6 +145,19 @@ const wait = (ms: number) => act(() => new Promise((resolve) => setTimeout(resol
 
 describe("Bob's open client when his sign-in ends (POD-6910)", () => {
   it.each([
+    'browser',
+    'desktop',
+  ] as const)('erases the held %s member on 4410 without signing out other workspaces', async (surface) => {
+    if (surface === 'desktop') vi.stubGlobal('__PODIUM_DESKTOP__', { platform: 'linux' })
+    const fetchMock = await bobIsWorking()
+    act(() => newest('/client')?.closedBy(WORKSPACE_DELETED_CLOSE.code))
+    await screen.findByText('This workspace was deleted.')
+    await act(async () => {})
+    expect(removePrincipal).toHaveBeenCalledExactlyOnceWith(BOB)
+    expect(fetchMock.mock.calls.some(([url]) => String(url).endsWith('/auth/logout'))).toBe(false)
+    expect(screen.queryByText('BOB-WORKSPACE')).toBeNull()
+  })
+  it.each([
     [
       'Alice signs Bob’s device out',
       SIGN_IN_ENDED_CLOSE.signedOut,
@@ -184,15 +197,30 @@ describe("Bob's open client when his sign-in ends (POD-6910)", () => {
     expect(sockets.length).toBe(dialled)
   })
 
-  it('a removal seen only through the status answer still says access ended', async () => {
+  it('a missing workspace is erased after the account list confirms it is gone', async () => {
     const fetchMock = await bobIsWorking()
-    fetchMock.mockResolvedValue(
-      statusAnswer({ needsAuth: true, authed: false, denied: 'not_workspace_member' }),
+    fetchMock.mockImplementation(async (url: string) =>
+      url.endsWith('/platform/workspaces')
+        ? Response.json([])
+        : Response.json({ error: 'workspace_not_found' }, { status: 404 }),
     )
     // The device was asleep when Bob was removed: its socket just died.
     act(() => newest('/client')?.closedBy(1006))
-    expect(await screen.findByText('You no longer have access to this server.')).toBeTruthy()
+    expect(await screen.findByText('This account is not a member of this workspace.')).toBeTruthy()
     expect(removePrincipal).toHaveBeenCalledExactlyOnceWith(BOB)
+  })
+
+  it('a 404 for a workspace still in the account list erases nothing', async () => {
+    const fetchMock = await bobIsWorking()
+    fetchMock.mockImplementation(async (url: string) =>
+      url.endsWith('/platform/workspaces')
+        ? Response.json([{ id: 'team-server' }])
+        : Response.json({ error: 'workspace_not_found' }, { status: 404 }),
+    )
+    act(() => newest('/client')?.closedBy(1006))
+    await wait(100)
+    expect(removePrincipal).not.toHaveBeenCalled()
+    expect(screen.getByText('BOB-WORKSPACE')).toBeTruthy()
   })
 
   it('a network drop keeps the workspace and the cache, and keeps reconnecting', async () => {

@@ -241,7 +241,8 @@ export function createSignInCarryOver(deps: SignInCarryOverDeps): SignInCarryOve
       const accountId = await identity.memberships.accountOfActiveMember(old.memberId)
       if (accountId === undefined) return undefined
 
-      // ISSUE. An ordinary device sign-in (R19).
+      // ISSUE. An ordinary device sign-in (R19). Carrying an old sign-in
+      // proves nobody's identity now, so its authentication time is unknown.
       const { device, life } = deviceOf(old, request)
       const issued = await identity.core.deviceSignIns.create(
         accountId,
@@ -249,6 +250,7 @@ export function createSignInCarryOver(deps: SignInCarryOverDeps): SignInCarryOve
         'cookie',
         facts,
         life,
+        { authenticatedAt: null },
       )
       const cookies = issued.headers.getSetCookie()
 

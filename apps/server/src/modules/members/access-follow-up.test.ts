@@ -3,7 +3,7 @@
  *
  * The real job kind on a background worker's lane, with no modules and no machine link: what it
  * leaves behind is saved stops (`session.park` commands with a `stop` part), removed credentials
- * and pending placements. `durable-stops.test.ts` holds the stops' rules; the hand-over to a
+ * and pending placements, each with its removal's machine command (POD-8075). `durable-stops.test.ts` holds the stops' rules; the hand-over to a
  * machine that reconnects to another process is `member-access-follow-up.core-process.bun.test.ts`.
  */
 import { asCredentialId, asMachineId, asSessionId, asUserId } from '@podium/model'
@@ -20,7 +20,10 @@ import {
 } from '../../test-support/jobs'
 import { openTestStore } from '../../test-support/open-test-store'
 import { expectReactionsSettle } from '../../test-support/reactions'
+import { testRecordWritingStores } from '../../test-support/record-writing-stores'
+import { seedSessionRow } from '../../test-support/session-row-seed'
 import { countStatements, expectConstantStatements } from '../../test-support/statement-count'
+import { insertCredentialWithSecret } from '../credentials/vault'
 import { createJobKinds } from '../jobs/kinds'
 import { openAccessStopsOf } from '../sessions/access-stop-command'
 import { MEMBER_ACCESS_FOLLOW_UP } from './access-follow-up'
@@ -29,6 +32,8 @@ import { memberAccessFollowUp } from './access-follow-up-job'
 const MEMBER = asUserId('member-follow-up')
 const SESSION = asSessionId('session-member-follow-up')
 const CREDENTIAL = asCredentialId('credential-member-follow-up')
+/** The home Podium made for the credential on the host machine. */
+const HOME = 'cred_member-follow-up:claude-code'
 
 let store: SessionStore
 const stores: SessionStore[] = []
@@ -65,13 +70,25 @@ const target = () => ({
 })
 const job = () => store.database.jobs.get(store.workspaceId, MEMBER_ACCESS_FOLLOW_UP.kind, MEMBER)
 
+/**
+ * Compose the store as the background worker composes a job's store: a ledger, so a removal's
+ * machine command writes its record (POD-8075). Only where a placement is removed: the
+ * statement counts below measure the job on the bare store.
+ */
+async function composeAsWorker(): Promise<void> {
+  await testRecordWritingStores(store.database, {
+    now: Date.now,
+    effectExecutors: { get: () => undefined },
+  }).store(store.workspaceId)
+}
+
 /** A running session row of `owner` on the store's host machine. */
 async function runningSession(
   id: string,
   owner: string,
   credentialId?: ReturnType<typeof asCredentialId>,
 ) {
-  await store.sessions.upsertSession(fixtureWriteScope(), {
+  await seedSessionRow(store, fixtureWriteScope(), {
     id: asSessionId(id),
     ownerUserId: asUserId(owner),
     agentKind: 'claude-code',
@@ -93,8 +110,6 @@ async function runningSession(
     archived: false,
     workState: null,
     machineId: asMachineId(store.hostMachine!.id),
-    lastOutputAt: null,
-    lastInputAt: null,
     lastResumedAt: null,
     spawnedBy: null,
     ...(credentialId ? { credentialId } : {}),
@@ -103,16 +118,15 @@ async function runningSession(
 
 /** The member's credential and running session; the real job kind, on its worker lane. */
 async function fixture() {
-  await store.credentials.insert({
-    id: CREDENTIAL,
-    ownerUserId: MEMBER,
-    type: 'anthropic-api-key',
-    label: 'Test credential',
-  })
-  await store.credentials.putSecret(
-    CREDENTIAL,
-    { keyId: 'test-key', ciphertext: Buffer.from('fake-sealed-secret'), nonce: Buffer.alloc(12) },
-    0,
+  await insertCredentialWithSecret(
+    store,
+    {
+      id: CREDENTIAL,
+      ownerUserId: MEMBER,
+      type: 'anthropic-api-key',
+      label: 'Test credential',
+    },
+    'fake-member-secret',
   )
   // On no credential: a re-enable judges the session again, and the stub credential would fail.
   await runningSession(SESSION, MEMBER)
@@ -208,10 +222,13 @@ describe('member access follow-up transaction', () => {
 describe('current state and recovery', () => {
   it('runs on a worker with no modules: a removal stops now and removes the credentials', async () => {
     const f = await fixture()
+    await composeAsWorker()
+    const machineId = asMachineId(store.hostMachine!.id)
     await store.credentials.recordPlacement({
       credentialId: CREDENTIAL,
-      machineId: asMachineId(store.hostMachine!.id),
+      machineId,
       kind: 'home',
+      homeId: HOME,
     })
     await memberFacts(store).removeMember(MEMBER, MEMBER)
     expect((await runJobNow(store.database, f.kinds, target()))?.outcome).toBe('done')
@@ -221,8 +238,19 @@ describe('current state and recovery', () => {
     ])
     expect(await store.credentials.get(CREDENTIAL)).toMatchObject({ status: 'revoked' })
     expect(await store.credentials.latestSecret(CREDENTIAL)).toBeNull()
-    // No link here: the placement waits for the machine's link holder, which is nudged.
+    // No link here: the placement's removal is a command that waits for its machine (POD-8075).
     expect((await store.credentials.listPlacements(CREDENTIAL))[0]?.state).toBe('removal-pending')
+    const removals = await store.machineCommands.openOfKind(machineId, 'home.remove')
+    expect(removals).toEqual([
+      expect.objectContaining({
+        id: `effect:home-remove:${CREDENTIAL}:1:${machineId}`,
+        partition: `home:${machineId}:${HOME}`,
+      }),
+    ])
+    expect(await store.machineCommands.get(removals[0]?.id as string)).toMatchObject({
+      onBehalfOf: MEMBER,
+      sentAt: null,
+    })
   })
 
   it('finishes once with no machine connected: no retry while the machine is offline', async () => {
@@ -235,8 +263,14 @@ describe('current state and recovery', () => {
 
   it('keeps failed credential cleanup owed while still stopping the removed member sessions', async () => {
     const f = await fixture()
-    const machineId = asMachineId('machine-interrupted-cleanup')
-    await store.credentials.recordPlacement({ credentialId: CREDENTIAL, machineId, kind: 'home' })
+    await composeAsWorker()
+    const machineId = asMachineId(store.hostMachine!.id)
+    await store.credentials.recordPlacement({
+      credentialId: CREDENTIAL,
+      machineId,
+      kind: 'home',
+      homeId: HOME,
+    })
     vi.spyOn(store.credentials, 'listPlacements').mockRejectedValueOnce(
       new Error('interrupted after revocation'),
     )
@@ -251,6 +285,7 @@ describe('current state and recovery', () => {
     expect((await runJobNow(store.database, f.kinds, target()))?.outcome).toBe('done')
     expect(await job()).toBeUndefined()
     expect((await store.credentials.listPlacements(CREDENTIAL))[0]?.state).toBe('removal-pending')
+    expect(await store.machineCommands.openOfKind(machineId, 'home.remove')).toHaveLength(1)
     expect(await store.settingsAudit.list()).toEqual(audit)
     expect(await f.stops()).toHaveLength(1)
   })
@@ -364,7 +399,10 @@ describe('statement counts', () => {
         await runJobNow(store.database, f.kinds, target())
         await memberFacts(store).enable(MEMBER)
       }),
-      15,
+      // POD-8267 (statement diff against 94880b17f59, at c67725f614): the disable, its run and
+      // the re-enable read one more session row, the session's queued input and one more of
+      // its machine commands: 15 -> 18.
+      18,
     )
   })
 
@@ -372,7 +410,9 @@ describe('statement counts', () => {
     await expectConstantStatements(
       pin('member removal follow-up', () => memberFacts(store).removeMember(MEMBER, MEMBER)),
       // POD-7907: the access stop skips the backlog count: 26 -> 25.
-      25,
+      // POD-8267 (statement diff against 94880b17f59, at c67725f614): the removal deletes one
+      // job row by kind and key: 25 -> 26.
+      26,
     )
   })
 })

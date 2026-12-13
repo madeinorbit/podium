@@ -121,10 +121,14 @@ const CREATES_NOTHING = {
  */
 export const interactionsAnswerInput = z
   .object({
-    id: z.string().min(1),
-    text: z.string().min(1).optional(),
+    id: z.string().min(1).max(4096),
+    text: z
+      .string()
+      .min(1)
+      .max(256 * 1024)
+      .optional(),
     answer: z
-      .object({ kind: z.string().min(1) })
+      .object({ kind: z.string().min(1).max(4096) })
       .passthrough()
       .optional(),
   })

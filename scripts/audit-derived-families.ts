@@ -63,7 +63,7 @@ const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const MODULES = 'apps/server/src/modules'
 
 /**
- * The joined tables this gate governs — POD-314's eleven families. Each is the
+ * The joined tables this gate governs — POD-314's remaining command families. Each is the
  * `(table symbol, owning module)` pair, and the OWNING MODULE is what makes the
  * check meaningful: the table may be imported inside its own family and nowhere
  * else.
@@ -77,7 +77,6 @@ const MODULES = 'apps/server/src/modules'
 export const GOVERNED: readonly { table: string; module: string }[] = [
   { table: 'CONVERSATION_COMMANDS_TRPC', module: 'conversations' },
   { table: 'PERF_COMMANDS_TRPC', module: 'perf' },
-  { table: 'MODEL_COMMANDS_TRPC', module: 'models' },
   { table: 'FILE_COMMANDS_TRPC', module: 'files' },
   { table: 'HOST_COMMANDS_TRPC', module: 'hosts' },
   { table: 'CLOUD_COMMANDS_TRPC', module: 'cloud' },

@@ -37,8 +37,12 @@ async function loadHost(): Promise<HostModules> {
     import('../apps/daemon/src/daemon'),
   ])
   return {
-    // The role list picks the program (POD-7766): `sync` alone is the Sync process.
-    startServer: serverProcess.startServerProcess,
+    // The role list picks the program (POD-7766): `sync` alone is the Sync process. A server
+    // started here is a real one: it starts its machine child whatever a test runner it was
+    // spawned by left in its environment, since without it nothing serves the machine role
+    // (POD-8168). A process that names its roles starts none.
+    startServer: async (opts) =>
+      await serverProcess.startServerProcess({ ...opts, machineChild: 'child' }),
     isAddressInUseError: serverProcess.isAddressInUseError,
     startDaemon: async (opts) => {
       const { promoteMachineAssignment } = await import(
@@ -88,6 +92,11 @@ async function runEntry(): Promise<void> {
   if (process.env.PODIUM_SYNC_CHILD === '1') {
     const { runSyncChildIfRequested } = await import('../apps/server/src/sync-child')
     if (await runSyncChildIfRequested()) return
+  }
+  // A self-hosted server's machine child (POD-8168), the same way: PODIUM_MACHINE_CHILD set.
+  if (process.env.PODIUM_MACHINE_CHILD === '1') {
+    const { runMachineChildIfRequested } = await import('../apps/server/src/machine-child')
+    if (await runMachineChildIfRequested()) return
   }
   // `podium server migrate --database <url>`: the Postgres deploy step [POD-6981]. It is
   // answered here, before the launcher, because it boots nothing, claims no instance

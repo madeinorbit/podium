@@ -6,13 +6,14 @@ import { asMachineId, asUserId, INSTANCE_PREFERENCES_ROW_ID, Inventory } from '@
 import { normalizeSettings } from '@podium/runtime'
 import { DEVICE_GRADE_PRINCIPAL } from '@podium/sync'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { SessionRegistry } from '../live/relay'
 import { INSTALL_FAILING_NOTICE_MS } from '../modules/machines/install-notices'
 import { asSystemWrite } from '../plain-command-scope'
-import { SessionRegistry } from '../relay'
 import type { SessionStore } from '../store'
 import { openWorkerReadSession } from '../sync-worker/read-session'
 import { jobWorkspaceId, type SyncJob } from '../sync-worker/types'
 import { bootstrapVisibility } from '../sync-worker/visibility'
+import { reportInventoryToServer } from '../test-support/daemon-inventory'
 import { countStatements, settledCommand } from '../test-support/statement-count'
 import { openWorkspaceStores } from '../test-support/workspace-stores'
 import { writeProcedureBuilder } from '../trpc'
@@ -100,13 +101,11 @@ function registry(tag: Tag): SessionRegistry {
 
 const report = async (tag: Tag, failing: boolean) =>
   await settledCommand(() =>
-    asSystemWrite(() =>
-      registry(tag).modules.machines.recordInventory(MACHINE, inventory(failing)),
-    ),
+    asSystemWrite(() => reportInventoryToServer(registry(tag), MACHINE, inventory(failing))),
   )
 
 const feature = async (tag: Tag) => {
-  const service = registry(tag).modules.concertmaster
+  const service = registry(tag).live.concertmaster
   if (!service) throw new Error('workspace has no concertmaster service')
   return await service.enabled()
 }

@@ -1,0 +1,1 @@
+ALTER TABLE `queued_messages` DROP COLUMN `retract_requested_at`;

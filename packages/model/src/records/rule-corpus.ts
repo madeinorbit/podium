@@ -80,7 +80,7 @@ export const CORPUS_RECORDS: Readonly<Record<string, readonly Row[]>> = {
       updatedAt: ago(4),
     },
     // Exactly at the 7-day cutoff: not newer than it.
-    { id: 'i7', repoId: 'r2', seq: 2, stage: 'shipping', archived: false, updatedAt: ago(7) },
+    { id: 'i7', repoId: 'r2', seq: 2, stage: 'review', archived: false, updatedAt: ago(7) },
     {
       id: 'i8',
       repoId: 'r1',
@@ -141,7 +141,6 @@ export const CORPUS_RECORDS: Readonly<Record<string, readonly Row[]>> = {
       archived: false,
       issueId: 'i1',
       agentKind: 'claude',
-      headless: false,
       lastActiveAt: ago(0.04),
     },
     {
@@ -198,7 +197,6 @@ export const CORPUS_RECORDS: Readonly<Record<string, readonly Row[]>> = {
       archived: false,
       issueId: 'i3',
       agentKind: 'claude',
-      headless: true,
       lastActiveAt: ago(7),
       agentState: { phase: 'idle', since: ago(7), nativeSubagentCount: 0, idle: { kind: 'done' } },
     },
@@ -218,7 +216,6 @@ export const CORPUS_RECORDS: Readonly<Record<string, readonly Row[]>> = {
       agentKind: 'claude',
       lastActiveAt: ago(100),
     },
-    // `headless` absent: not headless.
     {
       sessionId: 's10',
       status: 'live',
@@ -385,7 +382,7 @@ export const CORPUS_CASES: readonly CorpusCase[] = [
   { rule: 'issueProjection.treeArchive', args: { root: 'i1' }, expect: ['i1', 'i2', 'i3', 'i8'] },
   { rule: 'issueProjection.treeArchive', args: { root: 'gone' }, expect: ['i11'] },
   { rule: 'issueProjection.byStage', args: { stage: 'in_progress' }, expect: ['i1', 'i8'] },
-  { rule: 'issueProjection.byStage', args: { stage: 'review' }, expect: ['i11'] },
+  { rule: 'issueProjection.byStage', args: { stage: 'review' }, expect: ['i11', 'i7'] },
   {
     rule: 'issueProjection.byStagePriority',
     args: { stage: 'in_progress', priority: 2 },
@@ -419,7 +416,7 @@ export const CORPUS_CASES: readonly CorpusCase[] = [
     args: { issueId: 'i1' },
     expect: ['s1', 's10'],
   },
-  { rule: 'issueProjection.tree > session.ofIssue', args: { issueId: 'i3' }, expect: ['s6'] },
+  { rule: 'issueProjection.tree > session.ofIssue', args: { issueId: 'i3' }, expect: ['s6', 's7'] },
   // A tree's archived roster seats, not a shell's (POD-7580). The tree's edges come
   // whole (no where of their own), so `issueDep.toIssue` below answers them.
   {

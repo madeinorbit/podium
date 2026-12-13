@@ -1,7 +1,7 @@
 import type { MessageRecordWire, SessionId, SessionOffer, TranscriptTag } from '@podium/model'
 import type { RuntimeAttachmentRef } from '@podium/protocol/daemon'
 import type { OutboxChatSend } from '../conversation/sends'
-import { type ConversationPendingTurn } from './projection'
+import type { ConversationPendingTurn } from './projection'
 
 /** Facts used by send projection; ledger-only messages need no chat identity. */
 export type ConversationMessage = Pick<
@@ -15,6 +15,7 @@ export type ConversationMessage = Pick<
   | 'reason'
   | 'transcriptItem'
   | 'retractRequestedAt'
+  | 'queue'
   | 'noticeDismissedAt'
 >
 
@@ -102,8 +103,7 @@ export interface ConversationClock {
 
 export interface ConversationSendOptions {
   sessionId: SessionId
-  /** The synced records that say where each sent message stands. Absent for a
-   *  conversation whose sends make no message record (a headless thread). */
+  /** The synced records that say where each sent message stands. Optional for recordless sends. */
   records?: ConversationRecords
   /** The app's shared record pool, also used by notices and the ledger. */
   messageRecords?: {
@@ -147,11 +147,4 @@ export interface ConversationSendOptions {
 
 export function nativeSessionCanInterrupt(status: string | undefined): boolean {
   return status === 'live' || status === 'starting'
-}
-
-export function headlessConversationCanInterrupt(
-  hasThread: boolean,
-  turnRunning: boolean,
-): boolean {
-  return hasThread && turnRunning
 }

@@ -30,6 +30,18 @@ export interface SessionLiveFields {
   readonly geometry?: Geometry | undefined
   /** The harness's latest exact context-window use. */
   readonly contextUsagePercent?: number | undefined
+  /**
+   * When the session was last active (epoch ms): the newer of the record's `lastActiveAt` and
+   * its activity reading's time (POD-8049). Null when neither parses.
+   */
+  readonly activityTimeMs?: number | null | undefined
+  /**
+   * The same activity time as ISO 8601 (POD-8048): what an order, a "most recent" pick or a
+   * shown age reads, beside the record's `lastActiveAt`, which every decision keeps reading
+   * (unread, markRead, retention, the stale rule). Absent on a stored row: read it through
+   * {@link sessionActivityAt}, which falls back to the record's time.
+   */
+  readonly activityAt?: string | undefined
 }
 export type SessionView = SessionMeta & SessionValues & SessionLiveFields
 /**
@@ -39,6 +51,20 @@ export type SessionView = SessionMeta & SessionValues & SessionLiveFields
  */
 export type SessionViewWithLink = SessionView & { readonly reconnecting?: boolean }
 export type SessionViewInput = SessionMetaInput & Partial<SessionValues> & SessionLiveFields
+
+/**
+ * WHEN A SESSION WAS LAST ACTIVE, FOR AN ORDER, A PICK OR A SHOWN AGE (POD-8048): the shared
+ * model's activity time (the newer of the record's `lastActiveAt` and its activity reading), or
+ * the record's time for a stored row that has no model. ISO 8601, comparable as a string; `''`
+ * when neither is known. Never for a decision: unread, markRead and retention read
+ * `lastActiveAt`.
+ */
+export function sessionActivityAt(session: {
+  readonly lastActiveAt?: string | null
+  readonly activityAt?: string | undefined
+}): string {
+  return session.activityAt ?? session.lastActiveAt ?? ''
+}
 
 /** Structural inputs also admit cold summaries and unparsed offline rows. */
 export type SessionValueInput = {

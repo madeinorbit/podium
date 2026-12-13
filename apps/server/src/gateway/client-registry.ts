@@ -46,6 +46,8 @@ import { type SendOutcome, type SendSequenceSource, SequenceBinary } from './ord
  */
 export interface ClientConn {
   id: string
+  /** Arrival order of this socket's composer frames; no document or session-keyed queue. */
+  draftFrameTail?: Promise<void>
   /**
    * The AUTHENTICATED principal for this socket. Device-grade today
    * ({@link ClientPrincipal}); resolved by `client-socket.ts` from transport

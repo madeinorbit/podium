@@ -173,6 +173,14 @@ export const ServerTransferPromoteRequestMessage = z.object({
   vaultDataKey: vaultDataKey.nullable().optional(),
   /** The source's check value for `vaultDataKey`; the target refuses a key that does not match it. */
   vaultCheck: vaultCheck.optional(),
+  /**
+   * The install vault's data key (POD-8454): it seals the install's own secrets in
+   * `server_secrets`, wrapped by the same outside key. Null when the source has none to give.
+   * SECRET, as `vaultDataKey`.
+   */
+  installVaultDataKey: vaultDataKey.nullable().optional(),
+  /** The source's check value for `installVaultDataKey`. */
+  installVaultCheck: vaultCheck.optional(),
 })
 export type ServerTransferPromoteRequestMessage = z.infer<
   typeof ServerTransferPromoteRequestMessage
@@ -246,6 +254,7 @@ export const ServerEndpointResultMessage = z.object({
   transferId,
   operation: ServerEndpointOperation,
   ok: z.boolean(),
+  /** On a refused resume: the URL the daemon already committed to; it did not resume. */
   publicUrl: z.string().min(1).max(2048).optional(),
   error: z.string().max(2_000).optional(),
 })

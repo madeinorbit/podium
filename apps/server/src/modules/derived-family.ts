@@ -1,38 +1,47 @@
 import type { AnyCommandContract, TransportTag } from '@podium/commands'
-import type { UserId } from '@podium/model'
+import type { SessionId, UserId } from '@podium/model'
 import type { TRPCMutationProcedure, TRPCQueryProcedure } from '@trpc/server'
 import type { z } from 'zod'
+import type { ApiServices } from '../api-services'
 import type { Capability } from '../issue-authz'
-import { type PrivateResourceAccess, privateResourceAccess } from '../private-resources'
-import type { RegistryModules, SessionRegistry } from '../relay'
+import {
+  isPrivateOwner,
+  type PrivateResourceAccess,
+  privateResourceAccess,
+} from '../private-resources'
 import type { RepoRegistry } from '../repo-registry'
 import type { ServerCapabilities } from '../server-mode'
+import type { SessionStore } from '../store'
 import type { UsersRepository } from '../store/users'
 import { syncFeedPrincipal } from '../sync/route-support'
-import { type Context, mods, t } from '../trpc'
+import { type Context, t } from '../trpc'
+import type { MachineQueryService } from './machine-queries/service'
 import { sessionStatePrincipalFor } from './sessions/session-state/registry'
 
 /**
  * THE STATE A FAMILY MAY SELECT FROM — the whole of it, and deliberately a
  * closed list rather than the request context.
  *
- * `modules` is the composed service seam. `repos` is the repo registry, which is
- * ALSO a singleton service (`new RepoRegistry(registry, store)`, built once at
- * assembly and put on every context) that simply never made it onto
- * `RegistryModules`. Two families here — `files` and `hosts` — need it for the
- * repo-root allowlist, and the honest options were to widen `RegistryModules`
+ * `services` is the composed service seam. `repos` is the repo registry, which is
+ * ALSO an api service (`ApiServices.repos`, POD-8196, built once per workspace and
+ * put on every context) that never made it onto `ApiServices`. Two families here — `files` and `hosts` — need it for the
+ * repo-root allowlist, and the honest options were to widen `ApiServices`
  * for everyone or to name it here. Naming it here is the smaller claim: it does
  * not change the seam eight other issues depend on, and it keeps the property
  * that matters, which is that a handler is handed STATE and never a `ctx`.
  *
  * What is NOT on this bundle is the point of it. There is no `capability`, no
- * `overrideScope`, no `registry` — so a handler built through this file cannot
- * make an authorization decision even by accident, and cannot reach
- * `ctx.registry.sessionStore` because it has no `ctx` to reach through.
+ * `overrideScope`, no live part — so a handler built through this file cannot
+ * make an authorization decision even by accident, and cannot reach a session
+ * object, a terminal or a machine connection (POD-8190).
  * Authorization is the contract's and the service's; this bundle is state.
  */
 export interface FamilyState {
-  readonly modules: RegistryModules
+  /**
+   * WHAT A REQUEST MAY REACH (POD-8186): the workspace's database services, in every process
+   * that serves the request (`api-services.ts`).
+   */
+  readonly services: ApiServices
   readonly repos: RepoRegistry
   /** Server installation capabilities, distinct from the caller's authority. */
   readonly capabilities?: ServerCapabilities | undefined
@@ -40,7 +49,7 @@ export interface FamilyState {
    * The opt-in telemetry emitter, present only when the server was
    * assembled with one. On the bundle for the same reason as `repos`: exactly one
    * family (`telemetry.preview`) needs it, and naming it here is a smaller claim
-   * than widening `RegistryModules`. Optional, so contexts without one — tests,
+   * than widening `ApiServices`. Optional, so contexts without one — tests,
    * the in-process MCP caller — simply have no preview, which is the shipped
    * behaviour.
    *
@@ -52,20 +61,25 @@ export interface FamilyState {
   /**
    * The durable store. On the bundle because four families genuinely read it —
    * `accounts` (the credential rows), and the per-user `pins` / `snoozes` /
-   * `tabs` lists — and because `RegistryModules` composes SERVICES while these
+   * `tabs` lists — and because `ApiServices` composes SERVICES while these
    * are store tables with no service in front of them.
    *
    * THIS IS THE ONE MEMBER THAT COULD BECOME A BACK DOOR, so it is worth saying
-   * what stops it. `store` is the same object `ctx.registry.sessionStore`
+   * what stops it. `store` is the same object `ctx.workspace.store`
    * resolves to; naming it here does not narrow what a determined handler could
    * touch. What it buys is that the reach is DECLARED — a family that wants the
    * store selects it in its `service` function, in one line a reviewer can see,
-   * instead of spelling `ctx.registry.sessionStore` inline in a procedure body
+   * instead of spelling `ctx.workspace.store` inline in a procedure body
    * where no audit attributes it to a family. Putting a service in front of each
    * of these tables is the right end state and is POD-1071's ownership work, not
    * a router cutover's.
    */
-  readonly store: SessionRegistry['sessionStore']
+  readonly store: SessionStore
+  /**
+   * The machine query service a member's ask goes through (POD-8102): it checks access from
+   * stored facts and asks over this process's link or relays to the link holder (POD-8030).
+   */
+  readonly machineQueries: MachineQueryService
   /**
    * ACCOUNTS AND THEIR CREDENTIALS — the member this bundle gained at POD-1554, when
    * `auth.setPassword` stopped writing one password for the whole instance and started
@@ -128,13 +142,17 @@ export interface FamilyState {
    * THIS PROCESS's event-loop accounting rings (loop design §7.2), for
    * `perf.snapshot`. On the bundle for the same reason as `repos` and
    * `telemetry`: exactly one family reads it, and naming it here is a smaller
-   * claim than widening `RegistryModules` — the handle is a property of the
+   * claim than widening `ApiServices` — the handle is a property of the
    * PROCESS, not a composed service, and the registry composes services.
    *
    * Optional, and absence is a real state rather than a missing wire: at profile
    * level `off` nothing is installed, so there is no handle to pass.
    */
   readonly loopAccounting?: Context['loopAccounting']
+  /** The process that answers, which `perf.*` names (POD-8164). */
+  readonly answeringProcess?: Context['answeringProcess']
+  /** The loop minutes of the daemons linked to this process, for `perf.snapshot` (POD-8164). */
+  readonly linkedLoopMinutes?: Context['linkedLoopMinutes']
   /**
    * WHO IS ASKING — IDENTITY ONLY, and the shape is narrow on purpose.
    *
@@ -200,8 +218,9 @@ export interface DerivedQuery<Svc> {
   readonly input: z.ZodTypeAny
   readonly exposure: readonly TransportTag[]
   // biome-ignore lint/suspicious/noExplicitAny: same erasure as `handler`, and
-  // the per-query types are re-derived by `QueryProcedures` below.
-  readonly run: (svc: Svc, input: any) => unknown
+  // the per-query types are re-derived by `QueryProcedures` below. The options carry the
+  // caller's session reach (POD-8700), which a read about sessions must filter by.
+  readonly run: (svc: Svc, input: any, options: DerivedQueryOptions) => unknown
 }
 
 /**
@@ -283,7 +302,7 @@ export interface DerivedFamily<
   readonly family: string
   /** THE ONE READ OF THE STATE SEAM for every family built through here, and the
    *  ONLY place the service type is pinned — see the note on `AnyDerivedCommand`.
-   *  Most families select a single service (`(s) => s.modules.approvals`); the two
+   *  Most families select a single service (`(s) => s.services.approvals`); the two
    *  that genuinely need a second return a small record naming exactly what they
    *  use, so the widening is visible in the family rather than in this file. */
   readonly service: (state: FamilyState) => Svc
@@ -325,7 +344,7 @@ export type DerivedQueryFamily<Svc, Q extends Record<string, AnyDerivedQuery>> =
  */
 export function assertSurfaceMatchesDeclarations(
   family: string,
-  commands: Record<string, AnyDerivedCommand>,
+  commands: Record<string, Pick<AnyDerivedCommand, 'contract'>>,
   queries: Record<string, AnyDerivedQuery>,
   built: Record<string, unknown>,
 ): void {
@@ -383,7 +402,7 @@ export function assertSurfaceMatchesDeclarations(
  * THE ONE PLACE A REQUEST CONTEXT BECOMES FAMILY STATE.
  *
  * Every derived procedure in every family built through this file goes through
- * this function, and it is the only line in the server that reads `ctx.registry`
+ * this function, and it is the only line in the server that reads `ctx.workspace`
  * on behalf of a derived transport. That is what the "one documented access
  * pattern" criterion means operationally: not that reach-through is forbidden by
  * convention, but that there is exactly one function to audit, and a family that
@@ -403,21 +422,27 @@ const callerUserId = (ctx: Context): UserId => {
 export const privateResourceAccessFor = (ctx: Context): PrivateResourceAccess =>
   privateResourceAccess(
     {
+      // Rows (POD-8162): the data composition's store and the api services' machines.
       sessionOwnerUserId: async (sessionId) =>
-        (await ctx.registry.sessionStore.sessions.getSession(sessionId))?.ownerUserId,
-      machines: mods(ctx).machines,
+        (await ctx.workspace.store.sessions.getSession(sessionId))?.ownerUserId,
+      machines: ctx.workspace.services.machines,
     },
     ctx.principal,
   )
 
+// THE DATA COMPOSITION'S PARTS (POD-8186, POD-8190): every process that serves the request has
+// them, and none of them reaches the live part.
 export const familyState = (ctx: Context): FamilyState => ({
-  modules: mods(ctx),
+  services: ctx.workspace.services,
   repos: ctx.repos,
-  capabilities: ctx.registry.capabilities,
+  capabilities: ctx.workspace.capabilities,
   telemetry: ctx.telemetry,
-  store: ctx.registry.sessionStore,
+  store: ctx.workspace.store,
   ...(ctx.users ? { users: ctx.users } : {}),
-  ...(ctx.registry.memberCredentials ? { credentials: ctx.registry.memberCredentials } : {}),
+  ...(ctx.workspace.credentials ? { credentials: ctx.workspace.credentials } : {}),
+  get machineQueries() {
+    return ctx.machineQueries()
+  },
   ...(ctx.loginRequired ? { loginRequired: ctx.loginRequired } : {}),
   ...(ctx.loginPolicy ? { loginPolicy: ctx.loginPolicy } : {}),
   hostLocalRequest: ctx.hostLocalRequest,
@@ -429,6 +454,8 @@ export const familyState = (ctx: Context): FamilyState => ({
     : {}),
   ...(ctx.handOffActivation ? { handOffActivation: ctx.handOffActivation } : {}),
   ...(ctx.loopAccounting ? { loopAccounting: ctx.loopAccounting } : {}),
+  ...(ctx.answeringProcess ? { answeringProcess: ctx.answeringProcess } : {}),
+  ...(ctx.linkedLoopMinutes ? { linkedLoopMinutes: ctx.linkedLoopMinutes } : {}),
   ...(ctx.connect ? { connect: ctx.connect } : {}),
   ...(ctx.tunnelHealth ? { tunnelHealth: ctx.tunnelHealth } : {}),
   caller: {
@@ -437,9 +464,61 @@ export const familyState = (ctx: Context): FamilyState => ({
     actorSessionId: ctx.capability.actorSessionId,
   },
   feedPrincipal: syncFeedPrincipal(ctx.principal),
-  privateAccess: privateResourceAccessFor(ctx),
+  get privateAccess() {
+    return privateResourceAccessFor(ctx)
+  },
   principal: ctx.principal,
 })
+
+/**
+ * WHICH SESSIONS THE CALLER MAY REACH (POD-8700) — handed to every derived query beside its
+ * input, because a query's service selector narrows the state and a read about sessions must
+ * still filter to the caller's own. Sessions are private (design §2.3, POD-6283): the person
+ * behind the caller reaches the sessions they own and no other, admin or not. This is the rule
+ * the feed applies to the same rows (`feed-visibility.ts`, `maySeeSession`) and the one
+ * `mayReachPrivate` decides everywhere else; a missing session answers false, like somebody
+ * else's, so a refusal reads as absence.
+ */
+export interface SessionReach {
+  /** The person whose sessions the caller reaches: the user, or an agent's delegating human. */
+  readonly owner: UserId
+  /** The caller may reach this session. */
+  reaches(sessionId: SessionId): Promise<boolean>
+  /** Which of these sessions the caller may reach, in one batched owner read. */
+  reachable(sessionIds: readonly SessionId[]): Promise<ReadonlySet<SessionId>>
+}
+
+/** What the builder hands a query beside its input. */
+export interface DerivedQueryOptions {
+  readonly signal?: AbortSignal | undefined
+  readonly reach: SessionReach
+}
+
+/** The caller's reach, from the one place a request becomes family state. */
+export const sessionReachOf = (
+  state: Pick<FamilyState, 'caller' | 'privateAccess' | 'store'>,
+): SessionReach => ({
+  owner: state.caller.userId,
+  reaches: async (sessionId) => await state.privateAccess.ownsSession(sessionId),
+  reachable: async (sessionIds) => {
+    const unique = [...new Set(sessionIds)]
+    if (unique.length === 0) return new Set()
+    const rows = await state.store.sessions.getSessions(unique)
+    return new Set(
+      unique.filter((id) => isPrivateOwner(state.caller.userId, rows.get(id)?.ownerUserId)),
+    )
+  },
+})
+
+/**
+ * EVERY QUERY THIS BUILDER SERVES, by `family.name` (POD-8700). Filled as each family is
+ * built, at module load, so `derived-query-reach.test.ts` can hold every served query to a
+ * declared answer on session reach: a new query that nobody classified fails there by name.
+ */
+const SERVED_QUERIES = new Map<string, AnyDerivedQuery>()
+
+/** The queries served through {@link derivedFamilyProcedures} so far, by `family.name`. */
+export const servedDerivedQueries = (): ReadonlyMap<string, AnyDerivedQuery> => SERVED_QUERIES
 
 /**
  * A family's QUERIES, built from its query table. Its writes are not built here
@@ -454,13 +533,15 @@ export function derivedFamilyProcedures<Svc, Q extends Record<string, AnyDerived
 
   for (const [name, query] of Object.entries(spec.queries)) {
     if (!query.exposure.includes('trpc')) continue
+    SERVED_QUERIES.set(`${spec.family}.${name}`, query)
     // THE ONE ACCESS PATTERN: the seam is read here, the service is handed to
     // the query, and the query never sees a ctx.
-    built[name] = t.procedure
-      .input(query.input)
-      .query(({ ctx, input, signal }) =>
-        query.run(spec.service(familyState(ctx)), input, { signal }),
-      )
+    // The reach is handed to EVERY query (POD-8700): a read that returns anything about a
+    // session filters to the sessions this caller may reach, the rule the feed applies.
+    built[name] = t.procedure.input(query.input).query(({ ctx, input, signal }) => {
+      const state = familyState(ctx)
+      return query.run(spec.service(state), input, { signal, reach: sessionReachOf(state) })
+    })
   }
 
   assertSurfaceMatchesDeclarations(spec.family, {}, spec.queries, built)

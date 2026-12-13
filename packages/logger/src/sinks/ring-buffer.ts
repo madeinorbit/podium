@@ -1,5 +1,5 @@
 import type { LogRecord } from '../record'
-import type { Sink } from '../sinks'
+import { type Sink, scrubForSink } from '../sinks'
 
 /** ~500 records: a minute or so of real traffic, in bounded memory (spec). */
 export const DEFAULT_RING_CAPACITY = 500
@@ -49,7 +49,7 @@ export function createRingBufferSink(options: RingBufferOptions = {}): RingBuffe
     minLevel: 'trace',
     capacity,
     write(record: LogRecord): void {
-      slots[written % capacity] = record
+      slots[written % capacity] = scrubForSink(record)
       written += 1
     },
     snapshot(): LogRecord[] {

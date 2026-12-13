@@ -19,7 +19,6 @@ import {
   type ApprovalOp,
   FEATURES,
   type FeatureId,
-  type LocalDaemonLink,
   resolveFeatureState,
   SERVER_MOVE_CAPABILITY,
   wireSchemaDigest,
@@ -128,6 +127,7 @@ const LAUNCH_BOOL_FLAGS = ['--local', '--reconfigure', '--takeover']
 // available even when the selected state root cannot safely be claimed.
 const HELP_DELEGATED = new Set([
   'issue',
+  'command',
   'session',
   'worktree',
   'workspace',
@@ -267,6 +267,7 @@ export type LaunchPlan =
     }
   | { kind: 'issue'; args: string[] }
   | { kind: 'session'; args: string[] }
+  | { kind: 'command'; args: string[] }
   | { kind: 'mail'; args: string[] }
   | { kind: 'offer'; args: string[] }
   | { kind: 'concertmaster'; args: string[] }
@@ -326,8 +327,8 @@ export type LaunchPlan =
       /** `--takeover`: displace a LIVE same-role instance. Without it, runInProcess
        *  refuses to start when the run registry shows a live holder (#18). */
       takeover: boolean
-      /** `podium server --roles api,machine`: the parts this server process runs
-       *  (POD-7332). Absent: PODIUM_SERVER_ROLES, else all of them. */
+      /** `podium server --roles api,worker`: the parts this server process runs
+       *  (POD-7332). Absent: PODIUM_SERVER_ROLES, else the self-hosted parent's. */
       serverRoles?: readonly string[]
     }
 
@@ -778,6 +779,7 @@ export function resolvePlan(
   // `podium profile …`: named agent setups issues and sessions start from (POD-6107).
   if (argv[0] === 'profile' || argv[0] === 'profiles')
     return { kind: 'profile', args: argv.slice(1) }
+  if (argv[0] === 'machine' && argv[1] === 'status' && argv.length === 2) return { kind: 'status' }
   // `podium machine [list|show]`: which machines exist, which are usable, and what
   // is registered on them — the read a coordinator needs before placing work.
   if (argv[0] === 'machine' || argv[0] === 'machines')
@@ -868,6 +870,7 @@ export function resolvePlan(
   }
   if (argv[0] === 'issue') return { kind: 'issue', args: argv.slice(1) }
   if (argv[0] === 'session') return { kind: 'session', args: argv.slice(1) }
+  if (argv[0] === 'command') return { kind: 'command', args: argv.slice(1) }
   if (argv[0] === 'mail') return { kind: 'mail', args: argv.slice(1) }
   if (argv[0] === 'offer') return { kind: 'offer', args: argv.slice(1) }
   if (argv[0] === 'concertmaster') return { kind: 'concertmaster', args: argv.slice(1) }
@@ -1031,7 +1034,8 @@ export function helpText(enabledFeatures: ReadonlySet<FeatureId> = new Set()): s
     '  all-in-one            Run server + daemon in this process (alias: all)',
     '  server [--roles <list>]',
     '                        Run only the server; --roles picks its parts from',
-    '                        api,machine,worker or sync alone (default: api,machine,worker)',
+    '                        api, machine, worker or sync alone, never api with machine',
+    '                        (default: api and worker here, machine and sync as children)',
     '  daemon [--local] [--server <url>] [--pair <code>] [--name <name>]',
     '                        Run only the daemon (connects to a server)',
     '  parent                Supervise server (+ background worker) and daemon children',
@@ -1097,6 +1101,7 @@ export function helpText(enabledFeatures: ReadonlySet<FeatureId> = new Set()): s
     '  vault status           Where the credential vault key file is, and whether it opens',
     '  vault reset --confirm  Delete every stored secret after the key file was lost',
     '  session <command>     Send turns to agent sessions; status/read for a peek',
+    '  command <command>     A machine command’s status: show, cancel, list',
     '  machine <command>     List the machines this session can place work on',
     '  automation schedule --at <ISO> --message <text> [--session <id> | --fresh ...]',
     '                        Request a one-off session wake (agent sessions only)',
@@ -1195,8 +1200,11 @@ export interface DaemonStartOptions {
   installCodexHooks?: boolean
   /** Production daemons install env-gated Grok Build lifecycle hooks at boot. */
   installGrokHooks?: boolean
-  /** In-process daemon↔server channel [POD-196] — all-in-one mode only. */
-  localLink?: LocalDaemonLink
+  /**
+   * All-in-one only: the daemon runs in the server's process (POD-8168). It links over `/daemon`
+   * through the server's port like any daemon; its log records are already on this disk.
+   */
+  inServerProcess?: boolean
   /**
    * All-in-one only: this daemon's exit would stop the server too, because they
    * are one PID (POD-2210). The daemon refuses updates rather than converging
@@ -1231,7 +1239,7 @@ export function daemonOptionsForPlan(
     // resolved to their own launch plans long before this, and each of their
     // components starts as its own process with its own manager. So this is
     // exactly the shape whose daemon must not exit to finish an update.
-    ...(plan.mode === 'all-in-one' ? { exitStopsServer: true } : {}),
+    ...(plan.mode === 'all-in-one' ? { exitStopsServer: true, inServerProcess: true } : {}),
     installCodexHooks: true,
     installGrokHooks: true,
     ...(plan.mode === 'daemon' && plan.pairCode ? { pairCode: plan.pairCode } : {}),
@@ -1287,9 +1295,6 @@ export interface HostModules {
     handOffActivation?: () => Promise<'handed-off' | 'unavailable'>
   }): Promise<{
     port: number
-    /** In-process daemon channel [POD-196] — passed to the all-in-one daemon
-     *  so per-frame traffic skips the loopback WebSocket entirely. */
-    localDaemonLink?: LocalDaemonLink
     recoveryOnly: boolean
     close(): Promise<void>
   }>
@@ -1457,7 +1462,6 @@ async function runInProcess(
   }
 
   let serverPort = port
-  let localDaemonLink: LocalDaemonLink | undefined
   let recoveryOnly = false
   if (wantsHost && !host) host = await loadHost()
   if (await finishIfStopped()) return
@@ -1511,7 +1515,6 @@ async function runInProcess(
     serverHandle = server
     if (await finishIfStopped()) return
     serverPort = server.port
-    localDaemonLink = server.localDaemonLink
     recoveryOnly = server.recoveryOnly
     if (recoveryOnly) lifecycle?.degraded('recovery-only: serving without a local daemon')
     console.log(`podium server up on ${localServerUrl(serverPort)}`)
@@ -1537,11 +1540,6 @@ async function runInProcess(
       } catch (e) {
         console.error((e as Error).message)
         process.exit(2)
-      }
-      // All-in-one: hand the daemon the server's in-process channel [POD-196]
-      // so per-frame traffic never touches the loopback WebSocket.
-      if (modePlan.mode === 'all-in-one' && localDaemonLink) {
-        daemonOptions.localLink = localDaemonLink
       }
     }
     const { startDaemon } = host
@@ -2400,6 +2398,12 @@ export async function main(
     case 'issue': {
       const { issueCliMain } = await import('./issue-cli')
       await issueCliMain(plan.args)
+      return
+    }
+    // `podium command <show|cancel|list>`: a machine command's status (POD-8015).
+    case 'command': {
+      const { commandCliMain } = await import('./command-cli')
+      await commandCliMain(plan.args)
       return
     }
     // `podium session <command>`: submit real turns to exact sessions through the

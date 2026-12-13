@@ -88,7 +88,7 @@ export function rowVoice(input: RowVoiceInput): RowVoice {
   if (input.showsChildProgress && total > 0 && done === total)
     return { tone: 'settled', word: 'Subtasks done', sub: fraction }
   if ((issue as { blocked?: boolean }).blocked) return { tone: 'idle', word: 'Blocked', sub }
-  if (status === 'in_progress' || status === 'review' || status === 'shipping')
+  if (status === 'in_progress' || status === 'review')
     return {
       tone: 'active',
       word: status === 'review' ? 'In review' : capitalize(issueStatusLabel(issue).toLowerCase()),

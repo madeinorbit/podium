@@ -46,8 +46,7 @@ export interface TranscriptLogOptions extends TranscriptSourceOptions {
   /** The conversation owns real-time scheduling; a standalone log merges immediately. */
   enqueueFrame?: (items: TranscriptItem[], meta: { reset: boolean }) => void
   onChange?: (change: TranscriptChange) => void
-  /** Headless threads prepend machine-authored seed/delta blocks; those are
-   *  not operator prompts. Mirrors the handoff prompt predicate. */
+  /** Machine-authored context blocks are not operator prompts. */
   collapseMachineContext?: boolean
 }
 

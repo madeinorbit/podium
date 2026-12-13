@@ -42,7 +42,42 @@ export type ServerReadinessReason =
 export const BOOT_RELEVANT_CONFIG_FIELDS = ['mode', 'persistence'] as const
 export type BootRelevantConfigField = (typeof BOOT_RELEVANT_CONFIG_FIELDS)[number]
 
+// Public presentation flags only. The server still authorizes each operation.
+export interface ClientServerCapabilities {
+  readonly hosted: boolean
+  readonly noticeEmail?: true
+  readonly serverUpdates: boolean
+  readonly serverTransfer: boolean
+  readonly setupRoutes: boolean
+  readonly hostSignIn: boolean
+  readonly hostMachine: boolean
+}
+
+function isClientServerCapabilities(value: unknown): value is ClientServerCapabilities {
+  if (!value || typeof value !== 'object') return false
+  const flags = value as Partial<ClientServerCapabilities>
+  return (
+    typeof flags.hosted === 'boolean' &&
+    (flags.noticeEmail === undefined || (flags.hosted && flags.noticeEmail === true)) &&
+    typeof flags.serverUpdates === 'boolean' &&
+    typeof flags.serverTransfer === 'boolean' &&
+    typeof flags.setupRoutes === 'boolean' &&
+    typeof flags.hostSignIn === 'boolean' &&
+    typeof flags.hostMachine === 'boolean' &&
+    (!flags.hosted ||
+      !(
+        flags.serverUpdates ||
+        flags.serverTransfer ||
+        flags.setupRoutes ||
+        flags.hostSignIn ||
+        flags.hostMachine
+      ))
+  )
+}
+
 export interface ServerReadiness {
+  /** Optional when talking to an older installation. */
+  readonly server?: { readonly capabilities: ClientServerCapabilities }
   readonly state: ServerReadinessState
   /** The instance DOING WORK: agents, sessions, repos, the operator transport. */
   readonly dataPlane: 'blocked' | 'available'
@@ -90,6 +125,8 @@ function isStaleList(value: unknown): value is readonly BootRelevantConfigField[
 export function isServerReadiness(value: unknown): value is ServerReadiness {
   if (!value || typeof value !== 'object') return false
   const candidate = value as Partial<ServerReadiness>
+  if (candidate.server !== undefined && !isClientServerCapabilities(candidate.server?.capabilities))
+    return false
   if (candidate.stale !== undefined && !isStaleList(candidate.stale)) return false
   // Stale boot fields are what activation_pending MEANS. Any other state naming
   // them is contradicting itself, and a client must not render the contradiction.

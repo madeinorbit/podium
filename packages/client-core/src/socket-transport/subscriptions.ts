@@ -11,6 +11,7 @@ import {
   type TopicKind,
   type TopicPayload,
   type TopicPosition,
+  type TopicValueState,
   topicDeclaration,
   topicKey,
   topicRoutingKey,
@@ -23,19 +24,43 @@ export type ClientSubscriptionDurability = 'durable' | 'ephemeral'
  *
  * - `pending`: subscribed, no snapshot yet. A fresh client shows this as
  *   unknown too; it is never a stale value.
- * - `value`: the server's current value at `position`.
- * - `unknown`: the server said unknown, or the connection was declared lost;
- *   `last` is the newest value held before that, for "last seen", and `since`
- *   when it went unknown.
+ * - `value`: the server's current value at `position`. A saved reading's value
+ *   (POD-8050) also carries `at`, the reporting machine's time of it (epoch ms).
+ * - `unknown`: the server said unknown or last known, or the connection was
+ *   declared lost; `last` is the newest value held before that, for "last
+ *   seen", `lastAt` its observation time when the server sent one, and `since`
+ *   when it went unknown. A saved reading the server answers `lastKnown` is
+ *   unknown with that value as `last`.
  * - `closed`: the server ended the subscription (refused, revoked, …). It is
  *   asked again on the next socket, after a declared loss, or when the
  *   principal's access moves.
  */
 export type TopicState<P = unknown> =
   | { readonly status: 'pending' }
-  | { readonly status: 'value'; readonly value: P; readonly position: TopicPosition }
-  | { readonly status: 'unknown'; readonly last?: P; readonly since: number }
-  | { readonly status: 'closed'; readonly reason: TopicClosedReason; readonly last?: P }
+  | {
+      readonly status: 'value'
+      readonly value: P
+      readonly position: TopicPosition
+      readonly at?: number
+    }
+  | {
+      readonly status: 'unknown'
+      readonly last?: P
+      readonly lastAt?: number
+      readonly since: number
+    }
+  | {
+      readonly status: 'closed'
+      readonly reason: TopicClosedReason
+      readonly last?: P
+      readonly lastAt?: number
+    }
+
+/** What a value frame says beside its payload: a saved reading's state and time (POD-8050). */
+export interface TopicFrameReading {
+  readonly state?: TopicValueState
+  readonly observedAt?: string
+}
 
 export interface TopicListener<P = unknown> {
   /** Value kinds: every state change, starting with the current state. */
@@ -75,8 +100,22 @@ const FEED_KEY = 'principal:authenticated' as RoutingKey
 const sameRoom = (left: RoomRef, right: RoomRef): boolean =>
   left.kind === right.kind && left.id === right.id
 
-const lastValue = (state: TopicState): unknown =>
-  state.status === 'value' ? state.value : state.status === 'pending' ? undefined : state.last
+/** The newest value a state holds, and its observation time: what "last seen" keeps. */
+const lastOf = (state: TopicState): { last?: unknown; lastAt?: number } => {
+  if (state.status === 'pending') return {}
+  const last = state.status === 'value' ? state.value : state.last
+  const lastAt = state.status === 'value' ? state.at : state.lastAt
+  return {
+    ...(last !== undefined ? { last } : {}),
+    ...(lastAt !== undefined ? { lastAt } : {}),
+  }
+}
+
+const observedMs = (observedAt: string | undefined): number | undefined => {
+  if (observedAt === undefined) return undefined
+  const ms = Date.parse(observedAt)
+  return Number.isFinite(ms) ? ms : undefined
+}
 
 /**
  * The one client-side subscription registry.
@@ -195,24 +234,49 @@ export class ClientSubscriptionRegistry {
    * A snapshot: always applied, it starts the position over (a new epoch
    * always arrives as one). An absent payload is the valid `unknown`.
    */
-  applyTopicSnapshot(entry: TopicEntry, position: TopicPosition, payload: unknown): void {
+  applyTopicSnapshot(
+    entry: TopicEntry,
+    position: TopicPosition,
+    payload: unknown,
+    reading: TopicFrameReading = {},
+  ): void {
     entry.position = position
-    entry.state =
-      payload === undefined
-        ? { status: 'unknown', last: lastValue(entry.state), since: Date.now() }
-        : { status: 'value', value: payload, position }
+    const at = observedMs(reading.observedAt)
+    if (payload === undefined) {
+      entry.state = { status: 'unknown', ...lastOf(entry.state), since: Date.now() }
+    } else if (reading.state === 'lastKnown') {
+      // A saved reading whose machine is not live now: the value is last seen, at its time.
+      entry.state = {
+        status: 'unknown',
+        last: payload,
+        ...(at !== undefined ? { lastAt: at } : {}),
+        since: Date.now(),
+      }
+    } else {
+      entry.state = {
+        status: 'value',
+        value: payload,
+        position,
+        ...(at !== undefined ? { at } : {}),
+      }
+    }
   }
 
   /** An update applies only if its position is newer in the same epoch (D19). */
-  applyTopicUpdate(entry: TopicEntry, position: TopicPosition, payload: unknown): boolean {
+  applyTopicUpdate(
+    entry: TopicEntry,
+    position: TopicPosition,
+    payload: unknown,
+    reading: TopicFrameReading = {},
+  ): boolean {
     if (!isNewerTopicPosition(entry.position, position)) return false
     if (entry.position === undefined) return false
-    this.applyTopicSnapshot(entry, position, payload)
+    this.applyTopicSnapshot(entry, position, payload, reading)
     return true
   }
 
   closeTopic(entry: TopicEntry, reason: TopicClosedReason): void {
-    entry.state = { status: 'closed', reason, last: lastValue(entry.state) }
+    entry.state = { status: 'closed', reason, ...lastOf(entry.state) }
   }
 
   /**
@@ -228,7 +292,7 @@ export class ClientSubscriptionRegistry {
       entry.askedOn = undefined
       if (topicDeclaration(entry.kind).style !== 'value') continue
       if (entry.state.status === 'unknown') continue
-      entry.state = { status: 'unknown', last: lastValue(entry.state), since }
+      entry.state = { status: 'unknown', ...lastOf(entry.state), since }
       changed.push(entry)
     }
     return changed

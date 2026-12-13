@@ -23,6 +23,7 @@ import { buildIdentity } from '../../../../packages/identity/src/core'
 import { saveInvitation } from '../../../../packages/identity/src/expiry'
 import { invitationById } from '../../../../packages/identity/src/membership/statements'
 import { createJobKinds, type JobKindDefinition, type JobKinds } from '../modules/jobs/kinds'
+import { type JobRunnerDiagnostics, type JobRunResult, keptJobStore } from '../modules/jobs/runner'
 import type { SessionStore } from '../store'
 import { probeStatements, type StatementProbeHolder } from '../store/executor/statement-probe'
 import { openTestStore, testStoreLocation } from '../test-support/open-test-store'
@@ -34,11 +35,82 @@ import {
 } from './change-notice-refs'
 import {
   defineIdentityChangeJobs,
-  type IdentityFollowing,
+  type IdentityListening,
+  identityJobRunner,
+  listenForIdentityChanges,
+  type MembershipCatchUpStatus,
   membershipCatchUpOfJob,
-  startIdentityFollowing,
+  membershipCatchUpStatusOf,
 } from './identity-changes'
 import { identitySeamDeps } from './server-identity'
+
+/**
+ * One workspace's notices and its lane `identity`, as a hosted deployment splits them (POD-8406):
+ * the listen of the `machine` process that holds the workspace and the runner of the background
+ * worker, here in one place for this workspace only.
+ */
+interface IdentityFollowing {
+  status(): MembershipCatchUpStatus
+  diagnostics(): JobRunnerDiagnostics
+  recover(): Promise<void>
+  stop(boundMs?: number): Promise<void>
+}
+
+/** Undefined when the identity announces no changes, as the listen is. */
+async function startIdentityFollowing(options: {
+  readonly database: SessionStore['database']
+  readonly identity: WorkspaceIdentity
+  readonly store: SessionStore
+  readonly kinds?: JobKinds
+}): Promise<IdentityFollowing | undefined> {
+  const { database, identity, store } = options
+  if (!identity.followChanges) return undefined
+  const workspaceId = store.workspaceId
+  let failures = 0
+  let listening: IdentityListening | undefined
+  const runner = identityJobRunner({
+    database,
+    workspaces: () => [workspaceId],
+    identityOf: async () => ({ identity, release: () => undefined }),
+    workspaceStore: keptJobStore(store),
+    ...(options.kinds ? { kinds: options.kinds } : {}),
+    onRun: (result: JobRunResult) => {
+      if (result.workspaceId !== workspaceId) return
+      if (result.kind !== IDENTITY_MEMBERSHIP_CATCH_UP.kind) return
+      if (result.outcome === 'done') failures = 0
+      else if (result.outcome === 'failed' || result.outcome === 'parked') failures = result.attempt
+    },
+    // A scan means the workspace database answers again: what a failed schedule owes is due.
+    afterScan: () => {
+      if (listening?.owed) void listening.recover()
+    },
+  })
+  runner.start()
+  try {
+    listening = await listenForIdentityChanges({ database, identity, workspaceId })
+  } catch (err) {
+    await runner.close(0)
+    throw err
+  }
+  const started = listening
+  if (!started) {
+    await runner.close(0)
+    return undefined
+  }
+  let stopping: Promise<void> | undefined
+  return {
+    status: () => membershipCatchUpStatusOf(failures, started.owed),
+    diagnostics: () => runner.diagnostics(),
+    recover: () => started.recover(),
+    stop: (boundMs = 5_000) => {
+      stopping ??= (async () => {
+        await started.stop()
+        await runner.close(boundMs)
+      })()
+      return stopping
+    },
+  }
+}
 
 const stores: SessionStore[] = []
 const following: IdentityFollowing[] = []
@@ -170,7 +242,6 @@ async function follow(
     database: f.app.database,
     identity: overrides.identity ?? f.workspace,
     store: f.app,
-    placement: 'worker',
     ...(overrides.kinds ? { kinds: overrides.kinds } : {}),
   })
   if (!started) throw new Error('the identity announces no changes')
@@ -200,6 +271,98 @@ async function settled(f: Awaited<ReturnType<typeof twoDatabases>>, following: I
 }
 
 describe('a separate identity database followed by its notices', () => {
+  it('a failed identity job releases its binding before its store hold', async () => {
+    const f = await twoDatabases()
+    const released: string[] = []
+    const runner = identityJobRunner({
+      database: f.app.database,
+      kinds: quickKinds(),
+      workspaceStore: async () => ({ store: f.app, release: () => void released.push('store') }),
+      identityOf: async () => ({
+        identity: {
+          ...f.workspace,
+          catchUp: async () => {
+            throw new Error('identity unavailable')
+          },
+        },
+        release: () => {
+          f.workspace.release()
+          released.push('identity')
+        },
+      }),
+    })
+    try {
+      await f.app.database.jobs.schedule({
+        workspace: f.app.workspaceId,
+        kind: IDENTITY_MEMBERSHIP_CATCH_UP.kind,
+        key: '',
+        lane: 'identity',
+        delayMs: 0,
+        payloadJson: null,
+      })
+      expect(
+        await runner.runNow(IDENTITY_MEMBERSHIP_CATCH_UP.kind, f.app.workspaceId),
+      ).toMatchObject({
+        outcome: 'failed',
+        error: 'identity unavailable',
+      })
+      expect(released).toEqual(['identity', 'store'])
+    } finally {
+      await runner.close(0)
+    }
+  })
+
+  it('shutdown releases an unfinished identity job before its store, once', async () => {
+    const f = await twoDatabases()
+    const released: string[] = []
+    let entered!: () => void
+    const started = new Promise<void>((resolve) => {
+      entered = resolve
+    })
+    let finish!: () => void
+    const gate = new Promise<void>((resolve) => {
+      finish = resolve
+    })
+    const runner = identityJobRunner({
+      database: f.app.database,
+      kinds: quickKinds(),
+      workspaceStore: async () => ({ store: f.app, release: () => void released.push('store') }),
+      identityOf: async () => ({
+        identity: {
+          ...f.workspace,
+          catchUp: async () => {
+            entered()
+            await gate
+            return { applied: 0 }
+          },
+        },
+        release: () => {
+          f.workspace.release()
+          released.push('identity')
+        },
+      }),
+    })
+    await f.app.database.jobs.schedule({
+      workspace: f.app.workspaceId,
+      kind: IDENTITY_MEMBERSHIP_CATCH_UP.kind,
+      key: '',
+      lane: 'identity',
+      delayMs: 0,
+      payloadJson: null,
+    })
+    const running = runner.runNow(IDENTITY_MEMBERSHIP_CATCH_UP.kind, f.app.workspaceId)
+    try {
+      await started
+      await runner.close(0)
+      expect(released).toEqual(['identity', 'store'])
+    } finally {
+      finish()
+      await running
+      await runner.close(0)
+    }
+    expect(released.filter((resource) => resource === 'identity')).toHaveLength(1)
+  })
+
   it('a change made elsewhere reaches the member rows by its notice, through a job', async () => {
     const f = await twoDatabases()
     const following = await follow(f)
@@ -449,7 +612,11 @@ describe('a separate identity database followed by its notices', () => {
       timeout: 10_000,
       interval: 20,
     })
-    expect(following.status()).toMatchObject({ state: 'current', consecutiveFailures: 0 })
+    // The run that applied it is recorded once its commit returns: the status follows it.
+    await vi.waitFor(
+      () => expect(following.status()).toMatchObject({ state: 'current', consecutiveFailures: 0 }),
+      { timeout: 10_000, interval: 5 },
+    )
     expect(await membershipCatchUpOfJob(f.app.database, f.app.workspaceId)).toMatchObject({
       state: 'current',
     })
@@ -494,9 +661,35 @@ describe('a separate identity database followed by its notices', () => {
         database: f.app.database,
         identity: plain,
         store: f.app,
-        placement: 'worker',
       }),
     ).toBeUndefined()
+  })
+
+  it('the listen alone schedules the rows and runs none (hosted, POD-8406)', async () => {
+    const f = await twoDatabases()
+    const listening = await listenForIdentityChanges({
+      database: f.app.database,
+      identity: f.workspace,
+      workspaceId: f.app.workspaceId,
+    })
+    if (!listening) throw new Error('the identity announces changes')
+    cleanups.push(() => listening.stop())
+    const row = (kind: string) => f.app.database.jobs.get(f.app.workspaceId, kind, '')
+    // Listening scheduled every job due now; nothing here runs them.
+    await vi.waitFor(async () => {
+      expect(await row(IDENTITY_MEMBERSHIP_CATCH_UP.kind)).toMatchObject({ lane: 'identity' })
+      expect(await row(IDENTITY_SEPARATE_INVITATION_EXPIRY.kind)).toMatchObject({
+        lane: 'identity',
+      })
+    })
+    expect(await row(IDENTITY_SEPARATE_CODE_EXPIRY.kind)).toBeUndefined()
+    await f.adoptAdmin('Bob')
+    f.listen.deliver({ kind: 'membership', workspaceId: f.app.workspaceId })
+    // A notice is a schedule, never a run: the member row waits for lane `identity`.
+    expect(await f.applied()).toBe(0)
+    expect(listening.owed).toBe(false)
+    await listening.stop()
+    expect(f.listen.listening).toBe(0)
   })
 })
 
@@ -546,7 +739,6 @@ describe.runIf(testStoreEngine() === 'pg')('the notice on Postgres', () => {
       database: app.database,
       identity: workspace,
       store: app,
-      placement: 'worker',
     })
     if (!started) throw new Error('not followed')
     following.push(started)

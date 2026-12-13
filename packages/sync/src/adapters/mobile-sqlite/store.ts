@@ -134,6 +134,8 @@ import {
   unloadResident,
 } from '../../replica/disk-index'
 import type {
+  CachedReading,
+  CachedReadingKey,
   CacheMutation,
   OwnedSyncSpan,
   ReplicaCacheStore,
@@ -170,6 +172,7 @@ import {
   META_TABLE,
   migrateSchema,
   OUTBOX_TABLE,
+  READING_TABLE,
   REPLICA_SCHEMA_VERSION,
   readSchemaVersion,
   type StoredOutboxRecord,
@@ -481,6 +484,7 @@ export class SqliteSyncStore {
           sql: `DELETE FROM ${OUTBOX_TABLE} WHERE principal = ?`,
           params: [principal],
         },
+        clearReadingsOp(principal),
       )
       draft.diskOnly.delete(principal)
       draft.entities.set(principal, new ChangedKeyDraft<EntityRecord, RowMirror>(new RowMirror()))
@@ -1060,6 +1064,7 @@ export class SqliteSyncStore {
       this.db.exec(`DELETE FROM ${ENTITY_TABLE}`)
       this.db.exec(`DELETE FROM ${META_TABLE}`)
       this.db.exec(`DELETE FROM ${INDEX_TABLE}`)
+      this.db.exec(`DELETE FROM ${READING_TABLE}`)
       this.writeIndexFlag()
       this.db.exec('COMMIT')
     } catch (error) {
@@ -1198,9 +1203,11 @@ export class SqliteSyncStore {
         const removeRow = this.db.prepare(
           `DELETE FROM ${ENTITY_TABLE} WHERE principal = ? AND entity = ? AND entity_id = ?`,
         )
+        const removeReadings = this.db.prepare(RECORD_READINGS_DELETE)
         for (const row of excluded) {
           const { entity, entityId } = splitRowKey(row.key)
           removeRow.run(row.principal, entity, entityId)
+          removeReadings.run(row.principal, entity, entityId)
         }
         this.db.exec('COMMIT')
       } catch (error) {
@@ -1454,7 +1461,11 @@ export class SqliteSyncStore {
       const removeRow = this.db.prepare(
         `DELETE FROM ${ENTITY_TABLE} WHERE principal = ? AND entity = ? AND entity_id = ?`,
       )
-      for (const row of excluded) removeRow.run(row.principal, row.entity, row.entity_id)
+      const removeReadings = this.db.prepare(RECORD_READINGS_DELETE)
+      for (const row of excluded) {
+        removeRow.run(row.principal, row.entity, row.entity_id)
+        removeReadings.run(row.principal, row.entity, row.entity_id)
+      }
       for (const rewrite of scrubbed.rewrites) {
         const { principal, record } = rewrite.row
         this.db
@@ -1603,6 +1614,82 @@ export class SqliteSyncStore {
 
   metaOf(principal: string): CacheMeta {
     return this.metas.get(principal) ?? EMPTY_CACHE_META
+  }
+
+  /** POD-8047 — every cached reading of a principal. A value that does not parse reads `undefined`. */
+  readReadings(principal: string): CachedReading[] {
+    this.guardReadable()
+    if (this.durability() !== 'durable') return []
+    const rows = this.db
+      .prepare(
+        `SELECT entity, entity_id, topic, value, observed_at, written_at FROM ${READING_TABLE} WHERE principal = ?`,
+      )
+      .all(principal) as {
+      entity: string
+      entity_id: string
+      topic: string
+      value: string
+      observed_at: number
+      written_at: number
+    }[]
+    return rows.map((row) => {
+      let value: unknown
+      try {
+        value = JSON.parse(row.value)
+      } catch {
+        value = undefined
+      }
+      return {
+        entity: row.entity,
+        entityId: row.entity_id,
+        topic: row.topic,
+        value,
+        observedAt: row.observed_at,
+        writtenAt: row.written_at,
+      }
+    })
+  }
+
+  /**
+   * POD-8047 — write cached readings in one transaction (see `READING_UPSERT`).
+   * Degraded, nothing is written: the cache is not worth a write the store refused.
+   */
+  writeReadings(
+    principal: string,
+    batch: readonly CachedReading[],
+    removed: readonly CachedReadingKey[],
+  ): void {
+    this.guardReadable()
+    if (this.durability() !== 'durable' || (batch.length === 0 && removed.length === 0)) return
+    this.db.exec('BEGIN IMMEDIATE')
+    try {
+      const remove = this.db.prepare(
+        `DELETE FROM ${READING_TABLE} WHERE principal = ? AND entity = ? AND entity_id = ? AND topic = ?`,
+      )
+      for (const gone of removed) remove.run(principal, gone.entity, gone.entityId, gone.topic)
+      const upsert = this.db.prepare(READING_UPSERT)
+      for (const reading of batch)
+        upsert.run(
+          principal,
+          reading.entity,
+          reading.entityId,
+          reading.topic,
+          JSON.stringify(reading.value),
+          reading.observedAt,
+          reading.writtenAt,
+          principal,
+          reading.entity,
+          reading.entityId,
+        )
+      this.db.exec('COMMIT')
+    } catch (error) {
+      try {
+        this.db.exec('ROLLBACK')
+      } catch {
+        // Closing a dead connection rolls back its transaction.
+      }
+      throw error
+    }
   }
 
   outboxOf(principal: string): readonly StoredOutboxRecord[] {
@@ -1800,10 +1887,13 @@ class SqliteCacheStore implements ReplicaCacheStore {
       // The atomic swap of ADR 2 D6.4: the staged slice REPLACES this principal's
       // rows, the buffered deltas apply on top, and the cursor commits — one
       // transaction, no half-installed replica.
-      draft.ops.push({
-        sql: `DELETE FROM ${ENTITY_TABLE} WHERE principal = ?`,
-        params: [this.principal],
-      })
+      draft.ops.push(
+        {
+          sql: `DELETE FROM ${ENTITY_TABLE} WHERE principal = ?`,
+          params: [this.principal],
+        },
+        clearReadingsOp(this.principal),
+      )
       const index = this.store.indexDraft(draft, this.principal)
       index.clearAll()
       const next = new ChangedKeyDraft<EntityRecord, RowMirror>(new RowMirror())
@@ -1851,10 +1941,13 @@ class SqliteCacheStore implements ReplicaCacheStore {
         this.principal,
         new ChangedKeyDraft<EntityRecord, RowMirror>(new RowMirror()),
       )
-      draft.ops.push({
-        sql: `DELETE FROM ${ENTITY_TABLE} WHERE principal = ?`,
-        params: [this.principal],
-      })
+      draft.ops.push(
+        {
+          sql: `DELETE FROM ${ENTITY_TABLE} WHERE principal = ?`,
+          params: [this.principal],
+        },
+        clearReadingsOp(this.principal),
+      )
       this.store.indexDraft(draft, this.principal).clearAll()
       this.resetMeta(draft)
       draft.touchedCache = true
@@ -1865,8 +1958,24 @@ class SqliteCacheStore implements ReplicaCacheStore {
     return this.store.durability()
   }
 
+  async readReadingCache(): Promise<readonly CachedReading[]> {
+    return this.store.readReadings(this.principal)
+  }
+
+  async writeReadingCache(
+    batch: readonly CachedReading[],
+    removed: readonly CachedReadingKey[],
+  ): Promise<void> {
+    this.store.writeReadings(this.principal, batch, removed)
+  }
+
   private stage(draft: SpanDraft, mutation: CacheMutation): void {
     if (mutation.operations.length > 0) this.applyOperations(draft, this.slice(draft), mutation)
+    // POD-8047: a feed gap or a rights change takes every cached reading with it.
+    if (mutation.instances?.some((op) => op.kind === 'dropAll') === true) {
+      draft.ops.push(clearReadingsOp(this.principal))
+      draft.touchedCache = true
+    }
     this.stageMeta(draft, mutation)
     // The disk index after the rows: a marker's members are rows it can see.
     if ((mutation.instances?.length ?? 0) > 0 || (mutation.comesWith?.length ?? 0) > 0) {
@@ -1948,10 +2057,14 @@ class SqliteCacheStore implements ReplicaCacheStore {
       // copy. Amendment 1 D14.5's distinction is preserved upstream in the envelope's
       // op and, for the port, by `cacheOperations()`.
       slice.delete(key)
-      draft.ops.push({
-        sql: `DELETE FROM ${ENTITY_TABLE} WHERE principal = ? AND entity = ? AND entity_id = ?`,
-        params: [this.principal, op.entity, op.entityId],
-      })
+      draft.ops.push(
+        {
+          sql: `DELETE FROM ${ENTITY_TABLE} WHERE principal = ? AND entity = ? AND entity_id = ?`,
+          params: [this.principal, op.entity, op.entityId],
+        },
+        // POD-8047: its cached readings go in the same transaction.
+        { sql: RECORD_READINGS_DELETE, params: [this.principal, op.entity, op.entityId] },
+      )
     }
   }
 
@@ -1964,6 +2077,32 @@ class SqliteCacheStore implements ReplicaCacheStore {
     return changes
   }
 }
+
+/** POD-8047 — the cached readings of one record. */
+const RECORD_READINGS_DELETE = `DELETE FROM ${READING_TABLE} WHERE principal = ? AND entity = ? AND entity_id = ?`
+
+/** POD-8047 — every cached reading of a principal. */
+const clearReadingsOp = (principal: string): SqlOp => ({
+  sql: `DELETE FROM ${READING_TABLE} WHERE principal = ?`,
+  params: [principal],
+})
+
+/**
+ * POD-8047 — a cached reading is written only while its record's entity row is
+ * there and only over an older `observed_at`: both in this one statement, so a
+ * delete committed first, or another connection's newer value, wins.
+ */
+const READING_UPSERT = `INSERT INTO ${READING_TABLE}
+    (principal, entity, entity_id, topic, value, observed_at, written_at)
+  SELECT ?, ?, ?, ?, ?, ?, ?
+  WHERE EXISTS (
+    SELECT 1 FROM ${ENTITY_TABLE} WHERE principal = ? AND entity = ? AND entity_id = ?
+  )
+  ON CONFLICT(principal, entity, entity_id, topic) DO UPDATE SET
+    value = excluded.value,
+    observed_at = excluded.observed_at,
+    written_at = excluded.written_at
+  WHERE excluded.observed_at > ${READING_TABLE}.observed_at`
 
 /** The statement of one metadata write. */
 function metaOp(principal: string, write: MetaWrite): SqlOp {

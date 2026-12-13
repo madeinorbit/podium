@@ -1,3 +1,4 @@
+import { unknownReading } from '@podium/client-core/live'
 import { asClientPrincipal } from '@podium/client-core/principal'
 import { StoreProvider } from '@podium/client-core/react'
 import type { ContextDetailApi } from '@podium/client-graph/context-detail'
@@ -25,6 +26,25 @@ const fixture = createContextFixture(
   params.has('readonly'),
   params.has('compactable'),
 )
+if (params.has('saved')) {
+  const at = Date.now() - 5 * 60_000
+  fixture.publish(undefined)
+  fixture.live.online(fixture.row.machineId, false)
+  fixture.live.live.applyTopic(
+    'session.contextUse',
+    fixture.row.sessionId,
+    unknownReading(
+      at,
+      {
+        usedTokens: 42_000,
+        capacityTokens: 100_000,
+        percent: 42,
+        measuredAt: new Date(at).toISOString(),
+      },
+      at,
+    ),
+  )
+}
 if (params.has('busy')) fixture.setBusy(true)
 const provider = createSidebarFixture(0, Date.parse(measured.sample.at), true)
 const reads: { sample: unknown; aborted: boolean }[] = []
@@ -106,7 +126,7 @@ createRoot(root).render(
         <h1 className="text-sm font-medium">Context usage</h1>
         <p className="text-xs text-text-faint">
           Synthetic conversation · {params.has('compact') ? 'Compact' : 'Regular'} composer ·{' '}
-          {state ?? 'reported'}
+          {params.has('saved') ? 'last known' : (state ?? 'reported')}
         </p>
       </header>
       <div className="flex flex-1 flex-col justify-end gap-5 px-6 pb-10 pt-8">

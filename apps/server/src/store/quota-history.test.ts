@@ -341,7 +341,7 @@ describe('the stored row', () => {
     await store.quotaHistory.record(sample({ usedPercent: 12.5, atMs: 1_000 }), SAMPLING)
     await store.quotaHistory.record(sample({ usedPercent: 20.25, atMs: 61_000 }), SAMPLING)
 
-    const db = slice.queries.rootDb
+    const db = slice.queries.db.drizzle
     const t = storeTables(db)
     const rows = await db
       .select()

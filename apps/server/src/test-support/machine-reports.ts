@@ -6,7 +6,11 @@
  * For tests that hand a server a report and look at what it did. A test of the mechanism itself
  * (numbers, epochs, refusals) sends the frames by hand.
  */
-import type { MachineId } from '@podium/model'
+import type {
+  ConversationDiagnosticWire,
+  ConversationDiscoveryWire,
+  MachineId,
+} from '@podium/model'
 import type {
   ControlMessage,
   DaemonMessage,
@@ -14,14 +18,14 @@ import type {
   MachineReportKindName,
   MachineReportRefusal,
 } from '@podium/protocol/daemon'
-import type { SessionRegistry } from '../relay'
+import type { SessionRegistry } from '../live/relay'
 
 interface Link {
   epoch: number
   seq: number
 }
 
-const links = new WeakMap<object, Map<string, Link>>()
+const links = new WeakMap<object, Map<string, Promise<Link>>>()
 
 /** The database id a test daemon states. */
 export const TEST_DAEMON_DATABASE_ID = 'test-daemon-database'
@@ -32,8 +36,11 @@ async function linkOf(registry: SessionRegistry, machineId: MachineId | string):
     byMachine = new Map()
     links.set(registry, byMachine)
   }
-  let link = byMachine.get(machineId)
-  if (!link) {
+  const held = byMachine.get(machineId)
+  if (held) return await held
+  // The fixture's run-result report can race a test's first value. Publish the pending
+  // handshake before awaiting it, so both allocate from the same report history.
+  const opening = (async (): Promise<Link> => {
     await registry.gateway.routeDaemonFrame(machineId as MachineId, {
       type: 'machineReportsState',
       databaseId: TEST_DAEMON_DATABASE_ID,
@@ -47,10 +54,15 @@ async function linkOf(registry: SessionRegistry, machineId: MachineId | string):
       machineId as MachineId,
       Date.now(),
     )
-    link = { epoch: heads.epoch, seq: heads.savedThrough }
-    byMachine.set(machineId, link)
+    return { epoch: heads.epoch, seq: heads.savedThrough }
+  })()
+  byMachine.set(machineId, opening)
+  try {
+    return await opening
+  } catch (error) {
+    byMachine.delete(machineId)
+    throw error
   }
-  return link
 }
 
 /**
@@ -93,6 +105,30 @@ export async function reportAnyToServer(
   return undefined
 }
 
+/** Send several reports as ONE batch, as a daemon does, and wait until the server saved it. */
+export async function reportBatchToServer(
+  registry: SessionRegistry,
+  machineId: MachineId | string,
+  reports: readonly {
+    readonly kind: MachineReportKindName
+    readonly body: unknown
+    readonly removed?: true
+    readonly restated?: true
+  }[],
+): Promise<void> {
+  const link = await linkOf(registry, machineId)
+  const items = reports.map((report) => {
+    link.seq += 1
+    return { ...report, seq: link.seq }
+  })
+  await registry.gateway.routeDaemonFrame(machineId as MachineId, {
+    type: 'machineReports',
+    epoch: link.epoch,
+    items,
+  })
+  await registry.machineReports.settled()
+}
+
 /**
  * Apply one `sessionAgentState` report as the batch path does (the session's write turn held,
  * one transaction, the reactions after it), without a report link. For harnesses whose machine
@@ -103,7 +139,7 @@ export async function applySessionAgentState(
   machineId: MachineId | string,
   body: MachineReportBody<'sessionAgentState'>,
 ): Promise<void> {
-  const sessions = registry.modules.sessions.machineReports
+  const sessions = registry.live.sessions.machineReports
   await sessions.hold(
     [body.sessionId],
     [body.sessionId],
@@ -134,6 +170,8 @@ export function daemonReportHistory(databaseId: string) {
   let confirmed = 0
   let link: ReportLink | undefined
   let handshakes = 0
+  /** Reports saved while no link was up (`save`), numbered, sent after the next handshake. */
+  let waiting: { seq: number; kind: string; body?: unknown }[] = []
   const linkOf = (): ReportLink => {
     if (!link) throw new Error('no report link: call attach first')
     return link
@@ -155,7 +193,7 @@ export function daemonReportHistory(databaseId: string) {
         epoch,
         issued,
         confirmed,
-        waiting: 0,
+        waiting: waiting.length,
       })
       const resume = await next.waitFor(
         (frame): frame is Extract<ControlMessage, { type: 'machineReportsResume' }> =>
@@ -167,16 +205,44 @@ export function daemonReportHistory(databaseId: string) {
       confirmed = resume.through
       return resume
     },
+    /**
+     * Save reports while no link is up, as a daemon stores them on its own disk: numbered now,
+     * sent by {@link flush} after the next handshake.
+     */
+    save(items: ReadonlyArray<{ kind: string; body?: unknown }>): { through: number } {
+      for (const item of items) waiting.push({ seq: ++issued, ...item })
+      return { through: issued }
+    },
+    /** How many saved reports wait for a link. */
+    get waiting() {
+      return waiting.length
+    },
+    /**
+     * Send what {@link save} kept, in one batch, after the handshake; the server's answer, or
+     * undefined when nothing waited above what it already saved.
+     */
+    async flush(): Promise<Extract<ControlMessage, { type: 'machineReportsSaved' }> | undefined> {
+      const due = waiting.filter((item) => item.seq > confirmed)
+      waiting = []
+      if (due.length === 0) return undefined
+      return await this.sendNumbered(due)
+    },
     /** Send reports in one batch with the next numbers, and wait until the server saved them. */
     async send(
-      items: ReadonlyArray<{ kind: string; body: unknown }>,
+      items: ReadonlyArray<{ kind: string; body?: unknown; removed?: true; restated?: true }>,
     ): Promise<Extract<ControlMessage, { type: 'machineReportsSaved' }>> {
       const numbered = items.map((item) => ({ seq: ++issued, ...item }))
       return await this.sendNumbered(numbered)
     },
     /** Send a batch with numbers of the test's choosing (a repeat, or a gap). */
     async sendNumbered(
-      items: ReadonlyArray<{ seq: number; kind: string; body: unknown }>,
+      items: ReadonlyArray<{
+        seq: number
+        kind: string
+        body?: unknown
+        removed?: true
+        restated?: true
+      }>,
     ): Promise<Extract<ControlMessage, { type: 'machineReportsSaved' }>> {
       const top = Math.max(...items.map((item) => item.seq))
       issued = Math.max(issued, top)
@@ -197,4 +263,106 @@ export async function reportHandshake(
   machineId: MachineId | string,
 ): Promise<void> {
   await linkOf(registry, machineId)
+}
+
+/**
+ * A machine's inventory and served descriptors as the two reports its daemon sends (POD-8005),
+ * for {@link daemonReportHistory}'s `send`.
+ */
+export function inventoryValueItems(
+  inventory: MachineReportBody<'machineInventory'>,
+  descriptors: MachineReportBody<'machineHarnessDescriptors'>['descriptors'] = [],
+): Array<{ kind: MachineReportKindName; body: unknown }> {
+  return [
+    { kind: 'machineInventory', body: inventory },
+    { kind: 'machineHarnessDescriptors', body: { descriptors } },
+  ]
+}
+
+/** A raw test socket as a {@link ReportLink}: the frames it receives from now on, and a send. */
+export function socketReportLink(socket: {
+  send(data: string): void
+  on(event: 'message', listener: (raw: { toString(): string }, isBinary: boolean) => void): unknown
+}): ReportLink {
+  const frames: ControlMessage[] = []
+  socket.on('message', (raw, isBinary) => {
+    if (isBinary) return
+    try {
+      frames.push(JSON.parse(raw.toString()) as ControlMessage)
+    } catch {
+      // Not a control frame.
+    }
+  })
+  return {
+    send: (message) => socket.send(JSON.stringify(message)),
+    async waitFor(matches, timeoutMs = 15_000) {
+      const until = Date.now() + timeoutMs
+      while (Date.now() < until) {
+        const found = frames.find(matches)
+        if (found) return found
+        await new Promise((resolve) => setTimeout(resolve, 25))
+      }
+      throw new Error(`no matching frame within ${timeoutMs} ms`)
+    },
+  }
+}
+
+/** Each test daemon database's report history, kept across its links as its database keeps it. */
+const socketHistories = new Map<string, ReturnType<typeof daemonReportHistory>>()
+
+/**
+ * Report a machine's inventory over a raw test socket, as its daemon does when it changed
+ * (POD-8005): the report handshake on this link, then the two reports, and wait until the server
+ * saved them. The history of `databaseId` is kept across calls, so a second link of the same
+ * daemon goes on numbering where the first stopped. The socket's daemon must have accepted
+ * `machine.reports.v1`.
+ */
+export async function reportInventoryOverSocket(
+  socket: Parameters<typeof socketReportLink>[0],
+  databaseId: string,
+  inventory: MachineReportBody<'machineInventory'>,
+): Promise<void> {
+  let reports = socketHistories.get(databaseId)
+  if (!reports) {
+    reports = daemonReportHistory(databaseId)
+    socketHistories.set(databaseId, reports)
+  }
+  await reports.attach(socketReportLink(socket))
+  await reports.send(inventoryValueItems(inventory))
+}
+
+/**
+ * End a machine command over a raw test socket whose daemon reported through
+ * {@link reportInventoryOverSocket} on this link: one `machineCommandResult` report in the same
+ * history, waiting until the server saved it.
+ */
+export async function reportCommandResultOverSocket(
+  databaseId: string,
+  body: MachineReportBody<'machineCommandResult'>,
+): Promise<void> {
+  const reports = socketHistories.get(databaseId)
+  if (!reports) throw new Error(`no report link for ${databaseId}: report the inventory first`)
+  const saved = await reports.send([{ kind: 'machineCommandResult', body }])
+  if (saved.refused.length) throw new Error(`the command result was refused: ${body.id}`)
+}
+
+/** Disk-discovery input as individual saved values and removals, in one report batch. */
+export async function reportFoundConversations(
+  registry: SessionRegistry,
+  machineId: MachineId | string,
+  input: {
+    conversations: readonly ConversationDiscoveryWire[]
+    diagnostics: ConversationDiagnosticWire[]
+    removed?: string[]
+  },
+): Promise<void> {
+  await reportBatchToServer(registry, machineId, [
+    ...input.conversations.map((body) => ({ kind: 'foundConversation' as const, body })),
+    ...(input.removed ?? []).map((id) => ({
+      kind: 'foundConversation' as const,
+      body: { id },
+      removed: true as const,
+    })),
+    { kind: 'conversationScanDiagnostics', body: { diagnostics: input.diagnostics } },
+  ])
 }

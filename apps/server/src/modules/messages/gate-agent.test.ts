@@ -101,13 +101,14 @@ async function harness(opts?: {
   sessions?: SessionMeta[]
   spawnSession?: MessageGateDeps['spawnSession']
   spawnOnWake?: MessageDeliveryDeps['spawnOnWake']
-  awaitMachineInventory?: MessageGateDeps['awaitMachineInventory']
   resolveWorkflowStepLaunch?: MessageGateDeps['resolveWorkflowStepLaunch']
   findAgentProfile?: MessageGateDeps['findAgentProfile']
   concertmasterTeammate?: MessageGateDeps['concertmasterTeammate']
   awaitPollMs?: number
-  /** Poll-sleep seam (blocking-send / await tests drive confirmation here). */
+  /** Poll-sleep seam (blocking-send tests drive confirmation here). */
   sleep?: (ms: number) => Promise<void>
+  /** The workspace change-log wake-up `awaitAgent` subscribes to (POD-8164). */
+  changes?: MessageGateDeps['changes']
   /** Fake clock shared by service + gate (awaitAgent freshness tests). */
   now?: () => string
   /** Reuse a prior harness's store — simulates a server restart. */
@@ -178,14 +179,17 @@ async function harness(opts?: {
     sessionOwnerUserId: async (sessionId) =>
       sessions.some((s) => s.sessionId === sessionId) ? firstAdminMemberId() : undefined,
     messageRecords: async () => [],
-    mutations: new MutationLedger(store.sync, () => Date.now()),
+    mutations: new MutationLedger(
+      store.sync,
+      () => Date.now(),
+      async (fn) => await store.transact(fn),
+    ),
     spawnSession:
       opts?.spawnSession ??
       (async (i) => {
         spawns.push(i)
         return { sessionId: asSessionId('child1') }
       }),
-    ...(opts?.awaitMachineInventory ? { awaitMachineInventory: opts.awaitMachineInventory } : {}),
     ...(opts?.resolveWorkflowStepLaunch
       ? { resolveWorkflowStepLaunch: opts.resolveWorkflowStepLaunch }
       : {}),
@@ -200,6 +204,7 @@ async function harness(opts?: {
     },
     sleep: opts?.sleep ?? (() => Promise.resolve()), // never actually blocks the test
     awaitPollMs: opts?.awaitPollMs ?? 1,
+    ...(opts?.changes ? { changes: opts.changes } : {}),
     ...(opts?.now ? { now: opts.now } : {}),
     ...(opts?.omitRetireNotificationFact
       ? {}
@@ -211,33 +216,6 @@ async function harness(opts?: {
 }
 
 describe('agent spawn (gate)', () => {
-  it('waits for the current daemon inventory before spawning on a pinned machine', async () => {
-    let release!: () => void
-    const currentInventory = new Promise<void>((resolve) => {
-      release = resolve
-    })
-    const waited: string[] = []
-    const { gate, spawns } = await harness({
-      issueOverrides: { machineId: 'machine-home' },
-      awaitMachineInventory: async (machineId) => {
-        waited.push(machineId)
-        await currentInventory
-      },
-    })
-
-    const pending = gate.dispatch(OPERATOR, undefined, 'spawnAgent', {
-      issue: ISSUE.id,
-      prompt: 'start after probing',
-      harness: 'claude-code',
-    })
-    await vi.waitFor(() => expect(waited).toEqual(['machine-home']))
-    expect(spawns).toEqual([])
-
-    release()
-    await expect(pending).resolves.toMatchObject({ ok: true })
-    expect(spawns).toHaveLength(1)
-  })
-
   it('spawns a full session on the issue with parent provenance + #285 metadata pass-through', async () => {
     const { gate, spawns, created, store } = await harness()
     const r = (await gate.dispatch(PARENT, true, 'spawnAgent', {
@@ -601,7 +579,6 @@ describe('agent spawn (gate)', () => {
             ? {
                 concertmaster: state.marked,
                 agentKind: 'claude-code',
-                headless: false,
                 deleted: false,
               }
             : undefined,
@@ -1123,40 +1100,65 @@ describe('agent await (bounded, never hangs)', () => {
     expect(r).toMatchObject({ done: true, result: 'gone', snapshot: { status: 'exited' } })
   })
 
-  it('session missing mid-await → gone', async () => {
-    // Authz sees the child (parent provenance); the row vanishes before the
-    // next poll — the documented "session missing → gone" path inside the loop.
-    const sessions = [child({})]
-    const { gate } = await harness({
-      sessions,
-      awaitPollMs: 1,
-      sleep: async () => {
-        sessions.length = 0
-      },
+  /** A change-log wake-up a test fires by hand, and a promise of the wait's subscription. */
+  const wakeUps = () => {
+    const listeners = new Set<() => void>()
+    let subscribed!: () => void
+    const ready = new Promise<void>((resolve) => {
+      subscribed = resolve
     })
+    return {
+      changes: (listener: () => void) => {
+        listeners.add(listener)
+        subscribed()
+        return () => listeners.delete(listener)
+      },
+      ready,
+      fire: () => {
+        for (const listener of [...listeners]) listener()
+      },
+      count: () => listeners.size,
+    }
+  }
+
+  it('session missing mid-await → gone', async () => {
+    // Authz sees the child (parent provenance); the row vanishes, and the change
+    // log's wake-up wakes the wait (POD-8164) — the documented "session missing →
+    // gone" path inside the loop.
+    const sessions = [child({})]
+    const wake = wakeUps()
+    const { gate } = await harness({ sessions, changes: wake.changes })
+    const pending = gate.dispatch(PARENT, undefined, 'awaitAgent', {
+      sessionId: asSessionId('child1'),
+      timeoutSeconds: 30,
+    }) as Promise<{ done: boolean; result: string; snapshot: null }>
+    await wake.ready
+    sessions.length = 0
+    wake.fire()
+    expect(await pending).toMatchObject({ done: true, result: 'gone', snapshot: null })
+    // The wait let go of its subscription.
+    expect(wake.count()).toBe(0)
+  })
+
+  it('a wait with no change in its time ends as working, at its time limit (POD-8164)', async () => {
+    const wake = wakeUps()
+    const { gate } = await harness({ sessions: [child({})], changes: wake.changes })
+    const started = Date.now()
     const r = (await gate.dispatch(PARENT, undefined, 'awaitAgent', {
       sessionId: asSessionId('child1'),
-      timeoutSeconds: 5,
-    })) as { done: boolean; result: string; snapshot: null }
-    expect(r).toMatchObject({ done: true, result: 'gone', snapshot: null })
+      timeoutSeconds: 1,
+    })) as { done: boolean; result: string }
+    expect(r).toMatchObject({ done: false, result: 'working' })
+    expect(Date.now() - started).toBeGreaterThanOrEqual(900)
+    expect(wake.count()).toBe(0)
   })
 
   it('surfaces the child ack (rich result wins over settle / exit)', async () => {
     let t = 1_000
     const now = () => new Date(t).toISOString()
     const sessions = [child({})] // live + working: the await actually waits
-    let waiting!: () => void
-    const started = new Promise<void>((resolve) => {
-      waiting = resolve
-    })
-    const { gate, svc } = await harness({
-      sessions,
-      now,
-      sleep: async () => {
-        waiting()
-        await new Promise((resolve) => setTimeout(resolve, 0))
-      },
-    })
+    const wake = wakeUps()
+    const { gate, svc } = await harness({ sessions, now, changes: wake.changes })
     // Parent messages the child; the child acks back to the parent session.
     const sent = await svc.send(
       messageTestWriter(),
@@ -1171,14 +1173,15 @@ describe('agent await (bounded, never hangs)', () => {
       sessionId: asSessionId('child1'),
       timeoutSeconds: 5,
     }) as Promise<{ done: boolean; result: string; ack?: { body: string } }>
-    await started
-    // The ack postdates the await start (the freshness contract).
+    await wake.ready
+    // The ack postdates the await start (the freshness contract); its commit wakes the wait.
     t = 3_000
     await svc.sendReply(
       messageTestWriter(),
       { kind: 'agent', sessionId: asSessionId('child1'), issueId: asIssueId(ISSUE.id) },
       { inReplyTo: sent.message.id, body: 'done: merged 3 commits' },
     )
+    wake.fire()
     const r = await p
     expect(r.done).toBe(true)
     expect(r.result).toBe('acked')

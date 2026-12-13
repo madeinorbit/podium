@@ -22,7 +22,7 @@ import type { PlainTargetCheck } from '../plain-command/entry'
 
 /** Exactly what the vault family reaches, named. */
 export interface VaultState {
-  readonly vault: { reset(): Promise<CredentialId[]>; status(): VaultStatus }
+  readonly vault: { reset(): Promise<CredentialId[]>; status(): Promise<VaultStatus> }
   readonly recordEvent: (event: CredentialEvent) => Promise<void>
   readonly callerUserId: UserId
   /** Throws FORBIDDEN unless the caller is a human admin. */
@@ -50,12 +50,12 @@ export const VAULT_COMMANDS_TRPC = {
       state.requireAdmin()
       const affected = await state.vault.reset()
       await state.recordEvent({
-        kind: 'attention',
+        kind: 'vaultReset',
         credentialId: null,
         actorUserId: state.callerUserId,
-        detail: `vault-reset: ${affected.length} credential(s) need attention`,
+        detail: `${affected.length} credential(s) need attention`,
       })
-      return { needsAttention: affected.length, state: state.vault.status().state }
+      return { needsAttention: affected.length, state: (await state.vault.status()).state }
     }) satisfies VaultHandler<z.infer<(typeof VAULT_CONTRACTS)['reset']['input']>, unknown>,
   },
 } as const satisfies Record<VaultContractName, VaultCommand>

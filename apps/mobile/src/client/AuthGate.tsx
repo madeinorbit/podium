@@ -1,17 +1,32 @@
-import { type AuthBootstrap, offlineProfileStatus } from '@podium/client-core/accounts'
-import { type ReactNode, useEffect, useState } from 'react'
+import {
+  type AuthBootstrap,
+  eraseGoneWorkspace,
+  offlineProfileStatus,
+} from '@podium/client-core/accounts'
+import type { WorkspaceNoticeState } from '@podium/client-core/live-connection'
+import { type ReactNode, useEffect, useRef, useState } from 'react'
 import { Platform } from 'react-native'
 import { BootTroubleScreen } from '../components/BootTroubleScreen'
 import { MembershipDeniedView } from '../components/MembershipDeniedView'
+import { WorkspaceNotice } from '../components/WorkspaceNotice'
 import { startupTiming } from '../lib/startup-timing'
 import { LoginScreen } from '../screens/LoginScreen'
 import { SignInServersScreen } from '../screens/SignInServersScreen'
-import { type AuthStatus, logout, probeAuth } from './auth'
+import {
+  type AuthStatus,
+  accountWorkspaces,
+  checkLiveAuth,
+  logout,
+  probeAuth,
+  workspaceSettingsUrl,
+} from './auth'
 import { AuthStatusContext } from './auth-context'
 import { demoEnabled } from './demoData'
 import { LaunchReadyView } from './launch-ready'
+import { discardRefusedMember, refusedPrincipal } from './refused-member'
 import { useServerProfile } from './server-profile-context'
 import { clearSignedOutNotice, signedOutNotice } from './signed-out-notice'
+import { mobileWorkspace } from './workspace-access'
 
 type GateState = 'checking' | 'open' | 'login' | 'membership-denied' | 'failed'
 
@@ -47,6 +62,60 @@ export function AuthGate({ children }: { children: ReactNode }) {
   const [failure, setFailure] = useState<Extract<AuthBootstrap, { kind: 'failure' }>>()
   const [attempt, setAttempt] = useState(0)
   const [choosingServer, setChoosingServer] = useState(false)
+  const [notice, setNotice] = useState<WorkspaceNoticeState>()
+  const { httpOrigin, workspaceSlug } = config
+  const workspaceId = profile.workspaceId ?? config.workspaceId
+  const cleanupOwner = useRef({ profile, updateCredential })
+  cleanupOwner.current = { profile, updateCredential }
+  useEffect(() => {
+    return mobileWorkspace.watch({
+      show: setNotice,
+      check: () => checkLiveAuth(httpOrigin, bearer, workspaceId),
+      settings: () => workspaceSettingsUrl(httpOrigin, bearer, { workspaceId, workspaceSlug }),
+      erase: async (reason, isCurrent) => {
+        // recordUser can learn the member after this gate mounted. Capture
+        // that current owner before awaiting, never a later profile's credential.
+        const owner = cleanupOwner.current
+        const accounts =
+          Platform.OS === 'web'
+            ? (await import('./browser-accounts')).mobileBrowserAccounts(
+                httpOrigin,
+                workspaceId,
+                workspaceSlug,
+              )
+            : undefined
+        const saved = accounts
+          ? (await accounts.profiles.loadServerProfiles()).profiles[0]
+          : owner.profile
+        return eraseGoneWorkspace({
+          reason,
+          principal: refusedPrincipal(undefined, saved),
+          workspaces: () => accountWorkspaces(httpOrigin, bearer),
+          isCurrent,
+          erase: async (principal) =>
+            discardRefusedMember({
+              principal,
+              web: Platform.OS === 'web',
+              erase: (await import('./account-data')).mobileAccountEraser.erase,
+              removeWebPrincipal: async (key) => {
+                if (!accounts) throw new Error('browser account unavailable')
+                await accounts.removePrincipal(key)
+              },
+              // Browser cookies belong to the account, across workspaces. Native
+              // credentials belong to this saved profile; keep its server entry.
+              clearCredential: () =>
+                Platform.OS === 'web' ? Promise.resolve() : owner.updateCredential(null),
+              report: (cause) => console.error('workspace data erasure failed', cause),
+            }),
+        })
+      },
+      resume: () => {
+        setState('checking')
+        setNotice(undefined)
+        setAttempt((n) => n + 1)
+      },
+    })
+  }, [httpOrigin, bearer, workspaceId, workspaceSlug])
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: selected profile fields own the probe; attempt explicitly retries it.
   useEffect(() => {
@@ -102,6 +171,12 @@ export function AuthGate({ children }: { children: ReactNode }) {
 
   // The persistent LaunchBoundary above this gate owns the visible splash.
   // Returning null keeps it mounted instead of starting the reveal over here.
+  if (notice)
+    return (
+      <LaunchReadyView screen="boot-trouble">
+        <WorkspaceNotice notice={notice} workspace={workspaceSlug ?? workspaceId} />
+      </LaunchReadyView>
+    )
   if (invitationTarget || state === 'checking') return null
   if (state === 'failed' && failure) {
     return (

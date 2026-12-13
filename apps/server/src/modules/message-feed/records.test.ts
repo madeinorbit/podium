@@ -78,6 +78,7 @@ async function harness(owners: Record<string, UserId> = { [S1]: BOB }) {
   const reads: string[][] = []
   const deps = {
     messages: store.messages,
+    queued: store.sync,
     sessions: {
       getSessions: async (ids: readonly string[]) => {
         reads.push([...ids])
@@ -129,6 +130,48 @@ describe('a device’s own messages, by id', () => {
       status: 'failed',
       noticeDismissedAt: '2026-09-29T01:00:00.000Z',
     })
+  })
+
+  it('carries where the session’s queue holds a message, from the queued row that carries it (POD-8292)', async () => {
+    const { store, deps } = await harness()
+    await store.messages.addMessage(fixtureWriteScope(), chat('msg_q'))
+    await store.messages.markDispatched(fixtureWriteScope(), 'msg_q', S1, 't1')
+    const queue = async () =>
+      (await readMessageRecords(deps, ALICE, ['msg_q'])).find((record) => record.id === 'msg_q')
+        ?.queue
+    expect(await queue()).toBeUndefined()
+    // Queued: on the server, waiting its turn.
+    await store.sync.enqueueMessage({
+      id: 'msg_q',
+      sessionId: S1,
+      text: 'text of msg_q',
+      queuedAt: 1,
+      sourceMessageId: 'msg_q',
+    })
+    expect(await queue()).toEqual({})
+    // The server could not hand it on yet, and says why.
+    await store.sync.markQueuedWaiting('msg_q', 'partition-backlog-full')
+    expect(await queue()).toEqual({ waitingReason: 'partition-backlog-full' })
+    // Handed to the machine.
+    await store.sync.markQueuedWaiting('msg_q', null)
+    await store.sync.reserveQueuedDelivery('msg_q')
+    expect(await queue()).toEqual({ atMachine: true })
+    // A withdraw waits for the machine, then could not be withdrawn.
+    await store.sync.markQueuedRetract('msg_q', 'waiting')
+    expect(await queue()).toEqual({ atMachine: true, retract: 'waiting' })
+    await store.sync.markQueuedRetract('msg_q', 'failed')
+    expect(await queue()).toEqual({ atMachine: true, retract: 'failed' })
+    // Settled: no queue carries it.
+    await store.sync.claimQueuedMessage('msg_q')
+    expect(await queue()).toBeUndefined()
+  })
+
+  it('reads no queue from a row that carries something else under the same id', async () => {
+    const { store, deps } = await harness()
+    await store.messages.addMessage(fixtureWriteScope(), chat('msg_x'))
+    await store.sync.enqueueMessage({ id: 'msg_x', sessionId: S1, text: 'other', queuedAt: 1 })
+    const [record] = await readMessageRecords(deps, ALICE, ['msg_x'])
+    expect(record?.queue).toBeUndefined()
   })
 
   it('answers the sender and the session’s owner, and nobody else', async () => {

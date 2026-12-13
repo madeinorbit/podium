@@ -4,7 +4,7 @@
  * own, so a test that needs "a touched session" sends that report the way the daemon would.
  */
 import { asSessionId, type SessionId } from '@podium/model'
-import type { SessionRegistry } from '../relay'
+import type { SessionRegistry } from '../live/relay'
 import { reportToServer } from './machine-reports'
 
 export async function reportPersonTyped(
@@ -13,7 +13,7 @@ export async function reportPersonTyped(
   options: { at?: string; submitted?: boolean } = {},
 ): Promise<void> {
   const at = options.at ?? new Date().toISOString()
-  const session = registry.modules.sessions.sessions.get(asSessionId(String(sessionId)))
+  const session = registry.live.sessions.sessions.get(asSessionId(String(sessionId)))
   await reportToServer(registry, registry.sessionStore.hostMachine!.id, 'sessionActivity', {
     sessionId: asSessionId(String(sessionId)),
     active: true,
@@ -22,5 +22,11 @@ export async function reportPersonTyped(
     lastInputAt: at,
     lastHumanInputAt: at,
     lastOutputAt: null,
+    activityAt: null,
+    submittedAt: null,
+    personSubmittedAt: null,
+    // The daemon's value store stamps a strictly increasing time (POD-8050); a test report is
+    // as new as the input it reports.
+    observedAt: at,
   })
 }

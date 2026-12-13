@@ -1,7 +1,7 @@
 import type { LogLevel } from '../levels'
 import type { LogRecord } from '../record'
 import { toNdjson } from '../record'
-import type { Sink } from '../sinks'
+import { type Sink, scrubForSink } from '../sinks'
 
 /** The one stream method this sink needs. Narrow so a test can fake it. */
 export interface WritableLike {
@@ -36,7 +36,7 @@ export function createStdoutSink(options: StdoutSinkOptions = {}): Sink {
     ...(options.minLevel ? { minLevel: options.minLevel } : {}),
     write(record: LogRecord): void {
       try {
-        stream.write(toNdjson(record))
+        stream.write(toNdjson(scrubForSink(record)))
       } catch {
         // See above: there is no second stream to complain on.
       }

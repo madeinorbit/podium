@@ -57,7 +57,7 @@ describe('createActiveRefresh', () => {
     expect(runPathsRefresh.mock.calls[1]![0]).toEqual(['/a/two.jsonl'])
   })
 
-  it('publishes a non-empty delta and skips publishing an empty one', async () => {
+  it('passes changed and clean deltas on so saved diagnostics can be cleared', async () => {
     const nonEmpty: ConversationDeltaWire = {
       changed: [{ id: 'conv-1' } as ConversationDeltaWire['changed'][number]],
       removed: [],
@@ -77,8 +77,9 @@ describe('createActiveRefresh', () => {
 
     refresh.markConversationDirty('/a/conv-1.jsonl')
     await vi.advanceTimersByTimeAsync(1_000)
-    // Empty delta → no extra publish.
-    expect(publish).toHaveBeenCalledTimes(1)
+    // The report publisher compares diagnostics too: an empty scan clears a prior warning.
+    expect(publish).toHaveBeenCalledTimes(2)
+    expect(publish).toHaveBeenLastCalledWith(emptyDelta)
   })
 
   it('reports refresh failures loudly (never silent)', async () => {

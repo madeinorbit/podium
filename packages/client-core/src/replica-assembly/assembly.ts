@@ -1,10 +1,12 @@
 import { asUserId } from '@podium/model'
 import type { OutboxStorePort } from '@podium/sync/outbox'
 import {
+  type CachedReading,
   CollectionLoader,
   Replica as KernelReplica,
   type MemorySignals,
   type ReplicaCacheStore,
+  rowKeyOf,
   type SyncUnitOfWork,
 } from '@podium/sync/replica'
 import type { PodiumClientApi } from '../api'
@@ -19,6 +21,7 @@ import {
   inspectPrincipalNamespaces,
   parseReplicaNamespaceKey,
   preparePrincipalNamespace,
+  type ReadingCache,
   type Replica,
   type StorageApi,
 } from '../replica'
@@ -299,9 +302,31 @@ export async function openReplicaAssembly<T extends ReplicaDataStore>(
       })
       transcriptCache = createStoreTranscriptCache(transcriptStore)
     }
+    // POD-8047: the cached saved readings, read ONCE, before the runtime and its first
+    // screen exist. A cache that cannot be read is an empty cache: nothing depends on it.
+    let cachedReadings: readonly CachedReading[] = []
+    try {
+      cachedReadings = await view.cache.readReadingCache()
+    } catch {
+      cachedReadings = []
+    }
+    const sideCache = side
+    const readingCache: ReadingCache = {
+      loaded: cachedReadings,
+      holds: (entity, entityId) =>
+        view.cache.readDiskIndex().record(rowKeyOf(entity, entityId)) !== undefined,
+      // The same seal as every other writer of this person's storage: once an erase
+      // began, nothing is written. A write already queued before it is deleted by the
+      // erase's own transaction, or finds no record row and writes nothing.
+      write: async (batch, removed) => {
+        if (sideCache.isSealed()) return
+        await view.cache.writeReadingCache(batch, removed)
+      },
+    }
     const facade = createKernelReplica({
       cache: view.cache,
       side,
+      readingCache,
       exits: (entity, entityId) => kernel?.exitKind(entity, entityId),
       collections: () => kernel,
       loader: () => loader,

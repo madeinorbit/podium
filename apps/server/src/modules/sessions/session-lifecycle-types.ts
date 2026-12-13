@@ -1,3 +1,4 @@
+import type { GitReader } from '../git/read'
 /**
  * Session lifecycle composition types (POD-1396).
  * Hoisted from lifecycle.ts so the service file can fall under the 600-line signal.
@@ -14,7 +15,7 @@ import type {
   TranscriptItemRef,
   UserId,
 } from '@podium/model'
-import type { MetadataChange, SubscriptionRegistry } from '@podium/protocol'
+import type { SubscriptionRegistry } from '@podium/protocol'
 import type { QueueDrainAbandonedReason, RuntimeAttachmentRef } from '@podium/protocol/daemon'
 import type {
   LedgerCommitOp,
@@ -29,8 +30,9 @@ import type { EventBus } from '../bus'
 import type { AttachAccessDeps } from '../credentials/attach-access'
 import type { WriteFunnel } from '../funnel'
 import type { DurableIssueAccessIndex } from '../issues/access-index'
-import type { DaemonRpcService } from '../machines/rpc'
+import type { MachineQueryService } from '../machine-queries/service'
 import type { MachinesService } from '../machines/service'
+import type { TranscriptLake } from '../memory/lake'
 import type { MemoryService } from '../memory/service'
 import type { MessageWriter } from '../messages/writer'
 import type { PreparedSessionInstructions } from './instructions'
@@ -61,37 +63,30 @@ export interface SessionLedger {
   commit<T>(op: LedgerCommitOp<T>): Promise<LedgerCommitResult<T>>
 }
 
-/** Prepared half of a cross-aggregate issue/session deletion transaction. */
-export interface SessionDeletePlan {
-  sessionIds: string[]
-  /** Inside the issue delete's commit, with its scope. */
-  write(scope: WriteScope): Promise<void>
-  apply(changes: MetadataChange[], ledgerCursor: number): void
-}
-
-/** Prepared half of restoring issue-owned session tombstones. */
-export interface SessionRestorePlan {
-  sessionIds: string[]
-  /** Inside the issue restore's commit, with its scope. */
-  write(scope: WriteScope): Promise<void>
-  apply(changes: MetadataChange[], ledgerCursor: number): void
-}
-
 export interface SessionLifecycleDeps {
   /** Deployment-qualified durable namespace, injected by the composition root. */
   durableLabelFor(sessionId: SessionId): string
   store: SessionStore
+  /**
+   * A person's read marks and snoozes, by row (POD-8157): the api services' member, so the
+   * machine process's own writes about a session (new output, an ended turn) use the rows as
+   * a request does.
+   */
+  userState: import('./session-user-state').SessionUserState
+  /**
+   * A session's archive, work state, Concertmaster mark, issue and offer, by row (POD-8156): the
+   * api services' member, so the machine process's own writes of them are the
+   * row writes a request makes.
+   */
+  columns: import('./session-column-writes').SessionColumnWrites
+  /** The saved readings (POD-8050): `session.activity` is a session's terminal activity. */
+  savedReadings: import('../live-readings').SavedReadings
   now(): number
   bus: EventBus
   /** Lazy source-message re-authorization; resolved on every inbox drain. */
   authorizeQueuedMessage?(messageId: string): Promise<import('./inbox').InboxAuthorizationDecision>
   /** A queued row's wake was refused or failed; the text stays for an explicit resume. */
   onWakeUnavailable?(sessionId: SessionId, reason: string): Promise<void>
-  /**
-   * The `database_id` of the daemon database behind this process's link to the machine, as
-   * its daemon last stated it here; `undefined` while none did (POD-7957).
-   */
-  daemonDatabaseIdOf?(machineId: import('@podium/model').MachineId): string | undefined
   /**
    * A bound process's credential was refused when judged again (POD-7591):
    * credential health flags and stops the session when the refusal withdraws
@@ -148,12 +143,11 @@ export interface SessionLifecycleDeps {
       attachments?: readonly RuntimeAttachmentRef[]
     },
   ): Promise<string>
-  /** Chat uploads claimed into an issue (POD-2148): the inbox stages one on
-   *  the agent's machine when it forwards the row that carries it, and the
-   *  send seam checks a ref names one on the session's issue. Absent = a
-   *  server with no issue store; a pathless ref is then refused. */
+  /** Chat uploads claimed into an issue (POD-2148): the send seam checks a ref
+   *  names one on the session's issue; `session.deliver` reads its bytes as a
+   *  command file (POD-8062). Absent = a server with no issue store; a pathless
+   *  ref is then refused. */
   chatUploads?: {
-    bytes(issueId: IssueId, uploadId: string): Promise<Uint8Array | undefined>
     /** The uploader of the chat upload the issue holds under this id;
      *  undefined when it holds none, null when the entry names nobody. */
     owner(issueId: IssueId, uploadId: string): Promise<UserId | null | undefined>
@@ -293,30 +287,14 @@ export interface SessionLifecycleDeps {
    * plan keeper, epic Task 15). Absent: such a credential is refused.
    */
   issueToken?: AttachAccessDeps['issueToken']
-  rpc: DaemonRpcService
-  /** Start-path notification; the propagation service decides whether login is needed. */
-  onSpawnTargetLogin?(input: {
-    machineId: MachineId
-    agentKind: AgentKind
-    ownerUserId: UserId
-  }): void
+  readRepo: GitReader
+  /** Machine queries (POD-8022): a machine's home folder for a checkout it lacks. */
+  machineQueries: Pick<MachineQueryService, 'ask'>
   memory: MemoryService
+  /** The transcript lake's mirror: a reattached machine's segments are swept again. */
+  transcriptLake: Pick<TranscriptLake, 'triggerSweep'>
   /** Live repository-backed issue access; re-read on every apply and replay. */
   issueAccess: DurableIssueAccessIndex
-  /** One issue's installed projection, read by key from the durable authority
-   *  (POD-6156): what auto-archive checks a parent against. */
-  installedIssueProjection(
-    issueId: string,
-  ): Promise<{ id: string; parentId?: string | null } | undefined>
-  /** POD-665: a worktree appeared/vanished out from under connected clients —
-   *  nudge them to re-fetch repos. Raw invalidation, no payload. */
-  onWorktreesChanged(repoPath: string, machineId?: MachineId): void
-  /**
-   * A repo registry write of the server's own (a handoff's clone on its
-   * target), committed with the logical repo's record (POD-6770). Absent in
-   * fixtures with no feed: the write then runs bare.
-   */
-  commitRepoWrite?<T>(write: () => Promise<T>): Promise<T>
   /** Prepare every registered source of machine-authored context before spawn.
    * Providers commit side effects only after the session row + command exist. */
   instructionsForStart(input: {

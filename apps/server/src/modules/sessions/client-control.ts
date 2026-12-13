@@ -42,6 +42,11 @@ export interface SessionClientControlPorts {
   inbox: SessionInbox
   browserOpen: BrowserOpenGateway
   mutate(sessionId: SessionId, change: (session: Session) => void, issueRelevant?: boolean): void
+  /**
+   * R5: whether the session printed before, from the saved activity's last output (POD-8050).
+   * Absent in unit fixtures: never.
+   */
+  outputSeen?(sessionId: SessionId): Promise<boolean>
   broadcastSessions(): void
   pushPriorities(): void
   /** `client` is the sending connection: its id and the workspace whose gateway
@@ -94,15 +99,12 @@ export interface SessionClientControlPorts {
   onTabRelease(sessionId: SessionId, reporterClientId: string): void | Promise<void>
 }
 
-/** Client control-plane adapter; transport framing remains in gateway/client-mux. */
-/** Frames that open a view of, or edit, one session: it is held resident while
- *  they are handled (POD-6160 D2f). */
-const HOLDING_FRAMES: ReadonlySet<string> = new Set([
-  'attach',
-  'transcriptSubscribe',
-  'setSessionDraft',
-  'draftEdit',
-])
+/** Client control-plane adapter; transport framing remains in live/gateway/client-mux. */
+/** Frames that open a view of one session: it is held resident while they are
+ *  handled (POD-6160 D2f). A draft frame is not one (POD-8153): the draft is
+ *  its row's, written by row, and each draft path authorizes itself (the
+ *  `sessions.setDraft` envelope, `SessionStateService.handleDraftEdit`). */
+const HOLDING_FRAMES: ReadonlySet<string> = new Set(['attach', 'transcriptSubscribe'])
 /** Frames that close a view: the session may leave memory after them. */
 const RELEASING_FRAMES: ReadonlySet<string> = new Set(['detach', 'transcriptUnsubscribe'])
 
@@ -154,6 +156,25 @@ export class SessionClientControl {
   }
 
   onFrame(
+    principal: ClientPrincipal,
+    client: ClientConn,
+    message: SessionsClientFrame,
+  ): Promise<void> {
+    if (message.type !== 'draftEdit' && message.type !== 'setSessionDraft') {
+      return this.runFrame(principal, client, message)
+    }
+    // Socket dispatch does not await handlers. Queue before any authorization
+    // read so an older edit cannot overtake the same connection's newer text.
+    const operation = (client.draftFrameTail ?? Promise.resolve())
+      .catch(() => {})
+      .then(() => this.runFrame(principal, client, message))
+    client.draftFrameTail = operation
+    return operation.finally(() => {
+      if (client.draftFrameTail === operation) delete client.draftFrameTail
+    })
+  }
+
+  private runFrame(
     principal: ClientPrincipal,
     client: ClientConn,
     message: SessionsClientFrame,
@@ -231,7 +252,10 @@ export class SessionClientControl {
         // Visibility + machine use both gate attach (POD-1081 §4). Absent session
         // and denied rights share the same unauthorized outcome — no existence
         // oracle (ADR 3 Amendment 1 D20).
-        const allowed = await this.authorizeAttach(principal, message.sessionId)
+        const [allowed, outputSeen] = await Promise.all([
+          this.authorizeAttach(principal, message.sessionId),
+          session && this.ports.outputSeen ? this.ports.outputSeen(message.sessionId) : false,
+        ])
         if (!allowed || !session || this.ports.sessions.get(message.sessionId) !== session) {
           client.send({
             type: 'terminalOutcome',
@@ -258,7 +282,7 @@ export class SessionClientControl {
         this.ports.mutate(
           message.sessionId,
           (current) => {
-            current.terminal.attachClient(client)
+            current.terminal.attachClient(client, outputSeen)
           },
           false,
         )

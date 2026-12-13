@@ -2,6 +2,7 @@
 // Static imports rather than a filesystem read: packages/protocol is a leaf
 // package with `types: []`, so the fixture suite must not touch node:fs.
 
+import activityFeed from './activity-feed.json' with { type: 'json' }
 import approvals from './approvals.json' with { type: 'json' }
 import binaryEnvelope from './binary-envelope.json' with { type: 'json' }
 import browserOpen from './browser-open.json' with { type: 'json' }
@@ -20,7 +21,6 @@ import gitWatch from './git-watch.json' with { type: 'json' }
 import github from './github.json' with { type: 'json' }
 import handoff from './handoff.json' with { type: 'json' }
 import harness from './harness.json' with { type: 'json' }
-import headless from './headless.json' with { type: 'json' }
 import hibernation from './hibernation.json' with { type: 'json' }
 import homes from './homes.json' with { type: 'json' }
 import host from './host.json' with { type: 'json' }
@@ -29,7 +29,9 @@ import installs from './installs.json' with { type: 'json' }
 import inventory from './inventory.json' with { type: 'json' }
 import issues from './issues.json' with { type: 'json' }
 import logs from './logs.json' with { type: 'json' }
+import machineCommandFiles from './machine-command-files.json' with { type: 'json' }
 import machineCommands from './machine-commands.json' with { type: 'json' }
+import machineQueries from './machine-queries.json' with { type: 'json' }
 import machineReports from './machine-reports.json' with { type: 'json' }
 import machineSessionsHeld from './machine-sessions-held.json' with { type: 'json' }
 import machineSettings from './machine-settings.json' with { type: 'json' }
@@ -47,9 +49,10 @@ import sessionAccess from './session-access.json' with { type: 'json' }
 import sessionActivity from './session-activity.json' with { type: 'json' }
 import sessionAgentState from './session-agent-state.json' with { type: 'json' }
 import sessionAuth from './session-auth.json' with { type: 'json' }
+import sessionCwd from './session-cwd.json' with { type: 'json' }
+import sessionFacts from './session-facts.json' with { type: 'json' }
 import sessionRun from './session-run.json' with { type: 'json' }
 import sessionTitle from './session-title.json' with { type: 'json' }
-import shipping from './shipping.json' with { type: 'json' }
 import sync from './sync.json' with { type: 'json' }
 import terminal from './terminal.json' with { type: 'json' }
 import topics from './topics.json' with { type: 'json' }
@@ -61,6 +64,7 @@ import workspace from './workspace.json' with { type: 'json' }
 
 /** Every committed golden family, keyed by family name. */
 export const GOLDEN: Record<string, unknown> = {
+  'activity-feed': activityFeed,
   approvals: approvals,
   'binary-envelope': binaryEnvelope,
   'browser-open': browserOpen,
@@ -79,7 +83,6 @@ export const GOLDEN: Record<string, unknown> = {
   github: github,
   handoff: handoff,
   harness: harness,
-  headless: headless,
   hibernation: hibernation,
   homes: homes,
   host: host,
@@ -88,7 +91,9 @@ export const GOLDEN: Record<string, unknown> = {
   inventory: inventory,
   issues: issues,
   logs: logs,
+  'machine-command-files': machineCommandFiles,
   'machine-commands': machineCommands,
+  'machine-queries': machineQueries,
   'machine-reports': machineReports,
   'machine-sessions-held': machineSessionsHeld,
   'machine-settings': machineSettings,
@@ -106,9 +111,10 @@ export const GOLDEN: Record<string, unknown> = {
   'session-activity': sessionActivity,
   'session-agent-state': sessionAgentState,
   'session-auth': sessionAuth,
+  'session-cwd': sessionCwd,
+  'session-facts': sessionFacts,
   'session-run': sessionRun,
   'session-title': sessionTitle,
-  shipping: shipping,
   sync: sync,
   terminal: terminal,
   topics: topics,

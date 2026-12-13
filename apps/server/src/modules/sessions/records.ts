@@ -20,7 +20,6 @@ import {
   type SessionRecord,
   storedSessionInit,
 } from './session-record'
-import { storedLastInputAtMs } from './stored-activity'
 
 /**
  * THE DURABLE SESSION RECORD, READ FROM THE DATABASE (POD-6160, design §6).
@@ -468,18 +467,18 @@ export class SessionRecords {
     if (rows.some((row) => !row.ownerUserId)) fallback = await firstAdminMemberId(this.ports.store)
     const records: SessionRecord[] = []
     for (const row of rows) {
-      const init = storedSessionInit(row, 'boot', (row.ownerUserId ?? fallback) as UserId)
+      const init = storedSessionInit(row, (row.ownerUserId ?? fallback) as UserId)
       if (!init) continue
       const record = recordFromInit(init)
       if (row.stopping) record.stopping = row.stopping
+      if (row.startWaitsOn) record.startWaitsOn = row.startWaitsOn
       records.push(record)
     }
     if (records.length === 0) return records
     const ids = records.map((record) => record.sessionId)
     const store = this.ports.store
-    const [offers, draftTimes, bound, transcripts, conversations] = await Promise.all([
+    const [offers, bound, transcripts, conversations] = await Promise.all([
       store.sessions.offersOf(ids),
-      store.sessions.draftTimesOf(ids),
       // Whether the observer lease names a provider session (POD-7757).
       store.observationCheckpoints.boundOf(ids),
       store.events.runtimeTranscriptAvailableOf(ids),
@@ -487,23 +486,20 @@ export class SessionRecords {
     ])
     for (const record of records) {
       // The order of the boot load (`SessionRepository.loadFromStore`): the row
-      // and its runtime transcript, then the install (offer, conversation id,
-      // draft time), then the observer lease.
+      // and its runtime transcript, then the install (offer, conversation id),
+      // then the observer lease. The draft time is the projection's
+      // (`sessionProjectionPass`), read from the table for resident and stored
+      // sessions alike (POD-8045).
       if (transcripts.has(record.sessionId)) {
         record.transcriptAvailable = true
         markConversationBound(record)
       }
-      // A stale offer is cleared by the boot install; a record only reads, so
-      // it reads it as absent.
-      const offer = offers[record.sessionId]
-      record.offer =
-        offer && !(storedLastInputAtMs(record) > Date.parse(offer.createdAt)) ? offer : undefined
+      // An offer input followed is not read (`offers.input_seen_at`, POD-8050).
+      record.offer = offers[record.sessionId]
       const resume = record.resume?.value
       record.conversationPodiumId = resume
         ? conversations.get(record.machineId)?.get(resume)
         : undefined
-      const draftUpdatedAt = draftTimes.get(record.sessionId)
-      if (draftUpdatedAt !== undefined) record.draftUpdatedAt = draftUpdatedAt
       // An observer bound to a provider session is a conversation, even if no
       // `sessionResumeRef` ever reached us (POD-7757: the lease's identity).
       if (bound.has(record.sessionId)) markConversationBound(record)
@@ -590,7 +586,6 @@ function byCreation(a: SessionSubject, b: SessionSubject): number {
 interface SelectionFields {
   sessionId: SessionId
   status: Session['status']
-  headless: boolean
   resume: { kind: string; value: string } | undefined
   issueId?: IssueId | undefined
   cwd: string
@@ -605,7 +600,6 @@ function rowFields(row: SessionRow): SelectionFields {
   return {
     sessionId: row.id,
     status: row.status,
-    headless: row.headless === true,
     resume:
       row.resumeKind && row.resumeValue
         ? { kind: row.resumeKind, value: row.resumeValue }
@@ -623,15 +617,15 @@ function rowFields(row: SessionRow): SelectionFields {
 /**
  * What a session's record and the session must agree on: its WHOLE wire
  * projection, which reads only stored state since POD-6764 (the live plane left
- * the record for the session topics), and its facts without the two readings
- * only a running process has (busy, context use).
+ * the record for the session topics), and its facts without the reading only a
+ * running process has (context use).
  */
 export function durableView(
   subject: SessionSubject,
   options: { agentState?: boolean } = {},
 ): unknown {
   const meta: Record<string, unknown> = { ...subjectMeta(subject) }
-  const { busy: _busy, contextUsagePercent: _context, ...facts } = subjectFacts(subject)
+  const { contextUsagePercent: _context, ...facts } = subjectFacts(subject)
   if (options.agentState === false) {
     delete meta.agentState
     delete (facts as Record<string, unknown>).agentState
@@ -661,7 +655,6 @@ function seatFactsOf(f: SessionSeatFacts): SessionSeatFacts {
     agentKind: f.agentKind,
     ...(f.issueId ? { issueId: f.issueId } : {}),
     ...(f.resume ? { resume: f.resume } : {}),
-    headless: f.headless,
     archived: f.archived,
     status: f.status,
     refIssueId: f.refIssueId,
@@ -681,7 +674,6 @@ function seatRowFacts(row: SessionSeatRow): SessionSeatFacts {
     ...(row.resumeKind && row.resumeValue
       ? { resume: { kind: row.resumeKind, value: row.resumeValue } }
       : {}),
-    headless: row.headless,
     archived: row.archived,
     status: row.status,
     refIssueId: row.refIssueId,

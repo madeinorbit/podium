@@ -1,3 +1,4 @@
+import { askMachine } from '@podium/client-core/machine-queries'
 /** Release witnesses added after the owning tasks: actual caller/root resolution
  * for MU-08, disabled module callers, and MU-30 on a machine shared both ways. */
 import {
@@ -6,11 +7,15 @@ import {
   asMutationId,
   asSessionId,
   mintDeviceId,
+  resolveMachinePath,
   type UsageBucketWire,
   type UsageSourceWire,
 } from '@podium/model'
+import { MACHINE_QUERY_KINDS } from '@podium/protocol'
 import { fixtureWriteScope } from '@podium/sync/testing'
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
+import { endCommandAsMachine } from './test-support/machine-command-end'
+import { seedSessionRow } from './test-support/session-row-seed'
 import {
   MEMBERS,
   REPO_PATH,
@@ -26,11 +31,39 @@ afterAll(async () => await f?.close())
 afterEach(() => vi.restoreAllMocks())
 const registry = () => f.handle.registry
 
+/**
+ * `machineId` answers `usage.read` with `usage` (POD-8163). The usage summary asks the first
+ * agent machine with a live link that the machine rows list, so `machineId` is listed first;
+ * every other query is asked as before.
+ */
+function answerUsageFrom(
+  machineId: string,
+  usage: { hostname: string; buckets: UsageBucketWire[]; sources?: UsageSourceWire[] },
+) {
+  const machines = registry().sessionStore.machines
+  const list = machines.listMachines.bind(machines)
+  vi.spyOn(machines, 'listMachines').mockImplementation(async (...args) => {
+    const all = await list(...args)
+    return [
+      ...all.filter((machine) => machine.id === machineId),
+      ...all.filter((machine) => machine.id !== machineId),
+    ]
+  })
+  const queries = registry().services.machineQueries
+  const ask = queries.ask.bind(queries)
+  return vi
+    .spyOn(queries, 'ask')
+    .mockImplementation((async (kind: { kind: string }, ...rest: unknown[]) =>
+      kind.kind === MACHINE_QUERY_KINDS.usageRead.kind
+        ? usage
+        : await (ask as (...args: unknown[]) => Promise<unknown>)(kind, ...rest)) as never)
+}
+
 describe('direct file effects preserve private sessions and machine roots', () => {
   it('refuses foreign sessions, foreign machines and roots registered only elsewhere', async () => {
     const bob = (await f.as('bob')).trpc
-    const write = vi.spyOn(registry().modules.rpc, 'writeFile').mockResolvedValue({ ok: true })
-    await registry().sessionStore.repos.addRepo('/alice-only-effect-root', f.machines.alice)
+    const store = registry().sessionStore
+    await store.repos.addRepo('/alice-only-effect-root', f.machines.alice)
     const cases = [
       {
         target: { kind: 'session' as const, id: f.sessions.alice },
@@ -64,14 +97,13 @@ describe('direct file effects preserve private sessions and machine roots', () =
         input: { id, kind: 'file.write', target, input },
       })
       expect.soft(reply.outcome).toBe('rejected')
-      expect.soft(await registry().sessionStore.effects.get(id)).toBeUndefined()
+      expect.soft(await store.effects.get(id)).toBeUndefined()
+      expect.soft(await store.machineCommands.get(`effect:${id}`)).toBeUndefined()
     }
-    expect(write).not.toHaveBeenCalled()
   })
 
   it('permits Bob to save his own session through the same direct effect entry', async () => {
     const bob = (await f.as('bob')).trpc
-    const write = vi.spyOn(registry().modules.rpc, 'writeFile').mockResolvedValue({ ok: true })
     const id = mintDeviceId('eff_')
     const input = { sessionId: f.sessions.bob, path: 'own-effect.txt', content: 'Bob owns this' }
     const reply = await bob.sync.submit.mutate({
@@ -81,15 +113,25 @@ describe('direct file effects preserve private sessions and machine roots', () =
       input: { id, kind: 'file.write', target: { kind: 'session', id: f.sessions.bob }, input },
     })
     expect(reply.outcome).toBe('applied')
-    await vi.waitFor(() => expect(write).toHaveBeenCalledWith(input))
-    expect((await registry().sessionStore.effects.get(id))?.createdBy).toBe(MEMBERS.bob.id)
+    const store = registry().sessionStore
+    expect(await store.effects.get(id)).toMatchObject({
+      createdBy: MEMBERS.bob.id,
+      status: 'pending',
+    })
+    // The command for Bob's machine; the text is a staged file, not part of the body.
+    const command = await store.machineCommands.get(`effect:${id}`)
+    expect(command).toMatchObject({ machineId: f.machines.bob, kind: 'file.write' })
+    expect(command!.bodyJson).not.toContain(input.content)
+    expect(await store.machineCommandFiles.get(`effect:${id}`, 'text')).toMatchObject({
+      size: input.content.length,
+    })
   })
 })
 
 it('a disabled explicit owner cannot create a session through the module', async () => {
   const disabledSessionId = asSessionId('disabled-release-owner')
   const create = (ownerUserId: typeof MEMBERS.bob.id) =>
-    registry().modules.sessions.createSession({
+    registry().live.sessions.createSession({
       ownerUserId,
       agentKind: 'shell',
       cwd: '/wt/release-owner-check',
@@ -112,38 +154,40 @@ describe('MU-08: real raw-git and file routes resolve the actor and the checkout
     const bob = (await f.as('bob')).trpc
     const input = { sessionId: f.sessions.bob, path: 'review.txt', content: 'hello' }
     await expect(alice.files.write.mutate(input)).rejects.toThrow(/not found/i)
-    const writes = (who: 'alice' | 'bob') =>
-      f
-        .daemonFrames(f.machines[who])
-        .filter((frame) => frame.type === 'fileWriteRequest' && frame.path === input.path)
-    expect(writes('bob')).toEqual([])
-    expect(writes('alice')).toEqual([])
+    // A save is a `file.write` command for the session's machine; its text is not in the body.
+    const writes = async (who: 'alice' | 'bob') =>
+      await registry().sessionStore.machineCommands.openOfKind(f.machines[who], 'file.write')
+    // Saves an earlier test of this file left open are not this one.
+    const earlier = new Set((await writes('bob')).map((c) => c.id))
+    const aliceBefore = await writes('alice')
     const pending = bob.files.write.mutate(input)
-    await vi.waitFor(() => expect(writes('bob')).toHaveLength(1))
-    const frame = writes('bob')[0]!
-    if (frame.type !== 'fileWriteRequest') throw new Error('wrong fixture frame')
+    const mine = async () => (await writes('bob')).filter((c) => !earlier.has(c.id))
+    await vi.waitFor(async () => expect(await mine()).toHaveLength(1))
+    const [command] = await mine()
     const session = await registry().sessionStore.sessions.getSession(f.sessions.bob)
-    expect(frame).toMatchObject({ cwd: session!.cwd, path: input.path, content: input.content })
-    expect(writes('alice')).toEqual([])
-    await registry().gateway.routeDaemonFrame(f.machines.bob, {
-      type: 'fileWriteResult',
-      requestId: frame.requestId,
-      ok: true,
+    expect(JSON.parse(command!.bodyJson)).toEqual({
+      sessionId: f.sessions.bob,
+      cwd: session!.cwd,
+      path: resolveMachinePath(session!.cwd, input.path),
+      size: input.content.length,
     })
-    await expect(pending).resolves.toMatchObject({ ok: true })
+    expect(await writes('alice')).toEqual(aliceBefore)
+    await endCommandAsMachine(registry().sessionStore, command!.id, {
+      state: 'succeeded',
+      result: { baseHash: '1:5' },
+    })
+    await expect(pending).resolves.toEqual({ ok: true, baseHash: '1:5' })
   })
 
-  it('a grantee reads raw git and writes only an allowed root on the permitted machine', async () => {
+  it('a use grantee can read git; unrelated members and unknown roots are refused', async () => {
     const alice = (await f.as('alice')).trpc
     const bob = (await f.as('bob')).trpc
-    const git = vi
-      .spyOn(registry().modules.rpc, 'rootRepoOp')
-      .mockResolvedValue({ ok: true, output: '' })
-    const write = vi.spyOn(registry().modules.rpc, 'writeFile').mockResolvedValue({ ok: true })
-    const input = { machineId: f.machines.alice, root: REPO_PATH }
-    await expect(bob.git.status.query(input)).rejects.toThrow(/not found/i)
-    await expect(alice.git.status.query(input)).resolves.toMatchObject({ ok: true })
-    git.mockClear()
+    const request = { op: 'statusProbe' as const, cwd: REPO_PATH }
+    const ask = () => askMachine(bob, MACHINE_QUERY_KINDS.gitRead, f.machines.alice, request)
+    await expect(ask()).rejects.toThrow(/not found/i)
+    await expect(
+      askMachine(alice, MACHINE_QUERY_KINDS.gitRead, f.machines.alice, request),
+    ).resolves.toMatchObject({ ok: true })
     await alice.machines.share.mutate({
       id: f.machines.alice,
       grantee: MEMBERS.bob.id,
@@ -151,40 +195,19 @@ describe('MU-08: real raw-git and file routes resolve the actor and the checkout
       acknowledgeSharedMachine: true,
     })
     try {
-      await expect(bob.git.status.query(input)).resolves.toMatchObject({ ok: true })
-      expect(git).toHaveBeenCalledWith('statusProbe', REPO_PATH, undefined, f.machines.alice)
+      await expect(ask()).resolves.toMatchObject({ ok: true })
       await expect(
-        bob.files.write.mutate({ ...input, path: 'allowed.txt', content: 'ok' }),
-      ).resolves.toMatchObject({ ok: true })
-      const nested = { ...input, root: `${REPO_PATH}/nested-checkout` }
-      await expect(bob.git.status.query(nested)).resolves.toMatchObject({ ok: true })
-      expect(git).toHaveBeenCalledWith('statusProbe', nested.root, undefined, f.machines.alice)
-      await expect(
-        bob.files.write.mutate({ ...nested, path: 'allowed.txt', content: 'ok' }),
-      ).resolves.toMatchObject({ ok: true })
-      git.mockClear()
-      write.mockClear()
-      await expect(
-        bob.git.status.query({ ...input, root: '/unregistered-private-checkout' }),
-      ).rejects.toThrow(/known repository/i)
-      await expect(
-        bob.files.write.mutate({
-          ...input,
-          root: '/unregistered-private-checkout',
-          path: 'no.txt',
-          content: 'no',
+        askMachine(bob, MACHINE_QUERY_KINDS.gitRead, f.machines.alice, {
+          ...request,
+          cwd: '/unregistered',
         }),
       ).rejects.toThrow(/known repository/i)
       await expect(
-        bob.git.status.query({ ...input, machineId: asMachineId('machine-without-use') }),
+        askMachine(bob, MACHINE_QUERY_KINDS.gitRead, asMachineId('unknown'), request),
       ).rejects.toThrow(/not found/i)
-      expect(git).not.toHaveBeenCalled()
-      expect(write).not.toHaveBeenCalled()
-      // Machine use adds no access to Alice's session on that checkout.
       await expect(
-        bob.files.write.mutate({ sessionId: f.sessions.alice, path: 'no.txt', content: 'no' }),
+        bob.files.write.mutate({ sessionId: f.sessions.alice, path: 'a', content: 'no' }),
       ).rejects.toThrow(/not found/i)
-      expect(write).not.toHaveBeenCalled()
     } finally {
       await alice.machines.unshare.mutate({
         id: f.machines.alice,
@@ -194,174 +217,30 @@ describe('MU-08: real raw-git and file routes resolve the actor and the checkout
     }
   })
 
-  it('a root reported only by Alice’s machine is refused when Bob addresses his own machine', async () => {
-    await registry().sessionStore.repos.addRepo('/alice-only-checkout', f.machines.alice)
-    const alice = (await f.as('alice')).trpc
+  it('pins git and search to the named machine through authorization and dispatch', async () => {
     const bob = (await f.as('bob')).trpc
-    const git = vi
-      .spyOn(registry().modules.rpc, 'rootRepoOp')
-      .mockResolvedValue({ ok: true, output: '' })
-    const write = vi.spyOn(registry().modules.rpc, 'writeFile').mockResolvedValue({ ok: true })
-    await expect(
-      alice.git.status.query({ machineId: f.machines.alice, root: '/alice-only-checkout' }),
-    ).resolves.toMatchObject({ ok: true })
-    git.mockClear()
-    const wrongMachine = { machineId: f.machines.bob, root: '/alice-only-checkout' }
-    await expect(bob.git.status.query(wrongMachine)).rejects.toThrow(/known repository/i)
-    await expect(bob.files.read.query({ ...wrongMachine, path: 'private.txt' })).rejects.toThrow(
-      /known repository/i,
-    )
-    await expect(
-      bob.files.write.mutate({ ...wrongMachine, path: 'private.txt', content: 'no' }),
-    ).rejects.toThrow(/known repository/i)
-    expect(git).not.toHaveBeenCalled()
-    expect(write).not.toHaveBeenCalled()
-  })
-  it.each([
-    'git',
-    'read',
-    'write',
-    'list',
-    'search',
-  ] as const)('pins the resolved target through %s authorization and dispatch', async (route) => {
-    const bob = (await f.as('bob')).trpc
-    const machines = registry().modules.machines
-    let selected = f.machines.bob
-    const defaultMachine = vi
-      .spyOn(machines, 'defaultMachine')
-      .mockImplementation(async () => selected)
-    const repoMachine = vi
-      .spyOn(machines, 'resolveMachine')
-      .mockImplementation(async (requested) => (requested ? asMachineId(requested) : selected))
-    const repos = registry().sessionStore.repos
-    const usesDefault = route === 'git' || route === 'search'
-    const root = usesDefault ? `${REPO_PATH}/mu08-pin-${route}` : `/mu08-pin-${route}`
-    // File roots resolve from their sole reporting machine, independently of
-    // the default. Git and search still use the default on the shared root.
-    if (!usesDefault) await repos.addRepo(root, f.machines.bob)
-    const list = repos.listRepos.bind(repos)
-    vi.spyOn(repos, 'listRepos').mockImplementation(async (machineId) => {
-      const roots = await list(machineId)
-      // Change the default after reading the root, before dispatch. Resolving
-      // an omitted machine again would send Bob's request to Alice instead.
-      selected = f.machines.alice
-      return roots
-    })
-    const requests = () =>
-      [f.machines.alice, f.machines.bob].flatMap((machineId) =>
-        f
-          .daemonFrames(machineId)
-          .flatMap((frame) =>
-            ((frame.type === 'repoOpRequest' ||
-              frame.type === 'fileReadRequest' ||
-              frame.type === 'fileWriteRequest') &&
-              frame.cwd === root) ||
-            (frame.type === 'dirListRequest' && frame.root === root)
-              ? [{ machineId, frame }]
-              : [],
-          ),
-      )
-    const pending =
-      route === 'git'
-        ? bob.git.status.query({ root })
-        : route === 'read'
-          ? bob.files.read.query({ root, path: `${root}/private.txt` })
-          : route === 'write'
-            ? bob.files.write.mutate({ root, path: `${root}/private.txt`, content: 'owner-only' })
-            : route === 'list'
-              ? bob.files.list.query({ root })
-              : bob.files.search.query({ root, query: '' })
-    await vi.waitFor(() => expect(requests()).toHaveLength(1))
-    const request = requests()[0]!
-    const { frame, machineId } = request
-    if (frame.type === 'repoOpRequest')
-      await registry().gateway.routeDaemonFrame(machineId, {
-        type: 'repoOpResult',
-        requestId: frame.requestId,
-        ok: true,
-        output: `${machineId === f.machines.alice ? 'alice-private' : 'bob-own'}.txt\0`,
-      })
-    else if (frame.type === 'fileWriteRequest')
-      await registry().gateway.routeDaemonFrame(machineId, {
-        type: 'fileWriteResult',
-        requestId: frame.requestId,
-        ok: true,
-      })
-    else if (frame.type === 'dirListRequest')
-      await registry().gateway.routeDaemonFrame(machineId, {
-        type: 'dirListResult',
-        requestId: frame.requestId,
-        ok: true,
-        path: frame.path,
-        entries: [],
-      })
-    // File reads are answered by the fixture's normal daemon handler.
-    await pending
-    expect(request.machineId).toBe(f.machines.bob)
-    expect(selected).toBe(f.machines.alice)
-    expect(repoMachine).toHaveBeenCalledTimes(usesDefault ? 1 : 0)
-    expect(defaultMachine).not.toHaveBeenCalled()
-    expect(requests().filter((item) => item.machineId === f.machines.alice)).toEqual([])
-  })
-
-  it.each([
-    'read',
-    'write',
-    'list',
-  ] as const)('refuses an ambiguous root through %s without dispatching', async (route) => {
-    const bob = (await f.as('bob')).trpc
-    const defaultMachine = vi
-      .spyOn(registry().modules.machines, 'defaultMachine')
-      .mockResolvedValue(f.machines.bob)
-    const before = [f.machines.alice, f.machines.bob].map(
-      (machineId) => f.daemonFrames(machineId).length,
-    )
-    // Both machines register /repo. Owning the current default does not
-    // disambiguate the repository, and must not send a request to either host.
-    const root = REPO_PATH
-    const pending =
-      route === 'read'
-        ? bob.files.read.query({ root, path: `${root}/private.txt` })
-        : route === 'write'
-          ? bob.files.write.mutate({ root, path: `${root}/private.txt`, content: 'owner-only' })
-          : bob.files.list.query({ root })
-    await expect(pending).rejects.toMatchObject({
-      message: 'repository root is registered on several machines; specify machineId',
-      data: { code: 'BAD_REQUEST' },
-    })
-    expect(defaultMachine).not.toHaveBeenCalled()
+    const defaults = vi.spyOn(registry().live.machines, 'defaultMachine')
+    const root = '/bob-git-query-checkout'
+    await registry().sessionStore.repos.addRepo(root, f.machines.bob)
+    const before = f.daemonFrames(f.machines.alice).length
     expect(
-      [f.machines.alice, f.machines.bob].map((machineId) => f.daemonFrames(machineId).length),
-    ).toEqual(before)
-  })
-
-  it('keeps the path index on its resolved machine when two checkouts have the same root', async () => {
-    const alice = (await f.as('alice')).trpc
-    const bob = (await f.as('bob')).trpc
-    let selected = f.machines.alice
-    vi.spyOn(registry().modules.machines, 'defaultMachine').mockImplementation(async () => selected)
-    vi.spyOn(registry().modules.machines, 'resolveMachine').mockImplementation(async (requested) =>
-      requested ? asMachineId(requested) : selected,
-    )
-    const repo = vi
-      .spyOn(registry().modules.rpc, 'rootRepoOp')
-      .mockImplementation(async (_op, _root, _args, machineId) => ({
-        ok: true,
-        output: `${(machineId ?? selected) === f.machines.alice ? 'alice-private-plan' : 'bob-own-file'}.txt\0`,
-      }))
-    const root = `${REPO_PATH}/mu08-path-index`
-    expect(await alice.files.search.query({ root, query: '' })).toEqual({
-      paths: ['alice-private-plan.txt'],
-    })
-    selected = f.machines.bob
-    // Explicit routing is the positive control, even while Alice's paths are cached.
-    expect(await bob.files.search.query({ machineId: f.machines.bob, root, query: '' })).toEqual({
-      paths: ['bob-own-file.txt'],
-    })
-    expect(repo).toHaveBeenLastCalledWith('lsFiles', root, undefined, f.machines.bob)
-    expect(await bob.files.search.query({ root, query: '' })).toEqual({
-      paths: ['bob-own-file.txt'],
-    })
+      await askMachine(bob, MACHINE_QUERY_KINDS.gitRead, f.machines.bob, {
+        op: 'statusProbe',
+        cwd: root,
+      }),
+    ).toMatchObject({ ok: true })
+    expect(
+      await askMachine(bob, MACHINE_QUERY_KINDS.fileSearch, f.machines.bob, {
+        cwd: root,
+        query: '',
+        limit: 5,
+      }),
+    ).toEqual({ paths: ['fixture.txt'] })
+    expect(defaults).not.toHaveBeenCalled()
+    expect(f.daemonFrames(f.machines.alice)).toHaveLength(before)
+    await expect(
+      askMachine(bob, MACHINE_QUERY_KINDS.gitRead, f.machines.alice, { op: 'log', cwd: root }),
+    ).rejects.toThrow(/not found/i)
   })
 })
 
@@ -398,7 +277,7 @@ describe('MU-30: usage belongs to the run owner on a shared OS account', () => {
       if (!row) throw new Error('missing fixture session')
       const nativeId = `shared-accounting-${who}`
       const path = `/transcripts/${nativeId}.jsonl`
-      await registry().sessionStore.sessions.upsertSession(fixtureWriteScope(), {
+      await seedSessionRow(registry().sessionStore, fixtureWriteScope(), {
         ...row,
         machineId,
         issueId: asIssueId(task.id),
@@ -423,9 +302,8 @@ describe('MU-30: usage belongs to the run owner on a shared OS account', () => {
         windowBuckets: [b],
       })
     }
-    vi.spyOn(registry().modules.machines, 'defaultMachine').mockResolvedValue(machineId)
-    vi.spyOn(registry().modules.rpc, 'answeringMachineId').mockResolvedValue(machineId)
-    vi.spyOn(registry().modules.rpc, 'usage').mockResolvedValue({
+    vi.spyOn(registry().live.machines, 'defaultMachine').mockResolvedValue(machineId)
+    answerUsageFrom(machineId, {
       hostname: machineId,
       buckets: sources.flatMap((source) => source.windowBuckets),
       sources,
@@ -481,10 +359,7 @@ describe('MU-30: usage belongs to the run owner on a shared OS account', () => {
       verb: 'use',
       acknowledgeSharedMachine: true,
     })
-    const answering = vi
-      .spyOn(registry().modules.rpc, 'answeringMachineId')
-      .mockResolvedValue(machineId)
-    vi.spyOn(registry().modules.machines, 'defaultMachine').mockResolvedValue(machineId)
+    vi.spyOn(registry().live.machines, 'defaultMachine').mockResolvedValue(machineId)
     const sources: Array<UsageSourceWire & { windowBuckets: UsageBucketWire[] }> = []
     for (const who of ['alice', 'bob'] as const) {
       const sessionId = f.sessions[who]
@@ -492,7 +367,7 @@ describe('MU-30: usage belongs to the run owner on a shared OS account', () => {
       if (!row) throw new Error('missing fixture session')
       const nativeId = `${host}-${who}-usage`
       const path = `/transcripts/${nativeId}.jsonl`
-      await registry().sessionStore.sessions.upsertSession(fixtureWriteScope(), {
+      await seedSessionRow(registry().sessionStore, fixtureWriteScope(), {
         ...row,
         machineId,
         resumeKind: 'claude-code',
@@ -522,7 +397,7 @@ describe('MU-30: usage belongs to the run owner on a shared OS account', () => {
       path: '/transcripts/unattributed.jsonl',
       windowBuckets: [bucket('unattributed-model')],
     })
-    vi.spyOn(registry().modules.rpc, 'usage').mockResolvedValue({
+    const answering = answerUsageFrom(machineId, {
       hostname: machineId,
       buckets: sources.flatMap((source) => source.windowBuckets),
       sources,
@@ -552,12 +427,11 @@ describe('MU-30: usage belongs to the run owner on a shared OS account', () => {
   })
 
   it('an older daemon’s aggregate without source buckets is never disclosed on a multi-member instance', async () => {
-    vi.spyOn(registry().modules.rpc, 'usage').mockResolvedValue({
+    answerUsageFrom(f.machines.bob, {
       hostname: f.machines.bob,
       buckets: [bucket('another-person')],
     })
-    vi.spyOn(registry().modules.rpc, 'answeringMachineId').mockResolvedValue(f.machines.bob)
-    vi.spyOn(registry().modules.machines, 'defaultMachine').mockResolvedValue(f.machines.bob)
+    vi.spyOn(registry().live.machines, 'defaultMachine').mockResolvedValue(f.machines.bob)
     const response = await (await f.as('bob')).trpc.usage.summary
       .query()
       .catch((error: Error) => error.message)
@@ -570,11 +444,10 @@ describe('MU-30: usage belongs to the run owner on a shared OS account', () => {
       memberId: MEMBERS.bob.id,
       actor: { memberId: MEMBERS.alice.id },
     })
-    vi.spyOn(registry().modules.rpc, 'usage').mockResolvedValue({
+    answerUsageFrom(f.machines.alice, {
       hostname: f.machines.alice,
       buckets: [bucket('disabled-bob-history')],
     })
-    vi.spyOn(registry().modules.rpc, 'answeringMachineId').mockResolvedValue(f.machines.alice)
     try {
       await expect((await f.as('alice')).trpc.usage.summary.query()).rejects.toThrow(
         /upgrade.*daemon|daemon.*upgrade/i,

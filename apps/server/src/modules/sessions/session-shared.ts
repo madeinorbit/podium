@@ -5,8 +5,8 @@
  * not representations (those live where they are produced; see SessionSpawnResult
  * on session-start.ts) and not private to one collaborator.
  *
- * `DEFAULT_GEOMETRY` is read by session-start (spawn frame), lifecycle (headless
- * port) and relay. `APPLIED_MUTATIONS_MAX_AGE_MS` is the receipt horizon the
+ * `DEFAULT_GEOMETRY` is read by session-start (spawn frame) and relay.
+ * `APPLIED_MUTATIONS_MAX_AGE_MS` is the receipt horizon the
  * housekeeping code hands the prune job and the receipt-retention test
  * imports. lifecycle re-exports both so existing call sites are unaffected.
  */

@@ -1,4 +1,5 @@
 import { relativeTime } from '@podium/client-core/focus'
+import { useServerCapabilities } from '@podium/client-core/react/server-capabilities'
 import type { MemberModel } from '@podium/client-graph/requested-models'
 import { Server } from 'lucide-react'
 import { observer } from 'mobx-react-lite'
@@ -56,6 +57,22 @@ const ACCESS = {
     sentence: (member: MemberModel) =>
       `Remove ${member.displayName}? They will lose access. Their tasks and sessions will be kept.`,
   },
+} as const
+
+const REINVITE = {
+  label: 'Invite back to workspace',
+  description: 'Invite them again to restore access. The link works once and expires in 7 days.',
+  button: 'Create invite link…',
+  confirm: 'Create invitation',
+  sentence: (member: MemberModel) =>
+    `Invite ${member.displayName} back to this workspace? They can join again using a new invitation.`,
+} as const
+
+const MEMBERSHIP_NOTE = {
+  active: null,
+  invited: 'Invited. They have not joined this workspace yet.',
+  disabled: 'Disabled. They cannot sign in.',
+  removed: 'Removed. They no longer have access to this workspace.',
 } as const
 
 export const MemberPerson = observer(function MemberPerson({
@@ -178,8 +195,10 @@ export const MemberPerson = observer(function MemberPerson({
             'Change role',
           )}
         </div>
-        {member.disabledAt && (
-          <p className="settings-list-note settings-prose">Disabled. They cannot sign in.</p>
+        {MEMBERSHIP_NOTE[member.membershipStatus] && (
+          <p className="settings-list-note settings-prose">
+            {MEMBERSHIP_NOTE[member.membershipStatus]}
+          </p>
         )}
       </Section>
       <PersonDevices
@@ -221,7 +240,10 @@ export const MemberPerson = observer(function MemberPerson({
           {(['recovery', 'invite', 'disable', 'enable', 'remove'] as const)
             .filter((action) => person.allows(action))
             .map((action) => {
-              const config = ACCESS[action]
+              const config =
+                action === 'invite' && member.membershipStatus === 'removed'
+                  ? REINVITE
+                  : ACCESS[action]
               const lostMachines =
                 action === 'remove' && person.machines.length
                   ? ` These machines will lose their owner: ${person.machines.map((machine) => machine.name).join(', ')}.`
@@ -282,7 +304,9 @@ const PersonDevices = observer(function PersonDevices({
   onSignOutEverywhere: () => void
   children: React.ReactNode
 }) {
-  const now = useClock(30_000, person.devices.length > 0)
+  const { hostSignIn } = useServerCapabilities()
+  const devices = person.devices.filter((device) => hostSignIn || device.kind !== 'host')
+  const now = useClock(30_000, devices.length > 0)
   const [revoking, setRevoking] = useState<string>()
   const [error, setError] = useState<{ id: string; message: string }>()
   const revoke = async (id: string) => {
@@ -307,7 +331,7 @@ const PersonDevices = observer(function PersonDevices({
       action={
         !person.self &&
         person.allows('signOutEverywhere') &&
-        (person.devices.length > 0 || data.devicesTruncated) ? (
+        (devices.length > 0 || data.devicesTruncated) ? (
           <Button variant="ghost" size="sm" onClick={onSignOutEverywhere}>
             Sign out everywhere
           </Button>
@@ -331,8 +355,8 @@ const PersonDevices = observer(function PersonDevices({
               {data.devices.answer.signInsTotal} workspace sign-ins. This list may be incomplete.
             </p>
           )}
-          {person.devices.length ? (
-            person.devices.map((device) => (
+          {devices.length ? (
+            devices.map((device) => (
               <div key={device.id}>
                 <EntityRow
                   leading={<SignInIcon kind={device.kind} />}

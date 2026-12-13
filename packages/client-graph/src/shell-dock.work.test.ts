@@ -1,5 +1,5 @@
 import type { IssueViewModel } from '@podium/client-core/replica'
-import { asIssueId, asSessionId, asShipOrderId } from '@podium/model/browser'
+import { asIssueId, asMachineId, asSessionId } from '@podium/model/browser'
 import { autorun } from 'mobx'
 import { expect, it, vi } from 'vitest'
 import { dockSnapshot, legacyShellSnapshot } from '../../../tests/worklist/diagnostics/shell-check'
@@ -49,7 +49,6 @@ function fixture(scale: 1 | 4) {
     })) as never,
   })
   const root = f.state().repos[0]!
-  const order = { ...f.shipOrders[1]!, id: asShipOrderId('extra-0') }
   f.change({
     repos: [
       {
@@ -68,15 +67,8 @@ function fixture(scale: 1 | 4) {
         worktrees: [],
       })),
     ],
-    shipOrders: [
-      ...f.shipOrders,
-      ...Array.from({ length: count }, (_, index) => ({
-        ...order,
-        id: asShipOrderId(`extra-${index}`),
-      })),
-    ],
   })
-  return { ...f, count, order }
+  return { ...f, count }
 }
 
 it('keeps cold dock lookup work constant across 1x/4x collections', async () => {
@@ -89,10 +81,8 @@ it('keeps cold dock lookup work constant across 1x/4x collections', async () => 
         { pool: f.pool },
       )
       expect(value).toMatchObject({
-        shipping: {
-          unfinishedCount: f.count + 3,
-          decisionCount: f.count + 1,
-        },
+        scope: { repoId: 'shell-repo', repoPath: '/synthetic/project' },
+        gitIssue: { id: f.issues[1]!.id },
       })
       samples.push({
         scale,
@@ -110,7 +100,7 @@ it('keeps cold dock lookup work constant across 1x/4x collections', async () => 
   expect(samples[1]!.derivations).toBe(samples[0]!.derivations)
 })
 
-it('bounds dock and shipping reader work at 1x/4x candidate, worktree and order counts', async () => {
+it('bounds dock reader work at 1x/4x candidate and worktree counts', async () => {
   const samples = []
   for (const scale of [1, 4] as const) {
     const f = fixture(scale),
@@ -123,13 +113,12 @@ it('bounds dock and shipping reader work at 1x/4x candidate, worktree and order 
     try {
       const cold = await measure(() => insideReader('cold shell dock', () => dockSnapshot(views)))
       const observed = await measure(() => {
-        stop = autorun(() => output.push([dockSnapshot(views), views.dock.shipping]))
+        stop = autorun(() => output.push(dockSnapshot(views)))
       })
       expect(dockSnapshot(views)).toMatchObject({
         scope: { repoId: 'shell-repo', repoPath: '/synthetic/project' },
         gitIssue: { id: f.issues[1]!.id },
         mailIssueId: f.issues[0]!.id,
-        shipping: { unfinishedCount: f.count + 3, decisionCount: f.count + 1 },
       })
       const pane = await measure(() => f.change({ paneA: asSessionId(f.fileTabs[0]!.id) }))
       expect(dockSnapshot(views)).toMatchObject({
@@ -137,16 +126,6 @@ it('bounds dock and shipping reader work at 1x/4x candidate, worktree and order 
         gitIssue: { id: f.issues[1]!.id },
         mailIssueId: f.issues[1]!.id,
       })
-      const order = await measure(() =>
-        headerEntities(f.pool).apply([
-          {
-            kind: 'shipOrder',
-            id: f.order.id,
-            value: { ...f.order, humanState: 'waiting' },
-          },
-        ]),
-      )
-      expect(views.dock.shipping).toEqual({ unfinishedCount: f.count + 3, decisionCount: f.count })
       const repo = await measure(() =>
         headerEntities(f.pool).apply([
           {
@@ -162,7 +141,6 @@ it('bounds dock and shipping reader work at 1x/4x candidate, worktree and order 
       expect(dockSnapshot(views)).toMatchObject({
         scope: { repoId: 'other-scope', repoPath: '/synthetic/project' },
       })
-      expect(views.dock.shipping).toEqual({ unfinishedCount: 0, decisionCount: 0 })
       const issue = await measure(() =>
         f.pool.apply({
           type: 'update',
@@ -177,9 +155,9 @@ it('bounds dock and shipping reader work at 1x/4x candidate, worktree and order 
       const unrelated = await measure(() =>
         headerEntities(f.pool).apply([
           {
-            kind: 'shipOrder',
-            id: f.order.id,
-            value: { ...f.order, humanState: 'shipped' },
+            kind: 'machine',
+            id: 'unrelated-machine',
+            value: { id: asMachineId('unrelated-machine'), name: 'Other machine' },
           },
         ]),
       )
@@ -193,7 +171,6 @@ it('bounds dock and shipping reader work at 1x/4x candidate, worktree and order 
         cold: cold.work,
         observed: observed.work,
         pane: pane.work,
-        order: order.work,
         repo: repo.work,
         issue: issue.work,
         unrelated: unrelated.work,
@@ -206,7 +183,7 @@ it('bounds dock and shipping reader work at 1x/4x candidate, worktree and order 
     }
   }
   console.info('[shell dock work 1x/4x]', JSON.stringify(samples))
-  for (const step of ['cold', 'observed', 'pane', 'order', 'repo', 'issue', 'unrelated'] as const) {
+  for (const step of ['cold', 'observed', 'pane', 'repo', 'issue', 'unrelated'] as const) {
     expect(samples[1]![step].rows, `${step} row demand`).toBe(samples[0]![step].rows)
     expect(samples[1]![step].elements, `${step} collection work`).toBeLessThanOrEqual(
       samples[0]![step].elements + 4,

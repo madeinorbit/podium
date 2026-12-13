@@ -1,4 +1,10 @@
-import { type AgentRuntimeState, asMachineId, asSessionId } from '@podium/model'
+import {
+  type AgentRuntimeState,
+  asMachineId,
+  asSessionId,
+  CONFIRMED_AGENT_ACTIVITY_MAX_AGE_MS,
+  recordOf,
+} from '@podium/model'
 import type { SqlDatabase } from '@podium/runtime/sqlite'
 import { describe, expect, it } from 'vitest'
 import type { SessionStore } from '../../store'
@@ -13,6 +19,7 @@ import {
   AGENT_CONCURRENCY_EVENT,
   AgentConcurrencyHistory,
   buildAgentConcurrencyHistory,
+  readAgentConcurrencyHistory,
   workingAgentCount,
 } from './concurrency-history'
 import type { Session } from './session'
@@ -38,6 +45,7 @@ function state(phase: AgentRuntimeState['phase']): AgentRuntimeState {
 }
 
 interface FakeSession {
+  sessionId: Session['sessionId']
   status: Session['status']
   machineId: Session['machineId']
   archived: boolean
@@ -47,8 +55,13 @@ interface FakeSession {
   agentState: AgentRuntimeState
 }
 
-function live(phase: AgentRuntimeState['phase']): FakeSession {
+let nextFake = 0
+function live(
+  phase: AgentRuntimeState['phase'],
+  sessionId = asSessionId(`concurrency-${++nextFake}`),
+): FakeSession {
   return {
+    sessionId,
     status: 'live',
     machineId: CONNECTED,
     archived: false,
@@ -100,7 +113,6 @@ describe('AgentConcurrencyHistory', () => {
         return rows.length
       },
       listKindSubjectSinceWithPrior: async () => rows,
-      listEventsSince: async () => [],
     }
     const history = new AgentConcurrencyHistory({
       sessions: () => sessions,
@@ -133,7 +145,7 @@ describe('AgentConcurrencyHistory', () => {
     expect(rows.map((row) => row.payload)).toEqual([{ count: 1 }, { count: 0 }])
     // The current sentence is zero, while the current half-hour bucket keeps
     // the brief one-agent burst visible as its peak.
-    expect((await history.history()).buckets.at(-1)?.count).toBe(1)
+    expect((await readAgentConcurrencyHistory(events, NOW)).buckets.at(-1)?.count).toBe(1)
     expect(rows).toHaveLength(2)
     history.dispose()
   })
@@ -153,7 +165,6 @@ describe('AgentConcurrencyHistory', () => {
         return rows.length
       },
       listKindSubjectSinceWithPrior: async () => rows,
-      listEventsSince: async () => [],
     }
     const history = new AgentConcurrencyHistory({
       sessions: () => sessions,
@@ -174,16 +185,74 @@ describe('AgentConcurrencyHistory', () => {
   })
 })
 
+describe('the saved activity time in the count (POD-8049)', () => {
+  const recorder = (sessions: FakeSession[], reads: (readonly string[])[], activityAt: string) => {
+    const rows: PodiumEventRecord[] = []
+    const history = new AgentConcurrencyHistory({
+      sessions: () => sessions,
+      readActivityAt: async (ids) => {
+        reads.push(ids)
+        return new Map(ids.map((id) => [id, activityAt]))
+      },
+      events: {
+        async appendEventGrouped(
+          input: Omit<PodiumEventRecord, 'id' | 'repoPath'> & { repoPath?: string | null },
+        ) {
+          rows.push({ id: rows.length + 1, repoPath: input.repoPath ?? null, ...input })
+          return rows.length
+        },
+      },
+      bus: new EventBus(),
+      now: () => NOW,
+    })
+    return { history, rows }
+  }
+  /** Working, but the record's times are older than the evidence window. */
+  const quietRecord = (sessionId: string): FakeSession => {
+    const old = new Date(NOW - 2 * CONFIRMED_AGENT_ACTIVITY_MAX_AGE_MS).toISOString()
+    return {
+      ...live('working', asSessionId(sessionId)),
+      lastActiveAt: old,
+      agentState: { ...state('working'), since: old },
+    }
+  }
+
+  it('(12) a fresh reading time confirms a turn whose record time is old; none does not', () => {
+    const session = quietRecord('s-quiet')
+    const fresh = new Date(NOW - 1_000).toISOString()
+    expect(workingAgentCount([session], NOW)).toBe(0)
+    expect(workingAgentCount([session], NOW, undefined, () => fresh)).toBe(1)
+    // An older reading than the record never lowers it.
+    expect(workingAgentCount([live('working')], NOW, undefined, () => session.lastActiveAt)).toBe(1)
+  })
+
+  it('(12) a sample reads the activity once, for the live working and compacting sessions only', async () => {
+    const reads: (readonly string[])[] = []
+    const sessions = [
+      quietRecord('s-working'),
+      { ...quietRecord('s-compacting'), agentState: state('compacting') },
+      { ...quietRecord('s-idle'), agentState: state('idle') },
+      { ...quietRecord('s-exited'), status: 'exited' as const },
+    ]
+    const { history, rows } = recorder(sessions, reads, new Date(NOW).toISOString())
+    expect(await history.capture()).toBe(2)
+    expect(reads).toEqual([['s-working', 's-compacting']])
+    expect(rows.map((row) => row.payload)).toEqual([{ count: 2 }])
+    history.dispose()
+  })
+})
+
 /**
  * POD-4644. Every open shell polls this graph every five minutes, and on a
  * real-size log the read froze the whole server for seconds: it walked EVERY
  * `fleet.agent_concurrency` row the log had ever kept (4,458 on the POD-4604
  * copy, each on its own page between big `session.runtime` payloads) and sorted
- * them, twice per poll. These run the recorder against the REAL store and judge
+ * them, twice per poll. These run the read against the REAL store and judge
  * the SQL it actually issued — the plan decides the cost; a timing assertion on
- * a small fixture passes either way.
+ * a small fixture passes either way. The read holds nothing between polls
+ * (POD-8408): any process answers it from the log.
  */
-describe('AgentConcurrencyHistory against the real event log', () => {
+describe('readAgentConcurrencyHistory against the real event log', () => {
   const fleetRow = (ts: string, count: number) => ({
     ts,
     kind: AGENT_CONCURRENCY_EVENT,
@@ -232,13 +301,7 @@ describe('AgentConcurrencyHistory against the real event log', () => {
         payload: { t: 'item' },
       })
     }
-    const history = new AgentConcurrencyHistory({
-      sessions: () => [],
-      events: store.events,
-      bus: new EventBus(),
-      now: () => NOW,
-    })
-    return { store, history }
+    return store
   }
 
   // SQLite's own plan (EXPLAIN QUERY PLAN). On Postgres every definition's plan is audited by
@@ -246,11 +309,8 @@ describe('AgentConcurrencyHistory against the real event log', () => {
   it.skipIf(testStoreEngine() === 'pg')(
     'serves every read from an index search, with no scan and no sort',
     async () => {
-      const { store, history } = await seeded()
-      const reads = [
-        ...(await eventReads(store, () => history.history())),
-        ...(await eventReads(store, () => history.history())),
-      ]
+      const store = await seeded()
+      const reads = await eventReads(store, () => readAgentConcurrencyHistory(store.events, NOW))
 
       expect(reads.length).toBeGreaterThan(0)
       for (const read of reads) {
@@ -259,24 +319,16 @@ describe('AgentConcurrencyHistory against the real event log', () => {
         expect(plan, read.sql).not.toContain('SCAN podium_events')
         expect(plan, read.sql).not.toContain('TEMP B-TREE')
       }
-      history.dispose()
     },
   )
 
-  it('reads only the rows appended since its last read, and answers the same', async () => {
-    const { store, history } = await seeded()
-    const first = await history.history()
-
+  it('reads the window and the row carried into it, and answers what the log gives', async () => {
+    const store = await seeded()
     await store.events.appendEvent(fleetRow(new Date(NOW - 1_000).toISOString(), 11))
-    let second: Awaited<ReturnType<typeof history.history>> | undefined
+    let answer: Awaited<ReturnType<typeof readAgentConcurrencyHistory>> | undefined
     const reads = await eventReads(store, async () => {
-      second = await history.history()
+      answer = await readAgentConcurrencyHistory(store.events, NOW)
     })
-
-    // The window held 12+ rows; the steady-state poll must not fetch them again.
-    expect(first.buckets.some((bucket) => bucket.count > 0)).toBe(true)
-    expect(reads.reduce((sum, read) => sum + read.rows, 0)).toBe(1)
-    // …and the answer is exactly what a full re-read of the log gives.
     const since = new Date(
       NOW - AGENT_CONCURRENCY_BUCKET_MS * AGENT_CONCURRENCY_BUCKETS,
     ).toISOString()
@@ -285,13 +337,43 @@ describe('AgentConcurrencyHistory against the real event log', () => {
       'fleet',
       since,
     )
-    expect(second).toEqual(buildAgentConcurrencyHistory(full, NOW))
-    expect(second?.buckets.at(-1)?.count).toBe(11)
-    history.dispose()
+    // The window's rows and the one before it: never the older log.
+    expect(reads.reduce((sum, read) => sum + read.rows, 0)).toBe(full.length)
+    expect(full.length).toBeLessThan(48)
+    expect(answer).toEqual(buildAgentConcurrencyHistory(full, NOW))
+    expect(answer?.buckets.at(-1)?.count).toBe(11)
   })
 })
 
 describe('workingAgentCount', () => {
+  it('counts a silently working thirty-minute turn through the activity reading alone (POD-8055, 11)', () => {
+    // The record keeps the turn's start; the daemon's activity value moves once per gap.
+    const gap = recordOf('session').liveReadings['session.activity'].source.minGapMs ?? 60_000
+    const session = live('working')
+    let readingAt = NOW
+    let lastSent = NOW
+    let previousObservation = NOW
+    // At a gap boundary the value can be one observation behind. Check every 5 s.
+    for (let elapsed = 0; elapsed <= 30 * 60_000; elapsed += 5_000) {
+      const now = NOW + elapsed
+      if (now - lastSent >= gap) {
+        readingAt = previousObservation
+        lastSent = now
+      }
+      expect(
+        workingAgentCount(
+          [session],
+          now,
+          (id) => id === CONNECTED,
+          () => new Date(readingAt).toISOString(),
+        ),
+        `at ${elapsed} ms`,
+      ).toBe(1)
+      previousObservation = now
+    }
+    expect(session.lastActiveAt).toBe(new Date(NOW).toISOString())
+  })
+
   it('counts only agents that are both alive and computing', () => {
     expect(
       workingAgentCount(

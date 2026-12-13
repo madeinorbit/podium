@@ -23,6 +23,7 @@
 import { asSessionId } from '@podium/model'
 import type { ProviderCursor } from '@podium/protocol'
 import { describe, expect, it } from 'vitest'
+import { captureLogs } from '../test-support/capture-logs'
 import { openEventStoreSlice } from '../test-support/event-store-slice'
 import { RUNTIME_EVENT_LOG_KIND } from './events'
 import type { Subscription } from './types'
@@ -286,6 +287,56 @@ describe('EventsRepository: listRuntimeEventsAfter (executed, never named)', () 
 
     expect(after.map((r) => r.id)).toEqual([runtimeId])
     await store.close()
+  })
+})
+
+describe('EventsRepository: a stored runtime event that no longer parses (POD-8004)', () => {
+  const deleted = {
+    // POD-8004 deleted the `workspace` / `cwd-changed` arm.
+    cwd: { ...runtimeStateEvent(0), t: 'workspace', ev: { ev: 'cwd-changed', cwd: '/repo/wt' } },
+    // POD-8002 deleted the metadata title, model and colour arms.
+    title: {
+      ...runtimeStateEvent(0),
+      t: 'metadata',
+      change: { kind: 'title', source: 'osc', title: 'Old title' },
+    },
+  }
+
+  it('is skipped with one warning naming its id and type, and later rows are read', async () => {
+    const store = await openEventStoreSlice()
+    const logs = captureLogs()
+    try {
+      const append = (payload: unknown) =>
+        store.events.appendEvent({
+          ts: 't',
+          kind: RUNTIME_EVENT_LOG_KIND,
+          subject: asSessionId('ses_1'),
+          payload,
+        })
+      const first = await append(runtimeStateEvent(0))
+      const cwd = await append(deleted.cwd)
+      const title = await append(deleted.title)
+      const later = await append(runtimeStateEvent(1))
+
+      expect((await store.events.listRuntimeEventsAfter(0, 128)).map((r) => r.id)).toEqual([
+        first,
+        later,
+      ])
+      // A batch made only of skipped rows reads on instead of ending the drain.
+      expect((await store.events.listRuntimeEventsAfter(first, 2)).map((r) => r.id)).toEqual([
+        later,
+      ])
+      const warnings = logs
+        .at('warn')
+        .filter((r) => r.msg === 'runtime event skipped: it no longer parses')
+      expect(warnings.map((r) => [r.seq, r.type])).toEqual([
+        [cwd, 'workspace/cwd-changed'],
+        [title, 'metadata/title'],
+      ])
+    } finally {
+      logs.restore()
+      await store.close()
+    }
   })
 })
 

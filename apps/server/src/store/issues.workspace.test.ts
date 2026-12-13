@@ -481,9 +481,6 @@ describe("a write in one workspace leaves the other's rows unchanged", () => {
     })
     const before = await rowsOf(a, 'b')
 
-    await expect(s.transitionShippingStage(iss(2), 'review', 'shipping', LATER)).rejects.toThrow(
-      /fence failed/,
-    )
     await s.deleteIssue(ONLY)
     await s.removeIssueDep(ONLY_2, ONLY, 'blocked-by')
     await s.editIssueComment({
@@ -570,8 +567,6 @@ describe("a write in one workspace leaves the other's rows unchanged", () => {
 
     await s.upsertIssue(scope, issue('a', 1, { title: 'a renamed', revision: 2 }))
     await s.upsertIssue(scope, issue('a', 2, { stage: 'review', revision: 2 }))
-    const shipped = await s.transitionShippingStage(iss(2), 'review', 'shipping', LATER)
-    expect(shipped.stage).toBe('shipping')
     await s.defineLabel({ name: 'bug', color: 'violet' })
     await s.setIssueLabels(iss(2), ['ui'])
     await s.removeIssueDep(iss(2), iss(3))

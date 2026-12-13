@@ -2,9 +2,9 @@ import { createHash } from 'node:crypto'
 import { asMachineId, asUserId, firstAdminMemberId } from '@podium/model'
 import { DAEMON_WIRE_VERSION } from '@podium/protocol'
 import { describe, expect, it } from 'vitest'
-import { SessionRegistry } from '../relay'
+import { wireDaemonSocket } from '../live/gateway/daemon-socket'
+import { SessionRegistry } from '../live/relay'
 import { openTestStore } from '../test-support/open-test-store'
-import { wireDaemonSocket } from './daemon-socket'
 import { recordHelloBuild } from './peer-handshake'
 
 const sha256 = (s: string): string => createHash('sha256').update(s).digest('hex')

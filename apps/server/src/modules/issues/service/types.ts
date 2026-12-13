@@ -1,4 +1,3 @@
-import type { BlobKey } from '@podium/blob-store'
 import type {
   AccountId,
   ArtifactId,
@@ -11,15 +10,13 @@ import type {
   SessionMeta,
   UserId,
 } from '@podium/model'
-import type { MetadataChange, RepoOp } from '@podium/protocol'
+import type { GitReadOp } from '@podium/protocol'
 import type { PodiumSettings } from '@podium/runtime'
-import type { EntityChangeSpec, LedgerCommitOp, LedgerCommitResult } from '@podium/sync'
+import type { LedgerCommitOp, LedgerCommitResult } from '@podium/sync'
 import type { LinearIssue } from '../../../linear'
 import type { IssueRow, SessionStore } from '../../../store'
-import type { CompleteInput, CompleteResult } from '../../inference/complete'
 import type { SessionFacts, SessionSeatFacts } from '../../sessions/facts'
 import type { SeatFactsQuery } from '../../sessions/records'
-import type { StoredSessionActivity } from '../../sessions/stored-activity'
 import type { PendingUploadStore } from '../pending-uploads'
 
 /**
@@ -183,9 +180,6 @@ export interface IssueDeps {
   store: SessionStore
   /** Mentions in comments (POD-6881). Absent: comments store and raise none. */
   commentMentions?: CommentMentionsPort
-  /** The resident RUNNING sessions' facts (live, starting, reconnecting):
-   *  synchronous and free of I/O, for the worktree occupancy guards (POD-6160). */
-  runningSessionFacts(): SessionFacts[]
   /** Every live (not deleted) session's facts, from the database (POD-6160). */
   readSessionFacts(): Promise<SessionFacts[]>
   /** A flight deck's seat candidates (POD-7431): the live sessions on these
@@ -221,16 +215,18 @@ export interface IssueDeps {
   sessionsById(sessionIds: Iterable<SessionId>, forUser?: UserId): Promise<SessionMeta[]>
   /** Current label from MachinesService; omitted by fixtures that only know ids. */
   machineName?(machineId: MachineId): Promise<string>
-  /** The server's own daemon link to a machine, for the shown session status
-   *  (`shownSessionStatus`, ADR 12 D1); omitted by fixtures (not known). */
-  machineOnline?(machineId: MachineId): boolean
+  /** The machines some process holds a daemon link to (`machine_links`, POD-8162), for the
+   *  shown session status (`shownSessionStatus`, ADR 12 D1); omitted by fixtures (not known). */
+  connectedMachines?(): Promise<ReadonlySet<MachineId>>
   /** Settings as `forUser` sees them: their personal preferences on the
    *  instance's. Omitted means workspace defaults, with no member's personal
    *  overlay. Launches resolve their member through IssueStore.settingsFor. */
   getSettings(forUser?: UserId): Promise<PodiumSettings>
-  /** Spawn a session in the issue's worktree. `initialPrompt` hands the agent its
-   *  first prompt at spawn (argv for capable agents, draft-seed fallback otherwise —
-   *  resolved inside createSession), which is the race-free way to start the work.
+  /** Spawn a session in the issue's worktree: a `session.launch` record in the caller's
+   *  transaction (POD-8400), which the machine process runs; the answer names the session id
+   *  it targets and the machine. `initialPrompt` hands the agent its first prompt at spawn
+   *  (argv for capable agents, draft-seed fallback otherwise, resolved when the run starts
+   *  it), which is the race-free way to start the work.
    *  `spawnedBy` records provenance (issue #60): issue workflow calls preserve
    *  their exact initiating session/operator when known, with `issue:<id>` as the
    *  legacy direct-service fallback. */
@@ -254,33 +250,29 @@ export interface IssueDeps {
     agentProfileId?: string
     /** The credential the start named, already resolved (`null`: none). */
     credentialId?: import('@podium/model').CredentialId | null
+    /** The issue's planned worktree (POD-8068): the run's first step makes it. */
+    workFolder?: import('@podium/protocol/daemon').IssueWorkFolderPlan
+    /** What the issue's start wrote, for the run's end (POD-8068). */
+    issueWorktree?: import('@podium/protocol/daemon').IssueWorktreeWrite
+    /** The issue's branch comes from another machine first (POD-8071). */
+    transfer?: import('../branch-transfer').StartTransfer
   }): Promise<SpawnedSessionResult>
   /**
-   * The read-only half of {@link repoOp} that create uses to choose a parent branch
-   * the selected repository has [POD-2065]: `revParseVerify` and `statusProbe`
-   * only, routed to `machineId` — the machine that reported the issue's repo at
-   * `cwd` — or, without one, to the machine that holds `cwd`. Its own member so the
-   * span lint can tell it from git writes: create runs inside spans (attach
-   * --subissue). Optional; without it create keeps the unprobed default.
+   * Read-only git questions in issue workflows, including parent-branch detection. This port
+   * asks git.read on the named machine; an unpinned checkout resolves from stored placement.
+   * Every change to a repository is a machine command (POD-8067, POD-8068, POD-8069).
    */
-  readRepo?(
-    op: Extract<RepoOp, 'revParseVerify' | 'statusProbe'>,
-    cwd: string,
-    args?: Record<string, string>,
-    machineId?: MachineId,
-  ): Promise<{ ok: boolean; output: string }>
-  repoOp(
-    op: RepoOp,
+  readRepo(
+    op: GitReadOp,
     cwd: string,
     args?: Record<string, string>,
     machineId?: MachineId,
   ): Promise<{ ok: boolean; output: string }>
   /**
    * The whole git state of one checkout, in ONE machine query (POD-7677; ADR 15 D5): the daemon
-   * runs the shared probe over its local git. The relay always wires it. Absent (test deps): the
-   * shared probe runs here over {@link repoOp}, one request per git step.
+   * runs the shared probe over its local git. A refusal leaves the last saved state intact.
    */
-  gitStateProbe?(
+  gitState(
     target: import('@podium/model').GitProbeTarget,
     machineId: MachineId | undefined,
     /** The stamp of the state (`updatedAt`): the server's clock. */
@@ -294,57 +286,24 @@ export interface IssueDeps {
    * production injects the daemon router's exact resolver.
    */
   resolveMachine(requested: string | undefined, cwd: string): Promise<MachineId | undefined>
-  /** Pre-flight for an explicit machine pin: throws (actionable message) when the
-   *  machine is offline or lacks the repo. Injected by the relay; optional so
-   *  existing test deps literals stay valid. */
-  requireMachineForRepo?(machineId: MachineId, repoPath: string): Promise<void>
   /**
    * Pre-flight for HOMING an issue on a machine (POD-2700): throws when the
    * machine can never hold a worktree because it runs no Podium daemon.
    *
-   * Separate from `requireMachineForRepo` above because the two guard different
-   * moments and must NOT be merged. That one runs at START, against a resolved
-   * repo path, and refuses an offline machine — correct there, since starting
-   * actually needs the daemon. This one runs when the PROPERTY is set, where
-   * offline is fine (the machine may be exactly the right home once it wakes)
-   * and only the durable answer is knowable. Injected by the relay; optional so
+   * It runs when the PROPERTY is set, where offline is fine (the machine may be
+   * exactly the right home once it wakes) and only the durable answer is
+   * knowable. A start no longer refuses an offline machine either (POD-8068). Injected by the relay; optional so
    * the existing test deps literals stay valid.
    */
   requireIssueHomeMachine?(machineId: MachineId): Promise<void>
   /**
-   * Prepare a machine-pinned start (POD-1424): put the right REPOSITORY on the target
-   * (resolved by repo IDENTITY, cloned on absence — POD-1386) and the right COMMITS in
-   * it (bundled directly, because a local-only base is on no shared remote — POD-1405).
-   * Returns the path the repository actually has on THAT machine, which is not the
-   * source's: two machines have two layouts.
-   *
-   * The returned `startPoint` is what the target can ACTUALLY resolve — the branch name
-   * when it was already there, a commit id when the objects had to be shipped, since a
-   * bundle lands as objects and not as a ref.
-   *
-   * Optional so existing test deps literals stay valid; absent = same-machine behaviour.
-   */
-  prepareMachineStart?(input: {
-    repoPath: string
-    machineId: MachineId
-    startPoint?: string
-  }): Promise<{ repoPath: string; startPoint?: string }>
-  /**
    * Where this repository ALREADY is on `machineId`, by identity, or null (POD-1571).
    *
-   * The paths that run AFTER a start — add-session and worktree recreate — must not
-   * clone anything, so they get the lookup-only resolver and keep requireMachineForRepo
-   * as the refusal. Optional so existing test deps literals stay valid.
+   * A start plans its worktree in this checkout (POD-8068); none clones anything. A
+   * repository missing on the machine fails the run `missing-repository`. Optional so
+   * existing test deps literals stay valid.
    */
   findRepoOnMachine?(repoPath: string, machineId: MachineId): Promise<string | null>
-  /** Recover the exact issue branch from its recorded home. Returns the verified target commit. */
-  recoverIssueBranch?(input: {
-    sourceRepoPath: string
-    sourceMachineId: MachineId
-    targetRepoPath: string
-    targetMachineId: MachineId
-    branch: string
-  }): Promise<string>
   /**
    * Agent profiles (POD-6107): `find` turns `--profile <name>` into an id, and
    * `launch` is the one resolver (profile, issue fields on top, first usable
@@ -374,14 +333,19 @@ export interface IssueDeps {
    *  its record (POD-6160). Injected by the relay; optional so existing test
    *  deps literals stay valid. */
   readSessionIssueId?(sessionId: SessionId): Promise<IssueId | null>
+  /**
+   * An issue's member sessions as their rows hold them (POD-8156): what an issue write that
+   * changes its sessions (an archive's cascade, a close's offer retire, a parent close's
+   * sweep, an attach) reads, in any process. Membership is {@link IssueDeps.listSessionsForIssue}'s.
+   * Absent: those writes read the session facts instead (test deps).
+   */
+  issueMemberRows?(worktreePath: string | null, issueId: IssueId): Promise<IssueMemberRow[]>
   /** Move a session's explicit issue attachment (persist + sessions broadcast). */
   setSessionIssueId?(
     writer: IssueWriter,
     sessionId: SessionId,
     issueId: IssueId | null,
   ): void | Promise<void>
-  /** Restamp a session cwd (hopscotch start onto a freshly minted worktree). */
-  setSessionCwd?(writer: IssueWriter, sessionId: SessionId, cwd: string): void | Promise<void>
   /** Archive/unarchive a session (persist + sessions broadcast). Injected by the
    *  relay; optional so existing test deps literals stay valid. Used to cascade an
    *  issue archive onto its member sessions (issue #133) so archiving an issue never
@@ -403,25 +367,21 @@ export interface IssueDeps {
    *  the relay; optional so existing test deps literals stay valid. */
   onWorktreesChanged?(repoPath: string, machineId?: MachineId): void
   defaultRepoBranch?(repoPath: string): Promise<string>
-  /**
-   * Podium's own model calls (credential management §9): the composition root
-   * binds `complete` with the machine transport. Absent, calls run over HTTP
-   * credentials only, on this store.
-   */
-  complete?(i: CompleteInput): Promise<CompleteResult>
   linearSearch?(key: string, q: string): Promise<LinearIssue[]>
   /**
-   * Fired after a durable closed-predicate flip so session teardown can begin.
+   * Called on a closed-predicate flip, inside the close's transaction (`update`'s
+   * `afterWrite`), so the close and its session stops commit together or not at all.
    *
    * PROMISE-TYPED BECAUSE IT WRITES THE STORE [POD-3820]: the composition root
-   * wires it to `stopClosedIssue`, which reads the issue back and stops its
-   * sessions. Typed `=> void` that `async` wiring
-   * was assignable anyway and the close dropped the promise mid-span — the
-   * POD-3802 shape. Awaited at the call site now; the cleanup itself still
-   * defers its own tail past the commit, so the close does not wait on worktree
-   * work.
+   * wires it to `stopClosedIssue`, which reads the issue back and parks the
+   * closer's sessions by row, with their park commands and the worktree's "free if
+   * unused" (POD-8156). Nothing runs after the commit and no process keeps a tail,
+   * so a restart right after the close loses nothing, and a second close reads the
+   * issue closed and stops nothing (POD-8114). The close asks no machine anything.
    */
   onIssueClosed?(input: {
+    /** The close's own writer: the stop joins its transaction (POD-8156). */
+    writer: IssueWriter
     issueId: IssueId
     /** Whose sessions the close stops (POD-6287, MU-24): the human who closed
      *  it, else the task's assignee. Nobody else's. */
@@ -445,7 +405,7 @@ export interface IssueDeps {
   ): Promise<void>
   /**
    * An issue came into existence, for a composition root that publishes it
-   * (podium-cloud's analytics subscriber).
+   * (podium-cloud's analytics subscriber, through the data events).
    *
    * The in-process twin of the `issue.created` row `create()` already appends to
    * the durable event log, called from the same line — so this is not a fresh
@@ -453,37 +413,6 @@ export interface IssueDeps {
    * Best-effort: the call site swallows a throw.
    */
   onIssueCreated?(event: { issueId: IssueId; title: string; ownerUserId: UserId }): void
-  /**
-   * An issue was closed or reopened (POD-7681): the in-process twin of the `issue.closed` and
-   * `issue.reopened` rows every close and reopen path appends. Called where the row is written,
-   * which may be inside the write's span: a listener that writes defers itself with `afterCommit`.
-   */
-  onIssueClosedChanged?(event: { issueId: IssueId; closed: boolean }): void
-  /** Shell lifetime verbs for the worktree-free trigger (POD-4525). The free
-   *  removes the dock mapping, then parks/kills each freed shell per the same
-   *  rule the stop path uses (teardown inputs with worktreeFreed true). Live
-   *  session reads come from the sessions module; absent ⇒ mapping-only
-   *  removal (legacy unit fixtures without a sessions wiring). Optional so
-   *  existing test deps literals stay valid. */
-  shellPolicy?: {
-    liveSession(sessionId: SessionId):
-      | {
-          sessionId: SessionId
-          agentKind: string
-          loginHarness?: unknown
-          issueId?: IssueId | null
-          status: string
-          lastActiveAt: string
-          /** The daemon's last activity report, as stored (POD-7679). */
-          activity: StoredSessionActivity
-          terminal: { lastResumedAtMs: number }
-        }
-      | undefined
-    isHeld(sessionId: SessionId): boolean
-    isWatched(sessionId: SessionId): boolean
-    park(sessionId: SessionId): Promise<{ ok: boolean; reason?: string }>
-    kill(sessionId: SessionId): Promise<void>
-  }
   /** Permanent artifact snapshot store (#441) — the server-pull
    *  snapshotter panelArtifactAdd/Remove ride. Optional so existing test deps
    *  literals stay valid; absent ⇒ legacy path-only artifact entries. */
@@ -492,6 +421,7 @@ export interface IssueDeps {
     /** Publish a staged CLI upload under a given id (POD-6420). */
     publishUpload?: import('../artifact-store').IssueArtifactStore['publishUpload']
     snapshot(o: {
+      memberStarted?: boolean
       issueId: IssueId
       root: string
       machineId?: MachineId
@@ -505,7 +435,12 @@ export interface IssueDeps {
       files: { path: string; size: number }[]
       sourcePaths?: string[]
     }>
-    upload(o: { issueId: IssueId; filename: string; dataBase64: string }): Promise<{
+    upload(o: {
+      issueId: IssueId
+      filename: string
+      dataBase64: string
+      memberStarted?: boolean
+    }): Promise<{
       artifactId: ArtifactId
       entry: string
       files: { path: string; size: number }[]
@@ -518,24 +453,12 @@ export interface IssueDeps {
       artifactId: ArtifactId,
       relPath: string,
     ): Promise<{ body: ReadableStream<Uint8Array>; contentType: string; size: number } | null>
-    remove(issueId: IssueId, artifactId: ArtifactId): Promise<void>
+    remove(issueId: IssueId, artifactId: ArtifactId, abandonedBytes?: number): Promise<void>
     removeIssue(issueId: IssueId): Promise<void>
-    /** Move a chat upload's artifact back to `to`, its pending key — a chat
-     *  upload whose task failed to launch returns to pending (POD-2148). */
-    relinquish?(o: { issueId: IssueId; artifactId: ArtifactId; to: BlobKey }): Promise<void>
-    /** Move a claimed chat upload's file, at `from`, in as an artifact (POD-2148). */
-    adopt?(o: { issueId: IssueId; artifactId: ArtifactId; from: BlobKey; entry: string }): Promise<{
-      artifactId: ArtifactId
-      entry: string
-      files: { path: string; size: number }[]
-    }>
   }
   /** Files picked in a composer, held until a send or create claims them
    *  (POD-2148). Absent ⇒ chat uploads cannot be claimed. */
-  pendingUploads?: Pick<
-    PendingUploadStore,
-    'meta' | 'markClaimed' | 'markUnclaimed' | 'fileKey' | 'claimedBy'
-  >
+  pendingUploads?: Pick<PendingUploadStore, 'meta' | 'fileKey' | 'claimedBy'>
 }
 
 /**
@@ -654,4 +577,16 @@ export type IssuePatch = Partial<
    * else, so it never reaches the row.
    */
   agentProfile?: string | null
+}
+
+/** One member session of an issue as its row holds it (POD-8156). */
+export interface IssueMemberRow {
+  readonly sessionId: SessionId
+  readonly issueId?: IssueId
+  readonly status: SessionMeta['status']
+  readonly archived: boolean
+  /** Whether an agent offer stands on the session. */
+  readonly hasOffer: boolean
+  /** The human the session acts for, as the server wrote it at start. */
+  readonly actsFor?: UserId
 }

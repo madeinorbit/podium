@@ -40,7 +40,6 @@ it('attaches the existing pool after mounting every reader without a legacy fall
     states.push(Boolean(pool))
     if (pool) expect(pool.sources.peekView('sessionPanes')).toBeDefined()
     const chrome = reads.useShellChrome(),
-      shipping = reads.useShellShipping(),
       window = reads.useShellWindow()
     const approvals = reads.useShellApprovals(),
       links = reads.useShellLinks()
@@ -52,7 +51,6 @@ it('attaches the existing pool after mounting every reader without a legacy fall
       <div data-testid="loaded" data-loaded={String(Boolean(pool && window && close))}>
         {[
           chrome.repoCount,
-          shipping.unfinishedCount,
           approvals.length,
           // The shell lists no sessions (POD-7088); the device holds them.
           pool ? pool.queries.heldCount('session') : 0,

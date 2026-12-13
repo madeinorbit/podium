@@ -44,7 +44,7 @@ All discoveries were filed as top-level Proposed work with `discovered-from` edg
 +   const approved = this.approvedTarget(channel)
 ```
 
-Three failures were explicitly checked for `AssertionError: expected false to be true`: exact asynchronous approval, active pending grant, and the first live-grant approval check. The other two were the undispatched pending grant and the issuance error `Coordinator update requires approval of the exact target.` The negative guard cases continued to pass. This was a behavioral Vitest failure, not a typecheck or import failure.
+Three failures were explicitly checked for `AssertionError: expected false to be true`: exact asynchronous approval, active pending grant, and the first live grant approval check. The other two were the undispatched pending grant and the issuance error `Coordinator update requires approval of the exact target.` The negative guard cases continued to pass. This was a behavioral Vitest failure, not a typecheck or import failure.
 
 The focused command was:
 
@@ -121,7 +121,6 @@ Each row is one derived producer span. The attached `census.json` includes all s
 | `apps/server/src/modules/messages/service.test.ts:248:16` | existence | Optional-hook fallback selects which promise/value to use; the selected result is then awaited or returned to an awaiting caller. |
 | `apps/server/src/modules/messages/service.test.ts:252:16` | existence | Optional-hook fallback selects which promise/value to use; the selected result is then awaited or returned to an awaiting caller. |
 | `apps/server/src/modules/messages/service.ts:1261:9` | existence | Optional-hook fallback selects which promise/value to use; the selected result is then awaited or returned to an awaiting caller. |
-| `apps/server/src/modules/messaging/telegram.ts:183:19` | existence | Optional-hook fallback selects which promise/value to use; the selected result is then awaited or returned to an awaiting caller. |
 | `apps/server/src/modules/operations/engine.ts:1192:21` | truthiness | Intentional presence check for cached, queued, or in-flight work; the promise is returned, awaited, or tracked separately. |
 | `apps/server/src/modules/operations/engine.ts:1227:22` | existence | Intentional presence check for cached, queued, or in-flight work; the promise is returned, awaited, or tracked separately. |
 | `apps/server/src/modules/operations/engine.ts:688:22` | truthiness | Intentional presence check for cached, queued, or in-flight work; the promise is returned, awaited, or tracked separately. |
@@ -129,7 +128,6 @@ Each row is one derived producer span. The attached `census.json` includes all s
 | `apps/server/src/modules/sessions/publication/broadcast.ts:102:20` | truthiness | Intentional presence check for cached, queued, or in-flight work; the promise is returned, awaited, or tracked separately. |
 | `apps/server/src/modules/sessions/runtime-event-gate.ts:282:19` | truthiness | Intentional presence check for cached, queued, or in-flight work; the promise is returned, awaited, or tracked separately. |
 | `apps/server/src/modules/sessions/session-revival.ts:298:21` | truthiness | Intentional presence check for cached, queued, or in-flight work; the promise is returned, awaited, or tracked separately. |
-| `apps/server/src/modules/shipping/service.test.ts:2208:27` | truthiness | Intentional presence check for cached, queued, or in-flight work; the promise is returned, awaited, or tracked separately. |
 | `apps/server/src/modules/updates/dev-bundle.ts:2322:25` | existence | Intentional presence check for cached, queued, or in-flight work; the promise is returned, awaited, or tracked separately. |
 | `apps/server/src/modules/updates/dev-publisher-wiring.ts:302:24` | existence | Optional-hook fallback selects which promise/value to use; the selected result is then awaited or returned to an awaiting caller. |
 | `apps/server/src/modules/updates/dev-publisher-wiring.ts:311:24` | existence | Optional-hook fallback selects which promise/value to use; the selected result is then awaited or returned to an awaiting caller. |

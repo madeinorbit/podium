@@ -1,7 +1,7 @@
 /**
  * THE SYNC PROCESS (POD-7766; POD-6954 design 3, the Sync service).
  *
- * A server process with the role `sync` and nothing else. It holds client apps' saved-data
+ * A server process with the role `sync` and nothing else. It serves client apps' saved-data
  * sockets (`/feed`) and, per workspace with a socket here, one follower of that workspace's change
  * log, and it pushes each socket the changes its person may see. It reads the database and never
  * writes a record: its connection is read only (SQLite: a read-only connection; Postgres:
@@ -14,14 +14,14 @@
  * No relay, no session registry, no job runner, no tRPC router, no daemon link.
  *
  * WHAT IT SERVES. `/feed`, admitted by the same checks as `/client` in the same order with the
- * same refusal bodies (`gateway/client-upgrade.ts`); `/health`; `/version` (its role, its socket
+ * same refusal bodies (`gateway/client-upgrade.ts`); `/health`; `/ready`; `/version` (its role, its socket
  * and composition counts). Every other path is 404. On the socket: `hello` (the wire version and
  * window, the caps, the feed cursor; the rest is ignored), `ping`; any other frame ends the
  * socket with a protocol error. Out: `welcome` with `kindTokens` and a client id of the socket's
  * own, `pong`, and the four feed frames.
  *
  * ANY WORKSPACE OF ITS DATABASE (hosted). The workspace is bound as the workspace edge binds any
- * upgrade (`workspace-edge.ts`), with a lookup by id in the database: a workspace with no feed
+ * upgrade (`workspace-edge.ts`), through the workspace host: a workspace with no feed
  * row is refused 404. A self-hosted database has one workspace and needs no selector.
  *
  * AS A SELF-HOSTED SERVER'S CHILD (POD-7767). A server with no role list starts one Sync process
@@ -32,7 +32,12 @@
  * headers its main process set (`gateway/relay-facts.ts`), and it compresses nothing: its one
  * peer is the main process, which compresses the client leg.
  *
- * WHAT IT CANNOT JUDGE. It records no access move and holds no recorded-through mark, so a
+ * HOW IT STOPS (POD-8483). Readiness, `/health` and `/feed` answer 503 at once; the sockets open
+ * then are closed with 1012 (service restart) in batches spread evenly over the stop window
+ * (`PODIUM_SYNC_STOP_WINDOW_MS`, 10 s on a public listener, none on a private one); the client
+ * apps redial another Sync process after a random delay and resume by their position.
+ *
+ * WHAT IT CANNOT JUDGE. It records no access move and keeps no recorded-through mark, so a
  * refused resume is a rescope only on a move the durable rows hold; anything else is
  * `feedResyncRequired`, and the client app's HTTP reload asks the writing process (design 8).
  * A sign-in that ended or a member removed elsewhere reaches it as the member signal
@@ -50,12 +55,19 @@ import {
   MIN_CLIENT_WIRE_VERSION,
   negotiateVersion,
   parseClientMessage,
+  SERVICE_RESTART_CLOSE,
   type ServerMessage,
   SIGN_IN_ENDED_CLOSE,
   SubscriptionRegistry,
 } from '@podium/protocol'
 import type { ServerProcessRole } from '@podium/runtime/config'
 import { FeedIdentityRegistry } from '@podium/sync'
+import {
+  AdmissionRefusals,
+  type AdmissionRefusalTotals,
+  admissionGuard,
+  resolveRouterAddresses,
+} from './admission-refusals'
 import { captureServerBuildVersion } from './build-version'
 import { type ClientPrincipal, userClientPrincipal } from './gateway/client-principal'
 import {
@@ -75,30 +87,43 @@ import {
   type NativeWebSocketHandler,
   serveNative,
 } from './gateway/native-socket'
-import { OrderedClientSend } from './gateway/ordered-client-send'
+import {
+  OrderedClientSend,
+  type OrderedSendBudget,
+  workspaceSendBudget,
+} from './gateway/ordered-client-send'
 import {
   CLIENT_PLANE_LIVENESS,
   type HeartbeatSocket,
   type SweepTimers,
 } from './gateway/plane-liveness'
 import { readRelayFacts, relaySecretMatches } from './gateway/relay-facts'
-import { WS_MAX_PAYLOAD_BYTES } from './gateway/ws-send'
+import { CLIENT_MESSAGE_BYTES } from './gateway/socket-limits'
+import { drainCloseOf } from './gateway/workspace-sockets'
 import type { HostMachine } from './host-machine'
 import {
+  connectionFactsOf,
   createMemberOfRequest,
   type MemberOfRequest,
   refusalAnswer,
 } from './identity/member-of-request'
-import { type IdentitySeam, openServerIdentity } from './identity/server-identity'
+import { openServerIdentity } from './identity/server-identity'
+import { processMetrics } from './metrics'
 import { effectPublication, SERVED_EFFECT_KINDS } from './modules/effects/published-input'
 import { composeReadLedger } from './read-composition'
-import { SELF_HOSTED_WORKSPACE_ID } from './self-hosted-workspace'
-import type { ServerMode } from './server-mode'
+import { createProcessReadiness, processReadinessResponse } from './ready-route'
+import { ProcessRuntimeHealth } from './runtime-health'
+import { type ReportServerError, type ServerErrorHook, serverErrors } from './server-errors'
+import { assertHostedIdentitySeam, type ServerMode } from './server-mode'
+import type { StartServerOptions } from './server-options'
+import { syncStopWindowMs } from './stop-grace'
 import type { SessionStore } from './store'
 import { StoreDatabase, type StoreWakeUpOptions, storeWakeUpOptions } from './store'
 import { catchUpAtStartup } from './sync/catch-up'
 import { readKindTokens } from './sync/kind-tokens'
-import { createWorkspaceEdge, routedPath, type ServedWorkspace } from './workspace-edge'
+import { createWorkspaceEdge, routedPath } from './workspace-edge'
+import { type DrainReason, type WorkspaceHold, WorkspaceHost } from './workspace-host'
+import { followSuspensions, sharedIdentityEdge } from './workspace-suspension'
 
 const log = createLogger('server:sync-process')
 
@@ -119,50 +144,79 @@ const NO_FEED_IDENTITY: ServerReadiness = {
 } as ServerReadiness
 
 export interface SyncProcessOptions {
+  /** Optional diagnostics from the hosted composition root. Sync loads no plugins. */
+  readonly onServerError?: ServerErrorHook
   /** The store's location: a SQLite file a server booted, or a Postgres URL. */
   readonly location: string
   /** `self-hosted` (default): the one workspace; `hosted`: any workspace of the database. */
   readonly mode?: ServerMode
   readonly port?: number
   readonly host?: string
-  /** Hosted: the identity seam the cloud's root passes (`startServer({ identity })`). */
-  readonly identity?: IdentitySeam
+  /** The identity seam of each hosted workspace, asked at every load. Self-hosted: none. */
+  readonly workspaces?: StartServerOptions['workspaces']
+  /** Tests only: hosted without the seam (`StartServerOptions.identityWithoutSeamForTests`). */
+  readonly identityWithoutSeamForTests?: true
   /** The effect kinds the server serves, for `kindTokens`. Default {@link SERVED_EFFECT_KINDS}. */
   readonly effectKinds?: readonly string[]
   /** The machine a self-hosted server runs on, for the same-machine rule. Hosted: null. */
   readonly hostMachine?: HostMachine
   readonly allowedOrigins?: ReadonlySet<string>
   readonly trustedProxyHops?: number
+  /** The front router's IP addresses or CIDR prefixes; overrides `PODIUM_ROUTER_ADDRESSES`. */
+  readonly routerAddresses?: readonly string[]
   readonly publicUrl?: () => string | undefined
   readonly wakeUp?: StoreWakeUpOptions
   /** Tests: the heartbeat's timers. */
   readonly heartbeatTimers?: SweepTimers
+  /** Tests only: replace selected compositions while keeping real admission and socket lifetime. */
+  readonly composeForTests?: (
+    id: WorkspaceId,
+    compose: () => Promise<SyncWorkspace>,
+  ) => Promise<SyncWorkspace>
   /**
    * The self-hosted child's private listener (POD-7767), in place of a port: a Unix socket path,
    * or (Windows) loopback TCP on a port the OS picks with a secret every request must carry.
    * Only here are the main process's connection-fact headers read.
    */
   readonly privateListener?: SyncPrivateListener
+  /**
+   * The window over which a stop closes the feed sockets (POD-8483). Default:
+   * `PODIUM_SYNC_STOP_WINDOW_MS`, 10 s on a public listener (a pool process) and 0 on a private
+   * one (a self-hosted server's child, whose main process has already closed the client legs).
+   */
+  readonly stopWindowMs?: number
 }
 
 /** Where the Sync child listens: never a network port its main process does not guard. */
 export type SyncPrivateListener = { readonly unix: string } | { readonly secret: string }
 
-/** What `/version` of a Sync process reports. */
-export interface SyncProcessStatus {
+/**
+ * What the unauthenticated `/version` of a Sync process reports: process totals only, never a
+ * workspace id (POD-8084 point 19). It is built field by field, so a new status field stays off
+ * the route until it is added here.
+ */
+export interface SyncProcessTotals {
   readonly role: 'sync'
   readonly roles: readonly ServerProcessRole[]
   /** Open `/feed` sockets. */
   readonly sockets: number
   /** Workspace compositions held now (one per workspace with a socket or an upgrade). */
   readonly compositions: number
+  /** Hosted: refused admissions recorded, and dials refused `admission_refused` (POD-8093). */
+  readonly admissionRefusals?: AdmissionRefusalTotals
   /** What this process started, by name: never a relay, registry, job runner or router. */
   readonly started: readonly string[]
+  /** Composed workspaces whose feed follows the change log now. */
+  readonly tailsFollowing: number
+  readonly version: string
+}
+
+/** The in-process status: the `/version` totals plus what is keyed by workspace. */
+export interface SyncProcessStatus extends SyncProcessTotals {
   /** Each composed workspace's log tail: where it stands (null when not following) and its reads. */
   readonly tails: Readonly<
     Record<string, { position: number | null; reads: number; following: boolean }>
   >
-  readonly version: string
 }
 
 export interface SyncProcessHandle {
@@ -192,12 +246,16 @@ class FeedConnection {
   constructor(
     readonly socket: NativeGatewaySocket,
     readonly sink: OrderedClientSend,
-    readonly workspace: SyncWorkspace,
+    readonly held: WorkspaceHold<SyncWorkspace>,
     readonly admitted: AdmittedClientUpgrade & { userId: UserId; userRole: UserRole },
     now: number,
   ) {
     this.principal = userClientPrincipal(this.id, admitted.userId, admitted.userRole)
     this.refreshedAt = now
+  }
+
+  get workspace(): SyncWorkspace {
+    return this.held.workspace
   }
 
   /** The feed's view of this socket: built per call from its negotiated state. */
@@ -215,11 +273,10 @@ class FeedConnection {
 }
 
 /** One workspace's composition in this process: made at its first socket, dropped after its last. */
-class SyncWorkspace {
-  /** Sockets admitted, plus upgrades in flight that hold it. */
-  holds = 0
+export class SyncWorkspace {
   readonly connections = new Set<FeedConnection>()
   identityReady = false
+  private closing: Promise<void> | undefined
 
   constructor(
     readonly id: WorkspaceId,
@@ -233,7 +290,37 @@ class SyncWorkspace {
     }) => Promise<boolean>,
     readonly feed: FeedServing,
     readonly follower: MemberAccessFollower,
+    private readonly database: StoreDatabase,
+    /** The queued bytes its sockets may hold (POD-8093): a share of the process's. */
+    readonly sendBudget: OrderedSendBudget,
+    private readonly releaseIdentity: () => void,
   ) {}
+
+  close(): Promise<void> {
+    this.closing ??= (async () => {
+      try {
+        await this.follower.close()
+      } finally {
+        this.releaseIdentity()
+        await this.database.releaseWorkspace(this.id)
+      }
+    })()
+    return this.closing
+  }
+
+  /**
+   * A drain's last step (POD-8491): its feed sockets close with the drain's code, 4451 or 4410
+   * when the workspace's state ended it.
+   */
+  endSockets(why: DrainReason): void {
+    const { code, reason } = drainCloseOf(why)
+    for (const conn of [...this.connections]) {
+      this.connections.delete(conn)
+      this.feed.detach(conn.id)
+      conn.held.release()
+      conn.socket.end(code, reason)
+    }
+  }
 
   /** Whether the workspace has its feed identity; read again while it has none. */
   async ready(): Promise<boolean> {
@@ -242,18 +329,6 @@ class SyncWorkspace {
     return this.identityReady
   }
 }
-
-/** The edge never resolves a `/feed` member itself (binding `member`): the composition does. */
-const RESOLVED_BY_THE_COMPOSITION: MemberOfRequest = Object.assign(
-  async (): Promise<never> => {
-    throw new Error('the Sync process resolves a member on its workspace composition')
-  },
-  {
-    factsOf: (): never => {
-      throw new Error('the Sync process resolves a member on its workspace composition')
-    },
-  },
-)
 
 /**
  * Start a Sync process: open the database read only and serve `/feed`. Builds nothing that
@@ -269,113 +344,165 @@ async function step<T>(name: string, run: () => Promise<T> | T): Promise<T> {
 }
 
 export async function startSyncProcess(options: SyncProcessOptions): Promise<SyncProcessHandle> {
+  const errors = serverErrors(options.onServerError, 'sync', options.mode)
+  const detach = errors.installProcessHandlers()
+  try {
+    const handle = await bootSyncProcess(options, errors.report)
+    const close = handle.close.bind(handle)
+    handle.close = async () => {
+      try {
+        await close()
+      } finally {
+        detach()
+      }
+    }
+    return handle
+  } catch (error) {
+    errors.report('boot-failed', error)
+    detach()
+    throw error
+  }
+}
+
+async function bootSyncProcess(
+  options: SyncProcessOptions,
+  reportError: ReportServerError,
+): Promise<SyncProcessHandle> {
   const mode = options.mode ?? 'self-hosted'
+  const routerAddresses = resolveRouterAddresses(process.env, options.routerAddresses)
+  assertHostedIdentitySeam({
+    hosted: mode === 'hosted',
+    composes: true,
+    seam: options.workspaces !== undefined,
+    withoutSeamForTests: options.identityWithoutSeamForTests,
+  })
   const effectKinds = options.effectKinds ?? SERVED_EFFECT_KINDS
   const hostMachine: HostMachine = mode === 'hosted' ? null : (options.hostMachine ?? null)
   const trustedProxyHops = options.trustedProxyHops ?? 0
   const started = new Set<string>()
   const database = await StoreDatabase.open(options.location, hostMachine, {
+    createVaultKey: mode !== 'hosted',
     readOnly: true,
+    // READ LEASES PER WORKSPACE (POD-8093): hosted, Postgres.
+    ...(mode === 'hosted' ? { workspaceReadLeases: { exempt: () => false } } : {}),
     migrateAtBoot: false,
-    bootWorkspace: SELF_HOSTED_WORKSPACE_ID,
     wakeUp: options.wakeUp ?? storeWakeUpOptions(),
   })
   await database.localWakeUps?.start()
+  database.wakeUps.start()
+  const processReadiness = createProcessReadiness({
+    storeOpen: () => database.isOpen,
+    ledgerPassed: () => true,
+    wakeUpReady: () => database.wakeUps.ready(),
+  })
   started.add('sync.store')
 
-  const workspaces = new Map<WorkspaceId, Promise<SyncWorkspace>>()
-  /** The compositions that finished, for `/version`. */
-  const settledWorkspaces = new Map<WorkspaceId, SyncWorkspace>()
   const sockets = new Set<NativeGatewaySocket>()
   const alive = new WeakSet<HeartbeatSocket>()
   const connectionOf = new Map<NativeGatewaySocket, FeedConnection>()
+  /** Set at the stop: `/health` answers 503 and `/feed` takes no new socket (POD-8483). */
+  let stopping = false
   const now = Date.now
   // POD-7987: collapsed, or the LEGACY replay fallback, chosen once at startup.
   const catchUp = catchUpAtStartup()
 
   async function compose(id: WorkspaceId): Promise<SyncWorkspace> {
     const store = await step('opening the workspace store', () => database.workspace(id))
-    const identity = await step('opening the identity', () =>
-      openServerIdentity(store, {
-        ...(mode === 'hosted' ? { workspaceId: id } : {}),
-        seam: options.identity,
-        // Resolving a sign-in here stamps no last-seen time: this process writes nothing.
-        readOnly: true,
-      }),
-    )
-    const memberOfRequest = createMemberOfRequest({
-      workspaceId: id,
-      identity: identity.workspace,
-      users: store.users,
-      trustedProxyHops,
-      hostMachine,
-      ...(options.publicUrl ? { publicUrl: options.publicUrl } : {}),
-      // Behind the main process the peer is that process: the facts are the ones it sent.
-      ...(options.privateListener ? { factsOf: readRelayFacts } : {}),
-    })
-    const read = composeReadLedger(store, {
-      effectExecutors: effectPublication(effectKinds),
-      now,
-    })
-    const position = new FeedPosition({
-      authority: read.authority,
-      // The writing process mints the identity; this one only reads it (design 7).
-      identity: new FeedIdentityRegistry(
-        {
-          readIdentity: async () => await store.sync.readFeedIdentity(),
-          writeIdentity: async () => {
-            throw new Error('the Sync process never mints a feed identity')
-          },
-        },
-        () => randomUUID(),
-      ),
-      retention: { minAvailableSeq: async () => await store.sync.minAvailableSeq() },
-      accessMoves: store.sync,
-    })
     let workspace: SyncWorkspace | undefined
-    const feed = new FeedServing({
-      workspaceId: id,
-      authority: read.authority,
-      wakeUps: database.wakeUps,
-      position,
-      accessAnswer: 'durable-rows',
-      subscriptions: new SubscriptionRegistry(),
-      // POD-7979, POD-7981: the bounds `/sync/delta` keeps, at resume. A resume past the gap
-      // cutoff and inside the scan bound is framed from the head and healed over the
-      // collapsed `/sync/delta`; past the scan bound it reloads.
-      catchUp,
-      // A delivery that moved someone's access is held until their member row is read again:
-      // a member removed by that commit gets no frame of it, nor of a later one.
-      beforeAccessMove: async () => {
-        if (workspace) await readAccessNow(workspace)
-      },
-    })
-    const follower = new MemberAccessFollower({
-      workspaceId: id,
-      wakeUps: database.wakeUps,
-      connections: () => workspace?.connections ?? [],
-      readAccess: async (ids) => await store.users.accessOf(ids),
-      apply: (change) => {
-        if (workspace) applyAccessChange(workspace, change)
-      },
-    })
-    workspace = new SyncWorkspace(
-      id,
-      store,
-      memberOfRequest,
-      (held) => identity.workspace.revalidate(held as never),
-      feed,
-      follower,
-    )
-    const composed = workspace
-    follower.recheckSockets = (memberId) => {
-      for (const conn of composed.connections) {
-        if (conn.principal.user === memberId) recheck(conn)
+    let releaseIdentity: () => void = () => undefined
+    try {
+      const identity = await step('opening the identity', () =>
+        openServerIdentity(store, {
+          // A hosted workspace's seam, asked per workspace; self-hosted builds its own core.
+          ...(mode === 'hosted' ? { seam: options.workspaces?.identity(id) } : {}),
+          // Resolving a sign-in here stamps no last-seen time: this process writes nothing.
+          readOnly: true,
+        }),
+      )
+      releaseIdentity = () => identity.workspace.release()
+      const memberOfRequest = createMemberOfRequest({
+        workspaceId: id,
+        identity: identity.workspace,
+        users: store.users,
+        trustedProxyHops,
+        hostMachine,
+        ...(options.publicUrl ? { publicUrl: options.publicUrl } : {}),
+        // Behind the main process the peer is that process: the facts are the ones it sent.
+        ...(options.privateListener ? { factsOf: readRelayFacts } : {}),
+      })
+      const read = composeReadLedger(store, {
+        effectExecutors: effectPublication(effectKinds),
+        now,
+      })
+      const position = new FeedPosition({
+        authority: read.authority,
+        // The writing process mints the identity; this one only reads it (design 7).
+        identity: new FeedIdentityRegistry(
+          {
+            readIdentity: async () => await store.sync.readFeedIdentity(),
+            writeIdentity: async () => {
+              throw new Error('the Sync process never mints a feed identity')
+            },
+          },
+          () => randomUUID(),
+        ),
+        retention: { minAvailableSeq: async () => await store.sync.minAvailableSeq() },
+        accessMoves: store.sync,
+      })
+      const feed = new FeedServing({
+        workspaceId: id,
+        authority: read.authority,
+        wakeUps: database.wakeUps,
+        position,
+        accessAnswer: 'durable-rows',
+        subscriptions: new SubscriptionRegistry(),
+        // POD-7979, POD-7981: the bounds `/sync/delta` keeps, at resume. A resume past the gap
+        // cutoff and inside the scan bound is framed from the head and healed over the
+        // collapsed `/sync/delta`; past the scan bound it reloads.
+        catchUp,
+        // A delivery that moved someone's access is held until their member row is read again:
+        // a member removed by that commit gets no frame of it, nor of a later one.
+        beforeAccessMove: async () => {
+          if (workspace) await readAccessNow(workspace)
+        },
+      })
+      const follower = new MemberAccessFollower({
+        workspaceId: id,
+        wakeUps: database.wakeUps,
+        connections: () => workspace?.connections ?? [],
+        readAccess: async (ids) => await store.users.accessOf(ids),
+        apply: (change) => {
+          if (workspace) applyAccessChange(workspace, change)
+        },
+      })
+      workspace = new SyncWorkspace(
+        id,
+        store,
+        memberOfRequest,
+        (held) => identity.workspace.revalidate(held as never),
+        feed,
+        follower,
+        database,
+        workspaceSendBudget(mode !== 'hosted'),
+        releaseIdentity,
+      )
+      const composed = workspace
+      follower.recheckSockets = (memberId) => {
+        for (const conn of composed.connections) {
+          if (conn.principal.user === memberId) recheck(conn)
+        }
       }
+      await step('starting the member follower', () => follower.start())
+      log.info('workspace composed', { workspaceId: id })
+      return workspace
+    } catch (error) {
+      if (workspace) await workspace.close()
+      else {
+        releaseIdentity()
+        await database.releaseWorkspace(id)
+      }
+      throw error
     }
-    await step('starting the member follower', () => follower.start())
-    log.info('workspace composed', { workspaceId: id })
-    return workspace
   }
 
   /** Read the members of this workspace's sockets now, and apply what changed. */
@@ -402,8 +529,8 @@ export async function startSyncProcess(options: SyncProcessOptions): Promise<Syn
       if (change.effect === 'revoked' || change.role === null) {
         endAccess(conn)
       } else {
-        // Feed visibility does not depend on the role (design 4.1); the heartbeat holds the
-        // socket to the role it has now.
+        // Feed visibility does not depend on the role (design 4.1); the heartbeat checks the
+        // socket against the role it has now.
         conn.principal = userClientPrincipal(conn.id, conn.principal.user, change.role)
         conn.authzGeneration = change.generation
       }
@@ -464,59 +591,66 @@ export async function startSyncProcess(options: SyncProcessOptions): Promise<Syn
       })
   }
 
-  const acquire = async (id: WorkspaceId): Promise<SyncWorkspace> => {
-    let opening = workspaces.get(id)
-    if (opening === undefined) {
-      opening = compose(id)
-      workspaces.set(id, opening)
-      opening.catch(() => {
-        if (workspaces.get(id) === opening) workspaces.delete(id)
-      })
-    }
-    const workspace = await opening
-    settledWorkspaces.set(id, workspace)
-    workspace.holds += 1
-    return workspace
-  }
-
-  const release = (workspace: SyncWorkspace): void => {
-    workspace.holds -= 1
-    if (workspace.holds > 0) return
-    // The last socket closed: the composition goes, and the next socket makes a new one.
-    workspaces.delete(workspace.id)
-    if (settledWorkspaces.get(workspace.id) === workspace) settledWorkspaces.delete(workspace.id)
-    void workspace.follower.close()
-    log.info('workspace composition dropped', { workspaceId: workspace.id })
-  }
+  // Sync has no capacity or load gate: each workspace with a client app needs one store and
+  // a follower. Compose stays before authentication because the member check needs its
+  // identity. The failed-admission counts (POD-8093, admission-refusals.ts) bound the composes
+  // an unauthenticated caller can cause: per caller address and per (workspace, address), never
+  // per workspace alone. Hosted only, as in the serving processes.
+  const host = new WorkspaceHost<SyncWorkspace>({
+    compose: (id) => options.composeForTests?.(id, () => compose(id)) ?? compose(id),
+    // Self-hosted knows its one workspace, including before its feed identity exists. Hosted:
+    // provisioned, and neither suspended nor deleted (POD-8491).
+    exists:
+      mode === 'hosted'
+        ? async (id) => await database.workspaceLifecycle.admission(id)
+        : async () => true,
+    idleDropMs: 0,
+    failedLoadBackoffMs: 0,
+  })
 
   function detach(conn: FeedConnection): void {
     if (!conn.workspace.connections.delete(conn)) return
     conn.workspace.feed.detach(conn.id)
-    release(conn.workspace)
+    conn.held.release()
   }
-
-  const served = (id: WorkspaceId): ServedWorkspace => ({
-    id,
-    slug: null,
-    memberOfRequest: RESOLVED_BY_THE_COMPOSITION,
-  })
-  const edge = createWorkspaceEdge({
-    mode,
-    served: mode === 'hosted' ? [] : [served(SELF_HOSTED_WORKSPACE_ID)],
-    ...(mode === 'hosted'
-      ? {
-          lookup: async (id: string) => {
-            const workspaceId = id as WorkspaceId
-            return (await database.readWorkspaceFeedIdentity(workspaceId)) === null
-              ? undefined
-              : served(workspaceId)
-          },
-        }
-      : {}),
-  })
 
   /** The request as the members' resolution reads it: the peer this listener saw. */
   const peerAddresses = new WeakMap<Request, string>()
+  const admissionRefusals = mode === 'hosted' ? new AdmissionRefusals() : undefined
+  const admission = admissionRefusals
+    ? admissionGuard(
+        admissionRefusals,
+        (request) =>
+          peerAddresses.get(request) ?? request.headers.get('x-podium-peer-address') ?? undefined,
+        { routers: routerAddresses },
+      )
+    : undefined
+  const edgeFactsOf = options.privateListener
+    ? readRelayFacts
+    : connectionFactsOf({ trustedProxyHops, hostMachine })
+  const identityCore = options.workspaces?.identityCore
+  const edge = createWorkspaceEdge({
+    mode,
+    host,
+    // THE MEMBERSHIP TEST OF A SUSPENDED WORKSPACE (POD-8491) beside the member gate: one read.
+    ...(identityCore
+      ? sharedIdentityEdge(identityCore, edgeFactsOf, (id, accountId) =>
+          database.activeMemberOfAccount(id, accountId),
+        )
+      : {}),
+    ...(admission ? { admission } : {}),
+  })
+  // A SUSPENSION THAT LANDS ON A WORKSPACE THIS PROCESS SERVES drains it (POD-8491): its feed
+  // sockets close with 4451 or 4410.
+  const stopFollowingSuspensions =
+    mode === 'hosted'
+      ? followSuspensions({
+          wakeUps: database.wakeUps,
+          statesOf: (ids) => database.workspaceLifecycle.statesOf(ids),
+          present: () => host.presentIds(),
+          drain: (id, reason) => host.drain(id, reason),
+        })
+      : undefined
   const observed = (request: Request): Request => {
     const headers = new Headers(request.headers)
     const peer = peerAddresses.get(request)
@@ -526,7 +660,7 @@ export async function startSyncProcess(options: SyncProcessOptions): Promise<Syn
   }
 
   interface FeedSocketData {
-    workspace: SyncWorkspace
+    held: WorkspaceHold<SyncWorkspace>
     admitted: AdmittedClientUpgrade & { userId: UserId; userRole: UserRole }
     connection?: FeedConnection
   }
@@ -582,6 +716,7 @@ export async function startSyncProcess(options: SyncProcessOptions): Promise<Syn
       conn.socket.terminate()
       return
     }
+    conn.socket.helloComplete()
     const kindTokens = await readKindTokens(conn.workspace.store.sync, effectKinds)
     if (!conn.workspace.connections.has(conn)) return
     conn.sink.send({
@@ -605,21 +740,20 @@ export async function startSyncProcess(options: SyncProcessOptions): Promise<Syn
     data: {} as FeedSocketData,
     // The private listener's one peer is the main process, which compresses the client leg.
     perMessageDeflate: options.privateListener ? false : { compress: '3KB', decompress: '3KB' },
-    maxPayloadLength: WS_MAX_PAYLOAD_BYTES,
+    maxPayloadLength: CLIENT_MESSAGE_BYTES,
     backpressureLimit: NATIVE_BACKPRESSURE_LIMIT_BYTES,
     closeOnBackpressureLimit: false,
     idleTimeout: 0,
     sendPings: false,
     open(native: NativeServerWebSocket<FeedSocketData>) {
       const socket = new NativeGatewaySocket(native)
-      const sink = new OrderedClientSend(socket, CLIENT_PLANE_LIVENESS)
-      const conn = new FeedConnection(
+      socket.expectHello()
+      const sink = new OrderedClientSend(
         socket,
-        sink,
-        native.data.workspace,
-        native.data.admitted,
-        now(),
+        CLIENT_PLANE_LIVENESS,
+        native.data.held.workspace.sendBudget,
       )
+      const conn = new FeedConnection(socket, sink, native.data.held, native.data.admitted, now())
       sink.describe(conn.id)
       native.data.connection = conn
       sockets.add(socket)
@@ -664,34 +798,41 @@ export async function startSyncProcess(options: SyncProcessOptions): Promise<Syn
     url: URL,
     server: NativeServer<FeedSocketData> | undefined,
   ): Promise<Response | undefined> {
-    let held: SyncWorkspace | undefined
+    let held: WorkspaceHold<SyncWorkspace> | undefined
+    const observedRequest = observed(request)
     try {
       const answer = await admitClientUpgrade(request, url, {
         ...(options.allowedOrigins ? { allowedOrigins: options.allowedOrigins } : {}),
         onOriginRefused: (info) => log.warn('refused a feed socket from another origin', info),
-        bindWorkspace: async (req) => {
-          const bound = await edge.bind(observed(req), true)
+        bindWorkspace: async () => {
+          const bound = await edge.bind(observedRequest, true)
           if (bound.kind === 'refused') return { refused: bound.refusal }
           if (bound.kind !== 'bound')
             return { refused: { status: 404, body: { error: 'not_found' } } }
           return { workspaceId: bound.workspace.id }
         },
-        // The edge's lookup already refused a workspace with no feed row.
+        // The edge's host already refused a hosted workspace with no feed row.
         serves: () => true,
         readiness: async (workspaceId) => {
-          held = await step('composing the workspace', () => acquire(workspaceId))
-          const workspace = held
+          held = await step('composing the workspace', () =>
+            host.acquire(workspaceId, 'client-socket'),
+          )
+          const workspace = held.workspace
           return (await step('reading the feed identity', () => workspace.ready()))
             ? undefined
             : NO_FEED_IDENTITY
         },
-        principalForClient: async (req) => {
-          const workspace = held
+        principalForClient: async () => {
+          const workspace = held?.workspace
           if (workspace === undefined) return undefined
           const resolution = await step('resolving the member', () =>
-            workspace.memberOfRequest(observed(req)),
+            workspace.memberOfRequest(observedRequest),
           )
-          if (resolution.kind !== 'member') return { refused: refusalAnswer(resolution) }
+          if (resolution.kind !== 'member') {
+            // Refused for its credential or its membership: counted (POD-8093).
+            admission?.record(observedRequest, workspace.id)
+            return { refused: refusalAnswer(resolution) }
+          }
           const { memberId, role, deviceSignIn } = resolution
           const heldSignIn = deviceSignIn
             ? { deviceSignInId: deviceSignIn.id, memberId, role }
@@ -707,8 +848,9 @@ export async function startSyncProcess(options: SyncProcessOptions): Promise<Syn
       })
       if ('refused' in answer) return answer.refused
       const { admitted } = answer
-      const workspace = held
+      const workspace = held?.workspace
       if (
+        held === undefined ||
         workspace === undefined ||
         admitted.userId === undefined ||
         admitted.userRole === undefined
@@ -717,7 +859,7 @@ export async function startSyncProcess(options: SyncProcessOptions): Promise<Syn
       }
       if (server === undefined) return jsonRefusal(400, { error: 'upgrade_required' })
       const data: FeedSocketData = {
-        workspace,
+        held,
         admitted: { ...admitted, userId: admitted.userId, userRole: admitted.userRole },
       }
       if (!server.upgrade(request, { data })) {
@@ -727,18 +869,15 @@ export async function startSyncProcess(options: SyncProcessOptions): Promise<Syn
       held = undefined
       return undefined
     } finally {
-      if (held !== undefined) release(held)
+      held?.release({ linger: false })
+      edge.release(observedRequest, { linger: false })
     }
   }
 
-  const status = (): SyncProcessStatus => ({
-    role: 'sync',
-    roles: [...SYNC_PROCESS_ROLES],
-    sockets: sockets.size,
-    compositions: workspaces.size,
-    started: [...started].sort(),
-    tails: Object.fromEntries(
-      [...settledWorkspaces.values()].map((workspace) => {
+  const tails = (): SyncProcessStatus['tails'] =>
+    Object.fromEntries(
+      host.loadedIds().map((id) => {
+        const workspace = host.loaded(id) as SyncWorkspace
         const tail = workspace.feed.logTail()
         return [
           workspace.id,
@@ -749,8 +888,25 @@ export async function startSyncProcess(options: SyncProcessOptions): Promise<Syn
           },
         ]
       }),
-    ),
+    )
+  const totals = (byWorkspace: SyncProcessStatus['tails']): SyncProcessTotals => ({
+    role: 'sync',
+    roles: [...SYNC_PROCESS_ROLES],
+    sockets: sockets.size,
+    compositions: host.counts().loaded,
+    ...(admissionRefusals ? { admissionRefusals: admissionRefusals.totals() } : {}),
+    started: [...started].sort(),
+    tailsFollowing: Object.values(byWorkspace).filter((tail) => tail.following).length,
     version: captureServerBuildVersion(),
+  })
+  const status = (): SyncProcessStatus => {
+    const byWorkspace = tails()
+    return { ...totals(byWorkspace), tails: byWorkspace }
+  }
+  const runtimeHealth = new ProcessRuntimeHealth({
+    jobLag: async () => [],
+    commandAge: async () => await database.runtimeCommandAge(host.loadedIds()),
+    live: () => ({ liveWorkspaces: 0, sessionsInMemory: 0 }),
   })
 
   const privateListener = options.privateListener
@@ -761,10 +917,12 @@ export async function startSyncProcess(options: SyncProcessOptions): Promise<Syn
         ? { unix: privateListener.unix }
         : { port: 0, hostname: '127.0.0.1' }
   const secret = privateListener && 'secret' in privateListener ? privateListener.secret : undefined
+  const metrics = processMetrics(process.env.PODIUM_METRICS === '1' && !privateListener)
   const server = serveNative<FeedSocketData>({
     ...listenOn,
+    maxRequestBodySize: CLIENT_MESSAGE_BYTES,
     websocket,
-    async fetch(request, srv) {
+    fetch: metrics.publicFetch<FeedSocketData>(async (request, srv) => {
       // Windows' private listener is a loopback port: only the main process knows the secret.
       if (secret !== undefined && !relaySecretMatches(request, secret)) {
         return jsonRefusal(403, { error: 'forbidden' })
@@ -773,13 +931,30 @@ export async function startSyncProcess(options: SyncProcessOptions): Promise<Syn
       if (peer) peerAddresses.set(request, peer)
       const url = new URL(request.url)
       const path = routedPath(request)
-      if (path === '/health') return Response.json({ ok: true, role: 'sync' })
-      if (path === '/version') return Response.json(status())
+      // A stopping process answers 503: the front router sends it no new socket (POD-8483).
+      if (path === '/health')
+        return stopping
+          ? Response.json({ ok: false, role: 'sync', stopping: true }, { status: 503 })
+          : Response.json({ ok: true, role: 'sync' })
+      if (request.method === 'GET' && path === '/ready')
+        return processReadinessResponse(processReadiness.status())
+      if (path === '/version') {
+        const snapshot = await runtimeHealth.snapshot()
+        await runtimeHealth.summary(snapshot)
+        // Totals only: the per-workspace tails stay on the in-process status handle.
+        return Response.json({
+          ...totals(tails()),
+          process: { load: snapshot.load },
+          runtime: snapshot.runtime,
+        })
+      }
       if (path === '/feed') {
+        if (stopping) return jsonRefusal(503, { error: 'server_stopping' })
         const upgrade = request.headers.get('upgrade')?.toLowerCase() === 'websocket'
         try {
           return await upgradeFeed(request, url, upgrade ? srv : undefined)
         } catch (err) {
+          reportError('http-5xx', err, { route: '/feed' })
           const chain: string[] = []
           for (let at: unknown = err; at !== undefined && chain.length < 5; ) {
             chain.push(at instanceof Error ? (at.stack ?? at.message) : String(at))
@@ -790,8 +965,25 @@ export async function startSyncProcess(options: SyncProcessOptions): Promise<Syn
         }
       }
       return Response.json({ error: 'not_found' }, { status: 404 })
-    },
+    }),
   })
+  let scrape: ReturnType<typeof metrics.listen>
+  try {
+    scrape = metrics.listen({
+      health: runtimeHealth,
+      ready: () => processReadiness.status().ready,
+      probe: () => database.jobs.nextDue('worker'),
+      data: () => host.counts().loaded,
+      runners: [],
+      sockets: () => ({ client: 0, daemon: 0, feed: sockets.size }),
+    })
+  } catch (error) {
+    await server.stop(true)
+    runtimeHealth.close()
+    await host.close()
+    await database.close()
+    throw error
+  }
   started.add('sync.feed')
 
   const heartbeat = CLIENT_PLANE_LIVENESS.startHeartbeat(
@@ -811,6 +1003,35 @@ export async function startSyncProcess(options: SyncProcessOptions): Promise<Syn
   })
 
   let closing: Promise<void> | undefined
+  const stopWindow = options.stopWindowMs ?? syncStopWindowMs(privateListener === undefined)
+  /**
+   * THE STOP (POD-8483): every feed socket open now is closed with 1012 (service restart), in
+   * batches spread evenly over the stop window, so the client apps of this process come back to
+   * the others, and catch up through the api, a few at a time rather than all in one second.
+   */
+  const closeFeedSocketsOver = async (windowMs: number): Promise<void> => {
+    const open = [...connectionOf.values()]
+    if (open.length === 0 || windowMs <= 0) return
+    const batches = Math.max(1, Math.min(open.length, Math.floor(windowMs / STOP_BATCH_MIN_MS)))
+    const every = windowMs / batches
+    log.info('stopping: closing the feed sockets over the stop window', {
+      sockets: open.length,
+      batches,
+      windowMs,
+    })
+    let next = 0
+    for (let batch = 0; batch < batches; batch++) {
+      if (batch > 0) await new Promise((resolve) => setTimeout(resolve, every))
+      const end = Math.floor(((batch + 1) * open.length) / batches)
+      for (; next < end; next++) {
+        const conn = open[next] as FeedConnection
+        // Closed by its client app meanwhile.
+        if (!connectionOf.has(conn.socket)) continue
+        detach(conn)
+        conn.socket.end(SERVICE_RESTART_CLOSE.code, SERVICE_RESTART_CLOSE.reason)
+      }
+    }
+  }
   return {
     // A Unix socket listener has no port.
     port: server.port ?? 0,
@@ -820,21 +1041,26 @@ export async function startSyncProcess(options: SyncProcessOptions): Promise<Syn
     status,
     started: () => started,
     close: () => {
+      processReadiness.stop()
+      stopping = true
       closing ??= (async () => {
         heartbeat.stop()
+        stopFollowingSuspensions?.()
+        await closeFeedSocketsOver(stopWindow)
+        await scrape?.stop(true)
+        runtimeHealth.close()
         for (const socket of sockets) socket.terminate()
         await server.stop(true)
-        const open = await Promise.allSettled([...workspaces.values()])
-        workspaces.clear()
-        for (const result of open) {
-          if (result.status === 'fulfilled') await result.value.follower.close()
-        }
+        await host.close()
         await database.close()
       })()
       return closing
     },
   }
 }
+
+/** The shortest time between two batches of a stop's socket closes (POD-8483). */
+const STOP_BATCH_MIN_MS = 100
 
 /** A socket's sign-in check fails closed when its last answer is older than two heartbeats. */
 const CLIENT_CREDENTIAL_VALIDITY_MAX_AGE_MS = CLIENT_PLANE_LIVENESS.heartbeatIntervalMs * 2

@@ -133,6 +133,25 @@ describe('service chain diagnosis', () => {
     expect(result.currentUrl).toBeUndefined()
     expect(result.checks.at(-1)?.detail).toContain('server must answer')
   })
+  it('reads a hosted /version, which names no installation, without failing (POD-8091)', async () => {
+    // What a hosted process answers: the process only, no installation field or provider.
+    const hosted = {
+      wireVersion: 1,
+      minSupportedVersion: 1,
+      wireSchemaDigest: 'digest',
+      appVersion: 'dev',
+      instanceId: 'default',
+      process: { holderId: 'holder', registriesConstructed: 0, liveHost: null },
+      components: {},
+    }
+    const result = await diagnose({
+      ...green(),
+      version: async (url) => (url.endsWith('/health') ? { status: 'ok' } : hosted),
+    })
+    expect(result.serverHealthy).toBe(true)
+    expect(result.checks.find((check) => check.link === 'server')?.ok).toBe(true)
+    expect(result.checks.find((check) => check.link === 'public')?.ok).toBe(true)
+  })
   it('rejects the wrong server and an old Connect address', async () => {
     const deps = green()
     const result = await diagnose({
@@ -313,7 +332,15 @@ describe('install-required service state', () => {
       out: (line) => lines.push(line),
     })
     expect(f.install).toHaveBeenCalledExactlyOnceWith('daemon', f.port, instance)
-    expect(f.run).toHaveBeenCalledWith('systemctl', ['--user', 'enable', '--now', f.unit])
+    // A daemon-mode install queues the start (POD-7807): its parent is ready only once the
+    // daemon reaches its server.
+    expect(f.run).toHaveBeenCalledWith('systemctl', [
+      '--user',
+      'enable',
+      '--now',
+      '--no-block',
+      f.unit,
+    ])
     expect(f.state).toMatchObject({ enabled: true, active: true, linger: true })
     expect(readFileSync(f.path, 'utf8')).toBe(
       renderParentUnit({ instanceId: instance, port: f.port }),

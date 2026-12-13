@@ -91,7 +91,7 @@ Run after the rebase onto `worktree-updater-spec` at `3a19d5584`.
   added only a docs commit).
 - `bun run test:related` for the three changed files, A/B against the fork point: **identical
   failure sets** — 7 failing tests in 6 files at both `3a19d5584` (detached in-place checkout)
-  and at this branch, in `issues`, `sessions`, `shipping` and the relay, none of them touching
+  and at this branch, in `issues`, `sessions` and the relay, none of them touching
   updates. Test counts 1864 → 1868: the four new tests, all passing.
 - No new test *file*, so the server shard roster is unchanged.
 - Nothing in `apps/web` changed. (Its reader already handles `pending` as a resting place; the

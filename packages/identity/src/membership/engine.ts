@@ -32,9 +32,11 @@ import {
 /** One workspace this process serves, and how its member rows are reached. */
 export interface BoundWorkspace {
   readonly workspaceId: string
-  readonly binding: MemberRowsBinding
+  readonly binding?: MemberRowsBinding
   /** Applies every membership change the member rows have not seen yet (section 11.2). */
   catchUp(): Promise<{ applied: number }>
+  /** End this load's hold on the binding, once all its work has settled. Idempotent. */
+  release(): void
 }
 
 /** The facts of a membership an operation decides; the engine adds the version. */
@@ -51,8 +53,8 @@ export interface MembershipFacts {
 
 export interface MembershipEngine {
   readonly runtime: Runtime
-  /** The workspace-bound half of this process. Binding the same id again answers the first. */
-  bind(workspaceId: string, binding: MemberRowsBinding): BoundWorkspace
+  /** Hold the current load's binding. The last release removes it, so a later load binds anew. */
+  bind(workspaceId: string, binding?: MemberRowsBinding): BoundWorkspace
   /**
    * Runs one membership operation of a workspace in one transaction. On
    * Postgres it takes the workspace's revision row first, so the operation's
@@ -71,8 +73,39 @@ export interface MembershipEngine {
 /** A system actor for changes nobody in the workspace made: a profile change of the account. */
 const ACCOUNT_CHANGE: Actor = { system: 'host' }
 
+const SYSTEM_ACTORS: ReadonlySet<string> = new Set([
+  'host',
+  'setup',
+  'organisation',
+  'account-deleted',
+  'upgrade',
+  'operator',
+])
+
+/**
+ * Who made a change, as its event row keeps it (`created_by`): `member:<id>` or
+ * `system:<name>`. The catch-up in another process reads it back, so the member
+ * rows record the change as made by its actor and not by the platform (POD-8457).
+ */
+export function encodeChangeActor(actor: Actor): string {
+  return 'system' in actor ? `system:${actor.system}` : `member:${actor.memberId}`
+}
+
+/** The actor {@link encodeChangeActor} wrote; undefined for an event written before it. */
+export function decodeChangeActor(value: string | null): Actor | undefined {
+  if (value?.startsWith('member:') && value.length > 'member:'.length)
+    return { memberId: value.slice('member:'.length) }
+  const system = value?.startsWith('system:') ? value.slice('system:'.length) : undefined
+  return system !== undefined && SYSTEM_ACTORS.has(system) ? ({ system } as Actor) : undefined
+}
+
 export function createMembershipEngine(runtime: Runtime): MembershipEngine {
-  const bound = new Map<string, BoundWorkspace & { actors: Map<number, Actor> }>()
+  type Binding = Omit<BoundWorkspace, 'release' | 'binding'> & {
+    binding: MemberRowsBinding
+    actors: Map<number, Actor>
+    holds: number
+  }
+  const bound = new Map<string, Binding>()
   const onPostgres = runtime.config.database.dialect === 'pg'
 
   async function profileOf(accountId: string | null): Promise<MembershipSnapshot['profile']> {
@@ -166,8 +199,9 @@ export function createMembershipEngine(runtime: Runtime): MembershipEngine {
     }
     const row: MembershipRow = { ...facts, version, authorizationVersion }
     // The latest membership alone cannot retain an intervening removal or
-    // disable. Its replay record commits and rolls back with the membership.
-    await insertMembershipEvent(db).run(row)
+    // disable. Its replay record commits and rolls back with the membership,
+    // and names who made this change.
+    await insertMembershipEvent(db).run({ ...row, createdBy: encodeChangeActor(actor) })
     // A workspace database elsewhere follows it from the notice (section 11.3).
     await runtime.changed({ kind: 'membership', workspaceId: facts.workspaceId })
     const workspace = bound.get(facts.workspaceId)
@@ -184,9 +218,15 @@ export function createMembershipEngine(runtime: Runtime): MembershipEngine {
     return row
   }
 
-  function bind(workspaceId: string, binding: MemberRowsBinding): BoundWorkspace {
+  function bind(workspaceId: string, members?: MemberRowsBinding): BoundWorkspace {
+    if (members === undefined) {
+      // Platform operations have no member-row store. They neither register a binding nor
+      // borrow a load's hold: any loaded member rows follow through change/write as usual.
+      return { workspaceId, catchUp: async () => ({ applied: 0 }), release: () => undefined }
+    }
+    const binding = members
     const earlier = bound.get(workspaceId)
-    if (earlier) return earlier
+    if (earlier) return hold(earlier)
     const actors = new Map<number, Actor>()
 
     async function run(): Promise<{ applied: number }> {
@@ -199,9 +239,14 @@ export function createMembershipEngine(runtime: Runtime): MembershipEngine {
       // and cursor together. Bindings without a transaction retain harmless,
       // idempotent replay after a crash between the two writes.
       for (const row of rows) {
-        const actor = actors.get(row.version) ?? { system: 'organisation' }
+        // Noted in this process, else as the change's event names it, else (an event
+        // written before events named their actor) the organisation's.
+        const actor: Actor = actors.get(row.version) ??
+          decodeChangeActor(row.createdBy) ?? { system: 'organisation' }
         const apply = async () => {
-          await applyMembership(binding.rows, snapshotOf(row, profileOfJoined(row), actor))
+          await applyMembership(binding.rows, snapshotOf(row, profileOfJoined(row), actor), {
+            caughtUp: true,
+          })
           await binding.cursor.write(row.version)
         }
         if (binding.cursor.transaction) await binding.cursor.transaction(apply)
@@ -237,9 +282,27 @@ export function createMembershipEngine(runtime: Runtime): MembershipEngine {
       return next
     }
 
-    const workspace = { workspaceId, binding, actors, catchUp }
+    const workspace = { workspaceId, binding, actors, catchUp, holds: 0 }
     bound.set(workspaceId, workspace)
-    return workspace
+    return hold(workspace)
+  }
+
+  function hold(workspace: Binding): BoundWorkspace {
+    workspace.holds += 1
+    let released = false
+    return {
+      workspaceId: workspace.workspaceId,
+      binding: workspace.binding,
+      catchUp: workspace.catchUp,
+      release: () => {
+        if (released) return
+        released = true
+        workspace.holds -= 1
+        if (workspace.holds === 0 && bound.get(workspace.workspaceId) === workspace) {
+          bound.delete(workspace.workspaceId)
+        }
+      },
+    }
   }
 
   // With local accounts, an account may sign in only while it has an active

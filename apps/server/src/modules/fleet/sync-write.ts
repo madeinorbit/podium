@@ -35,9 +35,9 @@ import {
 } from '@podium/commands/fleet-synced'
 import type { MachineId, UserId, UserRole } from '@podium/model'
 import { TRPCError } from '@trpc/server'
+import type { ApiMachines } from '../../api-services'
 import { typedRefusal } from '../../client-error-diagnostics'
 import { type CommandPrincipal, onBehalfOfUser } from '../../command-principal'
-import type { RegistryModules } from '../../relay'
 import type { PreparedRepoAdd, RepoRegistry } from '../../repo-registry'
 import type { SessionStore } from '../../store'
 import { SyncWriteRefused } from '../sync-write/entry'
@@ -48,7 +48,12 @@ import {
   type SyncWriteRegistry,
   type SyncWriteTarget,
 } from '../sync-write/registry'
-import { type FleetAuthzDeps, fleetAuthzDepsFor, fleetAuthzFailure } from './authz'
+import {
+  type FleetAuthzDeps,
+  type FleetAuthzMachines,
+  fleetAuthzDepsFor,
+  fleetAuthzFailure,
+} from './authz'
 import type { FleetSyncHandler, FleetWriteEnv } from './handlers'
 import { FLEET_COMMANDS } from './registry'
 
@@ -60,8 +65,11 @@ export type FleetSyncCommandName = SyncedFleetCommand
 export const isFleetSyncCommand = isSyncedFleetCommand
 
 export interface FleetSyncDeps {
-  /** The composed modules, read per call. */
-  modules(): RegistryModules
+  /**
+   * The machines from rows (`ApiServices.machines`): the permission check reads them (POD-8196),
+   * and the machine writes run in them and answer with them (POD-8188).
+   */
+  machines(): ApiMachines
   roleOf(user: UserId): Promise<UserRole | undefined>
   /** The repository registry over the store (stateless). */
   repos(): RepoRegistry
@@ -76,7 +84,7 @@ const NOT_ON_THIS_SERVER = 'not available: this server does not run the hub role
 async function authzFor(deps: FleetSyncDeps, principal: CommandPrincipal): Promise<FleetAuthzDeps> {
   const user = onBehalfOfUser(principal)
   const role = user === null ? undefined : await deps.roleOf(user)
-  return await fleetAuthzDepsFor(deps.modules().machines, principal, role)
+  return await fleetAuthzDepsFor(deps.machines(), principal, role)
 }
 
 /** A gate refusal (a `TRPCError`) as the target's answer, in its own words. */
@@ -147,7 +155,7 @@ export function registerFleetCommands(registry: SyncWriteRegistry, deps: FleetSy
       },
       handle: async (ctx, input) => {
         const env: FleetWriteEnv = {
-          modules: deps.modules(),
+          machines: deps.machines(),
           principal: ctx.principal,
           authz: await authzFor(deps, ctx.principal),
           repos: deps.repos(),

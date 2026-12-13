@@ -3,6 +3,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { DAEMON_WIRE_VERSION } from '../packages/protocol/src/version'
 import { CLIENT_ROOT_DIGEST_FILE } from './client-build-root-digest'
 import { publishPreparedHeadless } from './release'
 
@@ -37,6 +38,18 @@ function stage(bytes: string) {
 }
 
 describe('rolling release advertisements', () => {
+  it('publishes the stable daemon wire version in the channel manifest', () => {
+    const p = stage('signed stable bytes')
+    publishPreparedHeadless({
+      ...p,
+      channel: 'stable',
+      tag: 'v1.2.3',
+      requiredTargets: ['linux-x86_64'],
+    })
+    const manifest = JSON.parse(readFileSync(join(p.dir, 'podium-update.json'), 'utf8'))
+    expect(manifest.daemonWireVersion).toBe(DAEMON_WIRE_VERSION)
+  })
+
   it.each([
     'edge',
     'dev',

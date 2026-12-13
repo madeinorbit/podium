@@ -135,7 +135,13 @@ export const DURABLE_STORES: readonly DurableStore[] = [
     store: '<stateDir>/uploads',
     kind: 'filesystem',
     row: 'session-uploads',
-    writeSites: ['apps/daemon/src/control/files.ts', 'apps/daemon/src/file-access.ts'],
+    writeSites: [
+      'apps/daemon/src/control/files.ts',
+      'apps/daemon/src/file-access.ts',
+      // A shell image the server hands over as a command file (POD-8063), placed under the
+      // session's uploads folder by the same path rule.
+      'apps/daemon/src/machine-commands/upload-place.ts',
+    ],
   },
   {
     store: '<stateDir>/session-bindings',
@@ -270,6 +276,13 @@ export const DURABLE_STORES: readonly DurableStore[] = [
   { store: 'automations', kind: 'drizzle-table', row: 'automations-and-runs' },
   { store: 'automation_runs', kind: 'drizzle-table', row: 'automations-and-runs' },
   { store: 'effects', kind: 'drizzle-table', row: 'effect-records' },
+  {
+    store: 'machine_moves',
+    kind: 'drizzle-table',
+    row: null,
+    notEntityState:
+      'A SERVER-OWNED PROCESS RECORD of one session being moved to another machine (POD-8072): its step, its round, its legs and how it ended, written only by the end handlers of its machine commands. Nobody owns it and no client reads it: what a person sees is the `session.handoff` effect record it settles (class `effect-records`) and the session row it re-homes. It is deleted with its legs once it has been ended as long as they have.',
+  },
   { store: 'maintenance_commands', kind: 'drizzle-table', row: 'maintenance-command-receipts' },
   { store: 'steward_state', kind: 'drizzle-table', row: 'steward-state' },
   { store: 'notification_facts', kind: 'drizzle-table', row: 'notification-facts' },
@@ -306,11 +319,15 @@ export const DURABLE_STORES: readonly DurableStore[] = [
     store: '<stateDir>/handoff',
     kind: 'filesystem',
     row: 'handoff-bundle',
-    writeSites: [
-      'apps/server/src/modules/sessions/handoff-transfer.ts',
-      'apps/daemon/src/handoff-package.ts',
-      'apps/daemon/src/workspace-package.ts',
-    ],
+    writeSites: ['apps/daemon/src/handoff-package.ts', 'apps/daemon/src/workspace-package.ts'],
+  },
+  {
+    store: '<stateDir>/handoff-moves',
+    kind: 'filesystem',
+    row: null,
+    notEntityState:
+      "A daemon's own restart memory for the session moves it takes part in (POD-8072): the answer an export or import leg already gave, keyed by move id, so a leg run again after a restart answers the same without a second claim. It holds no conversation and no file of the session, nobody reads it but the leg that wrote it, and it is removed once the server has saved that answer, or by the move's commit or abort on this machine.",
+    writeSites: ['apps/daemon/src/runtime/handoff-commands.ts'],
   },
 
   // -- §10 Sync infrastructure ----------------------------------------------
@@ -354,9 +371,6 @@ export const DURABLE_STORES: readonly DurableStore[] = [
   },
   { store: 'users', kind: 'drizzle-table', row: 'user-account' },
   { store: 'grants', kind: 'drizzle-table', row: 'grant-edge' },
-  { store: 'telegram_chat_bindings', kind: 'drizzle-table', row: 'telegram-chat-binding' },
-  // A bound chat's routing, extended per conversation (POD-6212): the same user's route.
-  { store: 'messaging_session_attachments', kind: 'drizzle-table', row: 'telegram-chat-binding' },
   {
     store: '<stateDir>/.server-transfer/journal.json',
     kind: 'filesystem',
@@ -424,6 +438,8 @@ export const DURABLE_STORES: readonly DurableStore[] = [
       'apps/server/src/store.ts',
       'apps/server/src/store-database.ts',
       'apps/server/src/migrations/index.ts',
+      // The legacy plaintext scrub job opens the same database file by its path.
+      'apps/server/src/store/legacy-plaintext-jobs.ts',
     ],
   },
   // Current workspace, credential and runtime stores; exact creator sites below.
@@ -443,7 +459,6 @@ export const DURABLE_STORES: readonly DurableStore[] = [
   },
   { store: 'issue_text_revisions', kind: 'drizzle-table', row: 'issue-document-fields' },
   { store: 'issue_git_states', kind: 'drizzle-table', row: 'issue-core' },
-  { store: 'root_integration_receipts', kind: 'drizzle-table', row: 'shipping-aggregate-family' },
   { store: 'account_machine_sends', kind: 'drizzle-table', row: 'managed-credentials' },
   { store: 'native_login_opt_ins', kind: 'drizzle-table', row: 'per-user-state-family' },
   { store: 'native_login_transfers', kind: 'drizzle-table', row: 'managed-credentials' },
@@ -456,27 +471,15 @@ export const DURABLE_STORES: readonly DurableStore[] = [
   { store: 'pending_uploads', kind: 'drizzle-table', row: 'session-uploads' },
   { store: 'sync_feed', kind: 'drizzle-table', row: 'feed-identity' },
   { store: 'sync_kind', kind: 'drizzle-table', row: 'change-log' },
+  // The feed number at which each human's visibility last moved, read to answer a resume below it as a rescope.
+  { store: 'sync_access_moves', kind: 'drizzle-table', row: 'change-log' },
   { store: 'credentials', kind: 'drizzle-table', row: 'managed-credentials' },
   { store: 'credential_secrets', kind: 'drizzle-table', row: 'managed-credentials' },
   { store: 'credential_placements', kind: 'drizzle-table', row: 'managed-credentials' },
   { store: 'credential_machines', kind: 'drizzle-table', row: 'managed-credentials' },
   { store: 'vault_key', kind: 'drizzle-table', row: 'server-owned-secrets' },
+  { store: 'install_vault_key', kind: 'drizzle-table', row: 'server-owned-secrets' },
   { store: 'notices', kind: 'drizzle-table', row: 'notices' },
-  { store: 'ship_orders', kind: 'drizzle-table', row: 'shipping-aggregate-family' },
-  { store: 'ship_attempts', kind: 'drizzle-table', row: 'shipping-aggregate-family' },
-  { store: 'ship_repair_candidates', kind: 'drizzle-table', row: 'shipping-aggregate-family' },
-  { store: 'ship_evidence', kind: 'drizzle-table', row: 'shipping-aggregate-family' },
-  { store: 'ship_order_stack_edges', kind: 'drizzle-table', row: 'shipping-aggregate-family' },
-  { store: 'ship_lane_revisions', kind: 'drizzle-table', row: 'shipping-aggregate-family' },
-  { store: 'ship_train_manifests', kind: 'drizzle-table', row: 'shipping-aggregate-family' },
-  { store: 'ship_train_members', kind: 'drizzle-table', row: 'shipping-aggregate-family' },
-  { store: 'ship_train_active_claims', kind: 'drizzle-table', row: 'shipping-aggregate-family' },
-  { store: 'ship_effect_envelopes', kind: 'drizzle-table', row: 'shipping-aggregate-family' },
-  { store: 'ship_steps', kind: 'drizzle-table', row: 'shipping-aggregate-family' },
-  { store: 'ship_recovery_work', kind: 'drizzle-table', row: 'shipping-aggregate-family' },
-  { store: 'ship_recovery_revision', kind: 'drizzle-table', row: 'shipping-aggregate-family' },
-  { store: 'ship_holds', kind: 'drizzle-table', row: 'shipping-aggregate-family' },
-  { store: 'delivery_receipts', kind: 'drizzle-table', row: 'shipping-aggregate-family' },
   {
     store: 'sync_capture_guard',
     kind: 'drizzle-table',
@@ -589,16 +592,10 @@ export const DURABLE_STORES: readonly DurableStore[] = [
     writeSites: ['apps/daemon/src/session/engines.ts', 'apps/daemon/src/session/journal.ts'],
   },
   {
-    store: '<stateDir>/shipping-journal',
-    kind: 'filesystem',
-    row: 'shipping-aggregate-family',
-    writeSites: ['apps/daemon/src/shipping/journal.ts'],
-  },
-  {
     store: '<machine>/working-tree-files',
     kind: 'filesystem',
     row: 'machine',
-    writeSites: ['apps/daemon/src/dir-ops.ts', 'apps/daemon/src/shipping/executor.ts'],
+    writeSites: ['apps/daemon/src/dir-ops.ts', 'apps/daemon/src/machine-commands/clone.ts'],
   },
   {
     store: '<stateDir>/staged-attachments',
@@ -651,6 +648,11 @@ export const DURABLE_STORES: readonly DurableStore[] = [
       // Claude's extracted adapter writes the same onboarding, trust and MCP
       // settings while preserving the selected home's signed-in identity.
       'packages/harness/src/adapters/claude-code/home.ts',
+      // "Take my settings" (managed installs §4.5) and the other harnesses' Podium-made homes.
+      'apps/daemon/src/homes/fill.ts',
+      'packages/harness/src/adapters/antigravity/home.ts',
+      'packages/harness/src/adapters/opencode/home.ts',
+      'packages/harness/src/adapters/pi/home.ts',
     ],
   },
   {
@@ -658,6 +660,271 @@ export const DURABLE_STORES: readonly DurableStore[] = [
     kind: 'filesystem',
     row: 'server-owned-secrets',
     writeSites: ['packages/runtime/src/vault-key.ts'],
+  },
+
+  // -- Swept in by POD-8325: stores that landed without an entry ---------------
+  { store: 'session_activity', kind: 'drizzle-table', row: 'daemon-observed-runtime' },
+  { store: 'session_context_use', kind: 'drizzle-table', row: 'daemon-observed-runtime' },
+  {
+    store: 'session_message_hops',
+    kind: 'drizzle-table',
+    row: null,
+    notEntityState:
+      "A counter of the agent-to-agent hop of a session's current turn (POD-7911), so every server process counts a message chain alike. Deleted when the agent goes idle; no record reads it and nobody owns it.",
+  },
+  {
+    store: 'message_spawn_budgets',
+    kind: 'drizzle-table',
+    row: null,
+    notEntityState:
+      'A per-issue, per-day count of agents that messages started (POD-7911), taken by one guarded upsert so processes cannot overspend; earlier days are deleted. A rate limit, not an entity.',
+  },
+  {
+    store: 'machine_setting_state',
+    kind: 'drizzle-table',
+    row: null,
+    notEntityState:
+      "Delivery bookkeeping of a machine setting (POD-7689): which revision was sent to the machine and which one its daemon reported acting on. The setting's value and revision live on the feature's own record.",
+  },
+  { store: 'machine_pairing_codes', kind: 'drizzle-table', row: 'pairing-token' },
+  {
+    store: 'chatgpt_sign_in_attempts',
+    kind: 'drizzle-table',
+    row: null,
+    notEntityState:
+      'One in-flight ChatGPT sign-in handshake (POD-7999): a hashed state and a sealed nonce and verifier, cleared once done. The credential it produces is stored and classified as managed-credentials.',
+  },
+  {
+    store: 'credential_sign_in_attempts',
+    kind: 'drizzle-table',
+    row: null,
+    notEntityState:
+      'One sign-in to an agent program on a machine (POD-8117): who signed in and where it stands, no token. The login itself stays in the machine home, classified under <stateDir>/homes/<credential>/login.',
+  },
+  {
+    store: 'native_login_attempts',
+    kind: 'drizzle-table',
+    row: null,
+    notEntityState:
+      "A member's latest login in a harness's own folder on one of their machines (POD-8117): the terminal, the machine and its progress, replaced by the next. No secret; the login stays in the harness's folder.",
+  },
+  { store: 'machine_commands', kind: 'drizzle-table', row: 'effect-records' },
+  { store: 'machine_command_files', kind: 'drizzle-table', row: 'effect-records' },
+  {
+    store: 'machine_command_heads',
+    kind: 'drizzle-table',
+    row: null,
+    notEntityState:
+      "The numbering of one machine's command history (POD-7688): last number given, highest handed over, the daemon's mark, the epoch and the daemon database id. Sequencing state of the commands, not an entity.",
+  },
+  {
+    store: 'machine_nudges',
+    kind: 'drizzle-table',
+    row: null,
+    notEntityState:
+      "A per-machine, per-topic counter raised in a write's transaction so the process holding the machine's socket hears about it (POD-7688). A wake-up signal, not state anyone owns.",
+  },
+  {
+    store: 'machine_links',
+    kind: 'drizzle-table',
+    row: null,
+    notEntityState:
+      "Which server process holds a machine's daemon link and the address of its pipe (POD-8030). Process routing, deleted when the link ends or its holder stops.",
+  },
+  {
+    store: 'git_watch_lists',
+    kind: 'drizzle-table',
+    row: null,
+    notEntityState:
+      "The refs a machine watches (POD-7677), worked out again from the issues placed on it whenever they change; the issues are the authority and this is the setting's derived value with its revision.",
+  },
+  {
+    store: 'git_ref_tips',
+    kind: 'drizzle-table',
+    row: null,
+    notEntityState:
+      "The last tip a machine reported for a watched ref (POD-7677), used to refresh the issues' git state when it moves. A cache of the machine's repository, which is the authority; deleted when the ref leaves the list.",
+  },
+  {
+    store: 'session_parking_facts',
+    kind: 'drizzle-table',
+    row: null,
+    notEntityState:
+      "The parking facts the server sends a running session's daemon (POD-7681), worked out from its issue, devices and wake-ups; the setting's derived value with its revision, gone when the session parks or ends.",
+  },
+  { store: 'session_tool_tokens', kind: 'drizzle-table', row: 'server-owned-secrets' },
+  {
+    store: 'machine_report_heads',
+    kind: 'drizzle-table',
+    row: null,
+    notEntityState:
+      "What the server saved of one machine's reports (POD-7725): the epoch, the daemon database id and the number saved through. Sequencing state of the reports, not an entity.",
+  },
+  {
+    store: 'machine_reports_parked',
+    kind: 'drizzle-table',
+    row: null,
+    notEntityState:
+      'Machine reports whose apply failed, kept with the error so later reports are not held up (POD-7725), and applied again later. A retry queue of reports whose content belongs to the classes they apply to.',
+  },
+  { store: 'machine_quota_readings', kind: 'drizzle-table', row: 'host-metrics' },
+  { store: 'concertmaster_entries', kind: 'drizzle-table', row: 'messages-substrate' },
+  {
+    store: 'member_window_presence',
+    kind: 'drizzle-table',
+    row: null,
+    notEntityState:
+      "Database-clock leases of a member's open windows on each edge (POD-7342), never synced. Operational visibility that expires on its own.",
+  },
+  {
+    store: 'jobs',
+    kind: 'drizzle-table',
+    row: null,
+    notEntityState:
+      'Background job rows (POD-7291): work a worker runs once due, with its hold and due time. Scheduling state; the data each job reads and writes belongs to its own classified tables.',
+  },
+  { store: 'memory_facts', kind: 'drizzle-table', row: 'per-user-state-family' },
+  { store: 'memory_fact_evidence', kind: 'drizzle-table', row: 'per-user-state-family' },
+  {
+    store: 'memory_facts_search',
+    creatorSites: ['apps/server/src/store/person-memory.ts'],
+    kind: 'runtime-table',
+    row: null,
+    notEntityState:
+      'A full-text index over `memory_facts`, rebuilt from that table. A derived read structure: dropping it costs a reindex and loses nothing the table does not hold.',
+    writeSites: [],
+  },
+  {
+    store: 'reading_cache',
+    creatorSites: ['packages/sync/src/adapters/mobile-sqlite/schema.ts'],
+    kind: 'runtime-table',
+    row: null,
+    notEntityState:
+      "The phone replica's cached saved readings (POD-8047), one row per record and topic, refetched from the server; a cache of server state, not an authority.",
+    writeSites: [],
+  },
+  // The daemon database (POD-7685): its tables, created by its migration ledger.
+  {
+    store: '<stateDir>/daemon.db',
+    kind: 'filesystem',
+    row: null,
+    notEntityState:
+      "The daemon database FILE, the container of the daemon tables declared here; classifying the container as well as its contents would give two answers about one row, as for the server's podium.db.",
+    writeSites: ['apps/daemon/src/db/open.ts', 'apps/daemon/src/db/snapshot.ts'],
+  },
+  {
+    store: 'daemon_meta',
+    kind: 'runtime-table',
+    row: null,
+    creatorSites: ['apps/daemon/src/db/drizzle-manifest.generated.ts'],
+    notEntityState:
+      'Facts about the daemon database itself (POD-7685): when it was created and its database id, written once, which the server uses to notice a replaced disk.',
+  },
+  {
+    store: 'settings',
+    kind: 'runtime-table',
+    row: null,
+    creatorSites: ['apps/daemon/src/db/drizzle-manifest.generated.ts'],
+    notEntityState:
+      "The daemon's copy of the settings the server sent this machine (POD-7689), each with the revision applied. The value's authority is the feature's record on the server; the copy lets the daemon act without it.",
+  },
+  {
+    store: 'machine_commands',
+    kind: 'runtime-table',
+    row: null,
+    creatorSites: ['apps/daemon/src/db/drizzle-manifest.generated.ts'],
+    notEntityState:
+      "The daemon's copy of the machine commands handed to it (POD-7688), so it runs each once across restarts. The authority is the server's machine_commands row and its effect record.",
+  },
+  {
+    store: 'machine_command_marks',
+    kind: 'runtime-table',
+    row: null,
+    creatorSites: ['apps/daemon/src/db/drizzle-manifest.generated.ts'],
+    notEntityState:
+      "The daemon's mark of the commands it has received (POD-7688): sequencing state that makes a repeat or a gap detectable, not an entity.",
+  },
+  {
+    store: 'session_agent_state',
+    kind: 'runtime-table',
+    row: 'daemon-observed-runtime',
+    creatorSites: ['apps/daemon/src/db/drizzle-manifest.generated.ts'],
+  },
+  {
+    store: 'observation_checkpoints',
+    kind: 'runtime-table',
+    row: 'session-observation-bookkeeping',
+    creatorSites: ['apps/daemon/src/db/drizzle-manifest.generated.ts'],
+  },
+  {
+    store: 'held_sessions',
+    kind: 'runtime-table',
+    row: 'session-binding',
+    creatorSites: ['apps/daemon/src/db/drizzle-manifest.generated.ts'],
+  },
+  {
+    store: 'session_records',
+    kind: 'runtime-table',
+    row: 'session-binding',
+    creatorSites: ['apps/daemon/src/db/drizzle-manifest.generated.ts'],
+  },
+  {
+    store: 'report_values',
+    kind: 'runtime-table',
+    row: 'daemon-observed-runtime',
+    creatorSites: ['apps/daemon/src/db/drizzle-manifest.generated.ts'],
+  },
+  {
+    store: '__new_reports',
+    kind: 'runtime-table',
+    row: null,
+    creatorSites: ['apps/daemon/src/db/drizzle-manifest.generated.ts'],
+    notEntityState:
+      'The name the daemon migration 20261202200600_machine-reports rebuilds `reports` under, renamed to `reports` in the same migration. It never exists after the migration commits.',
+  },
+  // Managed harness installs (POD-7268): release folders, receipts and their ledger.
+  {
+    store: '<stateDir>/harnesses',
+    kind: 'filesystem',
+    row: 'machine',
+    writeSites: [
+      'apps/daemon/src/installs/service.ts',
+      'packages/harness/src/inventory/command-install.ts',
+      'packages/harness/src/inventory/install-ledger.ts',
+      'packages/harness/src/inventory/install-receipt.ts',
+      'packages/harness/src/inventory/managed-install.ts',
+      'packages/harness/src/inventory/release-archive.ts',
+    ],
+  },
+  ...(
+    ['managed_install', 'rejected_release', 'session_install', 'home_edit', 'install_lock'] as const
+  ).map(
+    (store): DurableStore => ({
+      store,
+      kind: 'runtime-table',
+      row: 'machine',
+      creatorSites: ['packages/harness/src/inventory/install-ledger.ts'],
+    }),
+  ),
+  {
+    store: '<stateDir>/command-markers',
+    kind: 'filesystem',
+    row: null,
+    notEntityState:
+      "A machine command's restart evidence on the daemon (that a clone, a folder step or an uninstall ran), so a check after a restart reports the same result. The command's record is the server's effect record.",
+    writeSites: [
+      'apps/daemon/src/machine-commands/clone.ts',
+      'apps/daemon/src/machine-commands/folders.ts',
+      'apps/daemon/src/machine-commands/uninstall.ts',
+    ],
+  },
+  {
+    store: '<stateDir>/command-files',
+    kind: 'filesystem',
+    row: null,
+    notEntityState:
+      "A running command's upload progress on the daemon (POD-8060): the digests of the parts the server acknowledged and the done mark, so an upload resumes after a restart. The file itself is stored by the server as machine_command_files.",
+    writeSites: ['apps/daemon/src/machine-commands/command-file-writes.ts'],
   },
 ]
 
@@ -671,6 +938,166 @@ export const DURABLE_STORES: readonly DurableStore[] = [
  */
 export const NON_CLASS_WRITE_SITES: readonly { readonly file: string; readonly reason: string }[] =
   [
+    {
+      file: 'apps/web/harness/concertmaster-desktop-shots.ts',
+      reason:
+        'Writes captures, measurement reports or disposable fixtures for the concertmaster-desktop-shots proof; these are review evidence, not a live product store or an entity authority.',
+    },
+    {
+      file: 'apps/web/harness/context-usage-proof.ts',
+      reason:
+        'Writes captures, measurement reports or disposable fixtures for the context-usage-proof proof; these are review evidence, not a live product store or an entity authority.',
+    },
+    {
+      file: 'apps/web/harness/control-help-shots.ts',
+      reason:
+        'Writes captures, measurement reports or disposable fixtures for the control-help-shots proof; these are review evidence, not a live product store or an entity authority.',
+    },
+    {
+      file: 'apps/web/harness/deck-shots.ts',
+      reason:
+        'Writes captures, measurement reports or disposable fixtures for the deck-shots proof; these are review evidence, not a live product store or an entity authority.',
+    },
+    {
+      file: 'apps/web/harness/file-query-shots.ts',
+      reason:
+        'Writes captures, measurement reports or disposable fixtures for the file-query-shots proof; these are review evidence, not a live product store or an entity authority.',
+    },
+    {
+      file: 'apps/web/harness/inventory-refresh-shots.ts',
+      reason:
+        'Writes captures, measurement reports or disposable fixtures for the inventory-refresh-shots proof; these are review evidence, not a live product store or an entity authority.',
+    },
+    {
+      file: 'apps/web/harness/machine-browser-shots.ts',
+      reason:
+        'Writes captures, measurement reports or disposable fixtures for the machine-browser-shots proof; these are review evidence, not a live product store or an entity authority.',
+    },
+    {
+      file: 'apps/web/harness/machine-presence-shots.ts',
+      reason:
+        'Writes captures, measurement reports or disposable fixtures for the machine-presence-shots proof; these are review evidence, not a live product store or an entity authority.',
+    },
+    {
+      file: 'apps/web/harness/managed-installs-shots.ts',
+      reason:
+        'Writes captures, measurement reports or disposable fixtures for the managed-installs-shots proof; these are review evidence, not a live product store or an entity authority.',
+    },
+    {
+      file: 'apps/web/harness/notification-audio-proof.ts',
+      reason:
+        'Writes captures, measurement reports or disposable fixtures for the notification-audio-proof proof; these are review evidence, not a live product store or an entity authority.',
+    },
+    {
+      file: 'apps/web/harness/run-mode-shots.ts',
+      reason:
+        'Writes captures, measurement reports or disposable fixtures for the run-mode-shots proof; these are review evidence, not a live product store or an entity authority.',
+    },
+    {
+      file: 'apps/web/harness/setup-agents-shots.ts',
+      reason:
+        'Writes captures, measurement reports or disposable fixtures for the setup-agents-shots proof; these are review evidence, not a live product store or an entity authority.',
+    },
+    {
+      file: 'apps/web/harness/setup-shots.ts',
+      reason:
+        'Writes captures, measurement reports or disposable fixtures for the setup-shots proof; these are review evidence, not a live product store or an entity authority.',
+    },
+    {
+      file: 'apps/web/harness/sidebar-fold-proof.ts',
+      reason:
+        'Writes captures, measurement reports or disposable fixtures for the sidebar-fold-proof proof; these are review evidence, not a live product store or an entity authority.',
+    },
+    {
+      file: 'apps/mobile/harness/work-run-capture.ts',
+      reason:
+        'Writes layout observations and captures for the phone work-run proof; review evidence, not a live product store or an entity authority.',
+    },
+    {
+      file: 'apps/mobile/scripts/ios-release.ts',
+      reason:
+        'Release tooling: records the next iOS build number in the CI environment file and its own build metadata; build bookkeeping, not an application record.',
+    },
+    {
+      file: 'apps/mobile/scripts/startup-report.ts',
+      reason:
+        'Writes an explicitly requested phone startup measurement report to the given path; a measurement output, not a product store.',
+    },
+    {
+      file: 'apps/cli/src/activation-handoff.ts',
+      reason:
+        'Creates the log folder of a detached activation handoff so its output has somewhere to go; diagnostic logs, not an entity class.',
+    },
+    {
+      file: 'apps/daemon/src/desktop/desktop.ts',
+      reason:
+        "Creates one virtual desktop's private runtime folder and its X authority cookie for the session's display (POD-7526); process supervision, removed with the desktop.",
+    },
+    {
+      file: 'apps/daemon/src/desktop/home.ts',
+      reason:
+        "Creates a person's desktop home folders where the desktop's apps keep their files (POD-7732); the apps' own data, as a working tree is, not a Podium entity class.",
+    },
+    {
+      file: 'apps/daemon/src/desktop/manager.ts',
+      reason:
+        'Creates the private folder the per-session virtual desktops run in (POD-7526); process supervision for the displays, not a durable record.',
+    },
+    {
+      file: 'apps/daemon/src/machine-commands/branch-transfer.ts',
+      reason:
+        'Stages a git bundle in a private temporary folder and uploads it as a command file; the staging is removed after, and the bytes are stored by the server as machine_command_files.',
+    },
+    {
+      file: 'apps/daemon/src/machine-commands/peek.ts',
+      reason:
+        'Stages a peek snapshot package in a private temporary folder and uploads it as a command file; the staging is removed after, and the server stores the bytes.',
+    },
+    {
+      file: 'apps/daemon/src/machine-commands/kinds.ts',
+      reason:
+        'Declares the command-file port, whose writeFile method uploads bytes to the server; the declaration itself writes nothing to disk.',
+    },
+    {
+      file: 'apps/daemon/src/machine-commands/runner.ts',
+      reason:
+        'Hands a command with no file port a writeFile that refuses; a refusal stub, it writes nothing durable itself.',
+    },
+    {
+      file: 'apps/server/src/modules/machine-queries/pipe.ts',
+      reason:
+        'Creates the private folder of the socket that passes machine queries between server processes (POD-8030); interprocess plumbing, not a store.',
+    },
+    {
+      file: 'apps/server/src/store/workspace-wake-up-local.ts',
+      reason:
+        'Creates the private folder of the local wake-up socket between server processes; interprocess plumbing, the socket is removed when the process stops.',
+    },
+    {
+      file: 'apps/server/src/sync-child.ts',
+      reason:
+        "Creates the private folder of the Sync child's socket; interprocess plumbing, the socket is removed when the child stops.",
+    },
+    {
+      file: 'packages/blob-store/src/testing/local-race-child.ts',
+      reason:
+        'A child process of the blob-store race test: it writes rendezvous files and results into the test temporary folder; disposable test fixtures.',
+    },
+    {
+      file: 'packages/harness/src/adapters/antigravity/discovery.ts',
+      reason:
+        "Opens Antigravity's own conversation summaries database READ-ONLY to discover conversations; it writes nothing, and the harness owns that file.",
+    },
+    {
+      file: 'packages/harness/src/inventory/quota-command.ts',
+      reason:
+        'Writes a temporary probe script for reading a harness quota into a private temporary folder; removed after, it stores nothing.',
+    },
+    {
+      file: 'packages/harness/src/model-probe.ts',
+      reason:
+        "Builds a temporary working folder to probe a harness's models; disposable, removed after the probe, it stores nothing.",
+    },
     {
       file: 'apps/daemon/src/homes/codex-hook-trust.ts',
       reason:
@@ -757,11 +1184,6 @@ export const NON_CLASS_WRITE_SITES: readonly { readonly file: string; readonly r
         'Downloads the tunnel executable into its installation cache; the binary is replaceable build material and contains no independently authored product record.',
     },
     {
-      file: 'apps/daemon/src/buffered-harness.ts',
-      reason:
-        'Stages a prompt in a temporary launch file for the selected harness and deletes it after use; this is transport of the already classified session input, not a separate record.',
-    },
-    {
       file: 'apps/daemon/src/github-cli.ts',
       reason:
         'Creates a directory for the selected GitHub CLI execution environment; the caller owns the operation and this module stores no independent product entity.',
@@ -842,17 +1264,12 @@ export const NON_CLASS_WRITE_SITES: readonly { readonly file: string; readonly r
         'Opens and migrates the container of the already classified database tables; physical database lifecycle owns no second classification of their rows.',
     },
     {
-      file: 'apps/server/src/modules/files/write-effect.ts',
-      reason:
-        'Delegates a file write to the authorized machine through RPC; the bytes belong to the classified machine filesystem and the effect stores no additional copy.',
-    },
-    {
       file: 'apps/server/src/modules/server-transfer/operation.ts',
       reason:
         'Writes optional crash-boundary evidence markers for the isolated transfer probe; the underlying transfer journal and database retain their own existing classifications.',
     },
     {
-      file: 'apps/server/src/relay.ts',
+      file: 'apps/server/src/live/relay.ts',
       reason:
         'Writes optional crash-boundary evidence markers for the isolated transfer probe; the underlying transfer journal and database retain their own existing classifications.',
     },
@@ -1215,11 +1632,6 @@ export const NON_CLASS_WRITE_SITES: readonly { readonly file: string; readonly r
       file: 'apps/server/src/modules/files/registry.ts',
       reason:
         'Serves and stages files the operator explicitly points at inside their own repos. The bytes are the repo’s, not the instance’s; what Podium stores about them is the artifact row.',
-    },
-    {
-      file: 'apps/server/src/modules/machines/rpc.ts',
-      reason:
-        'Relays file operations to a daemon on behalf of a caller. A transport, not a store: every byte it moves lands in a store that is classified at its destination.',
     },
     {
       file: 'apps/desktop/scripts/stage-sidecar.ts',

@@ -23,6 +23,19 @@ import type { SessionSpec } from '../session-spec.js'
 import type { AskUserGate } from './ask-user-gate.js'
 
 /**
+ * WHAT A DRIVER LEARNS ABOUT ITS SESSION THAT THE SERVER KEEPS (POD-8002): the model producing
+ * its turns with the effort, the permission mode the harness says it is in, and the title of a
+ * thread the harness names. The daemon sets each as a machine report value (`sessionModel`,
+ * `sessionMode`, `sessionTitle`), which waits on the machine while the link is down; a driver
+ * sends no frame for them. A model without an effort keeps the effort last seen.
+ */
+export interface SessionFactsPort {
+  model(sessionId: SessionId, model: string, effort?: string): void
+  mode(sessionId: SessionId, mode: string): void
+  title(sessionId: SessionId, agentKind: HarnessAgent, title: string): void
+}
+
+/**
  * The frame-stream ports every server-family session adapter needs from
  * whoever supervises it. The supervisor owns the wire (send sink, the one
  * bind builder, timing stages, the mail continuation); the families own the
@@ -31,6 +44,9 @@ import type { AskUserGate } from './ask-user-gate.js'
  */
 export interface ServerSessionFramePorts {
   send(msg: DaemonMessage): void
+  /** The session's model, mode and thread title, kept by the daemon as reports (POD-8002).
+   *  Absent (tests): they are dropped. */
+  sessionFacts?: SessionFactsPort
   /**
    * Emit the session-live bind. A server-family session has no terminal at
    * launch, so the bind is bare.

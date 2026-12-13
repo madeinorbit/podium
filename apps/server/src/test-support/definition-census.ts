@@ -28,7 +28,8 @@ import type { SessionStore } from '../store'
 import { auditedCollectionShapes } from '../store/collections'
 import { shapeOf } from '../store/executor/sync-drizzle'
 import { type IssueListingShape, listingKey } from '../store/issue-listings'
-import { LEGACY_WORKTREE_MIGRATION } from '../store/issues'
+import { LEGACY_WORKTREE_MIGRATION, WORKTREE_END_COLUMNS } from '../store/issues'
+import { purgeList, SELF_REFERENCE_COLUMNS } from '../store/workspace-purge'
 import { issueRowFixture } from './issue-row'
 import {
   censusScope,
@@ -109,6 +110,8 @@ export const FAMILY_SHAPES: ReadonlyMap<string, readonly (string | number)[]> = 
   string,
   readonly (string | number)[]
 >([
+  ['apps/server/src/store/blob-deletions.ts:remove', [...SIZES, 256]],
+  ['apps/server/src/store/blob-deletions.ts:pending', [...SIZES, 512]],
   [
     'apps/server/src/store/file-audit.ts:referencesAmong',
     ['artifacts', 'pending-uploads', 'transcripts'].flatMap((root) =>
@@ -116,6 +119,12 @@ export const FAMILY_SHAPES: ReadonlyMap<string, readonly (string | number)[]> = 
     ),
   ],
   ['apps/server/src/store/pending-uploads.ts:deleteUploadBatch', SIZES],
+  // The workspace purge (POD-8495): one delete a table it batches through, one clear a table
+  // that references itself.
+  ['apps/server/src/store/workspace-purge.ts:purgeBatch', purgeList()],
+  ['apps/server/src/store/workspace-purge.ts:clearSelfReferences', SELF_REFERENCE_COLUMNS],
+  ['apps/server/src/store/settings.ts:modelCatalogValues', SIZES],
+  ['apps/server/src/store/quota-history.ts:readings', SIZES],
   // The collection fetch (POD-7085): every shape the record declarations can ask.
   ['apps/server/src/store/collections.ts:collectionRows', auditedCollectionShapes()],
   [
@@ -129,7 +138,7 @@ export const FAMILY_SHAPES: ReadonlyMap<string, readonly (string | number)[]> = 
   ['apps/server/src/store/automations.ts:liveRunsOfIds', SIZES],
   // The windowed kinds' reads (POD-6766).
   ['apps/server/src/store/messages.ts:confirmedChatTail', ['live|1', 'live|4', 'any|1', 'any|4']],
-  ['apps/server/src/store/interactions.ts:openInteractionsOfIds', SIZES],
+  ['apps/server/src/store/interactions.ts:onFeedInteractionsOfIds', SIZES],
 
   ['apps/server/src/store/sessions.ts:pinsOfUsers', SIZES],
   // The change capture's mappings (POD-6920): a captured row to its records.
@@ -146,24 +155,11 @@ export const FAMILY_SHAPES: ReadonlyMap<string, readonly (string | number)[]> = 
   ['apps/server/src/store/checkouts.ts:checkoutsOfMachines', SIZES],
   // The counters of this process's connected machines (POD-7688).
   ['apps/server/src/store/machine-nudges.ts:ofMachines', SIZES],
-  ['apps/server/src/store/telegram-poll.ts:insertInbound', SIZES],
-  ['apps/server/src/store/telegram-poll.ts:insertReplies', SIZES],
-  ['apps/server/src/store/telegram-poll.ts:deleteReplies', [1, 2, 4, 8, 16, 32, 64, 128]],
-  ['apps/server/src/store/telegram-poll.ts:deleteInbox', [1, 2, 4, 8, 16, 32, 64, 128]],
-  ['apps/server/src/store/telegram-poll.ts:deleteSetups', [1, 2, 4, 8, 16, 32, 64, 128]],
+  ['apps/server/src/store/machine-pairing-codes.ts:deleteKeys', [1, 2, 4, 8, 16, 32, 64, 128]],
+  ['apps/server/src/store/chatgpt-sign-in-attempts.ts:deleteKeys', [1, 2, 4, 8, 16, 32, 64, 128]],
 
   ['apps/server/src/store/effects.ts:effectsByIds', [...SIZES, 1024]],
   ['apps/server/src/store/effects.ts:liveEffectsOfIds', SIZES],
-  ['apps/server/src/store/shipping.ts:queuedOrdersOfLane', SIZES],
-  ['apps/server/src/store/shipping.ts:ordersOfIds', SIZES],
-  ['apps/server/src/store/shipping.ts:shippedPredecessorsPage', [0, 1, 4]],
-  ['apps/server/src/store/shipping.ts:queuedDependentsOfIds', SIZES],
-  ['apps/server/src/store/shipping.ts:stackEdgesFromUppers', SIZES],
-  ['apps/server/src/store/shipping.ts:openHoldsOfOrders', SIZES],
-  ['apps/server/src/store/shipping.ts:receiptsOfOrders', SIZES],
-  ['apps/server/src/store/shipping.ts:issueIdsOfOrders', SIZES],
-  ['apps/server/src/store/shipping.ts:orderIdsOfIssues', SIZES],
-  ['apps/server/src/store/shipping.ts:queuedOrdersOfLanes', ['1x1', '1x4', '4x4']],
   ['apps/server/src/store/automations.ts:automationOwnersOfIds', SIZES],
   ['apps/server/src/store/automations.ts:runOwnersOfIds', SIZES],
   ['apps/server/src/store/effects.ts:audiencesOfIds', SIZES],
@@ -187,6 +183,8 @@ export const FAMILY_SHAPES: ReadonlyMap<string, readonly (string | number)[]> = 
   ['apps/server/src/store/conversations/mirror.ts:lakeConversionArchived', ['start', 'after']],
   ['apps/server/src/store/transcript-costs.ts:costsOfIssues', SIZES],
   ['apps/server/src/store/grants.ts:grantsOfResources', SIZES],
+  // The live drive check's read (POD-8449): the same list, less disabled members' edges.
+  ['apps/server/src/store/grants.ts:actingGrantsOfResources', SIZES],
   // Credential management Task 4: the credentials a person was given, their
   // allowed machines, and the grants to a person or to all members.
   ['apps/server/src/store/credentials.ts:credentialsByIds', SIZES],
@@ -213,9 +211,10 @@ export const FAMILY_SHAPES: ReadonlyMap<string, readonly (string | number)[]> = 
     ['fts|current', 'fts|all', 'substring|current', 'substring|all'],
   ],
   ['apps/server/src/store/grants.ts:grantsOfResourceKeys', ['1x1', '2x4', '4x512']],
-  ['apps/server/src/store/shipping.ts:activeOrdersOfLane', SIZES],
   ['apps/server/src/store/grants.ts:audiencesOf', SIZES],
   ['apps/server/src/store/machines.ts:machinesByIds', SIZES],
+  ['apps/server/src/store/machines.ts:logLevelTargetsOf', ['all', 'one']],
+  ['apps/server/src/store/machines.ts:setLogLevelsOf', SIZES],
   // A machine's checkouts, its roots, and each member's reach and lost
   // checkouts on it, for a batch of machines (POD-6644).
   ['apps/server/src/store/checkouts.ts:pathsOfMachines', SIZES],
@@ -248,7 +247,17 @@ export const FAMILY_SHAPES: ReadonlyMap<string, readonly (string | number)[]> = 
   ['apps/server/src/store/issues.ts:liveIssuesStartedBy', SIZES],
   ['apps/server/src/store/issues.ts:liveUnarchivedChildRows', SIZES],
   ['apps/server/src/store/interactions.ts:openCountsOfSessions', SIZES],
-  ['apps/server/src/store/sessions.ts:upsertSessionOfShape', ['0|id', '31|id']],
+  ['apps/server/src/store/sessions.ts:insertSessionOfShape', ['id']],
+  [
+    'apps/server/src/store/sessions.ts:updateSessionColumns',
+    [
+      'title|',
+      'name,nameSource|nameSource:!',
+      'cwd,machineId|machineId:=',
+      'refIssueId,refLetter|refDraft:null,refIssueId:null',
+      'conversationBinding|',
+    ],
+  ],
   ['apps/server/src/store/sessions.ts:offersOfIds', SIZES],
   ['apps/server/src/store/sessions.ts:draftTimesOfIds', SIZES],
   ['apps/server/src/store/observation-checkpoints.ts:boundLeasesOfIds', SIZES],
@@ -261,7 +270,11 @@ export const FAMILY_SHAPES: ReadonlyMap<string, readonly (string | number)[]> = 
   ['apps/server/src/store/conversations/index.ts:curatedConversationsOf', SIZES],
   ['apps/server/src/store/conversations/index.ts:recordRows', SIZES],
   ['apps/server/src/store/conversations/index.ts:recordPage', ['start', 'after']],
+  ['apps/server/src/store/machines.ts:scanDiagnostics', ['all', 'machine']],
   ['apps/server/src/store/issue-git-states.ts:byIds', SIZES],
+  ['apps/server/src/store/saved-readings.ts:byIds', SIZES],
+  ['apps/server/src/store/saved-readings.ts:contextByIds', SIZES],
+  ['apps/server/src/store/saved-readings.ts:runningByIds', SIZES],
   ['apps/server/src/store/issue-git-states.ts:pageOf', ['start', 'after']],
   ['apps/server/src/store/issue-panel.ts:todoPage', ['start', 'after']],
   ['apps/server/src/store/issue-panel.ts:todoByIds', SIZES],
@@ -284,7 +297,6 @@ export const FAMILY_SHAPES: ReadonlyMap<string, readonly (string | number)[]> = 
   ['apps/server/src/store/sessions.ts:snoozesOfUserSessions', SIZES],
   ['apps/server/src/store/events.ts:relationshipSubscriptionFor', SIZES],
   ['apps/server/src/store/events.ts:matchingSubscriptions', ['r|1', 'a|1', 'ra|4']],
-  ['apps/server/src/store/sessions.ts:upsertSessionsOfShape', ['2|0|id', '4|1|id', '4|31|id']],
 
   ['apps/server/src/store/machines.ts:rotateCredentialOf', ['null', 'key']],
   ['apps/server/src/store/issues.ts:issuesByIds', SIZES],
@@ -306,6 +318,14 @@ export const FAMILY_SHAPES: ReadonlyMap<string, readonly (string | number)[]> = 
   ['apps/server/src/store/issues.ts:commentSearch', ['all', 'limited']],
   ['apps/server/src/store/issues.ts:issueRowsPage', ['start', 'after']],
   ['apps/server/src/store/issues.ts:IssuesRepository.upsert', [shapeOf(issueRowFixture())]],
+  [
+    'apps/server/src/store/issues.ts:IssuesRepository.worktreeEnd',
+    // Every nonempty subset, in the same column order as applyWorktreeEnd.
+    WORKTREE_END_COLUMNS.reduce<string[]>((shapes, column) => {
+      shapes.push(column, ...shapes.map((shape) => `${shape},${column}`))
+      return shapes
+    }, []),
+  ],
   [
     'apps/server/src/store/events.ts:eventsSince',
     [
@@ -458,7 +478,7 @@ export const RAW_SQL_EXEMPT: ReadonlyMap<string, string> = new Map([
     "Boot-only, once per open of a SQLite file: whether the conversations' search table and its triggers exist, by name in the schema catalogue (POD-7704). The catalogue is not a server table.",
   ],
   [
-    'apps/server/src/relay.ts:input',
+    'apps/server/src/live/relay.ts:input',
     "Not SQL: the session instruction registry's `prepare(input)`, which builds a session's start instructions.",
   ],
   [
@@ -566,11 +586,10 @@ export async function reachMethodDefinitions(
   })
   await attempt(() => target.issues.upsertIssue(fixtureWriteScope(), issue))
   await attempt(() =>
-    target.issues.transitionShippingStage(
-      asIssueId('iss_audit'),
-      'review',
-      'shipping',
-      issue.createdAt,
+    target.issues.applyWorktreeEnd(
+      asIssueId(issue.id),
+      { stage: { wrote: issue.stage, to: 'in_progress' } },
+      now,
     ),
   )
   // Two rows with no repo id and one seq: the legacy collision `renumberCollidingIssueSeqs`

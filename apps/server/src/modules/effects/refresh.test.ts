@@ -1,6 +1,7 @@
 /** Effect refresh reads are batched, and waits re-read only their own record. */
 import { fixtureCommitWriter, fixtureWriteScope } from '@podium/sync/testing'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { EffectsRunner } from '../../live/effects-runner'
 import type { EffectRow } from '../../store/effects'
 import { openTestStore } from '../../test-support/open-test-store'
 import {
@@ -11,7 +12,6 @@ import {
 import type { LocalRefreshChange, LocalRefreshListener } from '../local-refresh'
 import { awaitEffectSettled } from './await'
 import { EffectExecutorRegistry } from './registry'
-import { EffectsRunner } from './runner'
 
 const cleanups: Array<() => Promise<void>> = []
 afterEach(async () => {

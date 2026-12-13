@@ -1,12 +1,6 @@
 import type { MessageRecordWire, SessionOffer } from '@podium/model'
 import { formatAgentError } from '@podium/model'
 import {
-  type ConversationBubble,
-  type ConversationPendingTurn,
-  projectConversation,
-} from './projection'
-
-import {
   action,
   actionBound,
   computed,
@@ -18,16 +12,21 @@ import {
   runInAction,
 } from 'mobx'
 import type {
-  ConversationSendOptions,
-  ConversationMessage,
-  ConversationContext,
   ConversationClock,
+  ConversationContext,
+  ConversationMessage,
   ConversationSendInput,
+  ConversationSendOptions,
 } from './contracts'
 import { CATCH_UP_BATCH, NOT_STORED } from './contracts'
 import type { DraftStore } from './draft-store'
-import type { TranscriptChange, TranscriptLog } from './transcript-log'
 import { freezePlain } from './frozen'
+import {
+  type ConversationBubble,
+  type ConversationPendingTurn,
+  projectConversation,
+} from './projection'
+import type { TranscriptChange, TranscriptLog } from './transcript-log'
 
 export interface SendsOptions extends ConversationSendOptions {
   transcript: TranscriptLog
@@ -153,7 +152,6 @@ export class Sends {
       dismissOffer: action,
       interrupt: action,
       markInterrupted: action,
-      finishTurn: action,
       clear: action,
       patch: action,
       observeRecords: actionBound,
@@ -269,17 +267,6 @@ export class Sends {
   clear(): void {
     this.endOpenSend()
     this.pending.clear()
-  }
-
-  /** An accepted headless turn can fail after the send request has resolved. */
-  finishTurn(error: string | null): void {
-    this.endOpenSend()
-    if (!error) return
-    this.pending.replace(
-      this.pending.map((turn) =>
-        turn.state === 'failed' ? turn : freezePlain({ ...turn, state: 'failed' as const, error }),
-      ),
-    )
   }
 
   async submit(input: ConversationSendInput): Promise<ConversationPendingTurn | null> {

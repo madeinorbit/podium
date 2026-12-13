@@ -159,3 +159,82 @@ export class NoPostCommitScopeError extends StoreExecutorError {}
 export function sanitizeDatabaseError(error: unknown, message: string): unknown {
   return error instanceof DrizzleQueryError ? new Error(message, { cause: error.cause }) : error
 }
+
+/** `client-refusal.ts`'s `CLIENT_REFUSAL`: the same registered symbol. */
+const CLIENT_REFUSAL_BRAND: unique symbol = Symbol.for('podium.client-refusal')
+
+/** The suspension levels that refuse a workspace's writes (`sync_feed.suspended_level`). */
+export type WriteRefusingLevel = 'suspended' | 'deleting'
+
+/**
+ * A WRITE TO A SUSPENDED WORKSPACE (POD-8490): the workspace's `sync_feed` row carries a
+ * suspension level that refuses writes, so its write lock refused the transaction before any
+ * statement of it ran. Nothing was written. Its data is kept; a system write
+ * (`transaction-context.ts`, `SystemWrite`) still passes.
+ *
+ * A refusal written for the caller: it carries the client-refusal brand (`client-refusal.ts`,
+ * `Symbol.for('podium.client-refusal')`, spelled here so the executor imports nothing of the
+ * transports) with `FORBIDDEN`, and the tRPC and HTTP layers answer it as `workspace_suspended`
+ * (403).
+ */
+export class WorkspaceSuspendedError extends Error {
+  /** The refusal code every transport answers with. */
+  readonly code = 'workspace_suspended'
+  constructor(
+    readonly workspaceId: string,
+    readonly level: WriteRefusingLevel,
+  ) {
+    super(
+      level === 'deleting'
+        ? `This workspace is being deleted; nothing in it can be changed.`
+        : `This workspace is suspended; its data is kept, but nothing in it can be changed.`,
+    )
+    this.name = 'WorkspaceSuspendedError'
+  }
+  get [CLIENT_REFUSAL_BRAND](): 'FORBIDDEN' {
+    return 'FORBIDDEN'
+  }
+}
+
+/** The {@link WorkspaceSuspendedError} `error` is or wraps (through `cause`), if any. */
+export function workspaceSuspendedIn(error: unknown): WorkspaceSuspendedError | undefined {
+  for (let at: unknown = error, depth = 0; at instanceof Error && depth < 8; depth++) {
+    if (at instanceof WorkspaceSuspendedError) return at
+    at = at.cause
+  }
+  return undefined
+}
+
+/**
+ * A WRITE OF A WORKSPACE THIS PROCESS NO LONGER HOLDS LIVE (POD-8469): the transaction was
+ * fenced with the owner number (`live_epoch`) this process took the workspace at, and the
+ * workspace's `sync_feed` row carries another one. Another process took it over; the lock
+ * refused the transaction before any statement of it ran, so nothing was written. The live host
+ * drains the workspace here and closes its sockets with `4503 workspace_moved`; the client apps
+ * and daemons redial and reach the new holder.
+ *
+ * Also raised without a round trip for every later write of the workspace in this process, once
+ * the first refusal marked it lost, until the drain's close releases it.
+ */
+export class WorkspaceOwnershipLost extends Error {
+  constructor(
+    readonly workspaceId: string,
+    /** The epoch this process held the workspace at. */
+    readonly epoch: number,
+  ) {
+    super(
+      `workspace ${workspaceId} is held live by another process now: this process held it at ` +
+        `owner number ${epoch}, so its write was refused and nothing of it was written`,
+    )
+    this.name = 'WorkspaceOwnershipLost'
+  }
+}
+
+/** The {@link WorkspaceOwnershipLost} `error` is or wraps (through `cause`), if any. */
+export function workspaceOwnershipLostIn(error: unknown): WorkspaceOwnershipLost | undefined {
+  for (let at: unknown = error, depth = 0; at instanceof Error && depth < 8; depth++) {
+    if (at instanceof WorkspaceOwnershipLost) return at
+    at = at.cause
+  }
+  return undefined
+}

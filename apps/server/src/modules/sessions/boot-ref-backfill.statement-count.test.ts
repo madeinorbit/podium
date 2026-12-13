@@ -19,12 +19,13 @@ import {
 } from '@podium/model'
 import { fixtureWriteScope } from '@podium/sync/testing'
 import { describe, expect, it, vi } from 'vitest'
-import { SessionRegistry } from '../../relay'
+import { SessionRegistry } from '../../live/relay'
 import type { SessionStore } from '../../store'
 import { probeStatements } from '../../store/executor/statement-probe'
 import type { SessionRow } from '../../store/types'
 import { issueRowFixture } from '../../test-support/issue-row'
 import { openTestStore } from '../../test-support/open-test-store'
+import { seedSessionRow } from '../../test-support/session-row-seed'
 import {
   expectConstantStatements,
   measureAtSizes,
@@ -121,7 +122,7 @@ async function world(
       const id = asSessionId(`s-${String(i).padStart(4, '0')}`)
       ids.push(id)
       const kind = sessionAt(i, host)
-      await store.sessions.upsertSession(fixtureWriteScope(), {
+      await seedSessionRow(store, fixtureWriteScope(), {
         id,
         ownerUserId: owner,
         agentKind: 'claude-code',
@@ -138,13 +139,10 @@ async function world(
         // Later ids are older, and every third pair shares a timestamp.
         createdAt: `2026-09-01T00:${String(Math.floor((size - i) / 3) % 60).padStart(2, '0')}:00.000Z`,
         lastActiveAt: '2026-09-02T00:00:00.000Z',
-        lastOutputAt: null,
-        lastInputAt: null,
         lastResumedAt: null,
         archived: false,
         workState: null,
         machineId: kind.machineId,
-        headless: false,
         issueId: kind.issueId,
         stoppedAt: null,
         spawnedBy: null,
@@ -183,7 +181,7 @@ async function backfillTheOldWay(w: World) {
   vi.spyOn(sessions, 'sessionsWithoutRef').mockImplementation(async () =>
     [...(await everyRow())].sort(oldOrder),
   )
-  await w.reg.modules.sessions.repository.backfillBirthRefs()
+  await w.reg.live.sessions.repository.backfillBirthRefs()
   vi.restoreAllMocks()
 }
 
@@ -191,7 +189,7 @@ async function backfillTheOldWay(w: World) {
  *  (the same settle as `parked-write.statement-count.test.ts`). */
 async function settle(reg: SessionRegistry): Promise<void> {
   for (let i = 0; i < 20; i++) await new Promise((resolve) => setImmediate(resolve))
-  await reg.modules.sessions.flushBroadcasts()
+  await reg.live.sessions.flushBroadcasts()
   await new Promise((resolve) => setTimeout(resolve, 20))
   for (let i = 0; i < 20; i++) await new Promise((resolve) => setImmediate(resolve))
 }
@@ -216,7 +214,7 @@ describe('boot ref backfill (POD-6222)', () => {
     const after = await world(60)
     await backfillTheOldWay(before)
     expect(await after.store.repos.prefixedPlaces()).not.toBe('everywhere')
-    await after.reg.modules.sessions.repository.backfillBirthRefs()
+    await after.reg.live.sessions.repository.backfillBirthRefs()
     const expected = await refs(before.store, before.ids)
     expect(await refs(after.store, after.ids)).toEqual(expected)
     // Not vacuous: every kind got what it should, drafts in created_at order.
@@ -244,7 +242,7 @@ describe('boot ref backfill (POD-6222)', () => {
     const after = await world(30, orphans)
     await backfillTheOldWay(before)
     expect(await after.store.repos.prefixedPlaces()).toBe('everywhere')
-    await after.reg.modules.sessions.repository.backfillBirthRefs()
+    await after.reg.live.sessions.repository.backfillBirthRefs()
     const expected = await refs(before.store, before.ids)
     expect(await refs(after.store, after.ids)).toEqual(expected)
     expect(expected['s-0004']).toMatch(/^-:-:\d+$/)
@@ -259,7 +257,7 @@ describe('boot ref backfill (POD-6222)', () => {
     name,
     setup: async (size) => {
       const w = await world(size)
-      await w.reg.modules.sessions.repository.backfillBirthRefs()
+      await w.reg.live.sessions.repository.backfillBirthRefs()
       await settle(w.reg)
       return w
     },
@@ -272,13 +270,15 @@ describe('boot ref backfill (POD-6222)', () => {
     const counts = await expectConstantStatements(
       {
         ...secondBoot('backfillBirthRefs (second boot)', (w) =>
-          w.reg.modules.sessions.repository.backfillBirthRefs(),
+          w.reg.live.sessions.repository.backfillBirthRefs(),
         ),
         check: (rows) => expect(rows, 'rows the second boot read').toBe(0),
       },
-      1,
+      // POD-8378: `prefixedPlaces` reads the repo registry (repos, repo_prefixes) instead of a
+      // read held since boot: 1 -> 3.
+      3,
     )
-    expect(counts.large.statements).toBe(1)
+    expect(counts.large.statements).toBe(3)
   })
 
   it('CONTROL: the read-everything backfill reads every never-named row on every boot', async () => {

@@ -20,7 +20,7 @@ import { openTestStore } from '../test-support/open-test-store'
 import { testStoreEngine } from '../test-support/pg-test-database'
 import { type StoreSql, storeSql } from '../test-support/store-sql'
 import { LEGACY_WORKTREE_MIGRATION } from './issues'
-import { IDENTITY_SIGNING_SECRET_KEY, LIVE_GRANT_KEYS_SECRET_KEY } from './server-secrets'
+import { IDENTITY_SIGNING_SECRET_KEY } from './server-secrets'
 import { CARRY_OVER_ENDS_AT_KEY } from './sign-in-carry-over'
 import {
   classifyTable,
@@ -267,13 +267,24 @@ describe('workspace table manifest', () => {
     expect(WORKSPACE_TABLES.has('workspace_meta')).toBe(true)
     expect([...INSTALL_TABLES].sort()).toEqual([
       '__drizzle_migrations',
+      'counted_limits',
+      // The install vault's wrapped data key (POD-8454): the install secrets are sealed under it.
+      'install_vault_key',
       'jobs',
       'member_invites',
       'member_window_presence',
       'meta',
+      // The schema window (POD-8484): the database's schema floor.
+      'schema_floor',
       'schema_version',
       'server_secrets',
       'user_credentials',
+      // The workspace lifecycle (POD-8490): the service's record of each workspace, kept by the
+      // install, so a suspended or deleted workspace's state outlives its data.
+      'workspace_lifecycle_events',
+      'workspace_state',
+      'workspace_suspensions',
+      'workspace_usage',
     ])
   })
 
@@ -362,16 +373,16 @@ describe('workspace table manifest', () => {
     await raw.run(sql`INSERT INTO meta (key, value) VALUES ('model_catalog:planted', '{}')`)
     await raw.run(
       sql`INSERT INTO server_secrets (key, value, updated_at)
-          VALUES ('notifications.telegramBotToken', 'planted', ${'2026-07-01T00:00:00.000Z'})`,
+          VALUES ('integrations.linearApiKey', 'planted', ${'2026-07-01T00:00:00.000Z'})`,
     )
     try {
       expect(await strayKeys('meta', INSTALL_META_KEYS)).toEqual(['model_catalog:planted'])
       expect(await strayKeys('server_secrets', INSTALL_SECRET_KEYS)).toEqual([
-        'notifications.telegramBotToken',
+        'integrations.linearApiKey',
       ])
     } finally {
       await raw.run(sql`DELETE FROM meta WHERE key = 'model_catalog:planted'`)
-      await raw.run(sql`DELETE FROM server_secrets WHERE key = 'notifications.telegramBotToken'`)
+      await raw.run(sql`DELETE FROM server_secrets WHERE key = 'integrations.linearApiKey'`)
     }
   })
 
@@ -387,11 +398,7 @@ describe('workspace table manifest', () => {
     for (const key of installMeta) expect(keyIn(INSTALL_META_KEYS, key), key).toBe(true)
     for (const key of [RETIRED_MEMBER_MAPPING, CARRY_OVER_ENDS_AT_KEY, 'settings'])
       expect(keyIn(WORKSPACE_META_KEYS, key), key).toBe(true)
-    for (const key of [
-      INSTALLATION_PRIVATE_KEY,
-      IDENTITY_SIGNING_SECRET_KEY,
-      LIVE_GRANT_KEYS_SECRET_KEY,
-    ])
+    for (const key of [INSTALLATION_PRIVATE_KEY, IDENTITY_SIGNING_SECRET_KEY])
       expect(keyIn(INSTALL_SECRET_KEYS, key), key).toBe(true)
     for (const key of [...SERVER_SECRET_KEYS, FINGERPRINT_SECRET_KEY])
       expect(keyIn(WORKSPACE_SECRET_KEYS, key), key).toBe(true)

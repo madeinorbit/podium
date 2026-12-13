@@ -48,12 +48,13 @@
         "status": "applied",
         "jobKind": "jobKind",
         "runKey": "runKey",
-        "deleted": 1
+        "deleted": 1,
+        "asked": 1
       },
       "parseAdded": {},
       "parseChanged": {},
       "parseDropped": {},
-      "encoded": "{\"status\":\"applied\",\"jobKind\":\"jobKind\",\"runKey\":\"runKey\",\"deleted\":1}"
+      "encoded": "{\"status\":\"applied\",\"jobKind\":\"jobKind\",\"runKey\":\"runKey\",\"deleted\":1,\"asked\":1}"
     },
     {
       "schema": "ProjectorLagObservation",

@@ -30,6 +30,7 @@ import { bindSwitchTraceUi } from '../perf/switch-trace'
 import { type ClientPrincipal, memberFencedSocketUrl } from '../principal'
 
 import { createRecordsApi } from '../records'
+import { CheckoutMachines } from '../replica/checkout-machines'
 import type { Replica } from '../replica/kernel/facade'
 import type { VisibilitySource } from '../runtime-root/connection/visibility'
 import type { OutboxOutcome } from '../runtime-root/outbox/outbox-service'
@@ -39,6 +40,7 @@ import { FollowService } from '../runtime-root/services/follow-service'
 import { MarkReadService } from '../runtime-root/services/mark-read-service'
 import { NotificationService } from '../runtime-root/services/notification-service'
 import { PaneLinkService } from '../runtime-root/services/pane-link-service'
+import { ReadingCacheService } from '../runtime-root/services/reading-cache-service'
 import { TabPruningService } from '../runtime-root/services/tab-pruning-service'
 import { ViewStateService } from '../runtime-root/services/view-state-service'
 import type { FeedSinkPort, SocketHubOptions } from '../socket-transport'
@@ -171,6 +173,8 @@ export interface ClientServices {
   readonly viewState: import('./services/view-state-service').ViewStateService
   readonly notifications: import('./services/notification-service').NotificationService
   readonly draftResend: import('./services/draft-resend-service').DraftResendService
+  /** The disk cache of saved readings (POD-8047): fills the LiveStore at start, writes behind. */
+  readonly readingCache: import('./services/reading-cache-service').ReadingCacheService
 }
 
 /** The root's services. None of them is visible to components. */
@@ -334,6 +338,7 @@ export class ClientRuntime<TApi extends PodiumClientApi = PodiumClientApi> {
     this.live = new LiveStore({
       onRecordDemand: (kind, id, watched) => topics?.watchRecord(kind, id, watched),
       onUsageDemand: (watched) => topics?.watchUsage(watched),
+      onActivityFeedDemand: (watched) => topics?.watchActivityFeed(watched),
     })
     const connection = new ConnectionService({
       // The member fence (POD-6292): this socket is this principal's, and the
@@ -465,13 +470,16 @@ export class ClientRuntime<TApi extends PodiumClientApi = PodiumClientApi> {
         const off = this.replica.subscribeAddressedBatch?.((batch) => {
           if (batch.type === 'replace' || batch.rows.some((row) => row.kind === 'checkouts')) {
             this.heldRepositories = repositoriesFromCheckouts(this.replica.rows('checkouts'))
+            this.fileMachines.replace(this.heldRepositories)
             changed()
           }
         })
         this.heldRepositories = repositoriesFromCheckouts(this.replica.rows('checkouts'))
+        this.fileMachines.replace(this.heldRepositories)
         return () => {
           off?.()
           this.heldRepositories = undefined
+          this.fileMachines.clear()
         }
       },
       readPending: () => {
@@ -559,8 +567,23 @@ export class ClientRuntime<TApi extends PodiumClientApi = PodiumClientApi> {
         screenFocus: () => this.screenFocus(),
         screenMode: () => this.screenModeBox.get(),
       }),
-      notifications: new NotificationService(this.services.connection.hub, this.visibility),
+      // A new Concertmaster ask raises a system notification from its notice row (POD-8422).
+      notifications: new NotificationService(this.services.connection.hub, this.visibility, {
+        replica: this.replica,
+        webNotifications: () =>
+          resolveUserPreferences(
+            this.replica.row?.('userPreferences', userPreferencesRowId(this.principal.userId)),
+            this.principal.userId,
+          ).notifications.web,
+      }),
       draftResend: new DraftResendService(this.drafts, this.services.connection),
+      // Built here, in the constructor: it fills the LiveStore from the disk cache
+      // before any screen reads it (POD-8047).
+      readingCache: new ReadingCacheService({
+        live: this.live,
+        cache: this.replica.readingCache,
+        visibility: this.visibility,
+      }),
     }
     Object.assign(this.services, this.clientServices)
     this.urlMirror.adoptCurrent()
@@ -912,11 +935,19 @@ export class ClientRuntime<TApi extends PodiumClientApi = PodiumClientApi> {
     return this.heldRepositories
   }
   private heldRepositories: readonly CheckoutRepository[] | undefined
+  private readonly fileMachines = new CheckoutMachines()
 
   private createCommands(): Commands<TApi> {
     return createCommands({
       autoContinueDialog: this.autoContinueDialog,
       api: this.api,
+      fileMachine: (scope) => {
+        if (scope.kind === 'session')
+          return this.replica.row?.('sessions', scope.sessionId)?.machineId
+        if (scope.kind !== 'worktree') return undefined
+        return this.fileMachines.get(scope.root)
+      },
+      machineName: (machineId) => this.replica.row?.('machines', machineId)?.name,
       outbox: this.services.outbox.queue,
       userId: this.principal.userId,
       router: this.router,

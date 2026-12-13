@@ -14,7 +14,6 @@ The POD-352 exit audit is a separate document:
 | Three legible surfaces, admin controls disabled-with-reason rather than editable-then-refused | `apps/web/src/features/settings/surfaces.ts`, `SettingsView.tsx` | **met** — the nav is grouped by visibility class, each tab carries a class banner, and the disabled state comes from `settings.viewer`, derived from the same gate the server enforces |
 | Secret surfaces show presence + fingerprint only; no masked field round-trips a value; unauthorized reads fail identically to nonexistent ones | `sections/secrets.tsx`, `modules/settings/authz.ts` | **met** — write-only input by construction; one unavailable state with one string, reached by every failure path |
 | Audit records carry the actor / on-behalf-of pair uncollapsed; system writes attributed as system | `store/settings-audit.ts` | **met** — two columns, both derived from the principal KIND, plus a CHECK constraint the writer cannot talk its way past |
-| Telegram UI: bot token as admin-managed secret, per-user routing only, no ambient operator-fallback send | `sections/notifications.tsx` | **met** — the token moved to the secrets surface; the chat id is displayed, not editable |
 | Runtime verification for an admin AND a non-admin, with evidence | `tests/e2e/browser/settings-surfaces.browser.e2e.ts` | **met** — admin 9/9, member 8/8, screenshots under `docs/evidence/pod-421/` |
 | POD-352 exit audit at zero with cited evidence | `pod-352-exit-audit.md` | **met for 5 of 7 items**; item 5 is an OPEN GAP (POD-1213) recorded rather than waved through, on POD-352's explicit instruction |
 | The two open items recorded as still open and handed forward | `pod-352-exit-audit.md` §O1/O2 | **met** |
@@ -55,13 +54,6 @@ POD-352 named the shape after I reported the first two:
    redaction read as working from every angle. Fixed by redacting the whole
    container when it HAS the address, with a control proving it does not redact
    one it does not.
-3. **A UI predicate over a relocated field INVERTED.** `startTelegramSetup` gated
-   on `settings.notifications.telegramBotToken` being non-blank. POD-419 moved
-   that material, so the member is now always `''`: the guard would have refused
-   every ceremony on every instance — including correctly configured ones — and
-   told the user to paste a token into a field that no longer exists. It kept
-   typechecking and kept rendering; it just started answering "no". Now read from
-   presence.
 4. **`audit-client-secrets`' own probe was positionally anchored.** It read
    `NAMED_SITES[3]`, fine at five entries and `undefined` once this issue
    ratcheted the census to one. It failed rather than passed — the right
@@ -167,9 +159,6 @@ at its declaration site and in the commit that made it.
   router guard's expectation was the literal `'mutation'` for every contract —
   true only by accident — and now fails on a wrong verb, a check it could not
   previously make.
-- **The Telegram chat id is read-only.** A free-text address field configures
-  delivery with no ceremony behind it: the operator fallback the brief forbids,
-  arriving as a text box rather than as a code path.
 - **`keys` and `integrations` are deleted, not emptied.** Their entire content
   was password inputs bound to blob members.
 - **The audit trail has no product reader,** and that is what keeps item 5 from

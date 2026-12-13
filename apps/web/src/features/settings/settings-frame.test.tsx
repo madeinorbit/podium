@@ -1,7 +1,9 @@
+import { ServerCapabilitiesContext } from '@podium/client-core/react/server-capabilities'
 import type { SettingsPage } from '@podium/client-core/ui-state'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { lazy, Suspense, useState } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { cloudServer } from '@/test-support/auth-capabilities'
 import { SETTINGS_PAGES, searchSettings } from './page-definitions'
 import { Row, useSettingsPermitted } from './sections/shared'
 import { SettingsPageSection } from './settings-anchors'
@@ -83,6 +85,32 @@ function OpensDetail() {
 }
 
 describe('settings frame', () => {
+  it.each([true, false])('matches search to the visible server controls (hosted %s)', (hosted) => {
+    render(
+      hosted ? (
+        <ServerCapabilitiesContext.Provider value={cloudServer}>
+          <Harness />
+        </ServerCapabilitiesContext.Provider>
+      ) : (
+        <Harness />
+      ),
+    )
+    const input = screen.getByRole('searchbox')
+    for (const label of [
+      'Podium address',
+      'Require sign-in',
+      'Server-to-server links',
+      'Add a network',
+      'Update channel',
+      'Repair this installation',
+    ]) {
+      fireEvent.change(input, { target: { value: label } })
+      expect(Boolean(screen.queryByText(label)), label).toBe(!hosted)
+    }
+    fireEvent.change(input, { target: { value: 'Signed in now' } })
+    expect(screen.getByText('Signed in now')).toBeTruthy()
+  })
+
   it('gives a page opened inside a page the same permissions as the page', () => {
     render(
       <SettingsFrame
@@ -195,11 +223,7 @@ describe('settings frame', () => {
 
 describe('settings search catalog', () => {
   it.each([
-    [
-      'sign in claude',
-      'Subscription logins on your machines',
-      'settings-section-credentials',
-    ],
+    ['sign in claude', 'Subscription logins on your machines', 'settings-section-credentials'],
     ['add an api key', 'Your credentials', 'settings-section-credentials'],
     ['let someone run agents', 'Let someone run agents on a machine', 'settings-section-machines'],
     ['adopt an unowned machine', 'Adopt an unowned machine', 'settings-section-machines'],
@@ -225,9 +249,9 @@ describe('settings search catalog', () => {
         (r) => r.label === 'Pause sooner when load is above',
       ),
     ).toBe(true)
-    expect(
-      searchSettings('telegram chat', SETTINGS_PAGES).some((r) => r.label === 'Telegram'),
-    ).toBe(true)
+    expect(searchSettings('ntfy topic', SETTINGS_PAGES).some((r) => r.label === 'ntfy topic')).toBe(
+      true,
+    )
     for (const page of SETTINGS_PAGES)
       expect(searchSettings(page.label, [page]).length).toBeGreaterThan(0)
   })

@@ -3,6 +3,7 @@
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { eraseGoneWorkspace } from '@podium/client-core/accounts'
 import type { PodiumClientApi } from '@podium/client-core/api'
 import { DraftStore } from '@podium/client-core/conversation'
 import {
@@ -1179,6 +1180,67 @@ describe('phone: signing in to workspace A, then B, on one device', () => {
     return { api, sent }
   }
   const notices = { error: () => {}, info: () => {} } as unknown as NoticeSink
+
+  it.each([
+    'deleted',
+    'not-found',
+  ] as const)("a deleted workspace's local replica is erased (%s), including transcripts and only its member namespace", async (reason) => {
+    const file = freshDatabaseFile()
+    const native = new Map<string, string>()
+    const transcripts = chatHistoryFiles(join(file, '..'))
+    const signIn = async (boundary: string) => {
+      const bridge = await createAsyncStorageReplicaStorage({
+        getAllKeys: async () => [...native.keys()],
+        getItem: async (key) => native.get(key) ?? null,
+        setItem: async (key, value) => void native.set(key, value),
+        removeItem: async (key) => void native.delete(key),
+      })
+      return open({
+        file,
+        storage: { ...bridge.storage, keys: bridge.keys },
+        flushStorage: bridge.flushDurable,
+        principal: principalOf(boundary),
+        clientPrincipal: MEMBER,
+        transcripts,
+      })
+    }
+    for (const boundary of ['ws-a', 'ws-b']) {
+      const session = await signIn(boundary)
+      seedIssue(session.store, session.principal, { id: boundary, title: boundary })
+      openLegacyDeviceKeys(session.replica.deviceStorage()).set(DRAFT_KEY, boundary)
+      session.replica.transcripts!.write(asSessionId('s1'), () => [
+        { id: boundary, role: 'user', text: boundary },
+      ])
+      await session.dispose()
+    }
+    const a = await signIn('ws-a')
+    expect(
+      await eraseGoneWorkspace({
+        reason,
+        principal: a.principal,
+        workspaces: async () => [{ id: 'ws-b' }],
+        erase: () => a.erase(),
+      }),
+    ).toBe(true)
+    await a.dispose()
+    const again = await signIn('ws-a')
+    try {
+      expect(again.replica.rows('issueProjections')).toEqual([])
+      expect(durableEntityCount(file, again.principal)).toBe(0)
+      expect(openLegacyDeviceKeys(again.replica.deviceStorage()).get(DRAFT_KEY)).toBeNull()
+      expect(await again.replica.transcripts!.load(asSessionId('s1'), 50)).toBeUndefined()
+    } finally {
+      await again.dispose()
+    }
+    const b = await signIn('ws-b')
+    try {
+      expect(b.replica.rows('issueProjections').map((row) => row.id)).toEqual(['ws-b'])
+      expect(openLegacyDeviceKeys(b.replica.deviceStorage()).get(DRAFT_KEY)).toBe('ws-b')
+      expect((await b.replica.transcripts!.load(asSessionId('s1'), 50))?.items).toHaveLength(1)
+    } finally {
+      await b.dispose()
+    }
+  })
 
   it.each([
     'writes',

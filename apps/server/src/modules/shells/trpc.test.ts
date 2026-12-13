@@ -21,7 +21,7 @@ import { asMachineId, firstAdminMemberId, type SessionId } from '@podium/model'
 import { fixtureCommitWriter } from '@podium/sync/testing'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { disposeOracles, makeOracle } from '../sessions/oracle-support'
-import { SESSION_LAUNCH_KIND } from '../sessions/session-launch-effect'
+import { SESSION_LAUNCH_KIND } from '../sessions/session-launch-kind'
 import {
   appliedReply,
   envelope,
@@ -51,7 +51,7 @@ async function makeShellsOracle(): Promise<Oracle> {
 }
 
 async function shellSessionsFor(o: Oracle, cwd: string) {
-  const all = await o.reg.modules.sessions.listSessions(undefined, 'rpc')
+  const all = await o.reg.live.sessions.listSessions(undefined, 'rpc')
   return all.filter((s) => s.agentKind === 'shell' && s.cwd === cwd && !s.archived)
 }
 
@@ -102,7 +102,7 @@ describe('shells.forWorktree', () => {
   it('a shell whose start is still under way is live: a second open attaches to it', async () => {
     const o = await makeShellsOracle()
     // Hold the start pending: no daemon can take it.
-    const ready = vi.spyOn(o.reg.modules.machines, 'onlineMachineIds').mockReturnValue([])
+    const ready = vi.spyOn(o.reg.live.machines, 'linkedHereIds').mockReturnValue([])
     const first = await o.call.shells.forWorktree({ worktreePath: '/r/.worktrees/p' })
     const second = await o.call.shells.forWorktree({ worktreePath: '/r/.worktrees/p' })
     expect(second).toEqual({ sessionId: first.sessionId, created: false })
@@ -164,7 +164,7 @@ describe('shells.forWorktree on the sync write entry point (POD-6419)', () => {
     await expect(
       o.store.transact(async () => {
         claimed = (
-          await o.reg.modules.dockShells.forWorktree(
+          await o.reg.services.dockShells.forWorktree(
             fixtureSessionWriter(),
             firstAdminMemberId(),
             '/r/.worktrees/rb',
@@ -180,20 +180,23 @@ describe('shells.forWorktree on the sync write entry point (POD-6419)', () => {
 
     const { sessionId } = await o.store.transact(
       async () =>
-        await o.reg.modules.dockShells.forWorktree(
+        await o.reg.services.dockShells.forWorktree(
           fixtureSessionWriter(),
           firstAdminMemberId(),
           '/r/.worktrees/rb',
         ),
     )
     await started(o, '/r/.worktrees/rb')
+    // The row is written with its run command; the spawn follows the command's delivery.
+    await vi.waitFor(() => expect(spawns()).toBe(before + 1))
+    await new Promise((resolve) => setTimeout(resolve, 20))
     expect(spawns()).toBe(before + 1)
     expect(await launchesOf(o, sessionId)).toHaveLength(1)
   })
 
   it('an unknown machine is refused before the handler, in the old words', async () => {
     const o = await makeShellsOracle()
-    const forWorktree = vi.spyOn(o.reg.modules.dockShells, 'forWorktree')
+    const forWorktree = vi.spyOn(o.reg.services.dockShells, 'forWorktree')
     const reply = await submit(
       o,
       envelope(
@@ -212,7 +215,7 @@ describe('shells.forWorktree on the sync write entry point (POD-6419)', () => {
 
   it('the old route is a thin adapter onto the entry point', async () => {
     const o = await makeShellsOracle()
-    const entry = vi.spyOn(o.reg.modules.syncWrite, 'submitDetailed')
+    const entry = vi.spyOn(o.reg.services.syncWrite, 'submitDetailed')
     const answer = await o.call.shells.forWorktree({ worktreePath: '/r/.worktrees/route' })
     expect(entry.mock.calls.map(([env]) => env.command)).toEqual(['shells.forWorktree'])
     const viaSubmit = appliedReply(

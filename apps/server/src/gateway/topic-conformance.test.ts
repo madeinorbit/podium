@@ -32,6 +32,21 @@ import type { ClientConn } from './client-registry'
 
 const VALUE_CASES = [
   {
+    kind: 'session.contextUse',
+    id: SESSION,
+    hiddenId: OTHER_SESSION,
+    revocable: true,
+    prepare: async (world) => {
+      await world.attachDaemon()
+      await world.activity.produce()
+    },
+    produce: async (world) => {
+      await world.activity.produce()
+      await settle()
+    },
+    describeValue: (value) => `${value.percent}@${value.measuredAt}`,
+  } satisfies TopicConformanceCase<'session.contextUse'>,
+  {
     kind: 'checkout.changed',
     id: checkoutTopicId(MACHINE, '/checkout'),
     hiddenId: checkoutTopicId(OTHER_MACHINE, '/checkout'),
@@ -80,7 +95,7 @@ const VALUE_CASES = [
     describeValue: (value) => `${value.online}@${value.since}`,
   } satisfies TopicConformanceCase<'machine.condition'>,
   {
-    // POD-5798: plan quota and usage, from the server's sampler. The account is
+    // POD-5798: saved plan quota and the separate usage harvest. The account is
     // the principal's own, so a grant change cannot revoke it.
     kind: 'account.quota',
     id: USER,
@@ -121,7 +136,7 @@ const VALUE_CASES = [
     describeValue: (value) => `${value.controller}@${value.geometry.cols}x${value.geometry.rows}`,
   } satisfies TopicConformanceCase<'session.terminalState'>,
   {
-    // POD-6764: busy, gated requests, last input time and context use.
+    // POD-6764: gated requests and context use.
     kind: 'session.condition',
     id: SESSION,
     hiddenId: OTHER_SESSION,
@@ -131,8 +146,24 @@ const VALUE_CASES = [
       await world.session.produce('session.condition')
       await settle()
     },
-    describeValue: (value) => `${value.busy}/${value.contextUsagePercent}`,
+    describeValue: (value) => `${value.requestsGated}/${value.contextUsagePercent}`,
   } satisfies TopicConformanceCase<'session.condition'>,
+  {
+    // POD-8050: the saved reading of the session's terminal activity, live while its machine is.
+    kind: 'session.activity',
+    id: SESSION,
+    hiddenId: OTHER_SESSION,
+    revocable: true,
+    prepare: async (world) => {
+      await world.attachDaemon()
+      await world.activity.produce()
+    },
+    produce: async (world) => {
+      await world.activity.produce()
+      await settle()
+    },
+    describeValue: (value) => `${value.busy}/${value.lastInputAt}`,
+  } satisfies TopicConformanceCase<'session.activity'>,
   {
     // POD-7526: a Concertmaster's desktop, sampled by the session's machine.
     kind: 'session.desktop',
@@ -174,7 +205,7 @@ describe('topic conformance: account.quota acceptance (POD-5798)', () => {
     vi.useRealTimers()
   })
 
-  it('a quota change reaches the holder within the rate; with no holder nothing fans out', async () => {
+  it('a quota change reaches the holder within the rate; held quota has no sampling timer', async () => {
     const client = await world.client()
     const key = topicKey('account.quota', USER)
     const held = holdTopic(client, 'account.quota', USER)
@@ -195,10 +226,10 @@ describe('topic conformance: account.quota acceptance (POD-5798)', () => {
     // Holding quota harvests no usage: that is its own key.
     expect(world.usage.harvests).toBe(0)
 
-    // While held, the live pass runs on its own clock.
+    // Saved quota does no work just because a client app stays open.
     const samplesHeld = world.quota.samples
     await vi.advanceTimersByTimeAsync(60_000)
-    expect(world.quota.samples).toBeGreaterThan(samplesHeld)
+    expect(world.quota.samples).toBe(samplesHeld)
 
     held.release()
     await settle()

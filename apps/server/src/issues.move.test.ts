@@ -1,11 +1,12 @@
 import { SORT_KEY_MAX_LEN } from '@podium/model'
 import { fixtureWriteScope } from '@podium/sync/testing'
 import { afterAll, describe, expect, it } from 'vitest'
-import { SessionRegistry } from './relay'
+import { SessionRegistry } from './live/relay'
 import { appRouter } from './router'
 import { SELF_HOSTED_WORKSPACE_ID } from './self-hosted-workspace'
 import { OPERATOR, permissiveFixturePrincipal } from './test-support/capabilities'
 import { pinIssueFor } from './test-support/issue-pin'
+import { requestPartsOf } from './test-support/request-parts'
 
 const registries: SessionRegistry[] = []
 afterAll(async () => {
@@ -28,9 +29,9 @@ async function fixture() {
     'OTH',
   )
   const op = appRouter.createCaller({
-    registry,
+    ...requestPartsOf(registry),
     repos: {} as never,
-    
+
     capability: OPERATOR,
     principal: permissiveFixturePrincipal(SELF_HOSTED_WORKSPACE_ID, OPERATOR, {
       parentSessionOf: () => undefined,

@@ -3,7 +3,11 @@ import {
   scanAgentConversationsCached,
   summarizePaths,
 } from '@podium/harness'
-import type { AgentKind, ConversationDiagnosticWire, ConversationDiscoveryWire } from '@podium/model'
+import type {
+  AgentKind,
+  ConversationDiagnosticWire,
+  ConversationDiscoveryWire,
+} from '@podium/model'
 import { diagnosticToWire, summaryToWire } from './conversation-wire.js'
 import {
   attributeMemory,
@@ -41,14 +45,9 @@ export interface IndexRefreshJobInput {
    * (`removed` is always empty) — see `summarizePaths`. `full` is ignored in this mode.
    */
   paths?: string[]
-  /**
-   * When true, emit the FULL conversation list as `changed` (not just the cache
-   * delta). The connect-time + on-demand paths set this so a full snapshot upserts
-   * everything — that repopulates a cold server index (fresh/reset `podium.db`)
-   * even when the daemon's warm `discovery.db` cache reports nothing as "changed".
-   * The periodic loop leaves it unset and forwards only the delta.
-   */
+  /** Full set for a new report epoch; the worker returns it one page at a time. */
   full?: boolean
+  pageSize?: number
 }
 
 /**
@@ -109,5 +108,44 @@ export async function runIndexRefreshJob(
     ),
     removed: result.removed,
     diagnostics: result.diagnostics.map(diagnosticToWire),
+  }
+}
+
+/** Only a page crosses the worker boundary. The snapshot stays on its owning thread. */
+export interface ConversationPageWire {
+  changed: ConversationDiscoveryWire[]
+  removed: string[]
+  diagnostics: ConversationDiagnosticWire[]
+  next?: { snapshot: string; offset: number }
+}
+
+export interface ConversationPageInput {
+  snapshot: string
+  offset: number
+  pageSize: number
+}
+
+/** One epoch restatement at a time; ordinary delta scans do not replace its snapshot. */
+export class ConversationPages {
+  private snapshot?: { id: string; rows: ConversationDiscoveryWire[] }
+
+  first(id: string, delta: ConversationPageWire, pageSize: number): ConversationPageWire {
+    this.snapshot = { id, rows: delta.changed }
+    return {
+      ...this.next({ snapshot: id, offset: 0, pageSize }),
+      removed: delta.removed,
+      diagnostics: delta.diagnostics,
+    }
+  }
+
+  next(input: ConversationPageInput): ConversationPageWire {
+    const snapshot = this.snapshot
+    if (!snapshot || snapshot.id !== input.snapshot) throw new Error('discovery snapshot expired')
+    const size = Math.max(1, Math.min(500, input.pageSize))
+    const end = input.offset + size
+    const changed = snapshot.rows.slice(input.offset, end)
+    const next = end < snapshot.rows.length ? { snapshot: snapshot.id, offset: end } : undefined
+    if (!next) this.snapshot = undefined
+    return { changed, removed: [], diagnostics: [], ...(next ? { next } : {}) }
   }
 }

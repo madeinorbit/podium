@@ -15,6 +15,7 @@ import { createRoot } from 'react-dom/client'
 import { AppErrorPage } from '@/app/AppErrorPage'
 import { ReplicaFailureScreen } from '@/app/ReplicaFailureScreen'
 import { SetupUnreachable } from '@/features/setup/SetupUnreachable'
+import { WorkspaceNotice } from '@/features/setup/WorkspaceNotice'
 import type { ReplicaFailure } from '@/lib/replica-failure'
 import '@/index.css'
 import '@/styles.css'
@@ -65,6 +66,20 @@ function replica(cause: ReplicaFailure): React.JSX.Element {
 }
 
 const CASES: Record<string, () => React.JSX.Element> = {
+  suspended: () => (
+    <WorkspaceNotice
+      workspace="studio"
+      notice={{
+        refusal: {
+          kind: 'suspended',
+          reason: 'billing',
+          message: 'Update your payment method to restore access for your team.',
+        },
+        settingsUrl: 'https://accounts.example/account/workspaces',
+      }}
+    />
+  ),
+  deleted: () => <WorkspaceNotice workspace="studio" notice={{ refusal: { kind: 'deleted' } }} />,
   legacy: () => <LegacyReplicaScreen />,
   crash: () => (
     <AppErrorPage

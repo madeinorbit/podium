@@ -11,8 +11,7 @@ import { harnessSupportsNoTools } from '@podium/harness/metadata'
 ```
 
 It was the only `@podium/harness` import in the whole web app, and it was there
-for one boolean: the shipwright role offers only harnesses with a native
-all-tools-off mechanism, which today means `claude-code` alone.
+for one role-picker capability boolean.
 
 ## What that one import cost
 
@@ -105,8 +104,7 @@ A gate proven only to pass is not proven.
 ## Gates
 
 - `packages/harness` typecheck: 6/6 tasks green.
-- `browser.test.ts` 4/4; `apps/web` `shared.test.tsx` 8/8 (covers the shipwright
-  filter, so the behaviour is unchanged through the import swap).
+- `browser.test.ts` 4/4; `apps/web` `shared.test.tsx` 8/8 (the behaviour is unchanged through the import swap).
 - `apps/web` typecheck: 10 errors, none naming any file this change touches —
   the known-red lane (POD-2109).
 - `lint:architecture`, A/B against the pre-fix commit: one violation **removed**

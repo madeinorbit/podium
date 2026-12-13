@@ -20,9 +20,7 @@ known when the issue was written. The gate cannot reach exit 0 from this branch,
 21 of the lines it prints are inherited: ten harness-identity branches in
 `apps/web/src/features/setup/FirstTaskActivation.tsx`, four in the mobile screens, one in
 `apps/daemon/src/control/credentials.ts`, a `manifest-browser-reach` in
-`VpsFirstActivation.tsx`, a `ui-storage-ownership` in `use-update-state.ts`, four
-`manifest-layer` lines on `apps/daemon/src/shipping/fixtures/server-recovery-worker.ts`
-(which the epic has since fixed), plus the console-ownership baseline in
+`VpsFirstActivation.tsx`, a `ui-storage-ownership` in `use-update-state.ts`, plus the console-ownership baseline in
 `apps/web/e2e` and `apps/mobile/e2e`.
 
 So the honest exit criterion is not "exit 0". It is: **the epic's violation set is a

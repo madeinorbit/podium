@@ -17,7 +17,8 @@
  *   created or cancelled command nudges the machine (`modules/machine-nudges`: the wake-up
  *   signal between processes, and a poll that heals a lost signal). At most {@link MACHINE_COMMAND_SEND_WINDOW} commands go beyond
  *   the daemon's mark. A waiting command past `start_by` expires instead; a `recheck` kind whose
- *   member may no longer use the machine ends `failed` with `access-ended`.
+ *   member no longer holds its verb on the machine (`use`, or `manage`) ends `failed` with
+ *   `access-ended`.
  * - REPORTS, machine reports (POD-7725) applied in the report batch's transaction. A start moves
  *   the command to `running`; a result ends it with a guarded update, so a repeated report
  *   changes nothing, and `onCommandEnded` handlers run in that transaction. The machine report
@@ -25,6 +26,12 @@
  * - THE SWEEP is two background jobs (`sweep-jobs.ts`, POD-7291): waiting commands past
  *   `start_by` expire, and ended commands leave after their retention. A background worker runs
  *   them; this service keeps no timer for them.
+ * - COMMAND FILES (POD-8060): the process holding the socket also answers the daemon's reads of
+ *   a running command's files (`command-file-reads.ts`, wired with the link's frames), from the
+ *   database and the workspace's file storage, frame by frame. Nothing else here changes: a
+ *   command's file rows go in the transaction that ends it (`announceEnded`).
+ * - A RESULT OF A COMMAND THE SERVER ALREADY ENDED (a person stopped waiting, the cancel rule
+ *   `abandon`) is dropped; its stored cancel is cleared, so it is not sent again.
  *
  * In memory: which machines have stated their mark on a socket of this process (live runtime
  * state, cleared on disconnect), and a promise chain per machine that keeps its frames in
@@ -45,8 +52,21 @@ import type { SessionStore } from '../../store'
 import { afterCommit } from '../../store/executor/executor'
 import type { MachineCommandHeads, MachineCommandRow } from '../../store/machine-commands'
 import type { MachineNudges } from '../machine-nudges'
-import { announceEnded, MACHINE_COMMANDS_NUDGE, viewOf } from './commands'
-import { type MachineCommandKinds, machineCommandKinds, PrepareRefusal } from './kinds'
+import { commandProgressed, commandStarted, effectIdOfCommand } from './command-status'
+import {
+  announceEnded,
+  commandEndedContext,
+  endCommandsOfDeletedMachine,
+  MACHINE_COMMANDS_NUDGE,
+  viewOf,
+} from './commands'
+import {
+  type MachineCommandKinds,
+  type MachineRecheckVerb,
+  machineCommandKinds,
+  PrepareRefusal,
+  recheckVerbOf,
+} from './kinds'
 
 const log = createLogger('server:machine-commands')
 
@@ -60,8 +80,13 @@ export interface MachineCommandServiceDeps {
   readonly send: (machineId: MachineId, message: ControlMessage) => boolean
   /** The machine's socket in this process accepted machine.commands.v1. */
   readonly linkSupports: (machineId: MachineId) => boolean
-  /** May this member still use this machine? For kinds declared with `recheck`. */
+  /** May this member still use this machine? For kinds declared with `recheck: 'use'`. */
   readonly mayUseMachine: (member: UserId, machineId: MachineId) => Promise<boolean>
+  /**
+   * May this member still manage this machine? For kinds declared with `recheck: 'manage'`
+   * (POD-8074): the same rows `manage` is decided from when a person asks.
+   */
+  readonly mayManageMachine: (member: UserId, machineId: MachineId) => Promise<boolean>
   /** The nudges of this process: a created or cancelled command nudges its machine. */
   readonly nudges: MachineNudges
   /**
@@ -117,16 +142,6 @@ export class MachineCommandService {
     return this.deps.store
   }
 
-  /**
-   * The `database_id` of the daemon database behind this process's link to the machine, as the
-   * daemon's mark stated it; `undefined` while no daemon has stated one here. The session inbox
-   * records it with a row it hands over, so the daemon can later tell a row lost on the way from
-   * one its database took (POD-7957).
-   */
-  linkDatabaseId(machineId: MachineId): string | undefined {
-    return this.links.get(machineId)?.databaseId
-  }
-
   /** Listen for nudges. */
   start(): void {
     this.unsubscribe = this.deps.nudges.on(MACHINE_COMMANDS_NUDGE, (machineId) => {
@@ -167,6 +182,10 @@ export class MachineCommandService {
   async reportStarted(
     machineId: MachineId,
     report: MachineReportBody<'machineCommandStarted'>,
+    opts: {
+      /** The command's result follows in this transaction: it moves the record (POD-8015). */
+      readonly endsInBatch?: boolean
+    } = {},
   ): Promise<void> {
     const heads = await this.store.machineCommands.heads(machineId, this.now())
     if (report.epoch !== heads.epoch) {
@@ -178,7 +197,27 @@ export class MachineCommandService {
       })
       return
     }
-    await this.store.machineCommands.startReported(report.id, machineId, this.now())
+    const started = await this.store.machineCommands.startReported(report.id, machineId, this.now())
+    // A kind with a status: its record runs, in this transaction (POD-8015).
+    if (started && opts.endsInBatch !== true) {
+      await commandStarted(this.store, this.kinds.get(started.kind), started)
+    }
+  }
+
+  /**
+   * A STEP REPORT (POD-8017: a machine report of form value, applied in the report batch's
+   * transaction): the running command's record takes the step as its `stage`. A command no record
+   * asked for costs no statement; a report of another epoch, of a command whose record does not
+   * run, or with the step it is at changes nothing.
+   */
+  async reportProgress(
+    machineId: MachineId,
+    report: MachineReportBody<'machineCommandProgress'>,
+  ): Promise<void> {
+    if (effectIdOfCommand(report.id) === undefined) return
+    const heads = await this.store.machineCommands.heads(machineId, this.now())
+    if (report.epoch !== heads.epoch) return
+    await commandProgressed(this.store, machineId, report.id, report.stage)
   }
 
   /**
@@ -208,7 +247,10 @@ export class MachineCommandService {
       resultJson: tooLarge || report.result === undefined ? null : JSON.stringify(report.result),
       now,
     })
-    if (ended) await announceEnded(this.store, [ended], this.kinds)
+    if (ended) await announceEnded(commandEndedContext(this.store), [ended], this.kinds)
+    // A command the server ended before the machine's result (a person stopped waiting for it,
+    // POD-8060): the result is dropped, and its cancel need not go out again.
+    else await this.store.machineCommands.cancelSettled(report.id, machineId, now)
   }
 
   /** The machine's socket in this process closed. */
@@ -223,19 +265,7 @@ export class MachineCommandService {
    * the machine connected, and its commands must still go out.
    */
   async onMachineDeleted(machineId: MachineId): Promise<void> {
-    const now = this.now()
-    const unsent = await this.store.machineCommands.endUnsentOfMachine(
-      machineId,
-      'failed',
-      'machine-deleted',
-      now,
-    )
-    const sent = await this.store.machineCommands.endSentOfMachine(
-      machineId,
-      'machine-deleted',
-      now,
-    )
-    await announceEnded(this.store, [...unsent, ...sent], this.kinds)
+    await endCommandsOfDeletedMachine(this.store, machineId, this.now(), this.kinds)
     afterCommit(() => {
       this.links.delete(machineId)
     }, 'machine-commands.forget-link')
@@ -280,7 +310,7 @@ export class MachineCommandService {
         'daemon-history-replaced',
         now,
       )
-      await announceEnded(this.store, ended, this.kinds)
+      await announceEnded(commandEndedContext(this.store), ended, this.kinds)
       await this.store.machineCommands.writeHeads(
         {
           machineId,
@@ -369,14 +399,14 @@ export class MachineCommandService {
         const heads = await this.store.machineCommands.heads(machineId, now)
         if (heads.epoch !== link.epoch) return undefined
         const expired = await this.store.machineCommands.expireDueOfMachine(machineId, now)
-        await announceEnded(this.store, expired, this.kinds)
+        await announceEnded(commandEndedContext(this.store), expired, this.kinds)
         const rows = await this.store.machineCommands.waitingAbove(
           machineId,
           heads.received,
           MACHINE_COMMAND_SEND_WINDOW,
         )
         const out: MachineCommandRow[] = []
-        const access = new Map<UserId, boolean>()
+        const access = new Map<string, boolean>()
         let offered = heads.offered
         for (const row of rows) {
           if (row.afterSeq !== null) {
@@ -451,7 +481,7 @@ export class MachineCommandService {
     row: MachineCommandRow,
     heads: MachineCommandHeads,
     offered: number,
-    access: Map<UserId, boolean>,
+    access: Map<string, boolean>,
     now: number,
   ): Promise<MachineCommandRow | 'stop' | undefined> {
     const kind = this.kinds.get(row.kind)
@@ -465,14 +495,17 @@ export class MachineCommandService {
         reason,
         now,
       })
-      if (ended) await announceEnded(this.store, [ended], this.kinds)
+      if (ended) await announceEnded(commandEndedContext(this.store), [ended], this.kinds)
       return undefined
     }
-    if (kind.recheck && row.onBehalfOf !== null) {
-      let allowed = access.get(row.onBehalfOf)
+    const verb = recheckVerbOf(kind.recheck)
+    if (verb !== undefined && row.onBehalfOf !== null) {
+      // One answer per member and verb in a pass: the machine is this pass's one machine.
+      const key = `${verb}:${row.onBehalfOf}`
+      let allowed = access.get(key)
       if (allowed === undefined) {
-        allowed = await this.deps.mayUseMachine(row.onBehalfOf, row.machineId)
-        access.set(row.onBehalfOf, allowed)
+        allowed = await this.mayHold(verb, row.onBehalfOf, row.machineId)
+        access.set(key, allowed)
       }
       if (!allowed) return await endHere('access-ended')
     }
@@ -499,6 +532,16 @@ export class MachineCommandService {
       bodyJson,
       now,
     })
+  }
+
+  private async mayHold(
+    verb: MachineRecheckVerb,
+    member: UserId,
+    machineId: MachineId,
+  ): Promise<boolean> {
+    return verb === 'manage'
+      ? await this.deps.mayManageMachine(member, machineId)
+      : await this.deps.mayUseMachine(member, machineId)
   }
 
   /** Run `work` after every earlier piece of work for this machine. */

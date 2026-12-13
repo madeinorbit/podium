@@ -34,7 +34,11 @@ import {
 import { alias } from 'drizzle-orm/sqlite-core'
 import { deriveRepoId, isPathFallbackRepoId } from '../repo-id'
 import { captureWrite } from '../sync/capture-pg'
+import type { TransactionUnit } from './executor/context'
 import { dialectOf } from './executor/dialect-prepared'
+import { applyAfterCommit, openSpanFrame } from './executor/executor'
+import { currentOperation, operationSlot } from './executor/operation-scope'
+import { currentReadScope, inExplicitReadScope, readScopeSlot } from './executor/read-scope'
 import type {
   StoreTables,
   TransactionRunner,
@@ -49,6 +53,24 @@ const log = createLogger('server:store')
 
 /** The comparison form of a repository path; shared with the daemon (POD-7674). */
 export { normalizeRepoPath }
+
+const registeredRepositoriesRevision = prepared((db, t) =>
+  db
+    .select({ value: t.workspaceMeta.value })
+    .from(t.workspaceMeta)
+    .where(inWorkspace(t.workspaceMeta, eq(t.workspaceMeta.key, param(t.workspaceMeta.key, 'key'))))
+    .prepare(),
+)
+const raiseRegisteredRepositoriesRevision = prepared((db, t) =>
+  db
+    .insert(t.workspaceMeta)
+    .values({ workspaceId: WORKSPACE, key: sql.placeholder('key'), value: '1' })
+    .onConflictDoUpdate({
+      target: [t.workspaceMeta.workspaceId, t.workspaceMeta.key],
+      set: { value: sql`CAST(CAST(${t.workspaceMeta.value} AS integer) + 1 AS text)` },
+    })
+    .prepare(),
+)
 
 /**
  * Session places by cwd key range, per machine: `bounded` entries read
@@ -231,61 +253,63 @@ interface RegistryRow {
   repoId: RepoId | null
 }
 
+interface RegistryRead {
+  rows: RegistryRow[]
+  prefixes: Map<string, string>
+  baseBranches: Map<string, string>
+}
+
+/** One memo of the registry read, valid while the repository's write version holds. */
+interface RegistryMemo {
+  held?: { version: number; read: Promise<RegistryRead> }
+}
+
 export class ReposRepository {
   /** Registry roots change the repo identity a session's permanent draft ref
    *  carries: a registry write runs as a change-log commit (POD-6920). */
   sessionRecordWrite?: <T>(write: () => Promise<T>) => Promise<T>
   /**
-   * The registry read, held for the duration of a pass (POD-1638).
+   * THE REGISTRY READ IS NEVER HELD BETWEEN OPERATIONS (POD-8378).
    *
-   * `listRepos` is not a list operation in practice — it is the lookup table
-   * behind `resolveRepoIdForPath`, which the session projection calls once per
-   * SESSION. Live attribution caught the unbounded `SELECT ... FROM repos ORDER
-   * BY rowid ASC` running 24206 times in one second for 314678 rows, against a
-   * table holding 13. Those reads block the server's single event loop and their
-   * row materialization is the off-heap churn behind RSS swinging 350MB -> 1.2GB.
+   * It used to be (POD-1638): one whole-table copy per process, dropped only by this
+   * process's own writes, its table-write announcements and a SQLite `data_version`
+   * check. On Postgres none of those sees another process's commit, so an api process
+   * listed a folder another api process had added only once it wrote a repository itself.
+   * A copy kept in step across processes is a whole-table copy (server-data.md, Caching
+   * rule 6), so there is none: a read outside a transaction is memoised for its
+   * OPERATION (one tRPC call, one daemon frame; {@link operationRegistry}) or its explicit
+   * read scope, and read live otherwise. Inside a write span it is memoised per
+   * transaction unit ({@link transactionRegistries}).
    *
-   * INVALIDATION HAS TWO HALVES, AND NEITHER IS THE SQL-TEXT PROXY THIS REPLACED
-   * (POD-3247). Inside this class, every method that writes `repos` or
-   * `repo_prefixes` calls {@link invalidateRegistry} before the write, and
-   * `store-repos-registry-cache-writers.test.ts` reads this file and fails a write
-   * path that does not — the same guard shape POD-1939 put on the issues row
-   * cache, and the reason a mutator added here still cannot forget.
+   * What POD-1638 measured (24206 reads of the table in one second) came from a read per
+   * SESSION in the projection; a projection pass now takes ONE resolver for its whole set
+   * (`repoIdResolver`, POD-3257), so an operation reads the two tables once.
    *
-   * Outside it, the store announces writes per table ({@link TableWrites}) and this
-   * constructor subscribes to both tables. THAT HALF IS COOPERATIVE, AND SAYING SO
-   * IS THE POINT (POD-3362, correcting this comment): `tableWrites.wrote()` is a
-   * call an outside writer makes or does not make. The seam works when it is
-   * called — replacing the callback with a no-op fails both tests in
-   * `store/repos-read-cost.test.ts` — but nothing in the LANGUAGE obliges the
-   * call, so the two halves are not symmetric and this comment used to read as
-   * though they were. What holds the outside half up is a check, not a
-   * construction: `scripts/check-boundaries.ts`'s `cache-table-announcement` rule
-   * reads every file under `apps/` and `packages/` and refuses a write to either
-   * table, in SQL text or through drizzle's builder, that is not followed by an
-   * announcement naming it. A check can be evaded — a table name assembled from a
-   * variable is invisible to it — so the honest statement is "guarded", never
-   * "cannot happen".
-   *
-   * THAT SECOND HALF HAS NO CALLER IN THE TREE TODAY, AND IS NOT DEAD CODE. It had
-   * one until POD-3246: `SessionStore.migrateLegacyMachineIdentity` rewrote
-   * `repos.machine_id` on the raw handle with SQL built from `sqlite_master`, so
-   * the proxy — which recognised writes by reading the text of statements prepared
-   * on ITS handle — never saw it, and `listRepos()` served the pre-upgrade machine
-   * id on a live instance until POD-1638 caught it. That upgrade is now retired,
-   * which removes the writer and not the shape: every statement the async query
-   * layer runs through an executor is a writer this class never sees, and the
-   * announcement is what makes that harmless WHEN IT IS RAISED.
-   * `store/repos-read-cost.test.ts` drives it with no repository involved — and
-   * asserts, before the announcement, that the bypassing write has left the read
-   * STALE, which is the same file recording that the mechanism is a seam rather
-   * than a guarantee.
+   * EVERY MEMO IS EXACT FOR THIS PROCESS'S WRITES. Inside this class, every method that
+   * writes `repos` or `repo_prefixes` calls {@link invalidateRegistry} before the write
+   * (`store-repos-registry-cache-writers.test.ts` reads this file and fails a write path
+   * that does not), and again after its commit. Outside it, the store announces writes per
+   * table ({@link TableWrites}); `scripts/check-boundaries.ts`'s `cache-table-announcement`
+   * rule refuses a write to either table that is not followed by an announcement naming it.
+   * Another process's commit during one operation is seen by the next operation.
    */
-  private cached: {
-    rows: RegistryRow[]
-    prefixes: Map<string, string>
-    baseBranches: Map<string, string>
-  } | null = null
+  private readonly operationRegistry = operationSlot<RegistryMemo>(() => ({}))
+  private readonly scopeRegistry = readScopeSlot<RegistryMemo>(() => ({}))
+  /**
+   * Transaction-local registry reads (POD-8329): one entry per live unit, shared
+   * by its savepoints until a registry write. After a write, entries belong to
+   * the innermost frame, so rollback cannot leave an uncommitted answer behind.
+   * Each entry holds the raw repo rows, prefixes and base branches, keyed by its
+   * unit/frame on this workspace's repository. Weak keys bound its lifetime to
+   * that transaction; every repos/repo_prefixes write invalidates its version
+   * through invalidateRegistry, including the table-write announcement.
+   */
+  private readonly transactionRegistries = new WeakMap<
+    object,
+    { version: number; read: Promise<RegistryRead> }
+  >()
+  private readonly registryWrittenUnits = new WeakSet<TransactionUnit>()
+  private registryVersion = 0
   private readonly scope: WorkspaceDb
   protected readonly createOrJoinTransaction: TransactionRunner
 
@@ -306,7 +330,7 @@ export class ReposRepository {
   private readonly repoWrites: {
     insertPrefixIfAbsent?: RepoWrite
     upsertPrefix?: RepoWrite
-    insertRepoIfAbsent?: RepoWrite
+    insertRepoIfAbsent?: RepoReturningWrite
     renamePath?: RepoWrite
     deleteRow?: RepoWrite
     setOrigin?: RepoWrite
@@ -322,12 +346,6 @@ export class ReposRepository {
     /** The store's per-table write announcement, for the writers that never reach
      *  this class. */
     tableWrites: TableWrites,
-    /**
-     * Look whether another connection committed to the database (a second writer on
-     * SQLite, POD-7704), which drops the held read through the store's foreign-commit
-     * listener. Run before the held read is served. Absent: nothing to check.
-     */
-    private readonly checkForeignCommit: () => void = () => {},
   ) {
     this.scope = queries.db
     this.createOrJoinTransaction = queries.createOrJoinTransaction
@@ -352,22 +370,23 @@ export class ReposRepository {
   }
 
   /**
-   * Drop the held registry read.
+   * Every memo of the registry is out of date: this process wrote `repos` or
+   * `repo_prefixes`, or is about to.
    *
-   * Called by every write method of this class BEFORE its write — the order is the
-   * rule, not decoration, because invalidating afterwards leaves the window between
-   * the write and the drop, and a read taken in that window caches rows that the
-   * write has already made wrong. It is also what the store's write announcement
-   * runs, so the two halves end in the same line — by two different routes, and
-   * from opposite sides of the same window. Inside this class the drop goes
-   * BEFORE the write, because the write is what makes the held read wrong.
-   * Outside it the announcement goes AFTER, because the announcement is the only
-   * thing that can drop a read the writer cannot see. Both orderings are checked:
-   * the first by `store-repos-registry-cache-writers.test.ts`, the second by the
-   * `cache-table-announcement` rule (POD-3362).
+   * Called by every write method of this class BEFORE its write: a read taken between
+   * the write and a later drop would memoise rows the write has already made wrong. The
+   * store's write announcement runs it AFTER an outside writer's write, the only moment
+   * that writer is seen. Inside a write span it runs once more at the commit: a read
+   * outside the span (another connection) may have memoised the rows from before it.
    */
   async invalidateRegistry(): Promise<void> {
-    this.cached = null
+    this.registryVersion += 1
+    const frame = openSpanFrame()
+    if (!frame) return
+    this.registryWrittenUnits.add(frame.unit)
+    applyAfterCommit(() => {
+      this.registryVersion += 1
+    }, 'repos:registry')
   }
 
   /** Back-compat: flat list of paths across all machines. RepoRegistry.list() uses this. */
@@ -376,20 +395,49 @@ export class ReposRepository {
   }
 
   /**
-   * The whole registry, read once and reused until a write invalidates it.
+   * The whole registry: the transaction unit's read inside a write span, else the
+   * operation's (or the explicit read scope's), else a live read.
    *
    * Held as the RAW rows plus the prefix map — the two reads `listRepos` used to
    * issue per call — rather than as finished objects, so the machine-scoped
    * variant filters the same materialization instead of forcing a second query.
    */
-  private async registry(): Promise<{
-    rows: RegistryRow[]
-    prefixes: Map<string, string>
-    baseBranches: Map<string, string>
-  }> {
-    // A second writer's commit drops the held read here, before it is served (POD-7704).
-    this.checkForeignCommit()
-    if (this.cached) return this.cached
+  private async registry(): Promise<RegistryRead> {
+    const frame = openSpanFrame()
+    if (frame) {
+      const owner = this.registryWrittenUnits.has(frame.unit) ? frame : frame.unit
+      const held = this.transactionRegistries.get(owner)
+      if (held?.version === this.registryVersion) return await held.read
+      // Hold the promise before awaiting: parallel projection readers share it too.
+      const entry = { version: this.registryVersion, read: this.readRegistry() }
+      this.transactionRegistries.set(owner, entry)
+      try {
+        return await entry.read
+      } catch (error) {
+        if (this.transactionRegistries.get(owner) === entry)
+          this.transactionRegistries.delete(owner)
+        throw error
+      }
+    }
+    const operation = currentOperation()
+    const memo = operation
+      ? operation.slot(this.operationRegistry)
+      : inExplicitReadScope()
+        ? currentReadScope().slot(this.scopeRegistry)
+        : undefined
+    if (!memo) return await this.readRegistry()
+    if (memo.held?.version === this.registryVersion) return await memo.held.read
+    const entry = { version: this.registryVersion, read: this.readRegistry() }
+    memo.held = entry
+    try {
+      return await entry.read
+    } catch (error) {
+      if (memo.held === entry) memo.held = undefined
+      throw error
+    }
+  }
+
+  private async readRegistry(): Promise<RegistryRead> {
     // INSERTION ORDER IS THE CONTRACT (see registryRows).
     const rows = await registryRows(this.db).all()
     const prefixRows = await registryPrefixes(this.db).all()
@@ -399,8 +447,7 @@ export class ReposRepository {
         r.defaultParentBranch ? [[r.repoId, r.defaultParentBranch] as const] : [],
       ),
     )
-    this.cached = { rows, prefixes, baseBranches }
-    return this.cached
+    return { rows, prefixes, baseBranches }
   }
 
   /** Full repo rows including machineId, originUrl, repoId and prefix (#474). */
@@ -652,19 +699,34 @@ export class ReposRepository {
     })
   }
 
+  async registeredRevision(machineId: MachineId): Promise<number> {
+    return Number(
+      (
+        await registeredRepositoriesRevision(this.db).get({
+          key: `registered-repositories.${machineId}`,
+        })
+      )?.value ?? 1,
+    )
+  }
+
   // No path validation here by design — RepoRegistry (the caller) rejects empty/non-absolute paths.
   // Origins come only from the caller's machine-side evidence. Without one, use a
   // path-fallback id until a scan reports the origin (updateRepoOrigin upgrades it).
   // An explicit `prefix` overrides derivation (validated + uniqueness-checked, #474).
+  // True when the row was inserted; false when one was already registered at the path.
   async addRepo(
     path: string,
     machineId: MachineId,
     originUrl?: string,
     prefix?: string,
-  ): Promise<void> {
+  ): Promise<boolean> {
     return this.sessionRecordWrite
-      ? await this.sessionRecordWrite(() => this.addRepoRows(path, machineId, originUrl, prefix))
-      : await this.addRepoRows(path, machineId, originUrl, prefix)
+      ? await this.sessionRecordWrite(() =>
+          this.createOrJoinTransaction(() => this.addRepoRows(path, machineId, originUrl, prefix)),
+        )
+      : await this.createOrJoinTransaction(() =>
+          this.addRepoRows(path, machineId, originUrl, prefix),
+        )
   }
 
   private async addRepoRows(
@@ -672,7 +734,7 @@ export class ReposRepository {
     machineId: MachineId,
     originUrl?: string,
     prefix?: string,
-  ): Promise<void> {
+  ): Promise<boolean> {
     const requestedPath = normalizeRepoPath(path)
     const normalizedPath =
       machinePathSeparator(requestedPath) === '\\'
@@ -708,10 +770,11 @@ export class ReposRepository {
             repoId: sql.placeholder('repoId'),
             addedAt: sql.placeholder('addedAt'),
           })
-          .onConflictDoNothing(),
+          .onConflictDoNothing()
+          .returning({ path: t.repos.path }),
       ).prepare(),
     ))
-    await insertRepo(this.db).run({
+    const inserted = await insertRepo(this.db).all({
       machineId,
       path: normalizedPath,
       originUrl: originUrl ?? null,
@@ -719,6 +782,11 @@ export class ReposRepository {
       repoId,
       addedAt: new Date().toISOString(),
     })
+    if (inserted.length > 0) {
+      await raiseRegisteredRepositoriesRevision(this.db).run({
+        key: `registered-repositories.${machineId}`,
+      })
+    }
     // Assign the human-facing prefix for this logical repo (#474). An explicit,
     // validated override wins over derivation; a sibling checkout already sharing
     // this repo_id keeps its prefix.
@@ -752,6 +820,7 @@ export class ReposRepository {
         await this.ensurePrefixForRepoId(repoId, repoName ?? normalizedPath)
       }
     }
+    return inserted.length > 0
   }
 
   /**
@@ -1133,8 +1202,10 @@ export class ReposRepository {
 
   async removeRepo(path: string, machineId: MachineId): Promise<void> {
     return this.sessionRecordWrite
-      ? await this.sessionRecordWrite(() => this.removeRepoRows(path, machineId))
-      : await this.removeRepoRows(path, machineId)
+      ? await this.sessionRecordWrite(() =>
+          this.createOrJoinTransaction(() => this.removeRepoRows(path, machineId)),
+        )
+      : await this.createOrJoinTransaction(() => this.removeRepoRows(path, machineId))
   }
 
   private async removeRepoRows(path: string, machineId: MachineId): Promise<void> {
@@ -1147,6 +1218,9 @@ export class ReposRepository {
     for (const row of rows) {
       if (machinePathKey(normalizeRepoPath(row.path)) === machinePathKey(normalizedPath)) {
         await deleteRow(this.db).run({ machineId, path: row.path })
+        await raiseRegisteredRepositoriesRevision(this.db).run({
+          key: `registered-repositories.${machineId}`,
+        })
       }
     }
   }

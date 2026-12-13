@@ -25,8 +25,8 @@ import {
   asUserId,
   firstAdminMemberId,
 } from '@podium/model'
-import { afterEach, describe, expect, it, vi } from 'vitest'
-import { runStarted } from '../../test-support/session-run'
+import { afterEach, describe, expect, it } from 'vitest'
+import { accepted, runStarted } from '../../test-support/session-run'
 import {
   disposeOracles,
   MUST_NOT_CHANGE,
@@ -76,7 +76,7 @@ describe('oracle: not-found shape, per write', () => {
     ).resolves.toEqual({ outcome: 'rejected', refusal: { kind: 'unauthorized' } })
 
     expect(await o.store.sessions.loadSessions()).toEqual([])
-    expect(await o.reg.modules.sessions.listSessions(undefined, 'rpc')).toEqual([])
+    expect(await o.reg.live.sessions.listSessions(undefined, 'rpc')).toEqual([])
   })
 
   it(`${SESSION_STATE_CLOSED_DEFAULT}: snooze writes on an unknown session are silent no-ops with no row`, async () => {
@@ -165,14 +165,14 @@ describe('oracle: not-found shape, per write', () => {
     await o.reg.issues.crud.update(o.reg.issues.reports.store.serverWriter, b.id, {
       worktreePath: '/r/.worktrees/b',
     })
-    const agent = await o.reg.modules.sessions.createSession({
+    const agent = await o.reg.live.sessions.createSession({
       agentKind: 'shell',
       cwd: '/r/.worktrees/a',
     })
     await runStarted(o.reg, agent.sessionId)
     // A session that EXISTS but is outside the caller's subtree — the invisible
     // case's closest present-day analogue.
-    const stranger = await o.reg.modules.sessions.createSession({
+    const stranger = await o.reg.live.sessions.createSession({
       agentKind: 'shell',
       cwd: '/r/.worktrees/b',
       issueId: b.id,
@@ -215,32 +215,39 @@ describe('oracle: unreachable machine (the shape §3.1.4 M5 must stay distinguis
     'the machines service words this state differently, and handoff refuses here where spawn waits',
   )
 
-  it(`${MUST_NOT_CHANGE}: create against an OFFLINE machine throws, naming the machine and the reachability fault`, async () => {
+  // RE-PINNED BY POD-8365. A start for an offline machine used to throw "machine '<name>' is
+  // offline" (and, once starts became records, to hang the request on the record). It answers at
+  // once with its pending record, which waits for the machine; a reader says it waits for it.
+  it(`${MUST_NOT_CHANGE}: create against an OFFLINE machine answers at once with its pending start, which waits for that machine and starts nothing`, async () => {
     const o = await makeOracle({ offlineMachines: OFFLINE })
 
-    expect(
-      await messageOf(() =>
-        o.call.sessions.create({ agentKind: 'claude-code', cwd: '/p', machineId: 'gone' }),
-      ),
-    ).toBe("machine 'Gone' is offline")
-    expect(await o.reg.modules.sessions.listSessions(undefined, 'rpc')).toEqual([])
+    const answer = accepted(
+      await o.callAtOnce.sessions.create({
+        agentKind: 'claude-code',
+        cwd: '/p',
+        machineId: 'gone',
+      }),
+    )
+    expect(await o.store.effects.get(answer.effectId)).toMatchObject({ status: 'pending' })
+    expect(await o.reg.live.sessions.listSessions(undefined, 'rpc')).toEqual([])
+    const read = await o.callAtOnce.effects.wait({ id: answer.effectId, waitMs: 0 })
+    expect(read).toMatchObject({ record: { effect: { status: 'pending' } }, machineName: 'Gone' })
   })
 
-  it(`${MUST_NOT_CHANGE}: resume against an OFFLINE machine throws the same reachability message as create, and spawns nothing`, async () => {
+  it(`${MUST_NOT_CHANGE}: resume against an OFFLINE machine answers at once the same way, and spawns nothing`, async () => {
     const o = await makeOracle({ offlineMachines: OFFLINE })
 
-    expect(
-      await messageOf(() =>
-        o.call.sessions.resume({
-          agentKind: 'claude-code',
-          cwd: '/p',
-          resume: { kind: 'claude-session', value: 'n1' },
-          conversationId: 'n1',
-          machineId: 'gone',
-        }),
-      ),
-    ).toBe("machine 'Gone' is offline")
-    expect(await o.reg.modules.sessions.listSessions(undefined, 'rpc')).toEqual([])
+    const answer = accepted(
+      await o.callAtOnce.sessions.resume({
+        agentKind: 'claude-code',
+        cwd: '/p',
+        resume: { kind: 'claude-session', value: 'n1' },
+        conversationId: 'n1',
+        machineId: 'gone',
+      }),
+    )
+    expect(await o.store.effects.get(answer.effectId)).toMatchObject({ status: 'pending' })
+    expect(await o.reg.live.sessions.listSessions(undefined, 'rpc')).toEqual([])
     expect(o.daemon.filter((m) => m.type === 'spawn')).toEqual([])
   })
 
@@ -273,7 +280,7 @@ describe('oracle: unreachable machine (the shape §3.1.4 M5 must stay distinguis
     // here lost a message sent during a 3-second daemon restart without a word.
     o.reg.gateway.detachDaemon(o.reg.sessionStore.hostMachine!.id)
     expect((await o.meta(sessionId)).status).toBe('live')
-    expect(o.reg.modules.machines.hasDaemon(o.reg.sessionStore.hostMachine!.id)).toBe(false)
+    expect(o.reg.live.machines.linkedHere(o.reg.sessionStore.hostMachine!.id)).toBe(false)
     o.daemon.length = 0
 
     const sent = await o.call.sessions.sendText({ sessionId, text: 'anyone there' })
@@ -320,32 +327,13 @@ describe('oracle: unreachable machine (the shape §3.1.4 M5 must stay distinguis
   })
 
   /**
-   * TWO INCONCLUSIVE STATES THAT USED TO LOOK ALIKE, AND WHY THE PIN BELOW DID
-   * NOT MOVE (POD-2830, reading POD-2631).
+   * TWO INCONCLUSIVE STATES, ONE CLASS (POD-2830, POD-8005).
    *
-   * Both refusals here are the SAME class and that class is the property worth
-   * guarding: a retryable 412, never a 500, and never a claim that the harness
-   * is absent. Neither half of that moved. What moved is which state the
-   * fixture describes.
-   *
-   * POD-2631 stopped serving a machine's PERSISTED inventory as evidence about
-   * a newly attached daemon (`inventoryPending` in machines/service.ts): a
-   * snapshot describes the connection that produced it, and reading it as
-   * current turns a reconnect into a confident false negative. That is the
-   * same principle this test is named for — do not make a claim the probe has
-   * not earned — applied one level down. So the two are not in tension; the
-   * second is the first, extended.
-   *
-   * The consequence for the fixture is exact. "Attach a daemon and never
-   * report" used to surface the stored timed-out probe, and now means "this
-   * connection has not reported yet" — a different, weaker answer that the
-   * timed-out wording would overstate. The pinned message below is only earned
-   * once THIS connection reports the timeout, so the fixture reports it.
-   *
-   * Re-pointing the pin at the pending-inventory wording would have been the
-   * cheap green, and it would have retired the timed-out guard while leaving
-   * its name on the file. The pending state gets its own characterization
-   * instead, so both branches stay covered.
+   * Both refusals here are the same class, and that class is the property worth guarding: a
+   * retryable 412, never a 500, and never a claim that the harness is absent. A machine's saved
+   * inventory is its own last report and holds across connections (POD-8005), so a stored
+   * timed-out probe is what the target says until it reports again; a target that has never
+   * reported has its own wording.
    */
   const TIMED_OUT_PROBE = {
     kind: 'claude-code',
@@ -354,31 +342,25 @@ describe('oracle: unreachable machine (the shape §3.1.4 M5 must stay distinguis
     login: { state: 'in' },
   } satisfies AgentInventory
 
-  /** A session on this host, plus an online `Loaded` target whose stored probe timed out. */
-  async function handoffToLoadedTarget(opts: { targetReports: boolean }): Promise<{
+  /**
+   * A session on this host, plus an online `Loaded` target: its saved report is a timed-out probe,
+   * or, `neverReported`, it has none.
+   */
+  async function handoffToLoadedTarget(opts: { neverReported?: true }): Promise<{
     handoff: () => Promise<unknown>
   }> {
     const target = asMachineId('loaded')
     const o = await makeOracle({
-      offlineMachines: [{ id: target, name: 'Loaded', agents: [TIMED_OUT_PROBE] }],
+      offlineMachines: [
+        {
+          id: target,
+          name: 'Loaded',
+          agents: [TIMED_OUT_PROBE],
+          ...(opts.neverReported ? { neverReported: true as const } : {}),
+        },
+      ],
     })
-    o.reg.gateway.attachDaemon(target, () => {})
-    if (opts.targetReports)
-      o.reg.gateway.routeDaemonFrame(target, {
-        type: 'inventoryReport',
-        machineId: target,
-        inventory: { os: 'linux', arch: 'x64', agents: [TIMED_OUT_PROBE], tools: [] },
-      })
-    o.reg.gateway.routeDaemonFrame(o.store.hostMachine!.id, {
-      type: 'inventoryReport',
-      machineId: o.store.hostMachine!.id,
-      inventory: {
-        os: 'linux',
-        arch: 'x64',
-        agents: [{ kind: 'claude-code', installed: true, login: { state: 'in' } }],
-        tools: [],
-      },
-    })
+    await o.reg.gateway.attachDaemon(target, () => {})
     await o.store.repos.addRepo('/r', o.store.hostMachine!.id, 'git@github.com:example/r.git')
     const { sessionId } = await o.call.sessions.resume({
       agentKind: 'claude-code',
@@ -390,7 +372,8 @@ describe('oracle: unreachable machine (the shape §3.1.4 M5 must stay distinguis
   }
 
   it(`${MUST_NOT_CHANGE}: a timed-out target inventory probe is a retryable 412, not a 500 or an absence claim`, async () => {
-    const { handoff } = await handoffToLoadedTarget({ targetReports: true })
+    // The saved report is the machine's own, across connections (POD-8005).
+    const { handoff } = await handoffToLoadedTarget({})
 
     await expect(handoff()).rejects.toMatchObject({
       code: 'PRECONDITION_FAILED',
@@ -399,22 +382,13 @@ describe('oracle: unreachable machine (the shape §3.1.4 M5 must stay distinguis
     })
   })
 
-  it(`${INVENTORY_PENDING}: a target whose live daemon has not reported yet refuses in the same class, with a message that does not borrow the timeout`, async () => {
-    const { handoff } = await handoffToLoadedTarget({ targetReports: false })
+  it(`${INVENTORY_PENDING}: a target whose daemon has never reported refuses in the same class, with a message that does not borrow the timeout`, async () => {
+    const { handoff } = await handoffToLoadedTarget({ neverReported: true })
 
-    // Production joins the reconnect probe for up to 25s before this fallback
-    // refusal. Advance that exact timer rather than making the lane sleep.
-    vi.useFakeTimers()
-    try {
-      const refusal = expect(handoff()).rejects.toMatchObject({
-        code: 'PRECONDITION_FAILED',
-        message:
-          "could not determine whether claude-code is installed on target machine 'Loaded' (inventory not reported yet); retry shortly",
-      })
-      // Observe the assertion immediately, including while the timer advances.
-      await Promise.all([refusal, vi.advanceTimersByTimeAsync(25_000)])
-    } finally {
-      vi.useRealTimers()
-    }
+    await expect(handoff()).rejects.toMatchObject({
+      code: 'PRECONDITION_FAILED',
+      message:
+        "could not determine whether claude-code is installed on target machine 'Loaded' (inventory not reported yet); retry shortly",
+    })
   })
 })

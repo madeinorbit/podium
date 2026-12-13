@@ -54,13 +54,18 @@ export {
   NoPostCommitScopeError,
   ParallelNestedTransactionError,
   PostCommitError,
+  type RefusalOrigin,
   SchedulerClosedError,
   StaleTransactionError,
   StoreExecutorError,
   StoreUnhealthyError,
   TransactionPoisonedError,
-  type RefusalOrigin,
+  WorkspaceOwnershipLost,
+  WorkspaceSuspendedError,
   WriteInsideReadLeaseError,
+  type WriteRefusingLevel,
+  workspaceOwnershipLostIn,
+  workspaceSuspendedIn,
 } from './errors'
 export {
   afterCommit,
@@ -92,12 +97,6 @@ export {
   type WriteEvidence,
 } from './intent-audit'
 export {
-  type PostCommitRegistrar,
-  PostCommitRegistry,
-  PostCommitRunner,
-  type PostCommitStep,
-} from './post-commit'
-export {
   type OperationLoader,
   type OperationLoaderOptions,
   operationLoader,
@@ -110,6 +109,12 @@ export {
   withOperation,
 } from './operation-scope'
 export {
+  type PostCommitRegistrar,
+  PostCommitRegistry,
+  PostCommitRunner,
+  type PostCommitStep,
+} from './post-commit'
+export {
   currentReadScope,
   inExplicitReadScope,
   type ReadScope,
@@ -120,11 +125,11 @@ export {
 export {
   createScheduler,
   DEFAULT_WATCHDOG_BUDGET_MS,
-  type WatchdogOptions,
   type Lease,
   type Scheduler,
   type SchedulerOptions,
   type SchedulerState,
+  type WatchdogOptions,
   type WatchdogReport,
 } from './scheduler'
 export {

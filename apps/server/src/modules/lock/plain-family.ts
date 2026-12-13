@@ -15,6 +15,7 @@ export const LOCK_PLAIN_REGISTRATIONS: readonly PlainDefRegistration[] =
     .map(([proc, def]) => ({
       name: `lock.${proc}`,
       def,
-      handle: async (_ctx, input, { caller, modules }) =>
-        await modules.lockCommands.run(caller, proc, def, input),
+      // The api services' lock commands (POD-8187): a holder's session is running by its row.
+      handle: async (_ctx, input, { caller, services }) =>
+        await services.lockCommands.run(caller, proc, def, input),
     }))

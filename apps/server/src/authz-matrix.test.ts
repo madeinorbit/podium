@@ -170,7 +170,7 @@ const TRANSPORTS: readonly Transport[] = [
   },
   {
     tag: 'relay',
-    site: 'apps/server/src/relay.ts — capabilityForSession: (id) => sessionsSvc.capabilityForSession(id)',
+    site: 'apps/server/src/live/relay.ts — capabilityForSession: (id) => sessionsSvc.capabilityForSession(id)',
     capabilityFor: (actor) => agentCapability(actor ?? AGENT_OF_OWNER),
   },
   {

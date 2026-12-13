@@ -4,8 +4,14 @@ import { TRPCError } from '@trpc/server'
 /**
  * STARTING A SESSION (POD-1396, from POD-1385's god-object audit).
  *
- * Two entry points and one job: turn a request for a session into a live
- * `Session` object and the machine command that starts it.
+ * Two entry points and one job: turn a request for a session into its row and
+ * the machine command that starts it. ROWS ONLY (POD-8068): any server process
+ * may run it, an api process included. No session object is kept and nothing is
+ * registered, published or emitted here; the machine process builds the resident
+ * session from the row when it hands the run over, and client apps learn of the
+ * new session through Sync. Every check reads rows: the machine, the harness in
+ * its saved inventory, the owner's use of the machine. A machine that is offline
+ * is no refusal: the run waits for it.
  *
  *   create()  resolves the REQUEST — harness, model validity, curated name,
  *             issue attachment, owner, machine — then calls spawn().
@@ -27,10 +33,11 @@ import { TRPCError } from '@trpc/server'
  * spawn WRITES THE ROW AND THE COMMAND TOGETHER (POD-7758)
  * ---------------------------------------------------------------------------
  *
- * mint → register → allocate the permanent ref, write the row and create its
- * run command, in ONE commit.
+ * insert the row, allocate the permanent ref, queue the first prompt and create
+ * its run command, in ONE commit (the caller's, when it has a transaction: an
+ * issue's start writes the issue in it).
  *
- * The ref and the command ride the same persist as the row (`additionalWrite`),
+ * The ref and the command ride the same commit as the row,
  * so a session cannot exist durably without its ref, and a new row cannot exist
  * without the command that starts it, nor the command without its row. The
  * command's id is derived from the session id: a second attempt creates no
@@ -61,44 +68,53 @@ import {
   asSessionId,
   type CredentialId,
   type IssueId,
+  joinMachinePath,
   type MachineId,
+  type RepoId,
   type SessionId,
   type SessionMeta,
   spawnedByParentSessionId,
   terminalRuntimeDriver,
   type UserId,
 } from '@podium/model'
-import type { DaemonPtyInputBatch, SessionBindingSpawnInstruction } from '@podium/protocol'
+import type { SessionBindingSpawnInstruction } from '@podium/protocol'
 import {
-  type ControlMessage,
   FIRST_START_PROMPT_MAX_BYTES,
+  type IssueWorkFolderPlan,
+  type IssueWorktreeWrite,
   jsonByteLength,
   type RuntimeAttachmentRef,
   type SessionRunCommandBody,
   type SessionRunFirstStart,
 } from '@podium/protocol/daemon'
 import { resolveRole } from '@podium/runtime'
+import type { WriteScope } from '@podium/sync'
 import { harnessSupportsEffort, harnessSupportsInitialPrompt } from '../../harness-manifest'
 import { type ResolvedLaunchSelection, resolveLaunchSelection } from '../../model-validation'
 import { soleMemberFor } from '../../sole-member'
-import type { SessionStore } from '../../store'
+import type { SessionRow, SessionStore } from '../../store'
+import { NO_LIFECYCLE } from '../../store/types'
 import { ACCESS_REFUSAL_MESSAGES } from '../credentials/access'
+import { recordCredentialEvent } from '../credentials/events'
+import { openBranchTransfer, type StartTransfer, startRevisionOf } from '../issues/branch-transfer'
+import { startTransferId } from '../issues/branch-transfer-ids'
+import { readIssue } from '../issues/issue-reader'
 import { cancelWorktreeFrees } from '../issues/worktree-free-command'
 import { createMachineCommand } from '../machine-commands'
 import type { MachineUseResolver } from '../machines/service'
 import type { MessageWriter } from '../messages/writer'
+import { ensureRepoOnMachine } from '../repos/ensure-on-machine'
 import { authorSpawnBinding } from './binding-mint'
+import type { PlannedStart, StartClone } from './clone-start'
 import { createdByForBinding } from './command-plane'
 import { CredentialRefusal, type SessionLaunchConfig } from './launch-config'
-import { NO_LONGER_ALLOWED } from './lifecycle-controller'
+import { NO_LONGER_ALLOWED } from './lifecycle-wish'
 import { normalizeAgentName } from './naming'
-import type { SessionRepository } from './repository'
 import { runCommandId, SESSION_RUN_KIND, sessionPartition } from './run-command'
-import { Session } from './session'
 import type { SessionWriter } from './session-lifecycle-types'
+import { startSessionRow } from './session-record'
+import { type RefBirth, SessionRows } from './session-rows'
 import { DEFAULT_GEOMETRY } from './session-shared'
-import type { SessionStateService } from './session-state/service'
-import type { SessionView } from './view'
 
 /**
  * What the caller of a spawn is told about the session it just created.
@@ -134,20 +150,10 @@ export interface SessionSpawnResult {
 export interface SessionStartPorts {
   readonly now: () => number
   store: SessionStore
-  view: SessionView
-  repository: SessionRepository
-  /** Its writes are the server's, after a commit (`sessions.lifecycle`, POD-6601). */
+  /** The start's commit (`sessions.lifecycle`, POD-6601): the row, its ref and its command. */
   writer: SessionWriter
-  state: SessionStateService
   launchConfig: SessionLaunchConfig
   durableLabelFor(sessionId: SessionId): string | Promise<string>
-  /** Narrow session-registry access. Deliberately not the raw Map: this module
-   *  needs exactly these three operations, and widening the shared map's reach
-   *  is the coupling POD-1396's first cut existed to remove. */
-  /** A session with this id exists, running or parked (POD-6160: from its row). */
-  hasSession(sessionId: SessionId): boolean | Promise<boolean>
-  registerSession(session: Session): void
-  sessionMachineId(sessionId: SessionId): string | undefined
   defaultMachine(): Promise<MachineId>
   machineName(machineId: MachineId): Promise<string>
   resolveMachineForAgent(
@@ -156,15 +162,15 @@ export interface SessionStartPorts {
     agentKind: AgentKind,
     use?: MachineUseResolver,
   ): Promise<MachineId>
-  onSpawnTargetLogin?(input: {
-    machineId: MachineId
-    agentKind: AgentKind
-    ownerUserId: UserId
-  }): void
-  /** The live session's route to its daemon (its later frames: input, resize, stop). */
-  toMachine(machineId: MachineId, message: ControlMessage): void | Promise<void>
-  toPtyInput(machineId: MachineId, input: DaemonPtyInputBatch): void
-  broadcastSessions(): void
+  /**
+   * Where a start with `planTarget` runs on its resolved machine, from rows only (POD-8115,
+   * `SessionWorkspace.prepareTarget`): the folder in the machine's checkout, or a provisional one
+   * and the repository's clone to make. Absent = the folder as asked (unit fixtures).
+   */
+  prepareTarget?(input: { cwd: string; machineId: MachineId }): Promise<{
+    cwd: string
+    clone?: StartClone
+  }>
   /** The issue that owns this cwd's worktree on `machineId`, if exactly one does. */
   soleOwnerForCwd(cwd: string, machineId: MachineId): Promise<IssueId | undefined>
   /** Whether `userId` may put work into the issue: every active member may
@@ -243,11 +249,6 @@ export interface SessionStartPorts {
       attachments?: readonly RuntimeAttachmentRef[]
     },
   ): Promise<string>
-  emitSessionCreated(payload: {
-    sessionId: SessionId
-    agentKind: AgentKind
-    issueId?: IssueId
-  }): void
 }
 
 export interface SessionStartInput {
@@ -300,6 +301,33 @@ export interface SessionStartInput {
   /** Born a Concertmaster (POD-7720): a Concertmaster's teammate. The row is
    *  written marked, so the session never shows unmarked. */
   concertmaster?: boolean
+  /**
+   * AN ISSUE'S PLANNED WORKTREE (POD-8068): the daemon makes or adopts it as the first step of
+   * the run, and the session starts in it. The issue's start wrote the path with the row.
+   */
+  workFolder?: IssueWorkFolderPlan
+  /** What the issue's start wrote, for the run's end (POD-8068). Only with `workFolder`. */
+  issueWorktree?: IssueWorktreeWrite
+  /**
+   * THE REPOSITORY IS NOT ON THE MACHINE YET (POD-8115, `SessionWorkspace.prepareTarget`): the
+   * start writes the session `starting` with the repository's clone in the same transaction, and
+   * the clone's end places the session and creates its run. Its first prompt is queued.
+   */
+  clone?: StartClone
+  /**
+   * THE ISSUE'S BRANCH IS ON ANOTHER MACHINE (POD-8071): the start writes the session `starting`
+   * with the branch transfer's first leg (or the repository's clone) in the same transaction, and
+   * the transfer's end creates the planned run. Its first prompt is queued. Only with `issueId`.
+   */
+  transfer?: StartTransfer
+  /**
+   * The folder names a place on any machine (a person's new session pinned to a machine): once
+   * the machine is resolved, the start finds the repository there, or saves its clone
+   * (`SessionStartPorts.prepareTarget`, POD-8115). Only with `machineId`.
+   */
+  planTarget?: true
+  /** More writes of the caller in the start's commit (an issue's start writes the issue). */
+  withStart?: (scope: WriteScope) => Promise<void>
 }
 
 /** The home a sign-in pane runs in: the credential it is for and the daemon's home id. */
@@ -308,9 +336,34 @@ export interface LoginHome {
   homeId: string
 }
 
-export class SessionStart {
-  constructor(private readonly ports: SessionStartPorts) {}
+export async function requestedTerminalDriver(
+  store: Pick<SessionStore, 'machines'>,
+  machineId: MachineId,
+  agentKind: AgentKind,
+): Promise<string> {
+  const machine = await store.machines.getMachine(machineId)
+  const driver = terminalRuntimeDriver(machine, agentKind)
+  if (!driver) {
+    throw new TRPCError({
+      code: 'PRECONDITION_FAILED',
+      message: `machine ${machineId} has no advertised terminal runtime driver for ${agentKind}`,
+    })
+  }
+  return driver.id
+}
 
+export class SessionStart {
+  /** The rows-only half of a start (POD-8117): {@link SessionSpawn}, with these ports. */
+  private readonly spawner: SessionSpawn
+
+  constructor(private readonly ports: SessionStartPorts) {
+    this.spawner = new SessionSpawn(ports)
+  }
+
+  /** {@link SessionSpawn.spawn} with this start's ports. */
+  async spawn(input: SessionSpawnInput): Promise<SessionSpawnResult> {
+    return await this.spawner.spawn(input)
+  }
   async create(input: SessionStartInput): Promise<SessionSpawnResult> {
     let draftId: IssueId | undefined
     try {
@@ -358,9 +411,10 @@ export class SessionStart {
   }
 
   private async start(
-    input: SessionStartInput,
+    asked: SessionStartInput,
     onDraft: (issueId: IssueId) => void,
   ): Promise<SessionSpawnResult> {
+    let input = asked
     if (process.env.PODIUM_REHEARSAL === '1')
       throw new TRPCError({
         code: 'PRECONDITION_FAILED',
@@ -454,16 +508,14 @@ export class SessionStart {
       agentKind,
       input.use,
     )
+    // The folder on the resolved machine, from rows only (POD-8115): what follows reads it.
+    if (input.planTarget && input.machineId && this.ports.prepareTarget) {
+      const target = await this.ports.prepareTarget({ cwd: input.cwd, machineId })
+      input = { ...input, cwd: target.cwd, ...(target.clone ? { clone: target.clone } : {}) }
+    }
     let requestedDriverId = input.requestedDriverId
     if (requestedDriverId === undefined && input.requestTerminalDriver && agentKind !== 'shell') {
-      const machine = await this.ports.store.machines.getMachine(machineId)
-      requestedDriverId = terminalRuntimeDriver(machine, agentKind)?.id
-      if (!requestedDriverId) {
-        throw new TRPCError({
-          code: 'PRECONDITION_FAILED',
-          message: `machine ${machineId} has no advertised terminal runtime driver for ${agentKind}`,
-        })
-      }
+      requestedDriverId = await requestedTerminalDriver(this.ports.store, machineId, agentKind)
     }
     // Reject an explicit model/effort the live catalog doesn't list BEFORE any
     // spawn side effect.
@@ -509,9 +561,13 @@ export class SessionStart {
     // stages them on the agent's machine at delivery (POD-2148). So is a long
     // one: the argv prompt rides the run command's wish, which is bounded
     // (POD-7758).
+    // A start that waits for its repository's clone queues it too: the run it plans is kept on
+    // the row until the clone ends, and a person's text is never kept there (POD-8115).
     const useArgv =
       taskPrompt !== undefined &&
       !initialAttachments &&
+      input.clone === undefined &&
+      input.transfer === undefined &&
       harnessSupportsInitialPrompt(agentKind) &&
       jsonByteLength(taskPrompt) <= FIRST_START_PROMPT_MAX_BYTES
     // THE BINDING PRINCIPAL, RESOLVED ONCE (POD-1516). It was previously built
@@ -528,6 +584,46 @@ export class SessionStart {
     // field existed" (ADR 9 D5 A3; see `SessionMeta.createdBy`). The human half
     // is the DELEGATING human off the principal, which is also the owner.
     const createdBy = createdByForBinding(binding.principal, ownerUserId)
+    // A TASK IS A MESSAGE: from the parent session that spawned this one
+    // (POD-4778), or else from its owner, attributed to whoever created it
+    // (POD-4846). Stored under the session's spawn-prompt id before it is
+    // queued, so its outcome settles that message: a parent is told of a
+    // failure; a person hears of it through the prompt-failed attention.
+    const parentSessionId = spawnedByParentSessionId(input.spawnedBy)
+    let promptMessageId: string | undefined
+    const queueFirstPrompt = async (): Promise<void> => {
+      if (taskPrompt === undefined || useArgv) return
+      promptMessageId = parentSessionId
+        ? await this.ports.recordSpawnPrompt?.(this.ports.writer, {
+            parentSessionId,
+            sessionId,
+            text: taskPrompt,
+            ...(initialAttachments ? { attachments: initialAttachments } : {}),
+          })
+        : await this.ports.recordOwnerPrompt?.(this.ports.writer, {
+            sessionId,
+            text: taskPrompt,
+            attribution: createdBy,
+            ...(initialAttachments ? { attachments: initialAttachments } : {}),
+          })
+      const queued = await this.ports.queueInitialPrompt({
+        writer: this.ports.writer,
+        sessionId,
+        text: taskPrompt,
+        ...(promptMessageId ? { sourceMessageId: promptMessageId } : {}),
+        // A parent's task is agent mail; a person's (or a job's) keeps the
+        // start path's own origin, as before.
+        ...(parentSessionId && promptMessageId ? { inputOrigin: 'mail' as const } : {}),
+        ...(initialAttachments ? { attachments: initialAttachments } : {}),
+      })
+      if (!queued.ok) {
+        // In the start's own commit: the row and its command are not written either.
+        throw new TRPCError({
+          code: 'PRECONDITION_FAILED',
+          message: queued.reason ?? 'initial prompt could not be queued',
+        })
+      }
+    }
     const spawned = await this.spawn({
       agentKind,
       ownerUserId,
@@ -553,53 +649,14 @@ export class SessionStart {
       binding,
       createdBy,
       sessionId,
-    })
-    // A TASK IS A MESSAGE: from the parent session that spawned this one
-    // (POD-4778), or else from its owner, attributed to whoever created it
-    // (POD-4846). Stored under the session's spawn-prompt id before it is
-    // queued, so its outcome settles that message: a parent is told of a
-    // failure; a person hears of it through the prompt-failed attention.
-    const parentSessionId = spawnedByParentSessionId(input.spawnedBy)
-    let promptMessageId: string | undefined
-    if (taskPrompt !== undefined && !useArgv) {
-      promptMessageId = parentSessionId
-        ? await this.ports.recordSpawnPrompt?.(this.ports.writer, {
-            parentSessionId,
-            sessionId: spawned.sessionId,
-            text: taskPrompt,
-            ...(initialAttachments ? { attachments: initialAttachments } : {}),
-          })
-        : await this.ports.recordOwnerPrompt?.(this.ports.writer, {
-            sessionId: spawned.sessionId,
-            text: taskPrompt,
-            attribution: createdBy,
-            ...(initialAttachments ? { attachments: initialAttachments } : {}),
-          })
-      const queued = await this.ports.queueInitialPrompt({
-        writer: this.ports.writer,
-        sessionId: spawned.sessionId,
-        text: taskPrompt,
-        ...(promptMessageId ? { sourceMessageId: promptMessageId } : {}),
-        // A parent's task is agent mail; a person's (or a job's) keeps the
-        // start path's own origin, as before.
-        ...(parentSessionId && promptMessageId ? { inputOrigin: 'mail' as const } : {}),
-        ...(initialAttachments ? { attachments: initialAttachments } : {}),
-      })
-      if (!queued.ok) {
-        throw new TRPCError({
-          code: 'PRECONDITION_FAILED',
-          message: queued.reason ?? 'initial prompt could not be queued',
-        })
-      }
-    }
-    // Fire-and-forget notification (post-spawn, so subscribers observe the new
-    // world). Its telemetry consumer reads the harness kind. The
-    // issue id is also the lifecycle fact used to establish the first eligible
-    // issue agent as its default coordinator; no cwd or prompt crosses this seam.
-    this.ports.emitSessionCreated({
-      sessionId: spawned.sessionId,
-      agentKind,
-      ...(issueId ? { issueId } : {}),
+      ...(input.workFolder ? { workFolder: input.workFolder } : {}),
+      ...(input.issueWorktree ? { issueWorktree: input.issueWorktree } : {}),
+      ...(input.clone ? { clone: input.clone } : {}),
+      ...(input.transfer ? { transfer: input.transfer } : {}),
+      withStart: async (scope) => {
+        await input.withStart?.(scope)
+        await queueFirstPrompt()
+      },
     })
     // Forcing an unlisted model is a deliberate override — make it durable and
     // observable across every spawn path.
@@ -618,6 +675,85 @@ export class SessionStart {
       })
     }
     return promptMessageId ? { ...spawned, promptMessageId } : spawned
+  }
+}
+
+/**
+ * WHAT A SPAWN NEEDS (POD-8117): rows and the store's own reads only. A start the server opens
+ * itself (a sign-in terminal, at the end of its `home.ensure`) builds it from a store and its
+ * ledger in any process (`server-spawn.ts`); a person's {@link SessionStart.create} adds the
+ * resolution ports of {@link SessionStartPorts}.
+ */
+export type SessionSpawnPorts = Pick<
+  SessionStartPorts,
+  | 'now'
+  | 'store'
+  | 'writer'
+  | 'durableLabelFor'
+  | 'defaultMachine'
+  | 'machineName'
+  | 'ownerMayUseMachine'
+  | 'recordIssueParticipation'
+> & {
+  launchConfig: Pick<
+    SessionLaunchConfig,
+    'modelDefaults' | 'selectCredential' | 'named' | 'requiredDriver'
+  >
+}
+
+/** What {@link SessionSpawn.spawn} takes. */
+export type SessionSpawnInput = Parameters<SessionSpawn['spawn']>[0]
+
+/**
+ * THE ROWS-ONLY HALF OF A START (POD-8068, POD-8117): the session row, its ref and its first
+ * `session.run`, in the caller's transaction. No registry and no session object: any process
+ * over the database runs it.
+ */
+export class SessionSpawn {
+  private readonly rows: SessionRows
+
+  constructor(private readonly ports: SessionSpawnPorts) {
+    this.rows = new SessionRows(ports.store)
+  }
+  /**
+   * Where a new row's permanent ref comes from (#474, as `SessionView.prepareRefAllocation`
+   * decides it): its issue's letters, else its repository's draft numbers when the repository
+   * has a prefix, else none. Read before the commit; allocated in it.
+   */
+  /**
+   * AN ISSUE SESSION STARTED IN THE ISSUE'S WORKTREE ADOPTS IT FIRST (POD-8068). A session spawned
+   * into an issue's recorded worktree by any caller (an agent's `podium agent spawn`, a wake that
+   * spawns, a person's new session there) gets the issue's work-folder plan without `create`: the
+   * daemon adopts the folder, or makes it from the existing branch when it is not there yet (a
+   * planned worktree still pending). Rows only; nothing is written on the issue for it, so its end
+   * changes nothing there.
+   */
+  private async adoptedWorkFolder(
+    input: { readonly issueId?: IssueId; readonly cwd: string },
+    machineId: MachineId,
+  ): Promise<IssueWorkFolderPlan | undefined> {
+    if (!input.issueId) return undefined
+    const issue = await this.ports.store.issues.getIssue(input.issueId)
+    if (!issue || issue.deletedAt || !issue.branch || !issue.worktreePath) return undefined
+    if (issue.worktreePath !== input.cwd) return undefined
+    if (issue.machineId && issue.machineId !== machineId) return undefined
+    return {
+      issueId: issue.id,
+      repoPath: issue.repoPath,
+      path: issue.worktreePath,
+      branch: issue.branch,
+    }
+  }
+
+  private async refBirth(row: SessionRow, cloning?: RepoId): Promise<RefBirth | undefined> {
+    if (row.issueId && (await readIssue(this.ports.store.issues, row.issueId))) {
+      return { issueId: row.issueId }
+    }
+    // A start that waits for its repository's clone: the repository the clone registers.
+    const repoId =
+      cloning ?? (await this.ports.store.repos.resolveRepoIdForPath(row.cwd, row.machineId))
+    if ((await this.ports.store.repos.prefixForRepoId(repoId)) === null) return undefined
+    return { repoId }
   }
 
   async spawn(input: {
@@ -657,6 +793,16 @@ export class SessionStart {
     requestedDriverId?: string
     /** Born a Concertmaster (POD-7720): see `create()`'s field of the same name. */
     concertmaster?: boolean
+    /** An issue's planned worktree (POD-8068): see `create()`'s field of the same name. */
+    workFolder?: IssueWorkFolderPlan
+    /** What the issue's start wrote (POD-8068): see `create()`'s field of the same name. */
+    issueWorktree?: IssueWorktreeWrite
+    /** The repository's clone the start waits for (POD-8115): see `create()`'s field. */
+    clone?: StartClone
+    /** The branch transfer the start waits for (POD-8071): see `create()`'s field. */
+    transfer?: StartTransfer
+    /** More writes of the caller in the start's commit, after the row is inserted. */
+    withStart?: (scope: WriteScope) => Promise<void>
   }): Promise<SessionSpawnResult> {
     if (process.env.PODIUM_REHEARSAL === '1')
       throw new TRPCError({
@@ -664,9 +810,8 @@ export class SessionStart {
         message: 'Session spawn disabled during upgrade rehearsal',
       })
     // A server-minted uuid was unique by construction; a client-supplied id is
-    // not. Reject a collision rather than let the registry overwrite the live
-    // Session (orphaning its PTY/daemon binding) or re-fire a spawn.
-    if (input.sessionId && (await this.ports.hasSession(input.sessionId))) {
+    // not. Reject a collision rather than insert over a row or re-fire a spawn.
+    if (input.sessionId && (await this.ports.store.sessions.getSession(input.sessionId))) {
       throw new TRPCError({
         code: 'CONFLICT',
         message: `refusing to reuse an existing session id: ${input.sessionId}`,
@@ -689,11 +834,6 @@ export class SessionStart {
     let ownerSettingsRead: ReturnType<SessionStore['settings']['getSettingsFor']> | undefined
     const ownerSettings = () =>
       (ownerSettingsRead ??= this.ports.store.settings.getSettingsFor(ownerUserId))
-    this.ports.onSpawnTargetLogin?.({
-      machineId,
-      agentKind: input.agentKind,
-      ownerUserId,
-    })
     const selection =
       input.launchSelection ??
       resolveLaunchSelection({
@@ -767,7 +907,7 @@ export class SessionStart {
       ...(input.bindingMachineAccess ? { machineAccess: input.bindingMachineAccess } : {}),
     })
     const delegation = authored.delegation
-    const session = new Session({
+    const row = startSessionRow({
       delegation,
       sessionId,
       durableLabel: await this.ports.durableLabelFor(sessionId),
@@ -783,15 +923,6 @@ export class SessionStart {
       createdAt: new Date(this.ports.now()).toISOString(),
       geometry: { ...DEFAULT_GEOMETRY },
       machineId,
-      // Bind the route to the LIVE machineId (tracks the local-adoption
-      // reassignment), falling back to the birth machine before the row exists.
-      toDaemon: (msg) =>
-        this.ports.toMachine(asMachineId(this.ports.sessionMachineId(sessionId) ?? machineId), msg),
-      sendInput: (input) =>
-        this.ports.toPtyInput(
-          asMachineId(this.ports.sessionMachineId(sessionId) ?? machineId),
-          input,
-        ),
       ...(input.resume ? { resume: input.resume } : {}),
       // THE MINT SITE STATES THE CLAIM (POD-2392). This is the one moment the
       // server can honestly say a launch has never had a conversation — it is
@@ -830,18 +961,11 @@ export class SessionStart {
     ) {
       throw new TRPCError({ code: 'FORBIDDEN', message: NO_LONGER_ALLOWED })
     }
-    this.ports.registerSession(session)
-    // Naming point (#474): input.issueId is the resolved birth issue (or absent
-    // for a genuinely issueless spawn) — allocate the permanent ref now, and let
-    // it ride the SAME persist as the row so a session cannot exist durably
-    // without its ref.
-    // THE REF IS ALLOCATED ONTO THIS WRITE'S DRAFT [POD-3330]. The allocation
-    // happens inside the transaction (it takes a letter from the issue, or a
-    // draft ordinal from the repo), so it has to assign into the state the row
-    // is built from rather than onto the live object beside it.
+    const workFolder = input.workFolder ?? (await this.adoptedWorkFolder(input, machineId))
     // WHAT THIS FIRST START STARTS (POD-7758): the wish of its run command,
     // fixed now. The setup (lease, label, geometry, the credential's name) is
-    // added when the command is handed to the daemon.
+    // added when the command is handed to the daemon. An issue's planned
+    // worktree rides it (POD-8068): the daemon makes it as the run's first step.
     const firstStart: SessionRunFirstStart = {
       binding: authored.binding,
       ...(launch.model ? { model: launch.model } : {}),
@@ -854,31 +978,128 @@ export class SessionStart {
       ...(input.resume ? { resume: input.resume } : {}),
       ...(input.initialPrompt ? { initialPrompt: input.initialPrompt } : {}),
       ...(input.workflowRevisionId ? { workflowRevisionId: input.workflowRevisionId } : {}),
+      ...(workFolder ? { workFolder } : {}),
     }
     const run: SessionRunCommandBody = {
       sessionId,
-      wish: { origin: 'first-start', firstStart },
+      wish: {
+        origin: 'first-start',
+        firstStart,
+        ...(input.issueWorktree ? { issueWorktree: input.issueWorktree } : {}),
+      },
     }
-    const draft = this.ports.repository.draft(session)
-    const allocateRef = await this.ports.view.prepareRefAllocation(draft)
-    // THE ROW, ITS REF AND ITS RUN COMMAND IN ONE COMMIT. The person the start
-    // is for is the command's on-behalf-of: the hand-over checks their use of
-    // the machine again (the kind's `recheck`).
-    await this.ports.repository.persistDraft(this.ports.writer, session, draft, async () => {
-      // A START CANCELS THE FREE of a closed issue's worktree it runs in (POD-7674), with the
-      // row's own write: one still waiting on the server is never sent after the start.
-      await cancelWorktreeFrees(this.ports.store, machineId, input.cwd)
-      await allocateRef?.()
-      await createMachineCommand(this.ports.store, {
-        id: runCommandId.forFirstStart(sessionId),
-        machineId,
-        kind: SESSION_RUN_KIND,
-        partition: sessionPartition(sessionId),
-        body: run,
-        onBehalfOf: ownerUserId,
-      })
+    const birth = await this.refBirth(row, input.clone?.sourceRepo.repoId ?? undefined)
+    // THE ROW, ITS REF, ITS QUEUED FIRST PROMPT AND ITS RUN COMMAND IN ONE
+    // COMMIT, in the caller's transaction when it has one (an issue start writes
+    // the issue with it). Nothing is registered here and no session object is
+    // kept: the machine process builds the resident session from this row when it
+    // hands the run over (POD-8068). The person the start is for is the command's
+    // on-behalf-of: the hand-over checks their use of the machine again.
+    const runId = runCommandId.forFirstStart(sessionId)
+    await this.ports.writer.commit({
+      write: async (scope) => {
+        // THE REPOSITORY'S CLONE (POD-8115), in this transaction: the session waits on it, and
+        // the run planned here is created by the clone's end. Present after all (registered
+        // since the placement read it): the session starts in that checkout now.
+        let placed = row
+        let waitsOn: string | undefined
+        if (input.clone) {
+          const ensured = await ensureRepoOnMachine(this.ports.store, {
+            sourceRepo: input.clone.sourceRepo,
+            machineId,
+            onBehalfOf: ownerUserId,
+            followUp: { kind: 'start', sessionId, run: (row.lifecycle ?? NO_LIFECYCLE).revision },
+          })
+          if ('refused' in ensured) {
+            throw new TRPCError({ code: 'PRECONDITION_FAILED', message: ensured.message })
+          }
+          if ('present' in ensured) {
+            const { cwdSuffix } = input.clone
+            placed = {
+              ...row,
+              cwd: cwdSuffix.length
+                ? joinMachinePath(ensured.present.repoPath, ...cwdSuffix)
+                : ensured.present.repoPath,
+            }
+          } else {
+            waitsOn = ensured.cloning.commandId
+            const plan: PlannedStart = {
+              runId,
+              run,
+              onBehalfOf: ownerUserId,
+              cwdSuffix: [...input.clone.cwdSuffix],
+            }
+            placed = { ...row, startWaitsOn: waitsOn, startRunJson: JSON.stringify(plan) }
+          }
+        }
+        // THE ISSUE'S BRANCH ON ANOTHER MACHINE (POD-8071), in this transaction: the transfer's
+        // first leg (or its repository's clone) is created, and its end creates the run planned
+        // here. A transfer that cannot be asked for refuses the start: nothing is written.
+        if (input.transfer && input.issueId && waitsOn === undefined) {
+          const { transfer } = input
+          const revision = startRevisionOf(row)
+          const opened = await openBranchTransfer(this.ports.store, {
+            facts: {
+              id: startTransferId(sessionId, revision),
+              for: 'start',
+              sessionId,
+              issueId: input.issueId,
+              sourceMachineId: transfer.sourceRepo.machineId,
+              sourceRepoPath: transfer.sourceRepo.path,
+              targetMachineId: machineId,
+              ...(transfer.targetRepoPath ? { targetRepoPath: transfer.targetRepoPath } : {}),
+              commit: transfer.commit,
+              candidates: [...transfer.candidates],
+              ...(transfer.startByMs ? { startByMs: transfer.startByMs } : {}),
+            },
+            sourceRepo: transfer.sourceRepo,
+            onBehalfOf: ownerUserId,
+            run: revision,
+          })
+          if ('refused' in opened) {
+            throw new TRPCError({ code: 'PRECONDITION_FAILED', message: opened.message })
+          }
+          waitsOn = opened.waitsOn
+          const plan: PlannedStart = {
+            runId,
+            run,
+            onBehalfOf: ownerUserId,
+            cwdSuffix: [],
+            transfer: opened.facts,
+          }
+          placed = { ...placed, startWaitsOn: waitsOn, startRunJson: JSON.stringify(plan) }
+        }
+        // A START CANCELS THE FREE of a closed issue's worktree it runs in (POD-7674), with the
+        // row's own write: one still waiting on the server is never sent after the start.
+        await cancelWorktreeFrees(this.ports.store, machineId, placed.cwd)
+        await this.ports.store.sessions.insertSession(scope, placed)
+        // THE CREDENTIAL'S USE ON THE TRAIL (POD-8457): one row per session start, with the
+        // row it starts, never per turn; who started it, which session, which machine.
+        if (named.credentialId) {
+          await recordCredentialEvent(this.ports.store, {
+            kind: 'use',
+            credentialId: named.credentialId,
+            actorUserId:
+              principal.kind === 'agent'
+                ? { agentSessionId: principal.parentBindingId, onBehalfOf: ownerUserId }
+                : ownerUserId,
+            sessionId,
+            machineId,
+          })
+        }
+        if (birth) await this.rows.allocateRef(scope, sessionId, birth)
+        await input.withStart?.(scope)
+        if (waitsOn !== undefined) return
+        await createMachineCommand(this.ports.store, {
+          id: runId,
+          machineId,
+          kind: SESSION_RUN_KIND,
+          partition: sessionPartition(sessionId),
+          body: run,
+          onBehalfOf: ownerUserId,
+        })
+      },
     })
-    this.ports.broadcastSessions()
     // THE STARTER'S PERSONAL RECORD (POD-6290): a session landing on a task
     // puts that task in its owner's set, as their own start, or as their
     // agent's when an agent spawned it. After the row and its start are

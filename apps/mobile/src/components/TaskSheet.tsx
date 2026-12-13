@@ -550,7 +550,7 @@ const SheetSessionRow = observer(function SheetSessionRow({
         {sessionTitle(session)}
       </Text>
       {session.attention ? <View style={styles.dot} /> : null}
-      <Text style={styles.rowStamp}>{relativeTime(session.lastActiveAt, Date.now())}</Text>
+      <Text style={styles.rowStamp}>{relativeTime(session.activityAt, Date.now())}</Text>
     </PressableScale>
   )
 })

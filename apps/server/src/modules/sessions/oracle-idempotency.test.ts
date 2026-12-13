@@ -19,20 +19,14 @@
  */
 
 import { asMutationId, asSessionId, type SessionId } from '@podium/model'
-import type { ControlMessage } from '@podium/protocol/daemon'
+import type { ControlMessage, MachineCommandMessage } from '@podium/protocol/daemon'
 import { afterEach, describe, expect, it } from 'vitest'
 import { reportToServer } from '../../test-support/machine-reports'
+import { sessionColumns } from '../../test-support/session-columns'
+import { deliverCommandsSent, deliveredSends, endDeliver } from '../../test-support/session-deliver'
 import { runStarted } from '../../test-support/session-run'
 import { scopedMutationId } from '../sync-write/legacy-receipt'
-import {
-  disposeOracles,
-  MUST_NOT_CHANGE,
-  makeOracle,
-  PASTE_END,
-  PASTE_START,
-  ptyFrames,
-  waitFor,
-} from './oracle-support'
+import { disposeOracles, MUST_NOT_CHANGE, makeOracle, ptyFrames, waitFor } from './oracle-support'
 
 afterEach(() => disposeOracles())
 
@@ -44,33 +38,24 @@ afterEach(() => disposeOracles())
  * aged past a composer-readiness window so the first send was typed promptly
  * (POD-2828/POD-2836). The server no longer types for an agent and no longer
  * holds a send on its view of the agent: an agent's send is ONE durable row,
- * handed on at once as ONE `runtimeDurableSendRequest` keyed by that row
- * (99ef2c33b). So the readiness aging is gone, and the dedup is asserted on
- * what an agent send now IS — the durable send and the queued row. A plain
- * shell (POD-4278) still gets raw PTY bytes, so the "does not double-type into
- * the PTY" claim is kept, byte-for-byte, on a shell. The invariant is
- * unchanged: a REPLAY delivers nothing a second time.
+ * handed on as ONE `session.deliver` command keyed by that row (99ef2c33b,
+ * POD-8062). So the readiness aging is gone, and the dedup is asserted on
+ * what a send now IS — the durable send and the queued row. A plain shell (POD-4278) is no
+ * exception since POD-8383: its machine types the row, so the "does not double-type" claim is
+ * kept on a shell as one handed-over delivery and no PTY bytes from the server. The invariant
+ * is unchanged: a REPLAY delivers nothing a second time.
  */
-type DurableSendRequest = Extract<ControlMessage, { type: 'runtimeDurableSendRequest' }>
-const durableSends = (daemon: ControlMessage[], sessionId: SessionId): DurableSendRequest[] =>
-  daemon.filter(
-    (m): m is DurableSendRequest =>
-      m.type === 'runtimeDurableSendRequest' && m.sessionId === sessionId,
-  )
+type Oracle = Awaited<ReturnType<typeof makeOracle>>
+const durableSends = (daemon: ControlMessage[], sessionId: SessionId) =>
+  deliverCommandsSent(daemon, sessionId)
 
-/** The daemon takes custody of a durable row, as a real one does. Not delivery. */
-const grantCustody = (o: Awaited<ReturnType<typeof makeOracle>>, send: DurableSendRequest) =>
-  o.reg.gateway.routeDaemonFrame(o.reg.sessionStore.hostMachine!.id, {
-    type: 'runtimeSendResult',
-    requestId: send.requestId,
-    sessionId: send.sessionId,
-    receipt: {
-      outcome: 'queued',
-      position: 1,
-      deliveredAs: 'queue',
-      at: '2026-01-01T00:00:00.000Z',
-    },
-  })
+/** The deliveries handed over, with the text the daemon reads for each. */
+const sendsWithText = (o: Oracle, sessionId: SessionId) =>
+  deliveredSends(o.reg, o.reg.sessionStore.hostMachine!.id, o.daemon, sessionId)
+
+/** The daemon's delivery queue takes a row, as a real one does. Not delivery. */
+const grantCustody = (o: Oracle, send: MachineCommandMessage) =>
+  endDeliver(o.reg, o.reg.sessionStore.hostMachine!.id, send)
 
 /** Bind a claude-code session live and idle so a send is accepted for delivery. */
 async function goIdle(o: Awaited<ReturnType<typeof makeOracle>>, sessionId: string): Promise<void> {
@@ -233,7 +218,7 @@ describe('oracle: mutationId dedup (what makes an outbox replay safe)', () => {
     const o = await makeOracle()
     const { sessionId } = await o.call.sessions.create({ agentKind: 'shell', cwd: '/p' })
     await runStarted(o.reg, sessionId)
-    await o.reg.modules.sessions.setOffer(o.reg.modules.sessions.serverWriter, {
+    await sessionColumns(o.reg).setOffer(o.reg.live.sessions.serverWriter, {
       sessionId,
       message: 'Ready to merge',
       actions: [],
@@ -249,7 +234,7 @@ describe('oracle: mutationId dedup (what makes an outbox replay safe)', () => {
     // on its own, so pinning that would not tell us whether the mutationId lock
     // is there at all. Dedup is on the id ALONE, which is what makes a replay
     // safe when the input the client re-sends has moved on.
-    await o.reg.modules.sessions.setOffer(o.reg.modules.sessions.serverWriter, {
+    await sessionColumns(o.reg).setOffer(o.reg.live.sessions.serverWriter, {
       sessionId,
       message: 'Ready to land',
       actions: [],
@@ -319,7 +304,9 @@ describe('oracle: mutationId dedup (what makes an outbox replay safe)', () => {
       'the first wake send to be handed on',
     )
     const afterFirst = durableSends(o.daemon, sessionId)
-    expect(afterFirst).toEqual([expect.objectContaining({ text: 'wake once' })])
+    expect(await sendsWithText(o, sessionId)).toEqual([
+      expect.objectContaining({ text: 'wake once' }),
+    ])
 
     await o.call.sessions.resumeAndSend({
       sessionId,
@@ -369,7 +356,9 @@ describe('oracle: mutationId dedup (what makes an outbox replay safe)', () => {
     )
     const afterFirst = durableSends(o.daemon, sessionId)
     // The instrument can say YES: something actually got handed on.
-    expect(afterFirst).toEqual([expect.objectContaining({ text: 'run it once' })])
+    expect(await sendsWithText(o, sessionId)).toEqual([
+      expect.objectContaining({ text: 'run it once' }),
+    ])
 
     await o.call.sessions.sendText({
       sessionId,
@@ -399,7 +388,7 @@ describe('oracle: mutationId dedup (what makes an outbox replay safe)', () => {
       () => durableSends(o.daemon, sessionId).length > afterFirst.length,
       'the second, distinctly-keyed send to be handed on',
     )
-    expect(durableSends(o.daemon, sessionId).map((send) => send.text)).toEqual([
+    expect((await sendsWithText(o, sessionId)).map((send) => send.text)).toEqual([
       'run it once',
       'run it twice',
     ])
@@ -422,7 +411,7 @@ describe('oracle: mutationId dedup (what makes an outbox replay safe)', () => {
     await o.call.sessions.sendText({ sessionId, text: 'carry my id', mutationId: id })
     await waitFor(() => durableSends(o.daemon, sessionId).length > 0, 'the send to be handed on')
 
-    expect(durableSends(o.daemon, sessionId)).toEqual([
+    expect(await sendsWithText(o, sessionId)).toEqual([
       expect.objectContaining({ text: 'carry my id', rowId: id, turnId: id }),
     ])
     expect((await o.store.sync.listQueuedMessages(sessionId)).map((row) => row.id)).toEqual([id])
@@ -502,7 +491,7 @@ describe('oracle: mutationId dedup (what makes an outbox replay safe)', () => {
     expect(replayed).not.toEqual(await o.call.snoozes.list())
   })
 
-  it(`${MUST_NOT_CHANGE}: a replayed send does not double-type into the PTY (a plain shell, the one session the server still types for)`, async () => {
+  it(`${MUST_NOT_CHANGE}: a replayed send to a plain shell is handed to its machine once, and the server types nothing`, async () => {
     const o = await makeOracle()
     const { sessionId } = await o.call.sessions.create({ agentKind: 'shell', cwd: '/p' })
     await runStarted(o.reg, sessionId)
@@ -527,14 +516,13 @@ describe('oracle: mutationId dedup (what makes an outbox replay safe)', () => {
       mutationId: 'msg_00000000-0000-4000-8000-00000000a001',
     })
 
-    // EXACT frame sequence: one paste and its submitting CR, once. Counting
-    // substring occurrences in a joined blob would miss a re-wrapped or
-    // re-split second delivery.
-    expect(ptyFrames(o.daemon)).toEqual([
-      { inputOrigin: 'controller', data: `${PASTE_START}only once${PASTE_END}` },
-      { inputOrigin: 'controller', data: '\r' },
-    ])
-    expect(durableSends(o.daemon, sessionId)).toEqual([])
+    // One delivery, once: the machine types its paste and submitting CR (POD-8383), and the
+    // server puts no bytes of its own on the PTY.
+    await waitFor(() => durableSends(o.daemon, sessionId).length > 0, 'the delivery command')
+    expect(
+      (await sendsWithText(o, sessionId)).map(({ text, origin }) => ({ text, origin })),
+    ).toEqual([{ text: 'only once', origin: 'controller' }])
+    expect(ptyFrames(o.daemon)).toEqual([])
     expect(
       await o.store.sync.getAppliedMutation(
         scopedMutationId(o.principal, asMutationId('msg_00000000-0000-4000-8000-00000000a001')),
@@ -560,7 +548,7 @@ describe('oracle: mutationId dedup (what makes an outbox replay safe)', () => {
 
     expect(replay.sessionId).toBe(first.sessionId)
     expect(o.daemon.filter((m) => m.type === 'spawn')).toHaveLength(1)
-    expect(await o.reg.modules.sessions.listSessions(undefined, 'rpc')).toHaveLength(1)
+    expect(await o.reg.live.sessions.listSessions(undefined, 'rpc')).toHaveLength(1)
     // The outer command-plane receipt is actor-scoped and durable, so a
     // replay survives a restart without crossing into another member's result.
     expect(

@@ -1,6 +1,6 @@
 import { createPrivateKey, sign } from 'node:crypto'
 import { EventEmitter } from 'node:events'
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { addSink, createRingBufferSink } from '@podium/logger'
@@ -9,13 +9,19 @@ import {
   CAP_TERMINAL_INPUT_BINARY_V1,
   CAP_TERMINAL_OUTPUT_BINARY_V1,
   CAP_TERMINAL_PICTURE_V1,
-  CAP_TRANSCRIPT_PATHS,
   DAEMON_WIRE_VERSION,
   DaemonPtyOutputMetadata,
   decodeBinaryEnvelope,
   encodeBinaryEnvelope,
   type PeerHello,
   type PeerHelloReply,
+  SERVICE_RESTART_CLOSE,
+  WORKSPACE_DELETED_CLOSE,
+  WORKSPACE_HELD_ELSEWHERE_CLOSE,
+  WORKSPACE_MACHINE_LIMIT_CLOSE,
+  WORKSPACE_MOVED_CLOSE,
+  WORKSPACE_RATE_LIMITED_CLOSE,
+  WORKSPACE_SUSPENDED_CLOSE,
 } from '@podium/protocol'
 import {
   CAP_CONTEXT_OBSERVATION_V1,
@@ -32,18 +38,19 @@ import { removeRecord, writeRecord } from '@podium/runtime/run-registry'
 import { developmentSourceVersion } from '@podium/runtime/source-version'
 import { openDatabase } from '@podium/runtime/sqlite'
 import {
+  instanceInstallSecrets,
   readOrCreateUpdateSigningKey,
   rotateUpdateSigningKey,
 } from '@podium/runtime/update-signing-key'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { RawData } from 'ws'
 import { buildReport } from './build-report'
-import { createDaemonConnection, describeSocketError } from './connection-state'
+import { createDaemonConnection as createConnection, describeSocketError } from './connection-state'
 import type { DaemonOptions, ReconnectTimers } from './daemon-options'
 import { releaseTestReportStores, testReportStore } from './fixtures/report-store'
 import { loadIdentity } from './identity'
 import { createQueueDrainOutbox } from './queue-drain-outbox'
-import { createRuntimeEventOutbox } from './runtime-event-outbox'
+import { createRuntimeEventOutbox, type DurableRuntimeEvent } from './runtime-event-outbox'
 
 const roots: string[] = []
 const MACHINE_ID = asMachineId('11111111-1111-4111-8111-111111111111')
@@ -61,14 +68,93 @@ const temp = (): string => {
 
 const ok: PeerHelloReply = { type: 'peerHelloOk', v: DAEMON_WIRE_VERSION, caps: [], name: 'box' }
 
+/** What a scripted server answers a daemon's hello with, and what it does with its frames. */
+type TestAttachment =
+  | { readonly established: false; readonly reply: PeerHelloReply }
+  | {
+      readonly established: true
+      readonly reply: PeerHelloReply
+      readonly machineId: string
+      deliver(msg: DaemonMessage): void
+      deliverOutput(batch: unknown): void
+      close(): void
+    }
+
+/** A scripted server behind `/daemon`: it answers the first hello; a throw drops the socket. */
+interface TestServer {
+  attach(args: { hello: PeerHello }): Promise<TestAttachment>
+}
+
+type TestOptions = DaemonOptions & { testServer?: TestServer }
+
+/**
+ * The daemon's one transport (POD-8168: no in-process link) in front of a scripted server: a
+ * socket that opens at once, hands the first text frame (the hello) to the server, answers with
+ * its reply, and passes the frames after it, decoded, to the server's `deliver` and
+ * `deliverOutput`.
+ */
+function scriptedServerSocket(server: TestServer): {
+  openSocket: () => FakeSocket
+  sendApplicationFrame: (socket: unknown, msg: DaemonMessage) => boolean
+} {
+  let attachment: Extract<TestAttachment, { established: true }> | undefined
+  return {
+    openSocket: () => {
+      attachment = undefined
+      const socket = new FakeSocket()
+      let helloSeen = false
+      const send = socket.send.bind(socket)
+      socket.send = (data: string | Uint8Array) => {
+        send(data)
+        if (typeof data !== 'string') {
+          const decoded = decodeBinaryEnvelope(data, DaemonPtyOutputMetadata)
+          const meta = decoded.metadata as Record<string, unknown>
+          const { v: _v, ...rest } = meta
+          attachment?.deliverOutput({ ...rest, bytes: decoded.payload })
+          return
+        }
+        if (helloSeen) return
+        helloSeen = true
+        void server.attach({ hello: JSON.parse(data) as PeerHello }).then(
+          (answer) => {
+            if (answer.established) attachment = answer
+            socket.message(answer.reply)
+          },
+          () => socket.emit('close', 1006),
+        )
+      }
+      const close = socket.close.bind(socket)
+      socket.close = () => {
+        attachment?.close()
+        attachment = undefined
+        close()
+      }
+      queueMicrotask(() => socket.emit('open'))
+      return socket
+    },
+    sendApplicationFrame: (_socket, msg) => {
+      attachment?.deliver(msg)
+      return true
+    },
+  }
+}
+
+/** Every connection of these tests: one with a scripted server reaches it over its socket. */
+function createDaemonConnection(
+  deps: Parameters<typeof createConnection>[0] & { options: TestOptions },
+): ReturnType<typeof createConnection> {
+  const server = deps.options.testServer
+  return createConnection(server ? { ...deps, ...scriptedServerSocket(server) } : deps)
+}
+
 function localOptions(
   capture: (hello: PeerHello) => void,
-  extra: Partial<DaemonOptions> = {},
-): DaemonOptions {
+  extra: Partial<TestOptions> = {},
+): TestOptions {
   return {
     serverUrl: 'ws://unused',
     identityDir: temp(),
-    localLink: {
+    testServer: {
       attach: async ({ hello }) => {
         capture(hello)
         return {
@@ -86,7 +172,7 @@ function localOptions(
 }
 
 function connection(
-  options: DaemonOptions,
+  options: TestOptions,
   identity: { token?: string; updatePubkey?: string } = {},
 ) {
   return createDaemonConnection({
@@ -152,7 +238,7 @@ describe('startup admission ownership', () => {
   it('does not commit startup migrations when the server update-key pin refuses admission', async () => {
     const admitted = vi.fn()
     const options = localOptions(() => {}, { machineToken: 'retained-token', onAdmitted: admitted })
-    options.localLink = {
+    options.testServer = {
       attach: async () => ({
         established: true,
         reply: { ...ok, updatePubkey: 'new-server-key' },
@@ -196,7 +282,6 @@ describe('daemon connection credential state machine', () => {
     await state.start()
     expect(hello?.caps).toContain(CAP_TERMINAL_OUTPUT_BINARY_V1)
     expect(hello?.caps).toContain(CAP_TERMINAL_PICTURE_V1)
-    expect(hello?.caps).toContain(CAP_TRANSCRIPT_PATHS)
     expect(hello).toMatchObject({
       type: 'peerHello',
       peerRole: 'machine',
@@ -211,7 +296,6 @@ describe('daemon connection credential state machine', () => {
       // A source daemon offers NO delivery: it has no install directory, so a
       // verified bundle is bytes it would have nowhere to put (spec §1).
       expect(hello.caps).not.toContain('update.delivery.feed')
-      expect(hello.caps).toContain('shipping.train.v2')
     } else {
       expect(hello?.caps).toEqual(expect.arrayContaining(['update.delivery.feed']))
     }
@@ -242,7 +326,6 @@ describe('daemon connection credential state machine', () => {
 
     expect(hello?.build).toBeUndefined()
     expect(hello?.caps).not.toContain('update.delivery.feed')
-    expect(hello?.caps).toContain('shipping.train.v2')
     await state.close()
   })
 
@@ -355,7 +438,7 @@ describe('daemon connection credential state machine', () => {
   it('pins the server key on first bootstrap and refuses later rotation', async () => {
     const firstOptions = localOptions(() => {}, { machineToken: 'local-secret' })
     const identityDir = firstOptions.identityDir as string
-    firstOptions.localLink = {
+    firstOptions.testServer = {
       attach: async () => ({
         established: true,
         reply: { ...ok, updatePubkey: 'server-key-1' },
@@ -372,7 +455,7 @@ describe('daemon connection credential state machine', () => {
     await first.close()
 
     const secondOptions = localOptions(() => {}, { machineToken: 'local-secret', identityDir })
-    secondOptions.localLink = {
+    secondOptions.testServer = {
       attach: async () => ({
         established: true,
         reply: { ...ok, updatePubkey: 'server-key-2' },
@@ -391,7 +474,7 @@ describe('daemon connection credential state machine', () => {
   it('pins the update key for an existing bearer and leaves it unchanged on reconnect', async () => {
     const firstOptions = localOptions(() => {}, { machineToken: 'stage-one-token' })
     const identityDir = firstOptions.identityDir as string
-    firstOptions.localLink = {
+    firstOptions.testServer = {
       attach: async () => ({
         established: true,
         reply: {
@@ -428,7 +511,7 @@ describe('daemon connection credential state machine', () => {
     // blocking here would brick every daemon enrolled before the guard.
     const options = localOptions(() => {}, { identityDir: temp() })
     const identityDir = options.identityDir as string
-    options.localLink = {
+    options.testServer = {
       attach: async () => ({
         established: true,
         reply: { ...ok, updatePubkey: 'server-key-1' },
@@ -452,10 +535,13 @@ describe('daemon connection credential state machine', () => {
     signingDir.exec(
       'CREATE TABLE server_secrets (key TEXT PRIMARY KEY, value TEXT NOT NULL, updated_at TEXT NOT NULL)',
     )
-    const original = readOrCreateUpdateSigningKey(signingDir)
+    signingDir.exec(
+      'CREATE TABLE install_vault_key (id INTEGER NOT NULL PRIMARY KEY CHECK (id = 1), key_id TEXT NOT NULL, wrapped_data_key TEXT NOT NULL, created_at TEXT NOT NULL)',
+    )
+    const original = readOrCreateUpdateSigningKey(signingDir, { secrets: instanceInstallSecrets })
     const firstOptions = localOptions(() => {}, { machineToken: 'stage-one-token' })
     const identityDir = firstOptions.identityDir as string
-    firstOptions.localLink = {
+    firstOptions.testServer = {
       attach: async () => ({
         established: true,
         reply: { ...ok, issuedToken: 'token-1', updatePubkey: original.publicKey },
@@ -470,10 +556,10 @@ describe('daemon connection credential state machine', () => {
     await first.start()
     await first.close()
 
-    const rotated = rotateUpdateSigningKey(signingDir)
+    const rotated = rotateUpdateSigningKey(signingDir, { secrets: instanceInstallSecrets })
     signingDir.close()
     const secondOptions = localOptions(() => {}, { identityDir })
-    secondOptions.localLink = {
+    secondOptions.testServer = {
       attach: async () => ({
         established: true,
         reply: {
@@ -498,7 +584,7 @@ describe('daemon connection credential state machine', () => {
   it('refuses a changed server key on ordinary reconnect', async () => {
     const firstOptions = localOptions(() => {}, { machineToken: 'stage-one-token' })
     const identityDir = firstOptions.identityDir as string
-    firstOptions.localLink = {
+    firstOptions.testServer = {
       attach: async () => ({
         established: true,
         reply: {
@@ -518,7 +604,7 @@ describe('daemon connection credential state machine', () => {
     await first.close()
 
     const secondOptions = localOptions(() => {}, { identityDir })
-    secondOptions.localLink = {
+    secondOptions.testServer = {
       attach: async () => ({
         established: true,
         reply: { ...ok, updatePubkey: 'server-key-2' },
@@ -539,7 +625,7 @@ describe('daemon connection credential state machine', () => {
     const setTimeout = vi.fn()
     const timers: ReconnectTimers = { setTimeout, clearTimeout: vi.fn() }
     const options = localOptions(() => {}, { machineToken: 'bad', reconnectTimers: timers })
-    options.localLink = {
+    options.testServer = {
       attach: async () => ({
         established: false,
         reply: { type: 'peerHelloRejected', reason: 'auth-failed', message: 'denied' },
@@ -548,7 +634,9 @@ describe('daemon connection credential state machine', () => {
     const state = connection(options)
     await expect(state.start()).rejects.toThrow(/denied/)
     expect(state.state).toBe('unauthorized')
-    expect(setTimeout).not.toHaveBeenCalled()
+    // Only the socket's open and hello deadlines (10 s each, cleared with the socket): no
+    // reconnect backoff is armed.
+    expect(setTimeout.mock.calls.map((call) => call[1])).toEqual([10_000, 10_000])
   })
 })
 
@@ -617,33 +705,436 @@ function timerHarness() {
   return { timers, next, runNext, pending }
 }
 
-function remoteConnection(sockets: FakeSocket[], timers: ReconnectTimers, identityDir = temp()) {
+function remoteConnection(
+  sockets: FakeSocket[],
+  timers: ReconnectTimers,
+  identityDir = temp(),
+  random = Math.random,
+  extra: { workspaceId?: string; now?: () => number; reportDir?: string } = {},
+) {
   let socketIndex = 0
   const onConnected = vi.fn()
   const onTerminal = vi.fn()
   const onLinkLost = vi.fn()
   const onTranscriptGaps = vi.fn()
+  const store = testReportStore(extra.reportDir ?? temp())
+  const queueDrainOutbox = createQueueDrainOutbox(store)
+  const runtimeEventOutbox = createRuntimeEventOutbox(store)
+  const sendApplicationFrame = vi.fn(() => true)
   const state = createDaemonConnection({
-    options: { serverUrl: 'ws://server', identityDir, reconnectTimers: timers },
+    options: {
+      serverUrl: 'ws://server',
+      identityDir,
+      reconnectTimers: timers,
+      workspaceId: extra.workspaceId,
+    },
     build: buildReport(process.env, undefined),
     machineId: MACHINE_ID,
     identity: { token: 'token' },
     receiveApplicationFrame: vi.fn(),
-    sendApplicationFrame: vi.fn(() => true),
-    queueDrainOutbox: createQueueDrainOutbox(testReportStore(temp())),
-    runtimeEventOutbox: createRuntimeEventOutbox(testReportStore(temp())),
+    sendApplicationFrame,
+    queueDrainOutbox,
+    runtimeEventOutbox,
     onConnected,
     onTerminal,
     onLinkLost,
     onTranscriptGaps,
+    random,
+    now: extra.now,
     openSocket: () => {
       const active = sockets[socketIndex++]
       if (!active) throw new Error('test exhausted its fake sockets')
       return active
     },
   })
-  return { state, onConnected, onTerminal, onLinkLost, onTranscriptGaps }
+  return {
+    state,
+    onConnected,
+    onTerminal,
+    onLinkLost,
+    onTranscriptGaps,
+    sendApplicationFrame,
+    queueDrainOutbox,
+    runtimeEventOutbox,
+  }
 }
+
+it.each([
+  WORKSPACE_MOVED_CLOSE,
+  WORKSPACE_HELD_ELSEWHERE_CLOSE,
+])('redials a workspace move ($code) within 500 ms with one info line', async (close) => {
+  const harness = timerHarness()
+  const sockets = [new FakeSocket(), new FakeSocket()]
+  const { state } = remoteConnection(sockets, harness.timers)
+  const sink = createRingBufferSink()
+  const removeSink = addSink(sink)
+  try {
+    void state.start()
+    sockets[0]!.emit('close', close.code)
+    const retry = harness.pending()[0]!
+    expect(retry.ms).toBeGreaterThanOrEqual(0)
+    expect(retry.ms).toBeLessThanOrEqual(500)
+    expect(state.state).toBe('backoff')
+    const lines = sink.snapshot().filter((record) => record.code === close.code)
+    expect(lines).toEqual([expect.objectContaining({ level: 'info', code: close.code })])
+    harness.runNext(retry.ms)
+    expect(state.state).toBe('connecting')
+    sockets[1]!.emit('open')
+    expect(sockets[1]!.sent).toHaveLength(1)
+  } finally {
+    await state.close()
+    removeSink()
+  }
+})
+
+it.each([
+  [403, 'workspace_suspended', 'suspended'],
+  [410, 'workspace_deleted', 'deleted'],
+  [403, 'plan_limit_reached', 'backoff'],
+] as const)('handles HTTP %s %s during a Node ws upgrade', async (statusCode, error, expected) => {
+  const harness = timerHarness()
+  const socket = new FakeSocket()
+  const { state, onTerminal } = remoteConnection([socket], harness.timers)
+  try {
+    void state.start()
+    const response = Object.assign(new EventEmitter(), { statusCode, setEncoding: vi.fn() })
+    socket.emit('unexpected-response', {}, response)
+    response.emit('data', '{"error":')
+    response.emit('data', JSON.stringify(error) + '}')
+    response.emit('end')
+    expect(state.state).toBe(expected)
+    if (expected === 'suspended') expect(harness.pending().map((t) => t.ms)).toEqual([600_000])
+    if (expected === 'deleted') expect(harness.pending()).toEqual([])
+    expect(onTerminal).not.toHaveBeenCalled()
+  } finally {
+    await state.close()
+  }
+})
+
+it('waits ten minutes per suspended dial and drains both outboxes after admission', async () => {
+  const harness = timerHarness()
+  const sockets = [new FakeSocket(), new FakeSocket(), new FakeSocket()]
+  const dir = temp()
+  const { state, onTerminal, sendApplicationFrame, queueDrainOutbox, runtimeEventOutbox } =
+    remoteConnection(sockets, harness.timers, dir)
+  const sink = createRingBufferSink()
+  const removeSink = addSink(sink)
+  try {
+    void state.start()
+    sockets[0]!.emit('open')
+    sockets[0]!.message(ok)
+    sockets[0]!.emit('close', WORKSPACE_SUSPENDED_CLOSE.code)
+    const report: DaemonMessage = {
+      type: 'runtimeQueueDrainAbandoned',
+      reportId: 'report-1',
+      sessionId: asSessionId('session-1'),
+      turnIds: ['message-1'],
+      reason: 'never-live',
+    }
+    const event = retainedEvent('during-suspension')
+    state.send(report)
+    state.send(event)
+    expect(queueDrainOutbox.pending()).toEqual([report])
+    expect(runtimeEventOutbox.pending()).toEqual([event])
+    expect(sendApplicationFrame).not.toHaveBeenCalled()
+    for (const index of [1, 2]) {
+      expect(state.state).toBe('suspended')
+      expect(readConnectivityForTest(dir)?.state).toBe('suspended')
+      expect(harness.pending().map((t) => t.ms)).toEqual([600_000])
+      harness.runNext(600_000)
+      sockets[index]!.emit('open')
+      if (index === 1) sockets[index]!.emit('close', WORKSPACE_SUSPENDED_CLOSE.code)
+    }
+    expect(sink.snapshot().filter((r) => r.code === WORKSPACE_SUSPENDED_CLOSE.code)).toHaveLength(1)
+    sockets[2]!.message(ok)
+    expect(state.state).toBe('connected')
+    expect(sendApplicationFrame).toHaveBeenCalledWith(sockets[2], report)
+    expect(sendApplicationFrame).toHaveBeenCalledWith(sockets[2], event)
+    state.acknowledgeQueueDrainReport('report-1')
+    state.acknowledgeRuntimeEvent('during-suspension')
+    expect(queueDrainOutbox.pending()).toEqual([])
+    expect(runtimeEventOutbox.pending()).toEqual([])
+    expect(onTerminal).not.toHaveBeenCalled()
+  } finally {
+    await state.close()
+    removeSink()
+  }
+})
+
+it.each([
+  'close',
+  'http',
+] as const)('drops both outboxes on deletion via %s without stopping sessions or touching worktrees', async (signal) => {
+  const harness = timerHarness()
+  const socket = new FakeSocket()
+  const dir = temp()
+  const { state, onTerminal, queueDrainOutbox, runtimeEventOutbox } = remoteConnection(
+    [socket],
+    harness.timers,
+    dir,
+  )
+  const worktree = temp()
+  writeFileSync(join(worktree, 'running-agent.txt'), 'unsaved work')
+  try {
+    void state.start()
+    state.send(retainedEvent('drop-event'))
+    state.send(drainReport('drop-report'))
+    const journal = runtimeEventOutbox.deliveryJournal(asSessionId('running-agent'))
+    journal.store('active-row')
+    journal.start('active-row')
+    if (signal === 'close') socket.emit('close', WORKSPACE_DELETED_CLOSE.code)
+    else httpAnswer(socket, 410, 'workspace_deleted')
+    state.send(retainedEvent('later'))
+    // The host can enqueue just before connection.send; the outbox itself is sealed.
+    runtimeEventOutbox.enqueue(retainedEvent('late-host-event'))
+    queueDrainOutbox.enqueue(drainReport('late-host-report'))
+    expect(runtimeEventOutbox.pending()).toEqual([])
+    expect(queueDrainOutbox.pending()).toEqual([])
+    expect(journal.read('active-row')).toMatchObject({ typingStarted: true })
+    expect(state.state).toBe('deleted')
+    expect(readConnectivityForTest(dir)?.state).toBe('deleted')
+    expect(readDaemonHealth(dir)?.state).toBe('deleted')
+    expect(onTerminal).not.toHaveBeenCalled()
+    expect(harness.pending()).toEqual([])
+    expect(readdirSync(worktree)).toEqual(['running-agent.txt'])
+    expect(readFileSync(join(worktree, 'running-agent.txt'), 'utf8')).toBe('unsaved work')
+  } finally {
+    await state.close()
+  }
+})
+
+function drainReport(reportId: string) {
+  return {
+    type: 'runtimeQueueDrainAbandoned' as const,
+    reportId,
+    sessionId: asSessionId('running-agent'),
+    turnIds: ['turn-1'],
+    reason: 'never-live' as const,
+  }
+}
+
+function httpAnswer(socket: FakeSocket, statusCode = 404, error = 'workspace_not_found') {
+  const response = Object.assign(new EventEmitter(), { statusCode, setEncoding: vi.fn() })
+  socket.emit('unexpected-response', {}, response)
+  response.emit('data', JSON.stringify({ error }))
+  response.emit('end')
+}
+
+it('keeps prior-version admission evidence when the first upgraded daemon starts after the purge', async () => {
+  let now = 1_000
+  const dir = temp()
+  writeConnectivity(
+    { state: 'disconnected', serverUrl: 'ws://server', lastHelloOkAt: new Date(0).toISOString() },
+    dir,
+  )
+  const timers = timerHarness()
+  const sockets = [new FakeSocket(), new FakeSocket()]
+  const link = remoteConnection(sockets, timers.timers, dir, Math.random, {
+    workspaceId: 'ws-a',
+    now: () => now,
+  })
+  try {
+    void link.state.start()
+    link.state.send(retainedEvent('old-version-event'))
+    httpAnswer(sockets[0]!)
+    expect(link.runtimeEventOutbox.pending()).toHaveLength(1)
+    now += 24 * 60 * 60_000
+    timers.runNext(timers.pending()[0]!.ms)
+    httpAnswer(sockets[1]!)
+    expect(link.state.state).toBe('deleted')
+    expect(link.runtimeEventOutbox.pending()).toEqual([])
+    expect(link.onTerminal).not.toHaveBeenCalled()
+  } finally {
+    await link.state.close()
+  }
+})
+
+it("a gone link's outboxes are dropped after 24 hours and other links keep theirs", async () => {
+  let now = 1_000
+  const harness = timerHarness()
+  const sockets = Array.from({ length: 4 }, () => new FakeSocket())
+  const dir = temp()
+  const reportDir = temp()
+  const a = remoteConnection(sockets, harness.timers, dir, Math.random, {
+    workspaceId: 'ws-a',
+    now: () => now,
+    reportDir,
+  })
+  const otherTimers = timerHarness()
+  const otherSocket = new FakeSocket()
+  const b = remoteConnection([otherSocket], otherTimers.timers, temp(), Math.random, {
+    workspaceId: 'ws-b',
+  })
+  const worktree = temp()
+  writeFileSync(join(worktree, 'running-agent.txt'), 'keep my work')
+  try {
+    for (const [link, socket] of [
+      [a, sockets[0]!],
+      [b, otherSocket],
+    ] as const) {
+      void link.state.start()
+      socket.emit('open')
+      socket.message(ok)
+      link.state.send(retainedEvent(link === a ? 'event-a' : 'event-b'))
+      link.state.send(drainReport(link === a ? 'report-a' : 'report-b'))
+    }
+    const journal = a.runtimeEventOutbox.deliveryJournal(asSessionId('running-agent'))
+    journal.store('active-row')
+    journal.start('active-row')
+    sockets[0]!.emit('close', 1006)
+    for (const [index, hours] of [
+      [1, 0],
+      [2, 23],
+      [3, 24],
+    ] as const) {
+      now = 1_000 + hours * 60 * 60_000
+      harness.runNext(harness.pending()[0]!.ms)
+      httpAnswer(sockets[index]!)
+      if (hours < 24) {
+        expect(a.state.state).toBe('backoff')
+        expect(a.runtimeEventOutbox.pending()).toHaveLength(1)
+        expect(a.queueDrainOutbox.pending()).toHaveLength(1)
+      }
+    }
+    expect(a.state.state).toBe('deleted')
+    expect(readConnectivityForTest(dir)?.state).toBe('deleted')
+    expect(readDaemonHealth(dir)?.state).toBe('deleted')
+    expect(a.runtimeEventOutbox.pending()).toEqual([])
+    expect(a.queueDrainOutbox.pending()).toEqual([])
+    expect(harness.pending()).toEqual([])
+    expect(b.state.state).toBe('connected')
+    expect(b.runtimeEventOutbox.pending().map((event) => event.deliveryId)).toEqual(['event-b'])
+    expect(b.queueDrainOutbox.pending().map((report) => report.reportId)).toEqual(['report-b'])
+    expect(a.onTerminal).not.toHaveBeenCalled()
+    expect(b.onTerminal).not.toHaveBeenCalled()
+    expect(journal.read('active-row')).toMatchObject({ typingStarted: true })
+    expect(readdirSync(worktree)).toEqual(['running-agent.txt'])
+    expect(readFileSync(join(worktree, 'running-agent.txt'), 'utf8')).toBe('keep my work')
+    await a.state.close()
+    // Restarting the process cannot revive a durably deleted link.
+    const restarted = remoteConnection([], timerHarness().timers, dir, Math.random, {
+      workspaceId: 'ws-a',
+      reportDir,
+    })
+    await restarted.state.start()
+    expect(restarted.state.state).toBe('deleted')
+    await restarted.state.close()
+  } finally {
+    await a.state.close()
+    await b.state.close()
+  }
+})
+
+it('jitters each 1012 redial over two seconds without changing ordinary backoff', async () => {
+  const harness = timerHarness()
+  const sockets = Array.from({ length: 4 }, () => new FakeSocket())
+  const random = vi
+    .fn(() => 0.9999)
+    .mockReturnValueOnce(0)
+    .mockReturnValueOnce(0.75)
+  const { state } = remoteConnection(sockets, harness.timers, temp(), random)
+  try {
+    void state.start()
+    for (const [index, delay] of [0, 1500, 1999].entries()) {
+      sockets[index]?.emit('close', SERVICE_RESTART_CLOSE.code)
+      expect(harness.pending().map((timer) => timer.ms)).toEqual([delay])
+      expect(state.state).toBe('backoff')
+      harness.runNext(delay)
+      expect(state.state).toBe('connecting')
+    }
+    expect(random).toHaveBeenCalledTimes(3)
+    sockets[3]?.emit('close', 1006)
+    expect(harness.pending().map((timer) => timer.ms)).toEqual([500])
+  } finally {
+    await state.close()
+  }
+})
+
+it('warns on 4430 and backs off from 500 ms to a 60 second cap', async () => {
+  const harness = timerHarness()
+  const delays = [500, 1000, 2000, 4000, 8000, 16_000, 32_000, 60_000, 60_000]
+  const sockets = Array.from({ length: delays.length + 1 }, () => new FakeSocket())
+  const { state } = remoteConnection(sockets, harness.timers)
+  const sink = createRingBufferSink()
+  const removeSink = addSink(sink)
+  try {
+    void state.start()
+    for (const [i, delay] of delays.entries()) {
+      sockets[i]!.emit('close', WORKSPACE_MACHINE_LIMIT_CLOSE.code)
+      expect(harness.pending().map((timer) => timer.ms)).toEqual([delay])
+      harness.runNext(delay)
+      expect(state.state).toBe('connecting')
+    }
+    expect(
+      sink.snapshot().filter((record) => record.code === WORKSPACE_MACHINE_LIMIT_CLOSE.code),
+    ).toEqual(
+      delays.map((delay) =>
+        expect.objectContaining({
+          level: 'warn',
+          msg: 'the server refused this machine: the workspace has too many machines connected',
+          retryBackoffMs: delay,
+        }),
+      ),
+    )
+    // An ordinary socket loss retains the existing five-second cap.
+    sockets.at(-1)!.emit('close', 1006)
+    expect(harness.pending().map((timer) => timer.ms)).toEqual([5000])
+  } finally {
+    await state.close()
+    removeSink()
+  }
+})
+
+it('backs off a link closed for its budget (4431) from 5 s to a minute, and starts over after a steady link (POD-8714)', async () => {
+  const harness = timerHarness()
+  let now = 1_000_000
+  const delays = [5_000, 10_000, 20_000, 40_000, 60_000, 60_000]
+  const sockets = Array.from({ length: delays.length + 2 }, () => new FakeSocket())
+  const { state } = remoteConnection(sockets, harness.timers, temp(), Math.random, {
+    now: () => now,
+  })
+  const sink = createRingBufferSink()
+  const removeSink = addSink(sink)
+  /** Run the reconnect timer: the last one armed with that wait. */
+  const redial = (ms: number) => {
+    const timer = harness
+      .pending()
+      .filter((pending) => pending.ms === ms)
+      .at(-1)
+    if (!timer) throw new Error(`no pending ${ms}ms timer`)
+    timer.cleared = true
+    timer.fn()
+  }
+  const closesFor = () =>
+    sink
+      .snapshot()
+      .filter((record) => record.code === WORKSPACE_RATE_LIMITED_CLOSE.code)
+      .map((record) => record.retryBackoffMs)
+  try {
+    void state.start()
+    // An honest link the server keeps closing after 30 s over its budget: each wait is longer.
+    for (const [i, delay] of delays.entries()) {
+      sockets[i]!.emit('open')
+      sockets[i]!.message(ok)
+      expect(state.state).toBe('connected')
+      now += 30_000
+      sockets[i]!.emit('close', WORKSPACE_RATE_LIMITED_CLOSE.code)
+      expect(closesFor().at(-1)).toBe(delay)
+      redial(delay)
+    }
+    expect(closesFor()).toEqual(delays)
+    // A link that then stays up two minutes is steady: the next close waits 5 s again.
+    const steady = sockets[delays.length]!
+    steady.emit('open')
+    steady.message(ok)
+    now += 120_000
+    steady.emit('close', WORKSPACE_RATE_LIMITED_CLOSE.code)
+    expect(closesFor().at(-1)).toBe(5_000)
+  } finally {
+    await state.close()
+    removeSink()
+  }
+})
 
 function remoteHarness() {
   const socket = new FakeSocket()
@@ -698,10 +1189,9 @@ it('converts remote typed output to one legacy payload without changing JSON sen
   })
 
   const diagnostic = {
-    type: 'machineDiagnostic',
-    code: 'still-json',
-    title: 'Still JSON',
-    body: 'The ordinary sender stays unchanged.',
+    type: 'spawnError',
+    sessionId: asSessionId('still-json'),
+    message: 'The ordinary sender stays unchanged.',
   } as const
   h.state.send(diagnostic)
   expect(h.sendApplicationFrame).toHaveBeenNthCalledWith(2, h.socket, diagnostic)
@@ -893,7 +1383,7 @@ it('ignores every later frame while an invalid binary socket is closing', async 
     Buffer.from(JSON.stringify({ type: 'redraw', sessionId: asSessionId('late') })) as RawData,
     false,
   )
-  h.state.send({ type: 'machineDiagnostic', code: 'late', title: 'late', body: 'late' })
+  h.state.send({ type: 'spawnError', sessionId: asSessionId('late'), message: 'late' })
 
   expect(h.socket.closeCalls).toBe(1)
   expect(h.receiveBinaryInput).not.toHaveBeenCalled()
@@ -966,58 +1456,16 @@ it('clears accepted binary selection before a reconnect handshake', async () => 
   await state.close()
 })
 
-it('delivers local typed output by reference without changing JSON sends', async () => {
-  const deliver = vi.fn()
-  const deliverOutput = vi.fn()
-  const options = localOptions(() => {}, { machineToken: 'local-secret' })
-  options.localLink = {
-    attach: async () => ({
-      established: true,
-      reply: ok,
-      machineId: MACHINE_ID,
-      deliver,
-      deliverOutput,
-      close: vi.fn(),
-    }),
-  }
-  const state = connection(options)
-  await state.start()
-
-  const bytes = Uint8Array.from([0x00, 0xff, 0x80])
-  const batch = {
-    sessionId: asSessionId('session-local'),
-    sourceFrames: 2,
-    bytes,
-  }
-  state.sendOutput(batch)
-  expect(deliverOutput).toHaveBeenCalledWith(batch)
-  expect(deliverOutput.mock.calls[0]![0]).toBe(batch)
-  expect(deliverOutput.mock.calls[0]![0].bytes).toBe(bytes)
-  expect(deliver).not.toHaveBeenCalled()
-
-  const diagnostic = {
-    type: 'machineDiagnostic',
-    code: 'local-json',
-    title: 'Local JSON',
-    body: 'The ordinary local sender stays unchanged.',
-  } as const
-  state.send(diagnostic)
-  expect(deliver).toHaveBeenCalledWith(diagnostic)
-  expect(deliver.mock.calls[0]![0]).toBe(diagnostic)
-  expect(deliverOutput).toHaveBeenCalledTimes(1)
-  await state.close()
-})
-
 it.each([
   { caps: [CAP_TERMINAL_OUTPUT_BINARY_V1, CAP_TERMINAL_PICTURE_V1], delivered: true },
   { caps: [CAP_TERMINAL_OUTPUT_BINARY_V1], delivered: false },
-])('hands a picture to an in-process server only when it accepted pictures (%j)', async ({
+])('hands a picture to the server only when it accepted pictures (%j)', async ({
   caps,
   delivered,
 }) => {
   const deliverOutput = vi.fn()
   const options = localOptions(() => {}, { machineToken: 'local-secret' })
-  options.localLink = {
+  options.testServer = {
     attach: async () => ({
       established: true,
       reply: { ...ok, caps },
@@ -1243,7 +1691,7 @@ it('reports each established link lost once, before the reconnect, and never a f
 
 const transcriptDelta = (sessionId: string): DaemonMessage =>
   ({ type: 'transcriptDelta', sessionId, items: [] }) as unknown as DaemonMessage
-const retainedEvent = (deliveryId: string): DaemonMessage => ({
+const retainedEvent = (deliveryId: string): DurableRuntimeEvent => ({
   type: 'runtimeEvent',
   deliveryId,
   sessionId: asSessionId('session-events'),
@@ -1388,47 +1836,6 @@ it('keeps the daemon boot identity when the live source changes before reconnect
   }
 })
 
-it('retains a host diagnostic until the machine transport authenticates', async () => {
-  const socket = new FakeSocket()
-  const sendApplicationFrame = vi.fn(() => true)
-  const state = createDaemonConnection({
-    options: { serverUrl: 'ws://server', identityDir: temp() },
-    build: buildReport(process.env, undefined),
-    machineId: MACHINE_ID,
-    identity: { token: 'token' },
-    receiveApplicationFrame: vi.fn(),
-    sendApplicationFrame,
-    queueDrainOutbox: createQueueDrainOutbox(testReportStore(temp())),
-    runtimeEventOutbox: createRuntimeEventOutbox(testReportStore(temp())),
-    onConnected: vi.fn(),
-    onTerminal: vi.fn(),
-    openSocket: () => socket,
-  })
-
-  const started = state.start()
-  state.send({
-    type: 'machineDiagnostic',
-    code: 'codex-version-unsupported',
-    title: 'Codex hooks need review',
-    body: 'Codex 0.999 is not recognized; local files were left untouched.',
-    observedVersion: 'codex-cli 0.999.0',
-  })
-  expect(sendApplicationFrame).not.toHaveBeenCalled()
-
-  socket.emit('open')
-  socket.message(ok)
-  await started
-
-  expect(sendApplicationFrame).toHaveBeenCalledWith(
-    socket,
-    expect.objectContaining({
-      type: 'machineDiagnostic',
-      code: 'codex-version-unsupported',
-    }),
-  )
-  await state.close()
-})
-
 it('repeats an abandonment report until the server acknowledges its durable correction', async () => {
   const socket = new FakeSocket()
   const outbox = createQueueDrainOutbox(testReportStore(temp()))
@@ -1567,11 +1974,11 @@ it('resends a runtime event after a daemon restart between its enqueue and its c
 })
 
 describe('authenticated legacy owner handoff', () => {
-  it('passes the parsed server map to host recovery on the local transport', async () => {
+  it('passes the parsed server map to host recovery', async () => {
     const owners = { 'legacy-session': 'mem_owner' }
     const onConnected = vi.fn()
     const options = localOptions(() => {}, { machineToken: 'local-secret' })
-    options.localLink = {
+    options.testServer = {
       attach: async () => ({
         established: true,
         reply: { ...ok, legacyBindingOwners: owners },
@@ -1602,59 +2009,6 @@ describe('authenticated legacy owner handoff', () => {
   })
 })
 
-it('retains the latest harness probe until the machine transport authenticates', async () => {
-  const socket = new FakeSocket()
-  const sendApplicationFrame = vi.fn((_socket: unknown, _message: DaemonMessage) => true)
-  const state = createDaemonConnection({
-    options: { serverUrl: 'ws://server', identityDir: temp() },
-    build: buildReport(process.env, undefined),
-    machineId: MACHINE_ID,
-    identity: { token: 'token' },
-    receiveApplicationFrame: vi.fn(),
-    sendApplicationFrame,
-    queueDrainOutbox: createQueueDrainOutbox(testReportStore(temp())),
-    runtimeEventOutbox: createRuntimeEventOutbox(testReportStore(temp())),
-    onConnected: vi.fn(),
-    onTerminal: vi.fn(),
-    openSocket: () => socket,
-  })
-
-  const started = state.start()
-  state.send({
-    type: 'machineHarnessVersion',
-    harness: 'codex',
-    version: '0.153.0',
-    probedAt: '2026-09-16T10:00:00.000Z',
-  })
-  state.send({
-    type: 'machineHarnessVersion',
-    harness: 'codex',
-    version: '0.154.0',
-    probedAt: '2026-09-16T11:00:00.000Z',
-  })
-  expect(sendApplicationFrame).not.toHaveBeenCalled()
-
-  socket.emit('open')
-  socket.message(ok)
-  await started
-
-  expect(sendApplicationFrame).toHaveBeenCalledWith(
-    socket,
-    expect.objectContaining({
-      type: 'machineHarnessVersion',
-      harness: 'codex',
-      version: '0.154.0',
-      probedAt: '2026-09-16T11:00:00.000Z',
-    }),
-  )
-  expect(
-    sendApplicationFrame.mock.calls.filter(
-      (call) => (call[1] as DaemonMessage)?.type === 'machineHarnessVersion',
-    ),
-  ).toHaveLength(1)
-  await state.close()
-})
-
 it('retries the entire inventory handshake after a lookup failure and delivers the per-id reply', async () => {
   const harness = timerHarness()
   const facts = {
@@ -1668,7 +2022,7 @@ it('retries the entire inventory handshake after a lookup failure and delivers t
     machineToken: 'local-secret',
     reconnectTimers: harness.timers,
   })
-  options.localLink = {
+  options.testServer = {
     attach: async ({ hello }) => {
       hellos.push(hello)
       if (hellos.length === 1) throw new Error('owner lookup unavailable')
@@ -1708,7 +2062,7 @@ it('retries the entire inventory handshake after a lookup failure and delivers t
   await conn.close()
 })
 
-it('retries the whole local handshake when host recovery fails', async () => {
+it('retries the whole handshake when host recovery fails', async () => {
   const state = connection(localOptions(() => {}, { machineToken: 'local-secret' }))
   try {
     await state.start()
@@ -1760,7 +2114,7 @@ it('forwards superseded observations live and replays only retained events after
   const options = localOptions(() => {}, {
     machineToken: 'local-secret',
     reconnectTimers: harness.timers,
-    localLink: {
+    testServer: {
       attach: async () => ({
         established: true,
         reply: ok,
@@ -1801,7 +2155,7 @@ it('forwards superseded observations live and replays only retained events after
     {
       type: 'runtimeEvent',
       sessionId: asSessionId('s'),
-      event: { ...envelope, t: 'workspace', ev: { ev: 'cwd-changed', cwd: '/repo' } },
+      event: { ...envelope, t: 'state', change: { kind: 'activity' }, turnEpoch: 2 },
     },
   ]
   const bootstrap = {
@@ -1834,9 +2188,8 @@ it('forwards superseded observations live and replays only retained events after
     delivered.length = 0
     conn.retryHandshake()
     for (const frame of live) conn.send(frame)
-    // The already-scheduled durable retry and reconnect share the 500ms delay.
-    harness.runNext(500)
-    harness.runNext(500)
+    // The closed socket stopped the durable retry; the reconnect redials after its backoff.
+    while (harness.next(500)) harness.runNext(500)
     await vi.waitFor(() => expect(conn.state).toBe('connected'))
     expect(delivered).toEqual([bootstrap, receipt, legacy])
     for (const frame of [bootstrap, receipt, legacy]) conn.acknowledgeRuntimeEvent(frame.deliveryId)
@@ -1862,7 +2215,7 @@ it('resends only overdue runtime events on a live link, backing off while acks l
   const options = localOptions(() => {}, {
     machineToken: 'local-secret',
     reconnectTimers: harness.timers,
-    localLink: {
+    testServer: {
       attach: async () => ({
         established: true,
         reply: ok,
@@ -2498,7 +2851,7 @@ describe('the accepted outcome on the daemon link (POD-4886)', () => {
     const outbox = createRuntimeEventOutbox(testReportStore(temp()))
     const options = localOptions(() => {}, {
       machineToken: 'local-secret',
-      localLink: {
+      testServer: {
         attach: async ({ hello: offered }) => {
           hello = offered
           return {
@@ -2618,7 +2971,7 @@ describe('normalized context metadata negotiation', () => {
     const deliver = vi.fn()
     const runtimeEventOutbox = createRuntimeEventOutbox(testReportStore(temp()))
     const options = localOptions(() => {}, {
-      localLink: {
+      testServer: {
         attach: async () => ({
           established: true,
           reply: { ...ok, caps: admitted ? [CAP_CONTEXT_OBSERVATION_V1] : [] },

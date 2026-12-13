@@ -43,7 +43,7 @@ import { asCapabilityRef, asDeviceId, type Principal } from '@podium/protocol'
 import type { Ledger, ScopedDelivery, WriteScope } from '@podium/sync'
 import { describe, expect, it, vi } from 'vitest'
 import { userCommandPrincipal } from './command-principal'
-import { SessionRegistry } from './relay'
+import { SessionRegistry } from './live/relay'
 import { SELF_HOSTED_WORKSPACE_ID } from './self-hosted-workspace'
 import type { AutomationRunRow } from './store/automations'
 import type { WriteContexts } from './write-contexts'
@@ -117,7 +117,7 @@ describe('POD-1509 — a removal reaches the principal who owned the row', () =>
     const principal = userCommandPrincipal(SELF_HOSTED_WORKSPACE_ID, OWNER, 'admin')
     const delivered = deliveriesFor(reg, feedPrincipalFor(firstAdminMemberId()))
 
-    const created = await reg.modules.automations.create(
+    const created = await reg.services.automations.create(
       commandWriter(reg),
       automationInput,
       principal,
@@ -132,9 +132,9 @@ describe('POD-1509 — a removal reaches the principal who owned the row', () =>
       op: 'upsert',
     })
 
-    expect(await reg.modules.automations.remove(commandWriter(reg), created.id, principal)).toEqual(
-      { removed: true },
-    )
+    expect(
+      await reg.services.automations.remove(commandWriter(reg), created.id, principal),
+    ).toEqual({ removed: true })
 
     // THE ASSERTION THAT WAS FAILING. Before the fix this array held the upsert
     // and nothing else: the removal was evaluated, refused, and turned into a
@@ -148,7 +148,7 @@ describe('POD-1509 — a removal reaches the principal who owned the row', () =>
 
     // …and the row really is gone from the server's own truth, so this is a
     // deletion that was BROADCAST rather than a broadcast that was faked.
-    expect(await reg.modules.automations.list()).toEqual([])
+    expect(await reg.services.automations.list()).toEqual([])
   })
 
   it("delivers a run's `remove` too — the cascade no longer fires, so it is stamped", async () => {
@@ -157,7 +157,7 @@ describe('POD-1509 — a removal reaches the principal who owned the row', () =>
     const delivered = deliveriesFor(reg, feedPrincipalFor(firstAdminMemberId()))
     const store = (reg as unknown as { store: { automations: AutomationRunWriter } }).store
 
-    const created = await reg.modules.automations.create(
+    const created = await reg.services.automations.create(
       commandWriter(reg),
       automationInput,
       principal,
@@ -184,7 +184,7 @@ describe('POD-1509 — a removal reaches the principal who owned the row', () =>
         },
       })
 
-    await reg.modules.automations.remove(commandWriter(reg), created.id, principal)
+    await reg.services.automations.remove(commandWriter(reg), created.id, principal)
 
     // `automation_runs` used to leave through `ON DELETE CASCADE`. The parent row
     // now survives as a tombstone, so that cascade does not fire and the child
@@ -201,7 +201,7 @@ describe('POD-1509 — a removal reaches the principal who owned the row', () =>
       entityId: 'run_pod1509',
       op: 'remove',
     })
-    expect(await reg.modules.automations.runs(created.id)).toEqual([])
+    expect(await reg.services.automations.runs(created.id)).toEqual([])
   })
 
   it('does not deliver another user’s removal — the fix widens delivery, not visibility', async () => {
@@ -209,8 +209,12 @@ describe('POD-1509 — a removal reaches the principal who owned the row', () =>
     const owner = userCommandPrincipal(SELF_HOSTED_WORKSPACE_ID, OWNER, 'admin')
     const stranger = deliveriesFor(reg, feedPrincipalFor('user:someone-else'))
 
-    const created = await reg.modules.automations.create(commandWriter(reg), automationInput, owner)
-    await reg.modules.automations.remove(commandWriter(reg), created.id, owner)
+    const created = await reg.services.automations.create(
+      commandWriter(reg),
+      automationInput,
+      owner,
+    )
+    await reg.services.automations.remove(commandWriter(reg), created.id, owner)
 
     // Reading ownership THROUGH the tombstone must not become "everyone may see
     // deletions". A principal who could never see the automation is told

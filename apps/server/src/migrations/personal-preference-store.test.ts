@@ -81,25 +81,21 @@ const LIFTED_KEYS = [
   'autoContinue.promptDismissed',
   'notifications.web',
   'notifications.ntfyTopic',
-  'notifications.telegramChatId',
 ] as const
 
 /** Added after the one-shot lift shipped. These keys never existed in the old
  * instance blob: from their first release writes route directly to the
  * per-user table, and absence for an upgraded user intentionally means the
- * personal Shipwright default. Frozen migration SQL must not be rewritten. */
+ * personal default. Frozen migration SQL must not be rewritten. */
 const POST_MIGRATION_PERSONAL_KEYS = [
-  'roles.shipwright.accountId',
-  'roles.shipwright.model',
-  'roles.shipwright.effort',
-  'roles.shipwright.harness',
   'credentialDefaults',
   // Credential management: the credential each role runs on.
   'roles.coding.credentialId',
   'roles.superagent.credentialId',
   'roles.background.credentialId',
-  'roles.shipwright.credentialId',
   // POD-6881: which notice kinds are pushed; absent means the kind defaults.
+  'notifications.email',
+  'notifications.emailMuted',
   'notifications.notices.mention',
   'notifications.notices.credentialAttention',
   'notifications.notices.credentialShared',
@@ -107,6 +103,8 @@ const POST_MIGRATION_PERSONAL_KEYS = [
   'notifications.notices.harnessInstalls',
   // POD-7765: push for a runtime projection that stopped (admins).
   'notifications.notices.serverHealth',
+  // POD-8422: push for a Concertmaster's ask.
+  'notifications.notices.concertmasterAsk',
   // POD-7528: a Concertmaster's activity labels.
   'concertmaster.activityLabels',
   // POD-7719: the person's time zone, as their browser reported it.
@@ -167,7 +165,6 @@ const SEEDED: Readonly<Record<(typeof LIFTED_KEYS)[number], unknown>> = {
   // exists" check and fails `JSON.parse` round-tripping.
   'notifications.web': true,
   'notifications.ntfyTopic': 'DISTINCT-ntfy-topic',
-  'notifications.telegramChatId': '-100DISTINCT',
 }
 
 /** INSTANCE-tier preferences, seeded beside the personal ones so "the migration
@@ -280,22 +277,22 @@ describe('the migration moves the keys the model classifies — no second list',
     expect(
       [...LIFTED_KEYS, ...POST_MIGRATION_PERSONAL_KEYS].filter((k) => !retired.includes(k)).sort(),
     ).toEqual([...settingsPathsInTier('personal-preference')].sort())
-    // Twenty-four, asserted, so a classification that collapsed to a handful
+    // Twenty-three, asserted, so a classification that collapsed to a handful
     // would not make this suite pass by checking almost nothing.
-    expect(LIFTED_KEYS).toHaveLength(24)
+    expect(LIFTED_KEYS).toHaveLength(23)
   })
 
   it('the fixture can SEE a swap: every string is distinct, and sibling booleans differ', () => {
     // The non-vacuity guard for every assertion below. A fixture of identical or
     // default values makes a mis-keyed lift indistinguishable from a correct one.
     //
-    // Strings carry the burden because eighteen of the twenty-four leaves are
+    // Strings carry the burden because seventeen of the twenty-three leaves are
     // strings and every one of them is a plausible swap partner. Booleans cannot
     // all differ — there are only two — so the property asserted for them is the
     // one that actually catches a swap: two booleans under the SAME parent hold
     // OPPOSITE values, and no other boolean shares a parent with one.
     const strings = LIFTED_KEYS.filter((k) => typeof SEEDED[k] === 'string').map((k) => SEEDED[k])
-    expect(strings.length).toBe(18)
+    expect(strings.length).toBe(17)
     expect(new Set(strings).size).toBe(strings.length)
     expect(SEEDED['autoContinue.enabled']).not.toBe(SEEDED['autoContinue.promptDismissed'])
     const booleans = LIFTED_KEYS.filter((k) => typeof SEEDED[k] === 'boolean')

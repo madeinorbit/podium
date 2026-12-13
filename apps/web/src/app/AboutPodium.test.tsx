@@ -1,9 +1,10 @@
 import { cleanup, render, screen } from '@testing-library/react'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { AboutPodium } from './AboutPodium'
 
 afterEach(() => {
   cleanup()
+  vi.unstubAllGlobals()
 })
 
 describe('AboutPodium', () => {
@@ -18,6 +19,12 @@ describe('AboutPodium', () => {
     expect(screen.getByText('Agentic Development Environment')).toBeTruthy()
     expect(screen.getByText('Ship more, better')).toBeTruthy()
     expect(screen.getByText('0.4.2')).toBeTruthy()
+  })
+
+  it('labels a staging desktop in About', () => {
+    vi.stubGlobal('__PODIUM_DESKTOP__', { platform: 'linux', staging: true })
+    render(<AboutPodium open version="0.4.2" onClose={() => {}} />)
+    expect(screen.getByText('0.4.2 · Staging')).toBeTruthy()
   })
 
   it('renders nothing interactive when closed', () => {

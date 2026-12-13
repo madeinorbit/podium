@@ -4,13 +4,16 @@ import { join } from 'node:path'
 import { asSessionId, firstAdminMemberId } from '@podium/model'
 import { describe, expect, it, vi } from 'vitest'
 import { userCommandPrincipal } from './command-principal'
-import { SessionRegistry } from './relay'
-import { RepoRegistry } from './repo-registry'
+import { SessionRegistry } from './live/relay'
 import { appRouter } from './router'
 import { SELF_HOSTED_WORKSPACE_ID } from './self-hosted-workspace'
 import { artifactStoreOnDisk } from './test-support/artifact-store'
 import { OPERATOR } from './test-support/capabilities'
+import { followingCaller } from './test-support/following-caller'
 import { attachHostDaemon } from './test-support/host-daemon'
+import { reportToServer } from './test-support/machine-reports'
+import { requestPartsOf } from './test-support/request-parts'
+import { runStarted } from './test-support/session-run'
 import { clientSessionViews } from './test-support/session-views'
 
 const TEST_PRINCIPAL = userCommandPrincipal(SELF_HOSTED_WORKSPACE_ID, firstAdminMemberId(), 'admin')
@@ -19,12 +22,12 @@ async function caller() {
   const registry = await SessionRegistry.create(undefined, undefined, { instanceId: 'default' })
   // The host reports `/p`: a draft issue is placed under a machine that reported its repo (2b803efb5).
   await attachHostDaemon(registry, () => {}, { repos: ['/p'] })
-  const repos = new RepoRegistry(registry, registry.sessionStore)
+  const repos = registry.services.repos
 
   return {
     registry,
-    call: appRouter.createCaller({
-      registry,
+    call: followingCaller({
+      ...requestPartsOf(registry),
       repos,
       capability: OPERATOR,
       principal: TEST_PRINCIPAL,
@@ -33,22 +36,23 @@ async function caller() {
 }
 
 describe('appRouter', () => {
-  it('models.refresh + models.catalog return the injected live catalog', async () => {
+  it('models.catalog serves the saved machine report', async () => {
     const registry = await SessionRegistry.create(undefined, undefined, {
       instanceId: 'default',
-      modelProbe: async (_machineId) => ({ grok: [{ value: 'grok-build', label: 'grok-build' }] }),
     })
     await attachHostDaemon(registry, () => {})
-    const repos = new RepoRegistry(registry, registry.sessionStore)
+    await reportToServer(registry, registry.sessionStore.hostMachine!.id, 'machineModels', {
+      byAgent: { grok: [{ value: 'grok-build', label: 'grok-build' }] },
+      probedAt: 1,
+    })
+    const repos = registry.services.repos
 
-    const call = appRouter.createCaller({
-      registry,
+    const call = followingCaller({
+      ...requestPartsOf(registry),
       repos,
       capability: OPERATOR,
       principal: TEST_PRINCIPAL,
     })
-    const refreshed = await call.models.refresh()
-    expect(refreshed.byAgent.grok?.[0]?.value).toBe('grok-build')
     expect((await call.models.catalog()).byAgent.grok?.[0]?.value).toBe('grok-build')
     await registry.dispose()
   })
@@ -66,19 +70,20 @@ describe('appRouter', () => {
     const registry = await SessionRegistry.create(undefined, undefined, { instanceId: 'default' })
     const daemon: unknown[] = []
     await attachHostDaemon(registry, (m) => daemon.push(m))
-    const repos = new RepoRegistry(registry, registry.sessionStore)
+    const repos = registry.services.repos
 
-    const call = appRouter.createCaller({
-      registry,
+    const call = followingCaller({
+      ...requestPartsOf(registry),
       repos,
       capability: OPERATOR,
       principal: TEST_PRINCIPAL,
     })
-    await call.sessions.create({
+    const { sessionId } = await call.sessions.create({
       agentKind: 'grok',
       cwd: '/p',
       initialPrompt: 'do the thing',
     })
+    await runStarted(registry, sessionId)
     expect(daemon).toContainEqual(
       expect.objectContaining({
         type: 'spawn',
@@ -166,10 +171,11 @@ describe('appRouter', () => {
       mkdirSync(join(base, 'artifacts', 'iss_1', 'abc123'), { recursive: true })
       writeFileSync(join(base, 'artifacts', 'iss_1', 'abc123', 'entry.html'), '<h1>hi</h1>')
       const stubRpc = {
-        readAsset: async () => ({ ok: false, error: 'unused' }),
+        readSlice: async () => ({ ok: false as const, error: 'unused' }),
         listDir: async () => ({ ok: false, path: '', entries: [], error: 'unused' }),
       }
-      registry.modules.issueArtifacts = artifactStoreOnDisk(base, stubRpc)
+      // files.read takes the store from the api services (64dc4f8fec), not the registry modules.
+      Object.assign(registry.services, { issueArtifacts: artifactStoreOnDisk(base, stubRpc) })
       // No daemon round-trip, no root allowlist: the bytes come from the store.
       const r = await call.files.read({
         issueId: 'iss_1',
@@ -199,14 +205,14 @@ describe('appRouter', () => {
     expect(await call.sessions.list()).toHaveLength(0)
   })
 
-  it('sessions.transcriptRead delegates to registry.readTranscript (daemon round-trip)', async () => {
+  it('sessions.transcriptRead asks the machine its transcript.read query (round-trip)', async () => {
     const daemon: import('@podium/protocol/daemon').ControlMessage[] = []
     const registry = await SessionRegistry.create(undefined, undefined, { instanceId: 'default' })
-    const readTranscript = vi.spyOn(registry.modules.rpc, 'readTranscript')
+    const read = vi.spyOn(registry.services.transcripts, 'read')
     await attachHostDaemon(registry, (m) => daemon.push(m))
-    const repos = new RepoRegistry(registry, registry.sessionStore)
-    const call = appRouter.createCaller({
-      registry,
+    const repos = registry.services.repos
+    const call = followingCaller({
+      ...requestPartsOf(registry),
       repos,
 
       capability: OPERATOR,
@@ -214,69 +220,23 @@ describe('appRouter', () => {
     })
     const { sessionId } = await call.sessions.create({ agentKind: 'claude-code', cwd: '/p' })
     const p = call.sessions.transcriptRead({ sessionId, direction: 'before', limit: 100 })
-    // Let the tRPC handler's async body (registry.readTranscript → toDaemon) flush.
-    await new Promise((r) => setTimeout(r, 0))
-    const req = daemon.find((m) => m.type === 'transcriptRead') as { requestId: string } | undefined
-    expect(req).toBeDefined()
-    if (!req) throw new Error('transcriptRead not sent')
+    const asked = () =>
+      daemon.find(
+        (m): m is Extract<typeof m, { type: 'machineQuery' }> =>
+          m.type === 'machineQuery' && m.kind === 'transcript.read',
+      )
+    await vi.waitFor(() => expect(asked()).toBeDefined())
     registry.gateway.routeDaemonFrame(registry.sessionStore.hostMachine!.id, {
-      type: 'transcriptReadResult',
-      requestId: req.requestId,
-      sessionId,
-      items: [],
-      hasMore: false,
+      type: 'machineQueryAnswer',
+      id: asked()!.id,
+      ok: true,
+      answer: { items: [], hasMore: false },
     })
     await expect(p).resolves.toEqual({ items: [], hasMore: false })
-    expect(readTranscript).toHaveBeenCalledWith(
+    expect(read).toHaveBeenCalledWith(
       { sessionId, direction: 'before', limit: 100 },
       { kind: 'user', id: expect.any(String) },
     )
-  })
-
-  it('settings Telegram setup endpoints delegate to the registry', async () => {
-    const registry = await SessionRegistry.create(undefined, undefined, { instanceId: 'default' })
-    await attachHostDaemon(registry, () => {})
-    let polled = ''
-    // The router reaches settings through the typed modules seam — stub there.
-    const settings = registry.modules.settings as unknown as {
-      startTelegramSetup: () => Promise<{
-        setupId: string
-        code: string
-        botUsername: string
-        telegramUrl: string
-        expiresAt: string
-      }>
-      pollTelegramSetup: (setupId: string) => Promise<{ status: 'pending'; expiresAt: string }>
-    }
-    settings.startTelegramSetup = async () => ({
-      setupId: 'setup-1',
-      code: 'PODIUM123',
-      botUsername: 'mwpodium_bot',
-      telegramUrl: 'https://t.me/mwpodium_bot?start=PODIUM123',
-      expiresAt: '2026-06-12T10:05:00.000Z',
-    })
-    settings.pollTelegramSetup = async (setupId) => {
-      polled = setupId
-      return { status: 'pending', expiresAt: '2026-06-12T10:05:00.000Z' }
-    }
-    const repos = new RepoRegistry(registry, registry.sessionStore)
-    const call = appRouter.createCaller({
-      registry,
-      repos,
-
-      capability: OPERATOR,
-      principal: TEST_PRINCIPAL,
-    })
-
-    await expect(call.settings.telegramSetupStart()).resolves.toMatchObject({
-      setupId: 'setup-1',
-      code: 'PODIUM123',
-    })
-    await expect(call.settings.telegramSetupPoll({ setupId: 'setup-1' })).resolves.toEqual({
-      status: 'pending',
-      expiresAt: '2026-06-12T10:05:00.000Z',
-    })
-    expect(polled).toBe('setup-1')
   })
 
   it('the old sessions.transcript / transcriptPage procedures are gone', () => {
@@ -295,19 +255,22 @@ describe('appRouter', () => {
 /** `repos` are reported by the host; the repos-router cases list the registry, so it defaults empty. */
 async function repoCaller({ repos: reported = [] }: { repos?: readonly string[] } = {}) {
   const registry = await SessionRegistry.create(undefined, undefined, { instanceId: 'default' })
-  const repos = new RepoRegistry(registry, registry.sessionStore)
+  const repos = registry.services.repos
   const daemon: import('@podium/protocol/daemon').ControlMessage[] = []
   await attachHostDaemon(registry, (m) => daemon.push(m), { repos: reported })
-  vi.spyOn(registry.modules.rpc, 'scanRepos').mockResolvedValue({
-    repositories: [],
-    diagnostics: [],
-  })
+  const actualQueryAsk = registry.live.machineQueries.ask.bind(registry.live.machineQueries)
+  vi.spyOn(registry.live.machineQueries, 'ask').mockImplementation(
+    async (kind, machineId, request, options) =>
+      kind.kind === 'checkout.scan'
+        ? { repositories: [], diagnostics: [] }
+        : await actualQueryAsk(kind, machineId, request, options),
+  )
   return {
     registry,
     repos,
     daemon,
-    call: appRouter.createCaller({
-      registry,
+    call: followingCaller({
+      ...requestPartsOf(registry),
       repos,
 
       capability: OPERATOR,
@@ -326,7 +289,7 @@ describe('markRead mutations (#124)', () => {
 
   it('sessions.markRead flips a session to read', async () => {
     const { call, registry } = await repoCaller()
-    const { sessionId } = await registry.modules.sessions.createSession({
+    const { sessionId } = await registry.live.sessions.createSession({
       agentKind: 'claude-code',
       cwd: '/p',
     })
@@ -349,7 +312,7 @@ describe('markRead mutations (#124)', () => {
 
   it('sessions.markUnread flips a read session back to unread (#138)', async () => {
     const { call, registry } = await repoCaller()
-    const { sessionId } = await registry.modules.sessions.createSession({
+    const { sessionId } = await registry.live.sessions.createSession({
       agentKind: 'claude-code',
       cwd: '/p',
     })
@@ -398,7 +361,7 @@ describe('repos router', () => {
   })
 
   type ReposReq =
-    | { requestId: string; roots: string[]; includeHome?: boolean; maxDepth?: number }
+    | { id: string; request: { roots: string[]; includeHome?: boolean; maxDepth?: number } }
     | undefined
 
   // KNOWN-RED on main (podium #32): the expectation predates registered-root enrichment —
@@ -410,16 +373,18 @@ describe('repos router', () => {
     await repos.add(repos.serverWriter, '/abs/app')
     const p = call.discovery.refreshRepos()
     await Promise.resolve()
-    const req = daemon.find((m) => m.type === 'scanReposRequest') as ReposReq
-    expect(req?.roots).toEqual(['/abs/app'])
-    expect(req?.includeHome).toBe(false)
-    expect(req?.maxDepth).toBe(0)
-    if (!req) throw new Error('no scanReposRequest')
+    const req = daemon.find(
+      (m) => m.type === 'machineQuery' && m.kind === 'checkout.scan',
+    ) as ReposReq
+    expect(req?.request.roots).toEqual(['/abs/app'])
+    expect(req?.request.includeHome).toBe(false)
+    expect(req?.request.maxDepth).toBe(0)
+    if (!req) throw new Error('no checkout.scan')
     registry.gateway.routeDaemonFrame(registry.sessionStore.hostMachine!.id, {
-      type: 'scanReposResult',
-      requestId: req.requestId,
-      repositories: [],
-      diagnostics: [],
+      type: 'machineQueryAnswer',
+      id: req.id,
+      ok: true,
+      answer: { repositories: [], diagnostics: [] },
     })
     // The registered root survives an empty scan as a fallback entry (see
     // scanReposAll's registeredFallbacks) — it stays a valid spawn target.
@@ -433,21 +398,23 @@ describe('repos router', () => {
 
   it('discovery.scanFolder scans the chosen folder to a bounded depth', async () => {
     const { call, registry, daemon } = await repoCaller()
-    vi.mocked(registry.modules.rpc.scanRepos).mockRestore()
+    vi.mocked(registry.live.machineQueries.ask).mockRestore()
     const p = call.discovery.scanFolder({ path: '/some/dir' })
     // scanFolder has a Zod input, so its handler runs a tick later than the
     // input-less procedures; a macrotask flushes the validation + handler first.
     await new Promise((resolve) => setTimeout(resolve))
-    const req = daemon.find((m) => m.type === 'scanReposRequest') as ReposReq
-    expect(req?.roots).toEqual(['/some/dir'])
-    expect(req?.includeHome).toBe(false)
-    expect(req?.maxDepth).toBe(6)
-    if (!req) throw new Error('no scanReposRequest')
+    const req = daemon.find(
+      (m) => m.type === 'machineQuery' && m.kind === 'checkout.scan',
+    ) as ReposReq
+    expect(req?.request.roots).toEqual(['/some/dir'])
+    expect(req?.request.includeHome).toBe(false)
+    expect(req?.request.maxDepth).toBe(6)
+    if (!req) throw new Error('no checkout.scan')
     registry.gateway.routeDaemonFrame(registry.sessionStore.hostMachine!.id, {
-      type: 'scanReposResult',
-      requestId: req.requestId,
-      repositories: [],
-      diagnostics: [],
+      type: 'machineQueryAnswer',
+      id: req.id,
+      ok: true,
+      answer: { repositories: [], diagnostics: [] },
     })
     await expect(p).resolves.toEqual({ repositories: [], diagnostics: [] })
   })
@@ -495,7 +462,7 @@ describe('repos router', () => {
     const { call, registry } = await caller()
     const runAt = '2099-07-17T02:00:00.000Z'
     // A target must be one of the caller's own sessions (POD-6284).
-    const { sessionId: sleeping } = await registry.modules.sessions.createSession({
+    const { sessionId: sleeping } = await registry.live.sessions.createSession({
       agentKind: 'codex',
       cwd: '/p',
       ownerUserId: TEST_PRINCIPAL.user,

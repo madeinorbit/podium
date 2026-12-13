@@ -237,7 +237,7 @@ function UninstallReport({
     <Section title="Uninstall Podium">
       <div className="py-2" role="status">
         <p className="settings-prose">
-          Podium is being removed from {machineName}, and the machine has left this workspace.
+          Podium is being removed from {machineName}, and the machine leaves this workspace.
         </p>
         <p className="settings-prose mt-2">
           {answer.outcomes.length === 0

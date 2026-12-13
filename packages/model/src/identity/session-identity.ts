@@ -1,30 +1,6 @@
 import type { SessionId } from '../ids/brands'
 import { resumeKey } from '../ids/keys'
-/**
- * Pure session-identity predicates: what counts as a "real" (generic-surface)
- * session vs. a headless shadow, and how duplicate rows for the same underlying
- * agent conversation collapse. Structural types (not @podium/protocol's
- * SessionMeta) — model is the L0 zero-dep root.
- */
-
-export interface HeadlessFields {
-  headless?: boolean
-}
-
-/**
- * A headless harness session has no PTY. Generic session surfaces (tabs,
- * sidebar, home board, work items and issue counts) skip these internal runs.
- */
-export function isHeadlessSession(s: HeadlessFields): boolean {
-  return s.headless === true
-}
-
-/** Drop headless sessions from a generic session enumeration. */
-export function withoutHeadless<S extends HeadlessFields>(sessions: S[]): S[] {
-  return sessions.some(isHeadlessSession) ? sessions.filter((s) => !isHeadlessSession(s)) : sessions
-}
-
-export interface ResumableSession extends HeadlessFields {
+export interface ResumableSession {
   sessionId: SessionId
   status: string
   lastActiveAt: string
@@ -63,15 +39,14 @@ export function dedupeSessionsByResume<S extends ResumableSession>(sessions: S[]
   // the active row participate in native-id identity/deduplication.
   const activeRefs = new Set<string>()
   for (const session of sessions) {
-    if (!session.resume || isHeadlessSession(session)) continue
+    if (!session.resume) continue
     if (session.status !== 'live' && session.status !== 'starting') continue
     activeRefs.add(resumeKey(session.resume.kind, session.resume.value))
   }
   const indexByRef = new Map<string, number>()
   const out: S[] = []
   for (const s of sessions) {
-    const key = s.resume && !isHeadlessSession(s) ? resumeKey(s.resume.kind, s.resume.value) : undefined
-    // A headless session shares its resume ref with its terminal twin by design.
+    const key = s.resume ? resumeKey(s.resume.kind, s.resume.value) : undefined
     // Any group touching a live row stays fail-visible so every stable Podium
     // id remains independently usable. Only all-parked legacy twins collapse.
     if (!key || activeRefs.has(key)) {

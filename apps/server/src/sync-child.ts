@@ -10,10 +10,8 @@
  *
  * WHAT THE CHILD IS. The part A Sync process (`sync-process.ts`), unchanged but for its listener:
  * the store opened read only with `migrateAtBoot: false`, `/feed` admitted by the same checks as
- * on a hosted Sync process. It listens on a PRIVATE listener ({@link syncChildSocketPath}): an
- * owner-only Unix socket beside the database (folder 0700, socket 0600, a file left by an earlier
- * run removed at start). On Windows it listens on loopback TCP on a port the OS picks, tells its
- * parent the port in its `ready`, and refuses any request without the secret of this start
+ * on a hosted Sync process. It listens on a PRIVATE listener (`private-child.ts`,
+ * {@link syncChildSocketPath}); on Windows on loopback TCP with the secret of this start
  * ({@link SYNC_CHILD_SECRET_ENV}). It never listens on a network port.
  *
  * HOW IT STARTS. The same program as its parent: the compiled `podium` binary with the argument
@@ -26,11 +24,8 @@
  * and exits. The line closing (the parent died, or was killed) ends it AT ONCE.
  */
 
-import { createHash, randomBytes } from 'node:crypto'
-import { chmodSync, existsSync, mkdirSync, unlinkSync } from 'node:fs'
-import { connect } from 'node:net'
-import { tmpdir } from 'node:os'
-import { basename, dirname, join, resolve } from 'node:path'
+import { randomBytes } from 'node:crypto'
+import { chmodSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { createLogger } from '@podium/logger'
 import { asMachineId } from '@podium/model'
@@ -38,14 +33,22 @@ import type { ChildCommand } from '@podium/runtime/child-supervisor'
 import { connectLifecycleChannel, withoutLifecycleChannel } from '@podium/runtime/lifecycle-channel'
 import { unsupervisedEnv } from '@podium/runtime/supervisor'
 import { captureServerBuildVersion } from './build-version'
-import type { ServerMode } from './server-mode'
-import { storeEngineFor } from './store-database'
+import {
+  type PrivateChildAddress,
+  preparePrivateChildSocket,
+  privateChildAddress,
+  privateChildSocketPath,
+  privateChildUsesUnixSocket,
+} from './private-child'
+import { type ServerMode, serverCapabilities } from './server-mode'
 import type { SyncPrivateListener, SyncProcessHandle } from './sync-process'
 
 const log = createLogger('server:sync-child')
 
 /** Set to `1` in the child's environment: the entry runs the Sync child. */
 export const SYNC_CHILD_ENV = 'PODIUM_SYNC_CHILD'
+/** The parent's deployment mode, carried to its supervised Sync child. */
+export const SYNC_CHILD_MODE_ENV = 'PODIUM_SYNC_CHILD_MODE'
 /** The effect kinds the server serves, as JSON, for the `kindTokens` of a welcome. */
 export const SYNC_CHILD_EFFECT_KINDS_ENV = 'PODIUM_SYNC_CHILD_EFFECT_KINDS'
 /** Windows only: the secret of this child start, required on every request to it. */
@@ -54,58 +57,9 @@ export const SYNC_CHILD_SECRET_ENV = 'PODIUM_SYNC_CHILD_SECRET'
 /** How long a stopping child gets to end its sockets and close its store. */
 export const SYNC_CHILD_STOP_BOUND_MS = 3_000
 
-/** The longest Unix socket path used beside the database (see the wake-up socket's rule). */
-const MAX_SOCKET_PATH = 100
-
-/** Whether this platform's private listener is a Unix socket; Windows' is loopback TCP. */
-export function syncChildUsesUnixSocket(platform: NodeJS.Platform = process.platform): boolean {
-  return platform !== 'win32'
-}
-
-/**
- * Where the Sync child of the database at `location` listens: `<database folder>/sync/<database
- * name>.sock` beside a SQLite file, the same rules as the wake-up socket
- * (`store/workspace-wake-up-local.ts`). A Postgres URL, or a path past the platform's limit, gets
- * an owner-only folder under the system temp folder, named by a hash of the location.
- */
+/** Where the Sync child of the database at `location` listens (`private-child.ts`). */
 export function syncChildSocketPath(location: string): string {
-  const sqlite = storeEngineFor(location) !== 'pg'
-  const absolute = sqlite ? resolve(location) : location
-  const hash = createHash('sha256').update(absolute).digest('hex').slice(0, 24)
-  if (sqlite) {
-    const beside = join(dirname(absolute), 'sync', `${basename(absolute)}.sock`)
-    if (Buffer.byteLength(beside) <= MAX_SOCKET_PATH) return beside
-  }
-  const uid = typeof process.getuid === 'function' ? process.getuid() : 'user'
-  return join(tmpdir(), `podium-sync-${uid}`, `${hash}.sock`)
-}
-
-/** Whether a process answers on the Unix socket `path` now. */
-function someoneServes(path: string): Promise<boolean> {
-  return new Promise((resolveServes) => {
-    const probe = connect(path)
-    probe.once('connect', () => {
-      probe.destroy()
-      resolveServes(true)
-    })
-    probe.once('error', () => resolveServes(false))
-  })
-}
-
-/**
- * Make the socket's owner-only folder and remove a socket file an earlier run left. A file a LIVE
- * process serves is never taken over: two servers on one database each start their own child,
- * and the second one's child refuses to start, which its supervisor shows on `/version`.
- */
-export async function prepareSyncChildSocket(path: string): Promise<void> {
-  mkdirSync(dirname(path), { recursive: true, mode: 0o700 })
-  // `mkdirSync`'s mode is filtered by the umask, and an existing folder keeps its own.
-  chmodSync(dirname(path), 0o700)
-  if (!existsSync(path)) return
-  if (await someoneServes(path)) {
-    throw new Error(`another process serves the Sync socket ${path}`)
-  }
-  unlinkSync(path)
+  return privateChildSocketPath(location, 'sync')
 }
 
 /**
@@ -115,6 +69,7 @@ export async function prepareSyncChildSocket(path: string): Promise<void> {
  */
 export function syncChildCommand(
   input: {
+    readonly mode?: ServerMode
     readonly env?: NodeJS.ProcessEnv
     readonly execPath?: string
     readonly compiled?: boolean
@@ -133,8 +88,9 @@ export function syncChildCommand(
     // Not the parent's own lifecycle line or supervisor: the child's line is its own.
     ...withoutLifecycleChannel(unsupervisedEnv({ ...(input.env ?? process.env) })),
     [SYNC_CHILD_ENV]: '1',
+    [SYNC_CHILD_MODE_ENV]: input.mode ?? 'self-hosted',
     // A secret made for this start: a restart reads the command again and gets a new one.
-    ...(syncChildUsesUnixSocket(input.platform)
+    ...(privateChildUsesUnixSocket(input.platform)
       ? {}
       : { [SYNC_CHILD_SECRET_ENV]: randomBytes(32).toString('hex') }),
   }
@@ -153,9 +109,7 @@ export function withSyncChildEffectKinds(
 }
 
 /** How the main process reaches the child it started: its socket, or its port and secret. */
-export type SyncChildAddress =
-  | { readonly unix: string }
-  | { readonly port: number; readonly secret: string }
+export type SyncChildAddress = PrivateChildAddress
 
 /** The child's address once it said `ready` (`port` from its `ready`, Windows only). */
 export function syncChildAddress(
@@ -163,9 +117,11 @@ export function syncChildAddress(
   command: ChildCommand,
   readyPort: number | undefined,
 ): SyncChildAddress | undefined {
-  const secret = command.env[SYNC_CHILD_SECRET_ENV]
-  if (secret === undefined) return { unix: syncChildSocketPath(location) }
-  return readyPort === undefined ? undefined : { port: readyPort, secret }
+  return privateChildAddress(
+    syncChildSocketPath(location),
+    command.env[SYNC_CHILD_SECRET_ENV],
+    readyPort,
+  )
 }
 
 /**
@@ -183,7 +139,9 @@ export async function runSyncChildIfRequested(
   const { storeLocation } = await import('./store')
   const { startSyncProcess } = await import('./sync-process')
   const location = storeLocation(env, loadConfig())
-  const mode = overrides.mode ?? 'self-hosted'
+  const mode = serverCapabilities({
+    mode: overrides.mode ?? (env[SYNC_CHILD_MODE_ENV] as ServerMode | undefined),
+  }).mode
   const lifecycle = connectLifecycleChannel({
     role: 'server',
     version: captureServerBuildVersion(),
@@ -219,7 +177,7 @@ export async function runSyncChildIfRequested(
     privateListener = { secret }
   } else {
     const path = syncChildSocketPath(location)
-    await prepareSyncChildSocket(path)
+    await preparePrivateChildSocket(path, 'sync')
     privateListener = { unix: path }
   }
   handle = await startSyncProcess({

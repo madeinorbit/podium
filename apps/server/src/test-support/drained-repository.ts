@@ -23,14 +23,14 @@ import type { SliceStore } from './pg-slice-tables'
 
 /** Drop every capture row past `after`, inside the open transaction. */
 async function dropCapture(slice: SliceStore, after: number): Promise<void> {
-  const db = slice.queries.rootDb
+  const db = slice.queries.db.drizzle
   const t = storeTables(db)
   await db.delete(t.syncCapture).where(gt(t.syncCapture.id, after)).prepare().run()
 }
 
 /** The newest capture row's id, or 0. */
 async function captureHead(slice: SliceStore): Promise<number> {
-  const db = slice.queries.rootDb
+  const db = slice.queries.db.drizzle
   const t = storeTables(db)
   const row = await db
     .select({ head: sql<number>`coalesce(max(${t.syncCapture.id}), 0)`.mapWith(Number) })
@@ -76,7 +76,7 @@ export async function seedSliceRow(
   build: (db: StoreDrizzle, t: StoreTables) => { run(): Promise<unknown> },
 ): Promise<void> {
   await drainedWrite(slice, async () => {
-    const db = slice.queries.rootDb
+    const db = slice.queries.db.drizzle
     await build(db, storeTables(db)).run()
   })
 }

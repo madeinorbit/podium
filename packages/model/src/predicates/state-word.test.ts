@@ -30,7 +30,9 @@ describe('sessionWord (D5)', () => {
     expect(sessionWord(live('working'))).toBe('working')
     expect(sessionWord(live('compacting'))).toBe('working')
     expect(sessionWord({ status: 'starting' })).toBe('working')
-    expect(sessionWord({ status: 'live', reconnecting: true, agentState: { phase: 'idle' } })).toBe('working')
+    expect(sessionWord({ status: 'live', reconnecting: true, agentState: { phase: 'idle' } })).toBe(
+      'working',
+    )
   })
 
   it('a parked or exited process is never Working, however stale its phase', () => {
@@ -217,10 +219,6 @@ describe('taskWord (D6)', () => {
   it('review alone is not Needs you: the offer posted with it is', () => {
     expect(taskWord({ ...open, stage: 'review' }, { sessions: ['done'] })).toBe('idle')
     expect(taskWord({ ...open, stage: 'review' }, { sessions: ['needs-you'] })).toBe('needs-you')
-  })
-
-  it('shipping reads Working: the system is landing it', () => {
-    expect(taskWord({ ...open, stage: 'shipping' })).toBe('working')
   })
 
   it('Not started: nothing taken up, nothing below', () => {

@@ -14,11 +14,11 @@ import type {
   GitDiscoveryDiagnosticWire,
   GitRepositoryWire,
 } from '@podium/model'
-import type { ControlMessage } from '@podium/protocol/daemon'
-import { runDirOp } from '../dir-ops'
+import { MACHINE_QUERY_KINDS, machineQueryAnswerBytes } from '@podium/protocol'
 import { sampleHostDisk, sampleHostMemory } from '../host-metrics'
+import { QueryFailure, registerQueryKind } from '../machine-queries/kinds'
 import type { MemoryAttribution } from '../memory-breakdown'
-import type { ControlHandlers, DaemonContext } from './context'
+import type { DaemonContext } from './context'
 
 const log = createLogger('daemon:discovery')
 
@@ -43,33 +43,11 @@ function gitDiagnosticToWire(d: GitDiscoveryDiagnostic): GitDiscoveryDiagnosticW
   return { severity: d.severity, path: d.path, message: d.message }
 }
 
-/** Retained inventory service: a full refresh includes conversations Podium did
- * not launch. It must never require a runtime handle or process inventory. */
-export async function scan(
-  ctx: Pick<DaemonContext, 'refreshAndPublishConversations' | 'send'>,
-  requestId: string,
-): Promise<void> {
-  // On-demand (user-triggered) scan requests a FULL snapshot so a manual rescan can
-  // recover a cold/reset server index — not just whatever moved since the last tick.
-  // It runs on the worker + publishes to all clients; the requester additionally gets
-  // a scanResult tagged with its requestId so its pending request resolves. Both carry
-  // the (now full-list) changed + removed fields.
-  const delta = await ctx.refreshAndPublishConversations(true)
-  ctx.send({
-    type: 'scanResult',
-    requestId,
-    conversations: delta.changed,
-    removed: delta.removed,
-    diagnostics: delta.diagnostics,
-  })
-}
-
-async function scanRepos(
-  ctx: DaemonContext,
-  requestId: string,
+export async function scanRepos(
+  ctx: Pick<DaemonContext, 'homeDir'>,
   roots: string[],
   opts: { includeHome?: boolean; maxDepth?: number } = {},
-): Promise<void> {
+): Promise<{ repositories: GitRepositoryWire[]; diagnostics: GitDiscoveryDiagnosticWire[] }> {
   const repositories: GitRepositoryWire[] = []
   const diagnostics: GitDiscoveryDiagnosticWire[] = []
 
@@ -98,7 +76,47 @@ async function scanRepos(
       message: err instanceof Error ? err.message : String(err),
     })
   }
-  ctx.send({ type: 'scanReposResult', requestId, repositories, diagnostics })
+  return { repositories, diagnostics }
+}
+
+type CheckoutScan = Awaited<ReturnType<typeof scanRepos>>
+
+/**
+ * A SCAN TOO LARGE FOR ONE ANSWER IS CUT, AND SAYS SO (POD-8196). A `checkout.scan` answer over
+ * the kind's `maxAnswerBytes` would be refused whole; instead it keeps the repositories (then
+ * the diagnostics) that fit, in the scan's order, and a warning names how many it left out.
+ */
+export function fitCheckoutScan(scan: CheckoutScan, maxBytes: number): CheckoutScan {
+  if (machineQueryAnswerBytes(scan) <= maxBytes) return scan
+  const cut = (repositories: number, diagnostics: number): GitDiscoveryDiagnosticWire => ({
+    severity: 'warning',
+    path: '',
+    message:
+      `The scan found more than one answer can carry: ${repositories} of ` +
+      `${scan.repositories.length} repositories and ${diagnostics} of ` +
+      `${scan.diagnostics.length} diagnostics are shown.`,
+  })
+  // The longest prefix of `items` whose JSON (each with its comma) fits `budget` bytes.
+  const fitting = <T>(items: readonly T[], budget: number): number => {
+    let used = 0
+    for (let at = 0; at < items.length; at++) {
+      used += machineQueryAnswerBytes(items[at]) + 1
+      if (used > budget) return at
+    }
+    return items.length
+  }
+  // The answer with nothing in it but the warning, measured at its longest numbers.
+  const frame = machineQueryAnswerBytes({
+    repositories: [],
+    diagnostics: [cut(scan.repositories.length, scan.diagnostics.length)],
+  })
+  const repositories = fitting(scan.repositories, maxBytes - frame)
+  const kept = scan.repositories.slice(0, repositories)
+  const diagnostics = fitting(scan.diagnostics, maxBytes - frame - machineQueryAnswerBytes(kept))
+  return {
+    repositories: kept,
+    diagnostics: [...scan.diagnostics.slice(0, diagnostics), cut(repositories, diagnostics)],
+  }
 }
 
 /** The daemon's live home. Prefers $HOME over the snapshotted agent-home
@@ -162,7 +180,7 @@ export async function mapLimit<T, R>(
  *
  * Directories only (the picker adds repos, and files are never repo roots), hidden
  * ones filtered unless asked for, sorted by name. Throws on an unusable path; the
- * handler turns that into the result's `error` field.
+ * `dir.browse` handler below answers that as `failed` with the message.
  */
 export async function listDirectories(
   path: string | undefined,
@@ -225,55 +243,31 @@ export async function listDirectories(
   }
 }
 
-async function browseDirs(
-  ctx: DaemonContext,
-  requestId: string,
-  opts: { path?: string; includeHidden?: boolean },
-): Promise<void> {
+/**
+ * FOLDER BROWSING IS A MACHINE QUERY (`dir.browse`, POD-8022). A bad path is a normal outcome of
+ * browsing, not a daemon fault: it is answered `failed` with the sentence `listDirectories` wrote,
+ * so the picker shows it.
+ */
+registerQueryKind(MACHINE_QUERY_KINDS.checkoutScan, async (request, ctx) =>
+  fitCheckoutScan(
+    await scanRepos(ctx, request.roots, request),
+    MACHINE_QUERY_KINDS.checkoutScan.maxAnswerBytes,
+  ),
+)
+
+registerQueryKind(MACHINE_QUERY_KINDS.dirBrowse, async (request, ctx) => {
   try {
-    const listing = await listDirectories(opts.path, {
-      ...(opts.includeHidden === undefined ? {} : { includeHidden: opts.includeHidden }),
+    return await listDirectories(request.path, {
+      ...(request.includeHidden === undefined ? {} : { includeHidden: request.includeHidden }),
       ...(ctx.homeDir === undefined ? {} : { homeDir: ctx.homeDir }),
     })
-    ctx.send({ type: 'browseDirsResult', requestId, listing })
   } catch (err) {
-    // A bad path is a normal outcome of browsing, not a daemon fault: report it
-    // so the picker shows the reason instead of hanging until the RPC times out.
-    ctx.send({
-      type: 'browseDirsResult',
-      requestId,
-      error: err instanceof Error ? err.message : String(err),
-    })
+    throw new QueryFailure(err instanceof Error ? err.message : String(err))
   }
-}
-
-/** One create/rename on this machine's disk (POD-1295) — the picker's write
- *  path. Like a browse, a refusal is a RESULT: the reason is what the user
- *  reads, so it must not be lost to an RPC timeout. */
-async function dirOp(
-  ctx: DaemonContext,
-  requestId: string,
-  msg: Extract<ControlMessage, { type: 'dirOpRequest' }>,
-): Promise<void> {
-  const result = await runDirOp(
-    msg.op,
-    {
-      parentPath: msg.parentPath,
-      name: msg.name,
-      ...(msg.currentName === undefined ? {} : { currentName: msg.currentName }),
-    },
-    { homePath: browseHomeDir(ctx.homeDir), machine: hostname() },
-  )
-  ctx.send({
-    type: 'dirOpResult',
-    requestId,
-    ...(result.path === undefined ? {} : { path: result.path }),
-    ...(result.error === undefined ? {} : { error: result.error }),
-  })
-}
+})
 
 export async function readMemoryBreakdown(
-  ctx: DaemonContext,
+  ctx: Pick<DaemonContext, 'sessions' | 'workerClient' | 'homeDir'>,
   roots: string[],
 ): Promise<import('@podium/protocol').HostMemoryBreakdown> {
   const memory = sampleHostMemory()
@@ -317,62 +311,19 @@ export async function readMemoryBreakdown(
   }
 }
 
-async function reclaimDiskEstimate(
-  ctx: DaemonContext,
-  requestId: string,
-  roots: string[],
-  reclaimRoots: string[],
-): Promise<void> {
+registerQueryKind(MACHINE_QUERY_KINDS.hostMemoryBreakdown, (request, ctx) =>
+  readMemoryBreakdown(ctx, request.roots),
+)
+
+registerQueryKind(MACHINE_QUERY_KINDS.hostDiskReclaimEstimate, async (request, ctx) => {
   try {
-    const result = (await ctx.workerClient.runJob(
+    return (await ctx.workerClient.runJob(
       'reclaimDiskEstimate',
-      { roots, reclaimRoots },
-      10 * 60_000,
+      { roots: request.roots, reclaimRoots: request.reclaimRoots },
+      MACHINE_QUERY_KINDS.hostDiskReclaimEstimate.timeoutMs,
       false,
     )) as { recoverableBytes: number; measuredAt: string }
-    ctx.send({ type: 'reclaimDiskEstimateResult', requestId, ...result })
-  } catch (err) {
-    ctx.send({
-      type: 'reclaimDiskEstimateResult',
-      requestId,
-      error: err instanceof Error ? err.message : String(err),
-    })
+  } catch (error) {
+    return { error: error instanceof Error ? error.message : String(error) }
   }
-}
-
-export const discoveryHandlers: Pick<
-  ControlHandlers,
-  | 'scanRequest'
-  | 'scanReposRequest'
-  | 'browseDirsRequest'
-  | 'dirOpRequest'
-  | 'memoryBreakdownRequest'
-  | 'reclaimDiskEstimateRequest'
-> = {
-  scanRequest: (ctx, msg) => {
-    void scan(ctx, msg.requestId)
-  },
-  scanReposRequest: (ctx, msg: Extract<ControlMessage, { type: 'scanReposRequest' }>) => {
-    void scanRepos(ctx, msg.requestId, msg.roots, {
-      ...(msg.includeHome === undefined ? {} : { includeHome: msg.includeHome }),
-      ...(msg.maxDepth === undefined ? {} : { maxDepth: msg.maxDepth }),
-    })
-  },
-  browseDirsRequest: (ctx, msg: Extract<ControlMessage, { type: 'browseDirsRequest' }>) => {
-    void browseDirs(ctx, msg.requestId, {
-      ...(msg.path === undefined ? {} : { path: msg.path }),
-      ...(msg.includeHidden === undefined ? {} : { includeHidden: msg.includeHidden }),
-    })
-  },
-  dirOpRequest: (ctx, msg: Extract<ControlMessage, { type: 'dirOpRequest' }>) => {
-    void dirOp(ctx, msg.requestId, msg)
-  },
-  memoryBreakdownRequest: (ctx, msg) => {
-    void readMemoryBreakdown(ctx, msg.roots).then((value) =>
-      ctx.send({ type: 'memoryBreakdownResult', requestId: msg.requestId, ...value }),
-    )
-  },
-  reclaimDiskEstimateRequest: (ctx, msg) => {
-    void reclaimDiskEstimate(ctx, msg.requestId, msg.roots, msg.reclaimRoots)
-  },
-}
+})

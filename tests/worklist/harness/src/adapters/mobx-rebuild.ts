@@ -411,7 +411,8 @@ function rebuild(
     links: relationLinks(scanRelations(tables)),
     issue: joinedIssue,
     session: (id) => tables.session.get(id) as SliceSession | undefined,
-    sessionActivity: (id) => activityMsOf(tables.session.get(id) as SliceSession | undefined),
+    // A row holds no reading: the rebuild's activity time is the record's (POD-8048).
+    sessionActivityTime: (id) => activityMsOf(tables.session.get(id) as SliceSession | undefined),
     repo: (id) => tables.repo.get(id) as RepoRow | undefined,
     present: (entity, id) => tables[entity].has(id),
     loading: () => false,

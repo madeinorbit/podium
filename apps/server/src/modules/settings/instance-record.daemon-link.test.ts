@@ -31,7 +31,7 @@ const submitAs = (
   principal: CommandPrincipal,
   patch: Record<string, unknown>,
   key: string,
-) => o.reg.modules.syncWrite.submit(edit(patch, key), principal, 'trpc')
+) => o.reg.services.syncWrite.submit(edit(patch, key), principal, 'trpc')
 
 const trusted = async (o: Oracle) =>
   (await o.store.settings.getSettings()).daemonLink.trustedNetworks

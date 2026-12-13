@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { bundledDescriptorFor } from '@podium/harness/browser'
-import type { AgentKind, Inventory, UserId } from '@podium/model'
+import type { AgentKind, Inventory, MachineId, UserId } from '@podium/model'
 import {
   asAgentIdentityId,
   asMachineId,
@@ -11,7 +11,11 @@ import {
   firstAdminMemberId,
   isMachineOfflineForLiveTerminal,
 } from '@podium/model'
-import type { DaemonPtyInputBatch, MachineSupervisorControlMessage } from '@podium/protocol'
+import type {
+  DaemonPtyInputBatch,
+  HarnessDescriptorWire,
+  MachineSupervisorControlMessage,
+} from '@podium/protocol'
 import type { ControlMessage } from '@podium/protocol/daemon'
 import { mintSigningKeyPair, publicKeyWire } from '@podium/runtime/signing'
 import { TRPCError } from '@trpc/server'
@@ -33,6 +37,7 @@ import { localRefreshOf } from '../local-refresh'
 import { machinesForPrincipal } from '../sessions/command-ctx'
 import type { Send } from '../sessions/session'
 import { sha256 } from './enrollment'
+import { HostSetup } from './host-setup'
 import {
   disclosedBindingFacts,
   type MachinesDeps,
@@ -88,6 +93,27 @@ test('default machine refuses without an available assigned daemon, then selects
 })
 
 const MACHINE = asMachineId('vmi')
+
+/**
+ * A `machineInventory` report (and, given, a `machineHarnessDescriptors` one) applied as the
+ * report batch applies it (POD-8005): in one transaction, the after-commit work once it
+ * committed. Returns whether the saved inventory changed.
+ */
+async function applyInventory(
+  svc: MachinesService,
+  store: SessionStore,
+  machineId: MachineId,
+  inventory: Inventory,
+  descriptors?: HarnessDescriptorWire[],
+): Promise<boolean> {
+  let changed = false
+  await store.transact(async () => {
+    changed = await svc.applyInventoryReport(machineId, inventory)
+    if (descriptors) await svc.applyHarnessDescriptorsReport(machineId, descriptors)
+  })
+  if (changed) await svc.inventoryChangeCommitted(machineId)
+  return changed
+}
 /** A keystroke — the message class that silently queued into the void during the outage. */
 const keystroke: ControlMessage = { type: 'input', sessionId: asSessionId('s1'), data: 'ls\r' }
 
@@ -133,7 +159,7 @@ describe('MachinesService daemon socket identity', () => {
     const detached = svc.detach(MACHINE, old.send) // the dead socket's late close
 
     expect(detached).toBe(false)
-    expect(svc.hasDaemon(MACHINE)).toBe(true)
+    expect(svc.linkedHere(MACHINE)).toBe(true)
 
     // and control messages still reach the live socket rather than queueing forever
     svc.toMachine(MACHINE, keystroke)
@@ -149,7 +175,7 @@ describe('MachinesService daemon socket identity', () => {
     const detached = svc.detach(MACHINE, only.send)
 
     expect(detached).toBe(true)
-    expect(svc.hasDaemon(MACHINE)).toBe(false)
+    expect(svc.linkedHere(MACHINE)).toBe(false)
   })
 
   test('an unidentified detach still drops the socket (legacy callers)', async () => {
@@ -157,7 +183,7 @@ describe('MachinesService daemon socket identity', () => {
     await svc.attach(MACHINE, recorder().send)
 
     expect(svc.detach(MACHINE)).toBe(true)
-    expect(svc.hasDaemon(MACHINE)).toBe(false)
+    expect(svc.linkedHere(MACHINE)).toBe(false)
   })
 
   test('one local participant owns update grants while the daemon keeps session traffic', async () => {
@@ -193,7 +219,7 @@ describe('MachinesService daemon socket identity', () => {
     expect(() => svc.attachUpdateParticipant(MACHINE, () => {})).toThrow(/already has/i)
   })
 
-  test('flushes queued control and canonical input in FIFO order without re-encoding', async () => {
+  test('flushes a queued session frame and drops typed input while offline (POD-8023)', async () => {
     const svc = makeService()
     const events: string[] = []
     const input: DaemonPtyInputBatch = {
@@ -201,17 +227,20 @@ describe('MachinesService daemon socket identity', () => {
       inputOrigin: 'human',
       bytes: Uint8Array.of(0, 0xff, 0x1b),
     }
+    const kill: ControlMessage = { type: 'kill', sessionId: asSessionId('s1') }
     svc.toMachine(MACHINE, keystroke)
     svc.toPtyInput(MACHINE, input)
+    svc.toMachine(MACHINE, kill)
     await svc.attach(MACHINE, {
-      send: () => events.push('control'),
-      sendInput: (received) => {
-        expect(received.bytes).toEqual(input.bytes)
-        events.push('input')
-      },
+      send: (message) => events.push(message.type),
+      sendInput: () => events.push('input'),
     })
     await svc.flushQueued(MACHINE)
-    expect(events).toEqual(['control', 'input'])
+    // Typed bytes, as a frame or canonical, are never typed later; the kill still goes.
+    expect(events).toEqual(['kill'])
+    // Counterfactual: with the link up, canonical input goes out unchanged.
+    svc.toPtyInput(MACHINE, input)
+    expect(events).toEqual(['kill', 'input'])
   })
 
   test('adapts canonical input to legacy base64 only at a function transport', async () => {
@@ -513,7 +542,7 @@ describe('promoted server host identity', () => {
     } satisfies MachinesDeps)
     const before = (await store.machines.listMachines()).map(({ id }) => id)
 
-    expect(svc.onlineMachineIds()).toEqual([])
+    expect(svc.linkedHereIds()).toEqual([])
     expect(await svc.ensureHostMachine('promoted-hostname', 'promoted-secret')).toBe(target)
     expect((await store.machines.listMachines()).map(({ id }) => id)).toEqual(before)
     expect(await store.machines.getMachine(target)).toMatchObject({
@@ -535,6 +564,10 @@ describe('MachinesService.requireAgent refuses rather than falling through (POD-
         availability: { daemon: true },
         ...(machine as object),
       }))
+    // No descriptors reported: the refusals name the harness by its built-in label.
+    ;(
+      svc as unknown as { savedHarnessDescriptors: () => Promise<undefined> }
+    ).savedHarnessDescriptors = async () => undefined
     return svc
   }
   async function refusal(machines: unknown[], agentKind: AgentKind = 'codex'): Promise<TRPCError> {
@@ -632,7 +665,7 @@ describe('MachinesService.requireAgent refuses rather than falling through (POD-
     ])
     const descriptor = bundledDescriptorFor('codex')
     if (!descriptor) throw new Error('Missing bundled Codex descriptor')
-    vi.spyOn(svc, 'harnessDescriptorsFor').mockReturnValue([
+    vi.spyOn(svc, 'savedHarnessDescriptors').mockResolvedValue([
       { ...descriptor, label: 'Machine Codex' },
     ])
     await expect(svc.requireAgent(MACHINE, 'codex')).rejects.toMatchObject({
@@ -762,12 +795,12 @@ describe('pair/hello writes are visible to the next read (POD-1479)', () => {
       store,
       hostMachine: { id: store.hostMachine!.id },
       pairing: {
-        mint: (grant = {}) => {
+        mint: async (grant = {}) => {
           codes.set('code-1', { ...grant, installationId: 'installation-test' })
           return 'code-1'
         },
-        peek: (code) => codes.get(code),
-        redeem: (code) => {
+        peek: async (code) => codes.get(code),
+        redeem: async (code) => {
           const grant = codes.get(code)
           codes.delete(code)
           return grant
@@ -784,7 +817,7 @@ describe('pair/hello writes are visible to the next read (POD-1479)', () => {
     const before = (await svc.listMachines()).map((m) => m.id)
     expect(before).not.toContain(MACHINE)
 
-    const code = svc.mintPairingCode({ ownerUserId: firstAdminMemberId() })
+    const code = await svc.mintPairingCode({ ownerUserId: firstAdminMemberId() })
     const result = await svc.authenticateDaemon({
       type: 'pair',
       publicKey: publicKeyWire(mintSigningKeyPair()),
@@ -811,7 +844,7 @@ describe('pair/hello writes are visible to the next read (POD-1479)', () => {
 
   test('an inventory lookup failure leaves the one-use pairing code retryable', async () => {
     const { svc, store } = await pairingService()
-    const code = svc.mintPairingCode({ ownerUserId: firstAdminMemberId() })
+    const code = await svc.mintPairingCode({ ownerUserId: firstAdminMemberId() })
     const lookup = vi
       .spyOn(store.sessions, 'bindingConfirmations')
       .mockRejectedValueOnce(new Error('lookup unavailable'))
@@ -912,13 +945,13 @@ describe('MachinesService inventory persistence (#222)', () => {
     })
     await store.repos.addRepo('/repo', MACHINE)
     await svc.attach(MACHINE, recorder().send)
-    await svc.recordInventory(MACHINE, INV)
+    await applyInventory(svc, store, MACHINE, INV)
     await expect(svc.resolveMachineForAgent(undefined, '/repo', 'codex')).rejects.toThrow(
       "Codex isn't installed on machine 'Missing'. Install it from Set up agents… in any harness menu, or in Settings › Machines › Missing.",
     )
   })
 
-  test('recordInventory notifies metadata readers only when the report changed (POD-4259)', async () => {
+  test('a changed inventory notifies metadata readers; an equal one saves nothing (POD-4259, POD-8005)', async () => {
     const store = await openTestStore(':memory:')
     const fanout: string[] = []
     const bus = new EventBus()
@@ -941,25 +974,25 @@ describe('MachinesService inventory persistence (#222)', () => {
     })
     const latest: Inventory = { ...INV, podiumVersion: '10.0.1' }
 
-    await svc.recordInventory(MACHINE, INV)
+    expect(await applyInventory(svc, store, MACHINE, INV)).toBe(true)
     expect(fanout).toEqual([MACHINE])
-    // The settle poll re-reports the same inventory every 10 s after an attach.
-    await svc.recordInventory(MACHINE, INV)
-    await svc.recordInventory(MACHINE, INV)
+    expect(await applyInventory(svc, store, MACHINE, INV)).toBe(false)
     expect(fanout).toEqual([MACHINE])
     expect((await store.machines.getMachine(MACHINE))?.inventory).toEqual(INV)
 
-    await svc.recordInventory(MACHINE, latest)
+    expect(await applyInventory(svc, store, MACHINE, latest)).toBe(true)
     expect(fanout).toEqual([MACHINE, MACHINE])
     expect((await store.machines.getMachine(MACHINE))?.inventory).toEqual(latest)
 
-    // A new daemon incarnation publishes its first report even when identical.
+    // A new connection changes nothing: the saved report is the machine's, not the socket's.
     svc.retireIncarnation(MACHINE)
-    await svc.recordInventory(MACHINE, latest)
-    expect(fanout).toEqual([MACHINE, MACHINE, MACHINE])
+    await svc.attach(MACHINE, recorder().send)
+    expect((await svc.listMachines()).find((m) => m.id === MACHINE)?.inventory).toEqual(latest)
+    expect(await applyInventory(svc, store, MACHINE, latest)).toBe(false)
+    expect(fanout).toEqual([MACHINE, MACHINE])
   })
 
-  test('recordInventory persists the report and it survives a hello reconnect', async () => {
+  test('the saved inventory survives a hello reconnect', async () => {
     const { svc, store } = await makeStoreService()
     await store.machines.upsertMachine({
       assignment: { server: false, agentExecution: true },
@@ -970,7 +1003,7 @@ describe('MachinesService inventory persistence (#222)', () => {
       ownerUserId: firstAdminMemberId(),
     })
 
-    await svc.recordInventory(MACHINE, INV)
+    await applyInventory(svc, store, MACHINE, INV)
     expect((await store.machines.getMachine(MACHINE))?.inventory).toEqual(INV)
 
     // A hello only restamps last_seen_at/hostname — the inventory must remain.
@@ -979,7 +1012,7 @@ describe('MachinesService inventory persistence (#222)', () => {
     expect((await store.machines.getMachine(MACHINE))?.hostname).toBe('vmi-renamed')
   })
 
-  test('recordInventory keeps served descriptors in memory and clears them with the incarnation (POD-4475)', async () => {
+  test('served descriptors are saved on the machine and survive the incarnation (POD-4475, POD-8005)', async () => {
     const { svc, store } = await makeStoreService()
     await store.machines.upsertMachine({
       assignment: { server: false, agentExecution: true },
@@ -989,8 +1022,8 @@ describe('MachinesService inventory persistence (#222)', () => {
       tokenHash: 'x',
       ownerUserId: firstAdminMemberId(),
     })
-    expect(svc.harnessDescriptorsFor(MACHINE)).toBeUndefined()
-    const descriptors = [
+    expect(await svc.savedHarnessDescriptors(MACHINE)).toBeUndefined()
+    const descriptors: HarnessDescriptorWire[] = [
       {
         schemaVersion: 1,
         kind: 'claude-code',
@@ -1003,13 +1036,15 @@ describe('MachinesService inventory persistence (#222)', () => {
         accepts: [],
       },
     ]
-    await svc.recordInventory(MACHINE, INV, descriptors)
-    expect(svc.harnessDescriptorsFor(MACHINE)).toEqual(descriptors)
+    await applyInventory(svc, store, MACHINE, INV, descriptors)
+    expect(await svc.savedHarnessDescriptors(MACHINE)).toEqual(descriptors)
     svc.retireIncarnation(MACHINE)
-    expect(svc.harnessDescriptorsFor(MACHINE)).toBeUndefined()
+    expect(await svc.savedHarnessDescriptors(MACHINE)).toEqual(descriptors)
+    // Not on the machine's synced record.
+    expect(JSON.stringify(await store.machines.getMachine(MACHINE))).not.toContain('accepts')
   })
 
-  test('coalesces inventory while the transfer fence is read-only and resumes after abort', async () => {
+  test('a restarted server serves the saved inventory and descriptors before any daemon is back (POD-8005)', async () => {
     const { svc, store } = await makeStoreService()
     await store.machines.upsertMachine({
       assignment: { server: false, agentExecution: true },
@@ -1019,22 +1054,38 @@ describe('MachinesService inventory persistence (#222)', () => {
       tokenHash: 'x',
       ownerUserId: firstAdminMemberId(),
     })
-    const latest: Inventory = {
-      ...INV,
-      podiumVersion: '10.0.1',
-    }
+    const descriptors: HarnessDescriptorWire[] = [
+      {
+        schemaVersion: 1,
+        kind: 'codex',
+        provider: 'openai',
+        label: 'Codex',
+        shortLabel: 'Codex',
+        icon: { id: 'codex', viewBox: '0 0 24 24', d: 'M0 0h24v24H0z' },
+        capabilities: { argvPrompt: true, effort: true, systemPrompt: false },
+        catalog: { models: [], efforts: [], liveMerge: 'live-wins-when-non-empty' },
+        accepts: [],
+      },
+    ]
+    await applyInventory(svc, store, MACHINE, INV, descriptors)
 
-    await store.beginTransferFence()
-    expect(() => svc.recordInventory(MACHINE, INV)).not.toThrow()
-    expect(() => svc.recordInventory(MACHINE, latest)).not.toThrow()
-    expect((await store.machines.getMachine(MACHINE))?.inventory).toBeUndefined()
-    // Reconciliation cannot weaken or bypass the physical fence.
-    await svc.resumeAfterTransferFence()
-    expect((await store.machines.getMachine(MACHINE))?.inventory).toBeUndefined()
+    // A new server process over the same database: nothing attached, nothing asked.
+    const metadata = vi.fn()
+    const restarted = new MachinesService({
+      instanceId: 'default',
+      store,
+      hostMachine: { id: store.hostMachine!.id },
+      bus: { emit: metadata } as unknown as MachinesDeps['bus'],
+    } satisfies MachinesDeps)
+    expect((await restarted.listMachines()).find((m) => m.id === MACHINE)?.inventory).toEqual(INV)
+    expect(await restarted.savedHarnessDescriptors(MACHINE)).toEqual(descriptors)
 
-    await store.endTransferFence()
-    await svc.resumeAfterTransferFence()
-    expect((await store.machines.getMachine(MACHINE))?.inventory).toEqual(latest)
+    // The daemon sends the same reports again (a batch it was never told was saved): nothing is
+    // written and nobody is told.
+    const before = await store.machines.getMachine(MACHINE)
+    expect(await applyInventory(restarted, store, MACHINE, INV, descriptors)).toBe(false)
+    expect(await store.machines.getMachine(MACHINE)).toEqual(before)
+    expect(metadata).not.toHaveBeenCalled()
   })
 
   test('names the harness login the target machine reports', async () => {
@@ -1047,7 +1098,7 @@ describe('MachinesService inventory persistence (#222)', () => {
       tokenHash: 'x',
       ownerUserId: firstAdminMemberId(),
     })
-    await svc.recordInventory(MACHINE, {
+    await applyInventory(svc, store, MACHINE, {
       ...INV,
       agents: [
         {
@@ -1063,7 +1114,7 @@ describe('MachinesService inventory persistence (#222)', () => {
     expect(await svc.harnessLoginAccountId(MACHINE, 'claude-code')).toBe('native:claude-code')
   })
 
-  test('a reconnect treats persisted absence as probing and a spawn wait joins the report', async () => {
+  test('a reconnect keeps the saved inventory: no probing window, no question to the machine (POD-8005)', async () => {
     const { svc, store } = await makeStoreService()
     await store.machines.upsertMachine({
       assignment: { server: false, agentExecution: true },
@@ -1073,7 +1124,7 @@ describe('MachinesService inventory persistence (#222)', () => {
       tokenHash: 'x',
       ownerUserId: firstAdminMemberId(),
     })
-    await svc.recordInventory(MACHINE, {
+    await applyInventory(svc, store, MACHINE, {
       ...INV,
       agents: [{ kind: 'claude-code', installed: false, login: { state: 'unknown' } }],
     })
@@ -1081,15 +1132,12 @@ describe('MachinesService inventory persistence (#222)', () => {
     await svc.attach(MACHINE, daemon.send)
 
     expect(
-      (await svc.listMachines()).find((machine) => machine.id === MACHINE)?.inventory,
-    ).toBeUndefined()
-    await expect(svc.requireAgent(MACHINE, 'claude-code')).rejects.toThrow(
-      "machine 'Builder' is still probing whether claude-code is installed",
-    )
+      (await svc.listMachines()).find((machine) => machine.id === MACHINE)?.inventory?.agents,
+    ).toEqual([{ kind: 'claude-code', installed: false, login: { state: 'unknown' } }])
+    await expect(svc.requireAgent(MACHINE, 'claude-code')).rejects.toThrow(/isn't installed/)
+    expect(daemon.got).toEqual([])
 
-    const waiting = svc.waitForInventory(MACHINE)
-    expect(daemon.got).toEqual([{ type: 'inventoryRequest' }])
-    await svc.recordInventory(MACHINE, {
+    await applyInventory(svc, store, MACHINE, {
       ...INV,
       agents: [
         {
@@ -1100,8 +1148,6 @@ describe('MachinesService inventory persistence (#222)', () => {
         },
       ],
     })
-    await waiting
-
     expect(await svc.resolveMachineForAgent(MACHINE, '/repo', 'claude-code')).toBe(MACHINE)
   })
 
@@ -1117,12 +1163,12 @@ describe('MachinesService inventory persistence (#222)', () => {
     })
     await svc.attach(MACHINE, recorder().send)
 
-    await svc.recordInventory(MACHINE, INV)
+    await applyInventory(svc, store, MACHINE, INV)
     await expect(svc.resolveMachineForAgent(MACHINE, '/repo', 'codex')).rejects.toThrow(
       "Codex isn't installed on machine 'Builder'. Install it from Set up agents… in any harness menu, or in Settings › Machines › Builder.",
     )
 
-    await svc.recordInventory(MACHINE, {
+    await applyInventory(svc, store, MACHINE, {
       ...INV,
       agents: [{ kind: 'codex', installed: true, login: { state: 'out' } }],
     })
@@ -1153,11 +1199,11 @@ describe('MachinesService inventory persistence (#222)', () => {
     await store.repos.addRepo('/repo', asMachineId(other))
     await svc.attach(MACHINE, recorder().send)
     await svc.attach(asMachineId(other), recorder().send)
-    await svc.recordInventory(MACHINE, {
+    await applyInventory(svc, store, MACHINE, {
       ...INV,
       agents: [{ kind: 'codex', installed: true, login: { state: 'out' } }],
     })
-    await svc.recordInventory(asMachineId(other), {
+    await applyInventory(svc, store, asMachineId(other), {
       ...INV,
       agents: [{ kind: 'codex', installed: true, login: { state: 'in' } }],
     })
@@ -1308,7 +1354,7 @@ describe('ownership transfer projects onto the fleet (POD-1480)', () => {
   })
 
   test('admin SEE discloses management and health but no USE detail; agent scope only narrows', async () => {
-    const { svc, dir } = await transferWorld()
+    const { svc, store, dir } = await transferWorld()
     try {
       const inventory: Inventory = {
         os: 'linux',
@@ -1323,7 +1369,7 @@ describe('ownership transfer projects onto the fleet (POD-1480)', () => {
         ],
         tools: [],
       }
-      await svc.recordInventory(MACHINE, inventory)
+      await applyInventory(svc, store, MACHINE, inventory)
       const principal: CommandPrincipal = {
         kind: 'user',
         workspaceId: SELF_HOSTED_WORKSPACE_ID,
@@ -1719,10 +1765,16 @@ describe('adoption of an unowned machine (POD-1494)', () => {
         tokenHash: sha256('host-tok'),
         ownerUserId: null,
       })
-      expect(await svc.grantHostMachineIfUnowned(asUserId(ALICE))).toBe(true)
+      // The request half of the host setup (POD-8187: `HostSetup`, an api service).
+      const setup = new HostSetup({
+        store,
+        hostMachine: store.hostMachine,
+        installationId: async () => undefined,
+      })
+      expect(await setup.grantHostMachineIfUnowned(asUserId(ALICE))).toBe(true)
       expect(await store.machines.custodian(store.hostMachine!.id)).toBe(ALICE)
       // Idempotent and never a takeover: an owned row is left exactly as it is.
-      expect(await svc.grantHostMachineIfUnowned(asUserId(BOB))).toBe(false)
+      expect(await setup.grantHostMachineIfUnowned(asUserId(BOB))).toBe(false)
       expect(await store.machines.custodian(store.hostMachine!.id)).toBe(ALICE)
     } finally {
       rmSync(dir, { recursive: true, force: true })
@@ -1867,13 +1919,13 @@ describe('retained revocation and explicit replacement', () => {
       store,
       hostMachine: { id: store.hostMachine!.id },
       pairing: {
-        mint: (grant = {}) => {
+        mint: async (grant = {}) => {
           const code = `code-${++serial}`
           codes.set(code, { ...grant, installationId: 'installation-test' })
           return code
         },
-        peek: (code) => codes.get(code),
-        redeem: (code) => {
+        peek: async (code) => codes.get(code),
+        redeem: async (code) => {
           const grant = codes.get(code)
           codes.delete(code)
           return grant
@@ -1959,13 +2011,13 @@ describe('retained revocation and explicit replacement', () => {
     try {
       await svc.revokeMachine(MACHINE)
       await settleLocalRefresh(store)
-      const ordinary = svc.mintPairingCode({ ownerUserId: firstAdminMemberId() })
+      const ordinary = await svc.mintPairingCode({ ownerUserId: firstAdminMemberId() })
       expect(await svc.authenticateDaemon({ ...frame, code: ordinary })).toMatchObject({
         ok: false,
       })
       expect(codes.has(ordinary)).toBe(true)
-      const replacementCodes = await Promise.all(
-        [0, 1].map(() =>
+      const [stale, ...replacementCodes] = await Promise.all(
+        [0, 1, 2].map(() =>
           svc.mintReplacementPairingCode(MACHINE, { ownerUserId: firstAdminMemberId() }),
         ),
       )
@@ -1973,7 +2025,13 @@ describe('retained revocation and explicit replacement', () => {
         replacementCodes.map((code) => svc.authenticateDaemon({ ...frame, code })),
       )
       expect(results.filter((r) => r.ok)).toHaveLength(1)
-      expect(replacementCodes.filter((code) => codes.has(code))).toHaveLength(1)
+      // No lock orders the two (POD-8107): the loser may pass the early check and use its
+      // code up before the enrolment transaction reads the winner's row. Either way it is
+      // refused with the conditional write's answer.
+      expect(results.find((r) => !r.ok)).toEqual({
+        ok: false,
+        reason: 'machine id already registered',
+      })
       const winner = results.find((r) => r.ok)
       if (!winner?.ok || !winner.enrolledPublicKey) throw new Error('no replacement credential')
       expect(await store.machines.credentialIncarnation(MACHINE)).toBe(winner.enrolledPublicKey)
@@ -1981,12 +2039,12 @@ describe('retained revocation and explicit replacement', () => {
       expect((await store.machines.getMachine(MACHINE))?.revokedAt).toBeNull()
       await svc.revokeMachine(MACHINE)
       await settleLocalRefresh(store)
-      const unused = replacementCodes.find((code) => codes.has(code))!
-      expect(await svc.authenticateDaemon({ ...frame, code: unused })).toMatchObject({
+      if (stale === undefined) throw new Error('no stale replacement code')
+      expect(await svc.authenticateDaemon({ ...frame, code: stale })).toMatchObject({
         ok: false,
         reason: 'replacement credential has changed',
       })
-      expect(codes.has(unused)).toBe(true)
+      expect(codes.has(stale)).toBe(true)
     } finally {
       await store.close()
     }
@@ -2001,11 +2059,8 @@ describe('current daemon recovery projection', () => {
     try {
       await svc.attach(MACHINE, first.send)
       const row = async () => (await svc.listMachines()).find((m) => m.id === MACHINE)!
-      expect((await row()).daemonReadiness).toEqual({
-        state: 'attached',
-        reason: 'inventory pending',
-        quarantinedBindings: 0,
-      })
+      // Attached, the connection has no readiness until its daemon states one (POD-8005).
+      expect((await row()).daemonReadiness).toBeUndefined()
       svc.recordDaemonReadiness(MACHINE, {
         state: 'recovering',
         reason: '2 quarantined',
@@ -2021,9 +2076,9 @@ describe('current daemon recovery projection', () => {
       svc.recordDaemonReadiness(MACHINE, { state: 'ready', reason: '', quarantinedBindings: 0 })
       expect((await row()).daemonReadiness?.state).toBe('ready')
       await svc.attach(MACHINE, second.send)
-      expect((await row()).daemonReadiness?.state).toBe('attached')
+      expect((await row()).daemonReadiness).toBeUndefined()
       expect(svc.detach(MACHINE, first.send)).toBe(false)
-      expect((await row()).daemonReadiness?.state).toBe('attached')
+      expect((await row()).daemonReadiness).toBeUndefined()
       svc.detach(MACHINE, second.send)
       svc.recordDaemonReadiness(MACHINE, { state: 'ready', reason: '', quarantinedBindings: 0 })
       expect((await row()).daemonReadiness).toBeUndefined()
@@ -2069,7 +2124,7 @@ describe('administrator client registration recovery', () => {
     store.grants.machineRecordWrites.compare = async (write) =>
       await asSystemWrite(() => commit(write))
     const { PairingManager } = await import('../../hub/pairing')
-    const pairing = new PairingManager({ installationId: 'client-recovery' })
+    const pairing = new PairingManager({ store, installationId: 'client-recovery' })
     const svc = new MachinesService({
       instanceId: 'default',
       installationId: 'client-recovery',
@@ -2102,7 +2157,7 @@ describe('administrator client registration recovery', () => {
         expect(await f.svc.authenticateDaemon({ ...f.frame, ...conflict, code })).toMatchObject({
           ok: false,
         })
-        expect(f.pairing.peek(code)).toBeDefined()
+        expect(await f.pairing.peek(code)).toBeDefined()
       }
       expect(
         await f.svc.authenticateDaemon(
@@ -2110,7 +2165,7 @@ describe('administrator client registration recovery', () => {
           { source: 'supervisor' },
         ),
       ).toMatchObject({ ok: true, enrolledPublicKey: f.key })
-      expect(f.pairing.peek(code)).toBeUndefined()
+      expect(await f.pairing.peek(code)).toBeUndefined()
       expect(await f.store.machines.getMachine(f.id)).toMatchObject({
         podiumManaged: true,
         serviceAssignment: f.frame.assignment,
@@ -2127,14 +2182,14 @@ describe('administrator client registration recovery', () => {
   test('restores revoked retained identity with current admin authority and preserves explicit unmanaged policy/history', async () => {
     const f = await fixture()
     try {
-      const original = f.svc.mintPairingCode({ ownerUserId: f.actor, podiumManaged: false })
+      const original = await f.svc.mintPairingCode({ ownerUserId: f.actor, podiumManaged: false })
       await f.svc.authenticateDaemon({ ...f.frame, code: original })
       await f.svc.renameMachine(f.id, 'Preserved name')
       const before = await f.store.machines.getMachine(f.id)
       await f.svc.revokeMachine(f.id)
       await settleLocalRefresh(f.store)
       const code = await f.svc.mintClientRegistrationCode(f.request, f.actor)
-      expect(f.pairing.peek(code)).toMatchObject({
+      expect(await f.pairing.peek(code)).toMatchObject({
         replaceMachineId: f.id,
         replaceIncarnation: f.key,
         podiumManaged: false,
@@ -2181,16 +2236,17 @@ describe('administrator client registration recovery', () => {
       target: (f: Awaited<ReturnType<typeof fixture>>) => f.store,
       run: (f: Awaited<ReturnType<typeof fixture>>) =>
         f.svc.mintClientRegistrationCode(f.request, f.actor),
-      check: (code: unknown, f: Awaited<ReturnType<typeof fixture>>) => {
-        expect(f.pairing.peek(String(code))).toMatchObject({ clientRegistration: f.request })
+      check: async (code: unknown, f: Awaited<ReturnType<typeof fixture>>) => {
+        expect(await f.pairing.peek(String(code))).toMatchObject({ clientRegistration: f.request })
       },
       teardown: async (f: Awaited<ReturnType<typeof fixture>>) => {
         f.svc.dispose()
         await f.store.close()
       },
     }
-    await expectConstantStatements(pin, 2)
-    await expectArmed(pin, 2, (f, size) => {
+    // The decision's two reads, then the code's row and its expiry job (POD-7998).
+    await expectConstantStatements(pin, 4)
+    await expectArmed(pin, 4, (f, size) => {
       const read = f.store.machines.getMachine.bind(f.store.machines)
       const spy = vi.spyOn(f.store.machines, 'getMachine').mockImplementation(async (id) => {
         for (let i = 0; i < size; i++) await read(asMachineId(`other-${i}`))
@@ -2250,7 +2306,7 @@ describe('administrator client registration recovery', () => {
         ok: false,
         reason: 'replacement credential has changed',
       })
-      expect(f.pairing.peek(stale)).toBeDefined()
+      expect(await f.pairing.peek(stale)).toBeDefined()
       // A superseded row remains ineligible even if its retained key agrees.
       const replacementId = asMachineId('successor-client')
       await f.store.machines.upsertMachine({

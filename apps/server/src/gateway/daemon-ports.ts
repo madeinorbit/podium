@@ -20,16 +20,10 @@
  * from a machine other than the one the request was sent to (POD-1175).
  */
 
-import type {
-  ConversationDiagnosticWire,
-  ConversationDiscoveryWire,
-  MachineId,
-  SessionId,
-  WorkspaceId,
-} from '@podium/model'
+import type { MachineId, WorkspaceId } from '@podium/model'
 import type { DaemonPtyInputBatch, DaemonPtyOutputBatch, MachinePrincipal } from '@podium/protocol'
 import type { ControlMessage, DaemonMessage } from '@podium/protocol/daemon'
-import type { RpcDaemonFrame, SessionsDaemonFrame } from './daemon-frame-routing'
+import type { SessionsDaemonFrame } from './daemon-frame-routing'
 
 /** A frame of a given type. */
 export type DaemonFrame<T extends DaemonMessage['type']> = Extract<DaemonMessage, { type: T }>
@@ -43,21 +37,6 @@ export interface DaemonControlTransport {
   sendInput(input: DaemonPtyInputBatch): void
 }
 export type DaemonControlPeer = ControlSend | DaemonControlTransport
-
-/**
- * Outbound session-inbox leg of the daemon gateway.
- *
- * This is transport only: the caller has already authorized the command at the
- * command boundary, and a durable queued input is authorized again immediately
- * before this port is called. The port deliberately carries neither a
- * capability nor an authorization result, so it cannot cache either one (ADR 3
- * D8/D16; POD-394).
- */
-export interface SessionInputGatewayPort {
-  /** The daemon connection and this session's PTY bind both exist now. */
-  canSendInput(sessionId: SessionId): boolean
-  sendInput(machineId: MachineId, input: DaemonPtyInputBatch): void
-}
 
 /**
  * SESSIONS. Lifecycle, inbox and presence stay here; the socket does not. The
@@ -75,7 +54,7 @@ export interface SessionsDaemonPort {
   onSessionDaemonOutput(principal: MachinePrincipal, batch: DaemonPtyOutputBatch): void
 }
 
-/** MACHINES. Socket bookkeeping plus the machine's own reported inventory. */
+/** MACHINES. Socket bookkeeping plus the machine's own reported facts. */
 export interface MachinesDaemonPort {
   /** `caps` is this SOCKET's negotiated capability set (POD-3239). Live, not
    *  durable: a machine that reconnects with an older daemon must lose the
@@ -96,16 +75,6 @@ export interface MachinesDaemonPort {
     machineId: MachineId,
     readiness: DaemonFrame<'hostMetrics'>['daemonReadiness'],
   ): void
-  recordInventory(
-    machineId: MachineId,
-    inventory: DaemonFrame<'inventoryReport'>['inventory'],
-    descriptors?: DaemonFrame<'inventoryReport'>['descriptors'],
-  ): Promise<void>
-  recordHarnessVersion(
-    machineId: MachineId,
-    report: DaemonFrame<'machineHarnessVersion'>,
-  ): Promise<void>
-  recordDiagnostic(machineId: MachineId, diagnostic: DaemonFrame<'machineDiagnostic'>): void
 }
 
 /**
@@ -129,55 +98,6 @@ export interface UpdatesDaemonPort {
  *  so is the memory-breakdown reply, which the correlator checks the sender of. */
 export interface HostsDaemonPort {
   onHostMetrics(machineId: MachineId, sample: Omit<DaemonFrame<'hostMetrics'>, 'type'>): void
-  onMemoryBreakdownResult(machineId: MachineId, msg: DaemonFrame<'memoryBreakdownResult'>): void
-  onReclaimDiskEstimateResult(
-    machineId: MachineId,
-    msg: DaemonFrame<'reclaimDiskEstimateResult'>,
-  ): void
-}
-
-/** CONVERSATIONS. Discovery is per-machine; the mirror read is request-correlated
- *  and settles through the same correlator, so it takes the answering machine. */
-export interface ConversationsDaemonPort {
-  onDiscovery(
-    machineId: MachineId,
-    conversations: ConversationDiscoveryWire[],
-    diagnostics: ConversationDiagnosticWire[],
-    removed?: string[],
-  ): void | Promise<void>
-  onTranscriptMirrorResult(machineId: MachineId, msg: DaemonFrame<'transcriptMirrorResult'>): void
-  triggerLakeSweep(machineId: MachineId): void
-}
-
-/**
- * RPC REPLIES — ONE METHOD, because there is one correlator (POD-318).
- *
- * This used to be twenty-three hand-paired `on*Result` methods, each mirroring a
- * consumer-owned pending map. The maps are gone, so the pairing has nothing left
- * to mirror: a correlated reply is settled by `requestId`, and which frame
- * carried it is the OWNING MODULE's business, not the gateway's. The frame union
- * is derived from `DAEMON_FRAME_PORTS`, so a new reply frame routed to `rpc`
- * arrives here without touching this interface — and the module's own settle
- * table is a compile error until it handles it.
- *
- * `machineId` is the ANSWERING machine, from the authenticated transport. It is
- * the whole reason this port changed shape: without it the correlator cannot
- * tell a reply to your request from a reply to someone else's (POD-1175).
- */
-export interface RpcDaemonPort {
-  settleDaemonReply(machineId: MachineId, msg: RpcDaemonFrame): void
-}
-
-/** HEADLESS turns. */
-export interface HeadlessDaemonPort {
-  onTurnEvent(msg: DaemonFrame<'headlessTurnEvent'>): void
-  onTurnResult(msg: DaemonFrame<'headlessTurnResult'>): void
-  onBindResult(msg: DaemonFrame<'headlessBindResult'>): void
-}
-
-/** APPROVALS. */
-export interface ApprovalsDaemonPort {
-  onExecResult(msg: DaemonFrame<'approvalExecResult'>): void
 }
 
 /**
@@ -225,6 +145,20 @@ export interface MachineCommandsDaemonPort {
     machineId: MachineId,
     msg: DaemonFrame<'sessionStartMaterialRequest'>,
   ): void | Promise<void>
+  /** A server call of a running command (POD-8060): a chunk of one of its files, by machine. */
+  onCommandFileRead(
+    machineId: MachineId,
+    msg: DaemonFrame<'machineCommandFileRead'>,
+  ): void | Promise<void>
+  onCommandFileWrite(
+    machineId: MachineId,
+    msg: DaemonFrame<'machineCommandFileWrite'>,
+  ): void | Promise<void>
+  /** A ChatGPT sign-in's return of a `chatgpt.listen` command (POD-8189), by machine. */
+  onOauthLoopbackCallback(
+    machineId: MachineId,
+    msg: DaemonFrame<'oauthLoopbackCallback'>,
+  ): void | Promise<void>
 }
 
 /**
@@ -236,14 +170,29 @@ export interface MachineReportsDaemonPort {
   onBatch(machineId: MachineId, msg: DaemonFrame<'machineReports'>): void | Promise<void>
 }
 
+/**
+ * Machine queries (POD-8022): the one answer of every kind, by the transport's machine. The
+ * service settles it only for a query sent to that machine on its current link.
+ */
+export interface MachineQueriesDaemonPort {
+  onAnswer(machineId: MachineId, msg: DaemonFrame<'machineQueryAnswer'>): void
+}
+
+/**
+ * The server move's own transport (POD-8122, modules/server-transfer/transport.ts): the answer
+ * of one of its ten legs, by the transport's machine. It settles only a leg sent to that machine.
+ */
+export interface ServerMoveDaemonPort {
+  onResult(
+    machineId: MachineId,
+    msg: DaemonFrame<'serverTransferResult'> | DaemonFrame<'serverEndpointResult'>,
+  ): void
+}
+
 export interface DaemonFeaturePorts {
   sessions: SessionsDaemonPort
   machines: MachinesDaemonPort
   hosts: HostsDaemonPort
-  conversations: ConversationsDaemonPort
-  rpc: RpcDaemonPort
-  headless: HeadlessDaemonPort
-  approvals: ApprovalsDaemonPort
   agentRelay: AgentRelayDaemonPort
   updates: UpdatesDaemonPort
   logs: LogsDaemonPort
@@ -251,4 +200,6 @@ export interface DaemonFeaturePorts {
   machineSettings: MachineSettingsDaemonPort
   machineCommands: MachineCommandsDaemonPort
   machineReports: MachineReportsDaemonPort
+  machineQueries: MachineQueriesDaemonPort
+  serverMove: ServerMoveDaemonPort
 }

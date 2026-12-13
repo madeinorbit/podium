@@ -46,4 +46,40 @@ describe('runWorkspaceCli', () => {
     expect(out.exitCode).toBe(0)
     expect(out.text).toContain('/peek/12')
   })
+
+  it('prints the same line as before for a fetch from another machine (POD-8073)', async () => {
+    const out = await runWorkspaceCli(['fetch', '#12'], {
+      relayEndpoint,
+      fetchImpl: okFetch({
+        sameMachine: false,
+        sourceMachine: 'box',
+        branch: 'issue/12',
+        headSha: 'abcdef0123456789',
+        dirty: true,
+        path: '/peek/12',
+      }),
+    })
+    expect(out.text.split('\n')[0]).toBe(
+      'fetched workspace from box (branch issue/12, head abcdef012345, includes uncommitted changes)',
+    )
+  })
+
+  it('a record that has not ended answers not ready with its step and exits 75 (POD-8073)', async () => {
+    const answer = {
+      ready: false,
+      recordId: 'peek:a:b:1',
+      step: 'snapshotting the work folder',
+      waitingFor: 'build-box',
+    }
+    const out = await runWorkspaceCli(['fetch', '#12'], {
+      relayEndpoint,
+      fetchImpl: okFetch(answer),
+    })
+    expect(out.exitCode).toBe(75)
+    expect(out.text).toBe(
+      'not ready: snapshotting the work folder, waiting for build-box (record peek:a:b:1). Ask again: podium workspace fetch #12',
+    )
+    const clean = await runWorkspaceCli(['clean'], { relayEndpoint, fetchImpl: okFetch(answer) })
+    expect(clean.exitCode).toBe(75)
+  })
 })

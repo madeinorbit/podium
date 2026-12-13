@@ -8,7 +8,19 @@
  */
 import type { MachineId, UserId } from '@podium/model'
 import type { MachineCommandKind, MachineCommandState } from '@podium/protocol/daemon'
+import type { LedgerComposition } from '../../ledger-composition'
 import type { SessionStore } from '../../store'
+import { type CommandFilesDeclaration, checkCommandFilesDeclaration } from './command-files'
+import type { ServerCommandStatus } from './command-status'
+
+/** The verb a kind's hand-over checks again. */
+export type MachineRecheckVerb = 'use' | 'manage'
+
+/** The verb `recheck` names, or `undefined` for a kind that checks nothing at hand-over. */
+export const recheckVerbOf = (
+  recheck: ServerCommandKind['recheck'],
+): MachineRecheckVerb | undefined =>
+  recheck === true ? 'use' : recheck === false || recheck === undefined ? undefined : recheck
 
 /** A body's shape: a zod schema fits. */
 export interface CommandBodySchema<Body> {
@@ -28,6 +40,11 @@ export interface MachineCommandView {
   readonly reason: string | null
   readonly result: unknown
   readonly cancelRequested: boolean
+  /**
+   * The command was handed to its machine (`sent_at` is set, POD-8060). A flow that branches on
+   * "did the machine get it" reads this, never the reason.
+   */
+  readonly handedOver: boolean
   readonly createdAt: number
   readonly endedAt: number | null
 }
@@ -37,10 +54,13 @@ export interface ServerCommandKind<Body = unknown> {
   /** The body's shape, checked when the command is created. */
   readonly schema: CommandBodySchema<Body>
   /**
-   * At hand-over, check again that `on_behalf_of` may still use the machine. When not, the
-   * command ends `failed` with `access-ended` and is not sent.
+   * At hand-over, check again that `on_behalf_of` still holds this verb on the machine: `use`,
+   * or `manage` for a kind whose action needs it (POD-8074: installing an agent program). When
+   * not, the command ends `failed` with `access-ended` and is not sent. `true` is read as `use`
+   * while kinds of other branches still spell it so. A kind that only undoes or finishes has
+   * none.
    */
-  readonly recheck?: boolean
+  readonly recheck?: boolean | MachineRecheckVerb
   /**
    * Never refused for a full backlog (POD-7907): for a kind that stops work, whose refusal would
    * lose a decision already stored, and whose number of waiting commands is bounded otherwise.
@@ -65,6 +85,22 @@ export interface ServerCommandKind<Body = unknown> {
    * for that write's turn would wait forever.
    */
   readonly writeTurns?: (body: unknown) => readonly string[]
+  /**
+   * What a person sees of the kind's commands (POD-8015): by default an effect record follows
+   * creation, start and end. `record: 'on-trouble'` only inserts an already-ended record for a
+   * failed or unknown end (POD-8018). Every record write is in the command's transaction.
+   */
+  readonly status?: ServerCommandStatus<Body>
+  /**
+   * The bytes a command of the kind names, too large for its row (POD-8060,
+   * `command-files.ts`): each file's name, largest size, source and when its rows go.
+   */
+  readonly files?: CommandFilesDeclaration
+  /**
+   * The body holds a person's text (a message, an answer): the transaction that ends the command
+   * replaces the stored body by `{}`, AFTER the `onCommandEnded` handlers ran (they read it).
+   */
+  readonly scrubOnEnd?: true
 }
 
 /**
@@ -78,10 +114,27 @@ export class PrepareRefusal extends Error {
   }
 }
 
-/** Called in the transaction that ended the command. A throw rolls that transaction back. */
+/**
+ * What an end handler writes with (POD-8177): the workspace's store and its ledger composition in
+ * the process that ended the command, which may be any role (the machine process's report or
+ * hand-over, a cancel or a machine's removal in an api process, the background worker's expiry
+ * job). A handler takes what it writes with from here, never from a map one process's service
+ * filled. `ledger` is the data composition's (`composeData`; the job runner's
+ * `recordWritingStores` composes the same for a job's store), so a record written through it
+ * reaches client apps with the rows, in the ending transaction.
+ */
+export interface CommandEndedContext {
+  readonly store: SessionStore
+  readonly ledger: LedgerComposition
+}
+
+/**
+ * Called in the transaction that ended the command. A throw rolls that transaction back, so a
+ * handler answers every case it can expect as a value (the brief rule 3b of POD-8058).
+ */
 export type CommandEndedHandler = (
   command: MachineCommandView,
-  store: SessionStore,
+  ctx: CommandEndedContext,
 ) => Promise<void>
 
 export interface MachineCommandKinds {
@@ -99,6 +152,7 @@ export function createMachineCommandKinds(): MachineCommandKinds {
       if (kinds.has(definition.kind)) {
         throw new Error(`machine command kind '${definition.kind}' is defined twice`)
       }
+      checkCommandFilesDeclaration(definition.kind, definition.files)
       kinds.set(definition.kind, definition as ServerCommandKind)
     },
     get: (kind) => kinds.get(kind),

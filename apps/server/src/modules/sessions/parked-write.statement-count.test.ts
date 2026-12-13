@@ -32,12 +32,12 @@
  * machine snapshot reads go away; dedup lookup/record and receipt head add three.
  * The combined expected pin is 19; it has not been remeasured in this merge.
  */
+
 import { asSessionId, firstAdminMemberId, type SessionId } from '@podium/model'
 import { fixtureWriteScope } from '@podium/sync/testing'
 import { describe, expect, it } from 'vitest'
 import { userCommandPrincipal } from '../../command-principal'
-import { SessionRegistry } from '../../relay'
-import { RepoRegistry } from '../../repo-registry'
+import { SessionRegistry } from '../../live/relay'
 import { appRouter } from '../../router'
 import { SELF_HOSTED_WORKSPACE_ID } from '../../self-hosted-workspace'
 import type { SessionStore } from '../../store'
@@ -45,6 +45,8 @@ import { RUNTIME_EVENT_LOG_KIND } from '../../store/events'
 import { OPERATOR } from '../../test-support/capabilities'
 import { attachHostDaemon } from '../../test-support/host-daemon'
 import { openTestStore } from '../../test-support/open-test-store'
+import { requestPartsOf } from '../../test-support/request-parts'
+import { seedSessionRow } from '../../test-support/session-row-seed'
 import { expectConstantStatements, quietBackgroundWork } from '../../test-support/statement-count'
 
 interface Fixture {
@@ -64,7 +66,7 @@ async function fixture(size: number): Promise<Fixture> {
     for (let i = 0; i < size; i++) {
       const id = asSessionId(`parked-${String(i).padStart(4, '0')}`)
       ids.push(id)
-      await store.sessions.upsertSession(fixtureWriteScope(), {
+      await seedSessionRow(store, fixtureWriteScope(), {
         id,
         ownerUserId: owner,
         agentKind: 'claude-code',
@@ -80,13 +82,10 @@ async function fixture(size: number): Promise<Fixture> {
         durableLabel: `podium-${id}`,
         createdAt: `2026-09-01T00:00:${String(i % 60).padStart(2, '0')}.000Z`,
         lastActiveAt: '2026-09-02T00:00:00.000Z',
-        lastOutputAt: null,
-        lastInputAt: null,
         lastResumedAt: null,
         archived: false,
         workState: null,
         machineId: store.hostMachine!.id,
-        headless: false,
         issueId: null,
         stoppedAt: '2026-09-02T00:00:00.000Z',
         spawnedBy: null,
@@ -99,7 +98,13 @@ async function fixture(size: number): Promise<Fixture> {
       actions: [{ label: 'Go', prompt: 'go' }],
       createdAt: at,
     })
-    await store.sessions.setDraft(id, 'draft')
+    await store.sessions.setDraftDoc(id, {
+      text: 'draft',
+      updatedAt: at,
+      rev: 1,
+      origin: null,
+      history: [],
+    })
     await store.events.appendEvent({
       ts: at,
       kind: RUNTIME_EVENT_LOG_KIND,
@@ -124,10 +129,10 @@ async function fixture(size: number): Promise<Fixture> {
   })
   await attachHostDaemon(reg, () => {})
   await quietBackgroundWork(reg)
-  const repos = new RepoRegistry(reg, reg.sessionStore)
-  
+  const repos = reg.services.repos
+
   const call = appRouter.createCaller({
-    registry: reg,
+    ...requestPartsOf(reg),
     repos,
     capability: OPERATOR,
     principal: userCommandPrincipal(SELF_HOSTED_WORKSPACE_ID, owner, 'admin'),
@@ -138,7 +143,7 @@ async function fixture(size: number): Promise<Fixture> {
 
 async function settle(reg: SessionRegistry): Promise<void> {
   for (let i = 0; i < 20; i++) await new Promise((resolve) => setImmediate(resolve))
-  await reg.modules.sessions.flushBroadcasts()
+  await reg.live.sessions.flushBroadcasts()
   await new Promise((resolve) => setTimeout(resolve, 20))
   for (let i = 0; i < 20; i++) await new Promise((resolve) => setImmediate(resolve))
 }
@@ -152,7 +157,7 @@ describe('a write to a parked session: constant statements', () => {
         target: (f) => f.store,
         run: async (f) => {
           const id = f.ids.at(-1)!
-          expect(f.reg.modules.sessions.sessions.has(id)).toBe(false)
+          expect(f.reg.live.sessions.sessions.has(id)).toBe(false)
           await f.call.sessions.rename({ sessionId: id, name: 'Renamed' })
           await settle(f.reg)
           return id
@@ -166,7 +171,9 @@ describe('a write to a parked session: constant statements', () => {
       // POD-7682: the agent state is on the row; both record reads drop the runtime
       // checkpoint's turn state: 29 -> 27.
       // POD-7843: the mail re-check after a saved change is a local refresh now, outside the counted operation: 27 -> 25.
-      25,
+      // POD-8045: the session record reads no draft time: 25 -> 24.
+      // POD-8186: a rename is one statement on the row; nothing loads the parked session: 24 -> 18.
+      18,
     )
   })
 })

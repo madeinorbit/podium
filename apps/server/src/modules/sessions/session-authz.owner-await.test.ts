@@ -43,7 +43,12 @@ interface Counts {
 
 const parkedRow = (sessionId: SessionId) =>
   sessionId === PARKED
-    ? { sessionId: PARKED, issueId: ISSUE, ownerUserId: asUserId(SESSION_OWNER), machineId: MACHINE }
+    ? {
+        sessionId: PARKED,
+        issueId: ISSUE,
+        ownerUserId: asUserId(SESSION_OWNER),
+        machineId: MACHINE,
+      }
     : undefined
 
 function harness() {
@@ -53,7 +58,23 @@ function harness() {
     deps: {},
     listSessions: () => [],
     sessionById: async () => undefined,
-    machines: { ownershipRows: () => [{ id: MACHINE }], grantsForMachine: () => [{ grantee: asUserId(SESSION_OWNER), verb: 'use' }, { grantee: asUserId(SESSION_OWNER), verb: 'manage', custody: true }] },
+    machines: {
+      ownershipRows: () => [{ id: MACHINE }],
+      grantsForMachine: () => [
+        { grantee: asUserId(SESSION_OWNER), verb: 'use' },
+        { grantee: asUserId(SESSION_OWNER), verb: 'manage', custody: true },
+      ],
+      actingGrantsForMachines: async () =>
+        new Map([
+          [
+            MACHINE,
+            [
+              { grantee: asUserId(SESSION_OWNER), verb: 'use' },
+              { grantee: asUserId(SESSION_OWNER), verb: 'manage', custody: true },
+            ],
+          ],
+        ]),
+    },
     sessions: { get: () => undefined },
     store: {
       users: { get: async () => undefined, roleOf: async () => undefined },
@@ -65,7 +86,9 @@ function harness() {
         // The batched read a primed pass makes for the sessions not in memory.
         getSessions: async (sessionIds: readonly SessionId[]) => {
           counts.getSessions += 1
-          return new Map(sessionIds.flatMap((id) => (parkedRow(id) ? [[id, parkedRow(id)] as const] : [])))
+          return new Map(
+            sessionIds.flatMap((id) => (parkedRow(id) ? [[id, parkedRow(id)] as const] : [])),
+          )
         },
       },
       // Present so a resolver that still asks the task for its owner answers

@@ -6,6 +6,7 @@ import type { UiState } from '@podium/client-core/ui-state'
 import type { MachineId, SessionId } from '@podium/model/browser'
 import type { RuntimeAttachmentRef } from '@podium/protocol/daemon'
 import { type SetStateAction, useCallback, useEffect, useRef, useState } from 'react'
+import { planLimitCopy } from '@/lib/plan-limit'
 import { hasFileItems } from './transfer-items'
 
 export interface Attachment extends ComposerAttachment {
@@ -139,10 +140,19 @@ export function useAttachments(opts: {
               : a,
           ),
         )
-      } catch {
+      } catch (cause) {
+        const limit = await planLimitCopy(cause) // plan_limit_reached for file and artifact uploads.
         setAttachments((prev) =>
           prev.map((a) =>
-            a.id === id ? { ...a, error: 'This file could not be attached.', state: 'failed' } : a,
+            a.id === id
+              ? {
+                  ...a,
+                  error: limit?.message ?? 'This file could not be attached.',
+                  upgradeUrl: limit?.upgradeUrl,
+                  planLimitReached: Boolean(limit),
+                  state: 'failed',
+                }
+              : a,
           ),
         )
       }
@@ -158,11 +168,18 @@ export function useAttachments(opts: {
         name: f.name,
         size: f.size,
         previewUri: f.type.startsWith('image/') ? URL.createObjectURL(f) : '',
-        state: 'uploading' as const,
+        state: f.size > (10 * 1024 * 1024 * 3) / 4 ? ('failed' as const) : ('uploading' as const),
+        ...(f.size > (10 * 1024 * 1024 * 3) / 4
+          ? { error: 'The image is too large to attach (maximum 7.5 MiB).' }
+          : {}),
         file: f,
       }))
       setAttachments((prev) => [...prev, ...newAttachments])
-      await Promise.all(newAttachments.map((att) => upload(att.id, att.file as File, machineId)))
+      await Promise.all(
+        newAttachments
+          .filter((att) => att.state === 'uploading')
+          .map((att) => upload(att.id, att.file as File, machineId)),
+      )
     },
     [machineId, upload, setAttachments],
   )

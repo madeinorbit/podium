@@ -1,5 +1,6 @@
 import { accountPageUrl } from '@podium/client-core/accounts'
 import { relativeTime } from '@podium/client-core/focus'
+import { useServerCapabilities } from '@podium/client-core/react/server-capabilities'
 import {
   devicePlatformLabel,
   formatCount,
@@ -27,6 +28,7 @@ import { useAuthStatus } from '../client/auth-context'
 import { type ConnectedDevicesFeed, useConnectedDevices } from '../client/connected-devices'
 import { DEMO_HOST_METRICS, DEMO_MACHINES, demoEnabled } from '../client/demoData'
 import { useConnected, useHttpOrigin } from '../client/hooks'
+import { hostedBuild } from '../client/hosted-build'
 import { useServerProfile } from '../client/ServerProfileGate'
 import { useMobileShell } from '../client/shell'
 import { Icon } from '../components/Icon'
@@ -42,6 +44,7 @@ import { useAgeNow } from '../lib/clock-hooks'
 import { appVersion } from '../lib/logging'
 import { color, font, grid, leading, radius, sans } from '../theme/theme'
 import { PhoneMachineHarnesses } from './MachineHarnesses'
+import { PlanAndLimits } from './PlanAndLimits'
 import {
   type SettingsMachineStatus,
   useSettingsData,
@@ -112,7 +115,7 @@ function useAccountActions() {
       } catch {
         Alert.alert(
           'Remote logout failed',
-          'This phone still has the credential needed to retry. Keep it, or remove local data now and later revoke this phone from Settings → Account on the server.',
+          'This phone still has the credential needed to retry. Keep it, or remove local data now and later revoke this phone from Settings → Account in Podium.',
           [
             { text: 'Keep signed in', style: 'cancel' },
             {
@@ -123,7 +126,7 @@ function useAccountActions() {
                   if (Platform.OS !== 'web') {
                     Alert.alert(
                       'Removed locally',
-                      'The remote phone session may still be active. Revoke it from Settings → Account on the server.',
+                      'The remote phone session may still be active. Revoke it from Settings → Account in Podium.',
                     )
                   }
                 })
@@ -136,7 +139,7 @@ function useAccountActions() {
       await finishLocalLogout().catch((cause: unknown) =>
         Alert.alert(
           'Logged out remotely',
-          `The server session was revoked, but local cleanup failed: ${cause instanceof Error ? cause.message : String(cause)}`,
+          `This phone session was revoked, but local cleanup failed: ${cause instanceof Error ? cause.message : String(cause)}`,
         ),
       )
     } finally {
@@ -147,7 +150,7 @@ function useAccountActions() {
   const removeCurrent = () => {
     Alert.alert(
       `Remove ${profile.name}?`,
-      'Podium will first revoke this phone session, then remove this server account and its local offline data.',
+      'Podium will first revoke this phone session, then remove the connection and its offline data from this phone.',
       [
         { text: 'Cancel', style: 'cancel' },
         {
@@ -170,9 +173,9 @@ function useAccountActions() {
                 } catch {
                   Alert.alert(
                     'Remote revocation failed',
-                    'Keep this server to retry with its credential, or remove it locally and later revoke the phone from Settings → Account on the server.',
+                    'Keep this connection to retry with its credential, or remove it locally and later revoke the phone from Settings → Account in Podium.',
                     [
-                      { text: 'Keep server', style: 'cancel' },
+                      { text: 'Keep connection', style: 'cancel' },
                       {
                         text: 'Remove locally',
                         style: 'destructive',
@@ -180,7 +183,7 @@ function useAccountActions() {
                           void removeLocally().then(() =>
                             Alert.alert(
                               'Removed locally',
-                              'The remote phone session may still be active. Revoke it from Settings → Account on the server.',
+                              'The remote phone session may still be active. Revoke it from Settings → Account in Podium.',
                             ),
                           )
                         },
@@ -280,7 +283,9 @@ const SettingsHome = observer(function SettingsHome() {
   const deviceFeed = useConnectedDevices()
   const demoFleet = useDemoFleet()
 
-  const host = hostOf(httpOrigin)
+  const { hosted } = useServerCapabilities()
+  const auth = useAuthStatus()?.capabilities
+  const host = hosted ? `Podium Cloud · ${profile.name}` : hostOf(httpOrigin)
   const machines = demoFleet?.visibleCount ?? machineCount
   // Accessibility sizes wrap the server card's status lines instead of cutting them.
   const { fontScale } = useWindowDimensions()
@@ -347,7 +352,8 @@ const SettingsHome = observer(function SettingsHome() {
             </View>
           </Card>
 
-          <GroupHeader label="Server" />
+          <GroupHeader label={hosted ? 'Workspace' : 'Server'} />
+          <PlanAndLimits />
           <Card>
             <NavRow
               icon={Monitor}
@@ -355,10 +361,20 @@ const SettingsHome = observer(function SettingsHome() {
               value={deviceCountLabel(deviceFeed)}
               onPress={() => router.push('/settings/devices')}
             />
+            {hosted && auth?.organisations && auth.accountUrl ? (
+              <NavRow
+                icon={Monitor}
+                label="Manage organisations"
+                onPress={() => {
+                  const url = accountPageUrl(auth, 'workspaces')
+                  if (url) void Linking.openURL(url)
+                }}
+              />
+            ) : null}
             {native ? (
               <NavRow
                 icon={Plus}
-                label="Servers"
+                label={hosted ? 'Connections' : 'Servers'}
                 onPress={() => router.push('/settings/servers')}
               />
             ) : null}
@@ -369,7 +385,7 @@ const SettingsHome = observer(function SettingsHome() {
             <NavRow
               icon={Info}
               label="Version"
-              value={appVersion()}
+              value={hostedBuild.staging ? `${appVersion()} · Staging` : appVersion()}
               onPress={() => router.push('/settings/version')}
             />
           </Card>
@@ -384,11 +400,14 @@ const SettingsHome = observer(function SettingsHome() {
                   accessibilityLabel={`Remove ${profile.name}`}
                 >
                   <Icon as={Trash2} size={ROW_ICON} color={color.dangerText} />
-                  <Text style={styles.destructiveLabel}>Remove this server</Text>
+                  <Text style={styles.destructiveLabel}>
+                    {hosted ? 'Remove this workspace' : 'Remove this server'}
+                  </Text>
                 </PressableScale>
               </Card>
               <Text style={styles.footer}>
-                Signs this phone out of {host}. Nothing on the server is deleted.
+                Signs this phone out of {host}.{' '}
+                {hosted ? 'Your workspace data is unchanged.' : 'Nothing on the server is deleted.'}
               </Text>
             </>
           ) : !native ? (
@@ -406,7 +425,10 @@ const SettingsDevices = observer(function SettingsDevices() {
   const { profile } = useServerProfile()
   const capabilities = useAuthStatus()?.capabilities
   const deviceFeed = useConnectedDevices()
-  const devices = deviceFeed.sessions ?? []
+  const { hostSignIn, hosted } = useServerCapabilities()
+  const devices = (deviceFeed.sessions ?? []).filter(
+    (device) => hostSignIn || device.kind !== 'host',
+  )
   return (
     <DetailScreen title="Where you’re signed in">
       {capabilities?.accountUrl ? (
@@ -436,7 +458,7 @@ const SettingsDevices = observer(function SettingsDevices() {
         ) : null}
       </Card>
       <Text style={styles.footer}>
-        This list belongs to the signed-in account on {profile.name}.{' '}
+        This list belongs to the signed-in account on {hosted ? 'Podium Cloud' : profile.name}.{' '}
         {capabilities?.accountUrl
           ? 'Manage device sign-ins in your account.'
           : 'Pairing and revocation stay in Settings → Account on the desktop.'}
@@ -449,6 +471,7 @@ const SettingsServers = observer(function SettingsServers() {
   const { profile, profiles, isEphemeralOverride, beginAddServer, switchProfile, renameProfile } =
     useServerProfile()
   const connected = useConnected()
+  const { hosted } = useServerCapabilities()
   const [profileName, setProfileName] = useState(profile.name)
   const account = useAccountActions()
   // At large sizes the name and origin wrap and the Insecure badge moves under
@@ -456,7 +479,7 @@ const SettingsServers = observer(function SettingsServers() {
   const stacked = useWindowDimensions().fontScale >= STACKED_ROW_SCALE
   const lines = stacked ? 0 : 1
   return (
-    <DetailScreen title="Servers">
+    <DetailScreen title={hosted ? 'Connections' : 'Servers'}>
       <Card>
         {profiles.map((row) => (
           <PressableScale
@@ -481,7 +504,11 @@ const SettingsServers = observer(function SettingsServers() {
               </Text>
               <Text style={styles.rowDetail} numberOfLines={lines}>
                 {row.id === profile.id && !connected ? 'Reconnecting · ' : ''}
-                {row.userId ? `${row.httpOrigin} · ${row.userId}` : row.httpOrigin}
+                {hosted && row.id === profile.id
+                  ? 'Podium Cloud'
+                  : row.userId
+                    ? `${row.httpOrigin} · ${row.userId}`
+                    : row.httpOrigin}
               </Text>
               {stacked && row.transport === 'insecure-lan' ? (
                 <Text style={styles.rowWarning}>Insecure</Text>
@@ -500,20 +527,20 @@ const SettingsServers = observer(function SettingsServers() {
         </Text>
       ) : (
         <>
-          <GroupHeader label="This server" />
+          <GroupHeader label={hosted ? 'This workspace' : 'This server'} />
           <Card>
             <View style={styles.renameRow}>
               <TextInput
                 style={styles.renameInput}
                 value={profileName}
                 onChangeText={setProfileName}
-                accessibilityLabel="Server name"
+                accessibilityLabel={hosted ? 'Connection name' : 'Server name'}
               />
               <PressableScale
                 style={styles.renameButton}
                 onPress={() => void renameProfile(profile.id, profileName)}
                 accessibilityRole="button"
-                accessibilityLabel="Rename server"
+                accessibilityLabel={hosted ? 'Rename workspace connection' : 'Rename server'}
               >
                 <Text style={styles.tintLabel}>Rename</Text>
               </PressableScale>
@@ -522,9 +549,9 @@ const SettingsServers = observer(function SettingsServers() {
               style={({ pressed }) => [styles.row, pressed && styles.rowPressed]}
               onPress={beginAddServer}
               accessibilityRole="button"
-              accessibilityLabel="Add server"
+              accessibilityLabel={hosted ? 'Add connection' : 'Add server'}
             >
-              <Text style={styles.tintLabel}>Add server</Text>
+              <Text style={styles.tintLabel}>{hosted ? 'Add connection' : 'Add server'}</Text>
             </PressableScale>
           </Card>
         </>
@@ -540,6 +567,7 @@ const SettingsServers = observer(function SettingsServers() {
 })
 
 const SettingsVersion = observer(function SettingsVersion() {
+  const { hosted } = useServerCapabilities()
   const {
     machineIds,
     machineCount,
@@ -555,7 +583,10 @@ const SettingsVersion = observer(function SettingsVersion() {
   return (
     <DetailScreen title="Version">
       <Card>
-        <Row label="Server build" value={buildStamp.text.replace(/\n/g, ' · ')} />
+        <Row
+          label={hosted ? 'Service' : 'Server build'}
+          value={hosted ? 'Podium Cloud' : buildStamp.text.replace(/\n/g, ' · ')}
+        />
         <Row label="Queued sends" value={String(outboxSize)} />
         <Row label="Needs recovery" value={String(outboxDeadLetterCount)} />
         <Row label="Sync cursor" value={String(cursor ?? 'none')} />
@@ -575,12 +606,13 @@ const SettingsVersion = observer(function SettingsVersion() {
         ) : null}
       </Card>
       <Text style={styles.footer}>
-        This phone shows status only. Fleet, network, host, and update changes stay on authorized
-        desktop or server surfaces.
+        {hosted
+          ? 'Manage machines and apply machine updates in the web or desktop app.'
+          : 'This phone shows status only. Fleet, network, host, and update changes stay on authorized desktop or server surfaces.'}
       </Text>
       <Text style={[styles.footer, styles.footerGap]}>
-        Notifications: set an ntfy topic or a Telegram bot in the desktop app's settings to get
-        pushed when an agent needs you.
+        Notifications: set an ntfy topic in the desktop app's settings to get pushed when an agent
+        needs you.
       </Text>
     </DetailScreen>
   )

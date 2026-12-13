@@ -30,6 +30,7 @@ tip `2ddfec21`. Source proposal committed at
 | 7 A2 | [0007-plane-inventory-amendment-2.md](0007-plane-inventory-amendment-2.md) | Topics on the stream plane (POD-5620, 2026-11-08). Every live datum is a declared topic on the one subscription registry: three styles (value, log, event), one producer start/stop rule for server and daemon, server-assigned positions `(epoch, seq)` for resume and gap detection, snapshot first, values unknown while disconnected; transcript, preview, terminal and draft designed now and moved last. |
 | 13 | [0013-tenant-sync-feeds.md](0013-tenant-sync-feeds.md) | Tenant sync feeds (POD-6775, 2026-11-11). Adopts the hosted shared-store target and triggers ADR 1 D5.3 for tenant keys, transactional numbering and per-tenant retention. |
 | 14 | [0014-postgres-store.md](0014-postgres-store.md) | Postgres store beside SQLite (POD-6994, 2026-11-17). Hosted runs on Postgres, self-hosted on SQLite, from one repository layer; the engine is chosen once from the store's location; one writer per workspace on Postgres; change capture in the write statement. Amends ADR 6 D5.3; supersedes POD-3221 spec section 1's "Postgres is not pursued"; records operator decisions OD1 to OD5. |
+| 15 | [0015-server-and-daemon-work-split.md](0015-server-and-daemon-work-split.md) | Work split between server and daemon (POD-7368, proposed 2026-12-01). Intent goes down, facts come up; machine decisions and session timers stay on the daemon; reports survive a disconnected link; changes travel as whole values at the rate needed. |
 
 ## Amendments (2026-07-29 — multi-user)
 
@@ -49,6 +50,7 @@ renumbered, and each amendment continues its base document's sequence.
 | ADR 7 Amd 1 (POD-1074) | [0007-plane-inventory-amendment-1.md](0007-plane-inventory-amendment-1.md) | D9–D16 (identity-carrying presence, rooms inside the stream port, cursor-rate fan-out, no durable presence, one subscription primitive, visibility-gated joins, inventory extension) | Two cells of D1's port-semantics table restated as per-principal routing. Three planes, D2–D5, D6's totality obligation, D7's eight handoff types and D8 unchanged |
 | ADR 1 Amd 2 (POD-733) — *2026-07-30, instance identity* | [0001-authority-ownership-amendment-2.md](0001-authority-ownership-amendment-2.md) | D16–D21 (the four identity axes with mint / scope / equality / conflation-failure each; `InstanceId` as a **configuration** brand with exhaustive permitted and forbidden positions; no `instance_id` column, decided against the machine row composed with `owner` + grants; `deployment-substrate` classification; **zero** protocol presence ratified and contrasted with the per-principal feed; cross-instance federation / sharing / identity portability out) | **Nothing overturned.** D5 is amended by *constraint and composition* only — all five of its clauses stand, and D18 re-states Amendment 1 D14's prohibition as its own conclusion, fenced against being cited to authorise the column it forbids |
 | ADR 1 Amd 3 (POD-6405/6406) — *2026-11-06, plain fields* | [0001-authority-ownership-amendment-3.md](0001-authority-ownership-amendment-3.md) | Plain issue fields (new row `issue-plain-fields`), the issue description and session labels at `field-LWW`, per field, under ADR 12 D3 | Amd 1's closed `field-LWW` set grows by three rows; `archived` / `workState` leave `exp-rev`. Stage, close, parent, `sortKey`, `parentBranch` and the session lifecycle stay `exp-rev` |
+| ADR 12 (POD-7368) — *2026-12-09, records and readings* | [0012-one-home-per-write.md](0012-one-home-per-write.md#amendment-2026-12-09-pod-7368-saved-readings-and-the-test-in-five-questions) | Five questions for records, derived values and readings; typed saved readings outside the change log; a disk cache shown only as last known; coarse records beside fine readings | D1's offline-tomorrow test stays; its blanket ban on saving readings is amended; facts used for sync membership or server decisions become record fields |
 
 Reconciliation record (pack reviewer + integrator, 2026-07-17): outbox max-age
 owned solely by ADR 3 (ADR 2 keeps the inequality); schema-discard vs migrate
@@ -87,7 +89,7 @@ D7.3 narrowing (its Amd 1 D8) and ADR 7's classification of `rescope` (its Amd 1
 "Per-client feed scoping" Deferred bullet in ADR 2 is physically struck in place, since the
 amendment records its trigger as fired.
 **(7) Totality applied to the amendments' own classes.** D9's test would have failed on the
-aggregates this round creates (User/account, grant edge, delegation record, Telegram binding,
+aggregates this round creates (User/account, grant edge, delegation record binding,
 per-user `client_session`), which had no matrix row anywhere. ADR 1 Amd 1 §3 §11 classifies them,
 deriving every cell from an existing ADR 9 / ADR 3 decision and routing the one genuine policy
 cell — whether the member directory is tenant-visible so grantees can be named — to O1 rather

@@ -5,6 +5,7 @@ import {
 } from '@podium/commands'
 import {
   deviceSignInCookieName,
+  PlanLimitBody,
   readHttpsRequiredRefusal,
   type SyncSubmitTransport,
   writesThroughSubmit,
@@ -193,7 +194,8 @@ export function makeIssueClient(baseUrl: string, opts: IssueClientOptions = {}):
         'cookie',
         `${deviceSignInCookieName(origin.protocol)}=${encodeURIComponent(sessionToken)}`,
       )
-    if (opts.workspaceId) headers.set('Podium-Workspace-Id', opts.workspaceId)
+    const { workspaceId } = opts
+    if (workspaceId) headers.set('Podium-Workspace-Id', workspaceId)
     const res = await doFetch(input as never, { ...init, headers })
     if (res.ok) return res
     // Read once: a Response body can only be consumed once, so hand the link a fresh
@@ -242,8 +244,20 @@ export function makeRelayIssueClient(
         const text = await res.text().catch(() => '')
         throw new Error(`issue relay HTTP ${res.status}${text ? `: ${text}` : ''}`)
       }
-      const body = (await res.json()) as { ok: boolean; result?: unknown; error?: string }
-      if (!body.ok) throw new Error(body.error ?? 'issue relay failed')
+      const body = (await res.json()) as {
+        ok: boolean
+        result?: unknown
+        error?: string
+        planLimit?: unknown
+        canUpgrade?: boolean
+      }
+      if (!body.ok) {
+        const limit = PlanLimitBody.safeParse(body.planLimit)
+        throw Object.assign(
+          new Error(body.error ?? 'issue relay failed'),
+          limit.success ? { planLimit: limit.data, canUpgrade: body.canUpgrade === true } : {},
+        )
+      }
       return body.result
     }
   const procProxy = (router: string) =>

@@ -32,7 +32,8 @@
  * stack exit listeners.
  */
 import { type ChildProcess, spawn } from 'node:child_process'
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { randomBytes } from 'node:crypto'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { delimiter, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -297,10 +298,15 @@ export function mintHermeticFileScope(): void {
     tmpState.assignedStateDir = mkdtempSync(join(containerDir, 'podium-test-'))
     process.env.PODIUM_STATE_DIR = tmpState.assignedStateDir
   }
-  // The vault's outside key: a path in this file's container, created only by a first seal.
+  // Provision one isolated key for this file, as a hosted deployment must before boot.
+  // Tests of missing keys and self-hosted first-run creation supply their own absent path.
   const inheritedVaultKeyFile = process.env.PODIUM_VAULT_KEY_FILE
   if (!inheritedVaultKeyFile || inheritedVaultKeyFile === tmpState.assignedVaultKeyFile) {
     tmpState.assignedVaultKeyFile = join(containerDir, 'podium-vault.key')
+    writeFileSync(tmpState.assignedVaultKeyFile, `${randomBytes(32).toString('base64')}\n`, {
+      flag: 'wx',
+      mode: 0o600,
+    })
     process.env.PODIUM_VAULT_KEY_FILE = tmpState.assignedVaultKeyFile
   }
 

@@ -35,7 +35,12 @@ import {
   transferLog,
 } from './route-support'
 
-export interface SyncRouteDeps extends SyncDeltaPorts {
+export interface SyncRouteDeps extends Partial<SyncDeltaPorts> {
+  /**
+   * THE FEED POSITION OF THE REQUEST'S WORKSPACE (POD-8102): its data composition's
+   * `syncServing`. Absent: the one `serving` (a route assembled for one workspace).
+   */
+  servingOf?(request: Request): SyncDeltaPorts['serving']
   principal(request: Request): Promise<Principal | undefined>
   /**
    * The workspace the request is bound to (workspace-edge.ts `boundWorkspaceOf`),
@@ -121,6 +126,11 @@ export function registerSyncRoutes(app: Hono, deps: SyncRouteDeps): void {
   // among every other bootstrap in the log (POD-4071).
   const bootstraps = new Map<string, { abort: AbortController; transferId: string }>()
   const catchUp = deps.catchUp ?? COLLAPSED_CATCH_UP
+  const servingOf = (request: Request): SyncDeltaPorts['serving'] => {
+    const serving = deps.servingOf?.(request) ?? deps.serving
+    if (!serving) throw new Error('the sync routes were assembled with no feed position')
+    return serving
+  }
   app.get('/sync/bootstrap', async (c) => {
     const principal = await deps.principal(c.req.raw)
     if (!principal) return syncRefusal('noFeedPrincipal', 'authenticated feed principal required')
@@ -181,7 +191,7 @@ export function registerSyncRoutes(app: Hono, deps: SyncRouteDeps): void {
     try {
       const worker = deps.worker?.()
       if (!worker) throw new SyncWorkerError('unavailable')
-      const { feedId, epoch } = await deps.serving.identity()
+      const { feedId, epoch } = await servingOf(c.req.raw).identity()
       if (signal.aborted) throw new SyncWorkerError('cancelled')
       // POD-7552: the device reloads over what it held at `since`. When the viewer's
       // access moved after it, the device must drop what it shows at once. Read
@@ -191,7 +201,7 @@ export function registerSyncRoutes(app: Hono, deps: SyncRouteDeps): void {
         since !== undefined &&
         since.feedId === feedId &&
         since.epoch === epoch &&
-        (await deps.serving.accessMovedAfter(principal, since.seq))
+        (await servingOf(c.req.raw).accessMovedAfter(principal, since.seq))
       if (signal.aborted) throw new SyncWorkerError('cancelled')
       const transfer = worker.bootstrap(
         {
@@ -281,7 +291,7 @@ export function registerSyncRoutes(app: Hono, deps: SyncRouteDeps): void {
     }
     let completionOwnsLog = false
     try {
-      const { feedId, epoch } = await deps.serving.identity()
+      const { feedId, epoch } = await servingOf(c.req.raw).identity()
       if (query.data.feedId !== feedId || query.data.epoch !== epoch) {
         release()
         metrics.outcome = 'bootstrap-required'
@@ -359,7 +369,7 @@ export function registerSyncRoutes(app: Hono, deps: SyncRouteDeps): void {
         // POD-7979: a gap past the cutoff is not read either, so it is asked the same.
         if (
           (refusal.data === 'compacted-or-unknown' || refusal.data === 'gap-too-large') &&
-          (await deps.serving.accessMovedAfter(principal, query.data.from))
+          (await servingOf(c.req.raw).accessMovedAfter(principal, query.data.from))
         )
           return syncRefusal('bootstrapRequired', 'rescope')
         return syncRefusal('bootstrapRequired', syncRefusalReasonFor(refusal.data, wireVersion))
@@ -394,7 +404,10 @@ export function registerSyncRoutes(app: Hono, deps: SyncRouteDeps): void {
         instance.rowsHeld === undefined ? [] : [instance.rowsHeld.seq],
       ),
     )
-    if (Number.isFinite(heldSince) && (await deps.serving.accessMovedAfter(principal, heldSince)))
+    if (
+      Number.isFinite(heldSince) &&
+      (await servingOf(c.req.raw).accessMovedAfter(principal, heldSince))
+    )
       instances.value = instances.value.map(({ rowsHeld: _held, ...instance }) => instance)
     const transferId = randomUUID()
     const metrics: SyncTransferMetrics = {
@@ -418,7 +431,7 @@ export function registerSyncRoutes(app: Hono, deps: SyncRouteDeps): void {
     try {
       const worker = deps.worker?.()
       if (!worker?.collections) throw new SyncWorkerError('unavailable')
-      const { feedId, epoch } = await deps.serving.identity()
+      const { feedId, epoch } = await servingOf(c.req.raw).identity()
       const transfer = worker.collections(
         {
           mode: 'collections',

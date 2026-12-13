@@ -4,7 +4,7 @@
  */
 import { asSessionId, firstAdminMemberId, type SessionId } from '@podium/model'
 import { afterAll, describe, expect, it } from 'vitest'
-import { SessionRegistry } from './relay'
+import { SessionRegistry } from './live/relay'
 import { SELF_HOSTED_WORKSPACE_ID } from './self-hosted-workspace'
 import { HostedModeRefusal, serverCapabilities } from './server-mode'
 import { OPERATOR, permissiveFixturePrincipalAsync } from './test-support/capabilities'
@@ -22,6 +22,10 @@ describe('serverCapabilities', () => {
       setupRoutes: true,
       hostSetup: true,
       devUpdateFeed: true,
+      serverUpdates: true,
+      selfUpdate: true,
+      instanceSigningKey: true,
+      serverTransfer: true,
       installationNamesWorkspace: true,
     })
     expect(serverCapabilities({ mode: 'self-hosted' })).toEqual(serverCapabilities())
@@ -39,6 +43,10 @@ describe('serverCapabilities', () => {
       setupRoutes: true,
       hostSetup: true,
       devUpdateFeed: false,
+      serverUpdates: true,
+      selfUpdate: true,
+      instanceSigningKey: true,
+      serverTransfer: true,
       installationNamesWorkspace: true,
     })
   })
@@ -71,11 +79,11 @@ afterAll(() => hosted.dispose())
 /** A relayed lock command; the fixture has no session rows, so its principal
  *  is the fixture's (an agent acts for the human its capability names). */
 const relayLock = async (
-  caller: Parameters<typeof hosted.modules.lockCommands.dispatch>[0],
+  caller: Parameters<typeof hosted.services.lockCommands.dispatch>[0],
   proc: string,
   input: unknown,
 ) =>
-  await hosted.modules.lockCommands.dispatch(
+  await hosted.services.lockCommands.dispatch(
     caller,
     proc,
     input,

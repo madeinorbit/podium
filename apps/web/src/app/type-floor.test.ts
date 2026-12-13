@@ -65,10 +65,6 @@ const SANCTIONED_SUB_FLOOR: Record<string, { sites: number; why: string }> = {
     sites: 1,
     why: 'the relation-prefix mono annotation moved with the issue-note chip from FlightDeck',
   },
-  'features/shipping/ShippingPanel.tsx': {
-    sites: 1,
-    why: 'step-index badge inside a 16px circle',
-  },
   'features/issues/IssueListView.tsx': {
     sites: 2,
     why: 'the `deleted` and `epic` mono row tokens',

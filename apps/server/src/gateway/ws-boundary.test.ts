@@ -76,7 +76,7 @@ describe('the WS boundary', () => {
     expect(files.length).toBeGreaterThan(100)
     expect(files.some((f) => f.endsWith('modules/sessions/lifecycle.ts'))).toBe(true)
     expect(files.some((f) => f.endsWith('modules/sessions/service.ts'))).toBe(false)
-    expect(files.some((f) => f.endsWith('gateway/ws-server.ts'))).toBe(true)
+    expect(files.some((f) => f.endsWith('live/gateway/ws-server.ts'))).toBe(true)
   })
 
   it('uses no Node `ws` transport anywhere in the server', () => {
@@ -85,7 +85,7 @@ describe('the WS boundary', () => {
       .map((f) => relative(SERVER_SRC, f))
       .sort()
     expect(importers).toEqual([])
-    const boundary = readFileSync(join(SERVER_SRC, 'gateway/ws-server.ts'), 'utf8')
+    const boundary = readFileSync(join(SERVER_SRC, 'live/gateway/ws-server.ts'), 'utf8')
     expect(boundary).toContain('serveNative')
     expect(boundary).toContain('perMessageDeflate')
   })
@@ -122,7 +122,7 @@ describe('the WS boundary', () => {
     // — directly or through the registry, the routing table or the ports — the
     // extraction would have moved the socket rather than confining it, and the
     // mux would stop being unit-testable against a plain function sink.
-    const seen = closureOf(join(SERVER_SRC, 'gateway/client-mux.ts'))
+    const seen = closureOf(join(SERVER_SRC, 'live/gateway/client-mux.ts'))
     // POSITIVE CONTROL for this walk specifically: it must have reached the
     // registry and the routing table, or its NO is an empty walk.
     const reached = [...seen].map((f) => relative(SERVER_SRC, f))

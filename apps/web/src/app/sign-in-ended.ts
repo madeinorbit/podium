@@ -13,6 +13,7 @@ import { type SignInWatchHub, watchSignIn } from '@podium/client-core/live-conne
 import { type ClientPrincipal, principalKey } from '@podium/client-core/principal'
 import { expireSignedInRuntime } from '@/lib/account-context'
 import { webAuth } from '@/lib/accounts'
+import { webWorkspace } from '@/lib/workspace-request'
 
 export function startSignInEndedWatch(
   hub: SignInWatchHub,
@@ -22,6 +23,7 @@ export function startSignInEndedWatch(
   return watchSignIn(hub, {
     check: () => webAuth.checkLiveAuth(args.httpOrigin, null),
     memberId: args.principal.userId,
+    onWorkspaceClosed: webWorkspace.closed,
     onSignedOut: (reason) => expireSignedInRuntime(account, reason),
   })
 }

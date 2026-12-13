@@ -58,6 +58,10 @@ export const fixture: HarnessFixture = {
   refused: state === 'review' || state === 'wake' ? REFUSED : [],
 }
 if (state === 'offline-review') fixture.connection = { state: 'offline', since }
+if (state === 'connection-limit')
+  fixture.connection = { state: 'offline', since, reason: 'connection-limit' }
+if (state === 'workspace-moved')
+  fixture.connection = { state: 'connecting', since, reason: 'redial-now' }
 
 // @/app/header-data
 export const usePoolHeaderConnection = (): ConnectionCondition => fixture.connection

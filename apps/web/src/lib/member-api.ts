@@ -1,3 +1,4 @@
+import { PlanLimitError, readPlanLimit } from '@podium/client-core/plan-limits'
 import {
   readServerJson,
   ServerUnavailableError,
@@ -31,6 +32,8 @@ export async function authRequest<T>(origin: string, path: string, body?: unknow
   }
   const data = await readServerJson<{ error?: unknown } | null>(response)
   if (!response.ok) {
+    const limit = readPlanLimit(data)
+    if (limit) throw new PlanLimitError(limit)
     throw new Error(
       typeof data?.error === 'string' && data.error !== ''
         ? data.error

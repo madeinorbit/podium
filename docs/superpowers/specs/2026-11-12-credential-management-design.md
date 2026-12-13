@@ -322,7 +322,6 @@ to move the ability to open the vault as well.
   its key starts normally and shows every stored credential as "needs attention".
 - **Backups.** Back up the key file separately from the state directory. A backup that holds
   both is as sensitive as the keys themselves.
-- The same primitive covers two other server secrets (the Linear key and the Telegram token).
 
 ### Health and renewal
 
@@ -882,7 +881,7 @@ today nothing in Podium can tell one person something: a mention in an issue com
 another member reaches nobody. Rather than a surface for credentials alone, each person gets
 one inbox.
 
-What exists: push channels for sessions that need attention (ntfy, Telegram, web push), unread
+What exists: push channels for sessions that need attention (ntfy, web push), unread
 marks in the sidebar, offers under a chat, a mobile inbox screen for questions an agent is
 waiting on, and the steward's notifications to agents. None of them is a place a feature can
 put a message for a person.

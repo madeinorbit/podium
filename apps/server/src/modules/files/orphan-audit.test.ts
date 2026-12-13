@@ -1,3 +1,4 @@
+import { recordUploadClaim } from '../../test-support/upload-row'
 /**
  * THE ORPHAN AUDIT (POD-6963 design 2.9, POD-7057).
  *
@@ -32,7 +33,9 @@ import { issueRowFixture } from '../../test-support/issue-row'
 import { openTestStore } from '../../test-support/open-test-store'
 import { expectArmed, expectConstantStatements } from '../../test-support/statement-count'
 import { PendingUploadStore } from '../issues/pending-uploads'
+import { FILE_ORPHAN_AUDIT } from './cleanup-refs'
 import {
+  AUDITED_ROOTS,
   type AuditedRoot,
   auditWorkspaceFiles,
   lakePart,
@@ -219,7 +222,10 @@ describe('the orphan audit', () => {
       mediaType: 'image/png',
       bytes: new Uint8Array([1]),
     })
-    await f.pending.markClaimed(upload.id, { issueId: iss, artifactId: asArtifactId('claimed') })
+    await recordUploadClaim(f.store.pendingUploads, upload.id, {
+      issueId: iss,
+      artifactId: asArtifactId('claimed'),
+    })
     await f.put('artifacts/iss_1/claimed/c.png')
     // An issue whose row is gone (hard deleted): nothing names its artifacts.
     await f.put('artifacts/iss_gone/a1/x.md')
@@ -536,9 +542,76 @@ describe('the orphan audit deletion ceiling', () => {
   })
 })
 
+/** The files of machine commands (POD-8060): a row's storage key keeps its object. */
+describe('the orphan audit of command files', () => {
+  it('keeps a named object and a young one, deletes the rest a day old', async () => {
+    const f = await fixture()
+    await f.put('machine-command-files/named')
+    await f.put('machine-command-files/gone')
+    await f.put('machine-command-files/not/a-file')
+    await f.store.machineCommandFiles.insert(
+      'effect:eff-1',
+      [
+        {
+          name: 'text',
+          size: 1,
+          sha256: '0'.repeat(64),
+          storageKey: 'machine-command-files/named',
+        },
+      ],
+      0,
+    )
+    f.at(DAY + HOUR)
+    await f.put('machine-command-files/young')
+    const report = await f.audit()
+    expect(report.roots['machine-command-files']).toMatchObject({
+      listed: 4,
+      referenced: 1,
+      young: 1,
+      orphans: 2,
+      deleted: 2,
+    })
+    expect(f.keys().filter((k) => k.startsWith('machine-command-files/'))).toEqual([
+      'machine-command-files/named',
+      'machine-command-files/young',
+    ])
+  })
+
+  it('reads a version 1 cursor as version 2: its transcript root moves one place on', () => {
+    const empty = {
+      listed: 0,
+      young: 0,
+      referenced: 0,
+      foreign: 0,
+      orphans: 0,
+      deleted: 0,
+      refused: false,
+      samples: [],
+    }
+    const v1 = {
+      version: 1,
+      root: 2,
+      phase: 'count',
+      spent: 0,
+      cutoff: HOUR,
+      lake: true,
+      roots: { artifacts: empty, 'pending-uploads': empty, transcripts: { ...empty, listed: 3 } },
+    }
+    const read = FILE_ORPHAN_AUDIT.payload.safeParse(v1)
+    expect(read.success).toBe(true)
+    expect(read.success && read.data).toMatchObject({
+      version: 2,
+      root: AUDITED_ROOTS.indexOf('transcripts'),
+      roots: { 'machine-command-files': empty, transcripts: { listed: 3 } },
+    })
+    const earlier = FILE_ORPHAN_AUDIT.payload.safeParse({ ...v1, root: 1 })
+    expect(earlier.success && earlier.data?.root).toBe(AUDITED_ROOTS.indexOf('pending-uploads'))
+  })
+})
+
 /** Each production batch does one bounded, indexed reference statement. */
 describe('the orphan audit statement count', () => {
-  for (const [index, root] of ['artifacts', 'pending-uploads', 'transcripts'].entries()) {
+  for (const [index, root] of AUDITED_ROOTS.entries()) {
     const pin = {
       name: `one ${root} count batch`,
       async setup(size: number) {
@@ -548,6 +621,19 @@ describe('the orphan audit statement count', () => {
           await f.put(`artifacts/iss_${n}/a${n}/a.png`)
           await f.segment(`s${n}`, P)
           await f.parts(seg(`s${n}`), 0, 1)
+          await f.put(`machine-command-files/c${n}`)
+          await f.store.machineCommandFiles.insert(
+            `cmd-${n}`,
+            [
+              {
+                name: 'text',
+                size: 1,
+                sha256: '0'.repeat(64),
+                storageKey: `machine-command-files/c${n}`,
+              },
+            ],
+            0,
+          )
           await f.pending.put({
             ownerUserId: ALICE,
             filename: 'a.png',
@@ -571,13 +657,18 @@ describe('the orphan audit statement count', () => {
           samples: [],
         })
         const state = {
-          version: 1 as const,
+          version: 2 as const,
           root: index,
           phase: 'count' as const,
           spent: 0,
           cutoff: HOUR,
           lake: true,
-          roots: { artifacts: empty(), 'pending-uploads': empty(), transcripts: empty() },
+          roots: {
+            artifacts: empty(),
+            'pending-uploads': empty(),
+            'machine-command-files': empty(),
+            transcripts: empty(),
+          },
         }
         return await new OrphanAudit(f.files, f.store.workspaceId, auditRecords(f.store), {
           partBytes: P,

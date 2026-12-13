@@ -31,9 +31,10 @@ export interface CrossWorkspaceAllowlistEntry extends CrossWorkspaceEntry {
    * `read`: a `preparedAcross` fleet read (a SELECT). `provisioning`: the global write that
    * creates a workspace's `sync_feed` row. `raw-read`: a raw SELECT outside the definition
    * registry, named by its {@link sql}. `job-queue`: a global read of the install table `jobs`,
-   * whose rows name many workspaces (POD-7291).
+   * whose rows name many workspaces (POD-7291). `workspace-usage`: install-owned upload
+   * reservations and releases, each binding the named workspace's primary key (POD-8505).
    */
-  readonly use: 'read' | 'provisioning' | 'raw-read' | 'job-queue'
+  readonly use: 'read' | 'provisioning' | 'raw-read' | 'job-queue' | 'workspace-usage'
   /** A `raw-read`'s statement, exactly as its file spells it. */
   readonly sql?: string
   /**
@@ -61,21 +62,24 @@ export const PROVISION_WORKSPACE_FEED: CrossWorkspaceAllowlistEntry = Object.fre
 
 /**
  * The wake-up poll (POD-7292, POD-6954 design 4.2): the feed heads of the workspaces this
- * process has subscribers for, in one statement per poll tick. A process serves many
- * workspaces; one read per workspace per tick would make the safety net's cost grow with
- * them. It reads ids and heads only, and whatever a woken subscriber then reads, it reads
- * from its own workspace.
+ * process has subscribers for, and the nudge counters of the machines it holds the socket of
+ * (POD-8303), in one statement per poll tick. A process serves many workspaces; one read per
+ * workspace per tick would make the safety net's cost grow with them. It reads ids, heads and
+ * counters only, and whatever a woken subscriber or a nudge handler then reads, it reads from
+ * its own workspace.
  */
-export const WAKE_UP_FEED_HEADS: CrossWorkspaceAllowlistEntry = Object.freeze({
+export const WAKE_UP_POLL: CrossWorkspaceAllowlistEntry = Object.freeze({
   use: 'read',
   file: 'apps/server/src/store/wake-up-reads.ts',
-  name: 'readFeedHeads',
+  name: 'readWakeUpPoll',
   reason:
     'The workspace wake-up poll reads the feed heads of the workspaces a process has ' +
-    'subscribers for, in ONE batched statement per tick instead of one per workspace, so a ' +
-    'lost wake-up signal is healed without the poll growing with the workspaces served. Ids ' +
-    'and heads only; nothing is written through this read.',
-  index: 'sync_feed primary key (workspace_id)',
+    'subscribers for, and the nudge counters of the machines whose daemon socket it holds ' +
+    '(POD-8303), in ONE batched statement per tick instead of one per workspace, so a lost ' +
+    'wake-up or nudge signal is healed without the poll growing with the workspaces served. ' +
+    'Ids, heads and counters only; nothing is written through this read.',
+  index:
+    'sync_feed primary key (workspace_id); machine_nudges primary key (workspace_id, machine_id, topic)',
   issue: 'POD-7292',
 })
 
@@ -97,6 +101,70 @@ export const JOB_DUE_SCAN: CrossWorkspaceAllowlistEntry = Object.freeze({
   issue: 'POD-7291',
 })
 
+/**
+ * The machine-link runner's due scan (POD-8092): one runner per process with the `machine` role
+ * serves every workspace live there with a daemon link, so it reads the due rows of THAT SET in
+ * one statement, the ids bound as one JSON array. Lane `identity` where one seam is held reads
+ * its set the same way.
+ */
+export const JOB_DUE_SCAN_OF_SET: CrossWorkspaceAllowlistEntry = Object.freeze({
+  use: 'job-queue',
+  file: 'apps/server/src/store/jobs.ts',
+  name: 'dueScanOfSet',
+  reason:
+    'A machine process runs the jobs that need a daemon link for every workspace it holds live ' +
+    'with a link, in ONE bounded read per poll over that set, so neither the number of ' +
+    'workspaces it holds nor the rows of workspaces outside the set (waiting for their own ' +
+    'machine) grow its cost; an empty set issues no statement. Keys and due times only; each ' +
+    "job then works through its own workspace's store.",
+  index: 'idx_jobs_due_workspace (lane, workspace_id, due_at)',
+  issue: 'POD-8092',
+})
+
+/**
+ * A sleeping runner's look-ahead (POD-7947, POD-8092): when the next row of its lane is due, of
+ * every workspace (the background worker's lane `identity`) or of the set it serves.
+ */
+export const JOB_NEXT_DUE: CrossWorkspaceAllowlistEntry = Object.freeze({
+  use: 'job-queue',
+  file: 'apps/server/src/store/jobs.ts',
+  name: 'nextDueOfLane',
+  reason:
+    'A runner that sleeps until its next due row reads, once after a scan that left it idle, ' +
+    "the earliest due time of its lane over every workspace: one MIN over the index's range, " +
+    'a number and the database clock only.',
+  index: 'idx_jobs_due (lane, due_at)',
+  issue: 'POD-8092',
+})
+
+export const JOB_NEXT_DUE_OF_SET: CrossWorkspaceAllowlistEntry = Object.freeze({
+  use: 'job-queue',
+  file: 'apps/server/src/store/jobs.ts',
+  name: 'nextDueOfSet',
+  reason:
+    'As JOB_NEXT_DUE, for a runner that serves a named set of workspaces: the earliest due ' +
+    'time of its lane over those workspaces only, the ids bound as one JSON array.',
+  index: 'idx_jobs_due_workspace (lane, workspace_id, due_at)',
+  issue: 'POD-8092',
+})
+
+/**
+ * A machine process re-reads who holds its live workspaces after its event loop stalled
+ * (POD-8469, `live/ownership-recheck.ts`).
+ */
+export const LIVE_HOLDERS_RECHECK: CrossWorkspaceAllowlistEntry = Object.freeze({
+  use: 'read',
+  file: 'apps/server/src/store/live-holder.ts',
+  name: 'readLiveHolders',
+  reason:
+    'After a frame that took longer than the holds call time limit, a machine process reads the ' +
+    'live holder and owner number of every workspace it holds live, in ONE statement however ' +
+    'many it holds, before it handles the next frame, and drains each one another process took ' +
+    'over. Ids, holder ids and owner numbers only; nothing is written through this read.',
+  index: 'sync_feed primary key (workspace_id)',
+  issue: 'POD-8469',
+})
+
 /** The Sync process checks a named workspace before opening its read-only store (POD-7766). */
 export const WORKSPACE_FEED_IDENTITY: CrossWorkspaceAllowlistEntry = Object.freeze({
   use: 'read',
@@ -110,12 +178,105 @@ export const WORKSPACE_FEED_IDENTITY: CrossWorkspaceAllowlistEntry = Object.free
   issue: 'POD-7766',
 })
 
+/** Detached identity operations check a member without loading its workspace (POD-8418). */
+export const WORKSPACE_MEMBER_EXISTS: CrossWorkspaceAllowlistEntry = Object.freeze({
+  use: 'read',
+  file: 'apps/server/src/store/database.ts',
+  name: 'workspaceMemberExists',
+  reason:
+    'An invitation naming an existing member must check the application member row even ' +
+    'when this process holds no workspace binding. This primary-key lookup reads only the ' +
+    'member id in the named workspace and opens or retains no workspace store.',
+  index: 'users primary key (workspace_id, id)',
+  issue: 'POD-8418',
+})
+
+/**
+ * The membership test of a suspended or deleting workspace (POD-8491): the edge answers a
+ * member why the workspace is refused, and everybody else as for an unknown workspace, without
+ * loading it.
+ */
+export const WORKSPACE_ACTIVE_MEMBER_OF_ACCOUNT: CrossWorkspaceAllowlistEntry = Object.freeze({
+  use: 'read',
+  file: 'apps/server/src/store/database.ts',
+  name: 'workspaceActiveMemberOfAccount',
+  reason:
+    'A suspended workspace is never loaded, yet its members must be told why it is refused. ' +
+    'This unique-index lookup reads only whether the signed-in account has an active member row ' +
+    'in the named workspace, and opens or retains no workspace store.',
+  index: 'users_account_id_unique (workspace_id, account_id)',
+  issue: 'POD-8491',
+})
+
+/** Global upload accounting statements; both bind the workspace_usage primary key. */
+export const RESERVE_UPLOAD_BYTES: CrossWorkspaceAllowlistEntry = Object.freeze({
+  use: 'workspace-usage',
+  file: 'apps/server/src/store/workspace-usage.ts',
+  name: 'reserveUploadBytes',
+  reason:
+    'Adds an accepted upload reservation under the usage row lock in one short global transaction; no workspace write lock or file storage is needed.',
+  index: 'workspace_usage primary key (workspace_id)',
+  issue: 'POD-8505',
+})
+
+export const RELEASE_UPLOAD_BYTES: CrossWorkspaceAllowlistEntry = Object.freeze({
+  use: 'workspace-usage',
+  file: 'apps/server/src/store/workspace-usage.ts',
+  name: 'releaseUploadBytes',
+  reason:
+    'Releases bytes from a failed upload atomically, clamped at zero, using the explicitly bound workspace id in the global context.',
+  index: 'workspace_usage primary key (workspace_id)',
+  issue: 'POD-8505',
+})
+
 /** Every entry, in the order they were added. */
+export const JOB_LAG_OF_LANE: CrossWorkspaceAllowlistEntry = Object.freeze({
+  use: 'job-queue',
+  file: 'apps/server/src/store/jobs.ts',
+  name: 'lagOfLane',
+  reason:
+    'One aggregate of oldest due time per kind and lane; no row values or workspace ids leave queue diagnostics.',
+  index: 'idx_jobs_due (lane, due_at)',
+  issue: 'POD-8485',
+})
+
+export const JOB_LAG_OF_SET: CrossWorkspaceAllowlistEntry = Object.freeze({
+  use: 'job-queue',
+  file: 'apps/server/src/store/jobs.ts',
+  name: 'lagOfSet',
+  reason:
+    'One aggregate over due rows of the served workspace set, including busy workspaces and kinds at capacity; no ids in diagnostics.',
+  index: 'idx_jobs_due_workspace (lane, workspace_id, due_at)',
+  issue: 'POD-8485',
+})
+
+export const RUNTIME_COMMAND_AGE: CrossWorkspaceAllowlistEntry = Object.freeze({
+  use: 'read',
+  file: 'apps/server/src/store/runtime-health-reads.ts',
+  name: 'commandAge',
+  reason:
+    "One aggregate of waiting command age, count and missing machine link count across this process's held workspaces; returns kind totals only.",
+  index:
+    'idx_machine_commands_state_start_by (workspace_id, state, start_by); machine_links primary key (workspace_id, machine_id)',
+  issue: 'POD-8485',
+})
+
 export const CROSS_WORKSPACE_ALLOWLIST: readonly CrossWorkspaceAllowlistEntry[] = Object.freeze([
   PROVISION_WORKSPACE_FEED,
-  WAKE_UP_FEED_HEADS,
+  WAKE_UP_POLL,
   JOB_DUE_SCAN,
   WORKSPACE_FEED_IDENTITY,
+  JOB_DUE_SCAN_OF_SET,
+  JOB_NEXT_DUE,
+  JOB_NEXT_DUE_OF_SET,
+  WORKSPACE_MEMBER_EXISTS,
+  WORKSPACE_ACTIVE_MEMBER_OF_ACCOUNT,
+  RESERVE_UPLOAD_BYTES,
+  RELEASE_UPLOAD_BYTES,
+  LIVE_HOLDERS_RECHECK,
+  JOB_LAG_OF_LANE,
+  JOB_LAG_OF_SET,
+  RUNTIME_COMMAND_AGE,
 ])
 
 /** The entry for a definition keyed `file:name`, if it has one. */

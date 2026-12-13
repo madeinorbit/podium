@@ -112,7 +112,6 @@ vi.mock('@/app/store', () => {
     setSettingsTab: vi.fn(),
     trpc: {
       hosts: {
-        memoryBreakdown: { mutate: memoryBreakdown },
         reclaimInventory: { mutate: reclaimInventory },
       },
       settings: { get: { query: settingsGet } },
@@ -310,6 +309,16 @@ describe('Reclaim tab proposes rather than applies (POD-563)', () => {
     // The untouched candidate is still on the list.
     await waitFor(() => expect(screen.queryByText('Also shipped')).toBeNull())
     expect(screen.getByText('Old shipped thing')).toBeTruthy()
+  })
+
+  it('shows a queued removal as asked while the machine result is pending', async () => {
+    stop.mockResolvedValue({ ok: true, stopped: ['s1'], worktreeFreed: 'asked' })
+    await openReclaim()
+    tick('Also shipped')
+    fireEvent.click(await screen.findByRole('button', { name: 'Free 1 checkout' }))
+    const dialog = await confirmDialog()
+    fireEvent.click(within(dialog).getByRole('button', { name: /Free/ }))
+    expect(await screen.findByText(/Removal asked for 1 checkout/)).toBeTruthy()
   })
 
   it('reports a refusal as held instead of treating a non-throwing call as freed', async () => {

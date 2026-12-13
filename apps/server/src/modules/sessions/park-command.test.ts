@@ -18,7 +18,7 @@ import {
   type HeldSessionEntry,
 } from '@podium/protocol/daemon'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { SessionRegistry } from '../../relay'
+import { SessionRegistry } from '../../live/relay'
 import { captureLogs } from '../../test-support/capture-logs'
 import { assignHostMachine, attachHostDaemon } from '../../test-support/host-daemon'
 import { openTestStore } from '../../test-support/open-test-store'
@@ -82,7 +82,7 @@ async function bound(
   opts: { readonly shell?: boolean; readonly resume?: boolean } = {},
 ): Promise<SessionId> {
   const agentKind = opts.shell ? 'shell' : 'claude-code'
-  const { sessionId } = await f.reg.modules.sessions.createSession({ agentKind, cwd })
+  const { sessionId } = await f.reg.live.sessions.createSession({ agentKind, cwd })
   await runStarted(f.reg, sessionId)
   await f.reg.gateway.routeDaemonFrame(f.machine, {
     type: 'bind',
@@ -101,15 +101,13 @@ async function bound(
 }
 
 async function statusOf(f: Server, sessionId: SessionId) {
-  return (await f.reg.modules.sessions.listSessions(undefined, 'rpc')).find(
+  return (await f.reg.live.sessions.listSessions(undefined, 'rpc')).find(
     (s) => s.sessionId === sessionId,
   )?.status
 }
 
 const endingFrames = (sent: readonly ControlMessage[], sessionId: SessionId) =>
-  sent.filter(
-    (m) => (m.type === 'kill' || m.type === 'runtimeLifecycleRequest') && m.sessionId === sessionId,
-  )
+  sent.filter((m) => m.type === 'kill' && m.sessionId === sessionId)
 
 describe('a park is one stored machine command', () => {
   it('a hibernate stores one session.park command with the row, with no latest start', async () => {
@@ -117,13 +115,13 @@ describe('a park is one stored machine command', () => {
     const { sent } = await connect(f)
     const sessionId = await bound(f)
 
-    expect(await f.reg.modules.sessions.hibernateSession({ sessionId })).toEqual({ ok: true })
+    expect(await f.reg.live.sessions.hibernateSession({ sessionId })).toEqual({ ok: true })
 
     expect(await statusOf(f, sessionId)).toBe('hibernated')
     const [id] = await openParkCommands(f.store, sessionId)
     expect(id).toBeDefined()
     const command = await getMachineCommand(f.store, id!)
-    const session = f.reg.modules.sessions.sessions.get(sessionId)
+    const session = f.reg.live.sessions.sessions.get(sessionId)
     expect(command).toMatchObject({
       machineId: f.machine,
       kind: 'session.park',
@@ -141,7 +139,7 @@ describe('a park is one stored machine command', () => {
     const sessionId = await bound(f)
     f.reg.gateway.detachDaemon(f.machine)
 
-    expect(await f.reg.modules.sessions.hibernateSession({ sessionId })).toEqual({ ok: true })
+    expect(await f.reg.live.sessions.hibernateSession({ sessionId })).toEqual({ ok: true })
     const [id] = await openParkCommands(f.store, sessionId)
     expect(id).toBeDefined()
 
@@ -236,14 +234,12 @@ describe('a wake cancels the park', () => {
     const sessionId = await bound(f)
     // Keep this park on the server; a connected current daemon takes it asynchronously.
     f.reg.gateway.detachDaemon(f.machine)
-    expect(await f.reg.modules.sessions.hibernateSession({ sessionId })).toEqual({ ok: true })
+    expect(await f.reg.live.sessions.hibernateSession({ sessionId })).toEqual({ ok: true })
     const [id] = await openParkCommands(f.store, sessionId)
 
-    expect(await f.reg.modules.issueSessionLifecycle.resurrectSession({ sessionId })).toMatchObject(
-      {
-        ok: true,
-      },
-    )
+    expect(await f.reg.live.issueSessionLifecycle.resurrectSession({ sessionId })).toMatchObject({
+      ok: true,
+    })
 
     expect(await getMachineCommand(f.store, id!)).toMatchObject({ state: 'cancelled' })
     expect(await openParkCommands(f.store, sessionId)).toEqual([])
@@ -256,7 +252,7 @@ describe('a wake cancels the park', () => {
     await connect(f)
     const sessionId = await bound(f)
     f.reg.gateway.detachDaemon(f.machine)
-    expect(await f.reg.modules.sessions.hibernateSession({ sessionId })).toEqual({ ok: true })
+    expect(await f.reg.live.sessions.hibernateSession({ sessionId })).toEqual({ ok: true })
     const [id] = await openParkCommands(f.store, sessionId)
     // The fixture daemon states its mark on connecting (its own database id), so the park is
     // handed over to it.
@@ -267,9 +263,9 @@ describe('a wake cancels the park', () => {
       ),
     )
 
-    expect(await f.reg.modules.issueSessionLifecycle.resurrectSession({ sessionId })).toMatchObject(
-      { ok: true },
-    )
+    expect(await f.reg.live.issueSessionLifecycle.resurrectSession({ sessionId })).toMatchObject({
+      ok: true,
+    })
 
     // The daemon has it: the cancel is asked for and sent, and the daemon ends it cancelled. The
     // wake is a `session.run` command in the park's partition (POD-7680): the daemon runs it after
@@ -288,7 +284,7 @@ describe('a wake cancels the park', () => {
 
 describe('an open park wins over the held list', () => {
   const running = (f: Server, sessionId: SessionId): HeldSessionEntry => {
-    const s = f.reg.modules.sessions.sessions.get(sessionId)
+    const s = f.reg.live.sessions.sessions.get(sessionId)
     return {
       sessionId,
       durableLabel: s?.durableLabel ?? `podium-${sessionId}`,
@@ -310,7 +306,7 @@ describe('an open park wins over the held list', () => {
     const f = await server()
     await connect(f, CURRENT_DAEMON_CAPS)
     const sessionId = await bound(f)
-    expect(await f.reg.modules.sessions.hibernateSession({ sessionId })).toEqual({ ok: true })
+    expect(await f.reg.live.sessions.hibernateSession({ sessionId })).toEqual({ ok: true })
     const entry = running(f, sessionId)
 
     const first = await connect(f, CURRENT_DAEMON_CAPS)
@@ -332,7 +328,7 @@ describe('an open park wins over the held list', () => {
     const f = await server()
     await connect(f, CURRENT_DAEMON_CAPS)
     const sessionId = await bound(f)
-    expect(await f.reg.modules.sessions.hibernateSession({ sessionId })).toEqual({ ok: true })
+    expect(await f.reg.live.sessions.hibernateSession({ sessionId })).toEqual({ ok: true })
     const label = running(f, sessionId).durableLabel
 
     const { requestId, sent } = await connect(f, CURRENT_DAEMON_CAPS)
@@ -361,6 +357,7 @@ describe('how a park ended', () => {
     reason: state === 'failed' ? 'the session’s process did not confirm its end' : null,
     result: { wasRunning: true },
     cancelRequested: false,
+    handedOver: true,
     createdAt: 0,
     endedAt: 1,
   })
@@ -406,7 +403,7 @@ describe('the cases the acceptance names (POD-7756)', () => {
     const { sent } = await connect(f)
     const sessionId = await bound(f, '/r', { shell: true })
 
-    expect(await f.reg.modules.sessions.parkShellSession({ sessionId })).toEqual({ ok: true })
+    expect(await f.reg.live.sessions.parkShellSession({ sessionId })).toEqual({ ok: true })
 
     expect(await statusOf(f, sessionId)).toBe('hibernated')
     expect(await openParkCommands(f.store, sessionId)).toHaveLength(1)
@@ -425,8 +422,8 @@ describe('the cases the acceptance names (POD-7756)', () => {
       f.store.transact(async () => {
         const parked =
           kind === 'hibernate'
-            ? await f.reg.modules.sessions.hibernateSession({ sessionId })
-            : await f.reg.modules.sessions.parkShellSession({ sessionId })
+            ? await f.reg.live.sessions.hibernateSession({ sessionId })
+            : await f.reg.live.sessions.parkShellSession({ sessionId })
         expect(parked).toEqual({ ok: true })
         // Inside the unit of work the row and its command are written together.
         expect(await openParkCommands(f.store, sessionId)).toHaveLength(1)
@@ -443,27 +440,27 @@ describe('the cases the acceptance names (POD-7756)', () => {
     const f = await server()
     await connect(f)
     const noResume = await bound(f, '/r', { resume: false })
-    expect(await f.reg.modules.sessions.hibernateSession({ sessionId: noResume })).toMatchObject({
+    expect(await f.reg.live.sessions.hibernateSession({ sessionId: noResume })).toMatchObject({
       ok: false,
       reason: expect.stringContaining('no resume ref'),
     })
 
     const busy = await bound(f)
     for (const phase of ['working', 'compacting'] as const) {
-      const session = f.reg.modules.sessions.sessions.get(busy)!
+      const session = f.reg.live.sessions.sessions.get(busy)!
       session.agentState = { ...(session.agentState ?? {}), phase } as never
-      expect(await f.reg.modules.sessions.hibernateSession({ sessionId: busy })).toMatchObject({
+      expect(await f.reg.live.sessions.hibernateSession({ sessionId: busy })).toMatchObject({
         ok: false,
         reason: expect.stringContaining('agent is working'),
       })
     }
-    f.reg.modules.sessions.sessions.get(busy)!.agentState = undefined
+    f.reg.live.sessions.sessions.get(busy)!.agentState = undefined
 
     const parked = await bound(f)
-    expect(await f.reg.modules.sessions.hibernateSession({ sessionId: parked })).toEqual({
+    expect(await f.reg.live.sessions.hibernateSession({ sessionId: parked })).toEqual({
       ok: true,
     })
-    expect(await f.reg.modules.sessions.hibernateSession({ sessionId: parked })).toEqual({
+    expect(await f.reg.live.sessions.hibernateSession({ sessionId: parked })).toEqual({
       ok: false,
       reason: 'not running',
     })
@@ -480,10 +477,10 @@ describe('the cases the acceptance names (POD-7756)', () => {
     const f = await server()
     await connect(f)
     const sessionId = await bound(f)
-    const label = f.reg.modules.sessions.sessions.get(sessionId)?.durableLabel
+    const label = f.reg.live.sessions.sessions.get(sessionId)?.durableLabel
     f.reg.gateway.detachDaemon(f.machine)
 
-    expect(await f.reg.modules.sessions.hibernateSession({ sessionId })).toEqual({ ok: true })
+    expect(await f.reg.live.sessions.hibernateSession({ sessionId })).toEqual({ ok: true })
     const [id] = await openParkCommands(f.store, sessionId)
 
     const { sent, requestId } = await connect(f, CURRENT_DAEMON_CAPS)
@@ -517,7 +514,7 @@ describe('the cases the acceptance names (POD-7756)', () => {
     await connect(before)
     const sessionId = await bound(before)
     before.reg.gateway.detachDaemon(before.machine)
-    expect(await before.reg.modules.sessions.hibernateSession({ sessionId })).toEqual({ ok: true })
+    expect(await before.reg.live.sessions.hibernateSession({ sessionId })).toEqual({ ok: true })
     const [id] = await openParkCommands(before.store, sessionId)
     expect(id).toBeDefined()
     registries.splice(registries.indexOf(before.reg), 1)

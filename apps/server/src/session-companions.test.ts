@@ -2,15 +2,17 @@ import { asRepoId, asUserId, firstAdminMemberId, sessionUserStateRowId } from '@
 import { asCapabilityRef, asDeviceId, type Principal } from '@podium/protocol'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { userCommandPrincipal } from './command-principal'
-import type { FamilyState } from './modules/derived-family'
+import type * as DerivedFamily from './modules/derived-family'
 import { disposeOracles, makeOracle } from './modules/sessions/oracle-support'
 import { SESSION_QUERIES } from './modules/sessions/queries'
 import { privateResourceAccess } from './private-resources'
 import { SELF_HOSTED_WORKSPACE_ID } from './self-hosted-workspace'
 import { memberFacts } from './store/fixtures/test-support'
 import { worldSnapshot } from './test-support/bootstrap-snapshot'
+import { reportInventoryToServer } from './test-support/daemon-inventory'
 import { feedDelta } from './test-support/feed-delta'
 import { grantMachineUse } from './test-support/host-daemon'
+import { sessionColumns } from './test-support/session-columns'
 import { runStarted } from './test-support/session-run'
 
 const NOW = Date.parse('2026-10-02T12:00:00.000Z')
@@ -41,7 +43,7 @@ async function fixture() {
       },
       'fixture-hash',
     )
-  const sessions = o.reg.modules.sessions
+  const sessions = o.reg.live.sessions
   await grantMachineUse(o.store, o.machineId, B, A)
   // Sessions are private (POD-6283): B's session and A's session, each seen by
   // its owner only, so every per-user row below is its owner's.
@@ -79,17 +81,18 @@ describe('S1 session companion records', () => {
   ] as const)('publishes the %s mutation as an explicit acting-user row', async (verb) => {
     const f = await fixture()
     if (verb === 'unread')
-      await f.sessions.state.markRead(f.sessions.serverWriter, f.b, f.sessionId)
+      await f.sessions.userState.markRead(f.sessions.serverWriter, f.b, f.sessionId)
     if (verb === 'clear')
-      await f.sessions.state.setSnooze(f.sessions.serverWriter, f.b, f.sessionId, null)
+      await f.sessions.userState.setSnooze(f.sessions.serverWriter, f.b, f.sessionId, null)
     const cursor = await f.reg.changeLedger.cursor()
-    if (verb === 'read') await f.sessions.state.markRead(f.sessions.serverWriter, f.b, f.sessionId)
+    if (verb === 'read')
+      await f.sessions.userState.markRead(f.sessions.serverWriter, f.b, f.sessionId)
     if (verb === 'unread')
-      await f.sessions.state.markUnread(f.sessions.serverWriter, f.b, f.sessionId)
+      await f.sessions.userState.markUnread(f.sessions.serverWriter, f.b, f.sessionId)
     if (verb === 'snooze')
-      await f.sessions.state.setSnooze(f.sessions.serverWriter, f.b, f.sessionId, null)
+      await f.sessions.userState.setSnooze(f.sessions.serverWriter, f.b, f.sessionId, null)
     if (verb === 'clear')
-      await f.sessions.state.clearSnooze(f.sessions.serverWriter, f.b, f.sessionId)
+      await f.sessions.userState.clearSnooze(f.sessions.serverWriter, f.b, f.sessionId)
     const result = await feedDelta(f.reg, cursor, wirePrincipal(B))
     if (result.kind !== 'delta') throw new Error('expected delta')
     expect(result.changes.filter((change) => change.entity === 'sessionUserState')).toEqual([
@@ -110,12 +113,17 @@ describe('S1 session companion records', () => {
     const f = await fixture()
     const { sessions, sessionId, aSessionId, A, a, b } = f
     const cursor = await f.reg.changeLedger.cursor()
-    await sessions.state.markRead(sessions.serverWriter, a, aSessionId)
-    await sessions.state.setSnooze(sessions.serverWriter, a, aSessionId, null)
-    await sessions.state.setSnooze(sessions.serverWriter, b, sessionId, '2026-10-03T00:00:00.000Z')
+    await sessions.userState.markRead(sessions.serverWriter, a, aSessionId)
+    await sessions.userState.setSnooze(sessions.serverWriter, a, aSessionId, null)
+    await sessions.userState.setSnooze(
+      sessions.serverWriter,
+      b,
+      sessionId,
+      '2026-10-03T00:00:00.000Z',
+    )
     // Neither reaches the other's session: both writes are refused.
-    expect(await sessions.state.markRead(sessions.serverWriter, a, sessionId)).toBe(false)
-    expect(await sessions.state.markRead(sessions.serverWriter, b, aSessionId)).toBe(false)
+    expect(await sessions.userState.markRead(sessions.serverWriter, a, sessionId)).toBe(false)
+    expect(await sessions.userState.markRead(sessions.serverWriter, b, aSessionId)).toBe(false)
     const rows = await f.stateRows(A)
     expect(rows).toEqual([
       { userId: A, sessionId: aSessionId, readAt: new Date(NOW).toISOString(), snoozedUntil: null },
@@ -147,10 +155,10 @@ describe('S1 session companion records', () => {
       'handoffTarget',
     ])
       expect(row).not.toHaveProperty(key)
-    await sessions.state.markRead(sessions.serverWriter, b, sessionId)
+    await sessions.userState.markRead(sessions.serverWriter, b, sessionId)
     expect((await f.stateRows(B))[0]?.readAt).toBe(new Date(NOW).toISOString())
-    await sessions.state.markUnread(sessions.serverWriter, b, sessionId)
-    await sessions.state.clearSnooze(sessions.serverWriter, b, sessionId)
+    await sessions.userState.markUnread(sessions.serverWriter, b, sessionId)
+    await sessions.userState.clearSnooze(sessions.serverWriter, b, sessionId)
     // A cleared row is absent from a start-up load, which is built from the
     // tables: the client reads absence as cleared (POD-6770).
     expect(await f.stateRows(B)).toEqual([])
@@ -164,17 +172,17 @@ describe('S1 session companion records', () => {
       [a, aSessionId],
       [b, sessionId],
     ] as const) {
-      await sessions.state.markRead(sessions.serverWriter, principal, id)
-      await sessions.state.setSnooze(sessions.serverWriter, principal, id, null)
+      await sessions.userState.markRead(sessions.serverWriter, principal, id)
+      await sessions.userState.setSnooze(sessions.serverWriter, principal, id, null)
     }
-    await sessions.state.clearAllSnoozes(sessions.serverWriter, sessionId)
+    await sessions.userState.clearAllSnoozes(sessions.serverWriter, sessionId)
     expect((await f.stateRows(B)).find((row) => row.sessionId === sessionId)).toEqual({
       userId: B,
       sessionId,
       readAt: new Date(NOW).toISOString(),
     })
-    expect(await sessions.state.isSnoozed(A, aSessionId)).toBe(true)
-    await sessions.state.rearmUnreadForAll(sessions.serverWriter, sessionId)
+    expect(await sessions.userState.isSnoozed(A, aSessionId)).toBe(true)
+    await sessions.userState.rearmUnreadForAll(sessions.serverWriter, sessionId)
     // Unread again: no row, so no record in a start-up load (POD-6770).
     expect((await f.stateRows(B)).find((row) => row.sessionId === sessionId)).toBeUndefined()
     expect((await f.stateRows(A)).find((row) => row.sessionId === aSessionId)).toEqual({
@@ -187,14 +195,14 @@ describe('S1 session companion records', () => {
 
   it('a failed append rolls back the sources and personal authority row', async () => {
     const f = await fixture()
-    await f.sessions.state.markRead(f.sessions.serverWriter, f.b, f.sessionId)
+    await f.sessions.userState.markRead(f.sessions.serverWriter, f.b, f.sessionId)
     const before = await f.stateRows(B)
     const cursor = await f.reg.changeLedger.cursor()
     const append = vi
       .spyOn(f.store.sync, 'appendChanges')
       .mockRejectedValueOnce(new Error('planted append failure'))
     await expect(
-      f.sessions.state.setSnooze(f.sessions.serverWriter, f.b, f.sessionId, null),
+      f.sessions.userState.setSnooze(f.sessions.serverWriter, f.b, f.sessionId, null),
     ).rejects.toThrow('planted append failure')
     append.mockRestore()
     expect(await f.stateRows(B)).toEqual(before)
@@ -204,9 +212,9 @@ describe('S1 session companion records', () => {
 
   it('boot reconciliation carries the personal rows; a cleared row is absent', async () => {
     const f = await fixture()
-    await f.sessions.state.markRead(f.sessions.serverWriter, f.b, f.sessionId)
-    await f.sessions.state.markUnread(f.sessions.serverWriter, f.b, f.sessionId)
-    await f.sessions.state.setSnooze(f.sessions.serverWriter, f.a, f.aSessionId, null)
+    await f.sessions.userState.markRead(f.sessions.serverWriter, f.b, f.sessionId)
+    await f.sessions.userState.markUnread(f.sessions.serverWriter, f.b, f.sessionId)
+    await f.sessions.userState.setSnooze(f.sessions.serverWriter, f.a, f.aSessionId, null)
     await f.sessions.loadFromStore()
     // Read, then unread: no row is left, and the boot keeps no marker for it.
     expect(await f.stateRows(B)).toEqual([])
@@ -218,20 +226,21 @@ describe('S1 session companion records', () => {
   it('sessions.list checks caller visibility and keeps personal markers off shared rows', async () => {
     const f = await fixture()
     // A's markers on A's own session: they are A's alone.
-    await f.sessions.state.markRead(f.sessions.serverWriter, f.a, f.aSessionId)
-    await f.sessions.state.setSnooze(f.sessions.serverWriter, f.a, f.aSessionId, null)
+    await f.sessions.userState.markRead(f.sessions.serverWriter, f.a, f.aSessionId)
+    await f.sessions.userState.setSnooze(f.sessions.serverWriter, f.a, f.aSessionId, null)
     const asCaller = (userId: typeof f.A, sessionState: typeof f.a) =>
       ({
         caller: { userId, sessionState },
-        modules: f.reg.modules,
+        services: f.reg.services,
+        live: f.reg.live,
         privateAccess: privateResourceAccess(
           {
             sessionOwnerUserId: async (id) => (await f.store.sessions.getSession(id))?.ownerUserId,
-            machines: f.reg.modules.machines,
+            machines: f.reg.live.machines,
           },
           userCommandPrincipal(SELF_HOSTED_WORKSPACE_ID, userId, 'member'),
         ),
-      }) as unknown as FamilyState
+      }) as unknown as DerivedFamily.FamilyState
     // The owner lists it, and the row carries nobody's per-user markers.
     const result = await SESSION_QUERIES.list.run(asCaller(B, f.b), {})
     expect(result.find((row) => row.sessionId === f.sessionId)).toBeDefined()
@@ -261,15 +270,15 @@ describe('S1 session companion records', () => {
     const dirty = vi.spyOn(f.sessions.repository, 'markVolatileSessionDirty')
     const project = vi.spyOn(f.sessions.view, 'buildProjectionPass')
     if (verb === 'inventory')
-      await f.reg.modules.machines.recordInventory(id, {
+      await reportInventoryToServer(f.reg, id, {
         os: 'linux',
         arch: 'x64',
         agents: [],
         tools: [],
       })
-    if (verb === 'rename') await f.reg.modules.machines.renameMachine(id, 'Renamed')
-    if (verb === 'enroll') await f.reg.modules.machines.ensureHostMachine('Enrolled')
-    if (verb === 'revoke') await f.reg.modules.machines.revokeMachine(id)
+    if (verb === 'rename') await f.reg.live.machines.renameMachine(id, 'Renamed')
+    if (verb === 'enroll') await f.reg.live.machines.ensureHostMachine('Enrolled')
+    if (verb === 'revoke') await f.reg.live.machines.revokeMachine(id)
     await f.sessions.flushBroadcasts()
     expect(dirty).not.toHaveBeenCalled()
     expect(project).not.toHaveBeenCalled()
@@ -299,7 +308,7 @@ describe('S1 session companion records', () => {
     const f = await fixture()
     const machine = f.store.hostMachine!.id
     const cursor = await f.reg.changeLedger.cursor()
-    await f.reg.modules.machines.renameMachine(machine, 'Renamed')
+    await f.reg.live.machines.renameMachine(machine, 'Renamed')
     const changes = await f.reg.changeLedger.changesSince(cursor)
     expect(changes?.filter((change) => change.entity === 'machine')).toHaveLength(1)
     const snapshot = await worldSnapshot(f.reg, wirePrincipal(C), ['machine'])
@@ -314,9 +323,9 @@ describe('S1 session companion records', () => {
     )
     const dirty = vi.spyOn(f.sessions.repository, 'markVolatileSessionDirty')
     dirty.mockClear()
-    await f.reg.modules.machines.setUpdateChannel(machine, 'dev')
+    await f.reg.live.machines.setUpdateChannel(machine, 'dev')
     expect(dirty).not.toHaveBeenCalled()
-    await f.reg.modules.machines.ensureHostMachine('Enrolled')
+    await f.reg.live.machines.ensureHostMachine('Enrolled')
     expect(await f.reg.changeLedger.authority.snapshot('machine')).toContainEqual(
       expect.objectContaining({
         id: machine,
@@ -325,7 +334,7 @@ describe('S1 session companion records', () => {
         custodian: f.A,
       }),
     )
-    await f.reg.modules.machines.revokeMachine(machine)
+    await f.reg.live.machines.revokeMachine(machine)
     expect(await f.reg.changeLedger.authority.snapshot('machine')).toContainEqual(
       expect.objectContaining({
         id: machine,
@@ -338,7 +347,7 @@ describe('S1 session companion records', () => {
 
   it('machine inventory records carry logged-out harnesses without copying inventory', async () => {
     const f = await fixture()
-    await f.reg.modules.machines.recordInventory(f.store.hostMachine!.id, {
+    await reportInventoryToServer(f.reg, f.store.hostMachine!.id, {
       os: 'linux',
       arch: 'x64',
       agents: [{ kind: 'codex', installed: true, login: { state: 'out' } }],
@@ -353,7 +362,7 @@ describe('S1 session companion records', () => {
         custodian: f.A,
       }),
     )
-    await f.reg.modules.machines.recordInventory(f.store.hostMachine!.id, {
+    await reportInventoryToServer(f.reg, f.store.hostMachine!.id, {
       os: 'linux',
       arch: 'x64',
       agents: [{ kind: 'codex', installed: true, login: { state: 'in' } }],
@@ -387,7 +396,7 @@ describe('S1 session companion records', () => {
       title: 'Birth',
       startNow: false,
     })
-    await f.sessions.setSessionIssueId(f.sessions.serverWriter, f.sessionId, birth.id)
+    await sessionColumns(f.reg).setSessionIssueId(f.sessions.serverWriter, f.sessionId, birth.id)
     const before = await f.sessions.sessionById(f.sessionId)
     expect(before).toMatchObject({ refRepoId: repoId, refSeq: birth.seq, refLetter: 'A' })
     const next = await f.reg.issues.crud.create(f.reg.issues.reports.store.serverWriter, {
@@ -395,7 +404,7 @@ describe('S1 session companion records', () => {
       title: 'Next',
       startNow: false,
     })
-    await f.sessions.setSessionIssueId(f.sessions.serverWriter, f.sessionId, next.id)
+    await sessionColumns(f.reg).setSessionIssueId(f.sessions.serverWriter, f.sessionId, next.id)
     expect(await f.sessions.sessionById(f.sessionId)).toMatchObject({
       refRepoId: repoId,
       refSeq: birth.seq,

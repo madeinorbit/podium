@@ -44,6 +44,7 @@ import { type CommandPrincipal, onBehalfOfUser } from '../../command-principal'
 import { asSystemWrite } from '../../plain-command-scope'
 import { changeLogCommitOpen } from '../../store/commit-open'
 import type { InstancePreferencesFeedCapture } from '../../store/settings'
+import { INSTANCE_ACCESS_EDIT } from '../../store/settings-audit'
 import { registerRecordKind } from '../records/generic'
 import { SyncWriteRefused } from '../sync-write/entry'
 import { NO_TARGET, type SyncWriteRegistry } from '../sync-write/registry'
@@ -107,18 +108,31 @@ const touchesPersonOnlyLeaf = (edited: { patch: object; unset: readonly string[]
     PERSON_ONLY_LEAF_PREFIXES.some((prefix) => path.startsWith(prefix)),
   )
 
+/**
+ * The instance leaves that change who gets in (POD-8457): open mode, and which networks
+ * count as safe for credentials. An edit touching one is recorded as
+ * `records.instancePreferences.editAccess`, which the admin audit lists under `access`.
+ */
+const ACCESS_LEAF_PREFIXES = ['deployment.authOpenMode', 'daemonLink.'] as const
+
+const touchesAccessLeaf = (edited: { patch?: object; unset?: readonly string[] }) =>
+  [...Object.keys(edited.patch ?? {}), ...(edited.unset ?? [])].some((path) =>
+    ACCESS_LEAF_PREFIXES.some((prefix) => path.startsWith(prefix)),
+  )
+
 export function registerInstancePreferencesRecord(
   registry: SyncWriteRegistry,
   deps: InstancePreferencesRecordDeps,
 ): void {
   const audit = async (
     principal: CommandPrincipal,
-    input: unknown,
+    input: { id?: string; patch?: object; unset?: readonly string[] },
     outcome: 'applied' | 'refused',
     error?: string,
   ) =>
     await deps.settings().recordCommand({
-      command: INSTANCE_PREFERENCES_EDIT,
+      // An edit that changes who gets in is a security event of its own (POD-8457).
+      command: touchesAccessLeaf(input) ? INSTANCE_ACCESS_EDIT : INSTANCE_PREFERENCES_EDIT,
       outcome,
       principal,
       input,

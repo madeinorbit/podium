@@ -1,4 +1,3 @@
-import { HARNESS_INSTALL_FAMILY } from '../machines/install-actions'
 /**
  * THE PLAIN COMMAND REGISTRY, COMPOSED (ADR 12 D8 and D9, POD-6593).
  *
@@ -27,7 +26,6 @@ import {
 } from '../instance/plain-family'
 import { LOCK_PLAIN_REGISTRATIONS } from '../lock/plain-family'
 import { LOGS_PLAIN_FAMILY } from '../logs/plain-family'
-import { MODEL_PLAIN_FAMILY } from '../models/plain-family'
 import { OPERATION_PLAIN_REGISTRATIONS } from '../operations/plain-family'
 import { PERF_PLAIN_FAMILY } from '../perf/plain-family'
 import { SESSION_PLAIN_REGISTRATIONS } from '../sessions/plain-family'
@@ -40,14 +38,12 @@ import { PlainCommandRegistry, type PlainRegistration } from './registry'
 /** Every plain registration, family by family. */
 const registrations = (): readonly PlainRegistration[] => [
   ...plainFamilyRegistrations(AUTH_PLAIN_FAMILY),
-  ...plainFamilyRegistrations(HARNESS_INSTALL_FAMILY),
   ...plainFamilyRegistrations(CLOUD_PLAIN_FAMILY),
   ...plainFamilyRegistrations(DESKTOP_PLAIN_FAMILY),
   ...FLEET_PLAIN_REGISTRATIONS,
   ...plainFamilyRegistrations(HOST_PLAIN_FAMILY),
   ...LOCK_PLAIN_REGISTRATIONS,
   ...plainFamilyRegistrations(LOGS_PLAIN_FAMILY),
-  ...plainFamilyRegistrations(MODEL_PLAIN_FAMILY),
   ...OPERATION_PLAIN_REGISTRATIONS,
   ...plainFamilyRegistrations(PERF_PLAIN_FAMILY),
   ...SESSION_PLAIN_REGISTRATIONS,

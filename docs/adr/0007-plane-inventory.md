@@ -109,7 +109,6 @@ Both hold the same URL. `resolveSessionRelay()` falls back to `PODIUM_AGENT_RELA
 
 **Rule.** Adding a relay consumer? Ask whether the command is the session describing **itself** (session relay) or claiming **delegate authority** (agent relay). Default to the agent relay; the session relay is the narrow exception, and every addition to it widens what a human's shell can do while still being *right*, not merely convenient.
 
-**In-process `EventBus`** (`apps/server/src/modules/bus.ts`) is **not** a wire plane. External chat adapters (Telegram long-poll/webhook) sit on bus + direct-session messaging services — **outside** the three peer planes; not tRPC for the external edge.
 
 ---
 
@@ -244,9 +243,8 @@ Legend: **C/e** control·entity · **C/c** control·command · **C/h** control·
 | `repoOpRequest` `scanRequest` `scanReposRequest` | C/c | |
 | `harnessExecRequest` | C/c | |
 | `headlessTurnRequest` `headlessInterrupt` `headlessTurnAck` `headlessBind` | C/c | |
-| `usageRequest` `agentQuotaRequest` `imageUploadRequest` `memoryBreakdownRequest` `inventoryRequest` | C/c | |
-| `fileReadRequest` `fileAssetRequest` `fileWriteRequest` `dirListRequest` | C/c | Structured file RPC (not bulk plane) |
-| `approvalExecRequest` | C/c | |
+| `usageRequest` `agentQuotaRequest` `imageUploadRequest` `memoryBreakdownRequest` | C/c | |
+| `fileReadRequest` `fileWriteRequest` `dirListRequest` | C/c | Structured file RPC (not bulk plane) |
 | `agentRelayResult` | C/c | **Agent relay only** |
 | `sessionOpenUrlCallback` `sessionOpenUrlDismiss` | C/c | Forwarded to owning daemon |
 | `handoffExportRequest` `handoffChunkReadRequest` `handoffImportChunk` `handoffImportRequest` `handoffBindingFinalizeRequest` | C/c | Handoff family (**D7**) |
@@ -268,11 +266,9 @@ Legend: **C/e** control·entity · **C/c** control·command · **C/h** control·
 | `harnessExecResult` | C/c | |
 | `headlessTurnEvent` `headlessTurnResult` `headlessBindResult` | C/c | Correlated to turn; server may derive `headlessActivity` |
 | `usageResult` `agentQuotaResult` `imageUploadResult` `memoryBreakdownResult` | C/c | |
-| `inventoryReport` | C/c | Unsolicited post-auth + request reply |
 | `sessionResumeRef` | C/c | Pairs with `sessionResumeRefAck` (**D2**) |
 | `sessionCwd` | C/c | May trigger durable session/issue updates in service |
-| `fileReadResult` `fileAssetResult` `fileWriteResult` `dirListResult` | C/c | |
-| `approvalExecResult` | C/c | |
+| `fileReadResult` `fileWriteResult` `dirListResult` | C/c | |
 | `agentRelayRequest` | C/c | **Agent relay only** |
 | `handoffExportResult` `handoffChunkReadResult` `handoffImportChunkResult` `handoffImportResult` `handoffBindingFinalizeResult` | C/c | |
 | `workspaceExportResult` `workspaceImportResult` `workspaceCleanResult` | C/c | |
@@ -307,7 +303,6 @@ package's `OutboxCommand`; there is no generic mutation WS frame type.
 | Path | Classification |
 |------|----------------|
 | Operator/agent mail (`messages.*` tRPC + agent-relay procs) | C/c (delivery ledger is feature storage) |
-| External chat (Telegram adapter) | **Outside** three peer planes: bus + webhook/long-poll; **no tRPC** for the external edge |
 | In-process `EventBus` | Not a plane; features translate bus → plane sends |
 
 #### D6.8 Workflows

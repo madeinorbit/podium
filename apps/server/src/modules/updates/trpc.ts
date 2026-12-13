@@ -1,7 +1,6 @@
 import { type CommandDef, defineCommands } from '@podium/commands'
 import { TRPCError } from '@trpc/server'
 import { z } from 'zod'
-import { serverBuildVersion } from '../../build-version'
 import {
   canSeeMachine,
   machineUseDecision,
@@ -9,18 +8,17 @@ import {
 } from '../../machine-access'
 import { t } from '../../trpc'
 import { familyState } from '../derived-family'
-import { LIFECYCLE_EXCLUSION_GROUP } from '../operations/lifecycle'
 import type { WriteRoute } from '../write-routes/builder'
 import { plainRoute } from '../write-routes/plain'
 import { syncRoute } from '../write-routes/sync'
 import {
   assertMayUpdate,
-  legacyConvergeResult,
+  assertServerUpdatesHere,
   releaseProposalFor,
   serverPlacementOf,
   startUpdateOperation,
-  throwIfFailedOnStart,
   updateFleet,
+  updateRolloutOf,
 } from './handlers'
 import { UPDATE_OPERATION_KIND, UPDATE_STEP_MACHINES, type UpdateSurface } from './operation'
 import type { UPDATE_PLAIN_HANDLERS, UpdateCommandName, updateCommands } from './plain-family'
@@ -57,13 +55,12 @@ function plainUpdate<N extends UpdateCommandName>(
  */
 const updateEffectRoutes = defineCommands('updates', {
   start: {
-    input: z.object({ surface: z.string().optional() }).optional(),
+    input: z.object({ surface: z.string().max(4096).optional() }).optional(),
     action: 'write',
     exposure: ['trpc'],
   },
-  retry: { input: z.object({ id: z.string() }), action: 'write', exposure: ['trpc'] },
-  converge: { input: z.undefined().optional(), action: 'write', exposure: ['trpc'] },
-} satisfies Record<'start' | 'retry' | 'converge', CommandDef>)
+  retry: { input: z.object({ id: z.string().max(4096) }), action: 'write', exposure: ['trpc'] },
+} satisfies Record<'start' | 'retry', CommandDef>)
 
 const effectRoute = (name: keyof typeof updateEffectRoutes.defs) => ({
   command: { name: `updates.${name}`, def: updateEffectRoutes.defs[name] },
@@ -72,17 +69,20 @@ const effectRoute = (name: keyof typeof updateEffectRoutes.defs) => ({
 
 export function updateProcedures() {
   return {
-    /** Separate informational request. Never called by start/retry/converge. */
+    /** Separate informational request. Never called by start/retry. */
     checkSpace: t.procedure
       .input(
         z
           .object({
             scope: z.enum(['operation', 'all']).optional(),
-            expectedVersion: z.string().optional(),
+            expectedVersion: z.string().max(4096).optional(),
           })
           .optional(),
       )
       .query(async ({ ctx, input }) => {
+        // The space check asks each machine's supervisor, a link only the self-hosted server's
+        // own process holds: a hosted one refuses, as the rollout does (POD-8408).
+        const rollout = updateRolloutOf(ctx)
         const state = familyState(ctx)
         const rows = await state.store.machines.listMachines()
         // Reuse the directory read: one grouped grant read supplies this call's
@@ -97,11 +97,11 @@ export function updateProcedures() {
             // Keep the real host in the directory for operation-channel selection;
             // invisible machines are removed before any supervisor is probed.
             canSee: (id) => canSeeMachine(ctx.principal, id, ownership),
-            target: (channel) => state.modules.updates.target(channel),
-            fleetChannel: state.modules.updates.fleetDefaultChannel(),
+            target: (channel) => rollout.updates.target(channel),
+            fleetChannel: await rollout.updates.fleetDefaultChannel(),
             placement: serverPlacementOf(ctx),
             check: async (machineId, target, fingerprint) => {
-              const estimate = await state.modules.machines.checkUpdateSpace(
+              const estimate = await rollout.machines.checkUpdateSpace(
                 machineId,
                 target,
                 fingerprint,
@@ -126,7 +126,10 @@ export function updateProcedures() {
       }),
     proposal: t.procedure.query(async ({ ctx }) => await releaseProposalFor(ctx)),
     approveProposal: plainUpdate('approveProposal'),
-    fleet: t.procedure.query(async ({ ctx }) => await updateFleet(ctx)),
+    fleet: t.procedure.query(async ({ ctx }) => {
+      assertServerUpdatesHere(ctx)
+      return await updateFleet(ctx)
+    }),
     checkNow: plainUpdate('checkNow'),
     repairPayload: plainUpdate('repairPayload'),
     repairCompatibility: plainUpdate('repairCompatibility'),
@@ -160,11 +163,9 @@ export function updateProcedures() {
       input: updateEffectRoutes.defs.retry.input,
       run: async ({ ctx, input }) => {
         assertMayUpdate(ctx)
-        const engine = familyState(ctx).modules.operations.engine
-        const row = (await engine.history(UPDATE_OPERATION_KIND, 100)).find(
-          (r) => r.id === input.id,
-        )
-        if (!row) {
+        // The row, in any process (POD-8127).
+        const row = await familyState(ctx).store.operations.get(input.id)
+        if (row?.kind !== UPDATE_OPERATION_KIND) {
           throw new TRPCError({
             code: 'NOT_FOUND',
             message: 'That update is no longer on record.',
@@ -191,47 +192,5 @@ export function updateProcedures() {
         }
       },
     }),
-
-    /**
-     * KEPT FOR ONE RELEASE (POD-2098): the shipped dialog's entry point, now a
-     * thin alias over `start`. It exists so this issue does not regress the live
-     * UI while the operation panel is built in its own issue; the moment that
-     * lands, this and its shape go.
-     */
-    converge: syncRoute({
-      ...effectRoute('converge'),
-      run: async ({ ctx }) => {
-        const state = familyState(ctx)
-        const engine = state.modules.operations.engine
-        const started = await startUpdateOperation(ctx)
-        /**
-         * THE ONE PLACE THAT WAITS, and only because the OLD contract does.
-         *
-         * `engine.start` deliberately no longer awaits the drive: a click must not
-         * be held for the length of the first runner. But this endpoint's shipped
-         * caller reads `done`, `total` and `grantedMachineIds` out of the
-         * response, and it has no way to hear about a failure except a rejection
-         * — so it needs the answer the old `startUpdate` gave, which was "the
-         * plan has run until something is genuinely in flight".
-         *
-         * `whenSettled` is EXACTLY that and no more: every runner here hands its
-         * work out and answers `running`, so the queue empties as soon as the plan
-         * blocks. It is not a poll, it has no sleep, and it goes away with this
-         * endpoint when the panel lands.
-         */
-        await engine.whenSettled(started.operationId)
-        const operation =
-          (await engine.active(LIFECYCLE_EXCLUSION_GROUP))?.operation ??
-          (await engine.history(UPDATE_OPERATION_KIND, 1))[0]?.operation ??
-          started.operation
-        throwIfFailedOnStart(operation)
-        return legacyConvergeResult(
-          state.modules.updates,
-          operation,
-          serverBuildVersion(),
-          serverPlacementOf(ctx),
-        )
-      },
-    }) as unknown as WriteRoute<void, Awaited<ReturnType<typeof legacyConvergeResult>>>,
   }
 }

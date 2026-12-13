@@ -21,6 +21,7 @@
  * after every connect is how the server finds what it has to send again.
  */
 
+import { boundedArray, WIRE_FRAME_LIST_MAX } from '@podium/model'
 import { z } from 'zod'
 
 /** A daemon that offers this stores settings and reports them. The server sends settings
@@ -88,7 +89,7 @@ export type MachineSettingConfirmation = z.infer<typeof MachineSettingConfirmati
 /** Server → daemon: the acted-on revisions the server has stored, in answer to a held list. */
 export const MachineSettingsConfirmMessage = z.object({
   type: z.literal('machineSettingsConfirm'),
-  settings: z.array(MachineSettingConfirmation),
+  settings: boundedArray(MachineSettingConfirmation, WIRE_FRAME_LIST_MAX),
 })
 export type MachineSettingsConfirmMessage = z.infer<typeof MachineSettingsConfirmMessage>
 
@@ -117,6 +118,6 @@ export type MachineSettingHeld = z.infer<typeof MachineSettingHeld>
 export const MachineSettingsHeldMessage = z.object({
   type: z.literal('machineSettingsHeld'),
   complete: z.boolean(),
-  settings: z.array(MachineSettingHeld),
+  settings: boundedArray(MachineSettingHeld, WIRE_FRAME_LIST_MAX),
 })
 export type MachineSettingsHeldMessage = z.infer<typeof MachineSettingsHeldMessage>

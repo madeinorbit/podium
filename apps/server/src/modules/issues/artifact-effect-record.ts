@@ -30,20 +30,20 @@ export const KINDS: ReadonlySet<string> = new Set(Object.values(ISSUE_ARTIFACT_E
 
 export const IssueArtifactAddInput = z
   .object({
-    path: z.string().min(1),
-    title: z.string().optional(),
-    extraPaths: z.array(z.string()).optional(),
+    path: z.string().min(1).max(4096),
+    title: z.string().max(4096).optional(),
+    extraPaths: z.array(z.string().max(4096)).max(4096).optional(),
     terminalEvidence: z.boolean().optional(),
-    sourceRoot: z.string().optional(),
+    sourceRoot: z.string().max(4096).optional(),
   })
   .strict()
 export type IssueArtifactAddInput = z.infer<typeof IssueArtifactAddInput>
 
-export const IssueArtifactPublishInput = z.object({ uploadId: z.string().uuid() }).strict()
+export const IssueArtifactPublishInput = z.object({ uploadId: z.string().max(36).uuid() }).strict()
 export type IssueArtifactPublishInput = z.infer<typeof IssueArtifactPublishInput>
 
 export const IssueArtifactRemoveInput = z
-  .object({ path: z.string(), artifactId: z.string().optional() })
+  .object({ path: z.string().max(4096), artifactId: z.string().max(4096).optional() })
   .strict()
 export type IssueArtifactRemoveInput = z.infer<typeof IssueArtifactRemoveInput>
 

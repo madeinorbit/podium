@@ -49,7 +49,11 @@ async function boot(size: number): Promise<Fixture> {
     JSON.stringify({ configVersion: 2, mode: 'all-in-one', persistence: 'systemd' }),
   )
   process.env.PODIUM_STATE_DIR = stateDir
-  const handle = await startServer({ skipSyncWorkerForTests: true, port: 0 })
+  const handle = await startServer({
+    apiAndMachineInOneProcessForTests: true,
+    skipSyncWorkerForTests: true,
+    port: 0,
+  })
   await quietBackgroundWork(handle.registry)
   // The registry holds the server's one store; the probe counts on its connection.
   const store = (handle.registry as unknown as { store: SessionStore }).store

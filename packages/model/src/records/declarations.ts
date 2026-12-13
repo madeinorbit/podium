@@ -55,7 +55,6 @@ import { IssueBriefWire, IssueDescriptionWire } from '../fields/issue-body'
 import { issueDepId } from '../ids/keys'
 import { SlimIssueProjection } from '../projections/issue-bodies'
 import { INSTANCE_PREFERENCES_ROW_ID, InstancePreferencesWire } from '../settings/instance-record'
-import { ShipLaneProjection, ShipOrderProjection } from '../shipping-projection'
 import { IssueUserStateWire, issueUserStateRowId } from '../user-state/issue-state'
 import { LayoutWire, layoutRowId } from '../user-state/layout-state'
 
@@ -71,7 +70,11 @@ import {
 import { type CollectionSpec, defineRecord } from './define-record'
 import {
   MachineConditionLive,
+  SessionActivityLive,
+  SessionActivitySaved,
   SessionConditionLive,
+  SessionContextUseLive,
+  SessionContextUseSaved,
   SessionMurmurLabelLive,
   SessionTerminalStateLive,
 } from './live-payloads'
@@ -135,8 +138,8 @@ const historyCollections = (time: string, key: string, what: string) =>
 // Issue and session vocabulary the rules use
 // ---------------------------------------------------------------------------
 
-/** Open stages: not done and not proposed. `shipping` is open work in system custody. */
-export const SIDEBAR_STAGES = ['backlog', 'planning', 'in_progress', 'review', 'shipping'] as const
+/** Open stages: not done and not proposed. */
+export const SIDEBAR_STAGES = ['backlog', 'planning', 'in_progress', 'review'] as const
 
 /** The sidebar: open issues that are not proposed, not archived, not deleted. */
 export const SIDEBAR_WHERE = {
@@ -149,14 +152,12 @@ export const SIDEBAR_WHERE = {
 /** The sessions a flight deck shows on an issue: its roster (`SessionModel.onRoster`). */
 export const DECK_SESSION_WHERE = {
   archived: false,
-  headless: { not: true },
   agentKind: { not: 'shell' },
 } as const
 
 /** The sessions a flight deck's archive lists on an issue: archived roster seats (`SessionModel.rosterEligible`). */
 export const DECK_ARCHIVE_SESSION_WHERE = {
   archived: true,
-  headless: { not: true },
   agentKind: { not: 'shell' },
 } as const
 
@@ -189,9 +190,26 @@ const session = defineRecord({
   key: 'sessionId',
   group: 'byRule',
   // What only the running process knows (POD-6764): pushed on the session
-  // topics while a reader watches, never on the record, never stored.
+  // topics while a reader watches, never on the record. Saved readings keep their
+  // last measurement in their own tables outside the change log (POD-8050, POD-8046).
   liveReadings: {
     'session.condition': SessionConditionLive,
+    'session.activity': {
+      schema: SessionActivityLive,
+      saved: { table: 'session_activity', schema: SessionActivitySaved },
+      // A flip of a flag or a submit goes at once; a time that only moved, once a minute
+      // (POD-8054). The daemon's kind options are built from this.
+      source: {
+        report: 'sessionActivity',
+        minGapMs: 60_000,
+        atOnce: ['busy', 'active', 'submittedAt', 'personSubmittedAt'],
+      },
+    },
+    'session.contextUse': {
+      schema: SessionContextUseLive,
+      saved: { table: 'session_context_use', schema: SessionContextUseSaved },
+      source: { report: 'sessionContextUse', minGapMs: 60_000 },
+    },
     'session.terminalState': SessionTerminalStateLive,
     // A Concertmaster's activity label for the call in flight (POD-7528).
     'session.murmurLabel': SessionMurmurLabelLive,
@@ -470,30 +488,6 @@ const repo = defineRecord({
   group: 'always',
   collections: { all: ALL },
   why: 'A logical repository: its prefix and name.',
-})
-
-const shipOrder = defineRecord({
-  builderShape: 'row-and-reads',
-  kind: 'shipOrder',
-  replicaKind: 'shipOrders',
-  schema: ShipOrderProjection,
-  key: 'id',
-  group: 'always',
-  links: { issueId: { to: 'issueProjection' }, repoId: { to: 'repo' } },
-  collections: { all: ALL },
-  why: 'One shipping order.',
-})
-
-const shipLane = defineRecord({
-  builderShape: 'row-and-reads',
-  kind: 'shipLane',
-  replicaKind: 'shipLanes',
-  schema: ShipLaneProjection,
-  key: 'id',
-  group: 'always',
-  links: { repoId: { to: 'repo' } },
-  collections: { all: ALL },
-  why: "One delivery lane's queue.",
 })
 
 const conversation = defineRecord({
@@ -956,8 +950,6 @@ export const RECORDS = [
   issueProjection,
   issueDep,
   repo,
-  shipOrder,
-  shipLane,
   conversation,
   automation,
   automationRun,

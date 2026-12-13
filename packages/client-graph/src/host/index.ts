@@ -1,4 +1,4 @@
-export { createPoolHost, type PoolHost, type PoolHostOptions } from './pool-host'
+export { createPoolHost, type PoolHost, type PoolHostOptions, type StartupPool } from './pool-host'
 export {
   attachPoolScreens,
   type PoolScreen,
@@ -6,3 +6,4 @@ export {
   preparePoolScreens,
   screenOptions,
 } from './screens'
+export { saveWorklistViewport } from './warm-worklist'

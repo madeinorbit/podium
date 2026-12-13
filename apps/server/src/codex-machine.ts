@@ -158,7 +158,7 @@ export async function codexAuthorizerFor(
   }
 }
 
-/** What a daemon answers for one Codex turn on its login (`codexCompleteRequest`). */
+/** What a daemon answers for one Codex turn on its login (the machine query `codex.complete`). */
 export interface CodexTurnResult {
   ok: boolean
   text?: string

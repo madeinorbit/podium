@@ -48,6 +48,7 @@ import type {
   OutboxEnvelope,
 } from '@podium/sync'
 import { type CommandPrincipal, onBehalfOfUser } from '../../command-principal'
+import { isSupportPrincipal, supportMaySubmit } from '../../support-access'
 import { outsideWriteProvenance, withWriteProvenance } from '../../write-provenance'
 import { coarselyPermitted, parseCommandInput } from '../front-door'
 import { scopedMutationId } from './legacy-receipt'
@@ -150,6 +151,9 @@ function capabilityFor(
 const rejected = (refusal: SyncSubmitRefusal): SyncSubmitReply => ({ outcome: 'rejected', refusal })
 const UNAUTHORIZED: SyncSubmitRefusal = { kind: 'unauthorized' }
 
+/** A receipt miss requires the command's prerequisite before its write can run. */
+class BeforeWriteRequired extends Error {}
+
 export class SyncWriteEntry {
   constructor(private readonly deps: SyncWriteEntryDeps) {}
 
@@ -206,6 +210,10 @@ export class SyncWriteEntry {
     if (!coarselyPermitted(command, principal, transport, this.deps.workspaceId)) {
       return answer(rejected(UNAUTHORIZED))
     }
+    // A support member submits nothing its command's support rule does not allow (POD-8549).
+    if (isSupportPrincipal(principal) && !supportMaySubmit(envelope.command)) {
+      return answer(rejected(UNAUTHORIZED))
+    }
     if (envelope.version !== command.version)
       return answer(rejected({ kind: 'invalid', details: ['version'] }))
 
@@ -221,7 +229,7 @@ export class SyncWriteEntry {
 
     // 5–7. Dedup; then provenance around one unit holding the handler and the record.
     const mutationId = envelope.mutationId
-    // A caller controls the wire id. Scope both in-flight and durable dedup to
+    // A caller controls the wire id. Scope the dedup to
     // the authenticated actor, so guessing another person's id cannot replay
     // their result. Keep the wire id unchanged in provenance and receipts.
     const dedupId = scopedMutationId(principal, mutationId)
@@ -230,19 +238,43 @@ export class SyncWriteEntry {
     const ctx = this.contextFor(principal, mutationId, envelope.expectedRevision, confirmed)
     let application: { outcome: 'applied' | 'replayed'; value: unknown }
     try {
+      const prerequisite = command.beforeWrite?.(ctx, input)
+      let prepared = prerequisite === undefined
       // A command whose answer can be large stores a digest of it (POD-7035).
       const compaction = command.compaction?.(ctx, input)
-      application = await this.deps.mutations.apply(
-        dedupId,
-        command.name,
-        async () => await command.handle(ctx, input),
-        {
-          ...(compaction === undefined ? {} : { compaction }),
-          fallback: human === null ? undefined : this.deps.legacyFallback(mutationId, human),
-          unit: async (fn) =>
-            await withWriteProvenance(provenance, async () => await this.deps.unitOfWork(fn)),
-        },
-      )
+      const apply = async () =>
+        await this.deps.mutations.apply(
+          dedupId,
+          command.name,
+          async () => {
+            if (!prepared) throw new BeforeWriteRequired()
+            return await command.handle(ctx, input)
+          },
+          {
+            ...(compaction === undefined ? {} : { compaction }),
+            fallback: human === null ? undefined : this.deps.legacyFallback(mutationId, human),
+            unit: async (fn) =>
+              await withWriteProvenance(provenance, async () => await this.deps.unitOfWork(fn)),
+          },
+        )
+      try {
+        application = await apply()
+      } catch (error) {
+        if (!(error instanceof BeforeWriteRequired) || prerequisite === undefined) throw error
+        // The receipt miss's empty unit rolled back. Existing receipts skip this entirely.
+        // The prerequisite commits its own row/job write, then waits with no write open.
+        const early = await prerequisite()
+        if (early !== undefined)
+          return answer({
+            outcome: 'applied',
+            result: early.result,
+            receipt: await this.deps.receipt(),
+            replayed: false,
+          })
+        prepared = true
+        // Re-check the receipt under the lock: another API process may have sent meanwhile.
+        application = await apply()
+      }
     } catch (error) {
       // The unit has rolled back. A family that keeps a trail of refusals (the
       // settings audit) writes it now, outside the write it is about.

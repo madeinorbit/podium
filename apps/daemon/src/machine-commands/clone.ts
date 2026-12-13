@@ -1,0 +1,417 @@
+/**
+ * CLONING A REPOSITORY ONTO THIS MACHINE (POD-8082): the machine command `repo.clone`.
+ *
+ * The body names the repository (`{ github: 'owner/name' }` through the machine's own GitHub CLI
+ * login, or `{ originUrl }` through `git clone`) and the folder: `<parentPath>/<name>`, or the
+ * managed folder `<home>/podium-repos/<name>-<suffix>`, whose `<home>` only this daemon knows.
+ * The daemon makes every check itself and reports one result; the server registers the clone
+ * when the command ends.
+ *
+ * Under the folder's lock (`withWorktreePathLock`, POD-8176; a wait over 60 s ends `failed`
+ * `repo-busy` having changed nothing):
+ *  (a) the folder is already a complete clone of this repository (the same origin; for a GitHub
+ *      repository the same `owner/name`) → `succeeded { path, originUrl, head, existed: true }`;
+ *  (b) the folder is there and is anything else → `failed` `exists`; it is never touched;
+ *  (c) for GitHub, a CLI that is not signed in → `failed` `not-signed-in`;
+ *  (d) otherwise the MARKER `command-markers/<command id>.json` is written in the daemon's own
+ *      state directory (never next to the folder: it would litter a person's folder), then the
+ *      folder is made (it must not exist: a folder that appeared meanwhile is `exists`), then the
+ *      clone runs as a child process in its own process group, tied to the command's signal and
+ *      to its own limit of 30 minutes. A cancel kills it and removes the folder (`cancelled`); the
+ *      limit does the same and ends `failed` `timed-out`; a failed clone removes the folder and
+ *      ends `failed` `clone` with git's last 32 KB. On success the origin and the head are read
+ *      from the clone's own config. The marker goes last.
+ *
+ * AFTER A DAEMON RESTART (`onRestart: { check }`), one of three answers, and a folder this command
+ * did not make is never removed:
+ *  - a complete clone of the repository at the folder → `succeeded` with its result;
+ *  - this command's marker is there and the folder is partial → the folder the command made is
+ *    removed, then the marker, and it ends `failed` `interrupted` (the person asks again);
+ *  - no folder (with or without the marker) → `failed` `not-started`: nothing was made.
+ * A folder that is there with no marker and is not a clone of the repository is the answer (b)
+ * of the run that crashed: `failed` `exists`, untouched.
+ */
+import { type ChildProcess, spawn } from 'node:child_process'
+import { lstat, mkdir, readFile, realpath, rm, writeFile } from 'node:fs/promises'
+import { homedir } from 'node:os'
+import { dirname, isAbsolute, join } from 'node:path'
+import { normalizeOriginUrl } from '@podium/model'
+import type { GitHubCliStatusWire } from '@podium/protocol'
+import {
+  MANAGED_CLONES_FOLDER,
+  RepoCloneCommandBody,
+  type RepoCloneCommandResult,
+} from '@podium/protocol/daemon'
+import { stateDir } from '@podium/runtime/config'
+import { cutGitOutput } from '../git/output'
+import { RepoBusyError, type RepoLockOptions, withWorktreePathLock } from '../git/repo-lock'
+import { type GitRunner, runGit } from '../git/run-git'
+import { githubCliStatus } from '../github-cli'
+import {
+  type CommandCheckOutcome,
+  type CommandKindDefinition,
+  type CommandRunContext,
+  type CommandRunOutcome,
+  registerCommandKind,
+} from './kinds'
+
+/** The daemon's own limit for one clone, from its start here. */
+export const REPO_CLONE_LIMIT_MS = 30 * 60_000
+
+/** The folder under the state directory that holds the commands' markers. */
+export const COMMAND_MARKERS_FOLDER = 'command-markers'
+
+/** The most output kept while a clone runs; a result keeps the last 32 KB of it. */
+const OUTPUT_KEEP_BYTES = 256 * 1024
+
+const ERROR_MAX = 2000
+
+export interface CloneChildResult {
+  /** The exit code; `null` when it was killed or could not start. */
+  readonly code: number | null
+  /** stdout and stderr as they came, the last 256 KB. */
+  readonly output: string
+}
+
+/** Run one clone child in `cwd`; kill it (and what it started) when `signal` aborts. */
+export type CloneSpawn = (
+  file: string,
+  argv: readonly string[],
+  options: { readonly cwd: string; readonly signal: AbortSignal },
+) => Promise<CloneChildResult>
+
+export interface RepoCloneCommandDeps {
+  /** The daemon's state directory, where the markers live. */
+  readonly stateDir?: () => string
+  /** This machine's home folder, for a managed clone. */
+  readonly homeDir?: () => string
+  /** The clone's own limit; 30 minutes. */
+  readonly limitMs?: number
+  /** A signal that aborts after `ms`: `AbortSignal.timeout` by default (a test's clock). */
+  readonly limit?: (ms: number) => AbortSignal
+  /** The programs: `git` and `gh` on the PATH by default. */
+  readonly bins?: { readonly git?: string; readonly gh?: string }
+  /** The GitHub CLI's login, asked before a GitHub clone. */
+  readonly githubStatus?: () => Promise<GitHubCliStatusWire>
+  /** The child process of the clone. */
+  readonly spawnClone?: CloneSpawn
+  /** The git that reads the folder (origin, head, status). */
+  readonly git?: GitRunner
+  /** The folder lock's wait (60 s). */
+  readonly lock?: RepoLockOptions
+}
+
+/** A marker: this command made (or was about to make) `destination`. */
+interface CloneMarker {
+  readonly commandId: string
+  readonly destination: string
+  readonly existedBefore: false
+}
+
+/** The home folder as the folder browser answers it (`dir.browse`'s `homePath`). */
+const defaultHome = (): string => process.env.HOME || homedir()
+
+/** The folder a body names, on this machine. */
+export function cloneDestination(body: RepoCloneCommandBody, home: string): string {
+  const { destination } = body
+  if ('managed' in destination) {
+    return join(
+      home,
+      MANAGED_CLONES_FOLDER,
+      `${destination.managed.name}-${destination.managed.suffix}`,
+    )
+  }
+  return join(destination.parentPath, destination.name)
+}
+
+/** The address a GitHub repository is compared by: `github.com/<owner>/<name>`, any case. */
+const githubKey = (repository: string): string => `github.com/${repository}`.toLowerCase()
+
+/** Whether `origin` (a clone's `remote.origin.url`) is the body's repository. */
+export function sameRepository(body: RepoCloneCommandBody, origin: string): boolean {
+  const found = normalizeOriginUrl(origin)
+  if (found === '') return false
+  if ('github' in body.repository) return found.toLowerCase() === githubKey(body.repository.github)
+  return found === normalizeOriginUrl(body.repository.originUrl)
+}
+
+/** A marker file's name: the command id with anything a file name may not hold replaced. */
+const markerName = (commandId: string): string =>
+  `${commandId.replace(/[^A-Za-z0-9._-]/gu, '_')}.json`
+
+/** End a child and every process of its group; on Windows, its tree. */
+function killGroup(child: ChildProcess): void {
+  const pid = child.pid
+  if (pid === undefined) return
+  if (process.platform === 'win32') {
+    try {
+      spawn('taskkill', ['/pid', String(pid), '/T', '/F'], { stdio: 'ignore', windowsHide: true })
+    } catch {}
+    child.kill('SIGKILL')
+    return
+  }
+  try {
+    process.kill(-pid, 'SIGKILL')
+  } catch {
+    child.kill('SIGKILL')
+  }
+}
+
+/** The clone child: its own process group, no terminal prompt, killed with its group on abort. */
+export const spawnCloneChild: CloneSpawn = (file, argv, options) =>
+  new Promise((resolve) => {
+    if (options.signal.aborted) {
+      resolve({ code: null, output: '' })
+      return
+    }
+    let child: ChildProcess
+    try {
+      child = spawn(file, [...argv], {
+        cwd: options.cwd,
+        stdio: ['ignore', 'pipe', 'pipe'],
+        detached: process.platform !== 'win32',
+        windowsHide: true,
+        env: { ...process.env, GIT_TERMINAL_PROMPT: '0', GCM_INTERACTIVE: 'never' },
+      })
+    } catch (error) {
+      resolve({ code: null, output: error instanceof Error ? error.message : String(error) })
+      return
+    }
+    let output = ''
+    const keep = (chunk: Buffer) => {
+      output += chunk.toString('utf8')
+      if (output.length > OUTPUT_KEEP_BYTES) output = output.slice(-OUTPUT_KEEP_BYTES)
+    }
+    child.stdout?.on('data', keep)
+    child.stderr?.on('data', keep)
+    const onAbort = () => killGroup(child)
+    options.signal.addEventListener('abort', onAbort, { once: true })
+    let settled = false
+    const finish = (code: number | null, note?: string) => {
+      if (settled) return
+      settled = true
+      options.signal.removeEventListener('abort', onAbort)
+      resolve({ code, output: note ? `${output}\n${note}`.trim() : output })
+    }
+    child.on('error', (error) => finish(null, error.message))
+    child.on('close', (code) => finish(code))
+  })
+
+export function repoCloneCommand(
+  deps: RepoCloneCommandDeps = {},
+): CommandKindDefinition<RepoCloneCommandBody> {
+  const markersDir = () => join((deps.stateDir ?? stateDir)(), COMMAND_MARKERS_FOLDER)
+  const home = deps.homeDir ?? defaultHome
+  const limitMs = deps.limitMs ?? REPO_CLONE_LIMIT_MS
+  const limitSignal = deps.limit ?? ((ms: number) => AbortSignal.timeout(ms))
+  const gitBin = deps.bins?.git ?? 'git'
+  const ghBin = deps.bins?.gh ?? 'gh'
+  const signedIn = deps.githubStatus ?? (() => githubCliStatus())
+  const spawnClone = deps.spawnClone ?? spawnCloneChild
+  const git = deps.git ?? runGit
+
+  const markerPath = (commandId: string) => join(markersDir(), markerName(commandId))
+
+  const readMarker = async (commandId: string): Promise<CloneMarker | undefined> => {
+    try {
+      const marker = JSON.parse(await readFile(markerPath(commandId), 'utf8')) as CloneMarker
+      return typeof marker.destination === 'string' ? marker : undefined
+    } catch {
+      return undefined
+    }
+  }
+
+  const writeMarker = async (commandId: string, destination: string): Promise<void> => {
+    await mkdir(markersDir(), { recursive: true, mode: 0o700 })
+    const marker: CloneMarker = { commandId, destination, existedBefore: false }
+    await writeFile(markerPath(commandId), `${JSON.stringify(marker)}\n`, { mode: 0o600 })
+  }
+
+  const removeMarker = async (commandId: string): Promise<void> => {
+    await rm(markerPath(commandId), { force: true })
+  }
+
+  /** What is at `path`: nothing, or a folder or file. */
+  const present = async (path: string): Promise<boolean> =>
+    (await lstat(path).catch(() => null)) !== null
+
+  /**
+   * The folder as a clone: its origin and its head when it is the top of a git checkout whose
+   * head resolves and whose files are all checked out; `undefined` when it is not (yet) one.
+   */
+  const completeClone = async (
+    path: string,
+  ): Promise<{ readonly originUrl: string; readonly head: string } | undefined> => {
+    const top = await git(['rev-parse', '--show-toplevel'], path)
+    if (!top.ok) return undefined
+    const [real, topReal] = await Promise.all([
+      realpathOr(path),
+      realpathOr(top.stdout.trim() || path),
+    ])
+    if (real !== topReal) return undefined
+    const origin = await git(['config', '--get', 'remote.origin.url'], path)
+    if (!origin.ok || origin.stdout.trim() === '') return undefined
+    const head = await git(['rev-parse', '--verify', '--quiet', 'HEAD'], path)
+    if (!head.ok || head.stdout.trim() === '') return undefined
+    // A clone cut short in its checkout lists its missing files as deleted.
+    const status = await git(['status', '--porcelain=v1', '--untracked-files=no'], path)
+    if (!status.ok || status.stdout.trim() !== '') return undefined
+    return { originUrl: origin.stdout.trim(), head: head.stdout.trim() }
+  }
+
+  const succeededWith = (
+    path: string,
+    clone: { readonly originUrl: string; readonly head: string },
+    existed: boolean,
+  ): CommandRunOutcome => ({
+    state: 'succeeded',
+    result: {
+      path,
+      originUrl: clone.originUrl,
+      head: clone.head,
+      existed,
+    } satisfies RepoCloneCommandResult,
+  })
+
+  const failed = (reason: string, result?: RepoCloneCommandResult): CommandRunOutcome => ({
+    state: 'failed',
+    reason,
+    ...(result === undefined ? {} : { result }),
+  })
+
+  /** The folder as it is, judged before anything is made: (a), (b), or `undefined` to go on. */
+  const judgeExisting = async (
+    body: RepoCloneCommandBody,
+    path: string,
+  ): Promise<CommandRunOutcome | undefined> => {
+    if (!(await present(path))) return undefined
+    const clone = await completeClone(path)
+    if (clone !== undefined && sameRepository(body, clone.originUrl)) {
+      return succeededWith(path, clone, true)
+    }
+    return failed('exists', { path })
+  }
+
+  /** The clone itself, holding the folder's lock. */
+  const cloneAt = async (
+    body: RepoCloneCommandBody,
+    path: string,
+    context: CommandRunContext,
+  ): Promise<CommandRunOutcome> => {
+    const existing = await judgeExisting(body, path)
+    if (existing !== undefined) return existing
+    if ('github' in body.repository) {
+      const status = await signedIn()
+      if (status.state !== 'ready') {
+        return failed('not-signed-in', {
+          error:
+            status.state === 'missing'
+              ? 'The GitHub CLI (gh) is not installed on this machine.'
+              : 'The GitHub CLI (gh) is not signed in on this machine.',
+        })
+      }
+    }
+    if (context.signal.aborted) return { state: 'cancelled' }
+    const parent = dirname(path)
+    await mkdir(parent, { recursive: true, mode: 0o700 })
+    // The marker first: a restart from here on finds it, and nothing else names the folder ours.
+    await writeMarker(context.commandId, path)
+    try {
+      await mkdir(path, { mode: 0o700 })
+    } catch (error) {
+      await removeMarker(context.commandId)
+      if ((error as NodeJS.ErrnoException).code === 'EEXIST') return failed('exists', { path })
+      throw error
+    }
+    const limit = limitSignal(limitMs)
+    const stop = AbortSignal.any([context.signal, limit])
+    const [file, argv] =
+      'github' in body.repository
+        ? [ghBin, ['repo', 'clone', body.repository.github, path]]
+        : [gitBin, ['clone', '--', body.repository.originUrl, path]]
+    const ran = await spawnClone(file, argv, { cwd: parent, signal: stop })
+    const removeMade = async () => {
+      await rm(path, { recursive: true, force: true })
+      await removeMarker(context.commandId)
+    }
+    if (context.signal.aborted) {
+      await removeMade()
+      return { state: 'cancelled' }
+    }
+    if (limit.aborted) {
+      await removeMade()
+      return failed('timed-out', { path, ...cutGitOutput(ran.output) })
+    }
+    if (ran.code !== 0) {
+      await removeMade()
+      return failed('clone', { path, ...cutGitOutput(ran.output) })
+    }
+    const clone = await completeClone(path)
+    await removeMarker(context.commandId)
+    if (clone === undefined) {
+      // An empty repository has no head; the clone is there all the same.
+      const origin = await git(['config', '--get', 'remote.origin.url'], path)
+      return {
+        state: 'succeeded',
+        result: {
+          path,
+          ...(origin.ok && origin.stdout.trim() ? { originUrl: origin.stdout.trim() } : {}),
+          existed: false,
+        } satisfies RepoCloneCommandResult,
+      }
+    }
+    return succeededWith(path, clone, false)
+  }
+
+  const run = async (
+    body: RepoCloneCommandBody,
+    context: CommandRunContext,
+  ): Promise<CommandRunOutcome> => {
+    if (context.signal.aborted) return { state: 'cancelled' }
+    const path = cloneDestination(body, home())
+    if (!isAbsolute(path)) {
+      return failed('clone', { path, error: 'The folder to clone into must be an absolute path.' })
+    }
+    try {
+      return await withWorktreePathLock(path, () => cloneAt(body, path, context), deps.lock)
+    } catch (error) {
+      if (error instanceof RepoBusyError) return failed('repo-busy', { path })
+      return failed('clone', {
+        path,
+        error: (error instanceof Error ? error.message : String(error)).slice(0, ERROR_MAX),
+      })
+    }
+  }
+
+  /** A clone found `running` at a daemon start: see the header. */
+  const check = async (
+    body: RepoCloneCommandBody,
+    context: CommandRunContext,
+  ): Promise<CommandCheckOutcome> => {
+    const path = cloneDestination(body, home())
+    const marker = await readMarker(context.commandId)
+    if (!(await present(path))) {
+      await removeMarker(context.commandId)
+      return failed('not-started', { path })
+    }
+    const clone = await completeClone(path)
+    if (clone !== undefined && sameRepository(body, clone.originUrl)) {
+      await removeMarker(context.commandId)
+      return succeededWith(path, clone, marker === undefined)
+    }
+    if (marker !== undefined && marker.destination === path) {
+      await rm(path, { recursive: true, force: true })
+      await removeMarker(context.commandId)
+      return failed('interrupted', { path })
+    }
+    return failed('exists', { path })
+  }
+
+  return { schema: RepoCloneCommandBody, run, onRestart: { check } }
+}
+
+async function realpathOr(path: string): Promise<string> {
+  return await realpath(path).catch(() => path)
+}
+
+registerCommandKind('repo.clone', repoCloneCommand())

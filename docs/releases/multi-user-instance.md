@@ -25,8 +25,7 @@ to certain people before the upgrade no longer limit anything. Look through your
 tasks and their attachments before you invite someone, and move anything private out of
 Podium first.
 
-Every member can also edit tasks, change their properties and comment. Deleting, restoring
-and shipping a task keep their existing rules.
+Every member can also edit tasks, change their properties and comment. Deleting and restoring a task keep their existing rules.
 
 What other members do **not** get:
 

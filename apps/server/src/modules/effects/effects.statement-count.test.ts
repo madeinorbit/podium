@@ -11,6 +11,7 @@ import { mintDeviceId } from '@podium/model'
 import { fixtureWriteScope } from '@podium/sync/testing'
 import { afterEach, describe, expect, it } from 'vitest'
 import { z } from 'zod'
+import type { EffectsRunner } from '../../live/effects-runner'
 import { probeStatements } from '../../store/executor/statement-probe'
 import { settledEffects } from '../../test-support/effects'
 import { testStoreEngine } from '../../test-support/pg-test-database'
@@ -26,11 +27,19 @@ import { localRefreshOf } from '../local-refresh'
 import { disposeOracles, makeOracle, type Oracle } from '../sessions/oracle-support'
 import { appliedReply, envelope, submit } from '../sync-write/outbox-test-support'
 import { NO_TARGET } from '../sync-write/registry'
-import type { EffectsRunner } from './runner'
+import { declareEffectKind } from './declared-kinds'
 
 afterEach(() => disposeOracles())
 
 const KIND = 'test.count'
+
+// The test's kind, declared beside the static table (`declared-kinds.ts`): its request half.
+declareEffectKind({
+  kind: KIND,
+  input: z.object({ n: z.number() }),
+  target: async () => NO_TARGET,
+  deadlineMs: 60_000,
+})
 
 const COMPLETE_RUN: EngineStatementCounts = {
   sqlite: 31,
@@ -56,13 +65,11 @@ async function fixture(size: number): Promise<Fixture> {
   // both (see quietBackgroundWork, which also stops the local refresh these runs need).
   o.reg.machineNudges.stopPolling()
   o.reg.memberAccess.stopPolling()
-  const effects = o.reg.modules.effects
+  const effects = o.reg.services.effects
+  const liveEffects = o.reg.live.effects
   if (effects === undefined) throw new Error('no effects module')
-  effects.executors.register({
+  liveEffects.executors.register({
     kind: KIND,
-    input: z.object({ n: z.number() }),
-    target: async () => NO_TARGET,
-    deadlineMs: 60_000,
     run: async () => ({ status: 'succeeded' }),
   })
   // `size` other records on the same target, ended and still on the feed.
@@ -87,8 +94,8 @@ async function fixture(size: number): Promise<Fixture> {
   // its 3 x size commits queue as many delivery passes, and at 200 records the
   // last of them still ran inside the counted window, which read as a query
   // that grows with the table.
-  await settled({ o, runner: effects.runner })
-  return { o, runner: effects.runner }
+  await settled({ o, runner: liveEffects.runner })
+  return { o, runner: liveEffects.runner }
 }
 
 /** Every delivery pass queued so far has run, and so has the work it started. */
@@ -198,7 +205,11 @@ describe('statement counts of effect records', () => {
     ] as const) {
       const groups = { names: 0, batches: 0, tail: 0, bounds: 0, captureBoundary: 0 }
       for (const [query, n] of tally.byQuery) {
-        if (query.startsWith('select "seq", "entity", "entity_id" from "changes"'))
+        // POD-7981 (a3bf7511d7): changeRefsBetween also selects command provenance.
+        if (
+          query.startsWith('select "seq", "entity", "entity_id", ') &&
+          query.includes(' as "provenance" from "changes"')
+        )
           groups.names += n
         if (
           query.includes('from "effects"') &&

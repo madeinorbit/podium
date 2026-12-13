@@ -16,10 +16,14 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { userCommandPrincipal } from '../../command-principal'
 import { checkMachineUse, ownershipSnapshotFromMachines } from '../../machine-access'
 import { SELF_HOSTED_WORKSPACE_ID } from '../../self-hosted-workspace'
-import { confirmingRetirement } from '../../test-support/host-daemon'
 import { reportToServer } from '../../test-support/machine-reports'
 import { openParkCommands } from '../../test-support/park-commands'
-import { runningSessionRuns, runStarted } from '../../test-support/session-run'
+import {
+  completeRun,
+  nextRunCommand,
+  runningSessionRuns,
+  runStarted,
+} from '../../test-support/session-run'
 import { appliedReply, envelope, rowsOf, submit } from '../sync-write/outbox-test-support'
 import {
   disposeOracles,
@@ -28,6 +32,7 @@ import {
   stateMachineCommandMark,
   waitFor,
 } from './oracle-support'
+import { runCommandId } from './run-command'
 
 afterEach(() => disposeOracles())
 
@@ -87,12 +92,12 @@ async function editAndSettle(
   m: string,
 ): Promise<SyncSubmitReply> {
   const reply = await submit(o, editEnvelope(id, patch, expectedRevision, m))
-  await o.reg.modules.sessionLifecycleController.reconcile(id)
+  await o.reg.live.sessionLifecycleController.reconcile(id)
   return reply
 }
 
 async function lifecycle(o: Oracle, id: SessionId) {
-  const state = await o.reg.modules.sessions.desiredStateOf(id)
+  const state = await o.reg.live.sessions.desiredStateOf(id)
   if (!state) throw new Error(`no session ${id}`)
   return { status: state.status, ...state.lifecycle }
 }
@@ -100,11 +105,7 @@ async function lifecycle(o: Oracle, id: SessionId) {
 /** What ends the session's process: its open park commands (POD-7756) and any ending frame. */
 const retirements = async (o: Oracle, id: SessionId): Promise<unknown[]> => [
   ...(await openParkCommands(o.store, id)),
-  ...o.daemon.filter(
-    (m) =>
-      (m.type === 'runtimeLifecycleRequest' || m.type === 'kill') &&
-      (m as { sessionId?: string }).sessionId === id,
-  ),
+  ...o.daemon.filter((m) => m.type === 'kill' && (m as { sessionId?: string }).sessionId === id),
 ]
 
 const spawns = (o: Oracle, id: SessionId) =>
@@ -122,21 +123,9 @@ async function reattach(o: Oracle): Promise<void> {
   const machineId = o.reg.sessionStore.hostMachine!.id
   await o.reg.gateway.attachDaemon(
     machineId,
-    confirmingRetirement(
-      o.reg,
-      machineId,
-      runningSessionRuns(o.reg, machineId, (msg: ControlMessage) => {
-        o.daemon.push(msg)
-        if (msg.type === 'repoOpRequest') {
-          void o.reg.gateway.routeDaemonFrame(machineId, {
-            type: 'repoOpResult',
-            requestId: msg.requestId,
-            ok: true,
-            output: '',
-          })
-        }
-      }),
-    ),
+    runningSessionRuns(o.reg, machineId, (msg: ControlMessage) => {
+      o.daemon.push(msg)
+    }),
     [CAP_SESSION_ACCESS, CAP_MACHINE_COMMANDS_V1],
   )
   stateMachineCommandMark(o.reg, machineId, 0)
@@ -161,11 +150,14 @@ describe('records.session.edit', () => {
     expect(await retirements(o, id)).toHaveLength(1)
     // The edit's change row carries its mutationId; the wire shows the intent.
     expect((await rowsOf(o, 'stop-1')).length).toBeGreaterThan(0)
-    expect(await o.reg.modules.sessions.sessionById(id)).toMatchObject({
-      desired: 'stopped',
-      revision: 2,
-      observedRevision: 2,
-    })
+    // The resident object shows the row once the follower installs it (POD-8158).
+    await vi.waitFor(async () =>
+      expect(await o.reg.live.sessions.sessionById(id)).toMatchObject({
+        desired: 'stopped',
+        revision: 2,
+        observedRevision: 2,
+      }),
+    )
   })
 
   it('a late stop is refused by its revision after a newer start, and changes nothing', async () => {
@@ -205,25 +197,34 @@ describe('records.session.edit', () => {
     expect(await retirements(o, id)).toHaveLength(acted)
   })
 
-  it('an edit for an offline machine stays pending and is made true when its daemon reconnects', async () => {
+  it('a stop for an offline machine is stored by the link holder; its park waits for the daemon', async () => {
     const o = await makeOracle()
     const id = await liveSession(o)
     o.reg.gateway.detachDaemon(o.reg.sessionStore.hostMachine!.id)
 
+    // This process holds the machine's link: it acts on the stop now (a stop needs no daemon,
+    // POD-6356), and the session's park is one machine command that waits for it (POD-7756).
     appliedReply(await editAndSettle(o, id, { desired: 'stopped' }, 1, 'stop-offline'))
-    expect(await lifecycle(o, id)).toMatchObject({ revision: 2, observedRevision: 1 })
-    expect(await o.store.sessions.lifecyclePending(o.reg.sessionStore.hostMachine!.id)).toEqual([
-      id,
-    ])
+    expect(await lifecycle(o, id)).toMatchObject({
+      desired: 'stopped',
+      revision: 2,
+      observedRevision: 2,
+      failure: null,
+    })
+    expect(await o.store.sessions.lifecyclePending(o.reg.sessionStore.hostMachine!.id)).toEqual([])
+    const [park] = await openParkCommands(o.store, id)
+    expect(park).toBeDefined()
+    const delivered = () =>
+      o.daemon.filter(
+        (m) =>
+          m.type === 'machineCommand' &&
+          (m as { id?: string; kind?: string }).kind === 'session.park' &&
+          (m as { id?: string }).id === park,
+      )
+    expect(delivered()).toEqual([])
 
     await reattach(o)
-    await waitFor(
-      async () => (await lifecycle(o, id)).observedRevision === 2,
-      'the reconnect to reconcile the pending stop',
-    )
-    expect(await lifecycle(o, id)).toMatchObject({ desired: 'stopped', failure: null })
-    expect(await o.store.sessions.lifecyclePending(o.reg.sessionStore.hostMachine!.id)).toEqual([])
-    expect((await retirements(o, id)).length).toBeGreaterThan(0)
+    await vi.waitFor(() => expect(delivered()).toHaveLength(1))
   })
 
   it('a session that exits on its own is never restarted by any trigger', async () => {
@@ -242,10 +243,8 @@ describe('records.session.edit', () => {
       code: 0,
     })
     const spawned = spawns(o, id).length
-    await o.reg.modules.sessionLifecycleController.reconcileMachine(
-      o.reg.sessionStore.hostMachine!.id,
-    )
-    await o.reg.modules.sessionLifecycleController.reconcile(id)
+    await o.reg.live.sessionLifecycleController.reconcileMachine(o.reg.sessionStore.hostMachine!.id)
+    await o.reg.live.sessionLifecycleController.reconcile(id)
 
     expect((await lifecycle(o, id)).status).toBe('exited')
     expect(spawns(o, id)).toHaveLength(spawned)
@@ -264,10 +263,12 @@ describe('records.session.edit', () => {
       observedRevision: 2,
       failure: { revision: 2, reason: 'agent is working — let it reach idle first' },
     })
-    expect((await o.reg.modules.sessions.sessionById(id))?.lifecycleFailure).toEqual({
-      revision: 2,
-      reason: 'agent is working — let it reach idle first',
-    })
+    await vi.waitFor(async () =>
+      expect((await o.reg.live.sessions.sessionById(id))?.lifecycleFailure).toEqual({
+        revision: 2,
+        reason: 'agent is working — let it reach idle first',
+      }),
+    )
 
     appliedReply(await editAndSettle(o, id, { desired: 'running' }, 2, 'run-3'))
     expect(await lifecycle(o, id)).toMatchObject({
@@ -317,6 +318,57 @@ describe('records.session.edit', () => {
   })
 })
 
+describe('a run that ends after newer wishes (POD-8667)', () => {
+  it('acknowledges only the revision it served; the newer start gets a run of its own', async () => {
+    const o = await makeOracle({ runSessionRuns: false })
+    const { sessionId: id } = await o.call.sessions.create({ agentKind: 'claude-code', cwd: '/p' })
+    await completeRun(o.reg, o.machineId, o.daemon, await nextRunCommand(o.daemon, id))
+    await goLive(o, id)
+    appliedReply(await editAndSettle(o, id, { desired: 'stopped' }, 1, 'stop-2'))
+    appliedReply(await editAndSettle(o, id, { desired: 'running' }, 2, 'start-3'))
+    // The daemon starts the run of revision 3 and binds; its result is late.
+    const served = await nextRunCommand(o.daemon, id, { after: 1 })
+    expect(served.id).toBe(runCommandId.forRevision(id, 3))
+    await o.reg.gateway.routeDaemonFrame(o.machineId, {
+      type: 'bind',
+      sessionId: id,
+      cmd: 'claude',
+      cwd: '/p',
+      agentKind: 'claude-code',
+      geometry: { cols: 80, rows: 24 },
+    })
+    expect(await lifecycle(o, id)).toMatchObject({ status: 'live', observedRevision: 2 })
+    // A stop (its cancel of the open run asked for) and a resume, both before that result.
+    appliedReply(await editAndSettle(o, id, { desired: 'stopped' }, 3, 'stop-4'))
+    appliedReply(await editAndSettle(o, id, { desired: 'running' }, 4, 'start-5'))
+    expect(await lifecycle(o, id)).toMatchObject({
+      status: 'hibernated',
+      revision: 5,
+      observedRevision: 4,
+    })
+
+    await reportToServer(o.reg, o.machineId, 'machineCommandResult', {
+      epoch: served.epoch,
+      id: served.id,
+      state: 'succeeded',
+      result: { cwd: '/p' },
+    } as never)
+
+    // Revision 5 was not acted on by that run: it stays pending, and its own run is asked for.
+    expect(await lifecycle(o, id)).toMatchObject({
+      status: 'hibernated',
+      revision: 5,
+      observedRevision: 4,
+      failure: null,
+    })
+    const own = await nextRunCommand(o.daemon, id, { after: 2 })
+    expect(own.id).toBe(runCommandId.forRevision(id, 5))
+    await completeRun(o.reg, o.machineId, o.daemon, own)
+    await waitFor(async () => (await lifecycle(o, id)).observedRevision === 5, 'the run to end')
+    expect(await lifecycle(o, id)).toMatchObject({ status: 'live', revision: 5, failure: null })
+  })
+})
+
 describe('a start is re-authorized when it is acted on', () => {
   /** The admin who made the edits loses `use` on the host: its custody moves
    *  to another member. The machine itself stays paired, so its daemon can
@@ -334,8 +386,8 @@ describe('a start is re-authorized when it is acted on', () => {
       'test-only',
     )
     const host = o.reg.sessionStore.hostMachine!.id
-    await o.reg.modules.machines.transferMachineOwnership(host, other, firstAdminMemberId())
-    const ownership = await ownershipSnapshotFromMachines(o.reg.modules.machines)
+    await o.reg.live.machines.transferMachineOwnership(host, other, firstAdminMemberId())
+    const ownership = await ownershipSnapshotFromMachines(o.reg.live.machines)
     expect(
       checkMachineUse(
         userCommandPrincipal(SELF_HOSTED_WORKSPACE_ID, firstAdminMemberId(), 'admin'),
@@ -366,7 +418,11 @@ describe('a start is re-authorized when it is acted on', () => {
     expect(await lifecycle(o, id)).toMatchObject({
       status: 'hibernated',
       desired: 'running',
-      failure: { revision: 3, reason: 'no longer allowed to use this machine' },
+      failure: {
+        revision: 3,
+        reason:
+          'The person who asked may no longer use the machine, so it was not sent. Nothing was done.',
+      },
     })
     expect(spawns(o, id)).toHaveLength(spawnedBefore)
   })
@@ -398,7 +454,7 @@ describe('records.session.remove (kill)', () => {
       await submit(o, envelope('records.session.remove', { id, expectedRevision: 1 }, 'kill-1')),
     )
 
-    expect(await o.reg.modules.sessions.desiredStateOf(id)).toBeUndefined()
+    expect(await o.reg.live.sessions.desiredStateOf(id)).toBeUndefined()
     expect(await rowsOf(o, 'kill-1')).toContainEqual(
       expect.objectContaining({
         entity: 'session',
@@ -419,7 +475,7 @@ describe('records.session.remove (kill)', () => {
     )
 
     expect(refusal(late).kind).toBe('conflict')
-    expect(await o.reg.modules.sessions.desiredStateOf(id)).toBeDefined()
+    expect(await o.reg.live.sessions.desiredStateOf(id)).toBeDefined()
   })
 })
 
@@ -473,7 +529,7 @@ describe('the old lifecycle routes are adapters onto the path', () => {
 
     await expect(o.call.sessions.kill({ sessionId: id })).resolves.toBeUndefined()
 
-    expect(await o.reg.modules.sessions.desiredStateOf(id)).toBeUndefined()
+    expect(await o.reg.live.sessions.desiredStateOf(id)).toBeUndefined()
     const removes = (await o.store.sync.changesSince(0)).filter(
       (row) => row.entity === 'session' && row.op === 'remove' && row.entityId === id,
     )

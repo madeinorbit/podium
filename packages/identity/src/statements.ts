@@ -275,6 +275,8 @@ export interface SignInRow {
   lastSeenAt: Date | null
   expiresAt: Date
   fixedExpiry: boolean
+  /** When the person last proved who they are for this sign-in; null: unknown. */
+  authenticatedAt: Date | null
 }
 
 const signInColumns = (t: HandleFacts['tables']) => ({
@@ -287,6 +289,7 @@ const signInColumns = (t: HandleFacts['tables']) => ({
   lastSeenAt: t.session.lastSeenAt,
   expiresAt: t.session.expiresAt,
   fixedExpiry: t.session.fixedExpiry,
+  authenticatedAt: t.session.authenticatedAt,
 })
 
 /**
@@ -428,6 +431,44 @@ export const deleteEarlierSignInsOfDevice = prepared<
     .returning({ id: t.session.id }),
 )
 
+/**
+ * The same for a sign-in handed over from `source`, which stays: ending it
+ * would end the new sign-in with it.
+ */
+export const deleteEarlierSignInsOfDeviceBut = prepared<
+  { accountId: string; deviceId: string; except: string; source: string },
+  { id: string }
+>((db, t) =>
+  db
+    .delete(t.session)
+    .where(
+      and(
+        eq(t.session.userId, p(t.session.userId, 'accountId')),
+        eq(t.session.deviceId, p(t.session.deviceId, 'deviceId')),
+        ne(t.session.id, p(t.session.id, 'except')),
+        ne(t.session.id, p(t.session.id, 'source')),
+      ),
+    )
+    .returning({ id: t.session.id }),
+)
+
+/**
+ * The sign-in that stays when the account ends all its others no longer ends
+ * with the one it was handed over from, which is about to end.
+ */
+export const detachSignIn = prepared<{ id: string; accountId: string }>((db, t) =>
+  db
+    .update(t.session)
+    .set({ sourceSignInId: null })
+    .where(
+      and(
+        eq(t.session.id, p(t.session.id, 'id')),
+        eq(t.session.userId, p(t.session.userId, 'accountId')),
+        isNotNull(t.session.sourceSignInId),
+      ),
+    ),
+)
+
 // ---------------------------------------------------------------------------
 // One-time codes
 // ---------------------------------------------------------------------------
@@ -526,13 +567,29 @@ export const codeById = prepared<{ id: string }, CodeRow>((db, t) =>
     .where(eq(t.oneTimeCode.id, p(t.oneTimeCode.id, 'id'))),
 )
 
+/** Indexed lookup before a workspace's phone pairing code is claimed. */
+export const pairingCodeByHash = prepared<{ codeHash: string }, CodeRow>((db, t) =>
+  db
+    .select(codeColumns(t))
+    .from(t.oneTimeCode)
+    .where(
+      and(
+        eq(t.oneTimeCode.codeHash, p(t.oneTimeCode.codeHash, 'codeHash')),
+        eq(t.oneTimeCode.purpose, 'pair-device'),
+      ),
+    ),
+)
+
 export const decideCode = prepared<
-  { id: string; accountId: string; decision: string; now: Date },
+  { id: string; accountId: string; decision: string; now: Date; sourceSignInId: string | null },
   { id: string }
 >((db, t) =>
   db
     .update(t.oneTimeCode)
-    .set({ approval: sql.placeholder('decision') })
+    .set({
+      approval: sql.placeholder('decision'),
+      sourceSignInId: sql.placeholder('sourceSignInId'),
+    })
     .where(
       and(
         eq(t.oneTimeCode.id, p(t.oneTimeCode.id, 'id')),

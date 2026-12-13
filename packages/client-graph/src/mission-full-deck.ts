@@ -412,7 +412,7 @@ export class FullDeck {
   @lazy({ equals: compareStructural }) get phoneBuckets(): MissionBuckets {
     return requireLoaded(sidebarIssueProgress(this.root.entity))
   }
-  /** Shipping counts as working but licenses no motion without a computing session. */
+  /** Motion requires a computing session on a working task. */
   @lazy get computing(): boolean {
     return this.leafIds.some((id) => {
       const task = this.task(id).entity

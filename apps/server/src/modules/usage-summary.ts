@@ -1,6 +1,7 @@
 /**
  * ONE ACCOUNT'S TOKEN USAGE: the hour×model buckets for the last 7 days,
- * harvested from the answering machine's transcripts.
+ * harvested from the answering machine's transcripts, asked of it as the `usage.read`
+ * machine query (POD-8163): any process serves it.
  *
  * Two readers ask the same question, so it is answered here once:
  * - `usage.summary`, a request (the CLI, and any caller without topics);
@@ -20,11 +21,18 @@
  */
 
 import { createLogger } from '@podium/logger'
-import { asUserId, type MachineId, type UsageBucketWire, type UsageSourceWire } from '@podium/model'
+import { asUserId, type MachineId, type UsageBucketWire } from '@podium/model'
+import { MACHINE_QUERY_KINDS as K, type QueryAnswer } from '@podium/protocol'
+import { TRPCError } from '@trpc/server'
 import { CLIENT_REFUSAL, type RefusalCode } from '../client-refusal'
 import type { PrivateResourceAccess } from '../private-resources'
 import type { SessionStore } from '../store'
 import { CostService } from './cost/service'
+import { MachineQueryRefused, type MachineQueryService } from './machine-queries'
+import { defineQueryKind } from './machine-queries/kinds'
+
+// Asked by server code only: `usage.summary` and the `account.usage` topic, for one person.
+defineQueryKind({ kind: K.usageRead })
 
 const log = createLogger('cost')
 
@@ -38,20 +46,57 @@ export interface UsageSummary {
 }
 
 export interface UsageSummaryDeps {
-  readonly rpc: {
-    answeringMachineId(): Promise<MachineId>
-    usage(
-      sinceMs?: number,
-      withSources?: boolean,
-      machineId?: MachineId,
-    ): Promise<UsageSummary & { sources?: UsageSourceWire[]; sourcesSinceMs?: number }>
-  }
+  /** Asking a machine (POD-8163): over this process's link, else through its link holder. */
+  readonly queries: Pick<MachineQueryService, 'ask'>
   readonly store: SessionStore
+  /**
+   * Whether THIS process holds the machine's link; `undefined` where it cannot know (a process
+   * without the machine role), and the `machine_links` rows decide.
+   */
+  readonly linkedHere: (machineId: MachineId) => boolean | undefined
   /** The caller's private-class decisions (machine use permits the scan). */
   readonly privateAccess: PrivateResourceAccess
   /** The human whose usage this is. */
   readonly userId: string
   readonly now?: () => number
+}
+
+/**
+ * THE ANSWERING MACHINE, from rows: the first machine that is not revoked, runs agents and
+ * holds a live link (its own here, else its `machine_links` row). The same choice the fleet's
+ * default machine makes; none is a refusal.
+ */
+async function answeringMachine(
+  store: SessionStore,
+  linkedHere: UsageSummaryDeps['linkedHere'],
+): Promise<MachineId> {
+  const linked = new Set<string>(await store.machineLinks.machineIds())
+  const target = (await store.machines.listMachines()).find(
+    (machine) =>
+      !machine.revokedAt &&
+      machine.serviceAssignment.agentExecution &&
+      (linkedHere(machine.id) === true || linked.has(machine.id)),
+  )
+  if (!target)
+    throw new TRPCError({
+      code: 'PRECONDITION_FAILED',
+      message: 'no assigned and available daemon',
+    })
+  return target.id
+}
+
+/** The machine's usage, or none when it does not answer (refused, timed out, offline). */
+async function machineUsage(
+  queries: UsageSummaryDeps['queries'],
+  machineId: MachineId,
+  sinceMs: number,
+): Promise<QueryAnswer<typeof K.usageRead>> {
+  try {
+    return await queries.ask(K.usageRead, machineId, { sinceMs, withSources: true })
+  } catch (error) {
+    if (error instanceof MachineQueryRefused) return { hostname: '', buckets: [] }
+    throw error
+  }
 }
 
 /**
@@ -74,11 +119,11 @@ export class UsageAttributionUnavailable extends Error {
 export async function readUsageSummary(deps: UsageSummaryDeps): Promise<UsageSummary> {
   // Fix the answering machine before both authorization and dispatch. Machine
   // use permits the scan; it does not permit another human's usage (MU-30).
-  const machineId = await deps.rpc.answeringMachineId()
+  const machineId = await answeringMachine(deps.store, deps.linkedHere)
   if (!(await deps.privateAccess.mayReadMachineFiles(machineId)))
     return { hostname: '', buckets: [] }
   const sinceMs = (deps.now ?? Date.now)() - USAGE_WINDOW_MS
-  const { sources, sourcesSinceMs, ...usage } = await deps.rpc.usage(sinceMs, true, machineId)
+  const { sources, sourcesSinceMs, ...usage } = await machineUsage(deps.queries, machineId, sinceMs)
   const shared = await deps.store.users.hasSeveralMembers()
   if (
     shared &&

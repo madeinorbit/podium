@@ -8,6 +8,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import type { AppRouter } from './router'
 import { startServer } from './server'
 import { attachHostDaemon } from './test-support/host-daemon'
+import { followStart } from './test-support/session-run'
 
 // Outbox write path e2e (docs/spec/outbox-write-path.md §4): idempotent replays
 // over the REAL wiring — a booted server and actual HTTP tRPC, the seams the
@@ -27,7 +28,11 @@ describe('outbox write path e2e (live server)', () => {
     tmpDirs.push(stateDir)
     process.env.PODIUM_STATE_DIR = stateDir
     saveConfig({ mode: 'all-in-one' })
-    server = await startServer({ skipSyncWorkerForTests: true, port: 0 })
+    server = await startServer({
+      apiAndMachineInOneProcessForTests: true,
+      skipSyncWorkerForTests: true,
+      port: 0,
+    })
     await attachHostDaemon(server.registry, () => {}, { repos: ['/repo'] })
     trpc = createTRPCClient<AppRouter>({
       links: [httpBatchLink({ url: `http://127.0.0.1:${server.port}/trpc` })],
@@ -44,7 +49,11 @@ describe('outbox write path e2e (live server)', () => {
     const cwd = mkdtempSync(join(tmpdir(), 'podium-outbox-e2e-cwd-'))
     tmpDirs.push(cwd)
     await attachHostDaemon(server.registry, () => {}, { repos: [cwd, '/repo'] })
-    const { sessionId } = await trpc.sessions.create.mutate({ agentKind: 'shell', cwd })
+    // The create answers before its start runs (POD-8365): follow it to the spawned session.
+    const { sessionId } = await followStart(
+      server.registry,
+      await trpc.sessions.create.mutate({ agentKind: 'shell', cwd }),
+    )
 
     // The machine accepted the spawn but disappeared before binding it.
     // Creation itself requires an available execution machine.

@@ -167,7 +167,7 @@ podium logs level reset --role web               # put it back
 
 The selector flags are `--role`, `--machine` and `--client`; they AND together,
 and no selector at all means every connected client. `--for` takes `90s`, `30m`
-or `2h`, defaults to the client's own 30 minutes, and is capped at 24h.
+or `2h`, defaults to 30 minutes, and is capped at 24h.
 
 Two things to know before you use it:
 
@@ -181,8 +181,13 @@ Two things to know before you use it:
   reaches no connection, and the server has no way to call that an error (see
   below).
 
-Underneath it is one call to `logs.setLevel` (tRPC, admin), which pushes a level
-down the client socket to the connections open right now:
+Underneath it is one call to `logs.setLevel` (tRPC, admin). It saves the raise
+with an absolute deadline; the server process holding the client sockets pushes
+the level down the socket of each matching connection open now, and to a
+matching client that connects before the deadline, with only the time left
+(POD-8164). A reload never extends a raise, and nothing is pushed after its
+deadline. A `--client` raise names one connection: if it is gone, nothing
+happens, and a new connection never matches it.
 
 ```jsonc
 // every connected client, for half an hour
@@ -193,11 +198,13 @@ down the client socket to the connections open right now:
 { "level": null }
 ```
 
-The reply lists every connection it reached, with the role/version/machine that
-connection reported — which is the same tuple `clients/<origin>.ndjson` is named
+The reply gives the deadline (`until`) and lists every connection it reached,
+with the role/version/machine that connection reported — which is the same tuple `clients/<workspace>/<origin>.ndjson` is named
 after, and is how you find out what is connected in the first place. An unknown
 `clientId` is not an error; it simply reaches nobody. The CLI prints that
-reached-list verbatim for exactly this reason.
+reached-list verbatim for exactly this reason. When no process holding client
+sockets answers within a few seconds, the reply has no list and the CLI says the
+raise is saved for clients that connect.
 
 The CLI talks to the local server over `/trpc` with the operator's credential,
 **not** through the agent relay: `logs.setLevel` reaches across into somebody
@@ -262,16 +269,16 @@ capped at 24h — plus three differences that are the whole design:
   including records below the level the daemon was running at.
 - **The machine is not self-reported.** The daemon frame carries no machine
   field. The server files the records under the machine the daemon socket
-  *authenticated as*, so `fleet-<id>.ndjson` is a claim the server made, where
-  `clients/<origin>.ndjson` is a claim the client made about itself.
+  *authenticated as*, so `fleet/<workspace>/<id>.ndjson` is a claim the server made, where
+  `clients/<workspace>/<origin>.ndjson` is a claim the client made about itself.
 
-A raise that a machine misses because it was offline is simply not delivered —
-the command sends only to machines with a live socket and lists what it reached.
-Re-issue it; nothing is queued, deliberately.
-
-Underneath it is one call to `logs.setDaemonLevel` (tRPC, admin) — the sibling
-of `logs.setLevel` above, same admin floor, same "no state on the server" rule —
-which pushes a `setDaemonLogLevel` control frame down the daemon socket.
+Underneath it is one call to `logs.setDaemonLevel` (tRPC, admin), the sibling
+of `logs.setLevel` above with the same admin floor. It saves the level as a
+machine setting with an absolute deadline, for every selected machine, offline
+ones included, and the server process holding each daemon's link sends it. A
+machine that was offline gets it when its daemon reconnects, with only the time
+left. Drop counts are in the machine's fleet log file, where the server writes
+each batch's count.
 
 ## Where the logs are
 
@@ -302,13 +309,19 @@ disagree on purpose:
 On disk:
 
 - **Server family:** `~/.podium/logs/<role>.ndjson`, rotated at 10 MB × 5.
-- **Forwarded client logs:** `~/.podium/logs/clients/<origin>.ndjson`, one file
-  per origin (role + machine), same rotation.
-- **Forwarded remote-daemon logs:** `~/.podium/logs/fleet/<machine>.ndjson`, one
-  file per machine, same rotation. A separate directory from `clients/` on
-  purpose: the machine there is the one the server *authenticated*, not one a
-  peer described itself as, and the two evidentiary grades should not share a
+- **Forwarded client logs:** `~/.podium/logs/clients/<workspace>/<origin>.ndjson`,
+  one file per origin (role + machine) of each workspace, same rotation.
+- **Forwarded remote-daemon logs:** `~/.podium/logs/fleet/<workspace>/<machine>.ndjson`,
+  one file per machine of each workspace, same rotation. A separate directory from
+  `clients/` on purpose: the machine there is the one the server *authenticated*, not
+  one a peer described itself as, and the two evidentiary grades should not share a
   filename space.
+- **Both are kept per workspace (POD-8104)**, on a self-hosted server too (its one
+  workspace, `local`): a machine id and a client origin can be the same in two
+  workspaces of one process. `podium logs <origin>` and `podium logs fleet-<machine>`
+  read this host's own workspace; `--workspace <id>` reads another's. Files a server
+  wrote before this change, directly under `clients/` and `fleet/`, are left where
+  they are and nothing reads them.
 - **How both forwarded families are written:** one primitive
   (`apps/server/src/modules/logs/queued-writer.ts`). Ingestion **never writes on
   the request or socket callback that carried the batch**. Records are tagged and

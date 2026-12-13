@@ -20,7 +20,7 @@ import type { SyncSubmitRefusal } from '@podium/protocol'
 import { TRPCError } from '@trpc/server'
 import type { Context } from '../../trpc'
 import { familyState } from '../derived-family'
-import type { DetailedSubmit } from './entry'
+import type { DetailedSubmit, SyncWriteEntry } from './entry'
 
 /** One old route's call, as the envelope the entry point takes. */
 export interface RouteCall {
@@ -28,6 +28,15 @@ export interface RouteCall {
   readonly input: unknown
   /** The contract version. Every queued command is at 1 today. */
   readonly version?: number
+}
+
+/**
+ * THE ENTRY A SUBMIT GOES TO: the api services' (POD-8186, POD-8187). Every family registers
+ * there, so every process that serves the workspace takes every synced write, with no live part
+ * (POD-8190).
+ */
+export function syncEntryFor(ctx: Context): Pick<SyncWriteEntry, 'submit' | 'submitDetailed'> {
+  return familyState(ctx).services.syncWrite
 }
 
 /** The id an envelope built from `input` carries (see the header). */
@@ -49,7 +58,7 @@ export function mutationIdOf(input: unknown) {
  * with `--outside-scope`).
  */
 export async function submitFromRoute(ctx: Context, call: RouteCall): Promise<DetailedSubmit> {
-  return await familyState(ctx).modules.syncWrite.submitDetailed(
+  return await syncEntryFor(ctx).submitDetailed(
     {
       mutationId: mutationIdOf(call.input),
       command: call.command,

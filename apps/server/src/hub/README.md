@@ -18,7 +18,10 @@ repo-wide `scripts/check-boundaries.ts` lint (rule 6, `bun run lint:boundaries`)
 
 Residents:
 
-- `pairing.ts` — short-lived single-use pairing codes for new daemons. Core
+- `pairing.ts` — short-lived single-use pairing codes for new daemons, saved as
+  hashed rows of the workspace (`store/machine-pairing-codes.ts`, POD-7998), so a
+  code minted by one server process is redeemed once by any other and survives a
+  restart; only its two rate limits count per process. Core
   (`modules/machines/service.ts`) consumes it through the structural
   `PairingCodes` interface; server assembly injects a `PairingManager` only
   when the hub role is active.

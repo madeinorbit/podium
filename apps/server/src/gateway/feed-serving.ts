@@ -32,6 +32,7 @@ import { perf } from '../modules/perf/registry'
 import { runAtRoot, withReadScope } from '../publication-scope'
 import type { WorkspaceWakeUps } from '../store/workspace-wake-up'
 import { type CatchUp, COLLAPSED_CATCH_UP } from '../sync/catch-up'
+import { carryFeedDeliveryTiming } from './feed-delivery-health'
 import { feedPeerTraceEnabled, traceFeedPeer } from './feed-peer-trace'
 import { type FeedAccessMovesPort, FeedPosition } from './feed-position'
 import { FEED_SEND_QUEUE_MAX_BYTES } from './feed-send-budget'
@@ -279,7 +280,7 @@ export class FeedServing {
   /**
    * Did this peer go away while its admission was reading the world?
    *
-   * BY ID, NOT BY OBJECT IDENTITY: `ClientMux.peerOf` mints a fresh peer object on
+   * BY ID, NOT BY OBJECT IDENTITY: the client frame router's `peerOf` (`live/gateway/client-mux.ts`) mints a fresh peer object on
    * every call, so a `hello` following an attach legitimately replaces the entry
    * with an equal-but-different object, and an identity test would abandon a live
    * admission. {@link detach} deleting the id is the only signal that means gone.
@@ -306,8 +307,8 @@ export class FeedServing {
    * THE DEFERRAL IS A CONTRACT, NOT AN OMISSION — rule 57's requirement, applied
    * to a rule 51 case-2 site. {@link attach} and {@link renegotiate} are reached
    * only from `websocket.open` and `websocket.message`, Bun handlers whose return
-   * value the runtime discards; `ClientMux.attachClient` must return the minted
-   * connection id synchronously and `ClientMux.renegotiate` reads the refusal
+   * value the runtime discards; the client frame router's `attachClient` must return the
+   * minted connection id synchronously and its `renegotiate` reads the refusal
    * synchronously, so there is no frame between here and the socket that could
    * await. Widening these entry points to return a promise would force that
    * handler async and let frame N+1 begin before frame N finished — the wall
@@ -853,7 +854,7 @@ export class FeedServing {
     await this.publisher.publishTo(targets, principal, delivery)
     const tFramed = performance.now()
     perf.record('phase', 'feedPublish.frame', tFramed - t0, perfKey)
-    await this.flush(delivery.throughSeq, targets)
+    await this.flush(delivery.throughSeq, targets, delivery)
     perf.record('phase', 'feedPublish.fanout', performance.now() - tFramed, perfKey)
     perf.record('phase', 'feedPublish.total', performance.now() - totalStartedAt, perfKey)
   }
@@ -888,6 +889,7 @@ export class FeedServing {
   private async flush(
     atSeq: number,
     targetIds: Iterable<string> = this.connections.keys(),
+    delivery?: ScopedDelivery,
   ): Promise<void> {
     for (const id of targetIds) {
       const connection = this.connections.get(id)
@@ -895,7 +897,9 @@ export class FeedServing {
       const peer = this.peers.get(id)
       if (peer === undefined) continue
       for (const frame of (await connection.drain()) as readonly ServerFrame[]) {
-        this.edge.publishTo(peer, toWireFrame(frame, atSeq))
+        const wireFrame = toWireFrame(frame, atSeq)
+        if (delivery !== undefined) carryFeedDeliveryTiming(wireFrame, delivery)
+        this.edge.publishTo(peer, wireFrame)
         // HTTP recovery keeps this socket. Resume bounded live framing from the
         // shed range; the in-flight snapshot covers it or heals the gap at install.
         if (frame.kind === 'resync-required' || frame.kind === 'rescope') {
@@ -922,7 +926,9 @@ function coalesceScopedDeliveries(deliveries: readonly ScopedDelivery[]): Scoped
   for (const delivery of deliveries) {
     const previous = coalesced.at(-1)
     if (delivery.kind === 'batch' && previous?.kind === 'batch') {
-      coalesced[coalesced.length - 1] = extendBatch(previous, delivery)
+      const combined = extendBatch(previous, delivery)
+      carryFeedDeliveryTiming(combined, previous, delivery)
+      coalesced[coalesced.length - 1] = combined
     } else {
       coalesced.push(delivery)
     }

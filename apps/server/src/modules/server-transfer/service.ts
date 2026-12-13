@@ -52,7 +52,7 @@ export interface ServerTransferTargetState {
    * it" as the fix. Supplied by the composition root from the machine's
    * recorded components.
    */
-  hasDaemon: boolean
+  linkedHere: boolean
   /**
    * The target's daemon advertises `SERVER_MOVE_VAULT_KEY_CAPABILITY`: it can take
    * the vault's data key in promotion (epic Task 22). Absent reads as no.
@@ -381,7 +381,7 @@ export class ServerTransferService {
           }
           const target = await targetOf(asMachineId(id))
           // Structural before live, the canonical ordering of POD-2700 §3.2.
-          if (!target.hasDaemon) {
+          if (!target.linkedHere) {
             return { targetMachineId: id, eligible: false, reason: 'no-daemon' } as const
           }
           if (!target.online) {
@@ -1029,7 +1029,7 @@ export class ServerTransferService {
     const registered = (await endpoint.registeredMachineIds()).filter(
       (id) => id !== record.sourceMachineId && id !== record.targetMachineId,
     )
-    const online = new Set(endpoint.onlineMachineIds())
+    const online = new Set(endpoint.linkedHereIds())
     const offlineMachineIds = registered.filter((id) => !online.has(id))
     const required = registered.filter((id) => online.has(id))
     const quiesced = new Set(record.quiescedMachineIds ?? [])
@@ -1070,12 +1070,79 @@ export class ServerTransferService {
     )
   }
 
+  /**
+   * TELL EVERY PROBED MACHINE WHERE THE SERVER WENT (POD-8122): one commit per machine, never
+   * a second one sent blind. The journal names the machine `commit-sent` BEFORE its commit goes
+   * out. A commit answered is `committed`; one the daemon refused, or that never went out, is
+   * cleared and the move stops uncertain as before. One whose answer was lost stays
+   * `commit-sent`, and a later pass (the operator's recovery, or a restart) learns what the
+   * daemon did before it sends anything: the daemon offers no endpoint inspect, but a daemon
+   * that commits answers and then closes its link to this server at once. So no link here means
+   * it left (recorded, nothing sent). A link still here is asked to resume: a daemon that did
+   * commit and has not yet closed the link answers "already committed" to this move's URL and
+   * stays committed, so it left too; one that did not switch resumes, and is probed before a
+   * fresh commit.
+   */
   private async commitEndpointHandoff(record: TransferRecord): Promise<TransferRecord> {
     const endpoint = this.deps.endpointHandoff
     if (!endpoint) return record
     const committed = new Set(record.endpointCommittedMachineIds ?? [])
+    const sent = new Set(record.endpointCommitSentMachineIds ?? [])
+    const left = new Set(record.endpointLeftMachineIds ?? [])
+    const save = () => {
+      record = {
+        ...record,
+        endpointCommitSentMachineIds: [...sent],
+        endpointCommittedMachineIds: [...committed],
+        endpointLeftMachineIds: [...left],
+      }
+      this.journal.updateRecord(record)
+    }
+    const uncertain = (machineId: MachineId, leg: string, error: string) =>
+      fail(
+        TRANSFER_FAILURE_CODES.COMMIT_UNCERTAIN,
+        `machine ${machineId} did not confirm the endpoint switch (${leg}): ${error}`,
+      )
     for (const machineId of record.quiescedMachineIds ?? []) {
-      if (committed.has(machineId)) continue
+      if (committed.has(machineId) || left.has(machineId)) continue
+      if (sent.has(machineId)) {
+        if (!endpoint.linkedHere(machineId)) {
+          sent.delete(machineId)
+          left.add(machineId)
+          save()
+          continue
+        }
+        const resumed = await endpoint.resumeMachine(record.transferId, machineId)
+        if (
+          !resumed.ok &&
+          resumed.answer === 'committed' &&
+          resumed.publicUrl === record.publicUrl
+        ) {
+          sent.delete(machineId)
+          left.add(machineId)
+          save()
+          continue
+        }
+        if (!resumed.ok) throw uncertain(machineId, 'resume', resumed.error)
+        const manifest = record.manifest
+        const reachabilityToken = record.reachabilityToken
+        if (!manifest || !reachabilityToken)
+          throw uncertain(machineId, 'probe', 'the move has no manifest or reachability token')
+        const probed = await endpoint.probeMachine(
+          {
+            transferId: record.transferId,
+            manifestDigest: manifest.digest,
+            publicUrl: record.publicUrl,
+            reachabilityToken,
+            targetMachineId: record.targetMachineId,
+          },
+          machineId,
+        )
+        if (!probed.ok) throw uncertain(machineId, 'probe', probed.error)
+      } else {
+        sent.add(machineId)
+        save()
+      }
       const result = await endpoint.commitMachine(
         {
           transferId: record.transferId,
@@ -1085,14 +1152,17 @@ export class ServerTransferService {
         machineId,
       )
       if (!result.ok) {
-        throw fail(
-          TRANSFER_FAILURE_CODES.COMMIT_UNCERTAIN,
-          `machine ${machineId} did not confirm the endpoint switch: ${result.error ?? 'commit failed'}`,
-        )
+        // Refused or never sent: the daemon did not switch, and may be asked again. Lost: it
+        // stays `commit-sent` for the next pass to read.
+        if (result.answer !== 'unknown') {
+          sent.delete(machineId)
+          save()
+        }
+        throw uncertain(machineId, 'commit', result.error)
       }
+      sent.delete(machineId)
       committed.add(machineId)
-      record = { ...record, endpointCommittedMachineIds: [...committed] }
-      this.journal.updateRecord(record)
+      save()
     }
     endpoint.relocateClients({
       transferId: record.transferId,
@@ -1132,7 +1202,7 @@ export class ServerTransferService {
     const target = await this.deps.targetState(targetMachineId)
     if (!target.exists)
       throw fail(TRANSFER_FAILURE_CODES.TARGET_NOT_FOUND, 'target machine is unavailable')
-    if (!target.hasDaemon) {
+    if (!target.linkedHere) {
       throw fail(
         TRANSFER_FAILURE_CODES.TARGET_NO_DAEMON,
         'target machine runs no Podium daemon and cannot become the server',
@@ -1166,18 +1236,32 @@ export class ServerTransferService {
    * The data key is read for this request only and wiped here; the base64 copy
    * lives in the request alone, never in the record or the journal.
    */
-  private vaultFields(transferId: string): { vaultDataKey?: string | null; vaultCheck?: string } {
+  private vaultFields(transferId: string): {
+    vaultDataKey?: string | null
+    vaultCheck?: string
+    installVaultDataKey?: string | null
+    installVaultCheck?: string
+  } {
     const vault = this.deps.vault
     if (!vault) return {}
-    const dataKey = vault.exportDataKey()
-    if (!dataKey) return { vaultDataKey: null }
-    try {
-      return {
-        vaultDataKey: dataKey.toString('base64'),
-        vaultCheck: vaultCheckValue(dataKey, transferId),
+    const handed = (key: Buffer | null) => {
+      if (!key) return null
+      try {
+        return { key: key.toString('base64'), check: vaultCheckValue(key, transferId) }
+      } finally {
+        key.fill(0)
       }
-    } finally {
-      dataKey.fill(0)
+    }
+    // The install's secrets are sealed under their own data key (POD-8454): it moves too.
+    const workspace = handed(vault.exportDataKey())
+    const install = handed(vault.exportInstallDataKey())
+    return {
+      ...(workspace
+        ? { vaultDataKey: workspace.key, vaultCheck: workspace.check }
+        : { vaultDataKey: null }),
+      ...(install
+        ? { installVaultDataKey: install.key, installVaultCheck: install.check }
+        : { installVaultDataKey: null }),
     }
   }
 
@@ -1191,7 +1275,7 @@ export class ServerTransferService {
     if (!vault) return undefined
     try {
       if (vault.state() === 'locked') return undefined
-      const path = vault.status().keyPath
+      const path = vault.loadedStatus().keyPath
       try {
         await (this.deps.removeVaultKeyFile ?? ((file) => rm(file, { force: true })))(path)
         return undefined

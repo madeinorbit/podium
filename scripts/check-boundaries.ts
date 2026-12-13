@@ -155,6 +155,7 @@ import { dirname, join, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import ts from 'typescript'
 import { isCompositionRoot, ROLE_RANK, serverRoleOf } from '../apps/server/src/roles'
+import { reportApiBoundary, runApiBoundary } from './api-boundary'
 import {
   applyAllowlist,
   applyManifestPolicy,
@@ -3258,20 +3259,6 @@ const CONSTANT_IDENTIFIER_STATEMENTS: ReadonlyMap<string, { token: string; deriv
         derivedBy: 'apps/server/src/store/machines-sentinel-scan.test.ts',
       },
     ],
-    // The shipping active-order term (POD-5612): `queuedDependentsOf` repeats
-    // the partial index's own WHERE as a module constant, because SQLite takes
-    // a partial index only for a query that repeats that term literally — a
-    // bound parameter would not match and would scan shipped/cancelled history.
-    // The deriving test reads the index SQL out of sqlite_master, asserts it
-    // contains the constant, and asserts the EXPLAIN plan for the constant's
-    // shape uses the index; any drift on either side fails it.
-    [
-      'apps/server/src/store/shipping.ts',
-      {
-        token: 'CONSTANT-IDENTIFIER STATEMENT POD-5612',
-        derivedBy: 'apps/server/src/store/shipping-lane-reads.test.ts',
-      },
-    ],
     // The collection fetch (POD-7085): each statement's text is compiled from
     // the record declarations and the schema (`sync/collection-shapes.ts`),
     // one prepared statement per shape, and every value an instance carries is
@@ -3283,16 +3270,6 @@ const CONSTANT_IDENTIFIER_STATEMENTS: ReadonlyMap<string, { token: string; deriv
       {
         token: 'CONSTANT-IDENTIFIER STATEMENT POD-7085',
         derivedBy: 'apps/server/src/sync/collection-fetch.test.ts',
-      },
-    ],
-    // The same test's own plan probe (POD-5612): the EXPLAIN interpolates the
-    // verified constant to prove the index serves that exact shape. Derived by
-    // the assertions around it in the same file.
-    [
-      'apps/server/src/store/shipping-lane-reads.test.ts',
-      {
-        token: 'CONSTANT-IDENTIFIER STATEMENT POD-5612',
-        derivedBy: 'apps/server/src/store/shipping-lane-reads.test.ts',
       },
     ],
   ])
@@ -3469,51 +3446,6 @@ export const SQL_COMPILER_SITES: readonly SqlCompilerSite[] = [
     derivedBy: 'apps/server/src/store/executor/pg-driver.test.ts',
     reason:
       'The private Drizzle adapter compiles a trusted statement string; bound values are handed to the query client separately.',
-  },
-  {
-    file: 'apps/server/src/store/append-only.ts',
-    owner: 'refusalTerm',
-    argument: 'literal(text)',
-    count: 1,
-    derivedBy: 'apps/server/src/store/shipping-guards.test.ts',
-    reason:
-      'The write-fence compiler uses the finite schema guard declarations and quotes its refusal text.',
-  },
-  {
-    file: 'apps/server/src/store/append-only.ts',
-    owner: 'updateCases',
-    argument: "`${row('workspace_id')} IS NOT NULL`",
-    count: 1,
-    derivedBy: 'apps/server/src/store/shipping-guards.test.ts',
-    reason:
-      'The write-fence compiler uses the finite schema guard declarations and quotes its refusal text.',
-  },
-  {
-    file: 'apps/server/src/store/append-only.ts',
-    owner: 'updateCases',
-    argument: 'rule.fence.refuses(row)',
-    count: 1,
-    derivedBy: 'apps/server/src/store/shipping-guards.test.ts',
-    reason:
-      'The write-fence compiler uses the finite schema guard declarations and quotes its refusal text.',
-  },
-  {
-    file: 'apps/server/src/store/append-only.ts',
-    owner: 'writeGuard',
-    argument: 'fence.refuses(rowOf(shape.table))',
-    count: 1,
-    derivedBy: 'apps/server/src/store/shipping-guards.test.ts',
-    reason:
-      'The write-fence compiler uses the finite schema guard declarations and quotes its refusal text.',
-  },
-  {
-    file: 'apps/server/src/store/shipping.ts',
-    owner: 'insertedRow',
-    argument: 'type',
-    count: 1,
-    derivedBy: 'apps/server/src/store/shipping.workspace.test.ts',
-    reason:
-      'The cast type comes only from the addressed static schema column; the inserted value is a bound parameter.',
   },
   {
     file: 'apps/server/src/store/conversations/search-pg.ts',
@@ -5019,6 +4951,28 @@ export function checkHarnessClassifierBoundary(file: string, source: string): Vi
   return violations
 }
 
+/**
+ * THE SERVER MOVE'S TRANSPORT IS ITS OWN (POD-8122). `apps/server/src/modules/server-transfer/
+ * transport.ts` sends the ten request frames of a server move and nothing else: it is the one
+ * request transport besides machine commands and machine queries, kept because the database
+ * that holds command rows is what a move carries. No file outside its module may import it, so
+ * no other feature can grow a second request broker on it.
+ */
+export const SERVER_MOVE_TRANSPORT_RULE = 'server-move-transport-private'
+const SERVER_MOVE_MODULE = 'apps/server/src/modules/server-transfer/'
+
+export function checkServerMoveTransportPrivate(file: string, source: string): Violation[] {
+  if (file.startsWith(SERVER_MOVE_MODULE)) return []
+  return extractImports(source)
+    .filter((ref) => /(^|\/)server-transfer\/transport(\.[jt]s)?$/.test(ref.specifier))
+    .map((ref) => ({
+      file,
+      specifier: ref.specifier,
+      rule: SERVER_MOVE_TRANSPORT_RULE,
+      message: `${file}: the server move's transport is private to ${SERVER_MOVE_MODULE} (POD-8122); a request to a machine is a machine command or a machine query`,
+    }))
+}
+
 // ---------------------------------------------------------------------------
 // UI storage ownership (POD-329) — the only places that may call localStorage /
 // AsyncStorage method APIs are the ui-state module and the replica persistence
@@ -5237,6 +5191,7 @@ export function checkManifestFile(
   const violations: Violation[] = [
     ...findHarnessBranching(file, source, harnessLiterals),
     ...checkHarnessClassifierBoundary(file, source),
+    ...checkServerMoveTransportPrivate(file, source),
     // POD-333 — the deleted compatibility shims stay deleted: neither the file
     // nor an import that resolves to it may come back.
     ...findRetiredFile(file),
@@ -5362,6 +5317,23 @@ function main(): void {
     const ms = Math.round(performance.now() - start)
     if (failed) process.exit(1)
     console.log(`${HARNESS_AMBIENT_RULE} OK (${ms}ms) — 0 new, 0 slack`)
+    return
+  }
+  // `--api-boundary-only` runs what a request may import (POD-8185, scripts/api-boundary.ts)
+  // alone: the lean gate runs it as `lint:api-boundary`.
+  const apiBoundary = manifestOnly ? undefined : runApiBoundary(repoRoot)
+  const apiBoundaryFailed = apiBoundary !== undefined && reportApiBoundary(apiBoundary)
+  if (process.argv.includes('--api-boundary-only')) {
+    const ms = Math.round(performance.now() - start)
+    if (apiBoundaryFailed) {
+      console.error(
+        '\nThe api boundary failed: see docs/agents/server-data.md, "What a request may import".',
+      )
+      process.exit(1)
+    }
+    console.log(
+      `api boundary OK (${ms}ms) — ${apiBoundary?.reached ?? 0} files reached, ${apiBoundary?.allowlisted ?? 0} allowlisted, 0 new`,
+    )
     return
   }
   const { violations, manifest } = runCheck(repoRoot)
@@ -5582,7 +5554,14 @@ function main(): void {
   const harnessFailed =
     !manifestOnly &&
     (harness.errors.length > 0 || harness.stale.length > 0 || harnessTotals.length > 0)
-  if (errors.length > 0 || stale.length > 0 || legacyFailed || harnessFailed || ambientFailed) {
+  if (
+    errors.length > 0 ||
+    stale.length > 0 ||
+    legacyFailed ||
+    harnessFailed ||
+    ambientFailed ||
+    apiBoundaryFailed
+  ) {
     process.exit(1)
   }
   const allowlisted =

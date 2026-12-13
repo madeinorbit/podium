@@ -149,6 +149,25 @@ describe('POD-7022 — conversations and search are a workspace’s', () => {
       onlyOwn(like, 'a')
     })
 
+    it('epoch pruning reaches only this workspace and machine', async () => {
+      const before = await rowsOf(stores.b, 'b')
+      await stores.a.conversations.index.upsert(scope, [conversation('a', 1, { reportEpoch: 2 })])
+      await stores.a.conversations.index.upsert(scope, [
+        conversation('a', 4, {
+          id: 'another-machine',
+          machineId: asMachineId('other'),
+          reportEpoch: 1,
+        }),
+      ])
+      await stores.a.conversations.index.deleteUnrestated(scope, MACHINE, 2)
+      expect(
+        (await stores.a.conversations.index.records([nat(1), nat(2), 'another-machine']))
+          .map((row) => row.id)
+          .sort(),
+      ).toEqual([nat(1), 'another-machine'].sort())
+      expect(await rowsOf(stores.b, 'b')).toEqual(before)
+    })
+
     it('an upsert, a delete and a meta write in A leave B unchanged', async () => {
       const { index } = stores.a.conversations
       // Conversations only B holds.
@@ -427,7 +446,7 @@ describe('POD-7022 — conversations and search are a workspace’s', () => {
       expect(await ftsRowsOf(stores.b, 'b')).toEqual(bFts)
 
       // The segments both hold: A's rows only.
-      await transcriptIndex.append(m, nat(2), [{ content: 'needle three' }], 5)
+      await transcriptIndex.append(m, nat(2), [{ content: 'needle three' }], { from: 0, to: 5 })
       await transcriptIndex.drop(m, nat(1))
       expect(await transcriptIndex.rows(m, nat(1))).toEqual([])
       expect(

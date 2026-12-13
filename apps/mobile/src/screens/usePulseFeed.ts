@@ -1,3 +1,4 @@
+import { askMachine } from '@podium/client-core/machine-queries'
 import type { MachineTargetUnavailableReasons } from '@podium/client-core/values'
 import { type MachineCapacityReadings, machineViewsFromWire } from '@podium/client-core/values'
 import { instancePreferences } from '@podium/client-graph/instance-preferences'
@@ -5,6 +6,7 @@ import type { MobxPool } from '@podium/client-graph/pool'
 import type { PulseView } from '@podium/client-graph/pulse-view'
 import type { MachineFacts, MachineId, MachineQuotaWire, UsageBucketWire } from '@podium/model'
 import type { HostMemoryBreakdown } from '@podium/protocol'
+import { MACHINE_QUERY_KINDS } from '@podium/protocol'
 import { useFocusEffect } from 'expo-router'
 import { useCallback, useMemo, useRef, useState } from 'react'
 import {
@@ -64,7 +66,7 @@ export function resetPulseCache(): void {
 
 export interface PulseFeed {
   /** Each reading is null until its own first value. */
-  quota: MachineQuotaWire[] | null
+  quota: readonly MachineQuotaWire[] | null
   buckets: UsageBucketWire[] | null
   /** The same per-principal projection the desktop machine surface receives. */
   machines: readonly MachineFacts[]
@@ -212,7 +214,12 @@ export function usePulseFeed(pulse: PulseView | null): PulseFeed {
             throw new Error('capacity refresh superseded')
           }
           try {
-            const breakdown = await trpc.hosts.memoryBreakdown.mutate({ machineId: machine.id })
+            const breakdown = await askMachine(
+              trpc,
+              MACHINE_QUERY_KINDS.hostMemoryBreakdown,
+              machine.id,
+              {},
+            )
             publish(machine.id, { status: 'fulfilled', value: breakdown })
             return breakdown
           } catch (reason) {
@@ -227,8 +234,9 @@ export function usePulseFeed(pulse: PulseView | null): PulseFeed {
       }
 
       capacityLoadRef.current = () => loadBreakdowns(false)
-      // A pull asks again for everything requested: costs and capacity.
+      // A pull explicitly refreshes quota as well as requested costs and capacity.
       loadRef.current = () => {
+        void trpc.quota.refresh.query().catch(() => undefined)
         void pulse?.refreshCosts(() => trpc.cost.tasks.query())
         loadBreakdowns(true)
       }
@@ -284,7 +292,7 @@ export function usePulseFeed(pulse: PulseView | null): PulseFeed {
   const fetchedAt = pulse?.usageAt ?? pulse?.quotaAt ?? null
   return {
     quota: pulse?.quota ?? null,
-    quotaFailed: pulse?.quotaFailed ?? false,
+    quotaFailed: false,
     buckets: pulse?.buckets ?? null,
     machines,
     targetUnavailableReasons,

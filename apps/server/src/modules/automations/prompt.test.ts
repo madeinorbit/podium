@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest'
 import { automationPromptMessageId, failureNoticeId } from '../../message-ids'
 import { messageTestWriter } from '../../test-support/message-writer'
 import { mailHarness } from '../messages/characterization-support'
-import { automationPromptSender } from './prompt'
+import { automationPromptSender, recordAutomationLaunchPrompt } from './prompt'
 
 /**
  * AN AUTOMATION'S PROMPT IS A MESSAGE FROM ITS OWNER (POD-4846).
@@ -24,7 +24,6 @@ describe('an automation prompt', () => {
     runId: 'run_1',
     sessionId: asSessionId('s1'),
     text: 'Summarise what changed overnight.',
-    resume: false,
     ...over,
   })
   const sender = (h: Awaited<ReturnType<typeof mailHarness>>) =>
@@ -106,12 +105,63 @@ describe('an automation prompt', () => {
     expect(h.pushes).toHaveLength(1)
   })
 
+  // A fresh run's prompt is stored and queued for its session in the start's commit.
+  it("a fresh run's prompt waits, handed to its launch's session, and is typed when the start hands it on", async () => {
+    const h = await mailHarness()
+    const id = await recordAutomationLaunchPrompt(
+      { messages: h.svc, writer: messageTestWriter() },
+      prompt(),
+    )
+    expect(id).toBe(automationPromptMessageId('run_1', asSessionId('s1')))
+    expect(await h.svc.message(id)).toMatchObject({
+      fromKind: 'operator',
+      toId: 's1',
+      lifecycle: 'wake',
+      attribution: { actor: { kind: 'system', job: 'automation:aut_nightly' }, onBehalfOf: owner },
+      deliveryStatus: 'dispatched',
+      deliveredTo: 's1',
+    })
+    // Nothing is typed before the session exists, and a repeat stores nothing new.
+    await recordAutomationLaunchPrompt({ messages: h.svc, writer: messageTestWriter() }, prompt())
+    expect(h.pushes).toHaveLength(0)
+
+    const iss = await h.createIssue({ title: 'nightly' })
+    h.put({ sessionId: asSessionId('s1'), issueId: iss.id, status: 'starting' })
+    expect(await h.svc.handOnToSpawned(id, asSessionId('s1'))).toBeUndefined()
+
+    expect(h.pushes).toEqual([
+      expect.objectContaining({
+        fn: 'queueText',
+        sessionId: 's1',
+        text:
+          `[podium message ${id} · from automation:aut_nightly · to your session]\n` +
+          `Summarise what changed overnight.\n` +
+          `[end podium message ${id}]`,
+        inputOrigin: 'system',
+      }),
+    ])
+  })
+
+  it("a fresh run's launch that does not start fails its prompt and sends the owner no mail", async () => {
+    const h = await mailHarness()
+    const id = await recordAutomationLaunchPrompt(
+      { messages: h.svc, writer: messageTestWriter() },
+      prompt(),
+    )
+
+    await h.svc.onWakeSpawnFailed(id, asSessionId('s1'), 'the machine has no claude')
+
+    expect((await h.svc.message(id))?.deliveryStatus).toBe('failed')
+    expect(await h.svc.message(failureNoticeId(id))).toBeNull()
+    expect(h.pushes).toHaveLength(0)
+  })
+
   it("resume wakes the previous run's parked session", async () => {
     const h = await mailHarness()
     const iss = await h.createIssue({ title: 'nightly' })
     h.put({ sessionId: asSessionId('s1'), issueId: iss.id, status: 'hibernated', resumable: true })
 
-    const r = await sender(h)(prompt({ resume: true }))
+    const r = await sender(h)(prompt())
 
     expect(r).toMatchObject({ ok: true })
     expect(
@@ -128,8 +178,8 @@ describe('an automation prompt', () => {
     const iss = await h.createIssue({ title: 'nightly' })
     h.put({ sessionId: asSessionId('parked'), issueId: iss.id, status: 'exited', resumable: false })
 
-    const gone = await sender(h)(prompt({ resume: true, sessionId: asSessionId('gone') }))
-    const parked = await sender(h)(prompt({ resume: true, sessionId: asSessionId('parked') }))
+    const gone = await sender(h)(prompt({ sessionId: asSessionId('gone') }))
+    const parked = await sender(h)(prompt({ sessionId: asSessionId('parked') }))
 
     expect(gone).toEqual({ ok: false, reason: 'unknown session' })
     expect(parked).toEqual({ ok: false, reason: 'no resume ref' })
@@ -149,7 +199,7 @@ describe('an automation prompt', () => {
     // session is removed and the sweep finds it undeliverable.
     h.transport.ok = false
 
-    await sender(h)(prompt({ resume: true }))
+    await sender(h)(prompt())
     h.sessions.splice(0, h.sessions.length)
     h.transport.ok = true
     await h.runDelivery()

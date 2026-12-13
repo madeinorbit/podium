@@ -6,7 +6,11 @@ import { declareFlags, flagTable, tryParseFlags } from './argv'
  * CURRENT working state (unpushed commits + dirty + untracked files) as a
  * read-only peek worktree on THIS machine. Fully lazy: the source
  * exports on demand and nothing is published or persisted; the source session
- * is never touched. `podium workspace clean` removes every peek this repo has.
+ * is never touched. `podium workspace clean` removes the peeks this session made.
+ *
+ * Both are machine commands on the server (POD-8073): the call waits up to 110 s for the
+ * record; one that has not ended answers "not ready" with its step, and asking again waits on
+ * the same record.
  */
 
 const HELP = [
@@ -17,10 +21,24 @@ const HELP = [
   '                          detached read-only peek worktree on this machine.',
   '                          Point-in-time pinning is not provided: you always',
   '                          fetch the state as of now.',
-  '  clean                   Remove every peek worktree fetch created in this repo.',
+  '  clean                   Remove the peek worktrees this session fetched.',
   '',
   '  Only works inside a Podium-managed agent session (PODIUM_AGENT_RELAY).',
 ].join('\n')
+
+/** The server's answer when its record had not ended in time (POD-8073). */
+type NotReady = { ready: false; recordId: string; step: string; waitingFor: string }
+
+/** EX_TEMPFAIL: not done yet; asking again waits on the same record. */
+const NOT_READY_EXIT = 75
+
+const isNotReady = (value: unknown): value is NotReady =>
+  typeof value === 'object' && value !== null && (value as { ready?: unknown }).ready === false
+
+const notReady = (r: NotReady, again: string) => ({
+  text: `not ready: ${r.step}, waiting for ${r.waitingFor} (record ${r.recordId}). Ask again: ${again}`,
+  exitCode: NOT_READY_EXIT,
+})
 
 type FetchResult = {
   path: string
@@ -82,6 +100,7 @@ export async function runWorkspaceCli(
       const body = await relay(opts.relayEndpoint, 'clean', {}, doFetch)
       if (!body.ok)
         return { text: `podium workspace: ${body.error ?? 'clean failed'}`, exitCode: 1 }
+      if (isNotReady(body.result)) return notReady(body.result, 'podium workspace clean')
       const removed = (body.result as { removed?: string[] } | undefined)?.removed ?? []
       return {
         text: removed.length
@@ -95,6 +114,7 @@ export async function runWorkspaceCli(
       return { text: 'podium workspace fetch: an issue or session ref is required', exitCode: 1 }
     const body = await relay(opts.relayEndpoint, 'fetch', { ref }, doFetch)
     if (!body.ok) return { text: `podium workspace: ${body.error ?? 'fetch failed'}`, exitCode: 1 }
+    if (isNotReady(body.result)) return notReady(body.result, `podium workspace fetch ${ref}`)
     const r = body.result as FetchResult
     if (r.sameMachine) {
       return {
@@ -108,7 +128,7 @@ export async function runWorkspaceCli(
         r.path,
         '',
         'This is a READ-ONLY point-in-time copy (detached worktree) — inspect it, do not edit it.',
-        'Remove all peeks when done: podium workspace clean',
+        'Remove your peeks when done: podium workspace clean',
       ].join('\n'),
       exitCode: 0,
     }

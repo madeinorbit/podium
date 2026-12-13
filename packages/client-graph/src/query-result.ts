@@ -26,8 +26,10 @@ const size = <T>(node?: Node<T>) => node?.size ?? 0
 const compare = <T>(a: Item<T>, b: Item<T>) =>
   a.order < b.order ? -1 : a.order > b.order ? 1 : a.id < b.id ? -1 : a.id > b.id ? 1 : 0
 function valueComparator<T>(compareValues?: (a: T, b: T) => number) {
-  return compareValues ? (a: Item<T>, b: Item<T>) =>
-    compareValues(a.value, b.value) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0) : compare<T>
+  return compareValues
+    ? (a: Item<T>, b: Item<T>) =>
+        compareValues(a.value, b.value) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)
+    : compare<T>
 }
 function node<T>(item: Item<T>, left?: Node<T>, right?: Node<T>): Node<T> {
   return {
@@ -136,8 +138,13 @@ function owned<T>(root: Node<T>, owner: object): Node<T> {
 }
 /** Recompute an owned node's summary from its item and children. */
 function fix<T>(root: Node<T>): Node<T> {
-  const left = root.left, right = root.right, point = root.item.point
-  let height = 0, size = 1, minPoint = point ?? Infinity, maxPoint = point ?? -Infinity
+  const left = root.left,
+    right = root.right,
+    point = root.item.point
+  let height = 0,
+    size = 1,
+    minPoint = point ?? Infinity,
+    maxPoint = point ?? -Infinity
   if (left) {
     height = left.height
     size += left.size
@@ -158,7 +165,8 @@ function fix<T>(root: Node<T>): Node<T> {
 }
 /** Rebalance an owned node whose subtrees differ in height by at most two. */
 function rebalanceOwned<T>(root: Node<T>, owner: object): Node<T> {
-  const leftHeight = height(root.left), rightHeight = height(root.right)
+  const leftHeight = height(root.left),
+    rightHeight = height(root.right)
   if (leftHeight > rightHeight + 1) {
     let top = owned(root.left!, owner)
     if (height(top.right) > height(top.left)) {
@@ -422,7 +430,8 @@ export function createKeyedAnswer<T>(
   const compareItems = valueComparator(compareValues)
   function neighbour(value: T, id: string, direction: number): T | undefined {
     const wanted = { id, order: item(id)?.order ?? '', value }
-    let cursor = root, candidate: Item<T> | undefined
+    let cursor = root,
+      candidate: Item<T> | undefined
     while (cursor) {
       if (compareItems(wanted, cursor.item) * direction < 0) {
         candidate = cursor.item
@@ -502,14 +511,16 @@ export function createBucketWriter(): {
   }
 }
 
-/** An unpublished bootstrap accumulator. Ordered reads finish it into the
- * ordinary persistent tree; the temporary map is released at that boundary. */
+/** An unpublished bootstrap accumulator. Scalar first reads keep its minimum;
+ * neighboring reads, snapshots and forks finish it into the persistent tree. */
 export function createKeyedAnswerBuilder<T>(
   compareValues?: (a: T, b: T) => number,
   point?: (value: T) => number,
 ): { answer: KeyedAnswer<T>; finish(): KeyedAnswer<T> } {
   let pending: Map<string, Item<T>> | undefined = new Map()
   let complete: KeyedAnswer<T> | undefined
+  let minimum: Item<T> | undefined
+  const compareItems = valueComparator(compareValues)
   function finish(): KeyedAnswer<T> {
     if (pending) {
       const items = [...pending.values()]
@@ -518,6 +529,7 @@ export function createKeyedAnswerBuilder<T>(
         keys: build(items.map((value) => ({ id: value.id, order: value.id, value }))),
       })
       pending = undefined
+      minimum = undefined
     }
     return complete!
   }
@@ -533,13 +545,22 @@ export function createKeyedAnswerBuilder<T>(
         }
         const before = pending.get(id)
         if (before?.order === order && before.value === value) return
-        pending.set(id, { id, order, value, point: point?.(value) })
+        const next = { id, order, value, point: point?.(value) }
+        // An existing minimum moving back needs the ordinary ordered index.
+        // Appending new bootstrap members never needs to sort prior members.
+        if (before && before === minimum && compareItems(next, before) > 0) {
+          finish().set(id, order, value)
+          return
+        }
+        pending.set(id, next)
+        if (!minimum || before === minimum || compareItems(next, minimum) < 0) minimum = next
       },
       delete(id) {
-        if (pending) pending.delete(id)
+        if (pending && minimum && pending.get(id) === minimum) finish().delete(id)
+        else if (pending) pending.delete(id)
         else finish().delete(id)
       },
-      first: () => finish().first(),
+      first: () => (pending ? minimum?.value : finish().first()),
       after: (value, id) => finish().after(value, id),
       before: (value, id) => finish().before(value, id),
       firstBounded: (bound, side, after, id) => finish().firstBounded(bound, side, after, id),
@@ -612,59 +633,103 @@ export function createQueryResult<T>(spec: QueryResultSpec<T>) {
   }
   const atom = makeAtom(spec.name)
   const makeAnswer = (rows: string, first = rows, count = rows) => ({
-    root: undefined as Node<T> | undefined, cached: undefined as T[] | undefined,
-    atom: makeAtom(first), countAtom: makeAtom(count), rowsAtom: makeAtom(rows),
+    root: undefined as Node<T> | undefined,
+    cached: undefined as T[] | undefined,
+    atom: makeAtom(first),
+    countAtom: makeAtom(count),
+    rowsAtom: makeAtom(rows),
   })
-  const matches = (spec.matches ?? []).map((_test, index) => makeAnswer(
-    `${spec.name}.matches:${index}`, `${spec.name}.match:${index}`, `${spec.name}.count:${index}`,
-  ))
-  const partitions = partition ? ['visible', 'hidden'].map(name => makeAnswer(`${spec.name}.${name}`)) : []
+  const matches = (spec.matches ?? []).map((_test, index) =>
+    makeAnswer(
+      `${spec.name}.matches:${index}`,
+      `${spec.name}.match:${index}`,
+      `${spec.name}.count:${index}`,
+    ),
+  )
+  const partitions = partition
+    ? ['visible', 'hidden'].map((name) => makeAnswer(`${spec.name}.${name}`))
+    : []
   const answers = [...matches, ...partitions]
   const totals = (spec.totals ?? []).map((_read, index) => ({
-    value: 0, atom: makeAtom(`${spec.name}.total:${index}`),
+    value: 0,
+    atom: makeAtom(`${spec.name}.total:${index}`),
   }))
   const countAtom = makeAtom(`${spec.name}.size`)
   let partitionRoot: Node<T> | undefined
   const partitionCompare = (a: Item<T>, b: Item<T>) =>
     partition!.compareOrder(a.order, b.order) || a.id.localeCompare(b.id)
-  const partitionItem = (item: Item<T> | undefined) => item?.partitionOrder === undefined
-    ? undefined : { ...item, order: item.partitionOrder }
+  const partitionItem = (item: Item<T> | undefined) =>
+    item?.partitionOrder === undefined ? undefined : { ...item, order: item.partitionOrder }
   function retained(tree: Node<T> | undefined, count: number): Set<string> {
     const ids = new Set<string>()
-    for (let index = 0; index < Math.min(count, size(tree)); index++) ids.add(itemAt(tree, index)!.id)
+    for (let index = 0; index < Math.min(count, size(tree)); index++)
+      ids.add(itemAt(tree, index)!.id)
     return ids
   }
-  function hidden(item: Item<T> | undefined, tree: Node<T> | undefined, keep: Set<string>): boolean {
-    return item !== undefined && size(tree) > partition!.minimumSize && item.partitionOrder !== undefined && !keep.has(item.id)
+  function hidden(
+    item: Item<T> | undefined,
+    tree: Node<T> | undefined,
+    keep: Set<string>,
+  ): boolean {
+    return (
+      item !== undefined &&
+      size(tree) > partition!.minimumSize &&
+      item.partitionOrder !== undefined &&
+      !keep.has(item.id)
+    )
   }
-  function updateAnswer(answer: ReturnType<typeof makeAnswer>, before: Item<T> | undefined, after: Item<T> | undefined) {
+  function updateAnswer(
+    answer: ReturnType<typeof makeAnswer>,
+    before: Item<T> | undefined,
+    after: Item<T> | undefined,
+  ) {
     if (before === after) return
-    const first = at(answer.root, 0), count = size(answer.root)
+    const first = at(answer.root, 0),
+      count = size(answer.root)
     answer.root = replace(answer.root, before, after, compareItems)
     answer.cached = undefined
     answer.rowsAtom.reportChanged()
     if (at(answer.root, 0) !== first) answer.atom.reportChanged()
     if (size(answer.root) !== count) answer.countAtom.reportChanged()
   }
-  function updatePartition(before: Item<T> | undefined, after: Item<T> | undefined, previousRoot: Node<T> | undefined) {
+  function updatePartition(
+    before: Item<T> | undefined,
+    after: Item<T> | undefined,
+    previousRoot: Node<T> | undefined,
+  ) {
     if (!partition) return
     const { keepFirst, minimumSize } = partition
     const oldKeep = retained(partitionRoot, keepFirst)
-    partitionRoot = replace(partitionRoot, partitionItem(before), partitionItem(after), partitionCompare)
+    partitionRoot = replace(
+      partitionRoot,
+      partitionItem(before),
+      partitionItem(after),
+      partitionCompare,
+    )
     const newKeep = retained(partitionRoot, keepFirst)
     const affected = new Set([...oldKeep, ...newKeep])
     if (before) affected.add(before.id)
     if (after) affected.add(after.id)
     // Crossing the all-visible threshold can affect at most minimumSize+1 rows.
-    if ((size(previousRoot) <= minimumSize) !== (size(root) <= minimumSize))
-      for (const id of [...retained(previousRoot, minimumSize + 1), ...retained(root, minimumSize + 1)]) affected.add(id)
+    if (size(previousRoot) <= minimumSize !== size(root) <= minimumSize)
+      for (const id of [
+        ...retained(previousRoot, minimumSize + 1),
+        ...retained(root, minimumSize + 1),
+      ])
+        affected.add(id)
     const answerAt = (id: string, changed: Item<T> | undefined, other: Item<T> | undefined) =>
       id === changed?.id ? changed : id === other?.id ? undefined : entries.get(id)?.item
     for (const id of affected) {
-      const oldItem = answerAt(id, before, after), newItem = answerAt(id, after, before)
-      const wasHidden = hidden(oldItem, previousRoot, oldKeep), isHidden = hidden(newItem, root, newKeep)
-      for (const [index, answer] of partitions.entries()) updateAnswer(answer,
-        Number(wasHidden) === index ? oldItem : undefined, Number(isHidden) === index ? newItem : undefined)
+      const oldItem = answerAt(id, before, after),
+        newItem = answerAt(id, after, before)
+      const wasHidden = hidden(oldItem, previousRoot, oldKeep),
+        isHidden = hidden(newItem, root, newKeep)
+      for (const [index, answer] of partitions.entries())
+        updateAnswer(
+          answer,
+          Number(wasHidden) === index ? oldItem : undefined,
+          Number(isHidden) === index ? newItem : undefined,
+        )
     }
   }
   function replaceItem(before: Item<T> | undefined, after: Item<T> | undefined) {
@@ -677,10 +742,17 @@ export function createQueryResult<T>(spec: QueryResultSpec<T>) {
     for (let index = 0; index < totals.length; index++) {
       const total = totals[index]!
       const delta = (after?.totals?.[index] ?? 0) - (before?.totals?.[index] ?? 0)
-      if (delta) { total.value += delta; total.atom.reportChanged() }
+      if (delta) {
+        total.value += delta
+        total.atom.reportChanged()
+      }
     }
-    for (const [index, match] of matches.entries()) updateAnswer(match,
-      before?.matches?.[index] ? before : undefined, after?.matches?.[index] ? after : undefined)
+    for (const [index, match] of matches.entries())
+      updateAnswer(
+        match,
+        before?.matches?.[index] ? before : undefined,
+        after?.matches?.[index] ? after : undefined,
+      )
   }
   function changed(witnesses = false) {
     cached = undefined
@@ -691,10 +763,15 @@ export function createQueryResult<T>(spec: QueryResultSpec<T>) {
   }
   function reconcile(key: string): boolean {
     const group = groups.get(key)!
-    let first: Item<T> | undefined, winner: Item<T> | undefined, active = false
+    let first: Item<T> | undefined,
+      winner: Item<T> | undefined,
+      active = false
     for (const item of group.members.values()) {
       if (!first || compare(item, first) < 0) first = item
-      if (!winner || (spec.collapse!.compare(item.value, winner.value) || compare(item, winner)) < 0)
+      if (
+        !winner ||
+        (spec.collapse!.compare(item.value, winner.value) || compare(item, winner)) < 0
+      )
         winner = item
       active ||= spec.collapse!.keepsGroup(item.value)
     }
@@ -702,7 +779,10 @@ export function createQueryResult<T>(spec: QueryResultSpec<T>) {
     if (!active && winner && first) next.set(winner.id, { ...winner, order: first.order })
     let updated = false
     for (const [id, before] of group.shown) {
-      if (!next.has(id)) { replaceItem(before, undefined); updated = true }
+      if (!next.has(id)) {
+        replaceItem(before, undefined)
+        updated = true
+      }
     }
     for (const [id, after] of next) {
       const before = group.shown.get(id)
@@ -731,11 +811,17 @@ export function createQueryResult<T>(spec: QueryResultSpec<T>) {
       group.members.set(after!.id, after!)
     }
     let updated = false
-    if (beforeKey === undefined && before) { replaceItem(before, undefined); updated = true }
+    if (beforeKey === undefined && before) {
+      replaceItem(before, undefined)
+      updated = true
+    }
     if (!seeding) {
       if (beforeKey !== undefined) updated = reconcile(beforeKey) || updated
     }
-    if (afterKey === undefined && after) { replaceItem(undefined, after); updated = true }
+    if (afterKey === undefined && after) {
+      replaceItem(undefined, after)
+      updated = true
+    }
     if (!seeding && afterKey !== undefined && afterKey !== beforeKey)
       updated = reconcile(afterKey) || updated
     return updated
@@ -757,17 +843,28 @@ export function createQueryResult<T>(spec: QueryResultSpec<T>) {
     if (entries.has(id)) return
     const entry: { stop(): void; item?: Item<T>; pending: boolean } = { stop() {}, pending: false }
     entries.set(id, entry)
-    let previous: { order: string; value: Loaded<T>; matches: boolean[]; totals: number[]; partitionOrder?: string } | undefined
+    let previous:
+      | {
+          order: string
+          value: Loaded<T>
+          matches: boolean[]
+          totals: number[]
+          partitionOrder?: string
+        }
+      | undefined
     const row = new Reaction(`${spec.name}.row:${id}`, refresh)
     function refresh() {
       let next: typeof previous
       row.track(() => {
         const value = spec.read(id)
         const here = value !== undefined && value !== LOADING
-        next = { order: spec.order?.(id) ?? id, value,
-          matches: here ? (spec.matches ?? []).map(test => test(value)) : [],
-          totals: here ? (spec.totals ?? []).map(read => read(value)) : [],
-          partitionOrder: here ? partition?.order(value) : undefined }
+        next = {
+          order: spec.order?.(id) ?? id,
+          value,
+          matches: here ? (spec.matches ?? []).map((test) => test(value)) : [],
+          totals: here ? (spec.totals ?? []).map((read) => read(value)) : [],
+          partitionOrder: here ? partition?.order(value) : undefined,
+        }
       })
       if (!next || compareStructural(previous, next)) return
       previous = next
@@ -795,7 +892,10 @@ export function createQueryResult<T>(spec: QueryResultSpec<T>) {
     cached = undefined
     summary = undefined
     pending = 0
-    for (const match of answers) { match.root = undefined; match.cached = undefined }
+    for (const match of answers) {
+      match.root = undefined
+      match.cached = undefined
+    }
     for (const total of totals) total.value = 0
     partitionRoot = undefined
     started = false
@@ -819,13 +919,25 @@ export function createQueryResult<T>(spec: QueryResultSpec<T>) {
       for (const group of groups.values()) items.push(...group.shown.values())
       root = build(items, compareItems)
       for (const [index, match] of matches.entries())
-        match.root = build(items.filter(item => item.matches?.[index]), compareItems)
-      for (const [index, total] of totals.entries()) total.value = items.reduce((sum, item) => sum + (item.totals?.[index] ?? 0), 0)
+        match.root = build(
+          items.filter((item) => item.matches?.[index]),
+          compareItems,
+        )
+      for (const [index, total] of totals.entries())
+        total.value = items.reduce((sum, item) => sum + (item.totals?.[index] ?? 0), 0)
       if (partition) {
-        partitionRoot = build(items.filter(item => item.partitionOrder !== undefined).map(item => partitionItem(item)!), partitionCompare)
+        partitionRoot = build(
+          items
+            .filter((item) => item.partitionOrder !== undefined)
+            .map((item) => partitionItem(item)!),
+          partitionCompare,
+        )
         const keep = retained(partitionRoot, partition.keepFirst)
         for (const [index, answer] of partitions.entries())
-          answer.root = build(items.filter(item => Number(hidden(item, root, keep)) === index), compareItems)
+          answer.root = build(
+            items.filter((item) => Number(hidden(item, root, keep)) === index),
+            compareItems,
+          )
       }
     })
     stopMembership = spec.subscribe((id) => {
@@ -857,12 +969,23 @@ export function createQueryResult<T>(spec: QueryResultSpec<T>) {
     return answer
   }
   function rows(answer: ReturnType<typeof makeAnswer>): Loaded<T[]> {
-    return read(answer.rowsAtom, () => answer.cached ??= snapshot(answer.root))
+    return read(answer.rowsAtom, () => (answer.cached ??= snapshot(answer.root)))
   }
   return {
-    get: () => read(atom, () => cached ??= snapshot(root)),
+    get: () => read(atom, () => (cached ??= snapshot(root))),
     /** Partial answers and an exact pending count, without enumerating rows. */
-    summary: () => read(atom, () => summary ??= { rows: cached ??= snapshot(root), pending }, true),
+    summary: () =>
+      read(
+        atom,
+        () => {
+          if (!summary) {
+            cached ??= snapshot(root)
+            summary = { rows: cached, pending }
+          }
+          return summary
+        },
+        true,
+      ),
     firstMatch(index: number): Loaded<T> {
       const match = declared(matches, index, 'match')
       return read(match.atom, () => at(match.root, 0))
@@ -887,11 +1010,10 @@ export function createQueryResult<T>(spec: QueryResultSpec<T>) {
   }
 }
 
-
 /** Native list boundaries can map or concatenate persistent answers without
  * visiting members until the caller asks for those output positions. */
 export function mapQueryResult<T, U>(source: readonly T[], map: (value: T) => U): U[] {
-  return indexedSnapshot(source.length, index => map(source[index]!))
+  return indexedSnapshot(source.length, (index) => map(source[index]!))
 }
 function indexedSnapshot<T>(length: number, read: (index: number) => T): T[] {
   return arraySnapshot(length, function* (start) {
@@ -902,7 +1024,10 @@ export function concatQueryResults<T>(sources: readonly (readonly T[])[]): T[] {
   const length = sources.reduce((total, source) => total + source.length, 0)
   function* joined(start: number): Generator<T> {
     for (const source of sources) {
-      if (start >= source.length) { start -= source.length; continue }
+      if (start >= source.length) {
+        start -= source.length
+        continue
+      }
       for (let index = start; index < source.length; index++) yield source[index]!
       start = 0
     }
@@ -911,9 +1036,18 @@ export function concatQueryResults<T>(sources: readonly (readonly T[])[]): T[] {
 }
 
 /** Apply a bounded edit to a data answer without copying its unchanged slots. */
-export function spliceQueryResult<T>(source: readonly T[], start: number, removeCount: number, ...inserted: T[]): T[] {
+export function spliceQueryResult<T>(
+  source: readonly T[],
+  start: number,
+  removeCount: number,
+  ...inserted: T[]
+): T[] {
   const length = source.length - removeCount + inserted.length
-  return indexedSnapshot(length, index => index < start ? source[index]!
-    : index < start + inserted.length ? inserted[index - start]!
-    : source[index - inserted.length + removeCount]!)
+  return indexedSnapshot(length, (index) =>
+    index < start
+      ? source[index]!
+      : index < start + inserted.length
+        ? inserted[index - start]!
+        : source[index - inserted.length + removeCount]!,
+  )
 }

@@ -40,36 +40,21 @@ export type AgentRelayFrame = (typeof AGENT_RELAY_FRAMES)[number]
  * inventory's, not a judgement call at a send site.
  */
 export const HOST_EDGE_FRAMES = [
-  // Native harness hooks (instance-scoped /hooks or hook socket). The terminal title is a
-  // `sessionTitle` machine report since POD-7671.
-  'agentColor',
-  'agentModel',
-  'agentMode',
   // The machine reports (POD-7725), which carry the agent state the daemon owns and its
-  // observer identity (POD-7682, POD-7757).
+  // observer identity (POD-7682, POD-7757), and what native harness hooks see: the terminal
+  // title (POD-7671), the model, mode and colour (POD-8002), and the session's folder (POD-8004).
   'machineReports',
   // Resume-ref receipts — explicitly "separate from the agent
   // command relay" in that spec's own words.
   'sessionResumeRef',
   'sessionResumeRefAck',
-  'sessionCwd',
-  'sessionGitActivity',
   // Browser-open family: daemon→server→client, not an RPC.
   'sessionOpenUrl',
   'sessionOpenUrlResult',
   'sessionOpenUrlCallback',
   'sessionOpenUrlDismiss',
-  // Inventory probes and host metrics.
-  'inventoryRequest',
-  'inventoryReport',
-  // Live model enumeration (POD-1466) — the same host edge, request-correlated.
-  'modelProbeRequest',
-  'modelProbeResult',
+  // Live model enumeration (POD-1466): the host edge, request-correlated.
   'hostMetrics',
-  'memoryBreakdownRequest',
-  'memoryBreakdownResult',
-  'reclaimDiskEstimateRequest',
-  'reclaimDiskEstimateResult',
   // PTY / agent-frame streams.
   'agentFrame',
   'agentFrameBatch',
@@ -79,41 +64,13 @@ export const HOST_EDGE_FRAMES = [
   // The Agent Runtime contract (POD-1761 W3). Session verbs and their receipts
   // on the daemon socket — never the agent relay, whose URL bakes in a session
   // identity these frames carry explicitly.
-  'runtimeStageAttachmentRequest',
-  'runtimeStageAttachmentResult',
-  'runtimeSendRequest',
-  'runtimeDurableSendRequest',
-  'runtimeSendResult',
   'runtimeQueueDrainAbandoned',
   'runtimeQueueDrainAbandonedAck',
   'runtimeEventAck',
-  'runtimeInterruptRequest',
-  'runtimeAnswerRequest',
-  'runtimeAnswerResult',
-  'runtimeLifecycleRequest',
-  'runtimeLifecycleResult',
-  'runtimeConfigureRequest',
-  'runtimeConfigureResult',
-  'runtimeSnapshotRequest',
-  'runtimeContextReadRequest',
-  'runtimeContextReadCancel',
-  'runtimeCompactRequest',
-  'runtimeHistoryRequest',
-  'runtimeSnapshotResult',
-  'runtimeContextReadResult',
-  'runtimeHistoryResult',
   'runtimeInteractionAsked',
   'runtimeEvent',
   'runtimeFineEvent',
   'runtimeWatch',
-  // Host-initiated file / transcript bulk.
-  'transcriptRead',
-  'transcriptReadResult',
-  'transcriptMirrorRead',
-  'transcriptMirrorResult',
-  'transcriptPathsRequest',
-  'transcriptPathsResult',
-  'transcriptContextRequest',
 ] as const
 export type HostEdgeFrame = (typeof HOST_EDGE_FRAMES)[number]
 

@@ -377,7 +377,7 @@ describe('when the providers run', () => {
         expect(queued).toEqual([])
       })
       await vi.waitFor(() => expect(queued).toHaveLength(1))
-      await svc.handOnOf(ID)
+      await store.effectsSettled()
       expect(inWrite).toEqual([false])
       expect(queued[0]?.text).toContain(typedWith('committed notice context', ''))
       expect(queued[0]).toMatchObject({

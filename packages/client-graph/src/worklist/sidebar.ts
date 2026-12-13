@@ -71,13 +71,7 @@ export function sidebarBelowOf(issue: WorklistIssue, pool: MobxPool): readonly s
  * real `parentId` nests a task; the session that started one never does. */
 export function sidebarNestedOf(issue: WorklistIssue): readonly string[] {
   if (!issue.present) return EMPTY_IDS
-  const host = issue.worklist.host
-  const ids: string[] = []
-  for (const id of issue.visibleChildIds) {
-    const child = host.visibleInputs.issue(id)
-    if (child && child.nestParent === issue.id) ids.push(id)
-  }
-  return ids.length === 0 ? EMPTY_IDS : ids.sort()
+  return issue.worklist.pool.worklist.children(issue.id)
 }
 
 export function sidebarNested(model: IssueModel | WorklistIssue, pool: MobxPool) {

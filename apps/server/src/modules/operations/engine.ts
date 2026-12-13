@@ -141,6 +141,18 @@ export type ActionDispatchResult =
       refused: 'not-found' | 'already-finished' | 'not-offered' | 'unsupported'
     }
 
+/**
+ * Whether the row carries a sealed handoff (`details._handoff`, {@link OperationEngine.sealForHandoff}):
+ * the one state whose served form is the kind's projection rather than the stored bytes.
+ */
+export function hasPersistedHandoff(operation: Operation): boolean {
+  const details: Record<string, unknown> =
+    operation.details && typeof operation.details === 'object'
+      ? (operation.details as Record<string, unknown>)
+      : {}
+  return typeof details._handoff === 'object' && details._handoff !== null
+}
+
 /** The one error code the framework itself contributes to the taxonomy (§7). */
 export const STALLED_ERROR_CODE = 'stalled'
 /** An operation whose kind this binary does not register — see {@link OperationEngine.adoptOnBoot}. */
@@ -1136,69 +1148,6 @@ export class OperationEngine {
     return await this.deps.store.history(kind, limit)
   }
 
-  async retryPendingCleanup(
-    contextFor: (row: OperationRow) => unknown | Promise<unknown> = () => undefined,
-  ): Promise<number> {
-    let completed = 0
-    for (const pending of await this.deps.store.pendingCleanup()) {
-      completed += await this.enqueueResult(pending.id, async () => {
-        const row = (await this.deps.store.get(pending.id))
-        const operation = row?.operation
-        if (!row || !operation || !isTerminalOperationState(row.state)) return 0
-        const def = this.deps.registry.get(operation.kind)
-        if (!def?.onCancel) return 0
-
-        const step = inFlightStep(operation)
-        let result: CancelCleanupResult
-        let cleanupError: string | undefined
-        try {
-          const context = await contextFor(row)
-          result = await this.invokeCancelWithin(
-            () =>
-              def.onCancel!({
-                operation,
-                step,
-                context: context as never,
-              }),
-            operation.id,
-            def.deadlines?.['#cancel']?.totalMs ?? DEFAULT_CANCEL_DEADLINE_MS,
-          )
-        } catch (error) {
-          cleanupError = describeError(error)
-          result = {
-            cleanup: 'pending',
-            pending: [{ what: 'operation cleanup', retryable: true }],
-          }
-        }
-
-        const at = this.now()
-        let updated = this.persistable(operation, def, at)
-        for (const [stepId, patch] of Object.entries(result.stepPatches ?? {})) {
-          updated = this.applyPatch(updated, stepId, patch, at)
-        }
-        const details =
-          updated.details && typeof updated.details === 'object' ? updated.details : {}
-        updated = {
-          ...updated,
-          details: {
-            ...details,
-            ...result.detailsPatch,
-            cleanup: {
-              status: result.cleanup,
-              ...(result.pending ? { pending: result.pending } : {}),
-              ...(cleanupError ? { error: cleanupError } : {}),
-            },
-          },
-        }
-        const previousState = (await this.deps.store.get(updated.id))?.state
-        await this.deps.store.update(updated)
-        await this.announce(updated.id, previousState)
-        return result.cleanup === 'complete' ? 1 : 0
-      })
-    }
-    return completed
-  }
-
   /**
    * Resolve once everything queued for this operation has run.
    *
@@ -1580,11 +1529,7 @@ export class OperationEngine {
   }
 
   private hasPersistedHandoff(operation: Operation): boolean {
-    const details: Record<string, unknown> =
-      operation.details && typeof operation.details === 'object'
-        ? (operation.details as Record<string, unknown>)
-        : {}
-    return typeof details._handoff === 'object' && details._handoff !== null
+    return hasPersistedHandoff(operation)
   }
 
   // ─────────────────────────── transitions ────────────────────────────

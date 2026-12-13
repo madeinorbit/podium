@@ -1,7 +1,8 @@
 import { createLogger } from '@podium/logger'
 import type { AgentKind } from '@podium/model'
-import type { DaemonMessage } from '@podium/protocol/daemon'
 import { type ConversationDeltaWire, createActiveRefresh } from './active-refresh'
+import type { DaemonReports } from './db'
+import type { ConversationPageWire } from './discovery-jobs'
 import { countWorker, timeTask } from './loop-attribution'
 import type { DiscoveryWorkerClient } from './worker-client'
 
@@ -10,11 +11,9 @@ const log = createLogger('daemon:discovery')
 export const DEFAULT_DISCOVERY_SCAN_INTERVAL_MS = 15_000
 
 export interface DiscoveryLoop {
-  /** Run a scan on the worker and publish the delta; `full` requests the entire list. */
-  refreshAndPublishConversations(full?: boolean): Promise<ConversationDeltaWire>
   /** Event-driven refresh: a live transcript tail appended to this path. */
   markConversationDirty(path: string): void
-  /** Kick off the connect-time full snapshot + the periodic delta loop (once). */
+  /** Start the delta loop, independently of the link. */
   start(): void
   stop(): void
 }
@@ -22,40 +21,44 @@ export interface DiscoveryLoop {
 /**
  * The daemon's conversation-discovery pump. The /proc-free scan runs on the
  * worker thread (which owns discovery.db exclusively), so neither the periodic
- * safety-net tick, the connect-time full snapshot, nor the tail-driven active refresh
+ * safety-net tick, epoch restatement, nor the tail-driven active refresh
  * ever touches the interactive daemon loop.
  */
 export function createDiscoveryLoop(opts: {
   workerClient: DiscoveryWorkerClient
-  send(msg: DaemonMessage): void
+  reports: DaemonReports
   homeDir?: string | undefined
   cachePath?: string | undefined
   /** More conversation roots per harness, read at every scan: Podium's homes. */
   extraRoots?: () => Partial<Record<AgentKind, string[]>>
-  /** False disables unsolicited pushes (the periodic loop + connect snapshot). */
+  /** False disables the background delta loop. Epoch restatement remains available. */
   background: boolean
   intervalMs: number
 }): DiscoveryLoop {
   let timer: ReturnType<typeof setTimeout> | undefined
   let running = false
   // Coalesce overlapping scans: a safety-net tick that fires while a worker job is still
-  // in flight (or an on-demand scanRequest racing the timer) shares the one result.
+  // in flight shares the one result.
   let inFlight: Promise<ConversationDeltaWire> | undefined
 
-  // Send the conversation delta. The common safety-net result is "nothing moved": an
-  // all-empty delta produces NO broadcast at all, so an idle host doesn't fan a
-  // pointless conversationsChanged frame out to every client every tick. (A genuinely
-  // empty full snapshot — zero conversations on the host — is correctly skipped too.)
+  const published = new WeakSet<ConversationDeltaWire>()
+
+  // The worker already reduces a scan to changes. No second copy of its index lives here.
   const publishConversations = (delta: ConversationDeltaWire): void => {
-    if (delta.changed.length === 0 && delta.removed.length === 0 && delta.diagnostics.length === 0)
-      return
+    if (published.has(delta)) return
+    published.add(delta)
+    const diagnostics = opts.reports.kinds.conversationScanDiagnostics
+    const diagnosticsChanged =
+      JSON.stringify(diagnostics.values()[0]?.diagnostics ?? []) !==
+      JSON.stringify(delta.diagnostics)
+    if (delta.changed.length === 0 && delta.removed.length === 0 && !diagnosticsChanged) return
     countWorker()
     timeTask(`publishConv(${delta.changed.length})`, () =>
-      opts.send({
-        type: 'conversationsChanged',
-        conversations: delta.changed,
-        removed: delta.removed,
-        diagnostics: delta.diagnostics,
+      opts.reports.store.reports.transaction(() => {
+        for (const conversation of delta.changed)
+          opts.reports.kinds.foundConversation.set(conversation)
+        for (const id of delta.removed) opts.reports.kinds.foundConversation.remove(id, { id })
+        if (diagnosticsChanged) diagnostics.set({ diagnostics: delta.diagnostics })
       }),
     )
   }
@@ -83,47 +86,68 @@ export function createDiscoveryLoop(opts: {
     onError: (err) => log.warn('active index refresh failed', { err }),
   })
 
-  // Run the discovery scan on the worker thread (off the interactive loop) and
-  // return the delta. The worker owns discovery.db, so the scan's SQLite reads/
-  // writes — the old ~800ms loop block — never touch the daemon's event loop.
-  // A worker failure (crash, timeout) surfaces as an error diagnostic, never silent.
-  //
-  // `full: true` asks the worker for the ENTIRE conversation list (mapped into
-  // `changed`), not just the cache-miss delta. Connect-time and on-demand scans use
-  // it so a snapshot upserts everything — repopulating a cold/reset server index
-  // even when the daemon's warm discovery.db cache reports nothing as "changed".
-  // The periodic loop omits it and forwards only the delta.
-  const runDiscoveryDelta = (full = false): Promise<ConversationDeltaWire> => {
+  const input = () => ({
+    ...rootsInput(),
+    ...(opts.homeDir ? { homeDir: opts.homeDir } : {}),
+    ...(opts.cachePath ? { cachePath: opts.cachePath } : {}),
+  })
+
+  // A new epoch reads one page per worker call, never the whole set on this thread.
+  const failedScan = (err: unknown): ConversationDeltaWire => ({
+    changed: [],
+    removed: [],
+    diagnostics: [{ severity: 'error', message: err instanceof Error ? err.message : String(err) }],
+  })
+
+  opts.reports.setFoundConversationSource(async function* () {
+    try {
+      let page = (await opts.workerClient.runJob(
+        'indexRefresh',
+        {
+          ...input(),
+          full: true,
+          pageSize: 250,
+        },
+        undefined,
+        false,
+      )) as ConversationPageWire
+      // A full scan may also discover removals and changed diagnostics. Its values are stored
+      // by the paged report mechanism; publishing them here would store each one twice.
+      publishConversations({ changed: [], removed: page.removed, diagnostics: page.diagnostics })
+      while (true) {
+        yield page.changed
+        if (!page.next) break
+        page = (await opts.workerClient.runJob(
+          'indexPage',
+          {
+            ...page.next,
+            pageSize: 250,
+          },
+          undefined,
+          false,
+        )) as ConversationPageWire
+      }
+    } catch (err) {
+      publishConversations(failedScan(err))
+      throw err
+    }
+  })
+
+  const runDiscoveryDelta = (): Promise<ConversationDeltaWire> => {
     if (inFlight) return inFlight
     inFlight = (async () => {
       try {
-        return (await opts.workerClient.runJob('indexRefresh', {
-          ...rootsInput(),
-          ...(opts.homeDir ? { homeDir: opts.homeDir } : {}),
-          ...(opts.cachePath ? { cachePath: opts.cachePath } : {}),
-          ...(full ? { full: true } : {}),
-        })) as ConversationDeltaWire
+        return (await opts.workerClient.runJob('indexRefresh', input())) as ConversationDeltaWire
       } catch (err) {
-        return {
-          changed: [],
-          removed: [],
-          diagnostics: [
-            { severity: 'error', message: err instanceof Error ? err.message : String(err) },
-          ],
-        }
+        return failedScan(err)
       } finally {
         inFlight = undefined
       }
     })()
     return inFlight
   }
-
-  // `full: true` (connect-time + on-demand) requests the entire conversation list so
-  // the publish repopulates a cold server index; the periodic loop omits it (delta only).
-  const refreshAndPublishConversations = async (full = false): Promise<ConversationDeltaWire> => {
-    const delta = await runDiscoveryDelta(full)
-    publishConversations(delta)
-    return delta
+  const refreshAndPublishConversations = async (): Promise<void> => {
+    publishConversations(await runDiscoveryDelta())
   }
 
   const scheduleScan = (): void => {
@@ -135,19 +159,11 @@ export function createDiscoveryLoop(opts: {
   }
 
   return {
-    refreshAndPublishConversations,
     markConversationDirty: (path) => activeRefresh.markConversationDirty(path),
     start(): void {
       if (!opts.background || running) return
       running = true
-      // Run one FULL snapshot on the worker at connect (emits the entire current
-      // conversation list, not just what moved), then settle into the periodic
-      // delta loop. The full snapshot is required because the server index can be
-      // COLD — a fresh server, or a reset/schema-migrated podium.db — while the
-      // daemon's discovery.db cache is WARM (survives a daemon restart); a delta
-      // off a warm cache would be empty and leave the cold index permanently bare.
-      // The full scan still runs on the worker, so this never blocks the loop.
-      void refreshAndPublishConversations(true)
+      void refreshAndPublishConversations()
       scheduleScan()
     },
     stop(): void {

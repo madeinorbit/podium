@@ -998,6 +998,29 @@ describe('supervisor socket ceded and taken back', () => {
     }
   })
 
+  it('backs the machine link off for a suspension and stops for deletion', () => {
+    vi.useFakeTimers()
+    const dir = stateDir()
+    const connection = cededConnection(dir)
+    try {
+      connection.start()
+      Socket.all[0]!.dispatchEvent(Object.assign(new Event('close'), { code: 4451 }))
+      expect(readConnectivityForTest(dir)?.state).toBe('suspended')
+      connection.reconfigure()
+      vi.advanceTimersByTime(599_999)
+      expect(Socket.all).toHaveLength(1)
+      vi.advanceTimersByTime(1)
+      expect(Socket.all).toHaveLength(2)
+      Socket.all[1]!.dispatchEvent(Object.assign(new Event('close'), { code: 4410 }))
+      expect(readConnectivityForTest(dir)?.state).toBe('deleted')
+      connection.reconfigure()
+      vi.advanceTimersByTime(3_600_000)
+      expect(Socket.all).toHaveLength(2)
+    } finally {
+      connection.close()
+    }
+  })
+
   it('stops dialing on close and says hello again on reconfigure', () => {
     vi.useFakeTimers()
     const connection = cededConnection()

@@ -1,9 +1,55 @@
 import { cookieCredentials } from '@podium/client-core/accounts'
-import { observeLiveConnection } from '@podium/client-core/live-connection'
+import {
+  observeLiveConnection,
+  WORKSPACE_CONNECTION_LIMIT_COPY,
+  workspaceCloseOf,
+} from '@podium/client-core/live-connection'
 import { SocketHub, type WebSocketLike } from '@podium/client-core/socket-transport'
 import { CLIENT_WIRE_VERSION, wireSchemaDigest } from '@podium/protocol'
 import { describe, expect, it, vi } from 'vitest'
 import { mobileVersionObservers } from './mobile-live-connection'
+
+it.each([
+  [4429, 'connection-limit', 30_000],
+  [4503, 'redial-now', 500],
+] as const)('phone maps workspace close %s through its shared live connection', (code, reason, retryMs) => {
+  vi.useFakeTimers()
+  const sockets: WebSocketLike[] = []
+  const hub = new SocketHub({
+    url: 'wss://podium.test/client',
+    makeSocket: () => {
+      const socket: WebSocketLike = {
+        send: () => {},
+        close: () => {},
+        onopen: null,
+        onmessage: null,
+        onclose: null,
+      }
+      sockets.push(socket)
+      return socket
+    },
+  })
+  try {
+    hub.connect()
+    sockets[0]!.onopen?.({})
+    const cause = { cause: 'close-event' as const, code, reason: '', wasClean: true }
+    sockets[0]!.onclose?.(cause)
+    expect(workspaceCloseOf(cause)).toBe(reason)
+    expect(hub.connectionHealth().reason).toBe(reason)
+    if (reason === 'connection-limit') {
+      expect(WORKSPACE_CONNECTION_LIMIT_COPY).toBe(
+        'This workspace has too many open connections. Close a window and try again.',
+      )
+      vi.advanceTimersByTime(retryMs - 1)
+      expect(sockets).toHaveLength(1)
+      vi.advanceTimersByTime(1)
+    } else vi.advanceTimersByTime(retryMs)
+    expect(sockets).toHaveLength(2)
+  } finally {
+    hub.dispose()
+    vi.useRealTimers()
+  }
+})
 
 describe('mobile version remedy over the shared observer', () => {
   it.each([

@@ -328,12 +328,37 @@ const sweepCandidates = prepared((db, t) =>
 
 const deleteOperation = prepared((db, t) => db.delete(t.operations).where(idIs(t)).prepare())
 
+/** Whether a terminal operation's kind cleanup still waits for a retry (`details.cleanup`). */
+export function isCleanupPending(operation: Operation): boolean {
+  const details = operation.details
+  if (!details || typeof details !== 'object') return false
+  const cleanup = details.cleanup
+  return (
+    typeof cleanup === 'object' &&
+    cleanup !== null &&
+    'status' in cleanup &&
+    cleanup.status === 'pending'
+  )
+}
+
+/** A terminal row whose cleanup is pending: what the `operations.cleanup` job retries. */
+function awaitsCleanup(state: string, operation: Operation | null): boolean {
+  return isTerminalOperationState(state) && operation !== null && isCleanupPending(operation)
+}
+
 export class OperationStore {
   private readonly scope: WorkspaceDb
   protected readonly createOrJoinTransaction: TransactionRunner
 
-  /** One workspace's queries (POD-6959 design 2.4): every statement binds its workspace. */
-  constructor(queries: WorkspaceQueries) {
+  /**
+   * One workspace's queries (POD-6959 design 2.4): every statement binds its workspace.
+   * `cleanupPending` schedules the `operations.cleanup` job (POD-8127, `cleanup.ts`); it is
+   * called in the transaction of the write that first marks a row's cleanup pending.
+   */
+  constructor(
+    queries: WorkspaceQueries,
+    private readonly cleanupPending: () => Promise<void> = async () => undefined,
+  ) {
     this.scope = queries.db
     this.createOrJoinTransaction = queries.createOrJoinTransaction
   }
@@ -393,6 +418,14 @@ export class OperationStore {
     await this.createOrJoinTransaction(async () => {
       const current = await this.get(operation.id)
       if (!current) return
+      // The reason for the cleanup job and the job commit together; a retry that leaves the
+      // row pending schedules nothing (the run answers its own `again`).
+      if (
+        awaitsCleanup(operation.state, operation) &&
+        !awaitsCleanup(current.state, current.operation)
+      ) {
+        await this.cleanupPending()
+      }
       const { payload, ...columns } = rowFor(operation)
       if (current.operation) {
         await updateOperationWithPayload(this.db).run({
@@ -459,18 +492,7 @@ export class OperationStore {
   /** Terminal rows whose kind cleanup still needs an idempotent retry. */
   async pendingCleanup(): Promise<OperationRow[]> {
     const rows = await operationsByUpdate(this.db).all()
-    return rows.map(toRow).filter((row) => {
-      if (!isTerminalOperationState(row.state) || !row.operation) return false
-      const details = row.operation.details
-      if (!details || typeof details !== 'object') return false
-      const cleanup = details.cleanup
-      return (
-        typeof cleanup === 'object' &&
-        cleanup !== null &&
-        'status' in cleanup &&
-        cleanup.status === 'pending'
-      )
-    })
+    return rows.map(toRow).filter((row) => awaitsCleanup(row.state, row.operation))
   }
 
   /** Newest first — what Settings → Updates lists (§3.7). */

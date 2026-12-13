@@ -15,6 +15,7 @@ import {
   isNull,
   lt,
   ne,
+  or,
   sql,
 } from 'drizzle-orm'
 import { type HandleFacts, p, prepared, type SignInRow } from '../statements'
@@ -22,7 +23,15 @@ import { type HandleFacts, p, prepared, type SignInRow } from '../statements'
 type Tables = HandleFacts['tables']
 
 export type MembershipStatus = 'invited' | 'active' | 'disabled' | 'removed'
-export type MembershipRole = 'admin' | 'member'
+export type MembershipRole = 'admin' | 'member' | 'support'
+
+/**
+ * A membership that admits nobody once its support grant expired (POD-8549): a row without
+ * an expiry (every membership but a support grant) is unaffected. Compares the time, so no
+ * job has to end a grant when it expires.
+ */
+const unexpired = (t: Tables) =>
+  or(isNull(t.membership.expiresAt), gt(t.membership.expiresAt, p(t.membership.expiresAt, 'now')))
 
 // ---------------------------------------------------------------------------
 // The workspace revision (section 1.4)
@@ -98,6 +107,26 @@ export const membershipOf = prepared<{ workspaceId: string; memberId: string }, 
       .where(and(ofWorkspace(t), eq(t.membership.memberId, p(t.membership.memberId, 'memberId')))),
 )
 
+export const noticeRecipient = prepared<
+  { workspaceId: string; memberId: string },
+  { email: string }
+>((db, t) =>
+  db
+    .select({ email: t.user.email })
+    .from(t.membership)
+    .innerJoin(t.user, eq(t.user.id, t.membership.accountId))
+    .where(
+      and(
+        ofWorkspace(t),
+        eq(t.membership.memberId, p(t.membership.memberId, 'memberId')),
+        eq(t.membership.status, 'active'),
+        // Temporary support access must never subscribe a visitor to workspace mail.
+        inArray(t.membership.role, ['admin', 'member']),
+        eq(t.user.emailVerified, true),
+      ),
+    ),
+)
+
 /** The live (active or disabled) membership of an account in a workspace; at most one. */
 export const liveMembershipOfAccount = prepared<
   { workspaceId: string; accountId: string },
@@ -113,6 +142,14 @@ export const liveMembershipOfAccount = prepared<
         inArray(t.membership.status, ['active', 'disabled']),
       ),
     ),
+)
+
+/** Deletion reaches former memberships too, including earlier seats in the same workspace. */
+export const membershipsOfAccount = prepared<{ accountId: string }, MembershipRow>((db, t) =>
+  db
+    .select(membershipColumns(t))
+    .from(t.membership)
+    .where(eq(t.membership.accountId, p(t.membership.accountId, 'accountId'))),
 )
 
 /** Every live membership of an account, in any workspace, through the account index. */
@@ -146,6 +183,25 @@ export const activeMembershipOfAccount = prepared<{ accountId: string }, { membe
 /** Whether the workspace has any membership at all. */
 export const anyMembership = prepared<{ workspaceId: string }, { memberId: string }>((db, t) =>
   db.select({ memberId: t.membership.memberId }).from(t.membership).where(ofWorkspace(t)).limit(1),
+)
+
+/**
+ * The seats a workspace's memberships take: `active` and `invited` ones. A
+ * plan's member limit counts these (`IdentityConfig.memberLimit`); `disabled`
+ * and `removed` take none.
+ */
+export const seatsOfWorkspace = prepared<{ workspaceId: string }, { seats: number }>((db, t) =>
+  db
+    .select({ seats: sql<number>`count(*)`.mapWith(Number) })
+    .from(t.membership)
+    .where(
+      and(
+        ofWorkspace(t),
+        inArray(t.membership.status, ['active', 'invited']),
+        // A support grant takes no seat (POD-8549).
+        ne(t.membership.role, 'support'),
+      ),
+    ),
 )
 
 /** Another active admin than `memberId`: the last one cannot be demoted, disabled or removed. */
@@ -383,6 +439,32 @@ export const revokeInvitationById = prepared<{ id: string; now: Date }, { id: st
     .returning({ id: t.invitation.id }),
 )
 
+/** An account deletion erases invitation addresses for this seat only. */
+export const deleteInvitationsOfMember = prepared<{ workspaceId: string; memberId: string }>(
+  (db, t) =>
+    db
+      .delete(t.invitation)
+      .where(
+        and(
+          eq(t.invitation.workspaceId, p(t.invitation.workspaceId, 'workspaceId')),
+          eq(t.invitation.memberId, p(t.invitation.memberId, 'memberId')),
+        ),
+      ),
+)
+
+export const redactMembershipEvents = prepared<{ workspaceId: string; memberId: string }>((db, t) =>
+  db
+    .update(t.membershipEvent)
+    .set({ invitedEmail: null })
+    .where(
+      and(
+        eq(t.membershipEvent.workspaceId, p(t.membershipEvent.workspaceId, 'workspaceId')),
+        eq(t.membershipEvent.memberId, p(t.membershipEvent.memberId, 'memberId')),
+        isNotNull(t.membershipEvent.invitedEmail),
+      ),
+    ),
+)
+
 /** Issuing a new invitation for a membership, or ending the membership, revokes its earlier ones. */
 export const revokeInvitationsOfMember = prepared<{
   workspaceId: string
@@ -457,6 +539,8 @@ export interface ResolutionRow extends SignInRow {
   memberId: string | null
   role: string | null
   status: string | null
+  /** A support grant's expiry (POD-8549); null on every other membership. */
+  grantExpiresAt: Date | null
 }
 
 /**
@@ -481,11 +565,13 @@ export const signInWithMembership = prepared<
       lastSeenAt: t.session.lastSeenAt,
       expiresAt: t.session.expiresAt,
       fixedExpiry: t.session.fixedExpiry,
+      authenticatedAt: t.session.authenticatedAt,
       accountEmail: t.user.email,
       accountEmailVerified: t.user.emailVerified,
       memberId: t.membership.memberId,
       role: t.membership.role,
       status: t.membership.status,
+      grantExpiresAt: t.membership.expiresAt,
     })
     .from(t.session)
     .innerJoin(t.user, eq(t.user.id, t.session.userId))
@@ -544,6 +630,8 @@ export const heldSignInStillValid = prepared<
         eq(t.membership.status, 'active'),
         eq(t.membership.memberId, p(t.membership.memberId, 'memberId')),
         eq(t.membership.role, p(t.membership.role, 'role')),
+        // An expired support grant fails its next heartbeat (POD-8549).
+        unexpired(t),
       ),
     ),
 )
@@ -575,7 +663,8 @@ export const sameMachineFacts = prepared<{ workspaceId: string }, SameMachineRow
       )}`,
     })
     .from(t.membership)
-    .where(and(ofWorkspace(t), eq(t.membership.status, 'active')))
+    // A support grant is never the sole member the same-machine rule admits (POD-8549).
+    .where(and(ofWorkspace(t), eq(t.membership.status, 'active'), ne(t.membership.role, 'support')))
     .limit(2),
 )
 
@@ -602,6 +691,7 @@ export const signInsOfWorkspace = prepared<
       lastSeenAt: t.session.lastSeenAt,
       expiresAt: t.session.expiresAt,
       fixedExpiry: t.session.fixedExpiry,
+      authenticatedAt: t.session.authenticatedAt,
       memberId: t.membership.memberId,
       memberName: t.user.name,
     })
@@ -655,4 +745,95 @@ export const revokeDeviceSignInsByKind = prepared<
       ),
     )
     .returning({ id: t.session.id }),
+)
+
+// ---------------------------------------------------------------------------
+// Support grants (POD-8549)
+// ---------------------------------------------------------------------------
+
+/** Writes a support grant's facts onto its membership, in the grant's own transaction. */
+export const setSupportGrant = prepared<{
+  workspaceId: string
+  memberId: string
+  expiresAt: Date
+  grantedBy: string
+  reason: string | null
+}>((db, t) =>
+  db
+    .update(t.membership)
+    .set({
+      expiresAt: sql.placeholder('expiresAt'),
+      grantedBy: sql.placeholder('grantedBy'),
+      reason: sql.placeholder('reason'),
+    })
+    .where(and(ofWorkspace(t), eq(t.membership.memberId, p(t.membership.memberId, 'memberId')))),
+)
+
+/** Marks a support grant ended at `now`. */
+export const endSupportGrantRow = prepared<{ workspaceId: string; memberId: string; now: Date }>(
+  (db, t) =>
+    db
+      .update(t.membership)
+      .set({ endedAt: sql.placeholder('now') })
+      .where(and(ofWorkspace(t), eq(t.membership.memberId, p(t.membership.memberId, 'memberId')))),
+)
+
+export interface SupportGrantRow {
+  memberId: string
+  accountId: string | null
+  status: string
+  createdAt: Date
+  expiresAt: Date | null
+  endedAt: Date | null
+  grantedBy: string | null
+  reason: string | null
+  accountName: string | null
+  accountEmail: string | null
+}
+
+const supportGrantColumns = (t: Tables) => ({
+  memberId: t.membership.memberId,
+  accountId: t.membership.accountId,
+  status: t.membership.status,
+  createdAt: t.membership.createdAt,
+  expiresAt: t.membership.expiresAt,
+  endedAt: t.membership.endedAt,
+  grantedBy: t.membership.grantedBy,
+  reason: t.membership.reason,
+  accountName: t.user.name,
+  accountEmail: t.user.email,
+})
+
+/** The support grants that admit someone now, earliest expiry first. */
+export const activeSupportGrants = prepared<{ workspaceId: string; now: Date }, SupportGrantRow>(
+  (db, t) =>
+    db
+      .select(supportGrantColumns(t))
+      .from(t.membership)
+      .leftJoin(t.user, eq(t.user.id, t.membership.accountId))
+      .where(
+        and(
+          ofWorkspace(t),
+          eq(t.membership.role, 'support'),
+          eq(t.membership.status, 'active'),
+          gt(t.membership.expiresAt, p(t.membership.expiresAt, 'now')),
+        ),
+      )
+      .orderBy(asc(t.membership.expiresAt), asc(t.membership.memberId)),
+)
+
+/** One support grant by its membership, in any state. */
+export const supportGrantOf = prepared<{ workspaceId: string; memberId: string }, SupportGrantRow>(
+  (db, t) =>
+    db
+      .select(supportGrantColumns(t))
+      .from(t.membership)
+      .leftJoin(t.user, eq(t.user.id, t.membership.accountId))
+      .where(
+        and(
+          ofWorkspace(t),
+          eq(t.membership.memberId, p(t.membership.memberId, 'memberId')),
+          eq(t.membership.role, 'support'),
+        ),
+      ),
 )

@@ -12,7 +12,7 @@ const webRoot = fileURLToPath(new URL('..', import.meta.url))
 const out = resolve(process.argv[2] ?? '.artifacts/harness-startup')
 const names = process.argv.length > 3 ? process.argv.slice(3) : ['settings-frame', 'deck']
 assert(
-  names.every((name) => ['settings-frame', 'deck'].includes(name)),
+  names.every((name) => ['settings-frame', 'deck', 'sync-status'].includes(name)),
   'Unknown harness screen',
 )
 mkdirSync(out, { recursive: true })
@@ -84,7 +84,7 @@ try {
           screen.failed.push({ url: response.url(), status: response.status() })
       })
       await page.goto(
-        `${origin}/harness/${name}.html${name === 'settings-frame' ? '?page=appearance&populated' : ''}`,
+        `${origin}/harness/${name}.html${name === 'settings-frame' ? '?page=appearance&populated' : name === 'sync-status' ? '?state=connection-limit' : ''}`,
         { waitUntil: 'domcontentloaded' },
       )
       if (name === 'settings-frame') {
@@ -98,6 +98,11 @@ try {
         })
         await expect(page.getByText('Studio', { exact: true }).first()).toBeVisible()
         await expect(page.getByText('Travel laptop', { exact: true }).first()).toBeVisible()
+      } else if (name === 'sync-status') {
+        await page.getByTestId('sync-item').click()
+        await expect(page.getByTestId('sync-connection-line')).toContainText(
+          'This workspace has too many open connections. Close a window and try again.',
+        )
       } else {
         await page.waitForFunction(() => Boolean(window.deck))
         await page.evaluate(() => window.deck.setWidth(525))

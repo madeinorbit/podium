@@ -73,7 +73,7 @@ describe('header display answers', () => {
       const before = ids
       for (const id of ['a', 'cold']) {
         f.change(id, { lastActiveAt: stamp(NOW + 1000), agentState: {
-          phase: 'working', since: stamp(), stateObservedAt: stamp(NOW + 1000), nativeSubagentCount: 0,
+          phase: 'working', since: stamp(), nativeSubagentCount: 0,
         } })
         expect(ids).toBe(before)
         expect(count).toBe(3)

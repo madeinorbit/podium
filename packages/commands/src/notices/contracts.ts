@@ -25,7 +25,7 @@ export const noticeMarkAllReadInput = z.object({}).passthrough()
 export const noticeListInput = z.object({
   limit: z.number().int().min(1).max(200).optional(),
   /** The last notice of the previous page. */
-  before: z.object({ createdAt: z.string(), id: z.string() }).optional(),
+  before: z.object({ createdAt: z.string().max(4096), id: z.string().max(4096) }).optional(),
 })
 export type NoticeListInput = z.infer<typeof noticeListInput>
 

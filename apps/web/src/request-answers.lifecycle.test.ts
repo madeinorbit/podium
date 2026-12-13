@@ -176,9 +176,14 @@ describe('request answer lifetime', () => {
   it('records mention errors and releases paths when the menu closes', async () => {
     const result = deferred<{ paths: string[] }>()
     const view = new FileMentionView({
-      files: { search: { query: () => result.promise } },
+      machineQueries: { ask: { query: async () => ({ ok: true, answer: await result.promise }) } },
     } as never)
-    const request = view.search({ root: '/repo', query: 'src', limit: 6 })
+    const request = view.search({
+      root: '/repo',
+      machineId: 'machine-1' as never,
+      query: 'src',
+      limit: 6,
+    })
     result.reject(new Error('offline'))
     await request
     expect(view.error).toBe('offline')

@@ -1,6 +1,7 @@
 import { levelConfigVersion } from './level-control'
 import { type LogLevel, meetsThreshold, moreVerbose } from './levels'
 import type { LogRecord } from './record'
+import { scrubLogRecord, scrubLogText } from './scrub'
 
 /**
  * A sink receives every record the emission gate lets through and applies its
@@ -127,6 +128,15 @@ export function emissionGate(nsLevel: LogLevel): LogLevel | null {
   return gate
 }
 
+// A direct sink.write (notably a client or fleet file) has not passed through
+// dispatch. Share the scrubbed record only during synchronous fan-out, never
+// cache a caller's mutable record across writes.
+let dispatching: LogRecord | undefined
+
+export function scrubForSink(record: LogRecord): LogRecord {
+  return record === dispatching ? record : scrubLogRecord(record)
+}
+
 /**
  * Fan one record out. FAIL-OPEN, per spec: a throwing sink is unregistered
  * after a single local warning and never again touched, and the throw never
@@ -134,6 +144,16 @@ export function emissionGate(nsLevel: LogLevel): LogLevel | null {
  * be able to break the app it is describing.
  */
 export function dispatch(record: LogRecord, nsLevel: LogLevel): void {
+  const previous = dispatching
+  dispatching = scrubLogRecord(record)
+  try {
+    fanOut(dispatching, nsLevel)
+  } finally {
+    dispatching = previous
+  }
+}
+
+function fanOut(record: LogRecord, nsLevel: LogLevel): void {
   // Snapshot: a failing sink unregisters itself mid-iteration.
   for (const sink of [...sinks]) {
     if (!meetsThreshold(record.level, sink.minLevel ?? nsLevel)) continue
@@ -209,9 +229,11 @@ function warnOnce(sink: Sink, err: unknown, what = 'threw and has been disabled'
   // package that is allowed to talk to the console unconditionally.
   try {
     console.warn(
-      `[podium:logger] sink '${sink.name}' ${what}: ${
-        err instanceof Error ? err.message : String(err)
-      }`,
+      scrubLogText(
+        `[podium:logger] sink '${sink.name}' ${what}: ${
+          err instanceof Error ? err.message : String(err)
+        }`,
+      ),
     )
   } catch {
     // Even the warning is best-effort. There is nowhere left to report to.

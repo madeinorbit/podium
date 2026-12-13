@@ -1,17 +1,35 @@
-import type { ServerReadiness } from '@podium/model'
+import type { ClientServerCapabilities, ServerReadiness } from '@podium/model'
 import type { Hono } from 'hono'
 import type { MembershipCatchUpStatus } from './identity/identity-changes'
+import { SELF_HOSTED_CAPABILITIES, type ServerCapabilities } from './server-mode'
+
+export function publicServerInfo(capabilities: ServerCapabilities) {
+  // Unbound and public even on hosted. Never spread internal flags or workspace data.
+  return {
+    capabilities: {
+      hosted: capabilities.mode === 'hosted',
+      ...(capabilities.noticeEmail ? { noticeEmail: true as const } : {}),
+      serverUpdates: capabilities.serverUpdates,
+      serverTransfer: capabilities.serverTransfer,
+      setupRoutes: capabilities.setupRoutes,
+      hostSignIn: capabilities.hostSignIn,
+      hostMachine: capabilities.hostMachine,
+    } satisfies ClientServerCapabilities,
+  }
+}
 
 /** Public, non-secret lifecycle status. This route stays independent from the
  * setup compatibility route so setup composition can evolve in its owner lane. */
 export function registerReadinessRoute(
   app: Hono,
-  readiness: () => ServerReadiness,
+  readiness: () => ServerReadiness | Promise<ServerReadiness>,
   /** Hosted with a separate identity database: how its changes are followed (POD-7947). */
-  membershipCatchUp?: () => MembershipCatchUpStatus | Promise<MembershipCatchUpStatus>,
-  /** `setupPage: false` (a hosted server) leaves `/setup/mobile` out. Default: served. */
-  opts: { setupPage?: boolean } = {},
+  membershipCatchUp?: (
+    request: Request,
+  ) => MembershipCatchUpStatus | undefined | Promise<MembershipCatchUpStatus | undefined>,
+  capabilities: ServerCapabilities = SELF_HOSTED_CAPABILITIES,
 ): void {
+  const server = publicServerInfo(capabilities)
   /**
    * 503 WHILE THE DATA PLANE IS BLOCKED (PDM-26), body unchanged.
    *
@@ -24,18 +42,20 @@ export function registerReadinessRoute(
    * what it read before; only the code now agrees with it.
    */
   app.get('/readiness', async (c) => {
-    const status = readiness()
+    const status = await readiness()
+    const followed = await membershipCatchUp?.(c.req.raw)
     return c.json(
       {
         ...status,
-        ...(membershipCatchUp ? { membershipCatchUp: await membershipCatchUp() } : {}),
+        server,
+        ...(followed ? { membershipCatchUp: followed } : {}),
       },
       status.dataPlane === 'available' ? 200 : 503,
     )
   })
-  if (opts.setupPage === false) return
-  app.get('/setup/mobile', (c) => {
-    const status = readiness()
+  if (!capabilities.setupRoutes) return
+  app.get('/setup/mobile', async (c) => {
+    const status = await readiness()
     if (status.dataPlane === 'available') return c.redirect('/')
     const pending = status.state === 'activation_pending'
     const heading = pending

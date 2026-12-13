@@ -22,7 +22,7 @@ import type {
 } from '@podium/client-graph/agent-setup-view'
 import { observer } from '@podium/client-graph/react'
 import type { BuiltinHarnessKind, MachineId } from '@podium/model'
-import type { HarnessInstallAction } from '@podium/protocol'
+import type { HarnessAction } from '@podium/protocol'
 import {
   ArrowRight,
   Check,
@@ -887,13 +887,13 @@ const DetailPage = observer(function DetailPage({
   const chip = STATUS_CHIP[item.status]
   const maker = MAKER[item.kind]
   const sections = new Map(detail.sections.map((section) => [section.key, section.actions]))
-  const has = (key: string, action: HarnessInstallAction) =>
+  const has = (key: string, action: HarnessAction) =>
     (sections.get(key as never) ?? []).includes(action)
   const step = item.status === 'installing' ? installStep(item) : undefined
   const updates = sections.get('updates') ?? []
   const own = sections.get('own') ?? []
   const installActions = sections.get('install') ?? []
-  const press = (action: HarnessInstallAction) => detail.press(action)
+  const press = (action: HarnessAction) => detail.press(action)
   const signedIn = item.signIn.state === 'signed-in' || item.signIn.state === 'saved-credential'
   return (
     <>
@@ -1112,6 +1112,11 @@ const Answers = observer(function Answers({ detail }: { detail: AgentSetupDetail
         </p>
       )}
       {detail.error && <Notice tone="warn">{detail.error}</Notice>}
+      {detail.canRetryRead && (
+        <Button size="sm" variant="outline" onClick={() => detail.retryRead()}>
+          Try again
+        </Button>
+      )}
       {detail.pendingSessionsNote && <Notice>{detail.pendingSessionsNote}</Notice>}
       {changes && (
         <section aria-label="Podium’s changes" className="mx-4 mt-3 space-y-2 sm:mx-[22px]">
@@ -1122,14 +1127,8 @@ const Answers = observer(function Answers({ detail }: { detail: AgentSetupDetail
           ) : (
             changes.map((change) => (
               <div key={change.id} className="rounded-md border border-border p-2 text-xs">
-                <p className="m-0 font-mono break-all">{change.file}</p>
-                <p className="m-0 mt-1 text-muted-foreground">
-                  {change.edit.kind === 'owned-file'
-                    ? 'File created by Podium'
-                    : change.edit.kind === 'hook-handlers'
-                      ? `Podium’s hooks for ${change.edit.events.length} events`
-                      : `${change.edit.path.join('.')} = ${JSON.stringify(change.edit.value)}`}
-                </p>
+                <p className="m-0 font-mono break-all">{change.path}</p>
+                <p className="m-0 mt-1 text-muted-foreground">{change.summary}</p>
                 {change.status && (
                   <p className="m-0 mt-1 text-muted-foreground">
                     {change.status === 'changed'
@@ -1213,7 +1212,7 @@ const DetailFooter = observer(function DetailFooter({
   installActions,
 }: {
   detail: AgentSetupDetail
-  installActions: readonly HarnessInstallAction[]
+  installActions: readonly HarnessAction[]
 }) {
   if (detail.confirmingRemove)
     return (

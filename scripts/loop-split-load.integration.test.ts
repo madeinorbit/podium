@@ -3,7 +3,8 @@ import { CLIENT_WIRE_VERSION } from '@podium/protocol'
 import { startLoopMetrics } from '@podium/runtime/loop-metrics'
 import { fixtureWriteScope } from '@podium/sync/testing'
 import { describe, expect, it } from 'vitest'
-import { SessionRegistry } from '../apps/server/src/relay'
+import { SessionRegistry } from '../apps/server/src/live/relay'
+import { perf } from '../apps/server/src/modules/perf/registry'
 import type { IssueRow } from '../apps/server/src/store'
 import { attachHostDaemon } from '../apps/server/src/test-support/host-daemon'
 import { openTestStore } from '../apps/server/src/test-support/open-test-store'
@@ -95,16 +96,16 @@ describe('loop split representative load', () => {
       for (let index = 0; index < SESSION_COUNT; index += 1) {
         sessionIds.push(
           (
-            await registry.modules.sessions.createSession({
+            await registry.live.sessions.createSession({
               agentKind: 'shell',
               cwd: `/representative-load/session-${index}`,
             })
           ).sessionId,
         )
       }
-      registry.modules.sessions.flushBroadcasts()
-      expect(await registry.modules.sessions.readSessionFacts()).toHaveLength(SESSION_COUNT)
-      expect(await registry.modules.issues.reports.list()).toHaveLength(ISSUE_COUNT)
+      registry.live.sessions.flushBroadcasts()
+      expect(await registry.live.sessions.readSessionFacts()).toHaveLength(SESSION_COUNT)
+      expect(await registry.services.issues.reports.list()).toHaveLength(ISSUE_COUNT)
 
       const clients: Array<{
         id: string
@@ -149,7 +150,7 @@ describe('loop split representative load', () => {
       // into the measured steady-state window.
       await new Promise((resolve) => setTimeout(resolve, 250))
 
-      registry.modules.perf.reset()
+      perf.reset()
       const loopWarnings: string[] = []
       loop = startLoopMetrics({
         longTickMs: LOOP_P99_TARGET_MS,
@@ -177,12 +178,12 @@ describe('loop split representative load', () => {
             type,
             sessionId: targetSession,
           })
-          await registry.modules.sessions.flushBroadcasts()
+          await registry.live.sessions.flushBroadcasts()
           if (type === 'attach') {
             expect(client.attached.length).toBe(attachedBefore + 1)
             expect(client.attached.at(-1)).toBe(targetSession)
           }
-          expect(registry.modules.perf.snapshot().phases[`ws.${type}`]?.count).toBe(cycle + 1)
+          expect(perf.snapshot().phases[`ws.${type}`]?.count).toBe(cycle + 1)
           interactionMs.push(performance.now() - startedAt)
         }
         // Representative interaction cadence; do not turn this into a worker
@@ -191,17 +192,17 @@ describe('loop split representative load', () => {
       }
 
       const eventLoop = loop.snapshot()
-      const perf = registry.modules.perf.snapshot().phases
+      const phases = perf.snapshot().phases
       expect(percentile(interactionMs, 0.95)).toBeLessThan(INTERACTION_P95_TARGET_MS)
       expect(percentile(interactionMs, 0.99)).toBeLessThan(INTERACTION_P99_TARGET_MS)
       expect(eventLoop.p99, loopWarnings.join('\n')).toBeLessThan(LOOP_P99_TARGET_MS)
-      expect(perf['ws.attach']).toMatchObject({ count: INTERACTION_CYCLES })
-      expect(perf['ws.detach']).toMatchObject({ count: INTERACTION_CYCLES })
-      expect(perf['ws.attach']?.p95Ms).toBeLessThan(INTERACTION_P95_TARGET_MS)
-      expect(perf['ws.attach']?.p99Ms).toBeLessThan(INTERACTION_P99_TARGET_MS)
-      expect(perf['ws.detach']?.p95Ms).toBeLessThan(INTERACTION_P95_TARGET_MS)
-      expect(perf['ws.detach']?.p99Ms).toBeLessThan(INTERACTION_P99_TARGET_MS)
-      expect(perf['sessionsBroadcast.total']?.p99Ms).toBeLessThan(LOOP_P99_TARGET_MS)
+      expect(phases['ws.attach']).toMatchObject({ count: INTERACTION_CYCLES })
+      expect(phases['ws.detach']).toMatchObject({ count: INTERACTION_CYCLES })
+      expect(phases['ws.attach']?.p95Ms).toBeLessThan(INTERACTION_P95_TARGET_MS)
+      expect(phases['ws.attach']?.p99Ms).toBeLessThan(INTERACTION_P99_TARGET_MS)
+      expect(phases['ws.detach']?.p95Ms).toBeLessThan(INTERACTION_P95_TARGET_MS)
+      expect(phases['ws.detach']?.p99Ms).toBeLessThan(INTERACTION_P99_TARGET_MS)
+      expect(phases['sessionsBroadcast.total']?.p99Ms).toBeLessThan(LOOP_P99_TARGET_MS)
     } finally {
       loop?.stop()
       await registry.dispose()

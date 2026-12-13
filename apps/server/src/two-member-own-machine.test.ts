@@ -22,10 +22,10 @@ import { mintSigningKeyPair, publicKeyWire } from '@podium/runtime/signing'
 import { createTRPCClient, httpLink } from '@trpc/client'
 import { TRPCError } from '@trpc/server'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import { RepoRegistry } from './repo-registry'
 import { type AppRouter, appRouter } from './router'
 import { SELF_HOSTED_WORKSPACE_ID } from './self-hosted-workspace'
 import { permissiveFixturePrincipal } from './test-support/capabilities'
+import { requestPartsOf } from './test-support/request-parts'
 import {
   MEMBERS,
   type MemberName,
@@ -42,7 +42,7 @@ afterAll(async () => {
 })
 
 const store = () => f.handle.registry.sessionStore
-const machines = () => f.handle.registry.modules.machines
+const machines = () => f.handle.registry.live.machines
 // biome-ignore lint/suspicious/noExplicitAny: tRPC procedures addressed by one loose shape
 const trpc = async (who: MemberName): Promise<any> => (await f.as(who)).trpc
 
@@ -129,8 +129,8 @@ describe('a member adds a machine of their own', () => {
 describe('an agent may not mint an enrollment code', () => {
   async function agentCaller(onBehalfOf: UserId, role: 'admin' | 'worker') {
     const registry = f.handle.registry
-    const repos = new RepoRegistry(registry, registry.sessionStore)
-    
+    const repos = registry.services.repos
+
     const capability = {
       workspaceId: SELF_HOSTED_WORKSPACE_ID,
       role,
@@ -139,7 +139,7 @@ describe('an agent may not mint an enrollment code', () => {
       onBehalfOf,
     }
     return appRouter.createCaller({
-      registry,
+      ...requestPartsOf(registry),
       repos,
       capability,
       principal: permissiveFixturePrincipal(SELF_HOSTED_WORKSPACE_ID, capability, {

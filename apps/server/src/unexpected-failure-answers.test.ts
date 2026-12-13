@@ -35,9 +35,7 @@ import { MailRefusal } from './modules/messages/refusal'
 import { HandoffRefusalError } from './modules/sessions/handoff/refusal'
 import { SESSION_NOT_FOUND, SessionGateRefusal } from './modules/sessions/session-access'
 import { errorOfRecord } from './modules/sessions/session-handoff-effect'
-import { launchErrorOfRecord } from './modules/sessions/session-launch-effect'
 import { SettingsPatchRefused } from './modules/settings/service'
-import { ShippingAdmissionError, ShippingOrderAccessError } from './modules/shipping/service'
 import { trpcErrorRefusal } from './modules/sync-write/family'
 import { ReleaseApprovalRefusal } from './modules/updates/release-approval'
 import { UsageAttributionUnavailable } from './modules/usage-summary'
@@ -195,16 +193,6 @@ const BRANDED: ReadonlyArray<{ name: string; error: () => Error; code: TRPCError
     name: 'AgentProfileRefusal',
     error: () => new AgentProfileRefusal('a profile named x already exists'),
     code: 'BAD_REQUEST',
-  },
-  {
-    name: 'ShippingAdmissionError',
-    error: () => new ShippingAdmissionError('blocked', 'the issue is blocked'),
-    code: 'PRECONDITION_FAILED',
-  },
-  {
-    name: 'ShippingOrderAccessError',
-    error: () => new ShippingOrderAccessError(),
-    code: 'NOT_FOUND',
   },
   {
     name: 'ReleaseApprovalRefusal',
@@ -390,23 +378,6 @@ describe('a failure an effect record carries back to its caller', () => {
     expect(classified).toBeInstanceOf(HandoffRefusalError)
     const fault = errorOfRecord({ error: { code: 'failed', message: 'Failed query: select 1' } })
     expect(fault).not.toBeInstanceOf(TRPCError)
-    expect(failureForClient(fault, false).text).toMatch(GENERIC)
-  })
-
-  it('rebuilds a launch record by its code when the run error is not in this process', () => {
-    expect(
-      launchErrorOfRecord(
-        { error: { code: 'refused', message: 'file attachments need a first prompt' } },
-        'the session could not start',
-      ),
-    ).toMatchObject({
-      code: 'PRECONDITION_FAILED',
-      message: 'file attachments need a first prompt',
-    })
-    const fault = launchErrorOfRecord(
-      { error: { code: 'failed', message: 'Failed query: insert into "sessions"' } },
-      'the session could not start',
-    )
     expect(failureForClient(fault, false).text).toMatch(GENERIC)
   })
 

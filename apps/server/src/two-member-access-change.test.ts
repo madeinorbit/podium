@@ -59,7 +59,7 @@ const dispatch = (
   principal: InboxPrincipalReference,
   queuedAt: number,
 ) =>
-  inst.handle.registry.modules.sessions.authorizeQueuedInputAtApply({
+  inst.handle.registry.live.sessions.authorizeQueuedInputAtApply({
     sessionId,
     principal,
     sourceMessageId: null,
@@ -172,18 +172,32 @@ it("signing Bob out closes that device's connection; ending all his sign-ins ref
   const inst = await boot()
   const { bob } = inst.members
   const first = await inst.as('bob')
-  const second = await inst.login('bob')
-  const secondCookie = second.headers.get('set-cookie')!.split(';', 1)[0]!
+  const secondCookie = await inst.signInDevice('bob')
   const firstFeed = await first.feed()
   const secondFeed = await inst.feedWith(secondCookie)
   expect(connectionsOf(inst, bob.id)).toHaveLength(2)
+  const queuedAt = Date.now()
+  const agentEdit = (description: string) =>
+    inst.agent(inst.sessions.bob).client.issues.update.mutate({
+      id: inst.tasks.bob,
+      patch: { description },
+    })
+  await agentEdit('before device sign-out')
 
   // One device signs out: only its own socket closes.
+  const signedOutAt = Date.now()
   expect((await first.fetch('/auth/logout', { method: 'POST' })).status).toBe(200)
-  await firstFeed.until(() => firstFeed.closed(), 2000)
+  await firstFeed.until(() => firstFeed.closed(), Math.max(1, 2000 - (Date.now() - signedOutAt)))
+  expect(Date.now() - signedOutAt).toBeLessThan(2000)
   expect(secondFeed.closed()).toBe(false)
   expect(connectionsOf(inst, bob.id)).toHaveLength(1)
-  const queuedAt = Date.now()
+  await agentEdit('after device sign-out')
+  expect(await dispatch(inst, inst.sessions.bob, queuedBy(bob.id), queuedAt)).toEqual({ ok: true })
+  expect(
+    (await fetch(`${inst.origin}/trpc/machines.list`, { headers: { cookie: secondCookie } }))
+      .status,
+  ).toBe(200)
+  await expect(inst.feedWith(first.cookie)).rejects.toThrow()
   await tick()
 
   // Ending every device sign-in of Bob's account refuses his other device from
@@ -222,7 +236,7 @@ it("ending a delegation refuses its agent's calls and the work queued under it",
   })
 
   // Bob ends the session: its binding, and the delegation with it, retires.
-  await inst.handle.registry.modules.sessions
+  await inst.handle.registry.live.sessions
     .killSession(inst.handle.registry.issues.reports.store.serverWriter, { sessionId })
     .catch(() => {})
 
@@ -237,7 +251,7 @@ it("ending a delegation refuses its agent's calls and the work queued under it",
 it("Bob's daemon reconnecting after Bob is disabled gets none of his queued work", async () => {
   const inst = await boot()
   const { alice, bob } = inst.members
-  const machines = inst.handle.registry.modules.machines
+  const machines = inst.handle.registry.live.machines
   const marker = 'typed-while-the-daemon-was-away'
   const before = inst.daemonFrames(inst.machines.bob).length
 
@@ -265,7 +279,7 @@ it("Bob's daemon reconnecting after Bob is disabled gets none of his queued work
   expect(sent.some((msg) => msg.type === 'input' && msg.data === marker)).toBe(false)
   expect(sent.some((msg) => msg.type === 'kill' && msg.sessionId === inst.sessions.bob)).toBe(true)
   // The daemon is back for everyone else, but Bob's agents act for nobody.
-  expect(machines.hasDaemon(inst.machines.bob)).toBe(true)
+  expect(machines.linkedHere(inst.machines.bob)).toBe(true)
   await expect(
     inst.agent(inst.sessions.bob).client.issues.update.mutate({
       id: inst.tasks.bob,

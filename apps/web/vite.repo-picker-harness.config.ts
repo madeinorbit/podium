@@ -22,6 +22,9 @@ export default defineConfig(async (env) => {
     ...real,
     plugins,
     root: fileURLToPath(new URL('.', import.meta.url)),
+    // Scan only this entry: the whole apps/web scan reaches the mobile fixtures, whose React Native
+    // Flow sources the dependency optimizer cannot read (harness/README.md).
+    optimizeDeps: { entries: ['harness/repo-picker.html'] },
     resolve: {
       ...(real.resolve as Record<string, unknown>),
       // The stubs go FIRST: object aliases are prefix-matched in declaration

@@ -1,5 +1,6 @@
 import { accountPageUrl } from '@podium/client-core/accounts'
 import { relativeTime } from '@podium/client-core/focus'
+import { useServerCapabilities } from '@podium/client-core/react/server-capabilities'
 import type { RecordRequest } from '@podium/client-graph/requested-records'
 import { lazy } from '@podium/mobx-helpers'
 import {
@@ -567,7 +568,11 @@ export const SignedInDevicesSection = observer(function SignedInDevicesSection({
   const readDevices = useCallback(() => api.auth.mobileSessions.query(), [api])
   const { request, reload } = useSettingsRecords('device', readDevices, deviceKey)
   const devices = useMemo(() => (request ? new AccountDevices(request) : null), [request])
-  const sessions = request?.answer === undefined ? null : (devices?.sessions ?? [])
+  const { hostSignIn } = useServerCapabilities()
+  const sessions =
+    request?.answer === undefined
+      ? null
+      : (devices?.sessions ?? []).filter((device) => hostSignIn || device.kind !== 'host')
   const [confirming, setConfirming] = useState<string | null>(null)
   const [revoking, setRevoking] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -806,6 +811,7 @@ export function PhonePairingFlow({
   autoStart?: boolean
   onSessionsChanged?: () => void
 }): JSX.Element {
+  const { setupRoutes } = useServerCapabilities()
   const capabilities = useServerAuthStatus()?.capabilities
   const httpOrigin = serverConfig(window.location).httpOrigin
   const api = useMemo(
@@ -982,6 +988,10 @@ export function PhonePairingFlow({
         return
       }
       if (result.mode === 'open') {
+        if (!setupRoutes) {
+          setFlow({ kind: 'error', reason: 'unavailable' })
+          return
+        }
         const canonical = canonicalOrigin(result.canonicalOrigin)
         const mobileUrl = mobileServerUrl(canonical)
         if (new URL(result.mobileUrl).href !== mobileUrl) {
@@ -1010,7 +1020,7 @@ export function PhonePairingFlow({
     } finally {
       starting.current = false
     }
-  }, [api])
+  }, [api, setupRoutes])
 
   useEffect(() => {
     // An effect replay must not mint a code for an opening React already discarded.
@@ -1130,7 +1140,9 @@ export function PhonePairingFlow({
         )}
 
         {flow.kind === 'error' &&
-          (flow.reason === 'public-url' || flow.reason === 'transport' ? (
+          (!setupRoutes ? (
+            <p role="alert">Phone pairing is temporarily unavailable. Please try again later.</p>
+          ) : flow.reason === 'public-url' || flow.reason === 'transport' ? (
             <PairingSetupRequired reason={flow.reason} onOpenAccess={onOpenAccess} />
           ) : (
             <div className="mt-4">

@@ -11,8 +11,9 @@ import { describe, expect, it, vi } from 'vitest'
 import type { ClientConn } from '../../gateway/client-registry'
 import { SELF_HOSTED_WORKSPACE_ID } from '../../self-hosted-workspace'
 import { testClientPrincipal } from '../../test-support/client-principal'
+import { followed } from '../../test-support/followed-fields'
 import { Session } from './session'
-import { activityMs, storedLastInputAtMs } from './stored-activity'
+import { activityMs } from './session-activity'
 
 const geo: Geometry = { cols: 80, rows: 24 }
 const CREATED = '2026-06-03T00:00:00.000Z'
@@ -23,10 +24,7 @@ function state(phase: AgentRuntimeState['phase'], since: string): AgentRuntimeSt
   return { phase, since, nativeSubagentCount: 0 }
 }
 
-function makeSession(
-  toDaemon = vi.fn(),
-  seed: { lastOutputAt?: string; turnPreviewEnabled?: boolean } = {},
-) {
+function makeSession(toDaemon = vi.fn(), seed: { turnPreviewEnabled?: boolean } = {}) {
   const session = new Session({
     ownerUserId: firstAdminMemberId(),
     ...seed,
@@ -87,7 +85,7 @@ describe('Session', () => {
     const session = makeSession()
     const idle = session.captureDurableState()
     const target = asMachineId('handoff-target')
-    session.handoffTargetMachineId = target
+    followed(session).handoffTargetMachineId = target
     const transferring = session.captureDurableState()
 
     session.restoreDurableState(idle, new Set(['handoffTargetMachineId']))
@@ -543,11 +541,11 @@ describe('Session', () => {
   })
 
   it('reports output a restart inherited, without a cached picture', () => {
-    // The daemon's last activity report names a last output (POD-7679): a revived session is
-    // told apart from one that never produced output, even without a picture.
-    const s = makeSession(undefined, { lastOutputAt: '2026-06-03T00:00:01.000Z' })
+    // The saved activity names a last output (POD-7679, POD-8050): a revived session is told
+    // apart from one that never produced output, even without a picture.
+    const s = makeSession()
     const a = makeClient('a')
-    s.terminal.attachClient(a)
+    s.terminal.attachClient(a, true)
     expect(a.sent.find((m) => m.type === 'attached')).toMatchObject({ outputSeen: true })
     expect(a.sent.filter((m) => m.type === 'outputFrame')).toEqual([])
   })
@@ -889,17 +887,6 @@ describe('Session', () => {
     expect(s.clearOffer()).toBe(true)
     expect('offer' in s.toMeta()).toBe(false)
   })
-
-  it('toMeta surfaces draftUpdatedAt only when a draft exists', () => {
-    const s = makeSession()
-    expect('draftUpdatedAt' in s.toMeta()).toBe(false)
-
-    s.draftUpdatedAt = '2026-06-24T12:00:00.000Z'
-    expect(s.toMeta().draftUpdatedAt).toBe('2026-06-24T12:00:00.000Z')
-
-    s.draftUpdatedAt = undefined
-    expect('draftUpdatedAt' in s.toMeta()).toBe(false)
-  })
 })
 
 describe('Session transcript cache (recent-delta window)', () => {
@@ -1040,10 +1027,11 @@ describe('Session transcript cache (recent-delta window)', () => {
 
   it('handleInput from the controller counts nothing on the server (the daemon keeps it)', () => {
     const s = makeSession()
+    const before = s.lastActiveAt
     // First attach makes this client the controller (see attachClient).
     s.terminal.attachClient(makeClient('c'))
     s.terminal.handleInput('c', Buffer.from('x').toString('base64'))
-    expect(s.activity.lastInputAt).toBeNull()
+    expect(s.lastActiveAt).toBe(before)
   })
 
   it('markResumed bumps lastResumedAt without touching lastActiveAt', () => {
@@ -1068,37 +1056,11 @@ describe('Session transcript cache (recent-delta window)', () => {
 
   it('toRow serializes the times as ISO (null when never set)', () => {
     const s = makeSession()
-    expect(s.toRow().lastOutputAt).toBeNull()
+    expect(s.toRow().lastResumedAt).toBeNull()
     s.markResumed()
     const iso = s.toRow().lastResumedAt
     expect(iso).not.toBeNull()
     expect(Number.isNaN(Date.parse(iso as string))).toBe(false)
-  })
-
-  it('seeds the stored activity report from SessionInit', () => {
-    const s = new Session({
-      ownerUserId: firstAdminMemberId(),
-      sessionId: asSessionId('s1'),
-      durableLabel: 'podium-s1',
-      agentKind: 'claude-code',
-      cwd: '/w',
-      title: 'w',
-      origin: { kind: 'spawn' },
-      createdAt: CREATED,
-      geometry: geo,
-      machineId: TEST_MACHINE,
-      toDaemon: vi.fn(),
-      lastInputAt: '2026-06-29T02:00:00.000Z',
-      busy: true,
-    })
-    expect(s.activity).toEqual({
-      lastInputAt: '2026-06-29T02:00:00.000Z',
-      lastHumanInputAt: null,
-      lastOutputAt: null,
-      active: false,
-      busy: true,
-    })
-    expect(s.toRow()).toMatchObject({ lastInputAt: '2026-06-29T02:00:00.000Z', busy: true })
   })
 
   it('seeds a malformed activity ISO as 0 (never NaN — would freeze hibernation)', () => {
@@ -1114,14 +1076,13 @@ describe('Session transcript cache (recent-delta window)', () => {
       geometry: geo,
       machineId: TEST_MACHINE,
       toDaemon: vi.fn(),
-      lastOutputAt: 'not-a-date',
-      lastInputAt: 'garbage',
       lastResumedAt: '',
     })
     // A NaN seed would make Math.max(..., NaN) === NaN and keep the session
-    // awake forever; the guard must fall back to 0 instead.
-    expect(activityMs(s.activity.lastOutputAt)).toBe(0)
-    expect(storedLastInputAtMs(s)).toBe(0)
+    // awake forever; the guard must fall back to 0 instead. The saved activity's times are read
+    // the same way (POD-8050).
+    expect(activityMs('not-a-date')).toBe(0)
+    expect(activityMs(null)).toBe(0)
     expect(s.terminal.lastResumedAtMs).toBe(0)
     // 0 serializes back to null, so a bad value doesn't poison the persisted row.
     expect(s.toRow().lastResumedAt).toBeNull()

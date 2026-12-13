@@ -14,14 +14,14 @@ import { join } from 'node:path'
 import type { Capability } from '@podium/model'
 import { asUserId } from '@podium/model'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { SessionRegistry } from '../../relay'
-import { RepoRegistry } from '../../repo-registry'
+import { SessionRegistry } from '../../live/relay'
 import { appRouter } from '../../router'
 import { SELF_HOSTED_WORKSPACE_ID } from '../../self-hosted-workspace'
 import type { SessionStore } from '../../store'
 import { memberFacts } from '../../store/fixtures/test-support'
 import { permissiveFixturePrincipal } from '../../test-support/capabilities'
 import { acceptingProviderFetch } from '../../test-support/fake-provider'
+import { requestPartsOf } from '../../test-support/request-parts'
 import { withSecret } from './vault'
 
 const OWNER = asUserId('user:no-secret-owner')
@@ -73,8 +73,8 @@ describe('acceptance 4: no secret leaves add or renew', () => {
       // Adding a key asks its provider; a test never reaches a real one (Task 13).
       credentialProviderFetch: acceptingProviderFetch,
     })
-    const repos = new RepoRegistry(registry, registry.sessionStore)
-    
+    const repos = registry.services.repos
+
     const store = registry.sessionStore
     await memberFacts(store).create(
       {
@@ -87,7 +87,7 @@ describe('acceptance 4: no secret leaves add or renew', () => {
       'not-a-real-hash',
     )
     const caller = appRouter.createCaller({
-      registry,
+      ...requestPartsOf(registry),
       repos,
       users: store.users,
       loginRequired: async () => true,

@@ -2,13 +2,16 @@
 
 import { asUserId, type MachineId, type UserId } from '@podium/model'
 import { TRPCError } from '@trpc/server'
-import type { RegistryModules, SessionRegistry } from '../../relay'
+import type { SessionStore } from '../../store'
+import type { LoginPropagationService } from '../machines/login-propagation'
+import type { MachineRows } from '../machines/machine-rows'
+import type { NativeLoginService } from './native-login'
 
 export interface NativeLoginState {
-  readonly store: Pick<SessionRegistry['sessionStore'], 'nativeLogins' | 'machines'>
-  readonly machineService: RegistryModules['machines']
-  readonly nativeLogin: RegistryModules['nativeLogin']
-  readonly loginPropagation?: Pick<RegistryModules['loginPropagation'], 'propagate'>
+  readonly store: Pick<SessionStore, 'nativeLogins' | 'machines'>
+  readonly machineService: Pick<MachineRows, 'listMachines'>
+  readonly nativeLogin: NativeLoginService
+  readonly loginPropagation?: Pick<LoginPropagationService, 'schedule'>
   readonly machineStanding: () => Promise<ReadonlyMap<MachineId, 'custody' | 'use'>>
   readonly now?: () => Date
 }
@@ -53,13 +56,14 @@ export async function useOnMyMachines(
     input.enabled,
     (native.now?.() ?? new Date()).toISOString(),
   )
-  // A tick reaches the caller's current machines now; future ones get it
-  // when they enroll or first run that harness. Unticking copies nothing
+  // A tick reaches the caller's current machines now, as one login copy job
+  // per machine (POD-8027); future ones get it when they enroll or first run
+  // that harness. Unticking copies nothing
   // more and recalls nothing already installed.
   if (input.enabled) {
     const refused: string[] = []
     for (const machineId of custody) {
-      const result = await native.loginPropagation?.propagate({
+      const result = await native.loginPropagation?.schedule({
         targetMachineId: machineId,
         agentKind: input.harness,
         principalUserId: owner,

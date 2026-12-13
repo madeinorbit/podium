@@ -113,7 +113,7 @@ const COMMIT_SITE_ROSTER: ReadonlyMap<string, RosterEntry> = new Map([
     },
   ],
   [
-    'apps/server/src/relay.ts',
+    'apps/server/src/live/relay.ts',
     {
       sites: 1,
       disposition:
@@ -142,7 +142,7 @@ const COMMIT_SITE_ROSTER: ReadonlyMap<string, RosterEntry> = new Map([
     {
       sites: 2,
       disposition:
-        'Preference patch and Telegram route writes return stored settings. emitSettingsChanged defers network/session reactions through afterCommit whenever a span remains open.',
+        'Preference patch writes return stored settings. emitSettingsChanged defers network/session reactions through afterCommit whenever a span remains open.',
     },
   ],
   [
@@ -322,19 +322,19 @@ const COMMIT_SITE_ROSTER: ReadonlyMap<string, RosterEntry> = new Map([
     },
   ],
   [
+    'apps/server/src/modules/sessions/interrupt-request.ts',
+    {
+      sites: 1,
+      disposition:
+        "POD-8016: a stop's create flags the cancel of the session's older open stop records inside the create's own unit of work; nothing is installed after the commit.",
+    },
+  ],
+  [
     'apps/server/src/modules/sessions/repository.ts',
     {
       sites: 3,
       disposition:
         "Session persistence tracks live installs against the baseline fold so a rolled-back parent repairs only its fields. The second site clears stale boot offers before applying the loaded session; boot hydration is outside command spans. The third (POD-7678) commits a run of runtime events that changes no session field: it installs nothing, and hands the commit's changes to the projection as the persist path does.",
-    },
-  ],
-  [
-    'apps/server/src/modules/sessions/session-interrupt-settler.ts',
-    {
-      sites: 1,
-      disposition:
-        'POD-7755: the command-ended settler persists the stop record outcome in the command transaction; no process-owned state is installed.',
     },
   ],
   [
@@ -345,14 +345,6 @@ const COMMIT_SITE_ROSTER: ReadonlyMap<string, RosterEntry> = new Map([
       disposition:
         'MOVED [POD-3366 Group D, audit site 8; POD-7681 machine retirement]. Both irreversible runtime teardowns run in the ' +
         '`apply` arm; the broadcast and the death notification are mechanism 3.',
-    },
-  ],
-  [
-    'apps/server/src/modules/shipping/service.ts',
-    {
-      sites: 12,
-      disposition:
-        'Two claims install through the staged LeaseProjection with per-order version checks. Cancellation, step, envelope, effect-result and recovery-debt writes are durable; audit appends durable event rows. Daemon acknowledgements occur at the existing owned effect/recovery boundary.',
     },
   ],
   [

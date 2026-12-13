@@ -11,12 +11,16 @@
         "busy": true,
         "lastInputAt": null,
         "lastHumanInputAt": null,
-        "lastOutputAt": null
+        "lastOutputAt": null,
+        "activityAt": null,
+        "submittedAt": null,
+        "personSubmittedAt": null,
+        "observedAt": "2026-01-02T03:04:05.000Z"
       },
       "parseAdded": {},
       "parseChanged": {},
       "parseDropped": {},
-      "encoded": "{\"sessionId\":\"sessionId\",\"active\":true,\"busy\":true,\"lastInputAt\":null,\"lastHumanInputAt\":null,\"lastOutputAt\":null}"
+      "encoded": "{\"sessionId\":\"sessionId\",\"active\":true,\"busy\":true,\"lastInputAt\":null,\"lastHumanInputAt\":null,\"lastOutputAt\":null,\"activityAt\":null,\"submittedAt\":null,\"personSubmittedAt\":null,\"observedAt\":\"2026-01-02T03:04:05.000Z\"}"
     },
     {
       "schema": "SessionActivityReport",
@@ -27,36 +31,48 @@
         "busy": true,
         "lastInputAt": "2026-01-02T03:04:05.000Z",
         "lastHumanInputAt": "2026-01-02T03:04:05.000Z",
-        "lastOutputAt": "2026-01-02T03:04:05.000Z"
+        "lastOutputAt": "2026-01-02T03:04:05.000Z",
+        "activityAt": "2026-01-02T03:04:05.000Z",
+        "submittedAt": "2026-01-02T03:04:05.000Z",
+        "personSubmittedAt": "2026-01-02T03:04:05.000Z",
+        "observedAt": "2026-01-02T03:04:05.000Z"
       },
       "parseAdded": {},
       "parseChanged": {},
       "parseDropped": {},
-      "encoded": "{\"sessionId\":\"sessionId\",\"active\":true,\"busy\":true,\"lastInputAt\":\"2026-01-02T03:04:05.000Z\",\"lastHumanInputAt\":\"2026-01-02T03:04:05.000Z\",\"lastOutputAt\":\"2026-01-02T03:04:05.000Z\"}"
+      "encoded": "{\"sessionId\":\"sessionId\",\"active\":true,\"busy\":true,\"lastInputAt\":\"2026-01-02T03:04:05.000Z\",\"lastHumanInputAt\":\"2026-01-02T03:04:05.000Z\",\"lastOutputAt\":\"2026-01-02T03:04:05.000Z\",\"activityAt\":\"2026-01-02T03:04:05.000Z\",\"submittedAt\":\"2026-01-02T03:04:05.000Z\",\"personSubmittedAt\":\"2026-01-02T03:04:05.000Z\",\"observedAt\":\"2026-01-02T03:04:05.000Z\"}"
     },
     {
-      "schema": "SessionLastActiveReport",
+      "schema": "SessionContextUseReport",
       "variant": "minimal",
       "wire": {
+        "usedTokens": null,
+        "capacityTokens": null,
+        "percent": 1,
+        "measuredAt": "2026-01-02T03:04:05.000Z",
         "sessionId": "sessionId",
-        "at": "2026-01-02T03:04:05.000Z"
+        "observedAt": "2026-01-02T03:04:05.000Z"
       },
       "parseAdded": {},
       "parseChanged": {},
       "parseDropped": {},
-      "encoded": "{\"sessionId\":\"sessionId\",\"at\":\"2026-01-02T03:04:05.000Z\"}"
+      "encoded": "{\"usedTokens\":null,\"capacityTokens\":null,\"percent\":1,\"measuredAt\":\"2026-01-02T03:04:05.000Z\",\"sessionId\":\"sessionId\",\"observedAt\":\"2026-01-02T03:04:05.000Z\"}"
     },
     {
-      "schema": "SessionLastActiveReport",
+      "schema": "SessionContextUseReport",
       "variant": "full",
       "wire": {
+        "usedTokens": 1,
+        "capacityTokens": 1,
+        "percent": 1,
+        "measuredAt": "2026-01-02T03:04:05.000Z",
         "sessionId": "sessionId",
-        "at": "2026-01-02T03:04:05.000Z"
+        "observedAt": "2026-01-02T03:04:05.000Z"
       },
       "parseAdded": {},
       "parseChanged": {},
       "parseDropped": {},
-      "encoded": "{\"sessionId\":\"sessionId\",\"at\":\"2026-01-02T03:04:05.000Z\"}"
+      "encoded": "{\"usedTokens\":1,\"capacityTokens\":1,\"percent\":1,\"measuredAt\":\"2026-01-02T03:04:05.000Z\",\"sessionId\":\"sessionId\",\"observedAt\":\"2026-01-02T03:04:05.000Z\"}"
     }
   ]
 }

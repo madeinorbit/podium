@@ -1,4 +1,5 @@
 import { firstAdminMemberId } from '@podium/model'
+import { seedSessionRow } from '../../test-support/session-row-seed'
 /**
  * THE STICKY POLICY SURVIVES A SERVER RESTART — through SQLite, not through a
  * `structuredClone` (POD-3081 review).
@@ -33,7 +34,7 @@ import { fixtureWriteScope } from '@podium/sync/testing'
 import { describe, expect, it, vi } from 'vitest'
 import { SELF_HOSTED_WORKSPACE_ID } from '../../self-hosted-workspace'
 import { createBunStoreExecutor } from '../../store/executor'
-import { legacyWorkspaceQueries } from '../../store/executor/sync-drizzle'
+import { workspaceQueries } from '../../store/executor/sync-drizzle'
 import { SessionsRepository } from '../../store/sessions'
 import type { SessionRow } from '../../store/types'
 import { openMigratedTestDatabase } from '../../test-support/migrated-database'
@@ -50,7 +51,7 @@ const stageQueries = (database: Parameters<typeof createBunStoreExecutor>[0]['da
   const stage = createBunStoreExecutor({ database }).queries
   if (!stage) throw new Error('the synchronous query capability is absent on this handle')
   // The self-hosted workspace's queries, as `SessionStore` builds them (POD-7015).
-  return legacyWorkspaceQueries(stage, SELF_HOSTED_WORKSPACE_ID)
+  return workspaceQueries(stage, SELF_HOSTED_WORKSPACE_ID)
 }
 
 /** The stored row, asserted present rather than assumed. A `getSession` that
@@ -106,7 +107,7 @@ describe('a runtime model change survives a server restart', () => {
       const session = launched()
       expect(session.setRequestedModel({ model: 'gpt-5.1-codex-max', effort: 'high' })).toBe(true)
 
-      await store.upsertSession(fixtureWriteScope(), session.toRow())
+      await seedSessionRow({ sessions: store }, fixtureWriteScope(), session.toRow())
 
       // (1) IT REACHED THE DISK. A missing column or a mis-counted placeholder in
       // the 55-wide upsert fails here, against real SQLite and the real migration
@@ -125,7 +126,7 @@ describe('a runtime model change survives a server restart', () => {
       // (2) IT CAME BACK. Writing columns nothing reads is worse than not having
       // them: the value is durable and invisible, which looks identical to the
       // bug it was supposed to fix.
-      const rehydrated = await hydrator().sessionFromStoredRow(storedRow(stored), 'boot')
+      const rehydrated = await hydrator().sessionFromStoredRow(storedRow(stored))
       expect(rehydrated?.requestedModel).toBe('gpt-5.1-codex-max')
       expect(rehydrated?.requestedEffort).toBe('high')
       expect(rehydrated?.model).toBe('gpt-5-codex')
@@ -139,10 +140,10 @@ describe('a runtime model change survives a server restart', () => {
     const db = openMigratedTestDatabase()
     try {
       const store = new SessionsRepository(stageQueries(db))
-      await store.upsertSession(fixtureWriteScope(), launched().toRow())
+      await seedSessionRow({ sessions: store }, fixtureWriteScope(), launched().toRow())
 
       const stored = await store.getSession(SID)
-      const rehydrated = await hydrator().sessionFromStoredRow(storedRow(stored), 'boot')
+      const rehydrated = await hydrator().sessionFromStoredRow(storedRow(stored))
 
       /**
        * ABSENT, NOT BACKFILLED FROM THE LAUNCH VALUE. "Launched as gpt-5-codex"
@@ -166,16 +167,15 @@ describe('a runtime model change survives a server restart', () => {
       const store = new SessionsRepository(stageQueries(db))
       const session = launched()
       session.setRequestedModel({ model: 'gpt-5.1-codex-max' })
-      await store.upsertSession(fixtureWriteScope(), session.toRow())
+      await seedSessionRow({ sessions: store }, fixtureWriteScope(), session.toRow())
       session.setRequestedModel({ effort: 'high' })
-      await store.upsertSession(fixtureWriteScope(), session.toRow())
+      await seedSessionRow({ sessions: store }, fixtureWriteScope(), session.toRow())
 
       // The upsert's ON CONFLICT arm has to carry BOTH columns; a set-list that
       // named only one would leave the second at whatever the first INSERT wrote
       // and the drift would only show on the second change to a live session.
       const rehydrated = await hydrator().sessionFromStoredRow(
         storedRow(await store.getSession(SID)),
-        'boot',
       )
       expect(rehydrated?.requestedModel).toBe('gpt-5.1-codex-max')
       expect(rehydrated?.requestedEffort).toBe('high')

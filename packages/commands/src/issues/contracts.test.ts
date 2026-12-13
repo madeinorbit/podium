@@ -16,7 +16,6 @@ import {
   PER_USER_VISIBILITY,
   SERVED_EVERYWHERE,
   SERVED_ON_WIRE,
-  SHIPPING_DELIVERY,
 } from './cells'
 import type { IssueContractName } from './contracts'
 import { eventsInput, ISSUE_COMMAND_NAMES, ISSUE_CONTRACT_LIST, ISSUE_CONTRACTS } from './contracts'
@@ -43,9 +42,10 @@ describe('the issue contract table', () => {
     // 88 less `subscriptionRemove` and `subscriptionSetEnabled`, which became
     // the subscription record's generic edits (POD-6676).
     // POD-6767 added `bodies`: 87. POD-6921 removed it again (the bodies are
-    // synced records): 86.
-    expect(ISSUE_CONTRACT_LIST).toHaveLength(86)
-    expect(ISSUE_COMMAND_NAMES).toHaveLength(86)
+    // synced records): 86. POD-8250 removed the four delivery commands: 82.
+    // POD-8264 removed `integrate`: 81.
+    expect(ISSUE_CONTRACT_LIST).toHaveLength(81)
+    expect(ISSUE_COMMAND_NAMES).toHaveLength(81)
     expect([...ISSUE_COMMAND_NAMES]).toEqual([...ISSUE_COMMAND_NAMES].sort())
     // The name list IS the table's keys: a restated list is a second place a command
     // name can live (moved from the deleted issue audit's
@@ -196,7 +196,6 @@ describe('transport exposure', () => {
       'stop',
       'cleanup',
       'action',
-      'integrate',
       'refreshAssistant',
       'answerQuestion',
     ] as const satisfies readonly IssueContractName[]
@@ -204,45 +203,6 @@ describe('transport exposure', () => {
       expect(ISSUE_CONTRACTS[name].delivery, name).toBe(MACHINE_WORK_DELIVERY)
       expect(ISSUE_CONTRACTS[name].exposure, name).not.toContain('outbox')
     }
-  })
-
-  it('Shipping commands are live-only, typed, and share the command handler surfaces', () => {
-    expect(ISSUE_CONTRACTS.ship.input.parse({})).toEqual({})
-    expect(ISSUE_CONTRACTS.ship.input.parse({ id: 'iss_root' })).toEqual({ id: 'iss_root' })
-    expect(ISSUE_CONTRACTS.ship.policy).toBe(ISSUE_CONTRACTS.update.policy)
-    expect(ISSUE_CONTRACTS.ship.delivery).toBe(SHIPPING_DELIVERY)
-    expect(ISSUE_CONTRACTS.ship.exposure).toEqual(SERVED_EVERYWHERE)
-
-    expect(
-      ISSUE_CONTRACTS.resolveShipHold.input.parse({
-        orderId: 'ship_order',
-        action: 'retry',
-        expectedGeneration: 2,
-      }),
-    ).toEqual({ orderId: 'ship_order', action: 'retry', expectedGeneration: 2 })
-    expect(ISSUE_CONTRACTS.resolveShipHold.delivery).toBe(SHIPPING_DELIVERY)
-    expect(ISSUE_CONTRACTS.resolveShipHold.exposure).toEqual(SERVED_EVERYWHERE)
-    expect(
-      ISSUE_CONTRACTS.resolveShipHold.input.safeParse({
-        orderId: 'ship_order',
-        action: 'not-a-hold-action',
-        expectedGeneration: 2,
-      }).success,
-    ).toBe(false)
-
-    expect(ISSUE_CONTRACTS.cancelShip.input.parse({ orderId: 'ship_order' })).toEqual({
-      orderId: 'ship_order',
-    })
-    expect(ISSUE_CONTRACTS.cancelShip.delivery).toBe(SHIPPING_DELIVERY)
-    expect(ISSUE_CONTRACTS.cancelShip.exposure).toEqual(SERVED_EVERYWHERE)
-
-    expect(ISSUE_CONTRACTS.deliveryReceipt.input.parse({ orderId: 'ship_order' })).toEqual({
-      orderId: 'ship_order',
-    })
-    expect(ISSUE_CONTRACTS.deliveryReceipt.input.safeParse({}).success).toBe(false)
-    expect(
-      ISSUE_CONTRACTS.deliveryReceipt.input.safeParse({ receiptId: 'receipt_order' }).success,
-    ).toBe(false)
   })
 
   it('nothing is exposed on `outbox`, and the two exposure cells are distinct', () => {
@@ -345,7 +305,8 @@ describe('redaction', () => {
       cmd += 1
       expect(contract.conflictRule?.trim().length ?? 0, key).toBeGreaterThan(0)
     }
-    expect(cmd).toBe(22)
+    // 22 before POD-8250 removed three delivery commands and POD-8264 `integrate`.
+    expect(cmd).toBe(18)
   })
 
   it('every command declares a class, mutations a real one and reads `n/a`', () => {
@@ -368,9 +329,11 @@ describe('redaction', () => {
 
     const mutations = ISSUE_COMMAND_NAMES.filter((k) => classOf(k) !== 'n/a')
     const nonMutating = ISSUE_COMMAND_NAMES.filter((k) => classOf(k) === 'n/a')
-    expect(mutations.length).toBe(53)
+    // 53 before POD-8250 removed three delivery mutations and POD-8264 `integrate`.
+    expect(mutations.length).toBe(49)
     // 34 less `bodies`, which POD-6921 removed: the bodies are synced records.
-    expect(nonMutating.length).toBe(33)
+    // POD-8250 removed the delivery receipt read: 32.
+    expect(nonMutating.length).toBe(32)
     // The named case, kept from the original: write-grade authority, no row.
     expect(classOf('linearSearch')).toBe('n/a')
   })

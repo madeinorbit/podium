@@ -13,6 +13,10 @@
  * question. Another member's session, an admin's call included, answers as
  * unknown. An agent's call is refused: a person's answer is theirs to give.
  *
+ * WHERE THEY RUN: the person's are rows and a message on the api services (POD-8161), and so are
+ * the agent's (POD-8408), so any process serves them. An opened ask reaches its person from its
+ * row: the synced ask, and the inbox notice a worker reaction keeps (`ask-attention.ts`).
+ *
  * Every write lands in the command's unit of work: the entries through the
  * repository's change-log commit (`feed.concertmaster`), the mark on the
  * session's record and the message to the agent with the command's own writer.
@@ -20,8 +24,8 @@
 
 import { concertmasterCommands } from '@podium/commands'
 import { asSessionId, type SessionId } from '@podium/model'
+import type { ApiServices } from '../../api-services'
 import type { CommandPrincipal } from '../../command-principal'
-import type { RegistryModules } from '../../relay'
 import { senderFromInboxPrincipal } from '../messages/service'
 import { inboxPrincipalFromCommand } from '../sessions/inbox'
 import { SyncWriteRefused } from '../sync-write/entry'
@@ -31,14 +35,11 @@ import {
   type SyncWriteRegistry,
   type SyncWriteTarget,
 } from '../sync-write/registry'
-import {
-  CONCERTMASTER_NOT_SERVED,
-  ConcertmasterRefusal,
-  type ConcertmasterService,
-} from './service'
+import { ConcertmasterRefusal } from './service'
 
 export interface ConcertmasterSyncDeps {
-  modules(): RegistryModules
+  /** Every write, on rows in any process (POD-8161, POD-8408). */
+  services(): Pick<ApiServices, 'concertmaster' | 'sessionPrincipals'>
 }
 
 /** The session behind the call, from the capability; never from the input. */
@@ -74,14 +75,6 @@ export function registerConcertmasterCommands(
   registry: SyncWriteRegistry,
   deps: ConcertmasterSyncDeps,
 ): void {
-  const service = (): ConcertmasterService => {
-    const found = deps.modules().concertmaster
-    if (found === undefined) {
-      throw new SyncWriteRefused({ kind: 'unauthorized', message: CONCERTMASTER_NOT_SERVED })
-    }
-    return found
-  }
-
   const agentTarget = (_input: unknown, { principal }: { principal: CommandPrincipal }) =>
     actorOf(principal) === undefined ? NO_ACTOR : NO_TARGET
 
@@ -98,7 +91,7 @@ export function registerConcertmasterCommands(
     handle: async (ctx, input) =>
       await refusing(async () => ({
         ok: true,
-        ...(await service().say(actor(ctx.principal), input)),
+        ...(await deps.services().concertmaster.say(actor(ctx.principal), input)),
       })),
   })
   registry.register({
@@ -108,7 +101,7 @@ export function registerConcertmasterCommands(
     handle: async (ctx, input) =>
       await refusing(async () => ({
         ok: true,
-        ...(await service().ack(actor(ctx.principal), input)),
+        ...(await deps.services().concertmaster.ack(actor(ctx.principal), input)),
       })),
   })
   registry.register({
@@ -118,7 +111,7 @@ export function registerConcertmasterCommands(
     handle: async (ctx, input) =>
       await refusing(async () => ({
         ok: true,
-        ...(await service().ask(actor(ctx.principal), input)),
+        ...(await deps.services().concertmaster.ask(actor(ctx.principal), input)),
       })),
   })
   registry.register({
@@ -128,7 +121,7 @@ export function registerConcertmasterCommands(
     handle: async (ctx, input) =>
       await refusing(async () => ({
         ok: true,
-        ...(await service().update(actor(ctx.principal), input)),
+        ...(await deps.services().concertmaster.update(actor(ctx.principal), input)),
       })),
   })
   registry.register({
@@ -138,7 +131,7 @@ export function registerConcertmasterCommands(
     handle: async (ctx, input) =>
       await refusing(async () => ({
         ok: true,
-        ...(await service().resolve(actor(ctx.principal), input)),
+        ...(await deps.services().concertmaster.resolve(actor(ctx.principal), input)),
       })),
   })
   registry.register({
@@ -148,7 +141,7 @@ export function registerConcertmasterCommands(
     handle: async (ctx, input) =>
       await refusing(async () => ({
         ok: true,
-        ...(await service().retract(actor(ctx.principal), input)),
+        ...(await deps.services().concertmaster.retract(actor(ctx.principal), input)),
       })),
   })
 
@@ -159,7 +152,9 @@ export function registerConcertmasterCommands(
   ): Promise<SyncWriteTarget> => {
     if (principal.kind !== 'user') return PERSON_ONLY
     const sessionId = asSessionId(input.sessionId)
-    return (await deps.modules().sessions.mayReachSession(principal.capability, sessionId))
+    return (await deps
+      .services()
+      .sessionPrincipals.mayReachSession(principal.capability, sessionId))
       ? NO_TARGET
       : UNKNOWN_SESSION
   }
@@ -170,16 +165,11 @@ export function registerConcertmasterCommands(
     target: personTarget,
     handle: async (ctx, input) =>
       await refusing(async () => {
-        const sessionId = asSessionId(input.sessionId)
-        const result = await service().assign(ctx.ledger, sessionId, input.on)
-        // A session that is no longer a Concertmaster keeps no desktop (POD-7526).
-        if (result.changed && !result.concertmaster) {
-          void deps
-            .modules()
-            .desktop?.markCleared(sessionId)
-            .catch(() => {})
-        }
-        return result
+        // A cleared mark's desktop is stopped by the machine process when it follows the row
+        // (`live/session-column-reactions.ts`, POD-8161).
+        return await deps
+          .services()
+          .concertmaster.assign(ctx.ledger, asSessionId(input.sessionId), input.on)
       }),
   })
   registry.register({
@@ -189,16 +179,18 @@ export function registerConcertmasterCommands(
     handle: async (ctx, input) =>
       await refusing(
         async () =>
-          await service().respond(
-            ctx.ledger,
-            senderFromInboxPrincipal(inboxPrincipalFromCommand(ctx.principal)),
-            {
-              sessionId: asSessionId(input.sessionId),
-              entryId: input.entryId,
-              response: input.response,
-              ...(input.text !== undefined ? { text: input.text } : {}),
-            },
-          ),
+          await deps
+            .services()
+            .concertmaster.respond(
+              ctx.ledger,
+              senderFromInboxPrincipal(inboxPrincipalFromCommand(ctx.principal)),
+              {
+                sessionId: asSessionId(input.sessionId),
+                entryId: input.entryId,
+                response: input.response,
+                ...(input.text !== undefined ? { text: input.text } : {}),
+              },
+            ),
       ),
   })
 }

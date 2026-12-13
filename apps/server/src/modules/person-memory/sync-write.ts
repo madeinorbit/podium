@@ -25,10 +25,10 @@
 
 import { memoryCommands } from '@podium/commands'
 import { asSessionId, type SessionId } from '@podium/model'
+import type { ApiServices } from '../../api-services'
 import type { CommandPrincipal } from '../../command-principal'
-import type { RegistryModules } from '../../relay'
 import type { MemoryFactRow } from '../../store/person-memory'
-import { CONCERTMASTER_NOT_SERVED, ConcertmasterRefusal } from '../concertmaster/service'
+import { ConcertmasterRefusal } from '../concertmaster/service'
 import { SyncWriteRefused } from '../sync-write/entry'
 import {
   NO_TARGET,
@@ -39,7 +39,11 @@ import {
 import { MemoryRefusal, type PersonMemoryService } from './service'
 
 export interface PersonMemorySyncDeps {
-  modules(): RegistryModules
+  /**
+   * The workspace's database services (`api-services.ts`, POD-8187): the memory, and the
+   * Concertmaster's receipt of a fact on its rows (POD-8190).
+   */
+  services(): Pick<ApiServices, 'personMemory' | 'sessionPrincipals' | 'concertmaster'>
 }
 
 /** Memory is not composed into this server (a hand-built module set). */
@@ -113,7 +117,7 @@ export function registerPersonMemoryCommands(
   deps: PersonMemorySyncDeps,
 ): void {
   const memory = (): PersonMemoryService => {
-    const found = deps.modules().personMemory
+    const found = deps.services().personMemory
     if (found === undefined) {
       throw new SyncWriteRefused({ kind: 'unauthorized', message: PERSON_MEMORY_NOT_SERVED })
     }
@@ -150,7 +154,7 @@ export function registerPersonMemoryCommands(
         )
         const receipt =
           result.outcome === 'saved'
-            ? ((await deps.modules().concertmaster?.remembered(sessionId, {
+            ? ((await deps.services().concertmaster.remembered(sessionId, {
                 factId: result.fact.id,
                 replacedFactId: result.replaced?.id ?? null,
                 text: result.fact.text,
@@ -264,7 +268,9 @@ export function registerPersonMemoryCommands(
   ): Promise<SyncWriteTarget> => {
     if (principal.kind !== 'user') return PERSON_ONLY
     const sessionId = asSessionId(input.sessionId)
-    return (await deps.modules().sessions.mayReachSession(principal.capability, sessionId))
+    return (await deps
+      .services()
+      .sessionPrincipals.mayReachSession(principal.capability, sessionId))
       ? NO_TARGET
       : UNKNOWN_SESSION
   }
@@ -277,10 +283,7 @@ export function registerPersonMemoryCommands(
       await refusing(async () => {
         if (ctx.principal.kind !== 'user') throw new SyncWriteRefused(PERSON_ONLY.syncWriteRefused)
         const person = ctx.principal.user
-        const concertmaster = deps.modules().concertmaster
-        if (concertmaster === undefined) {
-          throw new SyncWriteRefused({ kind: 'unauthorized', message: CONCERTMASTER_NOT_SERVED })
-        }
+        const concertmaster = deps.services().concertmaster
         const result = await concertmaster.undoRemembered(
           { sessionId: asSessionId(input.sessionId), entryId: input.entryId },
           async (facts) => {

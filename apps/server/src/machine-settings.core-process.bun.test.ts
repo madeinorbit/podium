@@ -37,6 +37,9 @@ function watchSettings(socket: WebSocket) {
       return
     }
     if (typeof frame.type !== 'string' || !frame.type.startsWith('machineSetting')) return
+    // The server's own machine settings (hibernation, revision 1 by default) go to a daemon that
+    // holds none of them too: this test follows its own key only.
+    if ('key' in frame && frame.key !== TEST_MACHINE_SETTING) return
     frames.push(frame as SettingsFrame)
     for (const wake of [...waiters]) wake()
   })

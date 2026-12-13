@@ -12,6 +12,7 @@ export function clientRelocations(deps: {
   clients: () => Iterable<{ id: string; principal: { user: UserId } }>
   accountFor: (memberId: UserId) => Promise<string | null | undefined>
 }) {
+  // Self-hosted only (POD-8160): hosted moves are refused; see operations/instance-effect-kinds.ts.
   const operations = new Map<string, Map<string, { id: string; code: string }>>()
   return {
     async prepare(operationId: string) {

@@ -32,8 +32,10 @@
  * log row, and its reader (the nudge hub) must not read on every ordinary write. So it rides
  * the same transport as a signal of its own kind ({@link WakeUpSignal}): published only after
  * a commit that raised a nudge, delivered only to {@link WorkspaceWakeUps.subscribeMachineNudges}
- * listeners. The feed-head poll does not cover it (a nudge moves no head); the nudge hub polls
- * its counters itself, and this hub wakes its listeners whenever the transport (re)connects.
+ * listeners. A nudge moves no head, so the poll reads the counters themselves (POD-8303): a
+ * nudge hub that subscribes with a {@link MachineNudgePoll} names the machines whose socket it
+ * holds, the poll's one statement reads their counters with the heads, and the hub hands them
+ * over. This hub also wakes its nudge listeners whenever the transport (re)connects.
  *
  * A THIRD SIGNAL, FOR MEMBER ACCESS (POD-7288). A change of a member's access (disabled,
  * removed, a new role) does not always write a log row, and the sockets of that member may be
@@ -43,11 +45,6 @@
  * hint, the row the truth. Like a nudge it moves no head, so its listeners poll themselves, and
  * this hub wakes them with no member (read every member you hold) when the transport
  * (re)connects.
- *
- * NOTIFICATION CONFIGURATION (POD-7846) also stays off the client log. A bot-token
- * write publishes only the workspace id after commit, on this same transport.
- * The local refresh re-reads configuration; the existing poll wakes this listener
- * even without a moved feed head, so a dropped signal cannot strand an adapter.
  *
  * A FOURTH SIGNAL, FOR JOBS (POD-7291). A job scheduled due now (or soon) should start within
  * the wake-up latency, not at the runner's next poll. Its key is the workspace id (`''` for an
@@ -63,7 +60,9 @@
  */
 
 import { createLogger } from '@podium/logger'
-import type { UserId, WorkspaceId } from '@podium/model'
+import type { MachineId, UserId, WorkspaceId } from '@podium/model'
+import { bindLogContext, runOutsideLogContext } from '../workspace-log-context'
+import type { PolledMachine, PolledMachineNudge, WakeUpPoll } from './wake-up-reads'
 
 const log = createLogger('server:wake-up')
 
@@ -76,17 +75,20 @@ const log = createLogger('server:wake-up')
  * The poll's default period. Seconds, not milliseconds, on purpose: the poll only bounds
  * how late a LOST signal is healed, and signals are rarely lost (a dropped listener
  * connection, a notifier error). Its cost is one indexed read per process per period,
- * whatever the number of workspaces it serves: at 3 s that is a third of a statement per
- * second per process. Shorter buys faster healing of a rare loss for constant load on the
- * database; longer makes a lost signal visible to a person as a stale screen.
+ * whatever the number of workspaces it serves: at 5 s that is a fifth of a statement per
+ * second per process, 12 a minute (POD-8303; it was 3 s, 20 a minute). A lost signal is healed
+ * within one period and the read: about 5 s. Shorter buys faster healing of a rare loss for
+ * constant load on the database; longer makes a lost signal visible to a person as a stale
+ * screen.
  */
-export const DEFAULT_WAKE_UP_POLL_MS = 3_000
+export const DEFAULT_WAKE_UP_POLL_MS = 5_000
 
 /** The poll period, by environment (operators and tests). */
 export const WAKE_UP_POLL_MS_ENV = 'PODIUM_WAKE_UP_POLL_MS'
 
 /** Called when a workspace may have new log rows. Carries nothing; read after your cursor. */
-export type WakeUpListener = () => void
+export type WakeUpSource = 'signal' | 'poll'
+export type WakeUpListener = (source?: WakeUpSource) => void
 
 /**
  * Called when a member's access in the workspace may have changed: read their row again. No
@@ -100,14 +102,66 @@ export type MemberAccessWakeUpListener = (memberId: UserId | undefined) => void
  */
 export type JobWakeUpListener = (workspace: string | undefined) => void
 
+/**
+ * A workspace's state changed (POD-8490): a suspension was set or lifted. Called with the
+ * workspace's id, or with none when the transport (re)connects: then re-read every workspace
+ * the listener cares about.
+ */
+export type WorkspaceStateWakeUpListener = (workspaceId: WorkspaceId | undefined) => void
+
 /** Off-feed effect ids changed; undefined after a reconnect means re-read all. */
 export type EffectWakeUpListener = (ids: readonly string[] | undefined) => void
+
+/** Credential ids changed (a secret or a status); undefined after a reconnect means all. */
+export type CredentialWakeUpListener = (ids: readonly string[] | undefined) => void
+
+/**
+ * Saved readings changed (POD-8050): each name is `<topic> <record id>`
+ * ({@link savedReadingName}); undefined after a reconnect means re-read every one held.
+ */
+export type SavedReadingWakeUpListener = (names: readonly string[] | undefined) => void
+
+/**
+ * A machine's `machine_links` row (POD-8030) was written or deleted (POD-8050): each id is a
+ * machine's; undefined after a reconnect means any link may have changed.
+ */
+export type MachineLinkWakeUpListener = (machineIds: readonly string[] | undefined) => void
+
+/**
+ * A client app's log level, or what its socket holder did with it, changed (POD-8164): the
+ * name says which (`raise`, `reached`); undefined after a reconnect means re-read both.
+ */
+export type ClientLogLevelWakeUpListener = (names: readonly string[] | undefined) => void
+
+/** The signals that carry a workspace and a list of names, each reaching its own listeners. */
+type NamedSignal = 'saved-reading' | 'machine-link' | 'client-log-level'
+const NAMED_SIGNALS: readonly NamedSignal[] = ['saved-reading', 'machine-link', 'client-log-level']
+const isNamedSignal = (signal: WakeUpSignal): signal is NamedSignal =>
+  (NAMED_SIGNALS as readonly WakeUpSignal[]).includes(signal)
+
+/** The name a `saved-reading` signal carries for one record's value of one topic. */
+export function savedReadingName(topic: string, recordId: string): string {
+  return `${topic} ${recordId}`
+}
+
+/** A {@link savedReadingName} read back; undefined for anything else. */
+export function parseSavedReadingName(
+  name: string,
+): { topic: string; recordId: string } | undefined {
+  const at = name.indexOf(' ')
+  if (at <= 0 || at === name.length - 1) return undefined
+  return { topic: name.slice(0, at), recordId: name.slice(at + 1) }
+}
 
 /**
  * What a signal says about its workspace: `log`, new log rows; `machine-nudge`, a machine's
  * nudge counter may have moved (POD-7688); `member-access`, a member's access may have changed
- * (POD-7288); `effect`, an off-feed effect changed; `notification-config`, server-only
- * notification credentials changed. Each reaches only its own listeners.
+ * (POD-7288); `effect`, an off-feed effect changed; `credential`, a credential's secret or status changed
+ * (POD-8106: credentials are no client records, so no log row says so); `saved-reading`, a
+ * saved reading's value changed (POD-8050); `machine-link`, a machine's link row was written
+ * or deleted (POD-8050); `client-log-level`, a client app's log level or its socket holder's
+ * answer was saved (POD-8164); `workspace-state`, a workspace's suspensions changed (POD-8490). Each
+ * reaches only its own listeners.
  */
 export type WakeUpSignal =
   | 'log'
@@ -116,11 +170,16 @@ export type WakeUpSignal =
   | 'job'
   | 'visibility'
   | 'effect'
-  | 'notification-config'
+  | 'credential'
+  | 'saved-reading'
+  | 'machine-link'
+  | 'client-log-level'
+  | 'workspace-state'
 
 /**
  * What a signal carries. `log` and `machine-nudge` carry the workspace id itself;
- * `member-access` carries {@link memberAccessKey}; `effect` carries its workspace and id.
+ * `member-access` carries {@link memberAccessKey}; `effect` and `credential` carry their
+ * workspace and id.
  * Transports pass the key through as text.
  */
 export type WakeUpKey = string
@@ -141,10 +200,16 @@ function jobKey(workspace: string): WakeUpKey {
 /** The `job` signal's key of an install-level job. */
 export const INSTALL_JOB_KEY = '-install-'
 
-function parseNamedKey(key: WakeUpKey): { workspaceId: WorkspaceId; id: string } | undefined {
+/**
+ * A named key read back: its workspace and id. Elements after the second are the next build's
+ * (POD-8484: two consecutive builds share the transport during a rolling deploy) and are ignored.
+ */
+export function parseNamedKey(
+  key: WakeUpKey,
+): { workspaceId: WorkspaceId; id: string } | undefined {
   try {
     const parsed: unknown = JSON.parse(key)
-    if (!Array.isArray(parsed) || parsed.length !== 2) return undefined
+    if (!Array.isArray(parsed) || parsed.length < 2) return undefined
     const [workspaceId, id] = parsed as unknown[]
     if (typeof workspaceId !== 'string' || typeof id !== 'string') return undefined
     return { workspaceId: workspaceId as WorkspaceId, id }
@@ -169,9 +234,15 @@ export interface WorkspaceWakeUps {
   publish(workspaceId: WorkspaceId): void
   /**
    * Call `listener` whenever a machine nudge of `workspaceId` may have been raised, and when
-   * the transport (re)connects. Never on an ordinary write. Returns the unsubscribe.
+   * the transport (re)connects. Never on an ordinary write. With `poll`, each poll also reads
+   * the counters of the machines it names and hands them to it (POD-8303). Returns the
+   * unsubscribe.
    */
-  subscribeMachineNudges(workspaceId: WorkspaceId, listener: WakeUpListener): () => void
+  subscribeMachineNudges(
+    workspaceId: WorkspaceId,
+    listener: WakeUpListener,
+    poll?: MachineNudgePoll,
+  ): () => void
   /** Tell every process a nudge of `workspaceId` was raised. Only after its commit. */
   publishMachineNudge(workspaceId: WorkspaceId): void
   /**
@@ -196,13 +267,45 @@ export interface WorkspaceWakeUps {
   subscribeJobs(listener: JobWakeUpListener): () => void
   /** Tell every process a job of `workspace` was scheduled. Only after its commit. */
   publishJob(workspace: string): void
+  /**
+   * POD-8490 — call `listener` whenever a workspace's suspensions changed, in any process, and
+   * with none when the transport (re)connects. Every workspace at once. Returns the unsubscribe.
+   */
+  subscribeWorkspaceState(listener: WorkspaceStateWakeUpListener): () => void
+  /** Tell every process `workspaceId`'s state changed. Only after its commit. */
+  publishWorkspaceState(workspaceId: WorkspaceId): void
   /** Off-feed effects use the same transport without adding client change-log rows. */
   subscribeEffects(workspaceId: WorkspaceId, listener: EffectWakeUpListener): () => void
   /** Only after the effect write's outermost commit. */
   publishEffects(workspaceId: WorkspaceId, ids: readonly string[]): void
-  /** Server-only notification credentials changed; no secret or client-log row travels. */
-  subscribeNotificationConfig(workspaceId: WorkspaceId, listener: WakeUpListener): () => void
-  publishNotificationConfig(workspaceId: WorkspaceId): void
+  /**
+   * POD-8106 — call `listener` whenever a credential's secret or status in `workspaceId` may have
+   * changed, and with no ids when the transport (re)connects. No secret travels.
+   */
+  subscribeCredentials(workspaceId: WorkspaceId, listener: CredentialWakeUpListener): () => void
+  /** Only after the credential write's outermost commit. */
+  publishCredentials(workspaceId: WorkspaceId, ids: readonly string[]): void
+  /**
+   * Saved readings (POD-8050) have no log row: after the commit that saved a value, its name
+   * goes to every process, whose watchers of the key read it again. Returns the unsubscribe.
+   */
+  subscribeSavedReadings(workspaceId: WorkspaceId, listener: SavedReadingWakeUpListener): () => void
+  publishSavedReadings(workspaceId: WorkspaceId, names: readonly string[]): void
+  /**
+   * A machine's `machine_links` row was written or deleted (POD-8050): after the write, the
+   * machine's id goes to every process, whose saved readings of it are judged again.
+   */
+  subscribeMachineLinks(workspaceId: WorkspaceId, listener: MachineLinkWakeUpListener): () => void
+  publishMachineLinks(workspaceId: WorkspaceId, machineIds: readonly string[]): void
+  /**
+   * A client app's log level (POD-8164) has no log row: after the commit that saved the raise
+   * (`raise`) or the socket holder's answer (`reached`), the name goes to every process.
+   */
+  subscribeClientLogLevels(
+    workspaceId: WorkspaceId,
+    listener: ClientLogLevelWakeUpListener,
+  ): () => void
+  publishClientLogLevels(workspaceId: WorkspaceId, names: readonly string[]): void
   /** Stop the poll and the transport. Idempotent. */
   close(): Promise<void>
 }
@@ -214,7 +317,11 @@ export interface WorkspaceWakeUps {
  */
 export interface WakeUpTransport {
   readonly kind: 'in-process' | 'postgres' | 'local-socket'
-  listen(receive: (key: WakeUpKey, signal: WakeUpSignal) => void, onReady: () => void): void
+  listen(
+    receive: (key: WakeUpKey, signal: WakeUpSignal) => void,
+    onReady: () => void,
+    onDisconnected?: () => void,
+  ): void
   /**
    * Send one `signal` per key ({@link WakeUpKey}). Keys are distinct. Rejects when the signals
    * could not be sent.
@@ -223,14 +330,31 @@ export interface WakeUpTransport {
   close(): Promise<void>
 }
 
-/** The feed heads of the listed workspaces, in one read; an absent id has no feed. */
-export type FeedHeadReader = (
+/**
+ * One poll's read, in one statement: the feed heads of the listed workspaces (an absent id has
+ * no feed) and every nudge counter of the listed machines (POD-8303).
+ */
+export type WakeUpPollReader = (
   workspaceIds: readonly WorkspaceId[],
-) => Promise<ReadonlyMap<WorkspaceId, number>>
+  machines: readonly PolledMachine[],
+) => Promise<WakeUpPoll>
+
+/** A nudge hub's part in the poll (POD-8303): the machines it reads, and where their counters go. */
+export interface MachineNudgePoll {
+  /** The workspace's machines whose daemon socket is in this process now. */
+  machines(): readonly MachineId[]
+  /** Each poll's counters of those machines (none when they have no counter). */
+  counters(rows: readonly PolledMachineNudge[]): void
+}
+
+interface NudgeSubscriber {
+  readonly wake: WakeUpListener
+  readonly poll: MachineNudgePoll | undefined
+}
 
 export interface WakeUpHubOptions {
   readonly transport: WakeUpTransport
-  readonly readHeads: FeedHeadReader
+  readonly read: WakeUpPollReader
   /** The poll period; `0` turns the periodic poll off (the reconnect poll still runs). */
   readonly pollIntervalMs?: number
   /**
@@ -266,10 +390,11 @@ export class WakeUpHub implements WorkspaceWakeUps {
   private polling: Promise<void> | undefined
   private pollAgain = false
   private listening = false
+  private connected = false
   private closed = false
 
-  /** The machine-nudge listeners per workspace. No head, no poll: see the file header. */
-  private readonly nudgeListeners = new Map<WorkspaceId, Set<WakeUpListener>>()
+  /** The machine-nudge listeners per workspace, with their part in the poll: see the file header. */
+  private readonly nudgeListeners = new Map<WorkspaceId, Set<NudgeSubscriber>>()
   /** The member-access listeners per workspace. No head, no poll, like the nudges'. */
   private readonly memberAccessListeners = new Map<WorkspaceId, Set<MemberAccessWakeUpListener>>()
   /** POD-7766 — the visibility signal's listeners, by workspace. */
@@ -277,16 +402,25 @@ export class WakeUpHub implements WorkspaceWakeUps {
 
   /** The job listeners, for every workspace at once. */
   private readonly jobListeners = new Set<JobWakeUpListener>()
+  /** The workspace-state listeners (POD-8490), for every workspace at once. */
+  private readonly workspaceStateListeners = new Set<WorkspaceStateWakeUpListener>()
   private readonly effectListeners = new Map<WorkspaceId, Set<EffectWakeUpListener>>()
-  private readonly notificationListeners = new Map<WorkspaceId, Set<WakeUpListener>>()
+  private readonly credentialListeners = new Map<WorkspaceId, Set<CredentialWakeUpListener>>()
+  /** The listeners of each named signal ({@link NamedSignal}), per workspace. */
+  private readonly namedListeners = new Map<
+    NamedSignal,
+    Map<WorkspaceId, Set<(names: readonly string[] | undefined) => void>>
+  >(NAMED_SIGNALS.map((signal) => [signal, new Map()]))
 
   private pending = new Set<WorkspaceId>()
   private pendingNudges = new Set<WorkspaceId>()
   private pendingMemberAccess = new Set<WakeUpKey>()
   private pendingVisibility = new Set<WakeUpKey>()
   private pendingJobs = new Set<WakeUpKey>()
+  private pendingWorkspaceStates = new Set<WakeUpKey>()
   private pendingEffects = new Set<WakeUpKey>()
-  private pendingNotificationConfig = new Set<WakeUpKey>()
+  private pendingCredentials = new Set<WakeUpKey>()
+  private pendingNamed = new Map<NamedSignal, Set<WakeUpKey>>()
   private flushImmediate: ReturnType<typeof setImmediate> | undefined
   private sending: Promise<void> | undefined
 
@@ -298,8 +432,57 @@ export class WakeUpHub implements WorkspaceWakeUps {
     return this.options.transport.kind
   }
 
-  subscribe(workspaceId: WorkspaceId, listener: WakeUpListener): () => void {
+  /** Start the process listener even before its first workspace is loaded. */
+  start(): void {
+    if (!this.closed) this.startListening()
+  }
+
+  /** A dropped listener is covered by the feed poll when polling is enabled. */
+  ready(): boolean {
+    return !this.closed && this.listening && (this.connected || this.pollIntervalMs > 0)
+  }
+
+  /**
+   * THE SIZE OF EACH OF ITS MAPS AND SETS (POD-8103): the entries of `process-state.ts` this hub
+   * holds, for the test that loads and drops 300 workspaces.
+   */
+  sizes(): Readonly<Record<string, number>> {
+    return {
+      subscriptions: this.subscriptions.size,
+      nudgeListeners: this.nudgeListeners.size,
+      memberAccessListeners: this.memberAccessListeners.size,
+      visibilityListeners: this.visibilityListeners.size,
+      effectListeners: this.effectListeners.size,
+      credentialListeners: this.credentialListeners.size,
+      pending: this.pending.size,
+      pendingNudges: this.pendingNudges.size,
+      pendingMemberAccess: this.pendingMemberAccess.size,
+      pendingVisibility: this.pendingVisibility.size,
+      pendingJobs: this.pendingJobs.size,
+      pendingWorkspaceStates: this.pendingWorkspaceStates.size,
+      pendingEffects: this.pendingEffects.size,
+      pendingCredentials: this.pendingCredentials.size,
+    }
+  }
+
+  /** How many listeners `workspaceId` has in this hub, of every kind (POD-8102 diagnostics). */
+  subscriberCount(workspaceId: WorkspaceId): number {
+    let count = this.subscriptions.get(workspaceId)?.listeners.size ?? 0
+    for (const listeners of [
+      this.nudgeListeners,
+      this.memberAccessListeners,
+      this.visibilityListeners,
+      this.effectListeners,
+      this.credentialListeners,
+    ])
+      count += listeners.get(workspaceId)?.size ?? 0
+    return count
+  }
+
+  subscribe(workspaceId: WorkspaceId, given: WakeUpListener): () => void {
     if (this.closed) throw new Error('workspace wake-ups are closed')
+    // Called back later from the hub's poll or transport: in the subscriber's log context.
+    const listener = bindLogContext(given)
     let subscription = this.subscriptions.get(workspaceId)
     if (subscription === undefined) {
       subscription = { listeners: new Set(), head: undefined, unpolled: new Set() }
@@ -314,7 +497,7 @@ export class WakeUpHub implements WorkspaceWakeUps {
       if (current === undefined || !current.listeners.delete(listener)) return
       current.unpolled.delete(listener)
       if (current.listeners.size === 0) this.subscriptions.delete(workspaceId)
-      if (this.subscriptions.size === 0 && this.notificationListeners.size === 0) this.stopPolling()
+      if (!this.pollsAnything()) this.stopPolling()
     }
   }
 
@@ -328,20 +511,42 @@ export class WakeUpHub implements WorkspaceWakeUps {
     this.scheduleFlush()
   }
 
-  subscribeMachineNudges(workspaceId: WorkspaceId, listener: WakeUpListener): () => void {
+  subscribeMachineNudges(
+    workspaceId: WorkspaceId,
+    given: WakeUpListener,
+    poll?: MachineNudgePoll,
+  ): () => void {
     if (this.closed) throw new Error('workspace wake-ups are closed')
-    let listeners = this.nudgeListeners.get(workspaceId)
-    if (listeners === undefined) {
-      listeners = new Set()
-      this.nudgeListeners.set(workspaceId, listeners)
+    // Called back later from the hub's poll or transport: in the subscriber's log context.
+    const subscriber: NudgeSubscriber = {
+      wake: bindLogContext(given),
+      poll:
+        poll === undefined
+          ? undefined
+          : { machines: () => poll.machines(), counters: bindLogContext(poll.counters.bind(poll)) },
     }
-    listeners.add(listener)
+    let subscribers = this.nudgeListeners.get(workspaceId)
+    if (subscribers === undefined) {
+      subscribers = new Set()
+      this.nudgeListeners.set(workspaceId, subscribers)
+    }
+    subscribers.add(subscriber)
     this.startListening()
+    if (poll !== undefined) this.startPolling()
     return () => {
       const current = this.nudgeListeners.get(workspaceId)
-      if (current === undefined || !current.delete(listener)) return
+      if (current === undefined || !current.delete(subscriber)) return
       if (current.size === 0) this.nudgeListeners.delete(workspaceId)
+      if (!this.pollsAnything()) this.stopPolling()
     }
+  }
+
+  /** Whether a poll has anything to read: a subscribed feed, or a nudge hub's machines. */
+  private pollsAnything(): boolean {
+    if (this.subscriptions.size > 0) return true
+    for (const subscribers of this.nudgeListeners.values())
+      for (const subscriber of subscribers) if (subscriber.poll !== undefined) return true
+    return false
   }
 
   publishMachineNudge(workspaceId: WorkspaceId): void {
@@ -354,11 +559,9 @@ export class WakeUpHub implements WorkspaceWakeUps {
     this.scheduleFlush()
   }
 
-  subscribeMemberAccess(
-    workspaceId: WorkspaceId,
-    listener: MemberAccessWakeUpListener,
-  ): () => void {
+  subscribeMemberAccess(workspaceId: WorkspaceId, given: MemberAccessWakeUpListener): () => void {
     if (this.closed) throw new Error('workspace wake-ups are closed')
+    const listener = bindLogContext(given)
     let listeners = this.memberAccessListeners.get(workspaceId)
     if (listeners === undefined) {
       listeners = new Set()
@@ -384,8 +587,9 @@ export class WakeUpHub implements WorkspaceWakeUps {
     this.scheduleFlush()
   }
 
-  subscribeVisibility(workspaceId: WorkspaceId, listener: MemberAccessWakeUpListener): () => void {
+  subscribeVisibility(workspaceId: WorkspaceId, given: MemberAccessWakeUpListener): () => void {
     if (this.closed) throw new Error('workspace wake-ups are closed')
+    const listener = bindLogContext(given)
     let listeners = this.visibilityListeners.get(workspaceId)
     if (listeners === undefined) {
       listeners = new Set()
@@ -411,8 +615,9 @@ export class WakeUpHub implements WorkspaceWakeUps {
     this.scheduleFlush()
   }
 
-  subscribeJobs(listener: JobWakeUpListener): () => void {
+  subscribeJobs(given: JobWakeUpListener): () => void {
     if (this.closed) throw new Error('workspace wake-ups are closed')
+    const listener = bindLogContext(given)
     this.jobListeners.add(listener)
     this.startListening()
     return () => {
@@ -431,8 +636,29 @@ export class WakeUpHub implements WorkspaceWakeUps {
     this.scheduleFlush()
   }
 
-  subscribeEffects(workspaceId: WorkspaceId, listener: EffectWakeUpListener): () => void {
+  subscribeWorkspaceState(given: WorkspaceStateWakeUpListener): () => void {
     if (this.closed) throw new Error('workspace wake-ups are closed')
+    const listener = bindLogContext(given)
+    this.workspaceStateListeners.add(listener)
+    this.startListening()
+    return () => {
+      this.workspaceStateListeners.delete(listener)
+    }
+  }
+
+  publishWorkspaceState(workspaceId: WorkspaceId): void {
+    if (this.closed) return
+    if (this.options.batching === 'each') {
+      this.track(this.options.transport.send([workspaceId], 'workspace-state'))
+      return
+    }
+    this.pendingWorkspaceStates.add(workspaceId)
+    this.scheduleFlush()
+  }
+
+  subscribeEffects(workspaceId: WorkspaceId, given: EffectWakeUpListener): () => void {
+    if (this.closed) throw new Error('workspace wake-ups are closed')
+    const listener = bindLogContext(given)
     let listeners = this.effectListeners.get(workspaceId)
     if (listeners === undefined) {
       listeners = new Set()
@@ -458,31 +684,103 @@ export class WakeUpHub implements WorkspaceWakeUps {
     this.scheduleFlush()
   }
 
-  subscribeNotificationConfig(workspaceId: WorkspaceId, listener: WakeUpListener): () => void {
+  subscribeCredentials(workspaceId: WorkspaceId, given: CredentialWakeUpListener): () => void {
     if (this.closed) throw new Error('workspace wake-ups are closed')
-    let listeners = this.notificationListeners.get(workspaceId)
+    const listener = bindLogContext(given)
+    let listeners = this.credentialListeners.get(workspaceId)
     if (listeners === undefined) {
       listeners = new Set()
-      this.notificationListeners.set(workspaceId, listeners)
+      this.credentialListeners.set(workspaceId, listeners)
     }
     listeners.add(listener)
     this.startListening()
-    this.startPolling()
     return () => {
-      listeners.delete(listener)
-      if (listeners.size === 0) this.notificationListeners.delete(workspaceId)
-      if (this.subscriptions.size === 0 && this.notificationListeners.size === 0) this.stopPolling()
+      const current = this.credentialListeners.get(workspaceId)
+      if (current === undefined || !current.delete(listener)) return
+      if (current.size === 0) this.credentialListeners.delete(workspaceId)
     }
   }
 
-  publishNotificationConfig(workspaceId: WorkspaceId): void {
-    if (this.closed) return
+  publishCredentials(workspaceId: WorkspaceId, ids: readonly string[]): void {
+    if (this.closed || ids.length === 0) return
+    const keys = [...new Set(ids)].map((id) => effectKey(workspaceId, id))
     if (this.options.batching === 'each') {
-      this.track(this.options.transport.send([workspaceId], 'notification-config'))
+      this.track(this.options.transport.send(keys, 'credential'))
       return
     }
-    this.pendingNotificationConfig.add(workspaceId)
+    for (const key of keys) this.pendingCredentials.add(key)
     this.scheduleFlush()
+  }
+
+  subscribeSavedReadings(
+    workspaceId: WorkspaceId,
+    listener: SavedReadingWakeUpListener,
+  ): () => void {
+    return this.subscribeNamed('saved-reading', workspaceId, listener)
+  }
+
+  publishSavedReadings(workspaceId: WorkspaceId, names: readonly string[]): void {
+    this.publishNamed('saved-reading', workspaceId, names)
+  }
+
+  subscribeMachineLinks(workspaceId: WorkspaceId, listener: MachineLinkWakeUpListener): () => void {
+    return this.subscribeNamed('machine-link', workspaceId, listener)
+  }
+
+  publishMachineLinks(workspaceId: WorkspaceId, machineIds: readonly string[]): void {
+    this.publishNamed('machine-link', workspaceId, machineIds)
+  }
+
+  subscribeClientLogLevels(
+    workspaceId: WorkspaceId,
+    listener: ClientLogLevelWakeUpListener,
+  ): () => void {
+    return this.subscribeNamed('client-log-level', workspaceId, listener)
+  }
+
+  publishClientLogLevels(workspaceId: WorkspaceId, names: readonly string[]): void {
+    this.publishNamed('client-log-level', workspaceId, names)
+  }
+
+  private subscribeNamed(
+    signal: NamedSignal,
+    workspaceId: WorkspaceId,
+    listener: (names: readonly string[] | undefined) => void,
+  ): () => void {
+    if (this.closed) throw new Error('workspace wake-ups are closed')
+    const bySignal = this.namedListeners.get(signal) ?? new Map()
+    this.namedListeners.set(signal, bySignal)
+    let listeners = bySignal.get(workspaceId)
+    if (listeners === undefined) {
+      listeners = new Set()
+      bySignal.set(workspaceId, listeners)
+    }
+    listeners.add(listener)
+    this.startListening()
+    return () => {
+      const current = bySignal.get(workspaceId)
+      if (current === undefined || !current.delete(listener)) return
+      if (current.size === 0) bySignal.delete(workspaceId)
+    }
+  }
+
+  private publishNamed(signal: NamedSignal, workspaceId: WorkspaceId, names: readonly string[]) {
+    if (this.closed || names.length === 0) return
+    const keys = [...new Set(names)].map((name) => effectKey(workspaceId, name))
+    if (this.options.batching === 'each') {
+      this.track(this.options.transport.send(keys, signal))
+      return
+    }
+    const pending = this.pendingNamed.get(signal) ?? new Set<WakeUpKey>()
+    this.pendingNamed.set(signal, pending)
+    for (const key of keys) pending.add(key)
+    this.scheduleFlush()
+  }
+
+  /** Whether any named signal waits to be sent. */
+  private namedPending(): boolean {
+    for (const keys of this.pendingNamed.values()) if (keys.size > 0) return true
+    return false
   }
 
   /**
@@ -491,13 +789,19 @@ export class WakeUpHub implements WorkspaceWakeUps {
    * every transport's signals, and so the seam a test drops them at.
    */
   receive(key: WakeUpKey, signal: WakeUpSignal = 'log'): void {
-    if (signal === 'notification-config') {
-      this.wakeNudges(this.notificationListeners.get(key as WorkspaceId), key as WorkspaceId)
-      return
-    }
     if (signal === 'effect') {
       const named = parseNamedKey(key)
       if (named !== undefined) this.wakeEffects(named.workspaceId, [named.id])
+      return
+    }
+    if (signal === 'credential') {
+      const named = parseNamedKey(key)
+      if (named !== undefined) this.wakeCredentials(named.workspaceId, [named.id])
+      return
+    }
+    if (isNamedSignal(signal)) {
+      const named = parseNamedKey(key)
+      if (named !== undefined) this.wakeNamed(signal, named.workspaceId, [named.id])
       return
     }
     if (signal === 'member-access' || signal === 'visibility') {
@@ -510,6 +814,10 @@ export class WakeUpHub implements WorkspaceWakeUps {
     }
     if (signal === 'job') {
       this.wakeJobs(key === INSTALL_JOB_KEY ? '' : key)
+      return
+    }
+    if (signal === 'workspace-state') {
+      this.wakeWorkspaceStates(key as WorkspaceId)
       return
     }
     const workspaceId = key as WorkspaceId
@@ -531,7 +839,8 @@ export class WakeUpHub implements WorkspaceWakeUps {
       this.pollAgain = true
       return this.polling
     }
-    const run = (async () => {
+    // Every workspace's heads: the process's work, whoever asked for it (POD-8104).
+    const run = runOutsideLogContext(async () => {
       try {
         do {
           this.pollAgain = false
@@ -542,7 +851,7 @@ export class WakeUpHub implements WorkspaceWakeUps {
         // that check starts a new run instead of joining a finished one.
         this.polling = undefined
       }
-    })()
+    })
     this.polling = run
     return run
   }
@@ -557,8 +866,10 @@ export class WakeUpHub implements WorkspaceWakeUps {
       this.pendingMemberAccess.size > 0 ||
       this.pendingVisibility.size > 0 ||
       this.pendingJobs.size > 0 ||
+      this.pendingWorkspaceStates.size > 0 ||
       this.pendingEffects.size > 0 ||
-      this.pendingNotificationConfig.size > 0
+      this.pendingCredentials.size > 0 ||
+      this.namedPending()
     ) {
       if (this.sending !== undefined) await this.sending
       else await new Promise<void>((resolve) => setImmediate(resolve))
@@ -578,15 +889,19 @@ export class WakeUpHub implements WorkspaceWakeUps {
     this.pendingMemberAccess.clear()
     this.pendingVisibility.clear()
     this.pendingJobs.clear()
+    this.pendingWorkspaceStates.clear()
     this.pendingEffects.clear()
-    this.pendingNotificationConfig.clear()
+    this.pendingCredentials.clear()
+    this.pendingNamed.clear()
     this.subscriptions.clear()
     this.nudgeListeners.clear()
     this.memberAccessListeners.clear()
     this.visibilityListeners.clear()
     this.jobListeners.clear()
+    this.workspaceStateListeners.clear()
     this.effectListeners.clear()
-    this.notificationListeners.clear()
+    this.credentialListeners.clear()
+    for (const bySignal of this.namedListeners.values()) bySignal.clear()
     await this.settled().catch(() => undefined)
     await this.options.transport.close()
   }
@@ -595,22 +910,26 @@ export class WakeUpHub implements WorkspaceWakeUps {
     workspaceId: WorkspaceId,
     subscription: Subscription,
     listeners: Iterable<WakeUpListener> = subscription.listeners,
+    source: WakeUpSource = 'signal',
   ): void {
     const woken = [...listeners]
     for (const listener of woken) subscription.unpolled.delete(listener)
     for (const listener of woken) {
       try {
-        listener()
+        listener(source)
       } catch (err) {
         log.warn('workspace wake-up listener threw', { workspaceId, err })
       }
     }
   }
 
-  private wakeNudges(listeners: Set<WakeUpListener> | undefined, workspaceId: WorkspaceId): void {
-    for (const listener of [...(listeners ?? [])]) {
+  private wakeNudges(
+    subscribers: Set<NudgeSubscriber> | undefined,
+    workspaceId: WorkspaceId,
+  ): void {
+    for (const subscriber of [...(subscribers ?? [])]) {
       try {
-        listener()
+        subscriber.wake()
       } catch (err) {
         log.warn('machine nudge wake-up listener threw', { workspaceId, err })
       }
@@ -647,6 +966,40 @@ export class WakeUpHub implements WorkspaceWakeUps {
     }
   }
 
+  private wakeCredentials(workspaceId: WorkspaceId, ids: readonly string[] | undefined): void {
+    for (const listener of [...(this.credentialListeners.get(workspaceId) ?? [])]) {
+      try {
+        listener(ids)
+      } catch (err) {
+        log.warn('credential wake-up listener threw', { workspaceId, err })
+      }
+    }
+  }
+
+  private wakeNamed(
+    signal: NamedSignal,
+    workspaceId: WorkspaceId,
+    names: readonly string[] | undefined,
+  ): void {
+    for (const listener of [...(this.namedListeners.get(signal)?.get(workspaceId) ?? [])]) {
+      try {
+        listener(names)
+      } catch (err) {
+        log.warn('named wake-up listener threw', { signal, workspaceId, err })
+      }
+    }
+  }
+
+  private wakeWorkspaceStates(workspaceId: WorkspaceId | undefined): void {
+    for (const listener of [...this.workspaceStateListeners]) {
+      try {
+        listener(workspaceId)
+      } catch (err) {
+        log.warn('workspace state wake-up listener threw', { workspaceId, err })
+      }
+    }
+  }
+
   private wakeJobs(workspace: string | undefined): void {
     for (const listener of [...this.jobListeners]) {
       try {
@@ -658,20 +1011,30 @@ export class WakeUpHub implements WorkspaceWakeUps {
   }
 
   private async pollOnce(): Promise<void> {
-    // Secrets move no feed head. The existing poll heals their lost signal too,
-    // by asking only listeners that hold notification configuration to re-read.
     if (this.closed) return
-    for (const [workspaceId, listeners] of this.notificationListeners)
-      this.wakeNudges(listeners, workspaceId)
     const ids = [...this.subscriptions.keys()]
-    if (ids.length === 0 || this.closed) return
-    let heads: ReadonlyMap<WorkspaceId, number>
+    // The machines whose counters this poll reads, each nudge hub's own (POD-8303).
+    const machines: PolledMachine[] = []
+    const polled: Array<{ readonly workspaceId: WorkspaceId; readonly poll: MachineNudgePoll }> = []
+    for (const [workspaceId, subscribers] of this.nudgeListeners) {
+      const named = new Set<MachineId>()
+      for (const subscriber of subscribers) {
+        if (subscriber.poll === undefined) continue
+        polled.push({ workspaceId, poll: subscriber.poll })
+        for (const machineId of subscriber.poll.machines()) named.add(machineId)
+      }
+      for (const machineId of named) machines.push([workspaceId, machineId])
+    }
+    if ((ids.length === 0 && machines.length === 0) || this.closed) return
+    let read: WakeUpPoll
     try {
-      heads = await this.options.readHeads(ids)
+      read = await this.options.read(ids, machines)
     } catch (err) {
       if (!this.closed) log.warn('workspace wake-up poll failed', { err })
       return
     }
+    const { heads } = read
+    if (machines.length > 0) this.handOverNudges(polled, read.nudges)
     for (const id of ids) {
       const subscription = this.subscriptions.get(id)
       const head = heads.get(id)
@@ -681,21 +1044,49 @@ export class WakeUpHub implements WorkspaceWakeUps {
       // For the same reason a listener added since the last wake-up is woken once even when
       // the head did not move (`Subscription.unpolled`).
       if (subscription.head === head) {
-        if (subscription.unpolled.size > 0) this.wake(id, subscription, subscription.unpolled)
+        if (subscription.unpolled.size > 0)
+          this.wake(id, subscription, subscription.unpolled, 'poll')
         continue
       }
       subscription.head = head
-      this.wake(id, subscription)
+      this.wake(id, subscription, subscription.listeners, 'poll')
+    }
+  }
+
+  /** Each nudge hub's counters, those of its own workspace. */
+  private handOverNudges(
+    polled: ReadonlyArray<{ readonly workspaceId: WorkspaceId; readonly poll: MachineNudgePoll }>,
+    nudges: readonly PolledMachineNudge[],
+  ): void {
+    const byWorkspace = new Map<WorkspaceId, PolledMachineNudge[]>()
+    for (const row of nudges) {
+      const rows = byWorkspace.get(row.workspaceId) ?? []
+      rows.push(row)
+      byWorkspace.set(row.workspaceId, rows)
+    }
+    for (const { workspaceId, poll } of polled) {
+      try {
+        poll.counters(byWorkspace.get(workspaceId) ?? [])
+      } catch (err) {
+        log.warn('machine nudge poll listener threw', { workspaceId, err })
+      }
     }
   }
 
   private startListening(): void {
     if (this.listening) return
     this.listening = true
+    // THE PROCESS'S LISTENER (POD-8104): started by the first subscriber, often while serving a
+    // workspace, so it and its reconnects are started outside any log context.
+    runOutsideLogContext(() => this.listen())
+  }
+
+  private listen(): void {
     this.options.transport.listen(
       (workspaceId, signal) => this.receive(workspaceId, signal),
       () => {
         if (this.closed) return
+        this.connected = true
         void this.poll()
         // A nudge signalled while nobody listened is gone, and no head records it.
         for (const [workspaceId, listeners] of this.nudgeListeners) {
@@ -711,16 +1102,31 @@ export class WakeUpHub implements WorkspaceWakeUps {
         }
         // And a job signal: its runners read the queue.
         this.wakeJobs(undefined)
+        // And a workspace-state signal (POD-8490): its listeners re-read the states they hold.
+        this.wakeWorkspaceStates(undefined)
         // Off-feed effects have no log head: the runner's sweep covers a reconnect.
         for (const workspaceId of this.effectListeners.keys())
           this.wakeEffects(workspaceId, undefined)
+        // And a credential signal (POD-8106): its listeners re-read what they wait for.
+        for (const workspaceId of this.credentialListeners.keys())
+          this.wakeCredentials(workspaceId, undefined)
+        // And the named signals': a saved reading's watchers read every key they hold again.
+        for (const signal of NAMED_SIGNALS)
+          for (const workspaceId of this.namedListeners.get(signal)?.keys() ?? [])
+            this.wakeNamed(signal, workspaceId, undefined)
+      },
+      () => {
+        this.connected = false
       },
     )
   }
 
   private startPolling(): void {
     if (this.pollTimer !== undefined || this.pollIntervalMs === 0 || this.closed) return
-    this.pollTimer = setInterval(() => void this.poll(), this.pollIntervalMs)
+    // The poll reads every workspace's head: started outside the first subscriber's log context.
+    this.pollTimer = runOutsideLogContext(() =>
+      setInterval(() => void this.poll(), this.pollIntervalMs),
+    )
     this.pollTimer.unref?.()
   }
 
@@ -731,10 +1137,13 @@ export class WakeUpHub implements WorkspaceWakeUps {
 
   private scheduleFlush(): void {
     if (this.closed || this.flushImmediate !== undefined || this.sending !== undefined) return
-    this.flushImmediate = setImmediate(() => {
-      this.flushImmediate = undefined
-      this.flush()
-    })
+    // The publish batch carries every workspace's signals: outside the first publisher's context.
+    this.flushImmediate = runOutsideLogContext(() =>
+      setImmediate(() => {
+        this.flushImmediate = undefined
+        this.flush()
+      }),
+    )
   }
 
   private flush(): void {
@@ -745,8 +1154,10 @@ export class WakeUpHub implements WorkspaceWakeUps {
       this.pendingMemberAccess.size === 0 &&
       this.pendingVisibility.size === 0 &&
       this.pendingJobs.size === 0 &&
+      this.pendingWorkspaceStates.size === 0 &&
       this.pendingEffects.size === 0 &&
-      this.pendingNotificationConfig.size === 0
+      this.pendingCredentials.size === 0 &&
+      !this.namedPending()
     )
       return
     const batches: Array<[WakeUpSignal, WakeUpKey[]]> = [
@@ -755,16 +1166,23 @@ export class WakeUpHub implements WorkspaceWakeUps {
       ['member-access', [...this.pendingMemberAccess]],
       ['visibility', [...this.pendingVisibility]],
       ['job', [...this.pendingJobs]],
+      ['workspace-state', [...this.pendingWorkspaceStates]],
       ['effect', [...this.pendingEffects]],
-      ['notification-config', [...this.pendingNotificationConfig]],
+      ['credential', [...this.pendingCredentials]],
+      ...NAMED_SIGNALS.map((signal): [WakeUpSignal, WakeUpKey[]] => [
+        signal,
+        [...(this.pendingNamed.get(signal) ?? [])],
+      ]),
     ]
     this.pending = new Set()
     this.pendingNudges = new Set()
     this.pendingMemberAccess = new Set()
     this.pendingVisibility = new Set()
     this.pendingJobs = new Set()
+    this.pendingWorkspaceStates = new Set()
     this.pendingEffects = new Set()
-    this.pendingNotificationConfig = new Set()
+    this.pendingCredentials = new Set()
+    this.pendingNamed = new Map()
     const sending = Promise.all(
       batches
         .filter(([, ids]) => ids.length > 0)
@@ -789,8 +1207,10 @@ export class WakeUpHub implements WorkspaceWakeUps {
         this.pendingMemberAccess.size > 0 ||
         this.pendingVisibility.size > 0 ||
         this.pendingJobs.size > 0 ||
+        this.pendingWorkspaceStates.size > 0 ||
         this.pendingEffects.size > 0 ||
-        this.pendingNotificationConfig.size > 0
+        this.pendingCredentials.size > 0 ||
+        this.namedPending()
       )
         this.scheduleFlush()
     })

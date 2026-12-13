@@ -12,8 +12,15 @@ import { CLIENT_REFUSAL, type RefusalCode } from '../../client-refusal'
 import { transcriptRecordMapperFor } from '../../harness-manifest'
 import type { SessionStore } from '../../store'
 import type { ConversationPageCursor } from '../../store/conversations/index'
-import type { DaemonRequestPort } from '../daemon-request'
-import { type LakeReadSession, TranscriptLake, type TranscriptLakeStorage } from './lake'
+import type { MachineQueryService } from '../machine-queries'
+import {
+  type LakeReadSession,
+  TranscriptLake,
+  type TranscriptLakeReadDeps,
+  TranscriptLakeReads,
+  type TranscriptLakeStorage,
+  transcriptLakeParts,
+} from './lake'
 import { MemorySearchService } from './search'
 import type { MemoryReader } from './types'
 import { MemoryVisibilityPolicy } from './visibility'
@@ -48,9 +55,50 @@ export interface MemoryServiceDeps {
   store: SessionStore
   now(): number
   ledger: MemoryLedger
-  /** The ONE daemon-RPC correlator (POD-318) — the broker's exported port,
-   *  passed straight through to the lake's ranged reads. */
-  daemonRequest: DaemonRequestPort
+  /**
+   * The transcript lake's reads (POD-8163): rows and parts, in any process. The mirror that
+   * fills the lake runs in the machine process and is not the memory service's.
+   */
+  lake: MemoryLake
+}
+
+/** What the memory service reads of its transcript lake. */
+export type MemoryLake = Pick<TranscriptLakeReads, 'pathHint' | 'readWindow' | 'hasPredecessors'>
+
+/** The lake's harness grammars and session lookup, on a workspace's store. */
+function lakeReadDeps(store: SessionStore): TranscriptLakeReadDeps {
+  return {
+    store: store.conversations,
+    // The Store's grammar parameter (POD-4471): declaration lookup stays
+    // here at the composition root; the lake parses only through the Store.
+    parseForAgentKind: (agentKind) => transcriptRecordMapperFor(agentKind),
+    findSessionByNativeId: async (_machineId, nativeId) => {
+      const row = (await store.sessions.findSessionsByResumeValues([nativeId])).get(nativeId)
+      return row ? { agentKind: row.agentKind as LakeReadSession['agentKind'] } : undefined
+    },
+  }
+}
+
+/** A workspace's lake reads, on its store and the lake's parts (none: the lake is off). */
+export function transcriptLakeReadsOf(
+  store: SessionStore,
+  storage: TranscriptLakeStorage | undefined,
+): TranscriptLakeReads {
+  return new TranscriptLakeReads(lakeReadDeps(store), transcriptLakeParts(storage))
+}
+
+/**
+ * A workspace's transcript lake with its mirror (the paced loops that copy the daemons'
+ * transcripts), on its store and its machine queries: the machine process's.
+ */
+export function transcriptLakeOf(
+  deps: Pick<MemoryServiceDeps, 'store' | 'now'> & { queries: Pick<MachineQueryService, 'ask'> },
+  options: { transcriptLake?: TranscriptLakeStorage } = {},
+): TranscriptLake {
+  return new TranscriptLake(
+    { ...lakeReadDeps(deps.store), now: deps.now, queries: deps.queries },
+    options,
+  )
 }
 
 /**
@@ -58,36 +106,14 @@ export interface MemoryServiceDeps {
  * transcript index, subagent evidence repair, and visibility-scoped omni-search.
  */
 export class MemoryService {
-  private latestDiagnostics: ConversationDiagnosticWire[] = []
   private readonly visibility: MemoryVisibilityPolicy
   private readonly searcher: MemorySearchService
-  private readonly lake: TranscriptLake
+  private readonly lake: MemoryLake
 
-  /** Whether the boot repair is permitted; a query-only recovery assembly opts out. */
-
-  constructor(
-    private readonly deps: MemoryServiceDeps,
-    options: { transcriptLake?: TranscriptLakeStorage } = {},
-  ) {
+  constructor(private readonly deps: MemoryServiceDeps) {
     this.visibility = new MemoryVisibilityPolicy(deps.store)
     this.searcher = new MemorySearchService(deps.store, this.visibility)
-    this.lake = new TranscriptLake(
-      {
-        store: deps.store.conversations,
-        now: deps.now,
-        daemonRequest: deps.daemonRequest,
-        // The Store's grammar parameter (POD-4471): declaration lookup stays
-        // here at the composition root; the lake parses only through the Store.
-        parseForAgentKind: (agentKind) => transcriptRecordMapperFor(agentKind),
-        findSessionByNativeId: async (_machineId, nativeId) => {
-          const row = (await deps.store.sessions.findSessionsByResumeValues([nativeId])).get(
-            nativeId,
-          )
-          return row ? { agentKind: row.agentKind as LakeReadSession['agentKind'] } : undefined
-        },
-      },
-      options,
-    )
+    this.lake = deps.lake
   }
 
   forReader(reader: MemoryReader): MemoryReaderView {
@@ -106,24 +132,37 @@ export class MemoryService {
     return rows
   }
 
-  diagnostics(): ConversationDiagnosticWire[] {
-    return this.latestDiagnostics
+  async diagnostics(machineId?: MachineId): Promise<ConversationDiagnosticWire[]> {
+    return await this.deps.store.machines.conversationScanDiagnostics(machineId)
   }
 
-  async onDiscovery(
+  async reportDiagnostics(
     machineId: MachineId,
-    conversations: ConversationDiscoveryWire[],
     diagnostics: ConversationDiagnosticWire[],
-    removed: string[] = [],
   ): Promise<void> {
-    await this.indexConversations(conversations, machineId, removed)
-    this.latestDiagnostics = diagnostics
+    await this.deps.store.machines.setConversationScanDiagnostics(machineId, diagnostics)
   }
 
-  private async indexConversations(
-    conversations: ConversationDiscoveryWire[],
+  async removeFoundConversation(machineId: MachineId, id: string): Promise<void> {
+    await this.deps.ledger.commit({
+      write: async (scope) => {
+        await this.deps.store.conversations.index.delete(scope, machineId, [id])
+      },
+    })
+  }
+
+  async foundConversationsRestated(machineId: MachineId, epoch: number): Promise<void> {
+    await this.deps.ledger.commit({
+      write: async (scope) => {
+        await this.deps.store.conversations.index.deleteUnrestated(scope, machineId, epoch)
+      },
+    })
+  }
+
+  async indexConversations(
+    conversations: readonly ConversationDiscoveryWire[],
     machineId: MachineId,
-    removed: string[],
+    epoch: number,
   ): Promise<void> {
     // Three batches, in the order the parent links need [POD-6227]: the
     // top-level conversations, then any parent a child names that the report
@@ -131,7 +170,7 @@ export class MemoryService {
     // number of statements, whatever the size of the report.
     // One commit for the identities, segments and rows (POD-6920): the
     // registry's writes join it, so each conversation the scan changed is
-    // appended once, and the ones the scan no longer lists leave with it.
+    // appended once. Removals and the saved-through number join the outer report transaction.
     await this.deps.ledger.commit({
       write: async (scope) => {
         const registry = this.deps.store.conversations.registry
@@ -183,6 +222,7 @@ export class MemoryService {
             agentKind: conversation.agentKind,
             providerId: conversation.providerId,
             machineId,
+            reportEpoch: epoch,
             ...(conversation.title !== undefined ? { title: conversation.title } : {}),
             ...(conversation.projectPath !== undefined
               ? { projectPath: conversation.projectPath }
@@ -200,10 +240,8 @@ export class MemoryService {
               : {}),
           })),
         )
-        await this.deps.store.conversations.index.delete(scope, machineId, removed)
       },
     })
-    await this.triggerLakeSweep(machineId)
   }
 
   async searchConversations(
@@ -278,64 +316,6 @@ export class MemoryService {
     if (!(await this.canReadSession(reader, asSessionId(session.id)))) return undefined
     const nativeId = session.resume?.value
     return nativeId ? await this.lake.pathHint(session.machineId, nativeId) : undefined
-  }
-
-  async triggerLakeSweep(machineId: MachineId): Promise<void> {
-    await this.lake.triggerSweep(machineId)
-  }
-
-  /** Drain and pause transcript mirroring before the transfer's final snapshot. */
-  async pauseMirroringForTransfer(): Promise<void> {
-    return await this.lake.pauseMirroring()
-  }
-
-  /** Resume transcript mirroring after a transfer abort releases the source fence. */
-  async resumeMirroringAfterTransfer(): Promise<void> {
-    await this.lake.resumeMirroring()
-  }
-
-  /**
-   * Stop the paced, store-touching work this service owns. Called from
-   * SessionRegistry.dispose(), i.e. while the store is still open and BEFORE
-   * store.close() — the ordering the whole point depends on.
-   */
-  dispose(): void {
-    this.lake.dispose()
-  }
-
-  /** Lake reads still outstanding against a daemon — shutdown/test seam. */
-  get pendingLakeReads(): number {
-    return this.lake.pendingReads
-  }
-
-  async readTranscriptFromLake(
-    session: LakeReadSession,
-    input: { anchor?: string; direction: 'before' | 'after'; limit: number },
-  ) {
-    return await this.lake.readWindow(session, input)
-  }
-
-  async transcriptHasPredecessors(session: LakeReadSession): Promise<boolean> {
-    const nativeId = session.resume?.value
-    return nativeId ? await this.lake.hasPredecessors(session.machineId, nativeId) : false
-  }
-
-  /** `machineId` is the machine that ANSWERED (from the authenticated transport,
-   *  never a frame body): the broker refuses a reply from any machine other than
-   *  the one the ranged read was sent to (POD-1175). */
-  onTranscriptMirrorResult(
-    machineId: MachineId,
-    message: {
-      requestId: string
-      data: string
-      fileSize: number
-      eof: boolean
-      device?: string
-      inode?: string
-      error?: string
-    },
-  ): void {
-    this.lake.onMirrorResult(machineId, message)
   }
 }
 

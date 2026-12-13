@@ -25,10 +25,11 @@ import { openDatabase } from '@podium/runtime/sqlite'
 import { fixtureWriteScope } from '@podium/sync/testing'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createMachineDirectory, createResolvedMachineDirectory } from './gateway/machine-directory'
-import { SessionRegistry } from './relay'
+import { SessionRegistry } from './live/relay'
 import { deriveRepoId } from './repo-id'
 import { SELF_HOSTED_WORKSPACE_ID } from './self-hosted-workspace'
 import { openTestStore } from './test-support/open-test-store'
+import { seedSessionRow } from './test-support/session-row-seed'
 
 const sha256 = (s: string): string => createHash('sha256').update(s).digest('hex')
 
@@ -243,27 +244,16 @@ describe('composition threads deployment identity explicitly', () => {
       assignment: { server: true, agentExecution: true },
     })
     await store.machines.setServiceAssignment(HOST, { server: true, agentExecution: true })
-    await registry.modules.machines.attach(HOST, () => {})
+    await registry.live.machines.attach(HOST, () => {})
 
-    expect(registry.modules.machines.instanceId).toBe('blue')
-    const { sessionId } = await registry.modules.sessions.createSession({
+    expect(registry.live.machines.instanceId).toBe('blue')
+    const { sessionId } = await registry.live.sessions.createSession({
       agentKind: 'shell',
       cwd: '/w',
     })
     const session = await store.sessions.getSession(sessionId)
     expect(session?.durableLabel).toBe('podium-blue-' + sessionId)
 
-    const headless = await registry.modules.sessions.headless.createHeadlessSession(
-      registry.modules.sessions.serverWriter,
-      {
-        ownerUserId: firstAdminMemberId(),
-        agentKind: 'claude-code',
-        cwd: '/w',
-      },
-    )
-    expect((await store.sessions.getSession(headless.sessionId))?.durableLabel).toBe(
-      'podium-blue-' + headless.sessionId,
-    )
     await registry.dispose()
     await store.close()
   })
@@ -275,7 +265,7 @@ describe('rows are attributed from birth — there is no placeholder phase', () 
     const registry = await SessionRegistry.create(store, undefined, { instanceId: 'default' })
     try {
       await expect(
-        registry.modules.sessions.createSession({ agentKind: 'shell', cwd: '/w' }),
+        registry.live.sessions.createSession({ agentKind: 'shell', cwd: '/w' }),
       ).rejects.toThrow('no assigned and available daemon')
       expect(await store.sessions.loadSessions()).toEqual([])
     } finally {
@@ -305,8 +295,6 @@ describe('rows are attributed from birth — there is no placeholder phase', () 
       durableLabel: 'podium-s-no-machine',
       createdAt: 't',
       lastActiveAt: 't',
-      lastOutputAt: null,
-      lastInputAt: null,
       lastResumedAt: null,
       archived: false,
       workState: null,
@@ -315,7 +303,7 @@ describe('rows are attributed from birth — there is no placeholder phase', () 
     await expect(
       // @ts-expect-error machineId is REQUIRED (POD-318) — this is the compile-time
       // half of the same guarantee the runtime throw below is the other half of.
-      store.sessions.upsertSession(fixtureWriteScope(), row),
+      seedSessionRow(store, fixtureWriteScope(), row),
     ).rejects.toThrow()
     await store.close()
   })

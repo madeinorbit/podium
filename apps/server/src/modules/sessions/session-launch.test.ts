@@ -20,15 +20,22 @@ import {
   mintDeviceId,
   type SessionId,
 } from '@podium/model'
+import { commandStatusText } from '@podium/protocol/command-status'
 import type { ControlMessage } from '@podium/protocol/daemon'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { memberFacts } from '../../store/fixtures/test-support'
+import { reportInventoryToServer } from '../../test-support/daemon-inventory'
 import { settledEffects } from '../../test-support/effects'
-import { attachCommandDaemon, confirmingRetirement } from '../../test-support/host-daemon'
-import { firstStartRunId, runCommandsSent, runStarted } from '../../test-support/session-run'
+import { attachCommandDaemon } from '../../test-support/host-daemon'
+import {
+  accepted,
+  firstStartRunId,
+  runCommandsSent,
+  runStarted,
+} from '../../test-support/session-run'
 import { appliedReply, changeRows, envelope, submit } from '../sync-write/outbox-test-support'
 import { disposeOracles, makeOracle, type Oracle, waitFor } from './oracle-support'
-import { SESSION_LAUNCH_KIND } from './session-launch-effect'
+import { SESSION_LAUNCH_KIND, sessionLaunchKind } from './session-launch-kind'
 
 afterEach(() => disposeOracles())
 
@@ -68,34 +75,18 @@ async function settled(o: Oracle, id: string) {
 /** The oracle's daemon again, as it attached it, with its inventory report. */
 async function reattach(o: Oracle): Promise<void> {
   const machineId = o.reg.sessionStore.hostMachine!.id
-  await attachCommandDaemon(
-    o.reg,
-    machineId,
-    confirmingRetirement(o.reg, machineId, (msg: ControlMessage) => {
-      o.daemon.push(msg)
-      if (msg.type === 'repoOpRequest') {
-        void o.reg.gateway.routeDaemonFrame(machineId, {
-          type: 'repoOpResult',
-          requestId: msg.requestId,
-          ok: true,
-          output: '',
-        })
-      }
-    }),
-  )
-  await o.reg.gateway.routeDaemonFrame(machineId, {
-    type: 'inventoryReport',
-    machineId,
-    inventory: {
-      os: 'linux',
-      arch: 'x64',
-      agents: BUILTIN_HARNESS_KINDS.map((kind) => ({
-        kind,
-        installed: true,
-        login: { state: 'in' as const },
-      })),
-      tools: [],
-    },
+  await attachCommandDaemon(o.reg, machineId, (msg: ControlMessage) => {
+    o.daemon.push(msg)
+  })
+  await reportInventoryToServer(o.reg, machineId, {
+    os: 'linux',
+    arch: 'x64',
+    agents: BUILTIN_HARNESS_KINDS.map((kind) => ({
+      kind,
+      installed: true,
+      login: { state: 'in' as const },
+    })),
+    tools: [],
   })
 }
 
@@ -120,7 +111,7 @@ describe('a session.launch effect', () => {
 
     expect(row?.status).toBe('succeeded')
     expect(await started(o, sessionId)).toHaveLength(1)
-    expect(await o.reg.modules.sessions.sessionRowExists(sessionId)).toBe(true)
+    expect(await o.reg.live.sessions.sessionRowExists(sessionId)).toBe(true)
     // The feed carries where it starts, never the first prompt.
     const fed = (await changeRows(o)).filter(
       (r) => r.entity === 'effect' && r.entityId === effectId,
@@ -138,7 +129,7 @@ describe('a session.launch effect', () => {
     await settled(o, effectId)
 
     expect(appliedReply(await submit(o, env)).replayed).toBe(true)
-    await settledEffects(o.store, o.reg.modules.effects?.runner)
+    await settledEffects(o.store, o.reg.live.effects?.runner)
 
     expect(await started(o, sessionId)).toHaveLength(1)
   })
@@ -159,10 +150,10 @@ describe('a session.launch effect', () => {
 
     // The record's run again, and its recovery, as a restarted server would run them.
     const inserts = vi.spyOn(o.store.machineCommands, 'insert')
-    const executor = o.reg.modules.effects!.executors.get(SESSION_LAUNCH_KIND)!
+    const executor = o.reg.live.effects.executors.get(SESSION_LAUNCH_KIND)!
     const ctx = {
       record: record!,
-      input: executor.input.parse(record!.input),
+      input: sessionLaunchKind.input.parse(record!.input),
       stage: async () => {},
       cancelRequested: async () => false,
       signal: new AbortController().signal,
@@ -174,7 +165,7 @@ describe('a session.launch effect', () => {
 
     expect(inserts).not.toHaveBeenCalled()
     expect(
-      (await o.reg.modules.sessions.listSessions(undefined, 'rpc')).filter(
+      (await o.reg.live.sessions.listSessions(undefined, 'rpc')).filter(
         (session) => session.sessionId === sessionId,
       ),
     ).toHaveLength(1)
@@ -195,8 +186,8 @@ describe('a session.launch effect', () => {
         launchEnvelope(effectId, sessionId, { agentKind: 'claude-code', cwd: '/p' }, 'l-1'),
       ),
     )
-    await o.reg.modules.effects?.runner.sweep()
-    await settledEffects(o.store, o.reg.modules.effects?.runner)
+    await o.reg.live.effects?.runner.sweep()
+    await settledEffects(o.store, o.reg.live.effects?.runner)
     expect(await effectOf(o, effectId)).toMatchObject({ status: 'pending', attempts: 0 })
     expect(spawns(o, sessionId)).toHaveLength(0)
 
@@ -206,8 +197,8 @@ describe('a session.launch effect', () => {
 
     o.reg.gateway.detachDaemon(o.reg.sessionStore.hostMachine!.id)
     await reattach(o)
-    await o.reg.modules.effects?.runner.sweep()
-    await settledEffects(o.store, o.reg.modules.effects?.runner)
+    await o.reg.live.effects?.runner.sweep()
+    await settledEffects(o.store, o.reg.live.effects?.runner)
     expect(await started(o, sessionId)).toHaveLength(1)
   })
 
@@ -240,7 +231,7 @@ describe('a session.launch effect', () => {
       },
       'test-only',
     )
-    await o.reg.modules.machines.transferMachineOwnership(host, other, firstAdminMemberId())
+    await o.reg.live.machines.transferMachineOwnership(host, other, firstAdminMemberId())
     await reattach(o)
 
     expect(await settled(o, effectId)).toMatchObject({
@@ -266,12 +257,12 @@ describe('a session.launch effect', () => {
 
     // A month later the record still waits for its machine: nothing expired it, nothing ran.
     clock += 30 * 24 * 60 * 60 * 1000
-    await o.reg.modules.effects?.runner.sweep()
-    await settledEffects(o.store, o.reg.modules.effects?.runner)
+    await o.reg.live.effects?.runner.sweep()
+    await settledEffects(o.store, o.reg.live.effects?.runner)
 
     expect(await effectOf(o, effectId)).toMatchObject({ status: 'pending' })
     expect(spawns(o, sessionId)).toHaveLength(0)
-    expect(await o.reg.modules.sessions.sessionRowExists(sessionId)).toBe(false)
+    expect(await o.reg.live.sessions.sessionRowExists(sessionId)).toBe(false)
   })
 
   it('refuses a target that is not a new session id', async () => {
@@ -315,7 +306,7 @@ describe('a session.launch effect', () => {
       message: ACCESS_REFUSAL_MESSAGES['not-found'],
     })
     expect(spawns(o, sessionId)).toHaveLength(0)
-    expect(await o.reg.modules.sessions.sessionRowExists(sessionId)).toBe(false)
+    expect(await o.reg.live.sessions.sessionRowExists(sessionId)).toBe(false)
   })
 
   /**
@@ -341,7 +332,7 @@ describe('a session.launch effect', () => {
     const row = await settled(o, create.id)
     expect(row?.status).toBe('failed')
     expect(row?.error).toMatchObject({ code: 'credential:not-found' })
-    expect(await o.reg.modules.sessions.sessionRowExists(sessionId)).toBe(false)
+    expect(await o.reg.live.sessions.sessionRowExists(sessionId)).toBe(false)
 
     // What a device reads: the newest feed change of the record.
     const fed = (await changeRows(o)).filter(
@@ -355,14 +346,16 @@ describe('a session.launch effect', () => {
 })
 
 describe('sessions.create is an adapter onto the effect', () => {
-  it('answers as before, with the session started through a session.launch record', async () => {
+  it('answers at once with its session.launch record, which starts the session (POD-8365)', async () => {
     const o = await makeOracle()
     const sessionId = newSessionId()
 
-    const result = await o.call.sessions.create({ agentKind: 'claude-code', cwd: '/p', sessionId })
-    await runStarted(o.reg, result.sessionId)
+    const result = accepted(
+      await o.callAtOnce.sessions.create({ agentKind: 'claude-code', cwd: '/p', sessionId }),
+    )
 
-    expect(result.sessionId).toBe(sessionId)
+    expect(result).toEqual({ sessionId, effectId: expect.stringMatching(/^eff_/) })
+    expect((await settled(o, result.effectId))?.status).toBe('succeeded')
     expect(await started(o, sessionId)).toHaveLength(1)
     const launches = (await changeRows(o)).filter(
       (r) => r.entity === 'effect' && String(r.payload).includes(sessionId),
@@ -406,20 +399,53 @@ describe('sessions.create is an adapter onto the effect', () => {
     // The held copy has done its job.
     const held = (launch?.input as { draftArtifactUploads: { uploadId: string }[] })
       .draftArtifactUploads[0]?.uploadId as string
-    expect(await o.reg.modules.pendingUploads.meta(held)).toBeUndefined()
+    expect(await o.reg.services.pendingUploads.meta(held)).toBeUndefined()
   })
 
-  it('with no daemon attached it refuses at once as before, and creates no record', async () => {
+  it('with its machine offline it answers at once; the record waits pending, reads as waiting for that machine, and the attach starts it once', async () => {
+    // The request never asks whether a machine is online (POD-8161) and never waits on the
+    // record (POD-8365): it writes the record, and the machine process runs it when a daemon can
+    // take it. A reader shows the wait from the machine's saved online value.
     const o = await makeOracle()
-    o.reg.gateway.detachDaemon(o.reg.sessionStore.hostMachine!.id)
+    const host = o.reg.sessionStore.hostMachine!
+    o.reg.gateway.detachDaemon(host.id)
+    await waitFor(
+      async () => (await o.store.machines.getMachine(host.id))?.availability?.daemon === false,
+      'the saved offline value',
+    )
     const sessionId = newSessionId()
 
-    await expect(
-      o.call.sessions.create({ agentKind: 'claude-code', cwd: '/p', sessionId }),
-    ).rejects.toThrow()
-    const launches = (await changeRows(o)).filter(
-      (r) => r.entity === 'effect' && String(r.payload).includes(sessionId),
+    const answer = accepted(
+      await o.callAtOnce.sessions.create({
+        agentKind: 'claude-code',
+        cwd: '/p',
+        sessionId,
+        machineId: host.id,
+      }),
     )
-    expect(launches).toHaveLength(0)
+    expect(answer).toEqual({ sessionId, effectId: expect.any(String) })
+    await o.reg.live.effects?.runner.sweep()
+    await settledEffects(o.store, o.reg.live.effects?.runner)
+    expect(await effectOf(o, answer.effectId)).toMatchObject({ status: 'pending', attempts: 0 })
+    expect(spawns(o, sessionId)).toHaveLength(0)
+    const read = await o.call.effects.wait({ id: answer.effectId, waitMs: 0 })
+    expect(read).toMatchObject({
+      record: { kind: SESSION_LAUNCH_KIND, effect: { status: 'pending' } },
+      machineName: expect.any(String),
+    })
+    expect(read.machineOnline).toBe(false)
+    expect(
+      commandStatusText(undefined, {
+        kind: read.record.kind,
+        status: read.record.effect.status,
+        cancelRequested: read.record.cancelRequested,
+        machineOnline: read.machineOnline,
+        machineName: read.machineName,
+      }).line,
+    ).toBe(`Waiting for ${read.machineName} (offline)`)
+
+    await reattach(o)
+    expect((await settled(o, answer.effectId))?.status).toBe('succeeded')
+    expect(await started(o, sessionId)).toHaveLength(1)
   })
 })

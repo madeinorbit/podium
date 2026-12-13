@@ -137,7 +137,6 @@ async function fixture(size: number): Promise<Fixture> {
   })
   const issues = new IssueStore({
     store,
-    runningSessionFacts: () => [],
     readSessionFacts: async () => [],
     readSessionSeatFacts: async () => [],
     readSessionFactsById: async () => undefined,

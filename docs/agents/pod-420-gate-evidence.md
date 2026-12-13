@@ -81,12 +81,6 @@ at each declaration site and in the commit messages.
 - **`errorConsistency.callerSuppliedTargetId: false` on all four.** Both address
   spaces are CLOSED and public (39 classified paths, 5 secret keys) and every
   member exists on every instance, so there is no hidden entity for D20.2.
-- **`settings.get` and the telegram ceremony are NOT contracted.** The read's
-  payload changes shape under POD-419 and POD-421; the ceremony is a stateful
-  pairing flow over a third-party API, and ADR 9 D8 says the inbound Telegram
-  edge becomes an AUTHENTICATION surface under multi-user — a bigger question
-  than this issue. Both are named BY KEY in `audit:settings`, so the exception is
-  counted rather than assumed.
 - **The fingerprint is domain-separated and NUL-framed.** Joining with a
   character the inputs can contain would make (`apiKeys.open`, `ai:x`) and
   (`apiKeys.openai`, `:x`) the same message — a canonicalisation collision.
@@ -106,12 +100,6 @@ fail. Per the coordinator's two conditions:
 
 - **Both directions and no ratchet relief kept.** Whole-map equality on names AND
   verbs, because an absorbed surface reads as progress on every ratchet.
-- **Not loosened by deletion.** The contract half is an exact correspondence:
-  every `settings.*` contract declaring `trpc` must be served as a mutation, and
-  every served `settings.*` procedure must be a contract or one of three NAMED
-  exceptions. `this guard can say NO` plants a settings write no contract names
-  AND a contract the router does not serve, and survives POD-386's own mutant
-  (deleting `settings.telegramSetupStart`) plus its contract-side twin.
 
 ## Mutation evidence — 4 applied, 4 killed, 0 invalid
 
@@ -160,7 +148,6 @@ prevents a canonicalisation collision) and is now BUILT with
   the producer, the contracts and the refusal.
 - **No contract for `settings.get`** — its payload changes shape twice under
   those two issues.
-- **No contract for the telegram pairing ceremony** — named, counted, and left.
 - **No outbox executor for the preference commands**, so the offline-eligible
   class is a declaration and not yet a queue. Landing one is POD-419's, and the
   audit will make it a deliberate decision.

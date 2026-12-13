@@ -37,25 +37,14 @@ import {
 } from '@podium/model'
 import type { AgentObservation, ObservationInputOrigin } from '@podium/protocol'
 import { asDelegationRef, type DelegationRef } from '@podium/protocol'
-import type {
-  DeliveryCancelResult,
-  MessageFailedCause,
-  Refusal,
-  RuntimeAttachmentRef,
-  StagedAttachmentRef,
-  TurnReceipt,
-} from '@podium/protocol/daemon'
+import type { MessageFailedCause, RuntimeAttachmentRef } from '@podium/protocol/daemon'
 import type { LedgerWriter } from '@podium/sync'
 import { TRPCError } from '@trpc/server'
 import type { CommandPrincipal } from '../../command-principal'
 import type { ClientPrincipal } from '../../gateway/client-principal'
 import type { ClientConn } from '../../gateway/client-registry'
-import type { SessionInputGatewayPort } from '../../gateway/daemon-ports'
 import { driverIdIsServerFamily, type HarnessInterrupt } from '../../harness-manifest'
 import { spawnPromptMessageId } from '../../message-ids'
-import { holdOperation } from '../../store/executor/operation-scope'
-import { injectionPayload } from './paste'
-import type { ConfigureOutcome } from './runtime-gateway'
 import type { Session, SessionDurableState } from './session'
 import type { ViewportRequest } from './terminal'
 
@@ -63,57 +52,11 @@ import type { ViewportRequest } from './terminal'
  *  without importing the lifecycle's types (POD-6602). */
 type SessionWriter = Pick<LedgerWriter, 'commit'>
 
-/**
- * What `sessions.interrupt` answers, and what each half of it means (POD-2792).
- *
- * `ok` is "the interrupt was REQUESTED", never "the turn stopped" — see
- * {@link SessionInbox.interruptTurn} for why nothing synchronous can say the
- * second. `requested` names the delivery that carried it, so a caller reading
- * only this object can tell a keystroke typed at a TUI from a request a driver
- * accepted over its protocol; they are different proofs and collapsing them is
- * how the two paths came to look alike while only one of them worked.
- *
- * `reason` is user-facing: the chat composer prints it verbatim.
- */
-export type InterruptOutcome =
-  /** WHICH delivery carried the stop (POD-2792). `retraction` is the third one
-   *  the merge with dev/mw added: the operator's stop was completed by pulling
-   *  the queued send back before it ever reached the agent, so no key was typed
-   *  and no driver was called — and saying `keystroke` there would name a
-   *  delivery that did not happen. `protocol`: the `session.interrupt` machine
-   *  command exists (POD-7675); its result comes later. */
-  | { ok: true; requested: 'keystroke' | 'protocol' | 'retraction'; reason?: undefined }
-  | { ok: false; reason: string; requested?: undefined }
-
-/** What the stop of an agent's turn names when it creates its machine command (POD-7675). */
-export interface InterruptCommandRequest {
-  /** The turn the stop is for; absent, whatever turn runs when the daemon asks. */
-  readonly turn?: string
-  /** The command's id: an effect record's stop uses one derived from the record. */
-  readonly commandId?: string
-  readonly onBehalfOf?: UserId
-}
-
 const log = createLogger('server:session-inbox')
 
 /** Stable queue key for the prompt supplied in the session creation request. */
 const INITIAL_PROMPT_QUEUE_ID_PREFIX = 'session-initial-prompt:'
 
-/**
- * Refusals that PROVE the durable forward typed nothing (POD-4622), so the
- * reservation taken for it is released and the row stays fresh. Every
- * producer of these on the contractDeliver path answers before any write:
- *
- *   - `not_running`: the gateway has no machine for the session, or the
- *     daemon has no handle (the readiness window, a session not yet bound).
- *     A daemon whose durable send THROWS answers `unverified`, not this.
- *   - `unsupported`: the gateway's attachment gate, or the delivery queue's
- *     at-boundary gate, both before the row is admitted.
- *   - `staging_failed`: the daemon's attachment check, before `handle.send`.
- *
- * Any other reason keeps the reservation: confirm-or-fail leaves a visible,
- * retryable failure, while a wrong release can type the same turn twice.
- */
 /** One daemon settlement of a durable row, as the runtime-event gate admits it.
  *  `cause` is read only for the values this server knows (POD-4775).
  *  `accepted` is not a settlement (POD-4886): the program took the row and has
@@ -141,42 +84,6 @@ const EXACT_HISTORY_IDS: ReadonlySet<string> = new Set([
   'grok-prompt',
   'opencode-message',
   'opencode-part',
-])
-
-/**
- * WHAT A STAGING ANSWER MEANS FOR THE ROW (POD-2148). A refusal the machine
- * may get over (not running yet, no answer, a write error) leaves the row
- * queued for the next pass. `unsupported` never changes for this session —
- * the agent cannot take files at all, or a driver refuses them for good — and
- * a daemon that staged under an id of its own predates caller-chosen ids:
- * both fail the row, so the messages behind it still arrive.
- */
-export function chatUploadStageAnswer(
-  attachment: RuntimeAttachmentRef,
-  staged: StagedAttachmentRef | Refusal,
-): { ref: StagedAttachmentRef } | { retry: string } | { fail: string } {
-  if ('reason' in staged) {
-    const detail = staged.detail ?? staged.reason
-    return staged.reason === 'unsupported' ? { fail: detail } : { retry: detail }
-  }
-  if (staged.id !== attachment.id) {
-    return {
-      fail: "the agent's machine runs an older Podium that cannot take this attachment; update it and send the file again",
-    }
-  }
-  return { ref: staged }
-}
-
-/** A ref already staged on the agent's machine; a chat upload held on the
- *  server has no path until a forward stages it (POD-2148). */
-function isStaged(attachment: RuntimeAttachmentRef): attachment is StagedAttachmentRef {
-  return attachment.path !== undefined
-}
-
-const REFUSALS_PROVING_NO_WRITE: ReadonlySet<Refusal['reason']> = new Set([
-  'not_running',
-  'unsupported',
-  'staging_failed',
 ])
 
 /**
@@ -256,12 +163,11 @@ export interface QueuedInboxMessage {
   delivery: QueuedDelivery
   /** Staged file refs typed with the text; absent = none. */
   attachments?: readonly RuntimeAttachmentRef[]
-  /** A retract of this row the daemon has not answered yet (POD-4776), epoch
-   *  ms; absent = none. Every forward sends the retract instead of the row. */
-  retractRequestedAt?: number | null
   /** When this row's failure was reported to its sender (POD-7911), epoch ms;
    *  absent = not yet. The guard is the conditional write that sets it. */
   failureReportedAt?: number | null
+  /** Why the row waits: its last delivery's creation was refused (POD-8062); absent = not. */
+  deliveryWaitingReason?: string | null
 }
 
 /**
@@ -271,8 +177,8 @@ export interface QueuedInboxMessage {
  *                 so, or no daemon ever had it and the server deleted it.
  *  - `too-late`   the daemon had already started typing it, or it had already
  *                 settled; the row goes on to its own outcome.
- *  - `waiting`    the daemon holds the row and has not answered; the retract is
- *                 stored on the row and goes to the daemon with the next forward.
+ *  - `waiting`    the machine holds the row: a `session.retract` command asks it
+ *                 (POD-8062), and only that command's end settles the row.
  *  - `not-queued` no row here carries that message.
  */
 export type QueuedRetract = 'cancelled' | 'too-late' | 'waiting' | 'not-queued'
@@ -316,21 +222,8 @@ export interface InboxQueuePort {
   list(sessionId: SessionId): Promise<QueuedInboxMessage[]>
   /** How many rows the session's durable queue holds: one indexed count. */
   count(sessionId: SessionId): Promise<number>
-  /**
-   * Take custody before the forward. `journal` is the `database_id` of the daemon database
-   * behind the machine link the row goes to; it is kept only on a row never reserved before
-   * (POD-7957). UNBRANDED BY DECISION: queue primary key; may be a mutation id or a generated UUID.
-   */
-  reserveDelivery?(id: string, journal?: string | null): Promise<void>
-  /** Undo a reservation a proven-unwritten forward took (POD-4622): no owner,
-   *  and the attempts count the row had before it. UNBRANDED: see above. */
-  releaseDelivery?(id: string, attempts: number): Promise<void>
   /** UNBRANDED BY DECISION: queue primary key; may be a mutation id or a generated UUID. */
   delete(id: string): Promise<void>
-  /** Delete the row only while no daemon has custody of it; answers whether
-   *  this call deleted it. The one write a retract and `reserveDelivery` race
-   *  through (POD-4776). */
-  deleteUnreserved(id: string): Promise<boolean>
   /**
    * SETTLE THE ROW ONCE (POD-7911, design POD-7834 D4): delete it and get it back. Exactly one
    * caller ever gets the row, in any server process; every other gets `undefined` and must do
@@ -342,10 +235,21 @@ export interface InboxQueuePort {
    * for the caller whose mark was written; false when it was already marked or the row is gone.
    */
   markFailureReported(id: string, at: number): Promise<boolean>
-  /** Store a retract the daemon has not answered yet on the row (POD-4776). */
-  requestRetract(id: string, at: number): Promise<void>
-  /** The daemon answered the retract "too late": the row goes on as it was. */
-  clearRetract(id: string): Promise<void>
+}
+
+/**
+ * THE DELIVERY COMMANDS (POD-8062, `deliver-command.ts`): what hands a queued row to its
+ * machine, and what withdraws one. Rows only; the inbox keeps nothing about them.
+ */
+export interface InboxDeliveriesPort {
+  /**
+   * Create the session's next `session.deliver` when it may have one. `rebound`: a fresh bind,
+   * whose new process or daemon holds none of the rows the old one took; those go again as
+   * recoveries (`lapseHeldDeliveries`).
+   */
+  ensure(sessionId: SessionId, opts?: { readonly rebound?: boolean }): Promise<void>
+  /** Withdraw a row: deleted here (`cancelled`), or a `session.retract` asks its machine. */
+  withdraw(session: Session, row: QueuedInboxMessage): Promise<'cancelled' | 'waiting'>
 }
 
 export type InboxEnqueueRow = Parameters<InboxQueuePort['enqueue']>[0]
@@ -482,11 +386,6 @@ export interface InboxAttentionPort {
     next: AgentRuntimeState
     observation?: AgentObservation
   }): void
-  answered(input: {
-    ownerUserId: UserId
-    sessionId: SessionId
-    attribution: Attribution
-  }): Promise<void>
   /** A queued input did not land: it failed (`unconfirmed: false`, never
    *  typed), or nobody can say whether it arrived (`unconfirmed: true`).
    *  Called inside the transaction that wrote the row's mark (POD-7911): the
@@ -503,22 +402,9 @@ export interface InboxAttentionPort {
 
 export interface SessionInboxDeps {
   getSession(sessionId: SessionId): Session | undefined
-  /**
-   * The session takes no input now: its credential was withdrawn and its stop
-   * has not run (POD-7591). The drain stops and every row STAYS QUEUED (review
-   * F6): a person's unsent message is never deleted for it, and goes out once
-   * the session runs again on a credential it may use.
-   */
-  inputHeld?(session: Session): boolean
-  /**
-   * The `database_id` of the daemon database behind this process's link to the session's
-   * machine (POD-7957), when its daemon stated one here. Stored with a row's first reservation
-   * and sent with its recovery forwards: a daemon whose database has that id and no record of
-   * the row knows the forward never reached it.
-   */
-  deliveryJournalOf?(sessionId: SessionId): string | undefined
   queue: InboxQueuePort
-  daemon: SessionInputGatewayPort
+  /** Optional only as a fixture affordance: without it an agent's rows stay queued. */
+  deliveries?: InboxDeliveriesPort
   authorization: InboxAuthorizationPort
   attention: InboxAttentionPort
   now(): number
@@ -547,8 +433,6 @@ export interface SessionInboxDeps {
   /** Which key aborts this harness's running turn, and whether it is safe to
    *  press outside one — see {@link SessionInbox.abortKeyFor}. */
   harnessInterrupt(agentKind: AgentKind): HarnessInterrupt
-  /** The harness's human-facing name, for a refusal an operator will read. */
-  harnessName(agentKind: AgentKind): string
   prepareSend(
     writer: SessionWriter,
     sessionId: SessionId,
@@ -557,10 +441,9 @@ export interface SessionInboxDeps {
     origin: ObservationInputOrigin,
   ): Promise<void>
   ownerOf(sessionId: SessionId): Promise<UserId | null | undefined>
-  /** Seed/restore the server-persisted composer draft without a client echo. */
-  setSessionDraft?(input: { sessionId: SessionId; text: string }): Promise<void>
-  /** Read the current draft so automatic recovery never overwrites a human edit. */
-  draftText?(sessionId: SessionId): Promise<string | undefined>
+  /** Conditional row writes: delivery clears only matching text; recovery only inserts. */
+  clearDraftIfText?(input: { sessionId: SessionId; text: string }): Promise<void>
+  restoreDraftIfEmpty?(input: { sessionId: SessionId; text: string }): Promise<void>
   /** Authorize the wake, then save the queued row and its session.run command in
    * one transaction. Repeating an existing row asks for the same open run. A
    * refused or failed wake keeps the row; a throw rolls both writes back. */
@@ -587,64 +470,6 @@ export interface SessionInboxDeps {
     skip?: boolean
     principal: InboxPrincipalReference
   }): Promise<{ ok: boolean; reason?: string }>
-
-  /** Ask the daemon holding a row to retract it; see {@link DeliveryCancelResult}. */
-  contractCancel?(sessionId: SessionId, rowId: string): Promise<DeliveryCancelResult>
-  contractDeliver?(input: {
-    sessionId: SessionId
-    turnId: string
-    deliveryRecovery?: boolean
-    /** On a recovery: the program holds the row durably (POD-4886). */
-    held?: 'durable'
-    /** On a recovery: the daemon database the row was first handed to (POD-7957). */
-    deliveryJournal?: string
-    initialPrompt?: boolean
-    delivery: QueuedDelivery
-    attachments?: readonly StagedAttachmentRef[]
-    text: string
-    origin: ObservationInputOrigin
-    principal: InboxPrincipalReference
-  }): Promise<TurnReceipt>
-  /**
-   * Stage one chat upload held on the server (POD-2148) on the session's
-   * machine under its own id, for the forward about to carry it. `retry`: the
-   * machine could not take it now (not running, no answer) and nothing was
-   * typed, so the row waits for the next pass. `fail`: it can never be staged
-   * (the server no longer holds the file, or the machine's daemon cannot stage
-   * under an id), so the row fails visibly rather than blocking the queue.
-   * Absent = a fixture or server without chat uploads; such a row fails.
-   */
-  stageChatUpload?(input: {
-    sessionId: SessionId
-    attachment: RuntimeAttachmentRef
-  }): Promise<{ ref: StagedAttachmentRef } | { retry: string } | { fail: string }>
-  /**
-   * STOP THE TURN: create the `session.interrupt` machine command (POD-7675) —
-   * the only delivery an agent session has. `ok` says the command exists; the
-   * daemon judges, stops, waits and reports its one result on the command.
-   *
-   * Optional only as a fixture affordance, and the missing case REFUSES rather
-   * than confirming: a stop that cannot be delivered must say so.
-   */
-  contractInterrupt?(
-    sessionId: SessionId,
-    opts?: InterruptCommandRequest,
-  ): Promise<{ ok: true; commandId?: string } | Refusal>
-  /**
-   * CHANGE a running session's sticky model / effort through the runtime
-   * contract (POD-3081).
-   *
-   * Optional only as a fixture affordance, and the missing case REFUSES rather
-   * than confirming — the same rule as {@link contractInterrupt}, for the same
-   * reason: a setting change that could not be delivered must say so, because
-   * the alternative is a control that renders as applied over a session nobody
-   * told.
-   */
-  contractConfigure?(input: {
-    sessionId: SessionId
-    model?: string
-    effort?: string
-  }): Promise<ConfigureOutcome>
 }
 
 /**
@@ -674,12 +499,12 @@ export interface InboxSendInput {
 /** The refusal when the message a push carries ended before it was handed on. */
 export const MESSAGE_ENDED_REASON = 'message is no longer pending'
 
-const initialPromptQueueId = (sessionId: SessionId): string =>
+export const initialPromptQueueId = (sessionId: SessionId): string =>
   `${INITIAL_PROMPT_QUEUE_ID_PREFIX}${sessionId}`
 
 /** The task a session was spawned with: under its fixed queue id, or — when a
  *  session spawned it — as that spawner's message (POD-4778). */
-const isInitialPromptRow = (sessionId: SessionId, row: QueuedInboxMessage): boolean =>
+export const isInitialPromptRow = (sessionId: SessionId, row: QueuedInboxMessage): boolean =>
   row.id === initialPromptQueueId(sessionId) ||
   row.sourceMessageId === spawnPromptMessageId(sessionId)
 
@@ -689,7 +514,7 @@ const isInitialPromptRow = (sessionId: SessionId, row: QueuedInboxMessage): bool
  *  (POD-4844). A message not sent by a person is its sender's to hear about
  *  through the ledger, its owner has nothing to act on, and its text never
  *  belongs in a person's composer (POD-4778). */
-const sentByAPerson = (row: QueuedInboxMessage): boolean =>
+export const sentByAPerson = (row: QueuedInboxMessage): boolean =>
   row.inputOrigin === 'human' || row.inputOrigin === 'controller'
 
 /** What a row's owner is told about it: an event row and, after the commit, a live signal. */
@@ -721,40 +546,18 @@ export function archivedSessionSendReason(session: Pick<Session, 'archived'>): s
 }
 
 export class SessionInbox {
-  private readonly activeDrains = new Set<SessionId>()
-  /** Generation fence for binds racing a shell drain. */
-  private readonly drainGenerations = new Map<SessionId, number>()
-  /** Set by {@link dispose}; read at every drain re-entry point. */
+  /** Set by {@link dispose}: a drain asked for after it creates nothing. */
   private disposed = false
 
   constructor(private readonly deps: SessionInboxDeps) {}
 
-  private invalidateDrain(sessionId: SessionId): void {
-    this.drainGenerations.set(sessionId, (this.drainGenerations.get(sessionId) ?? 0) + 1)
-    this.activeDrains.delete(sessionId)
-  }
-
   /**
-   * A SHELL DRAIN OUTLIVES THE REGISTRY THAT STARTED IT (POD-2842).
-   *
-   * `forwardShellRows` awaits the store between rows, and `forwardContractRows`
-   * awaits the daemon — either can be in flight when `server.ts` closes the
-   * SQLite handle one step after `registry.dispose()` ("a late write against a
-   * closed DB would throw"). Both check `disposed` at every re-entry, so a
-   * shutdown taken while a row is in flight stands down instead of waking into
-   * a closed store.
-   *
-   * A stopped drain loses nothing: the row is durable, and the next bind,
-   * reconnect or enqueue re-arms a fresh pass over it.
+   * A drain asked for after the registry closed stands down (POD-2842): `server.ts` closes the
+   * store one step after `registry.dispose()`. It loses nothing: the row is durable, and the next
+   * bind, reconnect or enqueue asks for its delivery again.
    */
   dispose(): void {
     this.disposed = true
-    this.activeDrains.clear()
-    this.forwardedRows.clear()
-  }
-
-  isDraining(sessionId: SessionId): boolean {
-    return this.activeDrains.has(sessionId)
   }
 
   /**
@@ -800,18 +603,9 @@ export class SessionInbox {
     const queuedRows: Promise<QueuedInboxMessage[]> = this.deps.queue.list(sessionId)
     const head = (await queuedRows)[0]
     if (!head) return false
-    this.invalidateDrain(sessionId)
     const { wake } = await this.deps.enqueueWithWake({ ...head, sessionId }, head.principal)
     await this.afterQueuedWake(sessionId, wake)
     return true
-  }
-
-  /** A new bind fence off any shell drain the previous bind armed, and drops
-   *  daemon custody claimed under the old machine binding. */
-  markSessionBound(sessionId: SessionId): void {
-    this.forwardedRows.delete(sessionId)
-    this.forwarding.delete(sessionId)
-    this.invalidateDrain(sessionId)
   }
 
   /**
@@ -845,46 +639,10 @@ export class SessionInbox {
     if (!session || (session.status !== 'live' && session.status !== 'starting')) {
       return { ok: false }
     }
-    // Agents always queue (POD-4279): the durable queue down the drain's
-    // contract branch is the only delivery. queueText stays the explicit wake
-    // path (resumeAndSend). Plain-terminal shells (POD-4278) have no driver, so
-    // they keep the raw transport below: bytes onto the PTY the operator is
-    // watching, exactly as a controller keystroke would land.
-    if (session.agentKind !== 'shell') {
-      return await this.queueText(input)
-    }
-    // A live menu is holding the shell (`needs_user`). Typing a prompt into it
-    // would answer the wrong question (#473): refuse rather than queue, because
-    // "not yet" and "no" are not the same answer to give a caller.
-    if (session.agentState?.phase === 'needs_user') return { ok: false }
-    // Ordering, not readiness: a live send past a non-empty durable queue would
-    // land ahead of older rows still waiting to drain.
-    if (
-      !this.deps.daemon.canSendInput(input.sessionId) ||
-      this.isDraining(input.sessionId) ||
-      (await this.deps.queue.count(input.sessionId)) > 0
-    ) {
-      return await this.queueText(input)
-    }
-    // Complete metadata admission before entering the synchronous byte path.
-    await this.deps.prepareSend(
-      input.writer,
-      input.sessionId,
-      (input.principal ?? SYSTEM_INBOX_PRINCIPAL).attribution,
-      'text',
-      input.inputOrigin ?? 'controller',
-    )
-    if (
-      this.deps.getSession(input.sessionId) !== session ||
-      (session.status !== 'live' && session.status !== 'starting')
-    )
-      return { ok: false, reason: 'session changed during admission' }
-    const currentRefusal = archivedSessionSendReason(session)
-    if (currentRefusal) return { ok: false, reason: currentRefusal }
-    if (!(await this.mayHandOn(input))) return { ok: false, reason: MESSAGE_ENDED_REASON }
-    if (!this.deps.daemon.canSendInput(input.sessionId)) return await this.queueText(input)
-    this.sendShellText(session, input)
-    return { ok: true }
+    // Every send queues (POD-4279, POD-8383): the durable queue down `session.deliver` is the only
+    // delivery, an agent's to its delivery queue and a plain-terminal shell's (POD-4278) onto its
+    // terminal. queueText stays the explicit wake path (resumeAndSend).
+    return await this.queueText(input)
   }
 
   async resumeAndSend(input: InboxSendInput & { mutationId?: MutationId }): Promise<{
@@ -911,235 +669,12 @@ export class SessionInbox {
       return { ok: false, reason: 'session not running' }
     }
     const principal = input.principal ?? SYSTEM_INBOX_PRINCIPAL
-    // An agent's interrupt is a DELIVERY MODE of its durable queue (POD-4795):
-    // one stored row under the message id, which the daemon puts ahead of the
-    // waiting rows, cutting the running turn before typing it. Only the daemon
-    // knows whether there is a turn to cut (POD-4666), so the server neither
-    // reads the phase nor sends a stop of its own. Plain-terminal shells
-    // (POD-4278) keep the raw path below — they have no driver to call.
-    if (session.agentKind !== 'shell') {
-      return await this.queueText({ ...input, principal, delivery: 'interrupt' })
-    }
-    // An idle agent has no turn to cut into, so the abort key is skipped rather
-    // than refused — the message still lands, which is the point of this path.
-    // Skipping matters for a harness whose key exits when idle: an
-    // interrupt-urgency message must never be the thing that kills the session.
-    await this.deps.prepareSend(
-      input.writer,
-      input.sessionId,
-      principal.attribution,
-      'text',
-      input.inputOrigin ?? 'controller',
-    )
-    if (
-      this.deps.getSession(input.sessionId) !== session ||
-      (session.status !== 'live' && session.status !== 'starting')
-    )
-      return { ok: false, reason: 'session changed during admission' }
-    const currentRefusal = archivedSessionSendReason(session)
-    if (currentRefusal) return { ok: false, reason: currentRefusal }
-    if (!(await this.mayHandOn(input))) return { ok: false, reason: MESSAGE_ENDED_REASON }
-    const abort = this.abortKeyFor(session)
-    if (abort) {
-      this.sendInput(session, abort, input.inputOrigin ?? 'controller', principal.attribution)
-    }
-    this.sendShellText(session, { ...input, principal })
-    return { ok: true }
-  }
-
-  /**
-   * Interrupt the active native turn without injecting a replacement prompt.
-   *
-   * WHAT `ok: true` CLAIMS, SAID EXACTLY, because the difference is the whole
-   * bug (POD-2792). It claims the interrupt was REQUESTED — the abort key went
-   * to the terminal, or the driver accepted the request — and `requested` names
-   * which of those two happened. It does NOT claim the turn stopped. Nothing
-   * synchronous can: the contract models `interrupt()` as a request for a fence,
-   * and the fence is a provider-confirmed terminal turn event that arrives later
-   * on the causal stream. A reply that said "stopped" would be a claim this
-   * server cannot check, which is the shape of lie this issue is about.
-   *
-   * TWO PATHS, BECAUSE THERE ARE TWO KINDS OF SESSION, and routing every stop
-   * down the terminal one is what made the button lie. A server-family session
-   * has no PTY: the daemon finds no bridge for its `input` frame, logs
-   * `discarding input bytes for a bridgeless contract session` and drops the
-   * abort key on the floor — while this method had already answered `ok: true`.
-   * That is POD-2291's vanish, reached through the stop button instead of
-   * through a queued row, and it was measured on the opencode headless arm as
-   * "the interrupt returns ok and the turn runs on". The contract branch below
-   * is the delivery those sessions actually have; every server driver
-   * implements `interrupt()` and none of them was ever called.
-   */
-  async interruptTurn(
-    // A stop writes no session row of its own: it takes no writer.
-    input: Omit<InboxSendInput, 'text' | 'writer'> & {
-      /** The turn the stop is for (POD-6397): the daemon stops only that turn. */
-      turn?: string
-    },
-  ): Promise<InterruptOutcome | Promise<InterruptOutcome>> {
-    const session = this.deps.getSession(input.sessionId)
-    if (!session || (session.status !== 'live' && session.status !== 'starting')) {
-      return { ok: false, reason: 'session not running' }
-    }
-    // Contract-only stops for agents (POD-4279). Plain-terminal shells
-    // (POD-4278) keep the raw abort path below — they have no driver to call.
-    if (session.agentKind !== 'shell') {
-      const cancelled = await this.retractForInterrupt(input)
-      // NO PHASE GATE (POD-4666): only the daemon knows whether a turn is
-      // running, and the server's copy lags it. The stop is a machine command
-      // the daemon judges (POD-7675); a refusal to create it after a
-      // retraction still completed the operator's stop.
-      const interruption = await this.requestInterruptCommand(input.sessionId, {
-        ...(input.turn !== undefined ? { turn: input.turn } : {}),
-      })
-      if ('ok' in interruption) return { ok: true, requested: 'protocol' }
-      if (cancelled) return { ok: true, requested: 'retraction' }
-      return { ok: false, reason: this.interruptRefusalReason(session.agentKind, interruption) }
-    }
-    const cancelledDelivery = await this.cancelInterruptedDelivery(
-      input.sessionId,
-      true,
-      input.sourceMessageId,
-    )
-    const abort = this.abortKeyFor(session)
-    // REFUSED, not skipped: unlike interruptText there is nothing else this call
-    // does, so a silent `{ ok: true }` would be the lie POD-1214 set out to fix —
-    // the operator pressed stop and would be told it worked. The reason is
-    // user-facing (the chat composer prints it verbatim).
-    if (!abort) {
-      if (cancelledDelivery) return { ok: true, requested: 'retraction' }
-      return {
-        ok: false,
-        reason: `${this.deps.harnessName(session.agentKind)} only takes an interrupt while it is working, and it is not working right now`,
-      }
-    }
-    const principal = input.principal ?? SYSTEM_INBOX_PRINCIPAL
-    this.sendInput(session, abort, input.inputOrigin ?? 'controller', principal.attribution)
-    return { ok: true, requested: 'keystroke' }
-  }
-
-  /**
-   * THE FIRST HALF OF AN AGENT'S STOP: pull the queued send back before it
-   * reaches the agent. A stop for a named turn pulls back only the send it
-   * names: the head of the queue may be the NEXT turn's message (POD-6397).
-   * True when a send was pulled back.
-   */
-  async retractForInterrupt(input: {
-    sessionId: SessionId
-    sourceMessageId?: string
-    turn?: string
-  }): Promise<boolean> {
-    if (input.turn !== undefined && input.sourceMessageId === undefined) return false
-    return await this.cancelInterruptedDelivery(input.sessionId, true, input.sourceMessageId)
-  }
-
-  /**
-   * THE SECOND HALF: the `session.interrupt` machine command (POD-7675). The
-   * unwired case refuses rather than confirming — a fixture without the port is
-   * still a stop that did not happen.
-   */
-  async requestInterruptCommand(
-    sessionId: SessionId,
-    request: InterruptCommandRequest = {},
-  ): Promise<{ ok: true; commandId?: string } | Refusal | { reason: 'unwired' }> {
-    const session = this.deps.getSession(sessionId)
-    if (!session || (session.status !== 'live' && session.status !== 'starting')) {
-      return { reason: 'not_running', detail: 'session not running' }
-    }
-    const request_ = this.deps.contractInterrupt
-    if (!request_) return { reason: 'unwired' }
-    return await request_(sessionId, request)
-  }
-
-  /**
-   * The reason travels back VERBATIM where the driver gave one: the chat
-   * composer prints this string, and 'not_running' with the driver's own detail
-   * tells an operator more than a sentence this layer invented would.
-   */
-  interruptRefusalReason(agentKind: AgentKind, refusal: Refusal | { reason: 'unwired' }): string {
-    if (refusal.reason === 'unwired') {
-      return `${this.deps.harnessName(agentKind)} is running headless and this server has no runtime connection to it, so the stop could not be delivered`
-    }
-    const detail = 'detail' in refusal ? refusal.detail : undefined
-    return detail ? `${refusal.reason}: ${detail}` : refusal.reason
-  }
-
-  /**
-   * CHANGE THE MODEL OR EFFORT OF A SESSION THAT IS ALREADY RUNNING (POD-3081).
-   *
-   * WHY THIS LIVES BESIDE `interruptTurn` RATHER THAN ANYWHERE ELSE: the two
-   * face the same split. A terminal-family session reads its model from argv at
-   * launch and there is no route that changes it, so this refuses with the
-   * driver's own reason instead of typing a slash command at a TUI and hoping —
-   * the same shape as an interrupt that must not be sent to an idle codex. A
-   * server-family session has a driver that constructs every request it makes,
-   * so the change is real and goes down the contract.
-   *
-   * WHAT `ok` MEANS: the DRIVER accepted the change and said when it takes
-   * effect. It does not mean the session is answering as the new model yet, and
-   * `effective` is how the caller tells a person which of the two they have.
-   *
-   * THE REQUESTED VALUE IS WRITTEN ONLY AFTER THE GRANT. Recording it first
-   * would show a person the model they picked over a session that refused it,
-   * which is the one failure this whole verb exists to avoid.
-   */
-  async configureSession(input: {
-    /** Whose write the stored configure is (POD-6602). */
-    writer: SessionWriter
-    sessionId: SessionId
-    model?: string
-    effort?: string
-  }): Promise<ConfigureOutcome> {
-    const session = this.deps.getSession(input.sessionId)
-    if (!session || (session.status !== 'live' && session.status !== 'starting')) {
-      return { reason: 'not_running', detail: 'session is not running' }
-    }
-    const request = this.deps.contractConfigure
-    if (!request) {
-      return {
-        reason: 'not_running',
-        detail: `${this.deps.harnessName(session.agentKind)} is running with no runtime connection to this server, so the change could not be delivered`,
-      }
-    }
-    const { writer, ...configure } = input
-    const result = await request(configure)
-    if ('ok' in result) {
-      /**
-       * WRITE IT, STORE IT, THEN SAY SO — all three, and the pair after the
-       * setter is not optional (POD-3081 review).
-       *
-       * `setRequestedModel` moves an in-memory field and nothing more. Without
-       * `persist` the change is gone at the next server restart, and the session
-       * comes back displaying the model it was LAUNCHED with while its driver —
-       * whose own journal DID survive — answers as the one it was configured to.
-       * Without `broadcast` every client goes on rendering the old value until
-       * something unrelated happens to push a session list, so the control the
-       * operator just used appears to have done nothing.
-       *
-       * Guarded on the setter's return for the same reason every other caller of
-       * this pair is: a configure to the model the session is already on changes
-       * nothing, and a write plus a fan-out per no-op is cost with no news in it.
-       */
-      // THE ASK HAPPENS ON THE DRAFT [POD-3330]. The setter answers whether the
-      // request actually moves anything, and that answer is computed against a
-      // copy — so a configure that changes nothing leaves the live session
-      // untouched exactly as it did before, and one that does becomes visible
-      // in memory only once its row says so.
-      const draft = this.deps.draft(session)
-      const changed = session.setRequestedModel(
-        {
-          ...(input.model !== undefined ? { model: input.model } : {}),
-          ...(input.effort !== undefined ? { effort: input.effort } : {}),
-        },
-        draft,
-      )
-      if (changed) {
-        const persistence: Promise<void> = this.deps.persistDraft(writer, session, draft)
-        await persistence
-        this.deps.broadcast()
-      }
-    }
-    return result
+    // An interrupt is a DELIVERY MODE of the durable queue (POD-4795): one stored row under the
+    // message id, which the machine puts ahead of the waiting rows. Only the machine knows whether
+    // there is a turn to cut (POD-4666): an agent's driver cuts it, and a shell's delivery presses
+    // the shell's interrupt key first (POD-8383). The server neither reads the phase nor sends a
+    // stop of its own.
+    return await this.queueText({ ...input, principal, delivery: 'interrupt' })
   }
 
   /** Apply the same cancellation when the operator used the native CLI instead
@@ -1177,73 +712,28 @@ export class SessionInbox {
       }
       return false
     }
-    // The same retract as the chat's, so a stop pulls back a queued send only
-    // on the daemon's word, or while no daemon has it (POD-4776).
+    // The same withdrawal as a message's cancel (`retractTurnOnRows`), so a stop pulls back a
+    // queued send only on the daemon's word, or while no daemon has it (POD-4776).
     return (await this.retractRow(session, head)) === 'cancelled'
   }
 
   /**
-   * RETRACT A QUEUED MESSAGE BY ITS ID (POD-4776; POD-4720 §4 rule 5).
-   *
-   * A row no daemon has custody of is deleted here — nothing past the server
-   * ever held it, so nothing can type it. A row a daemon holds is the daemon's
-   * to withdraw: the retract is stored on the row FIRST, then sent, and only
-   * the daemon's answer settles it. `ok` withdraws the row; "too late" leaves it
-   * to its own outcome; no answer (the machine is away, or has no handle for
-   * the session) leaves the retract on the row, and every later forward sends
-   * it instead of the row until the daemon answers. The server never decides
-   * on its own that a row it handed on was not typed.
+   * Withdraw one queued row (POD-4776): a row no daemon has custody of is deleted here, and a
+   * delivery command not handed over yet is cancelled with it; a row a daemon holds is pulled
+   * back by a `session.retract` (POD-8062), whose end alone settles it.
    */
-  async retract(sessionId: SessionId, sourceMessageId: string): Promise<QueuedRetract> {
-    const session = this.deps.getSession(sessionId)
-    if (!session) return 'not-queued'
-    const queuedRows: Promise<QueuedInboxMessage[]> = this.deps.queue.list(sessionId)
-    const row = (await queuedRows).find((entry) => entry.sourceMessageId === sourceMessageId)
-    if (!row) return 'not-queued'
-    return await this.retractRow(session, row)
-  }
-
   private async retractRow(session: Session, row: QueuedInboxMessage): Promise<QueuedRetract> {
-    // Shells have no daemon queue: their rows are only ever the server's.
-    if (session.agentKind === 'shell') {
-      await this.deps.queue.delete(row.id)
-      await this.withdrawn(session, row)
-      return 'cancelled'
-    }
-    if (row.deliveryOwner !== 'daemon' && (await this.deps.queue.deleteUnreserved(row.id))) {
-      await this.withdrawn(session, row)
-      return 'cancelled'
-    }
-    await this.deps.queue.requestRetract(row.id, this.deps.now())
-    return await this.sendRetract(session, row)
-  }
-
-  /** Send a stored retract to the daemon holding the row, and apply its answer. */
-  private async sendRetract(session: Session, row: QueuedInboxMessage): Promise<QueuedRetract> {
-    const answer = await this.deps.contractCancel?.(session.sessionId, row.id)
-    if (!answer) return 'waiting'
-    if ('ok' in answer) {
-      await this.deps.queue.delete(row.id)
-      await this.withdrawn(session, row)
-      return 'cancelled'
-    }
-    if (!answer.tooLate && answer.reason !== 'busy') return 'waiting'
-    // `busy` without a stage is an older daemon's "could not retract".
-    await this.deps.queue.clearRetract(row.id)
-    if (answer.tooLate === 'typing' && row.sourceMessageId) {
-      const noted: Promise<void> | undefined = this.deps.authorization.typing?.({
-        sourceMessageId: row.sourceMessageId,
-        sessionId: session.sessionId,
-      })
-      await noted
-    }
-    return 'too-late'
+    // A row no machine holds is deleted (its delivery command cancelled if it waits); a held one
+    // is pulled back by a `session.retract` command, whose end settles it (POD-8062).
+    if (!this.deps.deliveries) return 'waiting'
+    if ((await this.deps.deliveries.withdraw(session, row)) === 'waiting') return 'waiting'
+    await this.withdrawn(session, row)
+    return 'cancelled'
   }
 
   /** A retracted row is gone: the queue count, and the message, learn it. */
   private async withdrawn(session: Session, row: QueuedInboxMessage): Promise<void> {
     const sessionId = session.sessionId
-    this.forwardedRows.get(sessionId)?.ids.delete(row.id)
     // The queue count on the wire is read from the table; tell the clients.
     this.deps.broadcast()
     const completion: Promise<void> | undefined = this.deps.authorization.interrupted?.({
@@ -1349,7 +839,7 @@ export class SessionInbox {
     if (!(await this.mayHandOn(input))) return { ok: false, reason: MESSAGE_ENDED_REASON }
     // ONE ID FROM THE SENDER TO THE DAEMON (POD-4763). A row that carries a
     // message is stored under THAT message's id, which is also the id the daemon
-    // is handed and settles (`forwardContractRows`), so no hop mints its own. The
+    // is handed and settles (`session.deliver`, POD-8062), so no hop mints its own. The
     // insert does nothing for an id already queued, which is what makes a second
     // push of the same message the row already here — atomically, not by the
     // look-then-insert above, which only spares the admission work.
@@ -1389,18 +879,6 @@ export class SessionInbox {
     )
   }
 
-  /** Current FIFO position for a message-ledger row already handed to the
-   * SessionInbox queue. The lookup is intentionally live so a drained head
-   * immediately moves the remaining row to its honest new ordinal. */
-  async queuedMessagePosition(
-    sessionId: SessionId,
-    sourceMessageId: string,
-  ): Promise<number | undefined> {
-    const queuedRows: Promise<QueuedInboxMessage[]> = this.deps.queue.list(sessionId)
-    const position = (await queuedRows).findIndex((row) => row.sourceMessageId === sourceMessageId)
-    return position >= 0 ? position + 1 : undefined
-  }
-
   /** Reconstruct a lost wake intent from the durable queue after liveness proof. */
   async reconcileQueuedWake(sessionId: SessionId): Promise<void> {
     const session = this.deps.getSession(sessionId)
@@ -1425,334 +903,78 @@ export class SessionInbox {
   }
 
   /**
-   * Deliver this session's queued rows, oldest first, through the runtime
-   * contract (POD-4427).
-   *
-   * THE ONLY DELIVERY AN AGENT HAS. A row leaves the queue only when the driver
-   * settles it: `deliveryOutcome` folds the driver's `delivery` events into
-   * settle-or-keep decisions, and a row the daemon never acknowledged stays
-   * durable and queued with a visible failure. The server never types at, polls
-   * or retries a harness — readiness and retry are the driver's own
-   * delivery-queue, one hop down.
+   * THE SENDER CHECK OF A DELIVERY'S HAND-OVER (POD-8062, `deliver-command.ts` `prepare`): the
+   * security boundary immediately before the machine, as the drain had it. Nothing accepted at
+   * enqueue is trusted now. A refused sender is told (today's notice) and the row deleted, in the
+   * hand-over's transaction.
    */
-  private readonly forwardedRows = new Map<
-    SessionId,
-    { session: Session; machineId: string; ids: Set<string> }
-  >()
-  private readonly forwarding = new Map<SessionId, Promise<boolean>>()
-
-  /** A drain or a contract forward is running for this session (POD-6160 D2f:
-   *  it stays resident until they settle). */
-  holdsWork(sessionId: SessionId): boolean {
-    return this.activeDrains.has(sessionId) || this.forwarding.has(sessionId)
-  }
-
-  /**
-   * Admission only: no readiness, confirmation, retry clocks or delivery polling.
-   *
-   * Answers false when the pass ended EARLY: it stopped while a row it had read still waits for
-   * something other than the daemon's report (design POD-7834 D10). A pass over an empty queue
-   * answers true without a read beyond its one list.
-   */
-  private async forwardContractRows(session: Session, justBound: boolean): Promise<boolean> {
-    const sessionId = session.sessionId
-    if (justBound) {
-      this.forwardedRows.delete(sessionId)
-      this.forwarding.delete(sessionId)
-    }
-    const pending = this.forwarding.get(sessionId)
-    if (pending) {
-      await pending
-      return await this.forwardContractRows(session, false)
-    }
-    const run = async (): Promise<boolean> => {
-      let forwarded = this.forwardedRows.get(sessionId)
-      if (
-        !forwarded ||
-        forwarded.session !== session ||
-        forwarded.machineId !== session.machineId
-      ) {
-        forwarded = { session, machineId: session.machineId, ids: new Set() }
-        this.forwardedRows.set(sessionId, forwarded)
-      }
-      const binding = forwarded
-      const current = () =>
-        !this.disposed &&
-        this.deps.getSession(sessionId) === session &&
-        session.machineId === binding.machineId &&
-        this.forwardedRows.get(sessionId) === binding &&
-        // A starting session WITH transcript history is rebinding after a
-        // restart (POD-4360): its driver may not be hydrated yet, and a forward
-        // now would meet an unready daemon and burn the row into a spurious
-        // unconfirmed failure. Hold until live, when the bind-time drain
-        // re-admits. New sessions (no transcript) still forward from admission.
-        // Duplicate custody itself is the daemon's to absorb by row id
-        // (POD-4687), never this gate's.
-        (session.status === 'live' ||
-          (session.status === 'starting' && !session.transcriptAvailable)) &&
-        // The server's own lifecycle fact only. Whether the agent can take
-        // input now (errored, a native view holding the lease, busy) is the
-        // driver's to answer when it types (POD-4775).
-        !archivedSessionSendReason(session)
-      const rows = await this.deps.queue.list(sessionId)
-      for (const row of rows) {
-        if (!current()) return false
-        // A RETRACT STILL WAITING FOR THIS MACHINE goes instead of the row
-        // (POD-4776), however long ago it was asked and whatever this binding
-        // already forwarded: only the daemon's answer settles it.
-        if (row.retractRequestedAt != null) {
-          const retracted = await this.sendRetract(session, row)
-          if (retracted === 'waiting') return false
-          continue
-        }
-        if (binding.ids.has(row.id)) continue
-        if (!this.deps.contractDeliver || !this.deps.queue.reserveDelivery) return false
-        if (this.deps.inputHeld?.(session)) return false
-        const allowed = await this.deps.authorization.authorizeAtDrain({
-          sessionId,
-          principal: row.principal,
-          sourceMessageId: row.sourceMessageId,
-          queuedAt: row.queuedAt,
-        })
-        if (!current()) return false
-        // A cancel can race asynchronous admission. The durable row remains the authority.
-        if (!(await this.deps.queue.list(sessionId)).some((entry) => entry.id === row.id)) continue
-        if (!current()) return false
-        if (!allowed.ok) {
-          // Revocation cannot erase an existing owner's work or acceptance proof.
-          if (row.deliveryOwner === 'daemon') {
-            if (!this.deps.contractCancel) return false
-            const cancelled = await this.deps.contractCancel(sessionId, row.id)
-            if (!current() || !('ok' in cancelled && cancelled.ok)) return false
-            if (!(await this.deps.queue.list(sessionId)).some((entry) => entry.id === row.id))
-              continue
-            if (!current()) return false
-          }
-          await this.deps.authorization.rejected({
-            queueId: row.id,
-            sourceMessageId: row.sourceMessageId,
-            principal: row.principal,
-            reason: allowed.reason,
-          })
-          await this.deps.queue.delete(row.id)
-          continue
-        }
-        // A CHAT UPLOAD IS STAGED ON THE AGENT'S MACHINE NOW (POD-2148), on
-        // every forward and never stored back on the row: a hibernate or exit
-        // clears the machine's uploads, and a session can move machines while
-        // the row waits. It runs before the reservation, so a staging failure
-        // proves nothing was typed. It stages under the upload's own id, so a
-        // re-forward lands on the same path (headless turns digest the paths).
-        let attachments: readonly StagedAttachmentRef[] | undefined =
-          row.attachments?.filter(isStaged)
-        if (row.attachments?.some((attachment) => !isStaged(attachment))) {
-          const staged = await this.stageRowAttachments(sessionId, row.attachments)
-          if (!current()) return false
-          if (!(await this.deps.queue.list(sessionId)).some((entry) => entry.id === row.id))
-            continue
-          if (!current()) return false
-          if ('retry' in staged) {
-            log.warn('chat upload staging failed; the row stays queued', {
-              sessionId,
-              rowId: row.id,
-              reason: staged.retry,
-            })
-            return false
-          }
-          if ('fail' in staged) {
-            // The same end as a refused sender: what an earlier forward handed
-            // the daemon is withdrawn first, then the row fails visibly.
-            if (row.deliveryOwner === 'daemon') {
-              if (!this.deps.contractCancel) return false
-              const cancelled = await this.deps.contractCancel(sessionId, row.id)
-              if (!current() || !('ok' in cancelled && cancelled.ok)) return false
-              if (!(await this.deps.queue.list(sessionId)).some((entry) => entry.id === row.id))
-                continue
-              if (!current()) return false
-            }
-            await this.deps.authorization.rejected({
-              queueId: row.id,
-              sourceMessageId: row.sourceMessageId,
-              principal: row.principal,
-              reason: staged.fail,
-            })
-            await this.deps.queue.delete(row.id)
-            continue
-          }
-          attachments = staged.refs
-        }
-        // Duplicate custody after a server restart is the DAEMON's to absorb
-        // (POD-4687): rows forward with their stable row id, and the daemon's
-        // delivery queue replays the already-delivered outcome instead of
-        // typing the prompt twice. The server never settles a row on what the
-        // transcript seems to say — only the daemon knows what it delivered.
-        const recovery = row.attempts > 0 || row.deliveryOwner === 'daemon'
-        // A ROW THE PROGRAM HOLDS DURABLY (POD-4886; POD-4819 §9) goes to the
-        // new owner saying so: it watches for the record again instead of
-        // giving the row up as unconfirmed.
-        const heldDurably =
-          recovery &&
-          row.sourceMessageId !== null &&
-          (await this.deps.authorization.held?.({ sourceMessageId: row.sourceMessageId })) ===
-            'durable'
-        if (!current()) return false
-        // The durable reservation precedes every possible external write. On a
-        // replacement owner it means confirm-or-fail, never replay the prompt.
-        const reservedHere = row.deliveryOwner !== 'daemon'
-        const attemptsBeforeReservation = row.attempts
-        if (reservedHere)
-          await this.deps.queue.reserveDelivery(
-            row.id,
-            this.deps.deliveryJournalOf?.(sessionId) ?? null,
-          )
-        if (!current()) return false
-        if (!(await this.deps.queue.list(sessionId)).some((entry) => entry.id === row.id)) continue
-        if (!current()) return false
-        binding.ids.add(row.id)
-        try {
-          // Await custody in FIFO order. A queued receipt is NOT acceptance;
-          // only the fenced delivery event can settle the durable row.
-          const receipt = await this.deps.contractDeliver({
-            sessionId,
-            turnId: row.id,
-            text: row.text,
-            origin: row.inputOrigin,
-            principal: row.principal,
-            deliveryRecovery: recovery,
-            ...(heldDurably ? { held: 'durable' as const } : {}),
-            // The journal the FIRST reservation named (POD-7957): this forward's own
-            // reservation names the same link, so only a re-forward reads it back.
-            ...(recovery && row.deliveryJournal ? { deliveryJournal: row.deliveryJournal } : {}),
-            initialPrompt: isInitialPromptRow(sessionId, row),
-            delivery: row.delivery,
-            ...(attachments?.length ? { attachments } : {}),
-          })
-          if (!current()) return false
-          if (receipt.outcome !== 'queued' && receipt.outcome !== 'accepted') {
-            binding.ids.delete(row.id)
-            if (receipt.outcome === 'refused') {
-              // A refusal proves only THIS forward typed nothing. A reservation
-              // an earlier forward took stays: that one may have written.
-              if (reservedHere && REFUSALS_PROVING_NO_WRITE.has(receipt.refusal.reason)) {
-                await this.deps.queue.releaseDelivery?.(row.id, attemptsBeforeReservation)
-              }
-              // The row stays queued and the next bind, session change or
-              // queued input retry forwards it again; nothing about it is
-              // uncertain, so nothing is reported beyond the log (POD-4775).
-              log.warn('contract queue forward refused; the row stays queued', {
-                sessionId,
-                rowId: row.id,
-                refusal: receipt.refusal,
-              })
-            } else if (recovery) {
-              // POD-5296: a recovery forward re-asks an id the daemon already
-              // had (accepted, typed, typing or dispatched with a prior
-              // attempt). A slow answer says nothing about that custody, so it
-              // must never undo the known delivery: the row stays queued for
-              // the next bind or queued input retry, and only the daemon's
-              // fenced delivery outcome settles it.
-              log.warn('contract queue recovery forward unanswered; the row stays queued', {
-                sessionId,
-                rowId: row.id,
-              })
-            } else {
-              await this.reportContractUnconfirmed(
-                sessionId,
-                row,
-                "the agent's machine did not answer the forward in time",
-              )
-            }
-            return false
-          }
-        } catch (error) {
-          if (!current()) return false
-          binding.ids.delete(row.id)
-          log.warn('contract queue forwarding failed', { sessionId, err: error })
-          // POD-5296: same as above — a failed recovery forward keeps the
-          // known delivery and stays queued for the next bind or queued
-          // input retry.
-          if (!recovery) {
-            await this.reportContractUnconfirmed(
-              sessionId,
-              row,
-              "the agent's machine did not answer the forward",
-            )
-          }
-          return false
-        }
-      }
-      if (current()) this.deps.broadcast()
-      return true
-    }
-    const operation = run()
-    this.forwarding.set(sessionId, operation)
-    try {
-      return await operation
-    } finally {
-      if (this.forwarding.get(sessionId) === operation) this.forwarding.delete(sessionId)
-    }
-  }
-
-  /** Every ref of a row as the daemon is handed it: staged ones as they are,
-   *  each chat upload staged now, in order. The first failure decides. */
-  private async stageRowAttachments(
+  async admitForDelivery(
     sessionId: SessionId,
-    refs: readonly RuntimeAttachmentRef[],
-  ): Promise<{ refs: StagedAttachmentRef[] } | { retry: string } | { fail: string }> {
-    const out: StagedAttachmentRef[] = []
-    for (const attachment of refs) {
-      if (isStaged(attachment)) {
-        out.push(attachment)
-        continue
-      }
-      if (!this.deps.stageChatUpload) return { fail: 'file attachments cannot be delivered here' }
-      const staged = await this.deps.stageChatUpload({ sessionId, attachment })
-      if (!('ref' in staged)) return staged
-      out.push(staged.ref)
-    }
-    return { refs: out }
+    row: QueuedInboxMessage,
+  ): Promise<InboxAuthorizationDecision> {
+    const allowed = await this.deps.authorization.authorizeAtDrain({
+      sessionId,
+      principal: row.principal,
+      sourceMessageId: row.sourceMessageId,
+      queuedAt: row.queuedAt,
+    })
+    if (!allowed.ok) await this.rejectForDelivery(sessionId, row, allowed.reason)
+    return allowed
   }
 
-  /** The delivered half of a row's settlement: the ledger learns it was
-   *  applied, a draft holding the same text clears, the row leaves the queue. */
-  private async settleDelivered(session: Session, row: QueuedInboxMessage): Promise<void> {
-    const sessionId = session.sessionId
-    if (row.sourceMessageId)
-      await this.deps.authorization.applied({ sessionId, sourceMessageId: row.sourceMessageId })
-    if ((await this.deps.draftText?.(sessionId)) === row.text)
-      await this.deps.setSessionDraft?.({ sessionId, text: '' })
-    await this.deps.queue.delete(row.id)
-    this.forwardedRows.get(sessionId)?.ids.delete(row.id)
-  }
-
-  /**
-   * A FIRST FORWARD WHOSE ANSWER NEVER CAME IS `unknown`, NOT FAILED (POD-4775).
-   *
-   * Recovery forwards never reach here (POD-5296): re-asking an id the daemon
-   * already had cannot undo the known delivery, so a slow answer to one keeps
-   * the row queued for the next bind or queued input retry instead.
-   *
-   * The frame went toward the machine, so the text may still be typed; the row
-   * stays queued, the next forward carries it as a recovery the daemon answers
-   * by id without retyping, and a delayed settlement still confirms it. What
-   * this does NOT do is write the text back into the session's draft or ask
-   * anyone to "send it again": with the original possibly on its way, that
-   * invitation is how one message became two.
-   */
-  private async reportContractUnconfirmed(
-    sessionId: SessionId,
+  /** Fail a row for its sender and delete it: a refused sender, or an upload gone. */
+  async rejectForDelivery(
+    _sessionId: SessionId,
     row: QueuedInboxMessage,
     reason: string,
   ): Promise<void> {
-    // REPORTED ONCE (POD-7911, design POD-7834 D3): the mark on the row, the ledger's
-    // `unknown` and the event row commit together. A repeat in this or any other process, or
-    // after a restart, finds the mark set, and a row settled meanwhile (its answer came after
-    // all) is gone: either way nothing is reported. The ledger's move joins this transaction
-    // (a nested scope of it), so a rollback takes all three.
+    await this.deps.authorization.rejected({
+      queueId: row.id,
+      sourceMessageId: row.sourceMessageId,
+      principal: row.principal,
+      reason,
+    })
+    await this.deps.queue.delete(row.id)
+  }
+
+  /**
+   * A SHELL'S ROW WAS TYPED (POD-8383): its `session.deliver` command's raw terminal write is its
+   * end, as a driver's delivery event is an agent's. The ledger learns it was applied and a draft
+   * holding the same text clears; the command's end deletes the row.
+   */
+  async shellRowTyped(sessionId: SessionId, row: QueuedInboxMessage): Promise<void> {
+    if (row.sourceMessageId)
+      await this.deps.authorization.applied({ sessionId, sourceMessageId: row.sourceMessageId })
+    await this.deps.clearDraftIfText?.({ sessionId, text: row.text })
+    this.deps.broadcast()
+  }
+
+  /**
+   * A MENU HOLDS THE SHELL, by its machine's answer to the row's `session.deliver` (POD-8383):
+   * bytes typed now would answer the wrong question (#473). The row stays queued for the menu's
+   * clearing (`stateChanged`).
+   *
+   * REPORTED ONCE (POD-7911, design POD-7834 D3). A row already marked does nothing, so it never
+   * refills a composer the person emptied. Otherwise the person's text goes back into an empty
+   * composer first (repeat-safe, and outside the transaction: the draft write is broadcast at once
+   * and runs on its own serialized edit queue), so it is there when the notice is. Then the mark
+   * and the event row commit together: only the end whose mark was written notifies.
+   */
+  async shellRowHeld(sessionId: SessionId, row: QueuedInboxMessage): Promise<void> {
+    if (row.failureReportedAt != null) return
+    if (sentByAPerson(row)) await this.restoreDraft(sessionId, row)
     await this.deps.transact(async () => {
       if (!(await this.deps.queue.markFailureReported(row.id, this.deps.now()))) return
-      await this.noteUnconfirmed(sessionId, row, reason)
-      await this.writePromptFailure(sessionId, row, promptFailure(row, reason, true))
+      await this.writePromptFailure(
+        sessionId,
+        row,
+        promptFailure(
+          row,
+          'the agent is waiting for an answer before this input can be sent',
+          false,
+          true,
+        ),
+      )
     })
   }
 
@@ -1899,7 +1121,7 @@ export class SessionInbox {
     // draft clears only while it still holds the row's text, and a failed
     // person's text goes back only into an empty composer. The draft writes
     // stay out of the transaction: they are broadcast at once and run on the
-    // draft's own serialized edit queue. Then ONE transaction claims the row
+    // row's own conditional statements. Then ONE transaction claims the row
     // (deletes it and gets it back) and writes the owner's notice. A repeat in
     // this or any other process finds nothing to claim and stops; the broadcast
     // and the next drain follow the commit, for the winner only.
@@ -1907,8 +1129,7 @@ export class SessionInbox {
     if (event.outcome === 'delivered') {
       if (row.sourceMessageId)
         await this.deps.authorization.applied({ sessionId, sourceMessageId: row.sourceMessageId })
-      if ((await this.deps.draftText?.(sessionId)) === row.text)
-        await this.deps.setSessionDraft?.({ sessionId, text: '' })
+      await this.deps.clearDraftIfText?.({ sessionId, text: row.text })
     } else if (event.outcome === 'dropped') {
       await this.deps.authorization.interrupted?.({
         sessionId,
@@ -1957,8 +1178,6 @@ export class SessionInbox {
       this.deps.afterCommit(() => this.deps.broadcast(), 'inbox settlement broadcast')
       return true
     })
-    // What this process handed over: forgotten whoever settled the row.
-    this.forwardedRows.get(sessionId)?.ids.delete(row.id)
     if (!settled) return
     if ((await this.deps.queue.count(sessionId)) > 0) await this.drain(sessionId)
   }
@@ -1969,10 +1188,7 @@ export class SessionInbox {
    * was written, in that transaction (POD-7911).
    */
   private async restoreDraft(sessionId: SessionId, row: QueuedInboxMessage): Promise<void> {
-    const draft = await this.deps.draftText?.(sessionId)
-    if (draft === undefined || draft === '') {
-      await this.deps.setSessionDraft?.({ sessionId, text: row.text })
-    }
+    await this.deps.restoreDraftIfEmpty?.({ sessionId, text: row.text })
   }
 
   /**
@@ -2014,200 +1230,25 @@ export class SessionInbox {
     })
   }
 
-  async drain(
-    sessionId: SessionId,
-    opts?: {
-      justBound?: boolean
-      /**
-       * Called when the pass ended EARLY on a running session (`starting` or `live`): a row it
-       * read still waits for something other than the daemon's report, and nothing about the
-       * session may change to start the pass again. The local refresh schedules the queued
-       * input retry here (POD-7916, design POD-7834 D10). Never called for an empty queue.
-       */
-      onEarlyEnd?: () => Promise<void>
-    },
-  ): Promise<void> {
+  /**
+   * Ask for the session's next delivery (POD-8062, POD-8383): every row, an agent's and a
+   * plain-terminal shell's (POD-4278), goes to its machine as a `session.deliver` command. This
+   * only asks for the next one when the session may have it, in the caller's transaction when one
+   * is open (awaited: a scope left open behind the caller would outlive its commit). Nothing waits
+   * for the machine and nothing is retried from memory: a refused command schedules the queued
+   * input retry itself.
+   */
+  async drain(sessionId: SessionId, opts?: { justBound?: boolean }): Promise<void> {
     const session = this.deps.getSession(sessionId)
     if (!session || this.disposed) return
-    const ended = async (complete: boolean): Promise<void> => {
-      if (complete || !opts?.onEarlyEnd || this.disposed) return
-      const now = this.deps.getSession(sessionId)
-      if (now?.status === 'starting' || now?.status === 'live') await opts.onEarlyEnd()
-    }
-    // Agents always forward (POD-4427): the driver contract is the only
-    // delivery. Plain-terminal shells (POD-4278) keep the raw transport below:
-    // they have no driver, and chat-to-shell types into the PTY the operator
-    // is watching.
-    if (session.agentKind !== 'shell') {
-      const forwarding = this.forwardContractRows(session, opts?.justBound === true)
-        .then(ended)
-        .catch((error) => {
-          log.warn('contract admission failed', { sessionId, err: error })
-        })
-      holdOperation(forwarding)
-      return
-    }
-    await ended(await this.forwardShellRows(session))
-  }
-
-  /**
-   * The shell's drain: FIFO rows onto the raw transport, settled on send.
-   *
-   * Shells have no driver and no transcript witness — bytes onto the PTY the
-   * operator is watching ARE the delivery, exactly as a controller keystroke.
-   * The daemon connection and PTY bind must exist before bytes can land.
-   * Disconnected input stays durable until reconnect/bind re-arms this drain.
-   * A row its owner may no longer accept is removed with a refusal; accepted
-   * rows are sent once and settled, with no agent-activity gate or confirmation
-   * poll. Single-flight per session so concurrent re-arms cannot double-send.
-   */
-  /** Answers false when the pass ended early with a row still queued (see `drain`). */
-  private async forwardShellRows(session: Session): Promise<boolean> {
-    const sessionId = session.sessionId
-    if (this.activeDrains.has(sessionId)) return false
-    const generation = (this.drainGenerations.get(sessionId) ?? 0) + 1
-    this.drainGenerations.set(sessionId, generation)
-    this.activeDrains.add(sessionId)
-    const isCurrent = (): boolean =>
-      !this.disposed &&
-      this.drainGenerations.get(sessionId) === generation &&
-      this.activeDrains.has(sessionId) &&
-      this.deps.getSession(sessionId) === session
+    const deliveries = this.deps.deliveries
+    if (!deliveries) return
+    const rebound = opts?.justBound === true
     try {
-      // A pass that stops before its read, or for want of a bound PTY, is not an early end: a
-      // newer pass owns the session, or the PTY bind starts the pass again.
-      for (;;) {
-        if (!isCurrent()) return true
-        if (!this.deps.daemon.canSendInput(sessionId)) return true
-        if (session.status !== 'live' && session.status !== 'starting') return true
-        const blockedReason = archivedSessionSendReason(session)
-        const rows = await this.deps.queue.list(sessionId)
-        const head = rows[0]
-        if (!head) return true
-        if (blockedReason) {
-          await this.reportShellBlocked(session, head, blockedReason)
-          return false
-        }
-        // A live menu holds the shell: bytes typed now would answer the wrong
-        // question (#473). The row waits for the menu-cleared re-arm in
-        // `stateChanged`, reported once so the hold is visible.
-        if (session.agentState?.phase === 'needs_user') {
-          await this.reportShellBlocked(
-            session,
-            head,
-            'the agent is waiting for an answer before this input can be sent',
-          )
-          return false
-        }
-        // Held for a withdrawn credential: the row stays queued (POD-7591).
-        if (this.deps.inputHeld?.(session)) return false
-        // The security boundary is HERE, immediately before the daemon gateway.
-        // Nothing accepted at enqueue is trusted now.
-        const authorized = await this.deps.authorization.authorizeAtDrain({
-          sessionId,
-          principal: head.principal,
-          sourceMessageId: head.sourceMessageId,
-        })
-        if (!isCurrent()) return false
-        // A cancel can race asynchronous admission. The durable row remains the authority.
-        if (!(await this.deps.queue.list(sessionId)).some((row) => row.id === head.id)) continue
-        if (!authorized.ok) {
-          await this.deps.queue.delete(head.id)
-          await this.deps.authorization.rejected({
-            queueId: head.id,
-            sourceMessageId: head.sourceMessageId,
-            principal: head.principal,
-            reason: authorized.reason,
-          })
-          continue
-        }
-        if (!this.deps.daemon.canSendInput(sessionId)) return true
-        this.sendShellText(session, {
-          sessionId,
-          text: head.text,
-          inputOrigin: head.inputOrigin,
-          principal: head.principal,
-          ...(head.sourceMessageId ? { sourceMessageId: head.sourceMessageId } : {}),
-        })
-        await this.settleDelivered(session, head)
-        if (!isCurrent()) return false
-        this.deps.broadcast()
-      }
-    } finally {
-      if (this.drainGenerations.get(sessionId) === generation) {
-        this.activeDrains.delete(sessionId)
-      }
+      await deliveries.ensure(sessionId, rebound ? { rebound } : undefined)
+    } catch (error) {
+      log.warn('the next delivery could not be created', { sessionId, err: error })
     }
-  }
-
-  /** A shell row that met a session it must not be typed into. The row stays
-   *  durable and visible; the failure is reported once per row. */
-  private async reportShellBlocked(
-    session: Session,
-    head: QueuedInboxMessage,
-    reason: string,
-  ): Promise<void> {
-    const sessionId = session.sessionId
-    // REPORTED ONCE (POD-7911, design POD-7834 D3). A pass over a held row that
-    // is already marked does nothing, so it never refills a composer the person
-    // emptied. Otherwise the person's text goes back into an empty composer
-    // first (repeat-safe, and outside the transaction: the draft write is
-    // broadcast at once and runs on its own serialized edit queue), so it is
-    // there when the notice is. Then the mark and the event row commit together:
-    // only the pass whose mark was written notifies.
-    if (head.failureReportedAt != null) return
-    if (sentByAPerson(head)) await this.restoreDraft(sessionId, head)
-    await this.deps.transact(async () => {
-      if (!(await this.deps.queue.markFailureReported(head.id, this.deps.now()))) return
-      await this.writePromptFailure(sessionId, head, promptFailure(head, reason, false, true))
-    })
-  }
-
-  /**
-   * Answer an interaction through the caller's delivery — in production the
-   * runtime gateway's `answer`, which reaches the driver that owns the menu
-   * (POD-4427). The keystroke script this method used to type lives in the
-   * terminal driver now (`menuScriptFor`); the server never types menu keys.
-   *
-   * Admission (owner resolution, liveness, prepareSend) stays here: it is the
-   * transport's gate, not the driver's.
-   */
-  async deliverInteractionAnswer(
-    input: { sessionId: SessionId; principal: InboxPrincipalReference; writer: SessionWriter },
-    deliver: () => Promise<import('@podium/protocol').InteractionAnswerOutcome>,
-  ): Promise<import('@podium/protocol').InteractionAnswerOutcome> {
-    const session = this.deps.getSession(input.sessionId)
-    const ownerUserId = await this.deps.ownerOf(input.sessionId)
-    if (!session || !ownerUserId || (session.status !== 'live' && session.status !== 'starting')) {
-      return { ok: false, reason: 'expired' }
-    }
-    const origin =
-      input.principal.kind === 'user'
-        ? 'human'
-        : input.principal.kind === 'agent'
-          ? 'steward'
-          : 'system'
-    await this.deps.prepareSend(
-      input.writer,
-      input.sessionId,
-      input.principal.attribution,
-      'answer',
-      origin,
-    )
-    if (
-      this.deps.getSession(input.sessionId) !== session ||
-      (await this.deps.ownerOf(input.sessionId)) !== ownerUserId ||
-      (session.status !== 'live' && session.status !== 'starting')
-    )
-      return { ok: false, reason: 'expired' }
-    const result = await deliver()
-    if (result.ok)
-      await this.deps.attention.answered({
-        ownerUserId,
-        sessionId: input.sessionId,
-        attribution: input.principal.attribution,
-      })
-    return result
   }
 
   async answerAskUserQuestion(input: {
@@ -2421,54 +1462,6 @@ export class SessionInbox {
   /** A `viewState` changed who renders what: reconcile (rule 2). */
   reconcileGeometry(sessionId: SessionId): void {
     this.deps.getSession(sessionId)?.terminal.reconcile()
-  }
-
-  /**
-   * Raw bytes for a shell turn: the bracketed paste plus its submit, with no
-   * timers behind them (POD-4427).
-   *
-   * This is transport, not delivery: the same bytes a controller keystroke
-   * would put on the wire, and the reason shells are exempt from the
-   * never-types rule — there is no harness here to type AT, only a PTY the
-   * operator is watching. One submit, sent with the paste: the delayed-CR
-   * verify loop that used to follow is gone with the agent typing path whose
-   * doubled characters it produced.
-   *
-   * THE TRUST BOUNDARY, AND IT IS CROSSED EXACTLY HERE (POD-2708).
-   *
-   * `injectionPayload` is the only thing on this side that puts caller text
-   * inside a bracketed paste, and it cannot do so without first removing every
-   * byte a shell's line discipline would read as control — so no text arriving
-   * at this line can close the envelope it is about to be wrapped in, whoever
-   * sent it.
-   */
-  private sendShellText(session: Session, input: Omit<InboxSendInput, 'writer'>): void {
-    const principal = input.principal ?? SYSTEM_INBOX_PRINCIPAL
-    this.sendInput(
-      session,
-      injectionPayload(input.text, { rawFirstTurn: false }),
-      input.inputOrigin ?? 'controller',
-      principal.attribution,
-    )
-    this.sendInput(session, '\r', input.inputOrigin ?? 'controller', principal.attribution)
-  }
-
-  private sendInput(
-    session: Session,
-    data: string,
-    inputOrigin: ObservationInputOrigin,
-    attribution: Attribution,
-  ): void {
-    // The daemon's activity keeper counts this input as it hands it on (POD-7679).
-    // Live last-input attribution for watchers (POD-1081 §2). The durable half
-    // of intentional sends remains the queue row, not this field.
-    session.terminal.noteInputAttribution(attribution)
-    this.deps.daemon.sendInput(session.machineId, {
-      bytes: Buffer.from(data),
-      sessionId: session.sessionId,
-      inputOrigin,
-      attribution,
-    })
   }
 }
 

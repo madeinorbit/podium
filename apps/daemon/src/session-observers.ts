@@ -23,6 +23,7 @@ import {
   harnessAdapterFor,
   initialAgentState,
   locateClaudeSessionFile,
+  type ObservedAgentState,
   observeWithCodexProcessLease,
   parseClaudeTranscriptSegmentId,
   reduceAgentState,
@@ -66,9 +67,10 @@ import {
   observerIdentityOf,
   type StoredObservationLease,
 } from './db'
-import { createGitCapture } from './git-capture'
+import { createGitCapture, type SessionGitActivityOut } from './git-capture'
 import { countTail, timeTask } from './loop-attribution'
 import type { SessionBinding } from './session-binding'
+import type { SessionFacts } from './session-facts'
 import type { SessionTitles } from './session-titles'
 import {
   createTerminalScreenObserver,
@@ -172,6 +174,8 @@ export interface SessionObserversDeps {
   onTranscriptDirty(path: string): void
   /** The hook payload's live cwd — feeds the session cwd tracker. */
   cwdTracker: Pick<SessionCwdTracker, 'onHookCwd'>
+  /** A git attribution for a session, for its terminal driver (POD-8004). Absent (tests): dropped. */
+  onGitActivity?: (activity: SessionGitActivityOut) => void
   /** Test/embedding override for the otherwise canonical harness registry. */
   harnessAdapterFor?: typeof harnessAdapterFor
   /** Test seam for deterministically fencing an in-flight Claude bootstrap capture. */
@@ -196,6 +200,9 @@ export interface SessionObserversDeps {
   /** Every title a session's terminal sets, from both sources (POD-7671): filtered and
    *  reported only when the stable title changed. Omitted (tests): titles are dropped. */
   titles?: SessionTitles
+  /** The model, mode and colour the observers read (POD-8002): kept as report values, sent on no
+   *  other path. Omitted (tests): they are dropped. */
+  facts?: Pick<SessionFacts, 'model' | 'mode' | 'color'>
 }
 
 /** The reattach message's recorded-path evidence; spawns don't carry one. */
@@ -263,7 +270,7 @@ export function createSessionObservers(deps: SessionObserversDeps) {
   const titleSeen: SessionTitles['seen'] = (sessionId, agentKind, title, source) =>
     deps.titles?.seen(sessionId, agentKind, title, source)
   // Git attribution capture [POD-98]: brackets shell tool calls with HEAD reads.
-  const gitCapture = createGitCapture({ send })
+  const gitCapture = createGitCapture({ send: (activity) => deps.onGitActivity?.(activity) })
   const adapterForKind = deps.harnessAdapterFor ?? harnessAdapterFor
   // One timer fans out every transcript/native-state stat poll in this daemon;
   const captureTranscript = deps.captureClaudeTranscript ?? captureClaudeTranscript
@@ -279,7 +286,7 @@ export function createSessionObservers(deps: SessionObserversDeps) {
     string,
     {
       provider: AgentStateProvider
-      state: AgentRuntimeState
+      state: ObservedAgentState
       observerGeneration: number
       bindingVersion: number
     }
@@ -939,7 +946,9 @@ export function createSessionObservers(deps: SessionObserversDeps) {
       capture.firstPrompt?.hasAssistantOutputAfter === false
     const latestPrompt = gapPromptCount > 0 ? capture.latestPrompt : null
     const bootstrapPromptOrigin = latestPrompt?.origin
-    let bootstrapState = checkpoint?.turnState ?? initialAgentState(new Date().toISOString())
+    // The checkpoint keeps the state as observed on this machine, with its observation.
+    let bootstrapState: ObservedAgentState =
+      checkpoint?.turnState ?? initialAgentState(new Date().toISOString())
     if (
       !checkpoint ||
       (bootstrapAdvanced && (!onlyUnflushedAcceptedPrompt || capture.compactedInRange))
@@ -1515,30 +1524,15 @@ export function createSessionObservers(deps: SessionObserversDeps) {
         recordToItems: liveRecordToItems,
         statTick,
         ...(recordColor ? { recordColor } : {}),
-        onColor: (color, at) =>
-          send({ type: 'agentColor', sessionId, color, ...(at ? { at } : {}) }),
-        // As do the observed model + effort (assistant `message.model` / `effort`).
-        onModel: (model, effort, at) =>
-          send({
-            type: 'agentModel',
-            sessionId,
-            model,
-            source: 'transcript',
-            ...(at ? { at } : {}),
-            ...(effort ? { effort } : {}),
-          }),
+        // The colour, model + effort (assistant `message.model` / `effort`) and mode are report
+        // values (POD-8002): an unchanged one stores and sends nothing.
+        onColor: (color) => deps.facts?.color(sessionId, color),
+        onModel: (model, effort) => deps.facts?.model(sessionId, model, effort),
         recordRuntime: transcriptRuntimeReaderFor(agentKind) ?? (() => ({})),
         onContextUsage: (percent, at) =>
           send({ type: 'agentContext', sessionId, percent, ...(at ? { at } : {}) }),
         // The mode the harness reports it is in (POD-6858 Task 11).
-        onMode: (mode, at) =>
-          send({
-            type: 'agentMode',
-            sessionId,
-            mode,
-            source: 'transcript',
-            ...(at ? { at } : {}),
-          }),
+        onMode: (mode) => deps.facts?.mode(sessionId, mode),
         ...(deps.tailSeedGate ? { seedGate: deps.tailSeedGate } : {}),
         initialWindowBytes: TAIL_SEED_WINDOW_BYTES,
         maxInitialItems: TAIL_SEED_MAX_ITEMS,
@@ -1576,7 +1570,7 @@ export function createSessionObservers(deps: SessionObserversDeps) {
   }
   const applyTrackedState = (
     sessionId: SessionId,
-    next: AgentRuntimeState,
+    next: ObservedAgentState,
     handToDriver: boolean,
   ): void => {
     const tracker = trackers.get(sessionId)
@@ -1717,14 +1711,7 @@ export function createSessionObservers(deps: SessionObserversDeps) {
           ...(tail ? { tail } : {}),
         })
       },
-      onModel: (model, effort) =>
-        send({
-          type: 'agentModel',
-          sessionId,
-          model,
-          source: 'native',
-          ...(effort ? { effort } : {}),
-        }),
+      onModel: (model, effort) => deps.facts?.model(sessionId, model, effort),
     }
   }
 

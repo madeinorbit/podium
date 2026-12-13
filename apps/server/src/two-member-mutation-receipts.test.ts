@@ -1,5 +1,6 @@
 import { asMutationId, asSessionId, mintDeviceId } from '@podium/model'
 import { afterAll, beforeAll, expect, it } from 'vitest'
+import { followStart } from './test-support/session-run'
 import {
   MEMBERS,
   startTwoMemberInstance,
@@ -14,13 +15,17 @@ afterAll(async () => await f?.close())
 
 it('a create mutation id belongs to its caller: another member creates and replays their own session', async () => {
   const mutationId = asMutationId(mintDeviceId('mut_'))
+  // A create answers before its start runs (POD-8365): follow the record to the started row.
   const create = async (member: 'alice' | 'bob') =>
-    await (await f.as(member)).trpc.sessions.create.mutate({
-      mutationId,
-      machineId: f.machines[member],
-      agentKind: 'shell',
-      cwd: `/wt/${member}-receipt`,
-    })
+    await followStart(
+      f.handle.registry,
+      await (await f.as(member)).trpc.sessions.create.mutate({
+        mutationId,
+        machineId: f.machines[member],
+        agentKind: 'shell',
+        cwd: `/wt/${member}-receipt`,
+      }),
+    )
 
   const alice = await create('alice')
   const bob = await create('bob')

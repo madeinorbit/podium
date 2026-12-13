@@ -48,6 +48,13 @@ pub fn begin_cloud_sign_in(
     let server = crate::bootstrap::read_config()
         .server_url
         .ok_or("No cloud server configured")?;
+    if crate::bootstrap::hosted_server(&server) {
+        let pinned = Url::parse(&crate::bootstrap::HOSTED_ORIGINS.sign_in)
+            .expect("build-time sign-in URL");
+        if destination.origin() != pinned.origin() || destination.path() != pinned.path() {
+            return Err("Invalid Cloud sign-in destination".into());
+        }
+    }
     let pending = PendingAttempt {
         challenge: challenge.clone(),
         server,

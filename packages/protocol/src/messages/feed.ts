@@ -72,7 +72,6 @@ import {
   WorkflowRunRecord,
   WorkflowWire,
 } from '@podium/model'
-import { ShipLaneProjection, ShipOrderProjection } from '@podium/model/shipping-projection'
 import { z } from 'zod'
 import { FeedEpochField, ScopedChangeOp } from '../planes/scoped-feed'
 import { changeRowArm } from './change-row'
@@ -108,8 +107,6 @@ export const FeedChange = z.discriminatedUnion('entity', [
   feedChangeArm(z.literal('issueProjection'), SlimIssueProjection),
   feedChangeArm(z.literal('issueDep'), IssueDepProjection),
   feedChangeArm(z.literal('repo'), RepoProjection),
-  feedChangeArm(z.literal('shipOrder'), ShipOrderProjection),
-  feedChangeArm(z.literal('shipLane'), ShipLaneProjection),
   feedChangeArm(z.literal('conversation'), ConversationRecordWire),
   feedChangeArm(z.literal('automation'), AutomationWire),
   feedChangeArm(z.literal('automationRun'), AutomationRunWire),
@@ -279,7 +276,7 @@ export type FeedResyncRequiredMessage = z.infer<typeof FeedResyncRequiredMessage
  *  a bare seq from a foreign feed or a rolled epoch is unresumable, and saying
  *  so needs all three fields. */
 export const FeedCursorField = z.object({
-  feedId: z.string().min(1),
+  feedId: z.string().min(1).max(4096),
   epoch: FeedEpochField,
   seq: ChangeCursorSeqField,
 })

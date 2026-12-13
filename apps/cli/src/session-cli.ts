@@ -19,7 +19,7 @@ import { canonicalIssueCloseReason } from '@podium/model'
 import { type SyncSubmitTransport, submitNow } from '@podium/protocol'
 import { localServerUrl, resolveAgentRelay, resolvePort } from '@podium/runtime/config'
 import { declareFlags, flagTable, parseFlags, withUnknownFlagAs } from './argv'
-import { makeOperatorIssueClient } from './operator-client'
+import { makeOperatorIssueClient, workspaceExitCode } from './operator-client'
 
 type SessionResult = {
   ok: boolean
@@ -39,7 +39,7 @@ type TitleResult = { ok: boolean; name?: string; reason?: string }
 type StopResult = {
   ok: boolean
   reason?: string
-  worktreeFreed?: boolean
+  worktreeFreed?: boolean | 'asked'
   deferredKill?: boolean
 }
 
@@ -95,8 +95,14 @@ interface AskWire {
   snapshot: { sessionId: SessionId; status: string; phase?: string; issueId?: IssueId } | null
 }
 
-function contextLabel(percent: number | null | undefined): string {
-  return percent == null ? 'unknown' : `${percent}%`
+function contextLabel(
+  percent: number | null | undefined,
+  reading?: StatusWire['contextUse'],
+): string {
+  if (percent == null) return 'unknown'
+  return reading
+    ? `${percent}% (${reading.state === 'lastKnown' ? 'last known' : 'live'}, observed ${reading.observedAt}, measured ${reading.value.measuredAt})`
+    : `${percent}%`
 }
 
 /**
@@ -116,7 +122,7 @@ function renderSubagents(s: StatusWire): string | null {
     lines.push(
       `  session ${child.displayRef ?? child.sessionId} parent=${child.parentSessionId} ` +
         `harness=${child.harness} model=${child.model ?? 'default'} ` +
-        `effort=${child.effort ?? 'default'} context=${contextLabel(child.contextUsagePercent)} ` +
+        `effort=${child.effort ?? 'default'} context=${contextLabel(child.contextUsagePercent, child.contextUse)} ` +
         `${child.status}/${child.phase}`,
     )
   }
@@ -130,7 +136,7 @@ export function renderStatus(s: StatusWire): string {
       : (s.driverId ?? 'unknown')
   return [
     `${s.sessionId} ${s.status}/${s.phase}`,
-    `runtime: driver=${driverSelection} harness=${s.harness ?? s.agentKind} model=${s.model ?? 'default'} effort=${s.effort ?? 'default'} context=${contextLabel(s.contextUsagePercent)}`,
+    `runtime: driver=${driverSelection} harness=${s.harness ?? s.agentKind} model=${s.model ?? 'default'} effort=${s.effort ?? 'default'} context=${contextLabel(s.contextUsagePercent, s.contextUse)}`,
     `placement: machine=${s.machine ?? 'unknown'} account=${s.account ?? 'default'}`,
     `state: nativeSubagentCount=${s.nativeSubagentCount} draft=${s.draft ? 'yes' : 'no'}`,
     renderSubagents(s),
@@ -268,8 +274,8 @@ function helpText(): string {
     '  stop [<session-id>] [--force] [--outside-scope]',
     '      Cleanly end a session: stop its process, FREE the worktree, KEEP the branch',
     '      + transcript (reversible — resume recreates the worktree from the branch).',
-    "      No id = stop THIS session (an agent's last act when done). Refuses when the",
-    '      working tree has unsaved changes unless --force. Stopping a session outside',
+    "      No id = stop THIS session (an agent's last act when done). Unsaved changes",
+    '      keep the worktree; --force discards them. Stopping a session outside',
     '      your issue subtree requires --outside-scope (human permission asserted).',
   ].join('\n')
 }
@@ -317,7 +323,11 @@ export async function runSessionCli(
     if (!r.ok) throw new SessionCliError(r.reason ?? 'stop was not accepted')
     const parts = [
       sessionId ? `stopped ${sessionId}` : 'stopped this session',
-      r.worktreeFreed ? 'worktree freed (branch kept)' : null,
+      r.worktreeFreed === 'asked'
+        ? 'worktree removal asked'
+        : r.worktreeFreed
+          ? 'worktree freed (branch kept)'
+          : null,
       r.deferredKill ? 'process will exit after this turn' : null,
       r.reason ?? null,
     ].filter(Boolean)
@@ -326,7 +336,7 @@ export async function runSessionCli(
           command: 'stop',
           ok: true,
           ...(sessionId ? { sessionId } : {}),
-          worktreeFreed: r.worktreeFreed === true,
+          worktreeFreed: r.worktreeFreed ?? false,
           deferredKill: r.deferredKill === true,
           ...(r.reason ? { reason: r.reason } : {}),
         })
@@ -514,6 +524,6 @@ export async function sessionCliMain(argv: string[]): Promise<void> {
     const message = error instanceof Error ? error.message : String(error)
     if (argv.includes('--json')) console.log(JSON.stringify({ ok: false, error: message }))
     else console.error(`podium session: ${message}`)
-    process.exitCode = 1
+    process.exitCode = workspaceExitCode(error) ?? 1
   }
 }

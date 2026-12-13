@@ -69,7 +69,7 @@ it('holds mobile tasks across an empty minute tick and expires the worker at its
     [{
       sessionId: 'worker', issueId: 'root', status: 'live', agentKind: 'codex',
       lastActiveAt: liveAt,
-      agentState: { phase: 'working', since: liveAt, stateObservedAt: liveAt },
+      agentState: { phase: 'working', since: liveAt },
     }],
   )
   const board = new MobileTasksBoard(pool, options)

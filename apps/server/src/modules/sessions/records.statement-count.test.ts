@@ -16,6 +16,7 @@ import { describe, expect, it } from 'vitest'
 import type { SessionStore } from '../../store'
 import { RUNTIME_EVENT_LOG_KIND } from '../../store/events'
 import { openTestStore } from '../../test-support/open-test-store'
+import { seedSessionRow } from '../../test-support/session-row-seed'
 import { expectConstantStatements, type StatementPin } from '../../test-support/statement-count'
 import { SessionRecords, type SessionSubject } from './records'
 import type { Session } from './session'
@@ -38,7 +39,7 @@ async function fixture(size: number): Promise<Fixture> {
     for (let i = 0; i < size; i++) {
       const id = asSessionId(i === 0 ? PARENT : `rec-${String(i).padStart(4, '0')}`)
       ids.push(id)
-      await store.sessions.upsertSession(fixtureWriteScope(), {
+      await seedSessionRow(store, fixtureWriteScope(), {
         id,
         ownerUserId: owner,
         agentKind: 'claude-code',
@@ -54,13 +55,10 @@ async function fixture(size: number): Promise<Fixture> {
         durableLabel: `podium-${id}`,
         createdAt: `2026-09-01T00:00:${String(i % 60).padStart(2, '0')}.000Z`,
         lastActiveAt: '2026-09-02T00:00:00.000Z',
-        lastOutputAt: null,
-        lastInputAt: null,
         lastResumedAt: null,
         archived: false,
         workState: null,
         machineId: store.hostMachine!.id,
-        headless: false,
         issueId: i % 5 === 0 ? ISSUE : null,
         stoppedAt: null,
         spawnedBy: i > 0 && i % 2 === 0 ? `session:${PARENT}` : null,
@@ -76,7 +74,15 @@ async function fixture(size: number): Promise<Fixture> {
         createdAt: '2026-10-01T00:00:00.000Z',
       })
     }
-    if (index % 4 === 0) await store.sessions.setDraft(id, 'draft')
+    if (index % 4 === 0) {
+      await store.sessions.setDraftDoc(id, {
+        text: 'draft',
+        updatedAt: '2026-10-01T00:00:00.000Z',
+        rev: 1,
+        origin: null,
+        history: [],
+      })
+    }
     if (index % 2 === 0) {
       await store.events.appendEvent({
         ts: '2026-09-01T00:00:00.000Z',
@@ -135,7 +141,8 @@ describe('durable session records: constant statements', () => {
         (f) => f.records.all('pin'),
         (size) => size,
       ),
-      6,
+      // POD-8045: the draft time is the projection's, not the record's: 6 -> 5.
+      5,
     )
   })
 
@@ -146,7 +153,8 @@ describe('durable session records: constant statements', () => {
         (f) => f.records.resolve(f.ids, 'pin'),
         (size) => size,
       ),
-      6,
+      // POD-8045: the draft time is the projection's, not the record's: 6 -> 5.
+      5,
     )
   })
 
@@ -157,7 +165,8 @@ describe('durable session records: constant statements', () => {
         (f) => f.records.issueMembers(WORKTREE, ISSUE, 'pin'),
         () => 2,
       ),
-      7,
+      // POD-8045: the draft time is the projection's, not the record's: 7 -> 6.
+      6,
     )
   })
 
@@ -168,7 +177,8 @@ describe('durable session records: constant statements', () => {
         (f) => f.records.underPath(WORKTREE, 'pin'),
         () => 2,
       ),
-      6,
+      // POD-8045: the draft time is the projection's, not the record's: 6 -> 5.
+      5,
     )
   })
 
@@ -179,7 +189,8 @@ describe('durable session records: constant statements', () => {
         (f) => f.records.onMachine(f.store.hostMachine!.id, 'pin'),
         (size) => size,
       ),
-      6,
+      // POD-8045: the draft time is the projection's, not the record's: 6 -> 5.
+      5,
     )
   })
 
@@ -190,7 +201,8 @@ describe('durable session records: constant statements', () => {
         (f) => f.records.childrenOf([PARENT], 'pin'),
         () => 2,
       ),
-      6,
+      // POD-8045: the draft time is the projection's, not the record's: 6 -> 5.
+      5,
     )
   })
 
@@ -215,7 +227,8 @@ describe('durable session records: constant statements', () => {
         (f) => f.records.withResume({ kind: 'claude', value: 'conv-1' }, 'pin'),
         () => 1,
       ),
-      6,
+      // POD-8045: the draft time is the projection's, not the record's: 6 -> 5.
+      5,
     )
   })
 
@@ -226,7 +239,8 @@ describe('durable session records: constant statements', () => {
         (f) => f.records.referencingIssues([ISSUE], 'pin'),
         () => 1,
       ),
-      6,
+      // POD-8045: the draft time is the projection's, not the record's: 6 -> 5.
+      5,
     )
   })
 
@@ -237,7 +251,8 @@ describe('durable session records: constant statements', () => {
         async (f) => (await f.records.page('', 100)).subjects,
         (size) => Math.min(size, 100),
       ),
-      6,
+      // POD-8045: the draft time is the projection's, not the record's: 6 -> 5.
+      5,
     )
   })
 
@@ -248,7 +263,8 @@ describe('durable session records: constant statements', () => {
         (f) => f.records.withIdPrefix('rec-', 'pin'),
         (size) => size - 1,
       ),
-      6,
+      // POD-8045: the draft time is the projection's, not the record's: 6 -> 5.
+      5,
     )
   })
 })

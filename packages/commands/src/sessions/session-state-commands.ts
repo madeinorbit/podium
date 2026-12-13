@@ -218,7 +218,7 @@ const setIssueId: CommandDef = {
  *  another user's readAt" unrepresentable rather than merely unimplemented. */
 const markReadInput = z.object({
   sessionId: SessionIdField,
-  readAt: z.string().datetime().optional(),
+  readAt: z.string().max(4096).datetime().optional(),
   mutationId,
 })
 
@@ -238,7 +238,7 @@ const markUnread: CommandDef = { ...markRead, input: markUnreadInput }
 
 const snoozeSetInput = z.object({
   sessionId: SessionIdField,
-  until: z.string().nullable(),
+  until: z.string().max(4096).nullable(),
   mutationId,
 })
 
@@ -327,7 +327,9 @@ const sessionDraftInput = z.object({
    *  unconditional (today's behaviour); present ⇒ the Authority may reject. */
   baseRevision: z.number().int().nonnegative().optional(),
   /** ADDITIVE union — `splice` joins it when op-stream is built. */
-  edit: z.discriminatedUnion('kind', [z.object({ kind: z.literal('replace'), text: z.string() })]),
+  edit: z.discriminatedUnion('kind', [
+    z.object({ kind: z.literal('replace'), text: z.string().max(256 * 1024) }),
+  ]),
   mutationId,
 })
 

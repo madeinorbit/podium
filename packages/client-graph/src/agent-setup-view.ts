@@ -16,11 +16,15 @@
 import type { HarnessInstallBlock } from '@podium/harness/browser'
 import { companion, lazy } from '@podium/mobx-helpers'
 import type { BuiltinHarnessKind, SessionId } from '@podium/model'
-import type { HarnessActionResult, HarnessInstallAction } from '@podium/protocol'
+import { type HarnessAction, type HarnessActionResult, submitNow } from '@podium/protocol'
 import { action, compareShallow, observable, observableRef, runInAction } from 'mobx'
-import { HarnessInstallAnswer, type HarnessInstallClient } from './harness-installs-view'
+import {
+  type HarnessAnswer,
+  HarnessInstallAnswer,
+  type HarnessInstallClient,
+} from './harness-installs-view'
 import type { MachineHarness } from './machine-harness'
-import { answerError } from './request-answer'
+import { answerError, RequestAnswer } from './request-answer'
 import type { MachineModel } from './synced-models'
 
 // ---------------------------------------------------------------------------
@@ -112,9 +116,6 @@ type HarnessLastError = { readonly message: string; readonly at?: string }
 function rowField<V>(row: MachineHarness, key: 'progress' | 'lastError'): V | undefined {
   return (row as unknown as Partial<Record<typeof key, V>>)[key]
 }
-
-/** Actions POD-7471 adds; spelled as strings until the protocol enum has them. */
-const CANCEL = 'cancel-install' as HarnessInstallAction
 
 // ---------------------------------------------------------------------------
 // Groups
@@ -212,7 +213,9 @@ export class AgentSetupItem {
   /** The answer to the last action this opening ran for the harness. */
   readonly answer = new HarnessInstallAnswer()
   /** The action that answer belongs to. */
-  @observable accessor lastAction: HarnessInstallAction | null = null
+  @observable accessor lastAction: HarnessAction | null = null
+  /** A cancel of the running install this opening sent: its refusal, if any. */
+  readonly cancelRequest = new RequestAnswer<null>()
 
   constructor(
     readonly row: MachineHarness,
@@ -262,8 +265,11 @@ export class AgentSetupItem {
   @lazy get requesting(): boolean {
     return this.answer.loading && this.lastAction === 'install'
   }
+  /** Installing on the machine, or an install's command (this opening's or an earlier one) has not ended. */
   @lazy get installing(): boolean {
-    return this.row.state === 'installing' || this.requesting
+    return (
+      this.row.state === 'installing' || this.requesting || this.row.installCommand !== undefined
+    )
   }
   /** Install progress from the machine (POD-7471), while installing. */
   @lazy get progress(): AgentInstallProgress | undefined {
@@ -287,7 +293,11 @@ export class AgentSetupItem {
     const progress = this.progress
     if (!progress) {
       const reported = this.row.state === 'installing' ? this.row.managedLabel : undefined
-      return { text: reported ?? `Installing ${this.label}…` }
+      // The install's command has not started: it waits for the machine, or its turn there.
+      const waiting = this.row.installCommand?.waitingFor
+        ? this.row.installCommand.statusText?.line
+        : undefined
+      return { text: reported ?? waiting ?? `Installing ${this.label}…` }
     }
     if (progress.phase === 'verify') return { text: 'Checking the download' }
     if (progress.phase === 'setup') return { text: `Setting up Podium’s ${this.label} home` }
@@ -409,8 +419,9 @@ export class AgentSetupItem {
   @lazy get installLabel(): string {
     return this.status === 'failed' ? 'Try again' : this.row.actionLabel('install')
   }
+  /** The running install's command takes a cancel until it ends (POD-8074). */
   @lazy get canCancel(): boolean {
-    return this.installing && (this.row.actions as readonly string[]).includes(CANCEL)
+    return this.installing && this.row.canCancel && !this.cancelRequest.loading
   }
 
   /** Install Podium's copy; also the retry of a failed install. */
@@ -422,19 +433,30 @@ export class AgentSetupItem {
   @action retry(): void {
     this.install()
   }
+  /** Cancel the running install: its command record's cancel, whoever's opening sent it. */
   @action cancel(): void {
-    if (!this.canCancel) return
-    this.run(CANCEL)
+    const command = this.row.installCommand
+    if (!this.canCancel || !command) return
+    void this.cancelRequest.load(async () => {
+      await submitNow(
+        this.view.client,
+        'effects.cancel',
+        { id: command.id },
+        { action: 'cancel the install' },
+      )
+      return null
+    })
   }
 
   /** Run one existing harness action; its answer stays on this item. */
-  @action run(next: HarnessInstallAction, confirmedConversations?: string[]): void {
+  @action run(next: HarnessAction, confirmedConversations?: string[]): void {
     this.lastAction = next
     void this.answer.run(this.view.client, this.row, next, confirmedConversations)
   }
 
   @action close(): void {
     this.answer.close()
+    this.cancelRequest.close()
     this.signIn.close()
   }
 }
@@ -715,11 +737,11 @@ export type AgentSetupSectionKey = 'install' | 'updates' | 'own' | 'home' | 'rem
 export interface AgentSetupSection {
   readonly key: AgentSetupSectionKey
   readonly title: string
-  readonly actions: readonly HarnessInstallAction[]
+  readonly actions: readonly HarnessAction[]
 }
 
 /** Partial: an action a later protocol adds lands in Install rather than vanishing. */
-const SECTION_OF: Readonly<Partial<Record<HarnessInstallAction, AgentSetupSectionKey>>> = {
+const SECTION_OF: Readonly<Partial<Record<HarnessAction, AgentSetupSectionKey>>> = {
   install: 'install',
   check: 'updates',
   back: 'updates',
@@ -757,7 +779,7 @@ export class AgentSetupDetail {
   private get row(): MachineHarness {
     return this.item.row
   }
-  private get answer(): HarnessActionResult | undefined {
+  private get answer(): HarnessAnswer | undefined {
     return this.item.answer.answer
   }
 
@@ -822,10 +844,8 @@ export class AgentSetupDetail {
 
   /** Every MachineHarness action, grouped; none is dropped. */
   @lazy({ equals: compareShallowSections }) get sections(): readonly AgentSetupSection[] {
-    const byKey = new Map<AgentSetupSectionKey, HarnessInstallAction[]>()
+    const byKey = new Map<AgentSetupSectionKey, HarnessAction[]>()
     for (const next of this.row.actions) {
-      // Cancel belongs to the installing row in the list, not to the harness page.
-      if (next === CANCEL) continue
       const key = SECTION_OF[next] ?? 'install'
       byKey.set(key, [...(byKey.get(key) ?? []), next])
     }
@@ -838,21 +858,23 @@ export class AgentSetupDetail {
     })
   }
 
-  label(next: HarnessInstallAction): string {
+  label(next: HarnessAction): string {
     if (next === 'install' && this.item.status === 'failed') return 'Try again'
     if (next === 'pause') return 'Turn off automatic updates'
     if (next === 'resume') return 'Turn on automatic updates'
     return this.row.actionLabel(next)
   }
 
-  disabled(next: HarnessInstallAction): boolean {
+  disabled(next: HarnessAction): boolean {
     if (!this.item.canAct) return true
+    // The two reads ask the machine itself; an action waits for it.
+    if (next === 'home-info' || next === 'changes') return !this.row.canRead
     if (next === 'install') return !this.item.installable
     return false
   }
 
   /** A press on one action: remove and home removal ask first. */
-  @action press(next: HarnessInstallAction): void {
+  @action press(next: HarnessAction): void {
     if (this.disabled(next)) return
     if (next === 'remove') {
       this.confirmingRemove = true
@@ -889,11 +911,22 @@ export class AgentSetupDetail {
   @lazy get waiting(): boolean {
     return this.item.answer.loading
   }
+  @lazy get canRetryRead(): boolean {
+    return (
+      !!this.error &&
+      !this.item.answer.loading &&
+      (this.item.lastAction === 'home-info' || this.item.lastAction === 'changes')
+    )
+  }
+  @action retryRead(): void {
+    if (this.canRetryRead && this.item.lastAction) this.item.run(this.item.lastAction)
+  }
+
   @lazy get error(): string | undefined {
     return this.item.answer.error ?? this.answer?.error ?? undefined
   }
   /** `changes` / `remove-changes`: Podium's edits in the person's own folder. */
-  @lazy get changes(): HarnessActionResult['changes'] {
+  @lazy get changes(): HarnessAnswer['changes'] {
     return this.answer?.changes
   }
   /** `home-info`: whether the Podium home exists and the conversations it holds. */

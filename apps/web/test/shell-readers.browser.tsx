@@ -69,40 +69,6 @@ fixture.records.set(`issueProjection:${artifactIssueId}`, {
     },
   },
 })
-// Exercise shipping values without a server or any shipping command.
-const orders = ['waiting', 'needs_you', 'in_progress', 'shipped'].map((humanState, index) => ({
-  id: `synthetic-order-${index}`,
-  issueId: `synthetic-${index}`,
-  repoId: 'synthetic-repo',
-  destination: 'main',
-  targetBranch: `issue/synthetic-${index}`,
-  humanState,
-  state: humanState === 'shipped' ? 'completed' : 'queued',
-  activity: humanState === 'waiting' ? 'waiting' : humanState === 'shipped' ? 'shipped' : 'held',
-  queuedAt: new Date(Date.now() - 60000).toISOString(),
-  stateChangedAt: new Date(Date.now() - 60000).toISOString(),
-  queueRank: 99,
-}))
-for (const value of orders)
-  fixture.records.set(`shipOrder:${value.id}`, {
-    entity: 'shipOrder',
-    entityId: value.id,
-    value,
-    provenance: { seq: 1 },
-  })
-const lane = {
-  id: 'synthetic-lane',
-  repoId: 'synthetic-repo',
-  destination: 'main',
-  trains: [{ orderIds: [orders[0]!.id] }],
-  blockedOrderIds: [],
-}
-fixture.records.set(`shipLane:${lane.id}`, {
-  entity: 'shipLane',
-  entityId: lane.id,
-  value: lane,
-  provenance: { seq: 1 },
-})
 // Two agent requests waiting for this person (POD-6674): `approval` effect
 // records on the feed. The dialog is mounted when the proof asks for it.
 for (const index of [0, 1]) {
@@ -146,7 +112,7 @@ Object.assign(fixture.api, {
       query: async () => ({
         devMode: true,
         channel: 'edge',
-        flags: ['shipping', 'git-panel', 'messages-panel'],
+        flags: ['git-panel', 'messages-panel'],
       }),
     },
   },
@@ -270,12 +236,12 @@ function Surfaces() {
         </section>
         <section data-proof="dock" className="w-1/2 min-h-[400px]">
           <Profiler id="dock" onRender={recordCommit}>
-            <RightDock tab="shipping" onClose={() => {}} />
+            <RightDock tab="files" onClose={() => {}} />
           </Profiler>
         </section>
         <section data-proof="rail">
           <Profiler id="rail" onRender={recordCommit}>
-            <RightRail rightPanel="shipping" onPanelChange={() => {}} />
+            <RightRail rightPanel="files" onPanelChange={() => {}} />
           </Profiler>
         </section>
       </div>

@@ -273,8 +273,7 @@ table (`select`) is a statement whose `FROM` lies past the cut.
 - Frames alone at 1x give 39.5k statements per minute and 1.41 per frame, close to live (§2).
 - The 10× writes add about 30k statements per minute (the session renames write `sessions`, `changes` and
   `change_latest`, and fan out through the users and queued-message reads).
-- About 1–9 of each round's roughly 10.8k writes are refused with 409, because some seeded issues are in
-  the system-owned `shipping` stage. The refusal is the same in both arms.
+- About 1–9 of each round's roughly 10.8k writes are refused with 409. The refusal is the same in both arms.
 
 ### 10x daemon frames: saturation
 

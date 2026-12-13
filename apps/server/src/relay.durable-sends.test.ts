@@ -3,12 +3,14 @@
  *
  * Over a real registry and an on-disk store, the two sends that used to go
  * straight to the agent's machine without a row now leave the server the way
- * every other send does: one `runtimeDurableSendRequest` keyed by the message
- * id (`rowId` = `turnId` = message id), carrying the delivery mode and the
- * staged files. Because the row is stored, it outlives the server process that
- * accepted it; because the machine recognises the id, a re-forward after a
- * restart arrives as a recovery the daemon answers without typing again
- * (packages/harness/src/driver/delivery-queue.test.ts pins that half).
+ * every other send does: one `session.deliver` machine command keyed by the
+ * message id (POD-8062; the row id is the turn id and the message id), carrying
+ * the delivery mode and the staged files. Because the row and the command are
+ * stored, they outlive the server process that accepted them; a daemon that
+ * states an older mark after the restart is handed the SAME command again, which
+ * its runner knows by id and its delivery queue by row id, so nothing is typed
+ * twice and no second command is made
+ * (packages/harness/src/driver/delivery-queue.test.ts pins the daemon's half).
  */
 
 import { mkdtempSync, rmSync } from 'node:fs'
@@ -17,10 +19,11 @@ import { join } from 'node:path'
 import { asMachineId, type SessionId } from '@podium/model'
 import type { ControlMessage } from '@podium/protocol/daemon'
 import { afterAll, describe, expect, it, vi } from 'vitest'
-import { SessionRegistry } from './relay'
+import { SessionRegistry } from './live/relay'
 import { attachHostDaemon } from './test-support/host-daemon'
 import { messageTestWriter, messageTestWriters } from './test-support/message-writer'
 import { openTestStore } from './test-support/open-test-store'
+import { deliverBody, deliverCommandsSent } from './test-support/session-deliver'
 
 const TEST_MACHINE = asMachineId('machine-under-test')
 
@@ -44,16 +47,22 @@ const bind = (sessionId: SessionId) =>
     geometry: { cols: 80, rows: 24 },
   }) as const
 
-type DurableSendRequest = Extract<ControlMessage, { type: 'runtimeDurableSendRequest' }>
-const durableSends = (daemon: ControlMessage[], sessionId: SessionId): DurableSendRequest[] =>
-  daemon.filter(
-    (message): message is DurableSendRequest =>
-      message.type === 'runtimeDurableSendRequest' && message.sessionId === sessionId,
-  )
-const directSends = (daemon: ControlMessage[], sessionId: SessionId) =>
-  daemon.filter(
-    (message) => message.type === 'runtimeSendRequest' && message.sessionId === sessionId,
-  )
+/** The deliveries handed over for the session: their bodies, with the command id. */
+const durableSends = (daemon: ControlMessage[], sessionId: SessionId) =>
+  deliverCommandsSent(daemon, sessionId).map((command) => ({
+    commandId: command.id,
+    ...deliverBody(command),
+  }))
+
+/** Every `session.deliver` the store holds for the session, open or ended. */
+const deliverRows = async (registry: SessionRegistry, sessionId: SessionId) =>
+  (
+    await registry.sessionStore.machineCommands.ofKindInPartitionWithIdPrefix(
+      `session:${sessionId}`,
+      'session.deliver',
+      'deliver:',
+    )
+  ).map((row) => row.id)
 
 /** A staged ref, shaped the way the daemon's staging directory mints one. */
 const staged = (sessionId: SessionId) => ({
@@ -81,15 +90,15 @@ describe('interrupt and file sends ride the durable queue (POD-4795)', () => {
     const file = dbFile()
     const first: ControlMessage[] = []
     const reg1 = await boot(file, first)
-    const { sessionId } = await reg1.modules.sessions.createSession({
+    const { sessionId } = await reg1.live.sessions.createSession({
       agentKind: 'claude-code',
       cwd: '/repo',
     })
     await reg1.gateway.routeDaemonFrame(reg1.sessionStore.hostMachine!.id, bind(sessionId))
     const attachment = staged(sessionId)
 
-    const sent = await reg1.modules.messages.send(
-      reg1.modules.sessions.serverWriter,
+    const sent = await reg1.services.messages.send(
+      reg1.live.sessions.serverWriter,
       { kind: 'operator' },
       {
         to: { kind: 'session', id: sessionId },
@@ -103,13 +112,12 @@ describe('interrupt and file sends ride the durable queue (POD-4795)', () => {
     // A person's chat is a steer (POD-5855): the daemon hands it to a running
     // turn where the agent program queues mid-turn input.
     expect(durableSends(first, sessionId)[0]).toMatchObject({
+      commandId: `deliver:${sent.message.id}:1`,
       rowId: sent.message.id,
-      turnId: sent.message.id,
       delivery: 'steer',
       attachments: [attachment],
-      deliveryRecovery: false,
+      recovery: false,
     })
-    expect(directSends(first, sessionId)).toEqual([])
 
     // The server goes away while the row waits for the agent.
     await reg1.dispose()
@@ -118,18 +126,18 @@ describe('interrupt and file sends ride the durable queue (POD-4795)', () => {
     const second: ControlMessage[] = []
     const reg2 = await boot(file, second)
     try {
-      expect(await reg2.modules.sessions.hasQueuedMessage(sessionId, sent.message.id)).toBe(true)
+      expect(await reg2.live.sessions.hasQueuedMessage(sessionId, sent.message.id)).toBe(true)
       await reg2.gateway.routeDaemonFrame(reg2.sessionStore.hostMachine!.id, bind(sessionId))
       await vi.waitFor(() => expect(durableSends(second, sessionId)).toHaveLength(1))
-      // Same row, same id, mode, files and all — as a recovery, because the
-      // first server reserved it before the forward.
+      // The same command, row, mode and files: the daemon knows it by id and types nothing
+      // twice; the server made no second command for the row.
       expect(durableSends(second, sessionId)[0]).toMatchObject({
+        commandId: `deliver:${sent.message.id}:1`,
         rowId: sent.message.id,
         delivery: 'steer',
         attachments: [attachment],
-        deliveryRecovery: true,
       })
-      expect(directSends(second, sessionId)).toEqual([])
+      expect(await deliverRows(reg2, sessionId)).toEqual([`deliver:${sent.message.id}:1`])
     } finally {
       await reg2.dispose()
       await reg2.sessionStore.close()
@@ -141,18 +149,18 @@ describe('interrupt and file sends ride the durable queue (POD-4795)', () => {
     const daemon: ControlMessage[] = []
     const reg = await boot(file, daemon)
     try {
-      const { sessionId } = await reg.modules.sessions.createSession({
+      const { sessionId } = await reg.live.sessions.createSession({
         agentKind: 'claude-code',
         cwd: '/repo',
       })
       await reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, bind(sessionId))
-      const chat = await reg.modules.messages.send(
-        reg.modules.sessions.serverWriter,
+      const chat = await reg.services.messages.send(
+        reg.live.sessions.serverWriter,
         { kind: 'operator' },
         { to: { kind: 'session', id: sessionId }, body: 'typed by a person', urgency: 'next-turn' },
       )
-      const mail = await reg.modules.messages.send(
-        reg.modules.sessions.serverWriter,
+      const mail = await reg.services.messages.send(
+        reg.live.sessions.serverWriter,
         { kind: 'system', name: 'a job' },
         {
           to: { kind: 'session', id: sessionId },
@@ -177,32 +185,35 @@ describe('interrupt and file sends ride the durable queue (POD-4795)', () => {
     }
   })
 
-  it('sends an interrupt as one row under the message id, and re-forwards it as a recovery after a restart', async () => {
+  it('sends an interrupt as one row under the message id, and hands the same command over again after a restart', async () => {
     const file = dbFile()
     const first: ControlMessage[] = []
     const reg1 = await boot(file, first)
-    const { sessionId } = await reg1.modules.sessions.createSession({
+    const { sessionId } = await reg1.live.sessions.createSession({
       agentKind: 'claude-code',
       cwd: '/repo',
     })
     await reg1.gateway.routeDaemonFrame(reg1.sessionStore.hostMachine!.id, bind(sessionId))
 
-    const sent = await reg1.modules.messages.send(
-      reg1.modules.sessions.serverWriter,
+    const sent = await reg1.services.messages.send(
+      reg1.live.sessions.serverWriter,
       { kind: 'operator' },
       { to: { kind: 'session', id: sessionId }, body: 'stop and read this', urgency: 'interrupt' },
     )
     expect(sent.message.deliveryStatus).toBe('dispatched')
     await vi.waitFor(() => expect(durableSends(first, sessionId)).toHaveLength(1))
     expect(durableSends(first, sessionId)[0]).toMatchObject({
+      commandId: `deliver:${sent.message.id}:1`,
       rowId: sent.message.id,
-      turnId: sent.message.id,
       delivery: 'interrupt',
-      deliveryRecovery: false,
+      recovery: false,
     })
-    // No second pipeline: no direct send, and no stop request of the server's own.
-    expect(directSends(first, sessionId)).toEqual([])
-    expect(first.filter((message) => message.type === 'runtimeInterruptRequest')).toEqual([])
+    // No second pipeline: no direct send, and no stop command of the server's own.
+    expect(
+      first.filter(
+        (message) => message.type === 'machineCommand' && message.kind === 'session.interrupt',
+      ),
+    ).toEqual([])
 
     await reg1.dispose()
     await reg1.sessionStore.close()
@@ -212,13 +223,13 @@ describe('interrupt and file sends ride the durable queue (POD-4795)', () => {
     try {
       await reg2.gateway.routeDaemonFrame(reg2.sessionStore.hostMachine!.id, bind(sessionId))
       await vi.waitFor(() => expect(durableSends(second, sessionId)).toHaveLength(1))
-      // The daemon recognises the id; a recovery is confirm-or-fail, never a
-      // second cut or a second typing.
+      // The daemon recognises the command and the row: never a second cut or a second typing.
       expect(durableSends(second, sessionId)[0]).toMatchObject({
+        commandId: `deliver:${sent.message.id}:1`,
         rowId: sent.message.id,
         delivery: 'interrupt',
-        deliveryRecovery: true,
       })
+      expect(await deliverRows(reg2, sessionId)).toEqual([`deliver:${sent.message.id}:1`])
     } finally {
       await reg2.dispose()
       await reg2.sessionStore.close()

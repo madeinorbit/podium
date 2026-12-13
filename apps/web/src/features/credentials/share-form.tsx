@@ -18,7 +18,7 @@ const EVERYONE = 'all-members'
 
 export function granteeText(share: CredentialShare, deps: CredentialDeps): string {
   return share.grantee === 'all-members'
-    ? 'Everyone on this server'
+    ? 'Everyone in this workspace'
     : (deps.nameOf(share.grantee.userId) ?? 'A member')
 }
 
@@ -83,7 +83,7 @@ export function ShareForm({
           disabled={pending}
           onChange={(event) => setGrantee(event.target.value)}
         >
-          <option value={EVERYONE}>Everyone on this server</option>
+          <option value={EVERYONE}>Everyone in this workspace</option>
           {people.map((person) => (
             <option key={person.id} value={person.id}>
               {person.name}

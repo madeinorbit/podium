@@ -86,6 +86,31 @@ describe('fileKeyProvider', () => {
     expect(await second.unwrap(wrapped)).toEqual(Buffer.alloc(32, 7))
   })
 
+  it('requires an existing key immediately when creation is disabled, without creating directories', async () => {
+    const dir = join(scratch(), 'missing')
+    const path = join(dir, 'vault.key')
+    await expect(fileKeyProvider(path, { createIfMissing: false })).rejects.toMatchObject({
+      name: 'VaultKeyError',
+      reason: 'missing',
+      path,
+      message: expect.stringContaining('PODIUM_VAULT_KEY_FILE'),
+    })
+    expect(existsSync(dir)).toBe(false)
+  })
+
+  it('uses the same provisioned key across providers when creation is disabled', async () => {
+    const path = join(scratch(), 'shared.key')
+    plantKeyFile(path)
+    const original = readFileSync(path)
+    const first = await fileKeyProvider(path, { createIfMissing: false })
+    const second = await fileKeyProvider(path, { createIfMissing: false })
+    const dataKey = randomBytes(32)
+
+    expect(await second.unwrap(await first.wrap(dataKey))).toEqual(dataKey)
+    expect(second.keyId).toBe(first.keyId)
+    expect(readFileSync(path)).toEqual(original)
+  })
+
   it.each([
     0o640, 0o604, 0o660,
   ])('refuses a key file with mode %o and names the file', async (mode) => {

@@ -54,8 +54,8 @@ type SessionWriter = Pick<LedgerWriter, 'commit'>
  * durable row's delivery mode HERE, once: `interrupt` cuts the running turn;
  * anything else names no mode, and the queue's admission picks it by who is
  * typing (`queuedDeliveryFor`: a person's chat steers, every other sender waits
- * for the boundary — POD-4795, POD-5855). The four verbs still differ for a
- * shell, whose raw transport has no queue of its own to order.
+ * for the boundary — POD-4795, POD-5855). A shell's send goes through the
+ * inbox verbs, which queue a row its machine types (POD-8383).
  */
 export type ReceiptSendVia = 'now' | 'queue' | 'interrupt' | 'wake'
 
@@ -141,6 +141,41 @@ function attachmentMatchesSession(
   )
 }
 
+/**
+ * The refs as they may be queued, or undefined when one does not belong to
+ * this session. A ref whose id names a chat upload on the session's issue
+ * (POD-2148) is handed on only by the person who uploaded it — by chat or by
+ * mail naming the id — and loses any path the sender supplied: delivery
+ * stages it again from the server. Any other ref must be a staged path
+ * inside this session's upload dir, which the daemon checks again.
+ */
+export async function attachmentsBelonging(
+  input: Pick<ReceiptSendInput, 'sessionId' | 'attachments' | 'principal'>,
+  /** Who uploaded the chat upload under this id; see {@link ReceiptSenderPorts.chatUploadOwner}. */
+  chatUploadOwner: (
+    sessionId: SessionId,
+    uploadId: string,
+  ) => Promise<UserId | null | undefined> | undefined,
+): Promise<readonly RuntimeAttachmentRef[] | undefined> {
+  const sender = input.principal?.attribution.onBehalfOf
+  const out: RuntimeAttachmentRef[] = []
+  for (const attachment of input.attachments ?? []) {
+    const owner = await chatUploadOwner(input.sessionId, attachment.id)
+    if (owner !== undefined) {
+      if (!sender || owner !== sender) return undefined
+      const { path: _path, ...held } = attachment
+      out.push(held)
+      continue
+    }
+    const path = attachment.path
+    if (path === undefined || !attachmentMatchesSession(input.sessionId, { ...attachment, path })) {
+      return undefined
+    }
+    out.push(attachment)
+  }
+  return out
+}
+
 export class ReceiptSender {
   constructor(private readonly ports: ReceiptSenderPorts) {}
 
@@ -169,7 +204,9 @@ export class ReceiptSender {
     const archiveReason = this.ports.archiveReason?.(input.sessionId)
     if (archiveReason) return { ok: false, reason: archiveReason }
 
-    const attachments = await this.attachmentsBelonging(input)
+    const attachments = await attachmentsBelonging(input, (sessionId, uploadId) =>
+      this.ports.chatUploadOwner ? this.ports.chatUploadOwner(sessionId, uploadId) : undefined,
+    )
     if (!attachments) {
       return this.refuseAttachments(
         via,
@@ -196,39 +233,6 @@ export class ReceiptSender {
       { ...input, ...(input.attachments?.length ? { attachments } : {}) },
       onReceipt,
     )
-  }
-
-  /**
-   * The refs as they may be queued, or undefined when one does not belong to
-   * this session. A ref whose id names a chat upload on the session's issue
-   * (POD-2148) is handed on only by the person who uploaded it — by chat or by
-   * mail naming the id — and loses any path the sender supplied: delivery
-   * stages it again from the server. Any other ref must be a staged path
-   * inside this session's upload dir, which the daemon checks again.
-   */
-  private async attachmentsBelonging(
-    input: ReceiptSendInput,
-  ): Promise<readonly RuntimeAttachmentRef[] | undefined> {
-    const sender = input.principal?.attribution.onBehalfOf
-    const out: RuntimeAttachmentRef[] = []
-    for (const attachment of input.attachments ?? []) {
-      const owner = await this.ports.chatUploadOwner?.(input.sessionId, attachment.id)
-      if (owner !== undefined) {
-        if (!sender || owner !== sender) return undefined
-        const { path: _path, ...held } = attachment
-        out.push(held)
-        continue
-      }
-      const path = attachment.path
-      if (
-        path === undefined ||
-        !attachmentMatchesSession(input.sessionId, { ...attachment, path })
-      ) {
-        return undefined
-      }
-      out.push(attachment)
-    }
-    return out
   }
 
   /** Invoke immediately, but own completion separately from send admission.

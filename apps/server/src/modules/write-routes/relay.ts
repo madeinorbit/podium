@@ -6,8 +6,8 @@ import { TRPCError } from '@trpc/server'
  *
  *  - A PLAIN registration whose declaration names the relay among its
  *    transports runs through the plain entry as the relay caller (the lock
- *    writes, the spec writes). Its handler gets the caller and the composed
- *    modules; there is no tRPC request on this transport.
+ *    writes, the spec writes). Its handler gets the caller and the api services;
+ *    there is no tRPC request on this transport.
  *  - A SYNC registration the relay reaches by its own name (`offer.set`,
  *    `sessions.sendText`, …) is submitted on the entry point as a relay call,
  *    the agent's `--outside-scope` riding as the envelope's confirmation.
@@ -21,8 +21,8 @@ import { TRPCError } from '@trpc/server'
  */
 
 import type { WorkspaceId } from '@podium/model'
+import type { ApiServices } from '../../api-services'
 import type { CommandPrincipal } from '../../command-principal'
-import type { RegistryModules } from '../../relay'
 import type { IssueCaller } from '../issues/command-ctx'
 import { plainCommands } from '../plain-command/commands'
 import { submitPlaneCommand } from '../sessions/sync-write'
@@ -36,7 +36,7 @@ export interface RelayWriteCall {
   readonly input: unknown
   /** The relay caller, as issue authorization reads it. */
   readonly caller: IssueCaller
-  readonly modules: RegistryModules
+  readonly services: ApiServices
   /** The workspace of the registry the relay call reached (POD-7483). */
   readonly workspaceId: WorkspaceId
   /** Who is asking, resolved when the call is a write. */
@@ -57,7 +57,7 @@ export async function relayPlainWrite(
     transport: 'relay',
     input: call.input,
     caller: call.caller,
-    modules: call.modules,
+    services: call.services,
   })
   if (reply.outcome === 'applied') return reply.result
   // Bad input answers with the schema's own error, as the relay always did.
@@ -74,10 +74,10 @@ export async function relayPlainWrite(
  * principal, or the session plane's for a session's own commands).
  */
 export async function relaySyncWrite(
-  call: Pick<RelayWriteCall, 'router' | 'proc' | 'input' | 'caller' | 'modules'>,
+  call: Pick<RelayWriteCall, 'router' | 'proc' | 'input' | 'caller' | 'services'>,
   principal: CommandPrincipal,
 ): Promise<unknown> {
-  return await submitPlaneCommand(call.modules, principal, 'relay', {
+  return await submitPlaneCommand(call.services, principal, 'relay', {
     command: `${call.router}.${call.proc}`,
     input: call.input,
     ...(call.caller.overrideScope === true ? { confirmed: true } : {}),
@@ -117,6 +117,12 @@ const entry = (registration: string): RelayArm => ({ kind: 'entry', registration
 /** The procs of every relay router the allowlist names proc by proc. */
 export const RELAY_ARMS: Readonly<Record<string, RelayArm>> = {
   'sync.submit': entry('*'),
+  // A machine command's record (POD-8015): a create and a cancel are reached only inside a
+  // `sync.submit` envelope (there is no direct arm); `wait` and `list` read records.
+  'effects.create': entry('effects.create'),
+  'effects.cancel': entry('effects.cancel'),
+  'effects.wait': READ,
+  'effects.list': READ,
   'repos.inferFromPath': READ,
   'features.state': READ,
   'quota.summary': READ,
@@ -132,7 +138,6 @@ export const RELAY_ARMS: Readonly<Record<string, RelayArm>> = {
   'sessions.handoff': entry('effects.create'),
   'machines.list': READ,
   'machines.listWithRepos': READ,
-  'harnessInstalls.action': { kind: 'adapter', via: 'plain' },
   'machines.reprobe': {
     kind: 'not-synced',
     reason:
@@ -153,11 +158,12 @@ export const RELAY_ARMS: Readonly<Record<string, RelayArm>> = {
   'workspace.fetch': {
     kind: 'not-synced',
     reason:
-      "materializes another session's working state on the caller's machine through its daemon",
+      "stores the machine commands that copy another session's working state to the caller's machine, with their record, and waits on the record (POD-8073)",
   },
   'workspace.clean': {
     kind: 'not-synced',
-    reason: 'removes what fetch materialized, on the caller’s machine, through its daemon',
+    reason:
+      "stores the machine command that removes the caller's peeks, with its record, and waits on it (POD-8073)",
   },
   'offer.set': SYNC_ADAPTER,
   'offer.clear': SYNC_ADAPTER,

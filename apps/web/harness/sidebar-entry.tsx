@@ -5,7 +5,9 @@
  *  queues an `issue.start` that stays pending here (POD-6421); ?concertmaster=1
  *  marks the second task's agent as a Concertmaster with two open asks
  *  (POD-7536) and the seventh's as a working one, the feature on: their rows
- *  draw the face and the Concertmaster's words (POD-7705). */
+ *  draw the face and the Concertmaster's words (POD-7705); ?cachedReadings=1 is a cold start
+ *  offline with a disk cache of saved readings for three running agents (POD-8047): their
+ *  tasks order by the cached times and show their ages, none of them busy. */
 import { asClientPrincipal } from '@podium/client-core/principal'
 import { StoreProvider, useCommands } from '@podium/client-core/react'
 import { loadRecordDeclarations } from '@podium/client-core/records'
@@ -91,6 +93,37 @@ if (params.get('concertmaster')) {
     provenance: { seq: 1 },
   } as never)
 }
+/** POD-8047: the replica's reading cache as a cold start reads it, observed minutes ago. */
+const readingCache = params.get('cachedReadings')
+  ? {
+      loaded: (
+        [
+          [5, 2],
+          [3, 9],
+          [1, 25],
+        ] as const
+      ).map(([index, minutesAgo]) => {
+        const at = Date.now() - minutesAgo * 60_000
+        return {
+          entity: 'session',
+          entityId: `synthetic-session-${index}`,
+          topic: 'session.activity',
+          // Busy in the cache: never shown, a cached reading is not known.
+          value: {
+            busy: true,
+            active: true,
+            lastInputAt: new Date(at - 60_000).toISOString(),
+            lastOutputAt: new Date(at).toISOString(),
+            activityAt: new Date(at).toISOString(),
+          },
+          observedAt: at,
+          writtenAt: at,
+        }
+      }),
+      holds: (entity: string, id: string) => synthetic.records.has(`${entity}:${id}`),
+      write: async () => {},
+    }
+  : undefined
 const api = (params.get('board') ? fallback(synthetic.api) : synthetic.api) as typeof synthetic.api
 setClockWakeSource(browserClockWakeSource)
 document.documentElement.dataset.theme = 'podium'
@@ -131,7 +164,9 @@ createRoot(document.getElementById('root') as HTMLElement).render(
     principal={asClientPrincipal(asUserId('operator'))}
     config={{ httpOrigin: 'http://offline.invalid', wsClientUrl: 'ws://offline.invalid' }}
     api={api}
-    createReplicaFn={() => synthetic.replica}
+    createReplicaFn={() =>
+      readingCache ? Object.assign(synthetic.replica, { readingCache }) : synthetic.replica
+    }
     networkEnabled={false}
     onFatalError={(message) => {
       throw new Error(message)

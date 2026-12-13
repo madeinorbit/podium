@@ -506,7 +506,7 @@ export const GOD_OBJECT_LEDGER: readonly LedgerEntry[] = [
 
   // -- The composition root ---------------------------------------------------
   {
-    file: 'apps/server/src/relay.ts',
+    file: 'apps/server/src/live/relay.ts',
     kind: 'composition-root',
     // UNCHANGED at 2300 across POD-418's two decompositions, deliberately, and
     // the file now sits ~600 lines under it. The gap is the point: this bound
@@ -521,19 +521,6 @@ export const GOD_OBJECT_LEDGER: readonly LedgerEntry[] = [
   },
 
   // -- Surfaces: many operations, nothing shared to entangle through ----------
-  {
-    file: 'apps/server/src/modules/machines/rpc.ts',
-    kind: 'operation-surface',
-    // Raised from 1000 at POD-531 after 7c59af7dd added the five server-transfer
-    // round-trips (prepare/chunk/validate/promote/abort). Growth is more of the
-    // same independent calls, still zero owned state; budget is ~80 lines of
-    // headroom above the measured 1120 so a neighbouring additive RPC does not
-    // force an immediate re-review.
-    budget: 1200,
-    review: 'POD-1385 / POD-531',
-    argument:
-      'Every server-to-daemon round-trip as an ordinary awaited method, and nothing else: it owns NO correlation state at all — the twenty-three pending maps it used to hold are one shared registry in `modules/daemon-request.ts` since that decomposition already happened. What is left is independent calls (including the five server-transfer ops landed in 7c59af7dd), each naming which control message it builds, which machine it targets and what a timeout means for that caller. There is no shared state for any subset of them to entangle through, so no subset can be lifted out and mean anything on its own.',
-  },
   {
     file: 'apps/server/src/store/issues.ts',
     kind: 'operation-surface',
@@ -617,14 +604,6 @@ export const GOD_OBJECT_LEDGER: readonly LedgerEntry[] = [
     argument:
       'HTTP server startup: bind-host resolution, port-in-use classification, route registration and the returned handle. A handful of short helpers plus one `startServer` that wires every surface the process exposes, no owned state. Its length comes from the number of routes the server registers (auth, setup, files, artifacts, MCP, tRPC, maintenance, version, mobile/web static, the local-daemon link), and each registration is independently readable. Splitting route registration from lifecycle would separate `startServer` from the routes whose failures it must classify and report through `PortInUseError`.',
   },
-  {
-    file: 'apps/server/src/modules/settings/service.ts',
-    kind: 'operation-surface',
-    budget: 850,
-    review: 'POD-1385',
-    argument:
-      'The settings surface: 32 short accessors and mutators over the settings store, plus the Telegram setup handshake and its one in-flight map. Half of the file — 354 of its 713 physical lines — is the written record of why the handshake polls the way it does and which principal each setting resolves for; the code itself is 359 lines, comfortably under the threshold. Removing that record to make a number smaller would delete the only explanation of a protocol nobody else in the tree implements.',
-  },
 
   {
     file: 'apps/server/src/modules/sessions/command-plane.ts',
@@ -672,7 +651,7 @@ export const GOD_OBJECT_LEDGER: readonly LedgerEntry[] = [
       'POD-1385 / POD-320 / POD-1606 (re-review after the main reconciliation) / POD-417 (re-review after the POD-384 watch)',
     protectedState: ['gitRefreshes', 'gitCommitsBySession', 'gitTouchedBySession'],
     argument:
-      "The git-workflow capability of the POD-320 composition: ONE issue's git life — branch/worktree lifecycle, PR/merge actions, and the git projection the sidebar reads. Its three fields are one debounce mechanism over one subject. `gitRefreshes` holds the in-flight refresh per issue; `gitCommitsBySession`/`gitTouchedBySession` are the per-session accumulations that refresh coalesces and publishes, and splitting the accumulators from the debounce would let a refresh publish a half-accumulated projection, a race with no local test that could catch it. A fourth field, `parentTips` (POD-384), the last observed tip per (machine, repo, parentBranch), left with POD-7677: the daemon watches the refs and reports a moved tip, and the tips are rows (`git_ref_tips`, `modules/issues/git-ref-watch.ts`). Twice re-reviewed and twice decomposed rather than re-argued. POD-1606, after POD-1439 pushed the file past 1300: `assistantTimers` debounced an LLM ACTIVITY DIGEST, not a git probe, and neither it nor `refreshAssistant` touched any git field — two debounces over two subjects sharing an owner because both happened to be triggered by session activity, a trigger in common, not state. It went to `issues/service/assistant.ts`. POD-417, after POD-384's watch pushed it past 1300 again: EPIC INTEGRATION was still here — `integrate` rebuilds an epic's integration branch by replaying its closed children into a branch and worktree the epic does not own and no session runs in, and its `integratingEpics` guard was named on this list while being read by nothing else on it. The question this kind asks is which fields a split would force two owners to SHARE, and that was never one of them; it left with its code to `issues/service/integration.ts`. Both cuts go behind the same `IssueStore` port the capabilities already compose over, with one-line delegates left here so the registry, the capability interface and every existing test keep calling one object. The budget is UNCHANGED at 1300 across all three reviews and the file sits ~1165 after this cut.",
+      "The git-workflow capability of the POD-320 composition: ONE issue's git life — branch/worktree lifecycle, PR/merge actions, and the git projection the sidebar reads. Its three fields are one debounce mechanism over one subject. `gitRefreshes` holds the in-flight refresh per issue; `gitCommitsBySession`/`gitTouchedBySession` are the per-session accumulations that refresh coalesces and publishes, and splitting the accumulators from the debounce would let a refresh publish a half-accumulated projection, a race with no local test that could catch it. A fourth field, `parentTips` (POD-384), the last observed tip per (machine, repo, parentBranch), left with POD-7677: the daemon watches the refs and reports a moved tip, and the tips are rows (`git_ref_tips`, `modules/issues/git-ref-watch.ts`). Twice re-reviewed and twice decomposed rather than re-argued. POD-1606, after POD-1439 pushed the file past 1300: `assistantTimers` debounced an LLM ACTIVITY DIGEST, not a git probe, and neither it nor `refreshAssistant` touched any git field — two debounces over two subjects sharing an owner because both happened to be triggered by session activity, a trigger in common, not state. It went to `issues/service/assistant.ts`. POD-417, after POD-384's watch pushed it past 1300 again: EPIC INTEGRATION was still here — `integrate` rebuilds an epic's integration branch by replaying its closed children into a branch and worktree the epic does not own and no session runs in, and its `integratingEpics` guard was named on this list while being read by nothing else on it. The question this kind asks is which fields a split would force two owners to SHARE, and that was never one of them; it left with its code to `issues/service/integration.ts`, and POD-8264 later deleted epic integration entirely. The digest cut goes behind the same `IssueStore` port the capabilities already compose over, with a one-line delegate left here so the registry, the capability interface and every existing test keep calling one object. The budget is UNCHANGED at 1300 across all three reviews and the file sits ~1165 after this cut.",
   },
   {
     file: 'apps/server/src/steward.ts',
@@ -942,7 +921,7 @@ export const checkPredicate = (
 // ---------------------------------------------------------------------------
 
 const CONSTRUCTION_ORDER_DOC = 'docs/architecture/server-construction-order.md'
-const DECLARED_ROOT = 'apps/server/src/relay.ts'
+const DECLARED_ROOT = 'apps/server/src/live/relay.ts'
 
 export const readConstructionOrderClean = (root = ROOT): boolean => {
   try {

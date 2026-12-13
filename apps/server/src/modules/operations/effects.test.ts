@@ -16,15 +16,21 @@ import { mintDeviceId } from '@podium/model'
 import { fixtureCommitWriter, fixtureWriteScope } from '@podium/sync/testing'
 import { afterEach, describe, expect, it } from 'vitest'
 import { z } from 'zod'
-import type { EffectsModule } from '../../relay'
+import { EffectsRunner } from '../../live/effects-runner'
+import type { LiveServices } from '../../live/live-services'
 import { settledEffects } from '../../test-support/effects'
+import { declareEffectKind } from '../effects/declared-kinds'
 import { EffectExecutorRegistry } from '../effects/registry'
-import { EffectsRunner } from '../effects/runner'
 import { localRefreshOf } from '../local-refresh'
 import { disposeOracles, makeOracle, type Oracle } from '../sessions/oracle-support'
 import { appliedReply, changeRows, envelope, submit } from '../sync-write/outbox-test-support'
 import { NO_TARGET } from '../sync-write/registry'
-import { type OperationStartPlan, operationEffectExecutor, operationIdForEffect } from './effects'
+import {
+  OPERATION_EFFECT_DEADLINE_MS,
+  type OperationStartPlan,
+  operationEffectExecutor,
+  operationIdForEffect,
+} from './effects'
 import { OperationEngine, systemOperationClock } from './engine'
 import type { OperationKindDefinition, StepOutcome } from './kinds'
 
@@ -35,9 +41,18 @@ const OPERATION_KIND = 'test-op'
 const Input = z.object({ label: z.string() })
 type Input = z.infer<typeof Input>
 
+// The test's effect kind, declared beside the static table (`declared-kinds.ts`).
+declareEffectKind<Input>({
+  kind: EFFECT_KIND,
+  input: Input,
+  target: async () => NO_TARGET,
+  deadlineMs: OPERATION_EFFECT_DEADLINE_MS,
+})
+
 interface Harness {
   readonly o: Oracle
-  readonly effects: EffectsModule
+  /** The machine process's executors and runner. */
+  readonly effects: LiveServices['effects']
   readonly engine: OperationEngine
   /** How many operations the kind planned: one per operation that exists. */
   plans: number
@@ -73,28 +88,25 @@ function executorOver(engine: OperationEngine, h: Pick<Harness, 'prepare'>) {
   return operationEffectExecutor<Input, { label: string }>(engine, {
     kind: EFFECT_KIND,
     operationKind: OPERATION_KIND,
-    input: Input,
-    target: async () => NO_TARGET,
     prepare: async (_record, input) => h.prepare(input),
   })
 }
 
 async function harness(): Promise<Harness> {
   const o = await makeOracle()
-  const effects = o.reg.modules.effects
-  if (effects === undefined) throw new Error('the composed server has no effects module')
-  const engine = o.reg.modules.operations.engine
+  const liveEffects = o.reg.live.effects
+  const engine = o.reg.live.operations.engine
   const h = {
     o,
-    effects,
+    effects: liveEffects,
     engine,
     plans: 0,
     prepare: (input: Input) => ({ context: { label: input.label }, createdBy: 'user' }),
     first: async (): Promise<StepOutcome> => ({ state: 'running' }),
     firstReversible: false,
   } as Harness
-  o.reg.modules.operations.kinds.register(operationKind(h))
-  effects.executors.register(executorOver(engine, h))
+  o.reg.live.operations.kinds.register(operationKind(h))
+  liveEffects.executors.register(executorOver(engine, h))
   return h
 }
 
@@ -260,7 +272,7 @@ describe('a server restart', () => {
   async function restart(h: Harness) {
     await h.effects.runner.stop()
     h.engine.stop()
-    const kinds = h.o.reg.modules.operations.kinds
+    const kinds = h.o.reg.live.operations.kinds
     const engine = new OperationEngine({
       store: h.o.store.operations,
       registry: kinds,

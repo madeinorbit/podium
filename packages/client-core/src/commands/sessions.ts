@@ -7,6 +7,7 @@ import { randomUUID } from '../id'
 import { UNSET } from '../records'
 import {
   issueActionEffect,
+  removeWorktreeEffect,
   sessionAnswerEffect,
   sessionCompactEffect,
   sessionConfigureEffect,
@@ -196,6 +197,18 @@ export function createSessionsCommands<TApi extends PodiumClientApi>(
       return id
     },
 
+    // A closed issue's "Remove worktree" (POD-8015): a `worktree.free` effect record, queued
+    // durably and painted pending at once; the issue shows it (`IssueModel.commandStatus`). A
+    // refusal (the worktree is in use) comes back as the write's recovery, with its reason.
+    removeWorktree: async (issueId) => {
+      const id = `eff_${randomUUID()}`
+      await rt.write('effectCreate', removeWorktreeEffect({ effectId: id, issueId }))
+      return id
+    },
+    // A cancel while it waits: online-only, so a refusal (it has started) says why at once.
+    cancelEffect: async (id) => {
+      await submitNow(api, 'effects.cancel', { id }, { action: 'cancel it' })
+    },
     dismissEffect: async (id) => await rt.write('effectDismiss', { id }),
     // The session's labels are plain fields of its record (POD-6406): one edit
     // each, last writer wins per field; an archive marks the work done in the
@@ -238,6 +251,9 @@ export function createSessionsCommands<TApi extends PodiumClientApi>(
     issueAction: reportCommandFailure(commands.issueAction, shared.reportFailure),
 
     dismissEffect: reportCommandFailure(commands.dismissEffect, shared.reportFailure),
+    // The caller shows the refusal itself (the server's reason), so it is not reported twice.
+    removeWorktree: commands.removeWorktree,
+    cancelEffect: commands.cancelEffect,
     rename: reportCommandFailure(commands.rename, shared.reportFailure),
     markRead: reportCommandFailure(commands.markRead, shared.reportFailure),
     markUnread: reportCommandFailure(commands.markUnread, shared.reportFailure),

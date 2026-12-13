@@ -216,15 +216,10 @@ export function createClaudeSdkSessionRuntime(deps: ClaudeSdkSessionDeps): Daemo
         return undefined
       }
     },
+    // Kept by the daemon as the `sessionModel` and `sessionMode` reports (POD-8002).
     reportObservedConfiguration: ({ sessionId, model, effort }) =>
-      deps.send({
-        type: 'agentModel',
-        sessionId,
-        model,
-        ...(effort ? { effort } : {}),
-      }),
-    reportObservedMode: ({ sessionId, mode }) =>
-      deps.send({ type: 'agentMode', sessionId, mode, source: 'native' }),
+      deps.sessionFacts?.model(sessionId, model, effort || undefined),
+    reportObservedMode: ({ sessionId, mode }) => deps.sessionFacts?.mode(sessionId, mode),
     onQueueAbandoned: reportQueueAbandonment('claude-sdk', deps.send),
     ...(deps.askUserGate ? { askUserGate: deps.askUserGate } : {}),
     stopEngine: (sessionId, retire) => deps.engine.stopEngine(sessionId, retire),

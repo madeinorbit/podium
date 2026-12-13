@@ -1,5 +1,5 @@
 /** One bounded run, using the worker's own store and Ledger. */
-import { asAutomationId, asIssueId, asMachineId, asSessionId, asUserId } from '@podium/model'
+import { asAutomationId, asIssueId, asMachineId, asSessionId } from '@podium/model'
 import {
   APPLIED_MUTATION_PRUNE_BATCH_ROWS,
   AUTO_ARCHIVE_READ_WINDOW_MS,
@@ -19,18 +19,20 @@ import {
 } from '@podium/protocol'
 import { attributionOf, systemPrincipal } from '../../command-principal'
 import { composedLedgerOf } from '../../ledger-composition'
+import { STEWARD_CURSOR_KEY, STEWARD_EVENT_LIMIT } from '../../steward'
 import type { SessionStore } from '../../store'
 import { moved } from '../../store/messages'
+import { SETTINGS_AUDIT_MAX_AGE_MS } from '../../store/settings-audit'
+import { boundMachineScan, MACHINE_SCAN_KIND, newMachineEffectId } from '../fleet/discovery-effects'
+import { tryObservedWorktreeGc } from '../issues/service/worktree-gc'
 import { type JobKinds, type JobOutcome, type JobRunContext, jobKinds } from '../jobs/kinds'
 import { APPLIED_MUTATIONS_MAX_AGE_MS } from '../sessions/session-shared'
-import { machineHousekeeping } from './machine-work'
 import { runProjectorLag } from './projector-lag-job'
 import {
   HOUSEKEEPING_INTERVAL_MS,
   HOUSEKEEPING_NAMES,
   type HousekeepingName,
   housekeepingJob,
-  MACHINE_HOUSEKEEPING,
   type NoPayloadHousekeepingName,
   scheduleHousekeeping,
 } from './schedule'
@@ -47,17 +49,17 @@ export const HOUSEKEEPING_BATCHES: Readonly<Record<HousekeepingName, number>> = 
   'session-auto-archive': 1,
   'worktree-gc': 1,
   'automation-fires': 1,
-  'steward-poll': 10,
+  'steward-poll': STEWARD_EVENT_LIMIT,
   'connect-scans': 1,
   'projector-lag': PROJECTOR_LAG_MAX_ROWS + 1,
 }
 const full = (n: number, max: number): JobOutcome => (n >= max ? 'more' : 'done')
 const at = (deadline: number | undefined): JobOutcome =>
   deadline === undefined ? 'done' : { again: { at: deadline } }
-function writer(store: SessionStore) {
+function writer(store: SessionStore, origin: 'effects.system' | 'housekeeping' = 'housekeeping') {
   const composition = composedLedgerOf(store)
   if (!composition) throw new Error('housekeeping needs its workspace ledger composition')
-  return composition.writes.system('housekeeping')
+  return composition.writes.system(origin)
 }
 
 export async function runHousekeeping(
@@ -75,7 +77,13 @@ export async function runHousekeeping(
           maxAgeDays: EVENT_RETENTION_MAX_AGE_DAYS,
           maxRows: EVENT_RETENTION_MAX_ROWS,
         })
-        return await store.events.pruneEventBatch(plan, ctx.maxItems)
+        const events = await store.events.pruneEventBatch(plan, ctx.maxItems)
+        // The security trail's retention rides the same run (POD-8457): 400 days.
+        const audit = await store.settingsAudit.pruneOlderThan(
+          new Date(nowMs - SETTINGS_AUDIT_MAX_AGE_MS).toISOString(),
+          ctx.maxItems,
+        )
+        return Math.max(events, audit)
       },
       (n) => full(n, ctx.maxItems),
     )
@@ -173,77 +181,6 @@ export async function runHousekeeping(
       (outcome) => outcome as JobOutcome,
     )
 
-  // Temporary machine-link kinds: slow calls happen outside a transaction. Their last
-  // transaction finishes the job; repeat safety belongs to the underlying durable operation.
-  const work = machineHousekeeping(store)
-  const modules = work.modules
-  if (name === 'automation-fires') {
-    const automation = await store.automations.get(ctx.key)
-    if (!automation?.enabled || !automation.nextRunAt) return 'done'
-    if (Date.parse(automation.nextRunAt) > nowMs) return at(Date.parse(automation.nextRunAt))
-    await modules.automations.applyObservedOccurrence({
-      automationId: asAutomationId(automation.id),
-      enabled: true,
-      nextRunAt: automation.nextRunAt,
-      now: new Date(nowMs),
-      liveSessionIds: new Set(modules.sessions.runningSessionFacts().map((s) => s.sessionId)),
-    })
-    return await ctx.commit(
-      async () => {
-        const current = await store.automations.get(ctx.key)
-        return at(current?.enabled && current.nextRunAt ? Date.parse(current.nextRunAt) : undefined)
-      },
-      (outcome) => outcome,
-    )
-  }
-  if (name === 'issue-auto-archive') {
-    const row = await store.issues.getIssueLive(ctx.key)
-    if (
-      !row ||
-      !row.ownerUserId ||
-      row.archived ||
-      row.parentId ||
-      (row.stage !== 'done' && !row.closedReason)
-    )
-      return 'done'
-    const readAt = (await store.issues.getIssueUserState(row.ownerUserId, row.id))?.readAt
-    if (!readAt) return 'done'
-    const due = Date.parse(readAt) + AUTO_ARCHIVE_READ_WINDOW_MS
-    if (due > nowMs) return at(due)
-    await modules.issues.attention.tryAutoArchiveObserved(
-      {
-        issueId: asIssueId(row.id),
-        stage: row.stage,
-        closedReason: row.closedReason,
-        readerUserId: asUserId(row.ownerUserId),
-        archived: false,
-        deletedAt: null,
-      },
-      nowMs,
-      systemPrincipal(store.workspaceId, 'expiry'),
-    )
-    return await ctx.commit(async () => undefined, 'done')
-  }
-  if (name === 'session-auto-archive') {
-    const row = await store.sessions.getSession(asSessionId(ctx.key))
-    if (!row || !row.ownerUserId || row.archived || !row.stoppedAt) return 'done'
-    const readAt = await store.sessions.getReadAt(row.ownerUserId, asSessionId(ctx.key))
-    if (!readAt || Date.parse(readAt) < Date.parse(row.stoppedAt)) return 'done'
-    const due =
-      Math.max(Date.parse(readAt), Date.parse(row.stoppedAt)) + AUTO_ARCHIVE_READ_WINDOW_MS
-    if (due > nowMs) return at(due)
-    await modules.sessions.tryAutoArchiveStoppedObserved(
-      {
-        sessionId: asSessionId(ctx.key),
-        issueId: row.issueId ?? null,
-        stoppedAt: row.stoppedAt,
-        readerUserId: row.ownerUserId,
-        archived: false,
-      },
-      nowMs,
-    )
-    return await ctx.commit(async () => undefined, 'done')
-  }
   if (name === 'worktree-gc') {
     const policy = (await store.settings.getSettings()).worktreeGc
     if (ctx.key.startsWith('@')) {
@@ -278,61 +215,222 @@ export async function runHousekeeping(
     const runKey = worktreeGcRunKey(observed)
     if (await store.maintenance.getCommand('worktree-gc', runKey))
       return { again: { delayMs: HOUSEKEEPING_INTERVAL_MS } }
-    const result = await modules.issues.gitWorkflow.tryWorktreeGcObserved(
-      observed,
-      nowMs,
-      systemPrincipal(store.workspaceId, 'expiry'),
-    )
     return await ctx.commit(
       async () => {
+        if (await store.maintenance.getCommand('worktree-gc', runKey))
+          return { outcome: 'precondition' as const }
+        const result = await tryObservedWorktreeGc(
+          store,
+          observed,
+          nowMs,
+          systemPrincipal(store.workspaceId, 'expiry'),
+          (await store.settings.getSettings()).worktreeGc,
+        )
         if (result.outcome !== 'not-due' && result.outcome !== 'precondition')
           await store.maintenance.recordCommand(
-            { status: 'applied', jobKind: 'worktree-gc', runKey },
+            {
+              status: 'applied',
+              jobKind: 'worktree-gc',
+              runKey,
+              ...(result.outcome === 'asked' ? { asked: result.asked } : {}),
+            },
             now,
           )
+        return result
       },
-      {
+      (result) => ({
         again: {
           delayMs:
             result.outcome === 'precondition'
               ? HOUSEKEEPING_INTERVAL_MS
               : MAINTENANCE_COMMAND_MAX_AGE_MS,
         },
-      },
+      }),
     )
   }
+
+  if (name === 'automation-fires') {
+    const automation = await store.automations.get(ctx.key)
+    if (!automation?.enabled || !automation.nextRunAt) return 'done'
+    const due = Date.parse(automation.nextRunAt)
+    if (due > nowMs) return at(due)
+    const services = await ctx.services?.()
+    if (!services) throw new Error(`${ctx.kind} requires the workspace's api services`)
+    // One fenced transaction saves the occurrence, issue, session, prompt, commands and
+    // next deadline. If this process dies before the finish, the next holder sees the
+    // new deadline (or a disabled one-off) and cannot repeat the start.
+    const nextRunAt = automation.nextRunAt
+    await ctx.checkpoint(async () => {
+      await services.automations.applyObservedOccurrence({
+        automationId: asAutomationId(automation.id),
+        enabled: true,
+        nextRunAt,
+        now: new Date(nowMs),
+      })
+    })
+    return await ctx.commit(
+      async () => {
+        const current = await store.automations.get(ctx.key)
+        if (!current?.enabled || !current.nextRunAt) return 'done' as const
+        // An inactive owner leaves the schedule untouched. Avoid a tight loop on it.
+        if (current.nextRunAt === nextRunAt) return { again: { delayMs: HOUSEKEEPING_INTERVAL_MS } }
+        return at(Date.parse(current.nextRunAt))
+      },
+      (outcome) => outcome,
+    )
+  }
+
   if (name === 'connect-scans') {
-    const machine = await store.machines.getMachine(asMachineId(ctx.key))
-    if (!machine || machine.revokedAt || machine.id === work.localMachineId) return 'done'
-    if (!modules.machines.onlineMachineIds().includes(machine.id))
-      return { again: { delayMs: 60_000 } }
+    const machineId = asMachineId(ctx.key)
+    // The link holder schedules the next run when the machine connects. Read
+    // lastSeenAt after the link so a new attachment has its current run key.
+    if (!store.shouldScanOnConnect(machineId) || !(await store.machineLinks.of(machineId)))
+      return 'done'
+    const machine = await store.machines.getMachine(machineId)
+    if (!machine || machine.revokedAt || machine.supersededBy) return 'done'
     const runKey = connectScanRunKey({
       machineId: machine.id,
       lastSeenAt: machine.lastSeenAt,
       deep: false,
     })
     if (await store.maintenance.getCommand('connect-scan', runKey)) return 'done'
-    await work.connectScan(machine.id, ctx.signal)
-    return await ctx.commit(
-      async () =>
-        await store.maintenance.recordCommand(
-          { status: 'applied', jobKind: 'connect-scan', runKey },
-          now,
-        ),
-      'done',
-    )
+    const services = await ctx.services?.()
+    if (!services) throw new Error(`${ctx.kind} requires the workspace's api services`)
+    ctx.signal.throwIfAborted()
+    const result = await services.repoDiscovery.scan(machine.id, {
+      deep: false,
+      signal: ctx.signal,
+    })
+    if (result.unavailable) {
+      // A stale link row or a disconnect between tiers is also an offline
+      // machine. No receipt, no timer. A transient query failure can retry.
+      const { reason, message } = result.unavailable
+      if (
+        reason === 'machine-offline' ||
+        reason === 'link-lost' ||
+        reason === 'machine-too-old' ||
+        reason === 'forbidden'
+      )
+        return 'done'
+      throw new Error(`connect scan of ${machine.id}: ${message}`)
+    }
+    const scan = boundMachineScan(result)
+    // Keep discovery.lastMachineScan and the run key in the same commit.
+    // A repeat after a crash can re-read the machine, but cannot save twice.
+    return await ctx.commit(async () => {
+      await writer(store, 'effects.system').commit({
+        write: async (scope) => {
+          await store.effects.insertSucceeded(
+            scope,
+            {
+              id: newMachineEffectId(),
+              kind: MACHINE_SCAN_KIND,
+              target: { kind: 'machine', id: machine.id },
+              input: { deep: false },
+              deadlineAt: undefined,
+              result: scan,
+              createdBy: null,
+              actor: attributionOf(
+                systemPrincipal(store.workspaceId, 'repo-discovery.connect-scan'),
+              ).actor,
+            },
+            Date.now(),
+          )
+        },
+      })
+      await store.maintenance.recordCommand(
+        { status: 'applied', jobKind: 'connect-scan', runKey },
+        now,
+      )
+    }, 'done')
   }
   if (name === 'steward-poll') {
-    await work.stewardTick()
+    const services = await ctx.services?.()
+    if (!services) throw new Error(`${ctx.kind} requires the workspace's api services`)
+    const through = await services.runStewardTick()
     return await ctx.commit(
       async () => {
-        const cursor = Number((await store.events.getStewardState('cursor')) ?? 0)
+        // The poll's cursor advance commits with the finish: one commit per poll, not two
+        // (POD-8659; `StewardService.tick`).
+        if (through !== undefined)
+          await store.events.setStewardState(STEWARD_CURSOR_KEY, String(through))
+        const cursor =
+          through ?? Number((await store.events.getStewardState(STEWARD_CURSOR_KEY)) ?? 0)
         return cursor < (await store.events.maxEventId()) &&
           (await store.settings.getSettings()).steward.enabled
           ? 'more'
           : 'done'
       },
       (outcome) => outcome as JobOutcome,
+    )
+  }
+
+  if (name === 'issue-auto-archive') {
+    const row = await store.issues.getIssueLive(ctx.key)
+    if (
+      !row?.ownerUserId ||
+      row.deletedAt ||
+      row.archived ||
+      row.parentId ||
+      (row.stage !== 'done' && !row.closedReason)
+    )
+      return 'done'
+    const readerUserId = row.ownerUserId
+    const readAt = (await store.issues.getIssueUserState(readerUserId, row.id))?.readAt
+    if (!readAt) return 'done'
+    const due = Date.parse(readAt) + AUTO_ARCHIVE_READ_WINDOW_MS
+    if (due > nowMs) return at(due)
+    const services = await ctx.services?.()
+    if (!services) throw new Error(`${ctx.kind} requires the workspace's api services`)
+    // The owner, read window and session activity are checked again under the
+    // workspace lock. The archive, its cascade and the job finish commit together.
+    return await ctx.commit(
+      () =>
+        services.issues.attention.tryAutoArchiveObserved(
+          {
+            issueId: row.id,
+            stage: row.stage,
+            closedReason: row.closedReason,
+            readerUserId,
+            archived: false,
+            deletedAt: null,
+          },
+          nowMs,
+          systemPrincipal(store.workspaceId, 'expiry'),
+        ),
+      'done',
+    )
+  }
+  if (name === 'session-auto-archive') {
+    const services = await ctx.services?.()
+    if (!services) throw new Error(`${ctx.kind} requires the workspace's api services`)
+    // Read the stop and its owner's acknowledgement on the writer. A resume,
+    // a new stop or a move to a child issue before the claim wins.
+    return await ctx.commit(
+      async (): Promise<JobOutcome> => {
+        const row = await store.sessions.getSession(asSessionId(ctx.key))
+        if (
+          !row?.ownerUserId ||
+          row.deletedAt ||
+          row.archived ||
+          !row.stoppedAt ||
+          (row.status !== 'hibernated' && row.status !== 'exited')
+        )
+          return 'done'
+        const stoppedMs = Date.parse(row.stoppedAt)
+        const readMs = Date.parse((await store.sessions.getReadAt(row.ownerUserId, row.id)) ?? '')
+        if (!Number.isFinite(stoppedMs) || !Number.isFinite(readMs) || readMs < stoppedMs)
+          return 'done'
+        const due = readMs + AUTO_ARCHIVE_READ_WINDOW_MS
+        if (due > nowMs) return at(due)
+        if (row.issueId) {
+          const issue = await store.issues.getIssueLive(row.issueId)
+          if (!issue || issue.deletedAt || issue.parentId) return 'done'
+        }
+        await services.sessionColumns.setArchived(writer(store), row.id, true)
+        return 'done'
+      },
+      (outcome) => outcome,
     )
   }
   throw new Error(`unknown housekeeping kind ${name}`)
@@ -350,9 +448,9 @@ export function defineHousekeepingJobs(registry: JobKinds, now: () => number = D
     return registry.define({
       ...housekeepingJob(name),
       maxItems: HOUSEKEEPING_BATCHES[name],
-      ...(MACHINE_HOUSEKEEPING.has(name)
-        ? { needsMachineLink: { removedBy: MACHINE_HOUSEKEEPING.get(name)! } }
-        : {}),
+      // A scan can ask several tiers. A steward window can send notices and
+      // ask for Git context. Renew their holds while those calls are in flight.
+      ...(name === 'connect-scans' || name === 'steward-poll' ? { held: true } : {}),
       ...(name.endsWith('-prune') ? { recurring: { everyMs: HOUSEKEEPING_INTERVAL_MS } } : {}),
       run: (ctx) => runHousekeeping(name, ctx, now()),
     })

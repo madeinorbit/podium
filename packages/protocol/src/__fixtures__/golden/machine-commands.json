@@ -3,6 +3,1825 @@
   "note": "Golden wire fixtures (POD-360). Generated — regenerate with `bun run fixtures:wire:update`. `wire` is what a peer sends; `parseAdded` is what the schema defaults in; `parseChanged` must stay empty (parse is value-transparent); `encoded` pins the serialized bytes.",
   "cases": [
     {
+      "schema": "BranchExportCommandBody",
+      "variant": "minimal",
+      "wire": {
+        "round": 1,
+        "repoPath": "repoPath",
+        "commit": "commit",
+        "basis": [],
+        "candidates": ["candidates[0]"],
+        "transfer": {
+          "id": "transfer.id",
+          "for": "start",
+          "sessionId": "transfer.sessionId",
+          "issueId": "transfer.issueId",
+          "sourceMachineId": "transfer.sourceMachineId",
+          "sourceRepoPath": "transfer.sourceRepoPath",
+          "targetMachineId": "transfer.targetMachineId",
+          "commit": "transfer.commit",
+          "candidates": ["transfer.candidates[0]"]
+        }
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"round\":1,\"repoPath\":\"repoPath\",\"commit\":\"commit\",\"basis\":[],\"candidates\":[\"candidates[0]\"],\"transfer\":{\"id\":\"transfer.id\",\"for\":\"start\",\"sessionId\":\"transfer.sessionId\",\"issueId\":\"transfer.issueId\",\"sourceMachineId\":\"transfer.sourceMachineId\",\"sourceRepoPath\":\"transfer.sourceRepoPath\",\"targetMachineId\":\"transfer.targetMachineId\",\"commit\":\"transfer.commit\",\"candidates\":[\"transfer.candidates[0]\"]}}"
+    },
+    {
+      "schema": "BranchExportCommandBody",
+      "variant": "full/arm0",
+      "wire": {
+        "round": 1,
+        "repoPath": "repoPath",
+        "commit": "commit",
+        "basis": ["0123456789abcdef0123456789abcdef01234567"],
+        "candidates": ["candidates[0]"],
+        "transfer": {
+          "id": "transfer.id",
+          "for": "start",
+          "sessionId": "transfer.sessionId",
+          "issueId": "transfer.issueId",
+          "sourceMachineId": "transfer.sourceMachineId",
+          "sourceRepoPath": "transfer.sourceRepoPath",
+          "targetMachineId": "transfer.targetMachineId",
+          "targetRepoPath": "transfer.targetRepoPath",
+          "commit": "transfer.commit",
+          "candidates": ["transfer.candidates[0]"],
+          "retryOf": "transfer.retryOf",
+          "startByMs": 1
+        }
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"round\":1,\"repoPath\":\"repoPath\",\"commit\":\"commit\",\"basis\":[\"0123456789abcdef0123456789abcdef01234567\"],\"candidates\":[\"candidates[0]\"],\"transfer\":{\"id\":\"transfer.id\",\"for\":\"start\",\"sessionId\":\"transfer.sessionId\",\"issueId\":\"transfer.issueId\",\"sourceMachineId\":\"transfer.sourceMachineId\",\"sourceRepoPath\":\"transfer.sourceRepoPath\",\"targetMachineId\":\"transfer.targetMachineId\",\"targetRepoPath\":\"transfer.targetRepoPath\",\"commit\":\"transfer.commit\",\"candidates\":[\"transfer.candidates[0]\"],\"retryOf\":\"transfer.retryOf\",\"startByMs\":1}}"
+    },
+    {
+      "schema": "BranchExportCommandBody",
+      "variant": "full/arm1",
+      "wire": {
+        "round": 2,
+        "repoPath": "repoPath",
+        "commit": "commit",
+        "basis": ["0123456789abcdef0123456789abcdef01234567"],
+        "candidates": ["candidates[0]"],
+        "transfer": {
+          "id": "transfer.id",
+          "for": "resume",
+          "sessionId": "transfer.sessionId",
+          "issueId": "transfer.issueId",
+          "sourceMachineId": "transfer.sourceMachineId",
+          "sourceRepoPath": "transfer.sourceRepoPath",
+          "targetMachineId": "transfer.targetMachineId",
+          "targetRepoPath": "transfer.targetRepoPath",
+          "commit": "transfer.commit",
+          "candidates": ["transfer.candidates[0]"],
+          "retryOf": "transfer.retryOf",
+          "startByMs": 2
+        }
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"round\":2,\"repoPath\":\"repoPath\",\"commit\":\"commit\",\"basis\":[\"0123456789abcdef0123456789abcdef01234567\"],\"candidates\":[\"candidates[0]\"],\"transfer\":{\"id\":\"transfer.id\",\"for\":\"resume\",\"sessionId\":\"transfer.sessionId\",\"issueId\":\"transfer.issueId\",\"sourceMachineId\":\"transfer.sourceMachineId\",\"sourceRepoPath\":\"transfer.sourceRepoPath\",\"targetMachineId\":\"transfer.targetMachineId\",\"targetRepoPath\":\"transfer.targetRepoPath\",\"commit\":\"transfer.commit\",\"candidates\":[\"transfer.candidates[0]\"],\"retryOf\":\"transfer.retryOf\",\"startByMs\":2}}"
+    },
+    {
+      "schema": "BranchExportCommandResult",
+      "variant": "minimal",
+      "wire": {
+        "tip": "0123456789abcdef0123456789abcdef01234567",
+        "empty": true
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"tip\":\"0123456789abcdef0123456789abcdef01234567\",\"empty\":true}"
+    },
+    {
+      "schema": "BranchExportCommandResult",
+      "variant": "full",
+      "wire": {
+        "tip": "0123456789abcdef0123456789abcdef01234567",
+        "empty": true,
+        "sizeBytes": 1
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"tip\":\"0123456789abcdef0123456789abcdef01234567\",\"empty\":true,\"sizeBytes\":1}"
+    },
+    {
+      "schema": "BranchExportFailure",
+      "variant": "minimal",
+      "wire": {},
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{}"
+    },
+    {
+      "schema": "BranchExportFailure",
+      "variant": "full",
+      "wire": {
+        "tips": ["0123456789abcdef0123456789abcdef01234567"],
+        "sizeBytes": 1,
+        "error": "error",
+        "lockFile": "lockFile"
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"tips\":[\"0123456789abcdef0123456789abcdef01234567\"],\"sizeBytes\":1,\"error\":\"error\",\"lockFile\":\"lockFile\"}"
+    },
+    {
+      "schema": "BranchImportCommandBody",
+      "variant": "minimal",
+      "wire": {
+        "repoPath": "repoPath",
+        "tip": "0123456789abcdef0123456789abcdef01234567",
+        "transfer": {
+          "id": "transfer.id",
+          "for": "start",
+          "sessionId": "transfer.sessionId",
+          "issueId": "transfer.issueId",
+          "sourceMachineId": "transfer.sourceMachineId",
+          "sourceRepoPath": "transfer.sourceRepoPath",
+          "targetMachineId": "transfer.targetMachineId",
+          "commit": "transfer.commit",
+          "candidates": ["transfer.candidates[0]"]
+        }
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"repoPath\":\"repoPath\",\"tip\":\"0123456789abcdef0123456789abcdef01234567\",\"transfer\":{\"id\":\"transfer.id\",\"for\":\"start\",\"sessionId\":\"transfer.sessionId\",\"issueId\":\"transfer.issueId\",\"sourceMachineId\":\"transfer.sourceMachineId\",\"sourceRepoPath\":\"transfer.sourceRepoPath\",\"targetMachineId\":\"transfer.targetMachineId\",\"commit\":\"transfer.commit\",\"candidates\":[\"transfer.candidates[0]\"]}}"
+    },
+    {
+      "schema": "BranchImportCommandBody",
+      "variant": "full",
+      "wire": {
+        "repoPath": "repoPath",
+        "tip": "0123456789abcdef0123456789abcdef01234567",
+        "transfer": {
+          "id": "transfer.id",
+          "for": "start",
+          "sessionId": "transfer.sessionId",
+          "issueId": "transfer.issueId",
+          "sourceMachineId": "transfer.sourceMachineId",
+          "sourceRepoPath": "transfer.sourceRepoPath",
+          "targetMachineId": "transfer.targetMachineId",
+          "targetRepoPath": "transfer.targetRepoPath",
+          "commit": "transfer.commit",
+          "candidates": ["transfer.candidates[0]"],
+          "retryOf": "transfer.retryOf",
+          "startByMs": 1
+        }
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"repoPath\":\"repoPath\",\"tip\":\"0123456789abcdef0123456789abcdef01234567\",\"transfer\":{\"id\":\"transfer.id\",\"for\":\"start\",\"sessionId\":\"transfer.sessionId\",\"issueId\":\"transfer.issueId\",\"sourceMachineId\":\"transfer.sourceMachineId\",\"sourceRepoPath\":\"transfer.sourceRepoPath\",\"targetMachineId\":\"transfer.targetMachineId\",\"targetRepoPath\":\"transfer.targetRepoPath\",\"commit\":\"transfer.commit\",\"candidates\":[\"transfer.candidates[0]\"],\"retryOf\":\"transfer.retryOf\",\"startByMs\":1}}"
+    },
+    {
+      "schema": "BranchImportCommandResult",
+      "variant": "minimal",
+      "wire": {
+        "tip": "0123456789abcdef0123456789abcdef01234567"
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"tip\":\"0123456789abcdef0123456789abcdef01234567\"}"
+    },
+    {
+      "schema": "BranchImportCommandResult",
+      "variant": "full",
+      "wire": {
+        "tip": "0123456789abcdef0123456789abcdef01234567",
+        "existed": true
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"tip\":\"0123456789abcdef0123456789abcdef01234567\",\"existed\":true}"
+    },
+    {
+      "schema": "BranchTipsCommandBody",
+      "variant": "minimal",
+      "wire": {
+        "round": 1,
+        "repoPath": "repoPath",
+        "candidates": ["candidates[0]"],
+        "transfer": {
+          "id": "transfer.id",
+          "for": "start",
+          "sessionId": "transfer.sessionId",
+          "issueId": "transfer.issueId",
+          "sourceMachineId": "transfer.sourceMachineId",
+          "sourceRepoPath": "transfer.sourceRepoPath",
+          "targetMachineId": "transfer.targetMachineId",
+          "commit": "transfer.commit",
+          "candidates": ["transfer.candidates[0]"]
+        }
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"round\":1,\"repoPath\":\"repoPath\",\"candidates\":[\"candidates[0]\"],\"transfer\":{\"id\":\"transfer.id\",\"for\":\"start\",\"sessionId\":\"transfer.sessionId\",\"issueId\":\"transfer.issueId\",\"sourceMachineId\":\"transfer.sourceMachineId\",\"sourceRepoPath\":\"transfer.sourceRepoPath\",\"targetMachineId\":\"transfer.targetMachineId\",\"commit\":\"transfer.commit\",\"candidates\":[\"transfer.candidates[0]\"]}}"
+    },
+    {
+      "schema": "BranchTipsCommandBody",
+      "variant": "full/arm0",
+      "wire": {
+        "round": 1,
+        "repoPath": "repoPath",
+        "candidates": ["candidates[0]"],
+        "transfer": {
+          "id": "transfer.id",
+          "for": "start",
+          "sessionId": "transfer.sessionId",
+          "issueId": "transfer.issueId",
+          "sourceMachineId": "transfer.sourceMachineId",
+          "sourceRepoPath": "transfer.sourceRepoPath",
+          "targetMachineId": "transfer.targetMachineId",
+          "targetRepoPath": "transfer.targetRepoPath",
+          "commit": "transfer.commit",
+          "candidates": ["transfer.candidates[0]"],
+          "retryOf": "transfer.retryOf",
+          "startByMs": 1
+        }
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"round\":1,\"repoPath\":\"repoPath\",\"candidates\":[\"candidates[0]\"],\"transfer\":{\"id\":\"transfer.id\",\"for\":\"start\",\"sessionId\":\"transfer.sessionId\",\"issueId\":\"transfer.issueId\",\"sourceMachineId\":\"transfer.sourceMachineId\",\"sourceRepoPath\":\"transfer.sourceRepoPath\",\"targetMachineId\":\"transfer.targetMachineId\",\"targetRepoPath\":\"transfer.targetRepoPath\",\"commit\":\"transfer.commit\",\"candidates\":[\"transfer.candidates[0]\"],\"retryOf\":\"transfer.retryOf\",\"startByMs\":1}}"
+    },
+    {
+      "schema": "BranchTipsCommandBody",
+      "variant": "full/arm1",
+      "wire": {
+        "round": 2,
+        "repoPath": "repoPath",
+        "ask": ["0123456789abcdef0123456789abcdef01234567"],
+        "transfer": {
+          "id": "transfer.id",
+          "for": "resume",
+          "sessionId": "transfer.sessionId",
+          "issueId": "transfer.issueId",
+          "sourceMachineId": "transfer.sourceMachineId",
+          "sourceRepoPath": "transfer.sourceRepoPath",
+          "targetMachineId": "transfer.targetMachineId",
+          "targetRepoPath": "transfer.targetRepoPath",
+          "commit": "transfer.commit",
+          "candidates": ["transfer.candidates[0]"],
+          "retryOf": "transfer.retryOf",
+          "startByMs": 2
+        }
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"round\":2,\"repoPath\":\"repoPath\",\"ask\":[\"0123456789abcdef0123456789abcdef01234567\"],\"transfer\":{\"id\":\"transfer.id\",\"for\":\"resume\",\"sessionId\":\"transfer.sessionId\",\"issueId\":\"transfer.issueId\",\"sourceMachineId\":\"transfer.sourceMachineId\",\"sourceRepoPath\":\"transfer.sourceRepoPath\",\"targetMachineId\":\"transfer.targetMachineId\",\"targetRepoPath\":\"transfer.targetRepoPath\",\"commit\":\"transfer.commit\",\"candidates\":[\"transfer.candidates[0]\"],\"retryOf\":\"transfer.retryOf\",\"startByMs\":2}}"
+    },
+    {
+      "schema": "BranchTipsCommandResult",
+      "variant": "minimal",
+      "wire": {
+        "have": []
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"have\":[]}"
+    },
+    {
+      "schema": "BranchTipsCommandResult",
+      "variant": "full",
+      "wire": {
+        "have": ["0123456789abcdef0123456789abcdef01234567"]
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"have\":[\"0123456789abcdef0123456789abcdef01234567\"]}"
+    },
+    {
+      "schema": "BranchTransferFacts",
+      "variant": "minimal",
+      "wire": {
+        "id": "id",
+        "for": "start",
+        "sessionId": "sessionId",
+        "issueId": "issueId",
+        "sourceMachineId": "sourceMachineId",
+        "sourceRepoPath": "sourceRepoPath",
+        "targetMachineId": "targetMachineId",
+        "commit": "commit",
+        "candidates": ["candidates[0]"]
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"id\":\"id\",\"for\":\"start\",\"sessionId\":\"sessionId\",\"issueId\":\"issueId\",\"sourceMachineId\":\"sourceMachineId\",\"sourceRepoPath\":\"sourceRepoPath\",\"targetMachineId\":\"targetMachineId\",\"commit\":\"commit\",\"candidates\":[\"candidates[0]\"]}"
+    },
+    {
+      "schema": "BranchTransferFacts",
+      "variant": "full",
+      "wire": {
+        "id": "id",
+        "for": "start",
+        "sessionId": "sessionId",
+        "issueId": "issueId",
+        "sourceMachineId": "sourceMachineId",
+        "sourceRepoPath": "sourceRepoPath",
+        "targetMachineId": "targetMachineId",
+        "targetRepoPath": "targetRepoPath",
+        "commit": "commit",
+        "candidates": ["candidates[0]"],
+        "retryOf": "retryOf",
+        "startByMs": 1
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"id\":\"id\",\"for\":\"start\",\"sessionId\":\"sessionId\",\"issueId\":\"issueId\",\"sourceMachineId\":\"sourceMachineId\",\"sourceRepoPath\":\"sourceRepoPath\",\"targetMachineId\":\"targetMachineId\",\"targetRepoPath\":\"targetRepoPath\",\"commit\":\"commit\",\"candidates\":[\"candidates[0]\"],\"retryOf\":\"retryOf\",\"startByMs\":1}"
+    },
+    {
+      "schema": "ChatgptListenCommandBody",
+      "variant": "minimal",
+      "wire": {
+        "attemptId": "chatgpt_0190f2a4-7c1e-7d3a-9b5e-2f6c8d4a1e73",
+        "port": 1455,
+        "stateHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "notAfter": 1796995600000
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"attemptId\":\"chatgpt_0190f2a4-7c1e-7d3a-9b5e-2f6c8d4a1e73\",\"port\":1455,\"stateHash\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"notAfter\":1796995600000}"
+    },
+    {
+      "schema": "ChatgptListenCommandBody",
+      "variant": "full",
+      "wire": {
+        "attemptId": "chatgpt_0190f2a4-7c1e-7d3a-9b5e-2f6c8d4a1e73",
+        "port": 1455,
+        "stateHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "notAfter": 1796995600000
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"attemptId\":\"chatgpt_0190f2a4-7c1e-7d3a-9b5e-2f6c8d4a1e73\",\"port\":1455,\"stateHash\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"notAfter\":1796995600000}"
+    },
+    {
+      "schema": "ChatgptListenCommandResult",
+      "variant": "minimal",
+      "wire": {},
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{}"
+    },
+    {
+      "schema": "ChatgptListenCommandResult",
+      "variant": "full",
+      "wire": {
+        "relayed": true,
+        "message": "message"
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"relayed\":true,\"message\":\"message\"}"
+    },
+    {
+      "schema": "DesktopClearSignInsCommandBody",
+      "variant": "minimal",
+      "wire": {
+        "person": "member-1"
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"person\":\"member-1\"}"
+    },
+    {
+      "schema": "DesktopClearSignInsCommandBody",
+      "variant": "full",
+      "wire": {
+        "person": "member-1"
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"person\":\"member-1\"}"
+    },
+    {
+      "schema": "DesktopClearSignInsCommandResult",
+      "variant": "minimal",
+      "wire": {
+        "state": "ready"
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"state\":\"ready\"}"
+    },
+    {
+      "schema": "DesktopClearSignInsCommandResult",
+      "variant": "full",
+      "wire": {
+        "state": "ready",
+        "signedInSites": 1,
+        "error": "error"
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"state\":\"ready\",\"signedInSites\":1,\"error\":\"error\"}"
+    },
+    {
+      "schema": "FileWriteCommandBody",
+      "variant": "minimal",
+      "wire": {
+        "cwd": "cwd",
+        "path": "path",
+        "size": 1
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"cwd\":\"cwd\",\"path\":\"path\",\"size\":1}"
+    },
+    {
+      "schema": "FileWriteCommandBody",
+      "variant": "full",
+      "wire": {
+        "sessionId": "sessionId",
+        "cwd": "cwd",
+        "repoRoot": "repoRoot",
+        "path": "path",
+        "baseHash": "baseHash",
+        "size": 1
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"sessionId\":\"sessionId\",\"cwd\":\"cwd\",\"repoRoot\":\"repoRoot\",\"path\":\"path\",\"baseHash\":\"baseHash\",\"size\":1}"
+    },
+    {
+      "schema": "FileWriteCommandResult",
+      "variant": "minimal",
+      "wire": {},
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{}"
+    },
+    {
+      "schema": "FileWriteCommandResult",
+      "variant": "full",
+      "wire": {
+        "baseHash": "baseHash",
+        "error": "error"
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"baseHash\":\"baseHash\",\"error\":\"error\"}"
+    },
+    {
+      "schema": "FolderCommandResult",
+      "variant": "minimal",
+      "wire": {},
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{}"
+    },
+    {
+      "schema": "FolderCommandResult",
+      "variant": "full",
+      "wire": {
+        "path": "path",
+        "error": "error",
+        "registered": true
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"path\":\"path\",\"error\":\"error\",\"registered\":true}"
+    },
+    {
+      "schema": "FolderCreateCommandBody",
+      "variant": "minimal",
+      "wire": {
+        "machineId": "machineId",
+        "parentPath": "parentPath",
+        "name": "name"
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"machineId\":\"machineId\",\"parentPath\":\"parentPath\",\"name\":\"name\"}"
+    },
+    {
+      "schema": "FolderCreateCommandBody",
+      "variant": "full",
+      "wire": {
+        "machineId": "machineId",
+        "parentPath": "parentPath",
+        "name": "name"
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"machineId\":\"machineId\",\"parentPath\":\"parentPath\",\"name\":\"name\"}"
+    },
+    {
+      "schema": "FolderRenameCommandBody",
+      "variant": "minimal",
+      "wire": {
+        "machineId": "machineId",
+        "parentPath": "parentPath",
+        "name": "name",
+        "currentName": "currentName"
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"machineId\":\"machineId\",\"parentPath\":\"parentPath\",\"name\":\"name\",\"currentName\":\"currentName\"}"
+    },
+    {
+      "schema": "FolderRenameCommandBody",
+      "variant": "full",
+      "wire": {
+        "machineId": "machineId",
+        "parentPath": "parentPath",
+        "name": "name",
+        "currentName": "currentName"
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"machineId\":\"machineId\",\"parentPath\":\"parentPath\",\"name\":\"name\",\"currentName\":\"currentName\"}"
+    },
+    {
+      "schema": "HandoffAbortCommandResult",
+      "variant": "minimal",
+      "wire": {
+        "nothingClaimed": true
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"nothingClaimed\":true}"
+    },
+    {
+      "schema": "HandoffAbortCommandResult",
+      "variant": "full",
+      "wire": {
+        "nothingClaimed": true,
+        "worktreeRemoved": true
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"nothingClaimed\":true,\"worktreeRemoved\":true}"
+    },
+    {
+      "schema": "HandoffBindingRefusal",
+      "variant": "minimal",
+      "wire": {},
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{}"
+    },
+    {
+      "schema": "HandoffBindingRefusal",
+      "variant": "full",
+      "wire": {
+        "refusal": "refusal"
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"refusal\":\"refusal\"}"
+    },
+    {
+      "schema": "HandoffExportCommandBody",
+      "variant": "minimal",
+      "wire": {
+        "moveId": "mov_00000000-0000-4000-8000-000000000000",
+        "round": 1,
+        "sessionId": "sessionId",
+        "cwd": "cwd",
+        "agentKind": "claude-code",
+        "resume": {
+          "kind": "resume.kind",
+          "value": "resume.value"
+        },
+        "branch": "branch",
+        "basis": [],
+        "candidates": ["candidates[0]"],
+        "repoId": "repoId",
+        "binding": {
+          "transitionId": "binding.transitionId",
+          "transferId": "binding.transferId",
+          "targetMachineId": "binding.targetMachineId",
+          "machineAccess": "allowed",
+          "exportedBy": {
+            "actor": {
+              "kind": "user",
+              "id": "binding.exportedBy.actor.id"
+            },
+            "onBehalfOf": null
+          },
+          "owner": "binding.owner",
+          "visibility": "personal"
+        }
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"moveId\":\"mov_00000000-0000-4000-8000-000000000000\",\"round\":1,\"sessionId\":\"sessionId\",\"cwd\":\"cwd\",\"agentKind\":\"claude-code\",\"resume\":{\"kind\":\"resume.kind\",\"value\":\"resume.value\"},\"branch\":\"branch\",\"basis\":[],\"candidates\":[\"candidates[0]\"],\"repoId\":\"repoId\",\"binding\":{\"transitionId\":\"binding.transitionId\",\"transferId\":\"binding.transferId\",\"targetMachineId\":\"binding.targetMachineId\",\"machineAccess\":\"allowed\",\"exportedBy\":{\"actor\":{\"kind\":\"user\",\"id\":\"binding.exportedBy.actor.id\"},\"onBehalfOf\":null},\"owner\":\"binding.owner\",\"visibility\":\"personal\"}}"
+    },
+    {
+      "schema": "HandoffExportCommandBody",
+      "variant": "full/arm0",
+      "wire": {
+        "moveId": "mov_00000000-0000-4000-8000-000000000000",
+        "round": 1,
+        "sessionId": "sessionId",
+        "durableLabel": "durableLabel",
+        "cwd": "cwd",
+        "fallbackCwd": "fallbackCwd",
+        "agentKind": "claude-code",
+        "resume": {
+          "kind": "resume.kind",
+          "value": "resume.value"
+        },
+        "branch": "branch",
+        "basis": ["0123456789abcdef0123456789abcdef01234567"],
+        "candidates": ["candidates[0]"],
+        "repoId": "repoId",
+        "title": "title",
+        "issueId": "issueId",
+        "binding": {
+          "delegation": {
+            "actor": "binding.delegation.actor",
+            "onBehalfOf": "binding.delegation.onBehalfOf",
+            "grantedScope": {
+              "kind": "all"
+            },
+            "parentBindingId": "binding.delegation.parentBindingId",
+            "revision": 1
+          },
+          "transitionId": "binding.transitionId",
+          "transferId": "binding.transferId",
+          "targetMachineId": "binding.targetMachineId",
+          "machineAccess": "allowed",
+          "exportedBy": {
+            "actor": {
+              "kind": "user",
+              "id": "binding.exportedBy.actor.id"
+            },
+            "onBehalfOf": "binding.exportedBy.onBehalfOf"
+          },
+          "owner": "binding.owner",
+          "visibility": "personal"
+        }
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"moveId\":\"mov_00000000-0000-4000-8000-000000000000\",\"round\":1,\"sessionId\":\"sessionId\",\"durableLabel\":\"durableLabel\",\"cwd\":\"cwd\",\"fallbackCwd\":\"fallbackCwd\",\"agentKind\":\"claude-code\",\"resume\":{\"kind\":\"resume.kind\",\"value\":\"resume.value\"},\"branch\":\"branch\",\"basis\":[\"0123456789abcdef0123456789abcdef01234567\"],\"candidates\":[\"candidates[0]\"],\"repoId\":\"repoId\",\"title\":\"title\",\"issueId\":\"issueId\",\"binding\":{\"delegation\":{\"actor\":\"binding.delegation.actor\",\"onBehalfOf\":\"binding.delegation.onBehalfOf\",\"grantedScope\":{\"kind\":\"all\"},\"parentBindingId\":\"binding.delegation.parentBindingId\",\"revision\":1},\"transitionId\":\"binding.transitionId\",\"transferId\":\"binding.transferId\",\"targetMachineId\":\"binding.targetMachineId\",\"machineAccess\":\"allowed\",\"exportedBy\":{\"actor\":{\"kind\":\"user\",\"id\":\"binding.exportedBy.actor.id\"},\"onBehalfOf\":\"binding.exportedBy.onBehalfOf\"},\"owner\":\"binding.owner\",\"visibility\":\"personal\"}}"
+    },
+    {
+      "schema": "HandoffExportCommandBody",
+      "variant": "full/arm1",
+      "wire": {
+        "moveId": "mov_00000000-0000-4000-8000-000000000000",
+        "round": 2,
+        "sessionId": "sessionId",
+        "durableLabel": "durableLabel",
+        "cwd": "cwd",
+        "fallbackCwd": "fallbackCwd",
+        "agentKind": "codex",
+        "resume": {
+          "kind": "resume.kind",
+          "value": "resume.value"
+        },
+        "branch": "branch",
+        "basis": ["0123456789abcdef0123456789abcdef01234567"],
+        "candidates": ["candidates[0]"],
+        "repoId": "repoId",
+        "title": "title",
+        "issueId": "issueId",
+        "binding": {
+          "delegation": {
+            "actor": "binding.delegation.actor",
+            "onBehalfOf": "binding.delegation.onBehalfOf",
+            "grantedScope": {
+              "kind": "none"
+            },
+            "parentBindingId": "binding.delegation.parentBindingId",
+            "revision": 2
+          },
+          "transitionId": "binding.transitionId",
+          "transferId": "binding.transferId",
+          "targetMachineId": "binding.targetMachineId",
+          "machineAccess": "denied",
+          "exportedBy": {
+            "actor": {
+              "kind": "agent",
+              "id": "binding.exportedBy.actor.id"
+            },
+            "onBehalfOf": "binding.exportedBy.onBehalfOf"
+          },
+          "owner": "binding.owner",
+          "visibility": "per-user-state"
+        }
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"moveId\":\"mov_00000000-0000-4000-8000-000000000000\",\"round\":2,\"sessionId\":\"sessionId\",\"durableLabel\":\"durableLabel\",\"cwd\":\"cwd\",\"fallbackCwd\":\"fallbackCwd\",\"agentKind\":\"codex\",\"resume\":{\"kind\":\"resume.kind\",\"value\":\"resume.value\"},\"branch\":\"branch\",\"basis\":[\"0123456789abcdef0123456789abcdef01234567\"],\"candidates\":[\"candidates[0]\"],\"repoId\":\"repoId\",\"title\":\"title\",\"issueId\":\"issueId\",\"binding\":{\"delegation\":{\"actor\":\"binding.delegation.actor\",\"onBehalfOf\":\"binding.delegation.onBehalfOf\",\"grantedScope\":{\"kind\":\"none\"},\"parentBindingId\":\"binding.delegation.parentBindingId\",\"revision\":2},\"transitionId\":\"binding.transitionId\",\"transferId\":\"binding.transferId\",\"targetMachineId\":\"binding.targetMachineId\",\"machineAccess\":\"denied\",\"exportedBy\":{\"actor\":{\"kind\":\"agent\",\"id\":\"binding.exportedBy.actor.id\"},\"onBehalfOf\":\"binding.exportedBy.onBehalfOf\"},\"owner\":\"binding.owner\",\"visibility\":\"per-user-state\"}}"
+    },
+    {
+      "schema": "HandoffExportCommandBody",
+      "variant": "full/arm2",
+      "wire": {
+        "moveId": "mov_00000000-0000-4000-8000-000000000000",
+        "round": 2,
+        "sessionId": "sessionId",
+        "durableLabel": "durableLabel",
+        "cwd": "cwd",
+        "fallbackCwd": "fallbackCwd",
+        "agentKind": "grok",
+        "resume": {
+          "kind": "resume.kind",
+          "value": "resume.value"
+        },
+        "branch": "branch",
+        "basis": ["0123456789abcdef0123456789abcdef01234567"],
+        "candidates": ["candidates[0]"],
+        "repoId": "repoId",
+        "title": "title",
+        "issueId": "issueId",
+        "binding": {
+          "delegation": {
+            "actor": "binding.delegation.actor",
+            "onBehalfOf": "binding.delegation.onBehalfOf",
+            "grantedScope": {
+              "kind": "subtree",
+              "rootId": "binding.delegation.grantedScope.rootId"
+            },
+            "parentBindingId": "binding.delegation.parentBindingId",
+            "revision": 3
+          },
+          "transitionId": "binding.transitionId",
+          "transferId": "binding.transferId",
+          "targetMachineId": "binding.targetMachineId",
+          "machineAccess": "unreachable",
+          "exportedBy": {
+            "actor": {
+              "kind": "machine",
+              "id": "binding.exportedBy.actor.id"
+            },
+            "onBehalfOf": "binding.exportedBy.onBehalfOf"
+          },
+          "owner": "binding.owner",
+          "visibility": "owned-compute"
+        }
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"moveId\":\"mov_00000000-0000-4000-8000-000000000000\",\"round\":2,\"sessionId\":\"sessionId\",\"durableLabel\":\"durableLabel\",\"cwd\":\"cwd\",\"fallbackCwd\":\"fallbackCwd\",\"agentKind\":\"grok\",\"resume\":{\"kind\":\"resume.kind\",\"value\":\"resume.value\"},\"branch\":\"branch\",\"basis\":[\"0123456789abcdef0123456789abcdef01234567\"],\"candidates\":[\"candidates[0]\"],\"repoId\":\"repoId\",\"title\":\"title\",\"issueId\":\"issueId\",\"binding\":{\"delegation\":{\"actor\":\"binding.delegation.actor\",\"onBehalfOf\":\"binding.delegation.onBehalfOf\",\"grantedScope\":{\"kind\":\"subtree\",\"rootId\":\"binding.delegation.grantedScope.rootId\"},\"parentBindingId\":\"binding.delegation.parentBindingId\",\"revision\":3},\"transitionId\":\"binding.transitionId\",\"transferId\":\"binding.transferId\",\"targetMachineId\":\"binding.targetMachineId\",\"machineAccess\":\"unreachable\",\"exportedBy\":{\"actor\":{\"kind\":\"machine\",\"id\":\"binding.exportedBy.actor.id\"},\"onBehalfOf\":\"binding.exportedBy.onBehalfOf\"},\"owner\":\"binding.owner\",\"visibility\":\"owned-compute\"}}"
+    },
+    {
+      "schema": "HandoffExportCommandBody",
+      "variant": "full/arm3",
+      "wire": {
+        "moveId": "mov_00000000-0000-4000-8000-000000000000",
+        "round": 2,
+        "sessionId": "sessionId",
+        "durableLabel": "durableLabel",
+        "cwd": "cwd",
+        "fallbackCwd": "fallbackCwd",
+        "agentKind": "opencode",
+        "resume": {
+          "kind": "resume.kind",
+          "value": "resume.value"
+        },
+        "branch": "branch",
+        "basis": ["0123456789abcdef0123456789abcdef01234567"],
+        "candidates": ["candidates[0]"],
+        "repoId": "repoId",
+        "title": "title",
+        "issueId": "issueId",
+        "binding": {
+          "delegation": {
+            "actor": "binding.delegation.actor",
+            "onBehalfOf": "binding.delegation.onBehalfOf",
+            "grantedScope": {
+              "kind": "owned",
+              "userId": "binding.delegation.grantedScope.userId"
+            },
+            "parentBindingId": "binding.delegation.parentBindingId",
+            "revision": 4
+          },
+          "transitionId": "binding.transitionId",
+          "transferId": "binding.transferId",
+          "targetMachineId": "binding.targetMachineId",
+          "machineAccess": "unreachable",
+          "exportedBy": {
+            "actor": {
+              "kind": "system",
+              "job": "binding.exportedBy.actor.job"
+            },
+            "onBehalfOf": "binding.exportedBy.onBehalfOf"
+          },
+          "owner": "binding.owner",
+          "visibility": "deployment-substrate"
+        }
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"moveId\":\"mov_00000000-0000-4000-8000-000000000000\",\"round\":2,\"sessionId\":\"sessionId\",\"durableLabel\":\"durableLabel\",\"cwd\":\"cwd\",\"fallbackCwd\":\"fallbackCwd\",\"agentKind\":\"opencode\",\"resume\":{\"kind\":\"resume.kind\",\"value\":\"resume.value\"},\"branch\":\"branch\",\"basis\":[\"0123456789abcdef0123456789abcdef01234567\"],\"candidates\":[\"candidates[0]\"],\"repoId\":\"repoId\",\"title\":\"title\",\"issueId\":\"issueId\",\"binding\":{\"delegation\":{\"actor\":\"binding.delegation.actor\",\"onBehalfOf\":\"binding.delegation.onBehalfOf\",\"grantedScope\":{\"kind\":\"owned\",\"userId\":\"binding.delegation.grantedScope.userId\"},\"parentBindingId\":\"binding.delegation.parentBindingId\",\"revision\":4},\"transitionId\":\"binding.transitionId\",\"transferId\":\"binding.transferId\",\"targetMachineId\":\"binding.targetMachineId\",\"machineAccess\":\"unreachable\",\"exportedBy\":{\"actor\":{\"kind\":\"system\",\"job\":\"binding.exportedBy.actor.job\"},\"onBehalfOf\":\"binding.exportedBy.onBehalfOf\"},\"owner\":\"binding.owner\",\"visibility\":\"deployment-substrate\"}}"
+    },
+    {
+      "schema": "HandoffExportCommandBody",
+      "variant": "full/arm4",
+      "wire": {
+        "moveId": "mov_00000000-0000-4000-8000-000000000000",
+        "round": 2,
+        "sessionId": "sessionId",
+        "durableLabel": "durableLabel",
+        "cwd": "cwd",
+        "fallbackCwd": "fallbackCwd",
+        "agentKind": "cursor",
+        "resume": {
+          "kind": "resume.kind",
+          "value": "resume.value"
+        },
+        "branch": "branch",
+        "basis": ["0123456789abcdef0123456789abcdef01234567"],
+        "candidates": ["candidates[0]"],
+        "repoId": "repoId",
+        "title": "title",
+        "issueId": "issueId",
+        "binding": {
+          "delegation": {
+            "actor": "binding.delegation.actor",
+            "onBehalfOf": "binding.delegation.onBehalfOf",
+            "grantedScope": {
+              "kind": "self",
+              "userId": "binding.delegation.grantedScope.userId"
+            },
+            "parentBindingId": "binding.delegation.parentBindingId",
+            "revision": 5
+          },
+          "transitionId": "binding.transitionId",
+          "transferId": "binding.transferId",
+          "targetMachineId": "binding.targetMachineId",
+          "machineAccess": "unreachable",
+          "exportedBy": {
+            "actor": {
+              "kind": "system",
+              "job": "binding.exportedBy.actor.job"
+            },
+            "onBehalfOf": "binding.exportedBy.onBehalfOf"
+          },
+          "owner": "binding.owner",
+          "visibility": "secret"
+        }
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"moveId\":\"mov_00000000-0000-4000-8000-000000000000\",\"round\":2,\"sessionId\":\"sessionId\",\"durableLabel\":\"durableLabel\",\"cwd\":\"cwd\",\"fallbackCwd\":\"fallbackCwd\",\"agentKind\":\"cursor\",\"resume\":{\"kind\":\"resume.kind\",\"value\":\"resume.value\"},\"branch\":\"branch\",\"basis\":[\"0123456789abcdef0123456789abcdef01234567\"],\"candidates\":[\"candidates[0]\"],\"repoId\":\"repoId\",\"title\":\"title\",\"issueId\":\"issueId\",\"binding\":{\"delegation\":{\"actor\":\"binding.delegation.actor\",\"onBehalfOf\":\"binding.delegation.onBehalfOf\",\"grantedScope\":{\"kind\":\"self\",\"userId\":\"binding.delegation.grantedScope.userId\"},\"parentBindingId\":\"binding.delegation.parentBindingId\",\"revision\":5},\"transitionId\":\"binding.transitionId\",\"transferId\":\"binding.transferId\",\"targetMachineId\":\"binding.targetMachineId\",\"machineAccess\":\"unreachable\",\"exportedBy\":{\"actor\":{\"kind\":\"system\",\"job\":\"binding.exportedBy.actor.job\"},\"onBehalfOf\":\"binding.exportedBy.onBehalfOf\"},\"owner\":\"binding.owner\",\"visibility\":\"secret\"}}"
+    },
+    {
+      "schema": "HandoffExportCommandResult",
+      "variant": "minimal",
+      "wire": {
+        "worktreeName": "worktreeName",
+        "sizeBytes": 1,
+        "binding": {
+          "transferId": "binding.transferId",
+          "sessionId": "binding.sessionId",
+          "agentKind": "claude-code",
+          "fromMachineId": "binding.fromMachineId",
+          "toMachineId": "binding.toMachineId",
+          "observationGeneration": 1,
+          "delegation": {
+            "actor": "binding.delegation.actor",
+            "onBehalfOf": null,
+            "grantedScope": {
+              "kind": "all"
+            },
+            "parentBindingId": null
+          }
+        }
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"worktreeName\":\"worktreeName\",\"sizeBytes\":1,\"binding\":{\"transferId\":\"binding.transferId\",\"sessionId\":\"binding.sessionId\",\"agentKind\":\"claude-code\",\"fromMachineId\":\"binding.fromMachineId\",\"toMachineId\":\"binding.toMachineId\",\"observationGeneration\":1,\"delegation\":{\"actor\":\"binding.delegation.actor\",\"onBehalfOf\":null,\"grantedScope\":{\"kind\":\"all\"},\"parentBindingId\":null}}}"
+    },
+    {
+      "schema": "HandoffExportCommandResult",
+      "variant": "full/arm0",
+      "wire": {
+        "worktreeName": "worktreeName",
+        "sizeBytes": 1,
+        "binding": {
+          "serverDelegation": {
+            "actor": "binding.serverDelegation.actor",
+            "onBehalfOf": "binding.serverDelegation.onBehalfOf",
+            "grantedScope": {
+              "kind": "all"
+            },
+            "parentBindingId": "binding.serverDelegation.parentBindingId",
+            "revision": 1
+          },
+          "transferId": "binding.transferId",
+          "sessionId": "binding.sessionId",
+          "agentKind": "claude-code",
+          "fromMachineId": "binding.fromMachineId",
+          "toMachineId": "binding.toMachineId",
+          "observationGeneration": 1,
+          "delegation": {
+            "actor": "binding.delegation.actor",
+            "onBehalfOf": "binding.delegation.onBehalfOf",
+            "grantedScope": {
+              "kind": "all"
+            },
+            "parentBindingId": "binding.delegation.parentBindingId"
+          }
+        }
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"worktreeName\":\"worktreeName\",\"sizeBytes\":1,\"binding\":{\"serverDelegation\":{\"actor\":\"binding.serverDelegation.actor\",\"onBehalfOf\":\"binding.serverDelegation.onBehalfOf\",\"grantedScope\":{\"kind\":\"all\"},\"parentBindingId\":\"binding.serverDelegation.parentBindingId\",\"revision\":1},\"transferId\":\"binding.transferId\",\"sessionId\":\"binding.sessionId\",\"agentKind\":\"claude-code\",\"fromMachineId\":\"binding.fromMachineId\",\"toMachineId\":\"binding.toMachineId\",\"observationGeneration\":1,\"delegation\":{\"actor\":\"binding.delegation.actor\",\"onBehalfOf\":\"binding.delegation.onBehalfOf\",\"grantedScope\":{\"kind\":\"all\"},\"parentBindingId\":\"binding.delegation.parentBindingId\"}}}"
+    },
+    {
+      "schema": "HandoffExportCommandResult",
+      "variant": "full/arm1",
+      "wire": {
+        "worktreeName": "worktreeName",
+        "sizeBytes": 2,
+        "binding": {
+          "serverDelegation": {
+            "actor": "binding.serverDelegation.actor",
+            "onBehalfOf": "binding.serverDelegation.onBehalfOf",
+            "grantedScope": {
+              "kind": "none"
+            },
+            "parentBindingId": "binding.serverDelegation.parentBindingId",
+            "revision": 2
+          },
+          "transferId": "binding.transferId",
+          "sessionId": "binding.sessionId",
+          "agentKind": "codex",
+          "fromMachineId": "binding.fromMachineId",
+          "toMachineId": "binding.toMachineId",
+          "observationGeneration": 2,
+          "delegation": {
+            "actor": "binding.delegation.actor",
+            "onBehalfOf": "binding.delegation.onBehalfOf",
+            "grantedScope": {
+              "kind": "none"
+            },
+            "parentBindingId": "binding.delegation.parentBindingId"
+          }
+        }
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"worktreeName\":\"worktreeName\",\"sizeBytes\":2,\"binding\":{\"serverDelegation\":{\"actor\":\"binding.serverDelegation.actor\",\"onBehalfOf\":\"binding.serverDelegation.onBehalfOf\",\"grantedScope\":{\"kind\":\"none\"},\"parentBindingId\":\"binding.serverDelegation.parentBindingId\",\"revision\":2},\"transferId\":\"binding.transferId\",\"sessionId\":\"binding.sessionId\",\"agentKind\":\"codex\",\"fromMachineId\":\"binding.fromMachineId\",\"toMachineId\":\"binding.toMachineId\",\"observationGeneration\":2,\"delegation\":{\"actor\":\"binding.delegation.actor\",\"onBehalfOf\":\"binding.delegation.onBehalfOf\",\"grantedScope\":{\"kind\":\"none\"},\"parentBindingId\":\"binding.delegation.parentBindingId\"}}}"
+    },
+    {
+      "schema": "HandoffExportCommandResult",
+      "variant": "full/arm2",
+      "wire": {
+        "worktreeName": "worktreeName",
+        "sizeBytes": 3,
+        "binding": {
+          "serverDelegation": {
+            "actor": "binding.serverDelegation.actor",
+            "onBehalfOf": "binding.serverDelegation.onBehalfOf",
+            "grantedScope": {
+              "kind": "subtree",
+              "rootId": "binding.serverDelegation.grantedScope.rootId"
+            },
+            "parentBindingId": "binding.serverDelegation.parentBindingId",
+            "revision": 3
+          },
+          "transferId": "binding.transferId",
+          "sessionId": "binding.sessionId",
+          "agentKind": "grok",
+          "fromMachineId": "binding.fromMachineId",
+          "toMachineId": "binding.toMachineId",
+          "observationGeneration": 3,
+          "delegation": {
+            "actor": "binding.delegation.actor",
+            "onBehalfOf": "binding.delegation.onBehalfOf",
+            "grantedScope": {
+              "kind": "subtree",
+              "rootId": "binding.delegation.grantedScope.rootId"
+            },
+            "parentBindingId": "binding.delegation.parentBindingId"
+          }
+        }
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"worktreeName\":\"worktreeName\",\"sizeBytes\":3,\"binding\":{\"serverDelegation\":{\"actor\":\"binding.serverDelegation.actor\",\"onBehalfOf\":\"binding.serverDelegation.onBehalfOf\",\"grantedScope\":{\"kind\":\"subtree\",\"rootId\":\"binding.serverDelegation.grantedScope.rootId\"},\"parentBindingId\":\"binding.serverDelegation.parentBindingId\",\"revision\":3},\"transferId\":\"binding.transferId\",\"sessionId\":\"binding.sessionId\",\"agentKind\":\"grok\",\"fromMachineId\":\"binding.fromMachineId\",\"toMachineId\":\"binding.toMachineId\",\"observationGeneration\":3,\"delegation\":{\"actor\":\"binding.delegation.actor\",\"onBehalfOf\":\"binding.delegation.onBehalfOf\",\"grantedScope\":{\"kind\":\"subtree\",\"rootId\":\"binding.delegation.grantedScope.rootId\"},\"parentBindingId\":\"binding.delegation.parentBindingId\"}}}"
+    },
+    {
+      "schema": "HandoffExportCommandResult",
+      "variant": "full/arm3",
+      "wire": {
+        "worktreeName": "worktreeName",
+        "sizeBytes": 4,
+        "binding": {
+          "serverDelegation": {
+            "actor": "binding.serverDelegation.actor",
+            "onBehalfOf": "binding.serverDelegation.onBehalfOf",
+            "grantedScope": {
+              "kind": "owned",
+              "userId": "binding.serverDelegation.grantedScope.userId"
+            },
+            "parentBindingId": "binding.serverDelegation.parentBindingId",
+            "revision": 4
+          },
+          "transferId": "binding.transferId",
+          "sessionId": "binding.sessionId",
+          "agentKind": "opencode",
+          "fromMachineId": "binding.fromMachineId",
+          "toMachineId": "binding.toMachineId",
+          "observationGeneration": 4,
+          "delegation": {
+            "actor": "binding.delegation.actor",
+            "onBehalfOf": "binding.delegation.onBehalfOf",
+            "grantedScope": {
+              "kind": "owned",
+              "userId": "binding.delegation.grantedScope.userId"
+            },
+            "parentBindingId": "binding.delegation.parentBindingId"
+          }
+        }
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"worktreeName\":\"worktreeName\",\"sizeBytes\":4,\"binding\":{\"serverDelegation\":{\"actor\":\"binding.serverDelegation.actor\",\"onBehalfOf\":\"binding.serverDelegation.onBehalfOf\",\"grantedScope\":{\"kind\":\"owned\",\"userId\":\"binding.serverDelegation.grantedScope.userId\"},\"parentBindingId\":\"binding.serverDelegation.parentBindingId\",\"revision\":4},\"transferId\":\"binding.transferId\",\"sessionId\":\"binding.sessionId\",\"agentKind\":\"opencode\",\"fromMachineId\":\"binding.fromMachineId\",\"toMachineId\":\"binding.toMachineId\",\"observationGeneration\":4,\"delegation\":{\"actor\":\"binding.delegation.actor\",\"onBehalfOf\":\"binding.delegation.onBehalfOf\",\"grantedScope\":{\"kind\":\"owned\",\"userId\":\"binding.delegation.grantedScope.userId\"},\"parentBindingId\":\"binding.delegation.parentBindingId\"}}}"
+    },
+    {
+      "schema": "HandoffExportCommandResult",
+      "variant": "full/arm4",
+      "wire": {
+        "worktreeName": "worktreeName",
+        "sizeBytes": 5,
+        "binding": {
+          "serverDelegation": {
+            "actor": "binding.serverDelegation.actor",
+            "onBehalfOf": "binding.serverDelegation.onBehalfOf",
+            "grantedScope": {
+              "kind": "self",
+              "userId": "binding.serverDelegation.grantedScope.userId"
+            },
+            "parentBindingId": "binding.serverDelegation.parentBindingId",
+            "revision": 5
+          },
+          "transferId": "binding.transferId",
+          "sessionId": "binding.sessionId",
+          "agentKind": "cursor",
+          "fromMachineId": "binding.fromMachineId",
+          "toMachineId": "binding.toMachineId",
+          "observationGeneration": 5,
+          "delegation": {
+            "actor": "binding.delegation.actor",
+            "onBehalfOf": "binding.delegation.onBehalfOf",
+            "grantedScope": {
+              "kind": "self",
+              "userId": "binding.delegation.grantedScope.userId"
+            },
+            "parentBindingId": "binding.delegation.parentBindingId"
+          }
+        }
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"worktreeName\":\"worktreeName\",\"sizeBytes\":5,\"binding\":{\"serverDelegation\":{\"actor\":\"binding.serverDelegation.actor\",\"onBehalfOf\":\"binding.serverDelegation.onBehalfOf\",\"grantedScope\":{\"kind\":\"self\",\"userId\":\"binding.serverDelegation.grantedScope.userId\"},\"parentBindingId\":\"binding.serverDelegation.parentBindingId\",\"revision\":5},\"transferId\":\"binding.transferId\",\"sessionId\":\"binding.sessionId\",\"agentKind\":\"cursor\",\"fromMachineId\":\"binding.fromMachineId\",\"toMachineId\":\"binding.toMachineId\",\"observationGeneration\":5,\"delegation\":{\"actor\":\"binding.delegation.actor\",\"onBehalfOf\":\"binding.delegation.onBehalfOf\",\"grantedScope\":{\"kind\":\"self\",\"userId\":\"binding.delegation.grantedScope.userId\"},\"parentBindingId\":\"binding.delegation.parentBindingId\"}}}"
+    },
+    {
+      "schema": "HandoffExportFailure",
+      "variant": "minimal",
+      "wire": {},
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{}"
+    },
+    {
+      "schema": "HandoffExportFailure",
+      "variant": "full",
+      "wire": {
+        "tips": ["0123456789abcdef0123456789abcdef01234567"],
+        "sizeBytes": 1,
+        "error": "error"
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"tips\":[\"0123456789abcdef0123456789abcdef01234567\"],\"sizeBytes\":1,\"error\":\"error\"}"
+    },
+    {
+      "schema": "HandoffFinishCommandBody",
+      "variant": "minimal",
+      "wire": {
+        "moveId": "mov_00000000-0000-4000-8000-000000000000",
+        "sessionId": "sessionId",
+        "role": "source",
+        "fromMachineId": "fromMachineId",
+        "toMachineId": "toMachineId"
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"moveId\":\"mov_00000000-0000-4000-8000-000000000000\",\"sessionId\":\"sessionId\",\"role\":\"source\",\"fromMachineId\":\"fromMachineId\",\"toMachineId\":\"toMachineId\"}"
+    },
+    {
+      "schema": "HandoffFinishCommandBody",
+      "variant": "full",
+      "wire": {
+        "moveId": "mov_00000000-0000-4000-8000-000000000000",
+        "sessionId": "sessionId",
+        "role": "source",
+        "fromMachineId": "fromMachineId",
+        "toMachineId": "toMachineId"
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"moveId\":\"mov_00000000-0000-4000-8000-000000000000\",\"sessionId\":\"sessionId\",\"role\":\"source\",\"fromMachineId\":\"fromMachineId\",\"toMachineId\":\"toMachineId\"}"
+    },
+    {
+      "schema": "HandoffImportCommandBody",
+      "variant": "minimal",
+      "wire": {
+        "moveId": "mov_00000000-0000-4000-8000-000000000000",
+        "sessionId": "sessionId",
+        "repoPath": "repoPath",
+        "worktreeName": "worktreeName",
+        "occupiedWorktreePaths": [],
+        "binding": {
+          "transitionId": "binding.transitionId",
+          "machineAccess": "allowed",
+          "transfer": {
+            "transferId": "binding.transfer.transferId",
+            "sessionId": "binding.transfer.sessionId",
+            "agentKind": "claude-code",
+            "fromMachineId": "binding.transfer.fromMachineId",
+            "toMachineId": "binding.transfer.toMachineId",
+            "observationGeneration": 1,
+            "delegation": {
+              "actor": "binding.transfer.delegation.actor",
+              "onBehalfOf": null,
+              "grantedScope": {
+                "kind": "all"
+              },
+              "parentBindingId": null
+            }
+          }
+        }
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"moveId\":\"mov_00000000-0000-4000-8000-000000000000\",\"sessionId\":\"sessionId\",\"repoPath\":\"repoPath\",\"worktreeName\":\"worktreeName\",\"occupiedWorktreePaths\":[],\"binding\":{\"transitionId\":\"binding.transitionId\",\"machineAccess\":\"allowed\",\"transfer\":{\"transferId\":\"binding.transfer.transferId\",\"sessionId\":\"binding.transfer.sessionId\",\"agentKind\":\"claude-code\",\"fromMachineId\":\"binding.transfer.fromMachineId\",\"toMachineId\":\"binding.transfer.toMachineId\",\"observationGeneration\":1,\"delegation\":{\"actor\":\"binding.transfer.delegation.actor\",\"onBehalfOf\":null,\"grantedScope\":{\"kind\":\"all\"},\"parentBindingId\":null}}}}"
+    },
+    {
+      "schema": "HandoffImportCommandBody",
+      "variant": "full/arm0",
+      "wire": {
+        "moveId": "mov_00000000-0000-4000-8000-000000000000",
+        "sessionId": "sessionId",
+        "repoPath": "repoPath",
+        "worktreeName": "worktreeName",
+        "occupiedWorktreePaths": ["occupiedWorktreePaths[0]"],
+        "binding": {
+          "transitionId": "binding.transitionId",
+          "machineAccess": "allowed",
+          "transfer": {
+            "serverDelegation": {
+              "actor": "binding.transfer.serverDelegation.actor",
+              "onBehalfOf": "binding.transfer.serverDelegation.onBehalfOf",
+              "grantedScope": {
+                "kind": "all"
+              },
+              "parentBindingId": "binding.transfer.serverDelegation.parentBindingId",
+              "revision": 1
+            },
+            "transferId": "binding.transfer.transferId",
+            "sessionId": "binding.transfer.sessionId",
+            "agentKind": "claude-code",
+            "fromMachineId": "binding.transfer.fromMachineId",
+            "toMachineId": "binding.transfer.toMachineId",
+            "observationGeneration": 1,
+            "delegation": {
+              "actor": "binding.transfer.delegation.actor",
+              "onBehalfOf": "binding.transfer.delegation.onBehalfOf",
+              "grantedScope": {
+                "kind": "all"
+              },
+              "parentBindingId": "binding.transfer.delegation.parentBindingId"
+            }
+          }
+        }
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"moveId\":\"mov_00000000-0000-4000-8000-000000000000\",\"sessionId\":\"sessionId\",\"repoPath\":\"repoPath\",\"worktreeName\":\"worktreeName\",\"occupiedWorktreePaths\":[\"occupiedWorktreePaths[0]\"],\"binding\":{\"transitionId\":\"binding.transitionId\",\"machineAccess\":\"allowed\",\"transfer\":{\"serverDelegation\":{\"actor\":\"binding.transfer.serverDelegation.actor\",\"onBehalfOf\":\"binding.transfer.serverDelegation.onBehalfOf\",\"grantedScope\":{\"kind\":\"all\"},\"parentBindingId\":\"binding.transfer.serverDelegation.parentBindingId\",\"revision\":1},\"transferId\":\"binding.transfer.transferId\",\"sessionId\":\"binding.transfer.sessionId\",\"agentKind\":\"claude-code\",\"fromMachineId\":\"binding.transfer.fromMachineId\",\"toMachineId\":\"binding.transfer.toMachineId\",\"observationGeneration\":1,\"delegation\":{\"actor\":\"binding.transfer.delegation.actor\",\"onBehalfOf\":\"binding.transfer.delegation.onBehalfOf\",\"grantedScope\":{\"kind\":\"all\"},\"parentBindingId\":\"binding.transfer.delegation.parentBindingId\"}}}}"
+    },
+    {
+      "schema": "HandoffImportCommandBody",
+      "variant": "full/arm1",
+      "wire": {
+        "moveId": "mov_00000000-0000-4000-8000-000000000000",
+        "sessionId": "sessionId",
+        "repoPath": "repoPath",
+        "worktreeName": "worktreeName",
+        "occupiedWorktreePaths": ["occupiedWorktreePaths[0]"],
+        "binding": {
+          "transitionId": "binding.transitionId",
+          "machineAccess": "denied",
+          "transfer": {
+            "serverDelegation": {
+              "actor": "binding.transfer.serverDelegation.actor",
+              "onBehalfOf": "binding.transfer.serverDelegation.onBehalfOf",
+              "grantedScope": {
+                "kind": "none"
+              },
+              "parentBindingId": "binding.transfer.serverDelegation.parentBindingId",
+              "revision": 2
+            },
+            "transferId": "binding.transfer.transferId",
+            "sessionId": "binding.transfer.sessionId",
+            "agentKind": "codex",
+            "fromMachineId": "binding.transfer.fromMachineId",
+            "toMachineId": "binding.transfer.toMachineId",
+            "observationGeneration": 2,
+            "delegation": {
+              "actor": "binding.transfer.delegation.actor",
+              "onBehalfOf": "binding.transfer.delegation.onBehalfOf",
+              "grantedScope": {
+                "kind": "none"
+              },
+              "parentBindingId": "binding.transfer.delegation.parentBindingId"
+            }
+          }
+        }
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"moveId\":\"mov_00000000-0000-4000-8000-000000000000\",\"sessionId\":\"sessionId\",\"repoPath\":\"repoPath\",\"worktreeName\":\"worktreeName\",\"occupiedWorktreePaths\":[\"occupiedWorktreePaths[0]\"],\"binding\":{\"transitionId\":\"binding.transitionId\",\"machineAccess\":\"denied\",\"transfer\":{\"serverDelegation\":{\"actor\":\"binding.transfer.serverDelegation.actor\",\"onBehalfOf\":\"binding.transfer.serverDelegation.onBehalfOf\",\"grantedScope\":{\"kind\":\"none\"},\"parentBindingId\":\"binding.transfer.serverDelegation.parentBindingId\",\"revision\":2},\"transferId\":\"binding.transfer.transferId\",\"sessionId\":\"binding.transfer.sessionId\",\"agentKind\":\"codex\",\"fromMachineId\":\"binding.transfer.fromMachineId\",\"toMachineId\":\"binding.transfer.toMachineId\",\"observationGeneration\":2,\"delegation\":{\"actor\":\"binding.transfer.delegation.actor\",\"onBehalfOf\":\"binding.transfer.delegation.onBehalfOf\",\"grantedScope\":{\"kind\":\"none\"},\"parentBindingId\":\"binding.transfer.delegation.parentBindingId\"}}}}"
+    },
+    {
+      "schema": "HandoffImportCommandBody",
+      "variant": "full/arm2",
+      "wire": {
+        "moveId": "mov_00000000-0000-4000-8000-000000000000",
+        "sessionId": "sessionId",
+        "repoPath": "repoPath",
+        "worktreeName": "worktreeName",
+        "occupiedWorktreePaths": ["occupiedWorktreePaths[0]"],
+        "binding": {
+          "transitionId": "binding.transitionId",
+          "machineAccess": "unreachable",
+          "transfer": {
+            "serverDelegation": {
+              "actor": "binding.transfer.serverDelegation.actor",
+              "onBehalfOf": "binding.transfer.serverDelegation.onBehalfOf",
+              "grantedScope": {
+                "kind": "subtree",
+                "rootId": "binding.transfer.serverDelegation.grantedScope.rootId"
+              },
+              "parentBindingId": "binding.transfer.serverDelegation.parentBindingId",
+              "revision": 3
+            },
+            "transferId": "binding.transfer.transferId",
+            "sessionId": "binding.transfer.sessionId",
+            "agentKind": "grok",
+            "fromMachineId": "binding.transfer.fromMachineId",
+            "toMachineId": "binding.transfer.toMachineId",
+            "observationGeneration": 3,
+            "delegation": {
+              "actor": "binding.transfer.delegation.actor",
+              "onBehalfOf": "binding.transfer.delegation.onBehalfOf",
+              "grantedScope": {
+                "kind": "subtree",
+                "rootId": "binding.transfer.delegation.grantedScope.rootId"
+              },
+              "parentBindingId": "binding.transfer.delegation.parentBindingId"
+            }
+          }
+        }
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"moveId\":\"mov_00000000-0000-4000-8000-000000000000\",\"sessionId\":\"sessionId\",\"repoPath\":\"repoPath\",\"worktreeName\":\"worktreeName\",\"occupiedWorktreePaths\":[\"occupiedWorktreePaths[0]\"],\"binding\":{\"transitionId\":\"binding.transitionId\",\"machineAccess\":\"unreachable\",\"transfer\":{\"serverDelegation\":{\"actor\":\"binding.transfer.serverDelegation.actor\",\"onBehalfOf\":\"binding.transfer.serverDelegation.onBehalfOf\",\"grantedScope\":{\"kind\":\"subtree\",\"rootId\":\"binding.transfer.serverDelegation.grantedScope.rootId\"},\"parentBindingId\":\"binding.transfer.serverDelegation.parentBindingId\",\"revision\":3},\"transferId\":\"binding.transfer.transferId\",\"sessionId\":\"binding.transfer.sessionId\",\"agentKind\":\"grok\",\"fromMachineId\":\"binding.transfer.fromMachineId\",\"toMachineId\":\"binding.transfer.toMachineId\",\"observationGeneration\":3,\"delegation\":{\"actor\":\"binding.transfer.delegation.actor\",\"onBehalfOf\":\"binding.transfer.delegation.onBehalfOf\",\"grantedScope\":{\"kind\":\"subtree\",\"rootId\":\"binding.transfer.delegation.grantedScope.rootId\"},\"parentBindingId\":\"binding.transfer.delegation.parentBindingId\"}}}}"
+    },
+    {
+      "schema": "HandoffImportCommandBody",
+      "variant": "full/arm3",
+      "wire": {
+        "moveId": "mov_00000000-0000-4000-8000-000000000000",
+        "sessionId": "sessionId",
+        "repoPath": "repoPath",
+        "worktreeName": "worktreeName",
+        "occupiedWorktreePaths": ["occupiedWorktreePaths[0]"],
+        "binding": {
+          "transitionId": "binding.transitionId",
+          "machineAccess": "unreachable",
+          "transfer": {
+            "serverDelegation": {
+              "actor": "binding.transfer.serverDelegation.actor",
+              "onBehalfOf": "binding.transfer.serverDelegation.onBehalfOf",
+              "grantedScope": {
+                "kind": "owned",
+                "userId": "binding.transfer.serverDelegation.grantedScope.userId"
+              },
+              "parentBindingId": "binding.transfer.serverDelegation.parentBindingId",
+              "revision": 4
+            },
+            "transferId": "binding.transfer.transferId",
+            "sessionId": "binding.transfer.sessionId",
+            "agentKind": "opencode",
+            "fromMachineId": "binding.transfer.fromMachineId",
+            "toMachineId": "binding.transfer.toMachineId",
+            "observationGeneration": 4,
+            "delegation": {
+              "actor": "binding.transfer.delegation.actor",
+              "onBehalfOf": "binding.transfer.delegation.onBehalfOf",
+              "grantedScope": {
+                "kind": "owned",
+                "userId": "binding.transfer.delegation.grantedScope.userId"
+              },
+              "parentBindingId": "binding.transfer.delegation.parentBindingId"
+            }
+          }
+        }
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"moveId\":\"mov_00000000-0000-4000-8000-000000000000\",\"sessionId\":\"sessionId\",\"repoPath\":\"repoPath\",\"worktreeName\":\"worktreeName\",\"occupiedWorktreePaths\":[\"occupiedWorktreePaths[0]\"],\"binding\":{\"transitionId\":\"binding.transitionId\",\"machineAccess\":\"unreachable\",\"transfer\":{\"serverDelegation\":{\"actor\":\"binding.transfer.serverDelegation.actor\",\"onBehalfOf\":\"binding.transfer.serverDelegation.onBehalfOf\",\"grantedScope\":{\"kind\":\"owned\",\"userId\":\"binding.transfer.serverDelegation.grantedScope.userId\"},\"parentBindingId\":\"binding.transfer.serverDelegation.parentBindingId\",\"revision\":4},\"transferId\":\"binding.transfer.transferId\",\"sessionId\":\"binding.transfer.sessionId\",\"agentKind\":\"opencode\",\"fromMachineId\":\"binding.transfer.fromMachineId\",\"toMachineId\":\"binding.transfer.toMachineId\",\"observationGeneration\":4,\"delegation\":{\"actor\":\"binding.transfer.delegation.actor\",\"onBehalfOf\":\"binding.transfer.delegation.onBehalfOf\",\"grantedScope\":{\"kind\":\"owned\",\"userId\":\"binding.transfer.delegation.grantedScope.userId\"},\"parentBindingId\":\"binding.transfer.delegation.parentBindingId\"}}}}"
+    },
+    {
+      "schema": "HandoffImportCommandBody",
+      "variant": "full/arm4",
+      "wire": {
+        "moveId": "mov_00000000-0000-4000-8000-000000000000",
+        "sessionId": "sessionId",
+        "repoPath": "repoPath",
+        "worktreeName": "worktreeName",
+        "occupiedWorktreePaths": ["occupiedWorktreePaths[0]"],
+        "binding": {
+          "transitionId": "binding.transitionId",
+          "machineAccess": "unreachable",
+          "transfer": {
+            "serverDelegation": {
+              "actor": "binding.transfer.serverDelegation.actor",
+              "onBehalfOf": "binding.transfer.serverDelegation.onBehalfOf",
+              "grantedScope": {
+                "kind": "self",
+                "userId": "binding.transfer.serverDelegation.grantedScope.userId"
+              },
+              "parentBindingId": "binding.transfer.serverDelegation.parentBindingId",
+              "revision": 5
+            },
+            "transferId": "binding.transfer.transferId",
+            "sessionId": "binding.transfer.sessionId",
+            "agentKind": "cursor",
+            "fromMachineId": "binding.transfer.fromMachineId",
+            "toMachineId": "binding.transfer.toMachineId",
+            "observationGeneration": 5,
+            "delegation": {
+              "actor": "binding.transfer.delegation.actor",
+              "onBehalfOf": "binding.transfer.delegation.onBehalfOf",
+              "grantedScope": {
+                "kind": "self",
+                "userId": "binding.transfer.delegation.grantedScope.userId"
+              },
+              "parentBindingId": "binding.transfer.delegation.parentBindingId"
+            }
+          }
+        }
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"moveId\":\"mov_00000000-0000-4000-8000-000000000000\",\"sessionId\":\"sessionId\",\"repoPath\":\"repoPath\",\"worktreeName\":\"worktreeName\",\"occupiedWorktreePaths\":[\"occupiedWorktreePaths[0]\"],\"binding\":{\"transitionId\":\"binding.transitionId\",\"machineAccess\":\"unreachable\",\"transfer\":{\"serverDelegation\":{\"actor\":\"binding.transfer.serverDelegation.actor\",\"onBehalfOf\":\"binding.transfer.serverDelegation.onBehalfOf\",\"grantedScope\":{\"kind\":\"self\",\"userId\":\"binding.transfer.serverDelegation.grantedScope.userId\"},\"parentBindingId\":\"binding.transfer.serverDelegation.parentBindingId\",\"revision\":5},\"transferId\":\"binding.transfer.transferId\",\"sessionId\":\"binding.transfer.sessionId\",\"agentKind\":\"cursor\",\"fromMachineId\":\"binding.transfer.fromMachineId\",\"toMachineId\":\"binding.transfer.toMachineId\",\"observationGeneration\":5,\"delegation\":{\"actor\":\"binding.transfer.delegation.actor\",\"onBehalfOf\":\"binding.transfer.delegation.onBehalfOf\",\"grantedScope\":{\"kind\":\"self\",\"userId\":\"binding.transfer.delegation.grantedScope.userId\"},\"parentBindingId\":\"binding.transfer.delegation.parentBindingId\"}}}}"
+    },
+    {
+      "schema": "HandoffImportCommandResult",
+      "variant": "minimal",
+      "wire": {
+        "cwd": "cwd",
+        "worktreeRoot": "worktreeRoot",
+        "observationGeneration": 1
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"cwd\":\"cwd\",\"worktreeRoot\":\"worktreeRoot\",\"observationGeneration\":1}"
+    },
+    {
+      "schema": "HandoffImportCommandResult",
+      "variant": "full",
+      "wire": {
+        "cwd": "cwd",
+        "worktreeRoot": "worktreeRoot",
+        "observationGeneration": 1
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"cwd\":\"cwd\",\"worktreeRoot\":\"worktreeRoot\",\"observationGeneration\":1}"
+    },
+    {
+      "schema": "HandoffMoveId",
+      "variant": "minimal",
+      "wire": "mov_00000000-0000-4000-8000-000000000000",
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "\"mov_00000000-0000-4000-8000-000000000000\""
+    },
+    {
+      "schema": "HandoffMoveId",
+      "variant": "full",
+      "wire": "mov_00000000-0000-4000-8000-000000000000",
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "\"mov_00000000-0000-4000-8000-000000000000\""
+    },
+    {
+      "schema": "HandoffPrepareCommandBody",
+      "variant": "minimal",
+      "wire": {
+        "moveId": "mov_00000000-0000-4000-8000-000000000000",
+        "round": 1,
+        "repoPath": "repoPath",
+        "candidates": ["candidates[0]"]
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"moveId\":\"mov_00000000-0000-4000-8000-000000000000\",\"round\":1,\"repoPath\":\"repoPath\",\"candidates\":[\"candidates[0]\"]}"
+    },
+    {
+      "schema": "HandoffPrepareCommandBody",
+      "variant": "full/arm0",
+      "wire": {
+        "moveId": "mov_00000000-0000-4000-8000-000000000000",
+        "round": 1,
+        "repoPath": "repoPath",
+        "candidates": ["candidates[0]"]
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"moveId\":\"mov_00000000-0000-4000-8000-000000000000\",\"round\":1,\"repoPath\":\"repoPath\",\"candidates\":[\"candidates[0]\"]}"
+    },
+    {
+      "schema": "HandoffPrepareCommandBody",
+      "variant": "full/arm1",
+      "wire": {
+        "moveId": "mov_00000000-0000-4000-8000-000000000000",
+        "round": 2,
+        "repoPath": "repoPath",
+        "ask": ["0123456789abcdef0123456789abcdef01234567"]
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"moveId\":\"mov_00000000-0000-4000-8000-000000000000\",\"round\":2,\"repoPath\":\"repoPath\",\"ask\":[\"0123456789abcdef0123456789abcdef01234567\"]}"
+    },
+    {
+      "schema": "HandoffPrepareCommandResult",
+      "variant": "minimal",
+      "wire": {
+        "have": []
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"have\":[]}"
+    },
+    {
+      "schema": "HandoffPrepareCommandResult",
+      "variant": "full",
+      "wire": {
+        "have": ["0123456789abcdef0123456789abcdef01234567"]
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"have\":[\"0123456789abcdef0123456789abcdef01234567\"]}"
+    },
+    {
+      "schema": "HomeEnsureCommandBody",
+      "variant": "minimal",
+      "wire": {
+        "attemptId": "signin_0190f2a4-7c1e-7d3a-9b5e-2f6c8d4a1e72",
+        "homeId": "cred_0190f2a4-7c1e-7d3a-9b5e-2f6c8d4a1e71:claude-code",
+        "harness": "claude-code"
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"attemptId\":\"signin_0190f2a4-7c1e-7d3a-9b5e-2f6c8d4a1e72\",\"homeId\":\"cred_0190f2a4-7c1e-7d3a-9b5e-2f6c8d4a1e71:claude-code\",\"harness\":\"claude-code\"}"
+    },
+    {
+      "schema": "HomeEnsureCommandBody",
+      "variant": "full",
+      "wire": {
+        "attemptId": "signin_0190f2a4-7c1e-7d3a-9b5e-2f6c8d4a1e72",
+        "homeId": "cred_0190f2a4-7c1e-7d3a-9b5e-2f6c8d4a1e71:claude-code",
+        "harness": "claude-code"
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"attemptId\":\"signin_0190f2a4-7c1e-7d3a-9b5e-2f6c8d4a1e72\",\"homeId\":\"cred_0190f2a4-7c1e-7d3a-9b5e-2f6c8d4a1e71:claude-code\",\"harness\":\"claude-code\"}"
+    },
+    {
+      "schema": "HomeEnsureCommandResult",
+      "variant": "minimal",
+      "wire": {},
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{}"
+    },
+    {
+      "schema": "HomeEnsureCommandResult",
+      "variant": "full",
+      "wire": {
+        "homeId": "homeId",
+        "created": true,
+        "error": "error"
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"homeId\":\"homeId\",\"created\":true,\"error\":\"error\"}"
+    },
+    {
+      "schema": "HomeRemoveCommandBody",
+      "variant": "minimal",
+      "wire": {
+        "homeId": "homeId"
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"homeId\":\"homeId\"}"
+    },
+    {
+      "schema": "HomeRemoveCommandBody",
+      "variant": "full",
+      "wire": {
+        "homeId": "homeId"
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"homeId\":\"homeId\"}"
+    },
+    {
+      "schema": "HomeRemoveCommandResult",
+      "variant": "minimal",
+      "wire": {},
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{}"
+    },
+    {
+      "schema": "HomeRemoveCommandResult",
+      "variant": "full",
+      "wire": {
+        "outcome": "removed",
+        "freedBytes": 1,
+        "error": "error"
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"outcome\":\"removed\",\"freedBytes\":1,\"error\":\"error\"}"
+    },
+    {
+      "schema": "IssueGitCommandResult",
+      "variant": "minimal",
+      "wire": {},
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{}"
+    },
+    {
+      "schema": "IssueGitCommandResult",
+      "variant": "full",
+      "wire": {
+        "output": "output",
+        "truncated": true,
+        "head": "head",
+        "prUrl": "prUrl",
+        "prExisted": true,
+        "landedSha": "landedSha",
+        "alreadyLanded": true,
+        "rebased": true,
+        "rebaseSkipped": "off",
+        "currentBranch": "currentBranch",
+        "lockFile": "lockFile"
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"output\":\"output\",\"truncated\":true,\"head\":\"head\",\"prUrl\":\"prUrl\",\"prExisted\":true,\"landedSha\":\"landedSha\",\"alreadyLanded\":true,\"rebased\":true,\"rebaseSkipped\":\"off\",\"currentBranch\":\"currentBranch\",\"lockFile\":\"lockFile\"}"
+    },
+    {
+      "schema": "IssueMergeCommandBody",
+      "variant": "minimal",
+      "wire": {
+        "issueId": "issueId",
+        "repoPath": "repoPath",
+        "branch": "branch",
+        "parentBranch": "parentBranch",
+        "autoRebase": true
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"issueId\":\"issueId\",\"repoPath\":\"repoPath\",\"branch\":\"branch\",\"parentBranch\":\"parentBranch\",\"autoRebase\":true}"
+    },
+    {
+      "schema": "IssueMergeCommandBody",
+      "variant": "full",
+      "wire": {
+        "issueId": "issueId",
+        "repoPath": "repoPath",
+        "worktreePath": "worktreePath",
+        "branch": "branch",
+        "parentBranch": "parentBranch",
+        "autoRebase": true
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"issueId\":\"issueId\",\"repoPath\":\"repoPath\",\"worktreePath\":\"worktreePath\",\"branch\":\"branch\",\"parentBranch\":\"parentBranch\",\"autoRebase\":true}"
+    },
+    {
+      "schema": "IssuePrCommandBody",
+      "variant": "minimal",
+      "wire": {
+        "issueId": "issueId",
+        "worktreePath": "worktreePath",
+        "branch": "branch",
+        "parentBranch": "parentBranch"
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"issueId\":\"issueId\",\"worktreePath\":\"worktreePath\",\"branch\":\"branch\",\"parentBranch\":\"parentBranch\"}"
+    },
+    {
+      "schema": "IssuePrCommandBody",
+      "variant": "full",
+      "wire": {
+        "issueId": "issueId",
+        "worktreePath": "worktreePath",
+        "branch": "branch",
+        "parentBranch": "parentBranch"
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"issueId\":\"issueId\",\"worktreePath\":\"worktreePath\",\"branch\":\"branch\",\"parentBranch\":\"parentBranch\"}"
+    },
+    {
+      "schema": "IssueRebaseCommandBody",
+      "variant": "minimal",
+      "wire": {
+        "issueId": "issueId",
+        "worktreePath": "worktreePath",
+        "parentBranch": "parentBranch"
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"issueId\":\"issueId\",\"worktreePath\":\"worktreePath\",\"parentBranch\":\"parentBranch\"}"
+    },
+    {
+      "schema": "IssueRebaseCommandBody",
+      "variant": "full",
+      "wire": {
+        "issueId": "issueId",
+        "worktreePath": "worktreePath",
+        "parentBranch": "parentBranch"
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"issueId\":\"issueId\",\"worktreePath\":\"worktreePath\",\"parentBranch\":\"parentBranch\"}"
+    },
+    {
+      "schema": "LoginRemoveCommandBody",
+      "variant": "minimal",
+      "wire": {
+        "harness": "claude-code",
+        "fingerprint": "fingerprint"
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"harness\":\"claude-code\",\"fingerprint\":\"fingerprint\"}"
+    },
+    {
+      "schema": "LoginRemoveCommandBody",
+      "variant": "full",
+      "wire": {
+        "harness": "claude-code",
+        "fingerprint": "fingerprint"
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"harness\":\"claude-code\",\"fingerprint\":\"fingerprint\"}"
+    },
+    {
+      "schema": "LoginRemoveCommandResult",
+      "variant": "minimal",
+      "wire": {},
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{}"
+    },
+    {
+      "schema": "LoginRemoveCommandResult",
+      "variant": "full",
+      "wire": {
+        "outcome": "removed",
+        "error": "error"
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"outcome\":\"removed\",\"error\":\"error\"}"
+    },
+    {
+      "schema": "MachineChannelCommandBody",
+      "variant": "minimal",
+      "wire": {
+        "target": "stable"
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"target\":\"stable\"}"
+    },
+    {
+      "schema": "MachineChannelCommandBody",
+      "variant": "full",
+      "wire": {
+        "target": "stable"
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"target\":\"stable\"}"
+    },
+    {
       "schema": "MachineCommandCancelMessage",
       "variant": "minimal",
       "wire": {
@@ -68,6 +1887,32 @@
       "parseChanged": {},
       "parseDropped": {},
       "encoded": "{\"type\":\"machineCommand\",\"epoch\":1,\"seq\":1,\"after\":1,\"id\":\"id\",\"kind\":\"kind\",\"partition\":\"partition\",\"body\":{\"unknownFixture\":\"body\"},\"runIf\":{\"unknownFixture\":\"runIf\"}}"
+    },
+    {
+      "schema": "MachineCommandProgressReport",
+      "variant": "minimal",
+      "wire": {
+        "epoch": 1,
+        "id": "id",
+        "stage": "stage"
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"epoch\":1,\"id\":\"id\",\"stage\":\"stage\"}"
+    },
+    {
+      "schema": "MachineCommandProgressReport",
+      "variant": "full",
+      "wire": {
+        "epoch": 1,
+        "id": "id",
+        "stage": "stage"
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"epoch\":1,\"id\":\"id\",\"stage\":\"stage\"}"
     },
     {
       "schema": "MachineCommandReportedEnd",
@@ -196,6 +2041,852 @@
       "encoded": "{\"epoch\":1,\"id\":\"id\"}"
     },
     {
+      "schema": "MachineOperationCommandResult",
+      "variant": "minimal",
+      "wire": {
+        "output": "output",
+        "exitCode": null
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"output\":\"output\",\"exitCode\":null}"
+    },
+    {
+      "schema": "MachineOperationCommandResult",
+      "variant": "full",
+      "wire": {
+        "output": "output",
+        "truncated": true,
+        "exitCode": 1,
+        "updated": true,
+        "scheduled": true
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"output\":\"output\",\"truncated\":true,\"exitCode\":1,\"updated\":true,\"scheduled\":true}"
+    },
+    {
+      "schema": "MachineSetServerCommandBody",
+      "variant": "minimal",
+      "wire": {
+        "target": "target"
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"target\":\"target\"}"
+    },
+    {
+      "schema": "MachineSetServerCommandBody",
+      "variant": "full",
+      "wire": {
+        "target": "target"
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"target\":\"target\"}"
+    },
+    {
+      "schema": "MachineStopCommandBody",
+      "variant": "minimal",
+      "wire": {},
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{}"
+    },
+    {
+      "schema": "MachineStopCommandBody",
+      "variant": "full",
+      "wire": {},
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{}"
+    },
+    {
+      "schema": "MachineUpdateCommandBody",
+      "variant": "minimal",
+      "wire": {},
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{}"
+    },
+    {
+      "schema": "MachineUpdateCommandBody",
+      "variant": "full",
+      "wire": {
+        "fromVersion": "fromVersion"
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"fromVersion\":\"fromVersion\"}"
+    },
+    {
+      "schema": "PeekBasesCommandBody",
+      "variant": "minimal",
+      "wire": {
+        "repoPath": "repoPath",
+        "candidates": ["candidates[0]"]
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"repoPath\":\"repoPath\",\"candidates\":[\"candidates[0]\"]}"
+    },
+    {
+      "schema": "PeekBasesCommandBody",
+      "variant": "full",
+      "wire": {
+        "repoPath": "repoPath",
+        "candidates": ["candidates[0]"]
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"repoPath\":\"repoPath\",\"candidates\":[\"candidates[0]\"]}"
+    },
+    {
+      "schema": "PeekBasesCommandResult",
+      "variant": "minimal",
+      "wire": {
+        "have": []
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"have\":[]}"
+    },
+    {
+      "schema": "PeekBasesCommandResult",
+      "variant": "full",
+      "wire": {
+        "have": ["0123456789abcdef0123456789abcdef01234567"]
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"have\":[\"0123456789abcdef0123456789abcdef01234567\"]}"
+    },
+    {
+      "schema": "PeekCleanCommandBody",
+      "variant": "minimal",
+      "wire": {
+        "repoPath": "repoPath",
+        "callerSessionId": "callerSessionId"
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"repoPath\":\"repoPath\",\"callerSessionId\":\"callerSessionId\"}"
+    },
+    {
+      "schema": "PeekCleanCommandBody",
+      "variant": "full",
+      "wire": {
+        "repoPath": "repoPath",
+        "callerSessionId": "callerSessionId"
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"repoPath\":\"repoPath\",\"callerSessionId\":\"callerSessionId\"}"
+    },
+    {
+      "schema": "PeekCleanCommandResult",
+      "variant": "minimal",
+      "wire": {
+        "removed": []
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"removed\":[]}"
+    },
+    {
+      "schema": "PeekCleanCommandResult",
+      "variant": "full",
+      "wire": {
+        "removed": ["removed[0]"],
+        "truncated": true
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"removed\":[\"removed[0]\"],\"truncated\":true}"
+    },
+    {
+      "schema": "PeekExportCommandBody",
+      "variant": "minimal",
+      "wire": {
+        "cwd": "cwd",
+        "repoPath": "repoPath",
+        "repoId": "repoId",
+        "candidates": [],
+        "basis": ["0123456789abcdef0123456789abcdef01234567"]
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"cwd\":\"cwd\",\"repoPath\":\"repoPath\",\"repoId\":\"repoId\",\"candidates\":[],\"basis\":[\"0123456789abcdef0123456789abcdef01234567\"]}"
+    },
+    {
+      "schema": "PeekExportCommandBody",
+      "variant": "full",
+      "wire": {
+        "cwd": "cwd",
+        "repoPath": "repoPath",
+        "repoId": "repoId",
+        "candidates": ["candidates[0]"],
+        "basis": ["0123456789abcdef0123456789abcdef01234567"]
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"cwd\":\"cwd\",\"repoPath\":\"repoPath\",\"repoId\":\"repoId\",\"candidates\":[\"candidates[0]\"],\"basis\":[\"0123456789abcdef0123456789abcdef01234567\"]}"
+    },
+    {
+      "schema": "PeekExportCommandResult",
+      "variant": "minimal",
+      "wire": {
+        "bases": ["0123456789abcdef0123456789abcdef01234567"],
+        "snapshot": "0123456789abcdef0123456789abcdef01234567",
+        "worktreeName": "worktreeName",
+        "branch": "branch",
+        "headSha": "0123456789abcdef0123456789abcdef01234567",
+        "dirty": true
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"bases\":[\"0123456789abcdef0123456789abcdef01234567\"],\"snapshot\":\"0123456789abcdef0123456789abcdef01234567\",\"worktreeName\":\"worktreeName\",\"branch\":\"branch\",\"headSha\":\"0123456789abcdef0123456789abcdef01234567\",\"dirty\":true}"
+    },
+    {
+      "schema": "PeekExportCommandResult",
+      "variant": "full",
+      "wire": {
+        "bases": ["0123456789abcdef0123456789abcdef01234567"],
+        "snapshot": "0123456789abcdef0123456789abcdef01234567",
+        "worktreeName": "worktreeName",
+        "branch": "branch",
+        "headSha": "0123456789abcdef0123456789abcdef01234567",
+        "dirty": true,
+        "sizeBytes": 1,
+        "error": "error"
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"bases\":[\"0123456789abcdef0123456789abcdef01234567\"],\"snapshot\":\"0123456789abcdef0123456789abcdef01234567\",\"worktreeName\":\"worktreeName\",\"branch\":\"branch\",\"headSha\":\"0123456789abcdef0123456789abcdef01234567\",\"dirty\":true,\"sizeBytes\":1,\"error\":\"error\"}"
+    },
+    {
+      "schema": "PeekImportCommandBody",
+      "variant": "minimal",
+      "wire": {
+        "repoPath": "repoPath",
+        "bases": ["0123456789abcdef0123456789abcdef01234567"],
+        "snapshot": "0123456789abcdef0123456789abcdef01234567",
+        "worktreeName": "worktreeName",
+        "callerSessionId": "callerSessionId"
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"repoPath\":\"repoPath\",\"bases\":[\"0123456789abcdef0123456789abcdef01234567\"],\"snapshot\":\"0123456789abcdef0123456789abcdef01234567\",\"worktreeName\":\"worktreeName\",\"callerSessionId\":\"callerSessionId\"}"
+    },
+    {
+      "schema": "PeekImportCommandBody",
+      "variant": "full",
+      "wire": {
+        "repoPath": "repoPath",
+        "bases": ["0123456789abcdef0123456789abcdef01234567"],
+        "snapshot": "0123456789abcdef0123456789abcdef01234567",
+        "worktreeName": "worktreeName",
+        "callerSessionId": "callerSessionId"
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"repoPath\":\"repoPath\",\"bases\":[\"0123456789abcdef0123456789abcdef01234567\"],\"snapshot\":\"0123456789abcdef0123456789abcdef01234567\",\"worktreeName\":\"worktreeName\",\"callerSessionId\":\"callerSessionId\"}"
+    },
+    {
+      "schema": "PeekImportCommandResult",
+      "variant": "minimal",
+      "wire": {
+        "path": "path"
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"path\":\"path\"}"
+    },
+    {
+      "schema": "PeekImportCommandResult",
+      "variant": "full",
+      "wire": {
+        "path": "path",
+        "existed": true
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"path\":\"path\",\"existed\":true}"
+    },
+    {
+      "schema": "PeekSha",
+      "variant": "minimal",
+      "wire": "0123456789abcdef0123456789abcdef01234567",
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "\"0123456789abcdef0123456789abcdef01234567\""
+    },
+    {
+      "schema": "PeekSha",
+      "variant": "full",
+      "wire": "0123456789abcdef0123456789abcdef01234567",
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "\"0123456789abcdef0123456789abcdef01234567\""
+    },
+    {
+      "schema": "RepoCloneCommandBody",
+      "variant": "minimal",
+      "wire": {
+        "machineId": "machine-1",
+        "repository": {
+          "github": "acme/project"
+        },
+        "destination": {
+          "parentPath": "/home/u/src",
+          "name": "project"
+        }
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"machineId\":\"machine-1\",\"repository\":{\"github\":\"acme/project\"},\"destination\":{\"parentPath\":\"/home/u/src\",\"name\":\"project\"}}"
+    },
+    {
+      "schema": "RepoCloneCommandBody",
+      "variant": "full/arm0",
+      "wire": {
+        "machineId": "machine-1",
+        "repository": {
+          "github": "acme/project"
+        },
+        "destination": {
+          "parentPath": "/home/u/src",
+          "name": "project"
+        },
+        "prefix": "PRJ"
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"machineId\":\"machine-1\",\"repository\":{\"github\":\"acme/project\"},\"destination\":{\"parentPath\":\"/home/u/src\",\"name\":\"project\"},\"prefix\":\"PRJ\"}"
+    },
+    {
+      "schema": "RepoCloneCommandBody",
+      "variant": "full/arm1",
+      "wire": {
+        "machineId": "machine-1",
+        "repository": {
+          "originUrl": "https://example.test/acme/project.git"
+        },
+        "destination": {
+          "managed": {
+            "name": "project",
+            "suffix": "a1b2c3d4"
+          }
+        },
+        "prefix": "PRJ"
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"machineId\":\"machine-1\",\"repository\":{\"originUrl\":\"https://example.test/acme/project.git\"},\"destination\":{\"managed\":{\"name\":\"project\",\"suffix\":\"a1b2c3d4\"}},\"prefix\":\"PRJ\"}"
+    },
+    {
+      "schema": "RepoCloneCommandResult",
+      "variant": "minimal",
+      "wire": {},
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{}"
+    },
+    {
+      "schema": "RepoCloneCommandResult",
+      "variant": "full",
+      "wire": {
+        "path": "path",
+        "originUrl": "originUrl",
+        "head": "head",
+        "existed": true,
+        "output": "output",
+        "truncated": true,
+        "error": "error",
+        "detail": "detail"
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"path\":\"path\",\"originUrl\":\"originUrl\",\"head\":\"head\",\"existed\":true,\"output\":\"output\",\"truncated\":true,\"error\":\"error\",\"detail\":\"detail\"}"
+    },
+    {
+      "schema": "RepoCreateCommandBody",
+      "variant": "minimal",
+      "wire": {
+        "machineId": "machineId",
+        "parentPath": "parentPath",
+        "name": "name"
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"machineId\":\"machineId\",\"parentPath\":\"parentPath\",\"name\":\"name\"}"
+    },
+    {
+      "schema": "RepoCreateCommandBody",
+      "variant": "full",
+      "wire": {
+        "machineId": "machineId",
+        "parentPath": "parentPath",
+        "name": "name"
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"machineId\":\"machineId\",\"parentPath\":\"parentPath\",\"name\":\"name\"}"
+    },
+    {
+      "schema": "SessionAnswerCommandBody",
+      "variant": "minimal",
+      "wire": {
+        "sessionId": "sessionId",
+        "interactionId": "interactionId",
+        "rowId": "rowId",
+        "answeredAt": "answeredAt",
+        "answeredBy": "policy",
+        "answer": {},
+        "principal": {
+          "kind": "user",
+          "ref": "principal.ref"
+        },
+        "attribution": {
+          "actor": {
+            "kind": "user",
+            "id": "attribution.actor.id"
+          },
+          "onBehalfOf": null
+        }
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"sessionId\":\"sessionId\",\"interactionId\":\"interactionId\",\"rowId\":\"rowId\",\"answeredAt\":\"answeredAt\",\"answeredBy\":\"policy\",\"answer\":{},\"principal\":{\"kind\":\"user\",\"ref\":\"principal.ref\"},\"attribution\":{\"actor\":{\"kind\":\"user\",\"id\":\"attribution.actor.id\"},\"onBehalfOf\":null}}"
+    },
+    {
+      "schema": "SessionAnswerCommandBody",
+      "variant": "full/arm0",
+      "wire": {
+        "sessionId": "sessionId",
+        "interactionId": "interactionId",
+        "rowId": "rowId",
+        "answeredAt": "answeredAt",
+        "answeredBy": "policy",
+        "answer": {
+          "answer.key": {
+            "unknownFixture": "answer.answer.key"
+          }
+        },
+        "principal": {
+          "kind": "user",
+          "ref": "principal.ref"
+        },
+        "attribution": {
+          "actor": {
+            "kind": "user",
+            "id": "attribution.actor.id"
+          },
+          "onBehalfOf": "attribution.onBehalfOf"
+        }
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"sessionId\":\"sessionId\",\"interactionId\":\"interactionId\",\"rowId\":\"rowId\",\"answeredAt\":\"answeredAt\",\"answeredBy\":\"policy\",\"answer\":{\"answer.key\":{\"unknownFixture\":\"answer.answer.key\"}},\"principal\":{\"kind\":\"user\",\"ref\":\"principal.ref\"},\"attribution\":{\"actor\":{\"kind\":\"user\",\"id\":\"attribution.actor.id\"},\"onBehalfOf\":\"attribution.onBehalfOf\"}}"
+    },
+    {
+      "schema": "SessionAnswerCommandBody",
+      "variant": "full/arm1",
+      "wire": {
+        "sessionId": "sessionId",
+        "interactionId": "interactionId",
+        "rowId": "rowId",
+        "answeredAt": "answeredAt",
+        "answeredBy": "superagent",
+        "answer": {
+          "answer.key": {
+            "unknownFixture": "answer.answer.key"
+          }
+        },
+        "principal": {
+          "kind": "agent",
+          "ref": "principal.ref"
+        },
+        "attribution": {
+          "actor": {
+            "kind": "agent",
+            "id": "attribution.actor.id"
+          },
+          "onBehalfOf": "attribution.onBehalfOf"
+        }
+      },
+      "parseAdded": {},
+      "parseChanged": {
+        "answeredBy": {
+          "wire": "superagent",
+          "parsed": "agent"
+        }
+      },
+      "parseDropped": {},
+      "encoded": "{\"sessionId\":\"sessionId\",\"interactionId\":\"interactionId\",\"rowId\":\"rowId\",\"answeredAt\":\"answeredAt\",\"answeredBy\":\"agent\",\"answer\":{\"answer.key\":{\"unknownFixture\":\"answer.answer.key\"}},\"principal\":{\"kind\":\"agent\",\"ref\":\"principal.ref\"},\"attribution\":{\"actor\":{\"kind\":\"agent\",\"id\":\"attribution.actor.id\"},\"onBehalfOf\":\"attribution.onBehalfOf\"}}"
+    },
+    {
+      "schema": "SessionAnswerCommandBody",
+      "variant": "full/arm2",
+      "wire": {
+        "sessionId": "sessionId",
+        "interactionId": "interactionId",
+        "rowId": "rowId",
+        "answeredAt": "answeredAt",
+        "answeredBy": "human",
+        "answer": {
+          "answer.key": {
+            "unknownFixture": "answer.answer.key"
+          }
+        },
+        "principal": {
+          "kind": "system",
+          "ref": "principal.ref"
+        },
+        "attribution": {
+          "actor": {
+            "kind": "machine",
+            "id": "attribution.actor.id"
+          },
+          "onBehalfOf": "attribution.onBehalfOf"
+        }
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"sessionId\":\"sessionId\",\"interactionId\":\"interactionId\",\"rowId\":\"rowId\",\"answeredAt\":\"answeredAt\",\"answeredBy\":\"human\",\"answer\":{\"answer.key\":{\"unknownFixture\":\"answer.answer.key\"}},\"principal\":{\"kind\":\"system\",\"ref\":\"principal.ref\"},\"attribution\":{\"actor\":{\"kind\":\"machine\",\"id\":\"attribution.actor.id\"},\"onBehalfOf\":\"attribution.onBehalfOf\"}}"
+    },
+    {
+      "schema": "SessionAnswerCommandBody",
+      "variant": "full/arm3",
+      "wire": {
+        "sessionId": "sessionId",
+        "interactionId": "interactionId",
+        "rowId": "rowId",
+        "answeredAt": "answeredAt",
+        "answeredBy": "agent",
+        "answer": {
+          "answer.key": {
+            "unknownFixture": "answer.answer.key"
+          }
+        },
+        "principal": {
+          "kind": "system",
+          "ref": "principal.ref"
+        },
+        "attribution": {
+          "actor": {
+            "kind": "system",
+            "job": "attribution.actor.job"
+          },
+          "onBehalfOf": "attribution.onBehalfOf"
+        }
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"sessionId\":\"sessionId\",\"interactionId\":\"interactionId\",\"rowId\":\"rowId\",\"answeredAt\":\"answeredAt\",\"answeredBy\":\"agent\",\"answer\":{\"answer.key\":{\"unknownFixture\":\"answer.answer.key\"}},\"principal\":{\"kind\":\"system\",\"ref\":\"principal.ref\"},\"attribution\":{\"actor\":{\"kind\":\"system\",\"job\":\"attribution.actor.job\"},\"onBehalfOf\":\"attribution.onBehalfOf\"}}"
+    },
+    {
+      "schema": "SessionAnswerCommandResult",
+      "variant": "minimal",
+      "wire": {},
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{}"
+    },
+    {
+      "schema": "SessionAnswerCommandResult",
+      "variant": "full",
+      "wire": {
+        "detail": "detail"
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"detail\":\"detail\"}"
+    },
+    {
+      "schema": "SessionCompactCommandBody",
+      "variant": "minimal",
+      "wire": {
+        "sessionId": "sessionId",
+        "notAfter": 1
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"sessionId\":\"sessionId\",\"notAfter\":1}"
+    },
+    {
+      "schema": "SessionCompactCommandBody",
+      "variant": "full",
+      "wire": {
+        "sessionId": "sessionId",
+        "notAfter": 1
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"sessionId\":\"sessionId\",\"notAfter\":1}"
+    },
+    {
+      "schema": "SessionCompactCommandResult",
+      "variant": "minimal",
+      "wire": {
+        "ok": true
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"ok\":true}"
+    },
+    {
+      "schema": "SessionCompactCommandResult",
+      "variant": "full",
+      "wire": {
+        "ok": true
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"ok\":true}"
+    },
+    {
+      "schema": "SessionConfigureCommandBody",
+      "variant": "minimal",
+      "wire": {
+        "sessionId": "sessionId",
+        "notAfter": 1
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"sessionId\":\"sessionId\",\"notAfter\":1}"
+    },
+    {
+      "schema": "SessionConfigureCommandBody",
+      "variant": "full",
+      "wire": {
+        "sessionId": "sessionId",
+        "model": "model",
+        "effort": "effort",
+        "notAfter": 1
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"sessionId\":\"sessionId\",\"model\":\"model\",\"effort\":\"effort\",\"notAfter\":1}"
+    },
+    {
+      "schema": "SessionConfigureCommandResult",
+      "variant": "minimal",
+      "wire": {
+        "ok": true,
+        "effective": "immediate",
+        "granted": {}
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"ok\":true,\"effective\":\"immediate\",\"granted\":{}}"
+    },
+    {
+      "schema": "SessionConfigureCommandResult",
+      "variant": "full",
+      "wire": {
+        "ok": true,
+        "effective": "immediate",
+        "granted": {
+          "model": "granted.model",
+          "effort": "granted.effort"
+        }
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"ok\":true,\"effective\":\"immediate\",\"granted\":{\"model\":\"granted.model\",\"effort\":\"granted.effort\"}}"
+    },
+    {
+      "schema": "SessionDeliverCommandBody",
+      "variant": "minimal",
+      "wire": {
+        "sessionId": "sessionId",
+        "rowId": "rowId",
+        "origin": "human",
+        "delivery": "when-ready"
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"sessionId\":\"sessionId\",\"rowId\":\"rowId\",\"origin\":\"human\",\"delivery\":\"when-ready\"}"
+    },
+    {
+      "schema": "SessionDeliverCommandBody",
+      "variant": "full",
+      "wire": {
+        "sessionId": "sessionId",
+        "rowId": "rowId",
+        "origin": "human",
+        "delivery": "when-ready",
+        "recovery": true,
+        "held": "durable",
+        "initialPrompt": true,
+        "deliveryJournal": "deliveryJournal",
+        "attempts": 1,
+        "attachments": [
+          {
+            "id": "attachments[0].id",
+            "path": "attachments[0].path",
+            "filename": "attachments[0].filename",
+            "mediaType": "attachments[0].mediaType",
+            "kind": "image"
+          }
+        ]
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"sessionId\":\"sessionId\",\"rowId\":\"rowId\",\"origin\":\"human\",\"delivery\":\"when-ready\",\"recovery\":true,\"held\":\"durable\",\"initialPrompt\":true,\"deliveryJournal\":\"deliveryJournal\",\"attempts\":1,\"attachments\":[{\"id\":\"attachments[0].id\",\"path\":\"attachments[0].path\",\"filename\":\"attachments[0].filename\",\"mediaType\":\"attachments[0].mediaType\",\"kind\":\"image\"}]}"
+    },
+    {
+      "schema": "SessionDeliverCommandResult",
+      "variant": "minimal",
+      "wire": {
+        "receipt": {
+          "outcome": "accepted",
+          "turnEpoch": 1,
+          "deliveredAs": "when-ready",
+          "provenBy": "protocol-ack",
+          "at": "2026-01-02T03:04:05.000Z"
+        }
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"receipt\":{\"outcome\":\"accepted\",\"turnEpoch\":1,\"deliveredAs\":\"when-ready\",\"provenBy\":\"protocol-ack\",\"at\":\"2026-01-02T03:04:05.000Z\"}}"
+    },
+    {
+      "schema": "SessionDeliverCommandResult",
+      "variant": "full/arm0",
+      "wire": {
+        "receipt": {
+          "outcome": "accepted",
+          "turnEpoch": 1,
+          "deliveredAs": "when-ready",
+          "provenBy": "protocol-ack",
+          "transcriptItem": {
+            "id": "receipt.transcriptItem.id",
+            "cursor": "receipt.transcriptItem.cursor"
+          },
+          "harnessRef": [
+            {
+              "kind": "receipt.harnessRef[0].kind",
+              "id": "receipt.harnessRef[0].id"
+            }
+          ],
+          "at": "2026-01-02T03:04:05.000Z",
+          "held": "memory"
+        }
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"receipt\":{\"outcome\":\"accepted\",\"turnEpoch\":1,\"deliveredAs\":\"when-ready\",\"provenBy\":\"protocol-ack\",\"transcriptItem\":{\"id\":\"receipt.transcriptItem.id\",\"cursor\":\"receipt.transcriptItem.cursor\"},\"harnessRef\":[{\"kind\":\"receipt.harnessRef[0].kind\",\"id\":\"receipt.harnessRef[0].id\"}],\"at\":\"2026-01-02T03:04:05.000Z\",\"held\":\"memory\"}}"
+    },
+    {
+      "schema": "SessionDeliverCommandResult",
+      "variant": "full/arm1",
+      "wire": {
+        "shellInput": "typed"
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"shellInput\":\"typed\"}"
+    },
+    {
+      "schema": "SessionDeliverCommandResult",
+      "variant": "full/arm2",
+      "wire": {
+        "shellInput": "typed"
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"shellInput\":\"typed\"}"
+    },
+    {
+      "schema": "SessionDeliverCommandResult",
+      "variant": "full/arm3",
+      "wire": {
+        "shellInput": "typed"
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"shellInput\":\"typed\"}"
+    },
+    {
+      "schema": "SessionDriverRefusalResult",
+      "variant": "minimal",
+      "wire": {
+        "reason": "reason"
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"reason\":\"reason\"}"
+    },
+    {
+      "schema": "SessionDriverRefusalResult",
+      "variant": "full",
+      "wire": {
+        "reason": "reason",
+        "detail": "detail"
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"reason\":\"reason\",\"detail\":\"detail\"}"
+    },
+    {
       "schema": "SessionInterruptCommandBody",
       "variant": "minimal",
       "wire": {
@@ -260,6 +2951,14 @@
       "wire": {
         "sessionId": "sessionId",
         "durableLabel": "durableLabel",
+        "freeWorktree": {
+          "issueId": "freeWorktree.issueId",
+          "forced": true,
+          "job": "freeWorktree.job",
+          "actor": "freeWorktree.actor",
+          "onBehalfOf": "freeWorktree.onBehalfOf",
+          "shellHeld": true
+        },
         "stop": {
           "for": {
             "member": "stop.for.member"
@@ -272,7 +2971,7 @@
       "parseAdded": {},
       "parseChanged": {},
       "parseDropped": {},
-      "encoded": "{\"sessionId\":\"sessionId\",\"durableLabel\":\"durableLabel\",\"stop\":{\"for\":{\"member\":\"stop.for.member\"},\"afterTurn\":{\"by\":\"stop.afterTurn.by\"}}}"
+      "encoded": "{\"sessionId\":\"sessionId\",\"durableLabel\":\"durableLabel\",\"freeWorktree\":{\"issueId\":\"freeWorktree.issueId\",\"forced\":true,\"job\":\"freeWorktree.job\",\"actor\":\"freeWorktree.actor\",\"onBehalfOf\":\"freeWorktree.onBehalfOf\",\"shellHeld\":true},\"stop\":{\"for\":{\"member\":\"stop.for.member\"},\"afterTurn\":{\"by\":\"stop.afterTurn.by\"}}}"
     },
     {
       "schema": "SessionParkCommandBody",
@@ -280,6 +2979,14 @@
       "wire": {
         "sessionId": "sessionId",
         "durableLabel": "durableLabel",
+        "freeWorktree": {
+          "issueId": "freeWorktree.issueId",
+          "forced": false,
+          "job": "freeWorktree.job",
+          "actor": "freeWorktree.actor",
+          "onBehalfOf": "freeWorktree.onBehalfOf",
+          "shellHeld": false
+        },
         "stop": {
           "for": {
             "credential": "stop.for.credential",
@@ -293,7 +3000,7 @@
       "parseAdded": {},
       "parseChanged": {},
       "parseDropped": {},
-      "encoded": "{\"sessionId\":\"sessionId\",\"durableLabel\":\"durableLabel\",\"stop\":{\"for\":{\"credential\":\"stop.for.credential\",\"refusal\":\"stop.for.refusal\"},\"afterTurn\":{\"by\":\"stop.afterTurn.by\"}}}"
+      "encoded": "{\"sessionId\":\"sessionId\",\"durableLabel\":\"durableLabel\",\"freeWorktree\":{\"issueId\":\"freeWorktree.issueId\",\"forced\":false,\"job\":\"freeWorktree.job\",\"actor\":\"freeWorktree.actor\",\"onBehalfOf\":\"freeWorktree.onBehalfOf\",\"shellHeld\":false},\"stop\":{\"for\":{\"credential\":\"stop.for.credential\",\"refusal\":\"stop.for.refusal\"},\"afterTurn\":{\"by\":\"stop.afterTurn.by\"}}}"
     },
     {
       "schema": "SessionParkCommandResult",
@@ -319,6 +3026,271 @@
       "encoded": "{\"wasRunning\":true,\"waited\":\"turn-end\"}"
     },
     {
+      "schema": "SessionRemoveCommandBody",
+      "variant": "minimal",
+      "wire": {
+        "sessionId": "sessionId"
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"sessionId\":\"sessionId\"}"
+    },
+    {
+      "schema": "SessionRemoveCommandBody",
+      "variant": "full",
+      "wire": {
+        "sessionId": "sessionId",
+        "durableLabel": "durableLabel",
+        "retire": {
+          "retiredAt": "retire.retiredAt"
+        }
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"sessionId\":\"sessionId\",\"durableLabel\":\"durableLabel\",\"retire\":{\"retiredAt\":\"retire.retiredAt\"}}"
+    },
+    {
+      "schema": "SessionRemoveCommandResult",
+      "variant": "minimal",
+      "wire": {
+        "wasRunning": true,
+        "retired": true
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"wasRunning\":true,\"retired\":true}"
+    },
+    {
+      "schema": "SessionRemoveCommandResult",
+      "variant": "full",
+      "wire": {
+        "wasRunning": true,
+        "retired": true
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"wasRunning\":true,\"retired\":true}"
+    },
+    {
+      "schema": "SessionRetractCommandBody",
+      "variant": "minimal",
+      "wire": {
+        "sessionId": "sessionId",
+        "rowId": "rowId"
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"sessionId\":\"sessionId\",\"rowId\":\"rowId\"}"
+    },
+    {
+      "schema": "SessionRetractCommandBody",
+      "variant": "full",
+      "wire": {
+        "sessionId": "sessionId",
+        "rowId": "rowId"
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"sessionId\":\"sessionId\",\"rowId\":\"rowId\"}"
+    },
+    {
+      "schema": "SessionRetractCommandResult",
+      "variant": "minimal",
+      "wire": {
+        "withdrawn": true
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"withdrawn\":true}"
+    },
+    {
+      "schema": "SessionRetractCommandResult",
+      "variant": "full",
+      "wire": {
+        "withdrawn": true,
+        "tooLate": "typing"
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"withdrawn\":true,\"tooLate\":\"typing\"}"
+    },
+    {
+      "schema": "UploadPlaceCommandBody",
+      "variant": "minimal",
+      "wire": {
+        "filename": "filename",
+        "mimeType": "mimeType",
+        "size": 1,
+        "fileId": "00000000-0000-4000-8000-000000000000"
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"filename\":\"filename\",\"mimeType\":\"mimeType\",\"size\":1,\"fileId\":\"00000000-0000-4000-8000-000000000000\"}"
+    },
+    {
+      "schema": "UploadPlaceCommandBody",
+      "variant": "full",
+      "wire": {
+        "sessionId": "sessionId",
+        "filename": "filename",
+        "mimeType": "mimeType",
+        "size": 1,
+        "fileId": "00000000-0000-4000-8000-000000000000"
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"sessionId\":\"sessionId\",\"filename\":\"filename\",\"mimeType\":\"mimeType\",\"size\":1,\"fileId\":\"00000000-0000-4000-8000-000000000000\"}"
+    },
+    {
+      "schema": "UploadPlaceCommandResult",
+      "variant": "minimal",
+      "wire": {
+        "path": "path"
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"path\":\"path\"}"
+    },
+    {
+      "schema": "UploadPlaceCommandResult",
+      "variant": "full",
+      "wire": {
+        "path": "path"
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"path\":\"path\"}"
+    },
+    {
+      "schema": "WorktreeEnsureCommandBody",
+      "variant": "minimal",
+      "wire": {
+        "plan": {
+          "issueId": "plan.issueId",
+          "repoPath": "plan.repoPath",
+          "path": "plan.path",
+          "branch": "plan.branch"
+        },
+        "issueWorktree": {
+          "issueId": "issueWorktree.issueId",
+          "before": {
+            "worktreePath": null,
+            "pendingSince": null,
+            "branch": null,
+            "machineId": null,
+            "repoPath": "issueWorktree.before.repoPath",
+            "stage": "issueWorktree.before.stage"
+          },
+          "wrote": {
+            "worktreePath": null,
+            "pendingSince": null,
+            "branch": null,
+            "machineId": null,
+            "repoPath": "issueWorktree.wrote.repoPath",
+            "stage": "issueWorktree.wrote.stage"
+          }
+        },
+        "sessions": []
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"plan\":{\"issueId\":\"plan.issueId\",\"repoPath\":\"plan.repoPath\",\"path\":\"plan.path\",\"branch\":\"plan.branch\"},\"issueWorktree\":{\"issueId\":\"issueWorktree.issueId\",\"before\":{\"worktreePath\":null,\"pendingSince\":null,\"branch\":null,\"machineId\":null,\"repoPath\":\"issueWorktree.before.repoPath\",\"stage\":\"issueWorktree.before.stage\"},\"wrote\":{\"worktreePath\":null,\"pendingSince\":null,\"branch\":null,\"machineId\":null,\"repoPath\":\"issueWorktree.wrote.repoPath\",\"stage\":\"issueWorktree.wrote.stage\"}},\"sessions\":[]}"
+    },
+    {
+      "schema": "WorktreeEnsureCommandBody",
+      "variant": "full",
+      "wire": {
+        "plan": {
+          "issueId": "plan.issueId",
+          "repoPath": "plan.repoPath",
+          "path": "plan.path",
+          "branch": "plan.branch",
+          "create": {
+            "startPoint": "plan.create.startPoint"
+          },
+          "commit": "plan.commit"
+        },
+        "issueWorktree": {
+          "issueId": "issueWorktree.issueId",
+          "before": {
+            "worktreePath": "issueWorktree.before.worktreePath",
+            "pendingSince": "issueWorktree.before.pendingSince",
+            "branch": "issueWorktree.before.branch",
+            "machineId": "issueWorktree.before.machineId",
+            "repoPath": "issueWorktree.before.repoPath",
+            "stage": "issueWorktree.before.stage"
+          },
+          "wrote": {
+            "worktreePath": "issueWorktree.wrote.worktreePath",
+            "pendingSince": "issueWorktree.wrote.pendingSince",
+            "branch": "issueWorktree.wrote.branch",
+            "machineId": "issueWorktree.wrote.machineId",
+            "repoPath": "issueWorktree.wrote.repoPath",
+            "stage": "issueWorktree.wrote.stage"
+          },
+          "issueStart": true
+        },
+        "sessions": [
+          {
+            "id": "sessions[0].id",
+            "cwd": "sessions[0].cwd"
+          }
+        ]
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"plan\":{\"issueId\":\"plan.issueId\",\"repoPath\":\"plan.repoPath\",\"path\":\"plan.path\",\"branch\":\"plan.branch\",\"create\":{\"startPoint\":\"plan.create.startPoint\"},\"commit\":\"plan.commit\"},\"issueWorktree\":{\"issueId\":\"issueWorktree.issueId\",\"before\":{\"worktreePath\":\"issueWorktree.before.worktreePath\",\"pendingSince\":\"issueWorktree.before.pendingSince\",\"branch\":\"issueWorktree.before.branch\",\"machineId\":\"issueWorktree.before.machineId\",\"repoPath\":\"issueWorktree.before.repoPath\",\"stage\":\"issueWorktree.before.stage\"},\"wrote\":{\"worktreePath\":\"issueWorktree.wrote.worktreePath\",\"pendingSince\":\"issueWorktree.wrote.pendingSince\",\"branch\":\"issueWorktree.wrote.branch\",\"machineId\":\"issueWorktree.wrote.machineId\",\"repoPath\":\"issueWorktree.wrote.repoPath\",\"stage\":\"issueWorktree.wrote.stage\"},\"issueStart\":true},\"sessions\":[{\"id\":\"sessions[0].id\",\"cwd\":\"sessions[0].cwd\"}]}"
+    },
+    {
+      "schema": "WorktreeEnsureCommandResult",
+      "variant": "minimal",
+      "wire": {},
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{}"
+    },
+    {
+      "schema": "WorktreeEnsureCommandResult",
+      "variant": "full",
+      "wire": {
+        "path": "path",
+        "branch": "branch",
+        "created": true,
+        "reason": "missing-repository",
+        "detail": {
+          "issueId": "detail.issueId",
+          "repoPath": "detail.repoPath",
+          "path": "detail.path",
+          "branch": "detail.branch",
+          "foundBranch": "detail.foundBranch",
+          "startPoints": ["detail.startPoints[0]"],
+          "commit": "detail.commit",
+          "lockFile": "detail.lockFile",
+          "output": "detail.output",
+          "truncated": true
+        }
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"path\":\"path\",\"branch\":\"branch\",\"created\":true,\"reason\":\"missing-repository\",\"detail\":{\"issueId\":\"detail.issueId\",\"repoPath\":\"detail.repoPath\",\"path\":\"detail.path\",\"branch\":\"detail.branch\",\"foundBranch\":\"detail.foundBranch\",\"startPoints\":[\"detail.startPoints[0]\"],\"commit\":\"detail.commit\",\"lockFile\":\"detail.lockFile\",\"output\":\"detail.output\",\"truncated\":true}}"
+    },
+    {
       "schema": "WorktreeFreeCommandBody",
       "variant": "minimal",
       "wire": {
@@ -340,12 +3312,21 @@
         "repoPath": "repoPath",
         "worktreePath": "worktreePath",
         "branch": "branch",
+        "forced": true,
+        "job": "job",
+        "actor": "actor",
+        "shellHolds": [
+          {
+            "sessionId": "shellHolds[0].sessionId",
+            "held": true
+          }
+        ],
         "sessionIds": ["sessionIds[0]"]
       },
       "parseAdded": {},
       "parseChanged": {},
       "parseDropped": {},
-      "encoded": "{\"issueId\":\"issueId\",\"repoPath\":\"repoPath\",\"worktreePath\":\"worktreePath\",\"branch\":\"branch\",\"sessionIds\":[\"sessionIds[0]\"]}"
+      "encoded": "{\"issueId\":\"issueId\",\"repoPath\":\"repoPath\",\"worktreePath\":\"worktreePath\",\"branch\":\"branch\",\"forced\":true,\"job\":\"job\",\"actor\":\"actor\",\"shellHolds\":[{\"sessionId\":\"shellHolds[0].sessionId\",\"held\":true}],\"sessionIds\":[\"sessionIds[0]\"]}"
     },
     {
       "schema": "WorktreeFreeCommandResult",
@@ -372,6 +3353,71 @@
       "parseChanged": {},
       "parseDropped": {},
       "encoded": "{\"outcome\":\"freed\",\"branch\":\"branch\",\"head\":\"head\",\"changes\":[\"changes[0]\"],\"reason\":\"reason\"}"
+    },
+    {
+      "schema": "WorktreeRemoveCommandBody",
+      "variant": "minimal",
+      "wire": {
+        "issueId": "issueId",
+        "repoPath": "repoPath",
+        "parentBranch": "parentBranch",
+        "sessionIds": [],
+        "closedAt": "closedAt"
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"issueId\":\"issueId\",\"repoPath\":\"repoPath\",\"parentBranch\":\"parentBranch\",\"sessionIds\":[],\"closedAt\":\"closedAt\"}"
+    },
+    {
+      "schema": "WorktreeRemoveCommandBody",
+      "variant": "full",
+      "wire": {
+        "issueId": "issueId",
+        "repoPath": "repoPath",
+        "worktreePath": "worktreePath",
+        "branch": "branch",
+        "parentBranch": "parentBranch",
+        "sessionIds": ["sessionIds[0]"],
+        "closedAt": "closedAt",
+        "job": "job",
+        "actor": "actor"
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"issueId\":\"issueId\",\"repoPath\":\"repoPath\",\"worktreePath\":\"worktreePath\",\"branch\":\"branch\",\"parentBranch\":\"parentBranch\",\"sessionIds\":[\"sessionIds[0]\"],\"closedAt\":\"closedAt\",\"job\":\"job\",\"actor\":\"actor\"}"
+    },
+    {
+      "schema": "WorktreeRemoveCommandResult",
+      "variant": "minimal",
+      "wire": {
+        "outcome": "removed",
+        "worktreeRemoved": true,
+        "branchDeleted": true
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"outcome\":\"removed\",\"worktreeRemoved\":true,\"branchDeleted\":true}"
+    },
+    {
+      "schema": "WorktreeRemoveCommandResult",
+      "variant": "full",
+      "wire": {
+        "outcome": "removed",
+        "worktreeRemoved": true,
+        "branchDeleted": true,
+        "branch": "branch",
+        "head": "head",
+        "changes": ["changes[0]"],
+        "reason": "reason",
+        "truncated": true
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"outcome\":\"removed\",\"worktreeRemoved\":true,\"branchDeleted\":true,\"branch\":\"branch\",\"head\":\"head\",\"changes\":[\"changes[0]\"],\"reason\":\"reason\",\"truncated\":true}"
     }
   ]
 }

@@ -9,9 +9,8 @@
  *
  * WRITES ARE FOLD-THEN-UPSERT, INSIDE A TRANSACTION. Deciding whether a sample
  * continues the open window or starts a new one is a read-modify-write, and there
- * are several concurrent writers: the sampler timer, the opportunistic write on
- * `quota.summary`, the backfill importer, and every machine signed into the same
- * account reporting the same limits. The transaction is what makes them converge
+ * are several concurrent writers: the machines signed into the same account
+ * report the same limits. The transaction is what makes them converge
  * on one row instead of racing.
  *
  * THE BUCKET IS ASSIGNED ONCE, AT INSERT. `resets_at_bucket` exists only so the
@@ -27,6 +26,8 @@ import {
   type AgentKind,
   foldSample,
   isSameInstance,
+  type MachineId,
+  type MachineQuotaWire,
   openInstance,
   type QuotaSample,
   type QuotaWindowHistoryWire,
@@ -34,7 +35,8 @@ import {
   type UserId,
   type WorkspaceId,
 } from '@podium/model'
-import { asc, desc, eq, gte, inArray, lt, sql } from 'drizzle-orm'
+import type { MachineReportBody } from '@podium/protocol/daemon'
+import { and, asc, desc, eq, gte, inArray, isNull, lt, sql } from 'drizzle-orm'
 import type { quotaWindows } from '../migrations/schema'
 import { scheduleJob } from '../modules/jobs/schedule'
 import {
@@ -42,6 +44,7 @@ import {
   QUOTA_HISTORY_RETENTION_MS,
 } from '../modules/quota-history/prune-job-refs'
 import type { StoreDatabase } from '../store'
+import { captureWrite } from '../sync/capture-pg'
 import { dialectPrepared } from './executor/dialect-prepared'
 import type {
   StoreTables,
@@ -49,7 +52,63 @@ import type {
   WorkspaceDb,
   WorkspaceQueries,
 } from './executor/sync-drizzle'
-import { inWorkspace, param, prepared, WORKSPACE } from './executor/sync-drizzle'
+import {
+  inListOf,
+  inListSize,
+  inListValues,
+  inWorkspace,
+  param,
+  prepared,
+  preparedFamily,
+  WORKSPACE,
+} from './executor/sync-drizzle'
+import { MachineRecordWrites } from './machine-record-writes'
+
+const saveReading = prepared((db, t) =>
+  captureWrite(
+    db
+      .insert(t.machineQuotaReadings)
+      .values({
+        workspaceId: WORKSPACE,
+        machineId: sql.placeholder('machineId'),
+        body: sql.placeholder('body'),
+        reportedAt: sql.placeholder('reportedAt'),
+      })
+      .onConflictDoUpdate({
+        target: [t.machineQuotaReadings.workspaceId, t.machineQuotaReadings.machineId],
+        set: { body: sql.placeholder('body'), reportedAt: sql.placeholder('reportedAt') },
+      })
+      .returning(),
+  ).prepare(),
+)
+
+const readings = preparedFamily((db, t, size: number) =>
+  db
+    .select({
+      machineId: t.machineQuotaReadings.machineId,
+      body: t.machineQuotaReadings.body,
+      reportedAt: t.machineQuotaReadings.reportedAt,
+      machineName: t.machines.name,
+      hostname: t.machines.hostname,
+    })
+    .from(t.machineQuotaReadings)
+    .innerJoin(
+      t.machines,
+      and(
+        eq(t.machines.workspaceId, t.machineQuotaReadings.workspaceId),
+        eq(t.machines.id, t.machineQuotaReadings.machineId),
+      ),
+    )
+    .where(
+      inWorkspace(
+        t.machineQuotaReadings,
+        isNull(t.machines.revokedAt),
+        inListOf(t.machineQuotaReadings.machineId, size),
+      ),
+    )
+    .orderBy(asc(t.machineQuotaReadings.machineId))
+    .prepare(),
+)
 
 /** Quantisation behind the uniqueness constraint only — never an identity test. */
 const RESET_BUCKET_MS = 60_000
@@ -395,6 +454,7 @@ export class QuotaHistoryRepository {
       readonly database: StoreDatabase
       readonly workspaceId: WorkspaceId
     },
+    private readonly records = new MachineRecordWrites(),
   ) {
     this.scope = queries.db
     this.createOrJoinTransaction = queries.createOrJoinTransaction
@@ -406,10 +466,31 @@ export class QuotaHistoryRepository {
     return this.scope
   }
 
+  /** The saved reading and its custodian's access record join the report batch transaction. */
+  async saveReading(
+    machineId: MachineId,
+    body: MachineReportBody<'machineQuota'>,
+    reportedAt: string,
+  ): Promise<void> {
+    await this.records.compare(async () => {
+      await saveReading(this.db).run({ machineId, body: JSON.stringify(body), reportedAt })
+    })
+  }
+
+  /** Saved readings of the named machines, including those with no link. */
+  async readings(machineIds: readonly MachineId[]): Promise<MachineQuotaWire[]> {
+    if (machineIds.length === 0) return []
+    const size = inListSize(machineIds.length)
+    const rows = await readings(this.db, size).all(inListValues(machineIds, size))
+    return rows.map(({ body, ...row }) => ({
+      ...row,
+      agents: (JSON.parse(body) as MachineReportBody<'machineQuota'>).agents,
+    }))
+  }
+
   /**
    * Fold one sample into the ledger. Returns whether it opened a new window —
-   * the sampler logs those, because a reset is the one event in this feature
-   * that is worth a line in the log.
+   * separate from a later observation of that window.
    */
   /**
    * `ownerUserId` is the custodian of the machine the sample came from (POD-6300).

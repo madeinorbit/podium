@@ -56,6 +56,7 @@ export type {
   ServerFamilyLaunch,
   ServerFamilyRuntime,
   ServerSessionFramePorts,
+  SessionFactsPort,
 } from './families/server-family.js'
 /** Where a family's live handle lives: the supervisor's per-session entry (POD-4610). */
 export type { SessionDriverSlots } from './families/session-slots.js'

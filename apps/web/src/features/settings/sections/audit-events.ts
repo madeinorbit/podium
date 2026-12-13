@@ -21,7 +21,6 @@ const SECRET_NAMES: Record<string, string> = {
   'apiKeys.anthropic': 'Anthropic API key',
   'apiKeys.openai': 'OpenAI API key',
   'integrations.linearApiKey': 'Linear API key',
-  'notifications.telegramBotToken': 'Telegram bot token',
 }
 
 /** Every known security command has words of its own, including refused attempts. */
@@ -140,6 +139,33 @@ export function auditEventSentence(event: SecurityEvent): string {
         `requested moving the server to ${machine}`,
         `request moving the server to ${machine}`,
       )
+    case 'machines.enroll':
+      return sentence(`paired ${machine}`, `pair ${machine}`)
+    case 'credentials.add':
+      return sentence('added a credential', 'add a credential')
+    case 'credentials.remove':
+      return sentence('removed a credential', 'remove a credential')
+    case 'credentials.share':
+      return sentence('shared a credential', 'share a credential')
+    case 'credentials.unshare':
+      return sentence('stopped sharing a credential', 'stop sharing a credential')
+    case 'credentials.use': {
+      const where = event.facts.machine ? ` on ${event.facts.machine}` : ''
+      return sentence(
+        `started a session with a credential${where}`,
+        `start a session with a credential${where}`,
+      )
+    }
+    case 'credentials.vaultReset':
+      return sentence('reset the credential vault', 'reset the credential vault')
+    case 'auth.setLoginRequired':
+      return sentence('changed whether sign-in is required', 'change whether sign-in is required')
+    case 'records.instancePreferences.editAccess':
+      return sentence('changed who may get in', 'change who may get in')
+    case 'support.access':
+      return event.facts.action === 'closed'
+        ? sentence('closed support access', 'close support access')
+        : sentence('opened support access', 'open support access')
     case 'machines.pairingCode':
       return sentence('created a machine pairing code', 'create a machine pairing code')
     case 'settings.setSecret':

@@ -1,6 +1,6 @@
 import { asSessionId, firstAdminMemberId, type SessionId } from '@podium/model'
 import { describe, expect, it, vi } from 'vitest'
-import { SessionRegistry } from '../../relay'
+import { SessionRegistry } from '../../live/relay'
 import { attachHostDaemon } from '../../test-support/host-daemon'
 import { expectReactionsSettle } from '../../test-support/reactions'
 
@@ -39,7 +39,7 @@ async function regWithDaemon() {
  * sibling refuse path.
  */
 async function liveSession(reg: SessionRegistry, cwd = `${REPO}/.worktrees/solo`): Promise<string> {
-  const { sessionId } = await reg.modules.sessions.createSession({
+  const { sessionId } = await reg.live.sessions.createSession({
     agentKind: 'claude-code',
     cwd,
   })
@@ -50,15 +50,15 @@ async function liveSession(reg: SessionRegistry, cwd = `${REPO}/.worktrees/solo`
 /** A lock command as the relay sends it: the caller's principal resolved in the store. */
 const relayLockCommand = async (
   reg: SessionRegistry,
-  caller: Parameters<SessionRegistry['modules']['lockCommands']['dispatch']>[0],
+  caller: Parameters<SessionRegistry['services']['lockCommands']['dispatch']>[0],
   proc: string,
   input: unknown,
 ) =>
-  await reg.modules.lockCommands.dispatch(
+  await reg.services.lockCommands.dispatch(
     caller,
     proc,
     input,
-    async () => await reg.modules.sessions.principalFor(caller.capability),
+    async () => await reg.live.sessions.principalFor(caller.capability),
   )
 
 /** Acquire `name` as the given live session via the relay dispatcher. */
@@ -83,7 +83,7 @@ async function acquireAs(reg: SessionRegistry, sessionId: string, name: string):
 
 async function lockNames(reg: SessionRegistry): Promise<string[]> {
   await expectReactionsSettle(reg.sessionStore)
-  return (await reg.modules.locks.status({ repoPath: REPO })).map((l) => l.name)
+  return (await reg.services.locks.status({ repoPath: REPO })).map((l) => l.name)
 }
 
 describe('session.exited → lock auto-release wiring', () => {
@@ -118,7 +118,7 @@ describe('session.exited → lock auto-release wiring', () => {
     })
     await vi.waitFor(async () => expect(await lockNames(reg)).toEqual(['held-by-survivor']))
     expect(
-      (await reg.modules.locks.status({ repoPath: REPO, name: 'held-by-survivor' }))[0]?.queue,
+      (await reg.services.locks.status({ repoPath: REPO, name: 'held-by-survivor' }))[0]?.queue,
     ).toEqual([])
     await reg.dispose()
   })
@@ -127,7 +127,7 @@ describe('session.exited → lock auto-release wiring', () => {
     const reg = await regWithDaemon()
     const victim = await liveSession(reg)
     await acquireAs(reg, victim, 'merge:main')
-    await reg.modules.sessions.killSession(reg.modules.sessions.serverWriter, {
+    await reg.live.sessions.killSession(reg.live.sessions.serverWriter, {
       sessionId: asSessionId(victim),
     })
     await vi.waitFor(async () => expect(await lockNames(reg)).toEqual([]))
@@ -154,12 +154,12 @@ describe('session.exited → lock auto-release wiring', () => {
       'acquire',
       { repoPath: REPO, name: 'merge:main' },
     )
-    await reg.modules.sessions.killSession(reg.modules.sessions.serverWriter, {
+    await reg.live.sessions.killSession(reg.live.sessions.serverWriter, {
       sessionId: asSessionId(victim),
     })
     await vi.waitFor(async () => {
       await expectReactionsSettle(reg.sessionStore)
-      const after = await reg.modules.locks.status({ repoPath: REPO, name: 'merge:main' })
+      const after = await reg.services.locks.status({ repoPath: REPO, name: 'merge:main' })
       expect(after[0]?.holder.sessionId).toBe(waiter)
     })
     await reg.dispose()
@@ -174,7 +174,7 @@ describe('session.exited → lock auto-release wiring', () => {
       resume: { kind: 'claude', value: 'conv-1' },
     })
     await acquireAs(reg, parked, 'merge:main')
-    const r = await reg.modules.sessions.hibernateSession({ sessionId: asSessionId(parked) })
+    const r = await reg.live.sessions.hibernateSession({ sessionId: asSessionId(parked) })
     expect(r.ok).toBe(true)
     // The hibernate kill produces an agentExit like any death — still no release.
     await reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, {

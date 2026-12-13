@@ -12,9 +12,11 @@
  * assertion can be satisfied by a store that simply returns nothing.
  */
 
+import { applyMembership } from '@podium/identity'
 import { asMachineId, asUserId } from '@podium/model'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { openPeopleStoreSlice, type PeopleStoreSlice } from '../test-support/people-store-slice'
+import { expectConstantStatements, type StatementPin } from '../test-support/statement-count'
 
 const COLLEAGUE = 'colleague'
 /** A member who holds machines here; any member id serves. */
@@ -220,4 +222,149 @@ it('enrollment commits both personal edges and enforces one custodian', async ()
   ).rejects.toThrow('abort enrollment')
   expect(await store.machines.getMachine('abort')).toBeUndefined()
   expect(await store.grants.listForResource('machine', 'abort')).toEqual([])
+})
+
+describe('the drive check’s read: edges of members who may act (POD-8449)', () => {
+  const LAPTOP = 'laptop'
+  const MEMBER = asUserId('mem_2FFFFFFFFFFFFFFFFFFFFFFFFFF')
+  const CUSTODIAN = asUserId('mem_3FFFFFFFFFFFFFFFFFFFFFFFFFF')
+  const GROUP = 'grp_everyone-here'
+  const grant = (grantee: string, verb: 'use' | 'manage', custody = false) => ({
+    resourceKind: 'machine',
+    resourceId: LAPTOP,
+    grantee,
+    verb,
+    ...(custody ? { custody: true } : {}),
+    owner: CUSTODIAN,
+    visibility: 'owned-compute',
+    createdAt: '2026-07-30T00:00:00.000Z',
+    actorKind: 'user',
+    actorId: CUSTODIAN,
+    onBehalfOf: CUSTODIAN,
+  })
+  const member = async (memberId: string, version: number, status: 'active' | 'disabled') =>
+    await applyMembership(store.users.memberRows, {
+      memberId,
+      version,
+      status,
+      role: 'member',
+      accountId: null,
+      profile: { name: memberId, image: null, email: null },
+      actor: { system: 'organisation' },
+    })
+  const acting = async () =>
+    ((await store.grants.listForResourcesOfActingGrantees('machine', [LAPTOP])).get(LAPTOP) ?? [])
+      .map((g) => `${g.grantee}:${g.verb}${g.custody ? ':custody' : ''}`)
+      .sort()
+
+  it('drops a disabled member’s edges and keeps custody, a group’s edge and an active member’s', async () => {
+    await member(MEMBER, 1, 'active')
+    await member(CUSTODIAN, 1, 'active')
+    await store.grants.upsert(grant(CUSTODIAN, 'manage', true))
+    await store.grants.upsert(grant(CUSTODIAN, 'use'))
+    await store.grants.upsert(grant(MEMBER, 'use'))
+    await store.grants.upsert(grant(GROUP, 'use'))
+    const every = [
+      `${CUSTODIAN}:manage:custody`,
+      `${CUSTODIAN}:use`,
+      `${GROUP}:use`,
+      `${MEMBER}:use`,
+    ].sort()
+    // CONTROL: while everyone may act, the read is the plain read.
+    expect(await acting()).toEqual(every)
+
+    await member(MEMBER, 2, 'disabled')
+    await member(CUSTODIAN, 2, 'disabled')
+    // A disable keeps the edges in the table…
+    expect((await store.grants.listForResources('machine', [LAPTOP])).get(LAPTOP)).toHaveLength(4)
+    // …and the drive check does not count them; the custody edge stays, so the machine keeps
+    // its custodian for everyone else's shares.
+    expect(await acting()).toEqual([`${CUSTODIAN}:manage:custody`, `${GROUP}:use`].sort())
+
+    // An enable gives them back.
+    await member(MEMBER, 3, 'active')
+    expect(await acting()).toEqual(
+      [`${CUSTODIAN}:manage:custody`, `${GROUP}:use`, `${MEMBER}:use`].sort(),
+    )
+  })
+})
+
+describe('the drive check’s read costs what the plain read did (POD-8449)', () => {
+  const ACTIVE = asUserId('mem_4FFFFFFFFFFFFFFFFFFFFFFFFFF')
+  const DISABLED = asUserId('mem_5FFFFFFFFFFFFFFFFFFFFFFFFFF')
+  const machineIds = (size: number) => Array.from({ length: size }, (_, i) => `m${i}`)
+  const pin = (
+    name: string,
+    read: (slice: PeopleStoreSlice, ids: string[]) => Promise<Map<string, unknown[]>>,
+    edgesEach: number,
+  ): StatementPin<PeopleStoreSlice> => ({
+    name,
+    setup: async (size) => {
+      const slice = await openPeopleStoreSlice()
+      // A member who is disabled was active first: a disable changes a member row.
+      for (const [memberId, version, status] of [
+        [ACTIVE, 1, 'active'],
+        [DISABLED, 1, 'active'],
+        [DISABLED, 2, 'disabled'],
+      ] as const) {
+        await applyMembership(slice.users.memberRows, {
+          memberId,
+          version,
+          status,
+          role: 'member',
+          accountId: null,
+          profile: { name: memberId, image: null, email: null },
+          actor: { system: 'organisation' },
+        })
+      }
+      for (const resourceId of machineIds(size)) {
+        for (const grantee of [ACTIVE, DISABLED]) {
+          await slice.grants.upsert({
+            resourceKind: 'machine',
+            resourceId,
+            grantee,
+            verb: 'use',
+            owner: ACTIVE,
+            visibility: 'owned-compute',
+            createdAt: '2026-07-30T00:00:00.000Z',
+            actorKind: 'user',
+            actorId: ACTIVE,
+            onBehalfOf: ACTIVE,
+          })
+        }
+      }
+      return slice
+    },
+    target: (slice) => slice.probeTarget,
+    run: async (slice, size) => await read(slice, machineIds(size)),
+    check: (result, _slice, size) => {
+      const byMachine = result as Map<string, unknown[]>
+      expect(byMachine.size).toBe(size)
+      for (const edges of byMachine.values()) expect(edges).toHaveLength(edgesEach)
+    },
+    teardown: async (slice) => await slice.close(),
+  })
+
+  it('one statement for every machine, the disabled member’s edges left out', async () => {
+    await expectConstantStatements(
+      pin(
+        'acting grants of machines',
+        async (slice, ids) =>
+          await slice.undrained.grants.listForResourcesOfActingGrantees('machine', ids),
+        1,
+      ),
+      1,
+    )
+  })
+
+  it('control: the plain read is one statement too, and keeps both edges', async () => {
+    await expectConstantStatements(
+      pin(
+        'grants of machines',
+        async (slice, ids) => await slice.undrained.grants.listForResources('machine', ids),
+        2,
+      ),
+      1,
+    )
+  })
 })

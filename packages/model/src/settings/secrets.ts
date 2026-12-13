@@ -3,7 +3,7 @@
  *
  * ADR 1's matrix row `server-secrets`, transcribed as shapes:
  *
- * > Server-owned secrets (apiKeys.*, linearApiKey, telegramBotToken, …) | server
+ * > Server-owned secrets (apiKeys.*, linearApiKey, …) | server
  * > | operator online only | **none** for values; wire **secret-presence**
  * > (+ fingerprint) | online replace | clear server-side | **online-only, never
  * > outbox** | **secret-value**
@@ -32,9 +32,8 @@
  * ---------------------------------------------------------------------------
  *
  * Today they are three nested objects inside `PodiumSettings`
- * ({@link LEGACY_IN_BLOB_SECRET_GROUPS}), interleaved with preferences —
- * `notifications` holds `telegramBotToken` (secret) beside `telegramChatId`
- * (routing, per-user). A blob whose members sit on three matrix rows cannot be
+ * ({@link LEGACY_IN_BLOB_SECRET_GROUPS}), interleaved with preferences.
+ * A blob whose members sit on three matrix rows cannot be
  * replicated, enqueued or authorized as one thing, which is the whole defect
  * POD-419 and POD-420 exist to fix.
  *
@@ -77,10 +76,7 @@ import { z } from 'zod'
  * management §18: "the secret-key list loses those three"); the one-time move
  * reads their old rows by name (`store/credentials.ts`, `legacyApiKeySecrets`).
  */
-export const SERVER_SECRET_KEYS = [
-  'integrations.linearApiKey',
-  'notifications.telegramBotToken',
-] as const
+export const SERVER_SECRET_KEYS = ['integrations.linearApiKey'] as const
 
 export const ServerSecretKey = z.enum(SERVER_SECRET_KEYS)
 export type ServerSecretKey = (typeof SERVER_SECRET_KEYS)[number]
@@ -203,16 +199,6 @@ export const IntegrationSecrets = z.object({
 })
 export type IntegrationSecrets = z.infer<typeof IntegrationSecrets>
 
-/** The secret half of the legacy `notifications` object. Its sibling members are
- *  ROUTING and live in `./preferences.ts` — one nested object, two matrix rows.
- *  Splitting the declaration here is what lets the composite be assembled from
- *  two classified groups instead of being one unclassifiable object. */
-export const NotificationSecrets = z.object({
-  /** Telegram bot token for global server push (empty = off). */
-  telegramBotToken: z.string().default(''),
-})
-export type NotificationSecrets = z.infer<typeof NotificationSecrets>
-
 /**
  * The legacy groups, listed with the blob prefix each occupies, so the
  * classification derives the secret paths STRUCTURALLY rather than restating
@@ -223,7 +209,6 @@ export type NotificationSecrets = z.infer<typeof NotificationSecrets>
  */
 export const LEGACY_IN_BLOB_SECRET_GROUPS = [
   { prefix: 'integrations', schema: IntegrationSecrets },
-  { prefix: 'notifications', schema: NotificationSecrets },
 ] as const
 
 /**

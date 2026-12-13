@@ -28,7 +28,7 @@ async function storedRow(
   reader: ReaderRef,
   sessionId: SessionId,
 ): Promise<{ watermark: string; updated_at: string } | undefined> {
-  const db = slice.queries.rootDb
+  const db = slice.queries.db.drizzle
   const t = storeTables(db)
   return await db
     .select({ watermark: t.recapWatermarks.watermark, updated_at: t.recapWatermarks.updatedAt })
@@ -39,7 +39,7 @@ async function storedRow(
 }
 
 async function rowCount(): Promise<number> {
-  const db = slice.queries.rootDb
+  const db = slice.queries.db.drizzle
   const t = storeTables(db)
   const row = await db.select({ n: count() }).from(t.recapWatermarks).prepare().get()
   return row?.n ?? 0

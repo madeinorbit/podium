@@ -42,13 +42,32 @@
  * and a client whose crash report failed cannot do anything useful with the
  * error anyway. Failures degrade to a single server-side log line and a truthful
  * count in the response.
+ *
+ * ONE PER PROCESS (POD-8148). The process builds one service and every workspace's registry
+ * reaches it through its own {@link WorkspaceLogIngest}: the facade names the workspace on each
+ * call and owns that workspace's crash observer, so a crash a client of workspace B reports is
+ * told to B's bus only.
+ *
+ * ITS FILES ARE KEPT PER WORKSPACE (POD-8104): `clients/<workspace>/<origin>.ndjson`, the folder
+ * picked from the workspace each call carries. An origin is what a client says about itself, so
+ * the same one can arrive from two workspaces; their records never share a file. One sink per
+ * file in the process.
  */
 
 import { join } from 'node:path'
 import type { LogOrigin, LogsCrashInput, LogsForwardInput } from '@podium/commands'
-import { createLogger, type LogRecord } from '@podium/logger'
+import {
+  createLogger,
+  forwardedLogFields,
+  hostedLogging,
+  type LogRecord,
+  scrubLogFields,
+  scrubLogRecord,
+} from '@podium/logger'
 import type { FileSink } from '@podium/logger/node'
+import type { WorkspaceId } from '@podium/model'
 import { type CrashStore, createCrashStore } from '@podium/runtime/crash-store'
+import { logFileKey, workspaceLogFolder } from '@podium/runtime/forwarded-log-files'
 import { logDir } from '@podium/runtime/run-registry'
 import { QueuedRecordWriter } from './queued-writer'
 
@@ -71,6 +90,11 @@ const log = createLogger('server:logs')
  */
 export const MAX_ORIGIN_FILES = 64
 
+/** The writer's key of a workspace's origin: its file below `clients/`, without the extension. */
+function originFileKey(workspaceId: WorkspaceId, origin: LogOrigin): string {
+  return `${workspaceLogFolder(workspaceId)}/${originKey(origin)}`
+}
+
 /**
  * Records held across all origins before drop-oldest begins.
  *
@@ -87,28 +111,35 @@ const MAX_PENDING_RECORDS = 5000
  *  nothing else. Narrow on purpose: the ingestion path has no business reading
  *  consent, building a usage report, or flushing the queue. */
 export interface CrashTelemetry {
-  recordCrash(err: unknown): void
+  recordCrash(err: unknown): Promise<void>
+}
+
+/**
+ * A stored crash, for a composition root that publishes it on the bus
+ * (podium-cloud's analytics plugin forwards these to error tracking).
+ *
+ * Same contract as the telemetry hop in {@link LogIngestService.crash}:
+ * best-effort, AFTER the durable write, isolated. It is handed the error and
+ * the origin and deliberately NOT `input.snapshot` — the ring buffer is what
+ * makes the durable event useful to support here, and it is not something an
+ * observer should be able to forward anywhere else.
+ */
+export type CrashObserver = (event: {
+  origin: LogsCrashInput['origin']
+  err: unknown
+  crashId?: string
+}) => void
+
+/** Who an ingest call is for: the workspace whose client sent it, and its crash observer. */
+export interface IngestCaller {
+  readonly workspaceId: WorkspaceId
+  readonly onCrash?: CrashObserver
 }
 
 export interface LogIngestDeps {
-  /** Defaults to `<stateDir>/logs/clients`. */
+  /** Defaults to `<stateDir>/logs/clients`; each workspace's files are in a folder below it. */
   dir?: string
   crashStore?: CrashStore
-  /**
-   * A stored crash, for a composition root that publishes it on the bus
-   * (podium-cloud's analytics plugin forwards these to error tracking).
-   *
-   * Same contract as the telemetry hop in {@link LogIngestService.crash}:
-   * best-effort, AFTER the durable write, isolated. It is handed the error and
-   * the origin and deliberately NOT `input.snapshot` — the ring buffer is what
-   * makes the durable event useful to support here, and it is not something an
-   * observer should be able to forward anywhere else.
-   */
-  onCrash?: (event: {
-    origin: LogsCrashInput['origin']
-    err: unknown
-    crashId?: string
-  }) => void
   /** Injected by tests. Production uses the chunk-2 rotating file sink. */
   createSink?: (path: string) => FileSink
   maxOriginFiles?: number
@@ -145,13 +176,7 @@ export interface CrashResult {
  * pushing the path past a filesystem's limit.
  */
 export function originKey(origin: LogOrigin): string {
-  const raw = origin.machineId ? `${origin.role}-${origin.machineId}` : origin.role
-  const safe = raw
-    .toLowerCase()
-    .replace(/[^a-z0-9._-]+/g, '_')
-    .replace(/^[._-]+/, '')
-    .slice(0, 48)
-  return safe.length > 0 ? safe : 'unknown'
+  return logFileKey(origin.machineId ? `${origin.role}-${origin.machineId}` : origin.role)
 }
 
 /**
@@ -175,7 +200,6 @@ export function taggedRecord(record: Record<string, unknown>, origin: LogOrigin)
 
 export class LogIngestService {
   private readonly crashStore: CrashStore
-  private readonly onCrash: LogIngestDeps['onCrash']
   /**
    * THE SHARED PRIMITIVE, configured with this service's policy. Everything
    * about WHEN and HOW MUCH gets written lives there; everything about WHERE and
@@ -185,7 +209,6 @@ export class LogIngestService {
 
   constructor(deps: LogIngestDeps = {}) {
     this.crashStore = deps.crashStore ?? createCrashStore()
-    this.onCrash = deps.onCrash
     this.writer = new QueuedRecordWriter({
       dir: deps.dir ?? join(logDir(), 'clients'),
       kind: 'client',
@@ -209,14 +232,15 @@ export class LogIngestService {
    *
    * THE CLIENT'S DROP COUNT IS WRITTEN INTO THE FILE, not just returned. A gap
    * in a log is ambiguous — a quiet client and an overflowing forwarding queue
-   * look identical — and the reader of `clients/web-m1.ndjson` is not holding
+   * look identical — and the reader of `clients/<workspace>/web-m1.ndjson` is not holding
    * this process's counters.
    */
-  forward(input: LogsForwardInput): ForwardResult {
-    const key = originKey(input.origin)
+  forward(caller: IngestCaller, input: LogsForwardInput): ForwardResult {
+    const origin = originKey(input.origin)
+    const key = originFileKey(caller.workspaceId, input.origin)
     const dropped = input.dropped ?? 0
     if (this.writer.closed) {
-      return { accepted: 0, origin: key, dropped, serverDropped: this.writer.droppedFor(key) }
+      return { accepted: 0, origin, dropped, serverDropped: this.writer.droppedFor(key) }
     }
     if (dropped > 0) {
       this.writer.enqueue(
@@ -238,12 +262,12 @@ export class LogIngestService {
       this.writer.enqueue(key, taggedRecord(record, input.origin))
       accepted += 1
     }
-    return { accepted, origin: key, dropped, serverDropped: this.writer.droppedFor(key) }
+    return { accepted, origin, dropped, serverDropped: this.writer.droppedFor(key) }
   }
 
-  /** Drops THIS SERVER made under its own backpressure, for this origin. */
-  serverDroppedFor(origin: LogOrigin): number {
-    return this.writer.droppedFor(originKey(origin))
+  /** Drops THIS SERVER made under its own backpressure, for this origin of the caller's workspace. */
+  serverDroppedFor(caller: IngestCaller, origin: LogOrigin): number {
+    return this.writer.droppedFor(originFileKey(caller.workspaceId, origin))
   }
 
   /**
@@ -255,25 +279,34 @@ export class LogIngestService {
    * turning the tier off takes effect without a restart, and a second gate here
    * would be a second answer to the same question.
    */
-  crash(input: LogsCrashInput, telemetry?: CrashTelemetry): CrashResult {
+  crash(caller: IngestCaller, input: LogsCrashInput, telemetry?: CrashTelemetry): CrashResult {
+    // Crash snapshots write JSON outside the file sink. Apply the same rules
+    // here, and keep client-supplied crash details off hosted disks and logs.
+    const hosted = hostedLogging()
+    const origin: LogOrigin = hosted
+      ? { role: 'client' }
+      : (scrubLogFields(input.origin) as LogsCrashInput['origin'])
+    const err = hosted
+      ? { name: 'ClientError', message: '[redacted]' }
+      : (scrubLogFields(input.err) as LogsCrashInput['err'])
     const stored = this.crashStore.record({
-      origin: input.origin,
-      err: input.err,
-      snapshot: input.snapshot,
-      ...(input.context ? { context: input.context } : {}),
+      origin,
+      err,
+      snapshot: input.snapshot.map((record) => scrubLogRecord(forwardedLogFields(record))),
+      ...(!hosted && input.context ? { context: scrubLogFields(input.context) } : {}),
     })
     if (!stored) {
       log.error('crash event could not be stored', {
-        origin: input.origin.role,
-        err: input.err,
+        origin: origin.role,
+        err,
       })
     } else {
       log.warn('client crash reported', {
         crashId: stored.id,
-        origin: input.origin.role,
-        clientVersion: input.origin.v,
+        origin: origin.role,
+        ...(origin.v !== undefined ? { clientVersion: origin.v } : {}),
         records: input.snapshot.length,
-        err: input.err,
+        err,
       })
     }
     // THE DORMANT HOP, WIRED (design spec, "Crash capture" step 3). Best-effort
@@ -290,17 +323,16 @@ export class LogIngestService {
     // `Other`. Since `crashSignature` is `errorType@topFrame` and doubles as
     // the rate-limit key, that would let unrelated crash families suppress each
     // other through the cooldown.
-    try {
-      telemetry?.recordCrash(input.err)
-    } catch (err) {
+    // Not awaited: the crash tier reads its consent, and ingestion does not wait for it.
+    telemetry?.recordCrash(input.err).catch((err: unknown) => {
       log.warn('telemetry crash hop failed', { err })
-    }
+    })
     // THE BUS HOP, for a composition root that publishes crashes (podium-cloud's
     // analytics plugin). Same shape as the telemetry hop above it and for the
     // same reasons: best-effort, after the durable write, isolated, and the wire
     // error passes through unrebuilt. The SNAPSHOT STAYS HERE — see `onCrash`.
     try {
-      this.onCrash?.({
+      caller.onCrash?.({
         origin: input.origin,
         err: input.err,
         ...(stored ? { crashId: stored.id } : {}),
@@ -322,5 +354,35 @@ export class LogIngestService {
    */
   async close(): Promise<void> {
     await this.writer.close()
+  }
+}
+
+/**
+ * ONE WORKSPACE'S DOOR TO THE PROCESS'S LOG INGESTION (POD-8148): what `logs.forward` and
+ * `logs.crash` call. It names its workspace on every call and owns the workspace's crash
+ * observer (its registry emits `client.crashed` on its own bus). It owns no file: the process
+ * closes the service.
+ */
+export class WorkspaceLogIngest {
+  private readonly caller: IngestCaller
+
+  constructor(
+    private readonly shared: LogIngestService,
+    workspaceId: WorkspaceId,
+    onCrash?: CrashObserver,
+  ) {
+    this.caller = { workspaceId, ...(onCrash ? { onCrash } : {}) }
+  }
+
+  forward(input: LogsForwardInput): ForwardResult {
+    return this.shared.forward(this.caller, input)
+  }
+
+  serverDroppedFor(origin: LogOrigin): number {
+    return this.shared.serverDroppedFor(this.caller, origin)
+  }
+
+  crash(input: LogsCrashInput, telemetry?: CrashTelemetry): CrashResult {
+    return this.shared.crash(this.caller, input, telemetry)
   }
 }

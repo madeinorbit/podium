@@ -1,9 +1,10 @@
 import { stateDir } from '@podium/runtime/config'
+import { trustDaemonUpdateKey, updateKeyFingerprint } from '@podium/runtime/update-key-trust'
 import {
+  instanceInstallSecrets,
   readOrCreateUpdateSigningKey,
   rotateUpdateSigningKey,
 } from '@podium/runtime/update-signing-key'
-import { trustDaemonUpdateKey, updateKeyFingerprint } from '@podium/runtime/update-key-trust'
 
 const USAGE =
   'usage: podium update-key trust <base64-spki-public-key> | rotate | initialize --confirm-no-pins'
@@ -11,6 +12,8 @@ const USAGE =
 /**
  * Planned rotation preserves every existing pin through an old-key signature.
  * Lost-key recovery is separate and explicitly local to the affected daemon.
+ * The key's row is sealed by the install vault (POD-8454): these commands open and seal it
+ * with the instance's vault key file, as its server does.
  */
 export function updateKeyCliMain(args: readonly string[]): number {
   try {
@@ -21,13 +24,16 @@ export function updateKeyCliMain(args: readonly string[]): number {
       return 0
     }
     if (args[0] === 'rotate' && args.length === 1) {
-      const key = rotateUpdateSigningKey(stateDir())
+      const key = rotateUpdateSigningKey(stateDir(), { secrets: instanceInstallSecrets })
       console.log(`rotated publisher update key to ${updateKeyFingerprint(key.publicKey)}`)
       console.log('Restart the server to advertise the signed transition.')
       return 0
     }
     if (args[0] === 'initialize' && args[1] === '--confirm-no-pins' && args.length === 2) {
-      const key = readOrCreateUpdateSigningKey(stateDir(), { confirmNoPins: true })
+      const key = readOrCreateUpdateSigningKey(stateDir(), {
+        confirmNoPins: true,
+        secrets: instanceInstallSecrets,
+      })
       console.log(`initialized publisher update key ${updateKeyFingerprint(key.publicKey)}`)
       console.log('Restart the server to use it.')
       return 0

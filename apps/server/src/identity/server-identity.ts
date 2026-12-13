@@ -2,15 +2,15 @@
  * THE SERVER'S IDENTITY (POD-6746; docs/design/people-and-sign-in.md, sections
  * 2.1 and 3).
  *
- * One `WorkspaceIdentity` per server process, and the server does not know
+ * One `WorkspaceIdentity` per loaded workspace, and the server does not know
  * which database is behind it:
  *
  * - a self-hosted server builds the core on its own store, with the
  *   self-hosted edition configuration, and binds the workspace `local`;
  * - a hosted composition root builds one identity core on Postgres for its
- *   process and hands the server the workspace half of it through
- *   `startServer({ identity })`. The option is a function because what it
- *   needs from the server exists only after the server has opened its store.
+ *   process and hands each load its workspace half through `workspaces.identity`.
+ *   Each seam is called once its load's store exists, and the load releases the
+ *   binding before dropping that store.
  *
  * Nothing else in the server chooses between the two. What the server gives
  * the hosted function is over the workspace database; none of it is a secret
@@ -24,9 +24,12 @@ import {
   type WorkspaceIdentity,
 } from '@podium/identity'
 import { createLogger } from '@podium/logger'
-import { newMemberId, type WorkspaceId } from '@podium/model'
+import { newMemberId } from '@podium/model'
 import { hashPassword, isPasswordHash, verifyPasswordHash } from '@podium/runtime/auth-store'
 import type { SessionStore } from '../store'
+import { WorkspaceSuspendedError } from '../store/executor/errors'
+import { systemWriteQueries } from '../store/executor/sync-drizzle'
+import { systemWrite } from '../workspace-lifecycle'
 import { ensureLocalIdentity } from './ensure-local-identity'
 
 const log = createLogger('server:identity')
@@ -34,7 +37,8 @@ const log = createLogger('server:identity')
 /** One member row of the workspace database, as the seam shows it. */
 export interface ExistingMember {
   memberId: string
-  role: 'admin' | 'member'
+  /** `support`: a Podium support grant's row (POD-8549). */
+  role: 'admin' | 'member' | 'support'
   /** A removed member is a disabled row too; only a membership tells the two apart. */
   disabled: boolean
   /** The account id on the row, which only apply-membership writes. */
@@ -53,7 +57,7 @@ export interface IdentitySeamDeps {
   /**
    * Every member row of the workspace database, disabled ones included, IN
    * CREATION ORDER, EARLIEST FIRST (rows created at the same instant are
-   * ordered by member id). Read-only. A hosted root calls it once per boot,
+   * ordered by member id). Read-only. A hosted root calls it at each load,
    * before the server serves, to adopt the rows that carry an account id and
    * to find the earliest enabled admin row without one.
    */
@@ -67,7 +71,7 @@ export interface IdentitySeamDeps {
   recoveryOnly: boolean
 }
 
-/** What a hosted composition root passes as `startServer({ identity })`. */
+/** What a hosted composition root hands per workspace: `startServer({ workspaces: { identity } })`. */
 export type IdentitySeam = (
   deps: IdentitySeamDeps,
 ) => WorkspaceIdentity | Promise<WorkspaceIdentity>
@@ -78,9 +82,34 @@ export function identitySeamDeps(
 ): IdentitySeamDeps {
   return {
     recoveryOnly: opts.recoveryOnly === true,
-    memberRows: store.users.memberRows,
+    memberRows: {
+      // The store's own member rows, read at each call rather than copied here, so whatever
+      // stands in for one of them later (a test's failing write) is what the catch-up uses.
+      write: (change) => store.users.memberRows.write(change),
+      exists: async (memberId) => (await store.users.memberRows.exists?.(memberId)) ?? false,
+      // An invitation the catch-up applies goes on the audit trail (POD-8457), once: it
+      // runs in the transaction that steps the cursor, so a version the cursor has passed
+      // was noted by an earlier run.
+      invited: async (change) => {
+        if ((await store.settings.appliedMembershipVersion()) >= change.version) return
+        await store.users.noteInvitation(change)
+      },
+    },
     appliedCursor: {
-      transaction: (run) => store.transact(run),
+      // Only the ordered membership apply and cursor step may pass suspension.
+      transaction: (run) =>
+        systemWriteQueries(
+          store.database.queries,
+          store.workspaceId,
+          systemWrite,
+        ).createOrJoinTransaction(async () => {
+          // A purge owns this workspace once it starts. Check under its lock
+          // so a late apply cannot recreate a row in a table already emptied.
+          const state = await store.database.workspaceLifecycle.stateOf(store.workspaceId)
+          if (state.level === 'deleting' || state.deletedAt !== null)
+            throw new WorkspaceSuspendedError(store.workspaceId, 'deleting')
+          return await run()
+        }),
       read: () => store.settings.appliedMembershipVersion(),
       write: (version) => store.settings.recordAppliedMembershipVersion(version),
     },
@@ -110,40 +139,44 @@ export async function openServerIdentity(
   store: SessionStore,
   opts: {
     /**
-     * Hosted: the workspace this process loaded. The identity is bound to it,
-     * and a seam that hands back another workspace's half fails the boot.
-     * Absent (self-hosted): the store's own workspace for an identity built
-     * here; a seam's half is bound to whatever workspace its root names, since
-     * its memberships live in the root's database (today's per-tenant hosted
-     * machines run self-hosted over `local` with the cloud's workspace id).
+     * Hosted: the seam of the store's workspace. Its half must be bound to that workspace: one
+     * that hands back another workspace's half fails the load. Absent (self-hosted): the core is
+     * built here, on the store's own database.
      */
-    workspaceId?: WorkspaceId
     seam?: IdentitySeam | undefined
     /** A store that cannot be written (transfer recovery): nothing is created or applied. */
     readOnly?: boolean
     /** Tests only: the ids of the members this server mints. Absent: the model's. */
     newMemberId?: (() => string) | undefined
+    /** Tests only: the identity's clock (a support grant's expiry, POD-8549). Absent: the time. */
+    now?: (() => Date) | undefined
+    /**
+     * The seats the workspace's plan allows (POD-8439; `IdentityConfig.memberLimit`), for the
+     * core built here. A hosted seam builds its own core and passes its own. Absent: no limit.
+     */
+    memberLimit?: (() => Promise<number | null>) | undefined
   } = {},
 ): Promise<ServerIdentity> {
-  const workspaceId = opts.workspaceId ?? store.workspaceId
-  if (workspaceId !== store.workspaceId) {
-    throw new Error(
-      `the identity of ${workspaceId} cannot be opened on the store of ${store.workspaceId}`,
-    )
-  }
+  const workspaceId = store.workspaceId
   if (opts.seam) {
     const workspace = await opts.seam(identitySeamDeps(store, { recoveryOnly: opts.readOnly }))
-    if (opts.workspaceId !== undefined && workspace.workspaceId !== opts.workspaceId) {
-      throw new Error(
-        `the identity seam bound workspace ${workspace.workspaceId}, but this server loaded ${workspaceId}`,
-      )
+    try {
+      if (workspace.workspaceId !== workspaceId) {
+        throw new Error(
+          `the identity seam bound workspace ${workspace.workspaceId}, but this server loaded ${workspaceId}`,
+        )
+      }
+      // Hosted: the memberships live elsewhere, so bring the member rows up to date before
+      // anything is served. Later changes run as identity jobs in the background worker.
+      if (!opts.readOnly) await workspace.catchUp()
+      return { workspace, local: false }
+    } catch (error) {
+      workspace.release()
+      throw error
     }
-    // Hosted: the memberships live elsewhere, so the member rows are brought
-    // up to date before anything is served (section 11). startServer owns the timer.
-    if (!opts.readOnly) await workspace.catchUp()
-    return { workspace, local: false }
   }
 
+  const memberLimit = opts.memberLimit
   const core = await createIdentityCore({
     database: store.identityDatabase(),
     // A store that cannot be written and has no secret yet holds no sign-in
@@ -162,14 +195,26 @@ export async function openServerIdentity(
     sameMachine:
       store.hostMachine === null
         ? null
-        : { waived: () => store.settings.resolve('authOpenMode').value },
+        : { waived: async () => (await store.settings.resolve('authOpenMode')).value },
     passwordHashing: {
       hash: hashPassword,
       verify: ({ password, hash }) => verifyPasswordHash(password, hash),
       isHash: isPasswordHash,
     },
-    rateLimit: { storage: 'memory' },
+    rateLimit: { storage: 'database' },
     newMemberId: opts.newMemberId ?? newMemberId,
+    ...(opts.now ? { now: opts.now } : {}),
+    memberExists: async (id, memberId) =>
+      id === workspaceId && (await store.database.memberExists(workspaceId, memberId)),
+    ...(memberLimit
+      ? {
+          // This core serves one workspace; a question about another one fails closed.
+          memberLimit: async (id: string) => {
+            if (id !== workspaceId) throw new Error(`no member limit for workspace ${id}`)
+            return await memberLimit()
+          },
+        }
+      : {}),
     // A store that cannot be written is only read: a sign-in's last-seen time is not touched
     // (POD-7766, the Sync process resolves sign-ins on a read-only connection).
     ...(opts.readOnly ? { readOnly: true } : {}),

@@ -14,7 +14,6 @@ import { codeById } from '../../../../packages/identity/src/statements'
 import { defineIdentityExpiryJobs } from '../identity/expiry-job'
 import { IDENTITY_CODE_EXPIRY, IDENTITY_INVITATION_EXPIRY } from '../identity/expiry-refs'
 import { identitySeamDeps } from '../identity/server-identity'
-import { recordWritingStores } from '../ledger-composition'
 import { PLANNER_STATISTICS_INTERVAL_MS } from '../migrations/store-lifecycle'
 import { CREDENTIAL_EXPIRY, EXPIRY_NOTICE_MS } from '../modules/credentials/expiry'
 import { defineCredentialExpiry } from '../modules/credentials/expiry-job'
@@ -39,6 +38,7 @@ import {
 } from '../test-support/jobs'
 import { openTestStore } from '../test-support/open-test-store'
 import { testStoreEngine } from '../test-support/pg-test-database'
+import { testRecordWritingStores } from '../test-support/record-writing-stores'
 import { countStatements } from '../test-support/statement-count'
 import { openWorkspaceStores } from '../test-support/workspace-stores'
 import { probeStatements, type StatementProbeHolder } from './executor/statement-probe'
@@ -84,7 +84,7 @@ async function fixture(liveTime = false, auditTranscripts = false) {
     now: () => new Date(time),
   })
   // Compose once before the runner: the worker's hooks publish notices through the log.
-  await recordWritingStores(store.database, {
+  await testRecordWritingStores(store.database, {
     now: clock,
     effectExecutors: { get: () => undefined },
   }).store(store.workspaceId)

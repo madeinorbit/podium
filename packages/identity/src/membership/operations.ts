@@ -29,39 +29,60 @@ import {
   type MembershipOperations,
   MembershipRefused,
   type MembershipView,
+  SUPPORT_BREAK_GLASS_MAX_HOURS,
+  SUPPORT_CONSENT_MAX_HOURS,
+  type SupportGrantView,
 } from '../types'
 import type { BoundWorkspace, MembershipEngine } from './engine'
 import { type LegacyLinkImporter, legacyLinkImport } from './legacy-link'
 import {
+  activeSupportGrants,
   anyMembership,
   consumeInvitation,
   deleteAccount,
   deleteCodesOfAccount,
+  deleteInvitationsOfMember,
   deleteLoginMethodsOfAccount,
+  endSupportGrantRow,
   type InvitationRow,
   invitationByHash,
   invitationById,
   liveMembershipOfAccount,
   liveMembershipsOfAccount,
-  type MembershipRole,
   type MembershipRow,
   type MembershipStatus,
   membershipOf,
+  membershipsOfAccount,
   membershipsOfWorkspace,
   otherActiveAdmin,
   passwordMembersOfWorkspace,
   pendingInvitationsOfWorkspace,
+  redactMembershipEvents,
   revokeInvitationById,
   revokeInvitationsOfMember,
+  type SupportGrantRow,
+  seatsOfWorkspace,
+  setSupportGrant,
+  supportGrantOf,
 } from './statements'
 
 const DAY_MS = 86_400_000
+const HOUR_MS = 3_600_000
+/** The longest reason a break-glass grant keeps. */
+const MAX_SUPPORT_REASON = 1000
 const DEFAULT_INVITATION_DAYS = 7
 const MAX_INVITATION_DAYS = 30
 
 const refuse = (code: MembershipRefused['code']): never => {
   throw new MembershipRefused(code)
 }
+
+/** What the plan allows, as read before an operation's transaction. */
+type SeatLimit = { readonly allowed: number | null } | { readonly unavailable: true }
+
+/** The words of a `plan-limit` refusal: the limit, in plain words. */
+const seatLimitMessage = (allowed: number): string =>
+  `This workspace's plan allows ${allowed} ${allowed === 1 ? 'member' : 'members'}.`
 
 /** An account reference whose password, if any, is already hashed. */
 type PreparedAccount =
@@ -75,11 +96,48 @@ export function membershipOperations(
 ): MembershipOperations & LegacyLinkImporter {
   const { runtime } = engine
   const { workspaceId } = workspace
-  const rows = workspace.binding.rows
   const localAccounts = runtime.config.accounts === 'local'
   const db = () => runtime.db()
 
   const change = <T>(fn: () => Promise<T>) => engine.change(workspaceId, fn)
+
+  async function memberExists(memberId: string): Promise<boolean> {
+    if (runtime.config.memberExists) return await runtime.config.memberExists(workspaceId, memberId)
+    return (await workspace.binding?.rows.exists?.(memberId)) ?? false
+  }
+
+  /**
+   * The plan's member limit, read BEFORE the transaction: on hosted it is a query to another
+   * database, and the workspace's revision row must not be held across it. A lookup that
+   * throws is kept as `unavailable`: only an operation that takes a seat refuses on it.
+   */
+  async function seatLimit(): Promise<SeatLimit> {
+    const lookup = runtime.config.memberLimit
+    if (!lookup) return { allowed: null }
+    try {
+      return { allowed: await lookup(workspaceId) }
+    } catch {
+      return { unavailable: true }
+    }
+  }
+
+  /**
+   * Refuses one more seat when the plan's are all taken. Inside the transaction, after
+   * `change` took the workspace's revision row (Postgres) or the one writer (SQLite), so two
+   * operations of one workspace never both count the same last free seat.
+   */
+  async function requireSeat(limit: SeatLimit): Promise<void> {
+    if ('unavailable' in limit) return refuse('limits-unavailable')
+    if (limit.allowed === null) return
+    const [row] = await seatsOfWorkspace(db()).run({ workspaceId })
+    const current = row?.seats ?? 0
+    if (current >= limit.allowed) {
+      throw new MembershipRefused('plan-limit', seatLimitMessage(limit.allowed), {
+        allowed: limit.allowed,
+        current,
+      })
+    }
+  }
 
   async function membership(memberId: string): Promise<MembershipRow | undefined> {
     return (await membershipOf(db()).run({ workspaceId, memberId }))[0]
@@ -163,24 +221,60 @@ export function membershipOperations(
         pending.set(row.memberId, { id: row.id, expiresAt: row.expiresAt })
       }
     }
-    return memberships.map((row) => ({
-      memberId: row.memberId,
-      role: row.role as MembershipRole,
-      status: row.status as MembershipStatus,
-      version: row.version,
-      account:
-        row.accountId === null || row.accountName === null || row.accountEmail === null
-          ? null
-          : {
-              id: row.accountId,
-              name: row.accountName,
-              email: isGeneratedIdentifier(row.accountEmail) ? null : row.accountEmail,
-              image: row.accountImage,
-            },
-      invitedEmail: row.invitedEmail,
-      hasPassword: withPassword.has(row.memberId),
-      pendingInvitation: row.status === 'invited' ? (pending.get(row.memberId) ?? null) : null,
-    }))
+    // Support grants are not members of the roster: they are listed as grants (POD-8549).
+    return memberships.flatMap((row) => {
+      if (row.role === 'support') return []
+      return [
+        {
+          memberId: row.memberId,
+          role: row.role as 'admin' | 'member',
+          status: row.status as MembershipStatus,
+          version: row.version,
+          account:
+            row.accountId === null || row.accountName === null || row.accountEmail === null
+              ? null
+              : {
+                  id: row.accountId,
+                  name: row.accountName,
+                  email: isGeneratedIdentifier(row.accountEmail) ? null : row.accountEmail,
+                  image: row.accountImage,
+                },
+          invitedEmail: row.invitedEmail,
+          hasPassword: withPassword.has(row.memberId),
+          pendingInvitation: row.status === 'invited' ? (pending.get(row.memberId) ?? null) : null,
+        },
+      ]
+    })
+  }
+
+  const supportGrantView = (row: SupportGrantRow): SupportGrantView => ({
+    memberId: row.memberId,
+    accountId: row.accountId,
+    account:
+      row.accountId === null || row.accountName === null
+        ? null
+        : {
+            name: row.accountName,
+            email:
+              row.accountEmail === null || isGeneratedIdentifier(row.accountEmail)
+                ? null
+                : row.accountEmail,
+          },
+    createdAt: row.createdAt,
+    // A support row always has an expiry; a row without one never admitted anybody.
+    expiresAt: row.expiresAt ?? row.createdAt,
+    endedAt: row.endedAt,
+    grantedBy: row.grantedBy ?? 'unknown',
+    reason: row.reason,
+  })
+
+  async function supportGrant(memberId: string): Promise<SupportGrantRow | undefined> {
+    return (await supportGrantOf(db()).run({ workspaceId, memberId }))[0]
+  }
+
+  /** A support row is changed only by the grant operations (POD-8549). */
+  function refuseSupportRow(row: MembershipRow | undefined): void {
+    if (row?.role === 'support') refuse('not-allowed')
   }
 
   async function viewOf(memberId: string): Promise<MembershipView> {
@@ -208,11 +302,30 @@ export function membershipOperations(
         if (input.by === 'upgrade') {
           // A member row that exists and has no membership (section 8.2).
           if (id === undefined || (await membership(id))) return refuse('not-allowed')
-          if (!(await rows.exists?.(id))) return refuse('not-allowed')
+          if (!(await memberExists(id))) return refuse('not-allowed')
         } else {
-          // The first membership of a workspace that has none: its admin.
+          // Setup bootstraps an empty workspace. The shared platform can also
+          // admit an existing account after checking organisation ownership.
           if (input.role !== 'admin' || input.status !== 'active') return refuse('not-allowed')
-          if ((await anyMembership(db()).run({ workspaceId })).length > 0) {
+          if (
+            input.by === 'organisation' &&
+            !localAccounts &&
+            account?.kind === 'existing' &&
+            id === undefined
+          ) {
+            // Keep the member id (and attribution) when promoting a member or
+            // restoring a disabled membership. Removed rows stay historical.
+            const [live] = await liveMembershipOfAccount(db()).run({
+              workspaceId,
+              accountId: account.accountId,
+            })
+            if (live) {
+              if (live.role !== 'admin' || live.status !== 'active') {
+                await engine.write({ ...live, role: 'admin', status: 'active' }, 'update', actor)
+              }
+              return live.memberId
+            }
+          } else if ((await anyMembership(db()).run({ workspaceId })).length > 0) {
             return refuse('not-allowed')
           }
           id ??= runtime.config.newMemberId()
@@ -268,7 +381,7 @@ export function membershipOperations(
         const existing = link.memberId === null ? undefined : await membership(memberId)
         if (existing && existing.status !== 'invited') return refuse('not-allowed')
         if (!existing) {
-          if (link.memberId !== null && !(await rows.exists?.(memberId)))
+          if (link.memberId !== null && !(await memberExists(memberId)))
             return refuse('not-allowed')
           await engine.write(
             {
@@ -305,6 +418,7 @@ export function membershipOperations(
       const days = input.expiresInDays ?? DEFAULT_INVITATION_DAYS
       if (!Number.isInteger(days) || days < 1 || days > MAX_INVITATION_DAYS) refuse('not-allowed')
       const token = newSecret()
+      const limit = await seatLimit()
       const issued = await change(async () => {
         await requireActor(input.actor)
         const now = runtime.now()
@@ -321,21 +435,26 @@ export function membershipOperations(
         if (input.memberId === undefined) {
           // A new person: the member id is minted now; no member row exists
           // until the invitation is accepted.
+          await requireSeat(limit)
           memberId = runtime.config.newMemberId()
           await engine.write({ ...facts, memberId }, 'insert', input.actor)
         } else {
           memberId = input.memberId
           const existing = await membership(memberId)
+          refuseSupportRow(existing)
           if (!existing) {
             // A member row without a membership (a move): the invitation binds to it.
-            if (!(await rows.exists?.(memberId))) return refuse('not-allowed')
+            if (!(await memberExists(memberId))) return refuse('not-allowed')
+            await requireSeat(limit)
             await engine.write({ ...facts, memberId }, 'insert', input.actor)
           } else if (
             existing.status === 'removed' ||
             existing.status === 'invited' ||
             (existing.status === 'disabled' && existing.accountId === null)
           ) {
-            // The membership keeps its row and its member id.
+            // The membership keeps its row and its member id. An invited one already holds its
+            // seat (a fresh link); a removed or disabled one takes one again.
+            if (existing.status !== 'invited') await requireSeat(limit)
             await engine.write(
               { ...facts, memberId },
               'update',
@@ -472,6 +591,7 @@ export function membershipOperations(
       await change(async () => {
         await requireActor(input.actor)
         const row = await membership(input.memberId)
+        refuseSupportRow(row)
         if (row?.status !== 'active') return refuse('unavailable')
         if (row.role === input.role) return
         if (input.role === 'member' && (await isLastAdmin(row))) return refuse('last-admin')
@@ -483,6 +603,7 @@ export function membershipOperations(
       await change(async () => {
         await requireActor(input.actor)
         const row = await membership(input.memberId)
+        refuseSupportRow(row)
         if (!row || (row.status !== 'active' && row.status !== 'disabled')) {
           return refuse('unavailable')
         }
@@ -500,15 +621,20 @@ export function membershipOperations(
     },
 
     async enable(input) {
+      const limit = await seatLimit()
       await change(async () => {
         await requireActor(input.actor)
         const row = await membership(input.memberId)
+        refuseSupportRow(row)
         if (!row || (row.status !== 'active' && row.status !== 'disabled')) {
           return refuse('unavailable')
         }
         if (row.status === 'active') return
         // Without an account nobody could enter; such a member is invited again.
         if (row.accountId === null) return refuse('unavailable')
+        // A disabled member holds no seat: enabling takes one, or disable, invite and enable
+        // again would pass the plan's limit.
+        await requireSeat(limit)
         await engine.write({ ...row, status: 'active' }, 'update', input.actor)
       })
     },
@@ -517,6 +643,7 @@ export function membershipOperations(
       await change(async () => {
         await requireActor(input.actor)
         const row = await membership(input.memberId)
+        refuseSupportRow(row)
         if (!row || (row.status !== 'active' && row.status !== 'disabled')) {
           return refuse('unavailable')
         }
@@ -538,26 +665,127 @@ export function membershipOperations(
     },
 
     async endForAccount(input) {
-      const live = await liveMembershipsOfAccount(db()).run({ accountId: input.accountId })
-      const ids = [...new Set(live.map((row) => row.workspaceId))]
-        .filter((id) => input.workspaceIds === 'all' || input.workspaceIds.includes(id))
-        .sort()
-      for (const id of ids) {
+      const deleting = input.by === 'account-deleted'
+      const find = deleting ? membershipsOfAccount : liveMembershipsOfAccount
+      const rows = await find(db()).run({ accountId: input.accountId })
+      // Take workspace revision locks in stable order. Recheck each binding
+      // under the lock: a removed seat can have been assigned to someone else.
+      for (const { workspaceId: id, memberId } of rows.sort((a, b) =>
+        a.workspaceId.localeCompare(b.workspaceId),
+      )) {
+        if (input.workspaceIds !== 'all' && !input.workspaceIds.includes(id)) continue
         await engine.change(id, async () => {
-          // Read again inside the transaction: it may have ended meanwhile.
-          const [row] = await liveMembershipOfAccount(db()).run({
-            workspaceId: id,
-            accountId: input.accountId,
-          })
-          if (!row) return
-          await revokeInvitationsOfMember(db()).run({
-            workspaceId: id,
-            memberId: row.memberId,
-            now: runtime.now(),
-          })
-          await engine.write({ ...row, status: 'removed' }, 'update', { system: 'organisation' })
+          const [row] = await membershipOf(db()).run({ workspaceId: id, memberId })
+          if (!row || row.accountId !== input.accountId || (!deleting && row.status === 'removed'))
+            return
+          const key = { workspaceId: id, memberId }
+          if (deleting) {
+            await deleteInvitationsOfMember(db()).run(key)
+            await redactMembershipEvents(db()).run(key)
+          } else {
+            await revokeInvitationsOfMember(db()).run({ ...key, now: runtime.now() })
+          }
+          // The account FK clears on deletion. The event keeps the historical
+          // id for attribution, but no address, even one used before an e-mail change.
+          await engine.write(
+            { ...row, status: 'removed', invitedEmail: deleting ? null : row.invitedEmail },
+            'update',
+            { system: input.by },
+          )
         })
       }
+    },
+
+    async grantSupport(input) {
+      const max =
+        input.kind === 'consent' ? SUPPORT_CONSENT_MAX_HOURS : SUPPORT_BREAK_GLASS_MAX_HOURS
+      if (!Number.isInteger(input.hours) || input.hours < 1 || input.hours > max) {
+        return refuse('support-invalid')
+      }
+      const reason = input.reason?.trim() ? input.reason.trim().slice(0, MAX_SUPPORT_REASON) : null
+      let grantedBy: string
+      if (input.kind === 'consent') {
+        // Consent is an admin's own act, never the platform's.
+        if (!('memberId' in input.actor)) return refuse('admin-required')
+        grantedBy = `member:${input.actor.memberId}`
+      } else {
+        // Break-glass is the operator's, with a reason, and nobody else's.
+        const operator = input.operatorId?.trim()
+        if (!('system' in input.actor) || input.actor.system !== 'operator' || !operator) {
+          return refuse('not-allowed')
+        }
+        if (reason === null) return refuse('support-invalid')
+        grantedBy = `operator:${operator}`
+      }
+      const memberId = await change(async () => {
+        await requireActor(input.actor)
+        const [account] = await accountById(db()).run({ id: input.accountId })
+        if (!account) throw new IdentityRefused('unknown-account')
+        const now = runtime.now()
+        const [live] = await liveMembershipOfAccount(db()).run({
+          workspaceId,
+          accountId: input.accountId,
+        })
+        if (live) {
+          // A member of the workspace is let in as a member, never by a grant.
+          if (live.role !== 'support') return refuse('already-a-member')
+          const earlier = await supportGrant(live.memberId)
+          if (earlier?.expiresAt && earlier.expiresAt.getTime() > now.getTime()) {
+            return refuse('support-active')
+          }
+          // A lapsed grant still holds the account's one live membership: it ends now.
+          await endSupportGrantRow(db()).run({ workspaceId, memberId: live.memberId, now })
+          await engine.write({ ...live, status: 'removed' }, 'update', input.actor)
+        }
+        const memberId = runtime.config.newMemberId()
+        await engine.write(
+          {
+            workspaceId,
+            memberId,
+            accountId: input.accountId,
+            role: 'support',
+            status: 'active',
+            invitedEmail: null,
+            createdBy: grantedBy,
+          },
+          'insert',
+          input.actor,
+        )
+        await setSupportGrant(db()).run({
+          workspaceId,
+          memberId,
+          expiresAt: new Date(now.getTime() + input.hours * HOUR_MS),
+          grantedBy,
+          reason,
+        })
+        return memberId
+      })
+      const row = await supportGrant(memberId)
+      if (!row) throw new Error(`identity: support grant ${memberId} is missing after its write`)
+      return supportGrantView(row)
+    },
+
+    async endSupport(input) {
+      const ended = await change(async () => {
+        await requireActor(input.actor)
+        const row = await membership(input.memberId)
+        if (row?.role !== 'support') return refuse('unavailable')
+        if (row.status !== 'active') return false
+        const now = runtime.now()
+        await endSupportGrantRow(db()).run({ workspaceId, memberId: row.memberId, now })
+        // Removed: the member row follows, and the access change closes the staff account's
+        // sockets in every process.
+        await engine.write({ ...row, status: 'removed' }, 'update', input.actor)
+        return true
+      })
+      if (!ended) return undefined
+      const row = await supportGrant(input.memberId)
+      return row ? supportGrantView(row) : undefined
+    },
+
+    async supportGrants() {
+      const rows = await activeSupportGrants(db()).run({ workspaceId, now: runtime.now() })
+      return rows.map(supportGrantView)
     },
 
     async accountOfActiveMember(memberId) {

@@ -1,10 +1,11 @@
 // @vitest-environment happy-dom
-import { asIssueId, asSessionId } from '@podium/model'
+import { asIssueId, asSessionId, asUserId, type NoticeWire } from '@podium/model'
 import { compareStructural, observable, reaction, runInAction } from 'mobx'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { fixtureUi } from '../../../test-support/ui'
 import { DraftStore } from '../../conversation/draft-store'
 import type { NavigationProvider, NavigationTopologyDelta } from '../../navigation-provider'
+import type { ReplicaAddressedBatch } from '../../replica/contract'
 import type { SessionView } from '../../session-values'
 import type { SocketHub } from '../../socket-transport'
 import { type ScreenState, workspaceWritePatch } from '../../ui/state'
@@ -485,6 +486,86 @@ describe('hidden web notifications', () => {
     for (const cb of late) cb(event)
     expect(notification).toHaveBeenCalledTimes(2)
     expect(listeners.size).toBe(0)
+  })
+
+  it('raises a new Concertmaster ask notice once while hidden, from the saved rows (POD-8422)', () => {
+    const f = fixture()
+    const notification = vi.fn(function (this: object) {})
+    Object.assign(notification, { permission: 'granted' })
+    vi.stubGlobal('Notification', notification)
+    const hub = { on: () => () => {} } as Pick<SocketHub, 'on'>
+    const rows = new Map<string, NoticeWire>()
+    const batches = new Set<(batch: ReplicaAddressedBatch) => void>()
+    let web = true
+    const service = new NotificationService(hub, f.connection.visibility, {
+      replica: {
+        subscribeAddressedBatch: (cb) => {
+          batches.add(cb)
+          return () => batches.delete(cb)
+        },
+        row: ((_kind: string, id: string) => rows.get(id)) as never,
+      },
+      webNotifications: () => web,
+    })
+    cleanups.push(() => service.dispose())
+    service.start()
+    const notice = (id: string, kind = 'concertmaster-ask', readAt?: string): NoticeWire => {
+      const row: NoticeWire = {
+        noticeId: id,
+        recipientUserId: asUserId('mem_owner'),
+        kind,
+        subjectKind: 'session',
+        subjectId: sid,
+        title: `Maestro needs you (${id})`,
+        body: 'Ship today?',
+        createdAt: at(1),
+        ...(readAt === undefined ? {} : { readAt }),
+      }
+      rows.set(id, row)
+      return row
+    }
+    const arrive = (...ids: string[]) => {
+      for (const cb of batches)
+        cb({ type: 'update', rows: ids.map((id) => ({ kind: 'inboxNotices' as const, id })) })
+    }
+    f.setVisible(false)
+
+    // A first download brings what was there already: nothing alerts.
+    notice('ntc_before')
+    for (const cb of batches) cb({ type: 'replace', reason: 'bootstrap' })
+    expect(notification).not.toHaveBeenCalled()
+
+    // A new ask alerts once; a later change of the same row does not.
+    notice('ntc_1')
+    arrive('ntc_1')
+    expect(notification).toHaveBeenCalledExactlyOnceWith('Maestro needs you (ntc_1)', {
+      body: 'Ship today?',
+      tag: 'ntc_1',
+    })
+    arrive('ntc_1')
+    expect(notification).toHaveBeenCalledOnce()
+
+    // Another kind, a read one, a removed one, or another kind of row: nothing.
+    notice('ntc_mention', 'mention')
+    notice('ntc_read', 'concertmaster-ask', at(2))
+    arrive('ntc_mention', 'ntc_read', 'ntc_gone')
+    for (const cb of batches) cb({ type: 'update', rows: [{ kind: 'sessions', id: 'ntc_1' }] })
+    expect(notification).toHaveBeenCalledOnce()
+
+    // On screen, or with browser notifications off, it waits in the tray; and is not raised later.
+    f.setVisible(true)
+    notice('ntc_2')
+    arrive('ntc_2')
+    f.setVisible(false)
+    arrive('ntc_2')
+    web = false
+    notice('ntc_3')
+    arrive('ntc_3')
+    expect(notification).toHaveBeenCalledOnce()
+
+    // Stopped: the batch listener is gone.
+    service.stop()
+    expect(batches.size).toBe(0)
   })
 })
 

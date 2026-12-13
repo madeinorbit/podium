@@ -448,9 +448,7 @@ Remaining detected sites, by disposition:
 **C — composite keys over things that are not entity ids** (no brand applies; listed so POD-361
 does not spend time on them): `apps/daemon/src/agent-relay.ts:48` (router.proc),
 `apps/daemon/src/quota-claude.ts:91`, `apps/daemon/src/usage-scan.ts:51`,
-`apps/server/src/modules/messaging/service.ts:114`, `:210`, `:254` and
-`apps/server/src/modules/notify/service.ts:44` (Telegram bot token + chat id — note **these three
-are a secret-bearing key**, see §4), `apps/web/src/app/theme.tsx:97`,
+`apps/web/src/app/theme.tsx:97`,
 `apps/web/src/features/files/{Html,Markdown}FilePanel.tsx`,
 `apps/web/src/features/terminal/use-warm-set.ts:22`,
 `packages/agent-bridge/src/agent-state/codex.ts:1702`,
@@ -723,7 +721,6 @@ arriving beside them — so the sites are recorded now.
 | `owner` on every personal-set aggregate | does not exist | a `UserId`. An ADR 1 **amendment**, not an annotation (§3.2). |
 | `Capability` (`issue-authz.ts:37`) | `{ role, scope, actorSessionId? }` | `+ onBehalfOf: UserId`. `actorSessionId` is the **existing seam** for the actor half; the on-behalf-of half is new. |
 | `IssueScope` (`issue-authz.ts:31`) | `{all} \| {none} \| {subtree, rootId}` | extended with owner/grant scopes — *extend the closed set*, per §3.2, do not invent a parallel check. |
-| `notifications.telegramChatId` (`settings.ts:278`) | one `z.string().default('')` per instance | per-user (readiness §3.1.6 **S4**). Note the three composite-key sites in §3.3 join `botToken` with `chatId` — a **secret** with routing config. When `chatId` becomes per-user those keys need re-deriving, and they are cache keys today. |
 
 **Key-shape note for POD-361.** Readiness §3.3 re-keys per-user state to **`(userId, entityId)`**.
 That is a two-part composite key over two *branded* types, and it is the first such key in the
@@ -753,7 +750,6 @@ applied to the other half of Phase 1's multi-user work.
 | session drafts | `schema.ts:210-221` `session_drafts` (+ `rev`, `origin`, `history`) | `SessionDraftChangedMessage` (`server.ts:41`) | keyed by session | **Deliberately NOT per-user** — readiness §3.3 and §4 name the composer draft as the *interesting exception*: genuinely shared-surface state, and the first place field-LWW becomes a data-loss bug. Reserved for the `op-stream` conflict class. |
 | offers | `schema.ts:232-238` `offers`, PK `session_id` | `SessionMeta.offer` (`runtime-state.ts:430`) | keyed by session | Attention routing becomes per-user by construction (§3.1.6 **S3**) — so an offer reaches *its* human. |
 | sidebar / tab layout | **CLIENT-side**, `packages/client-core/src/replica/replica.ts:185-200` — `LEGACY_UI_KEYS`: `podium.view`, `podium.sidebarTab`, `podium.selectedWorktree`, `podium.selectedIssueId`, `podium.sidebarLayout`, `podium.dockTab`, `podium.paneA/B`, `podium.split`, `podium.`podium.panelMode`, `podium.homeMode`, `podium.issues.display`, `podium.panelModeDefault`; plus prefixes `podium:sidebar:`, `podium.dock.section.` (`:203`) and map families `podium.htmlmode:`, `podium.mdmode:` (`:207-211`) | **not on the wire at all** — the replica's `UiState` kv (`replica.ts:167-182`) | **per-device**, not per-user and not per-instance | **Worse than a singleton, and this is the finding.** These are already *not shared*, but they are keyed by **browser profile**, so they do not follow a person across devices. POD-1076 moving them to `(userId, key)` is a *feature*, not only a re-key — and it is a **new wire surface**, so it is the one member of this set whose fixture does not exist yet and cannot (there is no message to characterize). POD-1076 must add its schema **and** its fixture in the same change. |
-| personal preference keys | `packages/runtime/src/settings.ts:234-325` `PodiumSettings`, one instance-wide document; `experimental` (`:323`) is `z.record(string, boolean)`; `notifications.telegramChatId` (`:278`) | `FeatureState` for the experimental subset (`features.ts:113`, golden `feature-state.json`) | **one instance-wide settings document** | Split: per-user preferences move to `(userId, key)`; instance settings stay **deployment substrate** (§3.1.1). The split line is not yet drawn — readiness §3.1.1 makes membership a per-feature call. `telegramChatId` is already decided (per-user, S4); `telegramBotToken` stays server-only secret. |
 | theme | `replica.ts:216` `MIRRORED_UI_KEYS`: `podium.theme.preset`, `podium.theme.mode` — **raw localStorage, deliberately not only ui-state** (read before React by the anti-flash script) | not on the wire | per-device | Per-user, but the raw-localStorage fast path must survive: the anti-flash read happens before any user is known. A per-user theme therefore needs a **device-local cache of the last user's choice**, which is a design constraint POD-1076 should record rather than discover at implementation. |
 
 ---

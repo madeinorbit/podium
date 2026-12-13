@@ -7,9 +7,10 @@ import {
 import type { ServerMessage } from '@podium/protocol'
 import { CLIENT_WIRE_VERSION } from '@podium/protocol'
 import { afterEach, describe, expect, it } from 'vitest'
-import { SessionRegistry } from './relay'
+import { SessionRegistry } from './live/relay'
 import { attachTestClient } from './test-support/client-transport'
 import { attachHostDaemon } from './test-support/host-daemon'
+import { reportFoundConversations } from './test-support/machine-reports'
 import { relayFeed } from './test-support/relay-feed'
 
 // Registry wiring at the observation seams (docs/spec/conversation-registry.md):
@@ -47,7 +48,7 @@ describe('SessionRegistry conversation registry', () => {
     })
     await registry.gateway.attachDaemon('m1', () => {})
     for (const conversationId of ['parent-1', 'sub-1']) {
-      const { sessionId } = await registry.modules.sessions.createSession({
+      const { sessionId } = await registry.live.sessions.createSession({
         agentKind: 'claude-code',
         cwd: '/owned/' + conversationId,
       })
@@ -57,7 +58,7 @@ describe('SessionRegistry conversation registry', () => {
         resume: { kind: 'claude-session', value: conversationId },
       })
     }
-    await registry.modules.sessions.flushBroadcasts()
+    await registry.live.sessions.flushBroadcasts()
     const inbox: ServerMessage[] = []
     const clientId = attachTestClient(registry.clientGateway, (m) => inbox.push(m))
     await registry.clientGateway.routeClientFrame(clientId, {
@@ -71,13 +72,12 @@ describe('SessionRegistry conversation registry', () => {
     relayFeed(registry).attach((m) => inbox.push(m))
     await expect.poll(() => inbox.some((m) => m.type === 'feedResume')).toBe(true)
     inbox.length = 0
-    await registry.gateway.routeDaemonFrame('m1', {
-      type: 'conversationsChanged',
+    await reportFoundConversations(registry, 'm1', {
       conversations: [conv('parent-1'), conv('sub-1', { parentConversationId: 'parent-1' })],
       diagnostics: [],
     })
     // Serving is coalesced onto the microtask boundary (POD-1203); this is the
-    // deterministic seam. Without it the last `conversationsChanged` in the inbox
+    // deterministic seam. Without it the last conversation report in the inbox
     // is still the one the ATTACH produced, before the scan committed anything.
     await relayFeed(registry).flush()
     await expect
@@ -104,33 +104,30 @@ describe('SessionRegistry conversation registry', () => {
     expect(sub?.podiumId).not.toBe(parent?.podiumId)
 
     // Re-scan: identities are stable, not re-minted.
-    await registry.gateway.routeDaemonFrame('m1', {
-      type: 'conversationsChanged',
+    await reportFoundConversations(registry, 'm1', {
       conversations: [conv('parent-1')],
       diagnostics: [],
     })
-    const again = (await registry.modules.memory.allConversations()).find(
+    const again = (await registry.services.memory.allConversations()).find(
       (conversation) => conversation.id === 'parent-1',
     )
     expect(again?.podiumId).toBe(parent?.podiumId)
   })
 
-  it('transcriptRead carries the recorded segment path as pathHint', async () => {
+  it('the transcript read carries the recorded segment path as pathHint', async () => {
     const registry = await makeRegistry()
     const daemon: unknown[] = []
     await attachHostDaemon(registry, (m) => {
-      daemon.push(m)
-      if (m.type === 'transcriptRead') {
-        void registry.gateway.routeDaemonFrame(registry.sessionStore.hostMachine!.id, {
-          type: 'transcriptReadResult',
-          requestId: m.requestId,
-          sessionId: m.sessionId,
-          items: [],
-          hasMore: false,
-        })
-      }
+      if (m.type !== 'machineQuery' || m.kind !== 'transcript.read') return
+      daemon.push(m.request)
+      void registry.gateway.routeDaemonFrame(registry.sessionStore.hostMachine!.id, {
+        type: 'machineQueryAnswer',
+        id: m.id,
+        ok: true,
+        answer: { items: [], hasMore: false },
+      })
     })
-    const { sessionId } = await registry.modules.sessions.createSession({
+    const { sessionId } = await registry.live.sessions.createSession({
       agentKind: 'claude-code',
       cwd: '/moved/to',
     })
@@ -140,21 +137,17 @@ describe('SessionRegistry conversation registry', () => {
       resume: { kind: 'claude-session', value: 'native-x' },
     })
     // A discovery scan recorded where the file actually lives (original bucket).
-    await registry.gateway.routeDaemonFrame(registry.sessionStore.hostMachine!.id, {
-      type: 'conversationsChanged',
+    await reportFoundConversations(registry, registry.sessionStore.hostMachine!.id, {
       conversations: [
         conv('native-x', { path: '/home/u/.claude/projects/-original-spot/native-x.jsonl' }),
       ],
       diagnostics: [],
     })
-    await registry.modules.rpc.readTranscript(
+    await registry.services.transcripts.read(
       { sessionId, direction: 'before', limit: 10 },
       { kind: 'user', id: firstAdminMemberId() },
     )
-    const read = daemon.find((m) => (m as { type: string }).type === 'transcriptRead') as {
-      pathHint?: string
-      cwd: string
-    }
+    const read = daemon[0] as { pathHint?: string; cwd: string }
     expect(read.cwd).toBe('/moved/to') // restamped cwd still sent (fallback input)
     expect(read.pathHint).toBe('/home/u/.claude/projects/-original-spot/native-x.jsonl')
   })
@@ -162,7 +155,7 @@ describe('SessionRegistry conversation registry', () => {
   it('sessionResumeRef stamps the session and a roll keeps the same identity', async () => {
     const registry = await makeRegistry()
     await attachHostDaemon(registry, () => {})
-    const { sessionId } = await registry.modules.sessions.createSession({
+    const { sessionId } = await registry.live.sessions.createSession({
       agentKind: 'claude-code',
       cwd: '/w',
     })
@@ -172,7 +165,7 @@ describe('SessionRegistry conversation registry', () => {
       sessionId,
       resume: { kind: 'claude-session', value: 'native-first' },
     })
-    const meta1 = (await registry.modules.sessions.listSessions(undefined, 'rpc')).find(
+    const meta1 = (await registry.live.sessions.listSessions(undefined, 'rpc')).find(
       (s) => s.sessionId === sessionId,
     )
     const podiumId = meta1?.conversationPodiumId
@@ -184,7 +177,7 @@ describe('SessionRegistry conversation registry', () => {
       sessionId,
       resume: { kind: 'claude-session', value: 'native-rolled' },
     })
-    const meta2 = (await registry.modules.sessions.listSessions(undefined, 'rpc')).find(
+    const meta2 = (await registry.live.sessions.listSessions(undefined, 'rpc')).find(
       (s) => s.sessionId === sessionId,
     )
     expect(meta2?.conversationPodiumId).toBe(podiumId)

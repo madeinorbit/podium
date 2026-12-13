@@ -9,16 +9,16 @@
  *   relays the call as an `agentRelayRequest` frame), from a session.
  * Each to a running session and to an issue, and `issues.mailSend` (`podium
  * issue mail send`), which hands an issue's mail to the same send. The send's delivery attempt is
- * part of it (a send hands the message on before it answers); the flush of
+ * part of the measurement (the fixture settles its after-commit work); the flush of
  * queued mail is pinned in modules/messages/delivery-flush.statement-count.test.ts.
  */
+
 import { asSessionId, firstAdminMemberId, type IssueId, type SessionId } from '@podium/model'
 import type { ControlMessage } from '@podium/protocol/daemon'
 import { describe, expect, it, vi } from 'vitest'
 import { userCommandPrincipal } from './command-principal'
+import { SessionRegistry } from './live/relay'
 import { CONFIRMED_PER_SESSION } from './modules/message-feed/feed'
-import { SessionRegistry } from './relay'
-import { RepoRegistry } from './repo-registry'
 import { appRouter } from './router'
 import { SELF_HOSTED_WORKSPACE_ID } from './self-hosted-workspace'
 import type { SessionStore } from './store'
@@ -28,6 +28,7 @@ import { OPERATOR } from './test-support/capabilities'
 import { attachHostDaemon } from './test-support/host-daemon'
 import { openTestStore } from './test-support/open-test-store'
 import { testStoreEngine } from './test-support/pg-test-database'
+import { requestPartsOf } from './test-support/request-parts'
 import { expectConstantRoundTrips } from './test-support/round-trip-count'
 import {
   describeGrowth,
@@ -56,8 +57,10 @@ interface Fixture {
 }
 
 async function settle(reg: SessionRegistry): Promise<void> {
+  // The adapter answers from rows while delivery may still be running (POD-7808).
+  await reg.sessionStore.effectsSettled()
   for (let i = 0; i < 20; i++) await new Promise((resolve) => setImmediate(resolve))
-  await reg.modules.sessions.flushBroadcasts()
+  await reg.live.sessions.flushBroadcasts()
   await new Promise((resolve) => setTimeout(resolve, 20))
   for (let i = 0; i < 20; i++) await new Promise((resolve) => setImmediate(resolve))
 }
@@ -71,13 +74,13 @@ async function settle(reg: SessionRegistry): Promise<void> {
 async function fixture(
   size: number,
   issueMail = true,
-  backgroundWork = true,
+  liveLoops = true,
   path = ':memory:',
 ): Promise<Fixture> {
   const store = await openTestStore(path)
   const reg = await SessionRegistry.create(store, undefined, {
     instanceId: 'default',
-    backgroundWork,
+    liveLoops,
   })
   const replies = new Map<string, (reply: RelayResult) => void>()
   await attachHostDaemon(
@@ -99,7 +102,7 @@ async function fixture(
     worktreePath: '/repo/.worktrees/mail',
   })
   const start = async (cwd: string, issueId?: IssueId): Promise<SessionId> => {
-    const { sessionId } = await reg.modules.sessions.createSession({
+    const { sessionId } = await reg.live.sessions.createSession({
       agentKind: 'shell',
       cwd,
       ...(issueId ? { issueId } : {}),
@@ -118,10 +121,10 @@ async function fixture(
   const target = await start('/repo/.worktrees/mail', issue.id)
   const others: SessionId[] = []
   for (let i = 0; i < size; i++) others.push(await start(`/other/w${i}`))
-  const repos = new RepoRegistry(reg, reg.sessionStore)
+  const repos = reg.services.repos
 
   const call = appRouter.createCaller({
-    registry: reg,
+    ...requestPartsOf(reg),
     repos,
     capability: OPERATOR,
     principal: userCommandPrincipal(SELF_HOSTED_WORKSPACE_ID, firstAdminMemberId(), 'admin'),
@@ -197,13 +200,28 @@ const pin = (
 
 /** Plant a read per other session in front of the mail gate, which both doors call. */
 const plantPerSession = (f: Fixture): (() => void) => {
-  const gate = f.reg.modules.messageGate
+  const gate = f.reg.services.messageGate
   const original = gate.dispatch.bind(gate)
   const spy = vi.spyOn(gate, 'dispatch').mockImplementation(async (...args) => {
     for (const other of f.others) await f.store.sessions.getSession(other)
     return await original(...args)
   })
   return () => spy.mockRestore()
+}
+
+function expectTransactionRegistryReads(tally: StatementTally): void {
+  for (const table of ['repos', 'repo_prefixes']) {
+    expect(
+      [...tally.byQuery].reduce(
+        (total, [query, count]) =>
+          total + (query.startsWith('select ') && query.includes(`from "${table}"`) ? count : 0),
+        0,
+      ),
+      // One per transaction unit that reads it (two since POD-8383) and one for the projection
+      // outside them, where a read held between operations answered before POD-8378.
+      `${table} reads across the send's transaction units and its projection`,
+    ).toBe(3)
+  }
 }
 
 // These are work budgets, not latency budgets: each case also builds hundreds of
@@ -228,7 +246,7 @@ describe('mail send: pinned statement counts', { timeout: fixtureTimeout }, () =
             workspace: f.store.workspaceId,
             kind: 'housekeeping.steward-poll',
             key: '',
-            lane: 'machine-link',
+            lane: 'worker',
             holder: 'benchmark-worker',
             holdMs: 60_000,
           })
@@ -308,7 +326,7 @@ describe('mail send: pinned statement counts', { timeout: fixtureTimeout }, () =
         // POD-7955: the inserts check the saved job key; covered expiry, queue and
         // steward reasons issue no housekeeping statements, with either policy.
         for (const tally of [counts.small, counts.large]) {
-          expect(tally.statements).toBe(91)
+          expect(tally.statements).toBe(trpcSessionStatements)
           expect(
             [...tally.byQuery.keys()].filter((key) => /from "workspace_meta"/.test(key)),
           ).toEqual([])
@@ -334,7 +352,29 @@ describe('mail send: pinned statement counts', { timeout: fixtureTimeout }, () =
   // POD-7894 (97e45d75d8): three durable Concertmaster job upserts replace its inline flag read: 86 -> 88.
   // POD-7955: covered housekeeping removes its policy read and six upserts: 97 -> 90.
   // POD-7916 retains one queued-input retry upsert: 90 -> 91.
-  const trpcSessionStatements = 91
+  // POD-8045: no session object holds a draft time; each of the send's session projection
+  // passes reads the draft times from the table: 91 -> 97.
+  // POD-8238 (statement diff against 3a179e6eaf, at c67725f614): each of the six session
+  // projection passes in the send's write resolves the draft ref's repo id, and the repo
+  // registry is not held inside a transaction: a repos and a repo_prefixes read each, +12.
+  // The draft clear is a write of its own (an update, its capture drain and the head read,
+  // less the draft read it replaces): +2. Two more session reads (+2), no session insert (-1).
+  // 97 -> 112.
+  // POD-8329: VM baseline ed483de65f runs 121 (the historical 112 pin had drifted).
+  // Six registry reads become one per unit across the send's three units: 121 -> 115.
+  // POD-8162: the session is restored from rows (its id read, offers, observation checkpoints and
+  // snooze: 4 statements) five times more in one send, and who is connected is read
+  // from machine_links twice: 115 -> 137.
+  // VM baseline 2a64444d3c runs 117 (the 115 pin had drifted): 137 -> 139.
+  // POD-8372 (statement diff against 2467825cd6): the turn to the running agent is queued from
+  // its row in any process, which reads the session row where the machine read its resident
+  // session: +1. 139 -> 140.
+  // POD-8378: the session projection reads the repo registry once (repos, repo_prefixes) where
+  // a read held between operations answered: +2. 140 -> 142.
+  // Integrate ec096ff153 (POD-8383, messages to parked agents) runs 102; with POD-8378 104. 142 -> 104.
+  // POD-7808: read the saved outcome instead of a local promise, and commit admission with
+  // its queue row. Measured on the agents VM at both sizes: 104 -> 110, still fixed.
+  const trpcSessionStatements = 110
 
   // POD-6218: the earliest admin is one statement (its row) and is read once per
   // operation, and so are its settings (`meta`, `user_preferences`). tRPC to a session
@@ -371,6 +411,7 @@ describe('mail send: pinned statement counts', { timeout: fixtureTimeout }, () =
     // POD-6920: derived change capture (no build before the write; one drain after it): tRPC messages.send to a session 118 -> 92.
     const counts = await expectConstantStatements(trpcToSession, trpcSessionStatements)
     for (const tally of [counts.small, counts.large]) {
+      expectTransactionRegistryReads(tally)
       // Housekeeping policy is read only by its job (POD-7955). The Concertmaster
       // flag is read by its durable reaction, outside the send (POD-7894).
       expect(
@@ -404,7 +445,18 @@ describe('mail send: pinned statement counts', { timeout: fixtureTimeout }, () =
       // POD-7894: three reaction job upserts replace the Concertmaster flag read: 128 -> 130.
       // POD-7913 adds two hop-row upserts; POD-7955 removes seven housekeeping calls.
       // POD-7916 retains the queue retry upsert: 132 -> 133.
-      133,
+      // POD-8045: one draft-time read per session projection pass: 133 -> 139.
+      // POD-8238: the statements above (+15), the draft clear's own transaction (begin and
+      // commit, +2) and two more savepoints (+4): 139 -> 160.
+      // POD-8329: VM baseline ed483de65f runs 169 (the historical 160 pin had drifted).
+      // One registry read per transaction removes six round trips: 169 -> 163.
+      // POD-8162: the statements above (+22): 163 -> 185.
+      // VM baseline 2a64444d3c makes 165 (the 163 pin had drifted): 185 -> 187.
+      // POD-8372: the session row read the queued turn makes: 187 -> 188.
+      // POD-8378: the repo registry read (+2): 188 -> 190.
+      // Integrate ec096ff153 (POD-8383, messages to parked agents) runs 138; with POD-8378 140. 190 -> 140.
+      // POD-7808: the saved outcome and atomic admission add six fixed round trips.
+      146,
     )
   })
 
@@ -513,7 +565,12 @@ describe('mail send: pinned statement counts', { timeout: fixtureTimeout }, () =
       // POD-6920: derived change capture (no build before the write; one drain after it): 17 -> 20.
       // POD-7597 (bd9965a2a4): no active-admin read on an in-process session read: 20 -> 19.
       // POD-7955: covered housekeeping removes the policy read and two upserts: 22 -> 19.
-      19,
+      // POD-8045: one draft-time read per session projection pass: 19 -> 20.
+      // POD-8162: the members' sessions are read from rows (an id read, their offers, their
+      // observation checkpoints: +3) and who is connected from machine_links (+2): 20 -> 25.
+      // POD-8378: the repo registry read (+2): 25 -> 27.
+      // POD-7808: the adapter reads its saved outcome once: 27 -> 28.
+      28,
     )
   })
 
@@ -533,17 +590,34 @@ describe('mail send: pinned statement counts', { timeout: fixtureTimeout }, () =
   // POD-7955: removes seven housekeeping statements while retaining the five
   // operation-wide reused reads in the relay: 82 -> 75.
   // POD-7916 retains one queued-input retry upsert: 75 -> 76.
-  const relaySessionStatements = 76
+  // POD-8045: no session object holds a draft time; each of the send's session projection
+  // passes reads the draft times from the table: 76 -> 84.
+  // POD-8238: as over tRPC, six repo registry reads in the projection passes (+12), the
+  // draft clear's own write (+2), two more session reads (+2), no session insert (-1): 84 -> 99.
+  // POD-8329: VM baseline ed483de65f runs 101 (the historical 99 pin had drifted).
+  // Six registry reads become one per unit across the send's three units: 101 -> 95.
+  // POD-8162: the session is restored from rows (its id read, offers, observation checkpoints and
+  // snooze: 4 statements) seven times more in one send, and who is connected is read
+  // from machine_links twice: 95 -> 125.
+  // VM baseline 2a64444d3c runs 97 (the 95 pin had drifted): 125 -> 127.
+  // POD-8372: as over tRPC, the session row read the queued turn makes: 127 -> 128.
+  // POD-8378: the session projection reads the repo registry once (repos, repo_prefixes) where
+  // a read held between operations answered: +2. 128 -> 130.
+  // Integrate ec096ff153 (POD-8383, messages to parked agents) runs 97; with POD-8378 99. 130 -> 99.
+  // POD-7808: the saved outcome and atomic admission cost five fixed statements: 99 -> 104.
+  const relaySessionStatements = 104
 
   it('through the agent relay, to a running session', async () => {
     // POD-6920: derived change capture (no build before the write; one drain after it): relayed messages.send to a session 110 -> 84.
     const counts = await expectConstantStatements(relayToSession, relaySessionStatements)
-    for (const tally of [counts.small, counts.large])
+    for (const tally of [counts.small, counts.large]) {
+      expectTransactionRegistryReads(tally)
       expect(
         [...tally.byQuery]
           .filter(([key]) => /from "workspace_meta"/.test(key))
           .reduce((n, [, count]) => n + count, 0),
       ).toBe(0)
+    }
   })
 
   it('relay pin is armed', async () => {
@@ -560,7 +634,17 @@ describe('mail send: pinned statement counts', { timeout: fixtureTimeout }, () =
     // POD-7894: the removed Concertmaster flag read costs one fewer round trip: 114 -> 113.
     // POD-7955: remove seven housekeeping calls: 118 -> 111.
     // POD-7916 retains the queue retry upsert: 111 -> 112.
-    await expectConstantRoundTrips(relayToSession, 112)
+    // POD-8045: one draft-time read per session projection pass: 112 -> 120.
+    // POD-8238: the statements (+15), the draft clear's transaction (+2), two savepoints (+4): 120 -> 141.
+    // POD-8329: VM baseline ed483de65f runs 143 (the historical 141 pin had drifted).
+    // One registry read per transaction removes six round trips: 143 -> 137.
+    // POD-8162: the statements above (+30): 137 -> 167.
+    // VM baseline 2a64444d3c makes 139 (the 137 pin had drifted): 167 -> 169.
+    // POD-8372: the session row read the queued turn makes: 169 -> 170.
+    // POD-8378: the repo registry read (+2): 170 -> 172.
+    // Integrate ec096ff153 (POD-8383, messages to parked agents) runs 127; with POD-8378 129. 172 -> 129.
+    // POD-7808: five fixed round trips for the saved outcome and atomic admission.
+    await expectConstantRoundTrips(relayToSession, 134)
   })
 
   it('through the agent relay, to its own issue', async () => {
@@ -573,7 +657,12 @@ describe('mail send: pinned statement counts', { timeout: fixtureTimeout }, () =
       // POD-7558: the sender's human is checked for membership (one users read): 33 -> 34.
       // POD-7597 (bd9965a2a4): no active-admin read on an in-process session read: 34 -> 33.
       // POD-7955: covered expiry/steward reasons and job-only policy remove four calls: 30 -> 26.
-      26,
+      // POD-8045: one draft-time read per session projection pass: 26 -> 27.
+      // POD-8162: the members' sessions are read from rows (an id read, their offers, their
+      // observation checkpoints: +3) and who is connected from machine_links (+2): 27 -> 32.
+      // POD-8378: the repo registry read (+2): 32 -> 34.
+      // POD-7808: the adapter reads its saved outcome once: 34 -> 35.
+      35,
     )
   })
 
@@ -589,7 +678,12 @@ describe('mail send: pinned statement counts', { timeout: fixtureTimeout }, () =
       // read the issue and the session's queued-message count: 31 -> 29.
       // POD-7597 (bd9965a2a4): no active-admin read on an in-process session read: 29 -> 28.
       // POD-7955: covered expiry/steward reasons and job-only policy remove four calls: 27 -> 23.
-      23,
+      // POD-8045: one draft-time read per session projection pass: 23 -> 24.
+      // POD-8162: the members' sessions are read from rows (an id read, their offers, their
+      // observation checkpoints): 24 -> 27.
+      // POD-8378: the repo registry read (+2): 27 -> 29.
+      // POD-7808: the adapter reads its saved outcome once: 29 -> 30.
+      30,
     )
   })
 })

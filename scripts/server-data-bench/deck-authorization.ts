@@ -32,6 +32,7 @@ import {
 import { issueRowFixture } from '../../apps/server/src/test-support/issue-row'
 import { TEST_MACHINE_ID } from '../../apps/server/src/test-support/machine-id'
 import { openTestStore } from '../../apps/server/src/test-support/open-test-store'
+import { seedSessionRow } from '../../apps/server/src/test-support/session-row-seed'
 
 const AT = '2026-11-23T00:00:00.000Z'
 const SESSIONS = 6992
@@ -71,7 +72,7 @@ async function seed(store: SessionStore, issues: number) {
     }
     for (let i = 0; i < SESSIONS; i++) {
       const id = asSessionId(`deck-history-${String(i).padStart(5, '0')}`)
-      await store.sessions.upsertSession(fixtureWriteScope(), {
+      await seedSessionRow(store, fixtureWriteScope(), {
         id,
         ownerUserId: owner,
         agentKind: 'codex',
@@ -87,13 +88,10 @@ async function seed(store: SessionStore, issues: number) {
         durableLabel: `podium-${id}`,
         createdAt: AT,
         lastActiveAt: AT,
-        lastOutputAt: null,
-        lastInputAt: null,
         lastResumedAt: null,
         archived: false,
         workState: null,
         machineId: TEST_MACHINE_ID,
-        headless: false,
         issueId: asIssueId('iss_deck_7'),
         stoppedAt: null,
       })

@@ -36,7 +36,7 @@ import { probeStatements, type StatementProbeHolder } from './executor/statement
  *    "C")`, `lower(col)`) is used by a query: the queries it was added for write the same
  *    expression, or the planner could not match it.
  *  - The plans the SQLite-only plan tests pin (the message readers' recipient index, the
- *    shipping dependents' active-order index) hold on Postgres too.
+ *    indexed dependent lookups) hold on Postgres too.
  *  - A planted unindexed lookup and a planted sort fail it.
  *
  * It runs on the Postgres leg (`server-store-pg`). It opens a SQLite store in memory only to
@@ -106,9 +106,9 @@ type LowSelectivity = number | 'mostly-null'
 /** The workspace column: one value in every row of a self-hosted install. */
 const WORKSPACE_COLUMN = 'workspace_id'
 
-/** Is `table.column` one most rows share? These two tables are keyed by workspace alone. */
+/** Is `table.column` one most rows share? The feed is keyed by workspace alone. */
 function isLowSelectivity(table: string, column: string): boolean {
-  if (column === WORKSPACE_COLUMN) return table !== 'sync_feed' && table !== 'telegram_poll_state'
+  if (column === WORKSPACE_COLUMN) return table !== 'sync_feed'
   return LOW_SELECTIVITY.has(`${table}.${column}`)
 }
 
@@ -124,6 +124,14 @@ const SMALL_TABLES: ReadonlyMap<string, string> = new Map([
   ['automations', 'Schedules people define by hand; a handful per person.'],
   ['machines', 'The fleet: one row per enrolled machine.'],
   [
+    'machine_links',
+    "One row per machine with a live daemon link, deleted when the link ends (POD-8030): the fleet's size.",
+  ],
+  [
+    'machine_quota_readings',
+    "The newest reported quota per machine, replaced by its next report: the fleet's size.",
+  ],
+  [
     'git_watch_lists',
     "One list of watched refs per machine of the workspace (POD-7677): the fleet's size.",
   ],
@@ -135,7 +143,6 @@ const SMALL_TABLES: ReadonlyMap<string, string> = new Map([
   ['users', 'One row per member of the team.'],
   ['user_credentials', 'One row per member credential.'],
   ['member_invites', 'Open invitations, a few per member.'],
-  ['telegram_chat_bindings', 'One row per person who bound a chat.'],
   ['workflows', 'Workflow definitions people write by hand.'],
   ['workflow_revisions', 'Revisions of the workflows people write by hand.'],
   ['workflow_bindings', 'One binding per workflow target, set by hand.'],
@@ -152,9 +159,11 @@ const SMALL_TABLES: ReadonlyMap<string, string> = new Map([
   ['offers', 'At most one live offer per session, removed when cleared.'],
   ['sync_kind', 'One generation row per record kind per workspace: a few dozen.'],
   ['sync_feed', 'One row per workspace.'],
+  ['workspace_state', 'One row per workspace, like sync_feed (POD-8490).'],
+  ['workspace_usage', 'One reading and upload accounting row per workspace (POD-8505).'],
   [
-    'telegram_poll_state',
-    'One bot polling cursor per workspace (POD-7296), keyed by workspace alone.',
+    'workspace_suspensions',
+    'At most one row per suspension kind of a workspace, three kinds; most workspaces have none (POD-8490).',
   ],
   [
     'runtime_event_projection_cursors',
@@ -194,6 +203,34 @@ const MIN_MAX_SEEK =
   "entry at that end of the workspace's index range (a Limit 1 over the index), so it reads " +
   'one entry; the plan names only the workspace (POD-7024).'
 const ALLOWLIST: ReadonlyMap<string, string> = new Map([
+  ...[
+    'apps/server/src/store/workspace-purge.ts:purgeBatch',
+    'apps/server/src/store/workspace-purge.ts:clearSelfReferences',
+    'apps/server/src/store/workspace-purge.ts:purgeJobsBatch',
+    'apps/server/src/store/workspace-purge.ts:purgeWindowsBatch',
+    'apps/server/src/store/conversations/transcript-index.ts:purgeTranscriptRows',
+  ].map(
+    (key) =>
+      [
+        key,
+        "The workspace purge's bounded batch (POD-8495): the subquery reads the ctids of at most 5,000 of a deleted workspace's rows (the workspace's key range, or where that workspace is most of the table a sequential scan with the workspace filter), and its LIMIT stops it there; the statement then fetches each row by its ctid. The purge deletes the whole workspace, so reading its rows is the work itself. Only a deleted workspace's purge job runs it.",
+      ] as const,
+  ),
+  [
+    'apps/server/src/store/session-tool-tokens.ts:deleteAllTokens',
+    "A vault reset only (POD-8454): it deletes the key every session tool token is derived from, so it deletes all of the workspace's tokens with it. An operator action, never on a request path.",
+  ],
+  [
+    'apps/server/src/store/blob-deletions.ts:next',
+    'The first due_at entry of the workspace covering index, LIMIT 1: a head seek independent of the retained file count (POD-8560).',
+  ],
+  [
+    'apps/server/src/store/jobs.ts:dueScanOfSet',
+    "The machine-link runner's due scan of the workspaces it serves (POD-8092): a LATERAL seek " +
+      'of idx_jobs_due_workspace (lane, workspace_id, due_at) per listed workspace, each in due ' +
+      'order and bounded by the limit, so it sorts at most `limit` rows per served workspace, ' +
+      "never another workspace's waiting rows, and keeps the first `limit`.",
+  ],
   [
     'apps/server/src/store/housekeeping.ts:expireQueued',
     "Expires one session's transient inbox through a cutoff, oldest queue_order first (POD-7293). " +
@@ -229,8 +266,24 @@ const ALLOWLIST: ReadonlyMap<string, string> = new Map([
     'A covering-index seek to the first created_at entry of one workspace, LIMIT 1. The workspace-only prefix returns one entry whatever the upload backlog.',
   ],
   [
-    'apps/server/src/store/queued-input.ts:machinesWaiting',
-    "The queued input retry job's read (POD-7916): it walks queued_messages_session, the index of a transient queue that holds only undelivered text, and finds each row's session by primary key; the sort de-duplicates and orders the machines of those few rows, and LIMIT bounds what it returns. Under the forced settings the plan is clean; the sorts above are the planner's choice on an empty catalogue.",
+    'apps/server/src/store/queued-input.ts:sessionsAwaitingDelivery',
+    "The queued input retry job's read (POD-7916, POD-8062): it walks queued_messages_session, the index of a transient queue that holds only undelivered text, and finds each row's session by primary key; the sort de-duplicates and orders the sessions of those few rows, and LIMIT bounds what it returns. No session history is read.",
+  ],
+  [
+    'apps/server/src/store/machine-commands.ts:unsentInPartition',
+    "A deleted session's commands that never left the server, oldest first (POD-8066): the partition's waiting commands, read through its key. Waiting is the backlog hand-over empties, so the sort orders a few rows of one session, never its history; it runs once per session delete.",
+  ],
+  [
+    'apps/server/src/store/chatgpt-sign-in-attempts.ts:earliestDeleteAt',
+    "The ChatGPT sign-in attempt expiry job's next due time (POD-7999): ORDER BY delete_at LIMIT 1 " +
+      'along idx_chatgpt_sign_in_attempts_delete (workspace_id, delete_at) reads the first entry ' +
+      'of the workspace, in index order, and stops; no sort.',
+  ],
+  [
+    'apps/server/src/store/machine-pairing-codes.ts:earliestExpiry',
+    "The machine pairing code expiry job's next due time (POD-7998): ORDER BY expires_at LIMIT 1 " +
+      'along idx_machine_pairing_codes_expiry (workspace_id, expires_at) reads the first entry of ' +
+      'the workspace, in index order, and stops; no sort.',
   ],
   [
     'apps/server/src/store/jobs.ts:parkedByKind',
@@ -257,10 +310,6 @@ const ALLOWLIST: ReadonlyMap<string, string> = new Map([
   [
     'apps/server/src/store/sessions.ts:sessionById',
     'One session by its key: the sort orders one row.',
-  ],
-  [
-    'apps/server/src/store/sessions.ts:liveHeadlessSessions',
-    'Walks the partial index idx_sessions_headless: the live headless sessions only (a few), never the rest.',
   ],
   [
     'apps/server/src/store/sessions.ts:sessionsStopping',
@@ -366,12 +415,20 @@ const ALLOWLIST: ReadonlyMap<string, string> = new Map([
     'Sorts the grants on the resources of the IN list: a few each.',
   ],
   [
+    'apps/server/src/store/grants.ts:actingGrantsOfResources',
+    "Sorts the grants on the resources of the IN list, less disabled members' edges (POD-8449): a few each.",
+  ],
+  [
     'apps/server/src/store/grants.ts:grantsOfResourceKeys',
     'Sorts the grants on the resources of the two IN lists: a few each.',
   ],
   [
     'apps/server/src/store/interactions.ts:openInteractions',
     'Sorts the open interactions only (status index); answered ones are not read.',
+  ],
+  [
+    'apps/server/src/store/interactions.ts:openInteractionsOwnedBy',
+    "Sorts one member's open interactions only (status index, each row's session by its primary key, POD-8700); answered ones are not read.",
   ],
   [
     'apps/server/src/store/issue-listings.ts:labelsOfIssues',
@@ -422,40 +479,6 @@ const ALLOWLIST: ReadonlyMap<string, string> = new Map([
     'Sorts the sessions one issue deleted: a few.',
   ],
   [
-    'apps/server/src/store/shipping.ts:queuedOrdersOfLane',
-    'Sorts the queued orders of one lane, found through idx_ship_orders_lane.',
-  ],
-  [
-    'apps/server/src/store/shipping.ts:queuedOrdersOfLanes',
-    'Sorts the queued orders of the listed lanes, found through idx_ship_orders_lane: the queues of the lanes in one feed batch.',
-  ],
-  [
-    'apps/server/src/store/shipping.ts:resumableOrdersFifo',
-    'Walks only the partial index idx_ship_orders_recovery, named with INDEXED BY: unfinished execution states, excluding queued, held, shipped and cancelled orders.',
-  ],
-  [
-    'apps/server/src/store/shipping.ts:activeOrdersOfLane',
-    'Sorts the active orders of one lane, found through idx_ship_orders_lane (POD-6172).',
-  ],
-  [
-    'apps/server/src/store/shipping.ts:queuedDependentsOfIds',
-    'Reads only active orders, through the partial index idx_ship_orders_one_active_issue, and sorts them.',
-  ],
-  ['apps/server/src/store/shipping.ts:latestAttemptOfOrder', "Sorts one order's attempts: a few."],
-  [
-    'apps/server/src/store/shipping.ts:activeClaimOrdersOfLane',
-    "Sorts the claims of one lane's open trains, found through idx_ship_train_manifests_open_lane.",
-  ],
-  ['apps/server/src/store/shipping.ts:stepsOfAttempt', "Sorts one attempt's steps: tens at most."],
-  [
-    'apps/server/src/store/shipping.ts:latestStepOfEffect',
-    "Sorts one attempt's steps for one effect: a few.",
-  ],
-  [
-    'apps/server/src/store/shipping.ts:envelopeProofsOfAttempt',
-    "Sorts one attempt's effect envelopes: a few.",
-  ],
-  [
     'apps/server/src/store/user-layout.ts:worktreesOfSessions',
     'Sorts the worktrees of the sessions in its argument.',
   ],
@@ -483,6 +506,10 @@ const ALLOWLIST: ReadonlyMap<string, string> = new Map([
  * one-time repairs. The list may only shrink.
  */
 const WHOLE_TABLE_READS: ReadonlyMap<string, string> = new Map([
+  [
+    'apps/server/src/store/workspace-usage.ts:estimateRowBytes',
+    'The recurring usage.measure worker job (POD-8505) deliberately counts every row of its workspace in each workspace table, using workspace-leading index ranges when they are cheaper than a scan. Aggregating the small pg_stats catalog also requires its catalog scans and a width-grouping sort. This complete-workspace estimate runs once per configured cadence, outside a write transaction; usageOf and all request paths read only the saved result.',
+  ],
   [
     'apps/server/src/store/credentials.ts:legacySends',
     'One-time pre-vault boot import of legacy account machine sends; never a per-session or per-command read.',
@@ -630,32 +657,12 @@ const WHOLE_TABLE_READS: ReadonlyMap<string, string> = new Map([
     'Whole-table read (POD-6172): loadDrafts is a test oracle only; no production code calls it.',
   ],
   [
-    'apps/server/src/store/sessions.ts:draftTimes',
-    'Whole-table read (POD-6172): loadDraftTimes is a test oracle only; production reads the times of a known set of sessions (POD-6160).',
-  ],
-  [
     'apps/server/src/store/sessions.ts:allDraftRows',
     'Whole-table read (POD-6172): every stored draft, replayed to a connecting client (session-state replayDrafts); a row exists only while its text is not empty, so it grows with unsent drafts, not with history.',
   ],
   [
     'apps/server/src/store/user-preferences.ts:allPreferenceRows',
     'The userPreferences record builder streams stored preferences during client bootstrap; never at server startup.',
-  ],
-  [
-    'apps/server/src/store/shipping.ts:allOrders',
-    'The shipping record builders stream historical orders during client bootstrap; never at server startup. Recovery reads indexed durable debt and unfinished execution states (POD-6797).',
-  ],
-  [
-    'apps/server/src/store/shipping.ts:allStackEdgesOrdered',
-    'The shipLane record builder streams stack edges during client bootstrap; never at server startup.',
-  ],
-  [
-    'apps/server/src/store/shipping.ts:allHolds',
-    'The shipping record builders stream hold rows during client bootstrap; never at server startup.',
-  ],
-  [
-    'apps/server/src/store/shipping.ts:allReceipts',
-    'The shipping record builders stream receipt rows during client bootstrap; never at server startup.',
   ],
 
   [
@@ -878,26 +885,6 @@ const HINT_SHAPES: ReadonlyMap<string, HintShape> = new Map<string, HintShape>([
         },
       ] as const,
   ),
-  [
-    'apps/server/src/store/shipping.ts:activeOrdersFifo [undefined]',
-    {
-      reshape: [`UPDATE ship_orders SET state = 'shipped' WHERE right(id, 2) <> '00'`],
-      analyze: ['ship_orders'],
-      reason:
-        'The active orders, oldest first. Shipped and cancelled orders are the history and active ones a few among them; on that shape Postgres reads the partial index of active orders, as SQLite is told to. On the seed, where every state is as common as the next, active orders are most of the table.',
-    },
-  ],
-  [
-    'apps/server/src/store/shipping.ts:shippedLeadersOfOpenTrains [undefined]',
-    {
-      reshape: [
-        `UPDATE ship_train_manifests SET released_at = now(), release_reason = 'released' WHERE right(id, 2) <> '00'`,
-      ],
-      analyze: ['ship_train_manifests'],
-      reason:
-        'The leaders of the open trains. Released trains are the history and open ones a few; on that shape Postgres reads the partial index of open trains, as SQLite is told to. On the seed half the trains are open.',
-    },
-  ],
 
   [
     'apps/server/src/store/machine-commands.ts:expireDue [undefined]',
@@ -985,15 +972,6 @@ const PLANNER_CHOICES: ReadonlyMap<string, PlannerChoice> = new Map<string, Plan
         'Which address kinds have waiting mail (POD-7917): the gate of a delivery trigger, the first waiting row of each kind. On the seed every status is as common as the next, and the generic plan ranges idx_messages_recipient_delivery by the address kind. Where handed-on mail is the history and the stored rows a few, Postgres reads the (workspace, stored) range of idx_messages_delivery_order in its order, as SQLite is told to: it stops at the first waiting row of the kind.',
     },
   ],
-  [
-    'apps/server/src/store/credentials.ts:livePlacementsOfOwner',
-    {
-      off: NESTED_LOOP_ONLY,
-      reads: 'idx_credentials_owner',
-      reason:
-        "The owner's person-configured credentials are a small table. On the analyzed fixture Postgres scans and sorts them by created_at/id before joining their placements. The proof reads that same order through idx_credentials_owner and each credential's placements through its workspace-scoped primary key; no work-history table is scanned or sorted.",
-    },
-  ],
   ...(
     [
       'automationRun.recent',
@@ -1012,6 +990,7 @@ const PLANNER_CHOICES: ReadonlyMap<string, PlannerChoice> = new Map<string, Plan
   ...(
     [
       'issueProjection.byStage#sorted#stage:s',
+      'issueProjection.byStage#ids#stage:s',
       'issueProjection.byStagePriority#sorted#priority:s,stage:s',
       'issueProjection.sidebar#ids#',
     ] as const
@@ -1062,6 +1041,18 @@ const PLANNER_CHOICES: ReadonlyMap<string, PlannerChoice> = new Map<string, Plan
         },
       ] as const,
   ),
+  ...(['runningAll', 'runningByIds [4]'] as const).map(
+    (name) =>
+      [
+        `apps/server/src/store/saved-readings.ts:${name}`,
+        {
+          off: NESTED_LOOP_ONLY,
+          reads: 'idx_sessions_status',
+          reason:
+            "The activity feed's running set (POD-8049): the workspace's starting and live sessions through idx_sessions_status, each with its saved activity and its machine's link by primary key. On the seed the planner merges the whole workspace range of session_activity_pk with the running sessions sorted by id; joined row by row it reads only the running sessions' rows.",
+        },
+      ] as const,
+  ),
   [
     'apps/server/src/store/messages.ts:settleNotifiable',
     {
@@ -1075,10 +1066,6 @@ const PLANNER_CHOICES: ReadonlyMap<string, PlannerChoice> = new Map<string, Plan
     { off: KEY_LOOKUPS, reads: 'conversations_pk', reason: JSON_BATCH },
   ],
   [
-    'apps/server/src/store/conversations/index.ts:deleteMachineConversations',
-    { off: KEY_LOOKUPS, reads: 'conversations_pk', reason: JSON_BATCH },
-  ],
-  [
     'apps/server/src/store/conversations/registry.ts:adoptParents',
     { off: KEY_LOOKUPS, reads: 'conversation_identities_pk', reason: JSON_BATCH },
   ],
@@ -1086,6 +1073,16 @@ const PLANNER_CHOICES: ReadonlyMap<string, PlannerChoice> = new Map<string, Plan
     // The renewal tick of a worker's held runs (POD-7905): one statement for all of them.
     'apps/server/src/store/jobs.ts:renewJobs',
     { off: KEY_LOOKUPS, reads: 'jobs_pk', reason: JSON_BATCH },
+  ],
+  [
+    // The wake-up safety poll (POD-8303): one statement per process every 5 s.
+    'apps/server/src/store/wake-up-reads.ts:readWakeUpPoll',
+    {
+      off: KEY_LOOKUPS,
+      reads: 'machine_nudges_pk',
+      reason:
+        "The wake-up poll's nudge counters of the machines whose socket a process holds, with its workspaces' feed heads (POD-8303). The machines are a JSON list of (workspace, machine) pairs that Postgres estimates at 100 rows, so against the audit's 10,000-row machine_nudges it hashes the whole table. Joined pair by pair (the proof), it reads machine_nudges_pk by its leading workspace_id and machine_id; a process holds a few sockets, so at a real table's size that is also the cheaper plan. The head arm reads sync_feed, one row per workspace.",
+    },
   ],
   [
     'apps/server/src/store/events.ts:runtimeEventsAfter',
@@ -2103,23 +2100,6 @@ describe.runIf(ENGINE === 'pg')('every Postgres query is served by an index (POD
         /\b(offers|runtime_event_checkpoints|session_observation_checkpoints)\b/,
       )
     }
-  })
-
-  it("reads the shipping dependents through the active orders' partial index", async () => {
-    // As the SQLite test asks it (`shipping-lane-reads.test.ts`): the queued orders that
-    // depend on one issue, on a database whose orders are mostly shipped history, for the
-    // state's value itself. A generic plan cannot know the state is `queued`.
-    const entry = audited.find(
-      (each) =>
-        each.key === 'apps/server/src/store/shipping.ts:queuedDependentsOfIds' && each.shape === 1,
-    )
-    expect(entry).toBeDefined()
-    const plan = await explainShaped(admin, (entry as AuditedStatement).sql, {
-      reshape: [`UPDATE ship_orders SET state = 'shipped' WHERE right(id, 2) <> '00'`],
-      analyze: ['ship_orders'],
-      values: [WS_LITERAL, "'queued'", "'dependency'"],
-    })
-    expect(indexesInPlan(plan)).toContain('idx_ship_orders_one_active_issue')
   })
 
   it('reads in index order where SQLite does, NULL order included (POD-6992)', () => {

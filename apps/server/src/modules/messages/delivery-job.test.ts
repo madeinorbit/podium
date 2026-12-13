@@ -7,8 +7,8 @@
  * behaviour in the core-process suites.
  */
 import { asIssueId, asSessionId, asThreadId, type IssueId, subscriptionRowId } from '@podium/model'
-import { type SQL, sql } from 'drizzle-orm'
 import { describe, expect, it } from 'vitest'
+import type { ApiServices } from '../../api-services'
 import type { MessageRow } from '../../store'
 import {
   crashBetweenEffectAndFinish,
@@ -26,11 +26,15 @@ import {
 import { messageTestWriter } from '../../test-support/message-writer'
 import { seedMessage } from '../../test-support/seed-message'
 import { countStatements } from '../../test-support/statement-count'
-import { storeSql } from '../../test-support/store-sql'
+import { createJobKinds } from '../jobs/kinds'
 import { MACHINE_LINK_ALLOWLIST } from '../jobs/machine-link-allowlist'
 import { JobRunner } from '../jobs/runner'
 import { type MailHarness, mailHarness } from './characterization-support'
-import { DELIVERY_RECHECK_MS, MESSAGE_DELIVERY_JOB_KIND } from './delivery-job'
+import {
+  DELIVERY_RECHECK_MS,
+  defineMessageDeliveryJob,
+  MESSAGE_DELIVERY_JOB_KIND,
+} from './delivery-job'
 import {
   DELIVERY_SAFETY_NET_MS,
   MESSAGE_DELIVERY_JOB,
@@ -91,16 +95,60 @@ async function waiting(h: MailHarness, count: number, live: boolean, prefix = 'm
 }
 
 describe('the messages.deliver kind', () => {
-  it('is held, parks at its limit, pages by the delivery page and names POD-7344', () => {
+  it('runs on lane worker, held, parks at its limit and pages by the delivery page (POD-8471)', () => {
     expect(MESSAGE_DELIVERY_JOB_KIND).toMatchObject({
       kind: 'messages.deliver',
-      lane: 'machine-link',
+      lane: 'worker',
       held: true,
       atLimit: 'park',
       maxItems: DELIVERY_TARGET_PAGE_LIMIT,
-      needsMachineLink: { removedBy: 'POD-7344' },
     })
-    expect(MACHINE_LINK_ALLOWLIST.get('messages.deliver')).toBe('POD-7344')
+    // The registry gives a flagged kind lane machine-link, so lane worker means no flag.
+    expect(MESSAGE_DELIVERY_JOB.lane).toBe('worker')
+    expect(MACHINE_LINK_ALLOWLIST.has('messages.deliver')).toBe(false)
+  })
+
+  it("runs the pass of the workspace's api services it is given (ctx.services)", async () => {
+    await withHarness(async (h) => {
+      const target = await waiting(h, 2, true)
+      await requestMessageDelivery(h.store.messages, [target])
+      const kinds = createJobKinds()
+      defineMessageDeliveryJob(kinds)
+      const asked: string[] = []
+      const result = await runJobNow(h.store.database, kinds, {
+        kind: DELIVERY_KIND,
+        workspace: h.store.workspaceId,
+        key: deliveryTargetKey(target),
+        services: async () => {
+          asked.push('services')
+          return { messages: h.svc } as unknown as ApiServices
+        },
+      })
+      expect(result?.outcome).toBe('done')
+      expect(asked).toEqual(['services'])
+      expect(
+        h.pushes.map((push) => (push as { sourceMessageId?: string }).sourceMessageId),
+      ).toEqual(['m-0', 'm-1'])
+    })
+  })
+
+  it('refuses to run where no api services are given', async () => {
+    await withHarness(async (h) => {
+      const target = await waiting(h, 1, true)
+      await requestMessageDelivery(h.store.messages, [target])
+      const kinds = createJobKinds()
+      defineMessageDeliveryJob(kinds)
+      const result = await runJobNow(h.store.database, kinds, {
+        kind: DELIVERY_KIND,
+        workspace: h.store.workspaceId,
+        key: deliveryTargetKey(target),
+      })
+      expect(result?.outcome).toBe('failed')
+      expect(result?.error).toContain("runs where a workspace's api services are")
+      // The row waits for its retry: nothing was handed on.
+      expect(h.pushes).toEqual([])
+      expect(await deliveryJob(h.store, target)).toBeDefined()
+    })
   })
 })
 
@@ -225,7 +273,6 @@ describe('a trigger (design 7)', () => {
         database: h.store.database,
         kinds: deliveryJobKinds(h.svc),
         lane: MESSAGE_DELIVERY_JOB.lane,
-        workspace: h.store.workspaceId,
       })
       const counted = await countStatements(h.store, async () => await runner.pollOnce())
       expect([...counted.byQuery.keys()].filter((query) => /\bmessages\b/.test(query))).toEqual([])
@@ -281,7 +328,7 @@ describe('a run that repeats or dies (design 6)', () => {
 })
 
 describe('a long walk', () => {
-  it('a full page stays inside the machine-link loop budget', async () => {
+  it('a full page stays inside the loop budget', async () => {
     await withHarness(async (h) => {
       const target = await waiting(h, DELIVERY_TARGET_PAGE_LIMIT, false)
       await requestMessageDelivery(h.store.messages, [target])
@@ -515,61 +562,6 @@ describe('mail that waits for its recipient has no due job (POD-7974)', () => {
         expect(await h.svc.deliverTarget({ kind: 'issue', id: issue.id })).toBe('done')
       })
       expect(counted.statements).toBe(1)
-    })
-  })
-})
-
-describe('the boot cleanup of the jobs older versions kept (POD-7974)', () => {
-  it('drops idle rows of mail that waits for its recipient, in one statement', async () => {
-    await withHarness(async (h) => {
-      const later = Date.now() + DELIVERY_RECHECK_MS
-      const dueLater = async (key: string, extra: SQL = sql``) =>
-        await storeSql(h.store).run(
-          sql`UPDATE jobs SET due_at = ${later} ${extra} WHERE workspace_id = ${h.store.workspaceId} AND kind = ${DELIVERY_KIND} AND job_key = ${key}`,
-        )
-      // As an older version left them: re-checks 30 minutes ahead.
-      const idleIssue = await waiting(h, 1, false, 'idle-issue')
-      const idleSession = await parked(h, 'idle-session')
-      await dueLater(deliveryTargetKey(idleIssue))
-      await dueLater(deliveryTargetKey(idleSession))
-      // Kept: a wake row's target (a cooldown ends at a time) ...
-      h.put({ sessionId: asSessionId('waker'), status: 'hibernated' })
-      await seedMessage(h.store.messages, {
-        ...row('wake-0', asIssueId('unused'), at(0)),
-        toKind: 'session',
-        toId: 'waker',
-        lifecycle: 'wake',
-      })
-      await dueLater('session:waker')
-      // ... a row due now (a trigger's, a fresh send's safety net) ...
-      const fresh = await waiting(h, 1, false, 'fresh')
-      // ... a parked row and a held one.
-      const parkedRow = await waiting(h, 1, false, 'parked-row')
-      await dueLater(deliveryTargetKey(parkedRow), sql`, parked_at = 1`)
-      const heldRow = await waiting(h, 1, false, 'held-row')
-      await dueLater(
-        deliveryTargetKey(heldRow),
-        sql`, holder = 'another-process', hold_until = ${later}`,
-      )
-
-      let dropped: string[] = []
-      const counted = await countStatements(h.store, async () => {
-        dropped = await h.store.messages.dropIdleDeliveryJobs()
-      })
-      expect(counted.statements).toBe(1)
-      expect(dropped.sort()).toEqual(
-        [deliveryTargetKey(idleIssue), deliveryTargetKey(idleSession)].sort(),
-      )
-      expect((await deliveryJobs(h.store)).map((job) => job.key).sort()).toEqual(
-        [
-          'session:waker',
-          deliveryTargetKey(fresh),
-          deliveryTargetKey(parkedRow),
-          deliveryTargetKey(heldRow),
-        ].sort(),
-      )
-      // Run again: nothing left to drop.
-      expect(await h.store.messages.dropIdleDeliveryJobs()).toEqual([])
     })
   })
 })

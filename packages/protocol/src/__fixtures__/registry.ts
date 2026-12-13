@@ -47,7 +47,6 @@ import * as gitWatch from '../messages/git-watch'
 import * as github from '../messages/github'
 import * as handoff from '../messages/handoff'
 import * as harness from '../messages/harness'
-import * as headless from '../messages/headless'
 import * as hibernation from '../messages/hibernation'
 import * as homes from '../messages/homes'
 import * as host from '../messages/host'
@@ -56,7 +55,9 @@ import * as inventory from '../messages/inventory'
 import * as issues from '../messages/issues'
 import * as localLink from '../messages/local-link'
 import * as logs from '../messages/logs'
+import * as machineCommandFiles from '../messages/machine-command-files'
 import * as machineCommands from '../messages/machine-commands'
+import * as machineQueries from '../messages/machine-queries'
 import * as machineReports from '../messages/machine-reports'
 import * as machineSessionsHeld from '../messages/machine-sessions-held'
 import * as machineSettings from '../messages/machine-settings'
@@ -72,9 +73,10 @@ import * as sessionAccess from '../messages/session-access'
 import * as sessionActivity from '../messages/session-activity'
 import * as sessionAgentState from '../messages/session-agent-state'
 import * as sessionAuth from '../messages/session-auth'
+import * as sessionCwd from '../messages/session-cwd'
+import * as sessionFacts from '../messages/session-facts'
 import * as sessionRun from '../messages/session-run'
 import * as sessionTitle from '../messages/session-title'
-import * as shipping from '../messages/shipping'
 import * as sync from '../messages/sync'
 import * as terminal from '../messages/terminal'
 import * as transcript from '../messages/transcript'
@@ -83,11 +85,14 @@ import * as update from '../messages/update'
 import * as workflows from '../messages/workflows'
 import * as workspace from '../messages/workspace'
 import * as perf from '../perf'
+import * as activityFeed from '../planes/activity-feed'
 import * as presenceRooms from '../planes/presence-rooms'
 import * as topics from '../planes/topics'
 
 /** One fixture family == one protocol module. The name is the golden filename. */
 const MODULES: ReadonlyArray<readonly [family: string, module: Record<string, unknown>]> = [
+  // The activity feed of running sessions (POD-8049): its frames and entry.
+  ['activity-feed', activityFeed],
   ['approvals', approvals],
   ['model', model],
   ['binary-envelope', binaryEnvelope],
@@ -111,7 +116,6 @@ const MODULES: ReadonlyArray<readonly [family: string, module: Record<string, un
   ['hibernation', hibernation],
   ['handoff', handoff],
   ['harness', harness],
-  ['headless', headless],
   ['homes', homes],
   ['installs', installs],
   ['conversation', conversation],
@@ -124,6 +128,9 @@ const MODULES: ReadonlyArray<readonly [family: string, module: Record<string, un
   ['machine-settings', machineSettings],
   // Machine commands (POD-7688): arms of ControlMessage and DaemonMessage.
   ['machine-commands', machineCommands],
+  ['machine-command-files', machineCommandFiles],
+  // Machine queries (POD-8022): the two generic frames of every kind, and the kinds' shapes.
+  ['machine-queries', machineQueries],
   // Machine reports (POD-7725): arms of ControlMessage and DaemonMessage, and the report bodies.
   ['machine-reports', machineReports],
   ['machine-sessions-held', machineSessionsHeld],
@@ -144,18 +151,16 @@ const MODULES: ReadonlyArray<readonly [family: string, module: Record<string, un
   // The terminal activity the daemon keeps (POD-7679): a machine report body.
   ['session-activity', sessionActivity],
   ['session-title', sessionTitle],
+  // A session's model, mode and colour (POD-8002): machine report bodies.
+  ['session-facts', sessionFacts],
   ['search', search],
   ['server', server],
   ['server-transfer', serverTransfer],
   ['session-access', sessionAccess],
   ['session-auth', sessionAuth],
+  // The folder a session works in (POD-8004): a machine report body.
+  ['session-cwd', sessionCwd],
   ['session-run', sessionRun],
-  // Registered late (the module shipped before its family did), which is why
-  // `shippingJobRequest` / `shippingJobResult` reached ControlMessage and
-  // DaemonMessage with no fixture and the arm-coverage assertions failed. The
-  // registry is mechanical about a module's SCHEMAS, not about the module list —
-  // so a new message file still has to be named here once.
-  ['shipping', shipping],
   ['sync', sync],
   ['terminal', terminal],
   // Topics on the stream plane (ADR 7 Am.2 D23, POD-5800): their frames are arms of

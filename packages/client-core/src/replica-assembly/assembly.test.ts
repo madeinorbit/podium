@@ -5,7 +5,8 @@ import { Outbox as KernelOutbox, type OutboxSubmitOutcome } from '@podium/sync/o
 import { IDBFactory } from 'fake-indexeddb'
 import { describe, expect, it, vi } from 'vitest'
 import { createAccountEraser, createSingleServerAccounts } from '../accounts'
-import { principalKeyPrefix, type StorageApi } from '../replica'
+import { asClientPrincipal } from '../principal'
+import { preparePrincipalNamespace, principalKeyPrefix, type StorageApi } from '../replica'
 import { outboxCommandFor } from '../runtime-root/outbox/wiring'
 import { createMemoryTranscriptBackend } from '../transcript-store'
 import type { DeviceStorage } from '../ui/device-storage'
@@ -832,6 +833,110 @@ describe('sign-out with a live screen', () => {
       expect(await accounts.profiles.loadPendingProfileCleanups()).toEqual([])
     } finally {
       screen.close()
+      await assembly.dispose()
+    }
+  })
+})
+
+/**
+ * THE READING CACHE (POD-8047) lives in the replica's database: read once when the assembly
+ * opens, sealed and erased with the person's replica at sign-out, and expired with it by the
+ * namespace retention rule. It is replica data, never authored work.
+ */
+describe('reading cache in the replica database', () => {
+  const DAY = 24 * 60 * 60 * 1_000
+  const bob = JSON.stringify(['installation-a', 'bob'])
+  const record = (entityId: string) => ({
+    entity: 'session',
+    entityId,
+    value: { sessionId: entityId },
+    provenance: { seq: 1 },
+  })
+  const reading = (entityId: string, observedAt: number) => ({
+    entity: 'session',
+    entityId,
+    topic: 'session.activity',
+    value: {
+      busy: false,
+      active: false,
+      lastInputAt: null,
+      lastOutputAt: null,
+      activityAt: new Date(observedAt).toISOString(),
+    },
+    observedAt,
+    writtenAt: observedAt,
+  })
+  const storeOn = (factory: IDBFactory) => () =>
+    IndexedDbSyncStore.open({ factory: factory as never, onDegraded: () => {} })
+  /** A person's replica region with one session and its cached reading. */
+  async function seed(factory: IDBFactory, who: string): Promise<void> {
+    const store = await storeOn(factory)()
+    const cache = store.viewFor(who).cache
+    cache.installSnapshot([record('S1')], cursor, [])
+    await store.settled()
+    await cache.writeReadingCache([reading('S1', 1_000)], [])
+    await store.close()
+  }
+  async function readingsOf(factory: IDBFactory, who: string) {
+    const store = await storeOn(factory)()
+    try {
+      return await store.viewFor(who).cache.readReadingCache()
+    } finally {
+      await store.close()
+    }
+  }
+
+  it('is read once at open; the seal refuses writes and the sign-out erase empties it', async () => {
+    const factory = new IDBFactory()
+    const storage = device()
+    await seed(factory, principal)
+    await seed(factory, bob)
+    const assembly = await openReplicaAssembly({
+      api: {} as never,
+      principal,
+      openStore: storeOn(factory),
+      settings: { storage, enumerateKeys: storage.keys, basePrefix: prefix },
+      evidence: { kind: 'single-account', principal },
+      httpSync,
+    })
+    try {
+      const replica = assembly.createReplicaFn(
+        asClientPrincipal(asUserId('alice'), 'installation-a'),
+      )
+      const cache = replica.readingCache
+      expect(cache?.loaded.map((row) => row.entityId)).toEqual(['S1'])
+      expect(cache?.holds('session', 'S1')).toBe(true)
+      expect(cache?.holds('session', 'S2')).toBe(false)
+      assembly.sealPrincipalData()
+      await cache?.write([reading('S1', 9_000)], [])
+      expect((await readingsOf(factory, principal)).map((row) => row.observedAt)).toEqual([1_000])
+      await assembly.erasePrincipalData()
+      expect(await readingsOf(factory, principal)).toEqual([])
+      // Another person's cache is theirs: untouched, and never this person's.
+      expect((await readingsOf(factory, bob)).map((row) => row.entityId)).toEqual(['S1'])
+    } finally {
+      await assembly.dispose()
+    }
+  })
+
+  it('a namespace holding only replica data and cached readings is expired by the 30-day rule', async () => {
+    const factory = new IDBFactory()
+    const storage = device()
+    const settings = { storage, enumerateKeys: storage.keys, basePrefix: prefix }
+    preparePrincipalNamespace({ ...settings, principal: bob, now: () => 0, canEvict: () => true })
+    await seed(factory, bob)
+    const assembly = await openReplicaAssembly({
+      api: {} as never,
+      principal,
+      openStore: storeOn(factory),
+      settings,
+      now: () => 31 * DAY,
+      httpSync,
+    })
+    try {
+      // The cached readings did not keep the namespace: they are not authored work.
+      expect(await readingsOf(factory, bob)).toEqual([])
+    } finally {
       await assembly.dispose()
     }
   })

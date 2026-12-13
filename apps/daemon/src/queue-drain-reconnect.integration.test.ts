@@ -16,7 +16,7 @@ const SINGLE_OPERATOR = asUserId(SOLE_USER_ID)
 import { type ControlMessage, parseControlMessage } from '@podium/protocol/daemon'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { RawData } from 'ws'
-import { SessionRegistry } from '../../server/src/relay'
+import { SessionRegistry } from '../../server/src/live/relay'
 import { assignHostMachine } from '../../server/src/test-support/host-daemon'
 import { buildReport } from './build-report'
 import { createDaemonConnection, type DaemonConnection } from './connection-state'
@@ -168,7 +168,7 @@ describe('queue-drain abandonment across a daemon disconnect', () => {
       await started
       await settled()
 
-      const { sessionId } = await registry.modules.sessions.createSession({
+      const { sessionId } = await registry.live.sessions.createSession({
         agentKind: 'claude-code',
         cwd: '/repo',
       })
@@ -183,8 +183,8 @@ describe('queue-drain abandonment across a daemon disconnect', () => {
         }),
       )
       await settled()
-      const sent = await registry.modules.messages.send(
-        registry.modules.sessions.serverWriter,
+      const sent = await registry.services.messages.send(
+        registry.live.sessions.serverWriter,
         {
           kind: 'system',
           name: 'test-mail',
@@ -234,9 +234,7 @@ describe('queue-drain abandonment across a daemon disconnect', () => {
         deliveryStatus: 'dispatched',
         deadLetteredAt: null,
       })
-      expect(await registry.modules.sessions.hasQueuedMessage(sessionId, sent.message.id)).toBe(
-        true,
-      )
+      expect(await registry.live.sessions.hasQueuedMessage(sessionId, sent.message.id)).toBe(true)
     } finally {
       if (serverSend) registry.gateway.detachDaemon(machineId, serverSend)
       await connection?.close()

@@ -96,7 +96,7 @@ describe('a principal names the workspace it acts in', () => {
       expect(logs.records).toEqual([])
       expect(actsInOrReport(member, B, 'test')).toBe(false)
       expect(logs.at('warn')).toEqual([
-        expect.objectContaining({ where: 'test', principalWorkspace: A, storeWorkspace: B }),
+        expect.objectContaining({ where: 'test', principalWorkspace: A, servingWorkspace: B }),
       ])
       expect(logs.text()).not.toContain(human)
     } finally {
@@ -161,7 +161,7 @@ describe('a capability resolves only in the workspace it was issued in (POD-7558
         expect.objectContaining({
           where: 'resolve-principal',
           capabilityWorkspace: A,
-          storeWorkspace: B,
+          servingWorkspace: B,
         }),
       )
       expect(logs.text()).not.toContain(human)

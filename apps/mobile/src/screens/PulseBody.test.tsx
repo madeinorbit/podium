@@ -1,4 +1,4 @@
-import { DEMO_QUOTA, DEMO_USAGE_BUCKETS } from '@podium/client-core/demo'
+import { DEMO_MACHINES, DEMO_QUOTA, DEMO_USAGE_BUCKETS } from '@podium/client-core/demo'
 import {
   gatingQuotaRows,
   groupQuotaByAccount,
@@ -10,7 +10,7 @@ import { MobxPool } from '@podium/client-graph/pool'
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
 import { SectionHeader } from '../components/instruments'
-import { PulseBody, type PulseBodyProps } from './PulseBody'
+import { Machines, PulseBody, type PulseBodyProps } from './PulseBody'
 import { pulseHero } from './pulse-view'
 
 const dimensions = vi.hoisted(() => ({ fontScale: 1 }))
@@ -157,4 +157,29 @@ it('opens a Pulse task by tap, but not after a horizontal drag in either directi
     view.unmount()
     pool.dispose()
   }
+})
+
+it('shows a memory query refusal with Try again', () => {
+  const retry = vi.fn()
+  const fleet = visibleFleetOperations({
+    machines: DEMO_MACHINES,
+    hosts: [],
+    loadPerCore: null,
+    capacityReadings: Object.fromEntries(
+      DEMO_MACHINES.map((machine) => [
+        machine.id,
+        {
+          state: 'unavailable' as const,
+          value: null,
+          error: { reason: 'machine-offline' as const, message: 'offline' },
+        },
+      ]),
+    ),
+  })
+  render(<Machines fleet={fleet} onRetry={retry} />)
+  const machine = fleet.machines.find((machine) => machine.capacityError)
+  expect(machine).toBeDefined()
+  expect(screen.getByText(machine!.capacityError!)).toBeTruthy()
+  fireEvent.click(screen.getAllByRole('button', { name: 'Try again' })[0]!)
+  expect(retry).toHaveBeenCalledTimes(1)
 })

@@ -8,12 +8,9 @@ function settings(experimental: Record<string, boolean> = {}): PodiumSettings {
   return { ...DEFAULT_SETTINGS, experimental }
 }
 
-// `shipwright` stands in for the hidden tier throughout this block: the resolve
-// rules are per-visibility, not per-flag, and this is the registry's hidden entry.
-// If it ever widens, retarget these at whatever is hidden then — the rules under
-// test are the tier's, and the exhaustive per-tier matrix lives in
-// packages/protocol/src/features.test.ts.
-const HIDDEN = 'shipwright'
+// The edge flag exercises server settings and config resolution. The exhaustive
+// visibility matrix lives in packages/protocol/src/features.test.ts.
+const EDGE = 'workflows'
 
 describe('getFeatureStates', () => {
   it('loads stored settings with the removed specs flag and ignores it', () => {
@@ -29,33 +26,33 @@ describe('getFeatureStates', () => {
     })
   })
 
-  it('dev mode lists a hidden flag with its definition copy; default off', () => {
+  it('dev mode lists an edge flag with its definition copy; default off', () => {
     const result = getFeatureStates(settings(), {}, { PODIUM_APP_VERSION: 'dev' })
     expect(result.devMode).toBe(true)
     expect(result.channel).toBe('stable')
-    const hidden = result.flags.find((f) => f.id === HIDDEN)
-    expect(hidden).toMatchObject({
+    const edge = result.flags.find((f) => f.id === EDGE)
+    expect(edge).toMatchObject({
       listed: true,
       enabled: false,
       source: 'default',
       locked: false,
-      visibility: 'hidden',
+      visibility: 'edge',
     })
-    expect(hidden?.name.length ?? 0).toBeGreaterThan(0)
-    expect(hidden?.description.length ?? 0).toBeGreaterThan(0)
+    expect(edge?.name.length ?? 0).toBeGreaterThan(0)
+    expect(edge?.description.length ?? 0).toBeGreaterThan(0)
   })
 
-  it('production stable does not list hidden flags', () => {
+  it('production stable does not list edge flags', () => {
     const result = getFeatureStates(
-      settings({ [HIDDEN]: true }),
+      settings({ [EDGE]: true }),
       {},
       {
         PODIUM_APP_VERSION: '1.2.3',
       },
     )
     expect(result.devMode).toBe(false)
-    const hidden = result.flags.find((f) => f.id === HIDDEN)
-    expect(hidden).toMatchObject({
+    const edge = result.flags.find((f) => f.id === EDGE)
+    expect(edge).toMatchObject({
       listed: false,
       enabled: false,
       source: 'default',
@@ -65,13 +62,13 @@ describe('getFeatureStates', () => {
 
   it('honors user toggle when listed (dev)', () => {
     const result = getFeatureStates(
-      settings({ [HIDDEN]: true }),
+      settings({ [EDGE]: true }),
       {},
       {
         PODIUM_APP_VERSION: 'dev',
       },
     )
-    expect(result.flags.find((f) => f.id === HIDDEN)).toMatchObject({
+    expect(result.flags.find((f) => f.id === EDGE)).toMatchObject({
       listed: true,
       enabled: true,
       source: 'user',
@@ -80,11 +77,11 @@ describe('getFeatureStates', () => {
   })
 
   it('config override force-enables and locks', () => {
-    const config: PodiumConfig = { features: { [HIDDEN]: true } }
-    const result = getFeatureStates(settings({ [HIDDEN]: false }), config, {
+    const config: PodiumConfig = { features: { [EDGE]: true } }
+    const result = getFeatureStates(settings({ [EDGE]: false }), config, {
       PODIUM_APP_VERSION: '1.0.0',
     })
-    expect(result.flags.find((f) => f.id === HIDDEN)).toMatchObject({
+    expect(result.flags.find((f) => f.id === EDGE)).toMatchObject({
       listed: false,
       enabled: true,
       source: 'config',
@@ -93,11 +90,11 @@ describe('getFeatureStates', () => {
   })
 
   it('config force-disables even when user is on and listed', () => {
-    const config: PodiumConfig = { features: { [HIDDEN]: false } }
-    const result = getFeatureStates(settings({ [HIDDEN]: true }), config, {
+    const config: PodiumConfig = { features: { [EDGE]: false } }
+    const result = getFeatureStates(settings({ [EDGE]: true }), config, {
       PODIUM_APP_VERSION: 'dev',
     })
-    expect(result.flags.find((f) => f.id === HIDDEN)).toMatchObject({
+    expect(result.flags.find((f) => f.id === EDGE)).toMatchObject({
       listed: true,
       enabled: false,
       source: 'config',
@@ -164,7 +161,6 @@ describe('retired reader pilot', () => {
     )
     expect(result.devMode).toBe(false)
     expect(result.flags.find((flag) => flag.id === 'mobx-sidebar')).toBeUndefined()
-    expect(result.flags.find((flag) => flag.id === HIDDEN)?.listed).toBe(false)
   })
 
   it.each([
@@ -212,7 +208,7 @@ describe('serverFeatureFacts (welcome, POD-5798, POD-6677)', () => {
         { PODIUM_APP_VERSION: '1.2.3' },
         settings({ 'git-panel': true, 'runtime-drivers': true }),
       ],
-      [{}, { PODIUM_APP_VERSION: 'dev' }, settings({ [HIDDEN]: true })],
+      [{}, { PODIUM_APP_VERSION: 'dev' }, settings({ [EDGE]: true })],
       [
         { features: { 'runtime-drivers': false } } as PodiumConfig,
         { PODIUM_APP_VERSION: '1.2.3' },
@@ -252,21 +248,21 @@ describe('serverFeatureFacts (welcome, POD-5798, POD-6677)', () => {
 
 describe('isFeatureEnabled', () => {
   it('returns false by default', () => {
-    expect(isFeatureEnabled(HIDDEN, settings(), {}, { PODIUM_APP_VERSION: 'dev' })).toBe(false)
+    expect(isFeatureEnabled(EDGE, settings(), {}, { PODIUM_APP_VERSION: 'dev' })).toBe(false)
   })
 
   it('returns true when user enabled in dev', () => {
     expect(
-      isFeatureEnabled(HIDDEN, settings({ [HIDDEN]: true }), {}, { PODIUM_APP_VERSION: 'dev' }),
+      isFeatureEnabled(EDGE, settings({ [EDGE]: true }), {}, { PODIUM_APP_VERSION: 'dev' }),
     ).toBe(true)
   })
 
   it('returns true when config forces on (even unlisted)', () => {
     expect(
       isFeatureEnabled(
-        HIDDEN,
+        EDGE,
         settings(),
-        { features: { [HIDDEN]: true } },
+        { features: { [EDGE]: true } },
         { PODIUM_APP_VERSION: '1.0.0' },
       ),
     ).toBe(true)

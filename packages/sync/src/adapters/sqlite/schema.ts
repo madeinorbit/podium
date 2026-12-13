@@ -174,6 +174,27 @@ export const syncFeed = sqliteTable(
     headSeq: integer('head_seq').notNull(),
     /** Oldest retained seq; head + 1 when empty. Cursor + 1 must reach it. */
     floorSeq: integer('floor_seq').notNull(),
+    /**
+     * THE STRONGEST SUSPENSION THAT REFUSES WRITES (POD-8490): `suspended` or `deleting`, null
+     * while the workspace takes writes. Derived from `workspace_suspensions` and written only by
+     * the lifecycle (`apps/server/src/store/workspace-lifecycle.ts`) in the same transaction as
+     * the suspension change. It sits on the row a write transaction locks, so the lock reads it.
+     */
+    suspendedLevel: text('suspended_level'),
+    /**
+     * WHICH PROCESS HAS THE WORKSPACE LIVE (POD-8469): the random id of the `machine` process
+     * that took it, null when none does; `live_address` is where its pipe between server
+     * processes answers. Written by the live load's compare-and-set and cleared by its clean
+     * close (`apps/server/src/store/live-holder.ts`).
+     */
+    liveHolder: text('live_holder'),
+    liveAddress: text('live_address'),
+    /**
+     * THE OWNER NUMBER (POD-8469): raised by one at every take, never lowered. A write of a
+     * process that holds the workspace live is refused when it differs from the number that
+     * process took it at; on the row a write transaction locks, so the lock reads it.
+     */
+    liveEpoch: integer('live_epoch').notNull().default(0),
   },
   // NOT NULL since the keys migration (POD-7024, POD-7012's finding): a text primary key alone
   // lets SQLite store NULL, and a feed row with no workspace would be no workspace's

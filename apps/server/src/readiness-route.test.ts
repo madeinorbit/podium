@@ -1,8 +1,53 @@
+import { isServerReadiness, type ServerReadiness } from '@podium/model'
 import { Hono } from 'hono'
 import { describe, expect, it } from 'vitest'
 import { registerReadinessRoute } from './readiness-route'
+import { serverCapabilities } from './server-mode'
+
+const selfHosted = {
+  hosted: false,
+  serverUpdates: true,
+  serverTransfer: true,
+  setupRoutes: true,
+  hostSignIn: true,
+  hostMachine: true,
+}
 
 describe('public readiness route', () => {
+  it('only publishes client flags, including on hosted and machine-less installations', async () => {
+    for (const [source, expected] of [
+      [
+        serverCapabilities({ mode: 'hosted' }),
+        {
+          hosted: true,
+          serverUpdates: false,
+          serverTransfer: false,
+          setupRoutes: false,
+          hostSignIn: false,
+          hostMachine: false,
+        },
+      ],
+      [
+        serverCapabilities({ hostMachine: false }),
+        { ...selfHosted, hostMachine: false, hostSignIn: false },
+      ],
+    ] as const) {
+      const app = new Hono()
+      registerReadinessRoute(
+        app,
+        () => ({ state: 'ready', dataPlane: 'available', reason: null }),
+        undefined,
+        source,
+      )
+      const result = (await (await app.request('/readiness')).json()) as ServerReadiness
+      expect(result.server).toEqual({ capabilities: expected })
+      expect(isServerReadiness(result)).toBe(true)
+      expect(isServerReadiness({ ...result, server: { capabilities: { hosted: true } } })).toBe(
+        false,
+      )
+    }
+  })
+
   it('returns only the server lifecycle projection', async () => {
     const app = new Hono()
     registerReadinessRoute(app, () => ({
@@ -15,6 +60,7 @@ describe('public readiness route', () => {
     // sees what the body has always said (PDM-26).
     expect(response.status).toBe(503)
     expect(await response.json()).toEqual({
+      server: { capabilities: selfHosted },
       state: 'activation_pending',
       reason: 'restart_required',
       dataPlane: 'blocked',
@@ -31,6 +77,7 @@ describe('public readiness route', () => {
     const response = await app.request('/readiness')
     expect(response.status).toBe(200)
     expect(await response.json()).toEqual({
+      server: { capabilities: selfHosted },
       state: 'degraded',
       reason: 'agent_unavailable',
       dataPlane: 'available',

@@ -48,17 +48,16 @@ describe('settings harness choices', () => {
 describe('optional role harness persistence', () => {
   it('an absent harness survives a JSON round trip', () => {
     const settings = normalizeSettings({
-      roles: { shipwright: { accountId: nativeAccountId('codex'), model: 'saved-model' } },
+      roles: { coding: { accountId: nativeAccountId('codex'), model: 'saved-model' } },
     })
     const saved = JSON.parse(JSON.stringify(settings))
-    expect(saved.roles.shipwright).not.toHaveProperty('harness')
-    expect(normalizeSettings(saved).roles.shipwright).toEqual(settings.roles.shipwright)
+    expect(saved.roles.coding).not.toHaveProperty('harness')
+    expect(normalizeSettings(saved).roles.coding).toEqual(settings.roles.coding)
   })
 
   it.each([
     'coding',
     'background',
-    'shipwright',
   ] as const)('reads an older %s harness null as absent without losing other settings', (role) => {
     const raw = {
       roles: {
@@ -75,9 +74,7 @@ describe('optional role harness persistence', () => {
   })
 
   it('still rejects a non-null invalid harness', () => {
-    expect(() =>
-      normalizeSettings({ roles: { shipwright: { harness: 'invalid-harness' } } }),
-    ).toThrow()
+    expect(() => normalizeSettings({ roles: { coding: { harness: 'invalid-harness' } } })).toThrow()
   })
 })
 
@@ -322,35 +319,6 @@ describe('normalizeSettings — Codex harness migration into roles', () => {
   })
 })
 
-describe('normalizeSettings — notification targets', () => {
-  it('fills Telegram notification defaults for old saved settings', () => {
-    const s = normalizeSettings({
-      notifications: { web: false, ntfyTopic: 'podium-topic' },
-    })
-
-    expect(s.notifications).toMatchObject({
-      web: false,
-      ntfyTopic: 'podium-topic',
-      telegramBotToken: '',
-      telegramChatId: '',
-    })
-  })
-
-  it('keeps explicit Telegram notification settings', () => {
-    const s = normalizeSettings({
-      notifications: {
-        web: true,
-        ntfyTopic: '',
-        telegramBotToken: '123456:secret',
-        telegramChatId: '-1001234567890',
-      },
-    })
-
-    expect(s.notifications.telegramBotToken).toBe('123456:secret')
-    expect(s.notifications.telegramChatId).toBe('-1001234567890')
-  })
-})
-
 describe('normalizeSettings — autoContinue', () => {
   it('defaults autoContinue to disabled and not-yet-prompted', () => {
     expect(normalizeSettings({}).autoContinue).toEqual({ enabled: false, promptDismissed: false })
@@ -425,8 +393,8 @@ describe('normalizeSettings — experimental', () => {
 
   it('keeps known and unknown feature ids as-is', () => {
     const s = normalizeSettings({
-      experimental: { shipping: true, 'future-flag': false },
+      experimental: { workflows: true, 'future-flag': false },
     })
-    expect(s.experimental).toEqual({ shipping: true, 'future-flag': false })
+    expect(s.experimental).toEqual({ workflows: true, 'future-flag': false })
   })
 })

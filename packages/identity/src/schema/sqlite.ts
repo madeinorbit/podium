@@ -9,9 +9,44 @@
  * as `Date`. Boolean defaults are SQL literals, as everywhere in the server schema.
  */
 import { sql } from 'drizzle-orm'
-import { index, integer, primaryKey, sqliteTable, text, uniqueIndex } from 'drizzle-orm/sqlite-core'
+import {
+  type AnySQLiteColumn,
+  index,
+  integer,
+  primaryKey,
+  sqliteTable,
+  text,
+  uniqueIndex,
+} from 'drizzle-orm/sqlite-core'
 
 const time = (name: string) => integer(name, { mode: 'timestamp_ms' })
+
+/** Durable account and pairing budgets. A window starts at the first counted attempt. */
+export const countedLimits = sqliteTable(
+  'counted_limits',
+  {
+    scope: text('scope').notNull(),
+    key: text('key').notNull(),
+    windowStart: integer('window_start').notNull(),
+    count: integer('count').notNull(),
+    lockedUntil: integer('locked_until').notNull(),
+    // NULL: failures count until a success or a lock (the identifier budget).
+    due: integer('due'),
+  },
+  (table) => [
+    primaryKey({ columns: [table.scope, table.key] }),
+    index('counted_limits_due_idx').on(table.due),
+    index('counted_limits_scope_due_idx').on(table.scope, table.due),
+  ],
+)
+
+/** better-auth's atomic database limiter, on both engines. */
+export const rateLimit = sqliteTable('rate_limit', {
+  id: text('id').primaryKey(),
+  key: text('key').notNull().unique(),
+  count: integer('count').notNull(),
+  lastRequest: integer('last_request').notNull(),
+})
 
 /** An account: a person who can sign in. `email` holds the account identifier. */
 export const identityUser = sqliteTable('identity_user', {
@@ -74,8 +109,19 @@ export const identitySession = sqliteTable(
     platform: text('platform'),
     lastSeenAt: time('last_seen_at'),
     fixedExpiry: integer('fixed_expiry', { mode: 'boolean' }).notNull().default(sql`0`),
+    // When the person last proved who they are for this sign-in. NULL: unknown,
+    // so never a fresh sign-in.
+    authenticatedAt: time('authenticated_at'),
+    // The sign-in this one was handed over from; it ends with that one.
+    sourceSignInId: text('source_sign_in_id').references(
+      (): AnySQLiteColumn => identitySession.id,
+      { onDelete: 'cascade' },
+    ),
   },
-  (table) => [index('identity_session_user_idx').on(table.userId)],
+  (table) => [
+    index('identity_session_user_idx').on(table.userId),
+    index('identity_session_source_idx').on(table.sourceSignInId),
+  ],
 )
 
 /** The library's verification rows. A self-hosted server writes nothing here. */
@@ -143,6 +189,16 @@ export const identityMembership = sqliteTable(
     createdBy: text('created_by'),
     createdAt: time('created_at').notNull(),
     updatedAt: time('updated_at').notNull(),
+    /**
+     * A SUPPORT GRANT (POD-8549), set only on a membership with role `support`: when it stops
+     * admitting (required for such a row), who granted it (`member:<id>` of the consenting
+     * admin, `operator:<id>` for break-glass), the operator's reason (break-glass), and when it
+     * was ended early. Null on every other membership.
+     */
+    expiresAt: time('support_expires_at'),
+    grantedBy: text('support_granted_by'),
+    reason: text('support_reason'),
+    endedAt: time('support_ended_at'),
   },
   (table) => [
     primaryKey({ columns: [table.workspaceId, table.memberId] }),
@@ -176,6 +232,9 @@ export const identityMembershipEvent = sqliteTable(
     status: text('status').notNull(),
     authorizationVersion: integer('authorization_version').notNull(),
     invitedEmail: text('invited_email'),
+    // Who made THIS change, as `encodeChangeActor` writes it (`member:<id>`, `system:<name>`):
+    // the catch-up in another process attributes the change by it (POD-8457). Rows written
+    // before that hold the membership's creator, which the decoder does not read as an actor.
     createdBy: text('created_by'),
   },
   (table) => [primaryKey({ columns: [table.workspaceId, table.version] })],
@@ -208,6 +267,8 @@ export const identityInvitation = sqliteTable(
 
 /** The tables this package reads and writes, by one name in both dialects. */
 export const sqliteIdentityTables = {
+  countedLimits,
+  rateLimit,
   user: identityUser,
   account: identityAccount,
   session: identitySession,

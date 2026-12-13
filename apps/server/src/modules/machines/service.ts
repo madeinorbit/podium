@@ -1,53 +1,31 @@
 import { randomUUID } from 'node:crypto'
-import {
-  bundledDescriptorFor,
-  gateHarnessVersion,
-  HARNESS_VERSION_POLICIES,
-  harnessInstallBlock,
-} from '@podium/harness/browser'
-import { createLogger, describeError } from '@podium/logger'
+import { createLogger } from '@podium/logger'
 import type { DaemonReadiness, SessionId } from '@podium/model'
 import {
   type AccountId,
   type AgentKind,
-  agentCapabilityRejection,
-  agentCapabilityRejectionForSelection,
-  agentLoginCondition,
-  agentProbeTimeoutDescription,
   asAccountId,
   asMachineId,
   asUserId,
-  HOST_REPOS,
-  type Inventory,
-  isMachinePathForOs,
-  isMachinePathWithinRoot,
+  Inventory,
   type MachineAccessWire,
   type MachineComponent,
   type MachineId,
   type MachinePresenceSource,
   type MachineProjection,
-  type MachineRejection,
-  type MachineRequirement,
   type MachineServiceAssignment,
   type MachineServiceReport,
   type MachineUseDecision,
   type MachineWire,
-  machineRejection,
-  machineRejectionMessage,
   parseMachineAccessRowId,
-  resolveMachineChannel,
-  SHARED_MACHINE_ACCOUNT_WARNING,
   type SyncedServiceReport,
-  structuralEligibility,
   type UpdateChannel,
   type UserId,
 } from '@podium/model'
 import type {
   BindingConfirmation,
   BindingConfirmations,
-  DaemonHandshake,
   DaemonPtyInputBatch,
-  HarnessDescriptorWire,
   MachineConditionPayload,
   MachineSupervisorControlMessage,
   MachineVerb,
@@ -58,66 +36,67 @@ import type {
   UpdateTarget,
 } from '@podium/protocol'
 import {
-  CAP_CREDENTIAL_IDENTITY_GUARD,
+  CAP_MACHINE_QUERIES_V1,
   CAP_REPO_ROOT_CHECK,
   CAP_SESSION_ACCESS,
-  SERVER_MOVE_CAPABILITY,
+  type HarnessDescriptorWire,
+  MACHINE_QUERY_CONTROL_TYPES,
   supervisorGenerationOf,
   UPDATE_SPACE_CAPABILITY,
   unknownUpdateSpace,
-  wireSchemaDigest,
 } from '@podium/protocol'
+import type { MachineReportBody } from '@podium/protocol/daemon'
 import {
-  CAP_CONTEXT_READ_V1,
   CAP_MACHINE_COMMANDS_V1,
   CAP_MACHINE_REPORTS_V1,
   CAP_MACHINE_SESSIONS_HELD_V1,
   type ControlMessage,
   carriesAccess,
-  type DaemonMessage,
   MACHINE_COMMAND_CONTROL_TYPES,
 } from '@podium/protocol/daemon'
-import { stateDir } from '@podium/runtime/config'
-import { loadSupervisorState } from '@podium/runtime/machine-supervisor'
-import { requestParentEnrollment } from '@podium/runtime/parent-control'
 import { TRPCError } from '@trpc/server'
 import type { DaemonLinkKind } from '../../gateway/daemon-link-kind'
 import type { DaemonControlPeer } from '../../gateway/daemon-ports'
 import type { HostMachine } from '../../host-machine'
-import type { MemberCredentials } from '../../identity/member-credentials'
+import { MODEL_CATALOG_VERSION } from '../../model-catalog'
+import type { WorkspaceLimitsOf } from '../../plan-limits'
 import { isPrivateOwner } from '../../private-resources'
-import { enrollSetupMachine, readSetupEnrollment } from '../../setup-enrollment'
 import type { MachineRecord, SessionStore } from '../../store'
-import { afterCommit, spanOpen } from '../../store/executor/executor'
 import type { CompareMachineRecords } from '../../store/machine-record-writes'
 import type { RawBindingConfirmations } from '../../store/sessions'
 import type { SettingsAuditRow } from '../../store/settings-audit'
 import type { SyncCommandWriter } from '../../write-contexts'
 import type { EventBus } from '../bus'
 import { custodianFromEdges } from '../issues/execution-visibility'
+import { scheduleJob } from '../jobs/schedule'
 import { localRefreshOf } from '../local-refresh'
 import type { Send } from '../sessions/session'
+import { MACHINE_DIAGNOSTIC_JOB, machineDiagnosticJobKey } from './diagnostic-job-ref'
 import * as credentials from './enrollment'
-import {
-  type EnrollmentHost,
-  type MachineManagementContext,
-  machineTransition,
-  sha256,
-} from './enrollment'
+import { type EnrollmentHost, type MachineManagementContext, sha256 } from './enrollment'
 import {
   type InstallNoticeDeps,
   raiseInstallNotices,
   reportsManagedInstalls,
 } from './install-notices'
+import {
+  type ChannelTarget,
+  type MachinePresence,
+  MachineReads,
+  parseJsonText,
+} from './machine-reads'
+import { OFFLINE_FRAME_RULES } from './offline-frames'
 import { storedMachineRecordFacts } from './record-facts'
 import { REPO_ROOT_UNCHECKED, RefusedSendError } from './refused-send'
 import { supersedeMachine } from './supersession'
 import { UpdateSpaceRequests } from './update-space-requests'
 import { deriveVersionState } from './version-state'
+import * as writes from './writes'
 
 /** The credential lifecycle lives in `./enrollment.ts`; re-exported for the
  *  fixtures and durability tests that hash a token the way the store does. */
 export { sha256 } from './enrollment'
+export { deriveServerMoveEligibility, MachineHomeUnavailableError } from './machine-reads'
 
 export const MACHINE_PRESENCE_GRACE_MS = 30_000
 
@@ -128,10 +107,9 @@ export const MACHINE_PRESENCE_GRACE_MS = 30_000
  */
 export type MachineUseResolver = (machineId: MachineId) => MachineUseDecision
 
-type PendingDaemonDelivery = (
-  | { readonly kind: 'control'; readonly message: ControlMessage }
-  | { readonly kind: 'input'; readonly input: DaemonPtyInputBatch }
-) & {
+/** A frame of a `queue` type in {@link OFFLINE_FRAME_RULES}, kept for the machine's next attach. */
+interface PendingDaemonDelivery {
+  readonly message: ControlMessage
   /** When it was queued (epoch ms): the reconnect fence's comparison point. */
   readonly queuedAt: number
 }
@@ -141,14 +119,10 @@ type PendingDaemonDelivery = (
  * The reconnect fence never drops these: stopping a revoked member's agent is
  * exactly what should still reach the machine.
  */
-const RETIRING_CONTROL_TYPES: ReadonlySet<ControlMessage['type']> = new Set([
-  'kill',
-  'sessionBindingRetire',
-])
+const RETIRING_CONTROL_TYPES: ReadonlySet<ControlMessage['type']> = new Set(['kill'])
 
 /** The session whose owner's authority a queued frame carries, if any. */
 const fencedSessionOf = (delivery: PendingDaemonDelivery): SessionId | undefined => {
-  if (delivery.kind === 'input') return delivery.input.sessionId
   if (RETIRING_CONTROL_TYPES.has(delivery.message.type)) return undefined
   const sessionId = (delivery.message as { sessionId?: unknown }).sessionId
   return typeof sessionId === 'string' ? (sessionId as SessionId) : undefined
@@ -177,24 +151,20 @@ const LINK_KEPT_CHANGING = 'its daemon connection kept changing while the server
 /** What a send that went out, or was queued, at once returns. */
 const SENT: Promise<void> = Promise.resolve()
 
-/**
- * A frame that may go only over a link the server judged safe, so its send
- * reads the link's kind first (credential management §7, §8; POD-7484): an
- * access with a secret, a login-file export or install, a server promotion.
- */
 /** A root-addressed file or repo-op frame: it names the repository its root must
  *  resolve inside, which only a daemon with {@link CAP_REPO_ROOT_CHECK} checks. */
 function carriesRepoRoot(message: ControlMessage): boolean {
   return 'repoRoot' in message && message.repoRoot !== undefined
 }
 
+/**
+ * A frame that may go only over a link the server judged safe, so its send
+ * reads the link's kind first (credential management §7, §8; POD-7484): an
+ * access with a secret, a server promotion. A login file travels in a secret
+ * machine query, which the query service judges (POD-8027).
+ */
 function judgedAtSend(message: ControlMessage): boolean {
-  return (
-    message.type === 'credentialExportRequest' ||
-    message.type === 'credentialInstallRequest' ||
-    carriesAccessSecret(message) ||
-    carriesVaultKey(message)
-  )
+  return carriesAccessSecret(message) || carriesVaultKey(message)
 }
 
 const sendControl = (transport: DaemonControlPeer, message: ControlMessage): void => {
@@ -243,6 +213,7 @@ export type MachineRecordWriter = Pick<SyncCommandWriter, 'commit'>
 
 /** One machine's synced record facts, before any member's verdicts (POD-6644). */
 export interface MachineRecordFacts {
+  readonly quota?: import('@podium/model').MachineQuotaWire
   /** The `machine` record every member reads. */
   readonly machine: MachineProjection
   readonly revokedAt: string | null
@@ -260,9 +231,11 @@ export interface MachineRecordFacts {
     | 'supersedable'
     | 'harnessVersions'
     | 'inventory'
+    | 'machineModels'
+    | 'machineQuota'
   >
   /** What only a member with USE reads. */
-  readonly use: Pick<MachineAccessWire, 'harnessVersions' | 'inventory'>
+  readonly use: Pick<MachineAccessWire, 'harnessVersions' | 'inventory' | 'machineModels'>
 }
 
 /**
@@ -272,23 +245,6 @@ export interface MachineRecordFacts {
  * without a rejection frame and the ordinary reconnect backoff carries it.
  */
 export type SupervisorAttachOutcome = 'attached' | 'superseded'
-
-export function deriveServerMoveEligibility(input: {
-  currentServer: boolean
-  online: boolean
-  reportedWireSchemaDigest: string | null
-  deliveryCaps: readonly string[]
-}): NonNullable<MachineWire['serverMoveEligibility']> {
-  if (input.currentServer) return { eligible: false, reason: 'current-server' }
-  if (!input.online) return { eligible: false, reason: 'offline' }
-  if (
-    input.reportedWireSchemaDigest !== wireSchemaDigest() ||
-    !input.deliveryCaps.includes(SERVER_MOVE_CAPABILITY)
-  ) {
-    return { eligible: false, reason: 'unsupported' }
-  }
-  return { eligible: true }
-}
 
 /**
  * DERIVED, NEVER STORED. The server target may move independently of the last
@@ -308,9 +264,9 @@ export { deriveVersionState } from './version-state'
  * throws and `pair` handshakes are rejected, while `hello` auth is unaffected.
  */
 export interface PairingCodes {
-  mint(grant?: PairingGrant): string
-  peek?(code: string): PairingGrant | undefined
-  redeem(code: string): PairingGrant | undefined
+  mint(grant?: PairingGrant): Promise<string>
+  peek?(code: string): Promise<PairingGrant | undefined>
+  redeem(code: string): Promise<PairingGrant | undefined>
 }
 
 export interface PairingGrant {
@@ -363,7 +319,7 @@ export interface PairingGrant {
  * the wire for these fields, and it satisfies `HandoffMachine`, which is what
  * the predicates take.
  */
-type MachineCapabilityFacts = Pick<
+export type MachineCapabilityFacts = Pick<
   MachineListing,
   | 'id'
   | 'online'
@@ -421,7 +377,7 @@ export interface MachinesDeps {
    * service stays free of config I/O and a fixture can state a fleet default.
    * Absent behaves as 'stable', the same floor config resolution uses.
    */
-  fleetUpdateChannel?: () => UpdateChannel
+  fleetUpdateChannel?: () => UpdateChannel | Promise<UpdateChannel>
   store: SessionStore
   /** Recovery transport must never refresh durable presence. */
   recoveryOnly?: boolean
@@ -430,8 +386,6 @@ export interface MachinesDeps {
   /** Hub-role inbound daemon pairing (injected from server assembly; see {@link PairingCodes}). */
   installationId?: string
   pairing?: PairingCodes
-  /** A member's password, through their account (POD-6746). Absent: setup with a password refuses. */
-  memberCredentials?: MemberCredentials
   /** Whether a proposed custody recipient exists in the member directory. */
   userExists?(userId: UserId): boolean | Promise<boolean>
   /** Production reaction transport for derived session fields. */
@@ -445,8 +399,18 @@ export interface MachinesDeps {
   installNotices?: InstallNoticeDeps
   /** Compare records around a compound machine transition. */
   compareMachineRecords?: CompareMachineRecords
+  /**
+   * What the workspace's plan allows (POD-8439), asked before a code is minted and before a
+   * machine is enrolled. Absent: no limit.
+   */
+  workspaceLimits?: WorkspaceLimitsOf
   /** A machine's live condition moved (`machine.condition`). */
   conditionChanged?(machineId: MachineId): void
+  /**
+   * The machine's daemon link in this process closed (POD-8023): the request
+   * broker ends every request still waiting on it, as offline.
+   */
+  linkClosed?(machineId: MachineId): void
   /**
    * THE RECONNECT FENCE (POD-6293; design §4.5). Should a frame queued for this
    * machine while its daemon was away, on behalf of `sessionId`'s owner, be
@@ -509,24 +473,7 @@ export function disclosedBindingFacts(
  */
 const log = createLogger('server:machines')
 
-export class MachineHomeUnavailableError extends TRPCError {
-  constructor(
-    readonly machineId: MachineId,
-    readonly machineName: string,
-    readonly reason: 'offline' | 'home-unreported',
-  ) {
-    super({
-      code: 'PRECONDITION_FAILED',
-      message:
-        reason === 'offline'
-          ? `machine '${machineName}' is offline — reconnect it and retry`
-          : `home directory is unknown — update the daemon on '${machineName}' and retry`,
-    })
-    this.name = 'MachineHomeUnavailableError'
-  }
-}
-
-export class MachinesService {
+export class MachinesService extends MachineReads {
   private readonly spaceRequests = new UpdateSpaceRequests()
 
   /** Informational inlet only: never route through the offline update/control queue. */
@@ -562,14 +509,23 @@ export class MachinesService {
     }
   }
 
-  /** Serialize snapshots so a delayed detach cannot overwrite a later attach. */
-  private recordAvailability(machineId: MachineId): Promise<void> {
+  /**
+   * Serialize snapshots so a delayed detach cannot overwrite a later attach. A detach's write
+   * applies only where the stored record carries this registry's epoch (POD-8180): once the
+   * machine attached to another registry, in this process or another, a late detach of this
+   * one changes nothing.
+   */
+  private recordAvailability(machineId: MachineId, detach = false): Promise<void> {
     if (this.presenceReadOnly) return Promise.resolve()
     const observed = this.observedAvailability(machineId)
     const credentialCurrent = this.credentialFence()
     const write = this.availabilityWrites.then(() =>
       credentialCurrent(machineId)
-        ? this.deps.store.machines.setAvailability(machineId, observed)
+        ? this.deps.store.machines.setAvailability(
+            machineId,
+            observed,
+            detach ? { onlyInEpoch: this.availabilityEpoch } : undefined,
+          )
         : undefined,
     )
     this.availabilityWrites = write.catch((error: unknown) => {
@@ -580,46 +536,44 @@ export class MachinesService {
     return write
   }
 
+  /** See {@link writes.changeAssignment}: the row and a nudge; the link holder sends it. */
   async changeAssignment(
     machineId: MachineId,
     assignment: MachineServiceAssignment,
     requestId: string,
   ): Promise<void> {
-    const result = await this.deps.store.machines.replaceExecutionAssignment(
-      machineId,
-      assignment,
-      { version: 1, source: 'admin-assignment', requestId },
-    )
-    if (result === 'missing') throw new TRPCError({ code: 'NOT_FOUND', message: 'unknown machine' })
-    if (result === 'server-transfer-required')
-      throw new TRPCError({
-        code: 'BAD_REQUEST',
-        message: 'move the server through server transfer',
-      })
-    // The daemon is told once the assignment has committed (ADR 2 D10, POD-6417).
-    await this.outsideTheWrite(async () => {
-      this.supervisors.get(machineId)?.send({ type: 'serviceAssignment', assignment })
-    }, 'machines:assignment:push')
+    await writes.changeAssignment(this.enrollmentHost, machineId, assignment, requestId)
   }
 
   /**
-   * Work outside the database that follows a machine write (a daemon push, the
-   * bus, the clients' `machinesChanged`): after the commit when a unit of work
-   * is open, so a rollback sends nothing (ADR 2 D10, POD-6417); at once, and
-   * awaited, when none is.
+   * A machine's service assignment changed, in any process (POD-8188): sent from the row to
+   * its daemon when its supervisor link is in this process ({@link writes.MACHINE_ASSIGNMENT_NUDGE}).
    */
-  private async outsideTheWrite(step: () => Promise<void>, label: string): Promise<void> {
-    if (spanOpen()) {
-      afterCommit(step, label)
-      return
-    }
-    await step()
+  async sendServiceAssignment(machineId: MachineId): Promise<void> {
+    const supervisor = this.supervisors.get(machineId)
+    if (!supervisor) return
+    supervisor.send({
+      type: 'serviceAssignment',
+      assignment: await this.serviceAssignment(machineId),
+    })
   }
 
   // machineId -> control-message sender for that daemon. Replaces the single
   // socket: each connected machine has its own send, so a session's control
   // messages route to the daemon that actually runs it.
   private readonly daemons = new Map<string, DaemonControlPeer>()
+  /**
+   * WHO HEARS THAT A DAEMON LINK OF THIS PROCESS ENDED (POD-8022): its socket closed, or a newer
+   * socket of the same machine replaced it. Machine queries end every query sent on that link.
+   */
+  private readonly linkEndedListeners = new Set<
+    (machineId: MachineId, link: DaemonControlPeer) => void
+  >()
+  /**
+   * WHO HEARS THAT A DAEMON LINK OF THIS PROCESS BEGAN (POD-8030): the machine query relay writes
+   * the machine's row of `machine_links`, naming this process as its link holder.
+   */
+  private readonly linkStartedListeners = new Set<(machineId: MachineId) => void>()
   /**
    * THE SESSIONS-HELD REQUEST OPEN ON EACH MACHINE'S CONNECTION (POD-7684): its id, the
    * connection it went out on, and the sessions a start or a reattach was sent to after it (the
@@ -650,10 +604,8 @@ export class MachinesService {
     string,
     Send<Extract<ControlMessage, { type: 'updateGrant' }>>
   >()
-  /** Online daemon connections whose current-generation inventory has not arrived yet. */
+  /** Each online daemon's readiness, as its live metrics last stated it. */
   private readonly daemonReadiness = new Map<string, DaemonReadiness>()
-  private readonly inventoryPending = new Set<string>()
-  private readonly inventoryWaiters = new Map<string, Set<() => void>>()
   /** Latest authenticated legacy hello, retained for fallback after supervisor detach. */
   private readonly legacyBuilds = new Map<string, { build: PeerBuild; caps: string[] }>()
   private readonly presenceGraceUntil = new Map<string, number>()
@@ -661,6 +613,8 @@ export class MachinesService {
   // Per-machine queue for control messages produced while that daemon is briefly
   // offline (e.g. the local daemon during boot, or a survivor session's reattach
   // before its machine re-attaches). Flushed in order on attach (flushQueued).
+  // ONLY the `queue` frames of OFFLINE_FRAME_RULES (POD-8023): every request is
+  // refused at once instead, and a frame the machine repeats is dropped.
   //
   // NOT the daemon-RPC correlator (POD-318), judged deliberately: this is an
   // OFFLINE SEND QUEUE keyed by machine, not correlation state keyed by request.
@@ -676,26 +630,6 @@ export class MachinesService {
    * machine's chain, present only while one is in flight; never rejects.
    */
   private readonly sendOrder = new Map<MachineId, Promise<void>>()
-  /**
-   * Latest durable inventory report received while the server-transfer fence owns
-   * SQLite. Inventory is a replaceable machine fact, so one entry per machine is
-   * sufficient: an abort flushes the newest report after writability returns; a
-   * committed handoff leaves the sealed source untouched and the daemon reports
-   * again when it reconnects to the promoted target.
-   */
-  private readonly deferredInventoryByMachine = new Map<
-    MachineId,
-    { json: string; descriptors: HarnessDescriptorWire[] }
-  >()
-  /**
-   * Last served harness descriptors per machine (POD-4475): the daemon's
-   * `inventoryReport` descriptors, forwarded to clients. In-memory like
-   * `daemonReadiness` (a daemon re-reports on every connect, so nothing
-   * persists), cleared with the incarnation.
-   */
-  private readonly harnessDescriptorsByMachine = new Map<MachineId, HarnessDescriptorWire[]>()
-  /** The last inventory JSON persisted per machine; cleared with the incarnation. */
-  private readonly lastInventoryJsonByMachine = new Map<MachineId, string>()
   /**
    * The credential lifecycle's whole view of this service (see
    * {@link EnrollmentHost}): the injected deps plus the two inventory effects a
@@ -731,16 +665,14 @@ export class MachinesService {
 
   retireIncarnation(id: MachineId): void {
     this.pendingByMachine.delete(id)
-    this.daemons.delete(id)
+    const ended = this.daemons.get(id)
+    if (this.daemons.delete(id)) this.deps.linkClosed?.(id)
+    if (ended !== undefined) this.linkEnded(id, ended)
     this.daemonReadiness.delete(id)
     this.daemonCaps.delete(id)
     this.supervisors.delete(id)
     this.updateParticipants.delete(id)
     this.legacyBuilds.delete(id)
-    this.inventoryPending.delete(id)
-    this.lastInventoryJsonByMachine.delete(id)
-    this.harnessDescriptorsByMachine.delete(id)
-    this.settleInventoryWaiters(id)
     this.clearPresenceGrace(id)
     const connections = this.credentialConnections.get(id)
     this.credentialConnections.delete(id)
@@ -751,7 +683,8 @@ export class MachinesService {
 
   private readonly offMachineRefresh: () => void
 
-  constructor(private readonly deps: MachinesDeps) {
+  constructor(protected override readonly deps: MachinesDeps) {
+    super(deps)
     this.offMachineRefresh = localRefreshOf(deps.store).on(
       ['machine', 'machineAccess'],
       async (change) => {
@@ -844,22 +777,20 @@ export class MachinesService {
     // replaces (an awaited no-op fence let a synchronous agentRelayResult go to
     // the previous transport).
     if (this.pendingByMachine.has(machineId)) await this.fenceQueued(machineId)
+    const replaced = this.daemons.get(machineId)
     this.daemons.set(machineId, transport)
+    if (replaced !== undefined && replaced !== transport) this.linkEnded(machineId, replaced)
+    if (replaced !== transport) this.linkStarted(machineId)
     // WHAT THIS SOCKET CAN DO, for as long as this socket lasts (POD-3239). Kept
     // beside `daemons` and cleared with it: the question "does the daemon
     // holding this session report applied geometry?" is a question about a live
     // connection, and answering it from a persisted list would keep saying yes
     // after a downgrade.
     this.daemonCaps.set(machineId, new Set(caps))
-    // A persisted inventory describes the PREVIOUS connection. Until this daemon
-    // reports, treating an old `installed: false` as current turns startup into a
-    // confident false negative.
-    this.inventoryPending.add(machineId)
-    this.daemonReadiness.set(machineId, {
-      state: 'attached',
-      reason: 'inventory pending',
-      quarantinedBindings: 0,
-    })
+    // The saved inventory is the machine's own report (POD-8005): it stays what every reader
+    // uses, across connections, until the daemon reports a change. Readiness is this
+    // connection's own: none until its daemon states it.
+    this.daemonReadiness.delete(machineId)
     if (!this.supervisors.has(machineId) && !this.presenceReadOnly) {
       await this.deps.store.machines.setPresenceSource(machineId, 'legacy-daemon')
       this.clearPresenceGrace(machineId)
@@ -880,16 +811,6 @@ export class MachinesService {
   async recordComponent(machineId: MachineId, component: MachineComponent): Promise<void> {
     if (this.presenceReadOnly) return
     if (!(await this.deps.store.machines.addMachineComponent(machineId, component))) return
-  }
-
-  /** Server intent returned to the parent after every supervisor attach. */
-  async serviceAssignment(machineId: MachineId): Promise<MachineServiceAssignment> {
-    return (
-      (await this.deps.store.machines.getMachine(machineId))?.serviceAssignment ?? {
-        server: false,
-        agentExecution: false,
-      }
-    )
   }
 
   /**
@@ -979,7 +900,7 @@ export class MachinesService {
   ): Promise<boolean> {
     if (!this.supervisorHolds(machineId, send)) return false
     this.supervisors.delete(machineId)
-    await this.recordAvailability(machineId)
+    await this.recordAvailability(machineId, true)
     if (this.presenceReadOnly) {
       return true
     }
@@ -1112,39 +1033,11 @@ export class MachinesService {
     const transport = this.daemons.get(machineId)
     if (!transport) return
     const pending = this.pendingByMachine.get(machineId)
-    if (pending && pending.length > 0) {
-      this.pendingByMachine.delete(machineId)
-      // A retract recorded while the transport was away must reach the daemon
-      // before the buffered input it withdraws. The durable inbox will send the
-      // retract on its next drain too, but this older transport copy would type
-      // first. Keep preceding setup frames and unrelated delivery order intact.
-      const retracts = new Map<string, PendingDaemonDelivery[]>()
-      const key = (sessionId: SessionId, rowId: string) => JSON.stringify([sessionId, rowId])
-      for (const delivery of pending) {
-        if (delivery.kind !== 'control') continue
-        const message = delivery.message
-        if (message.type !== 'runtimeInterruptRequest' || !message.cancelRowId) continue
-        const row = key(message.sessionId, message.cancelRowId)
-        const requests = retracts.get(row) ?? []
-        requests.push(delivery)
-        retracts.set(row, requests)
-      }
-      const sent = new Set<PendingDaemonDelivery>()
-      for (const delivery of pending) {
-        if (delivery.kind === 'control' && delivery.message.type === 'runtimeDurableSendRequest') {
-          const message = delivery.message
-          for (const retract of retracts.get(key(message.sessionId, message.rowId)) ?? []) {
-            if (sent.has(retract) || retract.kind !== 'control') continue
-            sendControl(transport, retract.message)
-            sent.add(retract)
-          }
-        }
-        if (sent.has(delivery)) continue
-        if (delivery.kind === 'control') sendControl(transport, delivery.message)
-        else sendPtyInput(transport, delivery.input)
-        sent.add(delivery)
-      }
-    }
+    if (!pending) return
+    this.pendingByMachine.delete(machineId)
+    // In the order they were queued: only `queue` frames are here (POD-8023), and
+    // none of them withdraws another.
+    for (const delivery of pending) sendControl(transport, delivery.message)
   }
 
   /** Drop a machine's daemon socket (the bookkeeping half of detachDaemon).
@@ -1198,13 +1091,14 @@ export class MachinesService {
 
   detach(machineId: MachineId, transport?: DaemonControlPeer): boolean {
     if (transport !== undefined && this.daemons.get(machineId) !== transport) return false
+    const ended = this.daemons.get(machineId)
     this.daemons.delete(machineId)
+    this.deps.linkClosed?.(machineId)
+    if (ended !== undefined) this.linkEnded(machineId, ended)
     this.heldRequests.delete(machineId)
     this.daemonReadiness.delete(machineId)
-    void this.recordAvailability(machineId).catch(() => {})
+    void this.recordAvailability(machineId, true).catch(() => {})
     this.daemonCaps.delete(machineId)
-    this.inventoryPending.delete(machineId)
-    this.settleInventoryWaiters(machineId)
     if (!this.supervisors.has(machineId)) this.beginPresenceGrace(machineId)
     return true
   }
@@ -1235,9 +1129,70 @@ export class MachinesService {
     return (this.presenceGraceUntil.get(machineId) ?? 0) > Date.now()
   }
 
-  /** True when machineId has a live daemon socket right now. */
-  hasDaemon(machineId: MachineId): boolean {
+  /** True when this process holds a live daemon link to the machine right now. */
+  linkedHere(machineId: MachineId): boolean {
     return this.daemons.has(machineId)
+  }
+
+  /**
+   * The presence this process holds in memory (MachineReads): its own daemon links, supervisor
+   * and update planes, the presence grace and the readiness each daemon reported.
+   */
+  protected override async presenceNow(): Promise<MachinePresence> {
+    return {
+      daemon: (machineId) => this.daemons.has(machineId),
+      linkedIds: () => this.linkedHereIds(),
+      online: (machineId) => this.isMachineOnline(machineId),
+      supervisor: (machine) => this.supervisors.has(machine.id),
+      availability: (machine) => this.observedAvailability(machine.id),
+      readiness: (machineId) => this.daemonReadiness.get(machineId),
+    }
+  }
+
+  /** The update coordinator's targets, held in this process (`channelTarget`). */
+  protected override async channelTargets(): Promise<ChannelTarget> {
+    const target = this.deps.channelTarget
+    return (channel) => target?.(channel) ?? {}
+  }
+
+  /**
+   * The machine's live daemon link in this process, or `undefined`: compared by identity only,
+   * to tell one link from the next (POD-8022).
+   */
+  daemonLink(machineId: MachineId): DaemonControlPeer | undefined {
+    return this.daemons.get(machineId)
+  }
+
+  /** Hear when a daemon link of this process ends (POD-8022). Returns the unsubscribe. */
+  onLinkEnded(listener: (machineId: MachineId, link: DaemonControlPeer) => void): () => void {
+    this.linkEndedListeners.add(listener)
+    return () => this.linkEndedListeners.delete(listener)
+  }
+
+  /** Hear when a daemon link of this process begins (POD-8030). Returns the unsubscribe. */
+  onLinkStarted(listener: (machineId: MachineId) => void): () => void {
+    this.linkStartedListeners.add(listener)
+    return () => this.linkStartedListeners.delete(listener)
+  }
+
+  private linkStarted(machineId: MachineId): void {
+    for (const listener of this.linkStartedListeners) {
+      try {
+        listener(machineId)
+      } catch (err) {
+        log.warn('a link-started listener failed', { machineId, err })
+      }
+    }
+  }
+
+  private linkEnded(machineId: MachineId, link: DaemonControlPeer): void {
+    for (const listener of this.linkEndedListeners) {
+      try {
+        listener(machineId, link)
+      } catch (err) {
+        log.warn('a link-ended listener failed', { machineId, err })
+      }
+    }
   }
 
   /**
@@ -1288,8 +1243,9 @@ export class MachinesService {
 
   /**
    * Why a login file may not cross `machineId`'s live daemon link now, if it
-   * may not, judged with the workspace's settings as they are now. A preflight:
-   * the send judges again.
+   * may not, judged with the workspace's settings as they are now. The machine
+   * query service asks it in the link holder right before a secret kind's query
+   * goes out (`secretLinkUnsafe`, POD-8027).
    */
   async loginLinkUnsafe(machineId: MachineId): Promise<string | undefined> {
     for (let attempt = 0; attempt < LINK_JUDGE_ATTEMPTS; attempt++) {
@@ -1302,42 +1258,16 @@ export class MachinesService {
     return LINK_KEPT_CHANGING
   }
 
-  /** Wait briefly for the live daemon's first inventory, requesting it now. */
-  async waitForInventory(machineId: MachineId, timeoutMs = 25_000): Promise<void> {
-    if (!this.inventoryPending.has(machineId)) return
-    let timer: ReturnType<typeof setTimeout> | undefined
-    let settle!: () => void
-    const reported = new Promise<void>((resolve) => {
-      settle = () => {
-        if (timer) clearTimeout(timer)
-        this.inventoryWaiters.get(machineId)?.delete(settle)
-        resolve()
-      }
-      const waiters = this.inventoryWaiters.get(machineId)
-      if (waiters) waiters.add(settle)
-      else this.inventoryWaiters.set(machineId, new Set([settle]))
-      timer = setTimeout(settle, timeoutMs)
-      timer.unref?.()
-    })
-    this.toMachine(machineId, { type: 'inventoryRequest' })
-    await reported
-  }
-
-  private settleInventoryWaiters(machineId: MachineId): void {
-    const waiters = this.inventoryWaiters.get(machineId)
-    this.inventoryWaiters.delete(machineId)
-    for (const settle of waiters ?? []) settle()
-  }
-
   /**
-   * Route a control message to the daemon that owns `machineId`; queue it if
-   * that machine is briefly offline (flushed in order on its next attach).
+   * Route a control message to the daemon that owns `machineId`. With no link
+   * here, {@link OFFLINE_FRAME_RULES} decides: refused, dropped, or (a short
+   * named list) queued and flushed in order on the machine's next attach.
    *
    * Settles once the frame was sent, queued or dropped. A refusal
    * (`RefusedSendError` and the others below) means nothing was sent and
    * nothing queued: a frame refused without waiting throws, one refused after
    * waiting rejects. A frame that may go only over a safe link (one holding
-   * a secret, a login-file request, a server promotion) is judged against the
+   * a secret, a server promotion) is judged against the
    * workspace's settings as they are at the send (POD-7484), so its caller must
    * await this; any other frame goes out before this returns unless one such
    * judgement for the same machine is still in flight, and then right behind it.
@@ -1400,65 +1330,38 @@ export class MachinesService {
     kind: DaemonLinkKind | undefined,
   ): void {
     if (this.revokedMachines.has(machineId)) return
-    // One-off context reads/cancellations belong to the currently connected
-    // peer. Never queue a native probe for a later opening or older peer.
-    if (
-      (msg.type === 'runtimeContextReadRequest' || msg.type === 'runtimeContextReadCancel') &&
-      (!this.daemons.has(machineId) || !this.daemonSupports(machineId, CAP_CONTEXT_READ_V1))
-    )
-      throw new RefusedSendError('Context read transport is disconnected or unsupported')
-    // A MACHINE-COMMAND FRAME IS NEVER QUEUED (POD-7688). The database holds every command;
-    // the daemon's next mark on a live link sends what is missing, in order.
+    // With no link here, OFFLINE_FRAME_RULES decides (below). The checks before it
+    // are about the link a frame would go over.
+    const linked = this.daemons.has(machineId)
+    // A MACHINE-COMMAND FRAME GOES ONLY OVER A LINK THAT TAKES THEM (POD-7688). The database
+    // holds every command; the daemon's next mark on a live link sends what is missing, in order.
     if (
       MACHINE_COMMAND_CONTROL_TYPES.has(msg.type) &&
-      (!this.daemons.has(machineId) || !this.daemonSupports(machineId, CAP_MACHINE_COMMANDS_V1))
+      linked &&
+      !this.daemonSupports(machineId, CAP_MACHINE_COMMANDS_V1)
     )
       throw new RefusedSendError(`no machine-command link to ${machineId}`)
-    // NOR IS A MACHINE REPORT ANSWER (POD-7725): it answers the handshake or batch of a live
+    // SO DOES A MACHINE QUERY FRAME (POD-8022): a link that did not take machine queries is
+    // refused at once; with no link, OFFLINE_FRAME_RULES refuses the query and drops its cancel.
+    if (
+      MACHINE_QUERY_CONTROL_TYPES.has(msg.type) &&
+      linked &&
+      !this.daemonSupports(machineId, CAP_MACHINE_QUERIES_V1)
+    )
+      throw new RefusedSendError(`no machine-query link to ${machineId}`)
+    // SO DOES A MACHINE REPORT ANSWER (POD-7725): it answers the handshake or batch of a live
     // link, and the daemon asks again after its next connect.
     if (
       (msg.type === 'machineReportsResume' || msg.type === 'machineReportsSaved') &&
-      (!this.daemons.has(machineId) || !this.daemonSupports(machineId, CAP_MACHINE_REPORTS_V1))
+      linked &&
+      !this.daemonSupports(machineId, CAP_MACHINE_REPORTS_V1)
     )
       throw new RefusedSendError(`no machine-report link to ${machineId}`)
-    // A ROOT CHECKED AGAINST ITS REPOSITORY IS NEVER QUEUED (POD-7503). The frame
-    // names the repository so the daemon can refuse a symlinked root; an older
-    // daemon drops that field unseen and would follow the link. Parked, the frame
-    // would reach whatever daemon attaches next, older or not.
-    if (
-      carriesRepoRoot(msg) &&
-      (!this.daemons.has(machineId) || !this.daemonSupports(machineId, CAP_REPO_ROOT_CHECK))
-    )
-      throw new RefusedSendError(
-        this.daemons.has(machineId)
-          ? REPO_ROOT_UNCHECKED
-          : `no daemon is connected to ${machineId}`,
-      )
-    // A LOGIN FILE CROSSES ONLY A SAFE LINK AND IS NEVER QUEUED (credential
-    // management §8; POD-6906 S2). The install carries the file; the export asks
-    // the daemon to send it back over the same link. Both are judged at the send,
-    // for propagation and for the legacy pairing copy alike.
-    if (msg.type === 'credentialExportRequest' || msg.type === 'credentialInstallRequest') {
-      const unsafe = this.loginKindUnsafe(machineId, kind)
-      if (unsafe) {
-        throw new RefusedSendError(
-          `refusing to ${msg.type === 'credentialExportRequest' ? 'ask for' : 'send'} a login file ${msg.type === 'credentialExportRequest' ? 'from' : 'to'} ${machineId}: ${unsafe}`,
-        )
-      }
-    }
-    // The RPC broker may await before sending, and the live peer can change
-    // after propagation's preflight. Check the peer we actually send to; never
-    // queue credential bytes for an offline or downgraded replacement.
-    if (
-      (msg.type === 'credentialExportRequest' || msg.type === 'credentialInstallRequest') &&
-      msg.propagation &&
-      !this.daemonSupports(machineId, CAP_CREDENTIAL_IDENTITY_GUARD)
-    ) {
-      throw new TRPCError({
-        code: 'PRECONDITION_FAILED',
-        message: `Upgrade the daemon on ${machineId} before copying a login: the current peer cannot enforce account identity preservation.`,
-      })
-    }
+    // A ROOT CHECKED AGAINST ITS REPOSITORY GOES ONLY TO A DAEMON THAT CHECKS IT
+    // (POD-7503). The frame names the repository so the daemon can refuse a
+    // symlinked root; an older daemon drops that field unseen and would follow the link.
+    if (carriesRepoRoot(msg) && linked && !this.daemonSupports(machineId, CAP_REPO_ROOT_CHECK))
+      throw new RefusedSendError(REPO_ROOT_UNCHECKED)
     // A SECRET IS NEVER QUEUED (credential management §8). The access was
     // attached for the daemon connected when the launch was resolved; if that
     // socket went away or was replaced by an older daemon or a plain link since,
@@ -1477,11 +1380,7 @@ export class MachinesService {
     // a link that is not plain. The capability that matters (taking the key) is
     // the transfer's own preflight, so only the live link is judged here.
     if (msg.type === 'serverTransferPromoteRequest') {
-      const unsafe = carriesVaultKey(msg)
-        ? this.linkUnsafe(machineId, kind)
-        : this.daemons.has(machineId)
-          ? undefined
-          : 'no daemon is connected'
+      const unsafe = carriesVaultKey(msg) ? this.linkUnsafe(machineId, kind) : undefined
       if (unsafe) {
         throw new RefusedSendError(
           `refusing to send the server promotion to ${machineId}: ${unsafe}`,
@@ -1494,7 +1393,7 @@ export class MachinesService {
       log.info('session kill requested', {
         sessionId: msg.sessionId,
         machineId,
-        delivery: this.daemons.has(machineId) ? 'connected' : 'queued',
+        delivery: linked ? 'connected' : 'queued',
         caller: new Error('kill origin').stack,
       })
     }
@@ -1510,9 +1409,6 @@ export class MachinesService {
         return
       }
     }
-    // THE SESSIONS-HELD REQUEST IS NEVER QUEUED (POD-7684): the next connect asks again.
-    if (msg.type === 'machineSessionsHeldRequest' && !this.daemons.has(machineId))
-      throw new RefusedSendError(`no daemon is connected to ${machineId}`)
     const transport = this.daemons.get(machineId)
     if (transport) {
       // A start or a reattach sent after the request: the list may not hold it (POD-7684).
@@ -1522,10 +1418,19 @@ export class MachinesService {
       sendControl(transport, msg)
       return
     }
-    const q = this.pendingByMachine.get(machineId)
-    const delivery = { kind: 'control' as const, message: msg, queuedAt: Date.now() }
-    if (q) q.push(delivery)
-    else this.pendingByMachine.set(machineId, [delivery])
+    // NO LINK HERE (POD-8023): the table decides, and only its `queue` frames wait.
+    switch (OFFLINE_FRAME_RULES[msg.type]) {
+      case 'refuse':
+        throw new RefusedSendError(`no daemon is connected to ${machineId}`)
+      case 'drop':
+        return
+      case 'queue': {
+        const q = this.pendingByMachine.get(machineId)
+        const delivery = { message: msg, queuedAt: Date.now() }
+        if (q) q.push(delivery)
+        else this.pendingByMachine.set(machineId, [delivery])
+      }
+    }
   }
 
   /** Route canonical PTY bytes without re-encoding on a capable daemon transport. */
@@ -1541,15 +1446,9 @@ export class MachinesService {
   private deliverPtyInput(machineId: MachineId, input: DaemonPtyInputBatch): void {
     if (this.revokedMachines.has(machineId)) return
     if (input.bytes.byteLength === 0) return
+    // Typed bytes for a machine with no link here are dropped, never typed later (POD-8023).
     const transport = this.daemons.get(machineId)
-    if (transport) {
-      sendPtyInput(transport, input)
-      return
-    }
-    const q = this.pendingByMachine.get(machineId)
-    const delivery = { kind: 'input' as const, input, queuedAt: Date.now() }
-    if (q) q.push(delivery)
-    else this.pendingByMachine.set(machineId, [delivery])
+    if (transport) sendPtyInput(transport, input)
   }
 
   // ---- machine admin + daemon pairing/auth ----
@@ -1557,18 +1456,13 @@ export class MachinesService {
   /** Issue a short-lived, single-use pairing code for a new daemon (UI shows it).
    *  Hub role only — without an injected pairing manager this server does not
    *  accept new machines, so minting is a caller error, surfaced loudly. */
-  mintPairingCode(grant: PairingGrant = {}): string {
-    if (!this.deps.pairing)
-      throw new TRPCError({
-        code: 'PRECONDITION_FAILED',
-        message: 'inbound pairing is disabled on this server',
-      })
-    return this.deps.pairing.mint(grant)
+  async mintPairingCode(grant: PairingGrant = {}): Promise<string> {
+    return await writes.mintPairingCode(this.enrollmentHost, grant)
   }
 
   /** The minter's authorization generation, which a pairing code is bound to. */
   async ownerAuthzGeneration(owner: UserId): Promise<number | undefined> {
-    return await this.deps.store.users.authzGenerationOf(owner)
+    return await writes.ownerAuthzGeneration(this.enrollmentHost, owner)
   }
 
   async mintClientRegistrationCode(
@@ -1584,39 +1478,7 @@ export class MachinesService {
     grant: PairingGrant,
     byAdmin = false,
   ): Promise<string> {
-    return credentials.withMachineTransition(this.enrollmentHost, id, async () => {
-      const row = await this.deps.store.machines.getMachine(id)
-      if (!row?.revokedAt)
-        throw new TRPCError({
-          code: 'PRECONDITION_FAILED',
-          message: 'replacement requires a revoked machine',
-        })
-      if (row.supersededBy)
-        throw new TRPCError({
-          code: 'PRECONDITION_FAILED',
-          message: 'superseded machine identities cannot be re-enrolled',
-        })
-      if (
-        !byAdmin &&
-        (!grant.ownerUserId || (await this.deps.store.machines.custodian(id)) !== grant.ownerUserId)
-      ) {
-        throw new TRPCError({
-          code: 'FORBIDDEN',
-          message: 'replacement requires an administrator or the machine grantee',
-        })
-      }
-      const incarnation = await this.deps.store.machines.credentialIncarnation(id)
-      if (!incarnation)
-        throw new TRPCError({
-          code: 'PRECONDITION_FAILED',
-          message: 'replacement credential is absent',
-        })
-      return this.mintPairingCode({
-        ...grant,
-        replaceMachineId: id,
-        replaceIncarnation: incarnation,
-      })
-    })
+    return await writes.mintReplacementPairingCode(this.enrollmentHost, id, grant, byAdmin)
   }
 
   /**
@@ -1639,7 +1501,7 @@ export class MachinesService {
         bindingConfirmations?: BindingConfirmations
         legacyBindingOwners?: Readonly<Record<string, string>>
       }
-    | { ok: false; reason: string }
+    | { ok: false; reason: string; peerMessage?: string }
   > {
     // Read inventory before consuming a one-use pairing code. A failed lookup
     // can retry the entire handshake; none of these facts leave before auth.
@@ -1737,10 +1599,6 @@ export class MachinesService {
   }
 
   /** The fleet, read from the machines table: one row per enrolled machine. */
-  private async machineRecords(): Promise<MachineRecord[]> {
-    return await this.deps.store.machines.listMachines()
-  }
-
   dispose(): void {
     this.spaceRequests.close()
     this.offMachineRefresh()
@@ -1761,652 +1619,13 @@ export class MachinesService {
     )
   }
 
-  /** The password setup chose, written to the actor's account inside setup's transaction. */
-  private async setupPassword(actor: UserId, passwordHash: string): Promise<void> {
-    if (!this.deps.memberCredentials) throw new Error('setup cannot set a password: no identity')
-    await this.deps.memberCredentials.setPasswordHash(actor, passwordHash)
-  }
-
-  /** The password and host enrollment are one setup transition; parent effects stay outside it. */
-  async completeHostSetup(
-    actor: UserId,
-    agentExecution: boolean,
-    passwordHash?: string,
-  ): Promise<void> {
-    const host = this.deps.hostMachine
-    if (!host)
-      throw new TRPCError({
-        code: 'PRECONDITION_FAILED',
-        message: 'Host machine enrollment is unavailable on this server.',
-      })
-    const supervisor = loadSupervisorState(stateDir())
-    const pending = supervisor.setupEnrollment
-    const committed =
-      pending && this.deps.installationId
-        ? await readSetupEnrollment(this.deps.store, this.deps.installationId, pending)
-        : undefined
-    if (committed && !supervisor.enrolledPublicKey) {
-      await requestParentEnrollment({
-        action: 'confirm',
-        agentExecution: committed.agentExecution,
-        setupRequestId: committed.requestId,
-        publicKey: committed.publicKey,
-        installationId: committed.installationId,
-      })
-    }
-    const existing = await this.deps.store.machines.getMachine(host.id)
-    // Reconfiguring an enrolled server never replaces its credential or personal grantee.
-    if (existing) {
-      if (existing.revokedAt)
-        throw new TRPCError({
-          code: 'PRECONDITION_FAILED',
-          message: 'host machine is revoked; explicit replacement enrollment required',
-        })
-      await this.deps.store.transact(async () => {
-        if (passwordHash) await this.setupPassword(actor, passwordHash)
-        await this.grantHostMachineIfUnowned(actor)
-      })
-      return
-    }
-    if (!this.deps.installationId)
-      throw new Error('setup enrollment requires installation identity')
-    const request = await requestParentEnrollment({ action: 'prepare', agentExecution })
-    if (request.machineId !== host.id) throw new Error('parent setup machine identity mismatch')
-    const receipt = await this.deps.store.transact(async () => {
-      if (passwordHash) await this.setupPassword(actor, passwordHash)
-      return enrollSetupMachine(this.deps.store, this.deps.installationId!, request, actor)
-    })
-    await requestParentEnrollment({
-      action: 'confirm',
-      agentExecution,
-      setupRequestId: receipt.requestId,
-      publicKey: receipt.publicKey,
-      installationId: receipt.installationId,
-    })
-  }
-
-  async grantHostMachineIfUnowned(ownerUserId: UserId): Promise<boolean> {
-    const host = this.deps.hostMachine
-    if (!host) return false
-    const row = await this.deps.store.machines.getMachine(host.id)
-    if (!row || row.revokedAt || (await this.deps.store.machines.custodian(host.id)) !== null)
-      return false
-    await this.deps.store.machines.setMachineOwner(host.id, ownerUserId)
-    return true
-  }
-
-  /** Display name for a machineId (the machines table); falls back to the id. */
-  async machineName(id: string): Promise<string> {
-    return (await this.deps.store.machines.getMachine(id))?.name ?? id
-  }
-
-  /** A folderless launch needs a home reported by this live daemon connection. */
-  async machineHome(machineId: MachineId): Promise<string> {
-    const machine = await this.deps.store.machines.getMachine(machineId)
-    const name = machine?.name ?? machineId
-    if (!this.daemons.has(machineId)) {
-      throw new MachineHomeUnavailableError(machineId, name, 'offline')
-    }
-    const home = this.inventoryPending.has(machineId) ? undefined : machine?.inventory?.homePath
-    if (!home) throw new MachineHomeUnavailableError(machineId, name, 'home-unreported')
-    return home
-  }
-
-  /** {@link machineName} for many machines in one query; every asked id gets an entry. */
-  async machineNames(ids: readonly string[]): Promise<Map<string, string>> {
-    const rows = await this.deps.store.machines.getMachines(ids)
-    return new Map(ids.map((id) => [id, rows.get(id)?.name ?? id]))
-  }
-
-  /** machineIds with a live daemon socket right now. Public for RepoRegistry fan-out. */
-  onlineMachineIds(): MachineId[] {
+  /** The machines this process holds a live daemon link to right now. */
+  linkedHereIds(): MachineId[] {
     // The keys came from authenticated machine principals; the Map is keyed by the
     // plain string only because that is what a Map key is.
     return [...this.daemons.keys()] as MachineId[]
   }
 
-  /** Refuse rather than invent a target when no assigned daemon is attached. */
-  async defaultMachine(): Promise<MachineId> {
-    const target = (await this.machineRecords()).find(
-      (m) => !m.revokedAt && m.serviceAssignment.agentExecution && this.daemons.has(m.id),
-    )
-    if (!target)
-      throw new TRPCError({
-        code: 'PRECONDITION_FAILED',
-        message: 'no assigned and available daemon',
-      })
-    return target.id
-  }
-
-  /** Resolve an explicit online machine or an assigned and available daemon by repo affinity. */
-  async resolveMachine(requested: string | undefined, cwd: string): Promise<MachineId> {
-    if (
-      requested &&
-      this.daemons.has(requested) &&
-      (await this.serviceAssignment(asMachineId(requested))).agentExecution
-    )
-      return asMachineId(requested)
-    return await this.pickMachineForRepo(undefined, cwd)
-  }
-
-  /** Resolve the selected machine and check its harness/login capability before creating a session. */
-  async resolveMachineForAgent(
-    requested: string | undefined,
-    cwd: string,
-    agentKind: AgentKind,
-    use?: MachineUseResolver,
-  ): Promise<MachineId> {
-    if (requested) {
-      const requestedMachineId = asMachineId(requested)
-      await this.requireAgent(requestedMachineId, agentKind, use)
-      return requestedMachineId
-    }
-
-    const legacy = await this.resolveMachine(undefined, cwd)
-    // IMPLICIT placement is a surface too: readiness §3.1.4 M5 says the spawn
-    // path must not OFFER a machine the principal cannot use, and an implicit
-    // pick offers one without asking. Decorated rows make the existing
-    // capability predicate refuse them for us, in the same branch as offline.
-    const machines = await this.listMachines(use)
-    const selected = machines.find((machine) => machine.id === legacy)
-    if (selected && agentCapabilityRejectionForSelection(selected, agentKind) === undefined)
-      return legacy
-
-    // Prefer another capable ONLINE machine that actually owns this cwd. This
-    // keeps implicit routing useful without ever launching against a foreign path.
-    // Repo ownership may disappear; keep these reads local to this placement,
-    // never reuse a positive on a later request. Missing rows cannot match.
-    const reposByMachine = new Map(
-      await Promise.all(
-        machines.map(
-          async (machine) =>
-            [machine.id, await this.deps.store.repos.listRepos(machine.id)] as const,
-        ),
-      ),
-    )
-    const byRepo = machines.find(
-      (machine) =>
-        this.daemons.has(machine.id) &&
-        agentCapabilityRejectionForSelection(machine, agentKind) === undefined &&
-        reposByMachine.get(machine.id)?.some((repo) => isMachinePathWithinRoot(repo.path, cwd)) ===
-          true,
-    )
-    if (byRepo) return byRepo.id
-
-    // During old/single-machine boot no inventory may have arrived yet; preserve
-    // the existing queue-and-attach behavior. Once ANY online daemon reports an
-    // inventory, lack of the requested harness is authoritative and actionable.
-    if (!machines.some((machine) => machine.online && machine.inventory !== undefined)) {
-      const probing = machines.find(
-        (machine) =>
-          machine.serviceAssignment?.agentExecution === true &&
-          machine.availability?.daemon === true &&
-          machine.use !== 'denied',
-      )
-      if (probing) return probing.id
-    }
-    const available = machines.find(
-      (machine) => agentCapabilityRejectionForSelection(machine, agentKind) === undefined,
-    )
-    if (available) return available.id
-    await this.requireAgent(legacy, agentKind, use)
-    return legacy
-  }
-
-  /** Throw a human-readable reason when a machine cannot run an agent. */
-  async requireAgent(
-    machineId: MachineId,
-    agentKind: AgentKind,
-    use?: MachineUseResolver,
-  ): Promise<void> {
-    const machine = (await this.listMachines(use)).find((candidate) => candidate.id === machineId)
-    if (!machine)
-      throw new TRPCError({ code: 'NOT_FOUND', message: `unknown machine '${machineId}'` })
-    const rejection = agentCapabilityRejection(machine, agentKind)
-    // Exhaustive rather than a chain of ifs: a rejection reason nobody handled
-    // used to fall through and THROW NOTHING, i.e. a new refusal would fail OPEN
-    // and route work to a machine that just refused it. The `never` arm makes
-    // adding a reason a compile error at this gate.
-    switch (rejection) {
-      case undefined:
-        return
-      case 'unauthorized':
-        throw new TRPCError({
-          code: 'FORBIDDEN',
-          message: `you do not have access to run agents on machine '${machine.name}'`,
-        })
-      case 'no-daemon':
-        throw new TRPCError({
-          code: 'PRECONDITION_FAILED',
-          message: machineRejectionMessage(machine.name, 'no-daemon', `run ${agentKind}`),
-        })
-      case 'offline':
-        throw new TRPCError({
-          code: 'PRECONDITION_FAILED',
-          message: `machine '${machine.name}' is offline`,
-        })
-      case 'reconnecting':
-        throw new TRPCError({
-          code: 'PRECONDITION_FAILED',
-          message: machineRejectionMessage(machine.name, 'reconnecting', `run ${agentKind}`),
-        })
-      case 'inventory-unavailable':
-        throw new TRPCError({
-          code: 'PRECONDITION_FAILED',
-          message: `machine '${machine.name}' is still probing whether ${agentKind} is installed; wait for the probe or run \`podium machine reprobe ${machine.name}\``,
-        })
-      case 'harness-probe-timed-out':
-        throw new TRPCError({
-          code: 'PRECONDITION_FAILED',
-          message: `could not determine whether ${agentKind} is installed on machine '${machine.name}' (probe ${agentProbeTimeoutDescription(machine, agentKind)}); retry`,
-        })
-      case 'agents-disabled':
-        throw new TRPCError({
-          code: 'PRECONDITION_FAILED',
-          message: machineRejectionMessage(machine.name, 'agents-disabled', `run ${agentKind}`),
-        })
-      case 'agents-unavailable':
-        throw new TRPCError({
-          code: 'PRECONDITION_FAILED',
-          message: machineRejectionMessage(machine.name, 'agents-unavailable', `run ${agentKind}`),
-        })
-      case 'harness-missing': {
-        const label =
-          this.harnessDescriptorsFor(machineId)?.find((descriptor) => descriptor.kind === agentKind)
-            ?.label ??
-          bundledDescriptorFor(agentKind)?.label ??
-          agentKind
-        const harness = machine.inventory?.agents.find((agent) => agent.kind === agentKind)
-        const installBlock = harnessInstallBlock(agentKind, harness?.management, machine.inventory)
-        const blockers = [
-          ...(installBlock
-            ? [
-                installBlock.reason,
-                installBlock.fix,
-                ...(installBlock.install ? [installBlock.install.value] : []),
-              ]
-            : []),
-          ...(harness?.missingPrerequisites?.map((prerequisite) => prerequisite.message) ?? []),
-        ]
-        const guidance =
-          blockers.length > 0
-            ? `${installBlock ? '' : "Podium can't install it here. "}${blockers.join(' ')}`
-            : `Install it from Set up agents… in any harness menu, or in Settings › Machines › ${machine.name}.`
-        throw new TRPCError({
-          code: 'PRECONDITION_FAILED',
-          message: `${label} isn't installed on machine '${machine.name}'. ${guidance}`,
-        })
-      }
-      default: {
-        const exhaustive: never = rejection
-        throw new Error(`machine '${machine.name}' cannot run ${agentKind}: ${String(exhaustive)}`)
-      }
-    }
-  }
-
-  /**
-   * THE ENFORCEMENT SEAM (POD-2700 §2.5): refuse an action on a machine that
-   * cannot perform it, at the ACTION, not only in the picker that offered it.
-   *
-   * A filtered dropdown is the ergonomic half. This is the safety half — the
-   * only one that also covers a stale tab, a CLI call, a raw tRPC request and
-   * the next surface somebody adds without reading this file. It answers with
-   * the SAME predicate the picker used (`machineRejection` in `@podium/model`)
-   * and the same sentence (`machineRejectionMessage`), so a refusal a user sees
-   * server-side matches the reason the UI would have given.
-   *
-   * FAILS CLOSED on an unknown machine, exactly as {@link requireAgent} does:
-   * being unable to evaluate a machine is not permission to use it.
-   *
-   * `action` is the verb phrase for the refusal — "host repositories".
-   */
-  async requireCapability(
-    machineId: MachineId,
-    requirement: MachineRequirement,
-    action: string,
-    use?: MachineUseResolver,
-  ): Promise<void> {
-    const machine = (await this.listMachines(use)).find((candidate) => candidate.id === machineId)
-    if (!machine)
-      throw new TRPCError({ code: 'NOT_FOUND', message: `unknown machine '${machineId}'` })
-    const rejection = machineRejection(machine, requirement)
-    if (rejection === undefined) return
-    throw new TRPCError({
-      code: 'PRECONDITION_FAILED',
-      message: machineRejectionMessage(machine.name, rejection, action),
-    })
-  }
-
-  /** The verdict {@link requireCapability} would throw on, without throwing —
-   *  for callers that report rather than refuse (fleet panels, `machine show`). */
-  async capabilityRejection(
-    machineId: MachineId,
-    requirement: MachineRequirement,
-    use?: MachineUseResolver,
-  ): Promise<MachineRejection | undefined> {
-    const machine = (await this.listMachines(use)).find((candidate) => candidate.id === machineId)
-    if (!machine) return 'no-daemon'
-    return machineRejection(machine, requirement)
-  }
-
-  /**
-   * Refuse to REGISTER a repository onto a machine that can never hold one
-   * (POD-2700) — the guard behind `repos.add` / `repos.addMany` / scan / clone.
-   *
-   * Distinct from {@link requireMachineForRepo} below, and the gap between them
-   * is the reported bug: that one guards operations on a repo the machine
-   * ALREADY has, so nothing guarded putting a repo there in the first place, and
-   * the repo screen happily offered the server-only coordinator.
-   */
-  async requireRepoHost(machineId: MachineId, use?: MachineUseResolver): Promise<void> {
-    await this.requireCapability(machineId, HOST_REPOS, 'host repositories', use)
-  }
-
-  /**
-   * The DURABLE half of {@link requireRepoHost}, for the one act that does not
-   * touch the daemon: writing the `repos` row.
-   *
-   * Registering a path is a server-local database write, so refusing it because
-   * the machine happens to be asleep would break legitimate flows (a CLI
-   * registering a repo on a laptop that is closed, and every test that adds a
-   * repo without attaching a socket) for no safety gained. What must NEVER
-   * succeed is registering a repo onto a machine that can never hold one — the
-   * reported bug — and that is exactly the structural axis, which is what this
-   * checks. Everything that then ACTS on the repo still goes through the live
-   * check in {@link requireMachineForRepo}.
-   */
-  async requireRepoHostStructure(machineId: MachineId, repoPath?: string): Promise<void> {
-    const machine = (await this.listMachines()).find((candidate) => candidate.id === machineId)
-    if (!machine)
-      throw new TRPCError({ code: 'NOT_FOUND', message: `unknown machine '${machineId}'` })
-    const rejection = structuralEligibility(machine, HOST_REPOS)
-    if (rejection !== undefined)
-      throw new TRPCError({
-        code: 'PRECONDITION_FAILED',
-        message: machineRejectionMessage(machine.name, rejection, 'host repositories'),
-      })
-    // POD-7501: the path helpers take a path's syntax from its spelling. A POSIX
-    // spelling on a Windows machine keeps `\` literal in every server check while
-    // the machine treats it as a separator, so `x\..\..` would pass them as one
-    // name. A machine that has not reported its OS yet is not judged here; the
-    // daemon's realpath check still holds the root inside the repository.
-    const os = machine.inventory?.os
-    if (repoPath !== undefined && os !== undefined && !isMachinePathForOs(repoPath, os)) {
-      throw new TRPCError({
-        code: 'PRECONDITION_FAILED',
-        message:
-          os === 'win32'
-            ? `repo path must be a Windows path (C:\\… or \\\\server\\share\\…) on ${machine.name}: ${repoPath}`
-            : `repo path must be a POSIX path starting with / on ${machine.name}: ${repoPath}`,
-      })
-    }
-  }
-
-  /**
-   * Guard an explicit machine pin BEFORE any work is routed to it. Without this,
-   * an offline machine silently queues the request until the 35s daemonRequest
-   * timeout ("no daemon answered…") — and the queued op may still run when the
-   * machine reconnects; a machine without the repo fails later with raw git-speak.
-   * Throwing here gives the caller an actionable message instead.
-   */
-  async requireMachineForRepo(machineId: MachineId, repoPath: string): Promise<void> {
-    const name = await this.machineName(machineId)
-    // STRUCTURAL FIRST (POD-2700 §1.4). A machine that runs no daemon is not
-    // "offline": telling its user to bring the daemon online is advice that can
-    // never be taken, and following it is what left the operator stuck. The
-    // ordering — unauthorized, then structural, then live — is the canonical one
-    // and it lives in the shared predicate; here it is spelled out because this
-    // function predates the seam and guards the hottest path.
-    const machine = (await this.listMachines()).find((candidate) => candidate.id === machineId)
-    if (machine && structuralEligibility(machine, HOST_REPOS) === 'no-daemon') {
-      throw new TRPCError({
-        code: 'SERVICE_UNAVAILABLE',
-        message: machineRejectionMessage(name, 'no-daemon', 'host repositories'),
-      })
-    }
-    if (!this.daemons.has(machineId)) {
-      throw new TRPCError({
-        code: 'SERVICE_UNAVAILABLE',
-        message: `machine '${name}' is offline — bring its daemon online or clear the issue's machine pin`,
-      })
-    }
-    const hasRepo = (await this.deps.store.repos.listRepos(machineId)).some((r) =>
-      isMachinePathWithinRoot(r.path, repoPath),
-    )
-    if (!hasRepo) {
-      throw new TRPCError({
-        code: 'PRECONDITION_FAILED',
-        message: `machine '${name}' has no repo registered at ${repoPath} — clone/register the repo on that machine or clear the issue's machine pin`,
-      })
-    }
-  }
-
-  /** Pick an online machine reporting the repo, or refuse through defaultMachine. */
-  async pickMachineForRepo(_originUrl: string | undefined, cwd: string): Promise<MachineId> {
-    const online = this.onlineMachineIds()
-    // A removed repo would make a retained positive unsafe. Resolve per pick;
-    // absent repos and machines that disconnected during the read do not match.
-    const reposByMachine = new Map(
-      await Promise.all(
-        online.map(async (id) => [id, await this.deps.store.repos.listRepos(id)] as const),
-      ),
-    )
-    const byRepo = online.find(
-      (id) =>
-        this.daemons.has(id) &&
-        reposByMachine.get(id)?.some((repo) => isMachinePathWithinRoot(repo.path, cwd)) === true,
-    )
-    return byRepo ?? (await this.defaultMachine())
-  }
-
-  /**
-   * All known machines with live online status (a daemon socket is attached).
-   *
-   * `use` is the CALLING PRINCIPAL's execute decision (ADR 3 Amendment 1 D18 /
-   * ADR 9 D6 M5). It is a parameter rather than service state because it is a
-   * fact about the caller, not about the fleet: two principals looking at the
-   * same machine must get two different answers in the same process.
-   *
-   * OMITTING IT MEANS NOT EVALUATED, exactly as `MachineUseDecision`'s home in
-   * `@podium/model` documents — never "granted". Every consumer downstream
-   * (`agentCapabilityRejection`, `machinesForAgent`, `handoffTargets`) already
-   * reads the field and already denies FIRST when it says `'denied'`, so
-   * supplying it here is what turns the whole placement surface on.
-   */
-  /**
-   * The fleet default every unpinned machine follows (POD-1882). Injected so this
-   * service never reads config directly and tests can state a fleet default.
-   */
-  private fleetChannel(): UpdateChannel {
-    return resolveMachineChannel(undefined, this.deps.fleetUpdateChannel?.())
-  }
-
-  /**
-   * The channel a machine WILL update from: its own pin, or the fleet default.
-   * This is the answer every update path wants — nothing downstream should have
-   * to remember that a missing pin means "ask the instance".
-   */
-  async updateChannel(machineId: MachineId): Promise<UpdateChannel | undefined> {
-    const machine = await this.deps.store.machines.getMachine(machineId)
-    if (!machine) return undefined
-    return resolveMachineChannel(machine.updateChannelOverride, this.fleetChannel())
-  }
-
-  /**
-   * THE CAPABILITY FACTS of one machine record — exactly the fields the
-   * availability predicates in `@podium/model` read, and nothing else.
-   *
-   * It exists so the wire listing and the single-machine questions below cannot
-   * drift. `agentLoginCondition` used to answer by building the WHOLE listing
-   * and discarding every row but one, which is how a per-session question came
-   * to cost a fleet-wide projection. Answering it from the record directly is
-   * only safe if it reads the SAME facts the listing would have shown it, and
-   * "the same" has to be one piece of code rather than a resemblance.
-   *
-   * `use` is deliberately absent: none of these callers has resolved a
-   * principal, and ABSENT means NOT EVALUATED — never granted. See
-   * `SelectableMachine.use`.
-   */
-  private capabilityFacts(m: MachineRecord): MachineCapabilityFacts {
-    // A supervisor attached while the daemon is NOT speaks for the execution
-    // plane, and what it last reported as available is not available now.
-    const services =
-      m.serviceReport &&
-      this.supervisors.has(m.id) &&
-      m.serviceReport.agentExecution.state === 'available' &&
-      !this.daemons.has(m.id)
-        ? {
-            ...m.serviceReport,
-            agentExecution: {
-              ...m.serviceReport.agentExecution,
-              state: 'stopped' as const,
-              reason: 'agent execution plane is disconnected',
-              observedAt: new Date().toISOString(),
-            },
-          }
-        : m.serviceReport
-    return {
-      id: m.id,
-      online: !m.revokedAt && this.isMachineOnline(m.id),
-      revokedAt: m.revokedAt,
-      supersededBy: m.supersededBy,
-      ...(services ? { services } : {}),
-      // POD-2700: the durable structural axis, `SEE`-visible beside `online`.
-      // Omitted when the row has NOT been evaluated, which is how a reader
-      // tells "we have not recorded this" from "[] — evaluated, runs nothing".
-      components: m.components ?? [],
-      serviceAssignment: m.serviceAssignment,
-      availability: this.observedAvailability(m.id),
-      ...(this.daemonReadiness.has(m.id)
-        ? { daemonReadiness: this.daemonReadiness.get(m.id)! }
-        : {}),
-      // A durable snapshot remains useful while OFFLINE, but it is not evidence
-      // about a newly attached daemon until that connection reports once.
-      ...(m.inventory && !this.inventoryPending.has(m.id) ? { inventory: m.inventory } : {}),
-    }
-  }
-
-  async listMachines(
-    use?: MachineUseResolver,
-    owned?: MachineOwnedResolver,
-  ): Promise<MachineListing[]> {
-    // A SEQUENTIAL LOOP, NOT `.map`. The per-machine try/catch is the reason
-    // this is a loop rather than one Promise.all up front: a machine whose
-    // target cannot be resolved must degrade to `null` on its own row without
-    // taking the rest of the fleet's listing with it.
-    // ONE resolution for the whole call (POD-3840). This is a config read —
-    // file, JSON parse, migration pass, schema validation, and a second read of
-    // instance.json behind it — and asking per machine put it on the wire path
-    // for every row of every listing. The answer cannot differ between two rows
-    // of the same listing, so there was never a reason to ask twice.
-    const fleetChannel = this.fleetChannel()
-    const listings: MachineListing[] = []
-    for (const m of await this.machineRecords()) {
-      // COMPUTE THE CHANNEL, THEN DERIVE BOTH TARGET FACTS FROM IT (POD-3858).
-      // The row reports the channel anyway, and the authority publishes its
-      // target per channel, so asking it per machine only bought a second and
-      // a third resolution of what this line already holds.
-      const updateChannel = resolveMachineChannel(m.updateChannelOverride, fleetChannel)
-      let target: string | undefined
-      let targetUnavailableReason: string | undefined
-      try {
-        const published = this.deps.channelTarget?.(updateChannel)
-        target = published?.version
-        targetUnavailableReason = published?.unavailableReason
-      } catch {
-        target = undefined
-      }
-      const facts = this.capabilityFacts(m)
-      const serverMoveEligibility =
-        this.deps.hostMachine === null
-          ? { eligible: false, reason: 'unsupported' as const }
-          : deriveServerMoveEligibility({
-              currentServer: m.id === this.deps.hostMachine?.id,
-              online: !m.revokedAt && this.daemons.has(m.id),
-              reportedWireSchemaDigest: m.wireSchemaDigest,
-              deliveryCaps: m.deliveryCaps,
-            })
-      listings.push({
-        ...(m.revokedAt ? { use: 'denied' as const } : use ? { use: use(m.id) } : {}),
-        // POD-1495: same contract as `use` one line up — supplied means evaluated,
-        // omitted means NOT evaluated, and never "yes" by default.
-        ...(owned ? { owned: owned(m.id) } : {}),
-        // id / online / services / components / inventory all come from the ONE
-        // projection `agentLoginCondition` and `factsSnapshot` also read, so the
-        // three can never disagree about what a machine can run.
-        ...facts,
-        harnessVersions: (m.harnessVersions ?? []).map((report) => {
-          const policy =
-            HARNESS_VERSION_POLICIES[report.harness as keyof typeof HARNESS_VERSION_POLICIES]
-          return {
-            ...report,
-            ...(policy
-              ? {
-                  verifiedThrough: policy.verifiedThrough,
-                  unverified: gateHarnessVersion(policy, report.version) === 'unverified',
-                }
-              : {}),
-          }
-        }),
-        name: m.name,
-        hostname: m.hostname,
-        lastSeenAt: m.lastSeenAt,
-        ...(m.presenceSource ? { presenceSource: m.presenceSource } : {}),
-        serviceAssignment: m.serviceAssignment,
-        updateChannel,
-        updateChannelOverride: m.updateChannelOverride,
-        targetVersion: target ?? null,
-        targetUnavailableReason: targetUnavailableReason ?? null,
-        appVersion: m.appVersion,
-        wireSchemaDigest: m.wireSchemaDigest,
-        installKind: m.installKind,
-        deliveryCaps: m.deliveryCaps,
-        serverMoveEligibility,
-        buildReportedAt: m.buildReportedAt,
-        versionState: deriveVersionState(m.appVersion, target),
-        ...(m.podiumManaged === false ? { podiumManaged: false } : {}),
-      })
-    }
-    return listings
-  }
-
-  /**
-   * Current login condition for a session's machine and harness.
-   *
-   * ONE RECORD, NOT A FLEET PROJECTION (POD-3858). The session projection asks
-   * this once per session, and it used to answer by building the entire machine
-   * listing — every row's target resolved through the update authority, each
-   * resolution a config read — and then discarding all but one row. None of
-   * that work is read here: the condition is a function of the machine's
-   * presence, its structural components and its inventory, all already in
-   * memory.
-   */
-  async agentLoginCondition(
-    machineId: MachineId,
-    agentKind: AgentKind,
-  ): Promise<'logged-out' | undefined> {
-    const machine = await this.deps.store.machines.getMachine(machineId)
-    return machine ? agentLoginCondition(this.capabilityFacts(machine), agentKind) : undefined
-  }
-
-  /**
-   * EVERY MACHINE FACT A PER-ROW PROJECTION NEEDS, RESOLVED ONCE (POD-3858).
-   *
-   * The session projection asks four questions per row — what is this machine
-   * called, is it online, which channel does it follow, and is its harness
-   * logged out — and asking the service each time made a per-fleet answer out
-   * of a per-row question. A snapshot is built once per operation, from one
-   * read of the machines table and the in-memory presence sets, and handed to
-   * the pass that walks the rows; per-row code then calls nothing.
-   *
-   * IT IS A SNAPSHOT, AND THAT IS THE POINT: it answers for the fleet as it
-   * stood when it was taken. Take it inside the operation that uses it, and do
-   * not hold one across an await that could let a machine attach, detach or be
-   * written — the next read sees the new rows, a snapshot already taken does not.
-   *
-   * A machine it was not built from answers "not known" — never a default that
-   * reads like a live, named, logged-in host.
-   */
   /**
    * THE MACHINE'S SYNCED RECORD FACTS (POD-6644), from the stored rows only.
    *
@@ -2418,12 +1637,12 @@ export class MachinesService {
    * member's own verdicts and decides who gets which.
    */
   async recordFacts(ids?: readonly MachineId[]): Promise<MachineRecordFacts[]> {
-    return await storedMachineRecordFacts(this.deps.store, ids)
+    return await storedMachineRecordFacts(this.deps.store, ids, { quota: true })
   }
 
   /** Capture the resolved deployment input at boot and on settings publication. */
   async storeRecordChannel(): Promise<boolean> {
-    const channel = this.fleetChannel()
+    const channel = await this.fleetChannel()
     await this.deps.store.machines.recordContext.setServerMoveAvailable(
       this.deps.hostMachine !== null,
     )
@@ -2477,58 +1696,6 @@ export class MachinesService {
     }
   }
 
-  async factsSnapshot(): Promise<MachineFactsSnapshot> {
-    const fleetChannel = this.fleetChannel()
-    const byId = new Map<
-      string,
-      { facts: MachineCapabilityFacts; name: string; channel: UpdateChannel }
-    >()
-    for (const m of await this.machineRecords()) {
-      byId.set(m.id, {
-        facts: this.capabilityFacts(m),
-        name: m.name,
-        channel: resolveMachineChannel(m.updateChannelOverride, fleetChannel),
-      })
-    }
-    return {
-      loginCondition: (machineId, agentKind) => {
-        const entry = byId.get(machineId)
-        return entry ? agentLoginCondition(entry.facts, agentKind) : undefined
-      },
-      name: (machineId) => byId.get(machineId)?.name ?? machineId,
-      online: (machineId) => byId.get(machineId)?.facts.online ?? false,
-      channel: (machineId) => byId.get(machineId)?.channel,
-    }
-  }
-
-  /**
-   * The ownership facts for every machine row — `machine-access.ts`'s
-   * `MachineRowSource` (POD-1079).
-   *
-   * Separate from {@link listMachines} because that one builds the WIRE
-   * projection: a client sees a machine's name, liveness and inventory, and does
-   * not need to be told who owns it in order to be refused. One read of the
-   * machines table per call; `ownershipSnapshotFromMachines` takes it once
-   * per decision.
-   */
-  async ownershipRows(): Promise<
-    {
-      id: MachineId
-      name: string
-      revokedAt: string | null
-      daemonAssigned: boolean
-      daemonAvailable: boolean
-    }[]
-  > {
-    return (await this.machineRecords()).map((m) => ({
-      id: m.id,
-      revokedAt: m.revokedAt,
-      name: m.name,
-      daemonAssigned: m.serviceAssignment.agentExecution,
-      daemonAvailable: this.daemons.has(m.id),
-    }))
-  }
-
   /**
    * The grant edges on one machine, read from the table (POD-1079, POD-6155).
    *
@@ -2550,26 +1717,76 @@ export class MachinesService {
     return await this.deps.store.grants.listForResources('machine', machineIds)
   }
 
-  /** Persist a daemon's inventoryReport (#222) on its machine row. */
-  async recordInventory(
-    machineId: MachineId,
-    inventory: Inventory,
-    descriptors: HarnessDescriptorWire[] = [],
-  ): Promise<void> {
-    const inventoryJson = JSON.stringify(inventory)
-    if (this.deps.store.transferFenceActive) {
-      this.deferredInventoryByMachine.set(machineId, { json: inventoryJson, descriptors })
-      return
+  /**
+   * {@link grantsForMachines} less the edges of members who are disabled or removed, custody
+   * edges kept, in the same one query (POD-8449): what the live drive check reads with each
+   * terminal frame, so a disable is refused from the first frame after its commit.
+   */
+  async actingGrantsForMachines(
+    machineIds: readonly MachineId[],
+  ): Promise<Map<string, { grantee: string; verb: string; custody?: boolean }[]>> {
+    return await this.deps.store.grants.listForResourcesOfActingGrantees('machine', machineIds)
+  }
+
+  /**
+   * APPLY A `machineInventory` REPORT (POD-8005), in the report batch's transaction: save the
+   * machine's inventory, and when it differs from the saved one, raise the install notices the
+   * difference calls for in the same transaction, so each is raised exactly once and a crash
+   * after the commit loses none. Returns whether the saved inventory changed; then
+   * {@link inventoryChangeCommitted} runs after the commit.
+   */
+  async applyInventoryReport(machineId: MachineId, inventory: Inventory): Promise<boolean> {
+    const stored = await this.deps.store.machines.inventoryJson(machineId)
+    // A revoked or unknown machine: nothing to save.
+    if (stored === undefined) return false
+    const next = JSON.stringify(inventory)
+    if (stored !== null && sameJsonText(stored, next)) return false
+    await this.deps.store.machines.setMachineInventory(machineId, next)
+    const notices = this.deps.installNotices
+    if (notices) {
+      const previous = stored === null ? undefined : parseStoredInventory(stored)
+      if (reportsManagedInstalls(inventory) || reportsManagedInstalls(previous))
+        await raiseInstallNotices(notices, machineId, previous, inventory)
     }
-    await this.persistInventory(machineId, inventoryJson, descriptors)
+    return true
   }
 
-  /** Last served descriptors for a machine (POD-4475), if its daemon reported any. */
-  harnessDescriptorsFor(machineId: MachineId): HarnessDescriptorWire[] | undefined {
-    return this.harnessDescriptorsByMachine.get(machineId)
+  /** After a changed inventory committed: the sign-in flows and the bus hear of it. */
+  async inventoryChangeCommitted(machineId: MachineId): Promise<void> {
+    await this.deps.onInventoryRecorded?.()
+    if (this.deps.bus) this.deps.bus.emit('machine.metadataChanged', { machineId })
   }
 
-  /** Reconcile daemon inventory after a recoverable transfer abort releases SQLite. */
+  /**
+   * APPLY A `machineHarnessDescriptors` REPORT (POD-8005), in the report batch's transaction: the
+   * served descriptors are saved on the machine row, outside its synced record.
+   */
+  async applyHarnessDescriptorsReport(
+    machineId: MachineId,
+    descriptors: readonly HarnessDescriptorWire[],
+  ): Promise<void> {
+    const stored = await this.deps.store.machines.harnessDescriptorsJson(machineId)
+    if (stored === undefined) return
+    const next = JSON.stringify(descriptors)
+    if (stored !== null && sameJsonText(stored, next)) return
+    await this.deps.store.machines.setHarnessDescriptors(machineId, next)
+  }
+
+  /** Save the model snapshot in the report batch's transaction (POD-8008). */
+  async applyModelsReport(
+    machineId: MachineId,
+    report: MachineReportBody<'machineModels'>,
+  ): Promise<void> {
+    await this.deps.store.settings.setModelCatalog({
+      machineId,
+      byAgent: report.byAgent,
+      ...(report.byHome ? { byHome: report.byHome } : {}),
+      fetchedAt: report.probedAt,
+      version: MODEL_CATALOG_VERSION,
+    })
+  }
+
+  /** Reopen the presence facts held in memory after a recoverable transfer abort. */
   async resumeAfterTransferFence(): Promise<void> {
     if (this.presenceReadOnly) return
     // A recoverable abort restores the presence facts retained in memory while
@@ -2587,81 +1804,6 @@ export class MachinesService {
         supervisor.build,
         supervisor.caps,
       )
-    }
-    for (const [machineId, deferred] of this.deferredInventoryByMachine) {
-      await this.persistInventory(machineId, deferred.json, deferred.descriptors)
-      // A synchronous projection callback could have received a newer report.
-      // Only remove the exact value just persisted so newest-wins remains true.
-      if (this.deferredInventoryByMachine.get(machineId) === deferred) {
-        this.deferredInventoryByMachine.delete(machineId)
-      }
-    }
-  }
-
-  private async persistInventory(
-    machineId: MachineId,
-    inventoryJson: string,
-    descriptors: HarnessDescriptorWire[] = [],
-  ): Promise<void> {
-    // Repeated inventory still settles waiters and persists the source, but
-    // only a changed report notifies login readers. The source write compares its records.
-    // Sessions join machine display facts on the client (POD-4974 S6).
-    const previousJson = this.lastInventoryJsonByMachine.get(machineId)
-    const unchanged = previousJson === inventoryJson
-    const installNotices = unchanged
-      ? undefined
-      : await this.installNoticeInputs(machineId, previousJson, inventoryJson)
-    this.lastInventoryJsonByMachine.set(machineId, inventoryJson)
-    this.harnessDescriptorsByMachine.set(machineId, descriptors)
-    await this.deps.store.machines.setMachineInventory(machineId, inventoryJson)
-    this.inventoryPending.delete(machineId)
-    this.settleInventoryWaiters(machineId)
-    await this.deps.onInventoryRecorded?.()
-    if (installNotices) await this.raiseInstallNotices(machineId, installNotices)
-    if (unchanged) return
-    if (this.deps.bus) this.deps.bus.emit('machine.metadataChanged', { machineId, inventory: true })
-  }
-
-  /**
-   * The two reports a changed inventory's install notices compare, or nothing
-   * when neither says anything about Podium-installed harnesses. The report
-   * before is this process's last one, or the stored one after a restart (read
-   * before the new one replaces it), so a restart raises nothing twice.
-   */
-  private async installNoticeInputs(
-    machineId: MachineId,
-    previousJson: string | undefined,
-    inventoryJson: string,
-  ): Promise<{ previous: Inventory | undefined; next: Inventory } | undefined> {
-    if (!this.deps.installNotices) return undefined
-    try {
-      const next = JSON.parse(inventoryJson) as Inventory
-      const previous =
-        previousJson !== undefined
-          ? (JSON.parse(previousJson) as Inventory)
-          : (await this.deps.store.machines.getMachine(machineId))?.inventory
-      if (!reportsManagedInstalls(next) && !reportsManagedInstalls(previous)) return undefined
-      return { previous, next }
-    } catch (error) {
-      log.warn('install notices: could not read the inventory reports', {
-        machineId,
-        error: describeError(error),
-      })
-      return undefined
-    }
-  }
-
-  /** Never fails the inventory write: a notice that could not be raised is logged. */
-  private async raiseInstallNotices(
-    machineId: MachineId,
-    reports: { previous: Inventory | undefined; next: Inventory },
-  ): Promise<void> {
-    const deps = this.deps.installNotices
-    if (!deps) return
-    try {
-      await raiseInstallNotices(deps, machineId, reports.previous, reports.next)
-    } catch (error) {
-      log.warn('install notices: could not raise', { machineId, error: describeError(error) })
     }
   }
 
@@ -2683,9 +1825,10 @@ export class MachinesService {
     this.deps.conditionChanged?.(machineId)
   }
 
-  async recordHarnessVersion(
+  /** Apply the version value inside its report batch's transaction (POD-8006). */
+  async applyHarnessVersionReport(
     machineId: MachineId,
-    report: Extract<DaemonMessage, { type: 'machineHarnessVersion' }>,
+    report: MachineReportBody<'machineHarnessVersion'>,
   ): Promise<void> {
     await this.deps.store.machines.recordHarnessVersion(machineId, {
       ...report,
@@ -2693,25 +1836,27 @@ export class MachinesService {
     })
   }
 
-  /** Route a daemon-local warning with machine scope supplied by the transport. */
-  recordDiagnostic(
+  /** Save the owed routing work in the same transaction as the report (POD-8006). */
+  async applyDiagnosticReport(
     machineId: MachineId,
-    diagnostic: Extract<DaemonMessage, { type: 'machineDiagnostic' }>,
-  ): void {
-    const { type: _type, ...detail } = diagnostic
-    this.deps.bus?.emit('machine.diagnostic', { machineId, ...detail })
+    diagnostic: MachineReportBody<'machineDiagnostic'>,
+  ): Promise<void> {
+    const payload = { machineId, diagnostic }
+    await scheduleJob(this.deps.store.database, MACHINE_DIAGNOSTIC_JOB, {
+      workspaceId: this.deps.store.workspaceId,
+      key: machineDiagnosticJobKey(payload),
+      payload,
+    })
   }
 
   /**
    * Rename a machine (`records.machine.edit`, POD-6644). The record commits
    * with the rename on `writer`, the command's own, so its change carries the
-   * command's provenance; the bus hears it once the write has committed.
+   * command's provenance. Rows only: a process that follows machines hears it
+   * through its local refresh (POD-7810).
    */
   async renameMachine(id: MachineId, name: string, writer?: MachineRecordWriter): Promise<void> {
     await this.deps.store.machines.renameMachine(id, name, writer)
-    await this.outsideTheWrite(async () => {
-      if (this.deps.bus) this.deps.bus.emit('machine.metadataChanged', { machineId: id })
-    }, 'machines:rename:push')
   }
 
   /** Persist the selected source independently for every joined machine.
@@ -2721,145 +1866,34 @@ export class MachinesService {
     channel: UpdateChannel | null,
     writer?: MachineRecordWriter,
   ): Promise<void> {
-    const machine = await this.deps.store.machines.getMachine(id)
-    if (!machine || machine.revokedAt)
-      throw new TRPCError({ code: 'NOT_FOUND', message: `unknown or revoked machine '${id}'` })
-    await this.deps.store.machines.setUpdateChannel(id, channel, writer)
+    await writes.setUpdateChannel(this.enrollmentHost, id, channel, writer)
   }
 
+  /** See {@link writes.shareMachine}. */
   async shareMachine(
     id: MachineId,
     grantee: string,
     verb: MachineVerb,
-    attribution: {
-      actor: string
-      onBehalfOf: string
-      manage?: (machineId: MachineId) => boolean
-      /** `false` from a transport caller that has not acknowledged the
-       *  shared-machine warning; absent for in-process callers. */
-      acknowledgeSharedMachine?: boolean
-    },
+    attribution: Parameters<typeof writes.shareMachine>[4],
   ): Promise<void> {
-    const machine = await this.deps.store.machines.getMachine(id)
-    if (!machine || machine.revokedAt)
-      throw new TRPCError({ code: 'NOT_FOUND', message: `unknown machine '${id}'` })
-    const custodian = await this.deps.store.machines.custodian(id)
-    if (
-      attribution.manage?.(id) === false ||
-      (custodian !== attribution.onBehalfOf &&
-        (await this.deps.store.users.roleOf(asUserId(attribution.onBehalfOf))) !== 'admin')
-    ) {
-      throw new TRPCError({
-        code: 'FORBIDDEN',
-        message: 'only the machine owner or an admin may change sharing',
-      })
-    }
-    // THE GRANT-TIME WARNING (POD-6300; design §2.4, Q1). Giving another
-    // person `use` puts their agents under this machine's one OS account beside
-    // the custodian's. There is no accept step, so the grantor is shown the
-    // warning and acknowledges it before the grant is written.
-    if (verb === 'use' && attribution.acknowledgeSharedMachine === false && custodian !== grantee) {
-      throw new TRPCError({
-        code: 'PRECONDITION_FAILED',
-        message: `${SHARED_MACHINE_ACCOUNT_WARNING} Share again with the warning acknowledged to give this person use of the machine.`,
-      })
-    }
-    const actorKind = attribution.actor.startsWith('session:')
-      ? 'agent'
-      : attribution.actor.startsWith('system:')
-        ? 'system'
-        : 'user'
-    const actorId = attribution.actor.includes(':')
-      ? attribution.actor.slice(attribution.actor.indexOf(':') + 1)
-      : attribution.actor
-    const now = new Date().toISOString()
-    // The grant and its audit event commit together (POD-6700). Re-sharing an
-    // edge that exists writes neither: nothing about who may use it changed.
-    await this.deps.store.transact(async () => {
-      const existing = await this.deps.store.grants.loadForResource('machine', id)
-      if (existing.some((edge) => edge.grantee === grantee && edge.verb === verb)) return
-      await this.deps.store.grants.upsert({
-        resourceKind: 'machine',
-        resourceId: id,
-        grantee,
-        verb,
-        owner: attribution.onBehalfOf,
-        visibility: 'owned-compute',
-        createdAt: now,
-        actorKind,
-        actorId,
-        onBehalfOf: attribution.onBehalfOf,
-      })
-      await this.deps.store.settingsAudit.append({
-        command: 'machines.share',
-        outcome: 'applied',
-        actorKind,
-        // The whole actor, as every settings audit row names it.
-        actorId: attribution.actor,
-        onBehalfOf: attribution.onBehalfOf,
-        detail: { machineId: id, grantee, verb },
-        redactedPaths: [],
-        createdAt: now,
-      })
-    })
+    await writes.shareMachine(this.enrollmentHost, id, grantee, verb, attribution)
   }
 
-  /**
-   * Remove one person's grant (POD-6700). The grantee can start nothing new
-   * there from the commit on; a session already running is not stopped, and
-   * input queued to it is judged again at dispatch. Removing an absent edge is
-   * a no-op and records nothing.
-   */
+  /** See {@link writes.unshareMachine}. */
   async unshareMachine(
     id: MachineId,
     grantee: string,
     verb: MachineVerb,
     owner: string,
-    context: MachineManagementContext & {
-      attribution?: Pick<SettingsAuditRow, 'actorKind' | 'actorId' | 'onBehalfOf'>
-    } = {},
+    context: Parameters<typeof writes.unshareMachine>[5] = {},
   ): Promise<void> {
-    const machine = await this.deps.store.machines.getMachine(id)
-    if (!machine || machine.revokedAt)
-      throw new TRPCError({ code: 'NOT_FOUND', message: `unknown machine '${id}'` })
-    const custodian = await this.deps.store.machines.custodian(id)
-    if (
-      context.manage?.(id) === false ||
-      (custodian !== owner && (await this.deps.store.users.roleOf(asUserId(owner))) !== 'admin')
-    ) {
-      throw new TRPCError({
-        code: 'FORBIDDEN',
-        message: 'only the machine owner or an admin may change sharing',
-      })
-    }
-    // The custodian's own edges come and go with custody (transfer, release),
-    // never through unshare.
-    if (grantee === custodian) {
-      throw new TRPCError({
-        code: 'PRECONDITION_FAILED',
-        message: 'the custodian’s own access cannot be removed; transfer custody instead',
-      })
-    }
-    await this.deps.store.transact(async () => {
-      if (!(await this.deps.store.grants.remove('machine', id, grantee, verb))) return
-      await this.deps.store.settingsAudit.append({
-        command: 'machines.unshare',
-        outcome: 'applied',
-        ...(context.attribution ?? {
-          actorKind: 'user' as const,
-          actorId: owner,
-          onBehalfOf: owner,
-        }),
-        detail: { machineId: id, grantee, verb },
-        redactedPaths: [],
-        createdAt: new Date().toISOString(),
-      })
-    })
+    await writes.unshareMachine(this.enrollmentHost, id, grantee, verb, owner, context)
   }
 
   /**
-   * Retain the audit identity, atomically remove grants and record revocation.
-   * Committed revocation retires transports and queued work before returning.
+   * See {@link writes.revokeMachine}. The local refresh of the machine rows retires the
+   * transports after the commit, in every process, the one holding the daemon's link
+   * included, and moves the telemetry machine count (POD-7810).
    *
    * `opts.skipRowDelete` is the crash-injection seam mirroring transfer's
    * `skipRowUpdate`; production callers never pass it.
@@ -2874,38 +1908,11 @@ export class MachinesService {
     } = {},
   ): Promise<void> {
     if (opts.skipRowDelete) return
-    await machineTransition(
-      this.enrollmentHost,
-      [id],
-      async () => {
-        const now = new Date().toISOString()
-        await this.deps.store.transact(async () => {
-          const row = await this.deps.store.machines.getMachine(id)
-          if (!row || row.revokedAt) return
-          await this.deps.store.grants.removeAllForResource('machine', id, true)
-          await this.deps.store.machines.revokeMachine(id)
-          await this.deps.onMachineRevoked?.(id)
-          await this.deps.store.settingsAudit.append({
-            command: 'machines.revoke',
-            outcome: 'applied',
-            ...(opts.attribution ?? {
-              actorKind: opts.by ? ('user' as const) : ('system' as const),
-              actorId: opts.by ?? 'system:machine-revoke',
-              onBehalfOf: opts.by ?? null,
-            }),
-            detail: { machineId: id },
-            redactedPaths: [],
-            createdAt: now,
-          })
-        })
-      },
-      async () => {
-        // The local refresh retires the transports after the commit, including
-        // connections held by another process. A rollback never reaches it.
-        if (this.deps.bus) this.deps.bus.emit('machine.metadataChanged', { machineId: id })
-      },
-      'machines:revoke:announce',
-    )
+    await writes.revokeMachine(this.enrollmentHost, id, {
+      ...(opts.by !== undefined ? { by: opts.by } : {}),
+      ...(opts.attribution ? { attribution: opts.attribution } : {}),
+      onRevoked: async (machineId) => await this.deps.onMachineRevoked?.(machineId),
+    })
   }
 
   /** Explicit legacy-bearer fixture enrollment. Production setup uses completeHostSetup;
@@ -2940,7 +1947,22 @@ export class MachinesService {
         requestId: id,
       })
     await this.recordAvailability(id)
-    if (this.deps.bus) this.deps.bus.emit('machine.metadataChanged', { machineId: id })
     return id
   }
+}
+
+/**
+ * Two JSON documents are equal: the same text, or the same once read and written again (a
+ * Postgres `json` column keeps the text it was given, whitespace included).
+ */
+function sameJsonText(stored: string, next: string): boolean {
+  if (stored === next) return true
+  const parsed = parseJsonText(stored)
+  return parsed !== undefined && JSON.stringify(parsed) === next
+}
+
+/** A stored inventory, read through its schema; `undefined` when it does not read. */
+function parseStoredInventory(text: string): Inventory | undefined {
+  const parsed = Inventory.safeParse(parseJsonText(text))
+  return parsed.success ? parsed.data : undefined
 }

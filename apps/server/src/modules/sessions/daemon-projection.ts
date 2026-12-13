@@ -2,7 +2,6 @@ import { compareProviderCursor } from '@podium/harness/metadata'
 import { createLogger } from '@podium/logger'
 import type { CredentialId, IssueId, MachineId, SessionId, TranscriptItem } from '@podium/model'
 import type {
-  DaemonMessage,
   MachineReportBody,
   RuntimeEvent,
   SessionMetadataChange,
@@ -26,16 +25,7 @@ import type { SessionBindingReceipts } from './session-binding'
 export type SessionProjectionDaemonFrame = Extract<
   SessionsDaemonFrame,
   {
-    type:
-      | 'agentColor'
-      | 'agentModel'
-      | 'agentMode'
-      | 'agentContext'
-      | 'sessionAuth'
-      | 'sessionResumeRef'
-      | 'sessionCwd'
-      | 'sessionGitActivity'
-      | 'transcriptDelta'
+    type: 'agentContext' | 'sessionResumeRef' | 'transcriptDelta'
   }
 >
 
@@ -43,10 +33,6 @@ export interface SessionDaemonProjectionPorts {
   sessions: ReadonlyMap<SessionId, Session>
   /** A restored parked session's transcript, replayed before it is read (POD-6160). */
   ensureTranscript?(session: Session): Promise<void>
-  recordSessionGitActivity(
-    sessionId: SessionId,
-    input: { commits?: string[]; touched?: string[] },
-  ): void
   binding: SessionBindingReceipts
   /** Persist a session whose durable half this pass did not change. */
   persist(session: Session): Promise<void>
@@ -62,14 +48,28 @@ export interface SessionDaemonProjectionPorts {
     id: CredentialId,
   ): Promise<{ type: string; identity: ChosenCredential['identity'] } | undefined>
   transcriptDelta(sessionId: SessionId, items: TranscriptItem[], reset?: boolean): void
+  /**
+   * The issue adopts the worktree its session reported (POD-8004), guarded (only a linked
+   * worktree, only into an issue without one, only of the issue's repository). Awaited in the
+   * `sessionCwd` report's transaction, so it commits with the report or not at all.
+   */
   adoptWorktree(
     issueId: IssueId,
     machineId: MachineId,
-    message: Extract<DaemonMessage, { type: 'sessionCwd' }>,
-  ): void
+    folder: MachineReportBody<'sessionCwd'>,
+  ): Promise<void>
+  /**
+   * The session's issue, from its row: an attach is a request write (POD-8156) that any process
+   * makes, and this report can arrive before the follower installed it (THE RULE FOR HANDLERS,
+   * `live/session-follower.ts`).
+   */
+  issueIdOf(sessionId: SessionId): Promise<IssueId | null | undefined>
 }
 
 const log = createLogger('server:sessions')
+
+/** What a session fact report runs after its batch committed: the sessions broadcast. */
+export type ReportBroadcast = () => Promise<void>
 
 /** Applies daemon-observed metadata to the session projection and its module views. */
 export class SessionDaemonProjection {
@@ -78,27 +78,12 @@ export class SessionDaemonProjection {
 
   constructor(private readonly ports: SessionDaemonProjectionPorts) {}
 
-  /** Called only after causal admission. Compatibility frames share the same
-   * setters and title history, so a dual-delivered sighting is idempotent. */
+  /** Called only after causal admission. The title, model, mode and colour are machine reports
+   * (POD-7671, POD-8002), not metadata. */
   async metadata(sessionId: SessionId, change: SessionMetadataChange): Promise<void> {
     const session = this.ports.sessions.get(sessionId)
     if (!session) return
     switch (change.kind) {
-      case 'title':
-        return this.title(session, change.title, change.source)
-      case 'model':
-        return this.handle(session.machineId, {
-          type: 'agentModel',
-          sessionId,
-          model: change.model,
-          effort: change.effort,
-        })
-      case 'color':
-        return this.handle(session.machineId, {
-          type: 'agentColor',
-          sessionId,
-          color: change.color,
-        })
       case 'context':
         return this.handle(session.machineId, {
           type: 'agentContext',
@@ -203,23 +188,10 @@ export class SessionDaemonProjection {
       })
     }
     // Each value keeps its own original envelope, not the snapshot request time.
-    // The same per-kind fence handles snapshots racing newer live observations.
+    // The same per-kind fence handles snapshots racing newer live observations. The snapshot's
+    // title is not read: titles arrive as `sessionTitle` reports only (POD-8002).
     for (const observation of snapshot.metadata ?? [])
       await this.runtimeEvent(sessionId, observation)
-    if (
-      snapshot.title !== undefined &&
-      !snapshot.metadata?.some((event) => event.change.kind === 'title')
-    ) {
-      await this.runtimeEvent(sessionId, {
-        t: 'metadata',
-        change: { kind: 'title', source: 'native', title: snapshot.title },
-        at: snapshot.at,
-        cursor: snapshot.cursor,
-        observerGeneration: snapshot.observerGeneration,
-        turnEpoch: snapshot.turnEpoch,
-        provenance: 'bootstrap',
-      })
-    }
   }
 
   async promptTitle(sessionId: SessionId): Promise<void> {
@@ -258,7 +230,113 @@ export class SessionDaemonProjection {
   }
 
   /**
-   * ONE TERMINAL TITLE, from the `sessionTitle` report or the runtime event stream (POD-7671).
+   * THE DAEMON'S `sessionModel`, `sessionMode` AND `sessionColor` REPORTS (POD-8002), applied in
+   * their batch's transaction through the session's own setter. The row is written only when the
+   * setter says the value moved, and only then do the sessions broadcast, after the commit. Any
+   * stored session of the machine, running or not: a model seen just before the session was
+   * parked is still true.
+   */
+  reportModel(
+    machineId: MachineId,
+    report: MachineReportBody<'sessionModel'>,
+  ): Promise<ReportBroadcast | undefined> {
+    return this.reportFact(machineId, report.sessionId, (session, draft) =>
+      session.setObservedModel(report.model, report.effort, draft),
+    )
+  }
+
+  /** The `sessionMode` report (POD-8002): see {@link reportModel}. */
+  reportMode(
+    machineId: MachineId,
+    report: MachineReportBody<'sessionMode'>,
+  ): Promise<ReportBroadcast | undefined> {
+    return this.reportFact(machineId, report.sessionId, (session, draft) =>
+      session.setObservedMode(report.mode, draft),
+    )
+  }
+
+  /** The `sessionColor` report (POD-8002): see {@link reportModel}. */
+  reportColor(
+    machineId: MachineId,
+    report: MachineReportBody<'sessionColor'>,
+  ): Promise<ReportBroadcast | undefined> {
+    return this.reportFact(machineId, report.sessionId, (session, draft) =>
+      session.setAgentColor(report.color, draft),
+    )
+  }
+
+  /**
+   * The harness's sign-in reading (POD-8003), applied in the report batch's transaction. The
+   * chosen credential is read here: the server judges the mismatch, never the daemon (ADR 15
+   * D7). The row is written only when the setter says it moved; broadcast after commit.
+   */
+  async reportAuth(
+    machineId: MachineId,
+    report: MachineReportBody<'sessionAuth'>,
+  ): Promise<ReportBroadcast | undefined> {
+    const session = this.ports.sessions.get(report.sessionId)
+    if (!session || session.machineId !== machineId) return undefined
+    const record = session.credentialId
+      ? await this.ports.credentialOf?.(session.credentialId)
+      : undefined
+    const chosen =
+      session.credentialId && record
+        ? { credentialId: session.credentialId, type: record.type, identity: record.identity }
+        : null
+    const judged = judgeEffectiveAuth(report, chosen)
+    const draft = this.ports.draft(session)
+    if (!session.setEffectiveAuth(judged.effectiveAuth, judged.credentialMismatch, draft))
+      return undefined
+    await this.ports.persistDraft(session, draft)
+    return this.broadcastAfterCommit
+  }
+
+  /**
+   * THE FOLDER A SESSION WORKS IN (POD-8004), from the daemon's `sessionCwd` report, for every
+   * session of the machine, with or without a driver, running or not. In the report batch's
+   * transaction: the row's `cwd` is written when it moved, and the session's issue adopts the
+   * worktree, guarded. Both happen on every report, so a declaration of the folder the session
+   * already has still hands it to an issue attached since. The sessions broadcast after the
+   * commit, only when the row was written.
+   */
+  async reportCwd(
+    machineId: MachineId,
+    report: MachineReportBody<'sessionCwd'>,
+  ): Promise<ReportBroadcast | undefined> {
+    const session = this.ports.sessions.get(report.sessionId)
+    if (!session || session.machineId !== machineId) return undefined
+    let moved = false
+    if (session.cwd !== report.cwd) {
+      const cwd = report.cwd
+      await this.ports.write(session, (draft) => {
+        draft.cwd = cwd
+      })
+      moved = true
+    }
+    const issueId = await this.ports.issueIdOf(session.sessionId)
+    if (issueId) await this.ports.adoptWorktree(issueId, machineId, report)
+    return moved ? this.broadcastAfterCommit : undefined
+  }
+
+  private async reportFact(
+    machineId: MachineId,
+    sessionId: string,
+    set: (session: Session, draft: SessionDurableState) => boolean,
+  ): Promise<ReportBroadcast | undefined> {
+    const session = this.ports.sessions.get(sessionId as SessionId)
+    if (!session || session.machineId !== machineId) return undefined
+    const draft = this.ports.draft(session)
+    if (!set(session, draft)) return undefined
+    await this.ports.persistDraft(session, draft)
+    return this.broadcastAfterCommit
+  }
+
+  private readonly broadcastAfterCommit: ReportBroadcast = async () => {
+    this.ports.broadcastSessions()
+  }
+
+  /**
+   * ONE TERMINAL TITLE, from the `sessionTitle` report (POD-7671).
    *
    * - The stateless filters run again ({@link stableSessionTitle}): the daemon is not trusted,
    *   and a title they drop is ignored, not an error.
@@ -266,8 +344,7 @@ export class SessionDaemonProjection {
    * - A specific title LOCKS the title (`title_locked`, stored with the session): the prompt
    *   fallback ({@link promptTitle}) never overwrites a locked title, also after a restart, when
    *   no title is reported again because the daemon's value did not change.
-   * - The row is written only when the title or the lock changes, so a title that arrives both
-   *   as a report and on the runtime event stream is written once.
+   * - The row is written only when the title or the lock changes.
    */
   private async title(session: Session, raw: string, source: SessionTitleSource): Promise<void> {
     const title = stableSessionTitle(raw, {
@@ -289,71 +366,18 @@ export class SessionDaemonProjection {
   }
 
   async handle(machineId: MachineId, message: SessionProjectionDaemonFrame): Promise<void> {
+    const session = this.ports.sessions.get(message.sessionId)
+    if (!session) return
+    if (session.machineId !== machineId) {
+      log.warn('ignored a session frame from a non-owner machine', {
+        machineId,
+        sessionId: session.sessionId,
+        type: message.type,
+      })
+      return
+    }
     switch (message.type) {
-      // The three sightings below all ASK before they write [POD-3330]: the
-      // setter answers whether the value actually moved, and only then is there
-      // anything to persist. The draft is where the answer is computed, so a
-      // sighting that changes nothing leaves the live session untouched exactly
-      // as it did before, and one that does is on the object only once its row
-      // says so.
-      case 'agentColor': {
-        const session = this.ports.sessions.get(message.sessionId)
-        if (!session) break
-        const draft = this.ports.draft(session)
-        if (session.setAgentColor(message.color, draft)) {
-          const result: Promise<void> = this.ports.persistDraft(session, draft)
-          await result
-          this.ports.broadcastSessions()
-        }
-        break
-      }
-      case 'agentModel': {
-        const session = this.ports.sessions.get(message.sessionId)
-        if (!session) break
-        const draft = this.ports.draft(session)
-        if (session.setObservedModel(message.model, message.effort, draft)) {
-          const result: Promise<void> = this.ports.persistDraft(session, draft)
-          await result
-          this.ports.broadcastSessions()
-        }
-        break
-      }
-      case 'agentMode': {
-        const session = this.ports.sessions.get(message.sessionId)
-        if (!session) break
-        const draft = this.ports.draft(session)
-        if (session.setObservedMode(message.mode, draft)) {
-          const result: Promise<void> = this.ports.persistDraft(session, draft)
-          await result
-          this.ports.broadcastSessions()
-        }
-        break
-      }
-      // WHAT THE HARNESS SAID IT AUTHENTICATED WITH (credential management §9).
-      // Only the machine the session runs on may say so for it.
-      case 'sessionAuth': {
-        const session = this.ports.sessions.get(message.sessionId)
-        if (!session || session.machineId !== machineId) break
-        const { type: _type, sessionId: _sessionId, ...report } = message
-        const record = session.credentialId
-          ? await this.ports.credentialOf?.(session.credentialId)
-          : undefined
-        const chosen =
-          session.credentialId && record
-            ? { credentialId: session.credentialId, type: record.type, identity: record.identity }
-            : null
-        const judged = judgeEffectiveAuth(report, chosen)
-        const draft = this.ports.draft(session)
-        if (session.setEffectiveAuth(judged.effectiveAuth, judged.credentialMismatch, draft)) {
-          const result: Promise<void> = this.ports.persistDraft(session, draft)
-          await result
-          this.ports.broadcastSessions()
-        }
-        break
-      }
       case 'agentContext': {
-        const session = this.ports.sessions.get(message.sessionId)
-        if (!session) break
         // A live reading (POD-6764): nothing to persist. The broadcast
         // rechecks the session's held `session.condition` key.
         if (session.setContextUsagePercent(message.percent)) this.ports.broadcastSessions()
@@ -362,36 +386,9 @@ export class SessionDaemonProjection {
       case 'sessionResumeRef':
         await this.ports.binding.observeResumeRef(machineId, message)
         break
-      case 'sessionCwd': {
-        const session = this.ports.sessions.get(message.sessionId)
-        if (!session || session.machineId !== machineId) break
-        // Driver-bound sessions project cwd through the runtime workspace
-        // port, not this legacy frame. The daemon sends both (tap + legacy);
-        // ignoring the legacy here is what keeps the projection single-writer
-        // while plain shell/login sessions keep their existing path.
-        if (session.hasBoundDriver) break
-        if (message.cwd && session.cwd !== message.cwd) {
-          const cwd = message.cwd
-          const result: Promise<void> = this.ports.write(session, (draft) => {
-            draft.cwd = cwd
-          })
-          await result
-          this.ports.broadcastSessions()
-        }
-        if (message.cwd && session.issueId)
-          this.ports.adoptWorktree(session.issueId, machineId, message)
-        break
-      }
-      case 'sessionGitActivity':
-        this.ports.recordSessionGitActivity(message.sessionId, {
-          ...(message.commits ? { commits: message.commits } : {}),
-          ...(message.touched ? { touched: message.touched } : {}),
-        })
-        break
       case 'transcriptDelta': {
-        const session = this.ports.sessions.get(message.sessionId)
         if (
-          session?.terminal.applyDelta(message.items, {
+          session.terminal.applyDelta(message.items, {
             ...(message.reset !== undefined ? { reset: message.reset } : {}),
             ...(message.tail !== undefined ? { tail: message.tail } : {}),
           })
@@ -406,7 +403,7 @@ export class SessionDaemonProjection {
           await result
           this.ports.broadcastSessions()
         }
-        if (session) this.ports.transcriptDelta(message.sessionId, message.items, message.reset)
+        this.ports.transcriptDelta(message.sessionId, message.items, message.reset)
         await this.promptTitle(message.sessionId)
         break
       }
