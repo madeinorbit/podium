@@ -32,12 +32,13 @@ export function AssetFilePanel({
   const httpOrigin = useHttpOrigin()
   const origin = httpOrigin || (typeof window === 'undefined' ? '' : window.location.origin)
   const url = rawFileUrl({ httpOrigin: origin, scope, path })
-  // Chromium blocks its PDF plugin in a sandbox and Firefox can abort the
-  // navigation. Viewer detection only selects the UI. Never relax the sandbox.
+  // Chromium blocks its PDF plugin in a sandbox. Firefox and WebKit can
+  // abort the load even when pdfViewerEnabled is true. This selects only the
+  // fallback UI. Other viewers still get a sandbox and a PDF-only response.
   const pdfFallback =
     kind === 'pdf' &&
     (!globalThis.navigator?.pdfViewerEnabled ||
-      /(?:Chrome|Chromium|Firefox)\//.test(navigator.userAgent))
+      /(?:Chrome|Chromium|Firefox|AppleWebKit)\//.test(navigator.userAgent))
   const [dimensions, setDimensions] = useState<{ width: number; height: number } | null>(null)
   const [fit, setFit] = useState(true)
   const [zoom, setZoom] = useState(100)

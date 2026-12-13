@@ -29,6 +29,7 @@ it.each([
 it.each([
   ['Chrome/130', true],
   ['Firefox/131', true],
+  ['AppleWebKit/605.1.15 Version/26.4 Safari/605.1.15', true],
   ['WebView', false],
 ])('offers direct actions without a blocked PDF frame in %s', (userAgent, pdfViewerEnabled) => {
   vi.stubGlobal('navigator', { userAgent, pdfViewerEnabled })
