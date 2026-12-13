@@ -29,7 +29,12 @@
  */
 
 import { createHash } from 'node:crypto'
-import { CLIENT_WIRE_VERSION, SYNC_WIRE_VERSION_HEADER, SyncRecord } from '@podium/protocol'
+import {
+  CLIENT_WIRE_VERSION,
+  parseSyncRecord,
+  SYNC_WIRE_VERSION_HEADER,
+  type SyncRecordLenient,
+} from '@podium/protocol'
 import { verifyPasswordHash } from '@podium/runtime/auth-store'
 import WebSocket from 'ws'
 import { API_SURFACE, type SurfaceRow } from '../../api-surface'
@@ -773,11 +778,11 @@ function rowOf(
                 .split('\n')
                 .map((line) => {
                   const raw = JSON.parse(line) as unknown
-                  const parsed = SyncRecord.safeParse(raw)
-                  if (!parsed.success)
-                    throw new Error(`invalid bootstrap record: ${parsed.error.message}`)
+                  const parsed = parseSyncRecord(line)
+                  if (parsed.kind !== 'record')
+                    throw new Error(`invalid bootstrap record: ${JSON.stringify(parsed)}`)
                   // Keep all original fields; validation must not drop an unexpected value.
-                  return raw as SyncRecord
+                  return raw as SyncRecordLenient
                 })
               const meta = records[0]
               const complete = records.at(-1)

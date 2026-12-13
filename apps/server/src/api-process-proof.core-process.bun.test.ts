@@ -95,33 +95,38 @@ function recorded(
     send: async (to, input, which) => {
       if (to.name !== 'A') return await row.send(to, input, which)
       const before = harness.routerCounts()?.apiRequests ?? {}
-      const answer = await row.send(to, input, which)
-      const after = harness.routerCounts()?.apiRequests ?? {}
-      const result = results.get(row.entry)
-      if (result) {
-        result.statuses.push(answer.status)
-        const data =
-          (answer.body as { result?: { data?: unknown } } | null)?.result?.data ?? answer.body
-        const outcome = data as {
-          ok?: boolean
-          outcome?: string
-          result?: { ok?: boolean } | null
-        } | null
-        if (
-          answer.status >= 200 &&
-          answer.status < 300 &&
-          outcome?.ok !== false &&
-          outcome?.outcome !== 'rejected' &&
-          !(outcome?.outcome === 'applied' && outcome.result?.ok === false)
-        )
-          result.successes += 1
-        else if (result.how === 'sampled')
-          result.refusedAnswers.push({ status: answer.status, body: answer.body })
+      try {
+        const answer = await row.send(to, input, which)
+        const result = results.get(row.entry)
+        if (result) {
+          result.statuses.push(answer.status)
+          const data =
+            (answer.body as { result?: { data?: unknown } } | null)?.result?.data ?? answer.body
+          const outcome = data as {
+            ok?: boolean
+            outcome?: string
+            result?: { ok?: boolean } | null
+          } | null
+          if (
+            answer.status >= 200 &&
+            answer.status < 300 &&
+            outcome?.ok !== false &&
+            outcome?.outcome !== 'rejected' &&
+            !(outcome?.outcome === 'applied' && outcome.result?.ok === false)
+          )
+            result.successes += 1
+          else if (result.how === 'sampled')
+            result.refusedAnswers.push({ status: answer.status, body: answer.body })
+        }
+        return answer
+      } finally {
+        // A response validator may throw after the HTTP request was served.
+        const after = harness.routerCounts()?.apiRequests ?? {}
+        const result = results.get(row.entry)
         for (const [name, count] of Object.entries(after)) {
-          if (count !== (before[name] ?? 0)) result.servedBy.push(name)
+          if (count !== (before[name] ?? 0)) result?.servedBy.push(name)
         }
       }
-      return answer
     },
   }
 }
