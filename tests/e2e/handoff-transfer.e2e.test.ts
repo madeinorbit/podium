@@ -326,8 +326,14 @@ it('hands a live worktree session and its transcript to a fresh independent daem
       clients: sourceTerminal?.clientCount,
       controller: sourceTerminal?.controllerId,
     })
-    if (browser) await browser.handoff('handoff-target')
-    const moving = (browser ? Promise.resolve({ ok: true }) : handoffThroughEffect(
+    // A feed reconnect may deliver only the final live row. Keep the terminal
+    // socket open across that gap: its session ID survives, its machine does not.
+    const feedGap = process.env.PODIUM_E2E_HANDOFF_FEED_GAP === '1'
+    if (browser) {
+      if (feedGap) await browser.pauseFeed()
+      else await browser.handoff('handoff-target')
+    }
+    const moving = (browser && !feedGap ? Promise.resolve({ ok: true }) : handoffThroughEffect(
       services,
       userCommandPrincipal(store.workspaceId, owner, 'admin'),
       {
@@ -429,6 +435,7 @@ it('hands a live worktree session and its transcript to a fresh independent daem
     })
     expect((await store.machineMoves.get(openedMoveId))?.outcome).toBe('done')
     if (browser) {
+      if (feedGap) await browser.resumeFeed('handoff-target')
       const terminalState = () => {
         const terminal = live.sessions.sessions.get(movingSessionId)?.terminal
         return {

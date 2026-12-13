@@ -3,11 +3,13 @@
  */
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { type Browser, chromium, type Page } from '@playwright/test'
+import { type Browser, chromium, type Page, type WebSocketRoute } from '@playwright/test'
 import type { SessionId } from '@podium/model'
 
 export class HandoffTerminalBrowser {
   private readonly events: unknown[] = []
+  private feedPaused = false
+  private readonly feeds: WebSocketRoute[] = []
 
   private constructor(
     private readonly browser: Browser,
@@ -24,6 +26,14 @@ export class HandoffTerminalBrowser {
       await context.addInitScript(() => localStorage.setItem('podium.panelModeDefault', 'native'))
       page = await context.newPage()
       const proof = new HandoffTerminalBrowser(browser, page, origin, sessionId)
+      await page.routeWebSocket(/\/feed(?:\?|$)/, (socket) => {
+        if (proof.feedPaused) {
+          void socket.close({ code: 1012, reason: 'handoff feed gap' })
+        } else {
+          socket.connectToServer()
+          proof.feeds.push(socket)
+        }
+      })
       page.on('websocket', (socket) => {
         socket.on('framesent', ({ payload }) => {
           if (typeof payload !== 'string') return
@@ -92,6 +102,17 @@ export class HandoffTerminalBrowser {
     await this.page.getByRole('menuitem', { name: 'Handoff', exact: true }).hover()
     await this.page.getByRole('menuitem', { name: target, exact: true }).click()
     await this.snapshot('handoff-clicked', undefined)
+  }
+
+  async pauseFeed(): Promise<void> {
+    this.feedPaused = true
+    await Promise.all(this.feeds.map((socket) => socket.close({ code: 1012, reason: 'handoff feed gap' })))
+    await this.snapshot('feed-paused', undefined)
+  }
+
+  async resumeFeed(machineName: string): Promise<void> {
+    this.feedPaused = false
+    await this.page.getByTestId('agent-panel-header').getByText(machineName, { exact: true }).waitFor({ timeout: 45_000 })
   }
 
   async snapshot(label: string, server: unknown): Promise<void> {
