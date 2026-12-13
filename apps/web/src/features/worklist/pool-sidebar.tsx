@@ -17,7 +17,7 @@ import { sidebarView } from '@podium/client-graph/worklist/sidebar'
 import type { SidebarRowValues } from '@podium/client-graph/worklist/sidebar-row'
 import { worklistView } from '@podium/client-graph/worklist/view-model'
 import { machinePathKey, type SessionId } from '@podium/model/browser'
-import { autorun } from 'mobx'
+import { autorun, untracked } from 'mobx'
 import * as m from 'motion/react-m'
 import {
   type AnimationEvent,
@@ -169,19 +169,28 @@ export function PoolSidebarUnified(): JSX.Element {
   return startup ? <StartupWorklist {...startup} /> : <FullPoolSidebarUnified />
 }
 
-/** A startup click is a task-opening intent, including its session/layout.
- * Keep it until the canonical gesture can resolve it from the complete pool. */
+/** Follow the opening intent reactively, then run the ordinary imperative
+ * gesture. Retry a waiting gesture at the pool's coherent publication boundary. */
 export function StartupSelectionReplay({ pool }: { pool: MobxPool }): null {
   const actions = usePoolUnifiedWork(pool)
   useEffect(() => {
     const ui = pool.ui
     if (!ui) return
-    return autorun(() => {
+    let stopRows: (() => void) | undefined
+    const attempt = () => {
       const id = ui.getDevicePref(UI_STATE_KEYS.worklistOpenIntent)
       if (!id) return
       if (ui.selectedIssueId !== id || actions.selectIssue(id))
         ui.setDevicePref(UI_STATE_KEYS.worklistOpenIntent, null)
+    }
+    const stop = autorun(() => {
+      const id = ui.getDevicePref(UI_STATE_KEYS.worklistOpenIntent)
+      void ui.selectedIssueId
+      if (!id) { stopRows?.(); stopRows = undefined; return }
+      stopRows ??= pool.queries.onChange(() => untracked(attempt))
+      untracked(attempt)
     })
+    return () => { stop(); stopRows?.() }
   }, [pool, actions])
   return null
 }
