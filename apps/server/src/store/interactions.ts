@@ -27,7 +27,7 @@
  * provide. Rows are trimmed by age, never by status.
  */
 
-import type { SessionId } from '@podium/model'
+import type { SessionId, UserId } from '@podium/model'
 import {
   type InteractionAnswer,
   InteractionAnsweredBy,
@@ -36,7 +36,7 @@ import {
   InteractionStatus,
   type PendingInteractionWire,
 } from '@podium/protocol'
-import { and, asc, desc, eq, inArray, isNull, lt, or, sql } from 'drizzle-orm'
+import { and, asc, desc, eq, getTableColumns, inArray, isNull, lt, or, sql } from 'drizzle-orm'
 import type { pendingInteractions } from '../migrations/schema'
 import { captureWrite } from '../sync/capture-pg'
 import { type ChangeLogCommit, inChangeLogTransaction } from './change-log-commit'
@@ -54,6 +54,7 @@ import {
   param,
   prepared,
   preparedFamily,
+  sameWorkspace,
   WORKSPACE,
 } from './executor/sync-drizzle'
 import { bareColumns, throughIndex } from './index-hints'
@@ -217,6 +218,33 @@ const openInteractions = prepared((db, t) =>
     .select()
     .from(t.pendingInteractions)
     .where(inWorkspace(t.pendingInteractions, eq(t.pendingInteractions.status, 'asked'), undefined))
+    .orderBy(asc(t.pendingInteractions.askedAt), asc(t.pendingInteractions.id))
+    .prepare(),
+)
+
+/**
+ * Every open ask of the sessions ONE person owns, oldest first (POD-8700): the enumeration a
+ * member is served. Sessions are private, so the owner join is the read itself, not a filter
+ * over every member's rows. Through the open index, then each row's session by primary key.
+ */
+const openInteractionsOwnedBy = prepared((db, t) =>
+  db
+    .select(getTableColumns(t.pendingInteractions))
+    .from(t.pendingInteractions)
+    .innerJoin(
+      t.sessions,
+      and(
+        sameWorkspace(t.sessions, t.pendingInteractions),
+        eq(t.sessions.id, t.pendingInteractions.sessionId),
+      ),
+    )
+    .where(
+      inWorkspace(
+        t.pendingInteractions,
+        eq(t.pendingInteractions.status, 'asked'),
+        eq(t.sessions.ownerUserId, param(t.sessions.ownerUserId, 'ownerUserId')),
+      ),
+    )
     .orderBy(asc(t.pendingInteractions.askedAt), asc(t.pendingInteractions.id))
     .prepare(),
 )
@@ -669,6 +697,11 @@ export class InteractionsRepository {
       ? await openInteractionsOfSession(this.db).all({ sessionId })
       : await openInteractions(this.db).all()
     return rows.map(toRow)
+  }
+
+  /** Every open ask of the sessions this person owns, oldest first (POD-8700). */
+  async listOpenOwnedBy(ownerUserId: UserId): Promise<InteractionRow[]> {
+    return (await openInteractionsOwnedBy(this.db).all({ ownerUserId })).map(toRow)
   }
 
   /**

@@ -13,13 +13,28 @@
  *    bundle was built, because every host metrics push changes them.
  */
 
-import { asWorkspaceId, type LoopMinuteWire, type MachineId } from '@podium/model'
+import {
+  asSessionId,
+  asUserId,
+  asWorkspaceId,
+  type LoopMinuteWire,
+  type MachineId,
+  type SessionId,
+} from '@podium/model'
+import {
+  asCapabilityRef,
+  asDeviceId,
+  type ClientSwitchTrace,
+  type Principal,
+} from '@podium/protocol'
 import type { LoopAccountingHandle, LoopAccountingSnapshot } from '@podium/runtime/loop-accounting'
 import { describe, expect, it } from 'vitest'
 import { SELF_HOSTED_WORKSPACE_ID } from '../../self-hosted-workspace'
 import { workspaceWriteMetrics } from '../../store/executor/workspace-write-metrics'
+import type { SessionReach } from '../derived-family'
 import type { PerfState } from './commands'
-import { PERF_QUERIES } from './queries'
+import { perfPrincipal } from './principal'
+import { PERF_QUERIES, perfSnapshot } from './queries'
 import { DEPLOYMENT, PerfRegistry } from './registry'
 
 const WINDOW = {
@@ -69,7 +84,7 @@ const stateWith = (over: Partial<PerfState> = {}): PerfState => ({
   ...over,
 })
 
-const snapshotOf = (state: PerfState) => PERF_QUERIES.snapshot.run(state, {})
+const snapshotOf = (state: PerfState) => perfSnapshot(state)
 
 describe('perf.snapshot loop section', () => {
   it('keeps every self-hosted snapshot field, including deployment timings and the process loop', () => {
@@ -179,5 +194,53 @@ describe('perf.snapshot loop section', () => {
     expect(snapshotOf(state).loop?.daemons).toEqual({})
     minutes = { 'box-1': DAEMON_MINUTE }
     expect(snapshotOf(state).loop?.daemons).toEqual({ 'box-1': DAEMON_MINUTE })
+  })
+})
+
+describe('perf.snapshot switch traces (POD-8700)', () => {
+  const trace = (switchId: string, sessionId: string): ClientSwitchTrace => ({
+    switchId,
+    startedAt: 1_000,
+    sessionId: asSessionId(sessionId),
+    mode: 'chat',
+    cold: false,
+    totalMs: 42,
+    timedOut: false,
+    marks: [],
+  })
+  const principalOf = (user: string): Principal => ({
+    kind: 'user',
+    user: asUserId(user),
+    device: asDeviceId('dev'),
+    capability: asCapabilityRef('cap'),
+  })
+
+  it("serves only the traces of the caller's sessions, in the ring and in every member's slice", async () => {
+    const state = stateWith()
+    const alice = perfPrincipal(SELF_HOSTED_WORKSPACE_ID, principalOf('user:alice'))
+    const bob = perfPrincipal(SELF_HOSTED_WORKSPACE_ID, principalOf('user:bob'))
+    state.perf.pushClientTrace(trace('a', 'sess-alice'), alice)
+    state.perf.pushClientTrace(trace('b', 'sess-bob'), bob)
+    const asked: SessionId[][] = []
+    const reach: SessionReach = {
+      owner: asUserId('user:bob'),
+      reaches: async (id) => id === 'sess-bob',
+      reachable: async (ids) => {
+        asked.push([...ids])
+        return new Set(ids.filter((id) => id === 'sess-bob'))
+      },
+    }
+
+    const served = await PERF_QUERIES.snapshot.run(state, {}, { reach })
+
+    expect(served.clientSwitches.map((t) => t.switchId)).toEqual(['b'])
+    const slices = Object.values(served.byPrincipal)
+    expect(slices).toHaveLength(2)
+    expect(slices.flatMap((slice) => slice.clientSwitches.map((t) => t.switchId))).toEqual(['b'])
+    expect(JSON.stringify(served)).not.toContain('sess-alice')
+    // One batched owner read for the whole snapshot.
+    expect(asked).toHaveLength(1)
+    // The unfiltered core still holds both, so the cut is the query's.
+    expect(perfSnapshot(state).clientSwitches.map((t) => t.switchId)).toEqual(['a', 'b'])
   })
 })

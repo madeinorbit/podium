@@ -1,10 +1,14 @@
 import type { AnyCommandContract, TransportTag } from '@podium/commands'
-import type { UserId } from '@podium/model'
+import type { SessionId, UserId } from '@podium/model'
 import type { TRPCMutationProcedure, TRPCQueryProcedure } from '@trpc/server'
 import type { z } from 'zod'
 import type { ApiServices } from '../api-services'
 import type { Capability } from '../issue-authz'
-import { type PrivateResourceAccess, privateResourceAccess } from '../private-resources'
+import {
+  isPrivateOwner,
+  type PrivateResourceAccess,
+  privateResourceAccess,
+} from '../private-resources'
 import type { RepoRegistry } from '../repo-registry'
 import type { ServerCapabilities } from '../server-mode'
 import type { SessionStore } from '../store'
@@ -214,8 +218,9 @@ export interface DerivedQuery<Svc> {
   readonly input: z.ZodTypeAny
   readonly exposure: readonly TransportTag[]
   // biome-ignore lint/suspicious/noExplicitAny: same erasure as `handler`, and
-  // the per-query types are re-derived by `QueryProcedures` below.
-  readonly run: (svc: Svc, input: any) => unknown
+  // the per-query types are re-derived by `QueryProcedures` below. The options carry the
+  // caller's session reach (POD-8700), which a read about sessions must filter by.
+  readonly run: (svc: Svc, input: any, options: DerivedQueryOptions) => unknown
 }
 
 /**
@@ -466,6 +471,56 @@ export const familyState = (ctx: Context): FamilyState => ({
 })
 
 /**
+ * WHICH SESSIONS THE CALLER MAY REACH (POD-8700) — handed to every derived query beside its
+ * input, because a query's service selector narrows the state and a read about sessions must
+ * still filter to the caller's own. Sessions are private (design §2.3, POD-6283): the person
+ * behind the caller reaches the sessions they own and no other, admin or not. This is the rule
+ * the feed applies to the same rows (`feed-visibility.ts`, `maySeeSession`) and the one
+ * `mayReachPrivate` decides everywhere else; a missing session answers false, like somebody
+ * else's, so a refusal reads as absence.
+ */
+export interface SessionReach {
+  /** The person whose sessions the caller reaches: the user, or an agent's delegating human. */
+  readonly owner: UserId
+  /** The caller may reach this session. */
+  reaches(sessionId: SessionId): Promise<boolean>
+  /** Which of these sessions the caller may reach, in one batched owner read. */
+  reachable(sessionIds: readonly SessionId[]): Promise<ReadonlySet<SessionId>>
+}
+
+/** What the builder hands a query beside its input. */
+export interface DerivedQueryOptions {
+  readonly signal?: AbortSignal | undefined
+  readonly reach: SessionReach
+}
+
+/** The caller's reach, from the one place a request becomes family state. */
+export const sessionReachOf = (
+  state: Pick<FamilyState, 'caller' | 'privateAccess' | 'store'>,
+): SessionReach => ({
+  owner: state.caller.userId,
+  reaches: async (sessionId) => await state.privateAccess.ownsSession(sessionId),
+  reachable: async (sessionIds) => {
+    const unique = [...new Set(sessionIds)]
+    if (unique.length === 0) return new Set()
+    const rows = await state.store.sessions.getSessions(unique)
+    return new Set(
+      unique.filter((id) => isPrivateOwner(state.caller.userId, rows.get(id)?.ownerUserId)),
+    )
+  },
+})
+
+/**
+ * EVERY QUERY THIS BUILDER SERVES, by `family.name` (POD-8700). Filled as each family is
+ * built, at module load, so `derived-query-reach.test.ts` can hold every served query to a
+ * declared answer on session reach: a new query that nobody classified fails there by name.
+ */
+const SERVED_QUERIES = new Map<string, AnyDerivedQuery>()
+
+/** The queries served through {@link derivedFamilyProcedures} so far, by `family.name`. */
+export const servedDerivedQueries = (): ReadonlyMap<string, AnyDerivedQuery> => SERVED_QUERIES
+
+/**
  * A family's QUERIES, built from its query table. Its writes are not built here
  * (ADR 12 D9, POD-6593): every write route is generated from a registration by
  * `write-routes/`, and a family composes those routes beside these and checks
@@ -478,13 +533,15 @@ export function derivedFamilyProcedures<Svc, Q extends Record<string, AnyDerived
 
   for (const [name, query] of Object.entries(spec.queries)) {
     if (!query.exposure.includes('trpc')) continue
+    SERVED_QUERIES.set(`${spec.family}.${name}`, query)
     // THE ONE ACCESS PATTERN: the seam is read here, the service is handed to
     // the query, and the query never sees a ctx.
-    built[name] = t.procedure
-      .input(query.input)
-      .query(({ ctx, input, signal }) =>
-        query.run(spec.service(familyState(ctx)), input, { signal }),
-      )
+    // The reach is handed to EVERY query (POD-8700): a read that returns anything about a
+    // session filters to the sessions this caller may reach, the rule the feed applies.
+    built[name] = t.procedure.input(query.input).query(({ ctx, input, signal }) => {
+      const state = familyState(ctx)
+      return query.run(spec.service(state), input, { signal, reach: sessionReachOf(state) })
+    })
   }
 
   assertSurfaceMatchesDeclarations(spec.family, {}, spec.queries, built)

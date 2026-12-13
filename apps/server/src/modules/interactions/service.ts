@@ -40,7 +40,13 @@
 import { randomUUID } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
 import { createLogger, describeError } from '@podium/logger'
-import { AgentRuntimeState, type MachineId, type SessionId, type SessionMeta } from '@podium/model'
+import {
+  AgentRuntimeState,
+  type MachineId,
+  type SessionId,
+  type SessionMeta,
+  type UserId,
+} from '@podium/model'
 import type {
   InteractionAnswer,
   InteractionAnswerability,
@@ -418,6 +424,11 @@ export class InteractionService {
 
   async listOpen(sessionId?: SessionId): Promise<PendingInteractionWire[]> {
     return (await this.deps.store.listOpen(sessionId)).map(toWire)
+  }
+
+  /** Every open ask of the sessions this person owns (POD-8700): a member's enumeration. */
+  async listOpenOwnedBy(ownerUserId: UserId): Promise<PendingInteractionWire[]> {
+    return (await this.deps.store.listOpenOwnedBy(ownerUserId)).map(toWire)
   }
 
   async get(id: string): Promise<PendingInteractionWire | null> {

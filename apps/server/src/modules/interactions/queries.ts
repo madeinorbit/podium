@@ -15,14 +15,18 @@
  * claim — "enumerable ... and answerable without attaching a terminal" —
  * requires an enumeration that does not presuppose a synced client.
  *
- * AUTHORIZATION IS NOT HERE and must not move here. This table decides WHICH
- * READS EXIST AND WHERE THEY ARE SERVED, never who may take them.
+ * WHOSE ASKS (POD-8700): an ask belongs to its session, and sessions are private.
+ * Both reads take the caller's reach from the builder and return only the asks of
+ * sessions the caller owns — the rule the feed applies to the same rows. Another
+ * member's session reads as one with no asks, the same as a session that does not
+ * exist, so neither read is an existence oracle.
  */
 
 import type { TransportTag } from '@podium/commands'
 import { asSessionId } from '@podium/model'
 import { interactionsForWire } from '@podium/protocol'
 import { z } from 'zod'
+import type { DerivedQueryOptions } from '../derived-family'
 import type { InteractionService } from './service'
 
 /** `trpc` and `cli`, matching the answer contract: the CLI's list and its answer
@@ -32,14 +36,18 @@ const SERVED_ON: readonly TransportTag[] = ['trpc', 'cli']
 export interface InteractionQuery<In extends z.ZodTypeAny, Out> {
   readonly input: In
   readonly exposure: readonly TransportTag[]
-  readonly run: (service: InteractionService, input: z.infer<In>) => Out
+  readonly run: (
+    service: InteractionService,
+    input: z.infer<In>,
+    options: DerivedQueryOptions,
+  ) => Out
 }
 
 /** Preserves schema and return types through the object literal below — without
  *  it every entry widens and the web client loses `AppRouter` inference. */
 const query = <In extends z.ZodTypeAny, Out>(
   input: In,
-  run: (service: InteractionService, input: z.infer<In>) => Out,
+  run: (service: InteractionService, input: z.infer<In>, options: DerivedQueryOptions) => Out,
 ): InteractionQuery<In, Out> => ({ input, exposure: SERVED_ON, run })
 
 const listInput = z.object({ sessionId: z.string().min(1).max(4096).optional() }).optional()
@@ -50,19 +58,22 @@ const forSessionInput = z.object({
 })
 
 export const INTERACTION_QUERIES = {
-  /** Every OPEN ask, optionally narrowed to one session — the enumeration §4
-   *  promises, and the backing read for `podium interactions list`. */
-  list: query(listInput, async (service, input) =>
-    interactionsForWire(
-      await service.listOpen(input?.sessionId ? asSessionId(input.sessionId) : undefined),
-    ),
-  ),
-  /** One session's asks including resolved ones — the audit read. This is where
-   *  "who answered, with what, and how it was delivered" lives; the feed
+  /** Every OPEN ask of the caller's sessions, optionally narrowed to one session —
+   *  the enumeration §4 promises, and the backing read for `podium interactions list`. */
+  list: query(listInput, async (service, input, { reach }) => {
+    if (!input?.sessionId) return interactionsForWire(await service.listOpenOwnedBy(reach.owner))
+    const sessionId = asSessionId(input.sessionId)
+    if (!(await reach.reaches(sessionId))) return interactionsForWire([])
+    return interactionsForWire(await service.listOpen(sessionId))
+  }),
+  /** One of the caller's sessions' asks including resolved ones — the audit read. This
+   *  is where "who answered, with what, and how it was delivered" lives; the feed
    *  deliberately carries only the open set. */
-  forSession: query(forSessionInput, async (service, input) =>
-    interactionsForWire(await service.listForSession(asSessionId(input.sessionId), input.limit)),
-  ),
+  forSession: query(forSessionInput, async (service, input, { reach }) => {
+    const sessionId = asSessionId(input.sessionId)
+    if (!(await reach.reaches(sessionId))) return interactionsForWire([])
+    return interactionsForWire(await service.listForSession(sessionId, input.limit))
+  }),
 } as const
 
 export type InteractionQueryName = keyof typeof INTERACTION_QUERIES

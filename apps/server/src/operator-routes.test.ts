@@ -7,7 +7,7 @@ import type { PerfSnapshot } from '@podium/protocol'
 import { Hono } from 'hono'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { linkHolderPipeFor } from './modules/machine-queries/pipe'
-import { PERF_QUERIES } from './modules/perf/queries'
+import { perfSnapshot } from './modules/perf/queries'
 import { PerfRegistry } from './modules/perf/registry'
 import {
   hasOperatorToken,
@@ -330,15 +330,12 @@ describe("a member's perf snapshot", () => {
     recordWorkspaceEntry(B, 'job', 30)
     countWorkspaceStatement(B)
     recordWorkspaceLoopTime(B, 50)
-    const snapshot: PerfSnapshot = PERF_QUERIES.snapshot.run(
-      {
-        perf: new PerfRegistry(),
-        workspaceId: A,
-        loopAccounting: undefined,
-        loopMinutes: () => [],
-      } as never,
-      undefined,
-    )
+    const snapshot: PerfSnapshot = perfSnapshot({
+      perf: new PerfRegistry(),
+      workspaceId: A,
+      loopAccounting: undefined,
+      loopMinutes: () => [],
+    } as never)
     const text = JSON.stringify(snapshot)
     expect(text).not.toContain(B)
     for (const key of [

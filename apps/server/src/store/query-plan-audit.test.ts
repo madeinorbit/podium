@@ -387,6 +387,10 @@ const ALLOWLIST: ReadonlyMap<string, string> = new Map([
     'Sorts the open interactions only (status index); answered ones are not read.',
   ],
   [
+    'apps/server/src/store/interactions.ts:openInteractionsOwnedBy',
+    "Sorts one member's open interactions only (status index, each row's session by its primary key, POD-8700); answered ones are not read.",
+  ],
+  [
     'apps/server/src/store/conversations/registry.ts:nativeIdsOf',
     'Sorts the segments of the conversations in the IN list: a few each.',
   ],

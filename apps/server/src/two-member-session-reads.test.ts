@@ -1,0 +1,158 @@
+/**
+ * A MEMBER READS ONLY THEIR OWN SESSIONS' ASKS AND RECORDS (POD-8700, security review API-2).
+ *
+ * An ask belongs to its session, and sessions are private (design §2.3, POD-6283):
+ * the live feed carries a pending interaction to the session's owner alone. The two
+ * tRPC reads, `interactions.list` and `interactions.forSession`, answer the same
+ * rule over HTTP with each member's own login: Bob's enumeration holds none of
+ * Alice's asks, and Alice's session reads as one with no asks to Bob, the same as a
+ * session that does not exist. The owner still reads hers, open and resolved.
+ *
+ * A command record about a session (`effects.wait`, `effects.list`) is read by the session's
+ * owner or the record's writer: a handoff's kind asks only that the session exists, and a
+ * launch's passes while its session row is not there yet.
+ *
+ * On both store engines: the enumeration is a store read joined to the session's
+ * owner.
+ */
+
+import { randomUUID } from 'node:crypto'
+import type { SessionId, UserId } from '@podium/model'
+import { fixtureWriteScope } from '@podium/sync/testing'
+import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { clonePgTestDatabase, testStoreEngine } from './test-support/pg-test-database'
+import {
+  MEMBERS,
+  type MemberName,
+  startTwoMemberInstance,
+  type TwoMemberInstance,
+} from './test-support/two-member-instance'
+
+let f: TwoMemberInstance
+const priorDatabaseUrl = process.env.PODIUM_DATABASE_URL
+
+/** One open question on the session, recorded the way an observed ask is. */
+const askOn = async (sessionId: SessionId, id: string): Promise<void> => {
+  await f.handle.registry.services.interactions.ask({
+    interaction: {
+      id,
+      sessionId,
+      kind: 'question',
+      payload: {
+        v: 1,
+        questions: [
+          { question: `secret of ${id}?`, multiSelect: false, previewLayout: false, options: [] },
+        ],
+      },
+      source: 'protocol',
+      answerable: 'structured',
+      fingerprint: `fp-${id}`,
+    },
+  })
+}
+
+beforeAll(async () => {
+  if (testStoreEngine() === 'pg')
+    process.env.PODIUM_DATABASE_URL = (await clonePgTestDatabase()).url
+  f = await startTwoMemberInstance()
+  await askOn(f.sessions.alice, 'ixn-alice')
+  await askOn(f.sessions.bob, 'ixn-bob')
+}, 60_000)
+afterAll(async () => {
+  await f?.close()
+  if (priorDatabaseUrl === undefined) delete process.env.PODIUM_DATABASE_URL
+  else process.env.PODIUM_DATABASE_URL = priorDatabaseUrl
+})
+
+type Ask = { id: string; sessionId: string }
+
+const list = async (member: MemberName, sessionId?: string): Promise<Ask[]> =>
+  (await (
+    await f.as(member)
+  ).trpc.interactions.list.query(sessionId === undefined ? undefined : { sessionId })) as Ask[]
+
+const forSession = async (member: MemberName, sessionId: string): Promise<Ask[]> =>
+  (await (
+    await f.as(member)
+  ).trpc.interactions.forSession.query({
+    sessionId,
+    limit: 500,
+  })) as Ask[]
+
+const ids = (rows: readonly Ask[]): string[] => rows.map((row) => row.id).sort()
+
+describe('interactions.list', () => {
+  it("serves each member their own sessions' open asks and none of another member's", async () => {
+    expect(ids(await list('alice'))).toEqual(['ixn-alice'])
+    expect(ids(await list('bob'))).toEqual(['ixn-bob'])
+  })
+
+  it("answers another member's session as one with no asks, like a session that does not exist", async () => {
+    expect(await list('bob', f.sessions.alice)).toEqual([])
+    expect(await list('bob', 'no-such-session')).toEqual([])
+    expect(ids(await list('alice', f.sessions.alice))).toEqual(['ixn-alice'])
+  })
+})
+
+describe('interactions.forSession', () => {
+  it("refuses another member's session history as empty and serves the owner hers", async () => {
+    expect(await forSession('bob', f.sessions.alice)).toEqual([])
+    expect(await forSession('bob', 'no-such-session')).toEqual([])
+    expect(ids(await forSession('alice', f.sessions.alice))).toEqual(['ixn-alice'])
+    expect(ids(await forSession('bob', f.sessions.bob))).toEqual(['ixn-bob'])
+  })
+})
+
+describe('effects.wait on a record about a session', () => {
+  /** A command record as its kind's route writes it, created by `writer`. */
+  const recordOn = async (
+    kind: 'session.handoff' | 'session.launch',
+    sessionId: string,
+    writer: UserId,
+    input: unknown,
+  ): Promise<string> => {
+    const id = `eff_${randomUUID()}`
+    await f.handle.registry.sessionStore.effects.insert(
+      fixtureWriteScope(),
+      {
+        id,
+        kind,
+        target: { kind: 'session', id: sessionId },
+        input,
+        deadlineAt: undefined,
+        createdBy: writer,
+        actor: writer,
+      },
+      Date.now(),
+    )
+    return id
+  }
+  const wait = async (member: MemberName, id: string): Promise<string> => {
+    try {
+      const reply = (await (await f.as(member)).trpc.effects.wait.query({ id, waitMs: 0 })) as {
+        record: { id: string }
+      }
+      return reply.record.id === id ? 'read' : 'other'
+    } catch (error) {
+      return (error as { data?: { code?: string } }).data?.code ?? 'error'
+    }
+  }
+
+  it("refuses another member's handoff record like a missing one; its owner reads it", async () => {
+    const id = await recordOn('session.handoff', f.sessions.alice, MEMBERS.alice.id, {
+      machineId: f.machines.bob,
+    })
+    expect(await wait('bob', id)).toBe('NOT_FOUND')
+    expect(await wait('bob', 'eff_missing')).toBe('NOT_FOUND')
+    expect(await wait('alice', id)).toBe('read')
+  })
+
+  it('serves a launch that has no session yet to its writer and to nobody else', async () => {
+    const id = await recordOn('session.launch', randomUUID(), MEMBERS.bob.id, {
+      agentKind: 'claude-code',
+      cwd: '/repo',
+    })
+    expect(await wait('alice', id)).toBe('NOT_FOUND')
+    expect(await wait('bob', id)).toBe('read')
+  })
+})

@@ -14,11 +14,12 @@
  * and one that does not exist answer alike.
  */
 
-import type { EffectRecordWire, MachineId } from '@podium/model'
+import type { EffectRecordWire, MachineId, SessionId } from '@podium/model'
 import { TRPCError } from '@trpc/server'
 import { z } from 'zod'
 import type { ApiServices } from '../../api-services'
-import type { CommandPrincipal } from '../../command-principal'
+import { type CommandPrincipal, onBehalfOfUser } from '../../command-principal'
+import { isPrivateOwner } from '../../private-resources'
 import type { SessionStore } from '../../store'
 import type { EffectRow } from '../../store/effects'
 import type { FamilyState } from '../derived-family'
@@ -101,11 +102,43 @@ async function machineNamedBy(
 const notFound = (): TRPCError =>
   new TRPCError({ code: 'NOT_FOUND', message: 'No such command, or you may not see it.' })
 
+/**
+ * A RECORD ABOUT A SESSION IS ITS OWNER'S, OR ITS WRITER'S (POD-8700). Sessions are private
+ * (design §2.3, POD-6283), and a kind's own target check does not always say so: a handoff
+ * asks only that the session exists, and a launch passes while its session row is not there
+ * yet. So a read of a record that targets a session also needs the person behind the caller
+ * to own that session (`isPrivateOwner`, the feed's rule) or to have written the record. One
+ * owner read per session a call asks about, memoised for a list.
+ */
+type SessionReachMemo = Map<string, Promise<boolean>>
+
+const reachesRecordSession = async (
+  deps: CommandRecordReadDeps,
+  row: EffectRow,
+  principal: CommandPrincipal,
+  memo: SessionReachMemo,
+): Promise<boolean> => {
+  if (row.target.kind !== 'session' || principal.kind === 'system') return true
+  const human = onBehalfOfUser(principal)
+  if (human !== null && row.createdBy === human) return true
+  const sessionId = row.target.id
+  let owned = memo.get(sessionId)
+  if (owned === undefined) {
+    owned = deps.store.sessions
+      .getSession(sessionId as SessionId)
+      .then((session) => isPrivateOwner(human, session?.ownerUserId))
+    memo.set(sessionId, owned)
+  }
+  return await owned
+}
+
 const allowed = async (
   deps: CommandRecordReadDeps,
   row: EffectRow | undefined,
   principal: CommandPrincipal,
+  memo: SessionReachMemo = new Map(),
 ): Promise<boolean> =>
+  row !== undefined &&
   (await effectRecordTarget(
     {
       repo: deps.store.effects,
@@ -117,7 +150,8 @@ const allowed = async (
     },
     row,
     principal,
-  )) !== undefined
+  )) !== undefined &&
+  (await reachesRecordSession(deps, row, principal, memo))
 
 /** `effects.wait`. */
 export async function waitForRecord(
@@ -154,8 +188,9 @@ export async function listCommandRecords(
     EFFECT_LIST_MAX,
   )
   const out: CommandRecordReply[] = []
+  const memo: SessionReachMemo = new Map()
   for (const row of rows) {
-    if (await allowed(deps, row, principal)) out.push(await replyOf(deps, row))
+    if (await allowed(deps, row, principal, memo)) out.push(await replyOf(deps, row))
   }
   return out
 }
