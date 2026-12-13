@@ -2773,6 +2773,11 @@ async function bootServer(
         return
       }
       if (placement === 'inline') {
+        // The purge's platform hook (POD-8495), as the background worker child binds it: without
+        // it every `workspace.purge` run here fails (POD-8501 found the hosted purge never ran).
+        const { bindWorkspacePurge } = await import('./modules/workspace-purge/purge-job')
+        if (jobsClosing) return
+        bindWorkspacePurge(database, { plugins: opts.plugins ?? [] })
         const runner = new JobRunner({
           database,
           kinds,
