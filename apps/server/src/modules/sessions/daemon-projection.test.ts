@@ -1,4 +1,5 @@
 import { asIssueId, asMachineId, asSessionId, firstAdminMemberId } from '@podium/model'
+import { parseDaemonMessage } from '@podium/protocol/daemon'
 import { describe, expect, it, vi } from 'vitest'
 import {
   SessionDaemonProjection,
@@ -7,6 +8,7 @@ import {
 } from './daemon-projection'
 import { Session } from './session'
 import { SessionBindingReceipts } from './session-binding'
+import { SESSION_TRANSCRIPT_BYTES } from './transcript-buffer'
 
 const machineId = asMachineId('projection-machine')
 const sessionId = asSessionId('projection-session')
@@ -94,6 +96,65 @@ function fixture(fallback = false, agentKind: 'claude-code' | 'codex' = 'claude-
     session,
   }
 }
+
+it('retains the newest bounded tail under repeated 1 MiB single-item frames', async () => {
+  const f = fixture()
+  f.pending.resolve()
+  const terminal = f.session.terminal
+  vi.mocked(terminal.applyDelta).mockRestore()
+  vi.mocked(terminal.transcriptItems).mockRestore()
+  const mib = 1024 * 1024
+  const count = (3 * SESSION_TRANSCRIPT_BYTES) / mib
+  for (let index = 0; index < count; index++) {
+    const item = {
+      id: String(index),
+      role: 'assistant',
+      text: '界'.repeat(mib / 4),
+      toolResult: '',
+    }
+    const frame = { type: 'transcriptDelta', sessionId, items: [item] }
+    item.toolResult = 'x'.repeat(mib - Buffer.byteLength(JSON.stringify(frame)))
+    const raw = JSON.stringify(frame)
+    expect(Buffer.byteLength(raw)).toBe(mib)
+    const parsed = parseDaemonMessage(raw)
+    if (parsed.type !== 'transcriptDelta') throw new Error('expected a delta')
+    await f.projection.handle(machineId, parsed)
+    expect(terminal.transcriptItems().length).toBeLessThanOrEqual(SESSION_TRANSCRIPT_BYTES / mib)
+  }
+  const retained = terminal.transcriptItems()
+  expect(Buffer.byteLength(JSON.stringify(retained))).toBeLessThanOrEqual(SESSION_TRANSCRIPT_BYTES)
+  expect(retained.map((row) => row.id)).toEqual(
+    Array.from({ length: SESSION_TRANSCRIPT_BYTES / mib }, (_, i) =>
+      String(count - SESSION_TRANSCRIPT_BYTES / mib + i),
+    ),
+  )
+})
+
+it('refuses all projection frames from a machine that does not own the session', async () => {
+  const f = fixture(true)
+  f.pending.resolve()
+  const other = asMachineId('other-machine')
+  const context = vi.spyOn(f.session, 'setContextUsagePercent')
+  const binding = vi.spyOn(f.ports.binding, 'observeResumeRef')
+  await f.projection.handle(other, {
+    type: 'transcriptDelta',
+    sessionId,
+    reset: true,
+    items: [{ id: 'foreign', role: 'user', text: 'foreign prompt' }],
+  })
+  await f.projection.handle(other, { type: 'agentContext', sessionId, percent: 73 })
+  await f.projection.handle(other, {
+    type: 'sessionResumeRef',
+    sessionId,
+    resume: { kind: 'claude-session', value: 'foreign' },
+  })
+  expect(f.session.terminal.applyDelta).not.toHaveBeenCalled()
+  expect(f.session.terminal.transcriptItems).not.toHaveBeenCalled()
+  expect(context).not.toHaveBeenCalled()
+  expect(binding).not.toHaveBeenCalled()
+  expect(f.save).not.toHaveBeenCalled()
+  expect(f.published).toEqual([])
+})
 
 describe('daemon projection write completion', () => {
   for (const { name, frame, fallback } of cases) {

@@ -13,8 +13,9 @@ import { z } from 'zod'
 export const TranscriptDeltaMessage = z.object({
   type: z.literal('transcriptDelta'),
   sessionId: SessionIdField,
-  items: boundedArray(TranscriptItem, WIRE_FRAME_LIST_MAX),
-  tail: z.string().optional(),
+  // A late subscription can replay the entire server window in one frame.
+  items: boundedArray(TranscriptItem, 12_000),
+  tail: z.string().max(4096).optional(),
   reset: z.boolean().optional(),
 })
 export type TranscriptDeltaMessage = z.infer<typeof TranscriptDeltaMessage>

@@ -1,6 +1,9 @@
 import type { TranscriptItem } from '@podium/model'
 
 const MAX_TRANSCRIPT_ITEMS = 12_000
+// A rotating cursor or id must not turn a single surviving row into an
+// unbounded history. Keep a small window for overlapping provider replays.
+const MAX_ALIASES = 8
 
 /**
  * Merge logical transcript rows by item.id, the stable identity contract.
@@ -11,7 +14,7 @@ const MAX_TRANSCRIPT_ITEMS = 12_000
  * Complete rows are ordered by their real event timestamps. A missing/invalid
  * timestamp sorts before dated rows and keeps observed order as a deterministic
  * fallback, so it cannot masquerade as the newest item in a latest-page read.
- * Alias history follows the winning item across calls so an old replay remains
+ * Recent alias history follows the winning item across calls so a replay remains
  * absorbed after an id or cursor rotates.
  */
 interface TranscriptAliases {
@@ -21,6 +24,34 @@ interface TranscriptAliases {
 }
 
 const transcriptAliases = new WeakMap<TranscriptItem, TranscriptAliases>()
+
+function keepRecent(aliases: Set<string>, current: string | undefined): void {
+  if (aliases.size <= MAX_ALIASES) return
+  for (const alias of aliases) {
+    if (alias !== current) aliases.delete(alias)
+    if (aliases.size <= MAX_ALIASES) break
+  }
+}
+
+// Complete rows are immutable. Measure nested fields and JSON escaping once
+// per row, not once per retained byte on every delta. Only aliases can change.
+const rowBytes = new WeakMap<TranscriptItem, number>()
+
+export function retainedTranscriptBytes(item: TranscriptItem): number {
+  let bytes = rowBytes.get(item)
+  if (bytes === undefined) {
+    bytes = Buffer.byteLength(JSON.stringify(item)) + 1 // separator
+    rowBytes.set(item, bytes)
+  }
+  const aliases = transcriptAliases.get(item)
+  if (aliases) {
+    for (const id of aliases.ids) if (id !== item.id) bytes += Buffer.byteLength(id)
+    for (const cursor of aliases.cursors) {
+      if (cursor !== item.cursor) bytes += Buffer.byteLength(cursor)
+    }
+  }
+  return bytes
+}
 
 function transcriptTimestamp(item: TranscriptItem): number | undefined {
   if (!item.ts) return undefined
@@ -64,7 +95,7 @@ export function mergeTranscriptItems(
       order: retained?.order ?? fallbackOrder,
     }
   }
-  const retainedOrders = previous.map((item, index) => aliasesFor(item, index).order)
+  const retainedOrders = previous.map((item, index) => transcriptAliases.get(item)?.order ?? index)
   let nextOrder = Math.max(-1, ...retainedOrders) + 1
   const aliases = items.map((item, index) =>
     aliasesFor(item, index < previous.length ? index : nextOrder++),
@@ -105,6 +136,8 @@ export function mergeTranscriptItems(
   const merged = [...roots.values()].map((root) => {
     const item = items[root.winner]
     if (!item) throw new Error('transcript alias root lost its winning item')
+    keepRecent(root.ids, item.id)
+    keepRecent(root.cursors, item.cursor)
     transcriptAliases.set(item, { ids: root.ids, cursors: root.cursors, order: root.order })
     return { item, order: root.order, position: root.winner }
   })

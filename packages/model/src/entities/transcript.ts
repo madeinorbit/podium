@@ -23,9 +23,17 @@ import { boundedArray, WIRE_FRAME_LIST_MAX, WIRE_SHORT_LIST_MAX } from '../wire-
 export const TranscriptRole = z.enum(['user', 'assistant', 'tool', 'system'])
 export type TranscriptRole = z.infer<typeof TranscriptRole>
 
+// Per-field limits in UTF-16 code units. A whole frame and the server's
+// retained tail also have independent UTF-8 byte budgets. Leave room for
+// provider-generated ids, subscribe cursors and full tool edits respectively.
+const transcriptIdentifier = z.string().max(1024)
+const transcriptPathOrCursor = z.string().max(4096)
+const transcriptDetail = z.string().max(32 * 1024)
+const transcriptBody = z.string().max(256 * 1024)
+
 export const TranscriptTag = z.object({
   kind: z.enum(['image', 'file']),
-  label: z.string().optional(),
+  label: transcriptPathOrCursor.optional(),
 })
 export type TranscriptTag = z.infer<typeof TranscriptTag>
 
@@ -33,16 +41,16 @@ export type TranscriptTag = z.infer<typeof TranscriptTag>
  * not separate execution records and never carry inferred outcomes. */
 export const TranscriptExecutionInput = z.object({
   kind: z.enum(['command', 'tool', 'continuation']),
-  toolName: z.string(),
-  text: z.string(),
-  description: z.string().optional(),
+  toolName: transcriptIdentifier,
+  text: transcriptBody,
+  description: transcriptDetail.optional(),
   capture: z.enum(['complete', 'truncated', 'unknown']),
 })
 export type TranscriptExecutionInput = z.infer<typeof TranscriptExecutionInput>
 
 /** A recorded provider boundary, independent of the UI's adjacency folding. */
 export const TranscriptToolBatch = z.object({
-  id: z.string(),
+  id: transcriptIdentifier,
   kind: z.enum(['message', 'step']),
 })
 export type TranscriptToolBatch = z.infer<typeof TranscriptToolBatch>
@@ -60,7 +68,7 @@ export const TranscriptToolExecution = z.object({
   output: z
     .object({
       capture: z.enum(['complete', 'truncated', 'unavailable', 'unknown']),
-      note: z.string().optional(),
+      note: transcriptDetail.optional(),
     })
     .optional(),
 })
@@ -72,17 +80,17 @@ export const TranscriptToolEffect = z.discriminatedUnion('kind', [
     kind: z.literal('file-edit'),
     edit: z.object({
       kind: z.literal('file-edit'),
-      path: z.string().optional(),
+      path: transcriptPathOrCursor.optional(),
       mode: z.enum(['replace', 'write', 'patch']),
       hunks: boundedArray(
         z.object({
-          path: z.string().optional(),
-          oldText: z.string().optional(),
-          newText: z.string().optional(),
+          path: transcriptPathOrCursor.optional(),
+          oldText: transcriptBody.optional(),
+          newText: transcriptBody.optional(),
         }),
         WIRE_FRAME_LIST_MAX,
       ),
-      patch: z.string().optional(),
+      patch: transcriptBody.optional(),
       added: z.number(),
       removed: z.number(),
       changedFileCount: z.number().optional(),
@@ -97,22 +105,24 @@ export const TranscriptToolEffect = z.discriminatedUnion('kind', [
     operation: z.object({
       commit: z
         .object({
-          sha: z.string().optional(),
-          kind: z.string().optional(),
-          branch: z.string().optional(),
+          sha: transcriptIdentifier.optional(),
+          kind: transcriptIdentifier.optional(),
+          branch: transcriptPathOrCursor.optional(),
         })
         .optional(),
-      branch: z.object({ ref: z.string().optional(), action: z.string().optional() }).optional(),
+      branch: z
+        .object({ ref: transcriptPathOrCursor.optional(), action: transcriptIdentifier.optional() })
+        .optional(),
     }),
   }),
-  z.object({ kind: z.literal('background-task'), taskId: z.string() }),
+  z.object({ kind: z.literal('background-task'), taskId: transcriptIdentifier }),
   z.object({
     kind: z.literal('termination'),
     interrupted: z.literal(true).optional(),
     timedOutAfterMs: z.number().optional(),
-    interpretation: z.string().optional(),
+    interpretation: transcriptDetail.optional(),
   }),
-  z.object({ kind: z.literal('unknown'), key: z.string() }),
+  z.object({ kind: z.literal('unknown'), key: transcriptIdentifier }),
 ])
 
 /**
@@ -139,15 +149,15 @@ export const TranscriptItem = z.object({
    *  parser rather than minted by us — the schema says so two lines down. A
    *  transcript item is per-session detail, not a replicated entity, so it has no
    *  brand and no `MetadataEntityKind` membership. */
-  id: z.string(),
+  id: transcriptIdentifier,
   /** The provider's id for the message this item came from, where a live
    *  preview of the message is keyed by it rather than by the item (POD-6280):
    *  Claude streams a reply under its API message id before the session file
    *  holds the record. What `streamItemIdOf` returns when present. */
-  streamId: z.string().optional(),
+  streamId: transcriptIdentifier.optional(),
   /** Opaque position anchor for read-from/subscribe-since paging. Stable across
    *  re-reads of the same bytes in the same session namespace, independent of path. */
-  cursor: z.string().optional(),
+  cursor: transcriptPathOrCursor.optional(),
   role: TranscriptRole,
   /** Reader-declared prompt eligibility for receipt matching. True identifies a
    *  recorded submit; false excludes generated entries, actions and unverified
@@ -170,29 +180,29 @@ export const TranscriptItem = z.object({
    *  "blocked by hook" record for an idle prompt. The terminal driver reads it
    *  as a proven "no" (spec §6.1 N2b); produced and stripped like `queued`. */
   dropped: z.boolean().optional(),
-  ts: z.string().optional(), // ISO 8601
+  ts: z.string().max(128).optional(), // ISO 8601
   /** Markdown body. Empty for pure tool-call items. */
-  text: z.string(),
-  toolName: z.string().optional(),
+  text: transcriptBody,
+  toolName: transcriptIdentifier.optional(),
   /** Compact one-line preview of the tool input. */
-  toolInput: z.string().optional(),
+  toolInput: transcriptDetail.optional(),
   /** Human-readable one-line summary the agent attached to the call (the Bash
    *  `description`), when present. Used for the collapsed tool-batch summary so a
    *  lone command reads as its intent rather than its shell; the chat falls back
    *  to `toolInput` when absent. */
-  toolTitle: z.string().optional(),
+  toolTitle: transcriptDetail.optional(),
   /** Full tool input as a JSON string, set only when the renderer needs more
    *  than the one-line preview: AskUserQuestion (the interactive card) and
    *  file-edit calls (`kind: "file-edit"` — the unfoldable diff). Omitted for
    *  ordinary tools to avoid bloat. */
-  toolInputJson: z.string().optional(),
+  toolInputJson: transcriptBody.optional(),
   /** Truncated tool result text (set on role 'tool' result items). */
-  toolResult: z.string().optional(),
+  toolResult: transcriptBody.optional(),
   /** Observed effects on result records; the mapper caps the whole list at 24,000. */
   toolEffects: boundedArray(TranscriptToolEffect, WIRE_FRAME_LIST_MAX).optional(),
   /** Pairs a tool call with its result item. UNBRANDED: the HARNESS's tool-use
    *  id, in the provider's namespace. */
-  toolUseId: z.string().optional(),
+  toolUseId: transcriptIdentifier.optional(),
   /** One execution's retained input and reported result facts. Clients render
    * these fields without inspecting native argument or result envelopes. */
   toolExecution: TranscriptToolExecution.optional(),
@@ -202,7 +212,7 @@ export const TranscriptItem = z.object({
   /** Absolute file paths this item structurally references (tool file_path
    *  inputs and @-mention / edit / compact attachment filenames). Drives
    *  clickable file chips and the native-terminal link allow-set. */
-  toolPaths: boundedArray(z.string(), WIRE_FRAME_LIST_MAX).optional(),
+  toolPaths: boundedArray(transcriptPathOrCursor, WIRE_FRAME_LIST_MAX).optional(),
   /** A recognized non-conversational user *action* surfaced inline rather than as
    *  a chat bubble — the role stays its true value ('user'); this only changes how
    *  it's shown. 'interrupt' = the user stopped the agent mid-run
@@ -232,19 +242,19 @@ export const TranscriptItem = z.object({
   /** The `toolUseId`s of the calls a 'tool-summary' item describes, in call
    *  order. Any driver whose harness summarizes its tool calls emits these;
    *  harnesses that do not simply never produce the item. */
-  summarizes: boundedArray(z.string(), WIRE_FRAME_LIST_MAX).optional(),
+  summarizes: boundedArray(transcriptIdentifier, WIRE_FRAME_LIST_MAX).optional(),
   /** What a harness recorded about a compaction beside its summary (set with
    *  systemKind 'compaction'). Claude Code writes a boundary record (trigger,
    *  token counts) and, for an idle compaction, a notice; each arrives as its own
    *  text-less item and the chat folds them into the summary's note. */
   compaction: z
     .object({
-      trigger: z.string().optional(),
+      trigger: transcriptIdentifier.optional(),
       preTokens: z.number().optional(),
       postTokens: z.number().optional(),
       /** Compacted while the session sat idle; `notice` is the harness's words. */
       idle: z.boolean().optional(),
-      notice: z.string().optional(),
+      notice: transcriptBody.optional(),
     })
     .optional(),
   /** Wall-clock duration of the turn in ms (set with systemKind 'duration'),

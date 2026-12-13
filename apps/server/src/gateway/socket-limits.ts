@@ -49,12 +49,24 @@ export function refuseOversizedMessage(
   plane: 'client' | 'daemon' | 'machine' | 'desktop',
 ): boolean {
   const size = typeof frame === 'string' ? Buffer.byteLength(frame) : frame.byteLength
-  const daemon = plane === 'daemon' || plane === 'machine'
-  if (size <= (daemon ? REPORT_MESSAGE_BYTES : CLIENT_MESSAGE_BYTES)) return false
+  // Bun hands us the inflated message. Ordinary daemon text (including
+  // transcriptDelta) gets exactly 1 MiB, without the report wrapper allowance.
+  if (size <= CLIENT_MESSAGE_BYTES) return false
+  if (plane === 'machine' || (plane === 'daemon' && typeof frame !== 'string')) {
+    if (size <= REPORT_MESSAGE_BYTES) return false
+  }
   if (plane === 'daemon' && typeof frame === 'string' && size <= DAEMON_MESSAGE_BYTES) {
-    const type = frameEnvelopeType(frame)
-    if (type === 'machineQueryAnswer' && size <= QUERY_MESSAGE_BYTES) return false
-    if (type === 'machineCommandFileWrite' && size <= FILE_MESSAGE_BYTES) return false
+    // The three larger senders put type first. Reject other envelopes before
+    // JSON.parse. Verify the parsed type too, including duplicate JSON keys.
+    const type =
+      /^\s*\{\s*"type"\s*:\s*"(machineReports|machineQueryAnswer|machineCommandFileWrite)"/.exec(
+        frame,
+      )?.[1]
+    if (type && frameEnvelopeType(frame) === type) {
+      if (type === 'machineReports' && size <= REPORT_MESSAGE_BYTES) return false
+      if (type === 'machineQueryAnswer' && size <= QUERY_MESSAGE_BYTES) return false
+      if (type === 'machineCommandFileWrite' && size <= FILE_MESSAGE_BYTES) return false
+    }
   }
   socket.close(1009, 'message too large')
   return true

@@ -25,7 +25,7 @@ import { perf } from '../perf/registry'
 import { type CachedPicture, PictureCache } from './picture-cache'
 import type { Send } from './session'
 import { controlSubjectFromClient, identityOf } from './session-control-policy'
-import { mergeTranscriptItems } from './transcript-merge'
+import { TranscriptBuffer, type WorkspaceTranscriptBudget } from './transcript-buffer'
 
 const log = createLogger('server:sessions:terminal')
 
@@ -176,10 +176,7 @@ export class SessionTerminal {
   private watchLevelSent: 'coarse' | 'fine' = 'coarse'
   private readonly clients = new Map<string, ClientConn>()
   private readonly clientAttributions = new WeakMap<ClientConn, ReturnType<typeof perfPrincipal>>()
-  private transcript: TranscriptItem[] = []
-  /** Complete items committed through the runtime event log. Kept separately
-   * so a legacy tail reset cannot erase the shared terminal bridge. */
-  private runtimeTranscript: TranscriptItem[] = []
+  private readonly transcript = new TranscriptBuffer()
   private transcriptAvailable = false
   private readonly transcriptSubscribers = new Map<string, ClientConn>()
   /**
@@ -284,10 +281,10 @@ export class SessionTerminal {
 
   subscribeTranscript(client: ClientConn, since?: string): void {
     this.transcriptSubscribers.set(client.id, client)
-    let replay = this.transcript
+    let replay = this.transcript.items
     if (since !== undefined) {
-      const index = this.transcript.findIndex((item) => item.cursor === since)
-      replay = index >= 0 ? this.transcript.slice(index + 1) : this.transcript
+      const index = replay.findIndex((item) => item.cursor === since)
+      if (index >= 0) replay = replay.slice(index + 1)
     }
     if (replay.length > 0) {
       client.send({ type: 'transcriptDelta', sessionId: this.init.sessionId, items: replay })
@@ -359,30 +356,40 @@ export class SessionTerminal {
   }
 
   transcriptItems(): TranscriptItem[] {
-    return this.transcript
+    return this.transcript.items
   }
 
   runtimeTranscriptItems(): TranscriptItem[] {
-    return this.runtimeTranscript
+    return this.transcript.runtimeItems
+  }
+
+  setTranscriptBudget(workspace: WorkspaceTranscriptBudget | undefined): void {
+    this.transcript.setWorkspace(workspace)
   }
 
   applyRuntimeDelta(
     items: TranscriptItem[],
     opts: { reset?: boolean; tail?: string } = {},
   ): boolean {
-    this.runtimeTranscript = mergeTranscriptItems(opts.reset ? [] : this.runtimeTranscript, items)
-    return this.applyDelta(items, opts)
+    return this.publishDelta(items, opts, true)
   }
 
   applyDelta(items: TranscriptItem[], opts: { reset?: boolean; tail?: string }): boolean {
+    return this.publishDelta(items, opts, false)
+  }
+
+  private publishDelta(
+    items: TranscriptItem[],
+    opts: { reset?: boolean; tail?: string },
+    runtime: boolean,
+  ): boolean {
     const becameAvailable =
-      !this.transcriptAvailable && (items.length > 0 || this.transcript.length > 0)
+      !this.transcriptAvailable && (items.length > 0 || this.transcript.items.length > 0)
     if (becameAvailable) {
       this.transcriptAvailable = true
       this.init.onTranscriptAvailable?.()
     }
-    const deltaItems = opts.reset ? mergeTranscriptItems(items, this.runtimeTranscript) : items
-    this.transcript = mergeTranscriptItems(opts.reset ? [] : this.transcript, deltaItems)
+    const deltaItems = this.transcript.apply(items, opts.reset === true, runtime)
     const delta: ServerMessage = {
       type: 'transcriptDelta',
       sessionId: this.init.sessionId,

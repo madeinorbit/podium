@@ -128,12 +128,45 @@ describe('socket limits', () => {
       const emit = vi.fn()
       const native = {
         close,
-        data: { kind: 'client', workspaceId: SELF_HOSTED_WORKSPACE_ID, socket: { emit } },
+        data: {
+          kind: 'client',
+          workspaceId: SELF_HOSTED_WORKSPACE_ID,
+          socket: { emit, takePressureFrame: () => false },
+        },
       }
       ws.message(native as never, frame)
       expect(close).toHaveBeenCalledWith(1009, 'message too large')
       expect(emit).not.toHaveBeenCalled()
     }
+  })
+
+  it('limits inflated transcript text before parsing, excluding report overhead', () => {
+    const ws = gateway()
+    const close = vi.fn()
+    const emit = vi.fn()
+    const native = {
+      close,
+      data: {
+        kind: 'daemon',
+        workspaceId: SELF_HOSTED_WORKSPACE_ID,
+        socket: { emit, takePressureFrame: () => false },
+      },
+    }
+    const delta = JSON.stringify({ type: 'transcriptDelta', sessionId: 's', items: [] })
+    const full = delta.padEnd(MIB)
+    ws.message(native as never, full)
+    expect(emit).toHaveBeenCalledWith('message', full)
+    const parse = vi.spyOn(JSON, 'parse')
+    try {
+      ws.message(native as never, full + ' ')
+      expect(parse).not.toHaveBeenCalled()
+    } finally {
+      parse.mockRestore()
+    }
+    ws.message(native as never, '{"type":"machineReports",' + full.slice(1))
+    expect(close).toHaveBeenCalledTimes(2)
+    expect(close).toHaveBeenCalledWith(1009, 'message too large')
+    expect(emit).toHaveBeenCalledTimes(1)
   })
 
   it('admits a full sender batch including its item and envelope overhead', () => {
@@ -160,7 +193,11 @@ describe('socket limits', () => {
     const close = vi.fn()
     const native = {
       close,
-      data: { kind: 'daemon', workspaceId: SELF_HOSTED_WORKSPACE_ID, socket: { emit } },
+      data: {
+        kind: 'daemon',
+        workspaceId: SELF_HOSTED_WORKSPACE_ID,
+        socket: { emit, takePressureFrame: () => false },
+      },
     }
     ws.message(native as never, message)
     expect(emit).toHaveBeenCalledWith('message', message)

@@ -96,7 +96,7 @@ describe('a transcript page over the answer limit (fitTranscriptPage)', () => {
       text: `${n}`.padEnd(size, 'x'),
     }))
     const reads: number[] = []
-    const before = (end: number) => async (limit: number) => {
+    const readBefore = (end: number) => async (limit: number) => {
       reads.push(limit)
       const start = Math.max(0, end - limit)
       const page = items.slice(start, end)
@@ -106,25 +106,25 @@ describe('a transcript page over the answer limit (fitTranscriptPage)', () => {
         hasMore: start > 0,
       }
     }
-    return { before, reads }
+    return { readBefore, reads }
   }
 
   it('answers a page under the limit unchanged, in one read', async () => {
-    const { before, reads } = source(10, 100)
-    const page = await fitTranscriptPage(before(10), 5, 4096)
+    const { readBefore, reads } = source(10, 100)
+    const page = await fitTranscriptPage(readBefore(10), 5, 4096)
     expect(page.items.map((i) => i.id)).toEqual(['i5', 'i6', 'i7', 'i8', 'i9'])
     expect(page.hasMore).toBe(true)
     expect(reads).toEqual([5])
   })
 
   it('reads again with half the items until the page fits, and the next page goes on', async () => {
-    const { before } = source(40, 1000)
+    const { readBefore } = source(40, 1000)
     const max = 8 * 1024
     const seen: string[] = []
     let end = 40
     for (let pages = 0; end > 0; pages++) {
       expect(pages).toBeLessThan(40)
-      const page = await fitTranscriptPage(before(end), 40, max)
+      const page = await fitTranscriptPage(readBefore(end), 40, max)
       expect(jsonByteLength(page)).toBeLessThanOrEqual(max)
       seen.unshift(...page.items.map((i) => i.id))
       if (!page.hasMore) break
@@ -135,8 +135,8 @@ describe('a transcript page over the answer limit (fitTranscriptPage)', () => {
   })
 
   it('cuts the text of a single item over the limit and says there is more', async () => {
-    const { before } = source(1, 64 * 1024)
-    const page = await fitTranscriptPage(before(1), 10, 16 * 1024)
+    const { readBefore } = source(1, 64 * 1024)
+    const page = await fitTranscriptPage(readBefore(1), 10, 16 * 1024)
     expect(jsonByteLength(page)).toBeLessThanOrEqual(16 * 1024)
     expect(page.items).toHaveLength(1)
     expect(page.items[0]?.text.endsWith('…')).toBe(true)
@@ -155,6 +155,35 @@ describe('transcript delta (daemon -> server AND server -> client)', () => {
 
   it('round-trips a transcriptDelta through the daemon union', () => {
     expect(parseDaemonMessage(encode(msg))).toEqual(msg)
+  })
+
+  it('allows a full replay window and refuses larger deltas', () => {
+    const items = Array.from({ length: 12_000 }, (_, i) => ({ ...item, id: String(i) }))
+    expect(ServerMessage.safeParse({ ...msg, items }).success).toBe(true)
+    const over = DaemonMessage.safeParse({ ...msg, items: Array(12_001).fill(null) })
+    expect(over.error?.issues).toEqual([
+      expect.objectContaining({ code: 'too_big', path: ['items'], maximum: 12_000 }),
+    ])
+  })
+
+  it('bounds transcript text, identifiers, cursors and nested fields on the daemon wire', () => {
+    const text = 'x'.repeat(256 * 1024)
+    expect(DaemonMessage.safeParse({ ...msg, items: [{ ...item, text }] }).success).toBe(true)
+    for (const fields of [
+      { text: text + 'x' },
+      { id: 'x'.repeat(1025) },
+      { cursor: 'x'.repeat(4097) },
+      { toolPaths: ['x'.repeat(4097)] },
+      { tags: [{ kind: 'file', label: 'x'.repeat(4097) }] },
+      { compaction: { notice: text + 'x' } },
+      { toolExecution: { output: { capture: 'complete', note: text } } },
+      { toolEffects: [{ kind: 'background-task', taskId: text }] },
+    ]) {
+      expect(DaemonMessage.safeParse({ ...msg, items: [{ ...item, ...fields }] }).success).toBe(
+        false,
+      )
+    }
+    expect(DaemonMessage.safeParse({ ...msg, tail: 'x'.repeat(4097) }).success).toBe(false)
   })
 
   it('round-trips a transcriptDelta through the server union', () => {

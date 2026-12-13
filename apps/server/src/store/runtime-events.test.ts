@@ -26,6 +26,7 @@ import {
   type RuntimeEventGateResult,
 } from '../modules/sessions/runtime-event-gate'
 import { mergeLatestTranscriptPage, mergeTranscriptItems } from '../modules/sessions/terminal'
+import { SESSION_TRANSCRIPT_BYTES } from '../modules/sessions/transcript-buffer'
 import type { SessionStore } from '../store'
 import { attachCommandDaemon } from '../test-support/host-daemon'
 import { deliveringThrough } from '../test-support/interaction-delivery'
@@ -2697,6 +2698,40 @@ it('finishes the bind metadata bootstrap when its machine goes offline', async (
 })
 
 describe('durable transcript replacement windows', () => {
+  it('budgets both transcript windows before and after restart', async () => {
+    const store = await openTestStore(':memory:')
+    let registry = await SessionRegistry.create(store, undefined, { instanceId: 'default' })
+    try {
+      const sessionId = await bindContract(registry, store, () => {}, null)
+      const at = '2026-08-23T00:00:00.000Z'
+      const text = '界'.repeat(256 * 1024)
+      for (let seq = 1; seq <= 7; seq++) {
+        const id = String(seq)
+        const item = { id, cursor: id, role: 'assistant' as const, text, ts: at }
+        await registry.gateway.routeDaemonFrame(store.hostMachine!.id, {
+          type: 'runtimeEvent',
+          sessionId,
+          deliveryId: 'large-' + id,
+          event: terminalItemEvent({ at, seq, item }),
+        })
+      }
+      const check = () => {
+        const terminal = registry.live.sessions.sessions.get(sessionId)!.terminal
+        const windows = [terminal.transcriptItems(), terminal.runtimeTranscriptItems()]
+        for (const window of windows) expect(window.at(-1)?.id).toBe('7')
+        const bytes = windows.reduce((n, rows) => n + Buffer.byteLength(JSON.stringify(rows)), 0)
+        expect(bytes).toBeLessThanOrEqual(SESSION_TRANSCRIPT_BYTES)
+      }
+      check()
+      await registry.dispose()
+      registry = await SessionRegistry.create(store, undefined, { instanceId: 'default' })
+      check()
+    } finally {
+      await registry.dispose()
+      await store.close()
+    }
+  })
+
   it.each([
     false,
     true,

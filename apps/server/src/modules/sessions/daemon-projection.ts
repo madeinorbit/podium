@@ -366,10 +366,18 @@ export class SessionDaemonProjection {
   }
 
   async handle(machineId: MachineId, message: SessionProjectionDaemonFrame): Promise<void> {
+    const session = this.ports.sessions.get(message.sessionId)
+    if (!session) return
+    if (session.machineId !== machineId) {
+      log.warn('ignored a session frame from a non-owner machine', {
+        machineId,
+        sessionId: session.sessionId,
+        type: message.type,
+      })
+      return
+    }
     switch (message.type) {
       case 'agentContext': {
-        const session = this.ports.sessions.get(message.sessionId)
-        if (!session) break
         // A live reading (POD-6764): nothing to persist. The broadcast
         // rechecks the session's held `session.condition` key.
         if (session.setContextUsagePercent(message.percent)) this.ports.broadcastSessions()
@@ -379,9 +387,8 @@ export class SessionDaemonProjection {
         await this.ports.binding.observeResumeRef(machineId, message)
         break
       case 'transcriptDelta': {
-        const session = this.ports.sessions.get(message.sessionId)
         if (
-          session?.terminal.applyDelta(message.items, {
+          session.terminal.applyDelta(message.items, {
             ...(message.reset !== undefined ? { reset: message.reset } : {}),
             ...(message.tail !== undefined ? { tail: message.tail } : {}),
           })
@@ -396,7 +403,7 @@ export class SessionDaemonProjection {
           await result
           this.ports.broadcastSessions()
         }
-        if (session) this.ports.transcriptDelta(message.sessionId, message.items, message.reset)
+        this.ports.transcriptDelta(message.sessionId, message.items, message.reset)
         await this.promptTitle(message.sessionId)
         break
       }

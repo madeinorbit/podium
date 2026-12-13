@@ -61,6 +61,7 @@ import {
   withColumnsOf,
 } from './session-row-fields'
 import type { SessionStatePrincipal, SessionStateService } from './session-state/service'
+import { WorkspaceTranscriptBudget } from './transcript-buffer'
 import type { SessionView } from './view'
 
 /** The fields a row-only stop writes (`stopSessionRows`), all of machine-owned columns. */
@@ -400,6 +401,7 @@ export class SessionRepository {
    */
   /** Restored parked sessions whose transcript has not been replayed yet. */
   private readonly unreplayedTranscripts = new Set<SessionId>()
+  private readonly transcriptBudget = new WorkspaceTranscriptBudget()
   private readonly replayingTranscripts = new Map<SessionId, Promise<void>>()
   private readonly liveInstalls = new Map<
     SessionId,
@@ -436,10 +438,17 @@ export class SessionRepository {
 
   private observeSessionLive(session: Session): void {
     session.terminal.setLiveListener(() => this.ports.sessionLiveChanged?.(session.sessionId))
+    session.terminal.setTranscriptBudget(this.transcriptBudget)
+  }
+
+  private unobserveSessionLive(session: Session): void {
+    session.terminal.setLiveListener(undefined)
+    session.terminal.setTranscriptBudget(undefined)
   }
 
   registerSession(session: Session): void {
-    this.sessions.get(session.sessionId)?.terminal.setLiveListener(undefined)
+    const previous = this.sessions.get(session.sessionId)
+    if (previous) this.unobserveSessionLive(previous)
     this.sessions.set(session.sessionId, session)
     this.observeSessionLive(session)
     session.setDurableRepair(() => this.repairRolledBack(session))
@@ -1274,7 +1283,10 @@ export class SessionRepository {
         // is the state of a live object that some OTHER path left ahead of the
         // durable row.
         if (captured) session.restoreDurableState(captured, pending[index]?.preserve)
-        else this.sessions.delete(session.sessionId)
+        else if (this.sessions.get(session.sessionId) === session) {
+          this.unobserveSessionLive(session)
+          this.sessions.delete(session.sessionId)
+        }
       })
       throw err
     }
@@ -1485,6 +1497,7 @@ export class SessionRepository {
   evictResident(session: Session): void {
     if (this.sessions.get(session.sessionId) !== session) return
     session.terminal.detachAll()
+    this.unobserveSessionLive(session)
     this.sessions.delete(session.sessionId)
     this.forget(session.sessionId)
   }
