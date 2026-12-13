@@ -147,11 +147,16 @@ export interface NoticeMailState {
   source: string
   event: string
 }
-const noticeMailState = prepared((db,t) => db
-  .select({now: jobDatabaseNow(db).mapWith(Number), value: t.workspaceMeta.value})
-  .from(sql`(SELECT 1) AS mail_clock`)
-  .leftJoin(t.workspaceMeta,inWorkspace(t.workspaceMeta,eq(t.workspaceMeta.key,param(t.workspaceMeta.key,'key'))))
-  .prepare())
+const noticeMailState = prepared((db, t) =>
+  db
+    .select({ now: jobDatabaseNow(db).mapWith(Number), value: t.workspaceMeta.value })
+    .from(sql`(SELECT 1) AS mail_clock`)
+    .leftJoin(
+      t.workspaceMeta,
+      inWorkspace(t.workspaceMeta, eq(t.workspaceMeta.key, param(t.workspaceMeta.key, 'key'))),
+    )
+    .prepare(),
+)
 
 /** One workspace key's value: every workspace read here, whichever key it names. */
 const workspaceValue = prepared((db, t) =>
@@ -418,14 +423,22 @@ export class SettingsRepository {
     })
   }
 
-  async noticeMailState(user: UserId,kind: string): Promise<{now:number;state:NoticeMailState}> {
-    const row = await noticeMailState(this.db).get({key:`notice_mail:${kind}:${user}`})
+  async noticeMailState(
+    user: UserId,
+    kind: string,
+  ): Promise<{ now: number; state: NoticeMailState }> {
+    const row = await noticeMailState(this.db).get({ key: `notice_mail:${kind}:${user}` })
     if (!row) throw new Error('Missing notification clock')
-    return {now:row.now,state:row.value ? JSON.parse(row.value) : {lastSentAt:0,pending:0,source:'',event:''}}
+    return {
+      now: row.now,
+      state: row.value
+        ? JSON.parse(row.value)
+        : { lastSentAt: 0, pending: 0, source: '', event: '' },
+    }
   }
 
-  async saveNoticeMailState(user: UserId,kind: string,state:NoticeMailState) {
-    await this.writeMeta(`notice_mail:${kind}:${user}`,JSON.stringify(state))
+  async saveNoticeMailState(user: UserId, kind: string, state: NoticeMailState) {
+    await this.writeMeta(`notice_mail:${kind}:${user}`, JSON.stringify(state))
   }
 
   /** Setup enrollment receipts share the database transaction with their machine row. */
@@ -642,7 +655,7 @@ export class SettingsRepository {
     const base = await this.getSettings()
     const overlay = await this.userPreferences.getFor(userId)
     if (this.noticeEmail) {
-      if (!overlay.has('notifications.email')) overlay.set('notifications.email',true)
+      if (!overlay.has('notifications.email')) overlay.set('notifications.email', true)
     } else {
       overlay.delete('notifications.email')
       overlay.delete('notifications.emailMuted')

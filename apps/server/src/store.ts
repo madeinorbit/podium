@@ -1711,7 +1711,11 @@ export class SessionStore {
       legacyStorage: database.legacyIdentityStorage,
     })
     this.grants = new GrantsRepository(this.queries)
-    this.settings = new SettingsRepository(this.queries, this.grants.machineRecordWrites, !!database.capabilities.noticeEmail)
+    this.settings = new SettingsRepository(
+      this.queries,
+      this.grants.machineRecordWrites,
+      !!database.capabilities.noticeEmail,
+    )
     this.layout = new UserLayoutRepository(this.queries)
     this.dockShells = new UserDockShellRepository(this.queries)
     this.settingsAudit = new SettingsAuditRepository(this.queries)

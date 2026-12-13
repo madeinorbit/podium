@@ -82,8 +82,8 @@ import {
   runOutsideLogContext,
   runWithWorkLog,
 } from '../../workspace-log-context'
-import type { WorkerMail } from '../notify/mail'
 import type { MachineQueryService } from '../machine-queries/service'
+import type { WorkerMail } from '../notify/mail'
 import {
   isReactionKind,
   type ReactionScope,
@@ -861,7 +861,9 @@ export class JobRunner {
         database: this.database,
         machine: live?.machine,
         services: storeHold?.services,
-        ...(workspaceId && store && this.options.mail ? {mail:this.options.mail(workspaceId)} : {}),
+        ...(workspaceId && store && this.options.mail
+          ? { mail: this.options.mail(workspaceId) }
+          : {}),
         machineQueries:
           workspaceId === undefined || store === undefined
             ? undefined

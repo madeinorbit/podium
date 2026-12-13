@@ -382,7 +382,9 @@ describe('durable inbox notice pushes', () => {
       {
         store,
         database: store.database,
-        commit: async () => { throw new Error('unexpected write') },
+        commit: async () => {
+          throw new Error('unexpected write')
+        },
         attempt: 3,
         recordId: row!.key,
         signal: new AbortController().signal,
@@ -417,7 +419,9 @@ describe('durable inbox notice pushes', () => {
           {
             store,
             database: store.database,
-            commit: async () => { throw new Error('unexpected write') },
+            commit: async () => {
+              throw new Error('unexpected write')
+            },
             attempt: 1,
             recordId: row!.key,
             signal: new AbortController().signal,

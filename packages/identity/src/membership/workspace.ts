@@ -23,8 +23,8 @@ import {
   deviceSignInOwnerOfWorkspace,
   heldSignInStillValid,
   invitedMembershipByEmail,
-  noticeRecipient,
   type MembershipRole,
+  noticeRecipient,
   revokeDeviceSignInsByKind,
   sameMachineFacts,
   signInsOfWorkspace,
@@ -154,7 +154,7 @@ export function workspaceIdentity(
     core,
     resolve,
     async noticeAddress(memberId) {
-      const [row] = await noticeRecipient(db()).run({workspaceId,memberId})
+      const [row] = await noticeRecipient(db()).run({ workspaceId, memberId })
       return row?.email
     },
 

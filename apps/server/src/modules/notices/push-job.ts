@@ -29,7 +29,10 @@ const WHILE_AWAY: ReadonlySet<NoticeKind> = new Set(['concertmaster-ask'])
 
 /** One recipient per notice, no sockets or machine links, at most one duplicate per route. */
 export async function runNoticePush(
-  ctx: Pick<ReactionRunContext, 'store' | 'database' | 'attempt' | 'signal' | 'recordId' | 'mail' | 'commit'>,
+  ctx: Pick<
+    ReactionRunContext,
+    'store' | 'database' | 'attempt' | 'signal' | 'recordId' | 'mail' | 'commit'
+  >,
   pushers: NotificationPushers = DEFAULT_NOTIFICATION_PUSHERS,
 ): Promise<'done' | undefined> {
   if (!ctx.store) throw new Error('a notice push requires a workspace')
@@ -60,7 +63,18 @@ export async function runNoticePush(
       (WHILE_AWAY.has(kind) &&
         (await ctx.database.memberWindowPresence.isVisible(store.workspaceId, recipient))),
   )
-  if (ctx.mail && (kind === 'mention' || kind === 'concertmaster-ask' || kind === 'credential-attention'))
-    return await queueNoticeMail(ctx,store,recipient,kind,noticeId,noticeId,settings.notifications)
+  if (
+    ctx.mail &&
+    (kind === 'mention' || kind === 'concertmaster-ask' || kind === 'credential-attention')
+  )
+    return await queueNoticeMail(
+      ctx,
+      store,
+      recipient,
+      kind,
+      noticeId,
+      noticeId,
+      settings.notifications,
+    )
   return 'done'
 }

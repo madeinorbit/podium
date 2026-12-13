@@ -89,7 +89,11 @@ export interface ServerCapabilities {
  * without a machine of its own; hosted implies it.
  */
 export function serverCapabilities(
-  input: { noticeEmail?: boolean; mode?: ServerMode | undefined; hostMachine?: false | undefined } = {},
+  input: {
+    noticeEmail?: boolean
+    mode?: ServerMode | undefined
+    hostMachine?: false | undefined
+  } = {},
 ): ServerCapabilities {
   const mode = input.mode ?? 'self-hosted'
   if (!SERVER_MODES.includes(mode)) throw new Error(`unknown server mode '${String(mode)}'`)

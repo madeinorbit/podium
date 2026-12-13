@@ -3,7 +3,7 @@ import type { PodiumSettings } from '@podium/runtime'
 import type { AttentionNotice } from '../../notify'
 
 export interface NotificationPushers {
-  email?(address:string, notice:AttentionNotice):Promise<void>
+  email?(address: string, notice: AttentionNotice): Promise<void>
   ntfy(topic: string, notice: AttentionNotice): void | Promise<void>
 }
 
@@ -18,8 +18,8 @@ export class NotificationDelivery {
     private readonly pushers: NotificationPushers,
   ) {}
 
-  async notifyEmail(address:string,notice:AttentionNotice) {
-    await this.pushers.email?.(address,notice)
+  async notifyEmail(address: string, notice: AttentionNotice) {
+    await this.pushers.email?.(address, notice)
   }
 
   async notifyExternal(

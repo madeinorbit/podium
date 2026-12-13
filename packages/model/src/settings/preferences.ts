@@ -207,7 +207,10 @@ export const NotificationRouting = z.object({
   web: z.boolean().default(true),
   /** Present only when chosen. A server with mail delivery defaults to on. */
   email: z.boolean().optional(),
-  emailMuted: z.array(z.enum(['mention', 'concertmaster-ask', 'credential-attention', 'agent-attention'])).max(4).optional(),
+  emailMuted: z
+    .array(z.enum(['mention', 'concertmaster-ask', 'credential-attention', 'agent-attention']))
+    .max(4)
+    .optional(),
   /** ntfy.sh topic for mobile push (empty = off). */
   ntfyTopic: z.string().max(4096).default(''),
   /** Which notice kinds are pushed to the channels above (POD-6881, spec §13).

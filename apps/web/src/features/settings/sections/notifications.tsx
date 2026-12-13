@@ -36,11 +36,31 @@ export const NotificationsSection = observer(function NotificationsSection({
             label="Email me while I’m away"
             description="Get mentions, Concertmaster questions, credential alerts and requests from waiting agents when no Podium window is visible."
             value={settings.notifications.email ?? true}
-            onChange={(email) => patch({notifications: {...settings.notifications, email}})}
+            onChange={(email) => patch({ notifications: { ...settings.notifications, email } })}
           />
-          {settings.notifications.emailMuted?.map(kind => (
-            <Row key={kind} setting="notifications.emailMuted" label={emailLabels[kind]} description="You unsubscribed from these emails.">
-              <Button variant="outline" size="sm" onClick={() => void patch({notifications: {...settings.notifications, emailMuted: settings.notifications.emailMuted?.filter(item => item !== kind)}})}>Resubscribe</Button>
+          {settings.notifications.emailMuted?.map((kind) => (
+            <Row
+              key={kind}
+              setting="notifications.emailMuted"
+              label={emailLabels[kind]}
+              description="You unsubscribed from these emails."
+            >
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() =>
+                  void patch({
+                    notifications: {
+                      ...settings.notifications,
+                      emailMuted: settings.notifications.emailMuted?.filter(
+                        (item) => item !== kind,
+                      ),
+                    },
+                  })
+                }
+              >
+                Resubscribe
+              </Button>
             </Row>
           ))}
         </Section>
@@ -159,12 +179,16 @@ const NoticePushSection = observer(function NoticePushSection({
   settings: PodiumSettings
   patch: (p: Partial<PodiumSettings>) => void | Promise<void>
 }): JSX.Element {
-  const {noticeEmail} = useServerCapabilities()
+  const { noticeEmail } = useServerCapabilities()
   const pushed = settings.notifications.notices
   return (
     <Section
-      title={noticeEmail ? "Notice types" : "Notices on your phone"}
-      hint={noticeEmail ? "These switches control phone notifications and eligible emails. All notices still appear in the bell." : "Every notice shows in the bell at the top. These also send it to your phone."}
+      title={noticeEmail ? 'Notice types' : 'Notices on your phone'}
+      hint={
+        noticeEmail
+          ? 'These switches control phone notifications and eligible emails. All notices still appear in the bell.'
+          : 'Every notice shows in the bell at the top. These also send it to your phone.'
+      }
     >
       {NOTICE_PUSH_ROWS.map((row) => (
         <SwitchRow

@@ -53,7 +53,15 @@ export function defineAttentionPushJob(
           (await ctx.database.memberWindowPresence.isVisible(store.workspaceId, ownerUserId)),
       )
       if (ctx.mail && session.agentState.phase !== 'errored')
-        return await queueNoticeMail(ctx,store,ownerUserId,'agent-attention',sessionId,session.agentState.since,settings.notifications)
+        return await queueNoticeMail(
+          ctx,
+          store,
+          ownerUserId,
+          'agent-attention',
+          sessionId,
+          session.agentState.since,
+          settings.notifications,
+        )
       return 'done'
     },
   })

@@ -107,11 +107,22 @@ export const membershipOf = prepared<{ workspaceId: string; memberId: string }, 
       .where(and(ofWorkspace(t), eq(t.membership.memberId, p(t.membership.memberId, 'memberId')))),
 )
 
-export const noticeRecipient = prepared<{ workspaceId: string; memberId: string }, {email: string}>(
-  (db,t) => db.select({email: t.user.email})
+export const noticeRecipient = prepared<
+  { workspaceId: string; memberId: string },
+  { email: string }
+>((db, t) =>
+  db
+    .select({ email: t.user.email })
     .from(t.membership)
-    .innerJoin(t.user, eq(t.user.id,t.membership.accountId))
-    .where(and(ofWorkspace(t), eq(t.membership.memberId,p(t.membership.memberId,'memberId')), eq(t.membership.status,'active'), eq(t.user.emailVerified,true)))
+    .innerJoin(t.user, eq(t.user.id, t.membership.accountId))
+    .where(
+      and(
+        ofWorkspace(t),
+        eq(t.membership.memberId, p(t.membership.memberId, 'memberId')),
+        eq(t.membership.status, 'active'),
+        eq(t.user.emailVerified, true),
+      ),
+    ),
 )
 
 /** The live (active or disabled) membership of an account in a workspace; at most one. */

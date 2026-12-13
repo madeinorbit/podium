@@ -296,7 +296,10 @@ export class Vault implements VaultKeyCheck {
     if (create) await this.ready()
     else await this.load()
     if (!this.dataKey) return undefined
-    return createHmac('sha256', this.dataKey).update('podium-notice-unsubscribe-v1\0').update(payload).digest()
+    return createHmac('sha256', this.dataKey)
+      .update('podium-notice-unsubscribe-v1\0')
+      .update(payload)
+      .digest()
   }
 
   async seal(bound: SecretBinding, plaintext: Buffer): Promise<SealedSecret> {
