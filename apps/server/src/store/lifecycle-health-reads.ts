@@ -22,15 +22,23 @@ const suspensions = preparedGlobal((db, t) => {
 
 const purgeJobs = preparedGlobal((db, t) => {
   const c = bareColumns(t.jobs)
-  const count = sql<number>`count(*)`.mapWith(Number)
+  const count = sql<number>`count(*)`.mapWith(Number).as('count')
   return db
-    .select({ status: sql<'parked' | 'overdue'>`'parked'`.as('status'), kind: c.kind, count })
+    .select({
+      status: sql<'parked' | 'overdue'>`'parked'`.as('status'),
+      kind: c.kind.as('kind'),
+      count,
+    })
     .from(throughIndex(db, t.jobs, 'idx_jobs_parked'))
     .where(and(PURGE_KINDS, PARKED))
     .groupBy(c.kind)
     .unionAll(
       db
-        .select({ status: sql<'parked' | 'overdue'>`'overdue'`.as('status'), kind: c.kind, count })
+        .select({
+          status: sql<'parked' | 'overdue'>`'overdue'`.as('status'),
+          kind: c.kind.as('kind'),
+          count,
+        })
         .from(throughIndex(db, t.jobs, 'idx_jobs_lifecycle_due'))
         .where(and(PURGE_KINDS, DUE, sql`due_at < ${jobDatabaseNow(db)}`))
         .groupBy(c.kind),
@@ -52,12 +60,12 @@ const overdueFiles = preparedGlobal((db, t) =>
 const purgeJobDetails = preparedGlobal((db, t) => {
   const c = bareColumns(t.jobs)
   const fields = {
-    workspaceId: c.workspaceId,
-    kind: c.kind,
-    key: c.jobKey,
-    lastError: c.lastError,
-    parkedAt: c.parkedAt,
-    dueAt: c.dueAt,
+    workspaceId: c.workspaceId.as('workspace_id'),
+    kind: c.kind.as('kind'),
+    key: c.jobKey.as('job_key'),
+    lastError: c.lastError.as('last_error'),
+    parkedAt: c.parkedAt.as('parked_at'),
+    dueAt: c.dueAt.as('due_at'),
   }
   return db
     .select({ status: sql<'parked' | 'overdue'>`'parked'`.as('status'), ...fields })
