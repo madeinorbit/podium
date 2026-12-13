@@ -9,6 +9,7 @@ beforeAll(async () => {
     entrypoints: [resolve('packages/sync/src/adapters/indexeddb/read-rows.ts')],
     target: 'browser',
     format: 'esm',
+    conditions: ['@podium/source'],
   })
   if (!build.success) throw new Error('Native read helper did not bundle')
   const source = await build.outputs[0]!.text()
