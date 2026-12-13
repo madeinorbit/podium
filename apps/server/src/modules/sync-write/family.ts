@@ -192,7 +192,8 @@ export function registerSyncFamily<Svc, C extends Record<string, AnyDerivedComma
   }
 }
 
-const ROLE_RANK: Readonly<Record<UserRole, number>> = { member: 1, admin: 2 }
+/** A support grant (POD-8549) ranks below every floor: it reads, and holds no role. */
+const ROLE_RANK: Readonly<Record<UserRole, number>> = { support: 0, member: 1, admin: 2 }
 
 /**
  * The common target check for a family whose records belong to the deployment or

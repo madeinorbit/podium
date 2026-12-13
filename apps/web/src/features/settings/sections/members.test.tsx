@@ -6,6 +6,7 @@ import type { ReactNode } from 'react'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import { passwordCapabilities } from '@/test-support/auth-capabilities'
 import { MembersSection } from './members'
+import type { SupportAnswer } from './members-support'
 
 const frame = vi.hoisted(() => ({ openTakeover: vi.fn(), closeTakeover: vi.fn() }))
 const viewer = vi.hoisted(() => ({
@@ -65,6 +66,8 @@ function mockApi(
     mail?: boolean
     password?: boolean
     refusal?: { path: string; error: string; planLimit?: object }
+    /** `GET /auth/members/support`'s answer; absent: the server has no support (404). */
+    support?: SupportAnswer
   } = {},
 ) {
   const data = structuredClone(base)
@@ -81,6 +84,15 @@ function mockApi(
     }
     if (!refusal && url.endsWith('/revoke'))
       data.invites = data.invites.filter((invite) => invite.id !== body.id)
+    if (url.endsWith('/members/support')) {
+      const support = options.support
+      return support
+        ? { ok: true, status: 200, json: async () => support }
+        : { ok: false, status: 404, json: async () => ({ error: 'Not found' }) }
+    }
+    if (url.endsWith('/support/end') && options.support) {
+      options.support.grants = options.support.grants.filter((grant) => grant.id !== body.id)
+    }
     return {
       ok: !refusal,
       status: refusal ? 409 : 200,
@@ -535,4 +547,71 @@ test('a failed old-link revocation keeps the new result with an explicit warning
   expect(request.mock.calls.some(([url]) => url.endsWith('/revoke'))).toBe(true)
   expect(writeText).not.toHaveBeenCalled()
   expect(screen.getByText('pending@example.com')).toBeTruthy()
+})
+
+// PODIUM SUPPORT (POD-8549)
+
+test('a self-hosted server shows no Podium support section', async () => {
+  const fetchMock = mockApi()
+  render(<MembersSection />)
+  await screen.findByRole('button', { name: 'Anna' })
+  await waitFor(() =>
+    expect(fetchMock.mock.calls.some(([url]) => String(url).endsWith('/members/support'))).toBe(
+      true,
+    ),
+  )
+  expect(screen.queryByText('Podium support')).toBeNull()
+  expect(screen.queryByRole('button', { name: 'Let Podium support in' })).toBeNull()
+})
+
+test('an admin sees open support grants with their expiry and ends one at once', async () => {
+  const support: SupportAnswer = {
+    staff: [{ accountId: 'acct_staff', label: 'Podium support' }],
+    hours: [4, 24, 72],
+    grants: [
+      {
+        id: 'mem_support',
+        accountId: 'acct_staff',
+        name: 'Podium on-call',
+        createdAt: '2099-01-01T10:00:00.000Z',
+        expiresAt: '2099-01-01T14:00:00.000Z',
+        grantedBy: { kind: 'operator', id: null, name: 'Podium (break-glass)' },
+        reason: 'Ticket 4182',
+      },
+    ],
+  }
+  const fetchMock = mockApi({ support })
+  render(<MembersSection />)
+  const row = await screen.findByText('Podium on-call')
+  const text = row.closest('[class]')?.parentElement?.textContent ?? ''
+  expect(text).toContain('Can read until')
+  expect(text).toContain('Podium (break-glass)')
+  expect(text).toContain('Ticket 4182')
+  fireEvent.click(screen.getByRole('button', { name: 'End access' }))
+  await waitFor(() => {
+    const ended = fetchMock.mock.calls.find(([url]) => String(url).endsWith('/support/end'))
+    expect(JSON.parse(String(ended?.[1]?.body))).toEqual({ id: 'mem_support' })
+  })
+  await screen.findByRole('button', { name: 'Let Podium support in' })
+})
+
+test('letting support in asks how long, and confirms with the password', async () => {
+  const fetchMock = mockApi({
+    support: {
+      staff: [{ accountId: 'acct_staff', label: 'Podium support' }],
+      hours: [4, 24, 72],
+      grants: [],
+    },
+  })
+  render(<MembersSection />)
+  fireEvent.click(await screen.findByRole('button', { name: 'Let Podium support in' }))
+  fireEvent.click(screen.getByRole('button', { name: '72 hours' }))
+  // One staff account: there is nobody to choose.
+  expect(screen.queryByRole('group', { name: 'Who' })).toBeNull()
+  fireEvent.change(screen.getByLabelText('Your password'), { target: { value: 'pw' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Let support in' }))
+  await waitFor(() => {
+    const granted = fetchMock.mock.calls.find(([url]) => String(url).endsWith('/support/grant'))
+    expect(JSON.parse(String(granted?.[1]?.body))).toEqual({ hours: 72, current: 'pw' })
+  })
 })

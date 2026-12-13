@@ -21,7 +21,8 @@ export interface LayoutAuthzDeps {
   readonly role: UserRole | undefined
 }
 
-const ROLE_RANK: Record<UserRole, number> = { member: 1, admin: 2 }
+/** A support grant (POD-8549) ranks below every floor: it reads, and holds no role. */
+const ROLE_RANK: Record<UserRole, number> = { support: 0, member: 1, admin: 2 }
 
 function roleSatisfiesFloor(role: UserRole | undefined, floor: 'member' | 'admin'): boolean {
   if (role === undefined) return false

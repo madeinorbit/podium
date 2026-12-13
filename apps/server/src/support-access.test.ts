@@ -17,6 +17,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { registerAdminRoutes, type SecurityEvent } from './admin-routes'
 import { SYNC_REGISTRATIONS } from './api-surface'
 import { type DataEventMap, DataEvents } from './data-events'
+import type { ClientPrincipal } from './gateway/client-principal'
 import type { MemberResolution } from './identity/member-of-request'
 import { SessionRegistry } from './live/relay'
 import { registerMemberRoutes } from './member-routes'
@@ -255,12 +256,20 @@ describe('a support member under a grant', () => {
     if (resolution.kind !== 'member') throw new Error('not a member')
     const own = { owner: resolution.memberId, machineUse: 'granted' as const }
     // The client socket's subject (`client-control.ts`) and the command's.
-    const client = controlSubjectFromClient({ ...resolution.principal, role: resolution.role })
+    // The client socket's principal: the member and the role its sign-in resolved to.
+    const socketPrincipal = (role: ClientPrincipal['role']): ClientPrincipal => ({
+      kind: 'user',
+      user: resolution.memberId,
+      device: 'device-of-sam' as ClientPrincipal['device'],
+      capability: 'cap-of-sam' as ClientPrincipal['capability'],
+      role,
+    })
+    const client = controlSubjectFromClient(socketPrincipal(resolution.role))
     expect(mayDrive(client, own)).toBe('unauthorized')
     expect(mayWatch(client, own)).toBe('unauthorized')
     expect(mayDrive(controlSubjectFromCommand(resolution.principal), own)).toBe('unauthorized')
     // Control: the same session's owner as a member drives it.
-    const member = controlSubjectFromClient({ ...resolution.principal, role: 'member' })
+    const member = controlSubjectFromClient(socketPrincipal('member'))
     expect(mayDrive(member, own)).toBe(true)
   })
 

@@ -37,7 +37,8 @@ const log = createLogger('server:identity')
 /** One member row of the workspace database, as the seam shows it. */
 export interface ExistingMember {
   memberId: string
-  role: 'admin' | 'member'
+  /** `support`: a Podium support grant's row (POD-8549). */
+  role: 'admin' | 'member' | 'support'
   /** A removed member is a disabled row too; only a membership tells the two apart. */
   disabled: boolean
   /** The account id on the row, which only apply-membership writes. */

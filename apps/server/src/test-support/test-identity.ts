@@ -31,7 +31,7 @@ export interface TestIdentity {
     name: string
     email: string
     password?: string
-    role?: UserRole
+    role?: 'admin' | 'member'
   }): Promise<UserId>
   /** A password sign-in from an address of its own; throws when it is refused. */
   signIn(

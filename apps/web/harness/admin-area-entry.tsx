@@ -73,6 +73,41 @@ const answers: Record<string, () => [number, unknown]> = {
         ]
       : [403, { error: 'Administrator required' }],
   '/auth/members/directory': () => [200, { members, currentMemberId: viewer }],
+  // Podium support (POD-8549): `?support=open` stubs a hosted workspace with one open grant
+  // and one break-glass grant; `?support=none` one with none. Absent: self-hosted (404).
+  '/auth/members/support': () => {
+    const support = params.get('support')
+    if (support !== 'open' && support !== 'none') return [404, { error: 'Not found' }]
+    const staff = [{ accountId: 'acct_staff', label: 'Podium support' }]
+    if (support === 'none') return [200, { staff, hours: [4, 24, 72], grants: [] }]
+    return [
+      200,
+      {
+        staff,
+        hours: [4, 24, 72],
+        grants: [
+          {
+            id: 'mem_support_1',
+            accountId: 'acct_staff',
+            name: 'Podium support',
+            createdAt: '2099-01-01T09:00:00.000Z',
+            expiresAt: '2099-01-02T09:00:00.000Z',
+            grantedBy: { kind: 'member', id: 'alice', name: 'Alice' },
+            reason: null,
+          },
+          {
+            id: 'mem_support_2',
+            accountId: 'acct_staff_2',
+            name: 'Podium on-call',
+            createdAt: '2099-01-01T10:00:00.000Z',
+            expiresAt: '2099-01-01T14:00:00.000Z',
+            grantedBy: { kind: 'operator', id: null, name: 'Podium (break-glass)' },
+            reason: 'Ticket 4182: the workspace does not load',
+          },
+        ],
+      },
+    ]
+  },
   '/auth/members/role': () => [
     409,
     { error: 'The last active admin cannot be demoted', code: 'last-admin' },

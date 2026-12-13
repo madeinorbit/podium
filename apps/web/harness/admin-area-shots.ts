@@ -18,6 +18,15 @@ const errors: string[] = []
 type Act = (page: Page) => Promise<void>
 const shots: { name: string; query: string; act?: Act }[] = [
   { name: 'alice-people', query: 'tab=members' },
+  { name: 'alice-people-support-grants', query: 'tab=members&support=open' },
+  {
+    name: 'alice-people-support-let-in',
+    query: 'tab=members&support=none',
+    act: async (p) => {
+      await p.getByRole('button', { name: 'Let Podium support in' }).click()
+      await p.getByRole('button', { name: '24 hours' }).waitFor()
+    },
+  },
   {
     name: 'alice-people-refusal',
     query: 'tab=members',

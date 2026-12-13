@@ -51,7 +51,7 @@ export async function ensureLocalIdentity(store: SessionStore, workspace: Worksp
         const adopted = await memberships.adopt({
           by: 'upgrade',
           memberId: member.id,
-          role: member.role,
+          role: legacyRole(member.role),
           status,
           account: account ? { kind: 'existing', accountId: account.id } : null,
         })
@@ -78,7 +78,7 @@ export async function ensureLocalIdentity(store: SessionStore, workspace: Worksp
             ...storedLink,
             kind: 'invitation',
             memberId: invite.memberId,
-            role: target?.role ?? invite.role,
+            role: target ? legacyRole(target.role) : invite.role,
             email:
               invite.email ??
               (invite.memberId ? (membersById.get(invite.memberId)?.email ?? null) : null),
@@ -107,4 +107,10 @@ export async function ensureLocalIdentity(store: SessionStore, workspace: Worksp
     })
   await store.retireImportedIdentityStorage()
   return counts
+}
+
+/** A legacy member row predates support grants (POD-8549): it is an admin or a member. */
+function legacyRole(role: 'admin' | 'member' | 'support'): 'admin' | 'member' {
+  if (role === 'support') throw new Error('a legacy member row cannot hold a support grant')
+  return role
 }
