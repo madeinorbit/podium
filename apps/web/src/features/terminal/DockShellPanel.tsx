@@ -68,9 +68,7 @@ export const DockShellPanel = observer(function DockShellPanel({
   const machines = usePaneMachines()
   const machineLabel = resolveShellMachineLabel(session, machines, machineId)
   const targetMachineId = machineId ?? session?.machineId
-  const machine = targetMachineId
-    ? machines.find((candidate) => candidate.id === targetMachineId)
-    : machines.find((candidate) => candidate.hostsServer)
+  const machine = machines.find((candidate) => candidate.id === targetMachineId)
   const machineOffline = !!machine && isMachineOfflineForLiveTerminal(machine)
   const [start, setStart] = useState<
     { status: 'starting' | 'resolved' } | { status: 'failed'; cause: unknown }
@@ -145,13 +143,13 @@ export const DockShellPanel = observer(function DockShellPanel({
         )
         if (!current) return
         pendingId.current = sessionId
+        reconciledFor.current = key
         // The server wins: rewrite the cache when it disagrees. The orphaned
         // local shell is NOT archived — it may hold a live process and its
         // scrollback, and hiding it would destroy that state. It stays
         // visible as an ordinary session: the tab strip only filters ids
         // still in `dockShells`, so it resurfaces there on its own.
         if (sessionId !== mapped) setDockShell(cwd, sessionId)
-        reconciledFor.current = key
         setStart({ status: 'resolved' })
       } catch (cause) {
         if (current) setStart({ status: 'failed', cause })

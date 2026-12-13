@@ -413,9 +413,7 @@ it('shows the Files offline reason and recovery guidance instead of starting for
   expect(shell.getByRole('alert').textContent).toContain('connect automatically')
   expect(shell.queryByText('Starting shell…')).toBeNull()
   await waitFor(() =>
-    expect(shell.getByRole<HTMLButtonElement>('button', { name: 'Try again' }).disabled).toBe(
-      false,
-    ),
+    expect(shell.getByRole('button', { name: 'Try again' }).hasAttribute('disabled')).toBe(false),
   )
   expect(f.resolveShell).toHaveBeenCalledTimes(1)
 })
@@ -427,9 +425,7 @@ it('retries a failed offline start when the pushed machine condition returns onl
   f.resolveShell.mockRejectedValueOnce(new Error('Machine is offline'))
   const shell = render(<DockShellPanel cwd="/synthetic/w19" machineId={'machine-a' as never} />)
   await waitFor(() =>
-    expect(shell.getByRole<HTMLButtonElement>('button', { name: 'Try again' }).disabled).toBe(
-      false,
-    ),
+    expect(shell.getByRole('button', { name: 'Try again' }).hasAttribute('disabled')).toBe(false),
   )
 
   act(() => live.online('machine-a', true))
@@ -482,7 +478,7 @@ it.each([
   )
   expect(shell.queryByText('Starting shell…')).toBeNull()
   expect(shell.getByRole('alert').textContent).not.toContain('is offline')
-  expect(shell.getByRole<HTMLButtonElement>('button', { name: 'Try again' }).disabled).toBe(false)
+  expect(shell.getByRole('button', { name: 'Try again' }).hasAttribute('disabled')).toBe(false)
 })
 
 it('keeps a cached terminal visible when reconciliation fails and offers a retry', async () => {
