@@ -1215,7 +1215,7 @@ function rowOf(
                 throw new Error('the invitation link does not carry its invitation token')
               const checked = (await to.op({
                 op: 'linkTokenCheck',
-                id: body.invite.id,
+                recordId: body.invite.id,
                 token: body.invite.token,
                 kind: sent.path.endsWith('/recovery') ? 'password-reset' : 'invitation',
               })) as { valid: boolean }

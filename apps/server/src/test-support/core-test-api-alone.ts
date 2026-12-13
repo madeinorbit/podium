@@ -121,7 +121,7 @@ export type CoreApiAloneOp =
   /** Check a fresh pairing code against its stored, unexpired grant without redeeming it. */
   | { op: 'pairingCheck'; code: string }
   /** Verify the actual stored hash, expiry and unused state of a generated fixture link. */
-  | { op: 'linkTokenCheck'; id: string; token: string; kind: 'invitation' | 'password-reset' }
+  | { op: 'linkTokenCheck'; recordId: string; token: string; kind: 'invitation' | 'password-reset' }
   /** Sample declared inputs from this process's actual composed sync registry. */
   | { op: 'surfaceInputs'; fixtures: ApiAloneFixtures }
   /** Existing stored conversation, question, approval and mailbox targets for the proof. */
@@ -452,7 +452,7 @@ export function coreTestApiAlone(deps: {
           consumed_at: unknown
         }>(
           sql`SELECT ${sql.identifier(hash)} AS hash, expires_at, consumed_at
-              FROM ${sql.identifier(table)} WHERE id = ${op.id}`,
+              FROM ${sql.identifier(table)} WHERE id = ${op.recordId}`,
         )
         const expires =
           typeof row?.expires_at === 'number' || /^\d+$/.test(String(row?.expires_at))
