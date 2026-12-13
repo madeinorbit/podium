@@ -69,12 +69,25 @@ const procedures = appRouter._def.procedures as unknown as Record<string, Proced
 
 /** The input sampled from a procedure's schema, as the api-alone sweep samples a read's. */
 function sampledInput(name: string, fixtures: ApiAloneFixtures): unknown {
+  if (name === 'issues.mailInbox') return { id: fixtures.issueId }
+  if (name === 'issues.depAdd' || name === 'issues.depRemove') {
+    return { fromId: fixtures.issueId, toId: fixtures.issues.record, type: 'related' }
+  }
+  if (name === 'issues.defer') return { id: fixtures.issueId, until: '2099-01-01T00:00:00.000Z' }
+  if (name === 'issues.reparent') return { id: fixtures.issueId, parentId: null }
+  if (name === 'issues.share' || name === 'issues.unshare') {
+    return { id: fixtures.issueId, grantee: fixtures.granteeId, verb: 'read' }
+  }
+  if (name === 'auth.setDisplayName') return { displayName: 'API proof person' }
   const procedure = procedures[name]
   const inputs = (procedure?._def.inputs ?? []) as readonly Parameters<typeof sampleOf>[0][]
   if (inputs.length === 0) return undefined
   // A schema the sampler cannot read (no `_def`) adds nothing: the procedure answers its refusal.
+  // Issue contracts call their target `id`; the session and machine contracts call theirs
+  // `sessionId` and `machineId`. Resolve that family-specific key to the same seeded record.
+  const known = name.startsWith('issues.') ? { ...fixtures, id: fixtures.issueId } : fixtures
   const samples = inputs.map((schema) =>
-    (schema as { _def?: unknown })?._def === undefined ? {} : sampleOf(schema, fixtures),
+    (schema as { _def?: unknown })?._def === undefined ? {} : sampleOf(schema, known),
   )
   const present = samples.filter((sample) => typeof sample !== 'symbol')
   if (present.length === 0) return undefined
