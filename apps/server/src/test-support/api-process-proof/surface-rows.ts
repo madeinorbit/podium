@@ -316,9 +316,28 @@ const fromSchema = (name: string): ApiAloneCase => ({
 
 const TASK_SHARING_REFUSAL =
   'tasks are visible to all members; there is nothing to share or unshare'
+const SELF_HOSTED_ONLY =
+  'Server updates and server moves run only on a self-hosted server. This installation is updated by its deployment.'
+const HOST_SETUP_ONLY =
+  "Configuring the server's own installation is not available on a hosted server."
 const DECLARED_REFUSALS: Readonly<Record<string, { status: number; message: string }>> = {
   'trpc:issues.share': { status: 409, message: TASK_SHARING_REFUSAL },
   'trpc:issues.unshare': { status: 409, message: TASK_SHARING_REFUSAL },
+  'trpc:updates.fleet': { status: 412, message: SELF_HOSTED_ONLY },
+  'trpc:updates.checkNow': { status: 412, message: SELF_HOSTED_ONLY },
+  'trpc:updates.repairPayload': { status: 412, message: SELF_HOSTED_ONLY },
+  'trpc:updates.checkSpace': { status: 412, message: SELF_HOSTED_ONLY },
+  'trpc:updates.approveProposal': {
+    status: 412,
+    message: 'This server does not publish development releases.',
+  },
+  'trpc:updates.repairCompatibility': {
+    status: 412,
+    message: 'This Podium installation cannot rebuild its web app automatically.',
+  },
+  'trpc:setup.activate': { status: 412, message: HOST_SETUP_ONLY },
+  'trpc:setup.join': { status: 412, message: HOST_SETUP_ONLY },
+  'trpc:setup.connect': { status: 412, message: HOST_SETUP_ONLY },
 }
 
 async function answerOf(response: Response): Promise<ApiAloneAnswer> {
@@ -620,7 +639,7 @@ function rowOf(
             cases: [
               {
                 ...fromSchema(name),
-                name: 'the declared refusal for an existing task',
+                name: 'the declared refusal on this deployment',
                 expect: ({ answer }) =>
                   answer.status === refusal.status &&
                   (answer.body as { error?: { message?: string } } | null)?.error?.message ===
