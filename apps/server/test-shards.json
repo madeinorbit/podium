@@ -5766,6 +5766,7 @@
         "src/test-support/statement-budget.ts",
         "src/test-support/statement-count.test.ts",
         "src/test-support/statement-count.ts",
+        "src/test-support/steward-poll.ts",
         "src/test-support/store-sql.ts",
         "src/test-support/test-identity.ts",
         "src/test-support/test-store-engines.ts",
