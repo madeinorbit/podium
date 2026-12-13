@@ -821,22 +821,31 @@ async function mixedRows(rig: Rig, workspaceId: string, sessions: readonly strin
 
 /**
  * A stop or resume finishes on the daemon after its answer: the session's next request waits
- * until its wish is acknowledged (`observed_revision >= revision`), so both arms send it to
- * the same state. Answers
- * whether it settled within 3 s.
+ * until its wish is acknowledged and the requested status is visible, so both arms send
+ * the next request to the same state. The daemon acknowledgment deadline bounds this
+ * ordering wait; scenario 6 separately measures stop latency.
  */
 async function settleWish(rig: Rig, request: MixedRequest): Promise<boolean> {
   if (request.name !== 'sessions.stop' && request.name !== 'sessions.resurrect') return true
   return await waitUntil(
     async () => {
-      const [row] = await rig.query<{ revision: number; observed_revision: number }>(
-        'SELECT revision, observed_revision FROM sessions WHERE id = $1',
-        [request.sessionId],
+      const [row] = await rig.query<{
+        revision: number
+        observed_revision: number
+        status: string
+      }>('SELECT revision, observed_revision, status FROM sessions WHERE id = $1', [
+        request.sessionId,
+      ])
+      return (
+        row !== undefined &&
+        Number(row.observed_revision) >= Number(row.revision) &&
+        (request.name === 'sessions.resurrect'
+          ? row.status === 'live'
+          : row.status !== 'live' && row.status !== 'starting')
       )
-      return row !== undefined && Number(row.observed_revision) >= Number(row.revision)
     },
     'the wish is done',
-    3_000,
+    20_000,
     50,
   ).then(
     () => true,
