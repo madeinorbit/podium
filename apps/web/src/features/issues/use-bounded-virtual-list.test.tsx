@@ -624,6 +624,7 @@ describe('bounded variable-height issue window', () => {
   })
 
   it('measures variable row heights into later item offsets', () => {
+    vi.useFakeTimers()
     vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (
       this: HTMLElement,
     ) {
@@ -631,6 +632,7 @@ describe('bounded variable-height issue window', () => {
       return { top: 0, bottom: height, height } as DOMRect
     })
     const view = render(<WindowHarness keys={KEYS.slice(0, 3)} />)
+    flushViewport()
 
     expect(view.getByText('issue-1').getAttribute('data-start')).toBe('80')
     expect(view.getAllByTestId('row')).toHaveLength(3)
