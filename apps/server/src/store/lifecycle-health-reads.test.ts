@@ -59,10 +59,13 @@ describe('on-request lifecycle figures', () => {
       by: 'operator',
     })
     const figures = await database.lifecycleHealthFigures(14 * DAY)
-    expect(figures.suspensions).toEqual([
-      { kind: 'abuse', level: 'suspended', count: 1 },
-      { kind: 'billing', level: 'read_only', count: 1 },
-    ])
+    expect(figures.suspensions).toHaveLength(2)
+    expect(figures.suspensions).toEqual(
+      expect.arrayContaining([
+        { kind: 'abuse', level: 'suspended', count: 1 },
+        { kind: 'billing', level: 'read_only', count: 1 },
+      ]),
+    )
     expect(JSON.stringify(figures)).not.toMatch(/invoice details|report details/)
     await database.workspaceLifecycle.lift(id, 'billing', 'platform')
     expect((await database.lifecycleHealthFigures(14 * DAY)).suspensions).toEqual([
