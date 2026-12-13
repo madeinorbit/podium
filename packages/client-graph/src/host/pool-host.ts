@@ -44,7 +44,10 @@ export interface PoolHostOptions {
 }
 
 export interface PoolHost {
-  readonly PoolScope: ComponentType<{ readonly pool: MobxPool | null; readonly children: ReactNode }>
+  readonly PoolScope: ComponentType<{
+    readonly pool: MobxPool | null
+    readonly children: ReactNode
+  }>
   /** The store provider's attachRuntime: it owns this teardown, including
    * while the graph import is in flight. */
   attach<TApi extends PodiumClientApi>(
@@ -208,7 +211,9 @@ export function createPoolHost({
           stopSelectedNavigation = undefined
           stopScreens = attachPoolScreens(
             screens.filter((screen) => !attachedSelectedScreens.has(screen)),
-            runtime, slot.handle.pool, fail,
+            runtime,
+            slot.handle.pool,
+            fail,
           )
           slot.startup = null
           slot.ready = true
@@ -217,30 +222,45 @@ export function createPoolHost({
         if (viewport && slot.handle.startup) {
           const handle = slot.handle
           const prioritize = (issueId: string): Promise<void> => {
-            if (slot.startup?.selection?.rootId === issueId || slot.startup?.selection?.issueId === issueId)
+            if (
+              slot.startup?.selection?.rootId === issueId ||
+              slot.startup?.selection?.issueId === issueId
+            )
               return Promise.resolve()
             if (selectionRequest?.id === issueId) return selectionRequest.ready
             const version = ++selectionVersion
-            const ready = Promise.resolve().then(async () => {
-              const rootId = await handle.startup!.prioritize?.(issueId)
-              if (!rootId || disposed || slot.ready || version !== selectionVersion) return
-              if (!selectedSources) {
-                const selected = screens.filter((screen) => screen.selection)
-                for (const screen of selected) attachedSelectedScreens.add(screen)
-                selectedSources = attachPoolScreens(selected, runtime, handle.pool, fail)
-              }
-              await selectedSources.ready
-              if (disposed || slot.ready || slot.error || version !== selectionVersion) return
-              const stops = await Promise.all(screens.map((screen) =>
-                screen.attachSelected?.(runtime, handle.pool, rootId),
-              ))
-              const stop = () => { for (const release of stops.reverse()) release?.() }
-              if (disposed || slot.ready || version !== selectionVersion) { stop(); return }
-              stopSelectedNavigation?.()
-              stopSelectedNavigation = stop
-              slot.startup = { pool: handle.pool, viewport, prioritize, selection: { issueId, rootId } }
-              notify(slot)
-            }).catch(fail)
+            const ready = Promise.resolve()
+              .then(async () => {
+                const rootId = await handle.startup!.prioritize?.(issueId)
+                if (!rootId || disposed || slot.ready || version !== selectionVersion) return
+                if (!selectedSources) {
+                  const selected = screens.filter((screen) => screen.selection)
+                  for (const screen of selected) attachedSelectedScreens.add(screen)
+                  selectedSources = attachPoolScreens(selected, runtime, handle.pool, fail)
+                }
+                await selectedSources.ready
+                if (disposed || slot.ready || slot.error || version !== selectionVersion) return
+                const stops = await Promise.all(
+                  screens.map((screen) => screen.attachSelected?.(runtime, handle.pool, rootId)),
+                )
+                const stop = () => {
+                  for (const release of stops.reverse()) release?.()
+                }
+                if (disposed || slot.ready || version !== selectionVersion) {
+                  stop()
+                  return
+                }
+                stopSelectedNavigation?.()
+                stopSelectedNavigation = stop
+                slot.startup = {
+                  pool: handle.pool,
+                  viewport,
+                  prioritize,
+                  selection: { issueId, rootId },
+                }
+                notify(slot)
+              })
+              .catch(fail)
             selectionRequest = { id: issueId, ready }
             return ready
           }

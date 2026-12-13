@@ -10,13 +10,21 @@ it('tracks issue exit evidence by the addressed signal through removal and readm
   let addressed!: (batch: ReplicaAddressedBatch) => void
   const unsubscribe = vi.fn()
   const pool = new MobxPool({ selectedIssueId: null, coarseNow: 0 })
-  const detach = attachIssuePageSource(pool, { replica: {
-    exitKind: (_kind, id) => exits.get(id),
-    subscribeAddressedBatch(listener) { addressed = listener; return unsubscribe },
-  } })
+  const detach = attachIssuePageSource(pool, {
+    replica: {
+      exitKind: (_kind, id) => exits.get(id),
+      subscribeAddressedBatch(listener) {
+        addressed = listener
+        return unsubscribe
+      },
+    },
+  })
   const seen: unknown[] = []
-  const stop = autorun(() => { seen.push(pool.issueObject('target').exitKind) })
-  const update = (id: string) => addressed({ type: 'update', rows: [{ kind: 'issueProjections', id }] })
+  const stop = autorun(() => {
+    seen.push(pool.issueObject('target').exitKind)
+  })
+  const update = (id: string) =>
+    addressed({ type: 'update', rows: [{ kind: 'issueProjections', id }] })
   try {
     expect(seen).toEqual([undefined])
     exits.set('target', 'removed')
@@ -27,6 +35,10 @@ it('tracks issue exit evidence by the addressed signal through removal and readm
     exits.delete('target')
     addressed({ type: 'replace', reason: 'bootstrap' })
     expect(seen).toEqual([undefined, 'removed', undefined])
-  } finally { stop(); detach(); pool.dispose() }
+  } finally {
+    stop()
+    detach()
+    pool.dispose()
+  }
   expect(unsubscribe).toHaveBeenCalledTimes(1)
 })

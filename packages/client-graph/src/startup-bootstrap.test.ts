@@ -376,12 +376,25 @@ it('limits rich field preparation to the viewport subtree', async () => {
 
 it('admits an addressed pane before completion without changing initial session order', async () => {
   const session = (id: string, name = id): RowRecord => ({
-    kind: 'session', id,
-    value: { sessionId: id, name, agentKind: 'codex', status: 'exited', cwd: '/synthetic', lastActiveAt: stamp } as never,
+    kind: 'session',
+    id,
+    value: {
+      sessionId: id,
+      name,
+      agentKind: 'codex',
+      status: 'exited',
+      cwd: '/synthetic',
+      lastActiveAt: stamp,
+    } as never,
   })
-  const initial = [issue('task-0'), ...Array.from({ length: 100 }, (_, at) => session(`session-${at}`))]
+  const initial = [
+    issue('task-0'),
+    ...Array.from({ length: 100 }, (_, at) => session(`session-${at}`)),
+  ]
   const f = fixture(initial)
-  const order = new Map(initial.filter(row => row.kind === 'session').map((row, at) => [row.id, at + 1]))
+  const order = new Map(
+    initial.filter((row) => row.kind === 'session').map((row, at) => [row.id, at + 1]),
+  )
   f.source.bootstrapPosition = (kind, id) => {
     if (kind === 'issue') return 1
     if (!order.has(id)) order.set(id, order.size + 1)
@@ -390,12 +403,16 @@ it('admits an addressed pane before completion without changing initial session 
   f.source.releaseBootstrap = vi.fn()
   let resume!: () => void
   let entered!: () => void
-  const paused = new Promise<void>(resolve => { entered = resolve })
+  const paused = new Promise<void>((resolve) => {
+    entered = resolve
+  })
   let turns = 0
   const handle = f.open(async () => {
     if (turns++ !== 0) return
     entered()
-    await new Promise<void>(resolve => { resume = resolve })
+    await new Promise<void>((resolve) => {
+      resume = resolve
+    })
   })
   try {
     const finished = handle.startup!.finish()
@@ -404,7 +421,10 @@ it('admits an addressed pane before completion without changing initial session 
     expect(handle.pool.tables.session.size).toBeLessThan(100)
     expect(handle.pool.sourcePosition('session', 'session-90')).toBe(91)
     expect(handle.pool.queries.residentInsertionOrder('session', 'session-90')).toBe(91)
-    f.emit({ type: 'update', rows: [session('session-90', 'Current name'), session('new-session')] })
+    f.emit({
+      type: 'update',
+      rows: [session('session-90', 'Current name'), session('new-session')],
+    })
     expect(handle.pool.sessionObject('session-90').name).toBe('Current name')
     resume()
     expect(await finished).toBe(true)
@@ -413,5 +433,8 @@ it('admits an addressed pane before completion without changing initial session 
     expect(handle.pool.sourcePosition('session', 'session-99')).toBe(100)
     expect(handle.pool.sourcePosition('session', 'new-session')).toBe(101)
     expect(f.source.releaseBootstrap).toHaveBeenCalledTimes(1)
-  } finally { resume?.(); handle.dispose() }
+  } finally {
+    resume?.()
+    handle.dispose()
+  }
 })

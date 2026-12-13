@@ -10,7 +10,9 @@ export interface WorklistPoolHandle {
   /** Present only while a bounded warm viewport is published before the full graph. */
   readonly startup?: {
     finish(): Promise<boolean>
-    load?(rows: readonly { readonly kind: 'issue' | 'session'; readonly id: string }[]): Promise<boolean>
+    load?(
+      rows: readonly { readonly kind: 'issue' | 'session'; readonly id: string }[],
+    ): Promise<boolean>
     prioritize?(issueId: string): Promise<string | undefined>
     release?(): void
   }
@@ -38,7 +40,8 @@ export function createWorklistPool(
   }
   const positioned = (record: RowRecord): RowRecord =>
     record.sourcePosition === undefined &&
-    source.bootstrapPosition && (record.kind === 'issue' || record.kind === 'session')
+    source.bootstrapPosition &&
+    (record.kind === 'issue' || record.kind === 'session')
       ? { ...record, sourcePosition: source.bootstrapPosition(record.kind, record.id) }
       : record
   const pool = new MobxPool(locals.get(), undefined, {
@@ -142,7 +145,10 @@ export function createWorklistPool(
                 const batch: RowRecord[] = []
                 for (const { kind, id } of requested.slice(at, at + 16)) {
                   const value = row(kind, id)
-                  if (value === undefined) { complete = false; continue }
+                  if (value === undefined) {
+                    complete = false
+                    continue
+                  }
                   const record = positioned({ kind, id, value })
                   if (kind === 'session') sessions.delete(id)
                   newer.add(`${kind}:${id}`)

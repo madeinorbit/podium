@@ -16,7 +16,11 @@ export interface PoolScreen {
    * A late attachment must return its disposer; it is immediately released. */
   attach?(runtime: ClientRuntime, pool: MobxPool): Promise<(() => void) | void>
   /** Navigation may expose one complete mission while unrelated data loads. */
-  attachSelected?(runtime: ClientRuntime, pool: MobxPool, rootId: string): Promise<(() => void) | void>
+  attachSelected?(
+    runtime: ClientRuntime,
+    pool: MobxPool,
+    rootId: string,
+  ): Promise<(() => void) | void>
 }
 
 export function preparePoolScreens(
@@ -53,16 +57,18 @@ export function attachPoolScreens(
   const pending: Promise<void>[] = []
   for (const screen of screens) {
     if (!screen.attach) continue
-    pending.push(screen
-      .attach(runtime, pool)
-      .then((stop) => {
-        if (!stop) return
-        if (disposed) stop()
-        else stops.push(stop)
-      })
-      .catch((error) => {
-        if (!disposed) onError(error instanceof Error ? error : new Error(String(error)))
-      }))
+    pending.push(
+      screen
+        .attach(runtime, pool)
+        .then((stop) => {
+          if (!stop) return
+          if (disposed) stop()
+          else stops.push(stop)
+        })
+        .catch((error) => {
+          if (!disposed) onError(error instanceof Error ? error : new Error(String(error)))
+        }),
+    )
   }
   const dispose = () => {
     if (disposed) return

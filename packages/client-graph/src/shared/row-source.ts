@@ -1209,10 +1209,13 @@ export function createRowSource(
         const key = value && collapse.groupKey(value as AnyRow)
         if (key && resumes.has(key)) sessionIds.add(id)
       }
-    return { rootId, rows: [
-      ...[...issueIds].map((id) => ({ kind: 'issue' as const, id })),
-      ...[...sessionIds].map((id) => ({ kind: 'session' as const, id })),
-    ] }
+    return {
+      rootId,
+      rows: [
+        ...[...issueIds].map((id) => ({ kind: 'issue' as const, id })),
+        ...[...sessionIds].map((id) => ({ kind: 'session' as const, id })),
+      ],
+    }
   }
 
   /** Every row of one kind, once: server truth folded with pending overlays,

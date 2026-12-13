@@ -69,21 +69,33 @@ it('keeps bootstrap positions stable across priority reads, removal and appended
     f.tables.get('sessions')!.delete('a')
     f.session('d', 'd')
     expect(source.bootstrapPosition!('session', 'd')).toBe(4)
-    const records = [...source.bootstrapRows!()].filter(row => row.kind === 'session')
-    expect(records.map(row => [row.id, row.sourcePosition])).toEqual([['b', 2], ['c', 3], ['d', 4]])
+    const records = [...source.bootstrapRows!()].filter((row) => row.kind === 'session')
+    expect(records.map((row) => [row.id, row.sourcePosition])).toEqual([
+      ['b', 2],
+      ['c', 3],
+      ['d', 4],
+    ])
     source.releaseBootstrap!()
     expect(source.bootstrapPosition!('session', 'b')).toBe(1)
     f.replace()
     f.source.flush()
     expect(source.bootstrapPosition!('session', 'c')).toBe(2)
-  } finally { f.source.dispose() }
+  } finally {
+    f.source.dispose()
+  }
 })
 
 it('prioritizes bootstrap mission members, provenance and resume peers through existing metadata', () => {
   const f = fixture()
-  const putIssue = (id: string, patch: object = {}) => f.put('issueProjections', id, {
-    id, title: id, seq: 1, audience: 'human', stage: 'in_progress', ...patch,
-  })
+  const putIssue = (id: string, patch: object = {}) =>
+    f.put('issueProjections', id, {
+      id,
+      title: id,
+      seq: 1,
+      audience: 'human',
+      stage: 'in_progress',
+      ...patch,
+    })
   putIssue('root')
   putIssue('child', { parentId: 'root' })
   putIssue('hidden', { parentId: 'root', archived: true })
@@ -92,26 +104,68 @@ it('prioritizes bootstrap mission members, provenance and resume peers through e
   putIssue('spin-child', { parentId: 'spin' })
   putIssue('continuation', { startedBySession: 'spin-sender' })
   putIssue('departed', { startedBySession: 'sender' })
-  f.put('issueDeps', 'departed-origin', { id: 'departed-origin', fromId: 'departed', toId: 'root', type: 'discovered-from' })
-  f.put('sessions', 'sender', { sessionId: 'sender', issueId: 'child', agentKind: 'codex', status: 'exited', resume: { kind: 'codex', value: 'conversation' } })
-  f.put('sessions', 'spin-sender', { sessionId: 'spin-sender', issueId: 'spin', agentKind: 'codex', status: 'live' })
-  f.put('sessions', 'peer', { sessionId: 'peer', issueId: 'outside', agentKind: 'codex', status: 'hibernated', resume: { kind: 'codex', value: 'conversation' } })
+  f.put('issueDeps', 'departed-origin', {
+    id: 'departed-origin',
+    fromId: 'departed',
+    toId: 'root',
+    type: 'discovered-from',
+  })
+  f.put('sessions', 'sender', {
+    sessionId: 'sender',
+    issueId: 'child',
+    agentKind: 'codex',
+    status: 'exited',
+    resume: { kind: 'codex', value: 'conversation' },
+  })
+  f.put('sessions', 'spin-sender', {
+    sessionId: 'spin-sender',
+    issueId: 'spin',
+    agentKind: 'codex',
+    status: 'live',
+  })
+  f.put('sessions', 'peer', {
+    sessionId: 'peer',
+    issueId: 'outside',
+    agentKind: 'codex',
+    status: 'hibernated',
+    resume: { kind: 'codex', value: 'conversation' },
+  })
   f.replace()
   f.source.flush()
   f.replica.loader = () => ({
-    online: false, firstDownload: false,
-    request() {}, show: () => () => {}, status: () => 'loading',
-    isComplete: () => undefined, wasRefused: () => false,
+    online: false,
+    firstDownload: false,
+    request() {},
+    show: () => () => {},
+    status: () => 'loading',
+    isComplete: () => undefined,
+    wasRefused: () => false,
     stubOf: (_entity, id) => f.tables.get('issueProjections')?.get(id),
-    stubsByParent: id => [...f.tables.get('issueProjections')!.values()].filter(row => row.parentId === id).map(row => row.id as string),
-    stubRows: () => [], subscribe: () => () => {},
+    stubsByParent: (id) =>
+      [...f.tables.get('issueProjections')!.values()]
+        .filter((row) => row.parentId === id)
+        .map((row) => row.id as string),
+    stubRows: () => [],
+    subscribe: () => () => {},
   })
   try {
     const scope = f.source.source.bootstrapRelated!('child')!
     expect(scope.rootId).toBe('root')
-    expect(scope.rows.filter(row => row.kind === 'issue').map(row => row.id).sort()).toEqual(['child', 'continuation', 'root', 'spin'])
-    expect(scope.rows.filter(row => row.kind === 'session').map(row => row.id).sort()).toEqual(['peer', 'sender', 'spin-sender'])
-  } finally { f.source.dispose() }
+    expect(
+      scope.rows
+        .filter((row) => row.kind === 'issue')
+        .map((row) => row.id)
+        .sort(),
+    ).toEqual(['child', 'continuation', 'root', 'spin'])
+    expect(
+      scope.rows
+        .filter((row) => row.kind === 'session')
+        .map((row) => row.id)
+        .sort(),
+    ).toEqual(['peer', 'sender', 'spin-sender'])
+  } finally {
+    f.source.dispose()
+  }
 })
 
 it('files a normalized issue without a repository through the live worklist reaction', () => {

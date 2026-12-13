@@ -157,7 +157,12 @@ export function createDeviceIndex(schema: ModelSchema): DeviceIndex {
   const pendingFlips = new Set<string>()
   const pendingOrders = new Set<string>()
   function sessions(): SessionQuestions {
-    if (!pendingReplace && pendingRows.size === 0 && pendingFlips.size === 0 && pendingOrders.size === 0)
+    if (
+      !pendingReplace &&
+      pendingRows.size === 0 &&
+      pendingFlips.size === 0 &&
+      pendingOrders.size === 0
+    )
       return filedSessions
     const replace = pendingReplace
     const rows = [...pendingRows]

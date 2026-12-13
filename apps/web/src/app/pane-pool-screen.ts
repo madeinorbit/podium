@@ -11,18 +11,30 @@ async function attachNavigation(runtime: ClientRuntime, pool: MobxPool, rootId?:
   const token = {}
   navigations.set(runtime, token)
   const { createPoolNavigationProvider } = await import('./pool-navigation-provider')
-  if (!generation || generations.get(runtime) !== generation || navigations.get(runtime) !== token || runtime.isDisposed) return
+  if (
+    !generation ||
+    generations.get(runtime) !== generation ||
+    navigations.get(runtime) !== token ||
+    runtime.isDisposed
+  )
+    return
   const provider = createPoolNavigationProvider(pool)
-  runtime.setNavigationProvider(rootId === undefined ? provider : {
-    ...provider,
-    // Outside this admitted mission, a partial graph establishes no absence.
-    missionRoot(id) {
-      const root = provider.missionRoot(id)
-      return root === rootId ? root : NAVIGATION_LOADING
-    },
-    missionMembers: id => id === rootId ? provider.missionMembers(id) : NAVIGATION_LOADING,
-    issueSessions: id => provider.missionRoot(id) === rootId ? provider.issueSessions!(id) : NAVIGATION_LOADING,
-  })
+  runtime.setNavigationProvider(
+    rootId === undefined
+      ? provider
+      : {
+          ...provider,
+          // Outside this admitted mission, a partial graph establishes no absence.
+          missionRoot(id) {
+            const root = provider.missionRoot(id)
+            return root === rootId ? root : NAVIGATION_LOADING
+          },
+          missionMembers: (id) =>
+            id === rootId ? provider.missionMembers(id) : NAVIGATION_LOADING,
+          issueSessions: (id) =>
+            provider.missionRoot(id) === rootId ? provider.issueSessions!(id) : NAVIGATION_LOADING,
+        },
+  )
   return () => {
     if (generations.get(runtime) === generation && navigations.get(runtime) === token) {
       navigations.delete(runtime)
