@@ -21,9 +21,11 @@
  *   call reaches them (POD-8187): a lock command (`LockCommandDispatcher.dispatch`) or a synced
  *   write (`sync.submit` on the relay). The agent's principal is resolved from the session's row.
  */
+import { createHash } from 'node:crypto'
 import {
   actorUser,
   asAutomationId,
+  asCredentialId,
   asIssueId,
   asMachineId,
   asMutationId,
@@ -38,6 +40,7 @@ import type { ApiServices } from '../api-services'
 import { userCommandPrincipal } from '../command-principal'
 import { type LiveCensus, liveCensus } from '../live/live-census'
 import type { LiveComposition } from '../live/live-composition'
+import { withSecret } from '../modules/credentials/vault'
 import type { EffectExecutorRegistry } from '../modules/effects/registry'
 import type { SessionStore } from '../store'
 import { storeEngineFor } from '../store-database'
@@ -110,6 +113,8 @@ export type CoreApiAloneOp =
   | { op: 'concertmaster'; sessionId: string }
   /** Start a workflow through its write funnel for a surface fixture's existing session. */
   | { op: 'workflowRun'; sessionId: string; revisionId: string }
+  /** Verify synthetic fixture bytes without exposing plaintext from the process. */
+  | { op: 'credentialDigest'; credentialId: string }
 
 /** An agent's call through the api services, as its relay call reaches them. */
 export type AgentCall =
@@ -406,6 +411,10 @@ export function coreTestApiAlone(deps: {
         return await planted(op.name, op.sessionId)
       case 'agent':
         return await asAgent(op.sessionId, op.call)
+      case 'credentialDigest':
+        return await withSecret(store, asCredentialId(op.credentialId), async (secret) =>
+          createHash('sha256').update(secret).digest('hex'),
+        )
       case 'workflowRun': {
         if (!services) throw new Error('this core holds no data composition')
         const owner = await store.users.earliestAdmin()

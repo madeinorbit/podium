@@ -9,6 +9,7 @@ export async function seedSurfaceFixtures(options: {
   issueId: string
   send(name: string, input: unknown, type?: 'mutation' | 'query'): Promise<ApiAloneAnswer>
   workflowRun(name: Advance, revisionId: string): Promise<{ id: string }>
+  replyMessage(): Promise<string>
 }): Promise<SurfaceFixtures> {
   const call = async <T>(name: string, input: unknown, type: 'mutation' | 'query' = 'mutation') => {
     const answer = await options.send(name, input, type)
@@ -37,10 +38,17 @@ export async function seedSurfaceFixtures(options: {
     const run = await options.workflowRun(name, workflow.revision.id)
     workflowRuns[name] = run.id
   }
-  const comment = async (label: string) =>
-    await call<{ id: string }>('issues.addComment', { id: options.issueId, body: label })
-  const editComment = await comment('surface comment to edit')
-  const deleteComment = await comment('surface comment to delete')
+  await call('issues.addComment', { id: options.issueId, body: 'surface comment to edit' })
+  await call('issues.addComment', { id: options.issueId, body: 'surface comment to delete' })
+  // addComment returns the issue projection; get the comment identities from their read.
+  const comments = await call<{ id: string; body: string }[]>(
+    'issues.comments',
+    { id: options.issueId },
+    'query',
+  )
+  const editComment = comments.find((comment) => comment.body === 'surface comment to edit')
+  const deleteComment = comments.find((comment) => comment.body === 'surface comment to delete')
+  if (!editComment || !deleteComment) throw new Error('the surface comments are missing')
   const mail = await call<{ id: string }>('issues.mailSend', {
     id: options.issueId,
     body: 'surface issue mail to claim',
@@ -67,6 +75,7 @@ export async function seedSurfaceFixtures(options: {
     editCommentId: editComment.id,
     deleteCommentId: deleteComment.id,
     issueMailId: mail.id,
+    replyMessageId: await options.replyMessage(),
     textRevisionId: revisions[0].id,
   }
 }

@@ -81,6 +81,7 @@ export interface ApiAloneFixtures {
     readonly editCommentId: string
     readonly deleteCommentId: string
     readonly issueMailId: string
+    readonly replyMessageId: string
     readonly textRevisionId: number
   }
 }

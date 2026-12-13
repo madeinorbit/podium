@@ -28,6 +28,7 @@
  * request needs (the sign-in, the vault, a member's access).
  */
 
+import { createHash } from 'node:crypto'
 import { verifyPasswordHash } from '@podium/runtime/auth-store'
 import WebSocket from 'ws'
 import { API_SURFACE, type SurfaceRow } from '../../api-surface'
@@ -99,7 +100,7 @@ function sampledInput(name: string, fixtures: ApiAloneFixtures): unknown {
       secret: 'sk-ant-oat01-surface_fixture_not_a_real_secret_03',
     }
   }
-  if (name === 'messages.reply') return { id: fixtures.heldMessageId, body: 'surface reply' }
+  if (name === 'messages.reply' && extra) return { id: extra.replyMessageId, body: 'surface reply' }
   if (name === 'issues.mailClaim' && extra) return { messageId: extra.issueMailId }
   if ((name === 'issues.editComment' || name === 'issues.deleteComment') && extra) {
     return {
@@ -608,6 +609,21 @@ function rowOf(
           ],
           send: async (to, input) => {
             const answer = await sendProcedure(to, name, type, input)
+            if (
+              (name === 'credentials.add' || name === 'credentials.renew') &&
+              answer.status === 200
+            ) {
+              const sent = input as { credentialId?: string; secret: string }
+              const credentialId =
+                name === 'credentials.add'
+                  ? (answer.body as { result: { data: { credentialId: string } } }).result.data
+                      .credentialId
+                  : sent.credentialId
+              if (!credentialId) throw new Error('the credential write named no credential')
+              const digest = await to.op({ op: 'credentialDigest', credentialId })
+              if (digest !== createHash('sha256').update(sent.secret).digest('hex'))
+                throw new Error('the stored synthetic credential differs from the requested bytes')
+            }
             if (name !== 'vault.status' || answer.status !== 200) return answer
             const body = answer.body as { result: { data: { keyPath: string | null } } }
             const data = body.result.data

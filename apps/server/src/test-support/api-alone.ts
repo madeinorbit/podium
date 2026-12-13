@@ -170,6 +170,11 @@ export const BACKGROUND_ROWS: Readonly<
 
 /** A snapshot row as the comparison sees it: background columns dropped, background rows gone. */
 function comparedRow(table: string, row: string): string | undefined {
+  if (table === 'credential_secrets') {
+    // AES-GCM draws a fresh nonce and ciphertext for each seal. The surface sender verifies
+    // the stored plaintext's digest against its synthetic input in each world separately.
+    return JSON.stringify({ ...JSON.parse(row), ciphertext: '<sealed>', nonce: '<seal nonce>' })
+  }
   const columns = BACKGROUND_COLUMNS[table]
   const rows = BACKGROUND_ROWS[table]
   const minted = MINTED_ROWS[table]
@@ -1286,6 +1291,19 @@ export async function startApiAlone(
               sessionId: id,
               revisionId,
             })) as { id: string }
+          },
+          replyMessage: async () => {
+            const id = `sess-api-proof-reply-${mintDeviceId('rp_').slice(3, 15)}`
+            await world.sessionRow(M, {
+              op: 'seed',
+              row: { sessionId: id, machineId: daemon.machineId, status: 'live' },
+            })
+            return (await world.apiAlone(M, {
+              op: 'queuedMessage',
+              sessionId: id,
+              body: 'surface reply target',
+              held: false,
+            })) as string
           },
         })
       : undefined
