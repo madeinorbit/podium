@@ -9,6 +9,7 @@ import { dispatchControlMessage } from './control/registry'
 import { beginControlTurn, timeTask } from './loop-attribution'
 
 const log = createLogger('daemon:frames')
+const LARGE_FRAME_CHARS = 1024 * 1024
 
 /** A real control payload is far smaller; this bounds synchronous parse cost. */
 export const MAX_CONTROL_FRAME_BYTES = 64 * 1024 * 1024
@@ -130,7 +131,11 @@ export function createFrameGuard(
     send(socket, msg) {
       if (socket?.readyState !== 1) return false
       try {
-        socket.send(encodeDaemonMessage(msg))
+        const text = encodeDaemonMessage(msg)
+        // A frame past 1 MiB passes the server only by its type's bound; name it when it goes.
+        if (text.length > LARGE_FRAME_CHARS)
+          log.warn('sending a large frame', { type: msg.type, chars: text.length })
+        socket.send(text)
         return true
       } catch (error) {
         warnDropped(error, 'outbound')

@@ -1610,19 +1610,24 @@ export function createDaemonConnection(deps: DaemonConnectionDeps): DaemonConnec
         if (!acceptedCaps.has(CAP_TERMINAL_PICTURE_V1)) return
         if (!socket) return
         try {
-          socket.send(
-            encodeBinaryEnvelope(
-              {
-                v: 1,
-                type: 'ptyPicture',
-                sessionId: batch.sessionId,
-                reason: batch.reason,
-                cols: batch.cols,
-                rows: batch.rows,
-              },
-              batch.bytes,
-            ),
+          const picture = encodeBinaryEnvelope(
+            {
+              v: 1,
+              type: 'ptyPicture',
+              sessionId: batch.sessionId,
+              reason: batch.reason,
+              cols: batch.cols,
+              rows: batch.rows,
+            },
+            batch.bytes,
           )
+          // The server bounds a binary daemon frame; name a large picture when it goes.
+          if (picture.byteLength > 1024 * 1024)
+            log.warn('sending a large terminal picture', {
+              sessionId: batch.sessionId,
+              bytes: picture.byteLength,
+            })
+          socket.send(picture)
         } catch (error) {
           lastSocketError = describeSocketError(error)
         }
