@@ -123,7 +123,13 @@ export type CoreApiAloneOp =
   /** Sample declared inputs from this process's actual composed sync registry. */
   | { op: 'surfaceInputs'; fixtures: ApiAloneFixtures }
   /** Existing stored conversation, question, approval and mailbox targets for the proof. */
-  | { op: 'surfaceRecords'; sessionId: string; concertmasterId: string; machineId: string }
+  | {
+      op: 'surfaceRecords'
+      sessionId: string
+      concertmasterId: string
+      machineId: string
+      targetMachineId: string
+    }
 
 /** An agent's call through the api services, as its relay call reaches them. */
 export type AgentCall =

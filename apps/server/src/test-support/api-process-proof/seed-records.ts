@@ -19,12 +19,18 @@ export interface StoredSurfaceRecords {
   readonly removeSessionRevision: number
   readonly gitIssueIds: Readonly<Record<'action' | 'cleanup', string>>
   readonly attachSessionId: string
+  readonly handoffSessionId: string
 }
 
 export async function seedStoredSurfaceRecords(
   store: SessionStore,
   services: ApiServices,
-  options: { sessionId: string; concertmasterId: string; machineId: string },
+  options: {
+    sessionId: string
+    concertmasterId: string
+    machineId: string
+    targetMachineId: string
+  },
   asAgent: (sessionId: string, call: AgentCall) => Promise<unknown>,
 ): Promise<StoredSurfaceRecords> {
   const sessionId = asSessionId(options.sessionId)
@@ -33,6 +39,32 @@ export async function seedStoredSurfaceRecords(
   if (!owner) throw new Error('the stored surface session has no owner')
   const user = asUserId(owner)
   const writer = services.issues.reports.store.serverWriter
+  const handoffSessionId = asSessionId('sess-api-proof-handoff-8169')
+  // Both checkouts represent the same origin. Git, binding and PTY outcomes are
+  // simulated by the opt-in daemon; the server still runs every handoff leg.
+  await writer.commit({
+    write: async (scope) => {
+      const source = '/srv/api-proof-handoff'
+      const target = '/srv/api-proof-handoff-target'
+      const origin = 'https://example.com/api-proof/handoff.git'
+      await store.repos.addRepo(source, machineId, origin)
+      await store.repos.addRepo(target, asMachineId(options.targetMachineId), origin)
+      await seedAgentSessions(store, [handoffSessionId], user, { machineId })
+      await store.sessions.updateColumns(scope, handoffSessionId, {
+        status: 'live',
+        cwd: `${source}/.worktrees/proof`,
+        resumeKind: 'claude-session',
+        resumeValue: 'api-proof-handoff-conversation',
+      })
+      // This fixture represents a source checkout, whose updater must refuse a package grant.
+      await store.machines.setMachineBuild(
+        machineId,
+        { installKind: 'source' },
+        [],
+        new Date().toISOString(),
+      )
+    },
+  })
   // An open question blocks ordinary message delivery. Keep its agent separate from
   // the existing running-mail fixture whose rows assert immediate delivery commands.
   const interactionSessionId = asSessionId('sess-api-proof-interaction-8169')
@@ -172,5 +204,6 @@ export async function seedStoredSurfaceRecords(
     removeSessionRevision: removal.lifecycle.revision,
     gitIssueIds,
     attachSessionId,
+    handoffSessionId,
   }
 }

@@ -88,6 +88,8 @@ const FIRST_ENTRIES: readonly string[] = [
 
 /** Rows sent after every other, in this order: each ends something a later request needs. */
 export const LAST_ENTRIES: readonly string[] = [
+  // The target machine is independent; every reader runs before its uninstall.
+  'trpc:machines.uninstall',
   // The sampled kill consumes the primary session used by later query and command rows.
   'trpc:sessions.kill',
   'http:POST /auth/members/disable',
@@ -291,6 +293,11 @@ function sampledInput(name: string, fixtures: ApiAloneFixtures, forSync = false)
     return { id: fixtures.automationId, patch: { name: 'Surface automation' } }
   }
   if (name === 'machines.pairingCode') return {}
+  if (name === 'machines.applyUpdate') return { id: fixtures.machineId }
+  if (extra && name === 'machines.uninstall') return { id: extra.targetMachineId }
+  if (extra && name === 'sessions.handoff') {
+    return { sessionId: extra.records.handoffSessionId, machineId: extra.targetMachineId }
+  }
   if (name === 'machines.moveServer') {
     return {
       targetMachineId: fixtures.machineId,
@@ -412,6 +419,65 @@ function sampledInput(name: string, fixtures: ApiAloneFixtures, forSync = false)
 const fromSchema = (name: string): ApiAloneCase => ({
   name: 'from the input schema',
   input: (fixtures) => sampledInput(name, fixtures),
+  ...(name === 'machines.applyUpdate'
+    ? {
+        name: 'the source checkout receives its exact updater outcome',
+        expect: ({ answer, added }) => {
+          const value = (answer.body as { result?: { data?: { outcome?: { result?: string } } } })
+            ?.result?.data
+          const effects = (added.effects ?? []).map((row) => JSON.parse(row))
+          return answer.status === 200 &&
+            value?.outcome?.result === 'source-checkout' &&
+            effects.some((row) => row.kind === 'machine.update' && row.status === 'succeeded')
+            ? []
+            : [
+                `the source checkout update was not recorded and answered: ${JSON.stringify(answer)}`,
+              ]
+        },
+      }
+    : {}),
+  ...(name === 'machines.uninstall'
+    ? {
+        name: 'a dedicated paired machine acknowledges simulated uninstall',
+        expect: ({ answer, added, tables }) => {
+          const value = (answer.body as { result?: { data?: { removesState?: boolean } } })?.result
+            ?.data
+          const commands = (added.machine_commands ?? []).map((row) => JSON.parse(row))
+          const jobs = (tables.jobs ?? []).map((row) => JSON.parse(row))
+          return answer.status === 200 &&
+            value?.removesState === true &&
+            commands.some((row) => row.kind === 'machine.uninstall' && row.state === 'succeeded') &&
+            jobs.some((row) => row.kind === 'machine.revoke-after-uninstall')
+            ? []
+            : [
+                `the simulated uninstall did not acknowledge and schedule revoke: ${JSON.stringify(answer)}`,
+              ]
+        },
+      }
+    : {}),
+  ...(name === 'sessions.handoff'
+    ? {
+        name: 'all five handoff legs and the target PTY complete on a second machine',
+        starts: 1,
+        expect: ({ answer, added }) => {
+          const value = (answer.body as { result?: { data?: { ok?: boolean; newCwd?: string } } })
+            ?.result?.data
+          const moves = (added.machine_moves ?? []).map((row) => JSON.parse(row))
+          const commands = (added.machine_commands ?? []).map((row) => JSON.parse(row))
+          const kinds = commands.filter((row) => row.state === 'succeeded').map((row) => row.kind)
+          return answer.status === 200 &&
+            value?.ok === true &&
+            value.newCwd === '/srv/api-proof-handoff-target/.worktrees/proof' &&
+            moves.some((row) => row.outcome === 'done') &&
+            ['handoff.prepare', 'handoff.export', 'handoff.import'].every((kind) =>
+              kinds.includes(kind),
+            ) &&
+            kinds.filter((kind) => kind === 'handoff.commit').length === 2
+            ? []
+            : [`the simulated handoff did not complete its five legs: ${JSON.stringify(answer)}`]
+        },
+      }
+    : {}),
   ...(name === 'quota.refresh'
     ? {
         name: 'the custodian receives the machine quota refresh answer',

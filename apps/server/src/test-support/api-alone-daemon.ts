@@ -1,10 +1,17 @@
 /** Fake PTY and opt-in simulated utility outcomes; none is real-daemon filesystem evidence. */
+import { createHash } from 'node:crypto'
 import { posix } from 'node:path'
-import { asSessionId, BUILTIN_HARNESS_KINDS } from '@podium/model'
+import { asMachineId, asSessionId, BUILTIN_HARNESS_KINDS } from '@podium/model'
+import { MachineUninstallCommandBody } from '@podium/protocol'
 import {
   type ControlMessage,
   FileWriteCommandBody,
   FolderCreateCommandBody,
+  HANDOFF_PACKAGE_FILE,
+  HandoffExportCommandBody,
+  HandoffFinishCommandBody,
+  HandoffImportCommandBody,
+  HandoffPrepareCommandBody,
   IssueRebaseCommandBody,
   type MachineCommandMessage,
   RepoCloneCommandBody,
@@ -54,10 +61,13 @@ function controlLink(socket: WebSocket): ReportLink {
 }
 
 /** Each world's daemon keeps its command mark and report history across reconnects. */
-export function apiAloneDaemon(options: { simulateUtilities?: true | undefined } = {}) {
-  const databaseId = 'api-alone-daemon'
+export function apiAloneDaemon(
+  options: { simulateUtilities?: true | undefined; databaseId?: string } = {},
+) {
+  const databaseId = options.databaseId ?? 'api-alone-daemon'
   const reports = daemonReportHistory(databaseId)
   let link: ReportLink
+  let machineId: string | undefined
   let epoch = 0
   let mark = 0
   let running = Promise.resolve()
@@ -182,9 +192,91 @@ export function apiAloneDaemon(options: { simulateUtilities?: true | undefined }
     ])
     if (saved.refused.length) throw new Error(`run result refused: ${JSON.stringify(saved)}`)
   }
-  const utilityResult = (command: MachineCommandMessage): unknown => {
+  // Like session-move's package fixture, these bytes exercise command-file transport.
+  // Git archives and native binding transitions remain explicitly simulated.
+  const handoffPackage = Buffer.from('API proof simulated handoff package\n')
+  const utilityResult = async (command: MachineCommandMessage): Promise<unknown> => {
     if (!options.simulateUtilities) return undefined
     switch (command.kind) {
+      case 'handoff.prepare':
+        HandoffPrepareCommandBody.parse(command.body)
+        return { have: ['a'.repeat(40)] }
+      case 'handoff.export': {
+        const body = HandoffExportCommandBody.parse(command.body)
+        if (!machineId || body.basis.length === 0)
+          throw new Error('the simulated handoff needs a source machine and an agreed base')
+        const started = await reports.send([
+          { kind: 'machineCommandStarted', body: { epoch: command.epoch, id: command.id } },
+        ])
+        if (started.refused.length) throw new Error('the simulated export could not start')
+        const requestId = `package:${command.id}`
+        link.send({
+          type: 'machineCommandFileWrite',
+          requestId,
+          commandId: command.id,
+          name: HANDOFF_PACKAGE_FILE,
+          generation: 1,
+          restart: true,
+          part: 0,
+          dataBase64: handoffPackage.toString('base64'),
+          partSha256: createHash('sha256').update(handoffPackage).digest('hex'),
+          last: true,
+          fileSize: handoffPackage.length,
+        })
+        const written = await link.waitFor(
+          (frame): frame is Extract<ControlMessage, { type: 'machineCommandFileWritten' }> =>
+            frame.type === 'machineCommandFileWritten' && frame.requestId === requestId,
+        )
+        if (!written.ok) throw new Error(`simulated handoff package refused: ${written.reason}`)
+        return {
+          worktreeName: 'proof',
+          sizeBytes: handoffPackage.length,
+          binding: {
+            transferId: body.moveId,
+            sessionId: body.sessionId,
+            agentKind: body.agentKind,
+            fromMachineId: asMachineId(machineId),
+            toMachineId: body.binding.targetMachineId,
+            observationGeneration: 1,
+            delegation: {
+              actor: body.sessionId,
+              onBehalfOf: body.binding.owner,
+              grantedScope: { kind: 'all' },
+              parentBindingId: null,
+            },
+          },
+        }
+      }
+      case 'handoff.import': {
+        const body = HandoffImportCommandBody.parse(command.body)
+        const requestId = `package:${command.id}`
+        link.send({
+          type: 'machineCommandFileRead',
+          requestId,
+          commandId: command.id,
+          name: HANDOFF_PACKAGE_FILE,
+          offset: 0,
+          length: handoffPackage.length,
+        })
+        const read = await link.waitFor(
+          (frame): frame is Extract<ControlMessage, { type: 'machineCommandFileData' }> =>
+            frame.type === 'machineCommandFileData' && frame.requestId === requestId,
+        )
+        if (
+          !read.ok ||
+          read.size !== handoffPackage.length ||
+          read.dataBase64 !== handoffPackage.toString('base64')
+        )
+          throw new Error('the target did not read the exported simulated package bytes')
+        const cwd = posix.join(body.repoPath, '.worktrees', body.worktreeName)
+        return { cwd, worktreeRoot: cwd, observationGeneration: 2 }
+      }
+      case 'handoff.commit':
+        HandoffFinishCommandBody.parse(command.body)
+        return {}
+      case 'machine.uninstall':
+        MachineUninstallCommandBody.parse(command.body)
+        return { scheduled: true, outcomes: [], removesState: true }
       case 'issue.rebase':
         IssueRebaseCommandBody.parse(command.body)
         return { output: 'Simulated surface rebase', head: 'b'.repeat(40), rebased: true }
@@ -247,7 +339,8 @@ export function apiAloneDaemon(options: { simulateUtilities?: true | undefined }
   return {
     simulatesUtilities: options.simulateUtilities === true,
     inventory,
-    async attach(socket: WebSocket, receiveCommands = true) {
+    async attach(socket: WebSocket, receiveCommands = true, attachedMachineId?: string) {
+      machineId = attachedMachineId
       link = controlLink(socket)
       socket.on('message', (raw, binary) => {
         if (binary) return
@@ -267,11 +360,12 @@ export function apiAloneDaemon(options: { simulateUtilities?: true | undefined }
           if (seen.has(frame.id)) return
           seen.add(frame.id)
           if (frame.kind !== 'session.run') {
-            const result = utilityResult(frame)
-            if (result !== undefined)
-              void finishUtility(frame, result).catch((error: unknown) => {
-                completion(frame.id).reject(error)
-              })
+            void (async () => {
+              const result = await utilityResult(frame)
+              if (result !== undefined) await finishUtility(frame, result)
+            })().catch((error: unknown) => {
+              completion(frame.id).reject(error)
+            })
             return
           }
           const done = completion(frame.id)

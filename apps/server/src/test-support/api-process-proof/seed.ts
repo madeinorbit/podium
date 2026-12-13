@@ -10,6 +10,7 @@ type MemoryTarget = keyof SurfaceFixtures['memoryFactIds']
 export async function seedSurfaceFixtures(options: {
   issueId: string
   machineId: string
+  targetMachineId: string
   askingSessionId: string
   send(name: string, input: unknown, type?: 'mutation' | 'query'): Promise<ApiAloneAnswer>
   workflowRun(name: Advance, revisionId: string): Promise<{ id: string }>
@@ -188,5 +189,6 @@ export async function seedSurfaceFixtures(options: {
     records: await options.records(),
     cancelMessageId: await options.replyMessage(),
     continueAgentId: await options.continueAgent(),
+    targetMachineId: options.targetMachineId,
   }
 }

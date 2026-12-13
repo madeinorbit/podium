@@ -824,7 +824,7 @@ async function linkDaemon(
     CAP_SESSION_ACCESS,
   ])
   answerMachineQueries(socket, runtime.simulatesUtilities)
-  await runtime.attach(socket, receiveCommands)
+  await runtime.attach(socket, receiveCommands, daemon.machineId)
   return socket
 }
 
@@ -1012,6 +1012,15 @@ export async function startApiAlone(
   const clients: FeedTestClient[] = []
   const machineDaemon = apiAloneDaemon({ simulateUtilities: opts.simulateUtilities })
   const referenceDaemon = apiAloneDaemon({ simulateUtilities: opts.simulateUtilities })
+  const targetMachineDaemon = apiAloneDaemon({
+    simulateUtilities: opts.simulateUtilities,
+    databaseId: 'api-alone-target-daemon',
+  })
+  const targetReferenceDaemon = apiAloneDaemon({
+    simulateUtilities: opts.simulateUtilities,
+    databaseId: 'api-alone-target-daemon',
+  })
+  let targetDaemon: CoreTestDaemon | undefined
   let router: TestRouter | undefined
   const close = async () => {
     await router?.close()
@@ -1025,6 +1034,12 @@ export async function startApiAlone(
     // THE FIXTURES, seeded through the machine process: a paired machine and a live session on it.
     const { code } = (await world.session(M, { op: 'pairingCode' })) as { code: string }
     const daemon: CoreTestDaemon = await world.pairDaemon(M, code)
+    if (opts.surfaceFixtures) {
+      const { code: targetCode } = (await world.session(M, { op: 'pairingCode' })) as {
+        code: string
+      }
+      targetDaemon = await world.pairDaemon(M, targetCode)
+    }
     const sessionId = `sess-api-alone-${mintDeviceId('aa_').slice(3, 15)}`
     await world.sessionRow(M, {
       op: 'seed',
@@ -1266,113 +1281,117 @@ export async function startApiAlone(
     if (cookie === undefined) throw new Error('the api process signed nobody in')
     const workspaceId = world.route(A).workspaceId
     cloud.seed(workspaceId)
-    const surfaceFixtures = opts.surfaceFixtures
-      ? await seedSurfaceFixtures({
-          issueId,
-          machineId: daemon.machineId,
-          askingSessionId: mailAgentId,
-          send: async (name, input, type = 'mutation') =>
-            await sendProcedure(
-              { name: 'A', route: world.route(A), op: (op) => world.apiAlone(A, op) },
-              name,
-              type,
-              input,
-            ),
-          workflowRun: async (name, revisionId) => {
-            const id = `sess-api-proof-${name}-${mintDeviceId('wf_').slice(3, 15)}`
-            await world.sessionRow(M, {
-              op: 'seed',
-              row: {
-                sessionId: id,
-                machineId: daemon.machineId,
-                status: 'live',
-                agentKind: 'claude-code',
-              },
-            })
-            return (await world.apiAlone(M, {
-              op: 'workflowRun',
-              sessionId: id,
-              revisionId,
-            })) as { id: string }
-          },
-          replyMessage: async () => {
-            const id = `sess-api-proof-reply-${mintDeviceId('rp_').slice(3, 15)}`
-            await world.sessionRow(M, {
-              op: 'seed',
-              row: { sessionId: id, machineId: daemon.machineId, status: 'live' },
-            })
-            return (await world.apiAlone(M, {
-              op: 'queuedMessage',
-              sessionId: id,
-              body: 'surface reply target',
-              held: false,
-            })) as string
-          },
-          memoryFact: async (name) => {
-            const answer = (await world.apiAlone(M, {
-              op: 'agent',
-              sessionId: name === 'undo' ? concertmasterId : mailAgentId,
-              call: {
-                kind: 'sync',
-                command: 'memory.write',
-                mutationId: `mut_api_proof_memory_seed_${name}`,
-                input: {
-                  text: `The ${name} fixture fact belongs only to the API process proof.`,
-                  tier: 'log',
+    const targetMachineId = targetDaemon?.machineId
+    const surfaceFixtures =
+      targetMachineId !== undefined
+        ? await seedSurfaceFixtures({
+            issueId,
+            machineId: daemon.machineId,
+            targetMachineId,
+            askingSessionId: mailAgentId,
+            send: async (name, input, type = 'mutation') =>
+              await sendProcedure(
+                { name: 'A', route: world.route(A), op: (op) => world.apiAlone(A, op) },
+                name,
+                type,
+                input,
+              ),
+            workflowRun: async (name, revisionId) => {
+              const id = `sess-api-proof-${name}-${mintDeviceId('wf_').slice(3, 15)}`
+              await world.sessionRow(M, {
+                op: 'seed',
+                row: {
+                  sessionId: id,
+                  machineId: daemon.machineId,
+                  status: 'live',
+                  agentKind: 'claude-code',
                 },
-              },
-            })) as {
-              ok?: {
-                outcome?: string
-                result?: { fact?: { id?: string }; receiptEntryId?: string | null }
+              })
+              return (await world.apiAlone(M, {
+                op: 'workflowRun',
+                sessionId: id,
+                revisionId,
+              })) as { id: string }
+            },
+            replyMessage: async () => {
+              const id = `sess-api-proof-reply-${mintDeviceId('rp_').slice(3, 15)}`
+              await world.sessionRow(M, {
+                op: 'seed',
+                row: { sessionId: id, machineId: daemon.machineId, status: 'live' },
+              })
+              return (await world.apiAlone(M, {
+                op: 'queuedMessage',
+                sessionId: id,
+                body: 'surface reply target',
+                held: false,
+              })) as string
+            },
+            memoryFact: async (name) => {
+              const answer = (await world.apiAlone(M, {
+                op: 'agent',
+                sessionId: name === 'undo' ? concertmasterId : mailAgentId,
+                call: {
+                  kind: 'sync',
+                  command: 'memory.write',
+                  mutationId: `mut_api_proof_memory_seed_${name}`,
+                  input: {
+                    text: `The ${name} fixture fact belongs only to the API process proof.`,
+                    tier: 'log',
+                  },
+                },
+              })) as {
+                ok?: {
+                  outcome?: string
+                  result?: { fact?: { id?: string }; receiptEntryId?: string | null }
+                }
               }
-            }
-            const fact = answer.ok?.result
-            if (answer.ok?.outcome !== 'applied' || !fact?.fact?.id)
-              throw new Error(`surface memory seed ${name}: ${JSON.stringify(answer)}`)
-            return { id: fact.fact.id, receiptEntryId: fact.receiptEntryId ?? null }
-          },
-          records: async () => {
-            // Legacy Concertmaster cases deliberately address asks #1, #2 and #3.
-            // The new response target must not change their numbering or consume them.
-            const responseId = 'sess-api-proof-response-8169'
-            await world.sessionRow(M, {
-              op: 'seed',
-              row: {
-                sessionId: responseId,
-                machineId: daemon.machineId,
-                status: 'live',
-                agentKind: 'claude-code',
-              },
-            })
-            await world.apiAlone(M, { op: 'concertmaster', sessionId: responseId })
-            return (await world.apiAlone(M, {
-              op: 'surfaceRecords',
-              sessionId: mailAgentId,
-              concertmasterId: responseId,
-              machineId: daemon.machineId,
-            })) as StoredSurfaceRecords
-          },
-          continueAgent: async () => {
-            const id = 'sess-api-proof-continue-8169'
-            await world.sessionRow(M, {
-              op: 'seed',
-              row: {
-                sessionId: id,
-                machineId: daemon.machineId,
-                status: 'live',
-                agentKind: 'claude-code',
-                agentState: {
-                  phase: 'errored',
-                  since: '2026-12-01T00:00:00.000Z',
-                  nativeSubagentCount: 0,
+              const fact = answer.ok?.result
+              if (answer.ok?.outcome !== 'applied' || !fact?.fact?.id)
+                throw new Error(`surface memory seed ${name}: ${JSON.stringify(answer)}`)
+              return { id: fact.fact.id, receiptEntryId: fact.receiptEntryId ?? null }
+            },
+            records: async () => {
+              // Legacy Concertmaster cases deliberately address asks #1, #2 and #3.
+              // The new response target must not change their numbering or consume them.
+              const responseId = 'sess-api-proof-response-8169'
+              await world.sessionRow(M, {
+                op: 'seed',
+                row: {
+                  sessionId: responseId,
+                  machineId: daemon.machineId,
+                  status: 'live',
+                  agentKind: 'claude-code',
                 },
-              },
-            })
-            return id
-          },
-        })
-      : undefined
+              })
+              await world.apiAlone(M, { op: 'concertmaster', sessionId: responseId })
+              return (await world.apiAlone(M, {
+                op: 'surfaceRecords',
+                sessionId: mailAgentId,
+                concertmasterId: responseId,
+                machineId: daemon.machineId,
+                targetMachineId,
+              })) as StoredSurfaceRecords
+            },
+            continueAgent: async () => {
+              const id = 'sess-api-proof-continue-8169'
+              await world.sessionRow(M, {
+                op: 'seed',
+                row: {
+                  sessionId: id,
+                  machineId: daemon.machineId,
+                  status: 'live',
+                  agentKind: 'claude-code',
+                  agentState: {
+                    phase: 'errored',
+                    since: '2026-12-01T00:00:00.000Z',
+                    nativeSubagentCount: 0,
+                  },
+                },
+              })
+              return id
+            },
+          })
+        : undefined
 
     // THE COPY: A, B and M stopped, so the database and the state folder are still.
     await world.stop(M)
@@ -1400,6 +1419,15 @@ export async function startApiAlone(
     )
     sockets.push(machineSocket)
     sockets.push(await linkDaemon(reference, 0, daemon, referenceDaemon, receiveCommands))
+    const linkTargetDaemon = async () => {
+      if (targetDaemon)
+        sockets.push(await linkDaemon(world, M, targetDaemon, targetMachineDaemon, receiveCommands))
+    }
+    await linkTargetDaemon()
+    if (targetDaemon)
+      sockets.push(
+        await linkDaemon(reference, 0, targetDaemon, targetReferenceDaemon, receiveCommands),
+      )
 
     const rawFixtures: ApiAloneFixtures = {
       workspaceId,
@@ -1484,14 +1512,14 @@ export async function startApiAlone(
         loadedLiveCompositions: number
       }
     const settle = async (to: Pick<ApiAloneProcess, 'op'>, receipts = false) => {
-      const op = {
-        op: 'settle',
-        ...(receipts && receiveCommands ? { receiptsFor: daemon.machineId } : {}),
-      } as const
       // Separate IPC turns also drain work started by an after-commit step without awaiting it.
-      // On M/C, wait for the receipt commit as well as the effects that offered the commands.
-      await to.op(op)
-      await to.op(op)
+      // On M/C, cover each linked daemon's receipt commit as well as the offering effects.
+      const receiptMachines =
+        receipts && receiveCommands
+          ? [daemon.machineId, targetDaemon?.machineId ?? daemon.machineId]
+          : [undefined, undefined]
+      for (const receiptsFor of receiptMachines)
+        await to.op({ op: 'settle', ...(receiptsFor ? { receiptsFor } : {}) })
     }
 
     // The ids each world minted, by creation order, over every case driven (POD-8364).
@@ -1505,10 +1533,19 @@ export async function startApiAlone(
         (before.tables.machine_commands ?? []).map((text) => JSON.parse(text).id as string),
       )
       return (after.tables.machine_commands ?? [])
-        .map((text) => JSON.parse(text) as { id: string; kind: string; body_json: unknown })
+        .map(
+          (text) =>
+            JSON.parse(text) as {
+              id: string
+              machine_id: string
+              kind: string
+              body_json: unknown
+            },
+        )
         .filter((row) => row.kind === 'session.run' && !known.has(row.id))
         .map((row) => ({
           id: row.id,
+          machineId: row.machine_id,
           sessionId: (typeof row.body_json === 'string' ? JSON.parse(row.body_json) : row.body_json)
             .sessionId as string,
         }))
@@ -1580,10 +1617,27 @@ export async function startApiAlone(
         )
       const outputs = await Promise.all(
         [
-          { runtime: machineDaemon, route: world.route(M), runs: runsA },
-          { runtime: referenceDaemon, route: c.route, runs: runsC },
-        ].map(async ({ runtime, route, runs }) => {
-          await runtime.completed(runs.map((run) => run.id))
+          {
+            runtime: machineDaemon,
+            targetRuntime: targetMachineDaemon,
+            route: world.route(M),
+            runs: runsA,
+          },
+          {
+            runtime: referenceDaemon,
+            targetRuntime: targetReferenceDaemon,
+            route: c.route,
+            runs: runsC,
+          },
+        ].map(async ({ runtime, targetRuntime, route, runs }) => {
+          await Promise.all([
+            runtime.completed(
+              runs.filter((run) => run.machineId !== targetDaemon?.machineId).map((run) => run.id),
+            ),
+            targetRuntime.completed(
+              runs.filter((run) => run.machineId === targetDaemon?.machineId).map((run) => run.id),
+            ),
+          ])
           const frames = []
           for (const run of runs) frames.push(await firstOutput(route, run.sessionId))
           return frames
@@ -1662,11 +1716,11 @@ export async function startApiAlone(
       if (which.expect !== undefined) {
         const addedIn = (changes: ReturnType<typeof rowChanges>) =>
           Object.fromEntries(Object.entries(changes).map(([table, { added }]) => [table, added]))
-        for (const [world, answer, changes] of [
-          ['A', answerA, rowChanges(beforeA, afterA)],
-          ['C', answerC, rowChanges(beforeC, afterC)],
+        for (const [world, answer, changes, tables] of [
+          ['A', answerA, rowChanges(beforeA, afterA), afterA.tables],
+          ['C', answerC, rowChanges(beforeC, afterC), afterC.tables],
         ] as const) {
-          for (const problem of await which.expect({ answer, added: addedIn(changes) }))
+          for (const problem of await which.expect({ answer, added: addedIn(changes), tables }))
             problems.push(`${world}: ${problem}`)
         }
       }
@@ -1708,6 +1762,7 @@ export async function startApiAlone(
         if (router !== undefined) router.setPools(await routerPools())
         machineSocket = await linkDaemon(world, M, daemon, machineDaemon, receiveCommands)
         sockets.push(machineSocket)
+        await linkTargetDaemon()
       },
       directRoute: (which) => world.route(which === 'A' ? A : which === 'B' ? B : M),
       async stopApi() {

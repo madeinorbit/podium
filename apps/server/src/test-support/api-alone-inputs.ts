@@ -105,6 +105,8 @@ export interface ApiAloneFixtures {
     readonly records: StoredSurfaceRecords
     readonly cancelMessageId: string
     readonly continueAgentId: string
+    /** Separate paired machine for handoff and a simulated uninstall after other rows. */
+    readonly targetMachineId: string
   }
 }
 
@@ -190,6 +192,8 @@ export interface ApiAloneCase {
   readonly expect?: (shown: {
     readonly answer: { readonly status: number; readonly body: unknown }
     readonly added: Readonly<Record<string, readonly string[]>>
+    /** Complete saved tables, including background jobs omitted from differential comparison. */
+    readonly tables: Readonly<Record<string, readonly string[]>>
   }) => string[] | Promise<string[]>
 }
 
