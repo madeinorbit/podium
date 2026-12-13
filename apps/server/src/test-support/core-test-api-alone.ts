@@ -108,6 +108,8 @@ export type CoreApiAloneOp =
    * (POD-8408): the instance preference and `concertmaster.assign`, each a sync write.
    */
   | { op: 'concertmaster'; sessionId: string }
+  /** Start a workflow through its write funnel for a surface fixture's existing session. */
+  | { op: 'workflowRun'; sessionId: string; revisionId: string }
 
 /** An agent's call through the api services, as its relay call reaches them. */
 export type AgentCall =
@@ -404,6 +406,17 @@ export function coreTestApiAlone(deps: {
         return await planted(op.name, op.sessionId)
       case 'agent':
         return await asAgent(op.sessionId, op.call)
+      case 'workflowRun': {
+        if (!services) throw new Error('this core holds no data composition')
+        const owner = await store.users.earliestAdmin()
+        if (!owner) throw new Error('the surface fixture has no owner')
+        return await services.workflows.startRun({
+          sessionId: asSessionId(op.sessionId),
+          cwd: '/srv/repo',
+          revisionId: op.revisionId,
+          onBehalfOf: owner.id,
+        })
+      }
       case 'issue':
         return await seedIssue(op)
       case 'deleteIssue': {

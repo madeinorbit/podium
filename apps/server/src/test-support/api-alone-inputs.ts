@@ -70,6 +70,19 @@ export interface ApiAloneFixtures {
   readonly granteeSessionId: string
   /** An issue the session's agent created on that machine (POD-8162). */
   readonly issueId: string
+  /** Additional existing records for the complete surface proof, seeded before the copy. */
+  readonly surface?: {
+    readonly credentialId: string
+    readonly workflowId: string
+    readonly workflowRevisionId: string
+    readonly workflowRuns: Readonly<
+      Record<'adopt' | 'assignStep' | 'checkpoint' | 'retry' | 'skip', string>
+    >
+    readonly editCommentId: string
+    readonly deleteCommentId: string
+    readonly issueMailId: string
+    readonly textRevisionId: number
+  }
 }
 
 /**

@@ -64,6 +64,8 @@ interface RowResult {
   statuses: number[]
   /** Successful application answers; a 200 carrying an explicit refusal does not count. */
   successes: number
+  /** Refused generated requests retain their answer so the next run can fix its fixture. */
+  refusedAnswers: { status: number; body: unknown }[]
   /** The api process the router sent each HTTP request of the row to. */
   servedBy: string[]
   problems: string[]
@@ -108,6 +110,8 @@ function recorded(
           outcome?.outcome !== 'rejected'
         )
           result.successes += 1
+        else if (result.how === 'sampled')
+          result.refusedAnswers.push({ status: answer.status, body: answer.body })
         for (const [name, count] of Object.entries(after)) {
           if (count !== (before[name] ?? 0)) result.servedBy.push(name)
         }
@@ -144,8 +148,15 @@ for (const engine of ENGINES.filter((engine) => !selectedEngine || engine === se
         router: true,
         apiProcesses: engine === 'sqlite' ? 1 : 2,
         simulateUtilities: true,
+        surfaceFixtures: true,
       })
       try {
+        // The copied reference has just reattached its daemon. Drain setup command receipts
+        // before any row snapshot, so the first request does not inherit that background work.
+        await Promise.all([
+          harness.machineOp({ op: 'settle', receiptsFor: harness.fixtures.machineId }),
+          harness.c.op({ op: 'settle', receiptsFor: harness.fixtures.machineId }),
+        ])
         const beforeCensuses = await harness.apiCensuses()
         const apiNames = Object.keys(beforeCensuses) as ('A' | 'B')[]
         for (const [name, census] of Object.entries(beforeCensuses)) {
@@ -165,6 +176,7 @@ for (const engine of ENGINES.filter((engine) => !selectedEngine || engine === se
             result: how.get(row.entry) === 'excepted' ? 'excepted' : 'pass',
             statuses: [],
             successes: 0,
+            refusedAnswers: [],
             servedBy: [],
             problems:
               how.get(row.entry) === 'excepted' ? [SURFACE_EXCEPTIONS[row.entry] as string] : [],
@@ -300,7 +312,7 @@ for (const engine of ENGINES.filter((engine) => !selectedEngine || engine === se
           if (result.how === 'sampled' && result.successes === 0) {
             fail(
               result.entry,
-              'the generated input produced no successful answer; add a valid fixture or a documented exception before claiming coverage',
+              `the generated input produced no successful answer; add a valid fixture or a documented exception before claiming coverage; answers ${JSON.stringify(result.refusedAnswers).slice(0, 1200)}`,
             )
           }
           console.info(

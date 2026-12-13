@@ -52,6 +52,16 @@ export const SURFACE_EXCEPTIONS: Readonly<Record<string, string>> = {
     "a hosted process opens no control socket (`capabilities.controlSocket` is false in hosted mode); the self-hosted install of D uses it (`podium setup` sets the first admin's password through it)",
   'socket:/feed':
     'the Sync process serves it, and this harness runs no Sync process: the many-workspace deployment run (`many-workspaces/run.ts`, step a) opens it through the router on its Sync process for every workspace',
+  'trpc:credentials.chatgptSignInStart':
+    'a complete ChatGPT browser sign-in needs a real provider account and its one-time return; chatgpt-plan/authorize.test.ts and commands.test.ts cover the local flow with provider doubles',
+  'trpc:credentials.chatgptSignInComplete':
+    'needs the one-time return from a real ChatGPT sign-in; modules/credentials/chatgpt-plan/commands.test.ts covers completion and refusal with provider doubles',
+  'trpc:credentials.signInStart':
+    'native provider sign-in needs its interactive vendor CLI and a real provider account; modules/credentials/sign-in.test.ts covers the terminal flow with doubles',
+  'trpc:credentials.signInCancel':
+    'needs a pending native provider sign-in, which this deployment cannot establish; modules/credentials/sign-in.test.ts covers cancellation with doubles',
+  'trpc:credentials.login':
+    'native provider login needs its interactive vendor CLI and a real provider account; modules/credentials/native-login.test.ts covers its local protocol with doubles',
 }
 
 /** Rows sent after every other, in this order: each ends something a later request needs. */
@@ -60,6 +70,7 @@ export const LAST_ENTRIES: readonly string[] = [
   'http:POST /auth/members/enable',
   'http:POST /auth/members/revoke',
   'http:POST /auth/members/sign-out-everywhere',
+  'trpc:credentials.remove',
   'trpc:vault.reset',
   'trpc:auth.setEmail',
   'trpc:auth.setPassword',
@@ -74,7 +85,75 @@ const procedures = appRouter._def.procedures as unknown as Record<string, Proced
 
 /** The input sampled from a procedure's schema, as the api-alone sweep samples a read's. */
 function sampledInput(name: string, fixtures: ApiAloneFixtures): unknown {
+  const extra = fixtures.surface
+  if (name === 'credentials.add') {
+    return {
+      type: 'anthropic.claude-token',
+      label: 'API proof token',
+      secret: 'sk-ant-oat01-surface_fixture_not_a_real_secret_02',
+    }
+  }
+  if (name === 'credentials.renew' && extra) {
+    return {
+      credentialId: extra.credentialId,
+      secret: 'sk-ant-oat01-surface_fixture_not_a_real_secret_03',
+    }
+  }
+  if (name === 'messages.reply') return { id: fixtures.heldMessageId, body: 'surface reply' }
+  if (name === 'issues.mailClaim' && extra) return { messageId: extra.issueMailId }
+  if ((name === 'issues.editComment' || name === 'issues.deleteComment') && extra) {
+    return {
+      id: fixtures.issueId,
+      commentId: name === 'issues.editComment' ? extra.editCommentId : extra.deleteCommentId,
+      ...(name === 'issues.editComment' ? { body: 'Edited surface comment' } : {}),
+    }
+  }
+  if (name === 'issues.restoreTextRevision' && extra) {
+    return { id: fixtures.issueId, revisionId: extra.textRevisionId }
+  }
+  if (name === 'workflows.fork' && extra) {
+    return { scope: 'global', name: 'Surface workflow fork', revisionId: extra.workflowRevisionId }
+  }
+  if (name === 'workflows.publish' && extra) return { revisionId: extra.workflowRevisionId }
+  if (name === 'workflows.revise' && extra) {
+    return {
+      workflowId: extra.workflowId,
+      instructions: 'Revised surface workflow',
+      steps: [{ id: 'one', title: 'The fixture step' }],
+    }
+  }
+  if (
+    extra &&
+    ['adopt', 'assignStep', 'checkpoint', 'retry', 'skip'].some(
+      (key) => name === `workflows.${key}`,
+    )
+  ) {
+    const advance = name.slice('workflows.'.length) as keyof typeof extra.workflowRuns
+    return {
+      runId: extra.workflowRuns[advance],
+      stepId: 'one',
+      mutationId: `mut_api_proof_${advance}`,
+      ...(advance === 'adopt' ? { revisionId: extra.workflowRevisionId } : {}),
+      ...(advance === 'assignStep' ? { sessionId: fixtures.mailAgentId } : {}),
+      ...(advance === 'checkpoint' ? { status: 'active', summary: 'Surface checkpoint' } : {}),
+    }
+  }
   if (name === 'sessions.configure') return { sessionId: fixtures.mailAgentId, effort: 'high' }
+  if (name === 'repos.createFolder' || name === 'repos.createRepo') {
+    return {
+      machineId: fixtures.machineId,
+      parentPath: '/srv/repo',
+      name: name === 'repos.createRepo' ? 'proof-repository' : 'proof-folder',
+    }
+  }
+  if (name === 'repos.renameFolder') {
+    return {
+      machineId: fixtures.machineId,
+      parentPath: '/srv/repo',
+      currentName: 'proof-folder',
+      name: 'proof-renamed-folder',
+    }
+  }
   if (name === 'issues.mailInbox') return { id: fixtures.issueId }
   if (name === 'issues.depAdd' || name === 'issues.depRemove') {
     return { fromId: fixtures.issueId, toId: fixtures.issues.record, type: 'related' }
@@ -105,7 +184,7 @@ function sampledInput(name: string, fixtures: ApiAloneFixtures): unknown {
   if (name === 'telemetry.recordGithubStar') return { event: 'shown', surface: 'finished_task' }
   if (name === 'credentials.allowMachine') {
     return {
-      credentialId: fixtures.sharedCredentialId,
+      credentialId: extra?.credentialId ?? fixtures.sharedCredentialId,
       machineId: fixtures.machineId,
       acknowledgeDisclosure: true,
     }
@@ -135,7 +214,7 @@ function sampledInput(name: string, fixtures: ApiAloneFixtures): unknown {
   const known = {
     ...fixtures,
     ...(name.startsWith('issues.') ? { id: fixtures.issueId } : {}),
-    credentialId: fixtures.sharedCredentialId,
+    credentialId: extra?.credentialId ?? fixtures.sharedCredentialId,
   }
   const samples = inputs.map((schema) =>
     (schema as { _def?: unknown })?._def === undefined ? {} : sampleOf(schema, known),
@@ -465,6 +544,7 @@ function rowOf(
   apiRoutes: () => Readonly<Record<string, CoreTestRoute>>,
   liveDials: LiveDials,
 ): { row: DrivenRow; source: RowSource } | undefined {
+  if (surface.entry in SURFACE_EXCEPTIONS) return undefined
   const named = driven.get(surface.entry)
   if (named !== undefined) return { row: named, source: 'driven' }
   const name = surface.entry.slice(surface.entry.indexOf(':') + 1)

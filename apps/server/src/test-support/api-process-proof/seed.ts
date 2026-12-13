@@ -1,0 +1,66 @@
+/** Existing targets for the surface requests, all created before the reference database copy. */
+import type { ApiAloneAnswer } from '../api-alone'
+import type { ApiAloneFixtures } from '../api-alone-inputs'
+
+type SurfaceFixtures = NonNullable<ApiAloneFixtures['surface']>
+type Advance = keyof SurfaceFixtures['workflowRuns']
+
+export async function seedSurfaceFixtures(options: {
+  issueId: string
+  send(name: string, input: unknown, type?: 'mutation' | 'query'): Promise<ApiAloneAnswer>
+  workflowRun(name: Advance, revisionId: string): Promise<{ id: string }>
+}): Promise<SurfaceFixtures> {
+  const call = async <T>(name: string, input: unknown, type: 'mutation' | 'query' = 'mutation') => {
+    const answer = await options.send(name, input, type)
+    const body = answer.body as { result?: { data?: T }; error?: unknown }
+    if (answer.status !== 200 || !body.result || body.error)
+      throw new Error(`surface seed ${name}: ${JSON.stringify(answer)}`)
+    return body.result.data as T
+  }
+  // Claude setup tokens are shape-checked locally; this synthetic value contacts no provider.
+  const credential = await call<{ credentialId: string }>('credentials.add', {
+    type: 'anthropic.claude-token',
+    label: 'surface fixture token',
+    secret: 'sk-ant-oat01-surface_fixture_not_a_real_secret_01',
+  })
+  const workflow = await call<{ workflow: { id: string }; revision: { id: string } }>(
+    'workflows.create',
+    {
+      scope: 'global',
+      name: 'surface fixture workflow',
+      instructions: 'A workflow used only by the API process proof.',
+      steps: [{ id: 'one', title: 'The fixture step' }],
+    },
+  )
+  const workflowRuns = {} as Record<Advance, string>
+  for (const name of ['adopt', 'assignStep', 'checkpoint', 'retry', 'skip'] as const) {
+    const run = await options.workflowRun(name, workflow.revision.id)
+    workflowRuns[name] = run.id
+  }
+  const comment = async (label: string) =>
+    await call<{ id: string }>('issues.addComment', { id: options.issueId, body: label })
+  const editComment = await comment('surface comment to edit')
+  const deleteComment = await comment('surface comment to delete')
+  const mail = await call<{ id: string }>('issues.mailSend', {
+    id: options.issueId,
+    body: 'surface issue mail to claim',
+  })
+  await call('issues.update', { id: options.issueId, description: 'First surface description' })
+  await call('issues.update', { id: options.issueId, description: 'Second surface description' })
+  const revisions = await call<{ id: number }[]>(
+    'issues.textRevisions',
+    { id: options.issueId, field: 'description' },
+    'query',
+  )
+  if (!revisions[0]) throw new Error('the surface issue has no text revision')
+  return {
+    credentialId: credential.credentialId,
+    workflowId: workflow.workflow.id,
+    workflowRevisionId: workflow.revision.id,
+    workflowRuns,
+    editCommentId: editComment.id,
+    deleteCommentId: deleteComment.id,
+    issueMailId: mail.id,
+    textRevisionId: revisions[0].id,
+  }
+}

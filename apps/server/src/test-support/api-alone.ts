@@ -73,6 +73,7 @@ import {
   ISSUES_WITH_A_SESSION,
   WAIT_RECORDS,
 } from './api-alone-inputs'
+import { seedSurfaceFixtures } from './api-process-proof/seed'
 import type { CoreApiAloneOp, CoreChangeRow, CoreSnapshot } from './core-test-api-alone'
 import {
   type CoreSessionRowOp,
@@ -977,6 +978,8 @@ export async function startApiAlone(
     apiProcesses?: 1 | 2
     /** Simulated utility results for the surface proof; real-daemon evidence is separate. */
     simulateUtilities?: true
+    /** Existing credentials, workflows, comments and mail for the complete surface requests. */
+    surfaceFixtures?: true
   } = {},
 ): Promise<ApiAloneHarness> {
   const pipe = await pipeEnv(engine)
@@ -1257,6 +1260,35 @@ export async function startApiAlone(
     if (cookie === undefined) throw new Error('the api process signed nobody in')
     const workspaceId = world.route(A).workspaceId
     cloud.seed(workspaceId)
+    const surfaceFixtures = opts.surfaceFixtures
+      ? await seedSurfaceFixtures({
+          issueId,
+          send: async (name, input, type = 'mutation') =>
+            await sendProcedure(
+              { name: 'A', route: world.route(A), op: (op) => world.apiAlone(A, op) },
+              name,
+              type,
+              input,
+            ),
+          workflowRun: async (name, revisionId) => {
+            const id = `sess-api-proof-${name}-${mintDeviceId('wf_').slice(3, 15)}`
+            await world.sessionRow(M, {
+              op: 'seed',
+              row: {
+                sessionId: id,
+                machineId: daemon.machineId,
+                status: 'live',
+                agentKind: 'claude-code',
+              },
+            })
+            return (await world.apiAlone(M, {
+              op: 'workflowRun',
+              sessionId: id,
+              revisionId,
+            })) as { id: string }
+          },
+        })
+      : undefined
 
     // THE COPY: A, B and M stopped, so the database and the state folder are still.
     await world.stop(M)
@@ -1310,6 +1342,7 @@ export async function startApiAlone(
       sharedCredentialId,
       granteeSessionId,
       issueId,
+      ...(surfaceFixtures ? { surface: surfaceFixtures } : {}),
     }
     const ref = reference
     const apiIndexes = opts.router && opts.apiProcesses !== 1 ? [A, B] : [A]
