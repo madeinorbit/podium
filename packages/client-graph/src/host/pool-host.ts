@@ -154,6 +154,11 @@ export function createPoolHost({
           issueIds: viewport.sections.flatMap((section) => section.ids), yieldToHost: yieldStartup,
         }
         slot.handle = createRuntimeWorklistPool(runtime, options)
+        globalThis.performance?.mark('podium:worklist-attachment', { detail: {
+          viewportRows: viewport?.sections.flatMap((section) => section.ids).length ?? 0,
+          startup: !!slot.handle.startup,
+          issues: slot.handle.pool.tables.issue.size,
+        } })
         slot.project = createPoolProjection
         const complete = () => {
           if (disposed || slot.ready || !slot.handle) return
@@ -166,6 +171,7 @@ export function createPoolHost({
         if (viewport && slot.handle.startup) {
           const handle = slot.handle
           slot.startup = { pool: handle.pool, viewport }
+          globalThis.performance?.mark('podium:worklist-viewport')
           notify(slot)
           stopStartup = afterStartupPaint(async () => {
             if (await handle.startup!.finish()) complete()
