@@ -18,10 +18,11 @@ export class HandoffTerminalBrowser {
 
   static async open(origin: string, sessionId: SessionId): Promise<HandoffTerminalBrowser> {
     const browser = await chromium.launch({ args: ['--no-sandbox', '--disable-dev-shm-usage'] })
+    let page: Page | undefined
     try {
       const context = await browser.newContext({ viewport: { width: 1280, height: 900 } })
       await context.addInitScript(() => localStorage.setItem('podium.panelModeDefault', 'native'))
-      const page = await context.newPage()
+      page = await context.newPage()
       const proof = new HandoffTerminalBrowser(browser, page, origin, sessionId)
       page.on('websocket', (socket) => {
         socket.on('framesent', ({ payload }) => {
@@ -41,11 +42,20 @@ export class HandoffTerminalBrowser {
       })
       page.on('pageerror', (error) => proof.events.push({ error: error.message }))
       await page.goto(`${origin}/?e2e=1&pane=${sessionId}`)
+      console.log(`[handoff-terminal] browser opened ${page.url()}`)
       await page.getByTestId('unified-issue-row').filter({ hasText: 'QA shared transfer' })
         .locator('button.flex-1').first().click({ timeout: 45_000 })
       await proof.ready(page)
       return proof
     } catch (error) {
+      if (page) {
+        console.error(`[handoff-terminal] browser setup failed: ${await page.locator('body').innerText().catch(() => '')}`)
+        const evidence = process.env.PODIUM_E2E_HANDOFF_EVIDENCE
+        if (evidence) {
+          mkdirSync(evidence, { recursive: true })
+          await page.screenshot({ path: join(evidence, 'browser-setup-failed.png') }).catch(() => {})
+        }
+      }
       await browser.close()
       throw error
     }
