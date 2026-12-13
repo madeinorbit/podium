@@ -5,12 +5,15 @@ import { MemoryBlobStorage, MemoryBucket } from '@podium/blob-store/memory'
 import { asIssueId, asMachineId, asUserId, asWorkspaceId } from '@podium/model'
 import { PartedLake } from '@podium/sync'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { userCommandPrincipal } from './command-principal'
 import { defineFileCleanupJobs } from './modules/files/cleanup-jobs'
 import { bindFileJobStorage } from './modules/files/job-storage'
 import { storedByteUploads } from './modules/files/stored-bytes'
 import { type ArtifactRpc, IssueArtifactStore } from './modules/issues/artifact-store'
 import { PendingUploadStore } from './modules/issues/pending-uploads'
 import { createJobKinds } from './modules/jobs/kinds'
+import { discardStagedFiles, stageCommandFile } from './modules/machine-commands/command-files'
+import { createThroughLaunchEffect, type LaunchServices } from './modules/sessions/launch-submit'
 import { LimitsUnavailable, PlanLimitReached, workspaceLimitsOf } from './plan-limits'
 import type { PodiumPlugin } from './plugins'
 import type { SessionStore } from './store'
@@ -69,7 +72,7 @@ async function fixture(limited = true) {
     listDir: async ({ root }) => ({ ok: false, path: root, entries: [] }),
     readSlice: async () => ({
       ok: true,
-      bytes: new Uint8Array(200),
+      bytes: Buffer.alloc(200),
       size: 200,
       contentType: 'application/octet-stream',
     }),
@@ -98,6 +101,7 @@ async function fixture(limited = true) {
     artifacts,
     reading,
     rpc,
+    uploadBytes,
     current: async () => (await lifecycle.usageOf(WS)).storedBytes,
     upload: async (bytes: number, memberStarted = true) =>
       await pending.put({
@@ -207,6 +211,63 @@ describe(`stored bytes at member upload (${testStoreEngine()})`, () => {
     expect(f.put).toHaveBeenCalledTimes(1)
     expect(f.bucket.names()).toEqual([])
     expect(await f.current()).toBe(900)
+  })
+
+  it('accepts an unknown-length snapshot with room and refunds its abandoned result', async () => {
+    const f = await fixture()
+    f.rpc.readSlice = async () => ({
+      ok: true,
+      bytes: Buffer.alloc(50),
+      size: 50,
+      contentType: 'text/plain',
+    })
+    const snap = await f.artifacts.snapshot({
+      issueId: ISSUE,
+      root: '/repo',
+      sourcePath: 'report.md',
+    })
+    expect(await f.current()).toBe(950)
+    await f.artifacts.remove(ISSUE, snap.artifactId, 50)
+    expect(await f.current()).toBe(900)
+  })
+
+  it('checks member shell-upload staging and releases a rolled-back command file', async () => {
+    const f = await fixture()
+    await expect(
+      stageCommandFile(f.store, f.files, Buffer.alloc(200), f.uploadBytes),
+    ).rejects.toBeInstanceOf(PlanLimitReached)
+    expect(f.put).not.toHaveBeenCalled()
+    const staged = await stageCommandFile(f.store, f.files, Buffer.alloc(50), f.uploadBytes)
+    expect(await f.current()).toBe(950)
+    await discardStagedFiles(f.files, { bytes: staged }, f.uploadBytes)
+    expect(await f.current()).toBe(900)
+  })
+
+  it('refuses launch attachments before creating a session and refunds a partial batch', async () => {
+    const f = await fixture()
+    const submitDetailed = vi.fn(async () => {
+      throw new Error('must not launch')
+    })
+    const services: LaunchServices = {
+      pendingUploads: f.pending,
+      syncWrite: { submitDetailed },
+      effects: { awaitSettled: async () => undefined },
+    }
+    await expect(
+      createThroughLaunchEffect(services, userCommandPrincipal(WS, OWNER, 'admin'), {
+        agentKind: 'codex',
+        cwd: '/repo',
+        draftArtifacts: [50, 200].map((size, id) => ({
+          id: `draft-${id}`,
+          filename: 'draft.txt',
+          mimeType: 'text/plain',
+          dataBase64: Buffer.alloc(size).toString('base64'),
+        })),
+      }),
+    ).rejects.toBeInstanceOf(PlanLimitReached)
+    expect(submitDetailed).not.toHaveBeenCalled()
+    expect(await f.current()).toBe(900)
+    expect(f.bucket.names()).toEqual([])
   })
 
   it('leaves transcript writes and running-agent artifacts available while over limit', async () => {

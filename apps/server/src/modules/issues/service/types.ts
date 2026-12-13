@@ -453,7 +453,7 @@ export interface IssueDeps {
       artifactId: ArtifactId,
       relPath: string,
     ): Promise<{ body: ReadableStream<Uint8Array>; contentType: string; size: number } | null>
-    remove(issueId: IssueId, artifactId: ArtifactId): Promise<void>
+    remove(issueId: IssueId, artifactId: ArtifactId, abandonedBytes?: number): Promise<void>
     removeIssue(issueId: IssueId): Promise<void>
   }
   /** Files picked in a composer, held until a send or create claims them

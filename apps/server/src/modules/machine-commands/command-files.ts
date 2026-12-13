@@ -37,6 +37,7 @@ import type { CommandFileObjects } from '../../store/machine-command-files'
 import type { MachineCommandRow } from '../../store/machine-commands'
 import { scheduleFileAudit } from '../files/cleanup-refs'
 import { deleteBlobsLater } from '../files/delete-blobs-later'
+import { putUpload, type UploadBytes } from '../files/stored-bytes'
 import type { MachineCommandKinds, MachineCommandView } from './kinds'
 
 const log = createLogger('server:machine-command-files')
@@ -123,6 +124,8 @@ export async function stageCommandFile(
   store: SessionStore,
   files: BlobStore,
   bytes: Uint8Array,
+  uploadBytes?: UploadBytes,
+  memberStarted = true,
 ): Promise<StagedFile> {
   if (bytes.byteLength > MACHINE_COMMAND_FILE_MAX_BYTES) {
     throw new RangeError(
@@ -131,7 +134,7 @@ export async function stageCommandFile(
   }
   const storageKey = `${COMMAND_FILES_ROOT}/${randomUUID()}`
   await scheduleFileAudit(store.database, store.workspaceId)
-  await files.put(blobKey(storageKey), bytes, { ifAbsent: true })
+  await putUpload(files, uploadBytes, blobKey(storageKey), bytes, { ifAbsent: true }, memberStarted)
   return {
     storageKey,
     size: bytes.byteLength,
@@ -146,6 +149,7 @@ export async function stageCommandFile(
 export async function discardStagedFiles(
   files: BlobStore,
   staged: Readonly<Record<string, StagedFile>>,
+  uploadBytes?: UploadBytes,
 ): Promise<void> {
   for (const file of Object.values(staged)) {
     await files.delete(blobKey(file.storageKey)).catch((error: unknown) => {
@@ -153,6 +157,7 @@ export async function discardStagedFiles(
         err: describeError(error),
       })
     })
+    await uploadBytes?.releaseUploadBytes(file.size)
   }
 }
 

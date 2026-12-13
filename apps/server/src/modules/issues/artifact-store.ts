@@ -940,8 +940,9 @@ export class IssueArtifactStore {
   }
 
   /** Delete one snapshot (artifact-remove / post-replace cleanup): a prefix delete. */
-  async remove(issueId: IssueId, artifactId: ArtifactId): Promise<void> {
+  async remove(issueId: IssueId, artifactId: ArtifactId, abandonedBytes?: number): Promise<void> {
     await this.deletePrefix(artifactPrefix(issueId, artifactId))
+    if (abandonedBytes !== undefined) await this.uploadBytes?.releaseUploadBytes(abandonedBytes)
   }
 
   /** Delete every snapshot and staged upload of an issue (hard issue deletion). */

@@ -219,14 +219,27 @@ export function registerIssueArtifactEffects(deps: IssueArtifactEffectDeps): voi
     ctx: EffectRunContext<unknown>,
     staged: StagedEntry,
   ): Promise<EffectOutcome> => {
-    await ctx.stage('committing', staged)
+    try {
+      await ctx.stage('committing', staged)
+    } catch (error) {
+      await crud().discardArtifact(
+        ctx.record.target.id as IssueId,
+        staged.entry.artifactId,
+        staged.entry.files.reduce((sum, file) => sum + file.size, 0),
+      )
+      throw error
+    }
     return await finish(ctx.record, staged)
   }
 
   const finish = async (record: EffectRow, staged: StagedEntry): Promise<EffectOutcome> => {
     const outcome = await commit(record, 'artifact-add')
     if (outcome.status !== 'succeeded') {
-      await crud().discardArtifact(record.target.id as IssueId, staged.entry.artifactId)
+      await crud().discardArtifact(
+        record.target.id as IssueId,
+        staged.entry.artifactId,
+        staged.entry.files.reduce((sum, file) => sum + file.size, 0),
+      )
       return outcome
     }
     if (staged.replaces !== undefined && staged.replaces !== staged.entry.artifactId) {

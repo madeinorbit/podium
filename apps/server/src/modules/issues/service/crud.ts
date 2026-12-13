@@ -359,11 +359,21 @@ export class IssueCrudModule {
       })
     }
     const staged = await this.snapshotArtifact(plan)
-    const wire = await this.panelApply(writer, plan.issueId, {
-      op: 'artifact-add',
-      ...staged.entry,
-    })
-    return wire
+    try {
+      return await this.panelApply(writer, plan.issueId, {
+        op: 'artifact-add',
+        ...staged.entry,
+      })
+    } catch (error) {
+      await store
+        .remove(
+          plan.issueId,
+          staged.entry.artifactId,
+          staged.entry.files.reduce((sum, file) => sum + file.size, 0),
+        )
+        .catch(() => {})
+      throw error
+    }
   }
 
   /**
@@ -497,7 +507,13 @@ export class IssueCrudModule {
       ...(artifactId ? { artifactId } : {}),
     })
     if (plan.terminalEvidence && !snap.files.every((file) => isTerminalEvidenceImage(file.path))) {
-      await store.remove(plan.issueId, snap.artifactId).catch(() => {})
+      await store
+        .remove(
+          plan.issueId,
+          snap.artifactId,
+          snap.files.reduce((sum, file) => sum + file.size, 0),
+        )
+        .catch(() => {})
       throw new IssueRefusal(
         `terminal evidence accepts raster image files only; raw terminal text and scrollback ` +
           `are refused. ${terminalEvidenceHelp(plan.seq)}`,
@@ -551,8 +567,12 @@ export class IssueCrudModule {
   }
 
   /** Delete one snapshot's store dir; best-effort, nothing to delete is fine. */
-  async discardArtifact(issueId: IssueId, artifactId: ArtifactId): Promise<void> {
-    await this.store.deps.artifacts?.remove(issueId, artifactId).catch(() => {})
+  async discardArtifact(
+    issueId: IssueId,
+    artifactId: ArtifactId,
+    abandonedBytes?: number,
+  ): Promise<void> {
+    await this.store.deps.artifacts?.remove(issueId, artifactId, abandonedBytes).catch(() => {})
   }
 
   /** The issue's artifact entries as the panel holds them now. */
@@ -625,7 +645,13 @@ export class IssueCrudModule {
       })
       return wire
     } catch (error) {
-      await artifacts.remove(row.id, snapshot.artifactId).catch(() => {})
+      await artifacts
+        .remove(
+          row.id,
+          snapshot.artifactId,
+          snapshot.files.reduce((sum, file) => sum + file.size, 0),
+        )
+        .catch(() => {})
       throw error
     }
   }
@@ -670,7 +696,13 @@ export class IssueCrudModule {
       if (existing?.artifactId) void store.remove(row.id, existing.artifactId).catch(() => {})
       return wire
     } catch (error) {
-      void store.remove(row.id, snap.artifactId).catch(() => {})
+      await store
+        .remove(
+          row.id,
+          snap.artifactId,
+          snap.files.reduce((sum, file) => sum + file.size, 0),
+        )
+        .catch(() => {})
       throw error
     }
   }

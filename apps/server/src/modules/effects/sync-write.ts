@@ -53,6 +53,7 @@ import type { ApiServices } from '../../api-services'
 import { attributionOf, type CommandPrincipal, onBehalfOfUser } from '../../command-principal'
 import type { SessionStore } from '../../store'
 import type { EffectRow, EffectsRepository } from '../../store/effects'
+import type { UploadBytes } from '../files/stored-bytes'
 import {
   abandonMachineCommand,
   cancelMachineCommand,
@@ -116,6 +117,7 @@ export interface EffectCommandDeps {
   readonly kinds?: MachineCommandKinds
   /** The workspace's file storage: a request's staged command files (POD-8060). */
   readonly files?: BlobStore
+  readonly uploadBytes?: UploadBytes
 }
 
 /**
@@ -151,6 +153,7 @@ function parseRequestInput(
 function stageStep(
   deps: EffectCommandDeps,
   input: EffectsCreateInput,
+  memberStarted: boolean,
 ): (() => Promise<undefined>) | undefined {
   if (deps.effectKinds.get(input.kind) !== undefined) return undefined
   const status = statusOf(deps, input.kind)
@@ -168,10 +171,16 @@ function stageStep(
     const staged: Record<string, StagedFile> = {}
     try {
       for (const [name, data] of Object.entries(bytes as Readonly<Record<string, Uint8Array>>)) {
-        staged[name] = await stageCommandFile(deps.store, files, data)
+        staged[name] = await stageCommandFile(
+          deps.store,
+          files,
+          data,
+          deps.uploadBytes,
+          memberStarted,
+        )
       }
     } catch (error) {
-      await discardStagedFiles(files, staged)
+      await discardStagedFiles(files, staged, deps.uploadBytes)
       throw error
     }
     stagedByInput.set(input, staged)
@@ -434,13 +443,14 @@ export function registerEffectCommands(registry: SyncWriteRegistry, deps: Effect
       return await kind.target(input.target, ctx.principal, deps.kindContext())
     },
     // A request that carries bytes stores them before the unit of work (POD-8060).
-    beforeWrite: (_ctx, input: EffectsCreateInput) => stageStep(deps, input),
+    beforeWrite: (ctx, input: EffectsCreateInput) =>
+      stageStep(deps, input, ctx.principal.kind === 'user'),
     // A create that did not commit leaves nothing it staged behind (best effort).
     rolledBack: async (_ctx, input: EffectsCreateInput) => {
       const staged = stagedByInput.get(input)
       stagedByInput.delete(input)
       if (staged !== undefined && deps.files !== undefined) {
-        await discardStagedFiles(deps.files, staged)
+        await discardStagedFiles(deps.files, staged, deps.uploadBytes)
       }
     },
     handle: async (ctx, input: EffectsCreateInput): Promise<EffectCommandResult> => {

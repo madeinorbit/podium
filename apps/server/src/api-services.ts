@@ -2365,6 +2365,7 @@ export async function composeApiServices(parts: ApiServiceParts): Promise<ApiSer
     kindContext,
   })
   registerEffectCommands(syncWrite.registry, {
+    uploadBytes,
     repo: store.effects,
     effectKinds,
     kindContext,

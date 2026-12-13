@@ -25,7 +25,10 @@ import {
 import { fixtureWriteScope } from '@podium/sync/testing'
 import { TRPCError } from '@trpc/server'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { PlanLimitReached } from '../../plan-limits'
+import { WorkspaceUsageStatements } from '../../store/workspace-usage'
 import { OPERATOR } from '../../test-support/capabilities'
+import { storedByteUploads, type UploadBytes } from '../files/stored-bytes'
 import {
   disposeOracles,
   makeOracle as makeBareOracle,
@@ -96,6 +99,62 @@ const stored = async (o: Oracle, id: IssueId, artifactId: ArtifactId, file: stri
 }
 
 describe('artifact-add as an issue.artifactAdd record', () => {
+  it('preserves the storedBytes plan refusal through the artifact effect and tRPC route', async () => {
+    const { o, issueId } = await setup({ 'report.md': 'x'.repeat(200) })
+    const workspaceId = o.store.workspaceId
+    await o.store.database.queries.createOrJoinTransaction(
+      async () =>
+        await new WorkspaceUsageStatements(o.store.database.queries.db).measured(
+          workspaceId,
+          900,
+          0,
+          0,
+          '2026-12-01T00:00:00.000Z',
+        ),
+    )
+    const uploadBytes = storedByteUploads(
+      workspaceId,
+      o.store.database.workspaceLifecycle,
+      async () => ({ storedBytes: 1000, upgradeUrl: 'https://example.com/upgrade' }),
+    )
+    ;(o.reg.services.issueArtifacts as unknown as { uploadBytes: UploadBytes }).uploadBytes =
+      uploadBytes
+    let caught: unknown
+    try {
+      await o.call.issues.panelApply({ id: issueId, op: 'artifact-add', path: 'report.md' })
+    } catch (error) {
+      caught = error
+    }
+    expect(caught).toBeInstanceOf(TRPCError)
+    expect(caught).toMatchObject({
+      code: 'FORBIDDEN',
+      cause: {
+        code: 'plan_limit_reached',
+        limit: 'storedBytes',
+        allowed: 1000,
+        current: 900,
+        upgradeUrl: 'https://example.com/upgrade',
+      },
+    })
+    expect((caught as TRPCError).cause).toBeInstanceOf(PlanLimitReached)
+    const record = await o.store.effects.newestOnTarget(
+      ISSUE_ARTIFACT_EFFECT_KIND.add,
+      { kind: 'issue', id: issueId },
+      'failed',
+    )
+    expect(record?.result).toEqual({
+      planLimit: {
+        code: 'plan_limit_reached',
+        limit: 'storedBytes',
+        allowed: 1000,
+        current: 900,
+        upgradeUrl: 'https://example.com/upgrade',
+      },
+    })
+    expect(await entries(o, issueId)).toEqual([])
+    expect((await o.store.database.workspaceLifecycle.usageOf(workspaceId)).storedBytes).toBe(900)
+  })
+
   it('the old route creates the record, copies the bytes, and answers the issue', async () => {
     const { o, issueId } = await setup({ 'shots/a.png': 'PNG-1' })
     const entry = vi.spyOn(o.reg.services.syncWrite, 'submitDetailed')

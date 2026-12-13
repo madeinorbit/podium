@@ -48,7 +48,7 @@ export interface LaunchAccepted {
  * is created on rows; the machine process runs it, and the route reads its end from the row.
  */
 export interface LaunchServices extends RecordServices {
-  readonly pendingUploads: Pick<PendingUploadStore, 'put'>
+  readonly pendingUploads: Pick<PendingUploadStore, 'put' | 'discard'>
 }
 
 /** A launch's held draft file, as the record names it. */
@@ -70,15 +70,22 @@ async function holdDraftArtifacts(
       message: 'session creation requires an accountable human owner',
     })
   const held: HeldDraftArtifact[] = []
-  for (const artifact of artifacts) {
-    const upload = await services.pendingUploads.put({
-      ownerUserId,
-      filename: artifact.filename,
-      mediaType: artifact.mimeType,
-      bytes: new Uint8Array(Buffer.from(artifact.dataBase64, 'base64')),
-      memberStarted: principal.kind === 'user',
-    })
-    held.push({ id: artifact.id, uploadId: upload.id })
+  try {
+    for (const artifact of artifacts) {
+      const upload = await services.pendingUploads.put({
+        ownerUserId,
+        filename: artifact.filename,
+        mediaType: artifact.mimeType,
+        bytes: new Uint8Array(Buffer.from(artifact.dataBase64, 'base64')),
+        memberStarted: principal.kind === 'user',
+      })
+      held.push({ id: artifact.id, uploadId: upload.id })
+    }
+  } catch (error) {
+    for (const upload of held) {
+      await services.pendingUploads.discard(upload.uploadId, ownerUserId).catch(() => {})
+    }
+    throw error
   }
   return held
 }
@@ -118,6 +125,11 @@ export async function createThroughLaunchEffect(
     'trpc',
   )
   if (reply.outcome !== 'applied') {
+    const ownerUserId = onBehalfOfUser(principal)
+    if (ownerUserId !== null)
+      for (const upload of draftArtifactUploads ?? []) {
+        await services.pendingUploads.discard(upload.uploadId, ownerUserId).catch(() => {})
+      }
     if (cause !== undefined) throw cause
     // A session id the effect will not take (the launch target is a NEW v4 id
     // or one this caller may command), or a caller refused on that target.
