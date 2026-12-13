@@ -48,6 +48,12 @@ export interface UseTerminalSessionOptions {
   hub: SocketHub | null | undefined
   sessionId: SessionId
   /**
+   * Machine hosting the current PTY. A move replaces server-side terminal
+   * membership while keeping the session ID, so it needs a fresh attachment
+   * even when the browser never rendered the intermediate transit state.
+   */
+  machineId?: string | undefined
+  /**
    * Mount gate (default true). Flip false for a state with no live PTY to attach
    * to (hibernated/exited) or before the server has confirmed the session
    * (optimistic spawn, #119) — the terminal is torn down/held back, not just
@@ -139,6 +145,7 @@ export function useTerminalSession(opts: UseTerminalSessionOptions): UseTerminal
   const {
     hub,
     sessionId,
+    machineId,
     enabled = true,
     active = true,
     focusOnMount,
@@ -154,7 +161,7 @@ export function useTerminalSession(opts: UseTerminalSessionOptions): UseTerminal
   const [outputSeen, setOutputSeen] = useState(true)
 
   // Latest callbacks via refs so identity churn on every render never tears
-  // down and re-attaches the terminal (only [hub, sessionId, enabled] do that).
+  // down and re-attaches the terminal (only hub/sessionId/machineId/enabled do that).
   const onStateRef = useRef(opts.onState)
   onStateRef.current = opts.onState
   const onMountedRef = useRef(opts.onMounted)
@@ -185,6 +192,7 @@ export function useTerminalSession(opts: UseTerminalSessionOptions): UseTerminal
   const echoLatencyEnabledRef = useRef(opts.echoLatencyEnabled)
   echoLatencyEnabledRef.current = opts.echoLatencyEnabled
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: a machine move replaces terminal membership even though attach itself is addressed by the unchanged session ID.
   useEffect(() => {
     if (!hub || !enabled) return
     const el = containerRef.current
@@ -292,7 +300,7 @@ export function useTerminalSession(opts: UseTerminalSessionOptions): UseTerminal
       mounted?.dispose()
       mountedRef.current = null
     }
-  }, [hub, sessionId, enabled])
+  }, [hub, sessionId, machineId, enabled])
 
   useEffect(() => {
     if (opts.initialGeometry) geometryArrivedRef.current?.()

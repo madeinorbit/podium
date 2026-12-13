@@ -487,6 +487,7 @@ export const AgentPanel = observer(function AgentPanel({
   } = useTerminalSession({
     hub,
     sessionId,
+    machineId: session?.machineId,
     // Only a LIVE surface has a PTY behind it: hibernated/exited have no process,
     // and a session in transit is about to lose its PTY and come back on another
     // machine (stay unmounted until it lands, so the attach that runs is the one
