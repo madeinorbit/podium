@@ -19,7 +19,10 @@ const session = (at: number): RowRecord => ({
   },
 })
 
-it.each([false, true])('keeps scalar session questions correct during bounded bootstrap without persistent activity writes (retire: %s)', async (retire) => {
+it.each([
+  false,
+  true,
+])('keeps scalar session questions correct during bounded bootstrap without persistent activity writes (retire: %s)', async (retire) => {
   const rows: RowRecord[] = [
     {
       kind: 'issue',
