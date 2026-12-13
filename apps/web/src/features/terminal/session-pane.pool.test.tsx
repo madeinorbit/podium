@@ -4,6 +4,7 @@ import {
   type ConversationCacheOptions,
   DraftStore,
 } from '@podium/client-core/conversation'
+import { MachineQueryError } from '@podium/client-core/machine-queries'
 import { withKeyedInputs } from '@podium/client-core/test-support/keyed-inputs'
 import { headerEntities } from '@podium/client-graph/header-entities'
 import { liveFixture, seedFixtureMachines } from '@podium/client-graph/live-fixture'
@@ -388,7 +389,9 @@ it('uses the same wake action and parked shell without resolving a replacement',
 })
 
 function updateDockShell(patch: Partial<SessionView> = {}): SessionView {
-  const row = { ...sessions[19]!, status: 'starting' as const, ...patch }
+  const cached = sessions.find((row) => row.sessionId === 'pane-19')
+  if (!cached) throw new Error('Missing dock shell fixture')
+  const row = { ...cached, status: 'starting' as const, ...patch }
   act(() =>
     f.pool!.apply({
       type: 'update',
@@ -464,6 +467,32 @@ it('replaces a failed start with its reason and lets Try again start the shell',
   updateDockShell({ status: 'live' })
   await waitFor(() => expect(shell.container.querySelector('.term')).not.toBeNull())
   expect(shell.queryByRole('alert')).toBeNull()
+})
+
+it.each([
+  new Error(''),
+  new MachineQueryError('cancelled', ''),
+])('shows a retryable failure even when a failed start has no displayed reason: %s', async (cause) => {
+  updateDockShell()
+  liveFixture(f.pool!).online('machine-a', undefined)
+  f.resolveShell.mockRejectedValueOnce(cause)
+  const shell = render(<DockShellPanel cwd="/synthetic/w19" machineId={'machine-a' as never} />)
+  expect((await shell.findByRole('alert')).textContent).toContain(
+    'Could not start shell. Try again.',
+  )
+  expect(shell.queryByText('Starting shell…')).toBeNull()
+  expect(shell.getByRole('alert').textContent).not.toContain('is offline')
+  expect(shell.getByRole<HTMLButtonElement>('button', { name: 'Try again' }).disabled).toBe(false)
+})
+
+it('keeps a cached terminal visible when reconciliation fails and offers a retry', async () => {
+  updateDockShell({ status: 'live' })
+  f.resolveShell.mockRejectedValueOnce(new Error('Could not reconcile shell'))
+  const shell = render(<DockShellPanel cwd="/synthetic/w19" machineId={'machine-a' as never} />)
+  await shell.findByText('Could not reconcile shell')
+  expect(shell.container.querySelector('.term')).not.toBeNull()
+  expect(f.state.setDockVisibleSession).toHaveBeenCalledWith('pane-19')
+  expect(shell.getByRole('button', { name: 'Try again' })).toBeTruthy()
 })
 
 it('shows a cached shell as offline and restores its terminal when the daemon returns', async () => {

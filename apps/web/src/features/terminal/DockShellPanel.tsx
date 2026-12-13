@@ -193,7 +193,7 @@ export const DockShellPanel = observer(function DockShellPanel({
         : formatAppError(start.cause, 'Could not start shell. Try again.')
       : undefined
 
-  const terminalShown = !startMessage && alive && !!mapped && session.status !== 'starting'
+  const terminalShown = !machineOffline && alive && !!mapped && session.status !== 'starting'
   // Report the rendered dock shell in the viewState `visible` set: the server's
   // viewVisible gate drops resizes from clients not rendering a session, so an
   // unreported dock terminal would stay pinned to the spawn-default 80×24.
@@ -225,7 +225,7 @@ export const DockShellPanel = observer(function DockShellPanel({
           </Badge>
         )}
       </div>
-      {startMessage ? (
+      {startMessage && (
         <div role="alert" className="space-y-3 p-3 text-xs text-muted-foreground">
           <p>{startMessage}</p>
           {machineOffline && <p>The shell will connect automatically when it is back online.</p>}
@@ -240,20 +240,21 @@ export const DockShellPanel = observer(function DockShellPanel({
             </Button>
           )}
         </div>
-      ) : terminalShown && mapped ? (
+      )}
+      {terminalShown && mapped ? (
         // 'starting' holds the mount: the PTY may not exist server-side yet, and
         // the terminal's one-shot attach would be dropped and never retried.
         <DockShellTerminal key={mapped} sessionId={mapped} hub={hub} />
-      ) : parked && mapped ? (
+      ) : !startMessage && parked && mapped ? (
         // Parked, not dead (POD-4429): the pane offers resume of the SAME
         // session id in place — never archive, never spawn a replacement.
         // A shell has no transcript, so this is the recovery pane (the same
         // HibernatedPane the workspace tabs show for a transcript-less
         // session), not a banner over one.
         <HibernatedPane sessionId={mapped} />
-      ) : (
+      ) : !startMessage ? (
         <div className="p-3 text-xs text-muted-foreground/70">Starting shell…</div>
-      )}
+      ) : null}
     </div>
   )
 })
