@@ -922,6 +922,9 @@ export async function startApiAlone(
       postgresProcesses: opts.apiProcesses === 1 ? 2 : 3,
       sqliteProcesses: opts.apiProcesses === 1 ? 2 : 3,
       roles: { [A]: 'api', [M]: 'machine', [B]: 'api' },
+      // The full surface stages artifact bytes through A and publishes them on M. The
+      // shared local fixture directory stands in for the deployment's shared blob store.
+      sharedStateDirectory: opts.surfaceFixtures === true,
       env: {
         [A]: { ...pipe?.[A], ...cloud.env },
         [M]: { ...pipe?.[M], ...cloud.env },
