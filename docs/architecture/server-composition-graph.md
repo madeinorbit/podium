@@ -5,7 +5,7 @@
 
 Root: `apps/server/src/live/relay.ts`
 
-Runtime modules: 840. Runtime edges: 2590. Cycles: 0.
+Runtime modules: 840. Runtime edges: 2592. Cycles: 0.
 
 ## Verified topological order
 
@@ -1039,7 +1039,7 @@ Runtime modules: 840. Runtime edges: 2590. Cycles: 0.
 | `apps/server/src/modules/effects/kind-table.ts` | `apps/server/src/modules/approvals/service.ts`<br>`apps/server/src/modules/effects/declared-kinds.ts`<br>`apps/server/src/modules/fleet/discovery-effects.ts`<br>`apps/server/src/modules/fleet/server-move-effect.ts`<br>`apps/server/src/modules/fleet/update-effect.ts`<br>`apps/server/src/modules/interactions/answer-effect.ts`<br>`apps/server/src/modules/issues/artifact-effects.ts`<br>`apps/server/src/modules/issues/start-effect.ts`<br>`apps/server/src/modules/issues/work-effects.ts`<br>`apps/server/src/modules/sessions/session-handoff-effect.ts`<br>`apps/server/src/modules/sessions/session-launch-kind.ts`<br>`apps/server/src/modules/updates/update-effect.ts` |
 | `apps/server/src/modules/effects/kinds.ts` | — |
 | `apps/server/src/modules/effects/published-input.ts` | — |
-| `apps/server/src/modules/effects/queries.ts` | `apps/server/src/modules/effects/await.ts`<br>`apps/server/src/modules/effects/feed.ts`<br>`apps/server/src/modules/effects/sync-write.ts`<br>`apps/server/src/modules/local-refresh/index.ts`<br>`apps/server/src/modules/query-table.ts` |
+| `apps/server/src/modules/effects/queries.ts` | `apps/server/src/command-principal.ts`<br>`apps/server/src/modules/effects/await.ts`<br>`apps/server/src/modules/effects/feed.ts`<br>`apps/server/src/modules/effects/sync-write.ts`<br>`apps/server/src/modules/local-refresh/index.ts`<br>`apps/server/src/modules/query-table.ts`<br>`apps/server/src/private-resources.ts` |
 | `apps/server/src/modules/effects/registry.ts` | — |
 | `apps/server/src/modules/effects/sync-write.ts` | `apps/server/src/command-principal.ts`<br>`apps/server/src/modules/effects/kinds.ts`<br>`apps/server/src/modules/machine-commands/index.ts`<br>`apps/server/src/modules/sync-write/entry.ts`<br>`apps/server/src/support-access.ts` |
 | `apps/server/src/modules/effects/writer.ts` | `apps/server/src/command-principal.ts` |
