@@ -409,7 +409,9 @@ export function createRuntimeWorklistPool(
         const layout = runtime.layout
         const readLayout = (key: string) => {
           const model = pool.model('userLayout', layoutRowId(asUserId(principal.userId), key))
-          return model && typeof model !== 'symbol' && !('reason' in model) ? model.value : undefined
+          return model && typeof model !== 'symbol' && !('reason' in model)
+            ? model.value
+            : undefined
         }
         stopLayout = layout.attach(readLayout)
         pool.bindLayout({
@@ -430,7 +432,8 @@ export function createRuntimeWorklistPool(
       if (options.sessionPane) sessionPaneView(activeHandle.pool)
       if (options.shell) shellViews(activeHandle.pool)
       if (options.preferences || options.settings) {
-        if (!runtime.deviceState) throw new Error('Preferences require the existing runtime UI owner')
+        if (!runtime.deviceState)
+          throw new Error('Preferences require the existing runtime UI owner')
         attachPreferenceSource(activeHandle.pool, runtime.deviceState)
       }
       if (options.settings) {
@@ -450,7 +453,9 @@ export function createRuntimeWorklistPool(
       const phasePool = activeHandle.pool
       stopSounds = runtime.attachSessionPhases?.(() => phasePool.sessionPhaseChanges.get())
       if (runtime.fixtureClock) {
-        const stopClock = runtime.fixtureClock.subscribe((value) => activeHandle.pool.clock.advance(value))
+        const stopClock = runtime.fixtureClock.subscribe((value) =>
+          activeHandle.pool.clock.advance(value),
+        )
         const previousStop = stopSounds
         stopSounds = () => {
           stopClock()
@@ -505,23 +510,41 @@ export function createRuntimeWorklistPool(
   return {
     pool: attached.pool,
     transactions,
-    ...(warm ? { startup: {
-      finish(): Promise<boolean> {
-        return startupCompletion ??= (async () => {
-        try {
-          if (!(await warm.finish()) || disposed) return false
-          stopWarmList = await attached.pool.worklist.retainInBatches(options.startup!.yieldToHost)
-          if (disposed) { stopWarmList(); stopWarmList = undefined; return false }
-          finishAttach()
-          return true
-        } catch (error) {
-          dispose()
-          throw error
+    ...(warm
+      ? {
+          startup: {
+            finish(): Promise<boolean> {
+              if (startupCompletion) return startupCompletion
+              startupCompletion = Promise.resolve().then(async () => {
+                try {
+                  if (!(await warm.finish()) || disposed) return false
+                  stopWarmList = await attached.pool.worklist.retainInBatches(
+                    options.startup!.yieldToHost,
+                  )
+                  if (disposed) {
+                    stopWarmList()
+                    stopWarmList = undefined
+                    return false
+                  }
+                  finishAttach()
+                  return true
+                } catch (error) {
+                  dispose()
+                  throw error
+                }
+              })
+              return startupCompletion
+            },
+            release(): void {
+              stopWarmList?.()
+              stopWarmList = undefined
+            },
+          },
         }
-        })()
-      },
-      release(): void { stopWarmList?.(); stopWarmList = undefined },
-    } } : {}),
-    dispose: () => { if (release) release(); else dispose() },
+      : {}),
+    dispose: () => {
+      if (release) release()
+      else dispose()
+    },
   }
 }

@@ -3,7 +3,12 @@ import { readWorklistViewport, saveWorklistViewport, worklistViewport } from './
 
 function preferences() {
   let value: string | null = null
-  return { getDevicePref: () => value, setDevicePref: (_key: string, next: string | null) => { value = next } }
+  return {
+    getDevicePref: () => value,
+    setDevicePref: (_key: string, next: string | null) => {
+      value = next
+    },
+  }
 }
 
 it('remembers bounded ordered identities without row facts or duplicate ids', () => {
@@ -19,7 +24,8 @@ it('remembers bounded ordered identities without row facts or duplicate ids', ()
 })
 
 it('keeps separate principal preference owners isolated and handles erased state', () => {
-  const first = preferences(), second = preferences()
+  const first = preferences(),
+    second = preferences()
   saveWorklistViewport(first, [{ key: 'project', ids: ['private-task'] }])
   expect(readWorklistViewport(second)).toBeUndefined()
   first.setDevicePref('', null)
@@ -27,9 +33,13 @@ it('keeps separate principal preference owners isolated and handles erased state
 })
 
 it.each([
-  '', 'broken', '{}', '{"version":2,"sections":[]}',
+  '',
+  'broken',
+  '{}',
+  '{"version":2,"sections":[]}',
   '{"version":1,"sections":[{"key":"project","ids":[{}]}]}',
-  '{"version":1,"sections":[null]}', 'x'.repeat(16385),
+  '{"version":1,"sections":[null]}',
+  'x'.repeat(16385),
 ])('ignores malformed or incompatible cursors', (raw) => {
   const ui = preferences()
   ui.setDevicePref('', raw)

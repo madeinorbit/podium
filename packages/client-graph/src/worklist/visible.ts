@@ -1654,7 +1654,10 @@ export class VisibleCollection {
         let ended = false
         for (let at = 0; at < 32; at++) {
           const next = ids.next()
-          if (next.done) { ended = true; break }
+          if (next.done) {
+            ended = true
+            break
+          }
           batch.push(next.value)
         }
         runInAction(() => this.startPending(() => batch))
@@ -1723,8 +1726,7 @@ export class VisibleCollection {
   private startPending(ids: () => Iterable<string>): void {
     // untracked-read: worklist-activate
     sideStateUpkeep(() => {
-      for (const id of ids())
-        if (this.stops.get(id) === null) this.stops.set(id, this.start(id))
+      for (const id of ids()) if (this.stops.get(id) === null) this.stops.set(id, this.start(id))
     })
   }
 

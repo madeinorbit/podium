@@ -1405,9 +1405,18 @@ export function createRowSource(
 
   function* bootstrapRows(): Generator<RowRecord> {
     for (const kind of [
-      'session', 'issue', 'worktree', 'repo', 'machine', 'automation', 'automationRun', 'effect',
-      ...(Object.keys(PER_USER_KINDS) as PerUserKind[]), ...RECORD_COMPANION_KINDS,
-    ] as const) yield* snapshotRows(kind, true)
+      'session',
+      'issue',
+      'worktree',
+      'repo',
+      'machine',
+      'automation',
+      'automationRun',
+      'effect',
+      ...(Object.keys(PER_USER_KINDS) as PerUserKind[]),
+      ...RECORD_COMPANION_KINDS,
+    ] as const)
+      yield* snapshotRows(kind, true)
   }
 
   /** One row by id, as `snapshot(kind)` would carry it, with no enumeration

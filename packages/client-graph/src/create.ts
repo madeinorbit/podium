@@ -1,8 +1,8 @@
 import { isExcluded } from '@podium/model/browser'
 import { SideMap, SideSet } from '@podium/sync/side-state'
 import { MobxPool, type PoolLazyOptions } from './pool'
-import type { LocalsSource, RowRecord, RowSource } from './shared/source'
 import type { SliceIssue } from './shared/slice-types'
+import type { LocalsSource, RowRecord, RowSource } from './shared/source'
 import { worklistView } from './worklist/view-model'
 
 export interface WorklistPoolHandle {
@@ -40,12 +40,15 @@ export function createWorklistPool(
     issueIdByRef: source.issueIdByRef?.bind(source),
     ...(source.loader === undefined ? {} : { loader: source.loader.bind(source) }),
   })
-  const warmRows: RowRecord[] = startup && source.bootstrapRows
-    ? startup.issueIds.flatMap((id) => {
-        const value = row('issue', id)
-        return value && !isExcluded(value as SliceIssue) ? [{ kind: 'issue' as const, id, value }] : []
-      })
-    : []
+  const warmRows: RowRecord[] =
+    startup && source.bootstrapRows
+      ? startup.issueIds.flatMap((id) => {
+          const value = row('issue', id)
+          return value && !isExcluded(value as SliceIssue)
+            ? [{ kind: 'issue' as const, id, value }]
+            : []
+        })
+      : []
   let bootstrapping = warmRows.length > 0
   let disposed = false
   let iterator: Iterator<RowRecord> | undefined
@@ -58,11 +61,11 @@ export function createWorklistPool(
   const initialRows = bootstrapping
     ? [...source.snapshot('repo'), ...source.snapshot('machine'), ...warmRows]
     : [
-      ...source.snapshot('session'),
-      ...source.snapshot('issue'),
-      ...source.snapshot('worktree'),
-      ...(source.companions?.() ?? []),
-    ]
+        ...source.snapshot('session'),
+        ...source.snapshot('issue'),
+        ...source.snapshot('worktree'),
+        ...(source.companions?.() ?? []),
+      ]
   pool.apply({ type: 'replace', rows: initialRows })
   const offRows = source.subscribe((event) => {
     if (bootstrapping) {
@@ -74,10 +77,15 @@ export function createWorklistPool(
         iterator = event.rows[Symbol.iterator]()
         newer.clear()
         sessions.clear()
-        pool.apply({ type: 'replace', rows: event.rows.filter((record) =>
-          record.kind === 'repo' || record.kind === 'machine' ||
-          (record.kind === 'issue' && startup!.issueIds.includes(record.id)),
-        ) })
+        pool.apply({
+          type: 'replace',
+          rows: event.rows.filter(
+            (record) =>
+              record.kind === 'repo' ||
+              record.kind === 'machine' ||
+              (record.kind === 'issue' && startup!.issueIds.includes(record.id)),
+          ),
+        })
         return
       }
       const immediate: RowRecord[] = []
@@ -98,49 +106,62 @@ export function createWorklistPool(
   })
   return {
     pool,
-    ...(bootstrapping ? { startup: {
-      finish(): Promise<boolean> {
-        return completion ??= (async () => {
-        if (disposed) return false
-        iterator ??= source.bootstrapRows!()[Symbol.iterator]()
-        while (!disposed) {
-          const readingGeneration = generation
-          const batch: RowRecord[] = []
-          let ended = false
-          for (let at = 0; at < 32; at++) {
-            const next = iterator.next()
-            if (next.done) { ended = true; break }
-            const current = next.value.kind === 'session' ? sessions.get(next.value.id) : undefined
-            if (current) { sessions.delete(next.value.id); batch.push(current) }
-            else if (!newer.has(`${next.value.kind}:${next.value.id}`)) batch.push(next.value)
-          }
-          if (batch.length) pool.apply({ type: 'update', rows: batch })
-          if (ended) {
-            // New sessions arrive after the initial source order. Existing
-            // sessions already admitted above retain their original positions.
-            while (sessions.size && !disposed) {
-              const updates: RowRecord[] = []
-              for (const [id, record] of sessions) {
-                sessions.delete(id)
-                updates.push(record)
-                if (updates.length === 32) break
-              }
-              pool.apply({ type: 'update', rows: updates })
-              await startup!.yieldToHost()
-            }
-            if (disposed) return false
-            if (generation !== readingGeneration) continue
-            bootstrapping = false
-            iterator = undefined
-            newer.clear()
-            return true
-          }
-          await startup!.yieldToHost()
+    ...(bootstrapping
+      ? {
+          startup: {
+            finish(): Promise<boolean> {
+              if (completion) return completion
+              completion = Promise.resolve().then(async () => {
+                if (disposed) return false
+                iterator ??= source.bootstrapRows!()[Symbol.iterator]()
+                while (!disposed) {
+                  const readingGeneration = generation
+                  const batch: RowRecord[] = []
+                  let ended = false
+                  for (let at = 0; at < 32; at++) {
+                    const next = iterator.next()
+                    if (next.done) {
+                      ended = true
+                      break
+                    }
+                    const current =
+                      next.value.kind === 'session' ? sessions.get(next.value.id) : undefined
+                    if (current) {
+                      sessions.delete(next.value.id)
+                      batch.push(current)
+                    } else if (!newer.has(`${next.value.kind}:${next.value.id}`))
+                      batch.push(next.value)
+                  }
+                  if (batch.length) pool.apply({ type: 'update', rows: batch })
+                  if (ended) {
+                    // New sessions arrive after the initial source order. Existing
+                    // sessions already admitted above retain their original positions.
+                    while (sessions.size && !disposed) {
+                      const updates: RowRecord[] = []
+                      for (const [id, record] of sessions) {
+                        sessions.delete(id)
+                        updates.push(record)
+                        if (updates.length === 32) break
+                      }
+                      pool.apply({ type: 'update', rows: updates })
+                      await startup!.yieldToHost()
+                    }
+                    if (disposed) return false
+                    if (generation !== readingGeneration) continue
+                    bootstrapping = false
+                    iterator = undefined
+                    newer.clear()
+                    return true
+                  }
+                  await startup!.yieldToHost()
+                }
+                return false
+              })
+              return completion
+            },
+          },
         }
-        return false
-        })()
-      },
-    } } : {}),
+      : {}),
     dispose(): void {
       disposed = true
       iterator?.return?.()

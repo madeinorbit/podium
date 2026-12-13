@@ -1,7 +1,14 @@
 import type { PodiumClientApi } from '@podium/client-core/api'
 import { useClientRuntime } from '@podium/client-core/react'
 import type { ClientRuntime } from '@podium/client-core/runtime-root'
-import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useSyncExternalStore } from 'react'
+import {
+  useCallback,
+  useDeferredValue,
+  useEffect,
+  useMemo,
+  useRef,
+  useSyncExternalStore,
+} from 'react'
 import type { WorklistPoolHandle } from '../create'
 import type { MobxPool } from '../pool'
 import type { createPoolProjection } from '../runtime-pool'
@@ -91,15 +98,25 @@ export function createPoolHost({
   function slotFor(runtime: object): PoolSlot {
     let slot = slots.get(runtime)
     if (slot === undefined) {
-      slot = { handle: null, error: null, listeners: new Set(), project: null, ready: false, startup: null,
-        publication: { pool: null, startup: null } }
+      slot = {
+        handle: null,
+        error: null,
+        listeners: new Set(),
+        project: null,
+        ready: false,
+        startup: null,
+        publication: { pool: null, startup: null },
+      }
       slots.set(runtime, slot)
     }
     return slot
   }
 
   function notify(slot: PoolSlot): void {
-    slot.publication = { pool: slot.ready ? slot.handle?.pool ?? null : null, startup: slot.startup }
+    slot.publication = {
+      pool: slot.ready ? (slot.handle?.pool ?? null) : null,
+      startup: slot.startup,
+    }
     for (const listener of slot.listeners) listener()
   }
 
@@ -156,12 +173,15 @@ export function createPoolHost({
           ...screenOptions(screens, runtime),
           ...hostOptions?.(runtime),
         }
-        const viewport = warmWorklist && runtime.ui.view === 'workspace'
-          ? readWorklistViewport(runtime.ui)
-          : undefined
-        if (viewport) options.startup = {
-          issueIds: viewport.sections.flatMap((section) => section.ids), yieldToHost: yieldStartup,
-        }
+        const viewport =
+          warmWorklist && runtime.ui.view === 'workspace'
+            ? readWorklistViewport(runtime.ui)
+            : undefined
+        if (viewport)
+          options.startup = {
+            issueIds: viewport.sections.flatMap((section) => section.ids),
+            yieldToHost: yieldStartup,
+          }
         slot.handle = createRuntimeWorklistPool(runtime, options)
         slot.project = createPoolProjection
         const complete = () => {

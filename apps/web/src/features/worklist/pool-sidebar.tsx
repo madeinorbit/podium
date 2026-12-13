@@ -1,8 +1,8 @@
 import { useUiValue } from '@podium/client-core/react'
 import { type IssueNavigationModel, planReorderKeys } from '@podium/client-core/values'
 import type { MobxPool } from '@podium/client-graph'
-import { LOADING } from '@podium/client-graph/loading'
 import { saveWorklistViewport } from '@podium/client-graph/host'
+import { LOADING } from '@podium/client-graph/loading'
 import { myPreferences, pinnedIds } from '@podium/client-graph/per-user-records'
 import {
   compareStructural,
@@ -59,6 +59,7 @@ import {
   worklistIssueHaystack,
 } from './pool-row-data'
 import { MAX_ROW_SHORTCUTS, useRowShortcuts } from './row-shortcuts'
+import { StartupWorklist } from './StartupWorklist'
 import { useCollapsedKeys } from './sidebar-common'
 import { UnifiedIssueRow, WorklistIssueRow } from './UnifiedIssueRow'
 import {
@@ -94,7 +95,6 @@ import {
   ROW_LAYOUT_TRANSITION,
 } from './worklist-motion-tokens'
 import { WorklistWindow } from './worklist-window'
-import { StartupWorklist } from './StartupWorklist'
 
 type Slot = {
   id: string
@@ -563,11 +563,15 @@ const ObservedPoolWorkSections = observer(function ObservedPoolWorkSections({
   useEffect(() => {
     if (!pool.ui || lane !== 'open' || filtering || quickFold || folderDrag) return
     saveWorklistViewport(pool.ui, [
-      { key: 'pinned', ids: collapsed.has(PINNED_FOLD_KEY) ? [] : pinned.map((item) => item.value.id) },
+      {
+        key: 'pinned',
+        ids: collapsed.has(PINNED_FOLD_KEY) ? [] : pinned.map((item) => item.value.id),
+      },
       ...bands.map((band) => ({
         key: band.key,
-        ids: collapsed.has(band.foldKey) ? [] : band.rows
-          .filter((item) => item.phase !== 'exiting').map((item) => item.value.id),
+        ids: collapsed.has(band.foldKey)
+          ? []
+          : band.rows.filter((item) => item.phase !== 'exiting').map((item) => item.value.id),
       })),
     ])
   }, [pool, lane, filtering, quickFold, folderDrag, collapsed, pinned, bands])

@@ -1,15 +1,23 @@
 import { expect, it, vi } from 'vitest'
 import { createWorklistPool } from './create'
-import { worklistView } from './worklist/view-model'
-import { worklistGroups } from './worklist/groups'
 import { fixedLocals } from './shared/locals-source'
 import type { RowRecord, RowSource, RowSourceEvent } from './shared/source'
+import { worklistGroups } from './worklist/groups'
+import { worklistView } from './worklist/view-model'
 
 const stamp = '2026-10-05T12:00:00Z'
 const issue = (id: string, title = id): RowRecord => ({
-  kind: 'issue', id, value: {
-    id, title, seq: 1, audience: 'human', stage: 'in_progress',
-    repoPath: '/synthetic', createdAt: stamp, updatedAt: stamp,
+  kind: 'issue',
+  id,
+  value: {
+    id,
+    title,
+    seq: 1,
+    audience: 'human',
+    stage: 'in_progress',
+    repoPath: '/synthetic',
+    createdAt: stamp,
+    updatedAt: stamp,
   } as never,
 })
 const rows = () => Array.from({ length: 97 }, (_, at) => issue(`task-${at}`))
@@ -24,7 +32,10 @@ function fixture(initial = rows()) {
       // Intentionally capture stale values: an intervening feed event must win.
       return [...current.values()]
     },
-    subscribe(listener) { listeners.add(listener); return () => listeners.delete(listener) },
+    subscribe(listener) {
+      listeners.add(listener)
+      return () => listeners.delete(listener)
+    },
   }
   const emit = (event: RowSourceEvent) => {
     if (event.type === 'replace') current = new Map()
@@ -37,8 +48,11 @@ function fixture(initial = rows()) {
   }
   const open = (yieldToHost: () => Promise<void> = async () => {}) =>
     createWorklistPool(
-      source, fixedLocals({ selectedIssueId: null, coarseNow: Date.parse(stamp) }).source,
-      { worklist: 'demand' }, 'worklist', { issueIds: ['task-0'], yieldToHost },
+      source,
+      fixedLocals({ selectedIssueId: null, coarseNow: Date.parse(stamp) }).source,
+      { worklist: 'demand' },
+      'worklist',
+      { issueIds: ['task-0'], yieldToHost },
     )
   return { source, emit, open }
 }
@@ -46,7 +60,9 @@ function fixture(initial = rows()) {
 it('publishes the addressed viewport first and keeps its model through the complete graph', async () => {
   const f = fixture()
   let turns = 0
-  const handle = f.open(async () => { turns++ })
+  const handle = f.open(async () => {
+    turns++
+  })
   try {
     expect([...handle.pool.tables.issue.keys()]).toEqual(['task-0'])
     const first = handle.pool.issueObject('task-0')
@@ -55,13 +71,17 @@ it('publishes the addressed viewport first and keeps its model through the compl
     expect(turns).toBe(3)
     expect(handle.pool.tables.issue.size).toBe(97)
     expect(handle.pool.issueObject('task-0')).toBe(first)
-  } finally { handle.dispose() }
+  } finally {
+    handle.dispose()
+  }
 })
 
 it('shares one completion when startup is requested twice', async () => {
   const f = fixture()
   let turns = 0
-  const handle = f.open(async () => { turns++ })
+  const handle = f.open(async () => {
+    turns++
+  })
   try {
     const first = handle.startup!.finish()
     const second = handle.startup!.finish()
@@ -69,7 +89,9 @@ it('shares one completion when startup is requested twice', async () => {
     expect(await first).toBe(true)
     expect(turns).toBe(3)
     expect(handle.startup!.finish()).toBe(first)
-  } finally { handle.dispose() }
+  } finally {
+    handle.dispose()
+  }
 })
 
 it('activates the final list in bounded candidate batches', async () => {
@@ -84,9 +106,16 @@ it('activates the final list in bounded candidate batches', async () => {
     })
     try {
       expect(visits).toEqual([32, 64, 96])
-      expect(worklistGroups(handle.pool).layout.groups.flatMap((group) => group.rowIds)).toHaveLength(97)
-    } finally { release(); read.mockRestore() }
-  } finally { handle.dispose() }
+      expect(
+        worklistGroups(handle.pool).layout.groups.flatMap((group) => group.rowIds),
+      ).toHaveLength(97)
+    } finally {
+      release()
+      read.mockRestore()
+    }
+  } finally {
+    handle.dispose()
+  }
 })
 
 it('keeps new feed and optimistic values ahead of queued records, including removals and inserts', async () => {
@@ -94,11 +123,14 @@ it('keeps new feed and optimistic values ahead of queued records, including remo
   let turns = 0
   const handle = f.open(async () => {
     if (turns++ !== 0) return
-    f.emit({ type: 'update', rows: [
-      issue('task-90', 'Current edit'),
-      { kind: 'issue', id: 'task-91', value: undefined },
-      issue('new-task'),
-    ] })
+    f.emit({
+      type: 'update',
+      rows: [
+        issue('task-90', 'Current edit'),
+        { kind: 'issue', id: 'task-91', value: undefined },
+        issue('new-task'),
+      ],
+    })
   })
   try {
     expect(await handle.startup!.finish()).toBe(true)
@@ -106,50 +138,83 @@ it('keeps new feed and optimistic values ahead of queued records, including remo
     expect(handle.pool.tables.issue.has('task-91')).toBe(false)
     expect(handle.pool.issueObject('new-task').title).toBe('new-task')
     expect(handle.pool.tables.issue.size).toBe(97)
-  } finally { handle.dispose() }
+  } finally {
+    handle.dispose()
+  }
 })
 
 it('preserves initial session arrival order when later sessions update during ingestion', async () => {
-  const session = (id: string, name = id): RowRecord => ({ kind: 'session', id, value: {
-    sessionId: id, name, agentKind: 'codex', status: 'exited', archived: false,
-    cwd: '/synthetic', lastActiveAt: stamp,
-  } as never })
-  const f = fixture([issue('task-0'), ...Array.from({ length: 100 }, (_, at) => session(`session-${at}`))])
+  const session = (id: string, name = id): RowRecord => ({
+    kind: 'session',
+    id,
+    value: {
+      sessionId: id,
+      name,
+      agentKind: 'codex',
+      status: 'exited',
+      archived: false,
+      cwd: '/synthetic',
+      lastActiveAt: stamp,
+    } as never,
+  })
+  const f = fixture([
+    issue('task-0'),
+    ...Array.from({ length: 100 }, (_, at) => session(`session-${at}`)),
+  ])
   let turns = 0
   const handle = f.open(async () => {
-    if (turns++ === 0) f.emit({ type: 'update', rows: [session('session-90', 'Current name'), session('new-session')] })
+    if (turns++ === 0)
+      f.emit({
+        type: 'update',
+        rows: [session('session-90', 'Current name'), session('new-session')],
+      })
   })
   try {
     expect(await handle.startup!.finish()).toBe(true)
     expect(handle.pool.sourcePosition('session', 'session-90')).toBe(91)
     expect(handle.pool.sourcePosition('session', 'new-session')).toBe(101)
     expect(handle.pool.sessionObject('session-90').name).toBe('Current name')
-  } finally { handle.dispose() }
+  } finally {
+    handle.dispose()
+  }
 })
 
 it('replaces queued scope data without reintroducing records from the previous scope', async () => {
   const f = fixture()
   let turns = 0
   const handle = f.open(async () => {
-    if (turns++ === 0) f.emit({ type: 'replace', rows: [issue('task-0', 'New scope'), issue('other')] })
+    if (turns++ === 0)
+      f.emit({ type: 'replace', rows: [issue('task-0', 'New scope'), issue('other')] })
   })
   try {
     expect(await handle.startup!.finish()).toBe(true)
     expect([...handle.pool.tables.issue.keys()].sort()).toEqual(['other', 'task-0'])
     expect(handle.pool.issueObject('task-0').title).toBe('New scope')
-  } finally { handle.dispose() }
+  } finally {
+    handle.dispose()
+  }
 })
 
 it('honors a scope replacement while the final queued sessions are being drained', async () => {
-  const session: RowRecord = { kind: 'session', id: 'late-session', value: {
-    sessionId: 'late-session', agentKind: 'codex', status: 'exited', cwd: '/synthetic', lastActiveAt: stamp,
-  } as never }
+  const session: RowRecord = {
+    kind: 'session',
+    id: 'late-session',
+    value: {
+      sessionId: 'late-session',
+      agentKind: 'codex',
+      status: 'exited',
+      cwd: '/synthetic',
+      lastActiveAt: stamp,
+    } as never,
+  }
   const f = fixture()
   let admitted = false
   let replaced = false
   const handle = f.open(async () => {
-    if (!admitted) { admitted = true; f.emit({ type: 'update', rows: [session] }) }
-    else if (!replaced && handle.pool.tables.session.has('late-session')) {
+    if (!admitted) {
+      admitted = true
+      f.emit({ type: 'update', rows: [session] })
+    } else if (!replaced && handle.pool.tables.session.has('late-session')) {
       replaced = true
       f.emit({ type: 'replace', rows: [issue('task-0', 'Replacement'), issue('replacement-only')] })
     }
@@ -159,12 +224,16 @@ it('honors a scope replacement while the final queued sessions are being drained
     expect(replaced).toBe(true)
     expect([...handle.pool.tables.issue.keys()].sort()).toEqual(['replacement-only', 'task-0'])
     expect(handle.pool.tables.session.size).toBe(0)
-  } finally { handle.dispose() }
+  } finally {
+    handle.dispose()
+  }
 })
 
 it('cancels work on disposal and cannot publish into the retired pool', async () => {
   const f = fixture()
-  const handle = f.open(async () => { handle.dispose() })
+  const handle = f.open(async () => {
+    handle.dispose()
+  })
   expect(await handle.startup!.finish()).toBe(false)
   expect(handle.pool.tables.issue.size).toBe(0)
   f.emit({ type: 'update', rows: [issue('late')] })
@@ -177,5 +246,7 @@ it('uses the complete path when no remembered row survives', () => {
   try {
     expect(handle.startup).toBeUndefined()
     expect([...handle.pool.tables.issue.keys()]).toEqual(['other'])
-  } finally { handle.dispose() }
+  } finally {
+    handle.dispose()
+  }
 })

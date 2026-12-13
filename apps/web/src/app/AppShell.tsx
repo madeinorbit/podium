@@ -82,7 +82,6 @@ import { MainViewOutlet } from './routes'
 import { StatusStrip } from './StatusStrip'
 import { SyncLoader } from './SyncLoader'
 import { useShellActions, useShellChrome } from './shell-data'
-import { useStartupWorklistPool } from './store-worklist-pool'
 import {
   CLOSE_RIGHT_PANEL,
   FLIGHT_DECK_COLUMN_MODE_KEY,
@@ -98,6 +97,7 @@ import {
 import { startSignInEndedWatch } from './sign-in-ended'
 import { describeWireSkew, reportSkew } from './skew-notice'
 import { type MainView, StoreProvider, useLive } from './store'
+import { useStartupWorklistPool } from './store-worklist-pool'
 import { ToolbarSlotProvider } from './ToolbarSlot'
 import { TopBar } from './TopBar'
 import { TimeZoneReporter } from './time-zone-reporter'
@@ -964,8 +964,13 @@ function AppBodyView({ syncProgress }: { syncProgress: SyncProgressStore }): JSX
           <div className="desktop-shell">
             <TopBar />
             <div className="desktop-shell-row">
-              <ResizableAside><StartupWorklist {...startup} /></ResizableAside>
-              <div className="flex min-w-0 flex-1 items-center justify-center text-text-faint" role="status">
+              <ResizableAside>
+                <StartupWorklist {...startup} />
+              </ResizableAside>
+              <div
+                className="flex min-w-0 flex-1 items-center justify-center text-text-faint"
+                role="status"
+              >
                 Opening workspace…
               </div>
             </div>

@@ -1,7 +1,7 @@
-import type { StartupPool } from '@podium/client-graph/host'
-import { observer } from '@podium/client-graph/react'
 import type { MobxPool } from '@podium/client-graph'
+import type { StartupPool } from '@podium/client-graph/host'
 import { here } from '@podium/client-graph/lookup'
+import { observer } from '@podium/client-graph/react'
 import { asIssueId, machinePathBasename } from '@podium/model/browser'
 import { WorkRowShell } from './WorkRowShell'
 
@@ -12,8 +12,13 @@ export const StartupWorklist = observer(function StartupWorklist({ pool, viewpor
       <div className="flex h-12 shrink-0 items-center px-4 shell-type-label text-muted-foreground">
         Tasks
       </div>
-      <div data-testid="work-scroll" className="work-scroll scroll-none min-h-0 flex-1 overflow-y-auto border-t border-hairline-bar pb-2.5">
-        {viewport.sections.map((section) => <StartupSection key={section.key} pool={pool} section={section} />)}
+      <div
+        data-testid="work-scroll"
+        className="work-scroll scroll-none min-h-0 flex-1 overflow-y-auto border-t border-hairline-bar pb-2.5"
+      >
+        {viewport.sections.map((section) => (
+          <StartupSection key={section.key} pool={pool} section={section} />
+        ))}
       </div>
     </div>
   )
@@ -22,17 +27,30 @@ export const StartupWorklist = observer(function StartupWorklist({ pool, viewpor
 const residentIssue = (pool: MobxPool, id: string) =>
   pool.resident('issue', id) === 'resident' ? pool.issueObject(id) : undefined
 
-const StartupSection = observer(function StartupSection({ pool, section }: {
+const StartupSection = observer(function StartupSection({
+  pool,
+  section,
+}: {
   pool: MobxPool
   section: StartupPool['viewport']['sections'][number]
 }) {
-  const first = section.ids.map((id) => residentIssue(pool, id)).find((issue) => issue && !issue.excluded)
+  const first = section.ids
+    .map((id) => residentIssue(pool, id))
+    .find((issue) => issue && !issue.excluded)
   if (!first) return null
-  const label = section.key === 'pinned' ? 'Pinned' : here(first.repo)?.name || machinePathBasename(first.repoPath ?? '') || 'Tasks'
+  const label =
+    section.key === 'pinned'
+      ? 'Pinned'
+      : here(first.repo)?.name || machinePathBasename(first.repoPath ?? '') || 'Tasks'
   return (
-    <div className="relative flex min-w-0 flex-col border-b border-hairline-bar pt-1 pb-1.5" data-testid="project-group">
+    <div
+      className="relative flex min-w-0 flex-col border-b border-hairline-bar pt-1 pb-1.5"
+      data-testid="project-group"
+    >
       <div className="shell-type-micro flex min-h-8 items-center px-4 text-text-faint">{label}</div>
-      {section.ids.map((id) => <StartupRow key={id} pool={pool} id={id} />)}
+      {section.ids.map((id) => (
+        <StartupRow key={id} pool={pool} id={id} />
+      ))}
     </div>
   )
 })
