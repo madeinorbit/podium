@@ -130,7 +130,7 @@ export class ReaderQueries {
     }
   >('readerQueries.questionMembers')
   private publishing = false
-  /** The first replacement seeds query roots after all table slots exist. */
+  /** The first replacement bulk-seeds facets and adopts complete source roots. */
   private initialReplacement = false
   /**
    * Whether a feed publication is being installed now (between
@@ -355,8 +355,8 @@ export class ReaderQueries {
       else this.residentIssueIds.delete(id)
     }
     // At startup the complete source roots are already being installed.
-    // Keep insertion/presence bookkeeping here; publish seeds facets once
-    // and applies only activity readings that differ from those source facts.
+    // Keep insertion/presence bookkeeping here. The incoming batch already
+    // seeded facets before slot observers can read them.
     if (this.initialReplacement) return
     // Index stored fields, including painted edits, from the resident slot.
     // A display facade would evaluate companion joins during hydration.
@@ -1287,6 +1287,7 @@ export class ReaderQueries {
   beginPublication(event: RowSourceEvent): void {
     this.publishing = true
     this.initialReplacement = this.sourceSeen === undefined && event.type === 'replace'
+    if (this.initialReplacement) this.residents.apply(event)
     this.publicationTopologyBefore = undefined
     if (
       !this.topologyListeners.size ||
@@ -1343,7 +1344,6 @@ export class ReaderQueries {
       if (row.kind === 'worktree')
         this.changeWorktree(row.id, row.value as Readonly<Record<string, unknown>> | undefined)
     if (event.type === 'replace' || fresh) {
-      if (initialReplacement) this.residents.apply(event)
       this.effectiveSource = index
       this.effectiveSessions = index.forkSessionQuestions(
         (id) => this.index().sessionCollapsed(id),

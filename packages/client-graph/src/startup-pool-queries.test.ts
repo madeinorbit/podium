@@ -1,3 +1,4 @@
+import { observe } from 'mobx'
 import { expect, it, vi } from 'vitest'
 import { MobxPool } from './pool'
 import * as sessionQuestions from './shared/session-questions'
@@ -60,6 +61,10 @@ it('uses bulk source roots at first replacement without replaying every resident
     .spyOn(sessionQuestions, 'createSessionQuestions')
     .mockImplementation((...args) => track(create(...args)))
   const pool = new MobxPool({ selectedIssueId: null, coarseNow: Date.parse(stamp) })
+  const scopes: unknown[] = []
+  const stopIssue = observe(pool.tables.issue, (change) => {
+    if (change.type !== 'delete') scopes.push(pool.queries.issueScope(change.name))
+  })
   try {
     const rows: RowRecord[] = [
       { kind: 'repo', id: 'repo', value: { id: 'repo', prefix: 'POD', repoPath: '/repo' } },
@@ -80,6 +85,7 @@ it('uses bulk source roots at first replacement without replaying every resident
       ...Array.from({ length: 128 }, (_, n) => session(n)),
     ] as RowRecord[]
     pool.apply({ type: 'replace', rows })
+    expect(scopes[0]).toEqual({ draft: false, deleted: false, archived: false, agent: false })
     expect(pool.queries.sessionReferenceId('POD-1-A')).toBe('startup-0')
     expect(pool.queries.ids({ kind: 'headerRecentSession' })).toHaveLength(1)
     expect(pool.queries.ids({ kind: 'boardIssues', stage: 'in_progress' })).toEqual(['root'])
@@ -94,6 +100,7 @@ it('uses bulk source roots at first replacement without replaying every resident
     expect(pool.queries.sessionReferenceId('POD-9999-A')).toBeUndefined()
     expect(pool.queries.sessionReferenceId('POD-2-A')).toBe('startup-1')
   } finally {
+    stopIssue()
     pool.dispose()
     for (const restore of restores.reverse()) restore()
     spy.mockRestore()
