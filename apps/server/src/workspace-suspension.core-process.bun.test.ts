@@ -27,7 +27,7 @@
  */
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
 import { randomBytes } from 'node:crypto'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
@@ -224,8 +224,11 @@ async function startRig(): Promise<Rig> {
   } catch (error) {
     // What the processes said while the visits failed: their warnings and errors.
     for (const process of Object.values(started.processes))
-      for (const record of process.records().slice(-25))
-        console.error(`[${process.name}] ${JSON.stringify(record).slice(0, 1500)}`)
+      for (const line of readFileSync(join(root, 'logs', `${process.name}.ndjson`), 'utf8')
+        .split('\n')
+        .filter((entry) => entry.trim() !== '' && !entry.includes('"level":"info"'))
+        .slice(-40))
+        console.error(`[${process.name}] ${line.slice(0, 1500)}`)
     throw error
   }
   return started
