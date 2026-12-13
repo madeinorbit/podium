@@ -61,6 +61,7 @@ import {
   daemonLinkKind,
   PLAIN_DAEMON_LINK_REFUSAL,
 } from '../../gateway/daemon-link-kind'
+import type { MachineAuthenticator } from '../../gateway/machine-directory'
 import {
   NATIVE_BACKPRESSURE_LIMIT_BYTES,
   NativeGatewaySocket,
@@ -68,6 +69,11 @@ import {
   type NativeServerWebSocket,
   type NativeWebSocketHandler,
 } from '../../gateway/native-socket'
+import {
+  createDaemonAcceptor,
+  type PreparedDaemonAcceptor,
+  prepareDaemonFrame,
+} from '../../gateway/peer-handshake'
 import {
   CLIENT_PLANE_LIVENESS,
   DAEMON_PLANE_LIVENESS,
@@ -202,6 +208,12 @@ export interface WsTransportDeps {
    */
   limits?: { readonly clientSockets: number; readonly daemonLinks: number }
   /**
+   * The authenticator of a suspended or deleted workspace's machine links (POD-8491,
+   * gateway/suspended-machine-proof.ts): proves a machine's key on its one row, loads nothing.
+   * Without it such a link is answered as an unknown workspace is.
+   */
+  suspendedMachines?: (workspaceId: WorkspaceId) => MachineAuthenticator
+  /**
    * THE OWNERSHIP RE-CHECK (POD-8469, `live/ownership-recheck.ts`), machine processes with the
    * holder check only: told every frame's wall time, and asked before every frame whether a
    * stall made a re-read of the live holders due. Frames wait for it in arrival order.
@@ -265,6 +277,19 @@ interface SocketData {
    * for a workspace held permanently.
    */
   meter?: DaemonFrameMeter
+  /**
+   * A machine link to a suspended or deleted workspace (POD-8491): no composition holds it. Its
+   * handshake runs as far as the key proof, verify-only; a proven machine is closed with
+   * `close`. At most the hello and its proof are read; it counts against the workspace's
+   * machine links while it is open.
+   */
+  suspended?: {
+    readonly close: { readonly code: number; readonly reason: string }
+    readonly proof: PreparedDaemonAcceptor
+    frames: number
+    chain: Promise<void>
+    counted: boolean
+  }
   closed?: boolean
 }
 
@@ -419,6 +444,9 @@ export function attachWebSockets(
     workspace_machine_limit: 0,
     workspace_rate_limited: 0,
   }
+  /** The open machine links of each suspended workspace, proving their keys (POD-8491). */
+  const suspendedLinks = new Map<WorkspaceId, number>()
+  let suspendedSerial = 0
   /**
    * Whether the workspace has its limit of client sockets (or daemon links) open in this process
    * now (POD-8093). A workspace held permanently has no limit.
@@ -472,6 +500,41 @@ export function attachWebSockets(
     }
     if (data.kind === 'machine') wireMachineSocket(socket, live.registry)
     else wireDaemonSocket(socket, live.registry, data.workspaceId, data.link)
+  }
+
+  /**
+   * One frame of a suspended workspace's machine link (POD-8491): the challenge, then the proof.
+   * A proven machine is closed with its workspace's state; anything else is refused as an unknown
+   * machine is, and counted for its caller.
+   */
+  const proveSuspendedMachine = async (
+    native: NativeServerWebSocket<SocketData>,
+    socket: NativeGatewaySocket,
+    raw: string,
+  ): Promise<void> => {
+    const suspended = native.data.suspended
+    if (!suspended || native.data.closed) return
+    const prepared = await prepareDaemonFrame(suspended.proof, raw).catch((error: unknown) => {
+      log.warn("a suspended workspace's machine handshake could not be checked", { err: error })
+      return undefined
+    })
+    if (native.data.closed) return
+    const outcome = prepared?.outcome
+    if (outcome?.kind === 'ignored') return
+    if (outcome?.kind === 'challenge') {
+      socket.send(JSON.stringify(outcome.reply))
+      return
+    }
+    if (outcome?.kind === 'established') {
+      socket.end(suspended.close.code, suspended.close.reason)
+      return
+    }
+    if (outcome?.kind === 'rejected') {
+      if (outcome.reply.type === 'peerHelloRejected' && outcome.reply.reason === 'auth-failed')
+        native.data.recordRefusal?.()
+      socket.send(JSON.stringify(outcome.reply))
+    }
+    socket.end(DAEMON_REFUSED_CLOSE.code, DAEMON_REFUSED_CLOSE.reason)
   }
 
   /** The read-only check of a daemon socket's first frame, then the live hold and the wiring. */
@@ -626,8 +689,28 @@ export function attachWebSockets(
       native.data.outdatedClose = timer
       return
     }
+    const suspended = native.data.suspended
+    if (suspended) {
+      // ITS WORKSPACE'S MACHINE LINKS ARE FULL (POD-8093, POD-8459): the proving links count.
+      const id = native.data.workspaceId
+      const open = suspendedLinks.get(id) ?? 0
+      if (deps.limits !== undefined && open >= deps.limits.daemonLinks) {
+        limitCloses.workspace_machine_limit += 1
+        native.close(WORKSPACE_MACHINE_LIMIT_CLOSE.code, WORKSPACE_MACHINE_LIMIT_CLOSE.reason)
+        return
+      }
+      suspendedLinks.set(id, open + 1)
+      suspended.counted = true
+    }
     const socket = new NativeGatewaySocket(native, { relayedPressure: deps.piped === true })
     native.data.socket = socket
+    if (suspended) {
+      // Held to the hello deadline (POD-8463) and the heartbeat; wired to nothing.
+      socket.expectHello()
+      admitting.add(socket)
+      aliveDaemons.add(socket)
+      return
+    }
     // Desktop media streams authenticate at upgrade and have no hello frame.
     if (!native.data.stream) socket.expectHello()
     if (native.data.kind === 'daemon' || native.data.kind === 'machine') {
@@ -701,6 +784,17 @@ export function attachWebSockets(
     if (!socket) return
     // The parent's report of the client leg's pressure (POD-8168): the pipe's, not the client's.
     if (socket.takePressureFrame(message)) return
+    const suspended = native.data.suspended
+    if (suspended) {
+      if (refuseOversizedMessage(native, message, 'client')) return
+      // The hello and its proof, as text, and nothing more.
+      if (typeof message !== 'string' || ++suspended.frames > 2) {
+        socket.end(DAEMON_REFUSED_CLOSE.code, DAEMON_REFUSED_CLOSE.reason)
+        return
+      }
+      suspended.chain = suspended.chain.then(() => proveSuspendedMachine(native, socket, message))
+      return
+    }
     const admission = native.data.admission
     if (refuseOversizedMessage(native, message, admission ? 'client' : native.data.kind)) return
     if (admission) {
@@ -803,6 +897,18 @@ export function attachWebSockets(
       return
     }
     socket.helloComplete()
+    const suspended = native.data.suspended
+    if (suspended) {
+      admitting.delete(socket)
+      if (suspended.counted) {
+        suspended.counted = false
+        const id = native.data.workspaceId
+        const open = (suspendedLinks.get(id) ?? 1) - 1
+        if (open > 0) suspendedLinks.set(id, open)
+        else suspendedLinks.delete(id)
+      }
+      return
+    }
     const admission = native.data.admission
     if (admission) {
       // Closed before it was admitted: it admitted nobody, so no idle time.
@@ -1035,6 +1141,40 @@ export function attachWebSockets(
         return binding.refused
       }
       const workspaceId = binding.workspaceId
+      // A SUSPENDED OR DELETED WORKSPACE (POD-8491): upgraded with nothing held; the socket
+      // proves the machine's key on its one row and is closed with the state's code.
+      if (binding.suspended) {
+        auth.releaseBinding?.(request, { linger: false })
+        const machines = deps.suspendedMachines?.(workspaceId)
+        if (!machines) return jsonRefusal(404, { error: 'workspace_not_found' })
+        const link = deps.daemonLink?.(request)
+        // No trusted network is read for it: a plain link is refused as it would be anywhere.
+        if (link !== undefined && (await daemonLinkKind(link, async () => [])) === 'plain') {
+          return new Response(PLAIN_DAEMON_LINK_REFUSAL, {
+            status: 403,
+            headers: { connection: 'close', 'content-type': 'text/plain; charset=utf-8' },
+          })
+        }
+        return upgradeOr400(server, request, {
+          kind: pathname === '/machine' ? 'machine' : 'daemon',
+          url: request.url,
+          workspaceId,
+          suspended: {
+            close: binding.suspended,
+            proof: createDaemonAcceptor({
+              machines,
+              connectionId: `daemon-suspended-${++suspendedSerial}`,
+              verifyOnly: true,
+            }),
+            frames: 0,
+            chain: Promise.resolve(),
+            counted: false,
+          },
+          ...(deps.admission
+            ? { recordRefusal: () => deps.admission?.record(request, workspaceId) }
+            : {}),
+        })
+      }
       // The rest of the upgrade is the workspace's work: its records name it (POD-8104).
       return await runInWorkspaceLog(workspaceId, async () => {
         const dataHold = await holdIn(hosts.data, workspaceId, 'daemon-socket')

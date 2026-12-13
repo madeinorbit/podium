@@ -104,6 +104,7 @@ import {
   stripRelayFactHeaders,
 } from './gateway/relay-facts'
 import { DAEMON_MESSAGE_BYTES } from './gateway/socket-limits'
+import { suspendedMachineAuthenticator } from './gateway/suspended-machine-proof'
 import type { HostMachine } from './host-machine'
 import { podiumCors } from './http-cors'
 import { httpsSignInWarning, registerHttpsRequiredPage } from './https-required'
@@ -235,7 +236,9 @@ import {
 } from './store'
 import { setProcessQueryRole } from './store/executor/query-tags'
 import { probeStatements } from './store/executor/statement-probe'
+import { workspaceQueries } from './store/executor/sync-drizzle'
 import { workspaceWriteMetrics } from './store/executor/workspace-write-metrics'
+import { proveMachineHello } from './store/machines'
 import { catchUpAtStartup } from './sync/catch-up'
 import { syncFeedPrincipal } from './sync/route-support'
 import { registerSyncRoutes } from './sync/routes'
@@ -2469,6 +2472,9 @@ async function bootServer(
             bindWorkspace: async (request) => {
               const answer = await workspaceEdge.bind(observedRequest(request), true)
               if (answer.kind === 'refused') return { refused: answer.refusal }
+              // A machine link to a suspended workspace: proven, then closed (POD-8491).
+              if (answer.kind === 'suspended')
+                return { workspaceId: answer.workspaceId, suspended: answer.close }
               if (answer.kind !== 'bound')
                 return { refused: { status: 404, body: { error: 'not_found' } } }
               return { workspaceId: answer.workspace.id }
@@ -2518,6 +2524,17 @@ async function bootServer(
             limits: workspaceLimits,
             ...(ownershipRecheck ? { ownershipRecheck } : {}),
             ...(asMachineChild ? { piped: true } : {}),
+            // A suspended workspace's machine proves its key on its one row (POD-8491).
+            suspendedMachines: (workspaceId) =>
+              suspendedMachineAuthenticator({
+                installationId: installationIdentity.installationId,
+                prove: (machineId, proof) =>
+                  proveMachineHello(
+                    workspaceQueries(database.queries, workspaceId),
+                    machineId,
+                    proof,
+                  ),
+              }),
           },
         )
       : undefined

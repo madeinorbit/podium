@@ -29,6 +29,7 @@
  */
 import type { IdentityCore } from '@podium/identity'
 import { asWorkspaceId, type WorkspaceId } from '@podium/model'
+import { WORKSPACE_DELETED_CLOSE, WORKSPACE_SUSPENDED_CLOSE } from '@podium/protocol'
 import type { Context, MiddlewareHandler } from 'hono'
 import { getPath } from 'hono/utils/url'
 import { actsInOrReport } from './command-principal'
@@ -550,6 +551,17 @@ export type EdgeAnswer =
   | { kind: 'unbound'; entry: EntryPoint }
   | { kind: 'bound'; entry: EntryPoint; workspace: ServedWorkspace }
   | { kind: 'refused'; entry: EntryPoint; refusal: EdgeRefusal }
+  /**
+   * A machine link (`/daemon`, `/machine`) to a suspended or deleted workspace (POD-8491):
+   * upgraded as to any workspace, with nothing loaded. The socket proves the machine's key
+   * and is then closed with `close` (gateway/suspended-machine-proof.ts).
+   */
+  | {
+      kind: 'suspended'
+      entry: EntryPoint
+      workspaceId: WorkspaceId
+      close: { readonly code: number; readonly reason: string }
+    }
 
 export interface WorkspaceEdgeOptions<C extends EdgeComposition = EdgeComposition> {
   readonly mode: ServerMode
@@ -747,6 +759,7 @@ export function createWorkspaceEdge<C extends EdgeComposition = EdgeComposition>
         release: (options?: { linger?: boolean }) => void
       }
     | { refusal: EdgeRefusal }
+    | { suspended: { workspaceId: WorkspaceId; close: { code: number; reason: string } } }
 
   /** Hold `id` in the host for this request; a refusal when the host says no. */
   const hold = async (id: WorkspaceId, request: Request, entry: EntryPoint): Promise<Found> => {
@@ -782,8 +795,20 @@ export function createWorkspaceEdge<C extends EdgeComposition = EdgeComposition>
       if (
         error instanceof HostRefusal &&
         (error.code === 'workspace_suspended' || error.code === 'workspace_deleted')
-      )
+      ) {
+        // A machine link is told only once it proved its key (gateway/suspended-machine-proof).
+        if (entry.transport === 'socket' && entryPrincipal(entry) === 'daemon')
+          return {
+            suspended: {
+              workspaceId: id,
+              close:
+                error.code === 'workspace_deleted'
+                  ? WORKSPACE_DELETED_CLOSE
+                  : WORKSPACE_SUSPENDED_CLOSE,
+            },
+          }
         return { refusal: await stateRefusal(error, request, entry, id) }
+      }
       if (error instanceof Error && 'code' in error && typeof error.code === 'string')
         return { refusal: hostRefusal(error.code) }
       throw error
@@ -880,6 +905,7 @@ export function createWorkspaceEdge<C extends EdgeComposition = EdgeComposition>
     }
     const found = await workspaceOfSelectors(request, entry)
     if ('refusal' in found) return { kind: 'refused', entry, refusal: found.refusal }
+    if ('suspended' in found) return { kind: 'suspended', entry, ...found.suspended }
     bindings.set(request, found.workspace)
     if (found.composition) compositions.set(request, found.composition)
     if (found.release) requestHolds.set(request, found.release)
@@ -926,10 +952,11 @@ export function createWorkspaceEdge<C extends EdgeComposition = EdgeComposition>
   const middleware: MiddlewareHandler = async (c: Context, next) => {
     const request = c.req.raw
     const answer = await bind(request)
-    if (answer.kind === 'refused') {
-      // Refused here: it admitted nobody, so its end starts no idle time (POD-8093).
+    if (answer.kind === 'refused' || answer.kind === 'suspended') {
+      // Refused here: it admitted nobody, so its end starts no idle time (POD-8093). A machine
+      // link's path over plain HTTP is no machine link: answered as an unknown workspace.
       release(request, { linger: false })
-      return await respond(c, answer.refusal)
+      return await respond(c, answer.kind === 'refused' ? answer.refusal : WORKSPACE_NOT_FOUND)
     }
     // EVERY ADMITTED REQUEST NAMES ITSELF (POD-8545): its records carry its id and caller.
     const fields = requestLogFields(request, answer.entry)

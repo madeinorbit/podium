@@ -16,7 +16,8 @@
  * - (a) every socket of A (`/client` on M, the daemon link on M, `/feed` on Sync) closes with
  *   4451 `workspace_suspended` within 2 s; B's stay open and B is still served;
  * - (b) A's id, named with A's own credential or B's, is answered as an unknown id is (the
- *   harness has no account-level sign-in: the member's 403 is `workspace-edge.test.ts`'s);
+ *   harness has no account-level sign-in: the member's 403 is `workspace-edge.test.ts`'s); A's
+ *   daemon dialling again proves its key and is closed with 4451;
  * - (c) a due job of A is not claimed while A is suspended, and runs after the lift;
  * - (h) a job of a kind flagged `runsWhileSuspended` (`usage.measure`) runs and writes;
  * - (d) after the lift, A's client and daemon come back and are served;
@@ -214,8 +215,19 @@ async function startRig(): Promise<Rig> {
     processes: { machine, api, sync, worker },
   }
   rig = started
-  await a.firstVisit()
-  await b.firstVisit()
+  try {
+    await a.firstVisit()
+    await b.firstVisit()
+  } catch (error) {
+    // What the processes said while the visits failed: their warnings and errors.
+    for (const process of Object.values(started.processes))
+      for (const record of process
+        .records()
+        .filter((entry) => entry.level === 'warn' || entry.level === 'error' || entry.err)
+        .slice(-15))
+        console.error(`[${process.name}] ${record.msg} ${JSON.stringify(record.err ?? '')}`)
+    throw error
+  }
   return started
 }
 
@@ -275,8 +287,11 @@ describe('a suspension drains a loaded workspace in every role (Postgres)', () =
       const answer = await client.http(path, { selector: a.workspace.id })
       expect(shape(answer, a.workspace.id), `${who}'s credential naming A`).toEqual(unknown)
     }
-    // A's daemon dials again: refused, and nothing is loaded for it.
-    await expect(a.daemon.connect()).rejects.toThrow()
+    // A's daemon dials again: upgraded as to any workspace, and once its key is proven it is
+    // told why, with 4451 (POD-8491, gateway/suspended-machine-proof.ts).
+    await expect(a.daemon.connect()).rejects.toThrow(
+      `${WORKSPACE_SUSPENDED_CLOSE.code} ${WORKSPACE_SUSPENDED_CLOSE.reason}`,
+    )
     expect(a.daemon.linked).toBe(false)
   }, 60_000)
 
@@ -399,8 +414,10 @@ describe('a suspension drains a loaded workspace in every role (Postgres)', () =
     await sql.unsafe('SELECT pg_notify($1, $2)', [WORKSPACE_STATE_CHANNEL, a.workspace.id])
     const { ms } = await drained(a, fromA, WORKSPACE_DELETED_CLOSE, at, 5_000)
     expect(ms).toBeLessThan(2_000)
-    // Dialling again: refused as an unknown workspace is.
-    await expect(a.daemon.connect()).rejects.toThrow()
+    // Its daemon dials again: proven, then told with 4410.
+    await expect(a.daemon.connect()).rejects.toThrow(
+      `${WORKSPACE_DELETED_CLOSE.code} ${WORKSPACE_DELETED_CLOSE.reason}`,
+    )
     await expectBServed(fromB)
   }, 60_000)
 })

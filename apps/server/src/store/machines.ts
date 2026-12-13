@@ -413,6 +413,68 @@ const machineRowById = prepared((db, t) =>
     .prepare(),
 )
 
+/** What a daemon's hello is proven against, and whether its row still stands (POD-8491). */
+const helloFactsOf = prepared((db, t) =>
+  db
+    .select({
+      revokedAt: t.machines.revokedAt,
+      supersededBy: t.machines.supersededBy,
+      name: t.machines.name,
+      credentialKind: t.machines.credentialKind,
+      publicKey: t.machines.publicKey,
+      tokenHash: t.machines.tokenHash,
+    })
+    .from(t.machines)
+    .where(inWorkspace(t.machines, eq(t.machines.id, param(t.machines.id, 'id'))))
+    .prepare(),
+)
+
+/** The credential columns a daemon's hello is proven against. */
+interface MachineCredentialFacts {
+  readonly revokedAt: unknown
+  readonly credentialKind: string | null
+  readonly publicKey: string | null
+  readonly tokenHash: string | null
+}
+
+/**
+ * Whether `row` proves a hello: its key signed the transcript, or the token hashes to its
+ * own (constant time). The stored discriminator is authoritative; never another kind.
+ */
+function credentialProves(
+  row: MachineCredentialFacts,
+  proof: { readonly token: string } | { readonly transcript: string; readonly signature: string },
+): boolean {
+  if (row.revokedAt !== null) return false
+  if ('signature' in proof)
+    return (
+      row.credentialKind === 'ed25519' &&
+      row.tokenHash === '' &&
+      row.publicKey !== null &&
+      verifyWithMachineKey(row.publicKey, proof.transcript, proof.signature)
+    )
+  if (row.credentialKind !== 'bearer-hash' || row.publicKey !== null || !row.tokenHash) return false
+  const a = Buffer.from(createHash('sha256').update(proof.token).digest('hex'))
+  const b = Buffer.from(row.tokenHash)
+  return a.length === b.length && timingSafeEqual(a, b)
+}
+
+/**
+ * A DAEMON'S HELLO TO A WORKSPACE NO COMPOSITION HOLDS, PROVEN IN ONE STATEMENT (POD-8491).
+ * A suspended or deleted workspace is never loaded; its machine still learns why it is refused,
+ * once it proved its key (or its token) against its own row: the row's name, or undefined for
+ * anything not proven, revoked or superseded. Reads one row; writes nothing.
+ */
+export async function proveMachineHello(
+  queries: WorkspaceQueries,
+  machineId: MachineId,
+  proof: { readonly token: string } | { readonly transcript: string; readonly signature: string },
+): Promise<{ readonly name: string | null } | undefined> {
+  const row = await helloFactsOf(queries.db).get({ id: machineId })
+  if (!row || row.supersededBy !== null || !credentialProves(row, proof)) return undefined
+  return { name: row.name }
+}
+
 /** Unsynced feature columns: changing verbosity changes no client app record. */
 const logLevelOf = prepared((db, t) =>
   db
@@ -1414,17 +1476,7 @@ export class MachinesRepository {
   /** Constant-time token comparison using sha-256 hex. */
   async getMachineByToken(id: string, token: string): Promise<boolean> {
     const row = await tokenFactsOf(this.db).get({ id: id as MachineId })
-    if (
-      !row ||
-      row.revokedAt !== null ||
-      row.kind !== 'bearer-hash' ||
-      row.publicKey !== null ||
-      !row.tokenHash
-    )
-      return false
-    const a = Buffer.from(createHash('sha256').update(token).digest('hex'))
-    const b = Buffer.from(row.tokenHash)
-    return a.length === b.length && timingSafeEqual(a, b)
+    return !!row && credentialProves({ ...row, credentialKind: row.kind }, { token })
   }
 
   /** The stored discriminator is authoritative; never attempt another credential kind. */
@@ -1434,14 +1486,7 @@ export class MachinesRepository {
     signature: string,
   ): Promise<boolean> {
     const row = await machineRowById(this.db).get({ id })
-    return (
-      !!row &&
-      row.revokedAt === null &&
-      row.credentialKind === 'ed25519' &&
-      row.tokenHash === '' &&
-      row.publicKey !== null &&
-      verifyWithMachineKey(row.publicKey, transcript, signature)
-    )
+    return !!row && credentialProves(row, { transcript, signature })
   }
 
   /** New-key possession permits a lost-ack retry; replacement itself is a CAS.

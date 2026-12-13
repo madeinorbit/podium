@@ -60,7 +60,14 @@ export interface WsClientRefusal {
 
 /** The upgrade's workspace, or the edge's refusal (workspace-edge.ts). */
 export type WsWorkspaceBinding =
-  | { workspaceId: WorkspaceId }
+  | {
+      workspaceId: WorkspaceId
+      /**
+       * A machine link to a suspended or deleted workspace (POD-8491): nothing is loaded; the
+       * socket proves the machine's key, then closes with this.
+       */
+      suspended?: { readonly code: number; readonly reason: string }
+    }
   | {
       refused: {
         status: 400 | 401 | 403 | 404 | 410 | 429 | 503
@@ -232,7 +239,10 @@ export async function bindingOf(
   request: Request,
   bind: (request: Request) => Promise<WsWorkspaceBinding>,
   serves: (workspaceId: WorkspaceId) => boolean | Promise<boolean>,
-): Promise<{ workspaceId: WorkspaceId } | { refused: Response }> {
+): Promise<
+  | { workspaceId: WorkspaceId; suspended?: { readonly code: number; readonly reason: string } }
+  | { refused: Response }
+> {
   const binding = await bind(request)
   if ('refused' in binding) {
     return {
@@ -246,7 +256,9 @@ export async function bindingOf(
   if (!(await serves(binding.workspaceId))) {
     return { refused: jsonRefusal(404, { error: 'workspace_not_found' }) }
   }
-  return { workspaceId: binding.workspaceId }
+  return binding.suspended
+    ? { workspaceId: binding.workspaceId, suspended: binding.suspended }
+    : { workspaceId: binding.workspaceId }
 }
 
 export interface ClientUpgradeDeps extends OriginCheck {
