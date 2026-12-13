@@ -1,10 +1,10 @@
 import { asClientPrincipal } from '@podium/client-core/principal'
-import { StoreProvider, useClientRuntime } from '@podium/client-core/react'
+import { StoreProvider, useClientRuntime, useUiValue } from '@podium/client-core/react'
 import type { ClientRuntime } from '@podium/client-core/runtime-root'
 import { UI_STATE_KEYS } from '@podium/client-core/ui-state'
 import type { MobxPool } from '@podium/client-graph'
 import type { StartupPool } from '@podium/client-graph/host'
-import { asUserId } from '@podium/model/browser'
+import { asSessionId, asUserId } from '@podium/model/browser'
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
 import {
@@ -14,6 +14,7 @@ import {
 } from '@/app/store-worklist-pool'
 import * as startupScheduler from '../../../../../packages/client-graph/src/host/startup-scheduler'
 import { createSidebarFixture } from '../../../test/sidebar-fixture'
+import { usePaneSession } from '../terminal/use-session-pane-inputs'
 import { PoolSidebarUnified } from './pool-sidebar'
 
 let runtime: ClientRuntime
@@ -26,7 +27,9 @@ function Probe() {
   runtime = useClientRuntime()
   full = useWorklistPool()
   startup = useStartupWorklistPool()
-  return null
+  const pane = useUiValue('paneA')
+  const session = usePaneSession(pane ? asSessionId(pane) : undefined)
+  return <div data-testid="startup-agent-pane">{session?.sessionId ?? 'empty'}</div>
 }
 afterEach(() => {
   cleanup()
@@ -110,4 +113,16 @@ it('does not continue the queued startup after its runtime is retired', async ()
   })
   expect(retired.tables.issue.size).toBe(0)
   expect(errors).toEqual([])
+})
+
+it('opens the agent pane for a task clicked during warm startup (POD-8782)', async () => {
+  await open()
+  expect(full).toBeNull()
+  fireEvent.click(screen.getByText('Synthetic task 1'))
+  await act(async () => { await start!() })
+  await waitFor(() => expect(full).not.toBeNull())
+  await waitFor(() => {
+    expect(screen.getByTestId('startup-agent-pane').textContent).toBe('synthetic-session-1')
+  })
+  expect(runtime.ui.paneA).toBe('synthetic-session-1')
 })
