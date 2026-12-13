@@ -612,11 +612,6 @@ package and are omitted.
 - Copyright (c) 2022 - present, Yusuke Wada and Hono contributors
 - https://github.com/honojs/node-server
 
-### @hono/trpc-server@0.3.4
-
-- License: MIT
-- https://honojs.dev
-
 ### @jridgewell/gen-mapping@0.3.13
 
 - License: MIT

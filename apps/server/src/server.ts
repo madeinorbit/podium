@@ -1,7 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { trpcServer } from '@hono/trpc-server'
 import type { WorkspaceIdentity } from '@podium/identity'
 import { createLogger } from '@podium/logger'
 import {
@@ -249,6 +248,7 @@ import { registerSyncRoutes } from './sync/routes'
 import { syncChildCommand as productionSyncChildCommand, type SyncChildAddress } from './sync-child'
 import type { SyncWorkerClient } from './sync-worker/worker-client'
 import { contextPrincipal, logProcedureFailure } from './trpc'
+import { trpcHttp } from './trpc-http'
 import {
   describeBundleDiagnostic,
   gradeWebBundle,
@@ -2203,7 +2203,8 @@ async function bootServer(
   })
   app.use(
     '/trpc/*',
-    trpcServer({
+    // tRPC's own fetch adapter, on this process's one tRPC (POD-8673, trpc-http.ts).
+    trpcHttp({
       router: appRouter,
       // Error funnel: every failed /trpc call leaves a server-side trace.
       onError: ({ error, path, type }) => logProcedureFailure(log, { error, path, type }),
