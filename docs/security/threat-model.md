@@ -101,12 +101,12 @@ implements it. `server/` is `apps/server/src/`; `identity/` is `packages/identit
 
 | Control | File |
 |---|---|
-| Pools have no public service; the router is the only public listener; the pipe port is in no service | `cloud: infra/pools.ts:55-59,712-714`, `cloud: infra/router.ts:110-116` |
+| Pools have no public service; the router is the only public listener; the pipe port is in no service. The private network also holds the smoke daemon, and the platform reads `x-forwarded-for` from any peer on it (POD-8698) | `cloud: infra/pools.ts:55-59,712-714`, `cloud: infra/router.ts:110-116` |
 | Workspace selectors: `Podium-Workspace-Id`, `Podium-Workspace`, `?workspace=`, artifact and desktop paths; repeated, empty or conflicting selectors give 400, unknown 404 | `cloud: apps/front-router/src/selector.ts:47-119` |
 | Upstream gets only the resolved workspace id; selector headers rewritten | `cloud: apps/front-router/src/selector.ts:122-131,180-203` |
 | Hop-by-hop, `X-Forwarded-*`, `Forwarded`, `X-Real-IP`, `Fly-*`, `Via` dropped; XFF and proto set, not appended | `cloud: apps/front-router/src/selector.ts:133-164,197-201` |
 | Caller address from `fly-client-ip` (one value, at most 128 characters), else the TCP peer | `cloud: apps/front-router/src/selector.ts:215-225`, `cloud: apps/front-router/src/config.ts:72-73` |
-| `/operator*`, `/platform/operator*` and `/metrics` answer 404 at the router | `cloud: apps/front-router/src/router.ts:25-32`, `cloud: apps/front-router/src/proxy.ts:267-268` |
+| `/operator*`, `/platform/operator*` and `/metrics` answer 404 at the router, for the literal spelling only; a percent-encoded path passes (POD-8694) | `cloud: apps/front-router/src/router.ts:25-32`, `cloud: apps/front-router/src/proxy.ts:267-268` |
 | Body size by path; WebSocket message limits; close codes filtered | `cloud: apps/front-router/src/proxy.ts:47-56,102-106,198,260-262,452` |
 | No redirect following upstream | `cloud: apps/front-router/src/proxy.ts:315,405` |
 | HSTS, nosniff, Referrer-Policy added | `cloud: apps/front-router/src/proxy.ts:204-207` |
@@ -126,14 +126,15 @@ implements it. `server/` is `apps/server/src/`; `identity/` is `packages/identit
 | Binding and composition kept per Request object; an unbound request throws | `server/workspace-edge.ts:636-672` |
 | Failed-admission block before any load | `server/workspace-edge.ts:692-700,765-767` |
 | Principal must act in the bound workspace | `server/workspace-edge.ts:1072-1085`; tRPC context again at `server/server.ts:2215-2224`, `server/trpc.ts:223-229` |
-| Unknown workspace 404; loading or capacity 503; suspended or deleted: members 403/410, others the unknown answer | `server/workspace-edge.ts:706-727,823-840` |
+| Unknown workspace 404; loading or capacity 503; suspended or deleted: members 403/410, others the unknown answer. A signed-in non-member cannot tell unknown from inaccessible; an anonymous caller can (POD-8708) | `server/workspace-edge.ts:706-727,823-840` |
 | Each composition has its own store, files, identity seam and member resolver | `server/workspace-composition.ts:139-196` |
 | Hosted refuses a workspace whose vault key cannot be used | `server/workspace-composition.ts:143-150` |
 | Client-sent `x-podium-peer-address` deleted; peer from the native server | `server/server.ts:1043-1057` |
 | Relay-fact headers stripped; trusted only on a private listener with a secret | `server/server.ts:2654`, `server/gateway/relay-facts.ts:52-66,91-95` |
 | Edge middleware before every route | `server/server.ts:1636` |
-| Store statements scoped by workspace; cross-workspace statements allowlisted | `server/store/cross-workspace-allowlist.ts` |
-| Capacity limit and load gate | `server/workspace-host.ts:388-408` |
+| Unbound process routes: `/readiness`, `/version`, `/cloud/healthz` read the database per anonymous request; `/readiness` depends on other workspaces (POD-8703, POD-8707) | `server/server.ts:1717-1766` |
+| Store statements scoped by workspace; cross-workspace statements allowlisted. The runtime pins the bound value; only a test checks the SQL, and it skips files outside `store/` (POD-8712) | `server/store/cross-workspace-allowlist.ts` |
+| Capacity limit and load gate, on the live host only; the data host every api request loads has neither (POD-8702) | `server/workspace-host.ts:388-408` |
 | Suspension drains a held workspace; writes to a suspended workspace 403 | `server/workspace-suspension.ts:68-91`, `server/workspace-suspended-answer.ts:100-104` |
 
 ### B3 Api (principal to rows)
@@ -144,14 +145,14 @@ implements it. `server/` is `apps/server/src/`; `identity/` is `packages/identit
 | Resolve: HMAC-verified token, hashed lookup, unexpired, email verified, membership active, member row enabled; bearer refused over plain HTTP | `identity/membership/workspace.ts:64-125`, `server/identity/member-of-request.ts:223-257` |
 | Held connections revalidated (session alive, role and membership unchanged) | `identity/membership/workspace.ts:150-166` |
 | Capability principal walks `spawnedBy` to the owner; membership read live | `server/capability-principal.ts:38-63,178-204` |
-| Front door order: workspace, no system principal, exposure, role floor, `authorize` | `server/modules/front-door.ts:74-89` |
+| Front door order: workspace, no system principal, exposure, role floor, `authorize`. Derived-family queries bypass it and receive no principal (POD-8700, POD-8706, POD-8711) | `server/modules/front-door.ts:74-89`, `server/modules/derived-family.ts:483` |
 | Issue authz: role gate, then scope gate; private-entity reach | `server/issue-authz.ts:53-145` |
-| Member routes: admin check and password re-confirmation | `server/member-routes.ts:164-182,231-304` |
+| Member routes: admin check and password re-confirmation, skipped for an admin without a password (POD-8709) | `server/member-routes.ts:164-182,231-304` |
 | Admin routes and sign-in routes: admin role | `server/admin-routes.ts:261-316`, `server/sign-in-routes.ts:99,122` |
-| Origin refusal on auth, member, admin, sign-in and phone-pairing routes | `server/origin-refusal.ts`, `server/auth-route.ts:153-160`, `server/member-routes.ts:149-155`, `server/admin-routes.ts:233-239` |
-| Credentialed CORS only for allowed origins | `server/http-cors.ts:82-145` |
+| Origin refusal on auth, member, admin, sign-in and phone-pairing routes. `/trpc` has no Origin or CSRF check and accepts multipart and GET queries with side effects (POD-8713) | `server/origin-refusal.ts`, `server/auth-route.ts:153-160`, `server/member-routes.ts:149-155`, `server/admin-routes.ts:233-239` |
+| Credentialed CORS only for allowed origins, plus every loopback and `tauri:` origin unconditionally (POD-8692) | `server/http-cors.ts:82-145` |
 | Census of every entry point and its verdict | `server/api-surface.ts`, `server/api-surface.census.test.ts` |
-| Body limits: 1 MiB default, 11 MiB uploads, 8 MiB `/sync` | `server/edge-limits.ts:211-224,268-282` |
+| Body limits: 1 MiB default, 11 MiB uploads, 8 MiB `/sync`. No per-workspace HTTP admission on the api pool; a tRPC batch has no size limit (POD-8704) | `server/edge-limits.ts:211-224,268-282` |
 | Zod bounds census | `server/input-limits.census.test.ts` |
 | Plan limits (members, machines, stored bytes) | `server/plan-limits.ts`, `server/workspace-lifecycle.ts:524-538` |
 | SSRF guard for workspace-chosen URLs | `server/workspace-fetch.ts:49-77` |
@@ -228,12 +229,12 @@ Section 7 lists every input and its check.
 | Control | File |
 |---|---|
 | Sign-in: password; Google and GitHub when configured; no magic link | `cloud: packages/platform/src/identity.ts:312-316`, `cloud: packages/platform/src/config.ts:96-99` |
-| Session cookie `__Secure-podium.session_token`: HttpOnly, Secure, SameSite=Lax, host-only; retired domain cookie expired | `identity/runtime.ts:346-357,607-617`, `identity/retired-cookies.ts:4-12` |
+| Session cookie `__Secure-podium.session_token`: HttpOnly, Secure, SameSite=Lax, set host-only; retired domain cookie expired. The `__Secure-` prefix does not refuse a `Domain` cookie from a sibling host and the reader takes the first match (POD-8693) | `identity/runtime.ts:346-357,607-617`, `identity/retired-cookies.ts:4-12` |
 | 30-day sign-in, daily renewal, no cookie cache | `identity/runtime.ts:34-37,309-312` |
 | Tokens HMAC-signed, stored as SHA-256; secret at least 32 characters | `identity/secrets.ts:10-47`, `cloud: packages/platform/src/config.ts:61-62` |
 | Origin gate: library handler, platform handler (credentialed CORS and non-GET), per state-changing route | `identity/core.ts:82-90`, `cloud: packages/platform/src/handler.ts:77-80,572-599` |
 | Forwarding headers stripped before the library; client address from connection facts | `identity/core.ts:21-31,91-94`, `identity/runtime.ts:586-606` |
-| Rate limits: library limiter on DB storage; Podium sign-in budget 8 failures per identifier and 30 per source per 5 min; sign-up 5/h per address | `identity/runtime.ts:332-344`, `identity/sign-in.ts:19-20,164-172`, `cloud: packages/platform/src/abuse/index.ts:26-47` |
+| Rate limits: the hosted web sign-in is the library route, limited to 3 per 10 s per IPv4 address or IPv6 /64 with no account key (POD-8590); the Podium sign-in budget (8 failures per identifier, 30 per source per 5 min) applies only to `signIn.password`; sign-up 5/h per address | `identity/runtime.ts:332-344`, `identity/sign-in.ts:19-20,164-172`, `cloud: packages/platform/src/abuse/index.ts:26-47` |
 | Sign-up: Turnstile when configured; disposable and suppressed addresses refused | `cloud: packages/platform/src/abuse/index.ts:36-118`, `cloud: packages/platform/src/identity.ts:353-380` |
 | Email verification required for workspace routes and workspace resolution | `cloud: packages/platform/src/handler.ts:86-98`, `identity/membership/workspace.ts:80-82` |
 | Verify and reset tokens never in a URL query; reset revokes sessions; password re-checked at session creation | `identity/core.ts:97-187`, `identity/runtime.ts:261-269,386-411` |
@@ -242,8 +243,9 @@ Section 7 lists every input and its check.
 | Invitation: random token stored hashed, in the URL fragment; 7 days default, 30 max; single use; bound to the invited verified email; reissue revokes earlier | `identity/membership/operations.ts:62-64,136-144,372-437,497-529`, `identity/membership/statements.ts:384-390` |
 | Role change, disable, remove: admin; at least one admin kept; not on oneself | `identity/membership/operations.ts:543-614` |
 | Become-admin: organisation owner only, row lock | `cloud: packages/platform/src/workspace-memberships.ts:150-178` |
-| Desktop handoff: PKCE-style verifier in a `__Host-` cookie; code 3 min, single use; 5 wrong verifiers deny; session ends with its source; redirect only to the app origin | `cloud: packages/platform/src/desktop-handoff.ts:23-102`, `identity/codes.ts:50-51,188-341` |
+| Desktop handoff: PKCE-style verifier in a `__Host-` cookie; code 3 min, single use; 5 wrong verifiers deny; the new session's expiry is the source's, but revoking the source does not end it and its age restarts (POD-8686); redirect only to the app origin | `cloud: packages/platform/src/desktop-handoff.ts:23-102`, `identity/codes.ts:50-51,188-341` |
 | Phone pairing: 256-bit code, 2 min, 12 failures per address per minute, HTTPS, account approves | `server/mobile-pairing-route.ts:19-41,208-295`, `identity/codes.ts:45` |
+| Account recovery: `/members/recovery` on hosted follows `capabilities().passwordReset`, which becomes `admin-link` when the api pool has no mail secrets (POD-8690) | `server/member-routes.ts`, `identity/capabilities.ts` |
 | Mail webhook: HMAC, 300 s window | `cloud: packages/platform/src/mail-events.ts:13-47` |
 | Connect (self-hosted locator): Ed25519 per-use prefixes, 300 s skew, body hash, monotonic replay guard, private addresses refused | `cloud: apps/connect/src/signing.ts:13-93`, `cloud: apps/connect/src/worker.ts:135-348`, `cloud: apps/connect/src/checker.ts:48-93` |
 
@@ -277,6 +279,7 @@ the mode (`apps/server/src/server-mode.ts:90-113`, `apps/server/src/server.ts:90
 | Server transfer | off | no journal or fence; server move refused without a host machine | `apps/server/src/server.ts:946-954`, `apps/server/src/modules/fleet/handlers.ts:369-371` |
 | Local daemon (host machine) | none | `hostMachine` null; no host sign-in, control socket or host setup | `apps/server/src/server.ts:936-938`, `apps/server/src/server-mode.ts:98-107` |
 | Host-local trust | off | same-machine fact needs a host machine; no loopback trust | `apps/server/src/server.ts:943-945`, `apps/server/src/identity/member-of-request.ts:181` |
+| Password reset by admin link | decided by whether mail is configured, not by the shared account scope (POD-8690) | a missing mail secret turns it on | `packages/identity/src/capabilities.ts:16` |
 | Earliest-admin default and setup routes | off | `/trpc` setup bootstrap unreachable | `apps/server/src/server.ts:2183-2194` |
 | Trusted proxy hops | from options or env only, 0 to 16 | a client cannot raise it; the router overwrites `X-Forwarded-*` | `apps/server/src/listen-options.ts:36-46`, `apps/server/src/server.ts:868-876` |
 | `.well-known` and locate proof | not registered | no self-hosted locator proof on a hosted host | `apps/server/src/server.ts:1690` |
@@ -452,4 +455,5 @@ match http and https only (`packages/terminal-client/src/url-link-provider.ts:15
 - Payment webhooks: none in podium-cloud `main` at fd07ad9. The only inbound webhook is the
   mail provider's (`cloud: packages/platform/src/mail-events.ts`).
 - Support access (POD-8549): in review, not landed.
-Both are the scope of the external penetration test (POD-8571).
+- Connect's stable link: an installation id is not bound to its key, so it can be registered again after the 90-day purge (POD-8691).
+Payment webhooks and support access are the scope of the external penetration test (POD-8571).
