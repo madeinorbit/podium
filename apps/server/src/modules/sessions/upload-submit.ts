@@ -9,6 +9,7 @@ import type { Refusal } from '@podium/protocol/daemon'
 import { isMachineCommandEnded, UploadPlaceCommandResult } from '@podium/protocol/daemon'
 import type { CommandPrincipal } from '../../command-principal'
 import { asSyncCommand, asSystemWrite } from '../../plain-command-scope'
+import { LimitsUnavailable, PlanLimitReached } from '../../plan-limits'
 import type { SessionStore } from '../../store'
 import type { EffectRow } from '../../store/effects'
 import { awaitEffectSettled } from '../effects/await'
@@ -89,7 +90,7 @@ export function shellImageUploads(deps: {
             : 'The image could not be uploaded.',
         )
       const id = mintDeviceId('eff_')
-      const { reply } = await asSyncCommand(
+      const { reply, cause } = await asSyncCommand(
         async () =>
           await deps.submit(principal, {
             mutationId: asMutationId(mintDeviceId('mut_')),
@@ -99,6 +100,7 @@ export function shellImageUploads(deps: {
           }),
       )
       if (reply.outcome !== 'applied') {
+        if (cause instanceof PlanLimitReached || cause instanceof LimitsUnavailable) throw cause
         return refused(
           'message' in reply.refusal && reply.refusal.message
             ? reply.refusal.message

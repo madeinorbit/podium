@@ -14,6 +14,7 @@ import { fixtureWriteScope } from '@podium/sync/testing'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { userCommandPrincipal } from '../../command-principal'
 import { SessionRegistry } from '../../live/relay'
+import { LimitsUnavailable, PlanLimitReached } from '../../plan-limits'
 import { runJobNow } from '../../test-support/jobs'
 import { endCommandAsMachine } from '../../test-support/machine-command-end'
 import { openTestStore } from '../../test-support/open-test-store'
@@ -169,6 +170,21 @@ const removed = async (f: Fixture, commandId: string) => {
 }
 
 describe('upload.place staged request', () => {
+  it('keeps shell-upload plan refusals for the standard tRPC error body', async () => {
+    const f = await fixture()
+    for (const cause of [new PlanLimitReached('storedBytes', 1000, 900), new LimitsUnavailable()]) {
+      const service = shellImageUploads({
+        store: f.store,
+        submit: async () => ({
+          reply: { outcome: 'rejected', refusal: { kind: 'conflict' } },
+          cause,
+        }),
+      })
+      await expect(service.place(f.principal, input(f))).rejects.toBe(cause)
+    }
+    expect(f.objects()).toEqual([])
+  })
+
   it('stores bytes outside the body, publishes only metadata and deletes every staged copy after success', async () => {
     const f = await fixture()
     const { id, commandId } = await create(f)

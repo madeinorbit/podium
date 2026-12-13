@@ -203,6 +203,20 @@ describe(`stored bytes at member upload (${testStoreEngine()})`, () => {
     expect(await f.current()).toBe(900)
   })
 
+  it('keeps an upload reservation when its discard transaction rolls back', async () => {
+    const f = await fixture()
+    const held = await f.upload(100)
+    await expect(
+      f.store.transact(async () => {
+        await f.pending.discard(held.id, OWNER)
+        throw new Error('rollback discard')
+      }),
+    ).rejects.toThrow('rollback discard')
+    expect(await f.current()).toBe(1000)
+    expect(await f.pending.bytes(held)).toHaveLength(100)
+    expect(await f.pending.meta(held.id)).toBeDefined()
+  })
+
   it('reserves an unknown-length snapshot before visibility and removes it on refusal', async () => {
     const f = await fixture()
     await expect(
@@ -369,11 +383,45 @@ describe(`stored bytes at member upload (${testStoreEngine()})`, () => {
     expect(await f.current()).toBe(900)
   })
 
+  it('releases expired CLI uploads through the background worker on both engines', async () => {
+    const f = await fixture()
+    bindFileJobStorage(
+      f.store.database,
+      { forWorkspace: () => f.files },
+      { runWriter: (fn) => fn() },
+    )
+    const uploadId = randomUUID()
+    await f.artifacts.transfer(ISSUE, {
+      action: 'begin',
+      uploadId,
+      path: 'report',
+      entry: 'report.md',
+      files: [{ path: 'report.md', size: 100 }],
+    })
+    await f.artifacts.transfer(ISSUE, {
+      action: 'chunk',
+      uploadId,
+      file: 'report.md',
+      offset: 0,
+      dataBase64: Buffer.alloc(100).toString('base64'),
+    })
+    const kinds = createJobKinds()
+    const jobs = defineFileCleanupJobs(kinds, () => 2 * 24 * 60 * 60_000)
+    const result = await runJobNow(f.store.database, kinds, {
+      kind: jobs.artifact.kind,
+      workspace: WS,
+      key: '',
+    })
+    expect(result?.error).toBeUndefined()
+    expect(await f.current()).toBe(900)
+  })
+
   it('uses the same reservation statement count at small and larger upload sizes', async () => {
     const f = await fixture(false)
     const small = await countStatements(f.store, () => f.upload(1))
     const large = await countStatements(f.store, () => f.upload(1000))
     expect(small.statements).toBe(large.statements)
-    expect(small.statements).toBeGreaterThanOrEqual(4)
+    // Three reservation statements, one pending row and its expiry job.
+    expect(small.statements).toBe(5)
   })
 })
