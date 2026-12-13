@@ -1,5 +1,8 @@
 import { expect, it } from 'vitest'
 import { createWorklistPool } from './create'
+import { worklistView } from './worklist/view-model'
+import { worklistGroups } from './worklist/groups'
+import { vi } from 'vitest'
 import { fixedLocals } from './shared/locals-source'
 import type { RowRecord, RowSource, RowSourceEvent } from './shared/source'
 
@@ -53,6 +56,37 @@ it('publishes the addressed viewport first and keeps its model through the compl
     expect(turns).toBe(3)
     expect(handle.pool.tables.issue.size).toBe(97)
     expect(handle.pool.issueObject('task-0')).toBe(first)
+  } finally { handle.dispose() }
+})
+
+it('shares one completion when startup is requested twice', async () => {
+  const f = fixture()
+  let turns = 0
+  const handle = f.open(async () => { turns++ })
+  try {
+    const first = handle.startup!.finish()
+    const second = handle.startup!.finish()
+    expect(second).toBe(first)
+    expect(await first).toBe(true)
+    expect(turns).toBe(3)
+    expect(handle.startup!.finish()).toBe(first)
+  } finally { handle.dispose() }
+})
+
+it('activates the final list in bounded candidate batches', async () => {
+  const f = fixture()
+  const handle = f.open()
+  try {
+    await handle.startup!.finish()
+    const read = vi.spyOn(worklistView(handle.pool), 'row')
+    const visits: number[] = []
+    const release = await handle.pool.worklist.retainInBatches(async () => {
+      visits.push(read.mock.calls.length)
+    })
+    try {
+      expect(visits).toEqual([32, 64, 96])
+      expect(worklistGroups(handle.pool).layout.groups.flatMap((group) => group.rowIds)).toHaveLength(97)
+    } finally { release(); read.mockRestore() }
   } finally { handle.dispose() }
 })
 

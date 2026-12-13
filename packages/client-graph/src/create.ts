@@ -49,6 +49,7 @@ export function createWorklistPool(
   let bootstrapping = warmRows.length > 0
   let disposed = false
   let iterator: Iterator<RowRecord> | undefined
+  let completion: Promise<boolean> | undefined
   const newer = new SideSet<string>('pool.bootstrap.newer')
   const initialRows = bootstrapping
     ? [...source.snapshot('repo'), ...source.snapshot('machine'), ...warmRows]
@@ -83,7 +84,8 @@ export function createWorklistPool(
   return {
     pool,
     ...(bootstrapping ? { startup: {
-      async finish(): Promise<boolean> {
+      finish(): Promise<boolean> {
+        return completion ??= (async () => {
         if (disposed) return false
         iterator ??= source.bootstrapRows!()[Symbol.iterator]()
         while (!disposed) {
@@ -104,6 +106,7 @@ export function createWorklistPool(
           await startup!.yieldToHost()
         }
         return false
+        })()
       },
     } } : {}),
     dispose(): void {
