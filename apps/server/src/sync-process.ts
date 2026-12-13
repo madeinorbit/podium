@@ -190,8 +190,12 @@ export interface SyncProcessOptions {
 /** Where the Sync child listens: never a network port its main process does not guard. */
 export type SyncPrivateListener = { readonly unix: string } | { readonly secret: string }
 
-/** What `/version` of a Sync process reports. */
-export interface SyncProcessStatus {
+/**
+ * What the unauthenticated `/version` of a Sync process reports: process totals only, never a
+ * workspace id (POD-8084 point 19). It is built field by field, so a new status field stays off
+ * the route until it is added here.
+ */
+export interface SyncProcessTotals {
   readonly role: 'sync'
   readonly roles: readonly ServerProcessRole[]
   /** Open `/feed` sockets. */
@@ -202,11 +206,17 @@ export interface SyncProcessStatus {
   readonly admissionRefusals?: AdmissionRefusalTotals
   /** What this process started, by name: never a relay, registry, job runner or router. */
   readonly started: readonly string[]
+  /** Composed workspaces whose feed follows the change log now. */
+  readonly tailsFollowing: number
+  readonly version: string
+}
+
+/** The in-process status: the `/version` totals plus what is keyed by workspace. */
+export interface SyncProcessStatus extends SyncProcessTotals {
   /** Each composed workspace's log tail: where it stands (null when not following) and its reads. */
   readonly tails: Readonly<
     Record<string, { position: number | null; reads: number; following: boolean }>
   >
-  readonly version: string
 }
 
 export interface SyncProcessHandle {
@@ -864,14 +874,8 @@ async function bootSyncProcess(
     }
   }
 
-  const status = (): SyncProcessStatus => ({
-    role: 'sync',
-    roles: [...SYNC_PROCESS_ROLES],
-    sockets: sockets.size,
-    compositions: host.counts().loaded,
-    ...(admissionRefusals ? { admissionRefusals: admissionRefusals.totals() } : {}),
-    started: [...started].sort(),
-    tails: Object.fromEntries(
+  const tails = (): SyncProcessStatus['tails'] =>
+    Object.fromEntries(
       host.loadedIds().map((id) => {
         const workspace = host.loaded(id) as SyncWorkspace
         const tail = workspace.feed.logTail()
@@ -884,9 +888,21 @@ async function bootSyncProcess(
           },
         ]
       }),
-    ),
+    )
+  const totals = (byWorkspace: SyncProcessStatus['tails']): SyncProcessTotals => ({
+    role: 'sync',
+    roles: [...SYNC_PROCESS_ROLES],
+    sockets: sockets.size,
+    compositions: host.counts().loaded,
+    ...(admissionRefusals ? { admissionRefusals: admissionRefusals.totals() } : {}),
+    started: [...started].sort(),
+    tailsFollowing: Object.values(byWorkspace).filter((tail) => tail.following).length,
     version: captureServerBuildVersion(),
   })
+  const status = (): SyncProcessStatus => {
+    const byWorkspace = tails()
+    return { ...totals(byWorkspace), tails: byWorkspace }
+  }
   const runtimeHealth = new ProcessRuntimeHealth({
     jobLag: async () => [],
     commandAge: async () => await database.runtimeCommandAge(host.loadedIds()),
@@ -925,10 +941,9 @@ async function bootSyncProcess(
       if (path === '/version') {
         const snapshot = await runtimeHealth.snapshot()
         await runtimeHealth.summary(snapshot)
-        // Per-workspace tails remain on the internal status handle, never on this unbound route.
-        const { tails: _tails, ...totals } = status()
+        // Totals only: the per-workspace tails stay on the in-process status handle.
         return Response.json({
-          ...totals,
+          ...totals(tails()),
           process: { load: snapshot.load },
           runtime: snapshot.runtime,
         })

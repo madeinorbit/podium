@@ -222,6 +222,16 @@ describe.each(['sqlite', 'pg'] as const)('workspace host in Sync (%s)', (engine)
     await alpha.frame('feedResume')
     await beta.frame('feedResume')
     expect(status().compositions).toBe(2)
+    // `/version` answers without a sign-in: totals only, never a loaded workspace's id (POD-8284).
+    // The in-process status still keys its tails by both ids, so the absence below is not vacuous.
+    expect(Object.keys(sync.status().tails).sort()).toEqual([ALPHA, BETA].sort())
+    const version = await fetch(`http://127.0.0.1:${sync.port}/version`)
+    expect(version.status).toBe(200)
+    const versionBody = await version.text()
+    expect(JSON.parse(versionBody)).toMatchObject({ role: 'sync', compositions: 2 })
+    expect(JSON.parse(versionBody)).not.toHaveProperty('tails')
+    expect(versionBody).not.toContain(ALPHA)
+    expect(versionBody).not.toContain(BETA)
     // Each workspace has its own feed.
     const alphaFeed = alpha.frames.find((frame) => frame.type === 'feedResume')?.feedId
     const betaFeed = beta.frames.find((frame) => frame.type === 'feedResume')?.feedId
