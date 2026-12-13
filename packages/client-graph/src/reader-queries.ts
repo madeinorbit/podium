@@ -130,6 +130,8 @@ export class ReaderQueries {
     }
   >('readerQueries.questionMembers')
   private publishing = false
+  /** The first replacement seeds query roots after all table slots exist. */
+  private initialReplacement = false
   /**
    * Whether a feed publication is being installed now (between
    * `beginPublication` and the end of `publish`). Its records enter the
@@ -352,6 +354,10 @@ export class ReaderQueries {
       if (present) this.residentIssueIds.add(id)
       else this.residentIssueIds.delete(id)
     }
+    // At startup the complete source roots are already being installed.
+    // Keep insertion/presence bookkeeping here; publish seeds facets once
+    // and applies only activity readings that differ from those source facts.
+    if (this.initialReplacement) return
     // Index stored fields, including painted edits, from the resident slot.
     // A display facade would evaluate companion joins during hydration.
     // biome-ignore format: Keep the call-site inventory tag immediately above its call.
@@ -1280,6 +1286,7 @@ export class ReaderQueries {
    * replaced source root. This is publication input, released at publish. */
   beginPublication(event: RowSourceEvent): void {
     this.publishing = true
+    this.initialReplacement = this.sourceSeen === undefined && event.type === 'replace'
     this.publicationTopologyBefore = undefined
     if (
       !this.topologyListeners.size ||
@@ -1304,6 +1311,8 @@ export class ReaderQueries {
   publish(event: RowSourceEvent): void {
     const index = this.index()
     const initial = this.sourceSeen === undefined
+    const initialReplacement = this.initialReplacement
+    this.initialReplacement = false
     const fresh = !initial && this.sourceSeen !== index
     this.sourceSeen = index
     // A replacement carries every new identity. Compare those addressed
@@ -1334,6 +1343,7 @@ export class ReaderQueries {
       if (row.kind === 'worktree')
         this.changeWorktree(row.id, row.value as Readonly<Record<string, unknown>> | undefined)
     if (event.type === 'replace' || fresh) {
+      if (initialReplacement) this.residents.apply(event)
       this.effectiveSource = index
       this.effectiveSessions = index.forkSessionQuestions(
         (id) => this.index().sessionCollapsed(id),
@@ -1345,8 +1355,21 @@ export class ReaderQueries {
       this.effectiveIssueIdentities = index.forkIssueIdentities()
       for (const [id, prefix] of this.repoOverrides)
         this.effectiveIssueIdentities.setRepo(id, prefix)
-      for (const id of residentIds(this.pool, 'issue')) this.updateResident('issue', id)
-      for (const id of residentIds(this.pool, 'session')) this.updateResident('session', id)
+      if (initialReplacement) {
+        // The fork already contains every resident session. A saved/live
+        // activity reading can rank one differently; file only that override.
+        for (const id of residentIds(this.pool, 'session')) {
+          // untracked-read: reader-startup-activity
+          const row = untracked(() => this.pool.tables.session.get(id)) as
+            | Readonly<Record<string, unknown>>
+            | undefined
+          const filed = this.filedSession(id, row)
+          if (filed !== row) this.effectiveSessions.set(id, filed)
+        }
+      } else {
+        for (const id of residentIds(this.pool, 'issue')) this.updateResident('issue', id)
+        for (const id of residentIds(this.pool, 'session')) this.updateResident('session', id)
+      }
       for (const entity of ['issue', 'session'] as const) {
         this.extras[entity].clear()
         for (const id of residentIds(this.pool, entity)) this.correctCount(entity, id)
