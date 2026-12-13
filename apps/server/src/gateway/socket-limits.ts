@@ -36,10 +36,15 @@ export const REPORT_MESSAGE_BYTES =
 // for the entire listener, so check the specific plane again before dispatch.
 const QUERY_MESSAGE_BYTES = MACHINE_QUERY_MAX_ANSWER_BYTES + 64 * 1024
 const FILE_MESSAGE_BYTES = 4 * Math.ceil(MACHINE_COMMAND_FILE_CHUNK_BYTES / 3) + 64 * 1024
+// A session's runtime event can carry a whole transcript (`transcript-reset`): a real machine
+// queued 156 of them past 1 MiB, the largest 3.3 MB, after a restart. Refused at 1 MiB, each
+// closed the link and came back first on the next connect, so the link never held.
+const RUNTIME_EVENT_MESSAGE_BYTES = 16 * 1024 * 1024
 export const DAEMON_MESSAGE_BYTES = Math.max(
   REPORT_MESSAGE_BYTES,
   QUERY_MESSAGE_BYTES,
   FILE_MESSAGE_BYTES,
+  RUNTIME_EVENT_MESSAGE_BYTES,
 )
 
 /** The daemon messages that may be larger than {@link CLIENT_MESSAGE_BYTES}, and their bound. */
@@ -47,6 +52,7 @@ const OVERSIZED_DAEMON_TYPES: ReadonlyMap<string, number> = new Map([
   ['machineReports', REPORT_MESSAGE_BYTES],
   ['machineQueryAnswer', QUERY_MESSAGE_BYTES],
   ['machineCommandFileWrite', FILE_MESSAGE_BYTES],
+  ['runtimeEvent', RUNTIME_EVENT_MESSAGE_BYTES],
 ])
 
 /**

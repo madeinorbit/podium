@@ -257,6 +257,12 @@ describe('socket limits', () => {
       ws.message(native() as never, answer)
       expect(close).not.toHaveBeenCalled()
       expect(emit).toHaveBeenLastCalledWith('message', answer)
+      // A runtime event carries a whole transcript on reset: a real machine queued them at
+      // 3.3 MB, and each one refused closed its link for good (it is sent first on reconnect).
+      const reset = pad('{"type":"runtimeEvent",', 3.3 * MIB)
+      ws.message(native() as never, reset)
+      expect(close).not.toHaveBeenCalled()
+      expect(emit).toHaveBeenLastCalledWith('message', reset)
       // And a report batch led by its type may not be a query answer's size.
       ws.message(native() as never, pad('{"type":"machineReports",', 2 * MIB))
       expect(close).toHaveBeenLastCalledWith(1009, 'message too large')
