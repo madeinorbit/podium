@@ -29,7 +29,7 @@
  */
 
 import { createHash } from 'node:crypto'
-import { SyncRecord } from '@podium/protocol'
+import { CLIENT_WIRE_VERSION, SYNC_WIRE_VERSION_HEADER, SyncRecord } from '@podium/protocol'
 import { verifyPasswordHash } from '@podium/runtime/auth-store'
 import WebSocket from 'ws'
 import { API_SURFACE, type SurfaceRow } from '../../api-surface'
@@ -141,6 +141,7 @@ function sampledInput(name: string, fixtures: ApiAloneFixtures): unknown {
     }
   }
   if (name === 'sessions.configure') return { sessionId: fixtures.mailAgentId, effort: 'high' }
+  if (name === 'hosts.reclaimInventory') return { machineId: fixtures.machineId }
   if (name === 'repos.createFolder' || name === 'repos.createRepo') {
     return {
       machineId: fixtures.machineId,
@@ -701,11 +702,8 @@ function rowOf(
           entry: surface.entry,
           cases: [
             {
-              name: 'declared command input in a complete sync envelope',
-              input: (fixtures) => ({
-                mutationId: `mut_api_surface_sync_${name.replaceAll('.', '_')}`,
-                input: sampledInput(name, fixtures) ?? {},
-              }),
+              name: 'declared command input (the harness adds its sync envelope)',
+              input: (fixtures) => sampledInput(name, fixtures) ?? {},
             },
           ],
           send: async (to, input) => {
@@ -746,6 +744,8 @@ function rowOf(
             // The test router supplies this loopback caller for A. Give C the same trusted
             // proxy fact so failed pairing attempts write the same per-peer budget.
             headers['x-forwarded-for'] = '127.0.0.1'
+            if (sent.path.startsWith('/sync/'))
+              headers[SYNC_WIRE_VERSION_HEADER] = String(CLIENT_WIRE_VERSION)
             if (request.anonymous) delete headers.cookie
             if (sent.body !== undefined) headers['content-type'] = 'application/json'
             const send = async (base: string) =>
