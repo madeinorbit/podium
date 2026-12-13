@@ -539,7 +539,7 @@ export function createKeyedAnswerBuilder<T>(
         const next = { id, order, value, point: point?.(value) }
         // An existing minimum moving back needs the ordinary ordered index.
         // Appending new bootstrap members never needs to sort prior members.
-        if (before === minimum && compareItems(next, before) > 0) {
+        if (before && before === minimum && compareItems(next, before) > 0) {
           finish().set(id, order, value)
           return
         }
@@ -547,7 +547,7 @@ export function createKeyedAnswerBuilder<T>(
         if (!minimum || before === minimum || compareItems(next, minimum) < 0) minimum = next
       },
       delete(id) {
-        if (pending && pending.get(id) === minimum) finish().delete(id)
+        if (pending && minimum && pending.get(id) === minimum) finish().delete(id)
         else if (pending) pending.delete(id)
         else finish().delete(id)
       },
