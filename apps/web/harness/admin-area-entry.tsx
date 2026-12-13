@@ -6,20 +6,23 @@
  * answers as Alice, an admin, or `?as=bob`, a member. `?tab=` picks the
  * section; `?theme=light` opens the Paper appearance.
  */
+
+import type { SettingsPage } from '@podium/client-core/ui-state'
 import { type JSX, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { useWorklistPool } from '@/app/store-worklist-pool'
-import { AdminViewerError } from '@/features/settings/AdminViewerError'
 import { useAdminSections } from '@/features/settings/admin-viewer'
 import { MachineCustody } from '@/features/settings/machine-custody'
 import { AccessSection } from '@/features/settings/sections/access'
 import { AuditSection } from '@/features/settings/sections/audit'
 import { MembersSection } from '@/features/settings/sections/members'
+import { SettingsFrame } from '@/features/settings/settings-frame'
 import {
   SETTINGS_SURFACES,
   tabsOnSurface,
   visibleSettingsGroups,
 } from '@/features/settings/surfaces'
+import { passwordCapabilities } from '@/test-support/auth-capabilities'
 import '@/index.css'
 import '@/styles.css'
 
@@ -127,7 +130,19 @@ const answers: Record<string, () => [number, unknown]> = {
           },
         ]
       : [403, { error: 'Administrator required' }],
-  '/auth/status': () => [200, { capabilities: { adminEndDeviceSignIn: true } }],
+  // The full status answer the client validates (as members.test.tsx stubs it).
+  '/auth/status': () => [
+    200,
+    {
+      needsAuth: true,
+      authed: true,
+      userId: viewer,
+      memberId: viewer,
+      syncBoundaryId: 'harness',
+      capabilities: { ...passwordCapabilities, adminEndDeviceSignIn: true },
+      prompt: 'email-password',
+    },
+  ],
   '/auth/admin/sign-ins': () =>
     viewer === 'alice'
       ? [
@@ -331,54 +346,37 @@ function Shell(): JSX.Element {
   const allowed = rail.some((g) => g.tabs.some((t) => t.key === tab))
   const pending = !allowed && viewer.status !== 'ready'
   const shown = allowed || pending ? tab : 'sessions'
+  // The pages open their flows and actions through the real settings frame (rail, header,
+  // takeovers); the harness renders inside it.
   return (
     <div
-      className="app-sheet-settings settings-panes"
       style={{ minHeight: '100vh', background: 'var(--card)', color: 'var(--text)' }}
       data-testid="admin-harness"
     >
-      <nav className="settings-rail" aria-label="Settings sections">
-        {rail.map((g) => (
-          <div className="settings-rail-section" key={g.surface}>
-            <div className="settings-eyebrow settings-rail-group">{g.label}</div>
-            {g.tabs.map((t) => (
-              <button
-                key={t.key}
-                type="button"
-                className="settings-rail-item"
-                aria-current={t.key === shown ? 'page' : undefined}
-                onClick={() => setTab(t.key)}
-              >
-                {t.label}
-              </button>
-            ))}
-          </div>
-        ))}
-        <AdminViewerError viewer={viewer} />
-      </nav>
-      <div className="settings-pane">
-        <div className="settings-pane-scroll">
-          <div className="settings-measure settings-section-enter" key={shown}>
-            {pending ? (
-              <p role="status" className="settings-prose text-muted-foreground">
-                {viewer.status === 'loading'
-                  ? 'Checking administrator access…'
-                  : 'Administrator access is unavailable.'}
-              </p>
-            ) : (
-              <>
-                {shown === 'members' && <MembersSection />}
-                {shown === 'access' && <AccessSection />}
-                {shown === 'audit' && <AuditSection />}
-                {shown === 'machines' && <MachinesStub />}
-                {!['members', 'access', 'audit', 'machines'].includes(shown) && (
-                  <p className="settings-prose">({shown})</p>
-                )}
-              </>
+      <SettingsFrame
+        page={shown as SettingsPage}
+        onPageChange={(page) => setTab(page ?? 'members')}
+        onClose={() => {}}
+        viewer={viewer}
+      >
+        {pending ? (
+          <p role="status" className="settings-prose text-muted-foreground">
+            {viewer.status === 'loading'
+              ? 'Checking administrator access…'
+              : 'Administrator access is unavailable.'}
+          </p>
+        ) : (
+          <>
+            {shown === 'members' && <MembersSection />}
+            {shown === 'access' && <AccessSection />}
+            {shown === 'audit' && <AuditSection />}
+            {shown === 'machines' && <MachinesStub />}
+            {!['members', 'access', 'audit', 'machines'].includes(shown) && (
+              <p className="settings-prose">({shown})</p>
             )}
-          </div>
-        </div>
-      </div>
+          </>
+        )}
+      </SettingsFrame>
     </div>
   )
 }
