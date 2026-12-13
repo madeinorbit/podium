@@ -113,7 +113,7 @@ implements it. `server/` is `apps/server/src/`; `identity/` is `packages/identit
 | Live paths go only to the placement holder, never a fallback | `cloud: apps/front-router/src/router.ts:114-127` |
 | Resolve cache: hits 5 min, misses 5 s, 50k entries | `cloud: apps/front-router/src/resolve-cache.ts:19-21` |
 | The static app and account pages proxy nothing; backend prefixes answer 404 | `cloud: apps/app/src/worker.ts:48-64,193-201` |
-| App shell CSP: hashed scripts, `object-src 'none'`, `base-uri 'none'`, `form-action 'self'`, frame-ancestors self and tauri | `cloud: apps/app/scripts/csp.ts:136-176`, `cloud: apps/app/src/worker.ts:143-175` |
+| App shell CSP: hashed scripts, `object-src 'none'`, `base-uri 'none'`, `form-action 'self'`, frame-ancestors self and tauri. `frame-src` admits the API origin, a deliberate trust of every `/files` response (the route UI-1 used, POD-8674) | `cloud: apps/app/scripts/csp.ts:136-176`, `cloud: apps/app/src/worker.ts:143-175` |
 
 ### B2 Edge (request to one workspace)
 
@@ -215,14 +215,14 @@ Section 7 lists every input and its check.
 | Key segments `.` and `..` refused | `packages/blob-store/src/key.ts:60` |
 | Artifact ids `^(?!\.)[A-Za-z0-9._-]+$`; content type from a fixed table, else octet-stream | `server/modules/issues/artifact-store.ts:66-108,211-259` |
 | `/files/artifact`: store is the bound workspace's; path segment must equal it | `server/file-artifact-route.ts:54-59,98-102`, `server/server.ts:2145-2157` |
-| Raw file headers: nosniff; sandbox CSP without `allow-same-origin` for HTML or a top-level load; attachment for `?download=1` | `server/raw-file-headers.ts:14-58` |
+| Raw file headers: nosniff; sandbox CSP without `allow-same-origin` on every type outside a closed inert list (raster images, PDF, audio, video, plain text, octet-stream), whatever `Sec-Fetch-Dest` says; attachment for `?download=1`. At the review base the sandbox applied only to HTML or a top-level load, and a framed SVG (hostile daemon, or a repository symlink `x.pdf` to an SVG) ran on the API origin: fixed by POD-8674. A top-level HTML file still gets forms and popups (POD-8720); no `frame-ancestors` (POD-8724) | `server/raw-file-headers.ts` |
 | The daemon reads only inside the realpath sandbox | `apps/daemon/src/file-access.ts:274-287` |
 | No signed file URLs are issued; purge delay covers any future lifetime | `server/modules/files/signed-url-lifetime.ts:9-37`, `server/server.ts` (`assertFileDelayCoversSignedUrls`) |
 | Bucket keys only on writer pools | `cloud: infra/pools.ts` (`POOL_SECRETS`) |
-| Client: markdown through DOMPurify with an href hook; external links `noopener noreferrer` | `apps/web/src/lib/markdown.ts:26-92,186-193` |
+| Client: markdown through DOMPurify (library default profile, which keeps forms, inputs and `<style>`, POD-8717) with an href hook; external links `noopener noreferrer`; reference links rewritten by a regex after sanitizing (POD-8716) | `apps/web/src/lib/markdown.ts:26-92,186-193` |
 | Client: HTML preview `srcDoc` iframe, `sandbox="allow-scripts"` for artifacts with an injected CSP, otherwise no scripts | `apps/web/src/features/files/HtmlFilePanel.tsx:105,218-225`, `apps/web/src/features/files/html-preview-transform.ts:21-94` |
-| Phone: markdown to native components; links http, https, mailto, tel, podium only | `apps/mobile/src/lib/markdown.ts:47-121`, `packages/protocol/src/links.ts:77,296` |
-| Desktop: static capability is events only; remote grants scoped to the server origin; navigation guard; external links to the OS browser | `apps/desktop/src-tauri/capabilities/default.json`, `apps/desktop/src-tauri/src/main.rs:67-80,2568-2590`, `apps/desktop/src-tauri/src/bootstrap.rs:674-713,1551-1630` |
+| Phone: markdown to native components; links http, https, mailto, tel, podium only; remote images load automatically (POD-8722). The HTML artifact WebView runs artifact script with no CSP, navigation limit or egress limit (POD-8719, `apps/mobile/src/components/ArtifactViewer.tsx`) | `apps/mobile/src/lib/markdown.ts:47-121`, `packages/protocol/src/links.ts:77,296` |
+| Desktop: static capability is events only; remote grants scoped to the server origin; navigation guard on transport (https or loopback), not origin; external links to the OS browser. `move_server` and `save_server_identity` let page script move the grants and the session cookie (POD-8718) | `apps/desktop/src-tauri/capabilities/default.json`, `apps/desktop/src-tauri/src/main.rs:67-80,2568-2590`, `apps/desktop/src-tauri/src/bootstrap.rs:674-713,1551-1630` |
 
 ### B10 Platform (accounts, sign-in, invitations)
 
@@ -382,7 +382,7 @@ registered at `server/modules/machine-queries/kinds.ts:77-121`.
 | file.search | :433 | 512 KiB | member, server |
 | file.list | :446 | 512 KiB | member, server |
 | file.read | :458 | 4 MiB | member, server |
-| file.asset | :488 | 4 MiB; `contentType` is any string (:495), see POD-8674 | server |
+| file.asset | :488 | 4 MiB; `contentType` is any string (:495), and an honest daemon's type is attacker-chosen through a symlink; the server's header rule, not the schema, makes it safe (POD-8674) | server |
 | github.status | :503 | 64 KiB | member, server |
 | github.list | :510 | 512 KiB | member, server |
 | host.memory-breakdown | :522 | 512 KiB | member, server |
@@ -445,10 +445,10 @@ Rows marked REVIEW are the hostile-daemon reviewer's to confirm or refute.
 
 The server forwards terminal bytes unchanged (`server/modules/sessions/terminal.ts:699-728`).
 The client is xterm.js (`packages/terminal-client/src/terminal-view.ts:171-195`). OSC 52
-clipboard writes are honoured and reads refused (`terminal-view.ts:233-237,987`); URL links
+clipboard reads are refused; writes are honoured with no user gesture, a pastejacking channel from repository content or a hostile daemon (`terminal-view.ts:233-237,987`, POD-8721); URL links
 match http and https only (`packages/terminal-client/src/url-link-provider.ts:15`). A
-`sessionOpenUrl` opens after the member confirms a toast
-(`apps/web/src/app/BrowserOpenOverlay.tsx:47-56`).
+`sessionOpenUrl` opens after the member confirms a toast that shows only the host, with no scheme allowlist
+(`apps/web/src/app/BrowserOpenOverlay.tsx:47-56`, POD-8723).
 
 ## 8. Not covered at this read
 
