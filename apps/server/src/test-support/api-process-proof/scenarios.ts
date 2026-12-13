@@ -13,7 +13,7 @@
  * router passes everything to it. The starred scenarios (1, 2, 5) run on both.
  *
  * The workspace has 50 running sessions on two machines (two fake daemons, `driver.ts`, each
- * holding its sessions); scenario 6 a hundred workspaces of one session each; scenario 7 the
+ * holding its sessions); scenario 6 a hundred distinct sessions on those machines; scenario 7 the
  * operator-sized corpus (222 sessions, `session-corpus.ts`).
  *
  * 1. The lost-update sequence: renames through the api pool while two daemons each report one
@@ -110,8 +110,6 @@ const number = (name: string, value: unknown) => recordNumber(`${enginePrefix}${
 interface RigOptions {
   readonly engine: Engine
   readonly root: string
-  /** Workspaces of one session each (scenario 6); otherwise one workspace. */
-  readonly workspaces?: number
   /** Extra running sessions in the (first) workspace, spread over two machines. */
   readonly sessions?: number
   /** Seed the operator-sized corpus into the (first) workspace (scenario 7). */
@@ -335,12 +333,7 @@ async function startRig(options: RigOptions): Promise<Rig> {
   let failedStartCleanup: (() => Promise<void>) | undefined
   try {
     const run = Date.now().toString(36)
-    const ids = selfHosted
-      ? [SELF_HOSTED_WORKSPACE_ID]
-      : Array.from(
-          { length: options.workspaces ?? 1 },
-          (_, index) => `ap_${run}_${String(index).padStart(3, '0')}`,
-        )
+    const ids = selfHosted ? [SELF_HOSTED_WORKSPACE_ID] : [`ap_${run}_000`]
     // The self-hosted server's SQLite file is in its state folder. As `many-workspaces/run.ts`
     // does: a fresh install starts once with nothing in it (it makes its keys), then the
     // provisioning reads the state folder as the server will.
@@ -1523,25 +1516,35 @@ async function scenario5(rig: Rig): Promise<void> {
 // ---- 6: a stop's way to the daemon ---------------------------------------------------------
 
 async function scenario6(rig: Rig): Promise<void> {
+  const driver = rig.drivers[0] as WorkspaceDriver
+  const fleet = rig.fleet as Fleet
+  const daemons = new Map<MachineId, FakeDaemon>([
+    [driver.workspace.machineId, driver.daemon],
+    [fleet.second.machineId, rig.secondDaemon as FakeDaemon],
+  ])
   const samples: number[] = []
   const misses: string[] = []
-  for (const driver of rig.drivers) {
-    const before = new Set(driver.daemon.commands.keys())
+  for (const sessionId of fleet.sessions) {
+    const machine = [...fleet.held].find(([, sessions]) => sessions.includes(sessionId))?.[0]
+    const daemon = machine && daemons.get(machine)
+    if (!daemon) throw new Error(`no fixture daemon holds ${sessionId}`)
+    const before = new Set(daemon.commands.keys())
     const sent = Date.now()
-    const answer = await call(driver, 'sessions.stop', { sessionId: driver.workspace.sessionId })
+    const answer = await call(driver, 'sessions.stop', { sessionId })
     if (!answer.ok) {
-      misses.push(`${driver.workspace.id}: ${answer.status} ${answer.text.slice(0, 150)}`)
+      misses.push(`${sessionId}: ${answer.status} ${answer.text.slice(0, 150)}`)
       continue
     }
     const park = () =>
-      [...driver.daemon.commands].find(
-        ([id, command]) => !before.has(id) && command.kind === 'session.park',
+      [...daemon.commands].find(
+        ([id, command]) =>
+          !before.has(id) && command.kind === 'session.park' && command.sessionId === sessionId,
       )?.[1]
     await waitUntil(() => park() !== undefined, 'the stop reached the daemon', 10_000, 5).catch(
       () => undefined,
     )
     const reached = park()
-    if (reached === undefined) misses.push(`${driver.workspace.id}: no park within 10 s`)
+    if (reached === undefined) misses.push(`${sessionId}: no park within 10 s`)
     else samples.push(reached.at - sent)
   }
   const figures = spread(samples)
@@ -1629,7 +1632,7 @@ async function runScenario(name: string, engine: Engine, out: string): Promise<v
   const root = mkdtempSync(join(tmpdir(), `api-proof-${name}-`))
   const options: RigOptions =
     name === '6'
-      ? { engine, root, workspaces: 100 }
+      ? { engine, root, sessions: 100 }
       : name === '7'
         ? { engine, root, corpus: true, copy: true }
         : { engine, root, sessions: 50, copy: name === '2' }
