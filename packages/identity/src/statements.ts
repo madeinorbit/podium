@@ -59,6 +59,8 @@ export interface Statement<Values, Row> {
   run(values: Values): Promise<Row[]>
 }
 
+type StatementForHandle<Values, Row> = (db: object) => Statement<Values, Row>
+
 // biome-ignore lint/suspicious/noExplicitAny: see the file header
 type Build = (db: any, t: any) => any
 
@@ -72,7 +74,7 @@ let definitions = 0
  */
 export function prepared<Values extends object, Row = never>(
   build: Build,
-): (db: object) => Statement<Values, Row> {
+): StatementForHandle<Values, Row> {
   definitions += 1
   // Postgres names a prepared statement; SQLite's prepare() ignores the argument.
   const name = `identity_${definitions}`

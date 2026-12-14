@@ -706,6 +706,154 @@ export interface PortRule {
  * share a member name cannot collapse into one answer.
  */
 export const PORT_CAPABILITIES: Readonly<Record<string, PortRule>> = {
+  'apps/server/src/modules/issues/service/workflow.ts#IssueGitWorkflowModule.crud': {
+    kind: 'contained',
+    why: 'Returns the already-composed CRUD collaborator; calling the accessor writes and publishes nothing, and its methods are walked separately.',
+  },
+  'apps/server/src/modules/concertmaster/service.ts#ConcertmasterDeps.enabled': {
+    kind: 'contained',
+    why: 'Reads the feature policy and current settings to decide whether Concertmaster is enabled; it publishes nothing.',
+  },
+  'apps/server/src/modules/concertmaster/service.ts#ConcertmasterDeps.session': {
+    kind: 'contained',
+    why: 'Reads the session row and its Concertmaster marker; no write or publication.',
+  },
+  'apps/server/src/modules/concertmaster/service.ts#ConcertmasterDeps.message': {
+    kind: 'contained',
+    why: 'Reads the delivered message row; no write or publication.',
+  },
+  'apps/server/src/modules/notices/emit.ts#NoticeService.mintId': {
+    kind: 'contained',
+    why: 'Generates an in-memory identifier for the notice row; it is published only with the committed row.',
+  },
+  'apps/server/src/modules/notices/emit.ts#NoticeService.now': {
+    kind: 'contained',
+    why: 'Reads time for notice row timestamps; nothing outside the process observes the read.',
+  },
+  'apps/server/src/modules/interactions/service.ts#InteractionServiceDeps.machineOf': {
+    kind: 'contained',
+    why: 'The answer gateway reads the saved machine of the running session through answerMachineOf; it makes no daemon request.',
+  },
+  'apps/server/src/modules/interactions/service.ts#InteractionServiceDeps.order': {
+    kind: 'contained',
+    why: 'The answer gateway writes the session.answer command with its claim in the same store transaction; the machine receives it after commit.',
+  },
+  'apps/server/src/modules/automations/service.ts#AutomationsDeps.principalForOwner': {
+    kind: 'contained',
+    why: 'Resolves the automation owner from durable membership and delegation rows; it writes and publishes nothing.',
+  },
+  'apps/server/src/modules/automations/service.ts#AutomationsDeps.mayResume': {
+    kind: 'contained',
+    why: 'Reads session ownership and the current machine-use grant before queuing a resume; no daemon request or publication.',
+  },
+  'apps/server/src/modules/automations/prompt.ts#DeliverAutomationPrompt.DeliverAutomationPrompt': {
+    kind: 'contained',
+    why: 'automationPromptSender stores an owner-attributed message through the scheduler writer; its queue and run records commit together and delivery waits for commit.',
+  },
+  'apps/server/src/modules/automations/service.ts#AutomationsDeps.place': {
+    kind: 'contained',
+    why: 'placeAutomation resolves grants and saved machine inventory to choose the start location; it performs no machine query or external write.',
+  },
+  'apps/server/src/modules/automations/service.ts#AutomationsDeps.createIssue': {
+    kind: 'contained',
+    why: 'The composition creates the automation issue through IssueCrudModule in the open store transaction with startNow false; rollback removes its rows.',
+  },
+  'apps/server/src/modules/automations/service.ts#AutomationsDeps.spawnSession': {
+    kind: 'contained',
+    why: 'The automation start writes the session, launch command and initial queued prompt together; the daemon acts only after their transaction commits.',
+  },
+  'apps/server/src/modules/automations/service.ts#AutomationsDeps.sessionOwnerUserId': {
+    kind: 'contained',
+    why: 'Reads the saved owner of the target session to refuse cross-owner automation resumes; no write or publication.',
+  },
+  'apps/server/src/modules/automations/service.ts#AutomationsDeps.liveSessionIds': {
+    kind: 'contained',
+    why: 'Reads the running-session facts used by the automation overlap check; it sends and writes nothing.',
+  },
+  'apps/server/src/modules/usage/measure-job.ts#<module>.now': {
+    kind: 'contained',
+    why: 'Reads time for the saved usage measurement; no external publication.',
+  },
+  'apps/server/src/modules/housekeeping/projector-lag.ts#ProjectorLagWatch.now': {
+    kind: 'contained',
+    why: 'Reads time to compare saved projector cursors and diagnostic intervals; no external publication.',
+  },
+  'apps/server/src/modules/housekeeping/projector-lag.ts#ProjectorLagLog.warn': {
+    kind: 'exempt',
+    why: 'A diagnostic about projector lag, under the same rule 19 diagnostic exemption as the logger package; rollback does not invalidate the observation.',
+  },
+  'apps/server/src/modules/housekeeping/projector-lag.ts#ProjectorLagLog.info': {
+    kind: 'exempt',
+    why: 'A diagnostic that a projector caught up, under the logger diagnostic exemption; no state is published to system subscribers.',
+  },
+  'apps/server/src/plan-limits.ts#WorkspaceLimitsOf.WorkspaceLimitsOf': {
+    kind: 'contained',
+    why: 'The deployment policy port reads the workspace plan limits and returns their value; it changes no plan, accepts no resource and publishes nothing.',
+  },
+  'apps/server/src/store/executor/executor.ts#StoreExecutor.transact': {
+    kind: 'contained',
+    why: 'The ambient executor transaction machinery beneath the declared query-runner opener; its statements join the open unit and follow-up effects wait for commit.',
+  },
+  'apps/server/src/store.ts#StoreDatabase.fn': {
+    kind: 'opaque',
+    why: 'The callback forwarded by transactFor to the executor; its body belongs to the caller, rather than to this forwarding database adapter.',
+  },
+  'packages/identity/src/types.ts#TransactionPort.TransactionPort': {
+    kind: 'contained',
+    why: 'The edition-supplied identity transaction runner is bound to the server store transaction; its statements and captures join that unit of work.',
+  },
+  'packages/identity/src/statements.ts#Statement.run': {
+    kind: 'contained',
+    why: 'Executes the prepared identity SQL statement on its supplied root or transaction handle; rollback discards its database writes and no non-database effect is published.',
+  },
+  'packages/identity/src/statements.ts#StatementForHandle.StatementForHandle': {
+    kind: 'contained',
+    why: 'The prepared statement factory reads its handle cache and builds a SQL statement when missing; it does not execute the statement or publish a change.',
+  },
+  'apps/server/src/store/executor/sync-drizzle.ts#QueryLayer.build': {
+    kind: 'contained',
+    why: 'Constructs the dialect query layer over the supplied client; creating the adapter executes no SQL and publishes nothing.',
+  },
+  'apps/server/src/store/executor/driver.ts#QueryClient.batch': {
+    kind: 'contained',
+    why: 'Runs SQL statements atomically through the ambient store executor; the batch joins the caller transaction and performs no non-database publication.',
+  },
+  'apps/server/src/store/executor/driver.ts#QueryClient.writeAll': {
+    kind: 'contained',
+    why: 'Executes a SQL write returning rows through the current transaction client; its writes roll back with that unit and publish nothing before commit.',
+  },
+  'apps/server/src/store/executor/driver.ts#QueryClient.writeGet': {
+    kind: 'contained',
+    why: 'Executes a SQL write returning one row through the current transaction client; rollback removes the write and no outside observer is notified.',
+  },
+  'apps/server/src/store/executor/driver.ts#QueryClient.all': {
+    kind: 'contained',
+    why: 'Runs a SQL read through the current transaction client; no write or publication outside the database.',
+  },
+  'apps/server/src/store/executor/driver.ts#QueryClient.get': {
+    kind: 'contained',
+    why: 'Runs a single-row SQL read through the current transaction client; no external publication.',
+  },
+  'apps/server/src/store/executor/driver.ts#QueryClient.run': {
+    kind: 'contained',
+    why: 'Executes a SQL write through the current transaction client; it rolls back with that unit and publishes no non-database effect.',
+  },
+  'apps/server/src/store/executor/sync-drizzle.ts#<module>.statement': {
+    kind: 'opaque',
+    why: 'The statement callback handed to the root SQL wrapper; its body is supplied by the query adapter and its SQL remains inside the executor unit.',
+  },
+  'packages/identity/src/counted-limits.ts#CountedLimits.sweep': {
+    kind: 'contained',
+    why: 'Deletes one bounded batch of expired counter rows and reads the next deadline on the supplied identity handle; rollback removes the deletion.',
+  },
+  'apps/server/src/modules/jobs/expiry-kind.ts#ExpiryJobKindOptions.removeExpired': {
+    kind: 'contained',
+    why: 'The expiry kind contract supplies a bounded SQL deletion and next-deadline read; both run in the job finishing transaction and publish nothing before commit.',
+  },
+  'apps/server/src/modules/fleet/revoke-after-uninstall-job.ts#<module>.now': {
+    kind: 'contained',
+    why: 'Reads time for the uninstall revocation command rows; no external publication.',
+  },
   'apps/server/src/workspace-lifecycle.ts#WorkspaceLifecycle.clock': {
     kind: 'contained',
     why: 'Reads the injected lifecycle clock for transaction timestamps; it publishes nothing.',
@@ -794,10 +942,11 @@ export const PORT_CAPABILITIES: Readonly<Record<string, PortRule>> = {
     kind: 'contained',
     why: 'Reads the durable member-session facts of the issue through issueMemberRows in the API composition; no write or external publication.',
   },
-  'apps/server/src/modules/issue-session-rows.ts#IssueSessionRowsDeps.failMessagesToRemovedSessions': {
-    kind: 'contained',
-    why: 'The message service fails waiting mail and stores sender notices in the removal transaction through the supplied write scope; subscriber delivery waits for commit.',
-  },
+  'apps/server/src/modules/issue-session-rows.ts#IssueSessionRowsDeps.failMessagesToRemovedSessions':
+    {
+      kind: 'contained',
+      why: 'The message service fails waiting mail and stores sender notices in the removal transaction through the supplied write scope; subscriber delivery waits for commit.',
+    },
   'apps/server/src/modules/sessions/turn-rows.ts#TurnRowParts.handingOn': {
     kind: 'contained',
     why: 'MessageDeliveryService.onQueuedInputHandingOn moves the message ledger row through the supplied writer in the queued-input transaction; rollback discards both.',
@@ -810,10 +959,11 @@ export const PORT_CAPABILITIES: Readonly<Record<string, PortRule>> = {
     kind: 'contained',
     why: 'Reads time for queued input and run-command rows; no external publication.',
   },
-  'apps/server/src/modules/sessions/queued-input-authz.ts#QueuedInputAuthzPorts.authorizeQueuedMessage': {
-    kind: 'contained',
-    why: 'The message apply check reads the queued message and its sender authorization from rows; it sends no message and changes no external state.',
-  },
+  'apps/server/src/modules/sessions/queued-input-authz.ts#QueuedInputAuthzPorts.authorizeQueuedMessage':
+    {
+      kind: 'contained',
+      why: 'The message apply check reads the queued message and its sender authorization from rows; it sends no message and changes no external state.',
+    },
   'apps/server/src/modules/sessions/session-principals.ts#SessionPrincipalPorts.issueForCwd': {
     kind: 'contained',
     why: 'Reads the issue whose worktree contains the path through the issue access index; no write or publication.',

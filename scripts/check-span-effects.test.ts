@@ -255,8 +255,9 @@ describe('rule 19: observability, not kind', () => {
         rows.write(() => { ${body} })
       }
     `
-    expect(observableKeys(run(subject('feed.announce(1)'), extra)))
-      .toEqual(['apps/server/src/ports.ts#FeedPort.announce'])
+    expect(observableKeys(run(subject('feed.announce(1)'), extra))).toEqual([
+      'apps/server/src/ports.ts#FeedPort.announce',
+    ])
     const deferred = run(subject("applyAfterCommit(() => feed.announce(1), 'applied')"), extra)
     expect(deferred.roots).toHaveLength(1)
     expect(observableKeys(deferred)).toEqual([])
@@ -449,7 +450,9 @@ describe('the tables cannot rot quietly', () => {
     // Pinned where the declaration really is: covered, and not stale.
     const pinned = analyze(program, {
       ...shared,
-      exemptions: [{ file: 'apps/server/src/machinery.ts', line: 2, why: 'machinery, not a mouth' }],
+      exemptions: [
+        { file: 'apps/server/src/machinery.ts', line: 2, why: 'machinery, not a mouth' },
+      ],
     })
     expect(pinned.staleExemptions).toEqual([])
     expect(judge(pinned, []).failures.join('\n')).not.toContain('UNNAMED transaction opener')
@@ -459,7 +462,9 @@ describe('the tables cannot rot quietly', () => {
     // only the first half fired.
     const drifted = analyze(program, {
       ...shared,
-      exemptions: [{ file: 'apps/server/src/machinery.ts', line: 3, why: 'machinery, not a mouth' }],
+      exemptions: [
+        { file: 'apps/server/src/machinery.ts', line: 3, why: 'machinery, not a mouth' },
+      ],
     })
     expect(drifted.staleExemptions).toEqual([{ file: 'apps/server/src/machinery.ts', line: 3 }])
     const failures = judge(drifted, []).failures.join('\n')

@@ -6,6 +6,7 @@ import {
 } from '@podium/model'
 import { fixtureWriteScope } from '@podium/sync/testing'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { serverFeatureFacts } from '../../features'
 import type { SessionStore } from '../../store'
 import { seedAgentSessions } from '../../test-support/agent-session-rows'
 import { runJobNow } from '../../test-support/jobs'
@@ -36,8 +37,10 @@ async function ask(id: string, title = 'Ship today?') {
   })
 }
 
-const reconcile = async (entryId: string) =>
-  await store.transact(async () => await reconcileAskNotice(store, entryId, () => at))
+const reconcile = async (entryId: string) => {
+  const facts = serverFeatureFacts()
+  return await store.transact(async () => await reconcileAskNotice(store, entryId, facts, () => at))
+}
 
 /** The person's open notices of asks. */
 const open = async () =>

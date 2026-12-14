@@ -2,7 +2,12 @@ import { OFFLINE_FEATURE_FACTS, resolveFeatureStates } from '@podium/protocol'
 import { DEFAULT_SETTINGS, normalizeSettings, type PodiumSettings } from '@podium/runtime'
 import { PodiumConfig } from '@podium/runtime/config'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { getFeatureStates, isFeatureEnabled, serverFeatureFacts } from './features'
+import {
+  getFeatureStates,
+  isFeatureEnabled,
+  isFeatureEnabledFromFacts,
+  serverFeatureFacts,
+} from './features'
 
 function settings(experimental: Record<string, boolean> = {}): PodiumSettings {
   return { ...DEFAULT_SETTINGS, experimental }
@@ -13,6 +18,19 @@ function settings(experimental: Record<string, boolean> = {}): PodiumSettings {
 const EDGE = 'workflows'
 
 describe('getFeatureStates', () => {
+  it('uses current preferences with server facts captured before a write', () => {
+    const facts = serverFeatureFacts({}, { PODIUM_APP_VERSION: 'dev' })
+    expect(isFeatureEnabledFromFacts(EDGE, settings({ [EDGE]: false }), facts)).toBe(false)
+    expect(isFeatureEnabledFromFacts(EDGE, settings({ [EDGE]: true }), facts)).toBe(true)
+    expect(isFeatureEnabledFromFacts(EDGE, settings(), facts, true)).toBe(true)
+
+    const forced = serverFeatureFacts(
+      { features: { [EDGE]: false } },
+      { PODIUM_APP_VERSION: 'dev' },
+    )
+    expect(isFeatureEnabledFromFacts(EDGE, settings({ [EDGE]: true }), forced, true)).toBe(false)
+  })
+
   it('loads stored settings with the removed specs flag and ignores it', () => {
     const stored = JSON.parse('{"experimental":{"specs":true,"automations":true}}')
     const loaded = normalizeSettings(stored)

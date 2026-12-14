@@ -1,6 +1,7 @@
 /** A person's confirmed message joins the curated conversation durably. */
 import { asSessionId } from '@podium/model'
-import { isFeatureEnabled } from '../../features'
+import type { ServerFeatureFacts } from '@podium/protocol'
+import { isFeatureEnabledFromFacts } from '../../features'
 import type { SessionStore } from '../../store'
 import { recordDelivered } from './service'
 
@@ -8,6 +9,7 @@ import { recordDelivered } from './service'
 export async function recordDeliveredMessage(
   store: SessionStore,
   messageId: string,
+  facts: ServerFeatureFacts,
 ): Promise<boolean> {
   const message = await store.messages.getMessage(messageId)
   if (
@@ -21,7 +23,8 @@ export async function recordDeliveredMessage(
   return await recordDelivered(
     {
       entries: store.concertmaster,
-      enabled: async () => isFeatureEnabled('concertmaster', await store.settings.getSettings()),
+      enabled: async () =>
+        isFeatureEnabledFromFacts('concertmaster', await store.settings.getSettings(), facts),
       message: async () => message,
       session: async (id) => {
         const row = await store.sessions.getSession(id)

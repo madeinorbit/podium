@@ -80,7 +80,20 @@ export function isFeatureEnabled(
   env: EnvSource = process.env,
   defaultWhenUnset = false,
 ): boolean {
-  const { flags } = getFeatureStates(settings, config, env)
+  return isFeatureEnabledFromFacts(id, settings, serverFeatureFacts(config, env), defaultWhenUnset)
+}
+
+/** Resolve stored preferences against server facts read before the write transaction. */
+export function isFeatureEnabledFromFacts(
+  id: FeatureId,
+  settings: PodiumSettings,
+  facts: ServerFeatureFacts,
+  defaultWhenUnset = false,
+): boolean {
+  const { flags } = resolveFeatureStates(facts, {
+    experimental: settings.experimental,
+    updateChannel: settings.deployment.updateChannel,
+  })
   const flag = flags.find((f) => f.id === id)
   return flag?.source === 'default' ? defaultWhenUnset : (flag?.enabled ?? defaultWhenUnset)
 }

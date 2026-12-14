@@ -19,7 +19,8 @@
  */
 
 import { asUserId, machinePathBasename, parseConcertmasterEntryRowId } from '@podium/model'
-import { isFeatureEnabled } from '../../features'
+import type { ServerFeatureFacts } from '@podium/protocol'
+import { isFeatureEnabledFromFacts, serverFeatureFacts } from '../../features'
 import { concertmasterEntries } from '../../migrations/schema'
 import { asSystemWrite } from '../../plain-command-scope'
 import type { SessionStore } from '../../store'
@@ -40,6 +41,7 @@ export type AskNoticeOutcome = 'raised' | 'resolved'
 export async function reconcileAskNotice(
   store: SessionStore,
   entryId: string,
+  facts: ServerFeatureFacts,
   now: () => string = () => new Date().toISOString(),
 ): Promise<AskNoticeOutcome> {
   const notices = new NoticeService({ notices: store.notices, now })
@@ -56,7 +58,7 @@ export async function reconcileAskNotice(
     !owner ||
     session.concertmaster !== true ||
     session.deletedAt ||
-    !isFeatureEnabled('concertmaster', await store.settings.getSettings())
+    !isFeatureEnabledFromFacts('concertmaster', await store.settings.getSettings(), facts)
   ) {
     await asSystemWrite(async () => await notices.resolveNotices(key))
     return 'resolved'
@@ -102,6 +104,7 @@ export const concertmasterAskAttention = defineReaction({
     if (store === undefined) throw new Error('an ask notice requires a workspace')
     // The record id is the feed id: the session, then the entry.
     const { entryId } = parseConcertmasterEntryRowId(ctx.recordId)
-    return await ctx.commit(async () => await reconcileAskNotice(store, entryId), 'done')
+    const facts = serverFeatureFacts()
+    return await ctx.commit(async () => await reconcileAskNotice(store, entryId, facts), 'done')
   },
 })

@@ -1,4 +1,5 @@
 import { parseMessageRecordRowId } from '@podium/model'
+import { serverFeatureFacts } from '../../features'
 import { messages } from '../../migrations/schema'
 import { defineReaction } from '../reactions/define'
 import { recordDeliveredMessage } from './delivered'
@@ -16,6 +17,7 @@ export const concertmasterRecordDelivered = defineReaction({
     const store = ctx.store
     if (store === undefined) throw new Error('recording a delivered message requires a workspace')
     const { messageId } = parseMessageRecordRowId(ctx.recordId)
-    return await ctx.commit(async () => await recordDeliveredMessage(store, messageId), 'done')
+    const facts = serverFeatureFacts()
+    return await ctx.commit(async () => await recordDeliveredMessage(store, messageId, facts), 'done')
   },
 })
