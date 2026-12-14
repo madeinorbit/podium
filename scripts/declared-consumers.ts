@@ -281,6 +281,20 @@ export function readSitesOf(
   const checker = program.getTypeChecker()
   const wanted = new Map<ts.Symbol, string>()
   for (const t of targets) wanted.set(t.symbol, t.key)
+  // Union, intersection and generic properties may have transient symbols.
+  // Resolve their declaration roots through the checker; spelling alone still
+  // gives no authority to count a structurally copied or cast-erased field.
+  const keysOf = (symbol: ts.Symbol | undefined): string[] => {
+    if (!symbol) return []
+    const keys = new Set<string>()
+    for (const root of [symbol, ...checker.getRootSymbols(symbol)]) {
+      const key = wanted.get(
+        root.flags & ts.SymbolFlags.Alias ? checker.getAliasedSymbol(root) : root,
+      )
+      if (key !== undefined) keys.add(key)
+    }
+    return [...keys]
+  }
   /** Property name → the target keys declaring it, for shadow detection. */
   const byName = new Map<string, string[]>()
   for (const t of targets) {
@@ -306,14 +320,9 @@ export function readSitesOf(
         line: sf.getLineAndCharacterOfPosition(nameNode.getStart(sf)).line + 1,
       })
       const symbol = checker.getSymbolAtLocation(nameNode)
-      const key = symbol
-        ? (wanted.get(symbol) ??
-          (symbol.flags & ts.SymbolFlags.Alias
-            ? wanted.get(checker.getAliasedSymbol(symbol))
-            : undefined))
-        : undefined
-      if (key !== undefined) {
-        found.get(key)?.push(at())
+      const keys = keysOf(symbol)
+      if (keys.length > 0) {
+        for (const key of keys) found.get(key)?.push(at())
         return
       }
       // Same spelling, different (or unresolved) symbol — a cast, a structural
@@ -341,10 +350,10 @@ export function readSitesOf(
         if (ts.isIdentifier(nameNode)) {
           const propertyName = nameNode.text
           const symbol = checker.getTypeAtLocation(node.parent).getProperty(propertyName)
-          const key = symbol ? wanted.get(symbol) : undefined
-          if (key !== undefined) {
+          const keys = keysOf(symbol)
+          if (keys.length > 0) {
             const { line } = sf.getLineAndCharacterOfPosition(nameNode.getStart(sf))
-            found.get(key)?.push({ file: rel, line: line + 1 })
+            for (const key of keys) found.get(key)?.push({ file: rel, line: line + 1 })
           } else record(nameNode, propertyName)
         }
       }

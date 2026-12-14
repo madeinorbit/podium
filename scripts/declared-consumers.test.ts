@@ -129,6 +129,27 @@ describe('declared-consumers: the classifier can say YES', () => {
       ),
     ).toBe(1)
   })
+
+  it('finds a union property and its destructured read through their declaration roots', () => {
+    expect(productReadCount({
+      'consumer.ts': `import type { CommandPolicy, Unrelated } from './decl'
+        export const f = <T extends CommandPolicy | Unrelated>(p: T) => {
+          const { roleFloor } = p
+          return p.roleFloor === roleFloor
+        }`,
+    }, KEY_ROLE_FLOOR)).toBe(2)
+  })
+
+  it('finds an intersection property without crediting unrelated structural copies', () => {
+    const fields = analyseSources({
+      'consumer.ts': `import type { CommandPolicy, Unrelated } from './decl'
+        export const f = <T extends CommandPolicy & Unrelated>(p: T) => p['roleFloor']
+        export const copy = (p: { roleFloor: string }) => p.roleFloor`,
+    })
+    const field = fields.find((f) => f.key === KEY_ROLE_FLOOR)
+    expect(field?.productReads).toHaveLength(1)
+    expect(field?.shadowedReads).toHaveLength(1)
+  })
 })
 
 describe('declared-consumers: the classifier can say NO', () => {
