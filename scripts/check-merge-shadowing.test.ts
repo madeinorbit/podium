@@ -6,6 +6,26 @@ import { describe, expect, it, vi } from 'vitest'
 import { main, scanSource } from './check-merge-shadowing'
 
 describe('scanSource — module exports', () => {
+  it('does not flag one model class merged with its schema field interface', () => {
+    expect(
+      scanSource(
+        'models.ts',
+        'export interface SessionModel extends SchemaFields {}\nexport class SessionModel {}',
+      ),
+    ).toEqual([])
+  })
+
+  it('still flags two model classes beside a schema field interface', () => {
+    expect(
+      scanSource(
+        'models.ts',
+        'export interface SessionModel extends SchemaFields {}\nexport class SessionModel {}\nexport class SessionModel {}',
+      ),
+    ).toEqual([
+      { file: 'models.ts', kind: 'module-export', name: 'SessionModel', lines: [1, 2, 3] },
+    ])
+  })
+
   it('does not flag a TypeScript overload set (POD-1355)', () => {
     const src = [
       'export function resumeKind(kind: HarnessAgent): string',
@@ -74,6 +94,20 @@ describe('scanSource — module exports', () => {
  *  legal TypeScript. Pinning the literal text is the point: a paraphrase would
  *  drift away from the shape that actually fooled it. */
 describe('scanSource — class members that legally share a name (POD-2817)', () => {
+  it('keeps a static factory separate from the instance method it creates', () => {
+    const src = [
+      'class Vault {',
+      '  static open(): Vault {',
+      '    return new Vault()',
+      '  }',
+      '  open(): void {',
+      '    this.unseal()',
+      '  }',
+      '}',
+    ].join('\n')
+    expect(scanSource('vault.ts', src)).toEqual([])
+  })
+
   it('does not flag a method overload set — apps/server/src/live/gateway/ws-server.ts `on`', () => {
     const src = [
       'class Socket {',
@@ -150,6 +184,25 @@ describe('scanSource — class members that legally share a name (POD-2817)', ()
  *  Each case below is the shape a bad merge actually produces — two live bodies
  *  for one name, the later silently winning. */
 describe('scanSource — class members that genuinely shadow', () => {
+  it('still flags duplicate static factories beside an instance method', () => {
+    const src = [
+      'class Vault {',
+      '  static open(): Vault {',
+      '    return new Vault()',
+      '  }',
+      '  open(): void {',
+      '    this.unseal()',
+      '  }',
+      '  static open(): Vault {',
+      '    return new Vault()',
+      '  }',
+      '}',
+    ].join('\n')
+    expect(scanSource('vault.ts', src)).toEqual([
+      { file: 'vault.ts', kind: 'class-member', name: 'open', lines: [2, 8] },
+    ])
+  })
+
   it('fires on two implementation bodies for one method — the POD-1246 merge shape', () => {
     const src = [
       'class SyncRepository {',

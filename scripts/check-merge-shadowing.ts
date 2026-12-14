@@ -100,6 +100,7 @@ interface MemberDecl {
   line: number
   kind: MemberKind
   hasBody: boolean
+  static: boolean
 }
 
 /** `get`/`set` out of a member's modifier run. Matched with a trailing `\s` so a
@@ -124,7 +125,9 @@ function classMemberDupes(file: string, clean: string): ShadowFinding[] {
       // Only implementations can shadow: a signature without a body contributes
       // no runtime behaviour for a later definition to silently win over.
       const bodies = decls.filter((d) => d.hasBody)
-      const shadowed = bodies.filter((d) => bodies.filter((o) => o.kind === d.kind).length > 1)
+      const shadowed = bodies.filter(
+        (d) => bodies.filter((o) => o.kind === d.kind && o.static === d.static).length > 1,
+      )
       if (shadowed.length > 0) {
         findings.push({ file, kind: 'class-member', name, lines: shadowed.map((d) => d.line) })
       }
@@ -149,7 +152,12 @@ function classMemberDupes(file: string, clean: string): ShadowFinding[] {
         if (!['constructor', 'if', 'for', 'while', 'switch', 'return', 'catch'].includes(name)) {
           const kind = accessorKind(mods)
           const at = seen.get(name) ?? []
-          at.push({ line: n + 1, kind, hasBody: !declarationLacksBody(lines, n) })
+          at.push({
+            line: n + 1,
+            kind,
+            hasBody: !declarationLacksBody(lines, n),
+            static: /\bstatic\s/.test(mods),
+          })
           seen.set(name, at)
         }
       }
@@ -225,7 +233,12 @@ function moduleExportDupes(file: string, clean: string): ShadowFinding[] {
         at.map((l) => /export\s+(?:declare\s+)?(\w+)/.exec(lines[l - 1] ?? '')?.[1]),
       )
       const zodPair = kinds.size === at.length && kinds.has('type')
-      if (!zodPair) findings.push({ file, kind: 'module-export', name, lines: at })
+      // The pool installs schema fields at runtime and declares their types by
+      // merging one interface into its model class. The interface emits no
+      // value that could replace the class; a second class still shadows it.
+      const classInterfacePair = at.length === 2 && kinds.has('class') && kinds.has('interface')
+      if (!zodPair && !classInterfacePair)
+        findings.push({ file, kind: 'module-export', name, lines: at })
     }
   }
   return findings
