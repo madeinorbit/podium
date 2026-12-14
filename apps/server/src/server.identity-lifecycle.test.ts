@@ -208,30 +208,33 @@ describe('hosted identity binding lifetimes', () => {
   })
 
   it('the api data host queues concurrent workspace loads behind its load gate', async () => {
-    const entered = Promise.withResolvers<void>()
-    const finish = Promise.withResolvers<void>()
+    let markEntered = () => {}
+    let finishLoad = () => {}
+    const entered = new Promise<void>((resolve) => {
+      markEntered = resolve
+    })
+    const finish = new Promise<void>((resolve) => {
+      finishLoad = resolve
+    })
     const handle = await boot(['api'], {
       workspaceLimits: { loadConcurrency: 1 },
-      plugins: [
-        {
-          name: 'hold-data-load',
-          register: () => {},
-          onWorkspace: async () => {
-            entered.resolve()
-            await finish.promise
-          },
+      workspaces: {
+        identity: (id) => async (deps) => {
+          markEntered()
+          await finish
+          return workspaces.identity(id)(deps)
         },
-      ],
+      },
     })
     const first = handle.hosts.data.acquire(A, 'request')
-    await entered.promise
+    await entered
     const second = handle.hosts.data.acquire(B, 'request')
     try {
       await vi.waitFor(() =>
         expect(handle.hosts.data.counts()).toMatchObject({ loadsRunning: 1, loadsQueued: 1 }),
       )
     } finally {
-      finish.resolve()
+      finishLoad()
       for (const hold of await Promise.all([first, second])) hold.release()
     }
     expect(handle.hosts.data.counts()).toMatchObject({ loads: 2, loadsRunning: 0, loadsQueued: 0 })
