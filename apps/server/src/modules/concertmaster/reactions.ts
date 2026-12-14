@@ -18,6 +18,9 @@ export const concertmasterRecordDelivered = defineReaction({
     if (store === undefined) throw new Error('recording a delivered message requires a workspace')
     const { messageId } = parseMessageRecordRowId(ctx.recordId)
     const facts = serverFeatureFacts()
-    return await ctx.commit(async () => await recordDeliveredMessage(store, messageId, facts), 'done')
+    return await ctx.commit(
+      async () => await recordDeliveredMessage(store, messageId, facts),
+      'done',
+    )
   },
 })
