@@ -1719,7 +1719,12 @@ exec "$CANARY_REAL_CLI" "$@"
       let refusal: Error | undefined
       await waitUntil(
         async () => {
-          const history = await api.operations.history.query({ kind: 'update', limit: 1 })
+          // The API and its machine child are both replaced. A request can meet
+          // the gateway's temporary unavailable response during that handover.
+          const history = await api.operations.history
+            .query({ kind: 'update', limit: 1 })
+            .catch(() => undefined)
+          if (!history) return false
           const operation = history.find((candidate) => candidate.id === update.operationId)
           if (operation?.state === 'failed') {
             refusal = new Error(
@@ -1736,9 +1741,8 @@ exec "$CANARY_REAL_CLI" "$@"
       if (refusal) throw refusal
       await waitUntil(
         async () => {
-          const row = (await api.updates.fleet.query()).allMachines.find(
-            (machine) => machine.id === hostId,
-          )
+          const fleet = await api.updates.fleet.query().catch(() => undefined)
+          const row = fleet?.allMachines.find((machine) => machine.id === hostId)
           return row?.version === proposal.version && row.state === 'current' && row.online
         },
         'supervisor confirmation of the new server machine',
@@ -1757,7 +1761,9 @@ exec "$CANARY_REAL_CLI" "$@"
         installKind: 'installed',
       })
       await waitUntil(async () => {
-        const history = await api.operations.history.query({ kind: 'update', limit: 1 })
+        const history = await api.operations.history
+          .query({ kind: 'update', limit: 1 })
+          .catch(() => [])
         return history.some(
           (operation) => operation.id === update.operationId && operation.state === 'done',
         )
