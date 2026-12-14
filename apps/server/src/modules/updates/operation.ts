@@ -20,6 +20,7 @@ import {
   targetPlatforms,
 } from '@podium/protocol'
 import { updateFingerprint } from '@podium/runtime/machine-update'
+import { MachineUpdateControlError } from '@podium/runtime/machine-update-control'
 import {
   DEFAULT_DOWNLOAD_STALL_TIMEOUT_MS,
   DEFAULT_DOWNLOAD_TIMEOUT_MS,
@@ -224,6 +225,7 @@ export const UPDATE_ERROR_CODES = [
   /** The supervisor installed the target but could not hand over to it. */
   'handover-failed',
   'supervisor-control-endpoint-missing',
+  'supervisor-control-unavailable',
   'server-did-not-reach-target',
   'web-build-failed',
   'preparation-failed',
@@ -330,7 +332,10 @@ export type UpdateFailure =
       detail?: string
     }
   | {
-      code: 'download-failed' | 'supervisor-control-endpoint-missing'
+      code:
+        | 'download-failed'
+        | 'supervisor-control-endpoint-missing'
+        | 'supervisor-control-unavailable'
       places?: string[]
       names?: string[]
       detail?: string
@@ -596,6 +601,13 @@ export function describeUpdateOperationFailure(failure: UpdateFailure): Operatio
         code: failure.code,
         message:
           'Supervisor control endpoint missing. The running supervisor cannot receive update grants. Restart the parent service, then retry.',
+        ...(failure.detail ? { detail: failure.detail } : {}),
+      }
+    case 'supervisor-control-unavailable':
+      return {
+        code: failure.code,
+        message:
+          'The server could not reach the supervisor update control endpoint. Restart the parent service, then retry.',
         ...(failure.detail ? { detail: failure.detail } : {}),
       }
     case 'handover-timeout':
@@ -2432,7 +2444,10 @@ function ensureCoordinatorReplacement(
   grant?: UpdateGrantMessage,
 ): Promise<StepOutcome> {
   let runs = coordinatorRuns.get(context.updates)
-  if (!runs) coordinatorRuns.set(context.updates, (runs = new Map()))
+  if (!runs) {
+    runs = new Map()
+    coordinatorRuns.set(context.updates, runs)
+  }
   const key = JSON.stringify([operation.id, stepId, grant?.grantId])
   const existing = runs.get(key)
   if (existing) return existing
@@ -2549,12 +2564,14 @@ async function runCoordinatorReplacement(
         state: 'failed',
         error: describeUpdateOperationFailure({
           code:
-            (error instanceof Error ? error.message : String(error)) ===
-            'supervisor control endpoint missing'
-              ? 'supervisor-control-endpoint-missing'
-              : classified === 'artifact-unreachable' || classified === 'artifact-not-published'
-                ? classified
-                : 'download-failed',
+            error instanceof MachineUpdateControlError
+              ? error.reasonCode
+              : (error instanceof Error ? error.message : String(error)) ===
+                  'supervisor control endpoint missing'
+                ? 'supervisor-control-endpoint-missing'
+                : classified === 'artifact-unreachable' || classified === 'artifact-not-published'
+                  ? classified
+                  : 'download-failed',
           detail: describeError(error),
         }),
       }

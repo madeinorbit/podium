@@ -1,19 +1,19 @@
-import { randomBytes, timingSafeEqual, createHash } from 'node:crypto'
+import { createHash, randomBytes, timingSafeEqual } from 'node:crypto'
 import {
   chmodSync,
   mkdirSync,
   readFileSync,
   renameSync,
-  rmSync,
   rmdirSync,
+  rmSync,
   writeFileSync,
 } from 'node:fs'
 import { createServer, request } from 'node:http'
 import { createServer as createNetServer, type Server as NetServer } from 'node:net'
-import { tmpdir } from 'node:os'
+import { homedir } from 'node:os'
 import { join } from 'node:path'
-import type { NativeMachineUpdateAdapter } from './machine-update-native'
 import type { MachineUpdateExecutor } from './machine-update'
+import type { NativeMachineUpdateAdapter } from './machine-update-native'
 
 interface Endpoint {
   socketPath: string
@@ -21,6 +21,18 @@ interface Endpoint {
   pid: number
 }
 const endpointPath = (runtimeDir: string) => join(runtimeDir, 'machine-update-control.json')
+
+export class MachineUpdateControlError extends Error {
+  constructor(
+    readonly reasonCode: 'supervisor-control-endpoint-missing' | 'supervisor-control-unavailable',
+    message: string,
+    cause: unknown,
+  ) {
+    super(message, { cause })
+    this.name = 'MachineUpdateControlError'
+  }
+}
+
 /** Instance-scoped local adapter boundary, private to the owning OS user. */
 export async function startMachineUpdateControl(
   runtimeDir: string,
@@ -30,8 +42,17 @@ export async function startMachineUpdateControl(
 ): Promise<{ publish(): void; close(): Promise<void> }> {
   mkdirSync(runtimeDir, { recursive: true, mode: 0o700 })
   const key = createHash('sha256').update(runtimeDir).digest('hex').slice(0, 20)
-  const root = join(tmpdir(), `podium-update-${process.getuid?.() ?? 'user'}-${key}`)
-  mkdirSync(root, { recursive: true, mode: 0o700 })
+  let root = join(runtimeDir, 'updates')
+  if (process.platform !== 'win32') {
+    // Keep the socket out of temporary storage: a long-running parent must survive /tmp cleanup.
+    // Deep state roots still need a short path (104 bytes on macOS, 108 on Linux, including NUL).
+    const limit = process.platform === 'darwin' ? 104 : 108
+    if (Buffer.byteLength(join(root, `${process.pid}.sock`)) >= limit)
+      root = join(homedir(), '.cache', `podium-update-${key}`)
+    if (Buffer.byteLength(join(root, `${process.pid}.sock`)) >= limit)
+      throw new Error(`Supervisor control socket path exceeds the ${limit - 1}-byte limit: ${root}`)
+    mkdirSync(root, { recursive: true, mode: 0o700 })
+  }
   const endpoint: Endpoint = {
     socketPath:
       process.platform === 'win32'
@@ -89,9 +110,10 @@ export async function startMachineUpdateControl(
         return
       }
       if (req.method === 'POST' && req.url === '/cancel') {
-        const failure = typeof parsed.reason === 'string' && parsed.reason.length > 0
-          ? { detail: parsed.reason, reasonCode: 'coordinator-preparation-failed' }
-          : undefined
+        const failure =
+          typeof parsed.reason === 'string' && parsed.reason.length > 0
+            ? { detail: parsed.reason, reasonCode: 'coordinator-preparation-failed' }
+            : undefined
         json({ canceled: await executor.cancel(parsed.grantId, failure) })
         return
       }
@@ -144,9 +166,17 @@ export async function requestMachineUpdate(
     endpoint = JSON.parse(readFileSync(endpointPath(runtimeDir), 'utf8')) as Endpoint
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
-      throw new Error('supervisor control endpoint missing', { cause: error })
+      throw new MachineUpdateControlError(
+        'supervisor-control-endpoint-missing',
+        'supervisor control endpoint missing',
+        error,
+      )
     }
-    throw error
+    throw new MachineUpdateControlError(
+      'supervisor-control-unavailable',
+      `Cannot read the supervisor update control endpoint at ${endpointPath(runtimeDir)}`,
+      error,
+    )
   }
   return new Promise((resolve, reject) => {
     const req = request(
@@ -175,7 +205,15 @@ export async function requestMachineUpdate(
         })
       },
     )
-    req.on('error', reject)
+    req.on('error', (error) =>
+      reject(
+        new MachineUpdateControlError(
+          'supervisor-control-unavailable',
+          `Cannot reach the supervisor update control endpoint at ${endpoint.socketPath}`,
+          error,
+        ),
+      ),
+    )
     req.on('timeout', () => req.destroy(new Error('supervisor control timed out')))
     req.end(body === undefined ? undefined : JSON.stringify(body))
   })

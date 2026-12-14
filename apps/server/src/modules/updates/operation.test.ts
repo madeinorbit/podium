@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -2077,6 +2077,47 @@ describe('the step runners', () => {
     await h.engine.whenSettled('op_1')
     expect((await h.read()).error?.code).toBe('supervisor-control-endpoint-missing')
     expect((await h.read()).error?.message).toContain('Supervisor control endpoint missing')
+  })
+
+  it.each([
+    'ENOENT',
+    'ECONNREFUSED',
+  ])('server: reports a supervisor socket %s without claiming a download failed', async (cause) => {
+    const runtimeDir = mkdtempSync(join(tmpdir(), 'update-control-failure-'))
+    const socketPath = join(runtimeDir, 'parent.sock')
+    writeFileSync(
+      join(runtimeDir, 'machine-update-control.json'),
+      JSON.stringify({ socketPath, token: 'test-token', pid: process.pid }),
+    )
+    if (cause === 'ECONNREFUSED') writeFileSync(socketPath, '')
+    const preflight = vi.fn(async () => ({ ok: true as const }))
+    const restart = vi.fn()
+    try {
+      const h = await harness({
+        machines: [],
+        durableRecovery: true,
+        approvedTarget: async () => packedTarget(),
+        target: packedTarget(),
+        servedWebDigest: () => WEB_DIGEST,
+        prepareCoordinatorUpdate: async (_target, grant) => {
+          await requestMachineUpdate(runtimeDir, '/prepare', grant)
+        },
+        preflightDatabaseBackup: preflight,
+        requestCoordinatorRestart: restart,
+      })
+      await h.engine.start(UPDATE_OPERATION_KIND, h.context())
+      await h.engine.whenSettled('op_1')
+      const error = (await h.read()).error
+      expect(error?.code).toBe('supervisor-control-unavailable')
+      expect(error?.message).toContain('supervisor update control endpoint')
+      expect(error?.message).not.toMatch(/download/i)
+      expect(error?.detail).toContain(cause)
+      expect(error?.detail).toContain(socketPath)
+      expect(preflight).not.toHaveBeenCalled()
+      expect(restart).not.toHaveBeenCalled()
+    } finally {
+      rmSync(runtimeDir, { recursive: true, force: true })
+    }
   })
 
   // POD-6618: the supervisor's slow-boot handover timeout, and the rollback it
