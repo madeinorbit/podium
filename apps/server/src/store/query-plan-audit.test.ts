@@ -576,10 +576,6 @@ const WHOLE_TABLE_READS: ReadonlyMap<string, string> = new Map([
     'Whole-table read (POD-6172): the deferred issues of a listing scope; a deferral is decided by Date.parse, so the scope is read for the rows that carry one (POD-6191).',
   ],
   [
-    'apps/server/src/store/issues.ts:liveIssueParentEdges',
-    "Whole-table read (POD-6172): every live issue's parent edge, for the cost sheet's rollups (CostService.tasks), which fold each costed task into its ancestors over the whole tree. One task reads only its indexed subtree (POD-8807).",
-  ],
-  [
     'apps/server/src/store/issues.ts:issueRowsOfRepo',
     'Whole-table read (POD-6172): every issue of one repository, the repository-scoped arm of listIssueRows, which only tests and the statement census call since the issue map went (POD-6158); listings read issue-listings.ts (POD-6191).',
   ],

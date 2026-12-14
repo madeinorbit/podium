@@ -153,7 +153,9 @@ describe('the issues repository reads only its own workspace', () => {
       const pages: { id: string; title: string }[] = []
       for await (const page of s.issueRowPages(2)) pages.push(...page)
       expect(ids(pages, tag)).toEqual(all)
-      expect((await s.listIssueParentEdges()).map((e) => e.id).sort()).toEqual(live)
+      expect(
+        (await s.listIssueAncestorEdges([...live.map(asIssueId), only(o)])).map((e) => e.id).sort(),
+      ).toEqual(live)
 
       const refs = await s.issueRefsAtSeqs([1, 2])
       expect([...refs.values()].flat().map((r) => r.id)).toEqual([iss(1), iss(2)])
@@ -196,6 +198,24 @@ describe('the issues repository reads only its own workspace', () => {
     expect((await b.issues.subtreeIds(iss(1))).sort()).toEqual([iss(1), iss(2), iss(3)])
     expect((await a.issues.subtreeIds(iss(5))).sort()).toEqual([iss(5)])
     expect((await b.issues.subtreeIds(iss(5))).sort()).toEqual([iss(5), extra].sort())
+  })
+
+  it('follows ancestor edges through its own workspace at every level', async () => {
+    const stores = await twoSeeded()
+    for (const [tag, at] of pairs) {
+      await plantOnly(stores[at], tag)
+      const root = await stores[at].issues.getIssue(iss(1))
+      if (!root) throw new Error('missing fixture root')
+      await stores[at].issues.upsertIssue(scope, { ...root, parentId: only(tag) })
+    }
+    for (const [tag, at] of pairs) {
+      const edges = await stores[at].issues.listIssueAncestorEdges([iss(2), only(other(tag))])
+      expect(edges.sort((a, b) => a.id.localeCompare(b.id))).toEqual([
+        { id: iss(1), parentId: only(tag) },
+        { id: iss(2), parentId: iss(1) },
+        { id: only(tag), parentId: null },
+      ])
+    }
   })
 
   it('answers the listing reads with its own rows', async () => {

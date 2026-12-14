@@ -5,7 +5,7 @@
  * WHAT THESE ARE FOR. The coverage census (docs/internal/pod-3244) found one
  * method of `IssuesRepository` that no test executes (`purgeIssueUserState`)
  * and ten that are executed only incidentally, never named by an assertion:
- * `listIssueCwdRows` (since removed), `listIssueParentEdges`, `assignRepoIdToIssuesUnder`,
+ * `listIssueCwdRows` (since removed), `listIssueAncestorEdges`, `assignRepoIdToIssuesUnder`,
  * `issuesMissingRepoId`, `listAllIssueDeps`,
  * `countIssueComments`, `countIssueCommentsByIssue`, `searchIssueComments` and
  * `deleteIssueMessagesForIssue`. A method in either group has no oracle, so its
@@ -395,24 +395,63 @@ describe('IssuesRepository: the projections (executed, never named)', () => {
     await store.close()
   })
 
-  it('listIssueParentEdges excludes tombstones, on either end of the edge', async () => {
+  it('listIssueAncestorEdges follows only supplied tasks and stops at tombstones', async () => {
     const store = await openIssueStore()
     await seed(store, { id: asIssueId('iss_parent'), seq: 1 })
-    await seed(store, { id: asIssueId('iss_child'), seq: 2, parentId: asIssueId('iss_parent') })
+    await seed(store, {
+      id: asIssueId('iss_child'),
+      seq: 2,
+      parentId: asIssueId('iss_parent'),
+      archived: true,
+      stage: 'done',
+    })
+    await seed(store, { id: asIssueId('iss_leaf'), seq: 3, parentId: asIssueId('iss_child') })
     await seed(store, {
       id: asIssueId('iss_gone'),
-      seq: 3,
+      seq: 4,
       parentId: asIssueId('iss_parent'),
       deletedAt: '2026-01-01T00:00:00.000Z',
     })
+    await seed(store, { id: asIssueId('iss_below'), seq: 5, parentId: asIssueId('iss_gone') })
+    await seed(store, { id: asIssueId('iss_unrelated'), seq: 6 })
 
-    const edges = await store.issues.listIssueParentEdges()
+    const edges = await store.issues.listIssueAncestorEdges([
+      asIssueId('iss_leaf'),
+      asIssueId('iss_gone'),
+      asIssueId('iss_below'),
+      asIssueId('iss_missing'),
+      asIssueId('iss_leaf'),
+    ])
 
-    // A deleted child's spend must not roll up into a parent the operator can
-    // see nowhere else in the app (POD-1858).
-    expect(edges).toEqual([
-      { id: 'iss_parent', parentId: null },
+    expect(edges.sort((a, b) => a.id.localeCompare(b.id))).toEqual([
+      { id: 'iss_below', parentId: 'iss_gone' },
       { id: 'iss_child', parentId: 'iss_parent' },
+      { id: 'iss_leaf', parentId: 'iss_child' },
+      { id: 'iss_parent', parentId: null },
+    ])
+    expect(await store.issues.listIssueAncestorEdges([])).toEqual([])
+    await store.close()
+  })
+
+  it('listIssueAncestorEdges visits cycles once and deduplicates ancestors across batches', async () => {
+    const store = await openIssueStore()
+    const root = await seed(store, { id: asIssueId('iss_root'), seq: 1 })
+    const child = await seed(store, {
+      id: asIssueId('iss_child'),
+      seq: 2,
+      parentId: root.id,
+    })
+    await store.issues.upsertIssue(fixtureWriteScope(), { ...root, parentId: child.id })
+    const ids = [
+      child.id,
+      ...Array.from({ length: 499 }, (_, i) => asIssueId(`iss_missing_${i}`)),
+      root.id,
+    ]
+    expect(
+      (await store.issues.listIssueAncestorEdges(ids)).sort((a, b) => a.id.localeCompare(b.id)),
+    ).toEqual([
+      { id: child.id, parentId: root.id },
+      { id: root.id, parentId: child.id },
     ])
     await store.close()
   })

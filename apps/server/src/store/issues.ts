@@ -244,11 +244,31 @@ const issueAccessByIds = preparedFamily((db, t, size: number) =>
     .prepare(),
 )
 
-const liveIssueParentEdges = prepared((db, t) =>
+/**
+ * The costed tasks and their live ancestors (POD-8815). Both arms seek issue
+ * keys, so unrelated issue bodies never enter the read. UNION visits each
+ * edge once even when roots share ancestors or parent links contain a cycle.
+ * A tombstone has no outgoing edge, matching the old live-edge rollup walk.
+ */
+const issueAncestorEdges = preparedFamily((db, t, size: number) =>
   db
-    .select({ id: t.issues.id, parentId: t.issues.parentId })
-    .from(t.issues)
-    .where(inWorkspace(t.issues, isNull(t.issues.deletedAt)))
+    .select({
+      id: sql<IssueId>`cost_scope.id`,
+      parentId: sql<IssueId | null>`cost_scope.parent_id`,
+    })
+    .from(sql`(
+      WITH RECURSIVE cost_ancestors(id, parent_id) AS (
+        SELECT ${t.issues.id}, ${t.issues.parentId}
+        FROM ${throughIndex(db, t.issues, 'sqlite_autoindex_issues_1')}
+        WHERE ${inWorkspace(t.issues, inListOf(t.issues.id, size, 'ids'), isNull(t.issues.deletedAt))}
+        UNION
+        SELECT ${t.issues.id}, ${t.issues.parentId}
+        FROM ${throughIndex(db, t.issues, 'sqlite_autoindex_issues_1')}
+        JOIN cost_ancestors ON ${t.issues.id} = cost_ancestors.parent_id
+        WHERE ${inWorkspace(t.issues, isNull(t.issues.deletedAt))}
+      )
+      SELECT id, parent_id FROM cost_ancestors
+    ) AS cost_scope`)
     .prepare(),
 )
 
@@ -2573,6 +2593,27 @@ export class IssuesRepository {
     return out
   }
 
+  /** Only the live parent edges reachable upwards from the supplied tasks. */
+  async listIssueAncestorEdges(
+    ids: readonly IssueId[],
+  ): Promise<{ id: IssueId; parentId: IssueId | null }[]> {
+    const wanted = [...new Set(ids)]
+    const edges = new Map<IssueId, { id: IssueId; parentId: IssueId | null }>()
+    const CHUNK = 500
+    for (let i = 0; i < wanted.length; i += CHUNK) {
+      const chunk = wanted.slice(i, i + CHUNK)
+      const size = inListSize(chunk.length)
+      const rows = await issueAncestorEdges(this.db, size).all(inListValues(chunk, size, 'ids'))
+      for (const row of rows) edges.set(row.id, row)
+    }
+    return [...edges.values()]
+  }
+
+  /** One task's accounting scope, including the root and archived/closed descendants. */
+  async subtreeIds(id: IssueId): Promise<IssueId[]> {
+    return (await issueSubtreeIds(this.db).all({ id })).map((row) => row.id)
+  }
+
   /**
    * All issue rows (optionally one repo), with ROW-LEVEL QUARANTINE: a row
    * that is structurally corrupt (or whose mapping throws for any reason) is
@@ -2581,27 +2622,6 @@ export class IssuesRepository {
    * statement census do). Individual JSON columns additionally self-quarantine
    * to safe defaults (see parseStringArray), which keeps the row.
    */
-  /**
-   * THE PARENT EDGE FOR EVERY ISSUE — the cost sheet's whole input (POD-1858).
-   *
-   * Two columns rather than `listIssueRows()`, and that is the point: a rollup
-   * walk needs the tree and nothing else, and mapping 1,800 full issue rows
-   * (with their JSON columns and per-row quarantine guard) to read one field is
-   * how a panel read turns into a visible pause.
-   */
-  async listIssueParentEdges(): Promise<{ id: IssueId; parentId: IssueId | null }[]> {
-    // TOMBSTONES ARE NOT ANCESTORS. Issues are soft-deleted, so an unfiltered
-    // walk folds a costed task's spend into a parent the operator deleted and
-    // can see nowhere else in the app (POD-1858 review).
-    const rows = await liveIssueParentEdges(this.db).all()
-    return rows.map((r) => ({ id: r.id, parentId: r.parentId }))
-  }
-
-  /** One task's accounting scope, including the root and archived/closed descendants. */
-  async subtreeIds(id: IssueId): Promise<IssueId[]> {
-    return (await issueSubtreeIds(this.db).all({ id })).map((row) => row.id)
-  }
-
   async listIssueRows(repoPath?: string): Promise<IssueRow[]> {
     // Repo-scoped reads key on the stable repo_id (issue #164): the given path
     // resolves to its logical repo, so two registered clones of one repository

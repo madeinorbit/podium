@@ -24,7 +24,7 @@ import type { IssueRow, SessionRow } from '../../store/types'
 import { openTestStore } from '../../test-support/open-test-store'
 import '../machines/small-queries'
 import { seedSessionRow } from '../../test-support/session-row-seed'
-import { expectConstantStatements } from '../../test-support/statement-count'
+import { expectConstantStatements, settledCommand } from '../../test-support/statement-count'
 import { storeSql } from '../../test-support/store-sql'
 import { MachineQueryRefused } from '../machine-queries/refusal'
 import { MachineQueryService } from '../machine-queries/service'
@@ -764,6 +764,96 @@ describe('a resume value two sessions share', () => {
 // ── the sheet's table ───────────────────────────────────────────────────────
 
 describe('tasks()', () => {
+  it('rolls up through uncosted closed ancestors and stops at deleted tasks', async () => {
+    const root = await issue()
+    const mid = await issue({ parentId: root.id, stage: 'done', archived: true })
+    const leaf = await issue({ parentId: mid.id, draft: true })
+    const deleted = await issue({ parentId: root.id, deletedAt: '2026-08-23T00:00:00.000Z' })
+    const belowDeleted = await issue({ parentId: deleted.id })
+    for (const target of [root, leaf, deleted, belowDeleted]) {
+      const ses = await session({ issueId: target.id })
+      await ingest([source(await transcript(ses.resumeValue as string, { onDisk: false }))])
+    }
+
+    const rows = await service.tasks()
+    expect(rows).toHaveLength(3)
+    expect(rows.find((r) => r.issueId === root.id)).toMatchObject({
+      messages: 10,
+      rollupMessages: 20,
+    })
+    expect(rows.find((r) => r.issueId === belowDeleted.id)).toMatchObject({
+      messages: 10,
+      rollupMessages: 10,
+    })
+    for (const row of rows) {
+      expect((await service.task(row.issueId)).rollup.messages).toBe(row.rollupMessages)
+    }
+  })
+
+  it('counts shared ancestors and cyclic tasks once per costed task', async () => {
+    const root = await issue()
+    const child = await issue({ parentId: root.id })
+    const leaf = await issue({ parentId: child.id })
+    await store.issues.upsertIssue(fixtureWriteScope(), { ...root, parentId: leaf.id })
+    for (const target of [root, child, leaf]) {
+      const ses = await session({ issueId: target.id })
+      await ingest([source(await transcript(ses.resumeValue as string, { onDisk: false }))])
+    }
+
+    const rows = await service.tasks()
+    expect(rows).toHaveLength(3)
+    expect(rows.every((row) => row.messages === 10 && row.rollupMessages === 30)).toBe(true)
+  })
+
+  it('reads only costed tasks and ancestors beside 12,000 unrelated issue bodies', async () => {
+    const root = await issue()
+    const mid = await issue({ parentId: root.id })
+    const leaf = await issue({ parentId: mid.id })
+    for (const target of [root, leaf]) {
+      const ses = await session({ issueId: target.id })
+      await ingest([source(await transcript(ses.resumeValue as string, { onDisk: false }))])
+    }
+    const reads: { issues: number; elapsedMs: number }[] = []
+    await expectConstantStatements(
+      {
+        name: 'cost sheet beside unrelated issues',
+        sizes: [5, 12_000],
+        setup: async (size) => {
+          await seedUnrelatedIssues(size)
+          return store
+        },
+        target: (fixture) => fixture,
+        run: async () => {
+          const read = { issues: 0, elapsedMs: 0 }
+          const detach = probeStatements(store as unknown as StatementProbeHolder, (o) => {
+            if (/\bissues\b/.test(o.sql)) read.issues += o.rows
+          })
+          const started = performance.now()
+          try {
+            return await settledCommand(() => service.tasks())
+          } finally {
+            read.elapsedMs = performance.now() - started
+            detach()
+            reads.push(read)
+          }
+        },
+        check: (rows) => {
+          expect(rows).toHaveLength(2)
+          expect(rows).toEqual(
+            expect.arrayContaining([
+              expect.objectContaining({ issueId: root.id, messages: 10, rollupMessages: 20 }),
+              expect.objectContaining({ issueId: leaf.id, messages: 10, rollupMessages: 10 }),
+            ]),
+          )
+        },
+      },
+      7,
+    )
+    console.info('cost-sheet scoped reads', reads)
+    // Two costed issue rows plus their three-edge ancestor closure, at both sizes.
+    expect(reads.map((read) => read.issues)).toEqual([5, 5])
+  })
+
   // The rate is one property of a task and must read the same in the sheet as
   // in the panel, so the row carries the rollup the panel divides.
   it('carries each task rollup so the sheet can print the panel rate', async () => {
@@ -861,22 +951,7 @@ describe('the task-detail path never walks the disk', () => {
         name: 'one task cost beside unrelated issues',
         sizes: [5, 12_000],
         setup: async (size) => {
-          const unrelated = await issue()
-          // A disposable ~49 MB corpus, without thousands of fixture upserts.
-          // Copy only the required fields; these tasks belong to another tree.
-          await storeSql(store).run(sql`
-            WITH RECURSIVE n(i) AS (
-              SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < ${size}
-            )
-            INSERT INTO issues (workspace_id, id, owner_user_id, created_by_actor,
-              repo_path, seq, title, description, stage, default_agent, created_at,
-              updated_at, parent_id)
-            SELECT workspace_id, ${`${unrelated.id}-`} || CAST(n.i AS TEXT), owner_user_id,
-              created_by_actor, repo_path, n.i, 'Unrelated task', ${'x'.repeat(4_096)},
-              stage, default_agent, created_at, updated_at, id
-            FROM issues CROSS JOIN n
-            WHERE workspace_id = ${store.workspaceId} AND id = ${unrelated.id}
-          `)
+          await seedUnrelatedIssues(size)
           return store
         },
         target: (fixture) => fixture,
@@ -950,6 +1025,24 @@ describe('the task-detail path never walks the disk', () => {
     expect(elapsedMs).toBeLessThan(250)
   })
 })
+
+/** A disposable ~49 MB corpus, without thousands of fixture upserts. */
+async function seedUnrelatedIssues(size: number): Promise<void> {
+  const unrelated = await issue()
+  await storeSql(store).run(sql`
+    WITH RECURSIVE n(i) AS (
+      SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < ${size}
+    )
+    INSERT INTO issues (workspace_id, id, owner_user_id, created_by_actor,
+      repo_path, seq, title, description, stage, default_agent, created_at,
+      updated_at, parent_id)
+    SELECT workspace_id, ${`${unrelated.id}-`} || CAST(n.i AS TEXT), owner_user_id,
+      created_by_actor, repo_path, n.i, 'Unrelated task', ${'x'.repeat(4_096)},
+      stage, default_agent, created_at, updated_at, id
+    FROM issues CROSS JOIN n
+    WHERE workspace_id = ${store.workspaceId} AND id = ${unrelated.id}
+  `)
+}
 
 function existsOnDisk(path: string): boolean {
   try {

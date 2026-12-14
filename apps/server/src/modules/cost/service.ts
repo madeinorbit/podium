@@ -431,7 +431,9 @@ export class CostService {
     // epic's descendants once per level. The visited set is the cycle guard
     // `parent_id` does not have.
     const parentOf = new Map<string, string>()
-    for (const edge of await this.store.issues.listIssueParentEdges()) {
+    for (const edge of await this.store.issues.listIssueAncestorEdges([
+      ...byIssue.keys(),
+    ] as IssueId[])) {
       if (edge.parentId) parentOf.set(edge.id, edge.parentId)
     }
     const rollupParts = new Map<string, CostModelTotalWire[][]>()

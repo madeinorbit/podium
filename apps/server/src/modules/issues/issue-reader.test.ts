@@ -208,7 +208,7 @@ it('preserves cwd ordering, archive ambiguity, and lightweight projections', asy
   )
   const access = new DurableIssueAccessIndex(store.issues, store.grants, store.repos)
   const before = {
-    parents: await store.issues.listIssueParentEdges(),
+    parents: await store.issues.listIssueAncestorEdges([asIssueId('iss_y')]),
     closed: await store.issues.closedIssueIdsAmong(['iss_x', 'iss_y']),
     match: await access.issueForCwd('/r/work/sub'),
     sole: await access.soleOwnerForCwd('/r/work/sub'),
@@ -218,7 +218,7 @@ it('preserves cwd ordering, archive ambiguity, and lightweight projections', asy
   // is not a sole owner, and the live one alone is not ambiguous.
   expect(before.match).toBe('iss_x')
   expect(before.sole).toBe('iss_y')
-  expect(await store.issues.listIssueParentEdges()).toEqual(before.parents)
+  expect(await store.issues.listIssueAncestorEdges([asIssueId('iss_y')])).toEqual(before.parents)
   expect(await access.issueForCwd('/r/work/sub')).toBe(before.match)
   expect(await access.soleOwnerForCwd('/r/work/sub')).toBe(before.sole)
   expect(await access.isIssueWorktree('/r/work')).toBe(true)

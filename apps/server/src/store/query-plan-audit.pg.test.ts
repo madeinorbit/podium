@@ -603,10 +603,6 @@ const WHOLE_TABLE_READS: ReadonlyMap<string, string> = new Map([
     'Bounded keyset panel record page joined to its issue; the first page walks its primary key.',
   ],
   [
-    'apps/server/src/store/issues.ts:liveIssueParentEdges',
-    "Whole-table read (POD-6172): every live issue's parent edge, for the cost sheet's rollups (CostService.tasks), which fold each costed task into its ancestors over the whole tree. One task reads only its indexed subtree (POD-8807).",
-  ],
-  [
     'apps/server/src/store/issues.ts:issueRowsOfRepo',
     'Whole-table read (POD-6172): every issue of one repository, the repository-scoped arm of listIssueRows, which only tests and the statement census call since the issue map went (POD-6158); listings read issue-listings.ts (POD-6191).',
   ],
@@ -2014,9 +2010,13 @@ describe.runIf(ENGINE === 'pg')('every Postgres query is served by an index (POD
     }
     const missed: string[] = []
     const shapedButClean: string[] = []
+    // Composite primary keys have engine-specific catalogue names.
+    const primaryKeyNames = new Map([
+      ['sqlite_autoindex_effects_1', 'effects_pk'],
+      ['sqlite_autoindex_issues_1', 'issues_pk'],
+    ])
     for (const [name, sqliteIndex] of hinted) {
-      // The effects composite primary key has an engine-specific catalogue name.
-      const index = sqliteIndex === 'sqlite_autoindex_effects_1' ? 'effects_pk' : sqliteIndex
+      const index = primaryKeyNames.get(sqliteIndex) ?? sqliteIndex
       const plans = audited.filter((entry) => `${entry.key} [${String(entry.shape)}]` === name)
       const shape = HINT_SHAPES.get(name)
       if (plans.some((entry) => indexesInPlan(entry.plan).includes(index))) {
