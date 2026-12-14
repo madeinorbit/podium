@@ -6292,24 +6292,6 @@
       "guard": "Exact fingerprint and multiplicity; no performance bound is claimed. The Machines settings and settings opening tests cover ownership and release."
     },
     {
-      "file": "apps/web/src/features/settings/sections/connected-devices.tsx",
-      "holder": "SignedInDevicesSection/SignedInDevicesSection",
-      "rule": "consume:map",
-      "tokens": "19331962de470d6784053fc792ab60ec6e6057668dc9f5dd06dcbfeba8fb0c3a",
-      "gate": [],
-      "origin": [
-        "1697c7c2ecc3cb2f64e11ba046360ad607bdadeedc552863784fd745e4ed23ec"
-      ],
-      "fingerprint": "7ff3b982bfbf5c8402ed8490265940ac40f32468ed2680d6a037571ef5e8d79b",
-      "count": 1,
-      "classification": "visible output",
-      "owner": "POD-6667",
-      "trigger": "Opening Account and loading the caller’s sign-in inventory",
-      "bound": "One EntityRow is rendered for each returned sign-in in the explicitly opened Account section.",
-      "reason": "The Account redesign replaces the old connected-phone subset with every caller sign-in. This map directly renders those visible rows and performs no hidden whole-workspace scan.",
-      "guard": "Exact fingerprint and multiplicity; connected-devices tests cover every client kind, current-first ordering, and per-row sign-out."
-    },
-    {
       "file": "apps/web/src/features/settings/sections/repos.tsx",
       "holder": "ProjectDetail/ProjectDetail/flatMap:callback",
       "rule": "consume:map",
@@ -28189,16 +28171,15 @@
       "file": "packages/client-graph/src/reader-queries.ts",
       "holder": "ReaderQueries/publish",
       "rule": "loop:for-of",
-      "tokens": "1c23730b439951748df33dc315c821938f534f83f58961b7972654f5b9927989",
+      "tokens": "7e2ee0c73bc82627600ca437cd51ecfb57aec2df2405059717784ebbc35d7132",
       "gate": [
-        "then:52c47668d15ab2273ac75c5866e01589317b0bcb4d960eedc22d30467f0de05b",
-        "else:79aa5ce2ca1b615cc042e829edb960e27030f4c30e7673c34ab0775bd5fdbe1f"
+        "then:52c47668d15ab2273ac75c5866e01589317b0bcb4d960eedc22d30467f0de05b"
       ],
       "origin": [
         "864db8eb5d99edb47d1081b50e32d95d9478c47e008baa31fc395099fa15bf0e",
         "d2e46998eeb1d124bb66db7c047a11aca8933396d3c34b9e9d258e64d45967fa"
       ],
-      "fingerprint": "a88d540e5b37d048a8e0bc7911f3f0624ebe3ae35deb4bbb82a0f5a43327b405",
+      "fingerprint": "d9df493d578a891f144ef6dbbb0b7562414ebcd0878b3eedfe4e88bf88e4a4e4",
       "count": 1,
       "classification": "ingest",
       "owner": "POD-5530",
@@ -28214,13 +28195,13 @@
       "tokens": "6cca3694408a028098cf05c91189972472e17a5ade28896a5721a1b2120f8d3d",
       "gate": [
         "then:52c47668d15ab2273ac75c5866e01589317b0bcb4d960eedc22d30467f0de05b",
-        "else:79aa5ce2ca1b615cc042e829edb960e27030f4c30e7673c34ab0775bd5fdbe1f"
+        "then:286a226be2d6ef7a359212f27a83fc5a91846bece6082e4b7aba978f702a2809"
       ],
       "origin": [
         "864db8eb5d99edb47d1081b50e32d95d9478c47e008baa31fc395099fa15bf0e",
         "d2e46998eeb1d124bb66db7c047a11aca8933396d3c34b9e9d258e64d45967fa"
       ],
-      "fingerprint": "00699128043389e25e5fb5dab09def78b20aa13207cc2b5fe6edb599ea031ac2",
+      "fingerprint": "20757f0a1902b669781dd6027ac45b8aa65dcd4c0819ddfd2becea456cc371e1",
       "count": 1,
       "classification": "ingest",
       "owner": "POD-5530",
@@ -28235,14 +28216,13 @@
       "rule": "reader-summary",
       "tokens": "0a5ceecc801d3451d3b6db64491d33770f1d0440853a05b3322f280121b35e33",
       "gate": [
-        "then:52c47668d15ab2273ac75c5866e01589317b0bcb4d960eedc22d30467f0de05b",
-        "else:79aa5ce2ca1b615cc042e829edb960e27030f4c30e7673c34ab0775bd5fdbe1f"
+        "then:52c47668d15ab2273ac75c5866e01589317b0bcb4d960eedc22d30467f0de05b"
       ],
       "origin": [
         "864db8eb5d99edb47d1081b50e32d95d9478c47e008baa31fc395099fa15bf0e",
         "d2e46998eeb1d124bb66db7c047a11aca8933396d3c34b9e9d258e64d45967fa"
       ],
-      "fingerprint": "e6fe1aee4d695661c4459a8e20ef59e7b14401c02022093ac103d64ccd871cc8",
+      "fingerprint": "120293656476222caff50dbf4ac4150e73c0598c102e3754dc6567dae2af6a22",
       "count": 1,
       "classification": "ingest",
       "owner": "POD-5530",
@@ -28279,13 +28259,13 @@
       "tokens": "85fea907263ea0981522b9a252c3a8466badc2832656f00d9a152022a491139f",
       "gate": [
         "then:52c47668d15ab2273ac75c5866e01589317b0bcb4d960eedc22d30467f0de05b",
-        "else:79aa5ce2ca1b615cc042e829edb960e27030f4c30e7673c34ab0775bd5fdbe1f"
+        "then:286a226be2d6ef7a359212f27a83fc5a91846bece6082e4b7aba978f702a2809"
       ],
       "origin": [
         "864db8eb5d99edb47d1081b50e32d95d9478c47e008baa31fc395099fa15bf0e",
         "d2e46998eeb1d124bb66db7c047a11aca8933396d3c34b9e9d258e64d45967fa"
       ],
-      "fingerprint": "c1da85fd055deed991871d70c31d9a6f6a6c73c35b8925814f07ba911d390ed2",
+      "fingerprint": "32740206984c5cf4b254f7e218c50ae5ca91b7849899358fdd8a46ac57cdc2c2",
       "count": 1,
       "classification": "ingest",
       "owner": "POD-5530",
@@ -41325,28 +41305,6 @@
       "guard": "scripts/check-interaction-scans.ts"
     },
     {
-      "file": "apps/mobile/src/screens/SettingsScreen.tsx",
-      "holder": "SettingsDevices/SettingsDevices",
-      "rule": "consume:map",
-      "tokens": "a8e3196faca37126e111e7c18485dac666a7be2f05f1c23a5963d824009f8a4f",
-      "gate": [
-        "else:b5cf26c9ebb20686918b8a944e16b4cc997f9c9cb9d32518e1109a6bd1f6ab77",
-        "else:fa489679de572d7e784abe0c3509f6040e5f198e94dbee2a41a77ea318bf9b4f",
-        "else:8b5121b7b753c14320029fd5bb7ab5206ad2385c0763bfaadb90501e0a256ad0"
-      ],
-      "origin": [
-        "529adff3d19a33649fefbef3ac7bcc05a432372932008837eb9e3d0f5aa96b9c"
-      ],
-      "fingerprint": "7b25eeb294e0e3641e09cad4b2270a98415ae84a17dc5c4ce9d549d71d2de668",
-      "count": 1,
-      "classification": "REQUIRED REPAIR",
-      "owner": "POD-5530",
-      "trigger": "Invocation of SettingsDevicesScreen/deviceFeed",
-      "bound": "No proven named-demand or cardinality cap for this collection path.",
-      "reason": "reader-summary carries catalogue or unconstrained collection taint; a caller bound or an addressed replacement is still required. Predecessor: 85efd32c8a3788ced2609b6a72ce186aa68670250ed42200c0f35c9a2577753c. POD-2393 shares the request opening across routes without changing the roster cardinality. The rows map over the same device sign-in answer (DeviceSignInView since the POD-2656 merge).",
-      "guard": "Exact fingerprint and multiplicity only. This ratchet entry is not a fix and does not establish bounded work."
-    },
-    {
       "file": "apps/mobile/src/client/use-issue-model.ts",
       "holder": "useIssueReading",
       "rule": "reader-summary",
@@ -42466,6 +42424,253 @@
       "bound": "Inputs are static ModelSchema and RecordDeclaration arrays from SCHEMA and RECORDS; their cardinality follows code declarations and is independent of session history.",
       "reason": "The canonical sessions relation exposes propagation through existing metadata helpers. recordOfEntity and incomingEdgeRead inspect static record and collection declarations.",
       "guard": "lint:relation-reads, shared/relation-reads.test.ts and declared-schema validation cover the declaration lookup and holding contract."
+    },
+    {
+      "file": "apps/web/src/features/settings/settings-frame.tsx",
+      "holder": "SettingsFrame/pages",
+      "rule": "consume:map",
+      "tokens": "72853b6f59fb758738f0d55777911e088b7413c6c31f1ca2b0ac7321672e1225",
+      "gate": [],
+      "origin": [
+        "a1a90d7f51b31b3f813e5e842de1e3b84aa95b0c0e1cbce530bae1f8b0c8fb6d",
+        "d49f274c5b2705c6ab314db7db852ee2c21f193774334621c352ee9e5979f60d"
+      ],
+      "fingerprint": "77cb89e2dfa4d868bdcca7c5c4c1a9d8a4081c09d1da9ff23843813fd87e1c50",
+      "count": 1,
+      "classification": "bounded local work",
+      "owner": "POD-8824",
+      "trigger": "Opening settings or changing the server capability projection.",
+      "bound": "The compile-time SETTINGS_PAGES declarations offered by the two SETTINGS_GROUPS; no issue, agent session or replica records.",
+      "reason": "Projecting each static page definition for this server keeps search and headings aligned. Introduced by 42efb2a43b2fc99c5c703c8969568a18d0feac57.",
+      "guard": "Settings frame tests cover offered pages and hosted/self-hosted copy; exact source fingerprint and multiplicity remain enforced."
+    },
+    {
+      "file": "apps/web/src/features/worklist/pool-sidebar.tsx",
+      "holder": "StartupSelectionReplay/actions",
+      "rule": "reader-summary",
+      "tokens": "ea371e742b7195c297a27ff4eb027588350024fdcb01522f808c64036ee6b60d",
+      "gate": [],
+      "origin": [
+        "0984cc6476f09a29c282a4612f4bb2b87ea2d024d8c5edfa890f71d62c900d1b",
+        "0cd694394a0bf314ba32a749dccee1a7977e3edd1c11b0e120d9e90bce515bef",
+        "0e55db1c3f073fdb18924261b4cf9714b9f21b1ad95ad79bb779b9e13ad914ce",
+        "25dbf408a8d1f423c5d36d156eee8147255f8061fa080c5d02772c3886ceb24b",
+        "38ee8e4568daab4926b21807b42ed2fa803a25ca97778f587de71b0d1d05834e",
+        "41cb880b5111dba1550db1352c02177707188f5db38e5b5132dd5d5319e3da51",
+        "523a5c5c7a2166c0a192ec312c86f060986ec3e0b6707347e0305c9b8e548985",
+        "55b5dd66415715360f9a6a47e15be4f5c82c7034671e0b278bddc9218bc76d2e",
+        "7840886624fd3fba2e786addf2b5d7481acdb92d4c69c0f242f658aa1db05bcd",
+        "8557f2c4b4d1c875acbe274779dedeaf3ee0d7180b6fbaaf01e6b3e29870eccc",
+        "88424a6c15b2cffbf5677493dc0693fae25dfc874ff3365e19f071c067caa6a6",
+        "b62af815f9048d102aca17f2695d460f40e618bcc845d7a0d3bc1c8b90140c10",
+        "c7634f4e2a2d53c9ee8db624476e40122a7f36c6dae3c5b2465fbd5ea72bf9cf",
+        "e8c7dcfe52ef9a4c5674f32866c520e324fdc426d7227fff45ae421d68af1ae5",
+        "eae59f21dd39d9ef5d0aa570740c52913b75f5e1301bc861255f718f624fccc3",
+        "edccbaf426dca942750619e6960d69f0c560ebdaf7c2beb6a07ceb8fdc008aaf",
+        "f8c8d86fdf26463788a905be72d123922fb117daf0f8c5ac7a8bad135baf8eb9"
+      ],
+      "fingerprint": "063d3f797445bf2d62d5d9dda4d2af9a2c549731f6d42673d7752b4deee9496e",
+      "count": 1,
+      "classification": "REQUIRED REPAIR",
+      "owner": "POD-8824",
+      "trigger": "Mounting StartupSelectionReplay for an admitted startup issue/root.",
+      "bound": "One replay hook per mounted startup selection; the shared action helper still carries pre-existing catalogue taint, with no proven collection cardinality cap.",
+      "reason": "The startup replay reuses ordinary work actions and does not add a separate action implementation. Introduced by dbfae08ca1f9ba2d88ee895bb9a8ed142344a01d; this evidence records existing debt, not a bounded-work repair.",
+      "guard": "Exact fingerprint and multiplicity only; startup navigation tests preserve admitted-root replay and coherent publication behavior."
+    },
+    {
+      "file": "packages/client-graph/src/header-sessions.ts",
+      "holder": "HeaderSessions/retainInBatches",
+      "rule": "reader-summary",
+      "tokens": "e0986ca8106831e5e59bd741c44252c2feec120ef712f530fc15b283aa8d6f71",
+      "gate": [],
+      "origin": [
+        "476a4c6ba0b104e23dcfaa9ca70c159377836a1c7d4e54db7c120e98f72f6d89",
+        "cadc566af21b67f23d0f5de0834255cdda8495bf99c77bd863dfe1f5f7ed76d3"
+      ],
+      "fingerprint": "814c3708433f35f2dbdbaa9386b8800037b38accdcadac4126344cb96604c1db",
+      "count": 1,
+      "classification": "REQUIRED REPAIR",
+      "owner": "POD-8824",
+      "trigger": "Header-enabled warm startup calls HeaderSessions.retainInBatches.",
+      "bound": "One walk of the device-resident sessionOrder per startup, cancelled on disposal and yielding after 32 observer pairs; total roster size is not capped.",
+      "reason": "Warm existing per-session header derivations before the first aggregate. Introduced by 83e6f0612513f28e91bf6d07514653a6233bea2b; yielding limits one batch, not total collection work.",
+      "guard": "Exact fingerprint and multiplicity only; startup-header and header-sessions tests protect cancellation and resident roster semantics. This entry is not a fix."
+    },
+    {
+      "file": "packages/client-graph/src/prepare-startup.ts",
+      "holder": "prepareStartup/ready/then:callback",
+      "rule": "loop:for-of",
+      "tokens": "a0e64de024d295e2c402740fb2ac74586da849451541493097eb2c9003c5ad06",
+      "gate": [],
+      "origin": [
+        "0bd3344973b9552c50a2f7b06c76de23949b5e090f4b948b3f94b8c85a859864"
+      ],
+      "fingerprint": "1892d88f10a95ab69e12fff22d2275f8e1e1a3de6a0c82abf9ea34381b3b91f4",
+      "count": 1,
+      "classification": "REQUIRED REPAIR",
+      "owner": "POD-8824",
+      "trigger": "Preparing derived fields once after the warm worklist has filed resident candidates.",
+      "bound": "The maintained filed worklist and the visible descendant closure of saved viewport IDs; seen/presentation sets deduplicate visits and row observers yield every eight rows. Total filed-tree and descendant cardinality are not capped.",
+      "reason": "Prepare existing shared row fields children-first and restrict presentation fields to visible subtrees. Introduced by 83e6f0612513f28e91bf6d07514653a6233bea2b; batching does not establish a total-work bound.",
+      "guard": "Exact fingerprint and multiplicity only; startup-bootstrap tests protect viewport preparation, child-first retention, disposal and release. This entry records existing debt, not a fix."
+    },
+    {
+      "file": "packages/client-graph/src/prepare-startup.ts",
+      "holder": "prepareStartup/ready/then:callback",
+      "rule": "loop",
+      "tokens": "b59666795e9a91cde1dace447208512b607df73b90e496e6851f3f9f2f1cd8e2",
+      "gate": [],
+      "origin": [
+        "41f07dd504951745415d753172b0b701fd1bb02aaf068885f4a4e12cd5c58a94"
+      ],
+      "fingerprint": "2b0e4e93144c5894efdfeb50e962d0a1405c374558e8a82fc6e3207e889cac17",
+      "count": 1,
+      "classification": "REQUIRED REPAIR",
+      "owner": "POD-8824",
+      "trigger": "Preparing derived fields once after the warm worklist has filed resident candidates.",
+      "bound": "The maintained filed worklist and the visible descendant closure of saved viewport IDs; seen/presentation sets deduplicate visits and row observers yield every eight rows. Total filed-tree and descendant cardinality are not capped.",
+      "reason": "Prepare existing shared row fields children-first and restrict presentation fields to visible subtrees. Introduced by 4b4a38e97d357e98b72df917976477e70ddc6731; batching does not establish a total-work bound.",
+      "guard": "Exact fingerprint and multiplicity only; startup-bootstrap tests protect viewport preparation, child-first retention, disposal and release. This entry records existing debt, not a fix."
+    },
+    {
+      "file": "packages/client-graph/src/prepare-startup.ts",
+      "holder": "prepareStartup/ready/then:callback",
+      "rule": "dynamic-question",
+      "tokens": "fc1aa2ce1a8c4015197207c379e18baeafa31b2ac76acc4629aff7fb265224c3",
+      "gate": [],
+      "origin": [
+        "0bd3344973b9552c50a2f7b06c76de23949b5e090f4b948b3f94b8c85a859864"
+      ],
+      "fingerprint": "2d6e2e3b2dcaad37660cea6ea88fbafda74c5451b6031e58e79064db66c2b0c6",
+      "count": 1,
+      "classification": "REQUIRED REPAIR",
+      "owner": "POD-8824",
+      "trigger": "Preparing derived fields once after the warm worklist has filed resident candidates.",
+      "bound": "The maintained filed worklist and the visible descendant closure of saved viewport IDs; seen/presentation sets deduplicate visits and row observers yield every eight rows. Total filed-tree and descendant cardinality are not capped.",
+      "reason": "Prepare existing shared row fields children-first and restrict presentation fields to visible subtrees. Introduced by 83e6f0612513f28e91bf6d07514653a6233bea2b; batching does not establish a total-work bound.",
+      "guard": "Exact fingerprint and multiplicity only; startup-bootstrap tests protect viewport preparation, child-first retention, disposal and release. This entry records existing debt, not a fix."
+    },
+    {
+      "file": "packages/client-graph/src/prepare-startup.ts",
+      "holder": "prepareStartup/ready/then:callback",
+      "rule": "loop:for-of",
+      "tokens": "b1af620e7a60c6e4a129fcfa99e45e4ad911acf240158044c73bc0d10a64a701",
+      "gate": [
+        "loop:94aad987395e3caf999f0fb173d0882f14ca5c84adf9be078243cc5b076620d5"
+      ],
+      "origin": [
+        "41f07dd504951745415d753172b0b701fd1bb02aaf068885f4a4e12cd5c58a94"
+      ],
+      "fingerprint": "fb0ad9ff5a712954d0dd5cc3c8567e6723cf3c5c608742b236394e85c38b8b8c",
+      "count": 1,
+      "classification": "REQUIRED REPAIR",
+      "owner": "POD-8824",
+      "trigger": "Preparing derived fields once after the warm worklist has filed resident candidates.",
+      "bound": "The maintained filed worklist and the visible descendant closure of saved viewport IDs; seen/presentation sets deduplicate visits and row observers yield every eight rows. Total filed-tree and descendant cardinality are not capped.",
+      "reason": "Prepare existing shared row fields children-first and restrict presentation fields to visible subtrees. Introduced by 4b4a38e97d357e98b72df917976477e70ddc6731; batching does not establish a total-work bound.",
+      "guard": "Exact fingerprint and multiplicity only; startup-bootstrap tests protect viewport preparation, child-first retention, disposal and release. This entry records existing debt, not a fix."
+    },
+    {
+      "file": "packages/client-graph/src/prepare-startup.ts",
+      "holder": "prepareStartup/ready/then:callback/descendants",
+      "rule": "spread",
+      "tokens": "9df75e46adb3e5bb8baef55855bb2f497183d0eb2b3936a697a75e460d95ff6f",
+      "gate": [],
+      "origin": [
+        "41f07dd504951745415d753172b0b701fd1bb02aaf068885f4a4e12cd5c58a94"
+      ],
+      "fingerprint": "933797652f4e3ef91fde6a3e36f2eb0a816a878f04af2367d33dc2ab0b14ba5b",
+      "count": 1,
+      "classification": "bounded local work",
+      "owner": "POD-8824",
+      "trigger": "Preparing a warm worklist startup from its saved viewport.",
+      "bound": "One copy of options.issueIds, supplied from saved viewport sections by pool-host; no record-table or history enumeration.",
+      "reason": "The viewport set, presentation seed and traversal seed contain only the supplied viewport IDs. Introduced by 4b4a38e97d357e98b72df917976477e70ddc6731.",
+      "guard": "Startup-bootstrap tests cover viewport-scoped field retention and release; exact source fingerprint and multiplicity remain enforced."
+    },
+    {
+      "file": "packages/client-graph/src/prepare-startup.ts",
+      "holder": "prepareStartup/ready/then:callback/presentation",
+      "rule": "materialize:Set",
+      "tokens": "162c08ad46a9dd8d7047f846d7cb7c4378cac017698d5986320b1f019fa37463",
+      "gate": [],
+      "origin": [
+        "41f07dd504951745415d753172b0b701fd1bb02aaf068885f4a4e12cd5c58a94"
+      ],
+      "fingerprint": "ab5174843ff9f41b0c2a06b088ec63c06139e6d4066c8f2c365591a12f0e852a",
+      "count": 1,
+      "classification": "bounded local work",
+      "owner": "POD-8824",
+      "trigger": "Preparing a warm worklist startup from its saved viewport.",
+      "bound": "One copy of options.issueIds, supplied from saved viewport sections by pool-host; no record-table or history enumeration.",
+      "reason": "The viewport set, presentation seed and traversal seed contain only the supplied viewport IDs. Introduced by 4b4a38e97d357e98b72df917976477e70ddc6731.",
+      "guard": "Startup-bootstrap tests cover viewport-scoped field retention and release; exact source fingerprint and multiplicity remain enforced."
+    },
+    {
+      "file": "packages/client-graph/src/prepare-startup.ts",
+      "holder": "prepareStartup/ready/then:callback/viewport",
+      "rule": "materialize:Set",
+      "tokens": "162c08ad46a9dd8d7047f846d7cb7c4378cac017698d5986320b1f019fa37463",
+      "gate": [],
+      "origin": [
+        "41f07dd504951745415d753172b0b701fd1bb02aaf068885f4a4e12cd5c58a94"
+      ],
+      "fingerprint": "ab5943bd10252cea76abf9456fcf1d9c86db151f4acad1ee7dd0065bf0c4bc17",
+      "count": 1,
+      "classification": "bounded local work",
+      "owner": "POD-8824",
+      "trigger": "Preparing a warm worklist startup from its saved viewport.",
+      "bound": "One copy of options.issueIds, supplied from saved viewport sections by pool-host; no record-table or history enumeration.",
+      "reason": "The viewport set, presentation seed and traversal seed contain only the supplied viewport IDs. Introduced by 83e6f0612513f28e91bf6d07514653a6233bea2b.",
+      "guard": "Startup-bootstrap tests cover viewport-scoped field retention and release; exact source fingerprint and multiplicity remain enforced."
+    },
+    {
+      "file": "packages/client-graph/src/shared/row-source.ts",
+      "holder": "createRowSource/bootstrapRelated",
+      "rule": "loop:for-of",
+      "tokens": "f14fbf69ad353cd6aa1447e976106a3aefac5e40957bee7e2e003d191c67bf04",
+      "gate": [
+        "exit:then:5b874aee1f00712b9550e1be05afc4c134bfd3070dd7843cd9ab684900fa98ff",
+        "exit:then:b5e85160cdad82f325c222b87f5a14371327f0797d376ffdd8848abd27587072",
+        "exit:then:a20c6ccaf3046e57f1588ba428a0e70efb2bbc463c8b706f704b73265f35e196",
+        "exit:then:e7d84f22629f406393930efa5201c06e119f490db7932ebb854eb7f96deac484"
+      ],
+      "origin": [
+        "bfebb6e86206c831541061f7511dfbf928ae1100967d823b518f7d866e30b8f4",
+        "d4ee4160655c000d323c85c75548176007518282915b56d7aa7394b2e50b1306"
+      ],
+      "fingerprint": "47987166a445a27cad599e5514cd41c6f8ea8846b462dfbb01499a2b9a165561",
+      "count": 1,
+      "classification": "REQUIRED REPAIR",
+      "owner": "POD-8824",
+      "trigger": "Resolving bootstrapRelated for one selected issue with a collection loader.",
+      "bound": "One pass over the current pending.sessions overlay map per selected-mission closure; no server or history scan at this site, but pending-session cardinality is not capped.",
+      "reason": "Pending owner edits must win over the raw ownership index when admitting a selected startup mission. Introduced by 971cba266095a5c618740f2a14cd99008412c8a2; this existing overlay pass has no fixed cardinality proof.",
+      "guard": "Exact fingerprint and multiplicity only; row-source and startup-bootstrap tests preserve pending ownership, provenance and resume closure. This entry is not a bounded-work repair."
+    },
+    {
+      "file": "packages/client-graph/src/shared/row-source.ts",
+      "holder": "createRowSource/bootstrapRelated",
+      "rule": "enumerate:keys",
+      "tokens": "33f9036d4b95288afae583c7e5cfdfe25deef737bea77707059358e98f4c52ec",
+      "gate": [
+        "exit:then:5b874aee1f00712b9550e1be05afc4c134bfd3070dd7843cd9ab684900fa98ff",
+        "exit:then:b5e85160cdad82f325c222b87f5a14371327f0797d376ffdd8848abd27587072",
+        "exit:then:a20c6ccaf3046e57f1588ba428a0e70efb2bbc463c8b706f704b73265f35e196",
+        "exit:then:e7d84f22629f406393930efa5201c06e119f490db7932ebb854eb7f96deac484"
+      ],
+      "origin": [
+        "bfebb6e86206c831541061f7511dfbf928ae1100967d823b518f7d866e30b8f4"
+      ],
+      "fingerprint": "75ee3ac0a56bdf184c7fd255cb7e0507b6f37adf10c079c7aa8a3a9f2615fa29",
+      "count": 1,
+      "classification": "REQUIRED REPAIR",
+      "owner": "POD-8824",
+      "trigger": "Resolving bootstrapRelated for one selected issue with a collection loader.",
+      "bound": "One pass over the current pending.sessions overlay map per selected-mission closure; no server or history scan at this site, but pending-session cardinality is not capped.",
+      "reason": "Pending owner edits must win over the raw ownership index when admitting a selected startup mission. Introduced by 971cba266095a5c618740f2a14cd99008412c8a2; this existing overlay pass has no fixed cardinality proof.",
+      "guard": "Exact fingerprint and multiplicity only; row-source and startup-bootstrap tests preserve pending ownership, provenance and resume closure. This entry is not a bounded-work repair."
     }
   ]
 }
