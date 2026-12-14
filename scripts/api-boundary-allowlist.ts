@@ -21,6 +21,58 @@ export interface ApiModuleStateEntry {
 /** Rule `api-module-state`. Top-level mutable state in files the api roots reach. */
 export const API_MODULE_STATE_ALLOWLIST: readonly ApiModuleStateEntry[] = [
   {
+    file: 'modules/derived-family.ts',
+    name: 'SERVED_QUERIES',
+    reason:
+      'query definitions registered from code at module load for the reach census, never request answers',
+  },
+  {
+    file: 'workspace-rates.ts',
+    name: 'limiter',
+    reason:
+      'per-process load shedding with independent workspace token buckets; account limits remain database-backed',
+  },
+  {
+    file: 'store/executor/transaction-context.ts',
+    name: 'mintedSystemWrite',
+    reason:
+      'the single process-local identity token minted by workspace-lifecycle.ts, never a request or stored workspace fact',
+  },
+  {
+    file: 'store/executor/query-tags.ts',
+    name: 'processRole',
+    reason: 'the process roles configured once at start, used outside a call-specific query route',
+  },
+  {
+    file: 'modules/sessions/transcript-buffer.ts',
+    name: 'processBudget',
+    reason:
+      "this process's physical byte budget over composition-owned transcript buffers, with no copied rows",
+  },
+  {
+    file: 'store/executor/pg-statement-figures.ts',
+    name: 'collecting',
+    reason:
+      "the opt-in flag for this process's prepared-statement measurement, off during ordinary serving",
+  },
+  {
+    file: 'store/executor/pg-statement-figures.ts',
+    name: 'textsByConnection',
+    reason:
+      'measurement-only statement texts by process-local pool and connection, never bound parameter values',
+  },
+  {
+    file: 'store/executor/pg-statement-figures.ts',
+    name: 'pools',
+    reason:
+      'a process-local connection-pool sequence for the opt-in prepared-statement measurement',
+  },
+  {
+    file: 'store/executor/pg-statement-figures.ts',
+    name: 'durations',
+    reason: 'measurement-only process pipeline latency samples, dropped on reset',
+  },
+  {
     file: 'modules/effects/declared-kinds.ts',
     name: 'declared',
     reason:
