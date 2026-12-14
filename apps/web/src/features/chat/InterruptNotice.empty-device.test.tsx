@@ -47,7 +47,9 @@ const Surface = observer(function Surface({ terminal }: { terminal: boolean }) {
   const pool = useWorklistPool()
   return (
     <div>
-      <header><SessionCommandStatusStrip sessionId={session.sessionId} /></header>
+      <header>
+        <SessionCommandStatusStrip sessionId={session.sessionId} />
+      </header>
       <div data-testid="input-seat" className={terminal ? 'font-mono' : ''}>
         {pool && <InterruptNotice session={pool.sessionObject(session.sessionId)} />}
         <textarea aria-label="Message the agent" />
@@ -56,7 +58,10 @@ const Surface = observer(function Surface({ terminal }: { terminal: boolean }) {
   )
 })
 
-it.each([false, true])('keeps one notice at the input through Stop outcomes (terminal=%s)', async (terminal) => {
+it.each([
+  false,
+  true,
+])('keeps one notice at the input through Stop outcomes (terminal=%s)', async (terminal) => {
   const mounted = await mountOnEmptyDevice(<Surface terminal={terminal} />, {
     world: (server) => {
       server.put('session', session.sessionId, session)
@@ -68,9 +73,12 @@ it.each([false, true])('keeps one notice at the input through Stop outcomes (ter
   const seat = screen.getByTestId('input-seat')
   expect(seat.contains(pending)).toBe(true)
   expect(screen.queryByTestId('command-status-strip')).toBeNull()
-  act(() => mounted.pool.apply({
-    type: 'update', rows: [{ kind: 'effect', id: 'eff_stop', value: record('failed') }],
-  }))
+  act(() =>
+    mounted.pool.apply({
+      type: 'update',
+      rows: [{ kind: 'effect', id: 'eff_stop', value: record('failed') }],
+    }),
+  )
   const failed = screen.getByRole('alert')
   expect(failed).toBe(pending)
   expect(seat.contains(failed)).toBe(true)
@@ -78,11 +86,21 @@ it.each([false, true])('keeps one notice at the input through Stop outcomes (ter
   expect(screen.queryByTestId('command-status-strip')).toBeNull()
   fireEvent.click(screen.getByRole('button', { name: 'Dismiss' }))
   expect(mounted.commands.dismissEffect).toHaveBeenCalledWith('eff_stop')
-  act(() => mounted.pool.apply({
-    type: 'update', rows: [{ kind: 'session', id: session.sessionId, value: {
-      ...session, lastActiveAt: '2026-12-14T06:01:00.000Z',
-    } }],
-  }))
+  act(() =>
+    mounted.pool.apply({
+      type: 'update',
+      rows: [
+        {
+          kind: 'session',
+          id: session.sessionId,
+          value: {
+            ...session,
+            lastActiveAt: '2026-12-14T06:01:00.000Z',
+          },
+        },
+      ],
+    }),
+  )
   expect(screen.queryByRole('alert')).toBeNull()
   expect(screen.queryByTestId('command-status-strip')).toBeNull()
 })

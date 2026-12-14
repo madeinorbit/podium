@@ -75,8 +75,8 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
 import { ChatView } from '@/features/chat/ChatView'
-import { InterruptNotice } from '@/features/chat/InterruptNotice'
 import { FileLinkPathIndex } from '@/features/chat/chat'
+import { InterruptNotice } from '@/features/chat/InterruptNotice'
 import { OfferBar } from '@/features/chat/OfferBar'
 import { OfferDismissalContext, useOfferDismissalHost } from '@/features/chat/offer-dismissal'
 import { OfferLiftContext, useOfferLiftHost } from '@/features/chat/offer-lift'

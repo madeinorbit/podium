@@ -977,12 +977,17 @@ describe('MobX sends contract', () => {
     controller.dispose()
   })
 
-  it.each(['working', 'idle'])('clears a local Stop refusal when the agent is seen %s again', async (phase) => {
+  it.each([
+    'working',
+    'idle',
+  ])('clears a local Stop refusal when the agent is seen %s again', async (phase) => {
     const controller = createSendsFixture({
       sessionId: asSessionId('s1'),
       transcript: transcript().port,
       deliver: vi.fn(),
-      interrupt: vi.fn(async () => { throw new Error('stop unavailable') }),
+      interrupt: vi.fn(async () => {
+        throw new Error('stop unavailable')
+      }),
     })
     controller.start()
     controller.updateContext({ canInterrupt: true, agentPhase: 'working', agentSince: 't1' })
@@ -1013,11 +1018,20 @@ describe('MobX sends contract', () => {
 
   it('clears a local refusal on fresh output without a phase change', async () => {
     const controller = createSendsFixture({
-      sessionId: asSessionId('s1'), transcript: transcript().port, deliver: vi.fn(),
-      interrupt: async () => { throw new Error('stop unavailable') },
+      sessionId: asSessionId('s1'),
+      transcript: transcript().port,
+      deliver: vi.fn(),
+      interrupt: async () => {
+        throw new Error('stop unavailable')
+      },
     })
     controller.start()
-    const working = { canInterrupt: true, agentPhase: 'working', agentSince: 't1', agentActivityAt: 'a1' }
+    const working = {
+      canInterrupt: true,
+      agentPhase: 'working',
+      agentSince: 't1',
+      agentActivityAt: 'a1',
+    }
     controller.updateContext(working)
     await controller.interrupt('')
     expect(controller.getSnapshot().interruptError).toBe('stop unavailable')

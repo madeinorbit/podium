@@ -1,10 +1,10 @@
-import type { Trpc } from '@/app/trpc'
 import { useCommands } from '@podium/client-core/react'
 import type { SessionModel } from '@podium/client-graph/models'
 import { asSessionId } from '@podium/model/browser'
 import { CircleAlert, LoaderCircle } from 'lucide-react'
 import { observer } from 'mobx-react-lite'
 import type { JSX } from 'react'
+import type { Trpc } from '@/app/trpc'
 
 /**
  * A STOP, AS ITS RECORD SAYS (POD-6397). Pressing Stop writes a

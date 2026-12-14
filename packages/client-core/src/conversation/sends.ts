@@ -69,7 +69,10 @@ export class Sends {
   private sendSeq = 0
   private interruptAttempt = 0
   /** The observation a local Stop refusal belongs to, not a second session state. */
-  private interruptErrorContext: Pick<ConversationContext, 'agentSince' | 'agentPhase' | 'agentActivityAt'> = {}
+  private interruptErrorContext: Pick<
+    ConversationContext,
+    'agentSince' | 'agentPhase' | 'agentActivityAt'
+  > = {}
   private openSend: OpenSend | null = null
   private readonly seenUserIds = observable.set<string>([], { deep: false })
   private seenUserTailId: string | null = null

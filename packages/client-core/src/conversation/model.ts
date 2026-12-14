@@ -178,7 +178,9 @@ export class ConversationService {
   @lazy get agentActivityAt(): string | undefined {
     return this.options.readContext
       ? this.options.readContext().agentActivityAt
-      : (this.options.readSession?.()?.activityAt ?? this.options.readSession?.()?.lastActiveAt ?? undefined)
+      : (this.options.readSession?.()?.activityAt ??
+          this.options.readSession?.()?.lastActiveAt ??
+          undefined)
   }
   @lazy get offer(): SessionOffer | null | undefined {
     return this.options.readContext

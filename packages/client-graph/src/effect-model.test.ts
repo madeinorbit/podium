@@ -214,7 +214,10 @@ it('fresh output clears a failed Stop in the same working turn, including after 
     // Only work AFTER the outcome clears it. A new failed attempt still shows.
     f.publish('eff_retry', effect('eff_retry', 'failed', { createdAt: '2026-11-05T12:00:10.000Z' }))
     expect(seat.interruptStuck).toBe(true)
-    f.publish('eff_retry', effect('eff_retry', 'succeeded', { createdAt: '2026-11-05T12:00:10.000Z' }))
+    f.publish(
+      'eff_retry',
+      effect('eff_retry', 'succeeded', { createdAt: '2026-11-05T12:00:10.000Z' }),
+    )
     expect(seat.interruptStuck).toBe(false)
   } finally {
     f.dispose()

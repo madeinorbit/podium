@@ -531,9 +531,7 @@ export const ChatComposer = observer(function ChatComposer({
       </div>
       {(stop || interruptError) && <InterruptNotice session={stop} error={interruptError} />}
       {!replying && posture && <PostureNotices session={posture} />}
-      {(turnError !== null ||
-        transcriptFreshness !== null ||
-        offlineAsOf !== null) && (
+      {(turnError !== null || transcriptFreshness !== null || offlineAsOf !== null) && (
         <div className="composer-notices">
           {turnError !== null && (
             <div
