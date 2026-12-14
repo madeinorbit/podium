@@ -202,7 +202,7 @@ export function readStore(storeDir: string): SourcemapStore {
 
 function sameMapSet(a: StoredMap[], b: StoredMap[]): boolean {
   if (a.length !== b.length) return false
-  const key = (m: StoredMap) => `${m.bundle} ${m.digest}`
+  const key = (m: StoredMap) => `${m.bundle}\u0000${m.digest}`
   const left = a.map(key).sort()
   const right = b.map(key).sort()
   return left.every((value, index) => value === right[index])
