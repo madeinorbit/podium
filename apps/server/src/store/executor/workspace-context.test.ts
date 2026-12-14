@@ -184,8 +184,10 @@ describe('a transaction carries its store context', () => {
   it('opens a workspace transaction with the workspace, visible to the body and to begin', async () => {
     const { executor, a, begins } = fixture()
     const seen = await a.createOrJoinTransaction(async () => currentStoreContext())
-    expect(seen).toEqual({ kind: 'workspace', workspaceId: A })
-    expect(begins).toEqual([{ kind: 'workspace', workspaceId: A }])
+    // A bound handle carries its own live-ownership fence (POD-8469).
+    expect(seen).toEqual({ kind: 'workspace', workspaceId: A, owner: a.ownership })
+    expect(begins).toEqual([seen])
+    expect(begins[0]).toBe(seen)
     expect(
       await executor.transact(async (tx) => tx.context, { kind: 'workspace', workspaceId: B }),
     ).toEqual({ kind: 'workspace', workspaceId: B })
@@ -207,7 +209,7 @@ describe('a transaction carries its store context', () => {
     const nested = await a.createOrJoinTransaction(
       async () => await a.createOrJoinTransaction(async () => currentStoreContext()),
     )
-    expect(nested).toEqual({ kind: 'workspace', workspaceId: A })
+    expect(nested).toEqual({ kind: 'workspace', workspaceId: A, owner: a.ownership })
   })
 })
 
@@ -225,7 +227,11 @@ describe('the join rules', () => {
       await root.createOrJoinTransaction(async () => {
         await putMeta(a.db).run({ key: 'k', value: 'v' })
       })
-      expect(currentStoreContext()).toEqual({ kind: 'workspace', workspaceId: A })
+      expect(currentStoreContext()).toEqual({
+        kind: 'workspace',
+        workspaceId: A,
+        owner: a.ownership,
+      })
     })
     expect(database.prepare('select value from meta where key = ?').get('k')).toEqual({
       value: 'v',

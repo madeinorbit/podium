@@ -134,10 +134,12 @@ describe('a workspace store opens its own workspace transactions', () => {
     expect(await a.transact(() => currentStoreContext())).toEqual({
       kind: 'workspace',
       workspaceId: WS_A,
+      owner: a.liveOwnership,
     })
     expect(await b.transact(() => currentStoreContext())).toEqual({
       kind: 'workspace',
       workspaceId: WS_B,
+      owner: b.liveOwnership,
     })
   })
 
@@ -145,7 +147,7 @@ describe('a workspace store opens its own workspace transactions', () => {
     const [a] = await twoWorkspaces()
     // The identity port's transaction runs on the store's queries.
     const context = await a.identityDatabase().transaction(async () => currentStoreContext())
-    expect(context).toEqual({ kind: 'workspace', workspaceId: WS_A })
+    expect(context).toEqual({ kind: 'workspace', workspaceId: WS_A, owner: a.liveOwnership })
   })
 
   it('refuses work of another workspace inside the transaction', async () => {
