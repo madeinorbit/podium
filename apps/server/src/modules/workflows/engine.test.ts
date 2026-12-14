@@ -629,7 +629,8 @@ describe('POD-730 workflow mutation characterization', () => {
         },
         operator,
       )
-      // Drizzle wraps the SQLite error; the unique index must remain the cause.
+      // The named unique index is translated into the service's conflict refusal
+      // on both engines. The failed create must leave no revision or event behind.
       await expect(
         h.service.create(
           {
@@ -642,7 +643,12 @@ describe('POD-730 workflow mutation characterization', () => {
           },
           operator,
         ),
-      ).rejects.toHaveProperty('cause.message', expect.stringMatching(/UNIQUE constraint failed/i))
+      ).rejects.toMatchObject({
+        kind: 'conflict',
+        message: "an active workflow named 'Same name' already exists in this scope",
+      })
+      expect(await h.store.listWorkflows()).toHaveLength(1)
+      expect(kinds(h.store)).toEqual(['workflow.created'])
     })
 
     it('input validation: duplicate step ids are rejected at the schema, not the service', async () => {
