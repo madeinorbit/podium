@@ -1,6 +1,6 @@
 /**
  * THE MACHINE COMMAND SWEEP AS JOBS: THE HANDLERS (POD-7291). What each job does is in
- * `sweep-jobs.ts`. Each run does at most `maxItems` rows in ONE short transaction, which also
+ * `sweep-jobs.ts`. Each run does at most `maxItems` rows per table in ONE short transaction, which also
  * finishes the job: at once again when the batch was full, else at the next due time it reads,
  * or done when there is none. A run needs no machine and no device: it reads and writes the
  * workspace's rows only, and the `onCommandEnded` handlers run in its transaction.
@@ -48,8 +48,8 @@ export async function purgeEndedCommands(
   // A file row a flow never deleted goes with its command (POD-8060), by the command's key.
   if (removed.length > 0) await purgedCommandFiles(store, removed)
   // A move of a session goes with its legs, once it has been ended as long (POD-8072).
-  await store.machineMoves.purgeEnded(cutoff)
-  if (removed.length >= maxItems) return 'more'
+  const removedMoves = await store.machineMoves.purgeEnded(cutoff, maxItems)
+  if (removed.length >= maxItems || removedMoves >= maxItems) return 'more'
   const oldest = await store.machineCommands.oldestEnded()
   return oldest === undefined ? 'done' : { again: { at: oldest + MACHINE_COMMAND_RETENTION_MS } }
 }

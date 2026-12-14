@@ -1077,6 +1077,23 @@ describe('POD-6148 — every repository query is served by an index', () => {
     }
   })
 
+  it('purges ended moves through the retention range and deletes only full workspace keys', () => {
+    const { keyed } = keyedDefinitions(trackedSources(SOURCE), SOURCE)
+    const entries = auditDefinitions(keyed).audited.filter(
+      (entry) => entry.key === 'apps/server/src/store/machine-moves.ts:purgeEnded',
+    )
+    expect(entries).toHaveLength(1)
+    const entry = entries[0]!
+    const plan = entry.plan.join(' | ')
+    expect(plan).toMatch(
+      /SEARCH machine_moves USING INDEX idx_machine_moves_ended \(workspace_id=\? AND updated_at<\?\)/,
+    )
+    expect(plan).toMatch(/SEARCH machine_moves USING INDEX \S+ \(workspace_id=\? AND id=\?\)/)
+    expect(plan).not.toMatch(/SCAN machine_moves\b|USE TEMP B-TREE/)
+    expect(entry.findings).toEqual([])
+    console.log(`move purge plan: ${plan}`)
+  })
+
   it('joins offered conversation files once with composite-key segment seeks (POD-7433)', () => {
     const { keyed } = keyedDefinitions(trackedSources(SOURCE), SOURCE)
     const { audited } = auditDefinitions(keyed)

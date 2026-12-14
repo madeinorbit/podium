@@ -946,7 +946,7 @@ describe('17 B. every end handler: the row missing, the same end twice, a refuse
     await h.report(TGT, legs(id).commitTarget, OK)
     expect(await ended(id)).toMatchObject({ outcome: 'done' })
     // The ended move is purged with its retention, then the source is back and reports.
-    await h.store.transact(async () => await h.store.machineMoves.purgeEnded(Date.now() + 1))
+    await h.store.transact(async () => await h.store.machineMoves.purgeEnded(Date.now() + 1, 100))
     expect(await ended(id)).toBeUndefined()
     await committedSource(id)
     expect(await h.command(legs(id).commitSource)).toMatchObject({ state: 'succeeded' })

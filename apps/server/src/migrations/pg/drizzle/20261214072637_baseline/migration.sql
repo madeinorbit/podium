@@ -2135,6 +2135,7 @@ CREATE INDEX "idx_machine_commands_machine_state" ON "machine_commands" ("worksp
 CREATE INDEX "idx_machine_commands_state_start_by" ON "machine_commands" ("workspace_id","state","start_by");--> statement-breakpoint
 CREATE INDEX "idx_machine_commands_state_ended" ON "machine_commands" ("workspace_id","state","ended_at");--> statement-breakpoint
 CREATE INDEX "idx_machine_commands_partition_kind" ON "machine_commands" ("workspace_id","partition_key","kind","created_at");--> statement-breakpoint
+CREATE INDEX "idx_machine_moves_ended" ON "machine_moves" ("workspace_id","updated_at","id") WHERE "outcome" IS NOT NULL;--> statement-breakpoint
 CREATE UNIQUE INDEX "machine_moves_open_session" ON "machine_moves" ("workspace_id","session_id") WHERE "outcome" IS NULL;--> statement-breakpoint
 CREATE INDEX "idx_machine_pairing_codes_expiry" ON "machine_pairing_codes" ("workspace_id","expires_at");--> statement-breakpoint
 CREATE INDEX "idx_machine_reports_parked_kind_order" ON "machine_reports_parked" ("workspace_id","kind","machine_id","epoch","seq");--> statement-breakpoint

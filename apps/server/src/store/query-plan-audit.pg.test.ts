@@ -1825,6 +1825,16 @@ describe.runIf(ENGINE === 'pg')('every Postgres query is served by an index (POD
     }
   })
 
+  it('purges ended moves through the retention index without scanning or sorting history', () => {
+    const entries = audited.filter(
+      (entry) => entry.key === 'apps/server/src/store/machine-moves.ts:purgeEnded',
+    )
+    expect(entries).toHaveLength(1)
+    const entry = entries[0]!
+    expect(indexesInPlan(entry.plan)).toContain('idx_machine_moves_ended')
+    expect(entry.findings).toEqual([])
+  })
+
   it('keeps file audit probes on full reference keys at every padded page size', async () => {
     const probes = audited.filter((entry) =>
       entry.key.includes('store/file-audit.ts:referencesAmong'),

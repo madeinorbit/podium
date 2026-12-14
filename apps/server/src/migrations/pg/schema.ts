@@ -1873,6 +1873,9 @@ export const machineMoves = pgTable(
   },
   (table) => [
     primaryKey({ name: 'machine_moves_pk', columns: [table.workspaceId, table.id] }),
+    index('idx_machine_moves_ended')
+      .on(table.workspaceId, table.updatedAt, table.id)
+      .where(sql`"outcome" IS NOT NULL`),
     uniqueIndex('machine_moves_open_session')
       .on(table.workspaceId, table.sessionId)
       .where(sql`"outcome" IS NULL`),

@@ -19,7 +19,7 @@
  */
 
 import type { MachineId, SessionId, UserId } from '@podium/model'
-import { and, eq, isNotNull, isNull, lte, sql } from 'drizzle-orm'
+import { asc, eq, inArray, isNotNull, isNull, lte, sql } from 'drizzle-orm'
 import {
   inWorkspace,
   param,
@@ -29,6 +29,7 @@ import {
   WORKSPACE,
   type WorkspaceQueries,
 } from './executor/sync-drizzle'
+import { throughIndex } from './index-hints'
 
 /** The steps of a move: each names the machine command that is open. */
 export const MOVE_STEPS = [
@@ -230,14 +231,29 @@ const writeEnded = prepared((db, t) =>
     .prepare(),
 )
 
+// Select only a batch from the ended-time range, then delete by the workspace's full key.
+// SQLite needs the partial index named even when planner statistics favor the primary key.
 const purgeEnded = prepared((db, t) =>
   db
     .delete(m(t))
     .where(
-      and(
-        eq(m(t).workspaceId, WORKSPACE),
-        isNotNull(m(t).outcome),
-        lte(m(t).updatedAt, param(m(t).updatedAt, 'cutoff')),
+      inWorkspace(
+        m(t),
+        inArray(
+          m(t).id,
+          db
+            .select({ id: sql<string>`id` })
+            .from(throughIndex(db, m(t), 'idx_machine_moves_ended'))
+            .where(
+              inWorkspace(
+                m(t),
+                isNotNull(m(t).outcome),
+                lte(m(t).updatedAt, param(m(t).updatedAt, 'cutoff')),
+              ),
+            )
+            .orderBy(asc(m(t).updatedAt), asc(m(t).id))
+            .limit(P('limit')),
+        ),
       ),
     )
     .returning({ id: m(t).id })
@@ -354,8 +370,8 @@ export class MachineMovesRepository {
     return row ? toRow(row) : undefined
   }
 
-  /** Delete the ended moves last written at or before `cutoff`; how many went. */
-  async purgeEnded(cutoff: number): Promise<number> {
-    return (await purgeEnded(this.db).all({ cutoff })).length
+  /** Delete at most `limit` ended moves last written at or before `cutoff`, oldest first. */
+  async purgeEnded(cutoff: number, limit: number): Promise<number> {
+    return (await purgeEnded(this.db).all({ cutoff, limit })).length
   }
 }

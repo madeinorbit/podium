@@ -1363,6 +1363,7 @@
         "src/store/machine-links.test.ts",
         "src/store/machine-links.ts",
         "src/store/machine-log-level.test.ts",
+        "src/store/machine-moves.test.ts",
         "src/store/machine-moves.ts",
         "src/store/machine-nudges.ts",
         "src/store/machine-pairing-code-expiry.test.ts",
