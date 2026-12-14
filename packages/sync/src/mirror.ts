@@ -74,9 +74,13 @@ export interface MirrorReadResult {
   error?: string
 }
 
-/** Pacing knobs (docs/spec/transcript-mirror.md §2.3 "Pacing"). Defaults are the
+/** Execution and pacing knobs (docs/spec/transcript-mirror.md §2.3 "Pacing"). Defaults are the
  *  production posture; tests inject 0-delay / huge-budget to stay fast. */
 export interface MirrorServiceOptions {
+  /** Run an unawaited drain outside the enqueue caller's database scope. The
+   *  server supplies its root runner so a drain never inherits a transaction
+   *  or post-commit lease that queueing is about to release. */
+  runAtRoot?: (run: () => Promise<void>) => Promise<void>
   /** Pause after every chunk write so the event loop breathes (unref'd setTimeout). */
   chunkDelayMs?: number
   /** Max bytes copied per machine per drain pass; leftover work waits for the next
@@ -166,6 +170,7 @@ export class MirrorService {
 
   private readonly chunkDelayMs: number
   private readonly passBudgetBytes: number
+  private readonly runAtRoot: (run: () => Promise<void>) => Promise<void>
   private readonly onBytes: (machineId: MachineId, nativeId: string) => void | Promise<void>
   private readonly onTruncate: (machineId: MachineId, nativeId: string) => void | Promise<void>
   private readonly onIncarnation: (machineId: MachineId, nativeId: string) => void | Promise<void>
@@ -182,6 +187,7 @@ export class MirrorService {
   ) {
     this.chunkDelayMs = options.chunkDelayMs ?? MirrorService.CHUNK_DELAY_MS
     this.passBudgetBytes = options.passBudgetBytes ?? MirrorService.PASS_BUDGET_BYTES
+    this.runAtRoot = options.runAtRoot ?? ((run) => run())
     this.onBytes = options.onBytes ?? (() => {})
     this.onTruncate = options.onTruncate ?? (() => {})
     this.onIncarnation = options.onIncarnation ?? (() => {})
@@ -250,8 +256,7 @@ export class MirrorService {
     }
     queue.push({ nativeId, path })
     // Enqueue acknowledges queued work; pause/settled own drain completion.
-    if (!this.paused)
-      void this.drain(machineId).catch((err) => this.reportDrainFailure(machineId, err))
+    if (!this.paused) this.startDrain(machineId)
   }
 
   /**
@@ -275,8 +280,7 @@ export class MirrorService {
     if (this.stopped || !this.paused) return
     this.paused = false
     for (const [machineId, queue] of this.queues) {
-      if (queue.length > 0)
-        void this.drain(machineId).catch((err) => this.reportDrainFailure(machineId, err))
+      if (queue.length > 0) this.startDrain(machineId)
     }
   }
 
@@ -295,6 +299,14 @@ export class MirrorService {
   /** Resolves when the machine's queue is idle — a test/shutdown seam, not API. */
   async settled(machineId: MachineId): Promise<void> {
     while (this.active.has(machineId)) await new Promise((r) => setTimeout(r, 5))
+  }
+
+  private startDrain(machineId: MachineId): void {
+    // Queueing can be awaited by a post-commit follow-up; this paced loop
+    // outlives it and must acquire its own database admission.
+    void this.runAtRoot(() => this.drain(machineId)).catch((err) =>
+      this.reportDrainFailure(machineId, err),
+    )
   }
 
   private reportDrainFailure(machineId: MachineId, err: unknown): void {
@@ -392,8 +404,7 @@ export class MirrorService {
         for (const resolve of this.pauseWaiters) resolve()
         this.pauseWaiters.clear()
       }
-      if (restart)
-        void this.drain(machineId).catch((err) => this.reportDrainFailure(machineId, err))
+      if (restart) this.startDrain(machineId)
     }
   }
 

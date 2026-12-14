@@ -9,6 +9,7 @@ import {
 import type { AgentKind, MachineId, ResumeRef, TranscriptItem, WorkspaceId } from '@podium/model'
 import { MACHINE_QUERY_KINDS as K } from '@podium/protocol'
 import { MirrorService, PartedLake } from '@podium/sync'
+import { runAtRoot } from '../../publication-scope'
 import type { ConversationsRepository } from '../../store/conversations'
 import { MachineQueryRefused, type MachineQueryService } from '../machine-queries'
 import { defineQueryKind } from '../machine-queries/kinds'
@@ -243,6 +244,7 @@ export class TranscriptLake {
       async (machineId, request) => await this.read(machineId, request),
       deps.now,
       {
+        runAtRoot,
         onBytes: async (machineId, nativeId) => await indexer.onBytes(machineId, nativeId),
         onTruncate: async (machineId, nativeId) => await indexer.onTruncate(machineId, nativeId),
         onIncarnation: async (machineId, nativeId) =>

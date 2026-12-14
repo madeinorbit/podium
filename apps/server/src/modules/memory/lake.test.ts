@@ -66,78 +66,77 @@ describe.each(LAKE_BACKENDS)('TranscriptLake mirror lifecycle on the $name lake'
     return { store, backend, mirrorReads, lake }
   }
 
-  it.each(['sweep', 'resume'] as const)(
-    'keeps a post-commit %s drain alive after the discovery lease ends',
-    async (launch) => {
-      const { store, backend, mirrorReads, lake } = await setup()
-      const machineId = asMachineId('m1')
-      const nativeIds = Array.from({ length: 5 }, (_, i) => `startup-${i}`)
-      const content = Buffer.from('transcript bytes\n')
-      const records: LogRecord[] = []
-      cleanups.push(addSink({ name: 'mirror-scope-test', write: (r) => records.push(r) }))
+  it.each([
+    'sweep',
+    'resume',
+  ] as const)('keeps a post-commit %s drain alive after the discovery lease ends', async (launch) => {
+    const { store, backend, mirrorReads, lake } = await setup()
+    const machineId = asMachineId('m1')
+    const nativeIds = Array.from({ length: 5 }, (_, i) => `startup-${i}`)
+    const content = Buffer.from('transcript bytes\n')
+    const records: LogRecord[] = []
+    cleanups.push(addSink({ name: 'mirror-scope-test', write: (r) => records.push(r) }))
 
-      // Reproduce activeIncarnation resuming after the discovery follow-up has
-      // returned: the cursor read finishes, but its continuation stays parked.
-      let releaseCursor!: () => void
-      const cursorRead = new Promise<void>((resolve) => {
-        releaseCursor = resolve
+    // Reproduce activeIncarnation resuming after the discovery follow-up has
+    // returned: the cursor read finishes, but its continuation stays parked.
+    let releaseCursor!: () => void
+    const cursorRead = new Promise<void>((resolve) => {
+      releaseCursor = resolve
+    })
+    const mirror = store.conversations.mirror
+    const readCursor = mirror.mirrorCursor.bind(mirror)
+    const spy = vi.spyOn(mirror, 'mirrorCursor').mockImplementationOnce(async (...args) => {
+      const cursor = await readCursor(...args)
+      await cursorRead
+      return cursor
+    })
+    cleanups.push(() => {
+      spy.mockRestore()
+    })
+    if (launch === 'resume') await lake.pauseMirroring()
+    try {
+      await store.transact(async () => {
+        for (const nativeId of nativeIds) {
+          await store.conversations.registry.ensure({
+            machineId,
+            nativeId,
+            providerId: 'claude-code-jsonl',
+            path: `/transcripts/${nativeId}.jsonl`,
+            sizeBytes: content.length,
+          })
+        }
+        if (launch === 'resume') await lake.triggerSweep(machineId)
+        await followUpAfterCommit(
+          () => (launch === 'sweep' ? lake.triggerSweep(machineId) : lake.resumeMirroring()),
+          'conversation lake sweep',
+        )
       })
-      const mirror = store.conversations.mirror
-      const readCursor = mirror.mirrorCursor.bind(mirror)
-      const spy = vi.spyOn(mirror, 'mirrorCursor').mockImplementationOnce(async (...args) => {
-        const cursor = await readCursor(...args)
-        await cursorRead
-        return cursor
-      })
-      cleanups.push(() => {
-        spy.mockRestore()
-      })
-      if (launch === 'resume') await lake.pauseMirroring()
-      try {
-        await store.transact(async () => {
-          for (const nativeId of nativeIds) {
-            await store.conversations.registry.ensure({
-              machineId,
-              nativeId,
-              providerId: 'claude-code-jsonl',
-              path: `/transcripts/${nativeId}.jsonl`,
-              sizeBytes: content.length,
-            })
-          }
-          if (launch === 'resume') await lake.triggerSweep(machineId)
-          await followUpAfterCommit(
-            () =>
-              launch === 'sweep' ? lake.triggerSweep(machineId) : lake.resumeMirroring(),
-            'conversation lake sweep',
-          )
-        })
-      } finally {
-        releaseCursor()
-      }
+    } finally {
+      releaseCursor()
+    }
 
-      for (let i = 0; i < nativeIds.length; i++) {
-        await vi.waitFor(() => expect(mirrorReads.asked).toHaveLength(i + 1))
-        expect(mirrorReads.asked[i]?.request.offset).toBe(0)
-        mirrorReads.asked[i]?.answer({
-          data: content.toString('base64'),
-          fileSize: content.length,
-          eof: true,
-          device: '1',
-          inode: String(i + 1),
-        })
-      }
-      await vi.waitFor(async () => {
-        expect(await mirror.segmentsToMirrorDirty(machineId)).toEqual([])
+    for (let i = 0; i < nativeIds.length; i++) {
+      await vi.waitFor(() => expect(mirrorReads.asked).toHaveLength(i + 1))
+      expect(mirrorReads.asked[i]?.request.offset).toBe(0)
+      mirrorReads.asked[i]?.answer({
+        data: content.toString('base64'),
+        fileSize: content.length,
+        eof: true,
+        device: '1',
+        inode: String(i + 1),
       })
-      await lake.pauseMirroring()
-      for (const nativeId of nativeIds) {
-        expect(await mirror.mirrorCursor(machineId, nativeId)).toBe(content.length)
-        expect(await mirror.activeIncarnation(machineId, nativeId)).toBeDefined()
-        expect(await backend.read(machineId, nativeId)).toEqual(content)
-      }
-      expect(records.filter((r) => r.ns === 'sync:mirror' && r.level === 'warn')).toEqual([])
-    },
-  )
+    }
+    await vi.waitFor(async () => {
+      expect(await mirror.segmentsToMirrorDirty(machineId)).toEqual([])
+    })
+    await lake.pauseMirroring()
+    for (const nativeId of nativeIds) {
+      expect(await mirror.mirrorCursor(machineId, nativeId)).toBe(content.length)
+      expect(await mirror.activeIncarnation(machineId, nativeId)).toBeDefined()
+      expect(await backend.read(machineId, nativeId)).toEqual(content)
+    }
+    expect(records.filter((r) => r.ns === 'sync:mirror' && r.level === 'warn')).toEqual([])
+  })
 
   it('retries a backed-off segment on a later post-commit sweep after five minutes', async () => {
     let now = Date.parse('2026-12-14T01:06:04.000Z')
@@ -475,7 +474,9 @@ describe.each(LAKE_BACKENDS)('lake namespaces on the $name lake', (backendKind) 
         claudeRecordToItems,
       )
       expect(first?.items.at(-1)).toEqual(live[0])
-      expect(await lake.reads.readWindow(session, { direction: 'before', limit: 10 })).toEqual(first)
+      expect(await lake.reads.readWindow(session, { direction: 'before', limit: 10 })).toEqual(
+        first,
+      )
       if (mode === 'archived') {
         expect(decodeCursor(first?.items[0]?.cursor ?? '')?.fileId).toBe(fileIdFor(nativeId, 1))
         // Identical bytes in a retired generation are distinct history, not a duplicate live row.
