@@ -86,6 +86,15 @@ export interface RigOptions {
   readonly envOf?: (kind: 'api' | 'sync' | 'worker', index: number) => Record<string, string>
   /** Members besides the administrator, per workspace (POD-8487). */
   readonly members?: number
+  /**
+   * Called once the workspaces are provisioned and before any server process starts (POD-8488:
+   * the load run adds machines and sessions), with the database and the run's vault key file.
+   */
+  readonly beforeProcesses?: (input: {
+    readonly databaseUrl: string
+    readonly vaultKeyFile: string
+    readonly workspaces: readonly ProvisionedWorkspace[]
+  }) => Promise<void>
 }
 
 export interface Rig {
@@ -143,6 +152,11 @@ export async function startRig(options: RigOptions): Promise<Rig> {
           firstIndex: 100,
         })
   number('provision_ms', round(performance.now() - provisionStart))
+  await options.beforeProcesses?.({
+    databaseUrl: database.url,
+    vaultKeyFile: cluster.vaultKeyFile,
+    workspaces,
+  })
   const holders = new Map<string, string>()
   const startMachine = async () => {
     const machine = await cluster.start('machine', { env: machineEnvOf(options) })

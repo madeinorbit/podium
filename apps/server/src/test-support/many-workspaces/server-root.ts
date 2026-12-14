@@ -18,7 +18,8 @@
  * this process gets a first commit application that throws, as a broken one would. The rest is
  * the server's own path: the workspace is marked unhealthy and drained (`StoreUnhealthyError`,
  * `onWorkspaceUnhealthy`). Without the setting nothing is wrapped. The same setting lets the
- * harness drop the wake-up signals the process receives (POD-8487, process-hooks.ts).
+ * harness drop the wake-up signals the process receives (POD-8487) or send none at all (POD-8488),
+ * both in process-hooks.ts.
  *
  * THE POOLS SCENARIOS (POD-8487) add three settings, each off unless named: the harness's job
  * kinds (`MANY_WORKSPACES_LEDGER_JOBS=1`, ledger-jobs.ts), the identity seams of a hosted root
@@ -40,6 +41,7 @@ import { defineLedgerJobKinds, LEDGER_JOBS_ENV } from './ledger-jobs'
 import {
   ACCESS_FIGURES_ENV,
   acceptWakeUpDrops,
+  acceptWakeUpSendDrops,
   countAccessWork,
   IDENTITY_SEAMS_ENV,
   identitySeams,
@@ -213,7 +215,10 @@ if (import.meta.main) {
   })
   if (process.env[HEAP_CLASSES_ENV] === '1')
     answerHeapClasses(() => ('hosts' in handle ? (handle.hosts.live?.counts().loaded ?? 0) : 0))
-  if (process.env[FAULTS_ENV] === '1') acceptWakeUpDrops(handle.database.wakeUps)
+  if (process.env[FAULTS_ENV] === '1') {
+    acceptWakeUpDrops(handle.database.wakeUps)
+    acceptWakeUpSendDrops(handle.database.wakeUps)
+  }
   const startMs = performance.now() - before
   const stop = () => {
     void handle.close().then(

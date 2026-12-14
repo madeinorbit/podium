@@ -10,6 +10,10 @@
  *   of those kinds (an empty list: none), as a lost notification would; it answers
  *   `{ type: 'wake-ups-dropped', count }` with how many it dropped since the last message. The
  *   healing poll still runs.
+ * - WAKE-UP SIGNAL OFF (`MANY_WORKSPACES_FAULTS=1`, POD-8488): the message
+ *   `{ type: 'drop-wake-up-sends', on }` makes the process send no wake-up signal at all while
+ *   `on` (no `NOTIFY` leaves it); every reader is left to its poll. It answers
+ *   `{ type: 'wake-up-sends-dropped', count }` with the sends it dropped since the last message.
  * - IDENTITY SEAMS (`MANY_WORKSPACES_IDENTITY_SEAMS=1`): the process is given
  *   `workspaces.identity`, as a hosted root gives each process the identity seam of every
  *   workspace, so a worker-only process runs lane `identity` (POD-8092). Each seam opens the
@@ -61,6 +65,45 @@ export function acceptWakeUpDrops(wakeUps: ReceivesWakeUps): void {
     if (message?.type !== 'drop-wake-ups') return
     dropping = new Set(message.signals)
     process.send?.({ type: 'wake-ups-dropped', count: dropped } satisfies WakeUpsDroppedAnswer)
+    dropped = 0
+  })
+}
+
+/** The harness's message: send no wake-up signal while `on` (POD-8488). */
+export interface DropWakeUpSendsMessage {
+  readonly type: 'drop-wake-up-sends'
+  readonly on: boolean
+}
+
+/** The sends dropped since the last `drop-wake-up-sends`. */
+export interface WakeUpSendsDroppedAnswer {
+  readonly type: 'wake-up-sends-dropped'
+  readonly count: number
+}
+
+interface SendsWakeUps {
+  send(keys: readonly string[], signal: WakeUpSignal): Promise<void>
+}
+
+/** Wrap the process's wake-up transport so the harness can turn every send off (POD-8488). */
+export function acceptWakeUpSendDrops(hub: unknown): void {
+  const transport = (hub as { options?: { transport?: SendsWakeUps } }).options?.transport
+  if (transport === undefined) throw new Error('the wake-up hub has no transport to wrap')
+  let dropping = false
+  let dropped = 0
+  const send = transport.send.bind(transport)
+  transport.send = (keys, signal) => {
+    if (!dropping) return send(keys, signal)
+    dropped += keys.length
+    return Promise.resolve()
+  }
+  process.on('message', (message: DropWakeUpSendsMessage) => {
+    if (message?.type !== 'drop-wake-up-sends') return
+    dropping = message.on
+    process.send?.({
+      type: 'wake-up-sends-dropped',
+      count: dropped,
+    } satisfies WakeUpSendsDroppedAnswer)
     dropped = 0
   })
 }

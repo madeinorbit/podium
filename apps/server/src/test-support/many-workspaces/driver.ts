@@ -28,9 +28,12 @@ import {
   CAP_MACHINE_QUERIES_V1,
   CAP_METADATA_DELTA,
   CAP_SYNC_HTTP_V1,
+  CAP_TERMINAL_INPUT_BINARY_V1,
   CAP_TERMINAL_OUTPUT_BINARY_V1,
   CLIENT_WIRE_VERSION,
+  type ClientPtyInputMetadata,
   createHandshakeDialer,
+  DaemonPtyInputMetadata,
   type DialerDeps,
   decodeBinaryEnvelope,
   encodeBinaryEnvelope,
@@ -103,10 +106,20 @@ function closedBeforeWelcome(socket: WebSocket): Promise<never> {
   })
 }
 
-/** Frames received on a socket, with waiters that wake when one arrives (no polling). */
+/**
+ * Frames received on a socket, with waiters that wake when one arrives (no polling). Positions
+ * (`length`, the `from` of a wait) count every frame ever received; {@link trim} drops the
+ * oldest frames of a long run (POD-8488) without moving them.
+ */
 class FrameLog<T extends { type: string }> {
-  readonly frames: T[] = []
+  frames: T[] = []
+  /** Frames dropped by `trim`: the position of `frames[0]`. */
+  private dropped = 0
   private readonly waiters = new Set<() => void>()
+  /** Every frame received so far: the position the next one gets. */
+  get length(): number {
+    return this.dropped + this.frames.length
+  }
   push(frame: T): void {
     this.frames.push(frame)
     for (const wake of [...this.waiters]) wake()
@@ -114,12 +127,19 @@ class FrameLog<T extends { type: string }> {
   wake(): void {
     for (const wake of [...this.waiters]) wake()
   }
+  /** Keep only the newest `keep` frames, when no wait is pending. */
+  trim(keep: number): void {
+    if (this.waiters.size > 0 || this.frames.length <= keep) return
+    const drop = this.frames.length - keep
+    this.frames = this.frames.slice(drop)
+    this.dropped += drop
+  }
   async waitFor<U extends T>(
     matches: (frame: T) => frame is U,
     timeoutMs = 20_000,
     from = 0,
   ): Promise<U> {
-    const find = () => this.frames.slice(from).find(matches)
+    const find = () => this.frames.slice(Math.max(0, from - this.dropped)).find(matches)
     const found = find()
     if (found) return found
     return await new Promise<U>((resolve, reject) => {
@@ -226,6 +246,14 @@ export class FakeDaemon {
   caller: string
   /** Headers added to every dial (a dial straight to a process: what the router would add). */
   extraHeaders: Record<string, string> = {}
+  /** Capabilities added to every link, a redial's included (POD-8488: binary terminal input). */
+  extraCaps: string[] = []
+  /** Sessions a client app has attached, by the server's `sessionPriority` (POD-8488). */
+  readonly watched = new Set<string>()
+  /** Terminal input the server handed over (binary `ptyInput`), as it arrives (POD-8488). */
+  onPtyInput: ((sessionId: string, bytes: Uint8Array) => void) | undefined
+  /** A machine command received for the first time, with when (POD-8488). */
+  onCommandReceived: ((command: MachineCommandMessage, at: number) => void) | undefined
 
   constructor(
     private readonly workspace: ProvisionedWorkspace,
@@ -341,10 +369,10 @@ export class FakeDaemon {
     const { socket, rest } = await this.dial({
       ...options,
       credential: { kind: 'machineKey', machineHint: this.workspace.machineId },
-      caps: [...DAEMON_CAPS, ...(options.caps ?? [])],
+      caps: [...DAEMON_CAPS, ...this.extraCaps, ...(options.caps ?? [])],
     })
     this.socket = socket
-    const from = this.log.frames.length
+    const from = this.log.length
     const receive = (text: string) => {
       this.isolation.foreignDaemonFrames += markersIn(text).filter(
         (index) => index !== this.workspace.index,
@@ -361,7 +389,13 @@ export class FakeDaemon {
     }
     for (const text of rest) receive(text)
     socket.on('message', (raw, binary) => {
-      if (!binary) receive(raw.toString())
+      if (!binary) {
+        receive(raw.toString())
+        return
+      }
+      if (this.onPtyInput === undefined) return
+      const decoded = decodeBinaryEnvelope(new Uint8Array(raw as Buffer), DaemonPtyInputMetadata)
+      this.onPtyInput(decoded.metadata.sessionId, decoded.payload)
     })
     socket.once('close', (code, reason) => {
       this.closes.push({ code, reason: reason.toString(), at: Date.now() })
@@ -464,6 +498,10 @@ export class FakeDaemon {
       })
       return
     }
+    if (frame.type === 'sessionPriority') {
+      if (frame.attached === true) this.watched.add(frame.sessionId)
+      else this.watched.delete(frame.sessionId)
+    }
     if (
       frame.type === 'sessionPriority' &&
       frame.sessionId === this.workspace.sessionId &&
@@ -514,6 +552,7 @@ export class FakeDaemon {
       mark: this.commandMark,
     })
     if (seen) return
+    this.onCommandReceived?.(command, Date.now())
     void this.executeCommand(command)
       .then((outcome) =>
         this.reports.send([
@@ -644,6 +683,26 @@ export class FakeDaemon {
     return { ms: performance.now() - started, through: saved.through }
   }
 
+  /**
+   * Terminal output of any session it holds, as one daemon flush (POD-8488). A real daemon sends
+   * only a watched session's output (POD-7760); the caller decides, by {@link watched}.
+   */
+  output(sessionId: string, bytes: Uint8Array): boolean {
+    if (this.socket?.readyState !== WebSocket.OPEN) return false
+    this.socket.send(
+      encodeBinaryEnvelope(
+        { v: 1, type: 'ptyOutput', sessionId, sourceFrames: 1 } as BinaryEnvelopeHeader,
+        bytes,
+      ),
+    )
+    return true
+  }
+
+  /** Keep only the newest `keep` frames it received (a long run, POD-8488). */
+  trimLog(keep = 200): void {
+    this.log.trim(keep)
+  }
+
   /** Print one marked line to the session's terminal. */
   print(): void {
     this.printed += 1
@@ -715,6 +774,20 @@ export class FakeClient {
   extraHeaders: Record<string, string> = {}
   /** Where `/feed` goes when the client dials a process straight (only the Sync pool serves it). */
   feedUrl: (() => string) | undefined
+  /**
+   * THE LOAD RUN'S CLIENT APP (POD-8488). `withFeed` false: it opens `/client` only (its feed is
+   * kept elsewhere, pools.ts `LedgerFeed`). `sessionId`: the session whose terminal it attaches
+   * (default the workspace's one). `takeControl`: after each attach it asks for control, as the
+   * client app a person types in does. `keepOutput` false: terminal text is not accumulated.
+   * `onOutput` sees every terminal frame of any session, decoded.
+   */
+  withFeed = true
+  sessionId: string
+  takeControl = false
+  keepOutput = true
+  onOutput: ((sessionId: string, text: string) => void) | undefined
+  /** The `welcome` of the current `/client` socket acknowledged binary terminal input. */
+  private binaryInput = false
 
   constructor(
     private readonly workspace: ProvisionedWorkspace,
@@ -722,6 +795,7 @@ export class FakeClient {
     private readonly isolation: Isolation,
   ) {
     this.caller = callerAddressOf(workspace.index)
+    this.sessionId = workspace.sessionId
   }
 
   private headers(): Record<string, string> {
@@ -809,8 +883,9 @@ export class FakeClient {
         const decoded = decodeBinaryEnvelope(new Uint8Array(raw as Buffer), PtyOutputBinaryMetadata)
         const text = Buffer.from(decoded.payload).toString('latin1')
         this.countForeign(text, 'foreignBytes')
-        if (decoded.metadata.sessionId === this.workspace.sessionId) {
-          this.output += text
+        this.onOutput?.(decoded.metadata.sessionId, text)
+        if (decoded.metadata.sessionId === this.sessionId) {
+          if (this.keepOutput) this.output += text
           if (text.includes(`${this.workspace.marker}bytes-`)) this.lastOwnBytesAt = Date.now()
         }
         log.wake()
@@ -851,20 +926,25 @@ export class FakeClient {
 
   /** Open `/client` (the machine process) and `/feed` (the Sync process). */
   async openSockets(): Promise<void> {
-    const clientFrom = this.log.frames.length
+    const clientFrom = this.log.length
     const client = await this.open('/client', this.log, [
       CAP_TERMINAL_OUTPUT_BINARY_V1,
       CAP_SYNC_HTTP_V1,
+      ...(this.takeControl ? [CAP_TERMINAL_INPUT_BINARY_V1] : []),
     ])
     this.socket = client
+    this.binaryInput = false
     this.watchClose(client)
     // A socket accepted and closed at once (4504 held elsewhere, 4503, 4429) fails the open
     // with its close, as a client app reads it, rather than waiting out the welcome.
-    await Promise.race([
+    const welcome = await Promise.race([
       this.log.waitFor((frame): frame is Frame => frame.type === 'welcome', 20_000, clientFrom),
       closedBeforeWelcome(client),
     ])
-    const feedFrom = this.feedLog.frames.length
+    this.binaryInput =
+      Array.isArray(welcome.caps) && welcome.caps.includes(CAP_TERMINAL_INPUT_BINARY_V1)
+    if (!this.withFeed) return
+    const feedFrom = this.feedLog.length
     const feed = await this.open('/feed', this.feedLog, [CAP_SYNC_HTTP_V1, CAP_METADATA_DELTA])
     this.feed = feed
     this.watchClose(feed)
@@ -894,7 +974,7 @@ export class FakeClient {
       while (this.keepOpen) {
         await delay(wait + Math.floor(Math.random() * 250))
         try {
-          if (!this.socketOpen || !this.feedOpen) {
+          if (!this.socketOpen || (this.withFeed && !this.feedOpen)) {
             this.closeSockets()
             await this.openSockets()
           }
@@ -920,10 +1000,10 @@ export class FakeClient {
   /** Attach the session's terminal; the daemon then prints its marked bytes. */
   async attach(timeoutMs = 20_000): Promise<void> {
     const deadline = Date.now() + timeoutMs
-    const { sessionId } = this.workspace
-    const first = this.log.frames.length
+    const { sessionId } = this
+    const first = this.log.length
     for (;;) {
-      const from = this.log.frames.length
+      const from = this.log.length
       this.socket?.send(JSON.stringify({ type: 'attach', sessionId }))
       try {
         await this.log.waitFor(
@@ -932,6 +1012,8 @@ export class FakeClient {
           from,
         )
         this.attachedOn = this.socket
+        // Typing then shows whether control came (keystrokes not echoed are counted).
+        if (this.takeControl) await this.requestControl().catch(() => undefined)
         return
       } catch (error) {
         // The session is bound once the daemon's held list was applied: ask again.
@@ -951,6 +1033,62 @@ export class FakeClient {
         }
       }
     }
+  }
+
+  /**
+   * Take control of the attached session (POD-1081 §3), as the client app a person types in does,
+   * and wait for the server's `controllerChanged` that names it.
+   */
+  async requestControl(timeoutMs = 10_000): Promise<void> {
+    const from = this.log.length
+    this.socket?.send(
+      JSON.stringify({
+        type: 'requestControl',
+        sessionId: this.sessionId,
+        geometry: { cols: 120, rows: 40 },
+      }),
+    )
+    await this.log.waitFor(
+      (frame): frame is Frame =>
+        frame.type === 'controllerChanged' && frame.sessionId === this.sessionId,
+      timeoutMs,
+      from,
+    )
+  }
+
+  /** Keystrokes into the attached session, as the client app sends them; false when not open. */
+  input(text: string): boolean {
+    const socket = this.socket
+    if (socket?.readyState !== WebSocket.OPEN) return false
+    const bytes = Buffer.from(text, 'utf8')
+    if (this.binaryInput) {
+      socket.send(
+        encodeBinaryEnvelope(
+          { v: 1, type: 'ptyInput', sessionId: this.sessionId } satisfies ClientPtyInputMetadata,
+          bytes,
+        ),
+      )
+    } else {
+      socket.send(
+        JSON.stringify({
+          type: 'input',
+          sessionId: this.sessionId,
+          data: bytes.toString('base64'),
+        }),
+      )
+    }
+    return true
+  }
+
+  /** Whether the current socket has its terminal attached (a reopen attaches again). */
+  get attached(): boolean {
+    return this.socket !== undefined && this.attachedOn === this.socket && this.socketOpen
+  }
+
+  /** Keep only the newest frames of both sockets (a long run, POD-8488). */
+  trimLogs(keep = 200): void {
+    this.log.trim(keep)
+    this.feedLog.trim(keep)
   }
 
   /** Resolve once the client has its own daemon's marked bytes (received at or after `since`). */
@@ -1124,7 +1262,7 @@ export class FakeClient {
    * (`topicSnapshot`, or `topicClosed` with its reason).
    */
   async topic(key: string, timeoutMs = 10_000): Promise<Frame> {
-    const from = this.log.frames.length
+    const from = this.log.length
     this.socket?.send(JSON.stringify({ type: 'topicSubscribe', key }))
     return await this.log.waitFor(
       (frame): frame is Frame =>
@@ -1139,7 +1277,7 @@ export class FakeClient {
    * (`attached`, or any refusal or error frame), or none within the time.
    */
   async attachOnce(sessionId: string, timeoutMs = 5_000): Promise<Frame | undefined> {
-    const from = this.log.frames.length
+    const from = this.log.length
     this.socket?.send(JSON.stringify({ type: 'attach', sessionId }))
     return await this.log
       .waitFor(

@@ -363,7 +363,7 @@ class Ledger {
 
 // ---- a client app's feed, with its ledger -----------------------------------------------------
 
-interface SeenChange {
+export interface SeenChange {
   readonly seq: number
   readonly entity: string
   readonly entityId: string
@@ -420,7 +420,7 @@ async function signIn(
  * A refused resume (`feedResyncRequired`, `feedRescope`) is a full reload for a client app: it
  * is recorded, and the cursor starts again from the next frame.
  */
-class LedgerFeed {
+export class LedgerFeed {
   socket: WebSocket | undefined
   cursor: FeedCursor | undefined
   /** The Sync process the next dial names. */
@@ -451,6 +451,17 @@ class LedgerFeed {
   bootstraps = 0
   /** Where the current socket was dialed (the pinned name), if pinned. */
   on: string | undefined
+  /**
+   * THE LOAD RUN (POD-8488). `onChange` sees every change as it arrives, by socket or heal;
+   * with `keepSeen` false nothing is kept per change (a two-hour run), so `seen` stays empty and
+   * duplicates are not counted.
+   */
+  onChange:
+    | ((change: Record<string, unknown>, at: number, via: SeenChange['via']) => void)
+    | undefined
+  keepSeen = true
+  /** Dial attempts of one redial before it gives up (the load run keeps dialling). */
+  redialAttempts = 31
   private presented: number | undefined
   private rebase = false
   private readonly waiters = new Set<() => void>()
@@ -546,7 +557,7 @@ class LedgerFeed {
           await this.connect()
         } catch (error) {
           this.dialErrors.push((error as Error).message.slice(0, 200))
-          if (attempt > 30) return
+          if (attempt >= this.redialAttempts) return
         }
       }
     } finally {
@@ -598,6 +609,8 @@ class LedgerFeed {
   }
 
   private record(change: Record<string, unknown>, at: number, via: SeenChange['via']): void {
+    this.onChange?.(change, at, via)
+    if (!this.keepSeen) return
     const seq = Number(change.seq)
     if (this.seen.has(seq)) {
       if (via === 'socket') this.duplicates++
