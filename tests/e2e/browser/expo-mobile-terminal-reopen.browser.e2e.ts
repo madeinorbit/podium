@@ -30,7 +30,6 @@ async function rpc<T>(page: Page, path: string, input?: unknown): Promise<T> {
 
 test('mission actions reopen the same live terminal with its input and picture', async ({
   page,
-  browser,
 }, info) => {
   const repos = await rpc<string[]>(page, 'repos.list')
   const cwd = repos.find((repo) => repo.includes('zz-podium-e2e-repo-')) ?? repos[0]
@@ -47,14 +46,12 @@ test('mission actions reopen the same live terminal with its input and picture',
     await Promise.all(
       Array.from({ length: Math.min(16, missionSize - start) }, async (_, offset) => {
         const index = start + offset
-        const child = await rpc<{ id: string }>(page, 'issues.create', {
+        await rpc<{ id: string }>(page, 'issues.create', {
           repoPath: cwd,
           parentId: issue.id,
           title: `Terminal history task ${index}`,
           startNow: false,
         })
-        if (index % 4 !== 0)
-          await rpc(page, 'issues.update', { id: child.id, patch: { stage: 'done' } })
       }),
     )
   }
@@ -93,6 +90,8 @@ test('mission actions reopen the same live terminal with its input and picture',
     })
   })
   console.log('Phone terminal browser:', page.context().browser()?.version())
+  const browser = page.context().browser()
+  if (!browser) throw new Error('Missing phone browser')
   const desktopContext = await browser.newContext({
     ...devices['Desktop Chrome'],
     viewport: { width: 1600, height: 1000 },
@@ -108,11 +107,14 @@ test('mission actions reopen the same live terminal with its input and picture',
     await expect
       .poll(() => podium.screen(desktop), { timeout: 30_000 })
       .toContain(TERMINAL_REOPEN_READY)
+    console.log('Terminal proof: desktop native ready')
     await desktop.getByTestId('mode-chat').click()
     await expect(desktop.locator('.xterm')).toHaveCount(1)
     await expect(desktop.getByTestId('terminal-surface')).toBeHidden()
+    console.log('Terminal proof: desktop CLI retained in Chat')
     await page.goto(`/mobile/work?server=${RELAY}&e2e=1`)
     await page.getByRole('tab', { name: 'Work', exact: true }).waitFor({ timeout: 60_000 })
+    console.log('Terminal proof: phone Work ready')
     await page.evaluate((id) => {
       const hook = (window as unknown as { __podiumPhoneRouter?: { push(href: string): void } })
         .__podiumPhoneRouter
@@ -121,6 +123,7 @@ test('mission actions reopen the same live terminal with its input and picture',
     }, issue.id)
 
     for (let visit = 1; visit <= 3; visit++) {
+      console.log(`Terminal proof: phone visit ${visit}`)
       activeVisit = visit
       await page
         .getByRole('button', { name: 'Mission actions', exact: true })
@@ -144,7 +147,7 @@ test('mission actions reopen the same live terminal with its input and picture',
             0,
             ...frames.filter((frame) => frame.visit === visit).map((frame) => frame.bytes),
           ),
-        ).toBeGreaterThan(512 * 1024)
+        ).toBeGreaterThan(1024 * 1024)
         if (visit === 1) {
           const box = await page.locator('[data-terminal-crop-viewport]').boundingBox()
           if (!box) throw new Error('Missing terminal viewport')

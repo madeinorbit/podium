@@ -19,6 +19,16 @@ if (import.meta.main) {
       .join('')
     return `${colored}\x1b[0m\r\n`
   })
+  // Distinct bounded OSC 8 links make the visible screen alone exceed the
+  // old 1 MiB daemon-frame ceiling, even after all scrollback is trimmed.
+  const uriPrefix = `https://example.com/terminal-reopen/${'p'.repeat(700)}`
+  for (let row = 0; row < 100; row++) {
+    const text = `Linked row ${row} ${'terminal picture '.repeat(7)}`
+    const linked = [...text]
+      .map((char, column) => `\x1b]8;;${uriPrefix}/${row}/${column}\x1b\\${char}`)
+      .join('')
+    rows.push(`${linked}\x1b]8;;\x1b\\\r\n`)
+  }
   process.stdout.write(`${rows.join('')}${TERMINAL_REOPEN_READY}\r\n`)
   process.stdin.resume()
   setInterval(() => {}, 1_000)
