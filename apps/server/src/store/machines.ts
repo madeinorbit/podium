@@ -259,11 +259,14 @@ export const MACHINE_ID_SITES: readonly string[] = [
   'checkout_lost.machine_id',
   'checkout_reach.machine_id',
   'checkouts.machine_id',
+  'cloud_machines.machine_id',
   'conversation_segment_incarnations.machine_id',
   'conversation_segments.machine_id',
   'conversations.machine_id',
   'credential_machines.machine_id',
   'credential_placements.machine_id',
+  'credential_sign_in_attempts.machine_id',
+  'effects.machine_id',
   // Git watching on the daemon (POD-7677).
   'git_ref_tips.machine_id',
   'git_watch_lists.machine_id',
@@ -273,13 +276,17 @@ export const MACHINE_ID_SITES: readonly string[] = [
   'machine_commands.machine_id',
   'machine_links.machine_id',
   'machine_nudges.machine_id',
+  'machine_quota_readings.machine_id',
   // Machine reports (POD-7725).
   'machine_report_heads.machine_id',
   'machine_reports_parked.machine_id',
   'machine_setting_state.machine_id',
   'machines.id',
+  'native_login_attempts.machine_id',
   'native_login_transfers.machine_id',
   'repos.machine_id',
+  'session_activity.machine_id',
+  'session_context_use.machine_id',
   // Each session's parking facts, kept for its machine (POD-7681).
   'session_parking_facts.machine_id',
   'sessions.machine_id',
@@ -1082,8 +1089,8 @@ export class MachinesRepository {
     // pending the rule: the identifiers are the `MACHINE_ID_SITES` source
     // constant, never user input, and `machines-sentinel-scan.test.ts` derives
     // the same set from the schema and fails if a table grows a machine column
-    // without appearing there. One statement rather than fourteen is the
-    // method's own documented choice about round trips, not an accident.
+    // without appearing there. One statement for the complete census is the
+    // method's documented choice about round trips, not an accident.
     // The statement is built once, in `legacySentinelScan`.
     const rows = await executeRaw(legacySentinelScan(this.db))
     return rows.map((r) => r.site)
