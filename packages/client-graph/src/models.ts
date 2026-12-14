@@ -1550,8 +1550,8 @@ export class SessionModel extends EntityModel {
     // These are times of observed work, including last-known activity: losing
     // the connection does not make an older failure relevant again.
     if (
-      this.agentPhase === 'working' &&
-      (Date.parse(this.agentSince ?? '') > outcomeAt || (this.activityTimeMs ?? 0) > outcomeAt)
+      (this.agentPhase === 'working' && Date.parse(this.agentSince ?? '') > outcomeAt) ||
+      (this.activityTimeMs ?? 0) > outcomeAt
     )
       return false
     return true

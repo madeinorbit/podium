@@ -211,6 +211,9 @@ it('fresh output clears a failed Stop in the same working turn, including after 
     expect(seat.interruptStuck).toBe(false)
     live.lost(Date.parse(later) + 1_000)
     expect(seat.interruptStuck).toBe(false)
+    f.publishSession({ agentState: { ...session.agentState, phase: 'unknown' } })
+    expect(seat.interruptStuck).toBe(false)
+    f.publishSession({ agentState: session.agentState })
     // Only work AFTER the outcome clears it. A new failed attempt still shows.
     f.publish('eff_retry', effect('eff_retry', 'failed', { createdAt: '2026-11-05T12:00:10.000Z' }))
     expect(seat.interruptStuck).toBe(true)

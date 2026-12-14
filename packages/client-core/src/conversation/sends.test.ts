@@ -984,7 +984,7 @@ describe('MobX sends contract', () => {
     const controller = createSendsFixture({
       sessionId: asSessionId('s1'),
       transcript: transcript().port,
-        createDeliveryId: () => 'msg-stop-refusal',
+      createDeliveryId: () => 'msg-stop-refusal',
       deliver: vi.fn(),
       interrupt: vi.fn(async () => {
         throw new Error('stop unavailable')
