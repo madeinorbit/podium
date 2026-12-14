@@ -454,6 +454,30 @@ describe('POST /auth/login', () => {
     })
   })
 
+  test('eight concurrent failures from source A do not refuse a correct password from source B', async () => {
+    await identity.credentials.setPassword(admin, PASSWORD)
+    await identity.credentials.setEmail(admin, 'person@example.com')
+    const app = makeApp()
+    const failures = await Promise.all(
+      Array.from({ length: 8 }, () =>
+        post(
+          app,
+          '/auth/login',
+          { email: 'person@example.com', password: 'wrong' },
+          { 'x-podium-peer-address': '198.51.100.71' },
+        ),
+      ),
+    )
+    expect(failures.map((response) => response.status)).toEqual(Array(8).fill(401))
+    const signedIn = await post(
+      app,
+      '/auth/login',
+      { email: 'PERSON@example.com', password: PASSWORD },
+      { 'x-podium-peer-address': '198.51.100.72' },
+    )
+    expect(signedIn.status).toBe(200)
+  })
+
   test('eight wrong passwords do not lock a correct password from another source', async () => {
     await identity.credentials.setPassword(admin, PASSWORD)
     await identity.credentials.setEmail(admin, 'alice@example.test')
