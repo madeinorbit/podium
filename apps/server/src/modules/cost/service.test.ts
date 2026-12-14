@@ -16,12 +16,16 @@ import { asMachineId, asUserId } from '@podium/model'
 import { MACHINE_QUERY_REASONS } from '@podium/protocol'
 import type { ControlMessage } from '@podium/protocol/daemon'
 import { fixtureWriteScope } from '@podium/sync/testing'
+import { sql } from 'drizzle-orm'
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { SessionStore } from '../../store'
+import { probeStatements, type StatementProbeHolder } from '../../store/executor/statement-probe'
 import type { IssueRow, SessionRow } from '../../store/types'
 import { openTestStore } from '../../test-support/open-test-store'
 import '../machines/small-queries'
 import { seedSessionRow } from '../../test-support/session-row-seed'
+import { expectConstantStatements } from '../../test-support/statement-count'
+import { storeSql } from '../../test-support/store-sql'
 import { MachineQueryRefused } from '../machine-queries/refusal'
 import { MachineQueryService } from '../machine-queries/service'
 import { CostService } from './service'
@@ -804,6 +808,69 @@ describe('tasks()', () => {
 // ── the performance contract ────────────────────────────────────────────────
 
 describe('the task-detail path never walks the disk', () => {
+  it('reads only the requested subtree beside 12,000 unrelated issue bodies', async () => {
+    const root = await issue()
+    const mid = await issue({ parentId: root.id })
+    const leaf = await issue({ parentId: mid.id })
+    for (const target of [root, leaf]) {
+      const ses = await session({ issueId: target.id })
+      await ingest([source(await transcript(ses.resumeValue as string, { onDisk: false }))])
+    }
+    const reads: { issues: number; rows: number; elapsedMs: number }[] = []
+    await expectConstantStatements(
+      {
+        name: 'one task cost beside unrelated issues',
+        sizes: [5, 12_000],
+        setup: async (size) => {
+          const unrelated = await issue()
+          // A disposable ~49 MB corpus, without thousands of fixture upserts.
+          // Copy only the required fields; these tasks belong to another tree.
+          await storeSql(store).run(sql`
+            WITH RECURSIVE n(i) AS (
+              SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < ${size}
+            )
+            INSERT INTO issues (workspace_id, id, owner_user_id, created_by_actor,
+              repo_path, seq, title, description, stage, default_agent, created_at,
+              updated_at, parent_id)
+            SELECT workspace_id, ${`${unrelated.id}-`} || CAST(n.i AS TEXT), owner_user_id,
+              created_by_actor, repo_path, n.i, 'Unrelated task', ${'x'.repeat(4_096)},
+              stage, default_agent, created_at, updated_at, id
+            FROM issues CROSS JOIN n
+            WHERE workspace_id = ${store.workspaceId} AND id = ${unrelated.id}
+          `)
+          return store
+        },
+        target: (fixture) => fixture,
+        run: async () => {
+          const read = { issues: 0, rows: 0, elapsedMs: 0 }
+          const detach = probeStatements(store as unknown as StatementProbeHolder, (o) => {
+            read.rows += o.rows
+            if (/\bissues\b/.test(o.sql)) read.issues += o.rows
+          })
+          const started = performance.now()
+          try {
+            return await service.task(root.id)
+          } finally {
+            read.elapsedMs = performance.now() - started
+            detach()
+            reads.push(read)
+          }
+        },
+        check: (result) => {
+          expect(result).toMatchObject({
+            descendantCount: 2,
+            own: { messages: 10, sessionCount: 1 },
+            rollup: { messages: 20, sessionCount: 2 },
+          })
+        },
+      },
+      3,
+    )
+    console.info('task-cost scoped reads', reads)
+    expect(reads.map((read) => read.issues)).toEqual([3, 3])
+    expect(reads.map((read) => read.rows)).toEqual([7, 7])
+  })
+
   /**
    * Measured before this work: a live scan is 856ms for ONE task and 69.9s for
    * all of them. The read below cannot do either, and this is how you can tell:
