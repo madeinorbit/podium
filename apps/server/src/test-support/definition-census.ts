@@ -379,6 +379,10 @@ export const FAMILY_SHAPES: ReadonlyMap<string, readonly (string | number)[]> = 
     ['all', 'one', ...SIZES],
   ],
   [
+    'packages/sync/src/adapters/sqlite/sync-repository.ts:serverTableQueries.queuedDeliveryOf',
+    SIZES,
+  ],
+  [
     'apps/server/src/store/workflows.ts:workflowsWhere',
     ['a1|s0|r0', 'a0|s0|r0', 'a0|s1|r0', 'a0|s1|r1', 'a1|s0|r1'],
   ],
