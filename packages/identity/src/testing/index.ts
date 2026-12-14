@@ -522,6 +522,40 @@ export function identitySuite(runner: SuiteRunner, harness: SuiteHarness): Ident
       })
 
       if (edition === 'cloud') {
+        for (const client of ['browser', 'native'] as const) {
+          it(`eight failures from source A do not block ${client} sign-in from source B`, async () => {
+            const browser = (password: string, clientAddress: string) => {
+              if (!core.libraryHandler) throw new Error('Missing cloud library routes')
+              return core.libraryHandler(
+                new Request('https://api.podium.test/platform/auth/sign-in/email', {
+                  method: 'POST',
+                  headers: {
+                    origin: 'https://app.podium.test',
+                    'content-type': 'application/json',
+                  },
+                  body: JSON.stringify({ email: 'BOB@example.test', password }),
+                }),
+                { scheme: 'https', sameMachine: false, clientAddress },
+              )
+            }
+            const native = (password: string, clientAddress: string) =>
+              core.signIn.password(
+                { email: 'bob@example.test', password, delivery: 'bearer', device: { kind: 'phone' } },
+                { scheme: 'https', sameMachine: false, clientAddress },
+              )
+            // Different IPv6 addresses in one /64 are still one attacking source.
+            for (let n = 0; n < 8; n++) {
+              const source = `2001:db8:1:2::${n + 1}`
+              if (n % 2 === 0) expect((await browser('wrong', source)).status).toBe(401)
+              else expect(await native('wrong', source)).toEqual({ refused: 'invalid' })
+              if (n === 3) core = (await buildIdentity(runtime.config)).core
+            }
+            core = (await buildIdentity(runtime.config)).core
+            const source = '2001:db8:1:3::1'
+            if (client === 'browser') expect((await browser(BOB_PASSWORD, source)).status).toBe(200)
+            else expect(issued(await native(BOB_PASSWORD, source)).accountId).toBe(bob.id)
+          })
+        }
         it('browser and core share one identifier lock across addresses and core restarts', async () => {
           const browser = (email: string, password: string, form = false) => {
             if (!core.libraryHandler) throw new Error('Missing cloud library routes')
