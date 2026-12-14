@@ -193,6 +193,7 @@ export const PURE_FACTORIES: readonly { name: string; reason: string }[] = [
     reason: 'a job kind, registered in `jobKinds` (listed)',
   },
   { name: 'defineChatgptRenewJob', reason: 'a job kind, registered in `jobKinds` (listed)' },
+  { name: 'defineCloudMachineJobs', reason: 'job kinds, registered in `jobKinds` (listed)' },
   { name: 'defineCredentialExpiry', reason: 'a job kind, registered in `jobKinds` (listed)' },
   { name: 'defineCountedLimitExpiry', reason: 'a job kind, registered in `jobKinds` (listed)' },
   { name: 'defineFileCleanupJobs', reason: 'job kinds, registered in `jobKinds` (listed)' },

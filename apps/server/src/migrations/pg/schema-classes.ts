@@ -279,6 +279,10 @@ export const TEXT_COLUMN_CLASSES: Readonly<Record<string, TableTextClasses>> = {
     timestamp: 'acquired_at expires_at',
     text: 'repo_id name holder_session_id holder_issue_id holder_label note workspace_id',
   },
+  cloud_machines: {
+    timestamp: 'observed_at created_at',
+    text: 'workspace_id machine_id runtime_ref size power_desired power_observed operation_ref operation_kind failure_code failure_reason created_by_user_id',
+  },
   machines: {
     timestamp: 'revoked_at created_at last_seen_at build_reported_at',
     json: 'log_level_json inventory_json harness_versions_json harness_descriptors conversation_scan_diagnostics delivery_caps_json service_assignment_json assignment_evidence_json availability_json service_report_json components_json',

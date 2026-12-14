@@ -17,7 +17,6 @@
  */
 
 import { asSessionId, asUserId, sessionUserStateRowId } from '@podium/model'
-import { API_ALONE_WAKE_RUNTIME } from './api-alone-cloud'
 import type { StoredSurfaceRecords } from './api-process-proof/seed-records'
 
 /** What every case may name: rows the harness seeds before it copies the database. */
@@ -671,10 +670,6 @@ export const API_ALONE_INPUTS: Readonly<Record<string, readonly ApiAloneCase[]>>
       name: 'a resume of the live session',
       input: (fixtures) => ({ sessionId: fixtures.sessionId }),
     },
-  ],
-  // A provider call (no wish), to the harness's control plane: an id it does not know.
-  'trpc:cloud.stop': [
-    { name: 'a runtime that does not exist', input: () => ({ id: 'rt-absent' }) },
   ],
   'sync:records.session.edit': [
     {
@@ -1838,10 +1833,6 @@ export const API_ALONE_INPUTS: Readonly<Record<string, readonly ApiAloneCase[]>>
   'trpc:updates.start': [{ name: 'an update of this server', input: () => undefined }],
   'trpc:updates.retry': [
     { name: 'an update that is not on record', input: () => ({ id: ABSENT_OPERATION }) },
-  ],
-  'trpc:cloud.wake': [
-    { name: "the workspace's runtime", input: () => ({ id: API_ALONE_WAKE_RUNTIME }) },
-    { name: 'a runtime that does not exist', input: () => ({ id: 'rt-absent' }) },
   ],
   'trpc:cloud.moveSession': [
     {

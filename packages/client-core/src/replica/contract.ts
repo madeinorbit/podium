@@ -5,6 +5,7 @@ import type {
   AutomationRunWire,
   AutomationWire,
   CheckoutWire,
+  CloudMachineWire,
   ConcertmasterEntryWire,
   ConversationRecordWire,
   EffectRecordWire,
@@ -165,6 +166,9 @@ export interface ReplicaRows {
   /** My facts in person memory (POD-7745), keyed `memoryFactRowId`; held while
    *  the Memory screen or a receipt reads them. */
   memoryFacts: MemoryFactWire
+  /** The workspace's cloud machines (POD-8516), keyed by machine id: what was asked of each
+   *  and the power state the control plane reported. Kept, like `machineAccess`. */
+  cloudMachines: CloudMachineWire
 }
 export type ReplicaKind = keyof ReplicaRows
 
@@ -213,6 +217,7 @@ export interface ReplicaHydrateResult {
   inboxNotices: NoticeWire[]
   concertmasterEntries: ConcertmasterEntryWire[]
   memoryFacts: MemoryFactWire[]
+  cloudMachines: CloudMachineWire[]
   /** Last persisted oplog cursor, or null when never synced (cold client). */
   cursor: number | null
   /** The same cursor as the ADR 2 D1 TRIPLE — `COLD_CURSOR` when never synced.

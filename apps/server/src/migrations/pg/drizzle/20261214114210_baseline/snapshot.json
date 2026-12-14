@@ -1,7 +1,7 @@
 {
   "version": "8",
   "dialect": "postgres",
-  "id": "35ddea63-3296-4ce2-83e0-3c3229bd389c",
+  "id": "32821123-4f42-400f-8480-9be0fd0338ce",
   "prevIds": [
     "00000000-0000-0000-0000-000000000000"
   ],
@@ -99,6 +99,12 @@
     {
       "isRlsEnabled": false,
       "name": "client_sessions",
+      "entityType": "tables",
+      "schema": "public"
+    },
+    {
+      "isRlsEnabled": false,
+      "name": "cloud_machines",
       "entityType": "tables",
       "schema": "public"
     },
@@ -2871,6 +2877,201 @@
       "entityType": "columns",
       "schema": "public",
       "table": "client_sessions"
+    },
+    {
+      "type": "text COLLATE \"C\"",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "name": "workspace_id",
+      "entityType": "columns",
+      "schema": "public",
+      "table": "cloud_machines"
+    },
+    {
+      "type": "text COLLATE \"C\"",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "name": "machine_id",
+      "entityType": "columns",
+      "schema": "public",
+      "table": "cloud_machines"
+    },
+    {
+      "type": "text COLLATE \"C\"",
+      "typeSchema": null,
+      "notNull": false,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "name": "runtime_ref",
+      "entityType": "columns",
+      "schema": "public",
+      "table": "cloud_machines"
+    },
+    {
+      "type": "text COLLATE \"C\"",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "name": "size",
+      "entityType": "columns",
+      "schema": "public",
+      "table": "cloud_machines"
+    },
+    {
+      "type": "text COLLATE \"C\"",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "name": "power_desired",
+      "entityType": "columns",
+      "schema": "public",
+      "table": "cloud_machines"
+    },
+    {
+      "type": "text COLLATE \"C\"",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "name": "power_observed",
+      "entityType": "columns",
+      "schema": "public",
+      "table": "cloud_machines"
+    },
+    {
+      "type": "bigint",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "name": "generation",
+      "entityType": "columns",
+      "schema": "public",
+      "table": "cloud_machines"
+    },
+    {
+      "type": "text COLLATE \"C\"",
+      "typeSchema": null,
+      "notNull": false,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "name": "operation_ref",
+      "entityType": "columns",
+      "schema": "public",
+      "table": "cloud_machines"
+    },
+    {
+      "type": "text COLLATE \"C\"",
+      "typeSchema": null,
+      "notNull": false,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "name": "operation_kind",
+      "entityType": "columns",
+      "schema": "public",
+      "table": "cloud_machines"
+    },
+    {
+      "type": "timestamp(3) with time zone",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "name": "observed_at",
+      "entityType": "columns",
+      "schema": "public",
+      "table": "cloud_machines"
+    },
+    {
+      "type": "text COLLATE \"C\"",
+      "typeSchema": null,
+      "notNull": false,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "name": "failure_code",
+      "entityType": "columns",
+      "schema": "public",
+      "table": "cloud_machines"
+    },
+    {
+      "type": "text COLLATE \"C\"",
+      "typeSchema": null,
+      "notNull": false,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "name": "failure_reason",
+      "entityType": "columns",
+      "schema": "public",
+      "table": "cloud_machines"
+    },
+    {
+      "type": "bigint",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": "30",
+      "generated": null,
+      "identity": null,
+      "name": "sleep_after_minutes",
+      "entityType": "columns",
+      "schema": "public",
+      "table": "cloud_machines"
+    },
+    {
+      "type": "text COLLATE \"C\"",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "name": "created_by_user_id",
+      "entityType": "columns",
+      "schema": "public",
+      "table": "cloud_machines"
+    },
+    {
+      "type": "timestamp(3) with time zone",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "name": "created_at",
+      "entityType": "columns",
+      "schema": "public",
+      "table": "cloud_machines"
     },
     {
       "type": "text COLLATE \"C\"",
@@ -19894,6 +20095,34 @@
           "opclass": null
         },
         {
+          "value": "runtime_ref",
+          "isExpression": false,
+          "asc": true,
+          "nullsFirst": false,
+          "opclass": null
+        }
+      ],
+      "isUnique": true,
+      "where": null,
+      "with": "",
+      "method": "btree",
+      "concurrently": false,
+      "name": "idx_cloud_machines_runtime_ref",
+      "entityType": "indexes",
+      "schema": "public",
+      "table": "cloud_machines"
+    },
+    {
+      "nameExplicit": true,
+      "columns": [
+        {
+          "value": "workspace_id",
+          "isExpression": false,
+          "asc": true,
+          "nullsFirst": false,
+          "opclass": null
+        },
+        {
           "value": "session_id",
           "isExpression": false,
           "asc": true,
@@ -26197,6 +26426,25 @@
       "nameExplicit": true,
       "columns": [
         "workspace_id",
+        "machine_id"
+      ],
+      "schemaTo": "public",
+      "tableTo": "machines",
+      "columnsTo": [
+        "workspace_id",
+        "id"
+      ],
+      "onUpdate": "NO ACTION",
+      "onDelete": "CASCADE",
+      "name": "fk_cloud_machines_machine_id_machines_id_fk",
+      "entityType": "fks",
+      "schema": "public",
+      "table": "cloud_machines"
+    },
+    {
+      "nameExplicit": true,
+      "columns": [
+        "workspace_id",
         "credential_id"
       ],
       "schemaTo": "public",
@@ -26933,6 +27181,17 @@
       "entityType": "pks",
       "schema": "public",
       "table": "client_sessions"
+    },
+    {
+      "columns": [
+        "workspace_id",
+        "machine_id"
+      ],
+      "nameExplicit": true,
+      "name": "cloud_machines_pk",
+      "entityType": "pks",
+      "schema": "public",
+      "table": "cloud_machines"
     },
     {
       "columns": [
@@ -28680,7 +28939,7 @@
       "table": "issues"
     },
     {
-      "value": "(\n  (\"credential_kind\" = 'bearer-hash' AND \"token_hash\" <> '' AND \"public_key\" IS NULL)\n  OR (\"credential_kind\" = 'ed25519' AND \"token_hash\" = '' AND \"public_key\" IS NOT NULL\n      AND length(\"public_key\") = 51 AND substr(\"public_key\", 1, 8) = 'ed25519:')\n)",
+      "value": "(\n  (\"credential_kind\" = 'bearer-hash' AND \"token_hash\" <> '' AND \"public_key\" IS NULL)\n  OR (\"credential_kind\" = 'ed25519' AND \"token_hash\" = '' AND \"public_key\" IS NOT NULL\n      AND length(\"public_key\") = 51 AND substr(\"public_key\", 1, 8) = 'ed25519:')\n  OR (\"credential_kind\" = 'pending' AND \"token_hash\" = '' AND \"public_key\" IS NULL)\n)",
       "name": "machines_credential_material",
       "entityType": "checks",
       "schema": "public",

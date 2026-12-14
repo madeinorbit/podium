@@ -446,6 +446,7 @@ describe('feed visibility grant semantics', () => {
     for (const prepare of [policy.state.forBootstrap!, policy.state.forBatch!]) {
       const state = await prepare(subs)
       expect(state.classOf('agentProfile')).toBe('deployment-substrate')
+      expect(state.classOf('cloudMachine')).toBe('deployment-substrate')
       expect(state.classOf('subscription')).toBe('personal')
       const readable = (user: typeof owner) =>
         subs.filter((ref) => state.mayRead(user, ref)).map((ref) => ref.entityId)

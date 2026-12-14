@@ -6,6 +6,7 @@
  * behavior. There is no per-kind build/stream implementation here.
  */
 import {
+  asMachineId,
   type IssueUserState,
   instancePreferencesRecordOf,
   issueUserStateToWire,
@@ -43,6 +44,7 @@ import {
 import { noticeWireOf } from '../modules/notices/records'
 import { memoryFactWireOf } from '../modules/person-memory/records'
 import { checkoutWireOf } from '../store/checkout-record'
+import { cloudMachineWireOf } from '../store/cloud-machines'
 import { bindingFor } from '../store/executor/binding'
 import type { RecordReads } from './record-builders'
 import type { RecordSource } from './record-sources'
@@ -56,6 +58,7 @@ const {
   automationRuns,
   automations,
   checkouts,
+  cloudMachines,
   concertmasterEntries,
   effects,
   issueDeps,
@@ -401,6 +404,18 @@ export const ROW_RECORDS = {
       all: ({ store }) => store.checkouts.all(),
     },
     checkoutWireOf,
+  ),
+  cloudMachine: rowRecord(
+    'cloudMachine',
+    {
+      table: cloudMachines,
+      key: { machineId: cloudMachines.machineId },
+    },
+    {
+      byIds: ({ store }, ids) => store.cloudMachines.ofMachines(ids.map(asMachineId)),
+      all: ({ store }) => store.cloudMachines.all(),
+    },
+    cloudMachineWireOf,
   ),
   inboxNotice: rowRecord(
     'inboxNotice',

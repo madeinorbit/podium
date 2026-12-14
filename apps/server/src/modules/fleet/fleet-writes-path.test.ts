@@ -130,10 +130,8 @@ describe('the fleet writes are on the sync write entry point', () => {
       'repos.renameFolder',
       'discovery.refreshRepos',
       'discovery.scanMachine',
-      'cloud.createMachine',
+      'cloud.createAgent',
       'cloud.moveSession',
-      'cloud.stop',
-      'cloud.wake',
     ]) {
       expect(names, name).not.toContain(name)
     }
@@ -637,7 +635,9 @@ describe('the folder picker and apply-update are effect records', () => {
 describe('cloud and the repository refresh are plain commands', () => {
   it('a cloud write is refused below its floor and answers the disabled provider honestly', async () => {
     const o = await oracle()
-    const error = await o.call.cloud.stop({ id: 'rt-1' }).catch((e: unknown) => e)
+    const error = await o.call.cloud
+      .createAgent({ displayName: 'agent', repo: { provider: 'github', owner: 'o', name: 'n' } })
+      .catch((e: unknown) => e)
     // No cloud provider on this deployment: a precondition, not a 500.
     expect((error as TRPCError).code).toBe('PRECONDITION_FAILED')
   })

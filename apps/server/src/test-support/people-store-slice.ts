@@ -24,6 +24,7 @@ import { asWorkspaceId } from '@podium/model'
 import type { SQL } from 'drizzle-orm'
 import { AgentProfilesRepository } from '../store/agent-profiles'
 import { CheckoutsRepository } from '../store/checkouts'
+import { CloudMachinesRepository } from '../store/cloud-machines'
 import { CredentialsRepository } from '../store/credentials'
 import { provisionWorkspaceFeed } from '../store/database'
 import type { QueryClient } from '../store/executor/driver'
@@ -58,6 +59,7 @@ export interface PeopleStoreSlice {
   readonly grants: GrantsRepository
   readonly repos: ReposRepository
   readonly checkouts: CheckoutsRepository
+  readonly cloudMachines: CloudMachinesRepository
   readonly nativeLogins: NativeLoginsRepository
   /** Credentials and their sealed secrets, with no vault: a seal is the caller's. */
   readonly credentials: CredentialsRepository
@@ -109,6 +111,7 @@ function repositoriesOver(queries: SliceStore['queries'], tableWrites: TableWrit
     grants,
     repos: new ReposRepository(queries, () => undefined, tableWrites),
     checkouts: new CheckoutsRepository(queries),
+    cloudMachines: new CloudMachinesRepository(queries),
     nativeLogins: new NativeLoginsRepository(queries),
     credentials: new CredentialsRepository(queries, () => undefined),
     users: new UsersRepository(queries, machines, grants, signInCarryOver),
@@ -158,6 +161,7 @@ function sliceOver(slice: SliceStore): PeopleStoreSlice {
     grants: drained(repositories.grants),
     repos: drained(repositories.repos),
     checkouts: drained(repositories.checkouts),
+    cloudMachines: drained(repositories.cloudMachines),
     nativeLogins: drained(repositories.nativeLogins),
     credentials: drained(repositories.credentials),
     users: drainedWithMembers(slice, repositories.users, ['memberRows']),

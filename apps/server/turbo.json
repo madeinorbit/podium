@@ -1,8 +1,6 @@
 {
   "$schema": "https://turbo.build/schema.json",
-  "extends": [
-    "//"
-  ],
+  "extends": ["//"],
   "tasks": {
     "test": {
       "dependsOn": [
@@ -287,9 +285,7 @@
         "vitest.config.ts",
         "vitest.shard.ts"
       ],
-      "outputs": [
-        ".test-shard-reports/contracts.json"
-      ]
+      "outputs": [".test-shard-reports/contracts.json"]
     },
     "test:store": {
       "dependsOn": [],
@@ -558,9 +554,14 @@
         "src/modules/checkouts/query.ts",
         "src/modules/checkouts/service.ts",
         "src/modules/checkouts/setting.ts",
+        "src/modules/cloud/jobs-refs.ts",
+        "src/modules/cloud/jobs.ts",
+        "src/modules/cloud/machines.ts",
+        "src/modules/cloud/observe.ts",
         "src/modules/cloud/plain-family.ts",
         "src/modules/cloud/registry.ts",
         "src/modules/cloud/service.ts",
+        "src/modules/cloud/sync-write.ts",
         "src/modules/concertmaster/ask-attention.ts",
         "src/modules/concertmaster/attention.ts",
         "src/modules/concertmaster/briefing.ts",
@@ -829,6 +830,7 @@
         "src/modules/machine-settings/index.ts",
         "src/modules/machine-settings/registry.ts",
         "src/modules/machine-settings/service.ts",
+        "src/modules/machines/cloud-custody.ts",
         "src/modules/machines/condition-topic.ts",
         "src/modules/machines/diagnostic-job-ref.ts",
         "src/modules/machines/diagnostic-job.ts",
@@ -1228,6 +1230,8 @@
         "src/store/checkout-record.ts",
         "src/store/checkouts.ts",
         "src/store/claude-sdk-state-publication.test.ts",
+        "src/store/cloud-machines.test.ts",
+        "src/store/cloud-machines.ts",
         "src/store/collections.ts",
         "src/store/collections.workspace.test.ts",
         "src/store/command-progress.test.ts",
@@ -1609,9 +1613,7 @@
         "vitest.config.ts",
         "vitest.shard.ts"
       ],
-      "outputs": [
-        ".test-shard-reports/store.json"
-      ]
+      "outputs": [".test-shard-reports/store.json"]
     },
     "test:services": {
       "dependsOn": [],
@@ -1835,10 +1837,18 @@
         "src/modules/checkouts/service.test.ts",
         "src/modules/checkouts/service.ts",
         "src/modules/checkouts/setting.ts",
+        "src/modules/cloud/jobs-refs.ts",
+        "src/modules/cloud/jobs.ts",
+        "src/modules/cloud/machines.test.ts",
+        "src/modules/cloud/machines.ts",
+        "src/modules/cloud/observe.ts",
+        "src/modules/cloud/operation-ended-route.test.ts",
+        "src/modules/cloud/operation-ended-route.ts",
         "src/modules/cloud/plain-family.ts",
         "src/modules/cloud/queries.ts",
         "src/modules/cloud/registry.ts",
         "src/modules/cloud/service.ts",
+        "src/modules/cloud/sync-write.ts",
         "src/modules/cloud/trpc.ts",
         "src/modules/concertmaster/ask-attention.test.ts",
         "src/modules/concertmaster/ask-attention.ts",
@@ -2278,6 +2288,7 @@
         "src/modules/machine-settings/registry.ts",
         "src/modules/machine-settings/service.test.ts",
         "src/modules/machine-settings/service.ts",
+        "src/modules/machines/cloud-custody.ts",
         "src/modules/machines/compare-at-save.test.ts",
         "src/modules/machines/condition-topic.ts",
         "src/modules/machines/credential-races.test.ts",
@@ -2955,6 +2966,7 @@
         "src/store/chatgpt-sign-in-attempts.ts",
         "src/store/checkout-record.ts",
         "src/store/checkouts.ts",
+        "src/store/cloud-machines.ts",
         "src/store/collections.ts",
         "src/store/commit-open.ts",
         "src/store/committed-rows.ts",
@@ -3248,9 +3260,7 @@
         "vitest.config.ts",
         "vitest.shard.ts"
       ],
-      "outputs": [
-        ".test-shard-reports/services.json"
-      ]
+      "outputs": [".test-shard-reports/services.json"]
     },
     "test:boundary": {
       "dependsOn": [],
@@ -3624,10 +3634,16 @@
         "src/modules/checkouts/query.ts",
         "src/modules/checkouts/service.ts",
         "src/modules/checkouts/setting.ts",
+        "src/modules/cloud/jobs-refs.ts",
+        "src/modules/cloud/jobs.ts",
+        "src/modules/cloud/machines.ts",
+        "src/modules/cloud/observe.ts",
+        "src/modules/cloud/operation-ended-route.ts",
         "src/modules/cloud/plain-family.ts",
         "src/modules/cloud/queries.ts",
         "src/modules/cloud/registry.ts",
         "src/modules/cloud/service.ts",
+        "src/modules/cloud/sync-write.ts",
         "src/modules/cloud/trpc.ts",
         "src/modules/concertmaster/ask-attention.ts",
         "src/modules/concertmaster/attention.ts",
@@ -3919,6 +3935,7 @@
         "src/modules/machine-settings/index.ts",
         "src/modules/machine-settings/registry.ts",
         "src/modules/machine-settings/service.ts",
+        "src/modules/machines/cloud-custody.ts",
         "src/modules/machines/condition-topic.ts",
         "src/modules/machines/diagnostic-job-ref.ts",
         "src/modules/machines/diagnostic-job.ts",
@@ -4466,6 +4483,7 @@
         "src/store/chatgpt-sign-in-attempts.ts",
         "src/store/checkout-record.ts",
         "src/store/checkouts.ts",
+        "src/store/cloud-machines.ts",
         "src/store/collections.ts",
         "src/store/commit-open.ts",
         "src/store/committed-rows.ts",
@@ -4670,7 +4688,6 @@
         "src/telemetry.ts",
         "src/test-support/**",
         "src/test-support/agent-session-rows.ts",
-        "src/test-support/api-alone-cloud.ts",
         "src/test-support/api-alone-inputs.ts",
         "src/test-support/api-alone-schema.ts",
         "src/test-support/api-process-proof/seed-records.ts",
@@ -4856,9 +4873,7 @@
         "vitest.config.ts",
         "vitest.shard.ts"
       ],
-      "outputs": [
-        ".test-shard-reports/boundary.json"
-      ]
+      "outputs": [".test-shard-reports/boundary.json"]
     },
     "test:normalized-wire": {
       "dependsOn": [],
@@ -5066,10 +5081,16 @@
         "src/modules/checkouts/query.ts",
         "src/modules/checkouts/service.ts",
         "src/modules/checkouts/setting.ts",
+        "src/modules/cloud/jobs-refs.ts",
+        "src/modules/cloud/jobs.ts",
+        "src/modules/cloud/machines.ts",
+        "src/modules/cloud/observe.ts",
+        "src/modules/cloud/operation-ended-route.ts",
         "src/modules/cloud/plain-family.ts",
         "src/modules/cloud/queries.ts",
         "src/modules/cloud/registry.ts",
         "src/modules/cloud/service.ts",
+        "src/modules/cloud/sync-write.ts",
         "src/modules/cloud/trpc.ts",
         "src/modules/concertmaster/ask-attention.ts",
         "src/modules/concertmaster/attention.ts",
@@ -5359,6 +5380,7 @@
         "src/modules/machine-settings/index.ts",
         "src/modules/machine-settings/registry.ts",
         "src/modules/machine-settings/service.ts",
+        "src/modules/machines/cloud-custody.ts",
         "src/modules/machines/condition-topic.ts",
         "src/modules/machines/diagnostic-job-ref.ts",
         "src/modules/machines/diagnostic-job.ts",
@@ -5787,6 +5809,7 @@
         "src/store/chatgpt-sign-in-attempts.ts",
         "src/store/checkout-record.ts",
         "src/store/checkouts.ts",
+        "src/store/cloud-machines.ts",
         "src/store/collections.ts",
         "src/store/commit-open.ts",
         "src/store/committed-rows.ts",
@@ -5976,9 +5999,7 @@
         "vitest.config.ts",
         "vitest.shard.ts"
       ],
-      "outputs": [
-        ".test-shard-reports/normalized-wire.json"
-      ]
+      "outputs": [".test-shard-reports/normalized-wire.json"]
     }
   }
 }

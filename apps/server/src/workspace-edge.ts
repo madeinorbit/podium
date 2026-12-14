@@ -290,6 +290,12 @@ export const WORKSPACE_ENTRY_POINTS: readonly EntryPoint[] = [
   },
   {
     transport: 'http',
+    path: '/internal/',
+    binding: 'unbound',
+    why: "the cloud control plane's end reports (POD-8516): behind the cloud callback token, reached on the process's own address in the private network; the report names its workspace",
+  },
+  {
+    transport: 'http',
     path: '/version',
     binding: 'unbound',
     why: "this binary's build, the same for every workspace",

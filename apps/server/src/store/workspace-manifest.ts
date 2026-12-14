@@ -139,6 +139,10 @@ export const TABLE_MANIFEST = {
     'natural',
     'worktrees on a workspace machine; (machine_id, path) is per machine, and one machine may serve two workspaces',
   ),
+  cloud_machines: workspace(
+    'machine',
+    'a cloud machine of the workspace (POD-8516), keyed by its machines row; the control plane names it by a runtime ref that is unique per workspace',
+  ),
   client_sessions: workspace(
     'random',
     "product session tokens of a member; looked up after the request's workspace is known (POD-6960)",

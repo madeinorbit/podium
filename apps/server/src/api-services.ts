@@ -46,6 +46,7 @@ import { type LedgerWriter, MutationLedger, type WriteScope } from '@podium/sync
 import { TRPCError } from '@trpc/server'
 import { IssueAttachOrchestrator } from './application/issue-attach-orchestrator'
 import { capabilityPrincipalResolver } from './capability-principal'
+import type { CloudRuntimeProvider } from './cloud-runtime'
 import { codexAuthorizerFor } from './codex-machine'
 import {
   type CommandPrincipal,
@@ -73,6 +74,7 @@ import { placeAutomation } from './modules/automations/placement'
 import { automationPromptSender, recordAutomationLaunchPrompt } from './modules/automations/prompt'
 import { AutomationsService } from './modules/automations/service'
 import { scanCheckouts } from './modules/checkouts/query'
+import { CloudMachineService } from './modules/cloud/machines'
 import { ConcertmasterRefusal, ConcertmasterService } from './modules/concertmaster/service'
 import { CostService } from './modules/cost/service'
 import {
@@ -398,6 +400,8 @@ export interface ApiServiceMembers {
   readonly notices: NoticeService
   readonly agentProfiles: AgentProfileService
   readonly personMemory: PersonMemoryService
+  /** The workspace's cloud machines: the commands' rows and jobs, and capabilities (POD-8516). */
+  readonly cloudMachines: CloudMachineService
   readonly memoryPrompt: MemoryPrompt
   readonly memory: MemoryService
   /**
@@ -553,6 +557,8 @@ export interface ApiServiceParts {
   readonly memberCredentials?: MemberCredentials
   /** What the workspace's plan allows (POD-8439), asked at each check; absent: no limit. */
   readonly workspaceLimits?: WorkspaceLimitsOf
+  /** The cloud control plane (POD-8516); absent or not `configured`: no cloud machines. */
+  readonly cloud?: Pick<CloudRuntimeProvider, 'configured'>
   /** OpenAI's endpoints for the ChatGPT sign-in (tests pass a fake); absent: the global `fetch`. */
   readonly credentialProviderFetch?: FetchLike
   /** Bounded-wait seams of `podium mail` (tests). */
@@ -833,6 +839,12 @@ export async function composeApiServices(parts: ApiServiceParts): Promise<ApiSer
     now,
     // The person's memory switch and budget (POD-7746): personal over instance.
     settingsOf: async (owner) => await memorySettingsOf(store.settings, owner),
+  })
+  const cloudMachines = new CloudMachineService({
+    store,
+    cloudConfigured: parts.cloud?.configured === true,
+    workspaceLimits: parts.workspaceLimits,
+    now,
   })
   const memoryPrompt = new MemoryPrompt({
     memory: personMemory,
@@ -2188,6 +2200,7 @@ export async function composeApiServices(parts: ApiServiceParts): Promise<ApiSer
     notices,
     agentProfiles,
     personMemory,
+    cloudMachines,
     memoryPrompt,
     memory,
     costs,

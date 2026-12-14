@@ -71,6 +71,7 @@ export interface RecordReads {
     | 'agentProfiles'
     | 'workflows'
     | 'checkouts'
+    | 'cloudMachines'
     | 'notices'
     | 'concertmaster'
     | 'personMemory'
@@ -593,6 +594,7 @@ export const DATABASE_ONLY_BUILDERS: readonly Builder[] = [
   ROW_RECORDS.instancePreferences.builder,
   ROW_RECORDS.effect.builder,
   ROW_RECORDS.checkout.builder,
+  ROW_RECORDS.cloudMachine.builder,
   ROW_RECORDS.inboxNotice.builder,
   ROW_RECORDS.concertmasterEntry.builder,
   ROW_RECORDS.memoryFact.builder,

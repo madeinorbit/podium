@@ -2091,8 +2091,52 @@ export const machines = pgTable(
   ("credential_kind" = 'bearer-hash' AND "token_hash" <> '' AND "public_key" IS NULL)
   OR ("credential_kind" = 'ed25519' AND "token_hash" = '' AND "public_key" IS NOT NULL
       AND length("public_key") = 51 AND substr("public_key", 1, 8) = 'ed25519:')
+  OR ("credential_kind" = 'pending' AND "token_hash" = '' AND "public_key" IS NULL)
 )`,
     ),
+  ],
+)
+
+export const cloudMachines = pgTable(
+  'cloud_machines',
+  {
+    workspaceId: textC('workspace_id').notNull().$type<SqliteRow<'cloudMachines'>['workspaceId']>(),
+    machineId: textC('machine_id').notNull().$type<SqliteRow<'cloudMachines'>['machineId']>(),
+    runtimeRef: textC('runtime_ref').$type<SqliteRow<'cloudMachines'>['runtimeRef']>(),
+    size: textC('size').notNull().$type<SqliteRow<'cloudMachines'>['size']>(),
+    powerDesired: textC('power_desired')
+      .notNull()
+      .$type<SqliteRow<'cloudMachines'>['powerDesired']>(),
+    powerObserved: textC('power_observed')
+      .notNull()
+      .$type<SqliteRow<'cloudMachines'>['powerObserved']>(),
+    generation: int8('generation').notNull().$type<SqliteRow<'cloudMachines'>['generation']>(),
+    operationRef: textC('operation_ref').$type<SqliteRow<'cloudMachines'>['operationRef']>(),
+    operationKind: textC('operation_kind').$type<SqliteRow<'cloudMachines'>['operationKind']>(),
+    observedAt: isoTimestamp('observed_at')
+      .notNull()
+      .$type<SqliteRow<'cloudMachines'>['observedAt']>(),
+    failureCode: textC('failure_code').$type<SqliteRow<'cloudMachines'>['failureCode']>(),
+    failureReason: textC('failure_reason').$type<SqliteRow<'cloudMachines'>['failureReason']>(),
+    sleepAfterMinutes: int8('sleep_after_minutes')
+      .notNull()
+      .default(30)
+      .$type<SqliteRow<'cloudMachines'>['sleepAfterMinutes']>(),
+    createdByUserId: textC('created_by_user_id')
+      .notNull()
+      .$type<SqliteRow<'cloudMachines'>['createdByUserId']>(),
+    createdAt: isoTimestamp('created_at')
+      .notNull()
+      .$type<SqliteRow<'cloudMachines'>['createdAt']>(),
+  },
+  (table) => [
+    primaryKey({ name: 'cloud_machines_pk', columns: [table.workspaceId, table.machineId] }),
+    uniqueIndex('idx_cloud_machines_runtime_ref').on(table.workspaceId, table.runtimeRef),
+    foreignKey({
+      name: 'fk_cloud_machines_machine_id_machines_id_fk',
+      columns: [table.workspaceId, table.machineId],
+      foreignColumns: [machines.workspaceId, machines.id],
+    }).onDelete('cascade'),
   ],
 )
 

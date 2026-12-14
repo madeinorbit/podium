@@ -75,6 +75,8 @@ const CREATED_AFTER_M1 = new Set([
   'session_message_hops',
   // Historical tables created already keyed by workspace and removed later.
   ...removedChatStorage.lateTables,
+  // Created already keyed by workspace: cloud machines (POD-8516).
+  'cloud_machines',
   // Created already keyed by workspace: machine pairing codes (POD-7998).
   'machine_pairing_codes',
   // Created already keyed by workspace: ChatGPT sign-in attempts (POD-7999).

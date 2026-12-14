@@ -1,19 +1,37 @@
+/**
+ * PODIUM'S CLIENT OF THE CLOUD CONTROL PLANE (design record docs/design/cloud-machines.md, 9.1).
+ *
+ * The control plane is the private podium-cloud service that creates, sleeps, wakes and deletes
+ * the virtual machines behind cloud machines. Podium keeps what a member sees and decides in its
+ * own rows (`cloud_machines`, `store/cloud-machines.ts`); the control plane keeps what the
+ * infrastructure needs. Neither copies the other's tables.
+ *
+ * WHO CALLS THIS. Only the background worker's cloud machine jobs (`modules/cloud/jobs.ts`) and
+ * the `cloud.capabilities` query. A request handler never calls the control plane for a power
+ * change: it writes rows and a job (`modules/cloud/service.ts`). No call runs inside a
+ * transaction, and each is bounded by {@link CLOUD_REQUEST_TIMEOUT_MS}.
+ *
+ * THE TENANT IS THE WORKSPACE. Every call but `capabilities` names it, and it is always the
+ * workspace of the job or request, never a client field. A runtime of another tenant answers 404
+ * like an unknown one, on the control plane's side.
+ *
+ * IDEMPOTENCY. `createMachine` and `requestOperation` send `Idempotency-Key:
+ * <machineId>:<kind>:<generation>`, so a job that runs again after a crash or a lost answer gets
+ * the first operation back instead of making a second machine.
+ *
+ * CONFIGURATION. `PODIUM_CLOUD_PROVIDER=hosted`, `PODIUM_CLOUD_API_URL` and
+ * `PODIUM_CLOUD_INTERNAL_TOKEN`; without them the disabled provider answers, and every cloud
+ * command refuses. The control plane's end reports come back on
+ * `POST /internal/cloud-machines/operation-ended` (`modules/cloud/operation-ended-route.ts`).
+ *
+ * `createCloudAgent` and its types are the old per-session surface, kept until POD-8586 removes
+ * them.
+ */
 import type { CLOUD_HARNESS_KINDS, IssueId, MachineId, SessionId } from '@podium/model'
 import { CLIENT_REFUSAL, type RefusalCode } from './client-refusal'
 
 export type CloudRuntimeKind = 'cloud-machine' | 'cloud-agent'
 export type CloudRuntimeState = 'provisioning' | 'running' | 'stopped' | 'failed'
-
-export interface CloudProviderCapabilities {
-  provider: string
-  cloudMachines: boolean
-  cloudAgents: boolean
-  previews: boolean
-  artifacts: boolean
-  wake: boolean
-  suspend: boolean
-  destroy: boolean
-}
 
 export interface CloudRepoRequest {
   provider: 'github'
@@ -84,14 +102,6 @@ export function toCloudAgentSourceSession(source: {
   }
 }
 
-export interface CloudMachineRequest {
-  tenantId: string
-  displayName: string
-  size: CloudRuntimeSize
-  repo?: CloudRepoRequest | undefined
-  purpose?: string | undefined
-}
-
 export interface CloudAgentRequest {
   tenantId: string
   displayName: string
@@ -102,7 +112,11 @@ export interface CloudAgentRequest {
   sourceSession?: CloudAgentSourceSession | undefined
 }
 
-export interface CloudRuntime {
+/**
+ * WHAT `createCloudAgent` ANSWERS: the per-session runtime of the old surface. Removed with it by
+ * POD-8586 (design record docs/design/cloud-machines.md 4.12).
+ */
+export interface CloudAgentRuntime {
   id: string
   kind: CloudRuntimeKind
   tenantId: string
@@ -116,22 +130,137 @@ export interface CloudRuntime {
   metadata?: Record<string, unknown> | undefined
 }
 
-/** Expected provider refusals use CloudRuntimeUserError with authored user
- * guidance, never raw response bodies or exception text. Other errors retain
- * their internal detail for server logs. */
-export interface CloudRuntimeProvider {
-  capabilities(): Promise<CloudProviderCapabilities>
-  createCloudMachine(request: CloudMachineRequest): Promise<CloudRuntime>
-  createCloudAgent(request: CloudAgentRequest): Promise<CloudRuntime>
-  getRuntime(id: string): Promise<CloudRuntime | null>
-  stopRuntime(id: string): Promise<CloudRuntime>
-  wakeRuntime(id: string): Promise<CloudRuntime>
+// ---------------------------------------------------------------------------
+// THE CONTROL PLANE'S WIRE (design record 9.1; podium-cloud apps/control-plane/openapi.json)
+// ---------------------------------------------------------------------------
+
+/** A runtime's state as the control plane reports it. */
+export type CloudRuntimeWireState =
+  | 'provisioning'
+  | 'awake'
+  | 'sleeping'
+  | 'asleep'
+  | 'waking'
+  | 'restoring'
+  | 'failed'
+  | 'deleting'
+  | 'deleted'
+  | 'quarantined'
+
+/** A stable code and the sentence a person reads. */
+export interface CloudFailure {
+  code: string
+  message: string
 }
+
+export type CloudOperationKind =
+  | 'create'
+  | 'sleep'
+  | 'wake'
+  | 'delete'
+  | 'restore'
+  | 'backup'
+  | 'update'
+  | 'reset'
+  | 'reboot'
+
+/** The kinds `POST /v1/runtimes/:id/operations` accepts. */
+export type CloudRequestableKind = 'wake' | 'sleep' | 'reboot' | 'restore' | 'delete'
+
+export interface CloudOperation {
+  id: string
+  runtimeId: string
+  kind: CloudOperationKind
+  status: 'queued' | 'running' | 'succeeded' | 'failed'
+  error: CloudFailure | null
+  createdAt: string
+  finishedAt: string | null
+}
+
+export interface CloudRuntime {
+  id: string
+  tenantId: string
+  ownerId: string
+  podiumMachineId: string
+  size: CloudRuntimeSize
+  state: CloudRuntimeWireState
+  failure: CloudFailure | null
+  /** The queued or running operation, else the latest one; null when none ever ran. */
+  operation: CloudOperation | null
+  createdAt: string
+}
+
+/** `GET /v1/capabilities`. */
+export interface CloudCapabilities {
+  enabled: boolean
+  sizes: CloudRuntimeSize[]
+}
+
+/** `POST /v1/cloud-machines`'s body. The tenant is always the workspace (design 9.1). */
+export interface CloudMachineCreateRequest {
+  tenantId: string
+  ownerId: string
+  podiumMachineId: string
+  size: CloudRuntimeSize
+  displayName: string
+}
+
+/**
+ * Podium's client of the control plane. Every call but `capabilities` names the tenant, which
+ * is always the workspace the caller acts for. `createMachine` and `requestOperation` carry an
+ * `Idempotency-Key`, so a repeat after a lost answer returns the first operation.
+ *
+ * Refusals are thrown as {@link CloudControlPlaneError} (the route's status and `error` code);
+ * a rejected token as {@link CloudRuntimeCredentialError}; a network failure or a timeout as
+ * whatever `fetch` threw. Each request is bounded by {@link CLOUD_REQUEST_TIMEOUT_MS}.
+ */
+export interface CloudRuntimeProvider {
+  /** False for the disabled provider: no control plane is configured. */
+  readonly configured: boolean
+  capabilities(): Promise<CloudCapabilities>
+  createMachine(
+    request: CloudMachineCreateRequest,
+    idempotencyKey: string,
+  ): Promise<{ runtime: CloudRuntime; operation: CloudOperation }>
+  requestOperation(
+    runtimeId: string,
+    request: { tenantId: string; kind: CloudRequestableKind },
+    idempotencyKey: string,
+  ): Promise<{ operation: CloudOperation }>
+  /** The tenant's runtimes, and the ones deleted in the last 7 days. */
+  listRuntimes(tenantId: string): Promise<CloudRuntime[]>
+  /** The operation, or null when the control plane does not know it for this tenant. */
+  getOperation(tenantId: string, id: string): Promise<CloudOperation | null>
+  /** The old per-session surface; removed by POD-8586. */
+  createCloudAgent(request: CloudAgentRequest): Promise<CloudAgentRuntime>
+}
+
+/** One request's bound (design record 5.5: a lifecycle job calls once, with a 10 s timeout). */
+export const CLOUD_REQUEST_TIMEOUT_MS = 10_000
 
 export interface HostedCloudRuntimeProviderOptions {
   baseUrl: string
   token: string
   fetch?: typeof fetch
+  /** Per request; default {@link CLOUD_REQUEST_TIMEOUT_MS}. */
+  timeoutMs?: number
+}
+
+/**
+ * A refusal of the control plane: its status and its `error` code (`not_found`, `conflict`,
+ * `idempotency_mismatch`, `quota_exceeded`, `invalid_request`, `unavailable`, …). `reason` is
+ * the control plane's sentence for `quota_exceeded`, which a person may read; nothing else of
+ * the body is kept.
+ */
+export class CloudControlPlaneError extends Error {
+  constructor(
+    readonly status: number,
+    readonly code: string | undefined,
+    readonly reason?: string,
+  ) {
+    super(`cloud control plane answered ${status}${code === undefined ? '' : ` (${code})`}`)
+    this.name = 'CloudControlPlaneError'
+  }
 }
 
 /** A provider's deliberate, actionable refusal. The message is authored for the
@@ -173,40 +302,30 @@ export class CloudRuntimeUnavailableError extends CloudRuntimeUserError {
 }
 
 export const disabledCloudRuntimeProvider: CloudRuntimeProvider = {
+  configured: false,
   async capabilities() {
-    return {
-      provider: 'disabled',
-      cloudMachines: false,
-      cloudAgents: false,
-      previews: false,
-      artifacts: false,
-      wake: false,
-      suspend: false,
-      destroy: false,
-    }
+    return { enabled: false, sizes: [] }
   },
-  async createCloudMachine() {
+  async createMachine() {
+    throw new CloudRuntimeUnavailableError()
+  },
+  async requestOperation() {
+    throw new CloudRuntimeUnavailableError()
+  },
+  async listRuntimes() {
+    throw new CloudRuntimeUnavailableError()
+  },
+  async getOperation() {
     throw new CloudRuntimeUnavailableError()
   },
   async createCloudAgent() {
     throw new CloudRuntimeUnavailableError()
   },
-  async getRuntime() {
-    return null
-  },
-  async stopRuntime() {
-    throw new CloudRuntimeUnavailableError()
-  },
-  async wakeRuntime() {
-    throw new CloudRuntimeUnavailableError()
-  },
 }
 
 /**
- * Hosted control-plane error contract (all bodies are JSON):
- * - 401 {error: 'unauthorized'}: this server's control-plane token was rejected.
- * - 400 {error: 'invalid_request', issues: [...]}: an adapter bug, not user input.
- * - 404 {error: 'not_found'}: an unknown runtime, absent on getRuntime only.
+ * THE LEGACY AGENT ROUTE'S ERROR CONTRACT (`createCloudAgent` only; removed by POD-8586). All
+ * bodies are JSON; 401 {error: 'unauthorized'} means this server's token was rejected.
  *
  * Proposed user-actionable extension, pending control-plane support:
  * {error: '<code>', message: '<authored user guidance>'}, with one of the codes
@@ -311,61 +430,93 @@ export function createHostedCloudRuntimeProvider({
   baseUrl,
   token,
   fetch: fetchImpl = fetch,
+  timeoutMs = CLOUD_REQUEST_TIMEOUT_MS,
 }: HostedCloudRuntimeProviderOptions): CloudRuntimeProvider {
   const root = baseUrl.endsWith('/') ? baseUrl : `${baseUrl}/`
+  const url = (path: string) => new URL(path.replace(/^\//, ''), root)
 
-  async function request<T>(
-    path: string,
-    init: RequestInit = {},
-    { allowUserErrors = true } = {},
-  ): Promise<T> {
+  async function send(path: string, init: RequestInit): Promise<Response> {
     const headers = new Headers(init.headers)
     headers.set('authorization', `Bearer ${token}`)
     if (init.body !== undefined) headers.set('content-type', 'application/json')
-    const response = await fetchImpl(new URL(path.replace(/^\//, ''), root), { ...init, headers })
+    return await fetchImpl(url(path), { ...init, headers, signal: AbortSignal.timeout(timeoutMs) })
+  }
+
+  /** The legacy agent route: provider refusals become authored user errors (see above). */
+  async function legacy<T>(path: string, body: unknown): Promise<T> {
+    const response = await send(path, { method: 'POST', body: JSON.stringify(body) })
     if (!response.ok) {
-      const body = await readHostedCloudErrorBody(response)
-      throw hostedCloudError(response.status, body, allowUserErrors)
+      throw hostedCloudError(response.status, await readHostedCloudErrorBody(response), true)
     }
     return (await response.json()) as T
   }
 
-  async function post<T>(path: string, body?: unknown): Promise<T> {
-    return await request<T>(path, {
-      method: 'POST',
-      body: body === undefined ? undefined : JSON.stringify(body),
-    })
+  /** A `/v1` call of the machine surface: a refusal is a {@link CloudControlPlaneError}. */
+  async function call<T>(path: string, init: RequestInit = {}): Promise<T> {
+    const response = await send(path, init)
+    if (!response.ok) {
+      const body = await readHostedCloudErrorBody(response)
+      const envelope =
+        typeof body === 'object' && body !== null && !Array.isArray(body)
+          ? (body as Record<string, unknown>)
+          : {}
+      if (response.status === 401 && envelope.error === 'unauthorized') {
+        throw new CloudRuntimeCredentialError()
+      }
+      const code =
+        typeof envelope.error === 'string' && /^[a-z][a-z0-9_]{0,63}$/.test(envelope.error)
+          ? envelope.error
+          : undefined
+      const reason =
+        code === 'quota_exceeded' && typeof envelope.reason === 'string'
+          ? plainSentence(envelope.reason)
+          : undefined
+      throw new CloudControlPlaneError(response.status, code, reason)
+    }
+    return (await response.json()) as T
   }
 
+  const tenant = (tenantId: string) => `tenantId=${encodeURIComponent(tenantId)}`
+
   return {
-    capabilities: async () => await request<CloudProviderCapabilities>('/v1/capabilities'),
-    createCloudMachine: async (body) => await post<CloudRuntime>('/v1/cloud-machines', body),
-    createCloudAgent: async (body) => await post<CloudRuntime>('/v1/cloud-agents', body),
-    async getRuntime(id) {
+    configured: true,
+    capabilities: async () => await call<CloudCapabilities>('/v1/capabilities'),
+    createMachine: async (body, idempotencyKey) =>
+      await call('/v1/cloud-machines', {
+        method: 'POST',
+        headers: { 'idempotency-key': idempotencyKey },
+        body: JSON.stringify(body),
+      }),
+    requestOperation: async (runtimeId, body, idempotencyKey) =>
+      await call(`/v1/runtimes/${encodeURIComponent(runtimeId)}/operations`, {
+        method: 'POST',
+        headers: { 'idempotency-key': idempotencyKey },
+        body: JSON.stringify(body),
+      }),
+    listRuntimes: async (tenantId) =>
+      (await call<{ runtimes: CloudRuntime[] }>(`/v1/runtimes?${tenant(tenantId)}`)).runtimes,
+    async getOperation(tenantId, id) {
       try {
-        // The service cannot check this runtime's tenant until it gets a record.
-        // A proposed refusal here could expose a foreign runtime's billing state.
-        return await request<CloudRuntime>(
-          `/v1/runtimes/${encodeURIComponent(id)}`,
-          {},
-          { allowUserErrors: false },
+        return await call<CloudOperation>(
+          `/v1/operations/${encodeURIComponent(id)}?${tenant(tenantId)}`,
         )
       } catch (error) {
-        if (
-          error instanceof HostedCloudRuntimeHttpError &&
-          error.status === 404 &&
-          error.providerCode === 'not_found'
-        ) {
-          return null
-        }
+        if (error instanceof CloudControlPlaneError && error.code === 'not_found') return null
         throw error
       }
     },
-    stopRuntime: async (id) =>
-      await post<CloudRuntime>(`/v1/runtimes/${encodeURIComponent(id)}/stop`),
-    wakeRuntime: async (id) =>
-      await post<CloudRuntime>(`/v1/runtimes/${encodeURIComponent(id)}/wake`),
+    createCloudAgent: async (body) => await legacy<CloudAgentRuntime>('/v1/cloud-agents', body),
   }
+}
+
+/** A control-plane sentence a person may read: one line of plain text, at most 240 characters. */
+function plainSentence(text: string): string | undefined {
+  const trimmed = text.trim()
+  return trimmed.length > 0 &&
+    trimmed.length <= 240 &&
+    !/[<>\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}]/u.test(trimmed)
+    ? trimmed
+    : undefined
 }
 
 export type CloudRuntimeEnv = Partial<Record<string, string | undefined>>

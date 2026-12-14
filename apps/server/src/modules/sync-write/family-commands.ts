@@ -9,12 +9,14 @@
  */
 
 import {
+  CLOUD_MACHINE_SYNC_COMMANDS,
   CONCERTMASTER_SYNC_COMMANDS,
   MEMORY_SYNC_COMMANDS,
   NOTICE_SYNC_COMMANDS,
 } from '@podium/commands'
 import { APPROVAL_REQUEST_COMMAND, registerApprovalRequest } from '../approvals/request-sync-write'
 import { AUTOMATION_SYNC_FAMILY } from '../automations/sync-write'
+import { registerCloudMachineCommands } from '../cloud/sync-write'
 import { registerConcertmasterCommands } from '../concertmaster/sync-write'
 import { CONVERSATION_SYNC_FAMILY } from '../conversations/sync-write'
 import { FLEET_SYNC_COMMANDS, type FleetSyncDeps, registerFleetCommands } from '../fleet/sync-write'
@@ -66,6 +68,8 @@ export const FAMILY_COMMAND_NAMES = [
   ...CONCERTMASTER_SYNC_COMMANDS,
   // Person memory: an agent's `podium memory` writes, and its person's Undo (POD-7746).
   ...MEMORY_SYNC_COMMANDS,
+  // Cloud machines: rows and a background job, never a call to the cloud (POD-8516).
+  ...CLOUD_MACHINE_SYNC_COMMANDS,
 ] as const
 
 /** What the families need beyond the shared deps. */
@@ -86,4 +90,9 @@ export function registerFamilyCommands(registry: SyncWriteRegistry, deps: Family
   registerNoticeCommands(registry, { notices: () => deps.services().notices })
   registerConcertmasterCommands(registry, deps)
   registerPersonMemoryCommands(registry, deps)
+  registerCloudMachineCommands(registry, {
+    cloudMachines: () => deps.services().cloudMachines,
+    store: deps.store,
+    roleOf: deps.roleOf,
+  })
 }

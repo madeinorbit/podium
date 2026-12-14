@@ -29,6 +29,7 @@ import type { MachineVerb } from '@podium/protocol'
 import { TRPCError } from '@trpc/server'
 import type { SettingsAuditRow } from '../../store/settings-audit'
 import { nudgeMachine } from '../machine-nudges'
+import { CLOUD_MACHINE_NOT_SHARED } from './cloud-custody'
 import {
   type MachineManagementContext,
   type MachineWriteHost,
@@ -65,6 +66,9 @@ export async function shareMachine(
   const machine = await store.machines.getMachine(id)
   if (!machine || machine.revokedAt)
     throw new TRPCError({ code: 'NOT_FOUND', message: `unknown machine '${id}'` })
+  // A cloud machine is its member's alone (POD-8516, design 5.4).
+  if ((await store.cloudMachines.get(id)) !== undefined)
+    throw new TRPCError({ code: 'PRECONDITION_FAILED', message: CLOUD_MACHINE_NOT_SHARED })
   const custodian = await store.machines.custodian(id)
   if (
     attribution.manage?.(id) === false ||

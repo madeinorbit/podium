@@ -126,7 +126,6 @@ export const API_DRIVEN: ReadonlySet<string> = new Set<string>([
   'trpc:setup.provenance',
   'trpc:setup.commandFor',
   'trpc:cloud.capabilities',
-  'trpc:cloud.runtime',
   'trpc:lock.status',
   'trpc:workflows.bindings',
   'trpc:workflows.get',
@@ -224,7 +223,6 @@ export const API_DRIVEN: ReadonlySet<string> = new Set<string>([
   'trpc:sessions.stop',
   'trpc:sessions.hibernate',
   'trpc:sessions.resurrect',
-  'trpc:cloud.stop',
   'sync:records.session.edit',
   // A process's own diagnostics, named by the process that answers (POD-8164).
   'trpc:perf.report',
@@ -266,7 +264,6 @@ export const API_DRIVEN: ReadonlySet<string> = new Set<string>([
   'sync:issues.create',
   // Provisioning through a hosted control plane; a move's local hibernate is a wish by row.
   'trpc:cloud.createAgent',
-  'trpc:cloud.wake',
   'trpc:cloud.moveSession',
   // An agent's spawn: a launch record on rows, the mail gate's ownership from rows (POD-8162).
   'trpc:messages.spawnAgent',
@@ -481,10 +478,9 @@ export const PROCEDURE_VERDICTS: ReadonlyMap<string, Spec> = new Map<string, Spe
     [['create', 'update', 'remove', 'setEnabled'], A],
   ]),
   ...procedures('cloud', [
-    [['capabilities', 'runtime', 'createMachine'], A],
-    [['createAgent', 'wake', 'moveSession'], spec('c', 'POD-8068', 'POD-8072', 'POD-8161')],
-    // A provider call, no session object (POD-8158).
-    [['stop'], A],
+    // Read from the plan and the server's settings, no call to the cloud (POD-8516).
+    [['capabilities'], A],
+    [['createAgent', 'moveSession'], spec('c', 'POD-8068', 'POD-8072', 'POD-8161')],
   ]),
   // Checks on rows; the action is the live control kind `desktop.act` and the picture the link
   // holder's `desktop.frame`, both over the relay (POD-8123).
@@ -648,6 +644,11 @@ export const REGISTRATION_VERDICTS: ReadonlyMap<string, Spec> = new Map<string, 
   // The person's writes, on rows (POD-8161): the desktop notification follows the column.
   ['concertmaster.assign', A],
   ['concertmaster.respond', A],
+  // Cloud machines: rows and a background job, in any process (POD-8516).
+  ['cloud.createMachine', A],
+  ['cloud.delete', A],
+  ['cloud.sleep', A],
+  ['cloud.wake', A],
   ['conversations.setMeta', A],
   ['effects.create', spec('c', 'POD-8161')],
   ['effects.cancel', spec('c', 'POD-8015')],
@@ -718,6 +719,10 @@ export const SYNC_REGISTRATIONS: readonly string[] = [
   'automations.remove',
   'automations.setEnabled',
   'automations.update',
+  'cloud.createMachine',
+  'cloud.delete',
+  'cloud.sleep',
+  'cloud.wake',
   'concertmaster.ack',
   'concertmaster.ask',
   'concertmaster.assign',
@@ -936,6 +941,8 @@ export const EDGE_ROWS: readonly EdgeSpec[] = [
   // operator token; per process by nature.
   route('http:GET /operator/workspaces', '/operator/', A),
   route('http:POST /operator/workspaces/:id/drain', '/operator/', A),
+  // The cloud control plane's end reports (POD-8516): rows of the workspace the report names.
+  route('http:POST /internal/cloud-machines/operation-ended', '/internal/', A),
   route('http:GET /desktop-stream/*', '/desktop-stream/', spec('e', 'POD-8091')),
   route('http:GET /desktop-stream/view/*', '/desktop-stream/view/', spec('e', 'POD-8091')),
   route('socket:/client', '/client', spec('e', 'POD-8168')),

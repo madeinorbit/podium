@@ -54,21 +54,22 @@ export {
 export {
   CLOUD_CONTRACT_NAMES,
   CLOUD_CONTRACTS,
+  CLOUD_MACHINE_CONTRACTS,
+  CLOUD_MACHINE_SYNC_COMMANDS,
   type CloudContractName,
   cloudCreateAgentContract,
   cloudCreateAgentInput,
   cloudCreateMachineContract,
   cloudCreateMachineInput,
+  cloudDeleteContract,
+  cloudMachineIdInput,
   cloudMoveSessionContract,
   cloudMoveSessionInput,
   cloudRepoInput,
-  cloudRuntimeIdInput,
   cloudRuntimeSizeInput,
+  cloudSleepContract,
   cloudSourceSessionInput,
-  cloudStopContract,
-  cloudStopInput,
   cloudWakeContract,
-  cloudWakeInput,
 } from './cloud/contracts'
 // The Concertmaster's curated conversation (POD-7211).
 export {

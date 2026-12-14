@@ -560,6 +560,10 @@ const WHOLE_TABLE_READS: ReadonlyMap<string, string> = new Map([
     'The checkout record builder streams stored rows during client bootstrap. Server startup never reads them.',
   ],
   [
+    'apps/server/src/store/cloud-machines.ts:allRows',
+    "The cloudMachine record builder streams the workspace's cloud machines during client bootstrap, and the reconcile job reads them every five minutes in a workspace that has one (POD-8516). A handful of rows per member; server startup never reads them.",
+  ],
+  [
     'apps/server/src/store/issue-listings.ts:issueListing',
     "Whole-table read (POD-6172): an unpaged issue listing reads every issue in its scope (one repository by its index, or all of them) and sorts it; it replaces the issue map's scan of every issue (POD-6191), and paging with a cursor bounds it.",
   ],

@@ -122,6 +122,7 @@ export type DataProcess = Pick<
   | 'role'
   | 'config'
   | 'channelTargets'
+  | 'cloud'
 >
 
 /**
@@ -220,6 +221,7 @@ async function composeDataIn(process: DataProcess, id: WorkspaceId): Promise<Dat
       ...(process.machineQueryPipe ? { machineQueryPipe: process.machineQueryPipe } : {}),
       ...(process.pairingCodes ? { pairingCodes: process.pairingCodes } : {}),
       workspaceLimits: limits,
+      ...(process.cloud ? { cloud: process.cloud } : {}),
       hostMachine: store.hostMachine,
       servesHub: process.role.hub,
       // The installation's id where this workspace is the installation's, as the live

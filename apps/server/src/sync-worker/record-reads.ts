@@ -21,6 +21,7 @@ import type { EffectPublication } from '../modules/effects/published-input'
 import { AgentProfilesRepository } from '../store/agent-profiles'
 import { AutomationsRepository } from '../store/automations'
 import { CheckoutsRepository } from '../store/checkouts'
+import { CloudMachinesRepository } from '../store/cloud-machines'
 import { ConcertmasterRepository } from '../store/concertmaster'
 import { ConversationsRepository } from '../store/conversations'
 import { EffectsRepository } from '../store/effects'
@@ -82,6 +83,7 @@ export function recordReadsOf(base: GlobalQueries, options: RecordReadsOptions):
       agentProfiles: new AgentProfilesRepository(q),
       workflows: new WorkflowsRepository(q),
       checkouts: new CheckoutsRepository(q),
+      cloudMachines: new CloudMachinesRepository(q),
       notices: new NoticesRepository(q),
       concertmaster: new ConcertmasterRepository(q),
       personMemory: new PersonMemoryRepository(q),

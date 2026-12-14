@@ -7,8 +7,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import responses from './__fixtures__/cloud-provider-errors.json'
 import {
   type CloudAgentRequest,
-  type CloudMachineRequest,
-  type CloudRuntime,
+  type CloudAgentRuntime,
   type CloudRuntimeProvider,
   CloudRuntimeUserError,
   createHostedCloudRuntimeProvider,
@@ -80,7 +79,7 @@ function cloudErrorShape(error: TRPCError, path: string) {
   return getErrorShape({
     config: appRouter._def._config,
     error,
-    type: path === 'cloud.capabilities' || path === 'cloud.runtime' ? 'query' : 'mutation',
+    type: path === 'cloud.capabilities' ? 'query' : 'mutation',
     path,
     input: undefined,
     ctx: undefined,
@@ -137,12 +136,28 @@ async function expectCloudFailure(
 const fromOlderClient = <T extends object>(input: T, tenantId: string): T =>
   ({ ...input, tenantId }) as T
 
+/** The machine calls of a provider the router tests do not reach: the jobs make them (POD-8516). */
+const MACHINE_CALLS_UNUSED = {
+  createMachine: async () => {
+    throw new Error('not used')
+  },
+  requestOperation: async () => {
+    throw new Error('not used')
+  },
+  listRuntimes: async () => {
+    throw new Error('not used')
+  },
+  getOperation: async () => {
+    throw new Error('not used')
+  },
+} satisfies Partial<CloudRuntimeProvider>
+
 function captureCloudProvider(): {
   provider: CloudRuntimeProvider
   createdAgents: CloudAgentRequest[]
 } {
   const createdAgents: CloudAgentRequest[] = []
-  const runtime = (request: CloudAgentRequest): CloudRuntime => ({
+  const runtime = (request: CloudAgentRequest): CloudAgentRuntime => ({
     id: 'cloud-runtime-1',
     kind: 'cloud-agent',
     tenantId: request.tenantId,
@@ -158,48 +173,22 @@ function captureCloudProvider(): {
   return {
     createdAgents,
     provider: {
-      capabilities: async () => ({
-        provider: 'test-cloud',
-        cloudMachines: true,
-        cloudAgents: true,
-        previews: true,
-        artifacts: false,
-        wake: true,
-        suspend: true,
-        destroy: false,
-      }),
-      createCloudMachine: async () => {
-        throw new Error('not used')
-      },
+      configured: true,
+      capabilities: async () => ({ enabled: true, sizes: ['small'] }),
+      ...MACHINE_CALLS_UNUSED,
       createCloudAgent: async (request) => {
         createdAgents.push(request)
         return runtime(request)
-      },
-      getRuntime: async () => null,
-      stopRuntime: async () => {
-        throw new Error('not used')
-      },
-      wakeRuntime: async () => {
-        throw new Error('not used')
       },
     },
   }
 }
 
 describe('cloud router', () => {
-  it('reports cloud disabled when no hosted provider is configured', async () => {
+  it('reports cloud machines disabled when no hosted provider is configured', async () => {
     const { call } = await caller()
 
-    await expect(call.cloud.capabilities()).resolves.toEqual({
-      provider: 'disabled',
-      cloudMachines: false,
-      cloudAgents: false,
-      previews: false,
-      artifacts: false,
-      wake: false,
-      suspend: false,
-      destroy: false,
-    })
+    await expect(call.cloud.capabilities()).resolves.toEqual({ enabled: false, sizes: [] })
   })
 
   it('rejects cloud runtime creation when no hosted provider is configured', async () => {
@@ -361,29 +350,13 @@ describe('cloud failures keep internal details in the server log', () => {
       displayName: 'Existing runtime',
       repo,
     })
+    expect(runtime.tenantId).toBe(registry.workspaceId)
     cloud.createdAgents.length = 0
-    vi.spyOn(cloud.provider, 'getRuntime').mockResolvedValue(runtime)
-    return { ...context, cloud, sessionId }
+    return { ...context, cloud, sessionId, runtime }
   }
 
   type World = Awaited<ReturnType<typeof world>>
   const providerFailures = [
-    {
-      method: 'capabilities',
-      operation: 'cloud.capabilities',
-      attempt: ({ call }: World) => call.cloud.capabilities(),
-    },
-    {
-      method: 'getRuntime',
-      operation: 'cloud.runtime',
-      attempt: ({ call }: World) => call.cloud.runtime({ id: 'cloud-runtime-1' }),
-    },
-    {
-      method: 'createCloudMachine',
-      operation: 'cloud.createMachine',
-      attempt: ({ call }: World) =>
-        call.cloud.createMachine({ displayName: 'New machine', size: 'small' }),
-    },
     {
       method: 'createCloudAgent',
       operation: 'cloud.createAgent',
@@ -393,26 +366,6 @@ describe('cloud failures keep internal details in the server log', () => {
       method: 'createCloudAgent',
       operation: 'cloud.moveSession',
       attempt: ({ call, sessionId }: World) => call.cloud.moveSession({ sessionId, repo }),
-    },
-    {
-      method: 'stopRuntime',
-      operation: 'cloud.stop',
-      attempt: ({ call }: World) => call.cloud.stop({ id: 'cloud-runtime-1' }),
-    },
-    {
-      method: 'wakeRuntime',
-      operation: 'cloud.wake',
-      attempt: ({ call }: World) => call.cloud.wake({ id: 'cloud-runtime-1' }),
-    },
-    {
-      method: 'getRuntime',
-      operation: 'cloud.stop',
-      attempt: ({ call }: World) => call.cloud.stop({ id: 'cloud-runtime-1' }),
-    },
-    {
-      method: 'getRuntime',
-      operation: 'cloud.wake',
-      attempt: ({ call }: World) => call.cloud.wake({ id: 'cloud-runtime-1' }),
     },
   ] as const
 
@@ -522,13 +475,15 @@ describe('cloud failures keep internal details in the server log', () => {
     const { call } = await caller(provider)
     const logs = captureLogs()
     try {
-      const error: unknown = await call.cloud.capabilities().catch((caught: unknown) => caught)
+      const error: unknown = await call.cloud
+        .createAgent({ displayName: 'New agent', repo })
+        .catch((caught: unknown) => caught)
       expect(error).toBeInstanceOf(TRPCError)
       if (!(error instanceof TRPCError)) throw new Error('expected a tRPC refusal')
-      expect(cloudErrorShape(error, 'cloud.capabilities')).toMatchObject({
+      expect(cloudErrorShape(error, 'cloud.createAgent')).toMatchObject({
         data: { code: 'PRECONDITION_FAILED', httpStatus: 412 },
       })
-      const warnings = logs.at('warn').filter((entry) => entry.operation === 'cloud.capabilities')
+      const warnings = logs.at('warn').filter((entry) => entry.operation === 'cloud.createAgent')
       expect(warnings).toEqual([
         expect.objectContaining({
           ns: 'server:cloud',
@@ -571,28 +526,6 @@ describe('cloud failures keep internal details in the server log', () => {
     expect(JSON.stringify(cloudErrorShape(error, 'cloud.createAgent'))).not.toMatch(
       /INTERNAL_PROVIDER_DETAIL|hidden-token|secret-token/,
     )
-  })
-
-  it('preserves missing-runtime behavior for the recorded not_found response', async () => {
-    const response = responses.current.notFound
-    const provider = createHostedCloudRuntimeProvider({
-      baseUrl: 'https://cloud.example.com',
-      token: 'secret-token',
-      fetch: async () => Response.json(response.body, { status: response.status }),
-    })
-    const { call } = await caller(provider)
-    await expect(call.cloud.runtime({ id: 'missing-runtime' })).resolves.toBeNull()
-    for (const action of ['stop', 'wake'] as const) {
-      const error: unknown = await call.cloud[action]({ id: 'missing-runtime' }).catch(
-        (caught: unknown) => caught,
-      )
-      expect(error).toBeInstanceOf(TRPCError)
-      if (!(error instanceof TRPCError)) throw new Error('expected a tRPC refusal')
-      expect(cloudErrorShape(error, `cloud.${action}`)).toMatchObject({
-        message: 'cloud runtime not found',
-        data: { code: 'NOT_FOUND', httpStatus: 404 },
-      })
-    }
   })
 
   it.each([
@@ -699,11 +632,14 @@ describe('cloud commands act on the bound workspace only', () => {
     open.length = 0
   })
 
-  /** A provider that knows a runtime in each workspace and records every act. */
-  function sharedProvider(tenants: { a: string; b: string }) {
+  /** A provider that records every agent it creates. */
+  function sharedProvider() {
     const at = '2026-11-23T10:00:00.000Z'
-    const runtimes = new Map<string, CloudRuntime>()
-    const make = (id: string, tenantId: string, kind: CloudRuntime['kind']): CloudRuntime => ({
+    const make = (
+      id: string,
+      tenantId: string,
+      kind: CloudAgentRuntime['kind'],
+    ): CloudAgentRuntime => ({
       id,
       kind,
       tenantId,
@@ -714,41 +650,17 @@ describe('cloud commands act on the bound workspace only', () => {
       createdAt: at,
       updatedAt: at,
     })
-    runtimes.set('rt_a', make('rt_a', tenants.a, 'cloud-machine'))
-    runtimes.set('rt_b', make('rt_b', tenants.b, 'cloud-machine'))
-    const acts: string[] = []
-    const machines: CloudMachineRequest[] = []
     const agents: CloudAgentRequest[] = []
     const provider: CloudRuntimeProvider = {
-      capabilities: async () => ({
-        provider: 'test-cloud',
-        cloudMachines: true,
-        cloudAgents: true,
-        previews: false,
-        artifacts: false,
-        wake: true,
-        suspend: true,
-        destroy: false,
-      }),
-      createCloudMachine: async (request) => {
-        machines.push(request)
-        return make(`rt_new_${machines.length}`, request.tenantId, 'cloud-machine')
-      },
+      configured: true,
+      capabilities: async () => ({ enabled: true, sizes: ['small'] }),
+      ...MACHINE_CALLS_UNUSED,
       createCloudAgent: async (request) => {
         agents.push(request)
         return make(`rt_agent_${agents.length}`, request.tenantId, 'cloud-agent')
       },
-      getRuntime: async (id) => runtimes.get(id) ?? null,
-      stopRuntime: async (id) => {
-        acts.push(`stop ${id}`)
-        return { ...runtimes.get(id)!, state: 'stopped' }
-      },
-      wakeRuntime: async (id) => {
-        acts.push(`wake ${id}`)
-        return runtimes.get(id)!
-      },
     }
-    return { provider, acts, machines, agents }
+    return { provider, agents }
   }
 
   /** A workspace's own first admin: its people are its own (POD-7019), so a
@@ -775,82 +687,11 @@ describe('cloud commands act on the bound workspace only', () => {
 
   async function twoWorkspaces() {
     const [storeA, storeB] = await workspaceStores(['ws_cloud_a', 'ws_cloud_b'])
-    const cloud = sharedProvider({ a: storeA.workspaceId, b: storeB.workspaceId })
+    const cloud = sharedProvider()
     const a = await caller(cloud.provider, () => {}, { store: storeA })
     const b = await caller(cloud.provider, () => {}, { store: storeB })
     return { cloud, a, b, A: storeA.workspaceId, B: storeB.workspaceId }
   }
-
-  it.each(
-    responses.proposed,
-  )('hides $body.error when a foreign runtime lookup fails before ownership is known', async (response) => {
-    const [storeA, storeB] = await workspaceStores(['ws_cloud_a', 'ws_cloud_b'])
-    const cloud = sharedProvider({ a: storeA.workspaceId, b: storeB.workspaceId })
-    const foreignRuntime = await cloud.provider.getRuntime('rt_b')
-    if (!foreignRuntime) throw new Error('fixture needs a foreign runtime')
-    let refuseLookup = false
-    const requests: string[] = []
-    const provider = createHostedCloudRuntimeProvider({
-      baseUrl: 'https://cloud.example.com',
-      token: 'secret-token',
-      fetch: async (input, init) => {
-        requests.push(`${init?.method ?? 'GET'} ${new URL(String(input)).pathname}`)
-        return refuseLookup
-          ? Response.json(response.body, { status: response.status })
-          : Response.json(foreignRuntime)
-      },
-    })
-    const { call } = await caller(provider, () => {}, { store: storeA })
-    // Prove the id belongs to B: with a record, A's ownership check hides it.
-    await expect(call.cloud.runtime({ id: foreignRuntime.id })).resolves.toBeNull()
-    refuseLookup = true
-    for (const action of ['runtime', 'stop', 'wake'] as const) {
-      const operation = `cloud.${action}`
-      const error = await expectCloudFailure(
-        () => call.cloud[action]({ id: foreignRuntime.id }),
-        operation,
-        new Error(
-          `cloud control plane request failed: ${response.status} (${response.body.error})`,
-        ),
-      )
-      expect(JSON.stringify(cloudErrorShape(error, operation))).not.toContain(response.body.message)
-    }
-    expect(requests).toEqual(
-      Array(4)
-        .fill('/v1/runtimes/rt_b')
-        .map((path) => `GET ${path}`),
-    )
-  })
-
-  it('a member of A cannot get, stop or wake a runtime of B', async () => {
-    const { cloud, a, b } = await twoWorkspaces()
-
-    // Another workspace's runtime reads like an unknown id.
-    await expect(a.call.cloud.runtime({ id: 'rt_b' })).resolves.toBeNull()
-    await expect(a.call.cloud.runtime({ id: 'rt_unknown' })).resolves.toBeNull()
-    await expect(a.call.cloud.runtime({ id: 'rt_a' })).resolves.toMatchObject({ id: 'rt_a' })
-
-    // Stop and wake of B's runtime are refused BEFORE the provider is asked to act,
-    // with the same answer as an unknown id.
-    await expect(a.call.cloud.stop({ id: 'rt_b' })).rejects.toMatchObject({
-      code: 'NOT_FOUND',
-      message: 'cloud runtime not found',
-    })
-    await expect(a.call.cloud.wake({ id: 'rt_b' })).rejects.toMatchObject({
-      code: 'NOT_FOUND',
-      message: 'cloud runtime not found',
-    })
-    await expect(a.call.cloud.stop({ id: 'rt_unknown' })).rejects.toMatchObject({
-      code: 'NOT_FOUND',
-      message: 'cloud runtime not found',
-    })
-    expect(cloud.acts).toEqual([])
-
-    // Each workspace still acts on its own runtime.
-    await expect(a.call.cloud.stop({ id: 'rt_a' })).resolves.toMatchObject({ state: 'stopped' })
-    await expect(b.call.cloud.wake({ id: 'rt_b' })).resolves.toMatchObject({ id: 'rt_b' })
-    expect(cloud.acts).toEqual(['stop rt_a', 'wake rt_b'])
-  })
 
   it('a member of A cannot move a session of B, and a move lands in A', async () => {
     const { cloud, a, b, A } = await twoWorkspaces()
@@ -922,17 +763,10 @@ describe('cloud commands act on the bound workspace only', () => {
     const repo = { provider: 'github', owner: 'madeinorbit', name: 'podium' } as const
 
     // The field is IGNORED: the parse strips it, and the bound workspace is the tenant.
-    const machine = await a.call.cloud.createMachine(
-      fromOlderClient({ displayName: 'Old client machine', size: 'small' }, B),
-    )
     const agent = await a.call.cloud.createAgent(
       fromOlderClient({ displayName: 'Old client agent', repo }, B),
     )
-    expect(machine.tenantId).toBe(A)
     expect(agent.tenantId).toBe(A)
-    expect(cloud.machines).toEqual([
-      { displayName: 'Old client machine', size: 'small', tenantId: A },
-    ])
     expect(cloud.agents).toEqual([{ displayName: 'Old client agent', repo, tenantId: A }])
 
     const { sessionId } = await a.registry.live.issueSessionLifecycle.resumeSession({
@@ -945,43 +779,43 @@ describe('cloud commands act on the bound workspace only', () => {
     })
     await a.call.cloud.moveSession(fromOlderClient({ sessionId, repo }, B))
     expect(cloud.agents.at(-1)?.tenantId).toBe(A)
-
-    // Naming B as the tenant opens none of B's runtimes either.
-    await expect(a.call.cloud.stop(fromOlderClient({ id: 'rt_b' }, B))).rejects.toMatchObject({
-      code: 'NOT_FOUND',
-    })
-    expect(cloud.acts).toEqual([])
   })
 
   it('refuses a cloud command with no bound workspace rather than guess one', async () => {
     const [store] = await workspaceStores(['ws_cloud_unbound'])
-    const cloud = sharedProvider({ a: store.workspaceId, b: 'ws_other' })
+    const cloud = sharedProvider()
     const { call } = await caller(cloud.provider, () => {}, { store, bound: 'none' })
     const detail = new Error('cloud commands need a request bound to a workspace')
     await expectCloudFailure(
-      () => call.cloud.createMachine({ displayName: 'Unbound', size: 'small' }),
-      'cloud.createMachine',
+      () =>
+        call.cloud.createAgent({
+          displayName: 'Unbound',
+          repo: { provider: 'github', owner: 'madeinorbit', name: 'podium' },
+        }),
+      'cloud.createAgent',
       detail,
     )
-    await expectCloudFailure(() => call.cloud.stop({ id: 'rt_a' }), 'cloud.stop', detail)
-    expect(cloud.machines).toEqual([])
-    expect(cloud.acts).toEqual([])
+    expect(cloud.agents).toEqual([])
   })
 
   it('refuses a provider answer that names another workspace', async () => {
     const [store] = await workspaceStores(['ws_cloud_answer'])
-    const cloud = sharedProvider({ a: store.workspaceId, b: 'ws_other' })
+    const cloud = sharedProvider()
     const misrouting: CloudRuntimeProvider = {
       ...cloud.provider,
-      createCloudMachine: async (request) => ({
-        ...(await cloud.provider.createCloudMachine(request)),
+      createCloudAgent: async (request) => ({
+        ...(await cloud.provider.createCloudAgent(request)),
         tenantId: 'ws_other',
       }),
     }
     const { call } = await caller(misrouting, () => {}, { store })
     await expectCloudFailure(
-      () => call.cloud.createMachine({ displayName: 'Misrouted', size: 'small' }),
-      'cloud.createMachine',
+      () =>
+        call.cloud.createAgent({
+          displayName: 'Misrouted',
+          repo: { provider: 'github', owner: 'madeinorbit', name: 'podium' },
+        }),
+      'cloud.createAgent',
       new Error('cloud provider answered with a runtime of another workspace'),
     )
   })

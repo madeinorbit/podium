@@ -11,11 +11,13 @@
  * Types only, and two classes: this file must stay importable by the data composition, which
  * loads nothing of the live layer.
  */
+
 import type { BlobStorage } from '@podium/blob-store'
 import type { WorkspaceId } from '@podium/model'
 import type { PodiumConfig, ServerProcessRole } from '@podium/runtime/config'
 import type { InstallationIdentity } from '@podium/runtime/installation-identity'
 import type { UpdateSigningKey } from '@podium/runtime/update-signing-key'
+import type { CloudRuntimeProvider } from './cloud-runtime'
 import type { LifecyclePort } from './composition/lifecycle-port'
 import type { ServerFileStorage } from './file-storage'
 import type { HostMachine } from './host-machine'
@@ -117,6 +119,11 @@ export interface ServerProcess {
   ) => PairingCodes
   readonly options: StartServerOptions
   readonly config: PodiumConfig
+  /**
+   * The cloud control plane's client (POD-8516), from the environment at start; the disabled
+   * provider when none is configured. Absent in a hand-built process: no cloud machines.
+   */
+  readonly cloud?: CloudRuntimeProvider
   readonly database: StoreDatabase
   /** The database's location (`storeLocation`): the children open their own connections on it. */
   readonly databaseLocation: string

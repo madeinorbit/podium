@@ -18,6 +18,7 @@
 
 import { AgentProfileWire } from '../entities/agent-profile'
 import { AutomationRunWire, AutomationWire } from '../entities/automation'
+import { CloudMachineWire } from '../entities/cloud-machine'
 import { ConcertmasterEntryWire, concertmasterEntryRowId } from '../entities/concertmaster'
 import { ConversationRecordWire } from '../entities/conversation'
 import { EffectRecordWire } from '../entities/effect'
@@ -804,6 +805,18 @@ const checkout = defineRecord({
   why: 'One checkout on one machine.',
 })
 
+const cloudMachine = defineRecord({
+  builderShape: 'row',
+  kind: 'cloudMachine',
+  replicaKind: 'cloudMachines',
+  schema: CloudMachineWire,
+  key: 'machineId',
+  group: 'always',
+  links: { machineId: { to: 'machine' } },
+  collections: { all: ALL },
+  why: 'One cloud machine: its size and its asked-for and reported power state (POD-8516).',
+})
+
 /** The brief and the description share one wire shape: the issue id and the text. */
 const issueBody = <const K extends string, const R extends string>(
   kind: K,
@@ -982,4 +995,5 @@ export const RECORDS = [
   inboxNotice,
   concertmasterEntry,
   memoryFact,
+  cloudMachine,
 ] as const

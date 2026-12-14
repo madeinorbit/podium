@@ -1,6 +1,7 @@
 /**
- * THE JOIN — the five cloud contracts (L1) paired with the `CloudService`
- * methods that implement them (L3), per ADR 3 D1.
+ * THE JOIN — the cloud contracts still on the plain path (L1) paired with the `CloudService`
+ * methods that implement them (L3), per ADR 3 D1. The cloud machine commands are on
+ * `sync.submit` (`sync-write.ts`); these two go with POD-8586.
  */
 
 import {
@@ -26,13 +27,6 @@ export interface CloudCommand {
 type In<C extends { input: z.ZodTypeAny }> = z.infer<C['input']>
 
 export const CLOUD_COMMANDS_TRPC = {
-  createMachine: {
-    contract: CLOUD_CONTRACTS.createMachine,
-    handler: (async (svc, input) => await svc.createCloudMachine(input)) satisfies CloudHandler<
-      In<typeof CLOUD_CONTRACTS.createMachine>,
-      unknown
-    >,
-  },
   createAgent: {
     contract: CLOUD_CONTRACTS.createAgent,
     handler: (async (svc, input) => await svc.createCloudAgent(input)) satisfies CloudHandler<
@@ -44,20 +38,6 @@ export const CLOUD_COMMANDS_TRPC = {
     contract: CLOUD_CONTRACTS.moveSession,
     handler: (async (svc, input) => await svc.moveSession(input)) satisfies CloudHandler<
       In<typeof CLOUD_CONTRACTS.moveSession>,
-      unknown
-    >,
-  },
-  stop: {
-    contract: CLOUD_CONTRACTS.stop,
-    handler: (async (svc, input) => await svc.stopRuntime(input.id)) satisfies CloudHandler<
-      In<typeof CLOUD_CONTRACTS.stop>,
-      unknown
-    >,
-  },
-  wake: {
-    contract: CLOUD_CONTRACTS.wake,
-    handler: (async (svc, input) => await svc.wakeRuntime(input.id)) satisfies CloudHandler<
-      In<typeof CLOUD_CONTRACTS.wake>,
       unknown
     >,
   },

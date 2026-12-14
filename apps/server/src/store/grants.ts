@@ -118,6 +118,24 @@ const noteAudience = prepared((db, t) =>
     .prepare(),
 )
 
+/**
+ * THE CLOUD MACHINE FENCE (POD-8516; design record docs/design/cloud-machines.md 5.3): a cloud
+ * machine belongs to one member, so an edge on it counts only when it is its custodian's. The
+ * first fence is `machines.share`, which refuses a cloud machine; this one makes any edge that
+ * got there anyway (an older build's share, a hand edit) give nobody anything, in every read of
+ * the edges, in the read's own statement. An edge passes when it is not on a machine, is the
+ * custody edge itself, is on a machine with no `cloud_machines` row, or is given to the member
+ * who holds the machine's custody edge. Written with the outer table's own name: a bare column in
+ * a fragment would bind to the subquery's table. The custodian is a scalar subquery on the unique
+ * custody index, one lookup per edge: an `EXISTS` under the `OR` lets Postgres hash the whole
+ * index instead.
+ */
+const OUTSIDE_CLOUD_FENCE: SQL = sql.raw(
+  `("grants"."resource_kind" <> 'machine' OR "grants"."custody"` +
+    ` OR NOT EXISTS (SELECT 1 FROM "cloud_machines" "cloud" WHERE "cloud"."workspace_id" = "grants"."workspace_id" AND "cloud"."machine_id" = "grants"."resource_id")` +
+    ` OR "grants"."grantee" = (SELECT "custodian"."grantee" FROM "grants" "custodian" WHERE "custodian"."workspace_id" = "grants"."workspace_id" AND "custodian"."resource_kind" = 'machine' AND "custodian"."resource_id" = "grants"."resource_id" AND "custodian"."custody"))`,
+)
+
 // Edges written together share a created_at (an enrollment writes use and
 // manage at once), so the rest of the primary key breaks the tie: a resource's
 // edges always come back in one order [POD-6596].
@@ -130,6 +148,7 @@ const grantsOfResource = prepared((db, t) =>
         t.grants,
         eq(t.grants.resourceKind, param(t.grants.resourceKind, 'resourceKind')),
         eq(t.grants.resourceId, param(t.grants.resourceId, 'resourceId')),
+        OUTSIDE_CLOUD_FENCE,
       ),
     )
     .orderBy(asc(t.grants.createdAt), asc(t.grants.grantee), asc(t.grants.verb))
@@ -145,6 +164,7 @@ const grantsOfResources = preparedFamily((db, t, size: number) =>
         t.grants,
         eq(t.grants.resourceKind, param(t.grants.resourceKind, 'resourceKind')),
         inListOf(t.grants.resourceId, size),
+        OUTSIDE_CLOUD_FENCE,
       ),
     )
     .orderBy(asc(t.grants.createdAt), asc(t.grants.grantee), asc(t.grants.verb))
@@ -166,6 +186,7 @@ const actingGrantsOfResources = preparedFamily((db, t, size: number) =>
           t.grants,
           eq(t.grants.resourceKind, param(t.grants.resourceKind, 'resourceKind')),
           inListOf(t.grants.resourceId, size),
+          OUTSIDE_CLOUD_FENCE,
         ),
         or(
           eq(t.grants.custody, true),
@@ -201,6 +222,7 @@ const grantsOfResourceKeys = preparedFamily((db, t, shape: string) => {
         t.grants,
         inListOf(t.grants.resourceKind, kindSize, 'kind'),
         inListOf(t.grants.resourceId, idSize, 'id'),
+        OUTSIDE_CLOUD_FENCE,
       ),
     )
     .orderBy(asc(t.grants.createdAt), asc(t.grants.grantee), asc(t.grants.verb))
@@ -218,6 +240,7 @@ const grantsToGrantees = preparedFamily((db, t, size: number) =>
         t.grants,
         eq(t.grants.resourceKind, param(t.grants.resourceKind, 'resourceKind')),
         inListOf(t.grants.grantee, size, 'grantees'),
+        OUTSIDE_CLOUD_FENCE,
       ),
     )
     .prepare(),
@@ -424,6 +447,7 @@ const machinesGrantedTo = prepared((db, t) =>
         t.grants,
         eq(t.grants.grantee, param(t.grants.grantee, 'grantee')),
         eq(t.grants.resourceKind, 'machine'),
+        OUTSIDE_CLOUD_FENCE,
       ),
     )
     .prepare(),

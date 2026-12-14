@@ -1,7 +1,7 @@
 /**
  * THE API-ALONE HARNESS'S CLOUD CONTROL PLANE (POD-8364): a fake of the hosted control plane
  * (`cloud-runtime.ts`, `createHostedCloudRuntimeProvider`), which A, M and C are pointed at with
- * `PODIUM_CLOUD_PROVIDER=hosted`, so `cloud.createAgent`, `cloud.wake` and `cloud.moveSession`
+ * `PODIUM_CLOUD_PROVIDER=hosted`, so `cloud.createAgent` and `cloud.moveSession`
  * run their provisioning branch in an api process as in the combined one.
  *
  * A runtime it creates holds the request it was created from in its `metadata.request`: what a
@@ -11,9 +11,6 @@
  */
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
 import type { AddressInfo } from 'node:net'
-
-/** The runtime the fake holds from the start, of the workspace `seed` names: `cloud.wake`'s. */
-export const API_ALONE_WAKE_RUNTIME = 'rt-api-alone-wake'
 
 const TOKEN = 'api-alone-cloud-token'
 const CREATED_AT = '2026-12-01T00:00:00.000Z'
@@ -34,8 +31,6 @@ interface Runtime {
 export interface ApiAloneCloud {
   /** The environment of a process that provisions through it. */
   readonly env: Readonly<Record<string, string>>
-  /** Hold {@link API_ALONE_WAKE_RUNTIME}, stopped, for `tenantId` (the harness's workspace). */
-  seed(tenantId: string): void
   close(): Promise<void>
 }
 
@@ -118,20 +113,6 @@ export async function startApiAloneCloud(): Promise<ApiAloneCloud> {
       PODIUM_CLOUD_PROVIDER: 'hosted',
       PODIUM_CLOUD_API_URL: `http://127.0.0.1:${port}`,
       PODIUM_CLOUD_INTERNAL_TOKEN: TOKEN,
-    },
-    seed(tenantId) {
-      runtimes.set(API_ALONE_WAKE_RUNTIME, {
-        id: API_ALONE_WAKE_RUNTIME,
-        kind: 'cloud-agent',
-        tenantId,
-        state: 'stopped',
-        provider: 'api-alone',
-        displayName: 'api-alone wake',
-        machineId: 'mach-cloud-api-alone-wake',
-        createdAt: CREATED_AT,
-        updatedAt: CREATED_AT,
-        metadata: {},
-      })
     },
     close: async () => {
       server.closeAllConnections()

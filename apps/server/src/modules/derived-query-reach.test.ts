@@ -100,7 +100,6 @@ const DERIVED_QUERY_REACH: Readonly<Record<string, Reach>> = {
   'agentProfiles.show': none('shared deployment profiles'),
   'agentProfiles.export': none('shared deployment profiles'),
   'cloud.capabilities': none('provider capabilities'),
-  'cloud.runtime': none("the bound tenant's runtime"),
   'vault.status': none('vault state'),
   'credentials.serverAiStatus': none("the server's own AI status"),
   'setup.info': none('instance facts'),

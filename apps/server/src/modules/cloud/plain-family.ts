@@ -1,17 +1,13 @@
 /**
- * THE CLOUD SURFACE (POD-314): the five writes from `CLOUD_CONTRACTS`,
- * `capabilities` and `runtime` from the query table.
+ * THE CLOUD SURFACE ON THE PLAIN PATH (POD-314): `createAgent` and `moveSession` from
+ * `CLOUD_CONTRACTS`, and `capabilities` from the query table. The cloud machine commands are row
+ * writes on `sync.submit` (`sync-write.ts`, POD-8516); these two go with POD-8586.
  *
- * ON THE PLAIN PATH (ADR 12 D8, POD-6417). A cloud write changes nothing in
- * this server's database: the runtime lives on the cloud control plane, and the
- * provider is the network. So each runs through the plain entry (front door,
- * then the handler, online only, never recorded), not `sync.submit`. The one
- * synced write among them, `moveSession`'s local hibernate, is sent through
- * `sync.submit` as the caller once the runtime exists (`records.session`,
- * `desired: hibernated`).
- *
- * Stop and wake as edits of a desired state (ADR 12 D5 E1) need a cloud runtime
- * RECORD, which does not exist yet; until it does they are plain commands.
+ * ON THE PLAIN PATH (ADR 12 D8, POD-6417). These writes change nothing in this server's
+ * database: the runtime lives on the cloud control plane, and the provider is the network. So
+ * each runs through the plain entry (front door, then the handler, online only, never recorded).
+ * `moveSession`'s local hibernate is sent through `sync.submit` as the caller once the runtime
+ * exists (`records.session`, `desired: hibernated`).
  *
  * The service is constructed PER REQUEST because its provider comes from the
  * context: `ctx.cloud` is absent on deployments with no cloud runtime, and
@@ -87,6 +83,7 @@ export const CLOUD_PLAIN_FAMILY = definePlainFamily({
       repos: state.repos,
       store: state.store,
       hibernateLocal: hibernateAs(state, principal),
+      cloudMachines: state.services.cloudMachines,
     }),
   commands: CLOUD_COMMANDS_TRPC,
 })

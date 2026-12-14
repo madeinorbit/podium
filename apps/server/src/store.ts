@@ -57,6 +57,7 @@ import { AutomationsRepository } from './store/automations'
 import { BlobDeletionsRepository } from './store/blob-deletions'
 import { ChatgptSignInAttemptsRepository } from './store/chatgpt-sign-in-attempts'
 import { CheckoutsRepository } from './store/checkouts'
+import { CloudMachinesRepository } from './store/cloud-machines'
 import { ConcertmasterRepository } from './store/concertmaster'
 import { ConversationsRepository } from './store/conversations'
 import { CredentialSignInAttemptsRepository } from './store/credential-sign-in-attempts'
@@ -1502,6 +1503,8 @@ export class SessionStore {
   readonly repos: ReposRepository
   /** Each machine's checkouts, as its scans reported them (POD-6644). */
   readonly checkouts: CheckoutsRepository
+  /** The workspace's cloud machines: what was asked and what the control plane reported (POD-8516). */
+  readonly cloudMachines: CloudMachinesRepository
   readonly sessions: SessionsRepository
   /** Durable causal observer generations and accepted checkpoints. */
   readonly observationCheckpoints: ObservationCheckpointsRepository
@@ -1697,6 +1700,7 @@ export class SessionStore {
       this.tableWrites,
     )
     this.checkouts = new CheckoutsRepository(this.queries)
+    this.cloudMachines = new CloudMachinesRepository(this.queries)
     this.interactions = new InteractionsRepository(this.queries)
     this.conversations = new ConversationsRepository(this.queries)
     // `SyncRepository` lives in `@podium/sync` and cannot import this seam, so it

@@ -183,6 +183,9 @@ export async function resolvePlanLimits(
     }
     if (merged.upgradeUrl === undefined && answer.upgradeUrl !== undefined)
       merged.upgradeUrl = answer.upgradeUrl
+    // The plan's cloud machines (POD-8516): the first plugin that names them.
+    if (merged.cloudMachines === undefined && answer.cloudMachines !== undefined)
+      merged.cloudMachines = answer.cloudMachines
   }
   return merged
 }

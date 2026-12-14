@@ -770,6 +770,14 @@ export const PORT_CAPABILITIES: Readonly<Record<string, PortRule>> = {
     kind: 'contained',
     why: 'Reads the running-session facts used by the automation overlap check; it sends and writes nothing.',
   },
+  'apps/server/src/modules/cloud/jobs.ts#<module>.now': {
+    kind: 'contained',
+    why: 'Reads time for the reconcile deadlines and the observed time of a cloud machine row; no external publication.',
+  },
+  'apps/server/src/modules/cloud/operation-ended-route.ts#<module>.now': {
+    kind: 'contained',
+    why: 'Reads time for the observed time of a cloud machine row the control plane reported on; no external publication.',
+  },
   'apps/server/src/modules/usage/measure-job.ts#<module>.now': {
     kind: 'contained',
     why: 'Reads time for the saved usage measurement; no external publication.',

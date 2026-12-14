@@ -1296,7 +1296,6 @@ export async function startApiAlone(
     const cookie = world.route(A).clientHeaders.cookie
     if (cookie === undefined) throw new Error('the api process signed nobody in')
     const workspaceId = world.route(A).workspaceId
-    cloud.seed(workspaceId)
     const targetMachineId = targetDaemon?.machineId
     const surfaceFixtures =
       targetMachineId !== undefined

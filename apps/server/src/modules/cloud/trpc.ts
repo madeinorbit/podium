@@ -1,22 +1,6 @@
 /**
- * THE CLOUD SURFACE (POD-314): the five writes from `CLOUD_CONTRACTS`,
- * `capabilities` and `runtime` from the query table.
- *
- * ON THE PLAIN PATH (ADR 12 D8, POD-6417). A cloud write changes nothing in
- * this server's database: the runtime lives on the cloud control plane, and the
- * provider is the network. So each runs through the plain entry (front door,
- * then the handler, online only, never recorded), not `sync.submit`. The one
- * synced write among them, `moveSession`'s local hibernate, is sent through
- * `sync.submit` as the caller once the runtime exists (`records.session`,
- * `desired: hibernated`).
- *
- * Stop and wake as edits of a desired state (ADR 12 D5 E1) need a cloud runtime
- * RECORD, which does not exist yet; until it does they are plain commands.
- *
- * The service is constructed PER REQUEST because its provider comes from the
- * context: `ctx.cloud` is absent on deployments with no cloud runtime, and
- * `CloudService` substitutes the disabled provider once at construction so no
- * method has to remember it.
+ * THE CLOUD SURFACE ON THE PLAIN PATH (POD-314): `createAgent`, `moveSession` and `capabilities`
+ * (`plain-family.ts`). The cloud machine commands are on `sync.submit` (POD-8516).
  */
 
 import type { FamilyProcedures } from '../derived-family'

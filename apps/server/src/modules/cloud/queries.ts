@@ -1,5 +1,6 @@
 /**
- * THE TWO CLOUD QUERIES — `capabilities` and `runtime`.
+ * THE CLOUD QUERY — `capabilities`. A cloud machine's state is its synced `cloudMachine` record
+ * (POD-8516), so there is no runtime read.
  *
  * A table rather than read contracts: a `visibility` class describes what a
  * command WRITES and a read writes nothing.
@@ -25,14 +26,10 @@ const query = <I extends z.ZodTypeAny, Out>(
 const noInput = z.object({}).passthrough().optional()
 
 export const CLOUD_QUERIES = {
-  /** What this deployment's provider supports. Answers honestly (with everything
-   *  false) when no provider is configured, rather than failing — which is what
-   *  lets the UI hide the cloud surface instead of erroring in it. */
+  /** Whether this workspace may have cloud machines (POD-8516): a control plane is configured
+   *  and the plan names them. Answers `enabled: false` rather than failing, which lets the UI hide
+   *  the cloud surface instead of erroring in it. */
   capabilities: query(noInput, async (service) => await service.capabilities()),
-  runtime: query(
-    z.object({ id: z.string().min(1).max(4096) }),
-    async (service, input) => await service.getRuntime(input.id),
-  ),
 } as const
 
 export type CloudQueryName = keyof typeof CLOUD_QUERIES

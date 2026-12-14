@@ -293,6 +293,9 @@ export function makeFeedVisibility(deps: FeedVisibilityDeps): FeedVisibility {
     return {
       classOf: (entity) => {
         if (entity === 'repo' || entity === 'machine') return 'deployment-substrate'
+        // A cloud machine's power state (POD-8516) is a fact about the machine, which every
+        // member reads: it is read with the `machine` record it names.
+        if (entity === 'cloudMachine') return 'deployment-substrate'
         // Agent profiles are instance substrate (POD-6676, matrix row
         // `agent-profiles`): every member reads every profile.
         if (entity === 'agentProfile') return 'deployment-substrate'

@@ -69,6 +69,7 @@ import { type ApiServices, composeApiServices } from '../api-services'
 import { bootStage } from '../boot-timing'
 import { serverBuildVersion } from '../build-version'
 import { capabilityPrincipalResolver } from '../capability-principal'
+import type { CloudRuntimeProvider } from '../cloud-runtime'
 import { codexAuthorizerFor } from '../codex-machine'
 import { onBehalfOfUser, systemPrincipal, userCommandPrincipal } from '../command-principal'
 import { LifecyclePort } from '../composition/lifecycle-port'
@@ -456,6 +457,8 @@ interface SessionRegistryOptions {
   pairing?: PairingCodes
   /** What the workspace's plan allows (POD-8439), asked at each check; absent: no limit. */
   workspaceLimits?: WorkspaceLimitsOf
+  /** The cloud control plane (POD-8516); absent or not `configured`: no cloud machines. */
+  cloud?: Pick<CloudRuntimeProvider, 'configured'>
   /**
    * A member's password and address, through their account of the identity
    * package (POD-6746). Absent, which is a registry assembled without an
@@ -927,6 +930,7 @@ export class SessionRegistry {
         // The registry's own pairing codes, one manager for its services and its machines.
         ...(options.pairing ? { pairingCodes: () => options.pairing as PairingCodes } : {}),
         ...(options.workspaceLimits ? { workspaceLimits: options.workspaceLimits } : {}),
+        ...(options.cloud ? { cloud: options.cloud } : {}),
         ...(options.memberCredentials ? { memberCredentials: options.memberCredentials } : {}),
         ...(options.mailAwait ? { mailAwait: options.mailAwait } : {}),
         ...(options.credentialProviderFetch

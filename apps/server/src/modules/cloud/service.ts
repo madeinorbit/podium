@@ -1,47 +1,28 @@
 /**
- * THE CLOUD SERVICE (POD-314) — the home for the ~150 lines of `moveSession`
- * logic that used to sit inline in `router.ts`.
+ * THE CLOUD SERVICE ON THE PLAIN PATH (POD-314; POD-8516): `cloud.capabilities`, and the old
+ * per-session surface `cloud.createAgent` and `cloud.moveSession`, which provision in the request
+ * until POD-8586 removes them (design record docs/design/cloud-machines.md 4.12).
  *
- * ---------------------------------------------------------------------------
- * WHAT WAS WRONG WITH IT BEING IN THE ROUTER
- * ---------------------------------------------------------------------------
+ * CLOUD MACHINES ARE NOT HERE. A cloud machine is a machine of the workspace: its commands
+ * (`cloud.createMachine`, `cloud.sleep`, `cloud.wake`, `cloud.delete`) write rows and schedule a
+ * background job on `sync.submit` (`machines.ts`, `sync-write.ts`), and the jobs call the control
+ * plane (`jobs.ts`). No request waits on the cloud for a machine.
  *
- * Not its length. `cloud.moveSession` resolved a session, decided whether the
- * agent kind could go to cloud, enforced two hibernation preconditions, inferred
- * a GitHub repo from the session's cwd by walking the repo registry, provisioned
- * a runtime and then parked the local session — six decisions, none of them
- * transport concerns, in a procedure body no test could reach without standing up
- * a tRPC caller. `router.ts` was the only place that knew the ORDER those
- * decisions run in, and the order is load-bearing (see `moveSession` below).
+ * `capabilities` answers per workspace, with no call to the control plane: whether a control plane
+ * is configured AND the plan names cloud machines (design 5.10), with the plan's sizes.
  *
- * Everything here was MOVED, not rewritten: the same checks in the same sequence
- * with the same TRPCError codes and messages. The migration's claim is that
- * nothing changed except where the logic lives, and a method that improved its
- * behaviour on the way past would make that claim unverifiable.
+ * THE TENANT IS THE BOUND WORKSPACE (ADR 13, POD-7310). The provider's tenant is the workspace the
+ * edge bound the request to, never a client field, and the provider holds ONE credential for
+ * every tenant: `createAgent` and `moveSession` send the bound workspace as `tenantId` and refuse
+ * an answer naming another tenant.
  *
- * ---------------------------------------------------------------------------
- * THE TENANT IS THE BOUND WORKSPACE (ADR 13, POD-7310)
- * ---------------------------------------------------------------------------
+ * `moveSession` keeps its order, which is its behaviour: the session the caller may command, the
+ * harness check, the resume ref, the hibernation preconditions, the provisioning, and only then
+ * the local hibernate (see the method).
  *
- * The one change since the move. The provider's tenant is the workspace the edge
- * bound the request to, never a client field, and the provider holds ONE
- * credential for every tenant, so it cannot tell workspaces apart for us. Hence:
- * provisioning sends the bound workspace as `tenantId`; a runtime id is looked
- * up and must belong to the bound workspace before stop or wake reaches the
- * provider; a runtime read of another workspace answers null like an unknown id;
- * and a provider answer naming another tenant is refused.
- *
- * ---------------------------------------------------------------------------
- * THE PROVIDER IS INJECTED, AND ITS ABSENCE IS A VALUE RATHER THAN A NULL
- * ---------------------------------------------------------------------------
- *
- * `ctx.cloud` is optional — most deployments have no cloud provider — and the
- * shipped router substituted `disabledCloudRuntimeProvider` at every call site.
- * That substitution happens once, at construction, so no method here has to
- * remember it. The disabled provider throws `CloudRuntimeUnavailableError`, which
- * `cloudError` maps to PRECONDITION_FAILED: the surface stays present and
- * refuses honestly rather than 404-ing, which is what makes the contract's
- * "unauthorized stays distinguishable from unreachable" true.
+ * The provider is injected, and its absence is the disabled provider, substituted once here: it
+ * throws `CloudRuntimeUnavailableError`, which answers PRECONDITION_FAILED, so "not configured"
+ * stays distinguishable from a refusal.
  */
 
 import { createLogger } from '@podium/logger'
@@ -50,9 +31,8 @@ import { TRPCError } from '@trpc/server'
 import {
   type CloudAgentKind,
   type CloudAgentRequest,
-  type CloudMachineRequest,
+  type CloudAgentRuntime,
   type CloudRepoRequest,
-  type CloudRuntime,
   CloudRuntimeCredentialError,
   type CloudRuntimeProvider,
   CloudRuntimeUnavailableError,
@@ -66,6 +46,7 @@ import { canonicalizeRepoOrigin } from '../../repo-id'
 import type { RepoRegistry } from '../../repo-registry'
 import type { SessionStore } from '../../store'
 import { SESSION_NOT_FOUND, SessionGateRefusal } from '../sessions/session-access'
+import type { CloudMachineService } from './machines'
 
 const log = createLogger('server:cloud')
 
@@ -99,6 +80,8 @@ export interface CloudServiceDeps {
    * (ADR 12 D5 E1, POD-6417). The session controller acts after that commit.
    */
   readonly hibernateLocal: (sessionId: SessionId) => Promise<{ ok: boolean; reason?: string }>
+  /** The workspace's cloud machines, for `capabilities` (POD-8516). */
+  readonly cloudMachines: Pick<CloudMachineService, 'capabilities'>
 }
 
 /** The commands that read a session through the gate, named to its scope check. */
@@ -111,7 +94,6 @@ export type CloudSourceSession = NonNullable<
 
 /** A provisioning request as a command builds it: everything but the tenant,
  *  which the service adds from the bound workspace. */
-export type CloudMachineInput = Omit<CloudMachineRequest, 'tenantId'>
 export type CloudAgentInput = Omit<CloudAgentRequest, 'tenantId'>
 
 /** What a caller may say about the session a new agent is seeded from. Only the
@@ -157,11 +139,6 @@ function cloudError(error: unknown, operation: string): never {
   cloudFailure(error, operation)
 }
 
-/** An unknown runtime id and another workspace's fail alike (the contract's
- *  D20.2 note), so the id space cannot be iterated. */
-const runtimeNotFound = () =>
-  new CloudRefusal({ code: 'NOT_FOUND', message: 'cloud runtime not found' })
-
 export class CloudService {
   private readonly provider: CloudRuntimeProvider
 
@@ -169,34 +146,9 @@ export class CloudService {
     this.provider = deps.provider ?? disabledCloudRuntimeProvider
   }
 
+  /** Whether this workspace may have cloud machines, and their sizes (POD-8516). */
   async capabilities() {
-    try {
-      return await this.provider.capabilities()
-    } catch (error) {
-      cloudError(error, 'cloud.capabilities')
-    }
-  }
-
-  /** A runtime of the bound workspace, or null: another workspace's runtime
-   *  reads as absent, exactly like an unknown id. */
-  async getRuntime(id: string): Promise<CloudRuntime | null> {
-    if (this.provider === disabledCloudRuntimeProvider) return null
-    try {
-      const tenantId = this.tenant()
-      const runtime = await this.provider.getRuntime(id)
-      return runtime !== null && runtime.tenantId === tenantId ? runtime : null
-    } catch (error) {
-      cloudError(error, 'cloud.runtime')
-    }
-  }
-
-  async createCloudMachine(input: CloudMachineInput) {
-    try {
-      const tenantId = this.tenantOfConfiguredProvider()
-      return this.owned(await this.provider.createCloudMachine({ ...input, tenantId }), tenantId)
-    } catch (error) {
-      cloudError(error, 'cloud.createMachine')
-    }
+    return await this.deps.cloudMachines.capabilities()
   }
 
   /**
@@ -225,24 +177,6 @@ export class CloudService {
     }
   }
 
-  async stopRuntime(id: string) {
-    try {
-      const tenantId = await this.ownRuntimeId(id)
-      return this.owned(await this.provider.stopRuntime(id), tenantId)
-    } catch (error) {
-      cloudError(error, 'cloud.stop')
-    }
-  }
-
-  async wakeRuntime(id: string) {
-    try {
-      const tenantId = await this.ownRuntimeId(id)
-      return this.owned(await this.provider.wakeRuntime(id), tenantId)
-    } catch (error) {
-      cloudError(error, 'cloud.wake')
-    }
-  }
-
   /** The bound workspace, as the provider's tenant. */
   private tenant(): WorkspaceId {
     if (this.deps.workspace === undefined) {
@@ -260,22 +194,9 @@ export class CloudService {
     return this.tenant()
   }
 
-  /**
-   * Check that `id` names a runtime of the bound workspace BEFORE the provider
-   * is asked to act on it. The provider's one credential serves every tenant, so
-   * this check, not the provider, is what keeps a member of one workspace off
-   * another's runtime.
-   */
-  private async ownRuntimeId(id: string): Promise<WorkspaceId> {
-    const tenantId = this.tenantOfConfiguredProvider()
-    const runtime = await this.provider.getRuntime(id)
-    if (runtime === null || runtime.tenantId !== tenantId) throw runtimeNotFound()
-    return tenantId
-  }
-
   /** A runtime the provider answered with must be the bound workspace's; any
    *  other answer is refused rather than shown to this workspace. */
-  private owned(runtime: CloudRuntime, tenantId: WorkspaceId): CloudRuntime {
+  private owned(runtime: CloudAgentRuntime, tenantId: WorkspaceId): CloudAgentRuntime {
     if (runtime.tenantId !== tenantId) {
       throw new Error('cloud provider answered with a runtime of another workspace')
     }

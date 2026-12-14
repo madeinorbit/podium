@@ -38,6 +38,7 @@ import { SessionStore } from '../store'
 import { AgentProfilesRepository } from '../store/agent-profiles'
 import { AutomationsRepository } from '../store/automations'
 import { CheckoutsRepository } from '../store/checkouts'
+import { CloudMachinesRepository } from '../store/cloud-machines'
 import { ConcertmasterRepository } from '../store/concertmaster'
 import { ConversationsRepository } from '../store/conversations'
 import { EffectsRepository } from '../store/effects'
@@ -270,6 +271,7 @@ function pgRecordReads(executor: RootStoreExecutor<QueryClient>): RecordReads {
     agentProfiles: new AgentProfilesRepository(queries),
     workflows: new WorkflowsRepository(queries),
     checkouts: new CheckoutsRepository(queries),
+    cloudMachines: new CloudMachinesRepository(queries),
     // The Concertmaster's conversation entries are a record kind (a1277c5057).
     concertmaster: new ConcertmasterRepository(queries),
     personMemory: new PersonMemoryRepository(queries),

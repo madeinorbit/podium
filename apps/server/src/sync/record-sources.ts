@@ -55,6 +55,7 @@ import type { MetadataEntityKind } from '@podium/protocol'
 import type { CapturedRow } from '@podium/sync'
 import { type Column, getTableColumns, getTableName, type Table } from 'drizzle-orm'
 import {
+  cloudMachines,
   concertmasterEntries,
   conversationSegments,
   conversations,
@@ -747,6 +748,11 @@ export const RECORD_SOURCES: RecordSources = {
     ...machineContext(async (_changes, reads) =>
       (await reads.store.machines.listMachines()).map((machine) => machine.id),
     ),
+    // A cloud machine counts only its custodian's edges (POD-8516, the grant fence in
+    // `store/grants.ts`): whether the machine has a cloud row, never the row's other columns.
+    via(cloudMachines, [cloudMachines.machineId], [cloudMachines.machineId], (changes) =>
+      firstKeys(changes),
+    ),
   ],
   machineAccess: [
     // The catalog stays in its existing workspace key; its saved value is a USE-level
@@ -799,6 +805,10 @@ export const RECORD_SOURCES: RecordSources = {
     // fleet's update context.
     ...machineContext((_changes, reads) => accessIds('all', 'all', reads)),
     via(machineQuotaReadings, [machineQuotaReadings.machineId], 'all', (changes, reads) =>
+      accessIds(firstKeys(changes), 'all', reads),
+    ),
+    // The grant fence of a cloud machine (POD-8516), as for the machine record.
+    via(cloudMachines, [cloudMachines.machineId], [cloudMachines.machineId], (changes, reads) =>
       accessIds(firstKeys(changes), 'all', reads),
     ),
   ],
@@ -890,6 +900,7 @@ export const RECORD_SOURCES: RecordSources = {
   instancePreferences: ROW_RECORDS.instancePreferences.sources,
   effect: ROW_RECORDS.effect.sources,
   checkout: ROW_RECORDS.checkout.sources,
+  cloudMachine: ROW_RECORDS.cloudMachine.sources,
   // A notice is on its recipient's feed while it is open (POD-6881): resolving
   // it takes it off, and what is written to it afterwards reaches no record.
   inboxNotice: ROW_RECORDS.inboxNotice.sources,

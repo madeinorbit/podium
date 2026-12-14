@@ -571,6 +571,10 @@ const WHOLE_TABLE_READS: ReadonlyMap<string, string> = new Map([
     'The checkout record builder streams stored rows during client bootstrap. Server startup never reads them.',
   ],
   [
+    'apps/server/src/store/cloud-machines.ts:allRows',
+    "The cloudMachine record builder streams the workspace's cloud machines during client bootstrap, and the reconcile job reads them every five minutes in a workspace that has one (POD-8516). A handful of rows per member; server startup never reads them.",
+  ],
+  [
     'apps/server/src/store/messages.ts:confirmedChatWindow',
     "The chat feed's confirmed window as a query (POD-6763, POD-6766): each live session's newest confirmed operator messages, ranked by a window function, which sorts each session's confirmed messages, after a read of `sessions` finds the live ones. Read by the record builder's `streamAll` during client bootstrap, never at server startup or per write (a write reads `confirmedChatTail`). Bounded by live sessions, not by history; the start-up load phase decides whether it stays.",
   ],

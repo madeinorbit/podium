@@ -57,4 +57,8 @@ export async function loadServerJobKinds(config?: Pick<PodiumConfig, 'usage'>): 
 
   // A deleted workspace's purge and, a retention window later, its files (POD-8495).
   await import('../workspace-purge/purge-job')
+
+  // Cloud machines (POD-8516): `cloud-machine-create`, `cloud-machine-wake`,
+  // `cloud-machine-sleep`, `cloud-machine-delete` and the recurring `cloud-machine-reconcile`.
+  await import('../cloud/jobs')
 }

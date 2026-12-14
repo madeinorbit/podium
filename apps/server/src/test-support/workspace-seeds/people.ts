@@ -95,6 +95,7 @@ export const TABLES = [
   'checkouts',
   'checkout_reach',
   'checkout_lost',
+  'cloud_machines',
   'accounts',
   'account_machine_sends',
   'native_login_opt_ins',
@@ -260,6 +261,28 @@ export async function seed(store: Store, tag: Tag, ids: Ids = SHARED): Promise<v
     tokenHash: sha(`${ids.token(tag)}-2`),
     ownerUserId: bob,
   })
+  // A cloud machine (POD-8516): a pending row with no credential yet, its cloud row, a wish
+  // to sleep and the control plane's runtime and operation.
+  await store.machines.enrollMachine({
+    id: ids.machine(3),
+    name: `${tag} cloud`,
+    hostname: '',
+    tokenHash: '',
+    credentialKind: 'pending',
+    ownerUserId: alice,
+    podiumManaged: true,
+    assignment: { server: false, agentExecution: true },
+    assignmentEvidence: { version: 1, source: 'cloud-create', requestId: `${tag}-cloud` },
+  })
+  await store.cloudMachines.insert({
+    machineId: ids.machine(3),
+    size: 'small',
+    createdByUserId: alice,
+    createdAt: at,
+  })
+  await store.cloudMachines.setRuntimeRef(ids.machine(3), `${tag}-runtime`)
+  await store.cloudMachines.setDesired(ids.machine(3), 'asleep', 1)
+  await store.cloudMachines.setOperation(ids.machine(3), 2, { ref: `${tag}-op`, kind: 'sleep' })
   await store.machines.renameMachine(m1, `${tag} workstation`)
   await store.machines.setUpdateChannel(m1, 'stable')
   await store.machines.setMachineInventory(m1, JSON.stringify({ harnesses: [] }))

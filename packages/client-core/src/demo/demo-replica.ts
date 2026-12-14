@@ -199,6 +199,7 @@ const DEMO_SLICE_KINDS = [
   'inboxNotices',
   'concertmasterEntries',
   'memoryFacts',
+  'cloudMachines',
 ] as const
 
 /**

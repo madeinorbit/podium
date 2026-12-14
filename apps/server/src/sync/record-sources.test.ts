@@ -601,7 +601,12 @@ describe('record sources (POD-6920)', () => {
     // builder to compare against; `store/notices.test.ts` and the isolation test cover it.
     // `concertmasterEntry` too (POD-7211): its service test and the isolation test cover it.
     // `memoryFact` too (POD-7745): `store/person-memory.test.ts` and the isolation test.
-    const AFTER_THE_ORACLE: readonly string[] = ['inboxNotice', 'concertmasterEntry', 'memoryFact']
+    const AFTER_THE_ORACLE: readonly string[] = [
+      'inboxNotice',
+      'concertmasterEntry',
+      'memoryFact',
+      'cloudMachine',
+    ]
     /**
      * WHAT CREDENTIAL MANAGEMENT CHANGED SINCE THE ORACLE (POD-6857), each named, so
      * everything else stays byte-equal to it. The instance record gained the daemon

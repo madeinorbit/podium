@@ -683,6 +683,15 @@ APPROVED_CONTRACT_STEPS.set(
   },
 )
 
+APPROVED_CONTRACT_STEPS.set(
+  'apps/server/src/migrations/drizzle/20261214114210_cloud-machines/migration.sql',
+  {
+    reason:
+      "POD-8516 (design record docs/design/cloud-machines.md 5.1, approved by POD-7368): the CHECK machines_credential_material gains the credential kind 'pending' for a cloud machine created before its daemon enrolled, which SQLite can only do by a rebuild. Every column and row is copied with its rowid; every existing row satisfies the wider check, and the build before this one writes only the kinds it already had.",
+    admits: [{ kind: 'table-rebuild', table: 'machines' }],
+  },
+)
+
 /** The daemon chain's contract steps (POD-7685), each one reviewed decision like the server's. */
 export const DAEMON_APPROVED_CONTRACT_STEPS = new Map<string, ApprovedContractStep>([
   [

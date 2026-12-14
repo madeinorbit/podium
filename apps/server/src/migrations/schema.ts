@@ -114,6 +114,9 @@ import type {
   ArtifactId,
   AutomationId,
   AutomationRunId,
+  CloudMachinePowerDesired,
+  CloudMachinePowerObserved,
+  CloudMachineSize,
   ConversationId,
   CredentialId,
   IssueId,
@@ -1087,8 +1090,13 @@ export const machines = sqliteTable(
     hostname: text().notNull(),
     // Empty token material is required for a keypair; legacy hashes remain until rotation.
     tokenHash: text('token_hash').notNull(),
+    /**
+     * `pending`: a cloud machine created before its daemon enrolled (POD-8516, design record
+     * docs/design/cloud-machines.md 5.1). It holds no credential, so hello never accepts it
+     * and no code but one scoped to its id and key can pair it.
+     */
     credentialKind: text('credential_kind')
-      .$type<'bearer-hash' | 'ed25519'>()
+      .$type<'bearer-hash' | 'ed25519' | 'pending'>()
       .notNull()
       .default('bearer-hash'),
     publicKey: text('public_key'),
@@ -1155,8 +1163,56 @@ export const machines = sqliteTable(
   (${t.credentialKind} = 'bearer-hash' AND ${t.tokenHash} <> '' AND ${t.publicKey} IS NULL)
   OR (${t.credentialKind} = 'ed25519' AND ${t.tokenHash} = '' AND ${t.publicKey} IS NOT NULL
       AND length(${t.publicKey}) = 51 AND substr(${t.publicKey}, 1, 8) = 'ed25519:')
+  OR (${t.credentialKind} = 'pending' AND ${t.tokenHash} = '' AND ${t.publicKey} IS NULL)
 )`,
     ),
+  ],
+)
+
+/**
+ * A CLOUD MACHINE (POD-8516; design record docs/design/cloud-machines.md 4.3): a machine of the
+ * workspace that the control plane runs as a virtual machine. One row per such machine, made in
+ * the transaction that makes its `machines` row. What the member asked for (`power_desired`)
+ * and what the control plane last reported (`power_observed`) are kept apart; the background
+ * jobs of `modules/cloud` carry the one towards the other. Synced to client apps as the
+ * `cloudMachine` record.
+ */
+export const cloudMachines = sqliteTable(
+  'cloud_machines',
+  {
+    ...workspaceColumn(),
+    machineId: text('machine_id').$type<MachineId>().notNull(),
+    /** The control plane's runtime id; null until the create job stores it. */
+    runtimeRef: text('runtime_ref'),
+    size: text().$type<CloudMachineSize>().notNull(),
+    powerDesired: text('power_desired').$type<CloudMachinePowerDesired>().notNull(),
+    powerObserved: text('power_observed').$type<CloudMachinePowerObserved>().notNull(),
+    /** Bumped by each power command; part of every idempotency key sent to the control plane. */
+    generation: integer().notNull(),
+    /** The control-plane operation this generation asked for; null until its job stored it. */
+    operationRef: text('operation_ref'),
+    operationKind: text('operation_kind'),
+    /** When `power_observed` was last written. */
+    observedAt: text('observed_at').notNull(),
+    /** A stable code (`no-enrollment`, `platform-lost`, `control-plane`, …). */
+    failureCode: text('failure_code'),
+    /** The authored sentence a person reads. */
+    failureReason: text('failure_reason'),
+    /** 0: never. */
+    sleepAfterMinutes: integer('sleep_after_minutes').notNull().default(30),
+    createdByUserId: text('created_by_user_id').$type<UserId>().notNull(),
+    createdAt: text('created_at').notNull(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.workspaceId, table.machineId], name: 'cloud_machines_pk' }),
+    workspaceRef({
+      name: 'fk_cloud_machines_machine_id_machines_id_fk',
+      columns: [table.workspaceId, table.machineId],
+      foreignColumns: [machines.workspaceId, machines.id],
+      onDelete: 'cascade',
+    }),
+    // The enrollment ask and the control plane's end report name a runtime (design 9.2).
+    uniqueIndex('idx_cloud_machines_runtime_ref').on(table.workspaceId, table.runtimeRef),
   ],
 )
 

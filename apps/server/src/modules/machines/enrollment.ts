@@ -6,6 +6,7 @@ import { TRPCError } from '@trpc/server'
 import { LimitsUnavailable, type PlanLimitReached } from '../../plan-limits'
 import { afterCommit, spanOpen } from '../../store/executor/executor'
 import type { SettingsAuditRow } from '../../store/settings-audit'
+import { CLOUD_MACHINE_NOT_SHARED } from './cloud-custody'
 import {
   type MachineLimit,
   machineLimit,
@@ -386,6 +387,15 @@ export async function transferMachineOwnership(
             code: 'CONFLICT',
             message: 'machine is already owned by that user',
           })
+        // A cloud machine is its member's (POD-8516, design 5.4): it moves only when its owner
+        // is no longer an active member, never from one active member to another.
+        if (
+          custodian !== null &&
+          (await host.deps.store.cloudMachines.get(id)) !== undefined &&
+          (await host.deps.store.users.accessState(custodian)) === 'active'
+        ) {
+          throw new TRPCError({ code: 'PRECONDITION_FAILED', message: CLOUD_MACHINE_NOT_SHARED })
+        }
         await host.deps.store.grants.removeAllForResource('machine', id)
         await host.deps.store.machines.setMachineOwner(id, newOwnerUserId)
         await host.deps.store.settingsAudit.append({

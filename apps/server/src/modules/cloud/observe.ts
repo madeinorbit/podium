@@ -1,0 +1,127 @@
+/**
+ * WHAT THE CONTROL PLANE SAID, WRITTEN TO A CLOUD MACHINE'S ROW (POD-8516; design record
+ * docs/design/cloud-machines.md 5.5).
+ *
+ * Three writers share this: the control plane's end report (`operation-ended-route.ts`), a
+ * lifecycle job that learned the end from its own call (`jobs.ts`), and the reconcile job. Each
+ * calls it inside its own short transaction, never around a call to the control plane.
+ *
+ * A cloud machine observed `deleted` is revoked as Remove machine revokes one
+ * (`machines/revoke.ts`): its grants go, its row is marked revoked, its machine commands end and
+ * the settings audit records it. The audit names the system: the member who asked for the delete
+ * is on the command's own receipt.
+ */
+import { createLogger } from '@podium/logger'
+import type { CloudMachinePowerObserved, MachineId } from '@podium/model'
+import type { CloudFailure, CloudOperationKind, CloudRuntimeWireState } from '../../cloud-runtime'
+import type { SessionStore } from '../../store'
+import type { CloudMachineObservation, CloudMachineRow } from '../../store/cloud-machines'
+import { endCommandsOfDeletedMachine } from '../machine-commands'
+import { revokeMachineRows } from '../machines/revoke'
+
+const log = createLogger('server:cloud')
+
+/** The sentence for a runtime the control plane no longer knows (design 5.5: "machine lost"). */
+export const MACHINE_LOST = 'This cloud machine was lost. Delete it and create a new one.'
+
+/** The sentence for an operation that did not end in time. */
+export const OPERATION_TIMED_OUT = 'The cloud did not finish in time. Try again.'
+
+/** A runtime state as the row's `power_observed`. `quarantined` reads as failed to a member. */
+export function observedOf(state: CloudRuntimeWireState): CloudMachinePowerObserved {
+  return state === 'quarantined' ? 'failed' : state
+}
+
+/** The state a requested operation puts the machine in while it runs. */
+export function inFlightOf(kind: CloudOperationKind): CloudMachinePowerObserved | undefined {
+  switch (kind) {
+    case 'create':
+      return 'provisioning'
+    case 'wake':
+      return 'waking'
+    case 'sleep':
+      return 'sleeping'
+    case 'delete':
+      return 'deleting'
+    case 'restore':
+      return 'restoring'
+    default:
+      return undefined
+  }
+}
+
+/** The states an operation is still running in. */
+export const IN_FLIGHT: ReadonlySet<CloudMachinePowerObserved> = new Set([
+  'provisioning',
+  'waking',
+  'sleeping',
+  'deleting',
+  'restoring',
+])
+
+/** How long an in-flight state may last before the reconcile job fails it (design 5.5). */
+export function deadlineMs(observed: CloudMachinePowerObserved): number {
+  return observed === 'provisioning' ? 10 * 60_000 : 5 * 60_000
+}
+
+/** An observation from a runtime state and its failure. */
+export function observationOf(
+  state: CloudRuntimeWireState,
+  failure: CloudFailure | null,
+  observedAt: string,
+): CloudMachineObservation {
+  const powerObserved = observedOf(state)
+  return powerObserved === 'failed'
+    ? {
+        powerObserved,
+        observedAt,
+        failureCode: failure?.code ?? (state === 'quarantined' ? 'quarantined' : 'control-plane'),
+        failureReason: failure?.message ?? 'The cloud machine failed.',
+      }
+    : { powerObserved, observedAt, failureCode: null, failureReason: null }
+}
+
+/** A failure Podium decided itself: a lost runtime, a timeout, a refused request. */
+export function failureObservation(
+  code: string,
+  reason: string,
+  observedAt: string,
+): CloudMachineObservation {
+  return { powerObserved: 'failed', observedAt, failureCode: code, failureReason: reason }
+}
+
+/** Whether writing `observation` would change the row. */
+export function changes(row: CloudMachineRow, observation: CloudMachineObservation): boolean {
+  return (
+    row.powerObserved !== observation.powerObserved ||
+    row.failureCode !== observation.failureCode ||
+    row.failureReason !== observation.failureReason
+  )
+}
+
+/**
+ * Write `observation` to the row of `machineId`, in the caller's transaction; a machine observed
+ * deleted is revoked in the same transaction. Answers whether the row changed.
+ */
+export async function observeCloudMachine(
+  store: SessionStore,
+  row: CloudMachineRow,
+  observation: CloudMachineObservation,
+): Promise<boolean> {
+  const changed = changes(row, observation)
+  if (changed) await store.cloudMachines.observe(row.machineId, observation)
+  if (observation.powerObserved === 'deleted') await revokeDeleted(store, row.machineId)
+  return changed
+}
+
+/** Revoke a deleted cloud machine; a machine already revoked or gone is success. */
+async function revokeDeleted(store: SessionStore, machineId: MachineId): Promise<void> {
+  const outcome = await store.grants.machineRecordWrites.compare(
+    async () =>
+      await revokeMachineRows(store, machineId, {
+        attribution: { actorKind: 'system', actorId: 'system:cloud-delete', onBehalfOf: null },
+        onRevoked: async (id) => await endCommandsOfDeletedMachine(store, id, Date.now()),
+      }),
+  )
+  if (outcome === 'revoked') log.info('cloud machine deleted and revoked', { machineId })
+}

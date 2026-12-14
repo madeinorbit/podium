@@ -1,4 +1,4 @@
-import type { WorkspaceId } from '@podium/model'
+import type { CloudMachineSize, WorkspaceId } from '@podium/model'
 import type { PodiumConfig } from '@podium/runtime/config'
 import type { Hono } from 'hono'
 import type { ApiServices } from './api-services'
@@ -241,6 +241,18 @@ export interface WorkspaceLimits {
   readonly machines?: number
   readonly storedBytes?: number
   readonly upgradeUrl?: string
+  /**
+   * The plan's cloud machines (design record docs/design/cloud-machines.md 5.10). Absent: the
+   * plan has none, and `cloud.capabilities` answers disabled. Only its presence is read so far;
+   * the counts are enforced by the limits task (POD-8523).
+   */
+  readonly cloudMachines?: {
+    readonly perMember: number
+    readonly awakePerMember: number
+    readonly awakePerWorkspace: number
+    readonly sizes: readonly CloudMachineSize[]
+    readonly awakeHoursPerMonth?: number
+  }
 }
 
 /** What {@link PodiumPlugin.onWorkspace} is given: one workspace's data, no registry. */

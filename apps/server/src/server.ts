@@ -148,6 +148,10 @@ import { memberLinks } from './member-links'
 import { registerMemberRoutes } from './member-routes'
 import { processMetrics } from './metrics'
 import { registerMobilePairingRoutes } from './mobile-pairing-route'
+import {
+  cloudCallbackTokens,
+  registerOperationEndedRoute,
+} from './modules/cloud/operation-ended-route'
 import { DesktopStreamTransport, isDesktopViewPath } from './modules/desktop/stream-transport'
 import { SERVED_EFFECT_KINDS } from './modules/effects/published-input'
 import { assetRootMachine, readAssetSlice } from './modules/files/asset-query'
@@ -1105,6 +1109,7 @@ async function bootServer(
       : {}),
     options: opts,
     config,
+    cloud: createCloudRuntimeProviderFromEnv(),
     database,
     databaseLocation,
     fileStorage,
@@ -1572,7 +1577,7 @@ async function bootServer(
   const installationIdentity = installation?.identity ?? (await database.installationIdentity())
   const installationPublicKey =
     installation?.publicKey ?? installationPublicKeyWire(installationIdentity)
-  const cloud = createCloudRuntimeProviderFromEnv()
+  const cloud = serverProcess.cloud ?? createCloudRuntimeProviderFromEnv()
   // IS SIGN-IN REQUIRED: one answer, the package's (section 5.5), read by the
   // status route, pairing, the tRPC `auth.*` procedures and the exposure
   // warning. It is not a gate: a request is admitted by `memberOfRequest` alone.
@@ -1709,6 +1714,31 @@ async function bootServer(
       },
     })
     started.add('operator.routes')
+  }
+  // THE CLOUD CONTROL PLANE'S END REPORTS (POD-8516, modules/cloud/operation-ended-route.ts):
+  // only with a callback token; unbound (the edge's `/internal/` row), the report names its
+  // workspace.
+  const cloudCallbackTokenList = cloudCallbackTokens(process.env)
+  if (cloudCallbackTokenList.length > 0) {
+    registerOperationEndedRoute(app, {
+      tokens: cloudCallbackTokenList,
+      admission: async (id) => {
+        const admission = await database.workspaceLifecycle.admission(id)
+        if (admission === true) return true
+        return admission === false || admission.refused === 'workspace_deleted'
+          ? 'unknown'
+          : 'suspended'
+      },
+      withStore: async (id, body) => {
+        const held = await dataHost.acquire(id, 'request')
+        try {
+          return await body(held.workspace.store)
+        } finally {
+          held.release()
+        }
+      },
+    })
+    started.add('cloud.operation-ended')
   }
   // THE INSTALLATION'S OWN ANSWERS (POD-8091): parts of the process, not of a workspace, and
   // only where the process is an installation. A hosted process has none: it does not register
@@ -2464,6 +2494,8 @@ async function bootServer(
     if (path === '/health' || path === '/ready' || path === '/version') return true
     // The operator's view of THIS process (POD-8104): every role's, when it is registered.
     if (operatorToken !== undefined && path.startsWith('/operator/')) return true
+    // The control plane's end reports (POD-8516): every role's, when registered.
+    if (cloudCallbackTokenList.length > 0 && path.startsWith('/internal/')) return true
     if (SOCKET_ENTRY_PATHS.has(path)) return false
     // The desktop stream's HTTP handlers are live traffic (POD-8091): the machine role's, served
     // from the request's live composition, and registered only where there is a live host.

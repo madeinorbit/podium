@@ -343,6 +343,9 @@ function installStoreWriteHooks(
   // publishes the fact (or its removal) to its owner's devices inside its own transaction. A
   // removed member's memory goes in the removal's.
   store.personMemory.setFeedCapture(makePersonMemoryFeedCapture(writes.system('feed.personMemory')))
+  // ONE HOOK ON THE CLOUD MACHINE WRITES (POD-8516): every write to `cloud_machines` reaches
+  // the feed inside its own transaction, from a command, a job or the control plane's report.
+  store.cloudMachines.setLogCommit(changeLogCommit(writes.system('feed.cloudMachines')))
   store.users.setMemberRemoved(async (userId, deleted) => {
     await asSystemWrite(async () => await store.removeMemberData(userId, deleted))
   })

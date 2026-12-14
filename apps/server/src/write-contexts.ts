@@ -155,6 +155,10 @@ export const SYSTEM_WRITE_ORIGINS = {
     what: "a Concertmaster session's curated conversation, from every write to the concertmaster_entries table (its agent's say and asks, its person's response, a delivered message's record; POD-7211)",
     kind: 'mirror',
   },
+  'feed.cloudMachines': {
+    what: "the cloud machine records, from every write to the cloud_machines table (a cloud command's row, a lifecycle job's runtime and operation, the control plane's end report, the reconcile job; POD-8516)",
+    kind: 'mirror',
+  },
   'feed.personMemory': {
     what: "each person's memory facts, from every write to the memory_facts table (an agent's write, reinforce or correction, a forget, the person's edit or pin, a removed member's memory; POD-7745)",
     kind: 'mirror',

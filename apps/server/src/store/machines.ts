@@ -1675,7 +1675,9 @@ export class MachinesRepository {
       name: string
       hostname: string
       tokenHash: string
-      credentialKind?: 'bearer-hash' | 'ed25519'
+      /** 'pending': a cloud machine's row before its daemon enrolled (POD-8516): token hash ''
+       *  and no public key, so no credential matches it. */
+      credentialKind?: 'bearer-hash' | 'ed25519' | 'pending'
       publicKey?: string | null
       ownerUserId: UserId | null
       podiumManaged: boolean

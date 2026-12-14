@@ -1,10 +1,11 @@
 /**
- * THE FIVE CLOUD RUNTIME CONTRACTS — `cloud.createMachine · cloud.createAgent ·
- * cloud.moveSession · cloud.stop · cloud.wake`.
+ * THE CLOUD CONTRACTS — the cloud machine commands `cloud.createMachine · cloud.sleep ·
+ * cloud.wake · cloud.delete` (POD-8516, on `sync.submit`), and the old per-session
+ * `cloud.createAgent · cloud.moveSession` (the plain path, until POD-8586 removes them).
  *
- * Provisioning and lifecycle for HOSTED runtimes: cloud machines, cloud agents,
- * and the move that lifts a local session into one. `capabilities` and `runtime`
- * stay queries.
+ * A cloud machine is a machine of the workspace that the cloud racks: its rows are Podium's, and
+ * a background job asks the control plane to create, sleep, wake or delete it
+ * (docs/design/cloud-machines.md 5.4 and 5.5). `capabilities` stays a query.
  *
  * ---------------------------------------------------------------------------
  * CLASSIFICATION: `owned-compute`, AND THE LINT AGREES BY CONSTRUCTION
@@ -20,9 +21,9 @@
  * TWO VERBS, AND THE SPLIT IS THE ONE JUDGEMENT IN THIS FILE
  * ---------------------------------------------------------------------------
  *
- * `createMachine`, `createAgent`, `stop` and `wake` are `manage`: they PROVISION
- * AND DESTROY compute, they cost money, and they are the acts that decide what
- * hardware exists at all. `moveSession` is `use` — it places an EXISTING session
+ * `createAgent`, `sleep`, `wake` and `delete` are `manage`: they provision, stop
+ * or destroy compute and decide what it costs. `createMachine` is a member's
+ * `write`, the authority of adding a machine to one's own custody (design 5.4). `moveSession` is `use` — it places an EXISTING session
  * onto compute, which is the same code-execution boundary a spawn crosses
  * (readiness §3.1.4 M2), and grading it `manage` would mean a member who may run
  * work on a tenant could not relocate their own session onto it.
@@ -32,14 +33,14 @@
  * and forced one of the two to be wrong.
  *
  * ---------------------------------------------------------------------------
- * ONLINE-ONLY, ALL FIVE — D18.3 IS UNARGUABLE HERE
+ * ONLINE-ONLY, ALL SIX — D18.3 IS UNARGUABLE HERE
  * ---------------------------------------------------------------------------
  *
  * ADR 3 Amendment 1 D18.3: a command that executes on owned compute may not be
  * queued and replayed after the world has moved. For provisioning the failure is
  * expensive rather than merely wrong — a queued `createMachine` drained after a
- * reconnect bills for a runtime nobody is waiting for, and a queued `stop`
- * replayed against a recycled id stops something else.
+ * reconnect bills for a machine nobody is waiting for, and a queued `wake`
+ * replayed after the member moved on restarts billing.
  *
  * ---------------------------------------------------------------------------
  * NO INPUT NAMES A TENANT (ADR 13, POD-7310)
@@ -66,8 +67,9 @@ import type {
   VisibilityClass,
 } from '../contract'
 
-/** `trpc` alone — the web cloud panel is the only caller. No CLI verb and no MCP
- *  tool names any of these; measured rather than assumed. */
+/** `trpc` alone: the web cloud panel is the only caller. No CLI verb and no MCP
+ *  tool names any of these; measured rather than assumed. The cloud machine commands are sent
+ *  through `sync.submit`, which is served on tRPC too. */
 const SERVED_ON: readonly TransportTag[] = ['trpc']
 
 const CLOUD_VISIBILITY: VisibilityClass = 'owned-compute'
@@ -77,7 +79,7 @@ const CLOUD_DELIVERY: DeliveryPolicy = {
   outboxReconciliation:
     'NEVER queued (ADR 3 Amendment 1 D18.3). These provision, destroy and place work on hosted ' +
     'compute, and a replay after the world moved is expensive rather than merely wrong: a drained ' +
-    '`createMachine` bills for a runtime nobody awaits, a drained `stop` can hit a recycled id, and ' +
+    '`createAgent` bills for a runtime nobody awaits, and ' +
     'a drained `moveSession` would lift a session whose local state has since changed. ADR 3 D4 ' +
     'rule 4 also applies — the relay’s durable agent queue is a delivery mechanism for an ' +
     'already-authorized ONLINE command, never an Outbox offline class.',
@@ -175,51 +177,158 @@ export const cloudSourceSessionInput = z.object({
   machineId: z.string().min(1).max(4096).pipe(MachineIdField).optional(),
 })
 
-export const cloudRuntimeIdInput = z.object({ id: z.string().min(1).max(4096) })
+// ---------------------------------------------------------------------------
+// The cloud machine commands (POD-8516): rows and a job, on the sync write entry point
+// ---------------------------------------------------------------------------
 
-// ---------------------------------------------------------------------------
-// cloud.createMachine
-// ---------------------------------------------------------------------------
+/**
+ * THE FOUR CLOUD MACHINE COMMANDS ARE ROW WRITES (POD-8516; design record
+ * docs/design/cloud-machines.md 5.4). Each writes the workspace's rows and schedules a background
+ * job in one unit of work on `sync.submit`; none calls the control plane while the caller waits.
+ * They differ from `createAgent` and `moveSession` above all in that: those still provision in the
+ * request, on the plain path, until POD-8586 removes them.
+ */
+const CLOUD_MACHINE_DELIVERY: DeliveryPolicy = {
+  class: 'online-only',
+  outboxReconciliation:
+    'NEVER queued (ADR 3 Amendment 1 D18.3): each decides what billed compute exists or runs. A ' +
+    'drained `createMachine` would make a machine nobody awaits, and a drained `wake` would start ' +
+    'billing after the member has moved on. The write itself is recorded, so a repeat of one ' +
+    '`mutationId` answers the first result.',
+  applyTimeReauthorization:
+    'Re-authorized at apply: the member floor and the account’s role now, then `manage` on the ' +
+    'named machine from the stored grants and custody. The plan is read again at apply, and the ' +
+    'machine limit compared under the workspace write lock.',
+}
+
+const CLOUD_MACHINE_REDACTION: RedactionPolicy = {
+  reviewed: true,
+  inputPaths: [],
+  outputPaths: [],
+  note:
+    'No credential crosses these commands: the input is a machine name, a size or a machine id, ' +
+    'and the result is a machine id and a generation. The control plane’s references are never ' +
+    'answered.',
+}
+
+/** A cloud machine of this workspace, named by its machine id. */
+export const cloudMachineIdInput = z.object({
+  machineId: z.string().min(1).max(512).pipe(MachineIdField),
+})
 
 export const cloudCreateMachineInput = z.object({
-  displayName: z.string().min(1).max(4096),
+  name: z.string().trim().min(1).max(200),
   size: cloudRuntimeSizeInput,
-  repo: cloudRepoInput.optional(),
-  purpose: z
-    .string()
-    .max(256 * 1024)
-    .optional(),
 })
 
 export const cloudCreateMachineContract = {
   name: 'cloud.createMachine',
-  version: 1,
+  version: 2,
   visibility: CLOUD_VISIBILITY,
   input: cloudCreateMachineInput,
   policy: {
-    action: 'manage',
-    roleFloor: 'admin',
+    action: 'write',
+    roleFloor: 'member',
     resource: 'machine',
-    confirmation: 'confirm',
+    confirmation: 'none',
     rationale:
-      'Provisions a billed cloud machine, so `manage`/`admin`: deciding what hardware exists and ' +
-      'what it costs is administration of the tenant, not work inside it. `confirmation: "confirm"` ' +
-      'even though nothing is destroyed — ADR 3 D2’s confirmation is for writes whose consequences ' +
-      'the caller cannot easily undo, and an accidental `large` runtime bills until someone notices. ' +
-      '`size` is REQUIRED here where `createAgent` leaves it optional, and that asymmetry is the ' +
-      'shipped schema kept verbatim: a bare machine has no workload to infer a size from.',
+      'The same authority as adding a machine (design 5.4): any signed-in member, for their own ' +
+      'custody, never an agent. The machine is the caller’s, counts against the plan’s machine ' +
+      'limit, and is created by a background job; the command writes the rows only. No ' +
+      'confirmation: the client asks before it sends, and a machine nobody wants is deleted ' +
+      'with `cloud.delete`.',
     machineVerb: 'manage',
   },
   exposure: SERVED_ON,
-  delivery: CLOUD_DELIVERY,
-  redaction: CLOUD_REDACTION,
-  ownership: CREATES_A_RUNTIME,
+  delivery: CLOUD_MACHINE_DELIVERY,
+  redaction: CLOUD_MACHINE_REDACTION,
+  ownership: {
+    creates: ['machine'],
+    owner: 'on-behalf-of-human',
+    visibility: CLOUD_VISIBILITY,
+    inheritanceOnCreate: 'parent',
+    note:
+      'A pending machine of the workspace, owned and held by the member who asked (an agent ' +
+      'never creates one). Its cloud row names the same member as its creator.',
+  },
   attribution: CLOUD_ATTRIBUTION,
   errorConsistency: CLOUD_ERRORS,
   conflict: 'cmd',
   conflictRule:
-    'Provisions an external cloud machine and mints its fleet row in one commit; the provider request is keyed so a retry adopts the existing machine rather than provisioning a second',
+    'One machine per command: a repeat of the same mutationId answers the first machine id; the background create job calls the control plane with an idempotency key, so a job that runs twice makes one runtime',
 } as const satisfies CommandContract<typeof cloudCreateMachineInput>
+
+/** A power command's policy: `manage` on the named cloud machine. */
+const powerPolicy = (rationale: string, confirmation: 'none' | 'confirm') =>
+  ({
+    // A write on the machine row's state, as the fleet's machine writes are; the machine's
+    // `manage` verb is the target check's (a member may not `manage` by role).
+    action: 'write',
+    roleFloor: 'member',
+    resource: 'machine',
+    confirmation,
+    rationale,
+    machineVerb: 'manage',
+  }) as const
+
+const powerContract = <N extends string>(
+  name: N,
+  policy: ReturnType<typeof powerPolicy>,
+  conflictRule: string,
+) =>
+  ({
+    name,
+    version: 1,
+    visibility: CLOUD_VISIBILITY,
+    input: cloudMachineIdInput,
+    policy,
+    exposure: SERVED_ON,
+    delivery: CLOUD_MACHINE_DELIVERY,
+    redaction: CLOUD_MACHINE_REDACTION,
+    ownership: CREATES_NOTHING,
+    attribution: CLOUD_ATTRIBUTION,
+    errorConsistency: CLOUD_ERRORS,
+    conflict: 'cmd',
+    conflictRule,
+  }) as const satisfies CommandContract<typeof cloudMachineIdInput>
+
+export const cloudSleepContract = powerContract(
+  'cloud.sleep',
+  powerPolicy(
+    'Puts a cloud machine to sleep: its disk is kept, what runs on it stops, and billing for ' +
+      'compute stops. `manage` on the machine, which its owner and an admin hold (design 5.4).',
+    'confirm',
+  ),
+  'The latest wish wins: a new generation, and the pending wake of an older one does nothing',
+)
+
+export const cloudWakeContract = powerContract(
+  'cloud.wake',
+  powerPolicy(
+    'Wakes a sleeping cloud machine, which restarts billing: `manage` on the machine, and the ' +
+      'plan must offer cloud machines. No confirmation: waking loses nothing.',
+    'none',
+  ),
+  'The latest wish wins: a new generation, and the pending sleep of an older one does nothing',
+)
+
+export const cloudDeleteContract = powerContract(
+  'cloud.delete',
+  powerPolicy(
+    'Deletes a cloud machine and its disk, then removes the machine from the workspace as ' +
+      'Remove machine does. `manage` on the machine; confirmed, since nothing on it survives.',
+    'confirm',
+  ),
+  'Final: once asked, sleep and wake are refused, and a second delete answers the first',
+)
+
+/** The cloud machine commands on the sync write entry point, by wire name. */
+export const CLOUD_MACHINE_SYNC_COMMANDS = [
+  'cloud.createMachine',
+  'cloud.sleep',
+  'cloud.wake',
+  'cloud.delete',
+] as const
 
 // ---------------------------------------------------------------------------
 // cloud.createAgent
@@ -248,9 +357,9 @@ export const cloudCreateAgentContract = {
     resource: 'machine',
     confirmation: 'confirm',
     rationale:
-      'Provisions a billed cloud agent — `createMachine`’s grade and for its reasons. `repo` is ' +
-      'REQUIRED here and optional on `createMachine`, which is the shipped schema and the right ' +
-      'shape: an agent exists to work on a checkout, a bare machine does not. Note the surface this ' +
+      'Provisions a billed cloud agent in the request, an admin act. `repo` is REQUIRED: an ' +
+      'agent exists to work on a checkout. Removed with the per-session surface by POD-8586. ' +
+      'Note the surface this ' +
       'shares with `moveSession`: `sourceSession` lets a caller seed a new runtime from an existing ' +
       'session WITHOUT hibernating the local one, which is why `moveSession` is a separate command ' +
       'rather than a flag — the two differ in what happens to the session you already have.',
@@ -263,8 +372,7 @@ export const cloudCreateAgentContract = {
   attribution: CLOUD_ATTRIBUTION,
   errorConsistency: CLOUD_ERRORS,
   conflict: 'cmd',
-  conflictRule:
-    'As cloud.createMachine — the provider call is the commit point and a retry adopts rather than duplicates',
+  conflictRule: 'The provider call is the commit point and a retry adopts rather than duplicates',
 } as const satisfies CommandContract<typeof cloudCreateAgentInput>
 
 // ---------------------------------------------------------------------------
@@ -323,79 +431,20 @@ export const cloudMoveSessionContract = {
     'Relocates a session to another machine; a move racing a second move is refused rather than applied twice, since a session has exactly one placement',
 } as const satisfies CommandContract<typeof cloudMoveSessionInput>
 
-// ---------------------------------------------------------------------------
-// cloud.stop · cloud.wake
-// ---------------------------------------------------------------------------
-
-export const cloudStopInput = cloudRuntimeIdInput
-
-export const cloudStopContract = {
-  name: 'cloud.stop',
-  version: 1,
-  visibility: CLOUD_VISIBILITY,
-  input: cloudStopInput,
-  policy: {
-    action: 'manage',
-    roleFloor: 'admin',
-    resource: 'machine',
-    confirmation: 'confirm',
-    rationale:
-      'Stops a runtime, terminating whatever is running on it. `manage`/`admin` because it disposes ' +
-      'of compute, and `confirmation: "confirm"` because it is the destructive direction — work in ' +
-      'flight on that runtime does not survive, and the caller may not be the person who started ' +
-      'it. Symmetric with `wake` in grade but not in consequence, which is why only this one and ' +
-      'the two provisioning commands carry a confirmation.',
-    machineVerb: 'manage',
-  },
-  exposure: SERVED_ON,
-  delivery: CLOUD_DELIVERY,
-  redaction: CLOUD_REDACTION,
-  ownership: CREATES_NOTHING,
-  attribution: CLOUD_ATTRIBUTION,
-  errorConsistency: CLOUD_ERRORS,
-  conflict: 'cmd',
-  conflictRule:
-    'Idempotent stop; stopping an already-stopped machine is a no-op rather than a rejection',
-} as const satisfies CommandContract<typeof cloudStopInput>
-
-export const cloudWakeInput = cloudRuntimeIdInput
-
-export const cloudWakeContract = {
-  name: 'cloud.wake',
-  version: 1,
-  visibility: CLOUD_VISIBILITY,
-  input: cloudWakeInput,
-  policy: {
-    action: 'manage',
-    roleFloor: 'admin',
-    resource: 'machine',
-    confirmation: 'none',
-    rationale:
-      'Resumes a stopped runtime. `manage`/`admin` because waking one RESTARTS BILLING, which is the ' +
-      'same authority as provisioning pointed at an existing runtime — that is the reason it is not ' +
-      'graded `use` despite looking like the harmless half of the pair. NO confirmation, unlike ' +
-      '`stop`: waking is additive, loses nothing, and is undone by stopping again.',
-    machineVerb: 'manage',
-  },
-  exposure: SERVED_ON,
-  delivery: CLOUD_DELIVERY,
-  redaction: CLOUD_REDACTION,
-  ownership: CREATES_NOTHING,
-  attribution: CLOUD_ATTRIBUTION,
-  errorConsistency: CLOUD_ERRORS,
-  conflict: 'cmd',
-  conflictRule:
-    'Idempotent wake; a concurrent wake joins the in-flight one rather than starting a second boot',
-} as const satisfies CommandContract<typeof cloudWakeInput>
-
+/** The commands still on the plain path, until POD-8586 removes them. */
 export const CLOUD_CONTRACTS = {
-  createMachine: cloudCreateMachineContract,
   createAgent: cloudCreateAgentContract,
   moveSession: cloudMoveSessionContract,
-  stop: cloudStopContract,
-  wake: cloudWakeContract,
 } as const
 
 export type CloudContractName = keyof typeof CLOUD_CONTRACTS
 
 export const CLOUD_CONTRACT_NAMES = Object.keys(CLOUD_CONTRACTS).sort() as CloudContractName[]
+
+/** The cloud machine commands (POD-8516), on `sync.submit`. */
+export const CLOUD_MACHINE_CONTRACTS = {
+  createMachine: cloudCreateMachineContract,
+  sleep: cloudSleepContract,
+  wake: cloudWakeContract,
+  delete: cloudDeleteContract,
+} as const

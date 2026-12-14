@@ -1153,6 +1153,11 @@ export const NOT_YET_GENERIC: Readonly<
     reason: 'All status: written by the server from the machine’s scans, never client-written.',
     by: 'never (status)',
   },
+  cloudMachine: {
+    reason:
+      'Written by the cloud commands (`cloud.createMachine`, `cloud.sleep`, `cloud.wake`, `cloud.delete`) and by the server from the control plane’s reports, never edited as a record (POD-8516).',
+    by: 'never (cloud.*)',
+  },
   inboxNotice: {
     reason:
       'All status: raised and resolved by the server (`emitNotice`, `resolveNotices`); the recipient marks it read with `notices.markRead` / `notices.markAllRead` (POD-6881).',
