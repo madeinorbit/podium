@@ -214,6 +214,7 @@ async function composeLiveIn(
     // The fleet's hub-only writes on `sync.submit` follow the role too (POD-6417).
     servesHub: process.role.hub,
     installationId,
+    ...(process.daemonRelease ? { daemonRelease: process.daemonRelease } : {}),
     ...(updateSigningKey
       ? {
           updatePubkey: () => updateSigningKey.publicKey,

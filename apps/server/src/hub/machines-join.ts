@@ -42,6 +42,8 @@ export function buildJoinCommand(p: {
   podiumManaged?: boolean
   name?: string
   channel?: JoinReleaseChannel
+  /** An immutable deployment's matching bootstrap; no public-release fallback. */
+  installerUrl?: string
 }): string {
   if (!p.publicUrl) {
     throw new TRPCError({
@@ -64,7 +66,7 @@ export function buildJoinCommand(p: {
     BARE_LINUX_FETCH +
     "' sh " +
     '"' +
-    installerUrls(channel).join(' ') +
+    (p.installerUrl ?? installerUrls(channel).join(' ')) +
     '"' +
     ' --channel ' +
     channel +

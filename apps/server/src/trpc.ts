@@ -95,6 +95,8 @@ export interface Context {
   boundWorkspace?: WorkspaceId
   /** The workspace selector a joining machine sends (pre-auth join URLs); absent on plain self-hosted. */
   workspaceId?: string
+  /** The deployment's matching daemon bootstrap, when it publishes one. */
+  daemonInstallerUrl?: string
   cloud?: CloudRuntimeProvider
   /** What this caller may do with issues. The authenticated principal below is
    *  mandatory so no production or test transport can silently become the

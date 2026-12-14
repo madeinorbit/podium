@@ -187,7 +187,11 @@ import {
   ProcessTranscriptBudget,
   resolveTranscriptProcessBytes,
 } from './modules/sessions/transcript-buffer'
-import { openChannelTargets } from './modules/updates/channel-targets'
+import { ChannelTargets, openChannelTargets } from './modules/updates/channel-targets'
+import {
+  openPrebuiltDaemonRelease,
+  PREBUILT_DAEMON_ROUTE,
+} from './modules/updates/prebuilt-daemon-release'
 import { DEV_FEED_ROUTE } from './modules/updates/release-target'
 import type { ServerPlacement } from './modules/updates/service'
 import { operatorTokenFor, registerOperatorRoutes } from './operator-routes'
@@ -1077,6 +1081,25 @@ async function bootServer(
   // THIS PROCESS AS A HOLDER (POD-8102): `/version` names it, and so does every row of
   // `machine_links` this process writes (POD-8030); POD-8180's holder rows will.
   const holderId = randomUUID()
+  const daemonRelease = opts.daemonRelease
+    ? await openPrebuiltDaemonRelease(opts.daemonRelease, {
+        sourceDigest: serverBuildSourceDigest(),
+        publicUrl: claimedPublicUrl(),
+      })
+    : undefined
+  // Every channel on this deployment follows its running build. Public release polling
+  // must never replace it with a daemon that speaks a different protocol.
+  const matchingTargets = daemonRelease
+    ? new ChannelTargets({
+        now: Date.now,
+        instanceSigningKey: true,
+        resolveTarget: async () => daemonRelease.target,
+      })
+    : undefined
+  if (matchingTargets && daemonRelease) {
+    for (const channel of ['dev', 'edge', 'stable'] as const)
+      await matchingTargets.setTarget(channel, daemonRelease.target)
+  }
   // THE PROCESS THAT ANSWERS, as `perf.*` names it (POD-8164): every number a perf answer holds
   // is this process's own.
   const answeringProcess = { id: holderId, roles: [...roles].sort() }
@@ -1154,11 +1177,14 @@ async function bootServer(
     logWriters: openProcessLogWriters(),
     // ONE PER PROCESS (POD-8192): the version offered on each update channel, which every
     // workspace's update service follows. `dev` is the installation's own feed, once it has one.
-    channelTargets: openChannelTargets({
-      now: Date.now,
-      instanceSigningKey: capabilities.instanceSigningKey,
-      devChannelFeed: () => serverProcess.installation.peek()?.devChannelFeed(),
-    }),
+    ...(daemonRelease ? { daemonRelease } : {}),
+    channelTargets:
+      matchingTargets ??
+      openChannelTargets({
+        now: Date.now,
+        instanceSigningKey: capabilities.instanceSigningKey,
+        devChannelFeed: () => serverProcess.installation.peek()?.devChannelFeed(),
+      }),
     installation: new LifecyclePort<InstallationFacts>('installation facts'),
     get children() {
       return children
@@ -1767,6 +1793,7 @@ async function bootServer(
   // The publisher owns these files in the machine process. A self-hosted api parent
   // streams this prefix through its child pipe, including the resolver's own fetches.
   live?.devPublisher.registerRoute(app)
+  daemonRelease?.register(app)
   let syncWorker: SyncWorkerClient | undefined
   let syncWorkerClosing = false
   let syncWorkerStarting: Promise<void> | undefined
@@ -1848,6 +1875,7 @@ async function bootServer(
         }
       : {}),
     mobileWeb: () => servedWebIdentity(phoneWebDir()),
+    ...(daemonRelease ? { updateTarget: () => daemonRelease.target } : {}),
     web: () => servedWebIdentity(desktopWebDir()),
     backgroundWorker: () => children.backgroundWorker(),
     sync: () => children.syncChildComponent(),
@@ -2299,6 +2327,7 @@ async function bootServer(
           boundWorkspace,
           // The selector a joining machine sends: the hosted workspace's id.
           ...(capabilities.mode === 'hosted' ? { workspaceId: boundWorkspace } : {}),
+          ...(daemonRelease ? { daemonInstallerUrl: daemonRelease.installerUrl } : {}),
           cloud,
           principal,
           capability: principal.capability,
@@ -2492,6 +2521,7 @@ async function bootServer(
     // `/version` is unbound and reports this process's totals (POD-8102, design point 19): every
     // role serves it, so a test or an operator sees what a machine or worker process holds.
     if (path === '/health' || path === '/ready' || path === '/version') return true
+    if (daemonRelease && path.startsWith(`${PREBUILT_DAEMON_ROUTE}/`)) return true
     // The operator's view of THIS process (POD-8104): every role's, when it is registered.
     if (operatorToken !== undefined && path.startsWith('/operator/')) return true
     // The control plane's end reports (POD-8516): every role's, when registered.
@@ -2594,6 +2624,7 @@ async function bootServer(
           // link is judged from the same facts sign-in reads (credential management §8).
           {
             allowedOrigins,
+            ...(daemonRelease ? { daemonInstallerUrl: daemonRelease.installerUrl } : {}),
             onOriginRefused: reportOriginRefusal,
             desktopStreamsOf,
             // A machine child's daemon link was read by its parent, at its port (POD-8168).

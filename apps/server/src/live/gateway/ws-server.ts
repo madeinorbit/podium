@@ -170,6 +170,8 @@ export interface WsAuthOptions {
 export { CLIENT_CREDENTIAL_VALIDITY_MAX_AGE_MS } from '../../gateway/workspace-sockets'
 
 export interface WsTransportDeps {
+  /** Matching deployment bootstrap advertised to incompatible daemons. */
+  daemonInstallerUrl?: string
   /** The desktop stream of a live composition (registry state: one transport per composition). */
   desktopStreamsOf?: (live: LiveComposition) => DesktopStreamTransport | undefined
   timers?: SweepTimers
@@ -1167,7 +1169,19 @@ export function attachWebSockets(
         })
       }
       const version = wireVersionRefusal(url, DAEMON_WIRE_SUPPORT)
-      if (version) return version
+      if (version) {
+        if (!deps.daemonInstallerUrl) return version
+        return new Response(
+          `Update required: install the daemon matching this server from ${deps.daemonInstallerUrl}, then rejoin this workspace.\n${await version.text()}`,
+          {
+            status: 426,
+            headers: {
+              'content-type': 'text/plain; charset=utf-8',
+              link: `<${deps.daemonInstallerUrl}>; rel="update"`,
+            },
+          },
+        )
+      }
       const origin = originRefusal(request, deps)
       if (origin) return origin
       // THE DATA HOLD ONLY (design point 5): the first frame is checked on the data

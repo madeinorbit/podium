@@ -1,4 +1,4 @@
-import { CLIENT_WIRE_VERSION } from '@podium/protocol'
+import { CLIENT_WIRE_VERSION, DAEMON_WIRE_VERSION } from '@podium/protocol'
 /**
  * THE I/O-COMPLETION SEAM FEEDS ITS COST BUCKET (§6.1).
  *
@@ -166,7 +166,10 @@ describe('HTTP sync capability cutover', () => {
         ),
       ).toBeUndefined()
       expect(upgrade).toHaveBeenCalledTimes(1)
-      for (const path of ['/daemon?v=1', '/machine?v=2']) {
+      for (const path of [
+        `/daemon?v=${DAEMON_WIRE_VERSION}`,
+        `/machine?v=${DAEMON_WIRE_VERSION}`,
+      ]) {
         expect(
           await handle.handleRequest(new Request(`http://localhost${path}`), server),
         ).toBeUndefined()
@@ -176,6 +179,38 @@ describe('HTTP sync capability cutover', () => {
       await handle.close()
     }
   })
+})
+
+it('tells pre-value-report daemons to update before binding or upgrading', async () => {
+  const { attachWebSockets } = await import('../live/gateway/ws-server')
+  const bindWorkspace = vi.fn(async () => ({ workspaceId: SELF_HOSTED_WORKSPACE_ID }))
+  const handle = attachWebSockets(
+    socketHosts(),
+    { bindWorkspace },
+    {
+      timers: SILENT_TIMERS,
+      daemonInstallerUrl: 'https://podium.example/updates/daemon/install.sh',
+    },
+  )
+  const upgrade = vi.fn(() => true)
+  try {
+    for (const path of ['/daemon?v=3', '/machine?v=3&vmin=1']) {
+      const response = await handle.handleRequest(new Request(`https://podium.example${path}`), {
+        upgrade,
+        port: 0,
+        stop() {},
+      })
+      expect(response?.status).toBe(426)
+      expect(await response?.text()).toContain('Upgrade Required')
+      expect(response?.headers.get('link')).toContain(
+        'https://podium.example/updates/daemon/install.sh',
+      )
+    }
+    expect(bindWorkspace).not.toHaveBeenCalled()
+    expect(upgrade).not.toHaveBeenCalled()
+  } finally {
+    await handle.close()
+  }
 })
 
 describe('a daemon on a plain link from another computer', () => {

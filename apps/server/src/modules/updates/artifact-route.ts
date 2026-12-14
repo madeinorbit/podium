@@ -36,6 +36,8 @@ export interface OpenedDevBundle {
 }
 
 export interface DevFeedRouteDeps {
+  /** A deployment may serve prebuilt bundles through the same streaming routes. */
+  route?: string
   /**
    * The exact artifact this host published, or nothing for an unknown version
    * or platform. May reconstruct and verify the descriptor from disk after a
@@ -152,6 +154,7 @@ async function readManifestFile(path: string): Promise<string | null> {
  * signature after a 200 MB download.
  */
 export function registerDevFeedRoutes(app: Hono, deps: DevFeedRouteDeps): void {
+  const route = deps.route ?? DEV_FEED_ROUTE
   const open = deps.open ?? openDevBundle
   const readManifest = deps.readManifest ?? readManifestFile
 
@@ -226,7 +229,7 @@ export function registerDevFeedRoutes(app: Hono, deps: DevFeedRouteDeps): void {
     return new Response(opened.body, { status: 200, headers })
   }
 
-  app.get(DEV_FEED_ROUTE + '/' + DEV_DESKTOP_MANIFEST, async (c) => {
+  app.get(route + '/' + DEV_DESKTOP_MANIFEST, async (c) => {
     const path = deps.desktopManifestPath?.()
     const body = path ? await readManifest(path) : null
     if (!body) return c.text('not found', 404)
@@ -247,7 +250,7 @@ export function registerDevFeedRoutes(app: Hono, deps: DevFeedRouteDeps): void {
     })
   })
 
-  app.get(`${DEV_FEED_ROUTE}/${DEV_FEED_MANIFEST}`, async (c) => {
+  app.get(`${route}/${DEV_FEED_MANIFEST}`, async (c) => {
     if (!(await deps.authenticate(c.req.raw, c))) return c.text('unauthorized', 401)
 
     const path = deps.manifestPath()
@@ -268,7 +271,7 @@ export function registerDevFeedRoutes(app: Hono, deps: DevFeedRouteDeps): void {
 
   app.on(
     ['GET', 'HEAD'],
-    `${DEV_FEED_ROUTE}/${DEV_FEED_ARTIFACT_SEGMENT}/:version/:platform`,
+    `${route}/${DEV_FEED_ARTIFACT_SEGMENT}/:version/:platform`,
     async (c) =>
       await serve(
         c,
@@ -281,7 +284,7 @@ export function registerDevFeedRoutes(app: Hono, deps: DevFeedRouteDeps): void {
   // platforms. It serves the host's bundle, which is what that URL always meant.
   app.on(
     ['GET', 'HEAD'],
-    `${DEV_FEED_ROUTE}/${DEV_FEED_ARTIFACT_SEGMENT}/:version`,
+    `${route}/${DEV_FEED_ARTIFACT_SEGMENT}/:version`,
     async (c) => await serve(c, decodeURIComponent(c.req.param('version')), undefined),
   )
 }

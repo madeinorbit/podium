@@ -199,7 +199,7 @@ const settingsFamily = settingsFamilyProcedures()
  * importing it. This file is a composition root, so it supplies the port.
  */
 const fleet = fleetProcedures({
-  joinCommand: (pairCode, podiumManaged, workspaceId, channel) => {
+  joinCommand: (pairCode, podiumManaged, workspaceId, channel, installerUrl) => {
     const config = loadConfig()
     const publicUrl = resolvePublicUrl(config, process.env)
     return publicUrl
@@ -207,6 +207,7 @@ const fleet = fleetProcedures({
           publicUrl,
           pairCode,
           podiumManaged,
+          ...(installerUrl ? { installerUrl } : {}),
           ...(workspaceId ? { workspaceId } : {}),
           // PASSED THROUGH, not collapsed [POD-3274]. `fleetDefaultChannel()` already returns
           // the full channel, and folding everything non-stable into `edge` here made a server

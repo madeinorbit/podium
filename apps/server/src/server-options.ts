@@ -12,6 +12,8 @@ import type { WorkspaceRates } from './workspace-rates'
 
 /** What a composition root passes to `startServer` (server.ts). */
 export interface StartServerOptions {
+  /** Signed daemon bundles produced from this server's source and shipped by its deployment. */
+  daemonRelease?: import('./modules/updates/prebuilt-daemon-release').PrebuiltDaemonReleaseOptions
   mail?: NoticeMailPort
   port?: number
   host?: string

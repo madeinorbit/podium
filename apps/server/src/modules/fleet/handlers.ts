@@ -86,6 +86,7 @@ export interface FleetPorts {
     podiumManaged?: boolean,
     workspaceId?: string,
     channel?: import('@podium/model').UpdateChannel,
+    installerUrl?: string,
   ) => string | null
 }
 
@@ -511,6 +512,7 @@ export async function pairingJoinCommand(
     ctx.workspaceId,
     // The workspace's settings are available even when only another process runs machines.
     await familyState(ctx).services.machines.fleetChannel(),
+    ctx.daemonInstallerUrl,
   )
 }
 

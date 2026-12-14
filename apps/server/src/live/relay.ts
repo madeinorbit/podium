@@ -406,6 +406,8 @@ interface SessionRegistryOptions {
   serverMcpUrl?: () => string | undefined
   /** Public half of this server's update-signing key, sent on every successful machine hello. */
   updatePubkey?: () => string
+  /** Deployment-pinned publication key for prebuilt matching daemons; contains no private key. */
+  daemonRelease?: { publicKey: string; rotations: readonly UpdateKeyRotation[] }
   /** Signed transition path to the current update key. */
   updateKeyRotations?: () => readonly UpdateKeyRotation[]
   /**
@@ -1132,6 +1134,7 @@ export class SessionRegistry {
     const machineCommandLifecycle = new LifecyclePort<
       Pick<MachineCommandService, 'onMachineDeleted' | 'mayUseMachine'>
     >('machine command lifecycle')
+    const deploymentUpdateKey = options.daemonRelease
     const machines = new MachinesService({
       // POD-7688: a revoked machine's commands end in the revoking transaction.
       onMachineRevoked: async (machineId) =>
@@ -1142,12 +1145,16 @@ export class SessionRegistry {
       conditionChanged: (machineId) => machineConditionChanged?.(machineId),
       linkClosed: (machineId) => machineLinkClosed?.(machineId),
       instanceId,
-      ...(this.capabilities.instanceSigningKey && options.updatePubkey
-        ? { updatePubkey: options.updatePubkey }
-        : {}),
-      ...(this.capabilities.instanceSigningKey && options.updateKeyRotations
-        ? { updateKeyRotations: options.updateKeyRotations }
-        : {}),
+      ...(deploymentUpdateKey
+        ? { updatePubkey: () => deploymentUpdateKey.publicKey }
+        : this.capabilities.instanceSigningKey && options.updatePubkey
+          ? { updatePubkey: options.updatePubkey }
+          : {}),
+      ...(deploymentUpdateKey
+        ? { updateKeyRotations: () => deploymentUpdateKey.rotations }
+        : this.capabilities.instanceSigningKey && options.updateKeyRotations
+          ? { updateKeyRotations: options.updateKeyRotations }
+          : {}),
       store: this.store,
       recoveryOnly,
       // BY CHANNEL (POD-3858). `listMachines` resolves each machine's channel in
@@ -1286,9 +1293,11 @@ export class SessionRegistry {
       send: (machineId, message) => machines.toMachine(machineId, message),
       now: this.now,
       ...(options.coordinatorExcluded ? { coordinatorExcluded: options.coordinatorExcluded } : {}),
-      ...(this.capabilities.instanceSigningKey && options.updatePubkey
-        ? { updatePubkey: options.updatePubkey }
-        : {}),
+      ...(deploymentUpdateKey
+        ? { updatePubkey: () => deploymentUpdateKey.publicKey }
+        : this.capabilities.instanceSigningKey && options.updatePubkey
+          ? { updatePubkey: options.updatePubkey }
+          : {}),
       nextGrantId: () => randomUUID(),
       // The process's targets (POD-8192): resolved once for every workspace it holds. Only the
       // installation's workspace seeds them from its checkpoint.

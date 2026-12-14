@@ -99,6 +99,7 @@ export interface MachineQueryPipe {
 }
 
 export interface ServerProcess {
+  readonly daemonRelease?: import('./modules/updates/prebuilt-daemon-release').PrebuiltDaemonRelease
   /**
    * THIS PROCESS'S MACHINE QUERY PIPE (POD-8030; design POD-8009 section 5.2) and the random id
    * the process took at its start: a machine query without a link here is passed over it to the

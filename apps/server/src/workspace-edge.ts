@@ -96,6 +96,12 @@ export interface EntryPoint {
  * names falls to {@link FALLBACK_ENTRY}.
  */
 export const WORKSPACE_ENTRY_POINTS: readonly EntryPoint[] = [
+  {
+    transport: 'http',
+    path: '/updates/daemon/',
+    binding: 'unbound',
+    why: 'signed public daemon bundles matching this deployment; no workspace data or credentials',
+  },
   // Sockets.
   {
     transport: 'socket',

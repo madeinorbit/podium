@@ -5,6 +5,18 @@ import { describe, expect, it } from 'vitest'
 import { buildJoinCommand } from './machines-join'
 
 describe('buildJoinCommand', () => {
+  it('uses only the deployment matching installer when supplied', () => {
+    const line = buildJoinCommand({
+      publicUrl: 'https://podium.example',
+      pairCode: 'AB12',
+      workspaceId: 'ws_hosted',
+      installerUrl: 'https://podium.example/updates/daemon/install.sh',
+    })
+    expect(line).toContain('"https://podium.example/updates/daemon/install.sh" --channel stable')
+    for (const publicInstaller of installerUrls('stable'))
+      expect(line).not.toContain(publicInstaller)
+    expect(spawnSync('sh', ['-n', '-c', line]).status).toBe(0)
+  })
   it('embeds a wss serverUrl + pair code in a decodable token', () => {
     const line = buildJoinCommand({
       publicUrl: 'https://box.ts.net',

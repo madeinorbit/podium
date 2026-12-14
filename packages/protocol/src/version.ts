@@ -131,9 +131,10 @@ export const WireVersionOffer = z.union([z.number().int(), WireVersionRange])
 export type WireVersionRange = z.infer<typeof WireVersionRange>
 export type WireVersionOffer = z.infer<typeof WireVersionOffer>
 
-// Preserve bare v3 hellos from deployed daemons. Future client bumps never move this.
-export const DAEMON_WIRE_VERSION = 3
-export const MIN_DAEMON_WIRE_VERSION = 1
+// Wire 4 replaces inventoryReport with machine value reports and machine.refresh.
+// Earlier daemons must update before connecting; there is no inventory translator.
+export const DAEMON_WIRE_VERSION = 4
+export const MIN_DAEMON_WIRE_VERSION = 4
 
 export function versionSupport(
   offered: WireVersionOffer,

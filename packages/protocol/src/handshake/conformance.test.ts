@@ -252,10 +252,12 @@ describe('the two ends agree end to end', () => {
 describe('daemon range dialer', () => {
   it('offers the daemon window independently of the client version', () => {
     const dialer = createHandshakeDialer({ credential: { kind: 'machineToken', token: 'tok' } })
-    expect(dialer.hello()).toMatchObject({ vmin: 1, v: DAEMON_WIRE_VERSION })
-    expect(dialer.receive(JSON.stringify({ type: 'peerHelloOk', v: 1, caps: [] }))).toMatchObject({
+    expect(dialer.hello()).toMatchObject({ vmin: DAEMON_WIRE_VERSION, v: DAEMON_WIRE_VERSION })
+    expect(
+      dialer.receive(JSON.stringify({ type: 'peerHelloOk', v: DAEMON_WIRE_VERSION, caps: [] })),
+    ).toMatchObject({
       action: 'established',
-      agreedVersion: 1,
+      agreedVersion: DAEMON_WIRE_VERSION,
     })
   })
   it('refuses an acceptor answer outside its offer', () => {
@@ -309,7 +311,7 @@ it('serializes a dialer hello that the deployed integer-only schema parses', () 
   const deployedPeerHello = PeerHello.omit({ vmin: true }).extend({ v: z.number().int() })
   const dialer = createHandshakeDialer({ credential: { kind: 'machineToken', token: 'tok-ok' } })
   const frame = JSON.parse(JSON.stringify(dialer.hello()))
-  expect(frame).toMatchObject({ v: DAEMON_WIRE_VERSION, vmin: 1 })
+  expect(frame).toMatchObject({ v: DAEMON_WIRE_VERSION, vmin: DAEMON_WIRE_VERSION })
   expect(deployedPeerHello.parse(frame)).toMatchObject({ v: DAEMON_WIRE_VERSION })
   expect(deployedPeerHello.parse(frame)).not.toHaveProperty('vmin')
 })
