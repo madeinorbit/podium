@@ -3335,14 +3335,15 @@ describe('selected coordinator grant admission', () => {
   }
 
   it('grants an older current coordinator after the remote canary proves the target', async () => {
-    const machines = [m('peer'), host()]
+    const peer = m('peer', { version: '0.4.1-dev.18+ddddddd' })
+    const machines = [peer, host()]
     const { svc, send } = make(machines, { approvedTarget: async () => target })
     const dispatch = vi.fn()
     await svc.targets.setTarget(target)
     await svc.handleCoordinatorUpdate('host', { active: async () => true, dispatch })
     expect(await svc.tick('dev', cause)).toEqual(['peer'])
     expect(dispatch).not.toHaveBeenCalled()
-    machines[0]!.version = target.version
+    peer.version = target.version
     await svc.onStatus(asMachineId('peer'), {
       type: 'updateStatus',
       grantId: 'g1',
@@ -3357,43 +3358,50 @@ describe('selected coordinator grant admission', () => {
     expect(send.mock.calls.map(([id]) => id)).toEqual(['peer'])
   })
 
-  it.each(['missing', 'inactive'] as const)(
-    'explains a %s coordinator handler and fails an operation grant immediately',
-    async (handler) => {
-      const skips = captureSkips()
-      const { svc, send } = make([host()], { approvedTarget: async () => target })
-      const dispatch = vi.fn()
-      await svc.targets.setTarget(target)
-      if (handler === 'inactive')
-        await svc.handleCoordinatorUpdate('host', { active: async () => false, dispatch })
+  it.each([
+    'missing',
+    'inactive',
+  ] as const)('explains the %s coordinator handler and fails an operation grant immediately', async (handler) => {
+    const skips = captureSkips()
+    const { svc, send } = make([host()], { approvedTarget: async () => target })
+    const dispatch = vi.fn()
+    await svc.targets.setTarget(target)
+    if (handler === 'inactive')
+      await svc.handleCoordinatorUpdate('host', { active: async () => false, dispatch })
 
-      // Reconnect/read ticks may precede operation registration; they must hold.
-      expect(await svc.tick()).toEqual([])
-      await expect(svc.tick('dev', cause)).rejects.toThrow(`coordinator-handler-${handler}`)
-      expect(skips).toHaveLength(2)
-      expect(skips).toEqual([
-        expect.objectContaining({
-          machineId: 'host',
-          machine: 'server-host',
-          targetVersion: target.version,
-          fromVersion: '0.4.1-dev.19+aaaaaaa',
-          state: 'current',
-          reason: `coordinator-handler-${handler}`,
-          initiator: { kind: 'wave-continuation' },
-        }),
-        expect.objectContaining({ reason: `coordinator-handler-${handler}`, initiator: cause.initiator }),
-      ])
-      expect(send).not.toHaveBeenCalled()
-      expect(dispatch).not.toHaveBeenCalled()
-    },
-  )
+    // Reconnect/read ticks may precede operation registration; they must hold.
+    expect(await svc.tick()).toEqual([])
+    await expect(svc.tick('dev', cause)).rejects.toThrow(`coordinator-handler-${handler}`)
+    expect(skips).toHaveLength(2)
+    expect(skips).toEqual([
+      expect.objectContaining({
+        machineId: 'host',
+        machine: 'server-host',
+        targetVersion: target.version,
+        fromVersion: '0.4.1-dev.19+aaaaaaa',
+        state: 'current',
+        reason: `coordinator-handler-${handler}`,
+        initiator: { kind: 'wave-continuation' },
+      }),
+      expect.objectContaining({
+        reason: `coordinator-handler-${handler}`,
+        initiator: cause.initiator,
+      }),
+    ])
+    expect(send).not.toHaveBeenCalled()
+    expect(dispatch).not.toHaveBeenCalled()
+  })
 
   it('explains a newer-version guard on a direct coordinator selection', async () => {
     const skips = captureSkips()
     const { svc, send } = make([m('host', { version: '0.4.1-dev.21+ccccccc' })])
     expect(await svc.grantCoordinatorUpdate('host', 'dev', target, cause)).toBe(false)
     expect(skips).toEqual([
-      expect.objectContaining({ machineId: 'host', reason: 'newer-than-target', targetVersion: target.version }),
+      expect.objectContaining({
+        machineId: 'host',
+        reason: 'newer-than-target',
+        targetVersion: target.version,
+      }),
     ])
     expect(send).not.toHaveBeenCalled()
   })

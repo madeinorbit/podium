@@ -55,6 +55,21 @@ const WAVE_CONTINUATION_CAUSE: GrantCause = {
 
 export type ServerPlacement = { kind: 'fleet'; machineId: string } | { kind: 'external' }
 
+/** An operation must not wait on a selected server whose guarded grant cannot start. */
+export class CoordinatorGrantUnavailableError extends Error {
+  constructor(
+    readonly machineId: string,
+    readonly reason: 'coordinator-handler-missing' | 'coordinator-handler-inactive',
+    machineName = machineId,
+  ) {
+    super(
+      `The server machine "${machineName}" cannot start its update: ${reason}. ` +
+        'The operation needs an active coordinator update handler before it can replace the server.',
+    )
+    this.name = 'CoordinatorGrantUnavailableError'
+  }
+}
+
 export interface UpdatesDeps {
   /** Synchronous checkpoint: execution authority must survive before dispatch. */
   recovery?: UpdateRecoveryPersistence
@@ -1795,20 +1810,54 @@ export class UpdatesService {
     const issued: string[] = []
     for (const machineId of selected) {
       const machine = machines.find((candidate) => candidate.id === machineId)
-      if (machine && isProvablyNewer(machine.version, target.version)) continue
+      const skip = (reason: string) => {
+        log.warn('update grant skipped', {
+          machineId,
+          ...(machine?.name ? { machine: machine.name } : {}),
+          channel,
+          targetVersion: target.version,
+          fromVersion: machine?.version,
+          state: machine?.state,
+          online: machine?.online,
+          coordinator: machine?.coordinator === true,
+          presenceSource: machine?.presenceSource,
+          reason,
+          initiator: cause.initiator,
+          ...(repair ? { repair: true } : {}),
+        })
+      }
+      if (machine && isProvablyNewer(machine.version, target.version)) {
+        skip('newer-than-target')
+        continue
+      }
       const coordinatorHandler = this.coordinatorUpdates.get(machineId)
       // Intrinsic guard: boot/reconnect can dispatch before an operation has
       // assembled its context. A supervisor coordinator never receives /grant.
       const coordinatorOwned =
         this.coordinatorUpdates.has(machineId) ||
         (machine?.coordinator === true && machine.presenceSource === 'supervisor')
-      if (coordinatorOwned && !(await coordinatorHandler?.active())) continue
       if (coordinatorOwned) {
-        if (!(await this.coordinatorUpdateApproved(channel, target)))
+        const unavailable = !coordinatorHandler
+          ? 'coordinator-handler-missing'
+          : !(await coordinatorHandler.active())
+            ? 'coordinator-handler-inactive'
+            : undefined
+        if (unavailable) {
+          skip(unavailable)
+          // Boot/reconnect ticks may run before registration. A step explicitly
+          // driving this selection has already registered its handler, or lacks
+          // the required replacement hooks; waiting cannot repair that admission.
+          if (cause.initiator.kind === 'operation' || cause.initiator.kind === 'operation-retry')
+            throw new CoordinatorGrantUnavailableError(machineId, unavailable, machine?.name)
+          continue
+        }
+        if (!(await this.coordinatorUpdateApproved(channel, target))) {
+          skip('coordinator-target-unapproved')
           throw new TRPCError({
             code: 'PRECONDITION_FAILED',
             message: 'Coordinator update requires approval of the exact target.',
           })
+        }
       }
       const pending = this.pendingGrants.get(machineId)
       if (

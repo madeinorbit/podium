@@ -42,7 +42,11 @@ import {
   type PreparedCoordinatorUpdate,
   SupervisorUpdateFailure,
 } from './installed-restart'
-import type { ServerPlacement, UpdatesService } from './service'
+import {
+  CoordinatorGrantUnavailableError,
+  type ServerPlacement,
+  type UpdatesService,
+} from './service'
 import {
   deliveryRefusalReason,
   IN_FLIGHT_STATES,
@@ -1922,6 +1926,17 @@ const machinesRunner: StepRunner<UpdateOperationContext> = {
   ensure: async (args) => {
     try {
       return await ensureMachines(args)
+    } catch (error) {
+      if (!(error instanceof CoordinatorGrantUnavailableError)) throw error
+      return {
+        state: 'failed',
+        error: {
+          code: 'coordinator-update-inactive',
+          message: error.message,
+          detail: error.reason,
+          places: [error.machineId],
+        },
+      }
     } finally {
       await writeWaveRounds(args.operation, args.context)
     }
