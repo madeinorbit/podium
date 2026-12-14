@@ -142,13 +142,6 @@ export function decideProgressReport(
   return percent - lastPercent >= PROGRESS_REPORT_PERCENT_STEP
 }
 
-function matchesDigest(bytes: Uint8Array, expected: string): boolean {
-  // Release manifests encode digests as `sha256-<base64>`.
-  if (!expected.startsWith('sha256-')) return false
-  const actual = `sha256-${createHash('sha256').update(bytes).digest('base64')}`
-  return actual === expected
-}
-
 function errorChainText(error: unknown): string {
   const messages: string[] = []
   const seen = new Set<unknown>()
@@ -227,10 +220,20 @@ export function verifyTarball(
 function declaredLength(res: {
   headers?: { get(name: string): string | null }
 }): number | undefined {
+  // Fetch exposes decoded bytes but retains the encoded wire length. Neither
+  // progress nor a truncation check can compare those two representations.
+  const encoding = res.headers?.get('content-encoding')?.trim().toLowerCase()
+  if (encoding && encoding !== 'identity') return undefined
   const raw = res.headers?.get('content-length')
   if (raw === null || raw === undefined) return undefined
   const parsed = Number(raw)
-  return Number.isFinite(parsed) && parsed > 0 ? parsed : undefined
+  return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : undefined
+}
+
+function assertArtifactLength(expected: number | undefined, received: number): void {
+  if (expected !== undefined && expected !== received) {
+    throw new Error(`artifact download failed: expected ${expected} bytes, received ${received}`)
+  }
 }
 
 /**
@@ -252,41 +255,60 @@ async function readArtifact(
   onBytes: () => void,
 ): Promise<Uint8Array> {
   const body = res.body
-  if (!body) return new Uint8Array(await res.arrayBuffer())
+  const totalBytes = declaredLength(res)
+  if (!body) {
+    const bytes = new Uint8Array(await res.arrayBuffer())
+    assertArtifactLength(totalBytes, bytes.byteLength)
+    return bytes
+  }
 
   const onProgress = deps.onProgress
   const now = deps.now ?? Date.now
-  const totalBytes = declaredLength(res)
   const reader = body.getReader()
   const chunks: Uint8Array[] = []
   let receivedBytes = 0
   let lastSentAt: number | undefined
   let lastPercent: number | undefined
 
-  for (;;) {
-    const { done, value } = await reader.read()
-    if (done) break
-    if (!value) continue
-    chunks.push(value)
-    receivedBytes += value.byteLength
-    onBytes()
-    if (!onProgress) continue
-    // Clamped: a body longer than its own declared length is a server bug, not
-    // a reason to report 104%.
-    const percent =
-      totalBytes === undefined
-        ? undefined
-        : Math.min(100, Math.floor((receivedBytes / totalBytes) * 100))
-    const at = now()
-    if (!decideProgressReport(lastSentAt, lastPercent, at, percent)) continue
-    lastSentAt = at
-    lastPercent = percent
-    onProgress({
-      phase: 'downloading',
-      receivedBytes,
-      ...(totalBytes !== undefined ? { totalBytes } : {}),
-      ...(percent !== undefined ? { percent } : {}),
-    })
+  try {
+    for (;;) {
+      const { done, value } = await reader.read().catch((error: unknown) => {
+        const total = totalBytes === undefined ? '' : ` of ${totalBytes}`
+        throw new Error(
+          `artifact download failed after ${receivedBytes}${total} bytes: ${errorChainText(error)}`,
+          { cause: error },
+        )
+      })
+      if (done) break
+      if (!value) continue
+      receivedBytes += value.byteLength
+      if (totalBytes !== undefined && receivedBytes > totalBytes) {
+        assertArtifactLength(totalBytes, receivedBytes)
+      }
+      chunks.push(value)
+      onBytes()
+      if (!onProgress) continue
+      const percent =
+        totalBytes === undefined ? undefined : Math.floor((receivedBytes / totalBytes) * 100)
+      const at = now()
+      if (!decideProgressReport(lastSentAt, lastPercent, at, percent)) continue
+      lastSentAt = at
+      lastPercent = percent
+      onProgress({
+        phase: 'downloading',
+        receivedBytes,
+        ...(totalBytes !== undefined ? { totalBytes } : {}),
+        ...(percent !== undefined ? { percent } : {}),
+      })
+    }
+    // A clean EOF can still be short. Name the transfer failure before the
+    // digest gate would misreport the missing bytes as a different artifact.
+    assertArtifactLength(totalBytes, receivedBytes)
+  } catch (error) {
+    await reader.cancel().catch(() => {})
+    throw error
+  } finally {
+    reader.releaseLock()
   }
 
   const bytes = new Uint8Array(receivedBytes)
@@ -339,6 +361,7 @@ export async function fetchArtifact(
   }
   armStall()
   let bytes: Uint8Array
+  let expectedBytes: number | undefined
   try {
     const origin = releaseOriginForArtifact(asset.url)
     const res = origin
@@ -357,6 +380,7 @@ export async function fetchArtifact(
       }
       throw new Error(`artifact download returned ${res.status}`)
     }
+    expectedBytes = declaredLength(res)
     bytes = await readArtifact(res, deps, armStall)
   } catch (error) {
     if (deps.signal?.aborted) throw new Error('artifact download was superseded by a newer grant')
@@ -380,8 +404,15 @@ export async function fetchArtifact(
     deps.signal?.removeEventListener('abort', onCallerAbort)
   }
 
-  if (deps.verifyDigest !== false && !matchesDigest(bytes, asset.digest)) {
-    throw new Error('digest verification FAILED — refusing to install the artifact')
+  if (deps.verifyDigest !== false) {
+    const actualDigest = `sha256-${createHash('sha256').update(bytes).digest('base64')}`
+    if (actualDigest !== asset.digest) {
+      throw new Error(
+        'digest verification FAILED — refusing to install the artifact ' +
+          `(bytes: expected ${expectedBytes ?? 'unknown'}, received ${bytes.byteLength}; ` +
+          `digest: expected ${asset.digest}, received ${actualDigest})`,
+      )
+    }
   }
 
   // SECURITY GATE, before anything touches disk. Fail closed on every channel;

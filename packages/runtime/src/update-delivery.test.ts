@@ -216,7 +216,7 @@ describe('fetchArtifact progress', () => {
     expect(seen).toEqual([{ phase: 'downloading', receivedBytes: 32 }])
   })
 
-  it('ignores a fractional length instead of using it as an allocation size', async () => {
+  it('ignores a fractional length instead of using it as a transfer total', async () => {
     const artifact = artifactOf([chunk(1, 16)])
     const seen: DeliveryProgress[] = []
     const response = new Response(artifact.bytes, { headers: { 'content-length': '1.5' } })
@@ -234,7 +234,7 @@ describe('fetchArtifact progress', () => {
       fetch: streamingFetch([other.bytes], true), pubkey,
     })).rejects.toThrow(
       `digest verification FAILED — refusing to install the artifact ` +
-      `(32 bytes; expected ${artifact.digest}; received ${other.digest})`,
+      `(bytes: expected 32, received 32; digest: expected ${artifact.digest}, received ${other.digest})`,
     )
   })
 
