@@ -121,7 +121,7 @@
     "lint:mobx-private": "bun scripts/check-mobx-private.ts",
     "lint:interaction-scans": "bun scripts/check-interaction-scans.ts",
     "lint:session-readers": "bun scripts/check-session-readers.ts",
-    "lint:harness-versions": "bun scripts/lint-harness-versions.ts",
+    "lint:harness-versions": "bun --conditions=@podium/source scripts/lint-harness-versions.ts",
     "lint:boundaries": "bun scripts/check-boundaries.ts",
     "lint:harness-ambient": "bun scripts/check-boundaries.ts --harness-ambient-only",
     "lint:api-boundary": "bun scripts/check-boundaries.ts --api-boundary-only",
