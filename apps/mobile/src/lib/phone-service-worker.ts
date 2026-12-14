@@ -17,11 +17,9 @@
  *    page keeps the precache its lazy chunks come from. Refresh
  *    ({@link refreshPhoneBuild}) runs the shared reload handshake: revalidate,
  *    tell the waiting worker `SKIP_WAITING`, reload once it controls the page.
- *  - A TAKEOVER RELOADS. When a worker takes over a page that an older worker
- *    was already serving (another tab pressed Refresh), the page reloads: its
- *    old precache is gone and its next lazy chunk would not load. The library
- *    does this on the desktop; here it is {@link reloadOnce}'s shared latch, so
- *    the handshake and the takeover cannot navigate twice.
+ *  - A TAKEOVER WAITS FOR BACKGROUND. Another tab's refresh must not replace a
+ *    visible phone page. The shared reload latch still prevents a background
+ *    takeover and an explicit refresh from navigating twice.
  *
  * Not in a development build: Metro's dev server serves no `sw.js`, and a
  * precache in front of a bundle being rebuilt is the wrong thing to have.
@@ -51,6 +49,7 @@ export interface PhoneServiceWorkerEnv {
   dev: boolean
   /** Register now (the document has loaded) or once it has. */
   whenLoaded: (run: () => void) => void
+  visibility?: Pick<Document, 'visibilityState' | 'addEventListener' | 'removeEventListener'>
 }
 
 function browserEnv(): PhoneServiceWorkerEnv | undefined {
@@ -58,6 +57,7 @@ function browserEnv(): PhoneServiceWorkerEnv | undefined {
   return {
     container: serviceWorkerContainer(),
     location: window.location,
+    visibility: document,
     dev: typeof __DEV__ !== 'undefined' && __DEV__,
     whenLoaded: (run) => {
       // After `load`, so the worker's precache downloads do not compete with
@@ -70,6 +70,7 @@ function browserEnv(): PhoneServiceWorkerEnv | undefined {
 
 let reloading = false
 let registered: Promise<ServiceWorkerRegistration | undefined> | undefined
+let cancelTakeover: (() => void) | undefined
 
 /** Reload this document, at most once, whoever asks first. */
 export function reloadOnce(
@@ -82,6 +83,8 @@ export function reloadOnce(
 function navigateOnce(navigate: () => void): void {
   if (reloading) return
   reloading = true
+  cancelTakeover?.()
+  cancelTakeover = undefined
   try {
     navigate()
   } catch (error) {
@@ -111,8 +114,16 @@ export function registerPhoneServiceWorker(
     // A first install claims an uncontrolled page: nothing it runs came from an
     // older precache, so there is nothing to reload for.
     if (!servedByWorker) return
-    swLog.info('a new phone build took control of this page; reloading')
-    reloadOnce(location, 'service-worker-takeover')
+    if (reloading || cancelTakeover) return
+    const visibility = env.visibility
+    if (visibility?.visibilityState === 'visible') {
+      swLog.info('phone build takeover deferred until page is hidden')
+      const onHidden = () => {
+        if (visibility.visibilityState === 'hidden') reloadOnce(location, 'service-worker-takeover')
+      }
+      visibility.addEventListener('visibilitychange', onHidden)
+      cancelTakeover = () => visibility.removeEventListener('visibilitychange', onHidden)
+    } else reloadOnce(location, 'service-worker-takeover')
   })
   registered = new Promise((resolve) => {
     env.whenLoaded(() => {
@@ -148,11 +159,12 @@ export function registerPhoneServiceWorker(
  */
 export async function refreshPhoneBuild(
   env: PhoneServiceWorkerEnv | undefined = browserEnv(),
+  reason = 'user-refresh',
 ): Promise<ReloadHandshakeResult | undefined> {
   if (!env) return undefined
   const { container, location } = env
   if (!container) {
-    reloadOnce(location)
+    reloadOnce(location, reason)
     return undefined
   }
   // The handshake already bounds discovery. Waiting for the startup register()
@@ -161,14 +173,15 @@ export async function refreshPhoneBuild(
     log: reloadLog,
     serviceWorker: container,
     trigger: 'panel',
-    reload: () => reloadOnce(location),
-    recover: () => recoverPhoneBuild(container, location),
+    reload: () => reloadOnce(location, reason),
+    recover: () => recoverPhoneBuild(container, location, reason),
   })
 }
 
 async function recoverPhoneBuild(
   container: Container,
   location: PhoneServiceWorkerEnv['location'],
+  reason: string,
 ): Promise<void> {
   let timer: ReturnType<typeof setTimeout> | undefined
   let expired = false
@@ -194,7 +207,7 @@ async function recoverPhoneBuild(
     clearTimeout(timer)
   }
   navigateOnce(() =>
-    navigatePhonePage('service-worker-recovery', () =>
+    navigatePhonePage(`${reason}:service-worker-recovery`, () =>
       location.replace(freshPhoneBuildUrl(location.href)),
     ),
   )
@@ -202,6 +215,8 @@ async function recoverPhoneBuild(
 
 /** Tests only: forget the registration and the reload latch. */
 export function resetPhoneServiceWorkerForTests(): void {
+  cancelTakeover?.()
+  cancelTakeover = undefined
   reloading = false
   registered = undefined
 }

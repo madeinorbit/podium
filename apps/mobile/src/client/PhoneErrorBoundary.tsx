@@ -1,7 +1,9 @@
 import { flushLogsBeforeUnload, reportCrash } from '@podium/client-core/logging'
-import { ErrorBoundary as RouterErrorScreen } from 'expo-router'
 import { Component, type ErrorInfo, type ReactNode } from 'react'
+import { Button, Text, View } from 'react-native'
+import { appVersion } from '../lib/logging'
 import { phonePageContext } from '../lib/phone-page-lifecycle'
+import { recoverStalePhoneChunk } from '../lib/phone-stale-chunks'
 
 export class PhoneErrorBoundary extends Component<
   { children: ReactNode },
@@ -20,15 +22,16 @@ export class PhoneErrorBoundary extends Component<
       ...phonePageContext(),
     })
     flushLogsBeforeUnload()
+    recoverStalePhoneChunk(error, appVersion())
   }
 
   render() {
     if (this.state.error)
       return (
-        <RouterErrorScreen
-          error={this.state.error}
-          retry={async () => this.setState({ error: null })}
-        />
+        <View style={{ flex: 1, justifyContent: 'center', padding: 24 }}>
+          <Text accessibilityRole="header">This screen couldn’t open</Text>
+          <Button title="Try again" onPress={() => this.setState({ error: null })} />
+        </View>
       )
     return this.props.children
   }

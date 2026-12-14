@@ -48,6 +48,7 @@ import {
   installPhonePageLifecycle,
   phonePageContext,
 } from './phone-page-lifecycle'
+import { recoverStalePhoneChunk } from './phone-stale-chunks'
 
 /**
  * WHICH BUILD OF THE PHONE IS RUNNING — read off the page first, the environment
@@ -417,6 +418,7 @@ export function installMobileLogging(options: MobileLoggingOptions): MobileLoggi
           ...phonePageContext(),
         })
         logging.flushOnUnload()
+        if (platform === 'web') recoverStalePhoneChunk(error, version)
       },
       onUnhandledRejection: (reason) => {
         logging.reporter.report(reason ?? new Error('unhandled rejection with no reason'), {
@@ -424,6 +426,7 @@ export function installMobileLogging(options: MobileLoggingOptions): MobileLoggi
           ...phonePageContext(),
         })
         logging.flushOnUnload()
+        if (platform === 'web') recoverStalePhoneChunk(reason, version)
       },
     },
     { browser: platform === 'web' },

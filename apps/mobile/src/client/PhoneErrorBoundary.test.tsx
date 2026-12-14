@@ -4,8 +4,6 @@ import { render } from '@testing-library/react'
 import { expect, it, vi } from 'vitest'
 import { PhoneErrorBoundary } from './PhoneErrorBoundary'
 
-vi.mock('expo-router', () => ({ ErrorBoundary: () => <div>Try again</div> }))
-
 it('captures a render failure with its JS and component stacks before flushing', () => {
   const crash = vi.fn(async () => {})
   const unload = vi.fn(() => true)

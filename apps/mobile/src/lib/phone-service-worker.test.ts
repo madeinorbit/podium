@@ -94,6 +94,35 @@ afterEach(() => {
 })
 
 describe('registerPhoneServiceWorker', () => {
+  it('keeps a visible page until backgrounding and reloads once after repeated takeovers', async () => {
+    const sw = container(worker('activated'), registration())
+    const target = events()
+    const visibility = { ...target, visibilityState: 'visible' }
+    const page = env(sw, { visibility: visibility as unknown as Document })
+    await registerPhoneServiceWorker(page)
+    sw.dispatch('controllerchange')
+    sw.dispatch('controllerchange')
+    expect(page.location.reload).not.toHaveBeenCalled()
+    visibility.visibilityState = 'hidden'
+    target.dispatch('visibilitychange')
+    target.dispatch('visibilitychange')
+    expect(page.location.reload).toHaveBeenCalledOnce()
+  })
+
+  it('lets an explicit refresh proceed while takeover is waiting for background', async () => {
+    const reg = registration()
+    const sw = container(worker('activated'), reg)
+    const target = events()
+    const visibility = { ...target, visibilityState: 'visible' }
+    const page = env(sw, { visibility: visibility as unknown as Document })
+    await registerPhoneServiceWorker(page)
+    sw.dispatch('controllerchange')
+    await refreshPhoneBuild(page)
+    expect(page.location.reload).toHaveBeenCalledOnce()
+    visibility.visibilityState = 'hidden'
+    target.dispatch('visibilitychange')
+    expect(page.location.reload).toHaveBeenCalledOnce()
+  })
   it('registers /mobile/sw.js for the /mobile scope, revalidating the script every time', async () => {
     const reg = registration()
     const sw = container(null, reg)
