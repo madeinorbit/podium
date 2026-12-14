@@ -43,9 +43,10 @@ import { issueRowFixture } from '../test-support/issue-row'
 import { openTestStore } from '../test-support/open-test-store'
 import { testStoreEngine } from '../test-support/pg-test-database'
 import { countRoundTrips } from '../test-support/round-trip-count'
-import { seedSessionRow, seedSessionRows } from '../test-support/session-row-seed'
+import { seedSessionRows } from '../test-support/session-row-seed'
 import { storeSql } from '../test-support/store-sql'
 import type { WorkspaceQueries } from './executor/sync-drizzle'
+import type { SessionColumnPatch } from './sessions'
 import type { SessionRow } from './types'
 
 const NOW = Date.parse('2026-11-17T12:00:00.000Z')
@@ -128,19 +129,36 @@ describe('sessions.asks_user follows every writer of its inputs', () => {
     }
   }
 
-  /** Write the session's row through the one-row upsert, changing `over`. */
-  async function upsert(id: string, over: Partial<SessionRow> = {}): Promise<void> {
-    const next = { ...(rows.get(id) ?? row(id)), ...over }
+  /** Drive the production insert/column writes, without the fixture upsert's existence read. */
+  async function upsert(
+    id: string,
+    over: Partial<Pick<SessionRow, 'agentState' | 'archived' | 'issueId'>> = {},
+  ): Promise<void> {
+    const previous = rows.get(id)
+    const next = { ...(previous ?? row(id)), ...over }
     rows.set(id, next)
-    await pinned('session upsert', () => seedSessionRow(store, fixtureWriteScope(), next))
+    if (previous === undefined) {
+      await pinned('session insert', () => store.sessions.insertSession(fixtureWriteScope(), next))
+      return
+    }
+    const columns: SessionColumnPatch = {}
+    if ('agentState' in over)
+      columns.agentStateJson = over.agentState ? JSON.stringify(over.agentState) : null
+    if ('archived' in over) columns.archived = over.archived
+    if ('issueId' in over) columns.issueId = over.issueId
+    await pinned('session column update', async () => {
+      expect(await store.sessions.updateColumns(fixtureWriteScope(), next.id, columns)).toMatchObject({
+        kind: 'updated',
+      })
+    })
   }
 
-  /** Maintenance stays in the source statement: one statement, one round trip on both engines. */
-  async function pinned(name: string, write: () => Promise<void>): Promise<void> {
+  /** Maintenance adds no statement or round trip to the production source writes on either engine. */
+  async function pinned(name: string, write: () => Promise<void>, sourceWrites = 1): Promise<void> {
     const { statements, roundTrips, byCall } = await countRoundTrips(store, write)
     expect({ statements, roundTrips }, `${name}: ${JSON.stringify([...byCall])}`).toEqual({
-      statements: 1,
-      roundTrips: 1,
+      statements: sourceWrites,
+      roundTrips: sourceWrites,
     })
   }
 
@@ -326,7 +344,7 @@ describe('sessions.asks_user follows every writer of its inputs', () => {
     await follows('s-many-c', true)
   })
 
-  it('pins offers, checkpoint deletes and 5/200-row session batches at one statement and one round trip', async () => {
+  it('pins offers, checkpoint deletes and 5/200 session writes with no trigger round trips', async () => {
     const id = asSessionId('s-pinned')
     await upsert(id, { agentState: state('working') })
     await pinned('offer insert', () =>
@@ -354,10 +372,17 @@ describe('sessions.asks_user follows every writer of its inputs', () => {
       const batch = Array.from({ length: size }, (_, index) =>
         row(`pin-${size}-${index}`, { agentState: state('needs_user') }),
       )
-      await pinned(`${size}-row insert`, () => seedSessionRows(store, fixtureWriteScope(), batch))
+      // POD-8153 removed whole-row bulk upserts: production inserts each new row
+      // once and updates existing rows by column. The trigger must add no query.
+      await pinned(`${size}-row insert`, () => store.sessions.insertSessions(fixtureWriteScope(), batch), size)
       expect(await column(batch[0]!.id)).toBe(1)
-      const updated = batch.map((row) => ({ ...row, agentState: state('working') }))
-      await pinned(`${size}-row upsert`, () => seedSessionRows(store, fixtureWriteScope(), updated))
+      await pinned(`${size}-row column update`, async () => {
+        for (const row of batch) {
+          expect(await store.sessions.updateColumns(fixtureWriteScope(), row.id, {
+            agentStateJson: JSON.stringify(state('working')),
+          })).toMatchObject({ kind: 'updated' })
+        }
+      }, size)
       expect(await column(batch[0]!.id)).toBe(0)
     }
   })
