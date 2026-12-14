@@ -78,6 +78,13 @@ it('reveals a matching pinned task and restores its saved fold after clearing th
   await screen.findByText('Only responsive target')
   expect(screen.getByTestId('pinned-section-label').getAttribute('aria-expanded')).toBe('true')
 
+  fireEvent.click(screen.getByTestId('pinned-section-label'))
+  await waitFor(() => expect(screen.queryByText('Only responsive target')).toBeNull())
+  fireEvent.change(screen.getByTestId('work-search-input'), {
+    target: { value: 'Only responsive target' },
+  })
+  await screen.findByText('Only responsive target')
+
   fireEvent.click(screen.getByTestId('work-search-clear'))
   await waitFor(() => expect(screen.queryByText('Only responsive target')).toBeNull())
   expect(screen.getByTestId('pinned-section-label').getAttribute('aria-expanded')).toBe('false')

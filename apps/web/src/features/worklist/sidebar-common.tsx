@@ -283,6 +283,7 @@ export function ResizableAside({ children }: { children: ReactNode }): JSX.Eleme
  */
 export function useCollapsedKeys(
   keys: readonly string[],
+  query = '',
 ): [ReadonlySet<string>, (key: string) => void] {
   const ui = useDeviceState() as RoutedUiState | undefined
   const signature = keys.join('\u0000')
@@ -303,11 +304,29 @@ export function useCollapsedKeys(
     () => new Set(keyList.filter((_, index) => bits[index] === '1')),
     [keyList, bits],
   )
+  // A new filter reveals its matches without changing saved folds. Folder
+  // controls still work within that query; clearing it restores the saved set.
+  const [filtered, setFiltered] = useState(() => ({ query, collapsed: new Set<string>() }))
+  useEffect(() => {
+    setFiltered({ query, collapsed: new Set<string>() })
+  }, [query])
   const toggle = useCallback(
     (key: string) => {
+      if (query) {
+        setFiltered((current) => {
+          const next = new Set(current.query === query ? current.collapsed : [])
+          if (next.has(key)) next.delete(key)
+          else next.add(key)
+          return { query, collapsed: next }
+        })
+        return
+      }
       ui?.set(key, ui.get(key) === 'true' ? null : 'true')
     },
-    [ui],
+    [ui, query],
   )
-  return [collapsed, toggle]
+  return [
+    query ? (filtered.query === query ? filtered.collapsed : new Set<string>()) : collapsed,
+    toggle,
+  ]
 }
