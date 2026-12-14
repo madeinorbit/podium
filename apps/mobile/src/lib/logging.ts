@@ -320,16 +320,39 @@ export function createFetchUnloadLogTransport(options: FetchTransportOptions): U
   return {
     forward(input) {
       if (!options.httpOrigin()) return false
-      // The shared sink budgets by characters. Enforce the browser's UTF-8 byte budget too.
-      const records = [...input.records]
-      while (
-        records.length > 1 &&
-        new TextEncoder().encode(JSON.stringify({ ...input, records })).byteLength > 60 * 1024
-      )
-        records.shift()
-      if (new TextEncoder().encode(JSON.stringify({ ...input, records })).byteLength > 60 * 1024)
-        return false
-      void transport.forward({ ...input, records }).catch(() => {})
+      // The shared sink budgets characters. If UTF-8 exceeds the browser's
+      // byte budget, preserve a bounded newest record, including its stack,
+      // rather than copying and repeatedly serializing the whole queue.
+      let payload = input
+      if (new TextEncoder().encode(JSON.stringify(input)).byteLength > 60 * 1024) {
+        const last = input.records.at(-1)
+        if (!last) return false
+        payload = {
+          ...input,
+          records: [
+            {
+              ts: last.ts,
+              ns: last.ns,
+              level: last.level,
+              msg: last.msg.slice(0, 2048),
+              truncated: true,
+              ...(typeof last.source === 'string' ? { source: last.source.slice(0, 256) } : {}),
+              ...(typeof last.reason === 'string' ? { reason: last.reason.slice(0, 256) } : {}),
+              ...(last.err
+                ? {
+                    err: {
+                      name: last.err.name,
+                      message: last.err.message.slice(0, 2048),
+                      ...(last.err.stack ? { stack: last.err.stack.slice(0, 4096) } : {}),
+                    },
+                  }
+                : {}),
+            },
+          ],
+          dropped: Math.min(1_000_000, (input.dropped ?? 0) + input.records.length - 1),
+        }
+      }
+      void transport.forward(payload).catch(() => {})
       return true
     },
   }

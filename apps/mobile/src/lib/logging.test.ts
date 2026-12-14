@@ -221,6 +221,37 @@ describe('installGlobalErrorCapture', () => {
 })
 
 describe('createFetchLogTransport', () => {
+  it('keeps the newest crash and its stack within the keepalive byte limit for Unicode payloads', () => {
+    const fetchImpl = vi.fn(
+      async (_url: RequestInfo | URL, _init?: RequestInit) => ({ ok: true }) as Response,
+    )
+    const transport = createFetchUnloadLogTransport({
+      httpOrigin: () => 'https://podium.example',
+      fetchImpl: fetchImpl as typeof fetch,
+    })
+    const record = {
+      ts: '2026-12-14T05:00:00Z',
+      ns: 'mobile:crash',
+      level: 'error' as const,
+      msg: 'latest',
+      err: { name: 'Error', message: 'latest', stack: 'Error: latest\n at probe.js:1:1' },
+      context: '💥'.repeat(20_000),
+    }
+    expect(
+      transport.forward({
+        origin: { role: 'mobile' },
+        records: [{ ...record, msg: 'earlier' }, record],
+      }),
+    ).toBe(true)
+    const init = fetchImpl.mock.calls[0]?.[1] as RequestInit
+    expect(init.keepalive).toBe(true)
+    expect(new TextEncoder().encode(String(init.body)).byteLength).toBeLessThan(60 * 1024)
+    const sent = JSON.parse(String(init.body)) as LogsForwardInput
+    expect(sent.dropped).toBe(1)
+    expect(sent.records).toEqual([
+      expect.objectContaining({ msg: 'latest', err: record.err, truncated: true }),
+    ])
+  })
   it('hands unload logs to keepalive fetch with the current workspace headers', () => {
     const fetchImpl = vi.fn(async () => ({ ok: true }) as Response)
     const transport = createFetchUnloadLogTransport({
