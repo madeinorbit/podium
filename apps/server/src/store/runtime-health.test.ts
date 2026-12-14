@@ -24,7 +24,7 @@ afterEach(async () => {
 })
 
 async function stores() {
-  const [a, b] = await openWorkspaceStores(['ws_health_a', 'ws_health_b'])
+  const [a, b] = await openWorkspaceStores(['ws_health_a', 'ws_health_b'], { path: ':memory:' })
   opened.push(a)
   return [a, b] as const
 }
@@ -99,6 +99,65 @@ describe('runtime queue health', () => {
     expect(JSON.stringify({ lag, age, both })).not.toMatch(/ws_health_|offline|holder/)
     const empty = await countStatements(a, () => database.runtimeCommandAge([]))
     expect(empty.statements).toBe(0)
+  })
+
+  it('combines held queues once per workspace and excludes finished commands', async () => {
+    const [a, b] = await stores()
+    await command(a, 'test.shared', 5100, 'common')
+    await command(b, 'test.shared', 10_100, 'common')
+    await command(a, 'test.shared', 100_000, 'history')
+    await command(a, 'test.future', -60_000, 'future')
+    await command(b, 'test.unrelated', 100_000)
+    await a.transact(async () => {
+      await a.machineCommands.endUnsent('test.shared-history', {
+        state: 'expired',
+        reason: 'start-by-passed',
+        now: Date.now(),
+      })
+      await a.machineLinks.hold(
+        asMachineId('common'),
+        'holder',
+        'unix:/tmp/holder.sock',
+        Date.now(),
+      )
+    })
+
+    const one = await countStatements(a, () =>
+      a.database.runtimeCommandAge([a.workspaceId, a.workspaceId]),
+    )
+    expect(one.statements).toBe(1)
+    expect(one.result).toEqual([
+      {
+        kind: 'test.future',
+        oldestUndeliveredAgeMs: 0,
+        undelivered: 1,
+        waitingForOfflineMachine: 1,
+      },
+      {
+        kind: 'test.shared',
+        oldestUndeliveredAgeMs: expect.any(Number),
+        undelivered: 1,
+        waitingForOfflineMachine: 0,
+      },
+    ])
+    const both = await countStatements(a, () =>
+      a.database.runtimeCommandAge([b.workspaceId, a.workspaceId, b.workspaceId]),
+    )
+    expect(both.statements).toBe(1)
+    expect(both.result.map((row) => row.kind)).toEqual([
+      'test.future',
+      'test.shared',
+      'test.unrelated',
+    ])
+    expect(both.result.find((row) => row.kind === 'test.shared')).toEqual({
+      kind: 'test.shared',
+      oldestUndeliveredAgeMs: expect.any(Number),
+      undelivered: 2,
+      waitingForOfflineMachine: 1,
+    })
+    expect(
+      both.result.find((row) => row.kind === 'test.shared')?.oldestUndeliveredAgeMs,
+    ).toBeGreaterThanOrEqual(10_000)
   })
 
   it('keeps lag visible while every execution slot is occupied', async () => {

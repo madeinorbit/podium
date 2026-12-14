@@ -257,7 +257,7 @@ export const RUNTIME_COMMAND_AGE: CrossWorkspaceAllowlistEntry = Object.freeze({
   reason:
     "One aggregate of waiting command age, count and missing machine link count across this process's held workspaces; returns kind totals only.",
   index:
-    'idx_machine_commands_state_start_by (workspace_id, state, start_by); machine_links primary key (workspace_id, machine_id)',
+    '(workspace_id, state) range of idx_machine_commands_state_start_by or idx_machine_commands_state_ended; machine_links primary key (workspace_id, machine_id)',
   issue: 'POD-8485',
 })
 

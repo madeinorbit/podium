@@ -232,7 +232,7 @@ const ALLOWLIST: ReadonlyMap<string, string> = new Map([
   ],
   [
     'apps/server/src/store/runtime-health-reads.ts:commandAge',
-    'Groups only waiting commands of the held workspace set, through the workspace/state index; machine_links is a primary-key join. At most 256 kind totals, never finished history (POD-8485).',
+    "Groups only the held workspaces' admitted waiting queues through a (workspace_id, state) command index range; machine_links is a primary-key join. Normal admission caps a machine at 5,000 waiting commands; stop kinds have their own bounds (POD-7907). LIMIT 256 caps kind totals only, never the input rows; no finished history is read (POD-8485, POD-8834).",
   ],
   [
     'apps/server/src/store/blob-deletions.ts:next',

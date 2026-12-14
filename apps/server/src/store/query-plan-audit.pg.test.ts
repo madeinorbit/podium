@@ -231,6 +231,10 @@ const ALLOWLIST: ReadonlyMap<string, string> = new Map([
     "A vault reset only (POD-8454): it deletes the key every session tool token is derived from, so it deletes all of the workspace's tokens with it. An operator action, never on a request path.",
   ],
   [
+    'apps/server/src/store/runtime-health-reads.ts:commandAge',
+    "Health totals over the held workspaces' admitted waiting queues (POD-8834): each LATERAL aggregate seeks the (workspace_id, state) command range, never finished history or another workspace's queue, before combining kinds. Normal admission caps a machine at 5,000 waiting commands; stop kinds have their own bounds (POD-7907). Grouping may sort those queue rows; LIMIT 256 caps kind totals only. The served-queue plan test below measures the command rows read while unrelated waiting rows and finished history grow tenfold, and proves both index-key constraints in the generic plan. machine_links holds only live daemon links; its small-table scan is a cost choice.",
+  ],
+  [
     'apps/server/src/store/blob-deletions.ts:next',
     'The first due_at entry of the workspace covering index, LIMIT 1: a head seek independent of the retained file count (POD-8560).',
   ],
@@ -1354,6 +1358,7 @@ interface PlanNode {
   readonly Strategy?: string
   readonly 'Sort Key'?: readonly string[]
   readonly 'Presorted Key'?: readonly string[]
+  readonly 'Actual Loops'?: number
   readonly Plans?: readonly PlanNode[]
 }
 
@@ -1667,7 +1672,10 @@ function withValues(sql: string, values: readonly string[]): string {
 async function explainShaped(
   db: AuditDb,
   sql: string,
-  shape: Omit<HintShape, 'reason'> & { readonly off?: readonly string[] },
+  shape: Omit<HintShape, 'reason'> & {
+    readonly off?: readonly string[]
+    readonly execute?: boolean
+  },
 ): Promise<PlanNode> {
   try {
     await db.begin(async (tx) => {
@@ -1680,7 +1688,7 @@ async function explainShaped(
           : planOf(
               await rowsOf<{ 'QUERY PLAN': unknown }>(
                 tx,
-                `EXPLAIN (FORMAT JSON) ${withValues(sql, shape.values)}`,
+                `EXPLAIN (${shape.execute ? 'ANALYZE, BUFFERS, ' : ''}FORMAT JSON) ${withValues(sql, shape.values)}`,
               ),
             )
       throw new Planned(plan)
@@ -1863,6 +1871,79 @@ describe.runIf(ENGINE === 'pg')('every Postgres query is served by an index (POD
       expect(entry.findings).toEqual([])
     }
   })
+  it('reads only served waiting queues as command history and unrelated queues grow', async () => {
+    const statements = audited.filter(
+      (entry) => entry.key === 'apps/server/src/store/runtime-health-reads.ts:commandAge',
+    )
+    expect(statements).toHaveLength(1)
+    const statement = statements[0] as AuditedStatement
+    const values = [`'["ws_health_served_a","ws_health_served_b","ws_health_served_a"]'`, '256']
+    for (const history of [1000, 10_000]) {
+      const workspaces = `(VALUES
+        ('ws_health_served_a', true), ('ws_health_served_b', true),
+        ('ws_health_other_a', false), ('ws_health_other_b', false)
+      ) AS ws(id, served)`
+      const reshape = [
+        'SET LOCAL session_replication_role = replica',
+        'DELETE FROM machine_commands',
+        'DELETE FROM machine_links',
+        `INSERT INTO machine_commands
+          (workspace_id, id, machine_id, seq, kind, partition_key, body_json, state,
+           created_at, updated_at, ended_at)
+          SELECT ws.id, 'history-' || g, 'history', g, 'test.' || (g % 3), 'health',
+            '{}', 'succeeded', 0, 1, 1
+          FROM ${workspaces} CROSS JOIN generate_series(1, ${history}) AS g`,
+        `INSERT INTO machine_commands
+          (workspace_id, id, machine_id, seq, kind, partition_key, body_json, state,
+           created_at, updated_at)
+          SELECT ws.id, 'waiting-' || g, 'machine-' || (g % 2), g, 'test.' || (g % 3),
+            'health', '{}', 'waiting', 2, 2
+          FROM ${workspaces}
+          CROSS JOIN LATERAL generate_series(1, CASE WHEN ws.served THEN 12 ELSE ${history} END) AS g`,
+        `INSERT INTO machine_links (workspace_id, machine_id, holder, address, attached_at)
+          SELECT ws.id, 'machine-' || (g * 2), 'holder', 'unix:/tmp/holder.sock', 1
+          FROM ${workspaces} CROSS JOIN generate_series(0, 49) AS g`,
+      ]
+      const shape = { reshape, analyze: ['machine_commands', 'machine_links'] }
+      const generic = await explainShaped(admin, statement.sql, shape)
+      const measured = await explainShaped(admin, statement.sql, {
+        ...shape,
+        values,
+        execute: true,
+      })
+      const commandIndexes = (plan: PlanNode) =>
+        nodesOf(plan).filter(
+          (node) => schema.tableOfIndex.get(node['Index Name'] ?? '') === 'machine_commands',
+        )
+      for (const plan of [generic, measured]) {
+        expect(commandIndexes(plan).length).toBeGreaterThan(0)
+        expect(
+          nodesOf(plan).filter(
+            (node) =>
+              node['Relation Name'] === 'machine_commands' && node['Node Type'] === 'Seq Scan',
+          ),
+        ).toEqual([])
+        for (const node of commandIndexes(plan)) {
+          expect([
+            'idx_machine_commands_state_start_by',
+            'idx_machine_commands_state_ended',
+          ]).toContain(node['Index Name'])
+          expect(node['Index Cond']).toMatch(/workspace_id/)
+          expect(node['Index Cond']).toMatch(/state/)
+        }
+      }
+      const read = nodesOf(measured)
+        .filter((node) => node['Relation Name'] === 'machine_commands')
+        .reduce((sum, node) => sum + (node['Actual Rows'] ?? 0) * (node['Actual Loops'] ?? 0), 0)
+      expect(read).toBe(24)
+      expect(measured['Actual Rows']).toBe(3)
+      console.log(
+        `command-age shape: ${history * 4} finished, ${history * 2} unserved waiting; ` +
+          `${read} served waiting entries read, ${measured['Actual Rows']} kind totals; ` +
+          `indexes ${indexesInPlan(measured).join(', ')}`,
+      )
+    }
+  }, 60_000)
 
   it('keeps file audit probes on full reference keys at every padded page size', async () => {
     const probes = audited.filter((entry) =>
