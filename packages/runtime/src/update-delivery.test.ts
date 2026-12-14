@@ -60,6 +60,10 @@ function streamingFetch(chunks: Uint8Array[], declareLength: boolean): typeof fe
   }) as unknown as typeof fetch
 }
 
+function fetchResponse(response: Response): typeof fetch {
+  return (async () => response) as unknown as typeof fetch
+}
+
 describe('decideProgressReport', () => {
   it('speaks the first time bytes arrive, whatever the numbers say', () => {
     expect(decideProgressReport(undefined, undefined, 0, undefined)).toBe(true)
@@ -156,6 +160,82 @@ describe('fetchArtifact progress', () => {
         },
       ),
     ).rejects.toThrow(/digest/i)
+  })
+
+  it('distinguishes a short body from a complete artifact with a bad digest', async () => {
+    const artifact = artifactOf([chunk(1, 16), chunk(2, 16)])
+    const response = new Response(artifact.bytes.subarray(0, 16), {
+      headers: { 'content-length': '32' },
+    })
+    await expect(fetchArtifact(artifact, { fetch: fetchResponse(response), pubkey })).rejects.toThrow(
+      'artifact download failed: expected 32 bytes, received 16',
+    )
+    expect(response.body?.locked).toBe(false)
+  })
+
+  it('cancels a body that exceeds its declared length before reading any more', async () => {
+    const artifact = artifactOf([chunk(1, 16)])
+    let canceled = false
+    const response = new Response(new ReadableStream<Uint8Array>({
+      start(controller) { controller.enqueue(artifact.bytes) },
+      cancel() { canceled = true },
+    }), { headers: { 'content-length': '8' } })
+    await expect(fetchArtifact(artifact, {
+      fetch: fetchResponse(response), pubkey, downloadStallTimeoutMs: 30,
+    })).rejects.toThrow('artifact download failed: expected 8 bytes, received 16')
+    expect(canceled).toBe(true)
+    expect(response.body?.locked).toBe(false)
+  })
+
+  it('includes the received byte count when the transport errors mid-body', async () => {
+    const artifact = artifactOf([chunk(1, 16), chunk(2, 16)])
+    let reads = 0
+    const response = new Response(new ReadableStream<Uint8Array>({
+      pull(controller) {
+        if (reads++ === 0) controller.enqueue(artifact.bytes.subarray(0, 16))
+        else controller.error(new Error('connection reset'))
+      },
+    }), { headers: { 'content-length': '32' } })
+    await expect(fetchArtifact(artifact, { fetch: fetchResponse(response), pubkey })).rejects.toThrow(
+      'artifact download failed after 16 of 32 bytes: connection reset',
+    )
+    expect(response.body?.locked).toBe(false)
+  })
+
+  it('does not use the encoded HTTP length as the decoded artifact length', async () => {
+    const artifact = artifactOf([chunk(1, 32)])
+    const seen: DeliveryProgress[] = []
+    // Fetch exposes decoded bytes while preserving the wire headers.
+    const response = new Response(artifact.bytes, {
+      headers: { 'content-length': '8', 'content-encoding': 'gzip' },
+    })
+    const { bytes } = await fetchArtifact(artifact, {
+      fetch: fetchResponse(response), pubkey, onProgress: (progress) => seen.push(progress),
+    })
+    expect(bytes).toEqual(artifact.bytes)
+    expect(seen).toEqual([{ phase: 'downloading', receivedBytes: 32 }])
+  })
+
+  it('ignores a fractional length instead of using it as an allocation size', async () => {
+    const artifact = artifactOf([chunk(1, 16)])
+    const seen: DeliveryProgress[] = []
+    const response = new Response(artifact.bytes, { headers: { 'content-length': '1.5' } })
+    const { bytes } = await fetchArtifact(artifact, {
+      fetch: fetchResponse(response), pubkey, onProgress: (progress) => seen.push(progress),
+    })
+    expect(bytes).toEqual(artifact.bytes)
+    expect(seen).toEqual([{ phase: 'downloading', receivedBytes: 16 }])
+  })
+
+  it('records expected and received digests for a complete but different body', async () => {
+    const artifact = artifactOf([chunk(1, 32)])
+    const other = artifactOf([chunk(2, 32)])
+    await expect(fetchArtifact(artifact, {
+      fetch: streamingFetch([other.bytes], true), pubkey,
+    })).rejects.toThrow(
+      `digest verification FAILED — refusing to install the artifact ` +
+      `(32 bytes; expected ${artifact.digest}; received ${other.digest})`,
+    )
   })
 
   it('names an address that cannot resolve or accept a connection as permanent', async () => {
