@@ -83,7 +83,7 @@ it('serves the matching signed feed, artifacts and bootstrap without a workspace
   const manifest = await (await app.request(`${PREBUILT_DAEMON_ROUTE}/podium-update.json`)).json()
   expect(manifest).toMatchObject({
     version: f.version,
-    daemonWire: { min: DAEMON_WIRE_VERSION, max: DAEMON_WIRE_VERSION },
+    daemonWire: { min: MIN_DAEMON_WIRE_VERSION, max: DAEMON_WIRE_VERSION },
   })
   expect(manifest).not.toHaveProperty('trust')
   expect(manifest).toMatchObject({ publisherPubkey: f.publicKey, sourceDigest: f.sourceDigest })
