@@ -278,7 +278,11 @@ export function registerMemberRoutes(
         memberId: invite.memberId,
         role: invite.role,
       })
-    return c.json({ invite, url: linkFor(c, invite.token).href, mailSent: result.mailed })
+    // The edition's acceptance page also owns copied links when mail is unavailable.
+    const url =
+      options.identity.core.invitationUrl?.(invite.token, options.identity.workspaceId) ??
+      linkFor(c, invite.token).href
+    return c.json({ invite, url, mailSent: result.mailed })
   })
   routes.post('/revoke', async (c) => {
     const {

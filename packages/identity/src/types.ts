@@ -90,8 +90,8 @@ export interface IdentityConfig {
    */
   memberLimit?: (workspaceId: string) => Promise<number | null>
   /**
-   * The link an invitee opens, for an edition that mails invitations. Absent:
-   * no invitation is mailed and the admin copies the link the route builds.
+   * The link an invitee opens, used for both mail and the admin's copyable link.
+   * Absent: no invitation is mailed and the route builds a local-account link.
    */
   invitationUrl?: (token: string, workspaceId: string) => string
   /**
@@ -197,6 +197,8 @@ export type TransactionPort<Db> = <T>(fn: (db: Db) => Promise<T>) => Promise<T>
 export interface IdentityCore {
   readonly countedLimits: CountedLimits
   capabilities(): Capabilities
+  /** The edition's invitation destination, including its workspace selector. */
+  invitationUrl?(token: string, workspaceId: string): string
   accounts: AccountOperations
   signIn: SignInOperations
   deviceSignIns: DeviceSignInOperations

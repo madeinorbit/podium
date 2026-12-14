@@ -53,6 +53,7 @@ export async function buildIdentity(
   const core: IdentityCore = {
     countedLimits,
     capabilities: () => capabilities,
+    ...(config.invitationUrl ? { invitationUrl: config.invitationUrl } : {}),
     accounts,
     signIn: signInOperations(runtime, credentials, countedLimits),
     deviceSignIns,
