@@ -10698,7 +10698,7 @@ html[data-podium-platform="linux"]
   border: 1px solid var(--input);
   border-radius: 8px;
   background: var(--background);
-  color: var(--text-dim, var(--muted-foreground));
+  color: var(--muted-foreground);
   font-family: var(--font-sans);
   font-size: 12px;
   line-height: 18px;

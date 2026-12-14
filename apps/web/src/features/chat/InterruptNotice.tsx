@@ -27,10 +27,7 @@ export const InterruptNotice = observer(function InterruptNotice({
   /** A request refused before it could create a Stop record. Shares the same seat. */
   error?: string | null | undefined
 }): JSX.Element | null {
-  const { endSession, dismissEffect } = {
-    endSession: useCommands<Trpc>().sessions.stop,
-    dismissEffect: useCommands<Trpc>().sessions.dismissEffect,
-  }
+  const commands = useCommands<Trpc>().sessions
   const interrupting = !error && session?.interrupting
   if (!error && !interrupting && !session?.interruptStuck) return null
   const stop = error ? undefined : session?.interrupt
@@ -55,6 +52,16 @@ export const InterruptNotice = observer(function InterruptNotice({
                 : (stop?.error?.message ?? 'The agent is still working.'))}
           </span>
         </div>
+        {interrupting && stop?.canCancel && (
+          <button
+            type="button"
+            data-pressable
+            className="shrink-0 rounded-[4px] px-1.5 py-1 text-muted-foreground hover:bg-chip hover:text-text-strong"
+            onClick={() => void commands.cancelEffect(stop.id)}
+          >
+            {stop.cancelLabel}
+          </button>
+        )}
         {!interrupting && stop && session && (
           <div className="flex shrink-0 items-center gap-1">
             <button
@@ -62,15 +69,15 @@ export const InterruptNotice = observer(function InterruptNotice({
               data-pressable
               className="rounded-[4px] px-1.5 py-1 font-semibold text-destructive hover:bg-chip"
               title="End the session now, discarding unsaved work"
-              onClick={() => void endSession(asSessionId(session.id), { force: true })}
+              onClick={() => void commands.stop(asSessionId(session.id), { force: true })}
             >
               Kill
             </button>
             <button
               type="button"
               data-pressable
-              className="rounded-[4px] px-1.5 py-1 text-text-dim hover:bg-chip hover:text-text-strong"
-              onClick={() => void dismissEffect(stop.id)}
+              className="rounded-[4px] px-1.5 py-1 text-muted-foreground hover:bg-chip hover:text-text-strong"
+              onClick={() => void commands.dismissEffect(stop.id)}
             >
               Dismiss
             </button>

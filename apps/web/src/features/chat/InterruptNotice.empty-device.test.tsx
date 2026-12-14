@@ -73,6 +73,8 @@ it.each([
   const seat = screen.getByTestId('input-seat')
   expect(seat.contains(pending)).toBe(true)
   expect(screen.queryByTestId('command-status-strip')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+    expect(mounted.commands.cancelEffect).toHaveBeenCalledWith('eff_stop')
   act(() =>
     mounted.pool.apply({
       type: 'update',
