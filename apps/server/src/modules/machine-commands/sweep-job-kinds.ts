@@ -1,7 +1,7 @@
 /**
  * THE MACHINE COMMAND SWEEP AS JOBS: THE HANDLERS (POD-7291). What each job does is in
- * `sweep-jobs.ts`. Each run does at most `maxItems` rows per table in ONE short transaction, which also
- * finishes the job: at once again when the batch was full, else at the next due time it reads,
+ * `sweep-jobs.ts`. Each run does at most `maxItems` rows per table in ONE short transaction,
+ * which also finishes the job: at once again when a batch was full, else at the next due time it reads,
  * or done when there is none. A run needs no machine and no device: it reads and writes the
  * workspace's rows only, and the `onCommandEnded` handlers run in its transaction.
  */

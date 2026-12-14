@@ -1083,15 +1083,18 @@ describe('POD-6148 — every repository query is served by an index', () => {
       (entry) => entry.key === 'apps/server/src/store/machine-moves.ts:purgeEnded',
     )
     expect(entries).toHaveLength(1)
-    const entry = entries[0]!
-    const plan = entry.plan.join(' | ')
-    expect(plan).toMatch(
-      /SEARCH machine_moves USING INDEX idx_machine_moves_ended \(workspace_id=\? AND updated_at<\?\)/,
-    )
-    expect(plan).toMatch(/SEARCH machine_moves USING INDEX \S+ \(workspace_id=\? AND id=\?\)/)
-    expect(plan).not.toMatch(/SCAN machine_moves\b|USE TEMP B-TREE/)
-    expect(entry.findings).toEqual([])
-    console.log(`move purge plan: ${plan}`)
+    for (const entry of entries) {
+      const plan = entry.plan.join(' | ')
+      expect(plan).toMatch(
+        /SEARCH machine_moves USING INDEX idx_machine_moves_ended \(workspace_id=\? AND updated_at<\?\)/,
+      )
+      expect(plan).toMatch(
+        /SEARCH machine_moves USING (?:COVERING )?INDEX \S+ \(workspace_id=\? AND id=\?\)/,
+      )
+      expect(plan).not.toMatch(/SCAN machine_moves\b|USE TEMP B-TREE/)
+      expect(entry.findings).toEqual([])
+      console.log(`move purge plan: ${plan}`)
+    }
   })
 
   it('joins offered conversation files once with composite-key segment seeks (POD-7433)', () => {
