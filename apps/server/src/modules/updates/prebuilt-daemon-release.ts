@@ -163,7 +163,8 @@ export async function openPrebuiltDaemonRelease(
           (candidate) => name === candidate.file || name === `${candidate.file}.sig`,
         )
         if (!artifact) return c.text('not found', 404)
-        if (name.endsWith('.sig')) return c.text(artifact.signature)
+        if (name.endsWith('.sig'))
+          return c.text(artifact.signature, 200, { 'cache-control': 'no-store' })
         const opened = await openDevBundle(artifact.path)
         if (!opened) return c.text('not found', 404)
         if (c.req.method === 'HEAD' && opened.body instanceof ReadableStream)
@@ -172,6 +173,7 @@ export async function openPrebuiltDaemonRelease(
           headers: {
             'content-type': 'application/gzip',
             'content-length': String(opened.size),
+            'cache-control': 'no-store',
           },
         })
       })
