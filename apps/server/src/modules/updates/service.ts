@@ -71,6 +71,8 @@ export class CoordinatorGrantUnavailableError extends Error {
 }
 
 export interface UpdatesDeps {
+  /** Only a deployment publishing its exact daemon build may grant on connection. */
+  hostedDaemonSource?: string
   /** Synchronous checkpoint: execution authority must survive before dispatch. */
   recovery?: UpdateRecoveryPersistence
   /** A sealed transfer/recovery candidate may project, but never checkpoint or dispatch. */
@@ -1199,6 +1201,18 @@ export class UpdatesService {
    * parameter the grant they issued was byte-identical, which is why the
    * 2026-08-31 restart could only be attributed by eliminating code paths.
    */
+  async convergeHostedDaemon(machineId: MachineId): Promise<void> {
+    const sourceDigest = this.deps.hostedDaemonSource
+    if (!sourceDigest || this.deps.recoveryOnly) return
+    // Progress and terminal failures retain their ordinary retry/repair semantics.
+    const state = this.machineStates.get(machineId)
+    if (state && state.state !== 'current') return
+    await this.authorizeMachine(machineId, {
+      initiator: { kind: 'hosted-deployment', sourceDigest },
+      eligibility: 'the enrolled machine must run the deployed server’s matching daemon',
+    })
+  }
+
   async authorizeMachine(machineId: MachineId, cause: GrantCause): Promise<MachineApplyOutcome> {
     // `project()`, because this issues a grant (POD-2180): a wave continued from
     // inside the lookup would move machines this row is not about, and then this

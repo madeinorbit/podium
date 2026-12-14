@@ -71,6 +71,41 @@ const m = (id: string, over: Record<string, unknown> = {}) => ({
 })
 
 describe('UpdatesService', () => {
+  it('grants the deployment matching daemon on connect only for hosted publications', async () => {
+    const sourceDigest = 'abcdef0'.padEnd(40, '1')
+    const recordGrant = vi.fn()
+    const machine = m('hosted', { version: '0.4.0' })
+    const { svc, send } = make([machine], { hostedDaemonSource: sourceDigest, recordGrant })
+    await svc.setTarget({
+      version: '0.4.1',
+      critical: true,
+      trust: 'instance',
+      artifacts: {
+        headless: { delivery: 'feed', platforms: {} },
+      },
+    })
+    await svc.convergeHostedDaemon(asMachineId('hosted'))
+    expect(send).toHaveBeenCalledTimes(1)
+    expect(recordGrant).toHaveBeenCalledWith(
+      expect.objectContaining({
+        initiator: { kind: 'hosted-deployment', sourceDigest },
+        targetVersion: '0.4.1',
+      }),
+    )
+    await svc.convergeHostedDaemon(asMachineId('hosted'))
+    expect(send).toHaveBeenCalledTimes(1)
+
+    const selfHosted = make([machine])
+    await selfHosted.svc.setTarget({
+      version: '0.4.1',
+      critical: true,
+      artifacts: {
+        headless: { delivery: 'feed', platforms: {} },
+      },
+    })
+    await selfHosted.svc.convergeHostedDaemon(asMachineId('hosted'))
+    expect(selfHosted.send).not.toHaveBeenCalled()
+  })
   it('never grants an older release to a newer machine through a wave, Apply or repair', async () => {
     const version = '0.4.1-dev.16+bbbbbbb'
     const { svc, send } = make([m('newer', { version })])

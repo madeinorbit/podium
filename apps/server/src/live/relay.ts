@@ -407,7 +407,11 @@ interface SessionRegistryOptions {
   /** Public half of this server's update-signing key, sent on every successful machine hello. */
   updatePubkey?: () => string
   /** Deployment-pinned publication key for prebuilt matching daemons; contains no private key. */
-  daemonRelease?: { publicKey: string; rotations: readonly UpdateKeyRotation[] }
+  daemonRelease?: {
+    publicKey: string
+    rotations: readonly UpdateKeyRotation[]
+    sourceDigest: string
+  }
   /** Signed transition path to the current update key. */
   updateKeyRotations?: () => readonly UpdateKeyRotation[]
   /**
@@ -1302,6 +1306,7 @@ export class SessionRegistry {
       // The process's targets (POD-8192): resolved once for every workspace it holds. Only the
       // installation's workspace seeds them from its checkpoint.
       targets: channelTargets,
+      ...(deploymentUpdateKey ? { hostedDaemonSource: deploymentUpdateKey.sourceDigest } : {}),
       restoresTargets: buildInstallation !== null,
       concurrency: 3,
       // Read per call for the same reason `MachinesService` reads it per call:
@@ -3172,6 +3177,7 @@ export class SessionRegistry {
       return Promise.all([
         updateFleetBridge.onFleetChanged(),
         installation?.updatesReconciler.onMachineConnected(machineId),
+        updatesService.convergeHostedDaemon(asMachineId(machineId)),
       ])
     })
     this.bus.on('machine.disconnected', () => updateFleetBridge.onFleetChanged())

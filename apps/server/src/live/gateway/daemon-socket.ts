@@ -749,6 +749,8 @@ export function wireMachineSocket(ws: GatewaySocket, registry: SessionRegistry):
         )
       } else {
         await registry.live.updates.onStatus(principal.machine, message)
+        if (message.state === 'current' && !message.grantId)
+          await registry.live.updates.convergeHostedDaemon(principal.machine)
         if (!recoveryTransportOnly(registry))
           await registry.live.updateFleetBridge?.onFleetChanged()
       }

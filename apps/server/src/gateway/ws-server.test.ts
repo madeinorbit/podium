@@ -80,7 +80,13 @@ async function handlerWithBuckets(): Promise<{
 
 /** The shape the native handler reads off a socket: its plane and its emitter. */
 const socketOf = (kind: string | undefined, seen: string[]) => ({
-  data: { kind, socket: { emit: (_event: string, frame: string) => seen.push(frame) } },
+  data: {
+    kind,
+    socket: {
+      takePressureFrame: () => false,
+      emit: (_event: string, frame: string) => seen.push(frame),
+    },
+  },
 })
 
 describe('native message attribution', () => {

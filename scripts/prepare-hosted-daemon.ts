@@ -45,6 +45,13 @@ export async function prepareHostedDaemon(input: {
   platforms?: readonly HeadlessPlatform[]
 }): Promise<void> {
   const root = resolve(import.meta.dir, '..')
+  if (
+    execFileSync('git', ['status', '--porcelain', '--untracked-files=no'], {
+      cwd: root,
+      encoding: 'utf8',
+    }).trim()
+  )
+    throw new Error('hosted daemon preparation requires a clean pinned OSS checkout')
   const sha = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: root, encoding: 'utf8' }).trim()
   const seconds = execFileSync('git', ['show', '-s', '--format=%ct', 'HEAD'], {
     cwd: root,

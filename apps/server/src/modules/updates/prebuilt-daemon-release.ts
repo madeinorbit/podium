@@ -129,6 +129,7 @@ export async function openPrebuiltDaemonRelease(
   ].join('\n')
   return {
     target,
+    sourceDigest: publication.sourceDigest,
     installerUrl,
     publicKey: publication.publicKey,
     rotations: publication.rotations as UpdateKeyRotation[],

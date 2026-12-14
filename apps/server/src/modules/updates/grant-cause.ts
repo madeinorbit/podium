@@ -30,6 +30,8 @@
 
 /** What set a grant in motion. Every arm names something a human can point at. */
 export type GrantInitiator =
+  /** The hosted deployment requires its enrolled machines to run its matching build. */
+  | { kind: 'hosted-deployment'; sourceDigest: string }
   /** The `machines` step of a durable update operation — a click, with a record. */
   | { kind: 'operation'; operationId?: string; step: string }
   /** That same operation's one automatic retry after a stall (§3.3). */
@@ -89,6 +91,8 @@ export const GRANT_EVENT_KIND = 'update.grant'
 /** A one-line English rendering, for the log line that accompanies the record. */
 export function describeGrantCause(record: GrantRecord): string {
   switch (record.initiator.kind) {
+    case 'hosted-deployment':
+      return `the hosted deployment at ${record.initiator.sourceDigest}`
     case 'operation':
       return `the "${record.initiator.step}" step of update operation ${record.initiator.operationId ?? '(unrecorded)'}`
     case 'operation-retry':
