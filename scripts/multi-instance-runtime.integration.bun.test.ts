@@ -276,7 +276,7 @@ function instanceEnv(
 /** Compile the real packaged entry in an isolated tree, independent of dist-bun artifacts. */
 function buildPackagedCli(
   version = '9.9.9',
-  options: { bootstrap?: string; sourceSha?: string } = {},
+  options: { entrypoint?: string; sourceSha?: string } = {},
 ): string {
   const cached = packagedClis.get(version)
   if (cached) return cached
@@ -292,12 +292,8 @@ function buildPackagedCli(
   for (const dir of ['apps', 'packages']) {
     symlinkSync(join(ROOT, dir), join(buildRoot, dir), 'dir')
   }
-  const entry = options.bootstrap ? 'fixture-compiled.ts' : 'cli-compiled.ts'
-  if (options.bootstrap)
-    writeFileSync(
-      join(scriptsDir, entry),
-      `${options.bootstrap}\nawait import('./cli-compiled.ts')\n`,
-    )
+  const entry = options.entrypoint ?? join(scriptsDir, 'cli-compiled.ts')
+  const entryRoot = options.entrypoint ? ROOT : buildRoot
 
   const executable = join(buildRoot, 'podium-cli')
   execFileSync(
@@ -308,16 +304,17 @@ function buildPackagedCli(
       '--conditions=@podium/source',
       '--define',
       `process.env.PODIUM_APP_VERSION=${JSON.stringify(version)}`,
+      ...(options.entrypoint ? ['--define', 'process.env.NODE_ENV="production"'] : []),
       ...(options.sourceSha
         ? ['--define', `process.env.PODIUM_SOURCE_SHA=${JSON.stringify(options.sourceSha)}`]
         : []),
-      join(scriptsDir, entry),
-      join(buildRoot, 'apps/daemon/src/discovery-worker.ts'),
-      join(buildRoot, 'apps/server/src/sync-worker/sync-worker.ts'),
+      entry,
+      join(entryRoot, 'apps/daemon/src/discovery-worker.ts'),
+      join(entryRoot, 'apps/server/src/sync-worker/sync-worker.ts'),
       '--outfile',
       executable,
     ],
-    { cwd: buildRoot, stdio: 'pipe' },
+    { cwd: entryRoot, stdio: 'pipe' },
   )
   packagedClis.set(version, executable)
   return executable
@@ -1581,28 +1578,9 @@ exec "$CANARY_REAL_CLI" "$@"
     put('CHANGELOG.md', '# Fixture\n\n## [Unreleased]\n\nServer self-update.\n')
     commit('Next fixture release')
 
-    // Stub only the companion public shell document. The actual private feed,
-    // artifact download, signature verification, swap and all process boots run.
-    const bootstrap = `
-const originalFetch = globalThis.fetch
-const shell = ${JSON.stringify({
-      version: '9.0.0-dev.1',
-      bridgeVersion: 1,
-      platforms: {
-        'linux-x86_64': {
-          url: 'https://github.com/madeinorbit/podium/releases/download/dev/Podium.AppImage',
-          signature: 'fixture-shell-signature',
-        },
-      },
-    })}
-globalThis.fetch = Object.assign(async (input, init) => {
-  const url = input instanceof Request ? input.url : String(input)
-  if (url.startsWith('https://') && url.endsWith('/dev/latest.json')) return Response.json(shell)
-  return originalFetch(input, init)
-}, originalFetch)
-`
+    const entrypoint = join(ROOT, 'scripts/fixtures/coordinator-self-update-entry.ts')
     const oldVersion = `9.0.0-dev.1+${baselineSha}`
-    const initialBinary = buildPackagedCli(oldVersion, { bootstrap, sourceSha: baselineSha })
+    const initialBinary = buildPackagedCli(oldVersion, { entrypoint, sourceSha: baselineSha })
     const executable = join(installDir, 'podium')
     cpSync(initialBinary, executable)
     writeFileSync(join(installDir, 'VERSION'), `${oldVersion}\n`)
@@ -1679,7 +1657,7 @@ globalThis.fetch = Object.assign(async (input, init) => {
       if (!proposal || proposal.state !== 'pending')
         throw new Error(`expected a pending release: ${JSON.stringify(proposal)}`)
       const nextBinary = buildPackagedCli(proposal.version, {
-        bootstrap,
+        entrypoint,
         sourceSha: proposal.headSha,
       })
       const pack = join(TEST_ROOT, 'self-update-package')
