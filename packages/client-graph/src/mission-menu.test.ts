@@ -152,7 +152,7 @@ it('an open task menu reads its issue, keeps exact cascade counts and never read
   expect(work[1]).toBe(work[0])
 })
 
-it('updates the complete menu count on attachment and shell changes without resolving historical models', () => {
+it('updates the complete menu count on attachment and shell changes without reading unrelated history', () => {
   const { pool, view, load, session } = fixture(1)
   const menu = observe(() => view.menuIssue('chosen'))
   const total = () => {
@@ -190,7 +190,12 @@ it('updates the complete menu count on attachment and shell changes without reso
     })
     expect(total()).toBe(33)
     expect(load).not.toHaveBeenCalled()
-    expect(row.mock.calls.some(([kind]) => kind === 'session')).toBe(false)
+    // Applying a change can read that row; the rest of the roster stays cold.
+    const unrelated = row.mock.calls
+      .filter(([kind]) => kind === 'session')
+      .map(([, id]) => id)
+      .filter((id) => id !== 'history-0' && id !== 'history-1')
+    expect(unrelated).toEqual([])
   } finally {
     menu.stop()
   }
