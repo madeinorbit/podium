@@ -3298,3 +3298,117 @@ describe('coordinator approval guards', () => {
     )
   })
 })
+
+describe('selected coordinator grant admission', () => {
+  const target: UpdateTarget = {
+    version: '0.4.1-dev.20+bbbbbbb',
+    critical: false,
+    artifacts: { headless: { delivery: 'feed', platforms: {} } },
+  }
+  const cause: GrantCause = {
+    initiator: { kind: 'operation', operationId: 'op_test', step: 'machines' },
+    eligibility: 'selected by the operation wave',
+  }
+  const host = () =>
+    m('host', {
+      name: 'server-host',
+      version: '0.4.1-dev.19+aaaaaaa',
+      state: 'current',
+      coordinator: true,
+      presenceSource: 'supervisor',
+      deliveryCaps: ['update.delivery.feed'],
+    })
+
+  afterEach(() => resetLogging())
+
+  function captureSkips() {
+    const records: Record<string, unknown>[] = []
+    resetLogging()
+    setLogLevel('info')
+    addSink({
+      name: 'selected-grant-skips',
+      write: (record) => {
+        if (record.msg === 'update grant skipped') records.push(record)
+      },
+    })
+    return records
+  }
+
+  it('grants an older current coordinator after the remote canary proves the target', async () => {
+    const machines = [m('peer'), host()]
+    const { svc, send } = make(machines, { approvedTarget: async () => target })
+    const dispatch = vi.fn()
+    await svc.targets.setTarget(target)
+    await svc.handleCoordinatorUpdate('host', { active: async () => true, dispatch })
+    expect(await svc.tick('dev', cause)).toEqual(['peer'])
+    expect(dispatch).not.toHaveBeenCalled()
+    machines[0]!.version = target.version
+    await svc.onStatus(asMachineId('peer'), {
+      type: 'updateStatus',
+      grantId: 'g1',
+      targetVersion: target.version,
+      version: target.version,
+      state: 'current',
+    })
+    expect(await svc.tick('dev', cause)).toEqual(['host'])
+    expect(dispatch).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ type: 'updateGrant', grantId: 'g2', target }),
+    )
+    expect(send.mock.calls.map(([id]) => id)).toEqual(['peer'])
+  })
+
+  it.each(['missing', 'inactive'] as const)(
+    'explains a %s coordinator handler and fails an operation grant immediately',
+    async (handler) => {
+      const skips = captureSkips()
+      const { svc, send } = make([host()], { approvedTarget: async () => target })
+      const dispatch = vi.fn()
+      await svc.targets.setTarget(target)
+      if (handler === 'inactive')
+        await svc.handleCoordinatorUpdate('host', { active: async () => false, dispatch })
+
+      // Reconnect/read ticks may precede operation registration; they must hold.
+      expect(await svc.tick()).toEqual([])
+      await expect(svc.tick('dev', cause)).rejects.toThrow(`coordinator-handler-${handler}`)
+      expect(skips).toHaveLength(2)
+      expect(skips).toEqual([
+        expect.objectContaining({
+          machineId: 'host',
+          machine: 'server-host',
+          targetVersion: target.version,
+          fromVersion: '0.4.1-dev.19+aaaaaaa',
+          state: 'current',
+          reason: `coordinator-handler-${handler}`,
+          initiator: { kind: 'wave-continuation' },
+        }),
+        expect.objectContaining({ reason: `coordinator-handler-${handler}`, initiator: cause.initiator }),
+      ])
+      expect(send).not.toHaveBeenCalled()
+      expect(dispatch).not.toHaveBeenCalled()
+    },
+  )
+
+  it('explains a newer-version guard on a direct coordinator selection', async () => {
+    const skips = captureSkips()
+    const { svc, send } = make([m('host', { version: '0.4.1-dev.21+ccccccc' })])
+    expect(await svc.grantCoordinatorUpdate('host', 'dev', target, cause)).toBe(false)
+    expect(skips).toEqual([
+      expect.objectContaining({ machineId: 'host', reason: 'newer-than-target', targetVersion: target.version }),
+    ])
+    expect(send).not.toHaveBeenCalled()
+  })
+
+  it('explains an exact-target approval refusal before dispatch', async () => {
+    const skips = captureSkips()
+    const { svc, send } = make([host()], { approvedTarget: async () => undefined })
+    const dispatch = vi.fn()
+    await svc.targets.setTarget(target)
+    await svc.handleCoordinatorUpdate('host', { active: async () => true, dispatch })
+    await expect(svc.tick('dev', cause)).rejects.toThrow('approval of the exact target')
+    expect(skips).toEqual([
+      expect.objectContaining({ machineId: 'host', reason: 'coordinator-target-unapproved' }),
+    ])
+    expect(send).not.toHaveBeenCalled()
+    expect(dispatch).not.toHaveBeenCalled()
+  })
+})

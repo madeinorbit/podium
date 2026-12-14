@@ -1637,6 +1637,42 @@ const stepState = (operation: Operation, id: string): string | undefined =>
   operation.steps?.find((step) => step.id === id)?.state
 
 describe('the update operation, driven', () => {
+  it('fails promptly when a selected supervisor coordinator has no operation handler', async () => {
+    const target = { ...packedTarget(), version: '0.4.1-dev.20+bbbbbbb' }
+    const h = await harness({
+      machines: [
+        machine({ id: 'peer', version: target.version }),
+        machine({
+          id: 'host',
+          name: 'server-host',
+          version: '0.4.1-dev.19+aaaaaaa',
+          state: 'current',
+          coordinator: true,
+          presenceSource: 'supervisor',
+          deliveryCaps: FEED_CAPS,
+        }),
+      ],
+      serverPlacement: { kind: 'fleet', machineId: 'host' },
+      target,
+      servedWebDigest: () => WEB_DIGEST,
+    })
+    try {
+      await h.engine.start(UPDATE_OPERATION_KIND, h.context())
+      await h.engine.whenSettled('op_1')
+      const operation = await h.read()
+      expect(operation.state).toBe('failed')
+      expect(operation.error).toMatchObject({
+        code: 'coordinator-update-inactive',
+        places: ['host'],
+        detail: expect.stringContaining('coordinator-handler-missing'),
+      })
+      expect(h.sent).toEqual([])
+      expect(operation.steps?.find((step) => step.id === UPDATE_STEP_MACHINES)?.stalls ?? 0).toBe(0)
+    } finally {
+      h.engine.stop()
+    }
+  })
+
   it('runs the plan in order and reaches its first blocking step', async () => {
     const restart = vi.fn()
     const h = await harness({
