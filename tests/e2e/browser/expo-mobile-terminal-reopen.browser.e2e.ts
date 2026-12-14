@@ -44,21 +44,31 @@ async function bindTerminalPopulation(page: Page): Promise<void> {
     await page.request.get(`${RELAY.replace(/^ws/, 'http')}/auth/status`)
   ).json()
   if (!memberId) throw new Error('Missing fixture principal')
-  const rows = (JSON.parse(await readFile(path, 'utf8')) as {
-    entity: string
-    entityId: string
-    value: Record<string, unknown>
-  }[]).map((row) => {
+  const rows = (
+    JSON.parse(await readFile(path, 'utf8')) as {
+      entity: string
+      entityId: string
+      value: Record<string, unknown>
+    }[]
+  ).map((row) => {
     const value = { ...row.value }
-    if (row.entity === 'issueUserState' || row.entity === 'sessionUserState') value.userId = memberId
+    if (row.entity === 'issueUserState' || row.entity === 'sessionUserState')
+      value.userId = memberId
     return {
       ...row,
       value,
-      entityId: row.entity === 'issueUserState'
-        ? model.issueUserStateRowId(model.asUserId(memberId), model.asIssueId(value.entityId as string))
-        : row.entity === 'sessionUserState'
-          ? model.sessionUserStateRowId(model.asUserId(memberId), model.asSessionId(value.sessionId as string))
-          : row.entityId,
+      entityId:
+        row.entity === 'issueUserState'
+          ? model.issueUserStateRowId(
+              model.asUserId(memberId),
+              model.asIssueId(value.entityId as string),
+            )
+          : row.entity === 'sessionUserState'
+            ? model.sessionUserStateRowId(
+                model.asUserId(memberId),
+                model.asSessionId(value.sessionId as string),
+              )
+            : row.entityId,
     }
   })
   const fixtures = new Map<number, ReturnType<typeof collectionFixture>>()
@@ -67,7 +77,10 @@ async function bindTerminalPopulation(page: Page): Promise<void> {
     await page.route(bootstrap ? '**/sync/bootstrap*' : '**/sync/collections', async (route) => {
       const response = await route.fetch()
       if (!response.ok()) return route.fulfill({ response })
-      const records = (await response.text()).trim().split('\n').map((line) => JSON.parse(line))
+      const records = (await response.text())
+        .trim()
+        .split('\n')
+        .map((line) => JSON.parse(line))
       const first = records[0]
       if (bootstrap) {
         if (first?.type !== 'syncMeta' || first.mode !== 'snapshot' || !first.policy)
@@ -83,8 +96,12 @@ async function bindTerminalPopulation(page: Page): Promise<void> {
         fixtures.set(recentDays, fixture)
       }
       const prepared = augmentAnswer(records, fixture, requested)
-      const headers: Record<string, string> = { ...response.headers(), 'content-type': 'application/x-ndjson' }
-      for (const key of ['content-length', 'content-encoding', 'transfer-encoding']) delete headers[key]
+      const headers: Record<string, string> = {
+        ...response.headers(),
+        'content-type': 'application/x-ndjson',
+      }
+      for (const key of ['content-length', 'content-encoding', 'transfer-encoding'])
+        delete headers[key]
       await route.fulfill({ status: response.status(), headers, body: prepared.body })
     })
   }
