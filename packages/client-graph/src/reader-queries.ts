@@ -1457,20 +1457,19 @@ export class ReaderQueries {
       this.effectiveIssueIdentities = index.forkIssueIdentities()
       for (const [id, prefix] of this.repoOverrides)
         this.effectiveIssueIdentities.setRepo(id, prefix)
-      if (initialReplacement) {
-        // The fork already contains every resident session. A saved/live
-        // activity reading can rank one differently; file only that override.
-        for (const id of residentIds(this.pool, 'session')) {
+      if (!initialReplacement)
+        for (const id of residentIds(this.pool, 'issue')) this.updateResident('issue', id)
+      for (const id of residentIds(this.pool, 'session')) {
+        if (initialReplacement) {
+          // The fork already contains every resident session. A saved/live
+          // activity reading can rank one differently; file only that override.
           // untracked-read: reader-startup-activity
           const row = untracked(() => this.pool.tables.session.get(id)) as
             | Readonly<Record<string, unknown>>
             | undefined
           const filed = this.filedSession(id, row)
           if (filed !== row) this.effectiveSessions.set(id, filed)
-        }
-      } else {
-        for (const id of residentIds(this.pool, 'issue')) this.updateResident('issue', id)
-        for (const id of residentIds(this.pool, 'session')) this.updateResident('session', id)
+        } else this.updateResident('session', id)
       }
       for (const entity of ['issue', 'session'] as const) {
         this.extras[entity].clear()

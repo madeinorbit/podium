@@ -1728,10 +1728,11 @@ export class VisibleCollection {
     this.startPending(() => this.stops.keys())
   }
 
-  private startPending(ids: () => Iterable<string>): void {
+  private startPending(candidates: () => Iterable<string>): void {
     // untracked-read: worklist-activate
     sideStateUpkeep(() => {
-      for (const id of ids()) if (this.stops.get(id) === null) this.stops.set(id, this.start(id))
+      for (const id of candidates())
+        if (this.stops.get(id) === null) this.stops.set(id, this.start(id))
     })
   }
 

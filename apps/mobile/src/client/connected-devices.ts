@@ -9,7 +9,7 @@ import { useServerProfile } from './ServerProfileGate'
 import { followPhoneRequest } from './visible-request'
 
 export interface ConnectedDevicesFeed {
-  sessions: DeviceSignInView[] | null
+  signIns: DeviceSignInView[] | null
   loading: boolean
   failed: boolean
   reload: () => void
@@ -38,7 +38,7 @@ export function useConnectedDevices(): ConnectedDevicesFeed {
   )
   const read = useCallback(
     () => ({
-      sessions: request?.answer === undefined ? null : request.orderedModels,
+      signIns: request?.answer === undefined ? null : request.orderedModels,
       loading: request?.loading ?? true,
       failed: Boolean(request?.error),
       reload,
@@ -46,10 +46,10 @@ export function useConnectedDevices(): ConnectedDevicesFeed {
     [request, reload],
   )
   const result = useMobilePoolProjection(read, {
-    sessions: null,
+    signIns: null,
     loading: true,
     failed: false,
     reload,
   })
-  return demo ? { sessions: DEMO_MOBILE_SESSIONS, loading: false, failed: false, reload } : result
+  return demo ? { signIns: DEMO_MOBILE_SESSIONS, loading: false, failed: false, reload } : result
 }

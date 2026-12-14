@@ -265,7 +265,7 @@ function DetailScreen({ title, children }: { title: string; children: ReactNode 
 }
 
 function deviceCountLabel(feed: ConnectedDevicesFeed): string {
-  const count = feed.sessions?.length ?? 0
+  const count = feed.signIns?.length ?? 0
   if (count > 0) return String(count)
   if (feed.loading) return '…'
   return feed.failed ? 'Unavailable' : 'None'
@@ -426,7 +426,7 @@ const SettingsDevices = observer(function SettingsDevices() {
   const capabilities = useAuthStatus()?.capabilities
   const deviceFeed = useConnectedDevices()
   const { hostSignIn, hosted } = useServerCapabilities()
-  const devices = (deviceFeed.sessions ?? []).filter(
+  const devices = (deviceFeed.signIns ?? []).filter(
     (device) => hostSignIn || device.kind !== 'host',
   )
   return (

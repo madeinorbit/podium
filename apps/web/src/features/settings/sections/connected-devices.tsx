@@ -545,7 +545,7 @@ function ClaimRequest({
 /** This opening's ordering rule; every row remains the shared device model. */
 class AccountDevices {
   constructor(readonly request: RecordRequest<'device'>) {}
-  @lazy({ equals: compareShallow }) get sessions() {
+  @lazy({ equals: compareShallow }) get signIns() {
     return [...this.request.models].sort((a, b) => Number(b.current) - Number(a.current))
   }
 }
@@ -572,7 +572,7 @@ export const SignedInDevicesSection = observer(function SignedInDevicesSection({
   const sessions =
     request?.answer === undefined
       ? null
-      : (devices?.sessions ?? []).filter((device) => hostSignIn || device.kind !== 'host')
+      : (devices?.signIns ?? []).filter((device) => hostSignIn || device.kind !== 'host')
   const [confirming, setConfirming] = useState<string | null>(null)
   const [revoking, setRevoking] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
