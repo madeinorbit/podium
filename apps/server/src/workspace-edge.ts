@@ -619,8 +619,8 @@ export interface WorkspaceEdgeOptions<C extends EdgeComposition = EdgeCompositio
   /** The same public readiness projection the ordinary auth status handler returns. */
   readonly statusReadiness?: () => ServerReadiness
   /**
-   * Answers a refusal or a shared-identity status response of the HTTP middleware. The server passes its CORS
-   * handling here, so a cross-origin client can read the refusal.
+   * Answers a refusal or a shared-identity status response of the HTTP middleware. The server
+   * passes its CORS handling here, so a cross-origin client can read the response.
    * Absent: plain JSON.
    */
   readonly respond?: (
@@ -985,7 +985,8 @@ export function createWorkspaceEdge<C extends EdgeComposition = EdgeComposition>
       if (caller.kind !== 'member') admittedNobody.add(request)
       // Credential routes prove passwords, invitations and tokens themselves. Resolving their
       // member here controls only the hold's idle time; an outsider must still reach them.
-      if (entry.binding === 'credential') return { kind: 'bound', entry, workspace: found.workspace }
+      if (entry.binding === 'credential')
+        return { kind: 'bound', entry, workspace: found.workspace }
       const denied = gate(entry, request, found.workspace.id, caller)
       if (denied) return { kind: 'refused', entry, refusal: denied }
       // A SUPPORT MEMBER (POD-8549): admitted only where its entry point's support rule says so,
