@@ -1551,11 +1551,10 @@ exec "$CANARY_REAL_CLI" "$@"
       'packages/protocol/src/version.ts',
       readFileSync(join(ROOT, 'packages/protocol/src/version.ts')),
     )
-    for (const migration of readdirSync(join(ROOT, 'apps/server/src/migrations/drizzle'), {
-      withFileTypes: true,
-    })) {
-      if (migration.isDirectory())
-        put(`apps/server/src/migrations/drizzle/${migration.name}/migration.sql`, '')
+    for (const chain of ['apps/server/src/migrations/drizzle', 'apps/daemon/src/db/drizzle']) {
+      for (const migration of readdirSync(join(ROOT, chain), { withFileTypes: true })) {
+        if (migration.isDirectory()) put(`${chain}/${migration.name}/migration.sql`, '')
+      }
     }
     const gitAtSource = (...args: string[]) =>
       execFileSync('git', args, { cwd: source, encoding: 'utf8' }).trim()
@@ -1645,7 +1644,8 @@ exec "$CANARY_REAL_CLI" "$@"
         },
       })
       const api = trpc(spec)
-      const hostId = readFileSync(join(spec.stateDir, 'machine.id'), 'utf8').trim()
+      const hostId = JSON.parse(readFileSync(join(spec.stateDir, 'machine.json'), 'utf8'))
+        .supervisor.machineId as string
       await waitUntil(
         async () =>
           (await api.updates.fleet.query()).allMachines.some(
@@ -1668,8 +1668,8 @@ exec "$CANARY_REAL_CLI" "$@"
       const platform = developmentPlatformTarget()
       const buildId = mintBuildId(stamp, proposal.headSha)
       const file = devBundleFileName(proposal.version, stamp, platform)
-      prepareBuildRecordDir(source, buildId)
-      const archive = join(buildBundlesDir(source, buildId), file)
+      prepareBuildRecordDir(spec.stateDir, buildId)
+      const archive = join(buildBundlesDir(spec.stateDir, buildId), file)
       execFileSync('tar', ['-czf', archive, '-C', pack, 'headless'])
       const bytes = readFileSync(archive)
       const digest = `sha256-${createHash('sha256').update(bytes).digest('base64')}`
@@ -1679,7 +1679,7 @@ exec "$CANARY_REAL_CLI" "$@"
         createPrivateKey({ key: Buffer.from(privateKey, 'base64'), format: 'der', type: 'pkcs8' }),
       ).toString('base64')
       writeFileSync(`${archive}.sig`, signature)
-      writeBuildRecord(source, {
+      writeBuildRecord(spec.stateDir, {
         recordVersion: 1,
         buildId,
         approvedSha: proposal.headSha,
@@ -1697,7 +1697,7 @@ exec "$CANARY_REAL_CLI" "$@"
         version: proposal.version,
       })
       await waitUntil(
-        () => readBuildRecord(source, buildId)?.outcome === 'published',
+        () => readBuildRecord(spec.stateDir, buildId)?.outcome === 'published',
         'signed replacement published by the machine child',
       )
       const initialFleet = await api.updates.fleet.query()
