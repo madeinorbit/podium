@@ -572,6 +572,32 @@ called once) and the refusal to provision A again, and B's rows in every table t
 `workspace_id` (the list comes from the table manifest). Run it on an agent VM with
 `bun run test:workspace-lifecycle`; a run takes about 20 seconds.
 
+`load.ts` (POD-8488) is the multi-process load run, a benchmark that sizes the hosted pools. It
+needs the coordinator's go and one agent VM to itself (hold that VM's lane lock for the whole
+run). It starts 2 api, 3 machine, 2 Sync and 2 worker-only processes on a Postgres container
+of its own (`podium-loadrun-pg`, data on a disk volume, removed at the end), and provisions 500
+workspaces. 50 of them are active, and the other 450 stay idle. Each active workspace has two
+fake daemons with ten running sessions each. The three attached sessions stream terminal output
+at the rate of `load-trace.json`, a recorded agent session. Three client apps type into one
+session each and time the echo. Prompts, mail, automations, issue writes and renames go through
+the api pool. After a one-hour steady state the run does a write burst with the wake-up signal
+on, then off. Then it does a rolling deploy of each pool, a `kill -9` of one machine process and
+a Postgres restart. At the end it reads every confirmed write back from the database. The run
+takes about 1 h 45 min.
+
+```bash
+PODIUM_DEVELOPMENT=1 bun --no-env-file --conditions=@podium/source \
+  apps/server/src/test-support/many-workspaces/load.ts --out=/tmp/load-run
+```
+
+The shape and phases can be changed: `--active`, `--idle`, `--threads`, `--warmup-s`,
+`--steady-s`, `--burst-s`, `--settle-s` and `--skip-disruptions`. A smoke run uses
+`--active=4 --idle=6 --steady-s=90`. By default the run pins CPUs with `taskset` and
+docker's `--cpuset-cpus`: Postgres gets cores 0-3, the server processes 4-11 and the harness
+12-15. Use `--no-pin` on a VM with fewer cores, or change the sets with `--cpus-pg`,
+`--cpus-servers` and `--cpus-harness`. `--pg-url=<admin url>` uses a Postgres server you
+started instead of the container.
+
 ### The api process proof
 
 The proof that an `api` process holds no session, terminal or machine connection (POD-8169).

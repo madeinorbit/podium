@@ -23,7 +23,7 @@
  * touches nothing else on the host and its CPU is its own (the container's cgroup). The container
  * and its volume are removed at the end. `--pg-url=<admin url>` uses a server you started.
  *
- * CPU. With `--pin` (the default) the Postgres container gets cores 0-3, the server processes
+ * CPU. By default (`--no-pin` turns it off) the Postgres container gets cores 0-3, the server processes
  * 4-11 and the harness (router and driver threads) 12-15; `--cpus-*` change them.
  *
  * MEASURED (operator decision: time, statements and CPU, no memory figure): keystroke echo,
@@ -741,13 +741,18 @@ async function waitServed(
     if (last.length > 0 && unserved.length === 0) return { ms: Date.now() - started, unserved: [] }
     await delay(1_000)
   }
-  return {
-    ms: Number.NaN,
-    unserved: last.filter(
-      (entry) => entry.daemonsLinked < 2 || entry.appsAttached < 3 || entry.feedsOpen < 3,
-    ),
+  const unserved = last.filter(
+    (entry) => entry.daemonsLinked < 2 || entry.appsAttached < 3 || entry.feedsOpen < 3,
+  )
+  for (const entry of unserved) {
+    unservedSeen.push({ at: Date.now(), id: entry.id, detail: entry.detail })
+    console.log(`UNSERVED ${entry.id}: ${entry.detail}`)
   }
+  return { ms: Number.NaN, unserved }
 }
+
+/** Workspaces a disruption left unserved past `--served-timeout-s`: each is a finding. */
+const unservedSeen: { at: number; id: string; detail: string }[] = []
 
 async function setPhase(
   sampler: Sampler,
@@ -1314,6 +1319,19 @@ async function main(): Promise<boolean> {
     )
     if (ledger.missing.length) number('ledger_missing', ledger.missing.slice(0, 200))
     check(
+      'served',
+      unservedSeen.length === 0,
+      `every active workspace served again (both machines linked, three client apps attached, ` +
+        `three feeds open) within ${SERVED_TIMEOUT_S} s of each disruption` +
+        (unservedSeen.length
+          ? `; not: ${unservedSeen
+              .slice(0, 4)
+              .map((entry) => `${entry.id} ${entry.detail}`)
+              .join(' || ')}`
+          : ''),
+    )
+    if (unservedSeen.length) number('unserved', unservedSeen)
+    check(
       'driver',
       driver.failures.length === 0,
       `driver threads without a failure: ${THREADS - driver.failures.length}/${THREADS}` +
@@ -1394,6 +1412,8 @@ async function main(): Promise<boolean> {
         ),
       })
     }
+    // Automations fall due through the whole run; their lag is read over all of it.
+    number('whole_run_latency', latencySummary(samplesIn(batches, () => true)))
     number(
       'whole_run_client_view',
       clientView(

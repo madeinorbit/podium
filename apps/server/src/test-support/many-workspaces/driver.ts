@@ -782,7 +782,7 @@ export class FakeClient {
    * `onOutput` sees every terminal frame of any session, decoded.
    */
   withFeed = true
-  sessionId: string
+  sessionId: SessionId
   takeControl = false
   keepOutput = true
   onOutput: ((sessionId: string, text: string) => void) | undefined

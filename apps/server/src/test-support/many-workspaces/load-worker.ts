@@ -160,6 +160,8 @@ export interface WorkspaceStatus {
   readonly daemonsLinked: number
   readonly appsAttached: number
   readonly feedsOpen: number
+  /** Each machine and client app, as it stands: for a workspace that is not served. */
+  readonly detail: string
 }
 
 export interface LoadLedger {
@@ -280,8 +282,10 @@ function traceTable(trace: LoadTrace): TraceTable {
   const busy = new Uint8Array(trace.durationS + 1)
   for (const [from, to] of trace.busy) busy.fill(1, from, Math.min(to + 1, busy.length))
   const burst = new Float64Array(trace.durationS + 1)
-  for (const [at, chars] of trace.text) burst[at] += chars * trace.capture.renderBytesPerTextChar
-  for (const at of trace.tools) burst[at] += trace.capture.toolLineBytes
+  for (const [at, chars] of trace.text) {
+    burst[at] = (burst[at] ?? 0) + chars * trace.capture.renderBytesPerTextChar
+  }
+  for (const at of trace.tools) burst[at] = (burst[at] ?? 0) + trace.capture.toolLineBytes
   return {
     busy,
     burst,
@@ -563,7 +567,8 @@ class ActiveWorkspace {
   private async trackedWrite(
     path: string,
     input: unknown,
-    token: string,
+    /** The token the feeds carry; undefined for a write the feed does not carry as text. */
+    token: string | undefined,
     burst = false,
   ): Promise<{ ok: boolean; value?: unknown }> {
     const sentAt = Date.now()
@@ -575,7 +580,9 @@ class ActiveWorkspace {
         samples.burstWrite.push(answeredAt - sentAt)
       } else counts.burstFailed++
     } else if (answer.ok) samples.apiWrite.push(answeredAt - sentAt)
-    if (answer.ok) this.writes.set(token, { sentAt, answeredAt, seen: new Set() })
+    if (answer.ok && token !== undefined) {
+      this.writes.set(token, { sentAt, answeredAt, seen: new Set() })
+    }
     return { ok: answer.ok, value: answer.value }
   }
 
@@ -639,7 +646,8 @@ class ActiveWorkspace {
       return
     }
     const body = this.token('c')
-    const done = await this.trackedWrite('issues.addComment', { id, body }, body, burst)
+    // A comment moves its issue on the feed, but not with its body: not timed as a delivery.
+    const done = await this.trackedWrite('issues.addComment', { id, body }, undefined, burst)
     if (done.ok) {
       entry.comments += 1
       counts.issueWrites++
@@ -895,6 +903,21 @@ class ActiveWorkspace {
       daemonsLinked: this.daemons.filter((daemon) => daemon.linked).length,
       appsAttached: this.apps.filter((app) => app.attached).length,
       feedsOpen: this.feeds.filter((feed) => feed.open).length,
+      detail: [
+        ...this.daemons.map(
+          (daemon, index) =>
+            `machine-${index} ${daemon.linked ? 'linked' : 'unlinked'} last close ` +
+            `${daemon.closes.at(-1)?.code ?? '-'} ${daemon.closes.at(-1)?.reason ?? ''}`,
+        ),
+        ...this.apps.map(
+          (app, index) =>
+            `app-${index} socket ${app.socketOpen ? 'open' : 'closed'} ` +
+            `${app.attached ? 'attached' : 'unattached'} closes ${app.closes.length} last ` +
+            `${app.closes.at(-1)?.code ?? '-'} ${app.closes.at(-1)?.reason ?? ''} failed opens ` +
+            `${app.failedOpens.length} ${app.failedOpens.at(-1) ?? ''} feed ` +
+            `${this.feeds[index]?.open ? 'open' : 'closed'} ${this.feeds[index]?.dialErrors.at(-1) ?? ''}`,
+        ),
+      ].join(' | '),
     }
   }
 
