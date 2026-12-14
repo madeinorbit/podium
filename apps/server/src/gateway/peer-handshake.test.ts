@@ -43,7 +43,11 @@ import {
   type MachineAuthenticator,
   type ResolvedMachineAuthenticator,
 } from './machine-directory'
-import { createDaemonAcceptor, receiveDaemonFrame } from './peer-handshake'
+import {
+  createDaemonAcceptor,
+  createMachineSupervisorAcceptor,
+  receiveDaemonFrame,
+} from './peer-handshake'
 
 const sha256 = (s: string): string => createHash('sha256').update(s).digest('hex')
 
@@ -215,6 +219,35 @@ const authenticatedSocket = async (caps: string[]) => {
   )
   return { reg, ws }
 }
+
+it('refuses wire-3 hosted first frames before auth when the URL has no version', async () => {
+  const authenticateDaemon = vi.fn(async () => ({ ok: false as const, reason: 'unused' }))
+  for (const create of [createDaemonAcceptor, createMachineSupervisorAcceptor]) {
+    const outcome = await receiveDaemonFrame(
+      create({
+        mode: 'hosted',
+        machines: { authenticateDaemon },
+        connectionId: 'hosted-wire-floor',
+      }),
+      frame({
+        type: 'peerHello',
+        v: 3,
+        peerRole: 'machine',
+        caps: [],
+        credential: { kind: 'machineToken', token: 'unused' },
+      }),
+    )
+    expect(outcome).toMatchObject({
+      kind: 'rejected',
+      reply: {
+        type: 'peerHelloRejected',
+        reason: 'unsupported-version',
+        support: { wire: 4, min: 4 },
+      },
+    })
+  }
+  expect(authenticateDaemon).not.toHaveBeenCalled()
+})
 
 describe('the daemon socket speaks the permanent envelope', () => {
   it('refuses retired shared-secret hello before consulting machine credentials', async () => {

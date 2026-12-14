@@ -45,7 +45,6 @@ import {
   helloFromLegacyDaemonFrame,
   isLegacyDaemonFrame,
   legacyReplyFor,
-  localVersionSupport,
   type MachineChallenge,
   type MachinePrincipal,
   machineHelloTranscript,
@@ -56,6 +55,8 @@ import {
   type PeerHelloReply,
 } from '@podium/protocol'
 import { CAP_DELIVERY_ACCEPTED, CAP_DELIVERY_NOT_IN_CONVERSATION } from '@podium/protocol/daemon'
+import type { ServerMode } from '../server-mode'
+import { daemonWireSupportForMode } from './client-upgrade'
 import {
   createResolvedMachineDirectory,
   type MachineAuthenticationInput,
@@ -82,6 +83,7 @@ export const gatewayCapabilityMinter = {
 }
 
 export interface DaemonAcceptorDeps {
+  readonly mode?: ServerMode
   readonly machines: MachineAuthenticator
   readonly connectionId: string
   /** Recovery-only authenticates durable rows without refreshing them. */
@@ -91,6 +93,7 @@ export interface DaemonAcceptorDeps {
 }
 
 interface ResolvedDaemonAcceptorDeps {
+  readonly mode?: ServerMode
   readonly machines: ResolvedMachineAuthenticator
   readonly connectionId: string
   readonly verifyOnly?: boolean
@@ -115,6 +118,7 @@ export interface PreparedDaemonAcceptor {
  */
 const createResolvedDaemonAcceptor = (deps: ResolvedDaemonAcceptorDeps): HandshakeAcceptor =>
   createHandshakeAcceptor({
+    support: daemonWireSupportForMode(deps.mode ?? 'self-hosted'),
     registry: createDefaultAuthRegistry({
       machines: createResolvedMachineDirectory(deps.machines, {
         ...(deps.verifyOnly ? { verifyOnly: true } : {}),
@@ -320,7 +324,7 @@ export async function prepareDaemonFrame(
     const refuse = (): PreparedDaemonFrame => ({
       outcome: { kind: 'rejected', reply: { type: 'peerHelloRejected', reason: 'auth-failed' } },
     })
-    const support = localVersionSupport()
+    const support = daemonWireSupportForMode(prepared.deps.mode ?? 'self-hosted')
     if (
       (hello.peerRole !== undefined && hello.peerRole !== 'machine') ||
       !negotiateVersion({ min: hello.vmin ?? hello.v, max: hello.v }, support).ok
@@ -386,6 +390,7 @@ export async function prepareDaemonFrame(
   }
   const probe = createResolvedDaemonAcceptor({
     connectionId: prepared.deps.connectionId,
+    mode: prepared.deps.mode ?? 'self-hosted',
     ...carried,
     machines: {
       authenticateDaemon(frame) {
@@ -432,6 +437,7 @@ export async function prepareDaemonFrame(
   }
   const acceptor = createResolvedDaemonAcceptor({
     connectionId: prepared.deps.connectionId,
+    mode: prepared.deps.mode ?? 'self-hosted',
     ...carried,
     machines: resolvedMachineAuthenticator(requested, result),
   })

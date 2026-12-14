@@ -2624,6 +2624,7 @@ async function bootServer(
           // trust, read by both boundaries, so they cannot drift apart. A daemon's
           // link is judged from the same facts sign-in reads (credential management §8).
           {
+            mode: capabilities.mode,
             allowedOrigins,
             ...(daemonRelease ? { daemonInstallerUrl: daemonRelease.installerUrl } : {}),
             onOriginRefused: reportOriginRefusal,

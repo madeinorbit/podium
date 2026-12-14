@@ -29,6 +29,7 @@ import {
   type PeerHelloRejected,
   WireVersionOffer,
 } from '@podium/protocol'
+import type { ServerMode } from '../server-mode'
 
 export interface WsClientPrincipal {
   userId: UserId
@@ -149,6 +150,13 @@ export interface WireSupport {
 export const DAEMON_WIRE_SUPPORT: WireSupport = {
   wire: DAEMON_WIRE_VERSION,
   min: MIN_DAEMON_WIRE_VERSION,
+}
+
+/** Hosted requires the matching publication; self-hosted retains rolling wire-3 links. */
+export function daemonWireSupportForMode(mode: ServerMode): WireSupport {
+  return mode === 'hosted'
+    ? { wire: DAEMON_WIRE_VERSION, min: DAEMON_WIRE_VERSION }
+    : DAEMON_WIRE_SUPPORT
 }
 
 /** The client app's window (both its sockets speak it). */

@@ -131,10 +131,11 @@ export const WireVersionOffer = z.union([z.number().int(), WireVersionRange])
 export type WireVersionRange = z.infer<typeof WireVersionRange>
 export type WireVersionOffer = z.infer<typeof WireVersionOffer>
 
-// Wire 4 replaces inventoryReport with machine value reports and machine.refresh.
-// Earlier daemons must update before connecting; there is no inventory translator.
+// Wire 4 identifies builds serving the hosted machine value-report contract.
+// Current self-hosted wire-3 builds already speak it and must link in either rollout
+// order; hosted admission requires wire 4 separately. No inventory translator.
 export const DAEMON_WIRE_VERSION = 4
-export const MIN_DAEMON_WIRE_VERSION = 4
+export const MIN_DAEMON_WIRE_VERSION = 3
 
 export function versionSupport(
   offered: WireVersionOffer,

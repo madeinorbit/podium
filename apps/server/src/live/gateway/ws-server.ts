@@ -42,7 +42,7 @@ import { ClientRateGuard } from '../../gateway/client-rate-guard'
 import {
   admitClientUpgrade,
   bindingOf,
-  DAEMON_WIRE_SUPPORT,
+  daemonWireSupportForMode,
   type HeldRole,
   isAllowedWsOrigin,
   jsonRefusal,
@@ -127,6 +127,7 @@ export interface WsHandle {
 // The socket principal's shapes and the Origin check live with the client app's upgrade
 // (`client-upgrade.ts`, POD-7766), which the Sync process shares; their names stay here too.
 import type { OriginVerdict } from '../../gateway/client-upgrade'
+import type { ServerMode } from '../../server-mode'
 
 export {
   type HeldRole,
@@ -170,6 +171,7 @@ export interface WsAuthOptions {
 export { CLIENT_CREDENTIAL_VALIDITY_MAX_AGE_MS } from '../../gateway/workspace-sockets'
 
 export interface WsTransportDeps {
+  mode?: ServerMode
   /** Matching deployment bootstrap advertised to incompatible daemons. */
   daemonInstallerUrl?: string
   /** The desktop stream of a live composition (registry state: one transport per composition). */
@@ -1168,7 +1170,7 @@ export function attachWebSockets(
           ...holds,
         })
       }
-      const version = wireVersionRefusal(url, DAEMON_WIRE_SUPPORT)
+      const version = wireVersionRefusal(url, daemonWireSupportForMode(deps.mode ?? 'self-hosted'))
       if (version) {
         if (!deps.daemonInstallerUrl) return version
         return new Response(
@@ -1214,6 +1216,7 @@ export function attachWebSockets(
             close: binding.suspended,
             proof: createDaemonAcceptor({
               machines,
+              mode: deps.mode ?? 'self-hosted',
               connectionId: `daemon-suspended-${++suspendedSerial}`,
               verifyOnly: true,
             }),

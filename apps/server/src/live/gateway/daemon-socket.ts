@@ -196,6 +196,7 @@ export function wireDaemonSocket(
   // resolution, the ORDER enforcement and the strategy selection; this socket
   // supplies the transport facts and does what the step says.
   const preparedAcceptor = createDaemonAcceptor({
+    mode: registry.capabilities.mode,
     machines: registry.live.machines,
     connectionId: `daemon-${nextDaemonConnectionId()}`,
     verifyOnly: recoveryTransportOnly(registry),
@@ -562,6 +563,7 @@ export function wireMachineSocket(ws: GatewaySocket, registry: SessionRegistry):
   let principal: MachinePrincipal | undefined
   let send: ((message: MachineSupervisorControlMessage) => void) | undefined
   const acceptor = createMachineSupervisorAcceptor({
+    mode: registry.capabilities.mode,
     machines: registry.live.machines,
     connectionId: 'machine-' + nextDaemonConnectionId(),
   })

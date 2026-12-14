@@ -187,7 +187,37 @@ describe('HTTP sync capability cutover', () => {
   })
 })
 
-it('tells pre-value-report daemons to update before binding or upgrading', async () => {
+it('keeps self-hosted URL admission open to both wire-3 and wire-4 daemons', async () => {
+  const { attachWebSockets } = await import('../live/gateway/ws-server')
+  const bindWorkspace = vi.fn(async () => ({ workspaceId: SELF_HOSTED_WORKSPACE_ID }))
+  const handle = attachWebSockets(
+    socketHosts(),
+    { bindWorkspace },
+    { timers: SILENT_TIMERS, mode: 'self-hosted' },
+  )
+  const upgrade = vi.fn(() => true)
+  try {
+    for (const path of [
+      '/daemon?v=3',
+      '/machine?v=3',
+      '/daemon?v=4&vmin=3',
+      '/machine?v=4&vmin=3',
+    ]) {
+      expect(
+        await handle.handleRequest(new Request(`https://podium.example${path}`), {
+          upgrade,
+          port: 0,
+          stop() {},
+        }),
+      ).toBeUndefined()
+    }
+    expect(upgrade).toHaveBeenCalledTimes(4)
+  } finally {
+    await handle.close()
+  }
+})
+
+it('tells wire-3 hosted daemons to update before binding or upgrading', async () => {
   const { attachWebSockets } = await import('../live/gateway/ws-server')
   const bindWorkspace = vi.fn(async () => ({ workspaceId: SELF_HOSTED_WORKSPACE_ID }))
   const handle = attachWebSockets(
@@ -195,6 +225,7 @@ it('tells pre-value-report daemons to update before binding or upgrading', async
     { bindWorkspace },
     {
       timers: SILENT_TIMERS,
+      mode: 'hosted',
       daemonInstallerUrl: 'https://podium.example/updates/daemon/install.sh',
     },
   )

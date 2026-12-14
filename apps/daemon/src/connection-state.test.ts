@@ -13,6 +13,7 @@ import {
   DaemonPtyOutputMetadata,
   decodeBinaryEnvelope,
   encodeBinaryEnvelope,
+  negotiateVersion,
   type PeerHello,
   type PeerHelloReply,
   SERVICE_RESTART_CLOSE,
@@ -188,6 +189,37 @@ function connection(
     onTerminal: vi.fn(),
   })
 }
+
+it('daemon-first self-hosted rollout links a wire-4 daemon to the old wire-3 server', async () => {
+  let offered: PeerHello | undefined
+  const options = localOptions(() => {}, { machineToken: 'retained-token' })
+  options.testServer = {
+    attach: async ({ hello }) => {
+      offered = hello
+      const result = negotiateVersion(
+        { min: hello.vmin ?? hello.v, max: hello.v },
+        { wire: 3, min: 3 },
+      )
+      if (!result.ok) return { established: false, reply: result.rejection }
+      return {
+        established: true,
+        reply: { ...ok, v: result.agreed },
+        machineId: MACHINE_ID,
+        deliver: vi.fn(),
+        deliverOutput: vi.fn(),
+        close: vi.fn(),
+      }
+    },
+  }
+  const state = connection(options, { token: 'retained-token' })
+  try {
+    await state.start()
+    expect(offered).toMatchObject({ v: 4, vmin: 3 })
+    expect(state.state).toBe('connected')
+  } finally {
+    await state.close()
+  }
+})
 
 describe('startup admission ownership', () => {
   it.each([

@@ -48,6 +48,59 @@ function fakeWs() {
 
 const frame = (value: unknown): string => JSON.stringify(value)
 
+it('server-first self-hosted rollout admits a wire-3 daemon and delivers its update grant', async () => {
+  const store = await openTestStore(':memory:')
+  const machineId = asMachineId('rollout-machine')
+  await store.machines.upsertMachine({
+    id: machineId,
+    name: 'box',
+    hostname: 'box',
+    tokenHash: sha256('rollout-token'),
+    ownerUserId: firstAdminMemberId(),
+  })
+  await store.machines.setUpdateChannel(machineId, 'dev')
+  const reg = await SessionRegistry.create(store, undefined, { instanceId: 'default' })
+  const ws = fakeWs()
+  try {
+    wireDaemonSocket(ws as never, reg, reg.workspaceId)
+    await ws.emit(
+      'message',
+      frame({
+        type: 'peerHello',
+        v: 3,
+        peerRole: 'machine',
+        caps: ['update.delivery.feed'],
+        credential: { kind: 'machineToken', token: 'rollout-token', machineHint: machineId },
+        claims: { machineId, hostname: 'box' },
+        build: { appVersion: '0.4.1-dev.22+aaaaaaa', installKind: 'installed' },
+      }),
+    )
+    await vi.waitFor(() => expect(reg.live.machines.linkedHere(machineId)).toBe(true))
+    expect(JSON.parse(ws.sent[0] ?? '{}')).toMatchObject({ type: 'peerHelloOk', v: 3 })
+    const target = {
+      version: '0.4.1-dev.23+bbbbbbb',
+      critical: true,
+      trust: 'instance' as const,
+      daemonWire: { min: 3, max: 4 },
+      artifacts: { headless: { delivery: 'feed' as const, platforms: {} } },
+    }
+    await reg.live.updates.targets.setTarget('dev', target)
+    expect(
+      await reg.live.updates.authorizeMachine(machineId, {
+        initiator: { kind: 'operation', step: 'machines' },
+        eligibility: 'the operator approved the server-first self-hosted update',
+      }),
+    ).toMatchObject({ result: 'granted' })
+    expect(ws.sent.map((raw) => JSON.parse(raw))).toContainEqual(
+      expect.objectContaining({ type: 'updateGrant', target }),
+    )
+  } finally {
+    await ws.emit('close')
+    await reg.dispose()
+    await store.close()
+  }
+})
+
 /**
  * NEVER LOGGED (credential management §8; POD-6906 S2). A daemon frame that can
  * carry a login file is named by its type only when it is dropped, never by a
