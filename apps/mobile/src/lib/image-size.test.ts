@@ -8,33 +8,44 @@ afterEach(() => {
 
 it('sizes a real RN-web ImageLoader request and clears its polling interval', async () => {
   vi.useFakeTimers()
+  const images: BrowserImage[] = []
   class BrowserImage {
+    constructor() {
+      images.push(this)
+    }
     naturalWidth = 80
     naturalHeight = 60
     onload: ((event: Event) => void) | null = null
     onerror: ((event: Event) => void) | null = null
-    set src(_value: string) {
-      queueMicrotask(() => this.onload?.(new Event('load')))
+    set src(_value: string) {}
+    decode() {
+      return Promise.resolve()
     }
   }
   vi.stubGlobal('Image', BrowserImage)
   // The actual RN-web loader calls success after decoding. Missing callbacks
   // used to reject here and leave the 16ms polling interval running forever.
-  await expect(
-    readImageSize('https://podium.example/image.png', { Authorization: 'Bearer fixture' }),
-  ).resolves.toEqual({ width: 80, height: 60 })
+  const size = readImageSize('https://podium.example/image.png', {
+    Authorization: 'Bearer fixture',
+  })
+  images[0]?.onload?.(new Event('load'))
+  await expect(size).resolves.toEqual({ width: 80, height: 60 })
   expect(vi.getTimerCount()).toBe(0)
 })
 
 it('rejects a failed image instead of leaving sizing pending', async () => {
   vi.useFakeTimers()
+  const images: BrokenImage[] = []
   class BrokenImage {
-    onerror: ((event: Event) => void) | null = null
-    set src(_value: string) {
-      queueMicrotask(() => this.onerror?.(new Event('error')))
+    constructor() {
+      images.push(this)
     }
+    onerror: ((event: Event) => void) | null = null
+    set src(_value: string) {}
   }
   vi.stubGlobal('Image', BrokenImage)
-  await expect(readImageSize('https://podium.example/missing.png')).rejects.toBeDefined()
+  const failed = expect(readImageSize('https://podium.example/missing.png')).rejects.toBeDefined()
+  images[0]?.onerror?.(new Event('error'))
+  await failed
   expect(vi.getTimerCount()).toBe(0)
 })

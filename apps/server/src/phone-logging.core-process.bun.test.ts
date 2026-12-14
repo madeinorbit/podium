@@ -6,6 +6,18 @@ import { join, resolve } from 'node:path'
 import { chromium } from '@playwright/test'
 import { startCoreTestCluster } from './test-support/core-test-cluster'
 
+type ProbeWindow = Window & {
+  phoneLoggingProbe: {
+    ready: boolean
+    renderError(): void
+    reload(reason: string): void
+    imageSize(
+      uri: string,
+      headers?: Record<string, string>,
+    ): Promise<{ width: number; height: number }>
+  }
+}
+
 async function until(check: () => boolean, what: string) {
   const end = Date.now() + 15_000
   while (!check()) {
@@ -36,9 +48,12 @@ test('phone browser records boots, global errors, render errors, reloads and pro
     ],
   })
   if (!built.success) throw new AggregateError(built.logs, 'phone proof bundle')
-  const bundle = await built.outputs[0]!.text()
+  const output = built.outputs[0]
+  if (!output) throw new Error('phone proof emitted no bundle')
+  const bundle = await output.text()
   const cluster = await startCoreTestCluster('sqlite', {
     sqliteProcesses: 1,
+    selfHosted: true,
     roles: { 0: 'api' },
     env: { 0: { PODIUM_DEVELOPMENT: '1' } },
   })
@@ -81,10 +96,16 @@ test('phone browser records boots, global errors, render errors, reloads and pro
       )
     },
   })
-  const browser = await chromium.launch({
-    headless: true,
-    args: ['--no-sandbox', '--disable-dev-shm-usage'],
-  })
+  const browser = await chromium
+    .launch({
+      headless: true,
+      args: ['--no-sandbox', '--disable-dev-shm-usage'],
+    })
+    .catch(async (error) => {
+      await proxy.stop(true)
+      await cluster.close()
+      throw error
+    })
   try {
     const context = await browser.newContext({
       viewport: { width: 390, height: 844 },
@@ -119,12 +140,15 @@ test('phone browser records boots, global errors, render errors, reloads and pro
       () => has('phone-rejection-probe') && has('unhandledrejection'),
       'unhandled rejection',
     )
-    await page.evaluate(() => (window as any).phoneLoggingProbe.renderError())
+    await page.evaluate(() => (window as ProbeWindow).phoneLoggingProbe.renderError())
     await until(
       () => has('phone-render-probe') && has('react-error-boundary') && has('componentStack'),
       'React boundary with component stack',
     )
-    await page.evaluate(() => (window as any).phoneLoggingProbe.reload('phone-explicit-probe'))
+    await Promise.all([
+      page.waitForNavigation({ waitUntil: 'load' }),
+      page.evaluate(() => (window as ProbeWindow).phoneLoggingProbe.reload('phone-explicit-probe')),
+    ])
     await ready()
     await until(
       () => has('phone-explicit-probe') && has('previousPage') && has('endedCleanly'),
@@ -147,7 +171,7 @@ test('phone browser records boots, global errors, render errors, reloads and pro
     expect(JSON.stringify(boot)).toContain('"endedCleanly":false')
     expect(JSON.stringify(boot)).toContain('memory')
     const size = await page.evaluate(async () =>
-      (window as any).phoneLoggingProbe.imageSize(
+      (window as ProbeWindow).phoneLoggingProbe.imageSize(
         'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScLbtAAAAABJRU5ErkJggg==',
         { Authorization: 'Bearer fixture' },
       ),
