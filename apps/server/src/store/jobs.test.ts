@@ -45,20 +45,11 @@ beforeEach(async () => {
   store = await openTestStore(':memory:')
   database = store.database
   kinds = createJobKinds()
-  // Provisioning and migrations seed retention, usage and one-time file-discovery jobs. This
-  // registry tests synthetic kinds only; postpone those rows outside its due scan.
-  for (const [kind, key] of [
-    ['housekeeping.event-log-prune', ''],
-    ['housekeeping.change-log-prune', ''],
-    ['housekeeping.maintenance-commands-prune', ''],
-    ['housekeeping.applied-mutations-prune', ''],
-    ['housekeeping.projector-lag', ''],
-    ['files.orphan-audit', ''],
-    // The workspace's storage reading, keyed by the workspace (POD-8483 found it due here).
-    ['usage.measure', store.workspaceId],
-  ] as const) {
+  // This registry tests synthetic kinds only. Postpone every row boot already made due,
+  // including install-scoped secrets.seal as well as the workspace's retention and usage jobs.
+  for (const { workspaceId, kind, key } of await database.jobs.due('worker', 100)) {
     const row = await database.jobs.claim({
-      workspace: store.workspaceId,
+      workspace: workspaceId,
       kind,
       key,
       lane: 'worker',
@@ -67,7 +58,7 @@ beforeEach(async () => {
     })
     if (row)
       await database.jobs.finish(
-        { workspaceId: store.workspaceId, kind, key, holder: 'fixture', attempt: row.attempt },
+        { workspaceId, kind, key, holder: 'fixture', attempt: row.attempt },
         { kind: 'again', delayMs: 86_400_000 },
       )
   }
