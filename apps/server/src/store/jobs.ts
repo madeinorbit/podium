@@ -619,8 +619,8 @@ const lagOfLane = preparedGlobal((db, t) => {
   return db
     .select({
       kind: j(t).kind,
-      depth: sql<number>`count(*)`.mapWith(Number),
-      lagMs: sql<number>`${now} - MIN(${j(t).dueAt})`.mapWith(Number),
+      depth: sql<number>`count(*)`.mapWith(Number).as('depth'),
+      lagMs: sql<number>`${now} - MIN(${j(t).dueAt})`.mapWith(Number).as('lag_ms'),
     })
     .from(j(t))
     .where(
@@ -641,9 +641,9 @@ const lagOfSet = preparedGlobal((db, t) => {
   if (dialectOf(db) === 'pg') {
     return db
       .select({
-        kind: sql<string>`due.kind`,
-        depth: sql<number>`SUM(due.depth)`.mapWith(Number),
-        lagMs: sql<number>`${now} - MIN(due.oldest_due_at)`.mapWith(Number),
+        kind: sql<string>`due.kind`.as('kind'),
+        depth: sql<number>`SUM(due.depth)`.mapWith(Number).as('depth'),
+        lagMs: sql<number>`${now} - MIN(due.oldest_due_at)`.mapWith(Number).as('lag_ms'),
       })
       .from(sql`${SERVED_WORKSPACES(db)} CROSS JOIN LATERAL (
         SELECT kind, COUNT(*) AS depth, MIN(due_at) AS oldest_due_at FROM ${j(t)}
@@ -660,8 +660,8 @@ const lagOfSet = preparedGlobal((db, t) => {
   return db
     .select({
       kind: c.kind,
-      depth: sql<number>`count(*)`.mapWith(Number),
-      lagMs: sql<number>`${now} - MIN(${c.dueAt})`.mapWith(Number),
+      depth: sql<number>`count(*)`.mapWith(Number).as('depth'),
+      lagMs: sql<number>`${now} - MIN(${c.dueAt})`.mapWith(Number).as('lag_ms'),
     })
     .from(throughIndex(db, j(t), 'idx_jobs_due_workspace'))
     .where(

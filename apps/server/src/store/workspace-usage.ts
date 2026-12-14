@@ -30,13 +30,13 @@ const currentUsage = prepared((db, t) =>
   db
     .select({
       machines:
-        sql<number>`(SELECT count(*) FROM ${t.machines} WHERE ${inWorkspace(t.machines, isNull(t.machines.revokedAt), isNull(t.machines.supersededBy))})`.mapWith(
-          Number,
-        ),
+        sql<number>`(SELECT count(*) FROM ${t.machines} WHERE ${inWorkspace(t.machines, isNull(t.machines.revokedAt), isNull(t.machines.supersededBy))})`
+          .mapWith(Number)
+          .as('machines'),
       storedBytes:
-        sql<number>`COALESCE(${t.workspaceUsage.storedBlobBytes} + ${t.workspaceUsage.storedRowBytes} + ${t.workspaceUsage.acceptedUploadBytes}, 0)`.mapWith(
-          Number,
-        ),
+        sql<number>`COALESCE(${t.workspaceUsage.storedBlobBytes} + ${t.workspaceUsage.storedRowBytes} + ${t.workspaceUsage.acceptedUploadBytes}, 0)`
+          .mapWith(Number)
+          .as('stored_bytes'),
       measuredAt: t.workspaceUsage.measuredAt,
     })
     .from(t.syncFeed)
