@@ -727,6 +727,19 @@ async function pinServers(rig: Rig): Promise<void> {
 
 // ---- the phases -----------------------------------------------------------------------------
 
+/** The first error line of a process's log that is not a JSON record (an uncaught throw). */
+function crashLine(logFile: string): string | undefined {
+  try {
+    const lines = readFileSync(logFile, 'utf8').split('\n')
+    return lines
+      .filter((line) => !line.startsWith('{') && /Error/.test(line))
+      .at(-1)
+      ?.slice(0, 300)
+  } catch {
+    return undefined
+  }
+}
+
 async function waitServed(
   driver: Driver,
   timeoutMs: number,
@@ -1278,7 +1291,30 @@ async function main(): Promise<boolean> {
       if (pg) {
         await setPhase(sampler, driver, 'pg-restart')
         const restartAt = Date.now()
+        const before = rig.cluster.processes.filter((entry) => entry.running())
         const restartMs = await pg.restart()
+        // A process that exits is started again, as the platform's restart policy does
+        // (POD-8861: a Postgres restart can crash them); each crash is recorded.
+        await delay(10_000)
+        const crashed = await Promise.all(
+          before
+            .filter((entry) => !entry.running())
+            .map(async (entry) => ({
+              name: entry.name,
+              kind: entry.kind,
+              exit: await entry.exited,
+              error: crashLine(entry.logFile),
+            })),
+        )
+        for (const entry of crashed) {
+          if (entry.kind === 'machine') await rig.startMachine()
+          else await rig.cluster.start(entry.kind, { env: { [FAULTS_ENV]: '1' } })
+        }
+        if (crashed.length) {
+          await pinServers(rig)
+          await rig.refreshPools()
+          sampler.mark('restarted crashed processes', { crashed })
+        }
         const served = await waitServed(driver, SERVED_TIMEOUT_S * 1000)
         const versions = await Promise.all(
           rig.cluster.of('machine').map((entry) =>
@@ -1293,6 +1329,8 @@ async function main(): Promise<boolean> {
           allServedAfterRestartMs: served.ms,
           unserved: served.unserved.map((entry) => entry.id),
           machineProcessesAnswering: versions.filter(Boolean).length,
+          processesCrashed: crashed.length,
+          crashed,
           processesRunning: rig.cluster.processes.filter((entry) => entry.running()).length,
           sinceRestartMs: Date.now() - restartAt,
         }
