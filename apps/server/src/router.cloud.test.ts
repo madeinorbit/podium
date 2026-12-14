@@ -12,7 +12,8 @@ describe('cloud router', () => {
       name.startsWith('cloud.'),
     )
     expect(procedures.map(([name]) => name)).toEqual(['cloud.capabilities'])
-    expect(procedures[0]?.[1]._def.type).toBe('query')
+    const procedure = procedures[0]?.[1] as unknown as { _def?: { type?: string } } | undefined
+    expect(procedure?._def?.type).toBe('query')
   })
 
   it('reports cloud machines disabled when no hosted provider is configured', async () => {
@@ -24,6 +25,7 @@ describe('cloud router', () => {
       const operator = userCommandPrincipal(registry.workspaceId, admin, 'admin').capability
       const call = appRouter.createCaller({
         ...requestPartsOf(registry),
+        repos: registry.services.repos,
         capability: operator,
         principal: permissiveFixturePrincipal(registry.workspaceId, operator),
       })

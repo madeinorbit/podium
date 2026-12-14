@@ -15,7 +15,7 @@ import { endCommandAsMachine } from '../../test-support/machine-command-end'
  *    rollback; the base-branch check asks the machine before the unit of work;
  *  - the folder picker's writes and apply-update are effect records;
  *  - the routes no shipped client calls are gone;
- *  - cloud and the repository refresh are plain commands, not synced writes.
+ *  - the repository refresh is a plain command, not a synced write.
  */
 
 import {
@@ -630,16 +630,7 @@ describe('the folder picker and apply-update are effect records', () => {
   })
 })
 
-describe('cloud and the repository refresh are plain commands', () => {
-  it('a cloud write is refused below its floor and answers the disabled provider honestly', async () => {
-    const o = await oracle()
-    const error = await o.call.cloud
-      .createAgent({ displayName: 'agent', repo: { provider: 'github', owner: 'o', name: 'n' } })
-      .catch((e: unknown) => e)
-    // No cloud provider on this deployment: a precondition, not a 500.
-    expect((error as TRPCError).code).toBe('PRECONDITION_FAILED')
-  })
-
+describe('the repository refresh is a plain command', () => {
   it("refreshRepos answers its scans' diagnostics through the plain entry, no machine list", async () => {
     const o = await oracle()
     const entry = vi.spyOn(o.reg.services.syncWrite, 'submitDetailed')

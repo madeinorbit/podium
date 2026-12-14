@@ -140,7 +140,8 @@ afterEach(() => {
 
 describe('every non-sync command goes through the front door', () => {
   it('a system principal with garbage input is refused as unauthorized by every plain command', async () => {
-    expect(PLAIN_COMMANDS).toHaveLength(34)
+    // The cloud machine writes use sync.submit; the retired per-session family is gone.
+    expect(PLAIN_COMMANDS).toHaveLength(30)
     const { caller } = await harness({
       capability: OPERATOR,
       principal: systemPrincipal(SELF_HOSTED_WORKSPACE_ID, 'test'),

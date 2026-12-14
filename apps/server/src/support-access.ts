@@ -59,7 +59,7 @@ export const SUPPORT_PROCEDURE_RULES: ReadonlyMap<string, SupportRule> = new Map
   ...reads('agentProfiles', ['export', 'list', 'show']),
   ...reads('auth', ['profile', 'status']),
   ...reads('automations', ['list', 'runs']),
-  ...reads('cloud', ['capabilities', 'runtime']),
+  ...reads('cloud', ['capabilities']),
   ...reads('conversations', ['search']),
   ...reads('cost', ['task', 'taskComparison', 'tasks']),
   ...reads('discovery', ['lastMachineScan']),
@@ -147,7 +147,6 @@ export const SUPPORT_PROCEDURE_RULES: ReadonlyMap<string, SupportRule> = new Map
   // Every write.
   ...writes('auth', ['setDisplayName', 'setEmail', 'setLoginRequired', 'setPassword']),
   ...writes('automations', ['create', 'remove', 'setEnabled', 'update']),
-  ...writes('cloud', ['createMachine', 'stop', 'wake']),
   ...writes('credentials', [
     'add',
     'allowMachine',
