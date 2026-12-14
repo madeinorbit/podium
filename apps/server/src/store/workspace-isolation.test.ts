@@ -71,6 +71,8 @@ const NOT_REPOSITORIES = new Set([
   'database',
   // An in-memory invalidation signal, covered by workspace-caches.test.ts.
   'tableWrites',
+  // The transaction's ownership cell, not a row repository (executor/workspace-context.test.ts).
+  'liveOwnership',
 ])
 
 /**
@@ -78,12 +80,7 @@ const NOT_REPOSITORIES = new Set([
  * and install keys of `meta`). Every workspace reads and writes the same rows, by design; the
  * group files prove that sharing.
  */
-const INSTALL_REPOSITORIES: Record<string, string> = {
-  updateRecovery:
-    'the update recovery checkpoint is an install key of meta (remaining.workspace.test.ts)',
-  'machines.recordContext':
-    'the fleet channel and update execution are install keys of meta (people.workspace.test.ts)',
-}
+const INSTALL_REPOSITORIES: Record<string, string> = {}
 
 /** Repositories that hold no statement of their own: each nested repository is exercised. */
 const FACADES: Record<string, string> = {
@@ -431,7 +428,10 @@ type PeopleSlice = Parameters<typeof people.seed>[0]
 const peopleGroup: Group = {
   name: 'people',
   ws: people.WS,
-  seed: async (store, tag) => await people.seed(asSlice<PeopleSlice>(store), tag),
+  seed: async (store, tag) => {
+    await people.seed(asSlice<PeopleSlice>(store), tag)
+    await store.machines.recordContext.setFleetChannel(tag === 'a' ? 'dev' : 'beta')
+  },
   exercises: {
     users: {
       read: async ({ store }) => ({
@@ -454,6 +454,22 @@ const peopleGroup: Group = {
       write: async ({ store }) => {
         await store.machines.renameMachine(people.machine(), 'renamed')
         await store.machines.revokeMachine(people.machine(2))
+      },
+    },
+    'machines.recordContext': {
+      read: async ({ store }) => await store.machines.recordContext.read(),
+      write: async ({ store }) => {
+        await store.machines.recordContext.setFleetChannel('stable')
+      },
+    },
+    cloudMachines: {
+      read: async ({ store, tag }) => ({
+        one: await store.cloudMachines.get(people.machine(3)),
+        runtime: await store.cloudMachines.byRuntimeRef(`${tag}-${people.machine(3)}-runtime`),
+        all: await store.cloudMachines.ofMachines([people.machine(3)]),
+      }),
+      write: async ({ store }) => {
+        await store.cloudMachines.setDesired(people.machine(3), 'awake', 2)
       },
     },
     grants: {
@@ -738,11 +754,64 @@ const eventsGroup: Group = {
   },
 }
 
+const MOVE_ID = 'isolation-move'
+const MOVE_SESSION = asSessionId('isolation-move-session')
+const updateCheckpoint = (lastGrantAuthority: number) => ({
+  format: 1 as const,
+  lastGrantAuthority,
+  targets: [],
+  machines: [],
+  grants: [],
+  rollouts: [],
+})
+
 const remainingGroup: Group = {
   name: 'remaining',
   ws: remaining.WS,
-  seed: async (store, tag) => await remaining.seed(store, tag),
+  seed: async (store, tag) => {
+    await remaining.seed(store, tag)
+    await store.machineMoves.insertOrOpen({
+      id: MOVE_ID,
+      sessionId: MOVE_SESSION,
+      sourceMachineId: remaining.COMMAND_MACHINE,
+      targetMachineId: asMachineId('move-target'),
+      step: 'preparing',
+      requestedBy: `${tag}-member`,
+      accountableMember: asUserId(`${tag}-member`),
+      effectId: `${tag}-effect`,
+      sourceRepoPath: `/${tag}-source`,
+      targetRepoPath: `/${tag}-target`,
+      now: remaining.SEEN,
+    })
+    await store.liveHolder.take(`${tag}-holder`, `unix:/run/${tag}.sock`, null)
+    await store.updateRecovery.write(() => updateCheckpoint(tag === 'a' ? 1 : 2))
+  },
   exercises: {
+    machineMoves: {
+      read: async ({ store }) => ({
+        one: await store.machineMoves.get(MOVE_ID),
+        open: await store.machineMoves.openOf(MOVE_SESSION),
+      }),
+      write: async ({ store }) => {
+        const move = await store.machineMoves.get(MOVE_ID)
+        if (!move) throw new Error('the isolation move is missing')
+        await store.machineMoves.writeOpen(move, { outcome: 'cancelled' }, remaining.SEEN + 1)
+        await store.machineMoves.purgeEnded(remaining.SEEN + 1, 10)
+      },
+    },
+    liveHolder: {
+      read: async ({ store }) => ({ holder: await store.liveHolder.read() }),
+      write: async ({ store, tag }) => {
+        expect(await store.liveHolder.clear(`${tag}-holder`, 1)).toBe(true)
+        expect(await store.liveHolder.take(`${tag}-next`, `unix:/run/${tag}-next.sock`, null)).toBe(2)
+      },
+    },
+    updateRecovery: {
+      read: async ({ store }) => ({ checkpoint: await store.updateRecovery.read() }),
+      write: async ({ store }) => {
+        await store.updateRecovery.write(() => updateCheckpoint(3))
+      },
+    },
     readWatermarks: {
       read: async ({ store }) => ({
         mark: await store.readWatermarks.getRecapWatermark(remaining.READER, remaining.TARGET),
