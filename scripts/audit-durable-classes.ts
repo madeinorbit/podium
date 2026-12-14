@@ -443,6 +443,49 @@ export const DURABLE_STORES: readonly DurableStore[] = [
     ],
   },
   // Current workspace, credential and runtime stores; exact creator sites below.
+  { store: 'cloud_machines', kind: 'drizzle-table', row: 'machine' },
+  {
+    store: 'blob_deletions',
+    kind: 'drizzle-table',
+    row: null,
+    notEntityState:
+      'A retry queue of storage keys and prefixes whose owning records have already been removed. The blob deletion job consumes it; it has no independent owner or client record.',
+  },
+  {
+    store: 'workspace_usage',
+    kind: 'drizzle-table',
+    row: null,
+    notEntityState:
+      'Install-level storage measurements and upload reservations, one row per workspace, used to admit writes against the workspace plan. Service accounting, never a replicated entity.',
+  },
+  {
+    store: 'workspace_state',
+    kind: 'drizzle-table',
+    row: null,
+    notEntityState:
+      'The installation lifecycle registry and purge tombstone for each workspace. It outlives the workspace to prevent resurrection and schedule file removal; it is not workspace-owned client state.',
+  },
+  {
+    store: 'workspace_suspensions',
+    kind: 'drizzle-table',
+    row: null,
+    notEntityState:
+      'Install-level billing, abuse and deletion admission decisions, one per workspace and actor kind. Their effective level gates the workspace; the decisions are never synced as entities.',
+  },
+  {
+    store: 'workspace_lifecycle_events',
+    kind: 'drizzle-table',
+    row: null,
+    notEntityState:
+      'The installation audit history of provisioning, suspension and purge decisions. It survives the deleted workspace and is read as service history, never as a workspace-owned replicated record.',
+  },
+  {
+    store: 'schema_floor',
+    kind: 'drizzle-table',
+    row: null,
+    notEntityState:
+      'One installation compatibility floor raised by contract migrations, so an older server refuses to open the database. Migration protocol state, not a user entity.',
+  },
   { store: 'workspace_meta', kind: 'drizzle-table', row: 'preferences-instance-keys' },
   { store: 'workspace_secrets', kind: 'drizzle-table', row: 'server-owned-secrets' },
   { store: 'checkouts', kind: 'drizzle-table', row: 'repo-prefix' },
@@ -938,6 +981,36 @@ export const DURABLE_STORES: readonly DurableStore[] = [
  */
 export const NON_CLASS_WRITE_SITES: readonly { readonly file: string; readonly reason: string }[] =
   [
+    {
+      file: 'apps/daemon/src/workspace-link-state.ts',
+      reason:
+        'Persists the daemon link admission and missing/deleted workspace evidence under its run directory so reconnects retain the same safety decision. It contains no workspace documents or independent user record.',
+    },
+    {
+      file: 'apps/server/src/private-child.ts',
+      reason:
+        'Creates owner-only runtime socket directories and removes stale sockets for private child-process IPC. Process resources, not durable application records.',
+    },
+    {
+      file: 'packages/runtime/src/update-delivery.ts',
+      reason:
+        'Stages verified release artifact bytes in a temporary download for the installer. Disposable delivery input, not an entity store or the authority for an update operation.',
+    },
+    {
+      file: 'apps/web/harness/dock-shell-shots.ts',
+      reason:
+        'Writes screenshots of the stubbed offline Shell panel to a review directory; no live application state is stored.',
+    },
+    {
+      file: 'apps/web/harness/plan-limit-shots.ts',
+      reason:
+        'Writes screenshots of stubbed plan-limit settings and refusal states for review; the fixtures make no live requests.',
+    },
+    {
+      file: 'apps/web/harness/stop-notice-shots.ts',
+      reason:
+        'Writes Stop notice screenshots and their check report against a stubbed web harness. Review evidence, not application records.',
+    },
     {
       file: 'apps/web/harness/concertmaster-desktop-shots.ts',
       reason:
