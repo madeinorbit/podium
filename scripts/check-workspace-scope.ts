@@ -81,6 +81,8 @@ export const PURE_FACTORIES: readonly { name: string; reason: string }[] = [
     reason: 'a family of prepared statements by size, made on demand from code',
   },
   { name: 'z', reason: 'a zod schema' },
+  { name: 'boundedArray', reason: 'a zod array schema with a declared wire limit' },
+  { name: 'boundedRecord', reason: 'a zod record schema with a declared wire limit' },
   {
     name: 'createLogger',
     reason: 'a logger by namespace; its records name the workspace from the call context',
@@ -144,6 +146,7 @@ export const PURE_FACTORIES: readonly { name: string; reason: string }[] = [
     reason: 'a saved reading report kind, built from the code declarations',
   },
   { name: 'defineQuery', reason: 'a query table row: input, exposure and handler' },
+  { name: 'defineReachQuery', reason: 'a query table row whose handler requires caller reach' },
   {
     name: 'machineQueryKind',
     reason: "a machine query's schemas and transport limits; holds no requests or answers",
@@ -183,6 +186,8 @@ export const PURE_FACTORIES: readonly { name: string; reason: string }[] = [
     reason: 'a machine setting, registered in `machineSettingsRegistry` (listed)',
   },
   { name: 'defineAttentionPushJob', reason: 'a job kind, registered in `jobKinds` (listed)' },
+  { name: 'defineBlobDeletionJob', reason: 'a job kind, registered in `jobKinds` (listed)' },
+  { name: 'jobKinds', reason: 'a job kind definition registered in `jobKinds` (listed)' },
   {
     name: 'defineChatgptAttemptExpiryJob',
     reason: 'a job kind, registered in `jobKinds` (listed)',
@@ -281,6 +286,10 @@ export const COMPOSITION_FILES: readonly { file: string; reason: string }[] = [
   {
     file: 'apps/server/src/modules/jobs/runner.ts',
     reason: "the job runner's default store opener",
+  },
+  {
+    file: 'apps/server/src/identity/identity-changes.ts',
+    reason: "the identity job runner's workspace and suspended membership-catch-up store opener",
   },
   {
     file: 'apps/server/src/modules/files/cleanup-refs.ts',

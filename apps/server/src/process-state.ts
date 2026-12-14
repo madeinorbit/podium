@@ -104,6 +104,103 @@ const WEAK_STORE = 'a SessionStore (one per workspace), weakly'
 /** What the scan finds (rule a of the check script). */
 export const PROCESS_STATE: readonly ProcessStateEntry[] = [
   nothing(
+    `${S}store/executor/pg-statement-figures.ts`,
+    'collecting',
+    'none: one measurement flag',
+    'whether the opt-in prepared-statement measurement collects process figures',
+  ),
+  nothing(
+    `${S}store/executor/pg-statement-figures.ts`,
+    'textsByConnection',
+    'pool sequence and connection number',
+    'measurement-only statement texts, never bound parameter values or workspace records',
+  ),
+  nothing(
+    `${S}store/executor/pg-statement-figures.ts`,
+    'pools',
+    SEQ,
+    'a process-local connection-pool sequence for the opt-in statement measurement',
+  ),
+  nothing(
+    `${S}store/executor/pg-statement-figures.ts`,
+    'durations',
+    'none: pipeline latency samples',
+    'measurement-only process durations; a reset drops the samples',
+  ),
+  nothing(
+    `${S}store/executor/query-tags.ts`,
+    'storage',
+    ALS,
+    "the current call chain's code-defined role and route, never workspace records",
+  ),
+  nothing(
+    `${S}store/executor/query-tags.ts`,
+    'processRole',
+    'none: one process role label',
+    'the server roles configured once at process start',
+  ),
+  scoped(
+    `${S}workspace-rates.ts`,
+    'limiter',
+    'workspace id; each socket owns its separate bucket',
+    `${S}workspace-rates.test.ts#keeps each workspace's rate apart, and counts what it refused`,
+    'token balances are isolated by workspace, with eviction at MAX_RATED_WORKSPACES',
+  ),
+  nothing(
+    `${S}support-access.ts`,
+    'reads',
+    CODE,
+    'a function that builds read-policy declaration rows; holds no caller state',
+  ),
+  nothing(
+    `${S}support-access.ts`,
+    'writes',
+    CODE,
+    'a function that builds deny-policy declaration rows; holds no caller state',
+  ),
+  nothing(
+    `${S}modules/jobs/machine-link-allowlist.ts`,
+    'MACHINE_LINK_ALLOWLIST',
+    'job kind',
+    'the code-declared jobs allowed to require a machine link; currently empty, never filled at runtime',
+  ),
+  nothing(
+    `${S}modules/workspace-purge/purge-job.ts`,
+    'parts',
+    'a StoreDatabase, weakly',
+    'the purge plugin wiring of a database; holds services, no rows',
+  ),
+  nothing(
+    `${S}modules/derived-family.ts`,
+    'SERVED_QUERIES',
+    'family and query name',
+    'query definitions registered at module load for the reach census, never request answers',
+  ),
+  nothing(
+    `${S}modules/sessions/transcript-merge.ts`,
+    'rowBytes',
+    'an immutable transcript item, weakly',
+    'the serialized byte size of that object; follows object identity, never a shared session id',
+  ),
+  nothing(
+    `${S}modules/sessions/transcript-buffer.ts`,
+    'processBudget',
+    'a WorkspaceTranscriptBudget object',
+    'process byte accounting over composition-owned buffer budgets; no copied rows, empty budgets leave',
+  ),
+  nothing(
+    `${P}logger/src/scrub.ts`,
+    'hostedUsers',
+    'none: one reference count',
+    'how many hosted logging users require the stricter process-wide scrub policy',
+  ),
+  nothing(
+    `${P}logger/src/sinks.ts`,
+    'dispatching',
+    'the synchronous dispatch stack',
+    'the scrubbed record only during synchronous sink fan-out; finally restores the previous record',
+  ),
+  nothing(
     `${S}runtime-health.ts`,
     'runtimeCounters',
     'fixed latency rings and reason counters',

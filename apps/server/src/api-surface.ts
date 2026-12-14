@@ -871,8 +871,8 @@ const route = (entry: string, edge: string, verdict: Spec): EdgeSpec => ({ entry
  * `sync.submit` rows only, so no row here is in {@link API_DRIVEN}.
  */
 export const EDGE_ROWS: readonly EdgeSpec[] = [
-  // Every route group answers from the request's data composition since POD-8090 and POD-8091
-  // (`ROUTES_NOT_CONVERTED` is empty); the installation's own answers are per process.
+  // Every route group answers from the request's data composition since POD-8090 and POD-8091;
+  // the installation's own answers are per process.
   route('http:GET /health', '/health', A),
   route('http:GET /.well-known/podium', '/.well-known/', A),
   route('http:GET /', '*', A),
