@@ -228,6 +228,44 @@ describe('API-3: attaching a session preserves its private ownership boundary', 
     expect.soft(await events()).toEqual(before)
     expect(answer).toMatchObject({ outcome: 'rejected' })
   })
+
+  it('refuses a member moving another member’s real-issue session into a new subissue', async () => {
+    const registry = f.handle.registry
+    const origin = await registry.issues.crud.create(registry.issues.reports.store.serverWriter, {
+      repoPath: REPO_PATH,
+      title: 'alice private session origin',
+      startNow: false,
+      ownerUserId: MEMBERS.alice.id,
+    })
+    const { sessionId } = await registry.live.sessions.createSession({
+      ownerUserId: MEMBERS.alice.id,
+      agentKind: 'claude-code',
+      cwd: '/wt/alice-attach-origin',
+      title: 'alice private origin session',
+      machineId: f.machines.alice,
+      issueId: origin.id,
+      binding: { principal: { kind: 'user', userId: MEMBERS.alice.id } },
+    })
+    const events = () =>
+      registry.sessionStore.events.listEventsSince(0, { kinds: ['issue.session_attached'] })
+    const before = await events()
+    const childrenBefore = await registry.issues.reports.children(origin.id)
+    const bob = (await f.as('bob')).trpc
+    const answer = await bob.sync.submit.mutate({
+      mutationId: `m-${crypto.randomUUID()}`,
+      command: 'issues.attachSession',
+      version: 1,
+      input: {
+        sessionId,
+        newSubissue: { title: 'stolen session child' },
+        confirmRehome: true,
+      },
+    } as never)
+    expect.soft((await registry.sessionStore.sessions.getSession(sessionId))?.issueId).toBe(origin.id)
+    expect.soft(await registry.issues.reports.children(origin.id)).toEqual(childrenBefore)
+    expect.soft(await events()).toEqual(before)
+    expect(answer).toMatchObject({ outcome: 'rejected' })
+  })
 })
 
 describe('MU-06: no path carries Alice’s execution-private task fields to Bob', () => {
