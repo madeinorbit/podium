@@ -22,6 +22,7 @@ import {
 } from './auth'
 import { AuthStatusContext } from './auth-context'
 import { demoEnabled } from './demoData'
+import { mobileInvitationTarget } from './hosted-browser-sign-in'
 import { LaunchReadyView } from './launch-ready'
 import { discardRefusedMember, refusedPrincipal } from './refused-member'
 import { useServerProfile } from './server-profile-context'
@@ -33,11 +34,7 @@ type GateState = 'checking' | 'open' | 'login' | 'membership-denied' | 'failed'
 /** The phone web export delegates invitation/reset links to the shared responsive screen. */
 function browserInvitationTarget(): string | null {
   if (Platform.OS !== 'web' || typeof window === 'undefined') return null
-  const url = new URL(window.location.href)
-  if (!new URLSearchParams(url.hash.slice(1)).get('invite')) return null
-  url.pathname = url.pathname.replace(/\/mobile(?:\/.*)?$/, '/')
-  url.searchParams.set('desktop', '1')
-  return url.href
+  return mobileInvitationTarget(window.location.href)
 }
 
 /**

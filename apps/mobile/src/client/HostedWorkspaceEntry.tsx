@@ -5,7 +5,7 @@ import { AsciiWordmark } from '../components/AsciiWordmark'
 import { HostedSignInButton } from '../components/HostedSignInButton'
 import { PressableScale } from '../components/PressableScale'
 import { color, font, monoLabel, radius, sans, space } from '../theme/theme'
-import { hostedBrowserSignInUrl } from './hosted-browser-sign-in'
+import { hostedBrowserSignInUrl, mobileInvitationTarget } from './hosted-browser-sign-in'
 import { LaunchReadyView } from './launch-ready'
 
 type Workspace = {
@@ -45,6 +45,13 @@ export function HostedWorkspaceEntry({ config }: { config: ServerConfig }) {
   const [attempt, setAttempt] = useState(0)
   // biome-ignore lint/correctness/useExhaustiveDependencies: attempt retries failed account discovery.
   useEffect(() => {
+    // Invitations belong to the existing shared screen. Keep their secret in
+    // the fragment rather than embedding it in an account sign-in return query.
+    const invitation = mobileInvitationTarget(window.location.href)
+    if (invitation) {
+      window.location.replace(invitation)
+      return
+    }
     const controller = new AbortController()
     const deadline = setTimeout(() => {
       controller.abort()

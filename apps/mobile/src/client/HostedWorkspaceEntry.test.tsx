@@ -134,6 +134,19 @@ it('resolves a workspace slug before mounting the app or dropping its query', as
   expect(screen.queryByText('WORKSPACE DATA')).toBeNull()
 })
 
+it('preserves the shared invitation redirect before account discovery', async () => {
+  const replace = vi.spyOn(window.location, 'replace').mockImplementation(() => {})
+  window.history.replaceState({}, '', `${window.location.origin}/mobile/#invite=example-invitation`)
+  open()
+  await waitFor(() => expect(replace).toHaveBeenCalled())
+  const target = new URL(String(replace.mock.calls[0]?.[0]))
+  expect(target.pathname).toBe('/')
+  expect(target.searchParams.get('desktop')).toBe('1')
+  expect(target.hash).toBe('#invite=example-invitation')
+  expect(target.search).not.toContain('example-invitation')
+  expect(request).toHaveBeenCalledTimes(1)
+})
+
 it('keeps an unavailable requested workspace in account selection', async () => {
   const replace = vi.spyOn(window.location, 'replace').mockImplementation(() => {})
   window.history.replaceState({}, '', `${window.location.origin}/mobile/?workspace=other`)
