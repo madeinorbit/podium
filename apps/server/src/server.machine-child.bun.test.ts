@@ -522,9 +522,15 @@ globalThis.fetch = Object.assign(async (input, init) => {
         ownerUserId: admin.id,
         assignment: { server: false, agentExecution: true },
       })
-      await store.machines.setMachineInventory(machineId, JSON.stringify({
-        os: process.platform, arch: process.arch, agents: [], tools: [],
-      }))
+      await store.machines.setMachineInventory(
+        machineId,
+        JSON.stringify({
+          os: process.platform,
+          arch: process.arch,
+          agents: [],
+          tools: [],
+        }),
+      )
       const dialer = createHandshakeDialer({
         peerRole: 'machine',
         credential: { kind: 'machineToken', token: machineToken, machineHint: machineId },
@@ -550,8 +556,9 @@ globalThis.fetch = Object.assign(async (input, init) => {
         })
       })
       await until('the child to observe the consumer', async () =>
-        (await get('updates.fleet')).allMachines.some((machine: { id: string; online: boolean }) =>
-          machine.id === machineId && machine.online),
+        (await get('updates.fleet')).allMachines.some(
+          (machine: { id: string; online: boolean }) => machine.id === machineId && machine.online,
+        ),
       )
 
       // Start must re-read the feed even with a standing target already cached.
@@ -576,6 +583,14 @@ globalThis.fetch = Object.assign(async (input, init) => {
       expect(operation?.operation?.details).toMatchObject({
         target: { version: proposal.version, trust: 'instance' },
       })
+      const canceled = await post('operations.cancel', { id: answer.result.data.operationId })
+      expect(canceled.status).toBe(200)
+      await until(
+        'the fixture update to stop',
+        async () =>
+          (await store.operations.get(answer.result.data.operationId))?.operation?.state ===
+          'canceled',
+      )
     } finally {
       consumer?.terminate()
       await server?.close()
