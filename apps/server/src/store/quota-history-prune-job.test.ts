@@ -103,7 +103,7 @@ describe('scheduled by the window write', () => {
     expect([...folded.byQuery.keys()].filter((query) => /\bjobs\b/i.test(query))).toEqual([])
   })
 
-  it('creates no quota job for an idle workspace and spends only the shared due scan on an idle poll', async () => {
+  it('creates no quota job for an idle workspace and spends only the shared lag and due scans on an idle poll', async () => {
     expect(await row()).toBeUndefined()
     // Provisioning schedules other retention kinds; isolate this kind's idle cost.
     for (const due of await store.database.jobs.due('worker', 100)) {
@@ -112,7 +112,8 @@ describe('scheduled by the window write', () => {
     const runner = testJobRunner(store.database, kinds)
     try {
       const idle = await countStatements(store, () => runner.pollOnce())
-      expect(idle.statements).toBe(1)
+      // JobRunner polls the shared per-kind lag aggregate and the shared due scan.
+      expect(idle.statements).toBe(2)
       for (const query of idle.byQuery.keys()) {
         expect(query).not.toContain(QUOTA_HISTORY_PRUNE_JOB.kind)
         expect(query).not.toContain('quota_windows')

@@ -213,7 +213,8 @@ describe('attention push jobs', () => {
       const tally = await countStatements(store, async () => {
         await runner.pollOnce()
       })
-      expect(tally.statements).toBe(1)
+      // Shared per-kind lag reporting adds one read beside the due scan.
+      expect(tally.statements).toBe(2)
       for (const query of statements) {
         expect(query).toMatch(/jobs/)
         expect(query).not.toMatch(/sessions|member_window_presence|user_preferences/)

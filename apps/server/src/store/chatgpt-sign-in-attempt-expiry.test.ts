@@ -151,7 +151,7 @@ describe('one run', () => {
 })
 
 describe('idle cost', () => {
-  it('no attempt row means no job row, and an idle poll is only the shared due scan', async () => {
+  it('no attempt row means no job row, and an idle poll is only the shared lag and due scans', async () => {
     expect(await row()).toBeUndefined()
     // Provisioning schedules other kinds; isolate this kind's idle cost.
     for (const due of await store.database.jobs.due('worker', 100)) {
@@ -160,7 +160,8 @@ describe('idle cost', () => {
     const runner = testJobRunner(store.database, kinds)
     try {
       const idle = await countStatements(store, () => runner.pollOnce())
-      expect(idle.statements).toBe(1)
+      // JobRunner polls the shared per-kind lag aggregate and the shared due scan.
+      expect(idle.statements).toBe(2)
       for (const query of idle.byQuery.keys()) {
         expect(query).not.toContain(KIND)
         expect(query).not.toContain('chatgpt_sign_in_attempts')
