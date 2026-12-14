@@ -1877,7 +1877,6 @@ async function bootServer(
         }
       : {}),
     mobileWeb: () => servedWebIdentity(phoneWebDir()),
-    ...(daemonRelease ? { updateTarget: () => daemonRelease.target } : {}),
     web: () => servedWebIdentity(desktopWebDir()),
     backgroundWorker: () => children.backgroundWorker(),
     sync: () => children.syncChildComponent(),
