@@ -269,6 +269,17 @@ describe('hosted edge, two workspaces in one database', () => {
     await A.close()
   })
 
+  /** Real host lifetimes over the same two identity-backed compositions. */
+  function dataHost() {
+    return new WorkspaceHost({
+      exists: async (id) => id === servedA.id || id === servedB.id,
+      compose: async (id) => ({
+        ...(id === servedA.id ? servedA : servedB),
+        close: async () => {},
+      }),
+    })
+  }
+
   /** The edge, each class's admission step, and a handler that says where it landed. */
   function app(): Hono {
     const hono = new Hono()
@@ -695,6 +706,44 @@ describe('hosted edge, two workspaces in one database', () => {
     }
   })
 
+  it('anonymous credential responses never start an idle timer, at any status', async () => {
+    for (const status of [200, 400, 403, 404, 429, 500] as const) {
+      const host = dataHost()
+      const hosted = createWorkspaceEdge({ mode: 'hosted', host })
+      const hono = new Hono()
+      hono.use('*', hosted.middleware)
+      hono.post('/mcp', (c) => c.json({ result: 'credential handler reached' }, status))
+      try {
+        const response = await hono.request(`${ORIGIN}/mcp?workspace=ws_a`, { method: 'POST' })
+        expect(response.status).toBe(status)
+        expect(host.counts().loaded).toBe(1)
+        await response.arrayBuffer()
+        expect(host.counts()).toMatchObject({ loaded: 0, loads: 1 })
+      } finally {
+        await host.close()
+      }
+    }
+  })
+
+  it('a credential request from an active member may retain its data composition', async () => {
+    const host = dataHost()
+    const hosted = createWorkspaceEdge({ mode: 'hosted', host })
+    const hono = new Hono()
+    hono.use('*', hosted.middleware)
+    hono.post('/mcp', (c) => c.json({ reached: true }))
+    try {
+      const response = await hono.request(`${ORIGIN}/mcp?workspace=ws_a`, {
+        method: 'POST',
+        headers: { cookie: aliceCookie },
+      })
+      expect(response.status).toBe(200)
+      await response.arrayBuffer()
+      expect(host.counts()).toMatchObject({ loaded: 1, loads: 1 })
+    } finally {
+      await host.close()
+    }
+  })
+
   it('admits a member to their own workspace, named by id, and binds it', async () => {
     for (const entry of HTTP_BOUND) {
       for (const naming of [{ 'Podium-Workspace-Id': 'ws_a' }] as Record<string, string>[]) {
@@ -971,25 +1020,23 @@ describe('hosted edge, two workspaces in one database', () => {
       })
 
     it('anonymous status requests do not retain cold data compositions', async () => {
-      const host = new WorkspaceHost({
-        exists: async (id) => id === servedA.id || id === servedB.id,
-        compose: async (id) => ({
-          ...(id === servedA.id ? servedA : servedB),
-          close: async () => {},
-        }),
-      })
+      const ordinary = await server().request(`${ORIGIN}/auth/status?workspace=ws_a`)
+      const expected = await ordinary.json()
+      expect(expected).toMatchObject({ needsAuth: true, authed: false })
+      const host = dataHost()
       edge = createWorkspaceEdge({
         mode: 'hosted',
         host,
         sharedIdentity: { core: identityA.core, factsOf: memberOfRequest.factsOf },
       })
       try {
-        for (const id of [servedA.id, servedB.id]) {
+        for (const id of [servedA.id, servedB.id, 'ws_unknown']) {
           const response = await server().request(`${ORIGIN}/auth/status?workspace=${id}`)
           expect(response.status).toBe(200)
-          expect(await response.json()).toMatchObject({ needsAuth: true, authed: false })
+          expect(response.headers.get('cache-control')).toBe('no-store')
+          expect(await response.json()).toEqual(expected)
         }
-        expect(host.counts()).toMatchObject({ loaded: 0 })
+        expect(host.counts()).toMatchObject({ loaded: 0, loads: 0 })
       } finally {
         await host.close()
       }

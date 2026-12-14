@@ -11,9 +11,9 @@
 import { DEFAULT_WORKSPACE_LOAD_CONCURRENCY, DEFAULT_WORKSPACE_MAX_LOADED } from './workspace-host'
 
 export interface WorkspaceLimits {
-  /** Live loads that run at once in the process (the load gate). */
+  /** Loads that run at once in each data or live host (the load gate). */
   readonly loadConcurrency: number
-  /** Live workspaces the process holds at most; also the size of its per-workspace write metrics. */
+  /** Workspaces each data or live host holds at most; also the size of its write metrics. */
   readonly maxLoaded: number
   /** Client sockets (`/client`, the desktop stream) one workspace may have open in the process. */
   readonly clientSockets: number

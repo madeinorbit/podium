@@ -113,6 +113,15 @@ export interface AuthRouteOptions {
   onLogin?: (event: { userId: UserId; delivery: 'cookie' | 'native'; platform?: string }) => void
 }
 
+/** The public sign-in prompt, read without opening a workspace's data composition. */
+export async function authStatusPrompt(identity: WorkspaceIdentity) {
+  const [needsAuth, prompt] = await Promise.all([
+    identity.signInRequired(),
+    identity.core.signIn.prompt(),
+  ])
+  return { needsAuth, capabilities: identity.core.capabilities(), prompt }
+}
+
 /** The fragment may select a page on the moved server only. */
 function transferDestination(next: string, requestUrl: string): string {
   if (!next.startsWith('/') || next.startsWith('//') || next.includes('\\')) return '/'
@@ -167,14 +176,12 @@ export function registerAuthRoute(app: Hono, deps: (request: Request) => AuthRou
   app.get('/auth/status', async (c) => {
     const opts = deps(c.req.raw)
     const { identity, memberOfRequest } = opts
-    const { core } = identity
     // The answer depends on who asks, so no cache may keep it for anybody else
     // (POD-6754 finding F5).
     c.header('cache-control', 'no-store')
     const controlPlane = opts.controlPlaneAvailable?.() ?? true
-    const [needsAuth, prompt, resolved] = await Promise.all([
-      identity.signInRequired(),
-      core.signIn.prompt(),
+    const [status, resolved] = await Promise.all([
+      authStatusPrompt(identity),
       controlPlane ? memberOfRequest(c.req.raw) : ({ kind: 'unauthenticated' } as const),
     ])
     // THE ONE PLACE A SIGN-IN FROM BEFORE SHARED SIGN-IN IS CARRIED OVER
@@ -196,7 +203,7 @@ export function registerAuthRoute(app: Hono, deps: (request: Request) => AuthRou
     }
     const member = resolution.kind === 'member' ? resolution : undefined
     return c.json({
-      needsAuth,
+      ...status,
       authed: member !== undefined,
       ...(member
         ? {
@@ -205,9 +212,6 @@ export function registerAuthRoute(app: Hono, deps: (request: Request) => AuthRou
             syncBoundaryId: opts.syncBoundaryId?.(c.req.raw),
           }
         : {}),
-      // What this edition offers. It holds no secret and is the same for every caller.
-      capabilities: core.capabilities(),
-      prompt,
       ...(opts.readiness ? { readiness: opts.readiness() } : {}),
     })
   })

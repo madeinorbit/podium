@@ -28,10 +28,11 @@
  * The binding is kept per `Request` object, so it ends with the request.
  */
 import type { IdentityCore } from '@podium/identity'
-import { asWorkspaceId, type WorkspaceId } from '@podium/model'
+import { asWorkspaceId, type ServerReadiness, type WorkspaceId } from '@podium/model'
 import { WORKSPACE_DELETED_CLOSE, WORKSPACE_SUSPENDED_CLOSE } from '@podium/protocol'
 import type { Context, MiddlewareHandler } from 'hono'
 import { getPath } from 'hono/utils/url'
+import { authStatusPrompt } from './auth-route'
 import { actsInOrReport } from './command-principal'
 import {
   type MemberOfRequest,
@@ -547,6 +548,16 @@ export interface EdgeRefusal {
   readonly retryAfter?: number
 }
 
+/** A public status probe answered from shared identity, with no data host hold. */
+interface AnonymousStatusAnswer {
+  readonly status: 200
+  readonly body: Awaited<ReturnType<typeof authStatusPrompt>> & {
+    readonly authed: false
+    readonly readiness?: ServerReadiness
+  }
+  readonly retryAfter?: undefined
+}
+
 /**
  * THE CALLER AN ENTRY POINT IS FOR, as its log records name it (POD-8545): a member route's
  * member, a machine link's daemon, the operator, `/mcp`'s agent. None for a route whose caller
@@ -577,6 +588,7 @@ function serveAsApi<T>(entry: EntryPoint, fn: () => T): T {
 export type EdgeAnswer =
   | { kind: 'unbound'; entry: EntryPoint }
   | { kind: 'bound'; entry: EntryPoint; workspace: ServedWorkspace }
+  | { kind: 'answered'; entry: EntryPoint; answer: AnonymousStatusAnswer }
   | { kind: 'refused'; entry: EntryPoint; refusal: EdgeRefusal }
   /**
    * A machine link (`/daemon`, `/machine`) to a suspended or deleted workspace (POD-8491):
@@ -604,12 +616,17 @@ export interface WorkspaceEdgeOptions<C extends EdgeComposition = EdgeCompositio
     readonly core: Pick<IdentityCore, 'workspace'>
     readonly factsOf: MemberOfRequest['factsOf']
   }
+  /** The same public readiness projection the ordinary auth status handler returns. */
+  readonly statusReadiness?: () => ServerReadiness
   /**
-   * Answers a refusal of the HTTP middleware. The server passes its CORS
+   * Answers a refusal or a shared-identity status response of the HTTP middleware. The server passes its CORS
    * handling here, so a cross-origin client can read the refusal.
    * Absent: plain JSON.
    */
-  readonly respond?: (c: Context, refusal: EdgeRefusal) => Response | Promise<Response>
+  readonly respond?: (
+    c: Context,
+    answer: EdgeRefusal | AnonymousStatusAnswer,
+  ) => Response | Promise<Response>
   /**
    * The entry points plugins declare for the routes they register
    * (`PodiumPlugin.entryPoints`). Matched after the server's own rows.
@@ -786,6 +803,7 @@ export function createWorkspaceEdge<C extends EdgeComposition = EdgeComposition>
         release: (options?: { linger?: boolean }) => void
       }
     | { refusal: EdgeRefusal }
+    | { answer: AnonymousStatusAnswer }
     | { suspended: { workspaceId: WorkspaceId; close: { code: number; reason: string } } }
 
   /** Hold `id` in the host for this request; a refusal when the host says no. */
@@ -799,13 +817,31 @@ export function createWorkspaceEdge<C extends EdgeComposition = EdgeComposition>
       sharedIdentity &&
       (entry.binding === 'member' || entry.binding === 'signed-in')
     ) {
-      // Detached identity reads memberships directly. It can refuse, never admit:
-      // a load may take time and only the composition can check the member row.
+      // Detached identity reads memberships directly. Only the composition can admit a
+      // member; an anonymous status probe needs just the public sign-in prompt.
       const identity = sharedIdentity.core.workspace(id)
       try {
         const caller = await identity.resolve(request, sharedIdentity.factsOf(request))
         const denied = gate(entry, request, id, caller)
         if (denied) return { refusal: denied }
+        if (
+          caller.kind === 'unauthenticated' &&
+          entry.transport === 'http' &&
+          entry.path === '/auth/status' &&
+          (request.method === 'GET' || request.method === 'HEAD')
+        ) {
+          const readiness = options.statusReadiness?.()
+          return {
+            answer: {
+              status: 200,
+              body: {
+                ...(await authStatusPrompt(identity)),
+                authed: false,
+                ...(readiness ? { readiness } : {}),
+              },
+            },
+          }
+        }
       } finally {
         identity.release()
       }
@@ -916,6 +952,8 @@ export function createWorkspaceEdge<C extends EdgeComposition = EdgeComposition>
   const answers = new WeakMap<Request, Promise<EdgeAnswer>>()
   /** Requests the member gate refused: they admitted nobody. */
   const refusedByGate = new WeakSet<Request>()
+  /** A bound hosted request that proved no active member, whatever status its handler returns. */
+  const admittedNobody = new WeakSet<Request>()
 
   const decide = async (request: Request, upgrade: boolean): Promise<EdgeAnswer> => {
     const entry = entryPointOf(
@@ -932,17 +970,22 @@ export function createWorkspaceEdge<C extends EdgeComposition = EdgeComposition>
     }
     const found = await workspaceOfSelectors(request, entry)
     if ('refusal' in found) return { kind: 'refused', entry, refusal: found.refusal }
+    if ('answer' in found) return { kind: 'answered', entry, answer: found.answer }
     if ('suspended' in found) return { kind: 'suspended', entry, ...found.suspended }
     bindings.set(request, found.workspace)
     if (found.composition) compositions.set(request, found.composition)
     if (found.release) requestHolds.set(request, found.release)
-    if (mode === 'hosted' && (entry.binding === 'member' || entry.binding === 'signed-in')) {
+    if (mode === 'hosted') {
       // The first resolution reads the member row. Keep that read under the
       // request's workspace and HTTP query tags, as it was in the route guard.
       const resolve = () => resolveBoundMember(request, found.workspace)
       const caller = upgrade
         ? await resolve()
         : await runInWorkspaceLog(found.workspace.id, () => serveAsApi(entry, resolve))
+      if (caller.kind !== 'member') admittedNobody.add(request)
+      // Credential routes prove passwords, invitations and tokens themselves. Resolving their
+      // member here controls only the hold's idle time; an outsider must still reach them.
+      if (entry.binding === 'credential') return { kind: 'bound', entry, workspace: found.workspace }
       const denied = gate(entry, request, found.workspace.id, caller)
       if (denied) return { kind: 'refused', entry, refusal: denied }
       // A SUPPORT MEMBER (POD-8549): admitted only where its entry point's support rule says so,
@@ -980,10 +1023,13 @@ export function createWorkspaceEdge<C extends EdgeComposition = EdgeComposition>
     const end = requestHolds.get(request)
     if (!end) return
     requestHolds.delete(request)
-    end(options)
+    end(admittedNobody.has(request) ? { linger: false } : options)
   }
 
-  const respond = async (c: Context, refused: EdgeRefusal): Promise<Response> => {
+  const respond = async (
+    c: Context,
+    refused: EdgeRefusal | AnonymousStatusAnswer,
+  ): Promise<Response> => {
     c.header('cache-control', 'no-store')
     if (refused.retryAfter !== undefined) c.header('retry-after', String(refused.retryAfter))
     return options.respond
@@ -994,6 +1040,7 @@ export function createWorkspaceEdge<C extends EdgeComposition = EdgeComposition>
   const middleware: MiddlewareHandler = async (c: Context, next) => {
     const request = c.req.raw
     const answer = await bind(request)
+    if (answer.kind === 'answered') return await respond(c, answer.answer)
     if (answer.kind === 'refused' || answer.kind === 'suspended') {
       // Refused here: it admitted nobody, so its end starts no idle time (POD-8093). A machine
       // link's path over plain HTTP is no machine link: answered as an unknown workspace.

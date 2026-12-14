@@ -11,8 +11,8 @@
  * `serving`, then `draining`, then gone. A closed composition never serves again: an
  * `acquire` that meets a draining entry waits for the close and loads a new one.
  *
- * THE LOAD GATE AND THE CAPACITY (POD-8093, design POD-8084 section 5a; the live host's, the
- * data host has neither). At most `loadConcurrency` loads run at a time; the others wait in
+ * THE LOAD GATE AND THE CAPACITY (POD-8093, design POD-8084 section 5a): both data and live
+ * hosts apply them. At most `loadConcurrency` loads run at a time; the others wait in
  * one queue of WORKSPACES, not of callers, in the order they were asked for. A queued load
  * keeps its place and runs when its turn comes even if every caller that waited for it gave
  * up; it then stays loaded for the idle time, so the caller's retry finds it. A caller waits
@@ -221,11 +221,11 @@ export const DEFAULT_FAILED_LOAD_BACKOFF_MS = 5_000
 export const DEFAULT_DRAIN_WAIT_MS = 10_000
 export const DEFAULT_CLOSE_WAIT_MS = 10_000
 export const DEFAULT_CLOSE_CONCURRENCY = 8
-/** The live host's load gate (POD-8093): below the 5 Postgres write slots. */
+/** Each data or live host's load gate (POD-8093): below the 5 Postgres write slots. */
 export const DEFAULT_WORKSPACE_LOAD_CONCURRENCY = 4
-/** The live host's capacity (POD-8093). */
+/** Each data or live host's capacity (POD-8093). */
 export const DEFAULT_WORKSPACE_MAX_LOADED = 500
-/** How long a caller of the live host waits for a load before `workspace_loading` (POD-8093). */
+/** How long a caller waits for a data or live load before `workspace_loading` (POD-8093). */
 export const DEFAULT_LOAD_WAIT_MS = 15_000
 
 /** The holds a drain waits for: work that ends by itself. Sockets end after the close. */

@@ -188,6 +188,55 @@ describe('hosted identity binding lifetimes', () => {
     return server
   }
 
+  it('the api data host refuses another workspace while its capacity is held', async () => {
+    const handle = await boot(['api'], { workspaceLimits: { maxLoaded: 1 } })
+    const first = await handle.hosts.data.acquire(A, 'request')
+    try {
+      await expect(handle.hosts.data.acquire(B, 'request')).rejects.toMatchObject({
+        code: 'server_at_capacity',
+      })
+      expect(handle.hosts.data.counts()).toMatchObject({
+        loaded: 1,
+        loads: 1,
+        refusals: { server_at_capacity: 1 },
+      })
+      expect(await first.workspace.store.users.get(asUserId(member(A).memberId))).toBeDefined()
+      expect(handle.hosts.live).toBeUndefined()
+    } finally {
+      first.release()
+    }
+  })
+
+  it('the api data host queues concurrent workspace loads behind its load gate', async () => {
+    const entered = Promise.withResolvers<void>()
+    const finish = Promise.withResolvers<void>()
+    const handle = await boot(['api'], {
+      workspaceLimits: { loadConcurrency: 1 },
+      plugins: [
+        {
+          name: 'hold-data-load',
+          register: () => {},
+          onWorkspace: async () => {
+            entered.resolve()
+            await finish.promise
+          },
+        },
+      ],
+    })
+    const first = handle.hosts.data.acquire(A, 'request')
+    await entered.promise
+    const second = handle.hosts.data.acquire(B, 'request')
+    try {
+      await vi.waitFor(() =>
+        expect(handle.hosts.data.counts()).toMatchObject({ loadsRunning: 1, loadsQueued: 1 }),
+      )
+    } finally {
+      finish.resolve()
+      for (const hold of await Promise.all([first, second])) hold.release()
+    }
+    expect(handle.hosts.data.counts()).toMatchObject({ loads: 2, loadsRunning: 0, loadsQueued: 0 })
+  })
+
   it('load, drop, load binds the fresh store and catches up changes made while unloaded', async () => {
     const registries = SessionRegistry.constructed
     const handle = await boot(['api'])

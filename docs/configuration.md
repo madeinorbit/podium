@@ -490,8 +490,8 @@ naming it. None applies to a workspace held permanently (a self-hosted server's 
 
 | Setting | Default | What it bounds |
 |---|---|---|
-| `PODIUM_WORKSPACE_LOAD_CONCURRENCY` | 4 | Live loads a `machine` process runs at once. The others wait in one queue, in the order they were asked for; a caller waits at most 15 seconds and is then answered `503 workspace_loading` with `Retry-After: 2` (a client socket is accepted and closed with 4503, so the client app redials), while its load keeps its place and stays loaded for the idle time. Long writes are not limited here: five long writes in five workspaces can hold every Postgres write slot for up to the 60-second write budget. |
-| `PODIUM_WORKSPACE_MAX_LOADED` | 500 | Live workspaces a `machine` process holds. A new one past it takes the place of an idle one (no socket, waiting for its idle time), else is refused `503 server_at_capacity`. Also the number of workspaces whose write metrics a process keeps. |
+| `PODIUM_WORKSPACE_LOAD_CONCURRENCY` | 4 | Loads each data or live host runs at once. The others wait in one queue per host, in the order they were asked for; a caller waits at most 15 seconds and is then answered `503 workspace_loading` with `Retry-After: 2` (a client socket is accepted and closed with 4503, so the client app redials), while its load keeps its place and stays loaded for the idle time. Long writes are not limited here: five long writes in five workspaces can hold every Postgres write slot for up to the 60-second write budget. |
+| `PODIUM_WORKSPACE_MAX_LOADED` | 500 | Workspaces each data or live host holds. A new one past it takes the place of an idle one (no hold, waiting for its idle time), else is refused `503 server_at_capacity`. Also the number of workspaces whose write metrics a process keeps. |
 | `PODIUM_WORKSPACE_CLIENT_SOCKETS` | 200 | Open `/client` sockets of one workspace in one process. One more is accepted and closed at once with 4429 `workspace_connection_limit`. |
 | `PODIUM_WORKSPACE_DAEMON_LINKS` | 100 | Open daemon links (`/daemon`, `/machine`) of one workspace in one process. One more is closed after its first frame with 4430 `workspace_machine_limit`. |
 
@@ -538,9 +538,12 @@ oldest rows first; older history stays available by paging.
 route `GET /operator/workspaces` reports each workspace's event-loop time in the last minute and
 the ten workspaces that took the most (`process.topLoopTime`).
 
-An `api` process has no load gate, no capacity and no socket limit: a workspace's data loads on the
-first request that names it, and a request that admitted nobody (answered 401, or refused by the
-workspace's member check) drops it at once. Three more limits have no setting:
+An `api` process applies the same load gate, capacity and load wait to its data host. A cold
+anonymous `GET /auth/status` is answered from shared identity without loading workspace data;
+unknown and inaccessible workspace ids receive the same signed-out answer. A hosted request
+that proves no active member drops a composition loaded only for it once its response body ends,
+whatever status its handler returns. Credential routes still prove their own passwords,
+invitations or tokens. Three more limits have no setting:
 
 - **Failed admissions, hosted only.** A process counts the admissions it refused (a wrong
   credential, an unknown pairing code or machine, a non-member) by the caller's address, and by

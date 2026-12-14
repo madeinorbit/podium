@@ -1249,6 +1249,9 @@ async function bootServer(
     compose: async (id) => await composeData(serverProcess, id),
     exists: workspaceExists,
     idleDropMs,
+    loadConcurrency: workspaceLimits.loadConcurrency,
+    maxLoaded: workspaceLimits.maxLoaded,
+    loadWaitMs: opts.loadWaitMs ?? DEFAULT_LOAD_WAIT_MS,
     ...(opts.failedLoadBackoffMs === undefined
       ? {}
       : { failedLoadBackoffMs: opts.failedLoadBackoffMs }),
@@ -1557,6 +1560,7 @@ async function bootServer(
     mode: capabilities.mode,
     pluginEntryPoints: (opts.plugins ?? []).flatMap((plugin) => plugin.entryPoints ?? []),
     host: dataHost,
+    statusReadiness: () => ({ ...readiness(), server: publicServerInfo(capabilities) }),
     // THE MEMBERSHIP TEST OF A SUSPENDED WORKSPACE (POD-8491) beside the member gate: one read.
     ...(opts.workspaces?.identityCore
       ? sharedIdentityEdge(opts.workspaces.identityCore, factsOf, (id, accountId) =>
@@ -1564,8 +1568,8 @@ async function bootServer(
         )
       : {}),
     ...(admission ? { admission } : {}),
-    // A refusal carries the CORS answer of the route it refused, so a
-    // cross-origin client (the desktop shell) can read it.
+    // A refusal or a status answered without a load carries the route's CORS answer,
+    // so a cross-origin client (the desktop shell) can read it.
     respond: async (c, refusal) => {
       await cors()(c, async () => {
         c.res = c.json(refusal.body, refusal.status)
