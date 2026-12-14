@@ -124,6 +124,8 @@ export const CHILD_PIPE_FORWARDED_HEADERS = [
 /** The machine child's plain GETs (a desktop stream's page and its files) read these too. */
 export const MACHINE_PIPE_FORWARDED_HEADERS = [
   ...CHILD_PIPE_FORWARDED_HEADERS,
+  // tRPC queries need the same preflighted JSON header as mutations (POD-8713).
+  'content-type',
   'accept',
   'range',
   'if-none-match',

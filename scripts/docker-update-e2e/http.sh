@@ -59,6 +59,9 @@ _http_capture() {
   if (( quiet == 0 )); then
     args+=(-S)
   fi
+  if [[ "$url" == */trpc/* ]]; then
+    args+=(-H 'content-type: application/json')
+  fi
   if [[ "$method" == POST ]]; then
     args+=(-H 'content-type: application/json' -d "$request")
   fi
