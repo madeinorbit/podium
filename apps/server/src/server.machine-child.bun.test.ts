@@ -313,6 +313,7 @@ describe('the development feed across the machine process boundary', () => {
     const root = mkdtempSync(join(tmpdir(), 'machine-feed-'))
     const previous = setEnv(root, undefined)
     let server: ServerHandle | undefined
+    let consumer: WebSocket | undefined
     try {
       // A tiny source checkout and an already signed build exercise the real approval,
       // snapshot, recovery and publication path without compiling another Podium binary.
@@ -423,6 +424,7 @@ globalThis.fetch = Object.assign(async (input, init) => {
           body: JSON.stringify(input),
         })
       expect(server.hosts.live).toBeUndefined()
+      expect(server.machineChild?.status().pid).toBeGreaterThan(0)
       expect(server.machineChild?.status().pid).not.toBe(process.pid)
       // Authentication must run even before anything has been published.
       expect((await fetch(manifestUrl)).status).toBe(401)
@@ -504,6 +506,54 @@ globalThis.fetch = Object.assign(async (input, init) => {
       expect(desktop.headers.get('x-podium-desktop-channel')).toBe('dev')
       expect((await get('updates.fleet')).targetVersion).toBe(proposal.version)
 
+      // One installed consumer makes the new release actionable. It only speaks
+      // the handshake; no fixture process installs or executes the signed bytes.
+      const store = server.permanent?.data.store
+      if (!store) throw new Error('the parent has no permanent workspace')
+      const admin = await store.users.earliestAdmin()
+      if (!admin) throw new Error('the parent has no administrator')
+      const machineId = asMachineId('dev-feed-consumer')
+      const machineToken = 'dev-feed-consumer-token'
+      await store.machines.upsertMachine({
+        id: machineId,
+        name: 'Development consumer',
+        hostname: 'consumer.example.test',
+        tokenHash: sha256(machineToken),
+        ownerUserId: admin.id,
+        assignment: { server: false, agentExecution: true },
+      })
+      await store.machines.setMachineInventory(machineId, JSON.stringify({
+        os: process.platform, arch: process.arch, agents: [], tools: [],
+      }))
+      const dialer = createHandshakeDialer({
+        peerRole: 'machine',
+        credential: { kind: 'machineToken', token: machineToken, machineHint: machineId },
+        caps: ['update.delivery.feed'],
+        build: { appVersion: '0.1.0', installKind: 'installed' },
+      })
+      const socket = new WebSocket(`ws://127.0.0.1:${server.port}/daemon`)
+      consumer = socket
+      await new Promise<void>((resolve, reject) => {
+        const timer = setTimeout(() => reject(new Error('consumer handshake timed out')), 15_000)
+        const finish = (error?: Error) => {
+          clearTimeout(timer)
+          if (error) reject(error)
+          else resolve()
+        }
+        socket.once('open', () => socket.send(JSON.stringify(dialer.hello())))
+        socket.once('error', finish)
+        socket.once('close', () => finish(new Error('consumer closed before handshake')))
+        socket.on('message', (raw: Buffer) => {
+          const step = dialer.receive(raw.toString())
+          if (step.action === 'established') finish()
+          else if (step.action !== 'deliver') finish(new Error(`consumer handshake ${step.action}`))
+        })
+      })
+      await until('the child to observe the consumer', async () =>
+        (await get('updates.fleet')).allMachines.some((machine: { id: string; online: boolean }) =>
+          machine.id === machineId && machine.online),
+      )
+
       // Start must re-read the feed even with a standing target already cached.
       // Then it must recover and plan against the newly published development release.
       const manifestPath = join(source, 'dist-bun/podium-update.json')
@@ -527,6 +577,7 @@ globalThis.fetch = Object.assign(async (input, init) => {
         target: { version: proposal.version, trust: 'instance' },
       })
     } finally {
+      consumer?.terminate()
       await server?.close()
       restoreEnv(previous)
       rmSync(root, { recursive: true, force: true })
