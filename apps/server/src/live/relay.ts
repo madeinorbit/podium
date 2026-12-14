@@ -30,6 +30,7 @@ import {
 } from '@podium/model'
 import type {
   ServerMessage,
+  UpdateGrantMessage,
   UpdateKeyRotation,
   VisibilityResolver,
   WriteReceipt,
@@ -1311,7 +1312,7 @@ export class SessionRegistry {
         ? {
             hostedDaemon: {
               sourceDigest: deploymentUpdateKey.sourceDigest,
-              claimGrant: async (machineId, grant) =>
+              claimGrant: async (machineId: MachineId, grant: UpdateGrantMessage) =>
                 await this.store.updateRecovery.hostedGrant(
                   machineId,
                   deploymentUpdateKey.sourceDigest,
