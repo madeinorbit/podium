@@ -25,7 +25,9 @@ import { probeStatements, type StatementProbeHolder } from './executor/statement
  * (`query-plan-audit.test.ts`, `modelLowSelectivity`): every key is selective, except the
  * {@link LOW_SELECTIVITY} columns, which most rows share. Half of every other nullable
  * column is NULL, so neither `IS NULL` nor `IS NOT NULL` alone is selective. The workspace leads every key, and a
- * self-hosted install has one workspace, so `workspace_id` is the same in every row. The
+ * self-hosted install has one workspace, so `workspace_id` is the same in every row except
+ * the install-wide lifecycle tables: their figures need a hosted population of distinct
+ * workspaces, including a sparse set of tombstones still waiting for their files. The
  * clone's CHECK constraints are dropped and its foreign keys not checked while it is filled:
  * the planner reads neither.
  *
@@ -106,9 +108,17 @@ type LowSelectivity = number | 'mostly-null'
 /** The workspace column: one value in every row of a self-hosted install. */
 const WORKSPACE_COLUMN = 'workspace_id'
 
+/** Global lifecycle figures count workspaces, rather than one workspace's content. */
+const LIFECYCLE_FIGURE_TABLES: ReadonlySet<string> = new Set([
+  'workspace_state',
+  'workspace_suspensions',
+])
+
 /** Is `table.column` one most rows share? The feed is keyed by workspace alone. */
 function isLowSelectivity(table: string, column: string): boolean {
-  if (column === WORKSPACE_COLUMN) return table !== 'sync_feed'
+  if (column === WORKSPACE_COLUMN) {
+    return table !== 'sync_feed' && !LIFECYCLE_FIGURE_TABLES.has(table)
+  }
   return LOW_SELECTIVITY.has(`${table}.${column}`)
 }
 
@@ -1164,7 +1174,20 @@ function seedValue(column: ColumnInfo, closed: ReadonlyMap<string, readonly stri
   const { table_name: table, column_name: name } = column
   const low = LOW_SELECTIVITY.get(`${table}.${name}`)
   const at = `(timestamptz '2026-01-01T00:00:00Z' + g * interval '1 second')`
-  if (name === WORKSPACE_COLUMN) return `'${SELF_HOSTED_WORKSPACE_ID}'`
+  if (name === WORKSPACE_COLUMN) {
+    // Include the template's provisioned workspace so ON CONFLICT preserves it
+    // without adding an extra row to the lifecycle population.
+    return LIFECYCLE_FIGURE_TABLES.has(table)
+      ? `CASE WHEN g = 1 THEN '${SELF_HOSTED_WORKSPACE_ID}' ELSE 'ws_lifecycle_' || g END`
+      : `'${SELF_HOSTED_WORKSPACE_ID}'`
+  }
+  // Live workspaces dominate; half of the deleted ones have finished removing files.
+  // The generic nullable-column pattern makes these two timestamps NULL together,
+  // leaving the pending-file partial index empty.
+  if (table === 'workspace_state') {
+    if (name === 'deleted_at') return 'CASE WHEN g % 100 = 0 THEN g ELSE NULL END'
+    if (name === 'blobs_removed_at') return 'CASE WHEN g % 200 = 0 THEN g + 1 ELSE NULL END'
+  }
   const values = closed.get(`${table}.${name}`)
   if (values !== undefined && values.length > 0 && low === undefined) {
     const list = `(ARRAY[${values.map((value) => `'${value.replaceAll("'", "''")}'`).join(', ')}])`
@@ -1249,7 +1272,12 @@ function closedValues(definition: string): { column: string; values: string[] } 
  * tables it filled, by name.
  */
 async function seedRows(db: AuditDb): Promise<string[]> {
-  const filled = await db.begin(async (tx) => await seedIn(tx))
+  const filled = await db.begin(async (tx) => {
+    // The disposable test host uses asynchronous commits. Vacuum immediately after
+    // an unflushed commit cannot establish the visibility map for index-only plans.
+    await tx.unsafe('SET LOCAL synchronous_commit = on')
+    return await seedIn(tx)
+  })
   // Fix the visibility map as well as the statistics. Otherwise autovacuum
   // racing this census can change an index-only plan into a bitmap/heap plan
   // between a focused run and a whole-lane run on the identical data.
@@ -1301,7 +1329,8 @@ async function seedIn(admin: Runner): Promise<string[]> {
         column.is_generated !== 'ALWAYS' &&
         !(column.is_identity === 'YES' && column.identity_generation === 'ALWAYS'),
     )
-    const rows = SMALL_TABLES.has(table) ? SMALL_ROWS : LARGE_ROWS
+    const rows =
+      SMALL_TABLES.has(table) && !LIFECYCLE_FIGURE_TABLES.has(table) ? SMALL_ROWS : LARGE_ROWS
     await admin.unsafe(
       `INSERT INTO "${table}" (${written.map((column) => `"${column.column_name}"`).join(', ')})
        SELECT ${written.map((column) => seedValue(column, closed)).join(', ')} FROM generate_series(1, ${rows}) AS g
@@ -1319,6 +1348,8 @@ async function seedIn(admin: Runner): Promise<string[]> {
 /** One node of `EXPLAIN (FORMAT JSON)`, as far as the audit reads it. */
 interface PlanNode {
   readonly 'Node Type': string
+  readonly 'Actual Rows'?: number
+  readonly 'Heap Fetches'?: number
   readonly 'Relation Name'?: string
   readonly 'Index Name'?: string
   readonly 'Index Cond'?: string
@@ -1919,6 +1950,59 @@ describe.runIf(ENGINE === 'pg')('every Postgres query is served by an index (POD
     // A SQLite-only definition must still exist (it is skipped, so it has no plan).
     const built = new Set(keyed.map((entry) => entry.key))
     expect([...SQLITE_ONLY_DEFINITIONS.keys()].filter((name) => !built.has(name))).toEqual([])
+  })
+
+  it('serves populated lifecycle figures from their covering indexes without heap fetches', async () => {
+    const [population] = await rowsOf<{
+      workspaces: number
+      suspensions: number
+      pending: number
+      completed: number
+    }>(
+      admin,
+      `SELECT
+        (SELECT count(*)::integer FROM workspace_state) AS workspaces,
+        (SELECT count(*)::integer FROM workspace_suspensions) AS suspensions,
+        (SELECT count(*)::integer FROM workspace_state
+          WHERE deleted_at IS NOT NULL AND blobs_removed_at IS NULL) AS pending,
+        (SELECT count(*)::integer FROM workspace_state
+          WHERE deleted_at IS NOT NULL AND blobs_removed_at IS NOT NULL) AS completed`,
+    )
+    // A shared workspace id collapses these to one/three rows under ON CONFLICT;
+    // correlated NULL timestamps leave no pending files. Pin both parts of the seed.
+    expect(population).toEqual({
+      workspaces: LARGE_ROWS,
+      suspensions: LARGE_ROWS,
+      pending: LARGE_ROWS / 200,
+      completed: LARGE_ROWS / 200,
+    })
+    for (const [name, index, rows] of [
+      ['suspensions', 'idx_workspace_suspensions_figures', LARGE_ROWS],
+      ['overdueFiles', 'idx_workspace_state_blobs_due', LARGE_ROWS / 200],
+    ] as const) {
+      const entries = audited.filter(
+        (entry) => entry.key === `apps/server/src/store/lifecycle-health-reads.ts:${name}`,
+      )
+      expect(entries, name).toHaveLength(1)
+      for (const entry of entries) {
+        expect(indexesInPlan(entry.plan), name).toContain(index)
+        const sql = withValues(entry.sql, name === 'overdueFiles' ? ['0'] : [])
+        const plan = planOf(
+          await rowsOf<{ 'QUERY PLAN': unknown }>(
+            admin,
+            `EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) ${sql}`,
+          ),
+        )
+        const scans = nodesOf(plan).filter((node) => node['Index Name'] === index)
+        expect(scans, name).toHaveLength(1)
+        for (const scan of scans) {
+          expect(scan['Node Type'], name).toBe('Index Only Scan')
+          expect(scan['Actual Rows'], name).toBe(rows)
+          expect(scan['Heap Fetches'], name).toBe(0)
+          console.log(`lifecycle index contract: ${index}, ${rows} rows, 0 heap fetches`)
+        }
+      }
+    }
   })
 
   it('plans every statement that names an index on SQLite through the same index', async () => {
