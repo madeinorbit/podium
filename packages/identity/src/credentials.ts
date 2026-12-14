@@ -31,12 +31,17 @@ function decoded(value: string): string {
 
 function cookieValue(header: string | null, name: string): string | undefined {
   if (!header) return undefined
+  let value: string | undefined
   for (const part of header.split(';')) {
     const equals = part.indexOf('=')
     if (equals < 0) continue
-    if (part.slice(0, equals).trim() === name) return decoded(part.slice(equals + 1).trim())
+    if (part.slice(0, equals).trim() !== name) continue
+    // A request does not carry cookie domains or paths. No duplicate can be
+    // preferred safely, even when both values happen to be identical.
+    if (value !== undefined) return undefined
+    value = decoded(part.slice(equals + 1).trim())
   }
-  return undefined
+  return value
 }
 
 /**

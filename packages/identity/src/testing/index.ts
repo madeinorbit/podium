@@ -690,6 +690,27 @@ export function identitySuite(runner: SuiteRunner, harness: SuiteHarness): Ident
         }
         expect(await resolved(victim)).toBe(alice.id)
         expect(await resolved(attacker)).toBe(bob.id)
+        // Repeated unrelated cookies do not make the session ambiguous.
+        expect(
+          (
+            await core.credentials.resolve(
+              withCookie(`preference=one; ${victimCookie}; preference=two`),
+              https(),
+            )
+          ).kind,
+        ).toBe('device-sign-in')
+
+        if (edition === 'cloud') {
+          const legacy = `__Secure-podium.session_token=${encodeURIComponent(signedValue(attacker))}`
+          expect(await core.credentials.resolve(withCookie(legacy), https())).toEqual({
+            kind: 'unauthenticated',
+          })
+          const current = await core.credentials.resolve(
+            withCookie(`${legacy}; ${victimCookie}`),
+            https(),
+          )
+          expect(current.kind === 'device-sign-in' && current.accountId).toBe(alice.id)
+        }
 
         // Explicit bearer credentials still take precedence over cookie credentials.
         const bearer = issued(await signInAs('alice@example.test', ALICE_PASSWORD, 'bearer'))
@@ -1612,9 +1633,13 @@ export function identitySuite(runner: SuiteRunner, harness: SuiteHarness): Ident
             'cookie',
             https(),
           )
-          const [current, retired] = replaced.headers.getSetCookie()
-          expect(/;\s*domain=/i.test(current!)).toBe(false)
-          expect(retired).toBe(
+          const [current, retiredHost, retiredDomain] = replaced.headers.getSetCookie()
+          expect(current?.startsWith('__Host-podium.session_token=')).toBe(true)
+          expect(/;\s*domain=/i.test(current ?? '')).toBe(false)
+          expect(retiredHost).toBe(
+            '__Secure-podium.session_token=; Max-Age=0; Path=/; HttpOnly; Secure; SameSite=Lax',
+          )
+          expect(retiredDomain).toBe(
             '__Secure-podium.session_token=; Max-Age=0; Domain=podium.test; Path=/; HttpOnly; Secure; SameSite=Lax',
           )
         }

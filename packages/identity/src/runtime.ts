@@ -389,8 +389,11 @@ export async function createRuntime(config: IdentityConfig): Promise<Runtime> {
       },
       disabledPaths: DISABLED_LIBRARY_PATHS,
       advanced: {
-        cookiePrefix: 'podium',
-        useSecureCookies: variant.secure,
+        // The library otherwise prepends __Secure-, even to a custom name.
+        // Hosted cookies use __Host- with Secure and Path=/ below, so a sibling
+        // subdomain cannot plant a parent-domain session cookie.
+        cookiePrefix: config.hosts.kind === 'fixed' ? '__Host-podium' : 'podium',
+        useSecureCookies: variant.secure && config.hosts.kind !== 'fixed',
         ipAddress: { ipAddressHeaders: [CLIENT_ADDRESS_HEADER] },
         ...(config.generateId
           ? {
@@ -399,7 +402,12 @@ export async function createRuntime(config: IdentityConfig): Promise<Runtime> {
               },
             }
           : {}),
-        defaultCookieAttributes: { secure: variant.secure, httpOnly: true, sameSite: 'lax' },
+        defaultCookieAttributes: {
+          secure: variant.secure,
+          path: '/',
+          httpOnly: true,
+          sameSite: 'lax',
+        },
       },
       databaseHooks: {
         account: {
