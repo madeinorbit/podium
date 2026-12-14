@@ -1928,6 +1928,14 @@ const machinesRunner: StepRunner<UpdateOperationContext> = {
       return await ensureMachines(args)
     } catch (error) {
       if (!(error instanceof CoordinatorGrantUnavailableError)) throw error
+      log.error('coordinator update unavailable', {
+        operationId: args.operation.id,
+        machineId: error.machineId,
+        reason: error.reason,
+        serverPlacement: args.context.serverPlacement,
+        preparationAvailable: args.context.prepareCoordinatorUpdate !== undefined,
+        restartAvailable: args.context.requestCoordinatorRestart !== undefined,
+      })
       return {
         state: 'failed',
         error: {

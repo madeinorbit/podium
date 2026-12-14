@@ -63,8 +63,8 @@ export class CoordinatorGrantUnavailableError extends Error {
     machineName = machineId,
   ) {
     super(
-      `The server machine "${machineName}" cannot start its update: ${reason}. ` +
-        'The operation needs an active coordinator update handler before it can replace the server.',
+      `The update could not start on "${machineName}": this server's update handler is ` +
+        `${reason === 'coordinator-handler-missing' ? 'missing' : 'inactive'}.`,
     )
     this.name = 'CoordinatorGrantUnavailableError'
   }
@@ -1847,7 +1847,12 @@ export class UpdatesService {
           // Boot/reconnect ticks may run before registration. A step explicitly
           // driving this selection has already registered its handler, or lacks
           // the required replacement hooks; waiting cannot repair that admission.
-          if (cause.initiator.kind === 'operation' || cause.initiator.kind === 'operation-retry')
+          // The server step already handles an unavailable grant and preserves
+          // any earlier backup-preflight verdict. Only the machine wave waits.
+          if (
+            (cause.initiator.kind === 'operation' || cause.initiator.kind === 'operation-retry') &&
+            cause.initiator.step === 'machines'
+          )
             throw new CoordinatorGrantUnavailableError(machineId, unavailable, machine?.name)
           continue
         }

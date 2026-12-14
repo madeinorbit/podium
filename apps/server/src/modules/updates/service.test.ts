@@ -3371,7 +3371,10 @@ describe('selected coordinator grant admission', () => {
 
     // Reconnect/read ticks may precede operation registration; they must hold.
     expect(await svc.tick()).toEqual([])
-    await expect(svc.tick('dev', cause)).rejects.toThrow(`coordinator-handler-${handler}`)
+    await expect(svc.tick('dev', cause)).rejects.toMatchObject({
+      reason: `coordinator-handler-${handler}`,
+      machineId: 'host',
+    })
     expect(skips).toHaveLength(2)
     expect(skips).toEqual([
       expect.objectContaining({
@@ -3387,6 +3390,25 @@ describe('selected coordinator grant admission', () => {
         reason: `coordinator-handler-${handler}`,
         initiator: cause.initiator,
       }),
+    ])
+    expect(send).not.toHaveBeenCalled()
+    expect(dispatch).not.toHaveBeenCalled()
+  })
+
+  it('lets the server step preserve its prior preflight failure when its handler is inactive', async () => {
+    const skips = captureSkips()
+    const { svc, send } = make([host()], { approvedTarget: async () => target })
+    const dispatch = vi.fn()
+    await svc.targets.setTarget(target)
+    await svc.handleCoordinatorUpdate('host', { active: async () => false, dispatch })
+    expect(
+      await svc.grantCoordinatorUpdate('host', 'dev', target, {
+        ...cause,
+        initiator: { kind: 'operation', operationId: 'op_test', step: 'server' },
+      }),
+    ).toBe(false)
+    expect(skips).toEqual([
+      expect.objectContaining({ machineId: 'host', reason: 'coordinator-handler-inactive' }),
     ])
     expect(send).not.toHaveBeenCalled()
     expect(dispatch).not.toHaveBeenCalled()
