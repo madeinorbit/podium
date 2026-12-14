@@ -980,7 +980,14 @@ export class FakeClient {
           }
           // A parked session has no terminal to attach.
           if (this.wantsTerminal && this.attachedOn !== this.socket) await this.attach()
-          return
+          // A close while this ran found the reopen still running and left it to this loop:
+          // done only when the sockets are open and the terminal attached on the open one.
+          if (
+            this.socketOpen &&
+            (!this.withFeed || this.feedOpen) &&
+            (!this.wantsTerminal || this.attachedOn === this.socket)
+          )
+            return
         } catch {
           wait = Math.min(5_000, wait * 2)
         }
