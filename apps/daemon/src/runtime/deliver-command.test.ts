@@ -196,7 +196,10 @@ describe('session.deliver on the daemon', () => {
     expect(f.sent).toEqual([])
   })
 
-  it('types chat text into a shell as the raw transport did: pasted, then Enter', async () => {
+  it.each([
+    ['single-line', 'ls\x1b[201~ -la', '\x1b[200~ls[201~ -la\x1b[201~'],
+    ['multi-line', 'a\nb', '\x1b[200~a\nb\x1b[201~'],
+  ])('types %s chat text into a shell as a paste, then Enter', async (_kind, message, paste) => {
     const f = fixture({ holding: false })
     const typed: { data: string; origin: string }[] = []
     f.deps.shell = async () => ({
@@ -205,12 +208,12 @@ describe('session.deliver on the daemon', () => {
     })
     const outcome = await sessionDeliverCommand(f.deps).run(
       body({ origin: 'mail' }),
-      context({ text: text('ls\x1b[201~ -la') }),
+      context({ text: text(message) }),
     )
     expect(outcome).toEqual({ state: 'succeeded', result: { shellInput: 'typed' } })
     // The control character that could close the envelope is gone (the paste boundary).
     expect(typed).toEqual([
-      { data: '\x1b[200~ls[201~ -la\x1b[201~', origin: 'mail' },
+      { data: paste, origin: 'mail' },
       { data: '\r', origin: 'mail' },
     ])
     expect(f.sent).toEqual([])

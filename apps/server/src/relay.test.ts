@@ -10,6 +10,7 @@ import {
   agentCapabilityRejection,
   asAgentIdentityId,
   asMachineId,
+  asMutationId,
   asSessionId,
   asUserId,
   firstAdminMemberId,
@@ -3552,71 +3553,15 @@ describe('the transcript read (disk read via the daemon — no cache short-circu
 })
 
 /**
- * THE TWO LANES AGREE FROM HERE, AND THIS IS THE SENTENCE THAT SAYS SO (POD-2837).
+ * Chat text is one durable `session.deliver`, for agents (POD-4279) and shells (POD-8383).
+ * These relay checks pin the original text, its origin, custody and settlement, with no server
+ * PTY input. The machine owns readiness, typing and the menu guard (#473).
  *
- * `apps/server/src/modules/sessions/inbox.test.ts` is the unit lane over the
- * same call, and it asserts `{ok: true, queued: true}` for a chat send to a
- * bound claude-code session with nothing on the PTY until the readiness window
- * has run. This file used to assert the opposite about that one call — a bare
- * `{ok: true}` and a bracketed paste on the wire at +100ms of fake time. The
- * tip carried both answers; only one lane was gated; an eleven-test regression
- * stayed invisible for three days.
- *
- * THE QUEUE IS THE CONTRACT for a bound, idle claude-code session (ruled
- * 2026-08-26, `docs/plans/pod-1761-release-ledger.md`). A bind makes a session
- * live BEFORE its composer is mounted, and bytes typed into an unmounted
- * composer are accepted by the pty and dropped by the app (POD-2116) — a
- * SILENT loss, where the queue's cost is a visible wait. Claude's composer
- * readiness cannot be observed at all (`composerReadiness: 'confirmed-turn'`,
- * POD-2823), so the only proof it will take typing is a user turn in the
- * transcript, and no synchronous contract can be honoured for it.
- *
- * SO IF YOU CHANGE ONE LANE, CHANGE THE OTHER. A repo that asserts both
- * answers drifts back to whichever one nobody runs. There are four files in
- * that set, not two: `relay.outbox.test.ts` (BOUNDARY) and
- * `modules/sessions/oracle-commands.test.ts` (SERVICES) were brought to the
- * same answer by POD-2842.
- *
- * WHAT DID NOT CHANGE IS A SINGLE BYTE. The paste wrapper, the separated CR,
- * the bounded submit retry and the needs_user guard are asserted below exactly
- * as they were — same envelopes, same `\r`, same counts. Only the moment they
- * are asserted at moved, and the tests now reach the typing by driving the
- * queue instead of by assuming there is no queue.
- */
-/**
- * THE CHAT SEND PATH, RE-PINNED ON THE DRIVER CONTRACT (358ad0ffb / 81460a99b
- * POD-4427 / POD-4279; cfb9924a7 POD-4661; fdc7bad1e POD-4666).
- *
- * This describe used to pin the server TYPING an agent's chat send: the
- * bracketed paste, a CR delayed into its own PTY read, a bounded CR retry while
- * no user turn echoed (POD-152), Grok's raw first turn (POD-901), and the #473
- * refusal to type into an open menu. 358ad0ffb deleted that machine from
- * inbox.ts. Every one of those keystrokes now belongs to the daemon's terminal
- * driver and is pinned there:
- *   - paste then a separate CR: apps/daemon/src/runtime/terminal-driver.test.ts
- *     "types a later Grok turn as bracketed paste and a separate CR, never one chunk"
- *   - Grok's raw first turn: terminal-driver.test.ts "does not type a raw first
- *     turn into a grok that is past its first turn" and "...into an ADOPTED
- *     conversation whose replay buffer has rolled";
- *     packages/harness/src/driver/families/terminal/terminal.test.ts "guards the
- *     envelope-less raw first turn too"
- *   - submit confirmation and CR nudges (POD-152): terminal.test.ts "derives the
- *     verification window from the retry ladder, one tick longer", "fences the
- *     delayed Enter and confirmation nudges after cancellation", "keeps the
- *     original proof watch while busy, without submitting another payload";
- *     terminal-driver.test.ts describe "the echo baseline"
- *   - the menu guard (#473): terminal-driver.test.ts "refuses a send while a
- *     native prompt is open, and typing nothing is the point" and "POD-4387:
- *     needs_user still refuses on an unsettled session instead of queueing"
- *   - ESC before an interrupt's text: terminal-driver.test.ts "sends ESC before
- *     the replacement prompt on an interrupt delivery"
- *
- * WHAT THE SERVER STILL DOES, pinned here. An agent's send is ONE durable row,
- * handed on as ONE `session.deliver` command whose text file carries the text
- * verbatim, whatever the server believes the agent's phase is (cfb9924a7). A
- * plain shell (POD-4278) has no driver, so it keeps raw PTY bytes: the paste
- * and its CR at once, with no timers behind them, and the #473 menu refusal on
- * both its direct and its queued path (inbox.ts `sendText`, `forwardShellRows`).
+ * A shell's `shellInput: typed` result settles its row. A machine's `needs_user` refusal keeps
+ * the row until the menu-cleared edge asks again. The actual paste envelope, separate Enter,
+ * embedded newline and refusal to type into a menu are pinned in
+ * `apps/daemon/src/runtime/deliver-command.test.ts`. Agent typing and menu guards remain in
+ * `apps/daemon/src/runtime/terminal-driver.test.ts` and the harness terminal driver tests.
  */
 describe('sendText (chat send path)', () => {
   const readInputs = (daemon: ControlMessage[]): string[] =>
@@ -3634,6 +3579,15 @@ describe('sendText (chat send path)', () => {
     }) as const
   const shellBind = (sessionId: SessionId) =>
     ({ ...bind(sessionId), cmd: 'bash', agentKind: 'shell' }) as const
+
+  async function shellTyped(reg: SessionRegistry, command: DeliveredFrame) {
+    await reportToServer(reg, reg.sessionStore.hostMachine!.id, 'machineCommandResult', {
+      epoch: command.epoch,
+      id: command.id,
+      state: 'succeeded',
+      result: { shellInput: 'typed' },
+    })
+  }
 
   async function liveAgent(reg: SessionRegistry) {
     const { sessionId } = await reg.live.sessions.createSession({
@@ -3694,7 +3648,7 @@ describe('sendText (chat send path)', () => {
     }
   })
 
-  it('a single-line send reaches an agent as ONE durable send and is never typed; a shell gets the bracketed paste and its CR at once', async () => {
+  it('a single-line send to an agent or shell is one durable delivery; the server types nothing', async () => {
     vi.useFakeTimers()
     const reg = await SessionRegistry.create(undefined, undefined, { instanceId: 'default' })
     try {
@@ -3719,7 +3673,6 @@ describe('sendText (chat send path)', () => {
       // The daemon takes custody, as a real one does at once.
       await endDeliver(reg, reg.sessionStore.hostMachine!.id, handedOn!)
 
-      // The shell's answer is a plain ok: the bytes are on the wire already.
       expect(
         await reg.live.sessions.sendText({
           writer: reg.live.sessions.serverWriter,
@@ -3728,13 +3681,20 @@ describe('sendText (chat send path)', () => {
         }),
       ).toEqual({
         ok: true,
+        queued: true,
       })
-      expect(readInputs(daemon)).toEqual(['\x1b[200~run the tests\x1b[201~', '\r'])
-      // No timers behind them (358ad0ffb): no delayed CR, no retried CR,
-      // nothing ever typed for the agent, and nothing re-sent after custody.
+      await vi.waitFor(() => expect(durableSends(daemon, shell)).toHaveLength(1))
+      const [shellSend] = durableSends(daemon, shell)
+      expect(shellSend).toMatchObject({ text: 'run the tests', origin: 'controller' })
+      await shellTyped(reg, shellSend!)
+      await vi.waitFor(async () =>
+        expect(await reg.sessionStore.sync.listQueuedMessages(shell)).toEqual([]),
+      )
+      expect(readInputs(daemon)).toEqual([])
+      // The machine owns the typing and submit; the server schedules no keystrokes or resend.
       await vi.advanceTimersByTimeAsync(60_000)
-      expect(readInputs(daemon)).toEqual(['\x1b[200~run the tests\x1b[201~', '\r'])
-      expect(durableSends(daemon, shell)).toEqual([])
+      expect(readInputs(daemon)).toEqual([])
+      expect(durableSends(daemon, shell)).toHaveLength(1)
       expect(durableSends(daemon, agent)).toHaveLength(1)
     } finally {
       await reg.dispose()
@@ -3742,7 +3702,7 @@ describe('sendText (chat send path)', () => {
     }
   })
 
-  it('a multi-line send reaches an agent verbatim, newline and all; a shell keeps the newline INSIDE the paste envelope', async () => {
+  it('a multi-line send reaches an agent or shell machine verbatim, newline and all', async () => {
     const reg = await SessionRegistry.create(undefined, undefined, { instanceId: 'default' })
     try {
       const daemon: ControlMessage[] = []
@@ -3763,9 +3723,8 @@ describe('sendText (chat send path)', () => {
       await vi.waitFor(() => expect(durableSends(daemon, agent)).toHaveLength(1))
       expect(durableSends(daemon, agent)[0]?.text).toBe('a\nb')
 
-      // The embedded newline must never be the thing that submits a
-      // half-written message: it stays inside the envelope, and the one CR
-      // after it is the submit.
+      // The daemon's shell delivery keeps the embedded newline inside its paste envelope;
+      // this boundary hands it the original text, with no server keystrokes.
       expect(
         await reg.live.sessions.sendText({
           writer: reg.live.sessions.serverWriter,
@@ -3774,14 +3733,20 @@ describe('sendText (chat send path)', () => {
         }),
       ).toEqual({
         ok: true,
+        queued: true,
       })
-      expect(readInputs(daemon)).toEqual(['\x1b[200~a\nb\x1b[201~', '\r'])
+      await vi.waitFor(() => expect(durableSends(daemon, shell)).toHaveLength(1))
+      expect(durableSends(daemon, shell)[0]).toMatchObject({
+        text: 'a\nb',
+        origin: 'controller',
+      })
+      expect(readInputs(daemon)).toEqual([])
     } finally {
       await reg.dispose()
     }
   })
 
-  it('#473: a plain shell waiting on a menu refuses a send — no paste, no CR; an agent’s send still goes to its driver', async () => {
+  it('#473: a shell menu hold comes from its machine; an agent’s send still goes to its driver', async () => {
     const reg = await SessionRegistry.create(undefined, undefined, { instanceId: 'default' })
     try {
       const daemon: ControlMessage[] = []
@@ -3797,17 +3762,28 @@ describe('sendText (chat send path)', () => {
         )
       }
 
-      // The shell: the submitting CR would answer the highlighted default, so
-      // nothing at all reaches the PTY, and the caller hears "no", not "later".
+      // The server's phase is a lagging copy. Both sends go to the machine, which owns #473.
       expect(
         await reg.live.sessions.sendText({
           writer: reg.live.sessions.serverWriter,
           sessionId: shell,
           text: 'this must NOT submit the menu',
         }),
-      ).toEqual({ ok: false })
+      ).toEqual({ ok: true, queued: true })
+      await vi.waitFor(() => expect(durableSends(daemon, shell)).toHaveLength(1))
+      const [held] = durableSends(daemon, shell)
+      expect(held?.text).toBe('this must NOT submit the menu')
+      await endDeliver(reg, reg.sessionStore.hostMachine!.id, held!, {
+        state: 'failed',
+        reason: 'needs_user',
+      })
+      await vi.waitFor(async () =>
+        expect(
+          (await reg.sessionStore.sync.listQueuedMessages(shell))[0]?.failureReportedAt,
+        ).toEqual(expect.any(Number)),
+      )
       expect(readInputs(daemon)).toEqual([])
-      expect(await reg.sessionStore.sync.listQueuedMessages(shell)).toEqual([])
+      expect(await reg.sessionStore.sync.listQueuedMessages(shell)).toHaveLength(1)
 
       // The agent: the server's phase is a lagging copy of the daemon's, so it
       // does not hold the send on it (cfb9924a7). The row goes to the driver,
@@ -3830,18 +3806,7 @@ describe('sendText (chat send path)', () => {
     }
   })
 
-  /**
-   * THE SHELL'S BACKSTOP, REACHED THE WAY THE QUEUE REACHES IT (POD-2837, #473).
-   *
-   * The test above refuses a menu at accept time on `sendText`. A queued row
-   * (`queueText`) is accepted whatever the phase, so the drain's own guard in
-   * `forwardShellRows` is the only thing between it and the menu: the row
-   * must wait, still durable, and be typed once the menu clears (the re-arm
-   * in `stateChanged`). This used to be pinned on a claude-code session; since
-   * 358ad0ffb an agent's rows never reach the PTY at all, so the guard it
-   * named only exists for shells, and it is pinned there.
-   */
-  it('#473: a queued row that meets a menu at the shell’s drain waits, and is typed once the menu clears', async () => {
+  it('#473: a queued shell row its machine holds for a menu is handed on again once the menu clears', async () => {
     const reg = await SessionRegistry.create(undefined, undefined, { instanceId: 'default' })
     try {
       const daemon: ControlMessage[] = []
@@ -3864,10 +3829,25 @@ describe('sendText (chat send path)', () => {
         ok: true,
         queued: true,
       })
-      // Held at the drain: no paste, above all no CR, and the row is still the
-      // operator's.
+      await vi.waitFor(() => expect(durableSends(daemon, shell)).toHaveLength(1))
+      const [held] = durableSends(daemon, shell)
+      await endDeliver(reg, reg.sessionStore.hostMachine!.id, held!, {
+        state: 'failed',
+        reason: 'needs_user',
+      })
+      await vi.waitFor(async () =>
+        expect(
+          (await reg.sessionStore.sync.listQueuedMessages(shell))[0]?.failureReportedAt,
+        ).toEqual(expect.any(Number)),
+      )
+      // The machine reported the hold. Keep the row without scheduling blind retries.
       expect(readInputs(daemon)).toEqual([])
-      expect(await reg.sessionStore.sync.listQueuedMessages(shell)).toHaveLength(1)
+      expect(await reg.sessionStore.sync.listQueuedMessages(shell)).toMatchObject([
+        { id: held!.rowId, deliveryOwner: null, attempts: 0 },
+      ])
+      expect(await reg.sessionStore.queuedInput.sessionsAwaitingDelivery('', 10)).not.toContain(
+        shell,
+      )
 
       await reportToServer(
         reg,
@@ -3875,18 +3855,25 @@ describe('sendText (chat send path)', () => {
         'sessionAgentState',
         agentStateMsg(shell, 'idle'),
       )
-      await vi.waitFor(() =>
-        expect(readInputs(daemon)).toEqual(['\x1b[200~queued before the menu\x1b[201~', '\r']),
-      )
+      await vi.waitFor(() => expect(durableSends(daemon, shell)).toHaveLength(2))
+      const [, retried] = durableSends(daemon, shell)
+      expect(retried).toMatchObject({
+        rowId: held!.rowId,
+        text: 'queued before the menu',
+        deliveryRecovery: false,
+      })
+      expect(retried!.id).not.toBe(held!.id)
+      await shellTyped(reg, retried!)
       await vi.waitFor(async () =>
         expect(await reg.sessionStore.sync.listQueuedMessages(shell)).toEqual([]),
       )
+      expect(readInputs(daemon)).toEqual([])
     } finally {
       await reg.dispose()
     }
   })
 
-  it('#473: once the menu resolves (phase leaves needs_user), a fresh sendText to the shell types at once', async () => {
+  it('#473: once a held shell row is typed after the menu clears, a fresh sendText gets its own delivery', async () => {
     const reg = await SessionRegistry.create(undefined, undefined, { instanceId: 'default' })
     try {
       const daemon: ControlMessage[] = []
@@ -3899,14 +3886,23 @@ describe('sendText (chat send path)', () => {
         agentStateMsg(shell, 'needs_user', { need: { kind: 'question' } }),
       )
       expect(
-        (
-          await reg.live.sessions.sendText({
-            writer: reg.live.sessions.serverWriter,
-            sessionId: shell,
-            text: 'held',
-          })
-        ).ok,
-      ).toBe(false)
+        await reg.live.sessions.sendText({
+          writer: reg.live.sessions.serverWriter,
+          sessionId: shell,
+          text: 'held',
+        }),
+      ).toEqual({ ok: true, queued: true })
+      await vi.waitFor(() => expect(durableSends(daemon, shell)).toHaveLength(1))
+      const [held] = durableSends(daemon, shell)
+      await endDeliver(reg, reg.sessionStore.hostMachine!.id, held!, {
+        state: 'failed',
+        reason: 'needs_user',
+      })
+      await vi.waitFor(async () =>
+        expect(
+          (await reg.sessionStore.sync.listQueuedMessages(shell))[0]?.failureReportedAt,
+        ).toEqual(expect.any(Number)),
+      )
       // Human answers the menu → phase → idle.
       await reportToServer(
         reg,
@@ -3914,8 +3910,14 @@ describe('sendText (chat send path)', () => {
         'sessionAgentState',
         agentStateMsg(shell, 'idle'),
       )
-      // ACCEPTED now, because the menu is gone — and the refusal above is the
-      // proof nothing was swallowed on the way: only this send is typed.
+      await vi.waitFor(() => expect(durableSends(daemon, shell)).toHaveLength(2))
+      const [, retried] = durableSends(daemon, shell)
+      expect(retried).toMatchObject({ rowId: held!.rowId, text: 'held' })
+      await shellTyped(reg, retried!)
+      await vi.waitFor(async () =>
+        expect(await reg.sessionStore.sync.listQueuedMessages(shell)).toEqual([]),
+      )
+
       expect(
         await reg.live.sessions.sendText({
           writer: reg.live.sessions.serverWriter,
@@ -3924,8 +3926,17 @@ describe('sendText (chat send path)', () => {
         }),
       ).toEqual({
         ok: true,
+        queued: true,
       })
-      expect(readInputs(daemon)).toEqual(['\x1b[200~now ok\x1b[201~', '\r'])
+      await vi.waitFor(() => expect(durableSends(daemon, shell)).toHaveLength(3))
+      const fresh = durableSends(daemon, shell)[2]!
+      expect(fresh).toMatchObject({ text: 'now ok', deliveryRecovery: false })
+      expect(fresh.rowId).not.toBe(held!.rowId)
+      await shellTyped(reg, fresh)
+      await vi.waitFor(async () =>
+        expect(await reg.sessionStore.sync.listQueuedMessages(shell)).toEqual([]),
+      )
+      expect(readInputs(daemon)).toEqual([])
     } finally {
       await reg.dispose()
     }
@@ -4952,7 +4963,7 @@ describe('hibernation', () => {
     await reg.dispose()
   })
 
-  it('forwards a chat send to a busy agent at once and answers without waiting on its turn [POD-4661]', async () => {
+  it('forwards a chat send to a busy agent after commit without waiting on its turn [POD-4661]', async () => {
     // The server never holds a message on its own view of the agent: only the
     // daemon knows whether the turn is really still running. A virtual clock
     // lets any wait on the agent's turn show up as elapsed time.
@@ -4990,6 +5001,7 @@ describe('hibernation', () => {
         agentKind: 'grok',
         driverId: 'grok-acp',
       })
+      await runEnded(reg, sessionId)
       // The server now believes a turn is in flight: the daemon reports it working (POD-7682).
       await reportToServer(reg, reg.sessionStore.hostMachine!.id, 'sessionAgentState', {
         sessionId,
@@ -5001,29 +5013,38 @@ describe('hibernation', () => {
           turnStartedAt: '2026-08-23T00:00:00.000Z',
         },
       })
-      expect((await reg.live.sessions.listSessions(undefined, 'rpc'))[0]?.agentState?.phase).toBe(
-        'working',
-      )
+      expect((await reg.live.sessions.listSessions(undefined, 'rpc'))[0]).toMatchObject({
+        status: 'live',
+        agentState: { phase: 'working' },
+      })
       daemon.length = 0
 
       const ctx = await sessionCommandCtx(
         reg,
         userCommandPrincipal(SELF_HOSTED_WORKSPACE_ID, firstAdminMemberId(), 'admin').capability,
       )
+      const firstId = asMutationId('msg_00000000-0000-4000-8000-000000879401')
+      const secondId = asMutationId('msg_00000000-0000-4000-8000-000000879402')
       const first = await dispatchSessionCommand(ctx, 'sendText', {
         sessionId,
         text: 'first while busy',
+        mutationId: firstId,
       })
       const second = await dispatchSessionCommand(ctx, 'sendText', {
         sessionId,
         text: 'second while busy',
+        mutationId: secondId,
       })
 
       // Nothing waited on the agent's turn: each send answered at once.
       expect(clockOffset).toBe(0)
-      expect(first).toMatchObject({ ok: true, disposition: 'queued' })
-      expect(second).toMatchObject({ ok: true, disposition: 'queued' })
-      // Both went to the daemon, in order, with no idle edge seen by the server.
+      for (const reply of [first, second]) {
+        expect(reply).toMatchObject({ ok: true, queued: true })
+        // The reply reads the saved status without waiting on the post-commit handoff.
+        // `held` means still stored at that read; `queued` means the handoff has run.
+        expect(['held', 'queued']).toContain(reply.disposition)
+      }
+      // Both must reach the daemon after commit, in order, without an idle edge or a sweep.
       const handedOn = () => durableSends(daemon, sessionId).map((entry) => JSON.stringify(entry))
       // The daemon's delivery queue takes each row at once; the next row's delivery is made
       // when the one before it ended (POD-8062).
@@ -5038,6 +5059,20 @@ describe('hibernation', () => {
       })
       expect(handedOn()[0]).toContain('first while busy')
       expect(handedOn()[1]).toContain('second while busy')
+      expect(durableSends(daemon, sessionId).map((entry) => entry.rowId)).toEqual([
+        firstId,
+        secondId,
+      ])
+      for (const id of [firstId, secondId]) {
+        expect(await reg.services.messages.handOnOf(id)).toMatchObject({
+          ok: true,
+          disposition: 'queued',
+        })
+      }
+      expect((await reg.live.sessions.listSessions(undefined, 'rpc'))[0]?.agentState?.phase).toBe(
+        'working',
+      )
+      expect(clockOffset).toBe(0)
     } finally {
       await reg.dispose()
     }
