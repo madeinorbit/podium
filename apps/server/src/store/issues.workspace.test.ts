@@ -190,7 +190,9 @@ describe('the issues repository reads only its own workspace', () => {
     await a.issues.upsertIssue(scope, issue('a', 8, { id: extra, parentId: iss(2) }))
     await b.issues.upsertIssue(scope, issue('b', 8, { id: extra, parentId: iss(5) }))
 
-    expect((await a.issues.subtreeIds(iss(1))).sort()).toEqual([iss(1), iss(2), iss(3), extra].sort())
+    expect((await a.issues.subtreeIds(iss(1))).sort()).toEqual(
+      [iss(1), iss(2), iss(3), extra].sort(),
+    )
     expect((await b.issues.subtreeIds(iss(1))).sort()).toEqual([iss(1), iss(2), iss(3)])
     expect((await a.issues.subtreeIds(iss(5))).sort()).toEqual([iss(5)])
     expect((await b.issues.subtreeIds(iss(5))).sort()).toEqual([iss(5), extra].sort())

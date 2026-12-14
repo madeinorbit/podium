@@ -259,12 +259,15 @@ const liveIssueParentEdges = prepared((db, t) =>
  * a supplied key, as in the cost reader's old walk, so a missing or tombstoned
  * root does not hide its own stored costs or its non-deleted children.
  */
-const issueSubtreeIds = prepared((db, t) =>
-  db
+const issueSubtreeIds = prepared((db, t) => {
+  const key = sql`CAST(${param(t.issues.id, 'id')} AS text)`
+  // Postgres requires the seed to have the recursive id column's collation.
+  const root = dialectOf(db) === 'pg' ? sql`${key} COLLATE "C"` : key
+  return db
     .select({ id: sql<IssueId>`cost_scope.id` })
     .from(sql`(
       WITH RECURSIVE cost_tree(id) AS (
-        SELECT CAST(${param(t.issues.id, 'id')} AS text)
+        SELECT ${root}
         UNION
         SELECT ${t.issues.id}
         FROM ${throughIndex(db, t.issues, 'idx_issues_children')}
@@ -273,8 +276,8 @@ const issueSubtreeIds = prepared((db, t) =>
       )
       SELECT id FROM cost_tree
     ) AS cost_scope`)
-    .prepare(),
-)
+    .prepare()
+})
 
 const issueRowsOfRepo = prepared((db, t) =>
   db
