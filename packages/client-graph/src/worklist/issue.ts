@@ -1616,6 +1616,18 @@ export class WorklistIssue implements HeldIssue, RowView {
         }
   }
   @lazy({ equals: compareStructural }) get progress(): SidebarProgress | typeof LOADING {
+    // The resident child index can omit old completed branches on a fresh
+    // device. A displayed count holds the declared relation before folding
+    // it, just as the flight deck does. Stubs let leaves answer without a
+    // tree fetch, and list readiness remains independent of this demand.
+    if (this.host.collections.available) {
+      const children = this.host.collections.childIds(this.id)
+      if (
+        children === LOADING ||
+        (children.length > 0 && this.issue.children.members === LOADING)
+      )
+        return LOADING
+    }
     const below = this.unitsBelow,
       own = this.unitOwn
     if (below.pending > 0 || own.cold) return LOADING
