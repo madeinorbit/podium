@@ -24,6 +24,20 @@ import {
 } from './screen-work-ratios'
 
 describe('pool screens work ratios', () => {
+  it('retains the complete fixture Mission through selection and parent stage changes', async () => {
+    const actions = ['select', 'stage-change', 'lane-change'] as const
+    // Keep the Mission correctness checks independent of other screens' work
+    // ratios: each settled step must still resolve the selected child's root.
+    const run = await poolScreenCellsAt(
+      1,
+      undefined,
+      new Set(['mission.pane', 'mission.workspace']),
+      actions,
+    )
+    expect(run.readers.map(({ name }) => name)).toEqual(['mission.pane', 'mission.workspace'])
+    expect(run.cells.map(({ action }) => action)).toEqual(actions)
+  }, 60_000)
+
   it('counts every scripted click/delta for every pool screen and app reader at 1x/4x', async () => {
     const partial = { at1x: [] as ScreenWorkCell[], at4x: [] as ScreenWorkCell[] }
     const capture = (key: keyof typeof partial) => (cell: ScreenWorkCell) => {

@@ -1,6 +1,7 @@
 import { pendingApprovals } from '@podium/client-graph/approval-effects'
 import { createReferencePicker } from '@podium/client-graph/chat-context'
 import { createCommandPalette } from '@podium/client-graph/command-launch-views'
+import { fullDevice } from '@podium/client-graph/full-device-fixture'
 import { headerView } from '@podium/client-graph/header-views'
 import { referenceView } from '@podium/client-graph/issue-reference'
 import {
@@ -340,7 +341,8 @@ async function measureScreenCells(
     settings: true,
     preferences: true,
   })
-  const pool = handle.pool
+  // The scenario supplies every row without a CollectionLoader.
+  const pool = fullDevice(handle.pool)
   const stops: (() => void)[] = []
   const values = new Map<string, unknown>()
   try {
