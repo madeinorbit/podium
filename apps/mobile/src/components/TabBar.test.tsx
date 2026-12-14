@@ -128,7 +128,7 @@ describe('TabBar hidden routes', () => {
     expect(queryByRole('tab', { name: 'settings' })).toBeNull()
     expect(getByRole('tab', { selected: true }).textContent).toBe(active.title)
 
-    const target = MOBILE_TABS.find((tab) => tab.name !== active.name)!
+    const target = active.name === 'work' ? MOBILE_TABS[1] : MOBILE_TABS[0]
     fireEvent.click(getByRole('tab', { name: target.title }))
     expect(navigation.emit).toHaveBeenCalledWith({
       type: 'tabPress',

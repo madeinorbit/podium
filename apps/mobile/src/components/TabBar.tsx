@@ -1,9 +1,16 @@
 import { BlurView } from 'expo-blur'
 import * as Haptics from 'expo-haptics'
 import { BottomTabBarHeightCallbackContext } from 'expo-router/build/react-navigation/bottom-tabs'
-import { Activity, KanbanSquare, MessagesSquare, Rows3 } from './icons'
 import { useContext, useEffect, useState } from 'react'
-import { type LayoutChangeEvent, Pressable, StyleSheet, Text, View } from 'react-native'
+import {
+  type LayoutChangeEvent,
+  Pressable,
+  type StyleProp,
+  StyleSheet,
+  Text,
+  View,
+  type ViewStyle,
+} from 'react-native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import {
   getTabBarMinimized,
@@ -14,6 +21,7 @@ import { emitTabReselect } from '../lib/tab-reselect'
 import { alpha } from '../theme/mix'
 import { color, font, sans } from '../theme/theme'
 import { Icon } from './Icon'
+import { Activity, KanbanSquare, Rows3 } from './icons'
 
 const ICONS: Record<string, typeof Rows3> = {
   work: Rows3,
@@ -38,6 +46,7 @@ interface TabBarProps {
       options: {
         title?: string
         tabBarAccessibilityLabel?: string
+        tabBarItemStyle?: StyleProp<ViewStyle>
       }
     }
   >
@@ -114,6 +123,9 @@ export function TabBar({ state, descriptors, navigation }: TabBarProps) {
         <View style={styles.scrim} pointerEvents="none" />
         {state.routes.map((route, index) => {
           const { options } = descriptors[route.key]
+          // Expo Router translates href: null into this style. Keep the route
+          // navigable from headers without giving it a tab or shifting indices.
+          if (StyleSheet.flatten(options.tabBarItemStyle)?.display === 'none') return null
           const label = typeof options.title === 'string' ? options.title : route.name
           const focused = state.index === index
           const IconCmp = ICONS[route.name] ?? Rows3
