@@ -358,6 +358,69 @@ describe("an open task menu reads the issue's sessions through their holding rea
     expect(answers.at(-1)).toBe(2)
     expect(device.requestedKeys()).toContain(SESSIONS)
   })
+
+  it('counts archived resume twins separately, excludes shells, and releases its session hold', async () => {
+    const device = await open((server) => {
+      world(server)
+      for (const id of ['twin-a', 'twin-b', 'shell'])
+        server.put(
+          'session',
+          id,
+          session(id, {
+            issueId: 'old',
+            agentKind: id === 'shell' ? 'shell' : 'codex',
+            status: 'exited',
+            archived: true,
+            resume: { kind: 'codex-thread', value: 'shared-resume' },
+            lastActiveAt: OLD,
+          }) as Record<string, unknown>,
+        )
+    })
+    const answers: unknown[] = []
+    const opened = device.observe(
+      () => new MissionViewReader(device.pool),
+      (view) => {
+        const issue = view.menuIssue('old')
+        answers.push(issue === LOADING || !issue ? 'LOADING' : issue.sessionSummary?.total)
+      },
+    )
+    const sessions = {
+      collection: 'session.ofIssue',
+      args: { issueId: 'old' },
+      part: 'main',
+    } as const
+    await device.untilIdle()
+    expect(answers[0]).toBe('LOADING')
+    expect(answers.at(-1)).toBe(4)
+    expect(device.liveHolds(sessions)).toBe(1)
+    opened.close()
+    await device.untilIdle()
+    expect(device.liveHolds(sessions)).toBe(0)
+  })
+
+  it('keeps a refused menu count pending instead of reporting only resident sessions', async () => {
+    const device = await open((server) => {
+      world(server)
+      refuseCollections(server, (each) => each.collection === 'session.ofIssue')
+    })
+    const answers: unknown[] = []
+    const opened = device.observe(
+      () => new MissionViewReader(device.pool),
+      (view) => {
+        const issue = view.menuIssue('old')
+        answers.push(issue === LOADING || !issue ? 'LOADING' : issue.sessionSummary?.total)
+      },
+    )
+    await device.untilIdle()
+    expect(answers.length).toBeGreaterThan(0)
+    expect(answers.every((answer) => answer === 'LOADING')).toBe(true)
+    const asks = () => device.requestedKeys().filter((key) => key === SESSIONS).length
+    expect(asks()).toBe(1)
+    expect(opened.model.menuIssue('old')).toBe(LOADING)
+    await device.untilIdle()
+    expect(asks()).toBe(1)
+    opened.close()
+  })
 })
 
 describe('the archive holds the history of its tree, one instance, only while it is open', () => {

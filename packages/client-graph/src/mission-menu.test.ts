@@ -152,6 +152,50 @@ it('an open task menu reads its issue, keeps exact cascade counts and never read
   expect(work[1]).toBe(work[0])
 })
 
+it('updates the complete menu count on attachment and shell changes without resolving historical models', () => {
+  const { pool, view, load, session } = fixture(1)
+  const menu = observe(() => view.menuIssue('chosen'))
+  const total = () => {
+    const issue = menu.value
+    if (!issue || issue === LOADING) throw new Error('Complete menu fixture did not load')
+    return issue.sessionSummary?.total
+  }
+  try {
+    expect(total()).toBe(33)
+    load.mockClear()
+    const row = vi.spyOn(pool, 'row')
+    pool.apply({
+      type: 'update',
+      rows: [{ kind: 'session', id: 'history-0', value: session('history-0', 'elsewhere') }],
+    })
+    expect(total()).toBe(32)
+    pool.apply({
+      type: 'update',
+      rows: [
+        {
+          kind: 'session',
+          id: 'history-1',
+          value: { ...session('history-1'), agentKind: 'shell' },
+        },
+      ],
+    })
+    expect(total()).toBe(31)
+    pool.apply({
+      type: 'update',
+      rows: [0, 1].map((index) => ({
+        kind: 'session' as const,
+        id: `history-${index}`,
+        value: session(`history-${index}`),
+      })),
+    })
+    expect(total()).toBe(33)
+    expect(load).not.toHaveBeenCalled()
+    expect(row.mock.calls.some(([kind]) => kind === 'session')).toBe(false)
+  } finally {
+    menu.stop()
+  }
+})
+
 it('loads the sole capable archived sender and updates eligibility after capability and ownership changes', () => {
   const { pool, view, load, session } = fixture(4, 1)
   const menu = observe(() => readMissionActionInputs(view, ['chosen']))

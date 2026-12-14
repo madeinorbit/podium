@@ -335,6 +335,8 @@ async function menuCountWork(scale: number, scan = false) {
   const f = fixture(scale),
     issue = f.pool.issueObject('root'),
     view = new MissionViewReader(f.pool)
+  f.pool.row('issue', 'root')
+  f.pool.hydrate()
   let actual = -1
   let stop = () => {}
   if (scan)

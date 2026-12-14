@@ -49,7 +49,9 @@ import { missions } from './mission'
 import type { IssueModel, MachineModel, ModelOf, SessionModel } from './models'
 import type { MobxPool } from './pool'
 import type { SeatRelation } from './session-seats'
+import { holdingCheckFor } from './shared/holding-relations'
 import { createRowOverlay } from './shared/overlay-row'
+import { SCHEMA } from './shared/schema'
 import { displayRefOf } from './views'
 import { LOADING, type Loaded } from './worklist/rollup'
 
@@ -77,6 +79,7 @@ const MENU_SESSION_OMISSIONS = new Set<PropertyKey>([
 ])
 // side-state: declaration: a fixed table, never written after module initialization
 const MENU_OMISSIONS = new Set<PropertyKey>(['memberSessionIds', 'childIds', 'dependents'])
+const menuSessionsHolding = holdingCheckFor(SCHEMA, 'issue', 'pageSessions')
 
 export interface MissionRowPresentation {
   state: DeckIssueState
@@ -1394,9 +1397,10 @@ export class MissionViewReader {
     // Over all history from the stubs: LOADING until they answer (POD-7088).
     const children = this.pool.queries.issueChildCounts(id)
     if (children === LOADING) return LOADING
-    // Every agent session over history, through the holding read (POD-7580).
-    const sessions = this.facts(id).pageSessions.members
-    if (sessions === LOADING) return LOADING
+    // Keep the same completeness boundary without loading each historical
+    // member's model merely to count it. The relation maintains the raw total.
+    if (menuSessionsHolding && menuSessionsHolding(this.pool.collections, id) !== 'held')
+      return LOADING
     const readAt = this.pool.readCursor(id) ?? null,
       readTime = Date.parse(readAt ?? '')
     return menuIssueOverlay(
@@ -1410,7 +1414,7 @@ export class MissionViewReader {
             Date.parse(row.updatedAt) > readTime ||
             (this.pool.visibleInputs.seatSummary?.(id).activity ?? 0) > readTime),
         ...children,
-        sessionSummary: { total: sessions.length, byPhase: {} },
+        sessionSummary: { total: this.facts(id).memberCount, byPhase: {} },
       },
       MENU_OMISSIONS,
     ) as IssueNavigationModel
