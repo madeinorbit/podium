@@ -18,14 +18,12 @@
  * the notice's key is the entry, and a second open of an open key is a no-op.
  */
 
-import { asUserId, machinePathBasename, parseConcertmasterEntryRowId } from '@podium/model'
+import { asUserId, machinePathBasename } from '@podium/model'
 import type { ServerFeatureFacts } from '@podium/protocol'
-import { isFeatureEnabledFromFacts, serverFeatureFacts } from '../../features'
-import { concertmasterEntries } from '../../migrations/schema'
+import { isFeatureEnabledFromFacts } from '../../features'
 import { asSystemWrite } from '../../plain-command-scope'
 import type { SessionStore } from '../../store'
 import { NoticeService } from '../notices/emit'
-import { defineReaction } from '../reactions/define'
 import { noticeLine } from './attention'
 
 /** The notice key of an ask: one open notice per ask. */
@@ -77,34 +75,3 @@ export async function reconcileAskNotice(
   )
   return 'raised'
 }
-
-export const concertmasterAskAttention = defineReaction({
-  id: 'concertmaster.ask-attention',
-  description: "Keep a Concertmaster ask's inbox notice open while the ask is.",
-  on: {
-    kind: 'concertmasterEntry',
-    sources: [
-      {
-        table: concertmasterEntries,
-        ops: ['i', 'u', 'd'],
-        columns: [concertmasterEntries.status],
-      },
-    ],
-  },
-  // An ask only: a say, an ack or a person's message schedules nothing. A removal carries no
-  // built record, and the run reads the row itself.
-  when: (change) => {
-    const value = change.value as { kind?: unknown } | undefined
-    return value === undefined || value.kind === 'ask'
-  },
-  key: 'record',
-  maxItems: 1,
-  run: async (ctx) => {
-    const store = ctx.store
-    if (store === undefined) throw new Error('an ask notice requires a workspace')
-    // The record id is the feed id: the session, then the entry.
-    const { entryId } = parseConcertmasterEntryRowId(ctx.recordId)
-    const facts = serverFeatureFacts()
-    return await ctx.commit(async () => await reconcileAskNotice(store, entryId, facts), 'done')
-  },
-})

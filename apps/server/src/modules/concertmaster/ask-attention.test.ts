@@ -16,10 +16,10 @@ import { seedSessionRow } from '../../test-support/session-row-seed'
 import { effectPublication } from '../effects/published-input'
 import { jobKinds } from '../jobs/kinds'
 import {
-  concertmasterAskAttention,
   concertmasterAskNoticeKey,
   reconcileAskNotice,
 } from './ask-attention'
+import { concertmasterAskAttention } from './reactions'
 
 const SESSION = asSessionId('concertmaster-ask-session')
 const at = '2026-12-01T10:00:00.000Z'

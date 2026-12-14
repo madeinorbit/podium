@@ -26,8 +26,7 @@
  * and, when a request writes it, one `SessionRows` method.
  */
 
-import { getTableColumns } from 'drizzle-orm'
-import { sessions } from '../../migrations/schema'
+import type { sessions } from '../../migrations/schema'
 
 /** A column of the `sessions` table, by its schema key. */
 export type SessionsColumn = Exclude<keyof typeof sessions.$inferSelect, 'workspaceId'>
@@ -127,11 +126,6 @@ export function columnsOwnedBy(owner: SessionColumnOwner): readonly SessionsColu
   return (Object.keys(SESSION_COLUMN_OWNER) as SessionsColumn[]).filter(
     (column) => SESSION_COLUMN_OWNER[column] === owner,
   )
-}
-
-/** A column's SQL name (`nameSource` is `name_source`). */
-export function sqlNameOf(column: SessionsColumn): string {
-  return getTableColumns(sessions)[column].name
 }
 
 /**

@@ -18,7 +18,7 @@ import {
   type ServerMessage,
 } from '@podium/protocol'
 import WebSocket from 'ws'
-import { concertmasterAskAttention } from './modules/concertmaster/ask-attention'
+import { concertmasterAskAttention } from './modules/concertmaster/reactions'
 import type { CoreAttentionPush } from './test-support/core-test-attention-push'
 import { type CoreTestRoute, startCoreTestCluster } from './test-support/core-test-cluster'
 import { enrollCoreTestMachine } from './test-support/core-test-machine'

@@ -28,7 +28,7 @@ import {
   rowsOf,
   submit,
 } from '../sync-write/outbox-test-support'
-import { concertmasterAskAttention } from './ask-attention'
+import { concertmasterAskAttention } from './reactions'
 
 afterEach(() => disposeOracles())
 
