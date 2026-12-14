@@ -15,9 +15,9 @@
  *   PODIUM_BROWSER_TOKEN  optional; otherwise mints a 10-minute local session
  */
 
-import { firefox, type Page } from '@playwright/test'
 import { mkdirSync } from 'node:fs'
 import { dirname } from 'node:path'
+import { firefox, type Page } from '@playwright/test'
 
 interface SessionSummary {
   sessionId: string
@@ -62,10 +62,10 @@ if (process.platform === 'linux' && !process.env.TMPDIR) process.env.TMPDIR = '/
 
 async function browserToken(): Promise<string> {
   if (process.env.PODIUM_BROWSER_TOKEN) return process.env.PODIUM_BROWSER_TOKEN
-  const proc = Bun.spawn(
-    ['podium', 'auth', 'mint-session', '--print-only', '--ttl', '10m'],
-    { stdout: 'pipe', stderr: 'ignore' },
-  )
+  const proc = Bun.spawn(['podium', 'auth', 'mint-session', '--print-only', '--ttl', '10m'], {
+    stdout: 'pipe',
+    stderr: 'ignore',
+  })
   const token = (await new Response(proc.stdout).text()).trim()
   if ((await proc.exited) !== 0 || !token) throw new Error('could not mint a browser session')
   return token
@@ -77,7 +77,10 @@ async function withTimeout<T>(promise: Promise<T>, label: string, timeoutMs = 10
     return await Promise.race([
       promise,
       new Promise<never>((_, reject) => {
-        timer = setTimeout(() => reject(new Error(`${label} timed out after ${timeoutMs}ms`)), timeoutMs)
+        timer = setTimeout(
+          () => reject(new Error(`${label} timed out after ${timeoutMs}ms`)),
+          timeoutMs,
+        )
       }),
     ])
   } finally {
@@ -88,7 +91,9 @@ async function withTimeout<T>(promise: Promise<T>, label: string, timeoutMs = 10
 async function listSessions(page: Page): Promise<SessionSummary[]> {
   return withTimeout(
     page.evaluate(async () => {
-      const response = await fetch('/trpc/sessions.list?input=%7B%7D')
+      const response = await fetch('/trpc/sessions.list?input=%7B%7D', {
+        headers: { 'content-type': 'application/json' },
+      })
       if (!response.ok) throw new Error(`sessions.list failed: HTTP ${response.status}`)
       const body = (await response.json()) as { result?: { data?: SessionSummary[] } }
       return body.result?.data ?? []
@@ -173,9 +178,8 @@ try {
   await page.locator('.xterm-helper-textarea').last().focus()
 
   const stats = (): Promise<EchoStats> =>
-    page.evaluate(
-      () =>
-        (window as unknown as { __podium: { echoLatency(): EchoStats } }).__podium.echoLatency(),
+    page.evaluate(() =>
+      (window as unknown as { __podium: { echoLatency(): EchoStats } }).__podium.echoLatency(),
     )
   const samples: Array<{
     key: string

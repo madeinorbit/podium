@@ -1,6 +1,7 @@
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { expect, type Page, test } from '@playwright/test'
+import { TRPC_REQUEST_HEADERS } from '@podium/protocol'
 import { RELAY } from './_harness'
 
 test.skip(
@@ -14,7 +15,7 @@ const http = RELAY.replace(/^ws/, 'http')
 async function rpc<T>(page: Page, procedure: string, data?: object): Promise<T> {
   const response =
     data === undefined
-      ? await page.request.get(`${http}/trpc/${procedure}`)
+      ? await page.request.get(`${http}/trpc/${procedure}`, { headers: TRPC_REQUEST_HEADERS })
       : await page.request.post(`${http}/trpc/${procedure}`, { data })
   expect(response.ok(), await response.text()).toBe(true)
   return ((await response.json()) as { result: { data: T } }).result.data

@@ -14,7 +14,7 @@ LABEL="${1:-run}"
 OUT="${OUT_DIR:-/tmp}/pod1710-${LABEL}.json"
 
 call() { # proc, json-input
-  curl -s --max-time 120 -H "Cookie: podium_session=$TOKEN" \
+  curl -s --max-time 120 -H 'content-type: application/json' -H "Cookie: podium_session=$TOKEN" \
     "$BASE/trpc/$1?input=$(python3 -c "import urllib.parse,sys;print(urllib.parse.quote(sys.argv[1]))" "$2")" \
     -o /dev/null -w "%{time_total}\n"
 }
@@ -36,7 +36,7 @@ for i in 1 2 3 4 5; do
 done
 
 echo "## server-side view"
-curl -s --max-time 60 -H "Cookie: podium_session=$TOKEN" \
+curl -s --max-time 60 -H 'content-type: application/json' -H "Cookie: podium_session=$TOKEN" \
   "$BASE/trpc/perf.snapshot?input=%7B%7D" -o "$OUT"
 python3 - "$OUT" "$LABEL" <<'PY'
 import json,sys

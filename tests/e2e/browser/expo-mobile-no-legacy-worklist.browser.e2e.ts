@@ -1,6 +1,7 @@
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { type APIRequestContext, expect, type Page, test } from '@playwright/test'
+import { TRPC_REQUEST_HEADERS } from '@podium/protocol'
 import { paintOf, traceStart } from '../../../apps/web/harness/browser-paint'
 import { RELAY } from './_harness'
 
@@ -27,7 +28,10 @@ async function rpc<T>(
 ): Promise<T> {
   const result =
     method === 'get'
-      ? await request.get(`${HTTP}/trpc/${proc}?input=${encodeURIComponent(JSON.stringify(input))}`)
+      ? await request.get(
+          `${HTTP}/trpc/${proc}?input=${encodeURIComponent(JSON.stringify(input))}`,
+          { headers: TRPC_REQUEST_HEADERS },
+        )
       : await request.post(`${HTTP}/trpc/${proc}`, { data: input })
   if (!result.ok()) throw new Error(`${proc}: ${result.status()} ${await result.text()}`)
   return (await result.json()).result.data as T

@@ -4,8 +4,9 @@
  * Records Tasks DOM scale, CLS, browser long tasks, issue-switch click
  * latency/traces, and the server perf snapshot. It never mutates live state.
  */
-import { hostname } from 'node:os'
+
 import { writeFile } from 'node:fs/promises'
+import { hostname } from 'node:os'
 import { chromium } from '@playwright/test'
 
 const base = process.env.BENCH_URL ?? 'http://localhost:8877'
@@ -139,7 +140,9 @@ const browserSample = await page.evaluate(() => {
   }
 })
 const snapshot = await page.evaluate(async () => {
-  const response = await fetch('/trpc/perf.snapshot')
+  const response = await fetch('/trpc/perf.snapshot', {
+    headers: { 'content-type': 'application/json' },
+  })
   return response.json()
 })
 

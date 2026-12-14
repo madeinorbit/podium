@@ -65,7 +65,9 @@ beforeAll(async () => {
       return
     }
     res.writeHead(200, { 'content-type': 'application/json' })
-    res.end(JSON.stringify({ result: { data: { ok: true } } }))
+    res.end(
+      JSON.stringify({ result: { data: { ok: true, contentType: req.headers['content-type'] } } }),
+    )
   })
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
   origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
@@ -76,6 +78,13 @@ afterAll(async () => {
 })
 
 describe('docker-update-e2e request reporting', () => {
+  it.each(['GET', 'POST'])('sends one JSON content-type on tRPC %s requests', async (method) => {
+    const result = await bash(`http_request ${method} '${origin}/trpc/probe' '{}'
+printf '%s' "$HTTP_BODY"`)
+    expect(result.status).toBe(0)
+    expect(JSON.parse(result.stdout).result.data.contentType).toBe('application/json')
+  })
+
   it('names the URL, the status and the response body when a request is refused', async () => {
     const url = `${origin}/trpc/repos.add`
     const result = await bash(`http_request POST ${JSON.stringify(url)} '{"path":"/work/source"}'`)

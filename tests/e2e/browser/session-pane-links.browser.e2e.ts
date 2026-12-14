@@ -10,6 +10,7 @@
 import { mkdirSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { type APIRequestContext, expect, test } from '@playwright/test'
+import { TRPC_REQUEST_HEADERS } from '@podium/protocol'
 import { openHome, RELAY } from './_harness'
 
 const HTTP = RELAY.replace(/^ws/, 'http')
@@ -23,14 +24,18 @@ async function rpc<T>(
 ): Promise<T> {
   const response =
     method === 'get'
-      ? await request.get(`${HTTP}/trpc/${proc}`)
+      ? await request.get(`${HTTP}/trpc/${proc}`, { headers: TRPC_REQUEST_HEADERS })
       : await request.post(`${HTTP}/trpc/${proc}`, { data: input ?? {} })
   if (!response.ok()) throw new Error(`${proc} -> ${response.status()}: ${await response.text()}`)
   const body = (await response.json()) as { result?: { data?: T } }
   return body.result?.data as T
 }
 
-async function liveSession(request: APIRequestContext, cwd: string, title: string): Promise<string> {
+async function liveSession(
+  request: APIRequestContext,
+  cwd: string,
+  title: string,
+): Promise<string> {
   const { sessionId } = await rpc<{ sessionId: string }>(request, 'sessions.create', {
     agentKind: 'claude-code',
     cwd,

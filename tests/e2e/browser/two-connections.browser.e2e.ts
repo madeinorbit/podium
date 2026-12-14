@@ -1,6 +1,7 @@
 import { mkdirSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { type APIRequestContext, expect, type Locator, type Page, test } from '@playwright/test'
+import { TRPC_REQUEST_HEADERS } from '@podium/protocol'
 import { RELAY } from './_harness'
 
 /**
@@ -21,7 +22,7 @@ const artifacts = resolve(import.meta.dirname, '../../../.artifacts/two-connecti
 async function rpc<T>(request: APIRequestContext, proc: string, input?: unknown): Promise<T> {
   const response =
     input === undefined
-      ? await request.get(`${HTTP}/trpc/${proc}`)
+      ? await request.get(`${HTTP}/trpc/${proc}`, { headers: TRPC_REQUEST_HEADERS })
       : await request.post(`${HTTP}/trpc/${proc}`, { data: input })
   if (!response.ok()) throw new Error(`${proc} -> ${response.status()}: ${await response.text()}`)
   return ((await response.json()) as { result: { data: T } }).result.data

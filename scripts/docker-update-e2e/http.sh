@@ -59,11 +59,11 @@ _http_capture() {
   if (( quiet == 0 )); then
     args+=(-S)
   fi
-  if [[ "$url" == */trpc/* ]]; then
+  if [[ "$url" == */trpc/* || "$method" == POST ]]; then
     args+=(-H 'content-type: application/json')
   fi
   if [[ "$method" == POST ]]; then
-    args+=(-H 'content-type: application/json' -d "$request")
+    args+=(-d "$request")
   fi
   if (( ${#HTTP_EXTRA_ARGS[@]} > 0 )); then
     args+=("${HTTP_EXTRA_ARGS[@]}")

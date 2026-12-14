@@ -1,5 +1,6 @@
 import { basename } from 'node:path'
 import { type APIRequestContext, expect, test } from '@playwright/test'
+import { TRPC_REQUEST_HEADERS } from '@podium/protocol'
 import { RELAY } from './_harness'
 
 test.skip(({ isMobile }) => isMobile, 'desktop verification: the sidebar is desktop-only')
@@ -18,6 +19,7 @@ async function rpc<T>(
     method === 'get'
       ? await request.get(
           `${HTTP}/trpc/${proc}${input ? `?input=${encodeURIComponent(JSON.stringify(input))}` : ''}`,
+          { headers: TRPC_REQUEST_HEADERS },
         )
       : await request.post(`${HTTP}/trpc/${proc}`, { data: input ?? {} })
   if (!response.ok()) throw new Error(`${proc} -> ${response.status()}: ${await response.text()}`)

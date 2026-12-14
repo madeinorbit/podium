@@ -10,6 +10,7 @@ import {
   type Page,
   test,
 } from '@playwright/test'
+import { TRPC_REQUEST_HEADERS } from '@podium/protocol'
 import { harnessEnv } from '../harness-env'
 import { openApp, openHome, RELAY } from './_harness'
 
@@ -134,7 +135,9 @@ interface Row {
 }
 
 async function sessionRows(request: APIRequestContext): Promise<Row[]> {
-  const response = await request.get(`${HTTP}/trpc/sessions.list`).catch(() => undefined)
+  const response = await request
+    .get(`${HTTP}/trpc/sessions.list`, { headers: TRPC_REQUEST_HEADERS })
+    .catch(() => undefined)
   if (!response?.ok()) return []
   const body = (await response.json()) as { result?: { data?: Row[] } }
   return body.result?.data ?? []

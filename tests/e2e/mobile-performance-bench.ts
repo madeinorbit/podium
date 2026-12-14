@@ -103,9 +103,8 @@ interface AssetTotals {
 async function rpc<T>(procedure: string, input?: unknown, method: 'GET' | 'POST' = 'POST') {
   const response = await fetch(`${base}/trpc/${procedure}`, {
     method,
-    ...(method === 'POST'
-      ? { headers: { 'content-type': 'application/json' }, body: JSON.stringify(input ?? {}) }
-      : {}),
+    headers: { 'content-type': 'application/json' },
+    ...(method === 'POST' ? { body: JSON.stringify(input ?? {}) } : {}),
   })
   if (!response.ok) throw new Error(`${procedure} -> ${response.status}: ${await response.text()}`)
   const body = (await response.json()) as { result?: { data?: T } }

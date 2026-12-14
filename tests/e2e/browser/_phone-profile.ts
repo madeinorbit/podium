@@ -5,7 +5,7 @@ import { writeFileSync } from 'node:fs'
 import { gzipSync } from 'node:zlib'
 import { type CDPSession, expect, type Page } from '@playwright/test'
 import { readSyncStream } from '@podium/client-core/sync-stream'
-import { SYNC_BATCH_MAX_ROWS } from '@podium/protocol'
+import { SYNC_BATCH_MAX_ROWS, TRPC_REQUEST_HEADERS } from '@podium/protocol'
 import { RELAY } from './_harness'
 
 const http = RELAY.replace(/^ws/, 'http')
@@ -13,7 +13,7 @@ const http = RELAY.replace(/^ws/, 'http')
 export async function rpc<T>(page: Page, path: string, input?: unknown): Promise<T> {
   const response =
     input === undefined
-      ? await page.request.get(`${http}/trpc/${path}`)
+      ? await page.request.get(`${http}/trpc/${path}`, { headers: TRPC_REQUEST_HEADERS })
       : await page.request.post(`${http}/trpc/${path}`, { data: input })
   expect(response.ok(), await response.text()).toBe(true)
   return ((await response.json()) as { result: { data: T } }).result.data

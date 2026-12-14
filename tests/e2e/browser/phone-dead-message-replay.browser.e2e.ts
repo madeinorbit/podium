@@ -1,4 +1,5 @@
-import { expect, test, type APIRequestContext, type Page } from '@playwright/test'
+import { type APIRequestContext, expect, type Page, test } from '@playwright/test'
+import { TRPC_REQUEST_HEADERS } from '@podium/protocol'
 import { loginTestClient } from '../../../apps/server/src/test-support/client-auth'
 import { RELAY } from './_harness'
 
@@ -36,7 +37,7 @@ async function rpc<T>(request: APIRequestContext, proc: string, input?: unknown)
 }
 
 async function rpcGet<T>(request: APIRequestContext, proc: string): Promise<T> {
-  const response = await request.get(`${HTTP}/trpc/${proc}`)
+  const response = await request.get(`${HTTP}/trpc/${proc}`, { headers: TRPC_REQUEST_HEADERS })
   if (!response.ok()) throw new Error(`${proc} -> ${response.status()}: ${await response.text()}`)
   const body = (await response.json()) as { result?: { data?: T } }
   return body.result?.data as T
@@ -56,7 +57,9 @@ async function openPhone(page: Page): Promise<void> {
       },
     ])
   }
-  page.on('pageerror', (error) => console.log('[phone-boot pageerror]', String(error).slice(0, 300)))
+  page.on('pageerror', (error) =>
+    console.log('[phone-boot pageerror]', String(error).slice(0, 300)),
+  )
   await page.goto(`/mobile?server=${RELAY}&e2e=1`, { waitUntil: 'domcontentloaded' })
   // The readiness gate parks on a transient probe failure (10s probe timeout
   // against a cold harness) with a manual Retry only — drive it.
@@ -168,7 +171,10 @@ test('a send to a deleted session posts once, toasts once, and leaves no queued 
   try {
     await expect(page.getByText('Reconnecting').first()).toBeVisible({ timeout: 30_000 })
   } catch {
-    const text = await page.locator('body').innerText().catch((error: unknown) => String(error))
+    const text = await page
+      .locator('body')
+      .innerText()
+      .catch((error: unknown) => String(error))
     console.log('[phone-boot outage text]', JSON.stringify(text.slice(0, 1500)))
     throw new Error('hub never noticed the socket cut (dump above)')
   }

@@ -1,6 +1,7 @@
 import { mkdirSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { expect, type Page, test } from '@playwright/test'
+import { TRPC_REQUEST_HEADERS } from '@podium/protocol'
 import { RELAY } from './_harness'
 
 /** Saved settings and stage folds through the actual phone web export, with
@@ -29,7 +30,9 @@ async function tasks(page: Page): Promise<void> {
 
 test('saved preferences survive pool-only restarts and external changes', async ({ page }) => {
   const http = RELAY.replace(/^ws/, 'http')
-  const reposResponse = await page.request.get(`${http}/trpc/repos.list`)
+  const reposResponse = await page.request.get(`${http}/trpc/repos.list`, {
+    headers: TRPC_REQUEST_HEADERS,
+  })
   expect(reposResponse.ok(), await reposResponse.text()).toBe(true)
   const repos = (await reposResponse.json()) as { result: { data: string[] } }
   const repoPath =

@@ -1,5 +1,6 @@
 import type { APIRequestContext } from '@playwright/test'
 import { expect, test } from '@playwright/test'
+import { TRPC_REQUEST_HEADERS } from '@podium/protocol'
 import { RELAY } from './_harness'
 
 const HTTP = RELAY.replace(/^ws/, 'http')
@@ -10,7 +11,9 @@ async function serverRow(
   request: APIRequestContext,
   name: string,
 ): Promise<Record<string, unknown> | undefined> {
-  const response = await request.get(`${HTTP}/trpc/sessions.list`)
+  const response = await request.get(`${HTTP}/trpc/sessions.list`, {
+    headers: TRPC_REQUEST_HEADERS,
+  })
   if (!response.ok()) return undefined
   const body = (await response.json()) as {
     result?: { data?: Array<Record<string, unknown>> }

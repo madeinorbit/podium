@@ -1,4 +1,5 @@
 import { type APIRequestContext, expect, type Page, test } from '@playwright/test'
+import { TRPC_REQUEST_HEADERS } from '@podium/protocol'
 import { RELAY } from './_harness'
 
 /**
@@ -34,14 +35,7 @@ async function openShell(page: Page): Promise<void> {
   await page.locator('aside').first().waitFor({ state: 'visible', timeout: 60_000 })
 }
 
-const STAGES = [
-  'Proposed',
-  'Backlog',
-  'Planning',
-  'In Progress',
-  'Review',
-  'Done',
-] as const
+const STAGES = ['Proposed', 'Backlog', 'Planning', 'In Progress', 'Review', 'Done'] as const
 
 const HTTP = RELAY.replace(/^ws/, 'http')
 
@@ -53,7 +47,7 @@ async function rpc<T>(
 ): Promise<T> {
   const response =
     method === 'get'
-      ? await request.get(`${HTTP}/trpc/${proc}`)
+      ? await request.get(`${HTTP}/trpc/${proc}`, { headers: TRPC_REQUEST_HEADERS })
       : await request.post(`${HTTP}/trpc/${proc}`, { data: input ?? {} })
   if (!response.ok()) throw new Error(`${proc} -> ${response.status()}: ${await response.text()}`)
   const body = (await response.json()) as { result?: { data?: T } }

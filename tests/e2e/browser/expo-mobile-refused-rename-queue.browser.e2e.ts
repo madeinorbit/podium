@@ -9,6 +9,7 @@ import {
   type Route,
   test,
 } from '@playwright/test'
+import { TRPC_REQUEST_HEADERS } from '@podium/protocol'
 import { RELAY } from './_harness'
 import { replicaDurable } from './_phone-profile'
 
@@ -39,6 +40,7 @@ async function rpc<T>(
   const result = query
     ? await request.get(
         `${HTTP}/trpc/${procedure}?input=${encodeURIComponent(JSON.stringify(input))}`,
+        { headers: TRPC_REQUEST_HEADERS },
       )
     : await request.post(`${HTTP}/trpc/${procedure}`, { data: input })
   if (!result.ok()) throw new Error(`${procedure}: ${result.status()} ${await result.text()}`)

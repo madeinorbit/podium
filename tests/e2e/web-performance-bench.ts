@@ -13,7 +13,7 @@
 import { readdir, stat } from 'node:fs/promises'
 import { resolve } from 'node:path'
 import { performance } from 'node:perf_hooks'
-import { chromium, type CDPSession, type Page } from '@playwright/test'
+import { type CDPSession, chromium, type Page } from '@playwright/test'
 
 const base = process.env.BENCH_URL ?? 'http://localhost:8799'
 const samples = Number(process.env.BENCH_SAMPLES ?? 5)
@@ -86,9 +86,8 @@ interface Sample {
 async function rpc<T>(procedure: string, input?: unknown, method: 'GET' | 'POST' = 'POST') {
   const response = await fetch(`${base}/trpc/${procedure}`, {
     method,
-    ...(method === 'POST'
-      ? { headers: { 'content-type': 'application/json' }, body: JSON.stringify(input ?? {}) }
-      : {}),
+    headers: { 'content-type': 'application/json' },
+    ...(method === 'POST' ? { body: JSON.stringify(input ?? {}) } : {}),
   })
   if (!response.ok) throw new Error(`${procedure} -> ${response.status}: ${await response.text()}`)
   const body = (await response.json()) as { result?: { data?: T } }

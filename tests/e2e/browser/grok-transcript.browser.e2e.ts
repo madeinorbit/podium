@@ -3,6 +3,7 @@ import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { type APIRequestContext, expect, test } from '@playwright/test'
 import type { SessionMeta } from '@podium/model'
+import { TRPC_REQUEST_HEADERS } from '@podium/protocol'
 import { newSession, openApp, openHome, RELAY } from './_harness'
 
 const REPO_ROOT = process.cwd()
@@ -11,7 +12,7 @@ const HTTP = RELAY.replace(/^ws/, 'http')
 const fixtureDirs = new Set<string>()
 
 async function rpc<T>(request: APIRequestContext, proc: string): Promise<T> {
-  const response = await request.get(`${HTTP}/trpc/${proc}`)
+  const response = await request.get(`${HTTP}/trpc/${proc}`, { headers: TRPC_REQUEST_HEADERS })
   if (!response.ok()) throw new Error(`${proc} -> ${response.status()}: ${await response.text()}`)
   const body = (await response.json()) as { result?: { data?: T } }
   return body.result?.data as T

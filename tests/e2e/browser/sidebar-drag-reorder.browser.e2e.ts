@@ -1,4 +1,5 @@
 import { type APIRequestContext, expect, test } from '@playwright/test'
+import { TRPC_REQUEST_HEADERS } from '@podium/protocol'
 import { RELAY } from './_harness'
 
 /**
@@ -29,6 +30,7 @@ async function rpc<T>(
       ? await request.post(`${HTTP}/trpc/${proc}`, { data: input ?? {} })
       : await request.get(
           `${HTTP}/trpc/${proc}?input=${encodeURIComponent(JSON.stringify(input ?? {}))}`,
+          { headers: TRPC_REQUEST_HEADERS },
         )
   if (!res.ok()) throw new Error(`${proc} → ${res.status()}: ${await res.text()}`)
   const body = (await res.json()) as { result?: { data?: T } }
@@ -105,9 +107,13 @@ test('a dropped row stays where it was dropped', async ({ page, request }) => {
     // when this probe was armed instead would bill the driver's own
     // event-dispatch round trip to the repaint.
     probe.__dragUpFrame = -1
-    window.addEventListener('pointerup', () => {
-      probe.__dragUpFrame = frames.length
-    }, { once: true, capture: true })
+    window.addEventListener(
+      'pointerup',
+      () => {
+        probe.__dragUpFrame = frames.length
+      },
+      { once: true, capture: true },
+    )
     const tick = (): void => {
       // ORDER *AND* whether the dragged row is still transformed, because that
       // pair is what the eye sees: the pre-drop order under a held transform is
@@ -151,7 +157,8 @@ test('a dropped row stays where it was dropped', async ({ page, request }) => {
     })
     .catch((error: unknown) => `unreadable: ${String(error)}`)
   const landedAt = samples.indexOf(expected.join())
-  const revertedAt = landedAt < 0 ? -1 : samples.findIndex((s, i) => i > landedAt && s !== expected.join())
+  const revertedAt =
+    landedAt < 0 ? -1 : samples.findIndex((s, i) => i > landedAt && s !== expected.join())
   const evidence =
     `landed@${landedAt} reverted@${revertedAt} upFrame@${upFrame} | server sortKeys ${JSON.stringify(serverKeys)}` +
     ` | frames ${JSON.stringify(frames.slice(0, 16))}` +

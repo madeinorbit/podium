@@ -1,5 +1,6 @@
 import { readFile, writeFile } from 'node:fs/promises'
 import { expect, type Page, test } from '@playwright/test'
+import { TRPC_REQUEST_HEADERS } from '@podium/protocol'
 import { TERMINAL_REOPEN_PROMPT, TERMINAL_REOPEN_READY } from '../terminal-reopen.fixture'
 import { deferUpdateOffers, RELAY } from './_harness'
 
@@ -22,7 +23,7 @@ async function rpc<T>(page: Page, path: string, input?: unknown): Promise<T> {
   const http = RELAY.replace(/^ws/, 'http')
   const response =
     input === undefined
-      ? await page.request.get(`${http}/trpc/${path}`)
+      ? await page.request.get(`${http}/trpc/${path}`, { headers: TRPC_REQUEST_HEADERS })
       : await page.request.post(`${http}/trpc/${path}`, { data: input })
   expect(response.ok(), await response.text()).toBe(true)
   return ((await response.json()) as { result: { data: T } }).result.data

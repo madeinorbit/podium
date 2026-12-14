@@ -20,7 +20,7 @@ const { token, expiresAt } = JSON.parse(
 ) as { token: string; expiresAt?: string }
 if (expiresAt && Date.parse(expiresAt) < Date.now()) throw new Error('CLI authentication expired')
 const response = await fetch('http://127.0.0.1:18787/trpc/layout.get?batch=1&input=%7B%7D', {
-  headers: { cookie: `podium_session=${token}` },
+  headers: { 'content-type': 'application/json', cookie: `podium_session=${token}` },
   signal: AbortSignal.timeout(30000),
 })
 if (!response.ok) throw new Error(`Layout read failed: HTTP ${response.status}`)

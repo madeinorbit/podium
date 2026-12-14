@@ -36,6 +36,7 @@ import {
   type PlaywrightWorkerArgs,
   test,
 } from '@playwright/test'
+import { TRPC_REQUEST_HEADERS } from '@podium/protocol'
 import { RELAY } from './_harness'
 
 const password = process.env.PODIUM_PASSWORD
@@ -75,7 +76,7 @@ async function ensureBob(playwright: PlaywrightWorkerArgs['playwright']): Promis
   const { userId: bob } = (await completed.json()) as { userId: string }
   // Bob has no machine of his own. Alice shares hers, as an admin would for a
   // teammate, so Bob's web shell opens on tasks rather than first-run setup.
-  const listed = await alice.get(`${HTTP}/trpc/machines.list`)
+  const listed = await alice.get(`${HTTP}/trpc/machines.list`, { headers: TRPC_REQUEST_HEADERS })
   const machines = ((await listed.json()) as { result: { data: { id: string }[] } }).result.data
   for (const machine of machines) {
     const shared = await alice.post(`${HTTP}/trpc/machines.share`, {
@@ -92,7 +93,7 @@ async function bobSidebarSettings(
 ): Promise<unknown> {
   const bob = await playwright.request.newContext()
   await signIn(bob, 'bob')
-  const response = await bob.get(`${HTTP}/trpc/settings.get`)
+  const response = await bob.get(`${HTTP}/trpc/settings.get`, { headers: TRPC_REQUEST_HEADERS })
   const body = (await response.json()) as { result: { data: { sidebar?: unknown } } }
   await bob.dispose()
   return body.result.data.sidebar
@@ -105,7 +106,9 @@ interface AliceTask {
 
 /** A started task of Alice's, pinned by her: the pin is hers alone. */
 async function createAliceTask(request: APIRequestContext, repo = 0): Promise<AliceTask> {
-  const repos = await request.get(`${HTTP}/trpc/repos.list?input=${encodeURIComponent('{}')}`)
+  const repos = await request.get(`${HTTP}/trpc/repos.list?input=${encodeURIComponent('{}')}`, {
+    headers: TRPC_REQUEST_HEADERS,
+  })
   const repoPath = ((await repos.json()) as { result: { data: string[] } }).result.data[repo]
   if (!repoPath) throw new Error(`isolated harness has no repo #${repo}`)
   const title = `Alice private ${Date.now().toString(36)}`
@@ -114,7 +117,9 @@ async function createAliceTask(request: APIRequestContext, repo = 0): Promise<Al
   await expect
     .poll(
       async () => {
-        const listed = await request.get(`${HTTP}/trpc/machines.list`)
+        const listed = await request.get(`${HTTP}/trpc/machines.list`, {
+          headers: TRPC_REQUEST_HEADERS,
+        })
         if (!listed.ok())
           throw new Error(`machines.list: ${listed.status()} ${await listed.text()}`)
         const machines = (

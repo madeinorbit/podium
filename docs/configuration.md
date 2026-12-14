@@ -175,6 +175,14 @@ self-hosted install — leaves both exactly as they were. A refusal is logged on
 per distinct origin, host and reason; see
 [separate-app-host.md](separate-app-host.md).
 
+The `/trpc` route also enforces this origin policy before executing a procedure.
+Cookie and self-hosted open-mode callers must send `Content-Type: application/json`
+on every request, including GET queries. This requires a browser preflight and
+prevents navigations and forms from triggering queries with side effects. Other
+content types, including multipart and binary bodies, are refused. Explicit
+`Authorization: Bearer …` callers retain their existing request format and still
+pass the normal identity and membership checks.
+
 ### `PODIUM_UPDATE_SCOPE`
 
 `all` (default) or `fleet-only`. Under `fleet-only` the deployment replaces the

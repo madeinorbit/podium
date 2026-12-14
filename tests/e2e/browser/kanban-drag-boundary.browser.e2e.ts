@@ -1,4 +1,5 @@
 import { type APIRequestContext, expect, type Page, test } from '@playwright/test'
+import { TRPC_REQUEST_HEADERS } from '@podium/protocol'
 import { RELAY } from './_harness'
 
 const HTTP = RELAY.replace(/^ws/, 'http')
@@ -14,6 +15,7 @@ async function rpc<T>(
     method === 'get'
       ? await request.get(
           `${HTTP}/trpc/${procedure}${input === undefined ? '' : `?input=${encodeURIComponent(JSON.stringify(input))}`}`,
+          { headers: TRPC_REQUEST_HEADERS },
         )
       : await request.post(`${HTTP}/trpc/${procedure}`, { data: input ?? {} })
   if (!response.ok()) {

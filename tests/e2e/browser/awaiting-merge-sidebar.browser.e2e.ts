@@ -2,6 +2,7 @@ import { execFileSync } from 'node:child_process'
 import { readdir, readFile, writeFile } from 'node:fs/promises'
 import { basename, join } from 'node:path'
 import { type APIRequestContext, expect, type Page, test } from '@playwright/test'
+import { TRPC_REQUEST_HEADERS } from '@podium/protocol'
 import { harnessEnv } from '../harness-env'
 import { RELAY } from './_harness'
 
@@ -29,6 +30,7 @@ async function rpc<T>(
     method === 'get'
       ? await request.get(
           `${HTTP}/trpc/${proc}${input ? `?input=${encodeURIComponent(JSON.stringify(input))}` : ''}`,
+          { headers: TRPC_REQUEST_HEADERS },
         )
       : await request.post(`${HTTP}/trpc/${proc}`, { data: input ?? {} })
   if (!response.ok()) throw new Error(`${proc} -> ${response.status()}: ${await response.text()}`)
@@ -147,9 +149,7 @@ test('done branch delta becomes still yellow ready-to-merge attention', async ({
   await expect(reviewRow.locator('[data-issue-row]')).toHaveAttribute('data-phase', 'waiting', {
     timeout: 30_000,
   })
-  await expect(reviewRow.getByTestId('awaiting-merge-status')).toHaveText(
-    'ready to merge · 1',
-  )
+  await expect(reviewRow.getByTestId('awaiting-merge-status')).toHaveText('ready to merge · 1')
 
   // An open blocking dependency changes what this row is waiting for. The
   // unlanded commit still exists, but it is not ready to merge until the

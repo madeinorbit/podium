@@ -1,4 +1,5 @@
 import { devices, expect, type Page, test } from '@playwright/test'
+import { TRPC_REQUEST_HEADERS } from '@podium/protocol'
 import { RELAY } from './_harness'
 
 /**
@@ -29,7 +30,9 @@ const BOOT_PATHS = ['/readiness', '/auth/status', '/sync/bootstrap', '/sync/delt
 
 async function seedMission(page: Page): Promise<string> {
   const http = RELAY.replace(/^ws/, 'http')
-  const repos = (await (await page.request.get(`${http}/trpc/repos.list`)).json()) as {
+  const repos = (await (
+    await page.request.get(`${http}/trpc/repos.list`, { headers: TRPC_REQUEST_HEADERS })
+  ).json()) as {
     result: { data: string[] }
   }
   const repoPath =

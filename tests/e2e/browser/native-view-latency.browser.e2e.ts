@@ -8,7 +8,9 @@
 import { writeFile } from 'node:fs/promises'
 import { type APIRequestContext, expect, type Page, test } from '@playwright/test'
 import type { SessionMeta } from '@podium/model'
+import { TRPC_REQUEST_HEADERS } from '@podium/protocol'
 import { RELAY } from './_harness'
+
 const HTTP = RELAY.replace(/^ws/, 'http')
 
 interface SwitchMark {
@@ -64,7 +66,7 @@ function percentile(values: number[], quantile: number): number | null {
 }
 
 async function rpc<T>(request: APIRequestContext, procedure: string): Promise<T> {
-  const response = await request.get(`${HTTP}/trpc/${procedure}`)
+  const response = await request.get(`${HTTP}/trpc/${procedure}`, { headers: TRPC_REQUEST_HEADERS })
   if (!response.ok()) {
     throw new Error(`${procedure} -> ${response.status()}: ${await response.text()}`)
   }

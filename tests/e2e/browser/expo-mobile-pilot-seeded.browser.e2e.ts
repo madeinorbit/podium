@@ -1,6 +1,7 @@
 import { mkdirSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { expect, type Page, test } from '@playwright/test'
+import { TRPC_REQUEST_HEADERS } from '@podium/protocol'
 import { RELAY } from './_harness'
 
 /**
@@ -36,7 +37,9 @@ async function settings(page: Page): Promise<void> {
 /** Seeds one backlog issue into the harness's own server, never a live one. */
 async function seedIssue(page: Page): Promise<void> {
   const http = RELAY.replace(/^ws/, 'http')
-  const reposResponse = await page.request.get(`${http}/trpc/repos.list`)
+  const reposResponse = await page.request.get(`${http}/trpc/repos.list`, {
+    headers: TRPC_REQUEST_HEADERS,
+  })
   expect(reposResponse.ok(), await reposResponse.text()).toBe(true)
   const repos = (await reposResponse.json()) as { result: { data: string[] } }
   const repoPath =

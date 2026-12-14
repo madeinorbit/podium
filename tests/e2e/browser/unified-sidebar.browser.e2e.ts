@@ -1,4 +1,5 @@
 import { type APIRequestContext, expect, type Page, test } from '@playwright/test'
+import { TRPC_REQUEST_HEADERS } from '@podium/protocol'
 import { expandFlightDeckIfFolded, openHome, RELAY } from './_harness'
 
 /** Task creation and width persistence on the current flat sidebar. Fleet
@@ -17,7 +18,7 @@ async function rpc<T>(
   const response =
     method === 'post'
       ? await request.post(`${HTTP}/trpc/${proc}`, { data: input ?? {} })
-      : await request.get(`${HTTP}/trpc/${proc}`)
+      : await request.get(`${HTTP}/trpc/${proc}`, { headers: TRPC_REQUEST_HEADERS })
   if (!response.ok()) throw new Error(`${proc} → ${response.status()}: ${await response.text()}`)
   const body = (await response.json()) as { result?: { data?: T } }
   return body.result?.data as T

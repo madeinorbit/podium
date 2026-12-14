@@ -1,4 +1,5 @@
 import { type APIRequestContext, expect, test } from '@playwright/test'
+import { TRPC_REQUEST_HEADERS } from '@podium/protocol'
 import { openHome, RELAY } from './_harness'
 
 const HTTP = RELAY.replace(/^ws/, 'http')
@@ -11,7 +12,7 @@ async function rpc<T>(
 ): Promise<T> {
   const response =
     method === 'get'
-      ? await request.get(`${HTTP}/trpc/${proc}`)
+      ? await request.get(`${HTTP}/trpc/${proc}`, { headers: TRPC_REQUEST_HEADERS })
       : await request.post(`${HTTP}/trpc/${proc}`, { data: input ?? {} })
   if (!response.ok()) throw new Error(`${proc} -> ${response.status()}: ${await response.text()}`)
   const body = (await response.json()) as { result?: { data?: T } }
@@ -183,10 +184,7 @@ test('a supported attachment reaches the agent boundary after staging', async ({
     contentType: 'image/png',
   })
 
-  await page
-    .locator('[role="tab"]:visible')
-    .filter({ hasText: /^CLI$/ })
-    .click()
+  await page.locator('[role="tab"]:visible').filter({ hasText: /^CLI$/ }).click()
   await expect
     .poll(
       async () =>

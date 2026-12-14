@@ -3,6 +3,7 @@ import { homedir } from 'node:os'
 import { basename, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { type APIRequestContext, expect, test } from '@playwright/test'
+import { TRPC_REQUEST_HEADERS } from '@podium/protocol'
 import { harnessEnv } from '../harness-env'
 import { gotoWorkspace, newSession, openApp, openHome, RELAY } from './_harness'
 
@@ -21,7 +22,7 @@ async function rpc<T>(
 ): Promise<T> {
   const response =
     method === 'get'
-      ? await request.get(`${HTTP}/trpc/${proc}`)
+      ? await request.get(`${HTTP}/trpc/${proc}`, { headers: TRPC_REQUEST_HEADERS })
       : await request.post(`${HTTP}/trpc/${proc}`, { data: input ?? {} })
   if (!response.ok()) throw new Error(`${proc} -> ${response.status()}: ${await response.text()}`)
   const body = (await response.json()) as { result?: { data?: T } }
@@ -91,7 +92,7 @@ test('Tray and command palette use the live issue-reference glyph', async ({
   isMobile,
 }) => {
   test.skip(isMobile, 'desktop compact-reference surfaces')
-  const repos = await request.get(`${HTTP}/trpc/repos.list`)
+  const repos = await request.get(`${HTTP}/trpc/repos.list`, { headers: TRPC_REQUEST_HEADERS })
   const repoPath = ((await repos.json()) as { result?: { data?: string[] } }).result?.data?.[0]
   if (!repoPath) throw new Error('harness registered no repo')
 
@@ -152,7 +153,7 @@ test('chat issue references remain stable across issue updates', async ({
   request,
   isMobile,
 }) => {
-  const repos = await request.get(`${HTTP}/trpc/repos.list`)
+  const repos = await request.get(`${HTTP}/trpc/repos.list`, { headers: TRPC_REQUEST_HEADERS })
   const repoPath = ((await repos.json()) as { result?: { data?: string[] } }).result?.data?.[0]
   if (!repoPath) throw new Error('harness registered no repo')
 
@@ -249,9 +250,7 @@ test('chat issue references remain stable across issue updates', async ({
     sessionId = activeId
     if (!sessionId) throw new Error('active harness session missing')
     const chatToggle = page.getByRole('tab', { name: 'Chat', exact: true }).locator('visible=true')
-    const nativeToggle = page
-      .getByRole('tab', { name: /^(Native|CLI)$/ })
-      .locator('visible=true')
+    const nativeToggle = page.getByRole('tab', { name: /^(Native|CLI)$/ }).locator('visible=true')
     await expect(chatToggle).toBeVisible({ timeout: 15_000 })
     await chatToggle.click()
     await nativeToggle.click()
@@ -427,7 +426,7 @@ test('chat proposal reference opens reliable approval and harness controls', asy
   isMobile,
 }) => {
   test.skip(isMobile, 'desktop compact-reference surfaces')
-  const repos = await request.get(`${HTTP}/trpc/repos.list`)
+  const repos = await request.get(`${HTTP}/trpc/repos.list`, { headers: TRPC_REQUEST_HEADERS })
   const repoPath = ((await repos.json()) as { result?: { data?: string[] } }).result?.data?.[0]
   if (!repoPath) throw new Error('harness registered no repo')
 

@@ -1,6 +1,7 @@
 import { readdir, readFile, writeFile } from 'node:fs/promises'
 import { basename, join } from 'node:path'
 import { type APIRequestContext, expect, type Page, test } from '@playwright/test'
+import { TRPC_REQUEST_HEADERS } from '@podium/protocol'
 import { loginTestClient } from '../../../apps/server/src/test-support/client-auth'
 import { harnessEnv } from '../harness-env'
 import { podium, RELAY } from './_harness'
@@ -41,6 +42,7 @@ async function rpc<T>(
       ? await request.post(`${HTTP}/trpc/${proc}`, { data: input ?? {} })
       : await request.get(
           `${HTTP}/trpc/${proc}${input ? `?input=${encodeURIComponent(JSON.stringify(input))}` : ''}`,
+          { headers: TRPC_REQUEST_HEADERS },
         )
   if (!res.ok()) throw new Error(`${proc} → ${res.status()}: ${await res.text()}`)
   const body = (await res.json()) as { result?: { data?: T } }
