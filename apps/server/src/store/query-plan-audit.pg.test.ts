@@ -246,6 +246,14 @@ const ALLOWLIST: ReadonlyMap<string, string> = new Map([
       "never another workspace's waiting rows, and keeps the first `limit`.",
   ],
   [
+    'apps/server/src/store/jobs.ts:lagOfLane',
+    "Groups this lane's due queue through the due index (POD-8819). The kind sort covers due rows, not future or parked jobs; LIMIT 256 caps kind totals, not the aggregate's input. Suspension membership reads a snapshot of live policies (at most three per workspace), or seeks each candidate workspace's key. The measured job-plan tests below hold those bounds independently of these accepted sorts.",
+  ],
+  [
+    'apps/server/src/store/jobs.ts:lagOfSet',
+    "Groups each served workspace's due queue through idx_jobs_due_workspace (POD-8819), then merges its kind totals. With one workspace, idx_jobs_due reads the same queue. The inner sort covers only due rows of the lane and workspace, the outer sort only their kind totals; LIMIT 256 caps results. Suspension membership reads a snapshot of live policies (at most three per workspace), or seeks each candidate workspace's key. Barring sorts makes Postgres prefer jobs_pk's workspace-only range to obtain kind order: the measured job-plan tests below instead hold the due range with sorting enabled.",
+  ],
+  [
     'apps/server/src/store/housekeeping.ts:expireQueued',
     "Expires one session's transient inbox through a cutoff, oldest queue_order first (POD-7293). " +
       'Postgres scans and sorts queued_messages, a small live queue emptied by delivery or expiry; ' +
@@ -1085,6 +1093,16 @@ const PLANNER_CHOICES: ReadonlyMap<string, PlannerChoice> = new Map<string, Plan
     { off: KEY_LOOKUPS, reads: 'jobs_pk', reason: JSON_BATCH },
   ],
   [
+    // The same guarded JSON key batch when a stopping runner hands its holds back (POD-8819).
+    'apps/server/src/store/jobs.ts:releaseInterruptedMany',
+    {
+      off: KEY_LOOKUPS,
+      reads: 'jobs_pk',
+      reason:
+        "A stopping runner's explicit JSON batch of held job keys (POD-8819). On the audit's synthetic holder statistics, the generic plan scans jobs for the holder before checking the recordset, which Postgres estimates at 100 rows. The key-lookup proof instead reads jobs_pk by workspace_id, kind and job_key for each listed hold, retaining the holder and attempt guards, as renewJobs does.",
+    },
+  ],
+  [
     // The wake-up safety poll (POD-8303): one statement per process every 5 s.
     'apps/server/src/store/wake-up-reads.ts:readWakeUpPoll',
     {
@@ -1359,6 +1377,7 @@ interface PlanNode {
   readonly 'Sort Key'?: readonly string[]
   readonly 'Presorted Key'?: readonly string[]
   readonly 'Actual Loops'?: number
+  readonly 'Rows Removed by Filter'?: number
   readonly Plans?: readonly PlanNode[]
 }
 
@@ -1652,6 +1671,26 @@ async function explain(runner: Runner, sql: string): Promise<PlanNode> {
   return planOf(
     await rowsOf<{ 'QUERY PLAN': unknown }>(runner, `EXPLAIN (GENERIC_PLAN, FORMAT JSON) ${sql}`),
   )
+}
+
+/** Execute a read on the driver's generic plan, inside the caller's fixture transaction. */
+async function analyzeGeneric(
+  runner: Runner,
+  sql: string,
+  values: readonly string[],
+): Promise<PlanNode> {
+  await runner.unsafe('SET LOCAL plan_cache_mode = force_generic_plan')
+  await rowsOf(runner, `PREPARE job_plan_probe AS ${sql}`)
+  try {
+    return planOf(
+      await rowsOf<{ 'QUERY PLAN': unknown }>(
+        runner,
+        `EXPLAIN (ANALYZE, FORMAT JSON) EXECUTE job_plan_probe(${values.join(', ')})`,
+      ),
+    )
+  } finally {
+    await runner.unsafe('DEALLOCATE job_plan_probe')
+  }
 }
 
 /** Carries a plan out of a transaction that must roll back. */
@@ -1990,6 +2029,148 @@ describe.runIf(ENGINE === 'pg')('every Postgres query is served by an index (POD
     expect(explainErrors).toEqual([])
     expect(keyed.length).toBeGreaterThan(500)
   })
+
+  it('explains the job aggregates while preserving their due ranges and full release keys', async () => {
+    const entries = audited.filter((entry) =>
+      /store\/jobs\.ts:(lagOfLane|lagOfSet|releaseInterruptedMany)$/.test(entry.key),
+    )
+    expect(entries).toHaveLength(3)
+    for (const entry of entries) {
+      expect(explanation(entry, schema), entry.key).toBeDefined()
+      const release = entry.key.endsWith(':releaseInterruptedMany')
+      const plan = release
+        ? await explainShaped(admin, entry.sql, { off: KEY_LOOKUPS })
+        : entry.plan
+      const reads = nodesOf(plan).filter(
+        (node) => schema.tableOfIndex.get(node['Index Name'] ?? '') === 'jobs',
+      )
+      expect(reads.length, entry.key).toBeGreaterThan(0)
+      expect(nodesOf(plan).filter((node) => node['Relation Name'] === 'jobs')).not.toContainEqual(
+        expect.objectContaining({ 'Node Type': 'Seq Scan' }),
+      )
+      for (const read of reads) {
+        const columns = release
+          ? ['workspace_id', 'kind', 'job_key']
+          : entry.key.endsWith(':lagOfSet')
+            ? ['lane', 'workspace_id', 'due_at']
+            : ['lane', 'due_at']
+        for (const column of columns)
+          expect(read['Index Cond'], entry.key).toMatch(new RegExp(`\\b${column}\\b`))
+      }
+    }
+  })
+
+  for (const workspaceCount of [1, 1_000]) {
+    it(`bounds job lag with ${workspaceCount} workspaces`, async () => {
+      // Separate from the census fixture: three real lanes, eight kinds and 60,000 jobs.
+      // Only a tenth are due, the last three of each sixty are parked, and a tenth of
+      // hosted workspaces are suspended. A kind allowed during suspension still counts.
+      const { url } = await clonePgTestDatabase('file')
+      const probe = openAuditDb(url)
+      const jobsPerWorkspace = 60_000 / workspaceCount
+      try {
+        await probe.unsafe('TRUNCATE jobs, workspace_suspensions')
+        await probe.unsafe(`
+          INSERT INTO jobs (workspace_id, kind, job_key, lane, due_at, parked_at, created_at, updated_at)
+          SELECT 'ws_plan_' || w, 'test.kind-' || (g % 8), 'job-' || g,
+            CASE g % 3 WHEN 0 THEN 'machine-link' WHEN 1 THEN 'worker' ELSE 'identity' END,
+            CASE WHEN g % 60 >= 57 THEN NULL
+              WHEN g % 60 < 6 THEN (extract(epoch FROM statement_timestamp()) * 1000)::bigint - 10000
+              ELSE (extract(epoch FROM statement_timestamp()) * 1000)::bigint + 86400000 END,
+            CASE WHEN g % 60 >= 57 THEN 1 ELSE NULL END, 0, 0
+          FROM generate_series(1, ${workspaceCount}) AS w
+          CROSS JOIN generate_series(0, ${jobsPerWorkspace - 1}) AS g`)
+        await probe.unsafe(`
+          INSERT INTO workspace_suspensions (workspace_id, kind, level, reason, set_by, set_at)
+          SELECT 'ws_plan_' || w, 'billing', 'suspended', 'fixture', 'fixture', 0
+          FROM generate_series(1, ${workspaceCount}) AS w WHERE w % 10 = 0`)
+        await probe.unsafe('VACUUM (ANALYZE) jobs, workspace_suspensions')
+
+        const entries = audited.filter((entry) =>
+          /store\/jobs\.ts:lagOf(Lane|Set)$/.test(entry.key),
+        )
+        expect(entries).toHaveLength(2)
+        for (const entry of entries) {
+          const set = entry.key.endsWith(':lagOfSet')
+          const served = workspaceCount === 1 ? ['ws_plan_1'] : ['ws_plan_1', 'ws_plan_10']
+          const values = [
+            ...(set ? [`'${JSON.stringify(served)}'`] : []),
+            "'machine-link'",
+            `'["test.kind-0"]'`,
+            '256',
+          ]
+          const dueRows = (set ? served.length : workspaceCount) * (jobsPerWorkspace / 60) * 2
+          const plan = await probe.begin(async (tx) => await analyzeGeneric(tx, entry.sql, values))
+          const totals = await rowsOf<{ kind: string; depth: string }>(
+            probe,
+            withValues(entry.sql, values),
+          )
+          // Each hosted suspension hides kind-3's due row but keeps kind-0's exemption.
+          const excluded = workspaceCount === 1 ? 0 : set ? 1 : workspaceCount / 10
+          expect(totals.reduce((sum, row) => sum + Number(row.depth), 0)).toBe(dueRows - excluded)
+          expect(totals.map((row) => row.kind)).toContain('test.kind-0')
+          const nodes = nodesOf(plan)
+          const jobReads = nodes.filter(
+            (node) => schema.tableOfIndex.get(node['Index Name'] ?? '') === 'jobs',
+          )
+          expect(jobReads.length, entry.key).toBeGreaterThan(0)
+          expect(nodes.filter((node) => node['Relation Name'] === 'jobs')).not.toContainEqual(
+            expect.objectContaining({ 'Node Type': 'Seq Scan' }),
+          )
+          for (const read of jobReads) {
+            // With one workspace, a lane's due range is also that workspace's range.
+            // Hosted sets must retain workspace_id in the index range itself.
+            const workspaceRange = set && workspaceCount > 1
+            expect(read['Index Name'], entry.key).toMatch(
+              workspaceRange ? /^idx_jobs_due_workspace$/ : /^idx_jobs_due(_workspace)?$/,
+            )
+            const columns = workspaceRange ? ['lane', 'workspace_id', 'due_at'] : ['lane', 'due_at']
+            for (const column of columns)
+              expect(read['Index Cond'], entry.key).toMatch(new RegExp(`\\b${column}\\b`))
+          }
+          // EXPLAIN reports a rounded per-loop mean. These shapes have at most two
+          // served probes, so the due-row bound also covers that rounding.
+          const work = (node: PlanNode) =>
+            ((node['Actual Rows'] ?? 0) + (node['Rows Removed by Filter'] ?? 0)) *
+            (node['Actual Loops'] ?? 0)
+          const queueNodes = nodes.filter(
+            (node) => node['Relation Name'] === 'jobs' || jobReads.includes(node),
+          )
+          for (const node of queueNodes) {
+            expect(node['Actual Rows'], entry.key).toBeTypeOf('number')
+            expect(work(node), `${entry.key}: ${node['Node Type']}`).toBeLessThanOrEqual(dueRows)
+          }
+          expect(
+            queueNodes.some((node) => work(node) > 0),
+            entry.key,
+          ).toBe(true)
+          const sorts = nodes.filter((node) => node['Node Type'] === 'Sort')
+          for (const node of sorts) expect(work(node), entry.key).toBeLessThanOrEqual(dueRows)
+          const suspensions = nodes.filter(
+            (node) => node['Relation Name'] === 'workspace_suspensions',
+          )
+          for (const node of suspensions) {
+            // An empty suspension table may be rescanned at no row cost.
+            if (work(node) === 0) continue
+            if ((node['Actual Loops'] ?? 0) <= 1) {
+              expect(work(node), entry.key).toBeLessThanOrEqual(Math.floor(workspaceCount / 10))
+              continue
+            }
+            expect(node['Index Cond'], entry.key).toMatch(/\bworkspace_id\b/)
+            const perWorkspaceRows =
+              (node['Actual Rows'] ?? 0) + (node['Rows Removed by Filter'] ?? 0)
+            expect(perWorkspaceRows, entry.key).toBeLessThanOrEqual(3)
+          }
+          console.log(
+            `JOB LAG ${workspaceCount} workspaces ${entry.key}: due bound ${dueRows}, ` +
+              `job rows ${queueNodes.map(work).join(', ')}, sort rows ${sorts.map(work).join(', ') || 'none'}`,
+          )
+        }
+      } finally {
+        await probe.end({ timeout: 5 })
+      }
+    })
+  }
 
   it('finds no scan or sort that is not explained', () => {
     const flagged = audited.filter((entry) => entry.findings.length > 0)
