@@ -49,9 +49,8 @@ describe('plugin job declarations', () => {
 
   it.each([
     { lane: 'identity' },
-    { lane: 'machine-link' },
+    { lane: 'unknown' },
     { needsIdentity: true },
-    { needsMachineLink: { removedBy: 'POD-0000' } },
   ])('refuses privileged lanes at runtime: %j', (flags) => {
     const invalid: PodiumPlugin = {
       ...plugin(),
@@ -188,7 +187,7 @@ describe('plugin jobs on the background worker', () => {
           payload: z.object({ n: z.number() }),
           maxItems: 1,
           run: async (ctx) => {
-            expect(ctx.machine).toBeUndefined()
+            expect(ctx).not.toHaveProperty('machine')
             expect(ctx.identity).toBeUndefined()
             runs.push({
               workspaceId: ctx.workspaceId,

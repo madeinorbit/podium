@@ -240,7 +240,7 @@ const ALLOWLIST: ReadonlyMap<string, string> = new Map([
   ],
   [
     'apps/server/src/store/jobs.ts:dueScanOfSet',
-    "The machine-link runner's due scan of the workspaces it serves (POD-8092): a LATERAL seek " +
+    "A restricted runner's due scan of the workspaces it serves (POD-8092): a LATERAL seek " +
       'of idx_jobs_due_workspace (lane, workspace_id, due_at) per listed workspace, each in due ' +
       'order and bounded by the limit, so it sorts at most `limit` rows per served workspace, ' +
       "never another workspace's waiting rows, and keeps the first `limit`.",
@@ -2073,7 +2073,7 @@ describe.runIf(ENGINE === 'pg')('every Postgres query is served by an index (POD
         await probe.unsafe(`
           INSERT INTO jobs (workspace_id, kind, job_key, lane, due_at, parked_at, created_at, updated_at)
           SELECT 'ws_plan_' || w, 'test.kind-' || (g % 8), 'job-' || g,
-            CASE g % 3 WHEN 0 THEN 'machine-link' WHEN 1 THEN 'worker' ELSE 'identity' END,
+            CASE g % 3 WHEN 0 THEN 'identity' ELSE 'worker' END,
             CASE WHEN g % 60 >= 57 THEN NULL
               WHEN g % 60 < 6 THEN (extract(epoch FROM statement_timestamp()) * 1000)::bigint - 10000
               ELSE (extract(epoch FROM statement_timestamp()) * 1000)::bigint + 86400000 END,
@@ -2095,7 +2095,7 @@ describe.runIf(ENGINE === 'pg')('every Postgres query is served by an index (POD
           const served = workspaceCount === 1 ? ['ws_plan_1'] : ['ws_plan_1', 'ws_plan_10']
           const values = [
             ...(set ? [`'${JSON.stringify(served)}'`] : []),
-            "'machine-link'",
+            "'identity'",
             `'["test.kind-0"]'`,
             '256',
           ]

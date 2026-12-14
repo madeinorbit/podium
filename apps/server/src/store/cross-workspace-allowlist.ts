@@ -102,21 +102,15 @@ export const JOB_DUE_SCAN: CrossWorkspaceAllowlistEntry = Object.freeze({
 })
 
 /**
- * The machine-link runner's due scan (POD-8092): one runner per process with the `machine` role
- * serves every workspace live there with a daemon link, so it reads the due rows of THAT SET in
- * one statement, the ids bound as one JSON array. Lane `identity` where one seam is held reads
- * its set the same way.
+ * A worker restricted to a set of workspaces reads only their due rows (POD-8092).
  */
 export const JOB_DUE_SCAN_OF_SET: CrossWorkspaceAllowlistEntry = Object.freeze({
   use: 'job-queue',
   file: 'apps/server/src/store/jobs.ts',
   name: 'dueScanOfSet',
   reason:
-    'A machine process runs the jobs that need a daemon link for every workspace it holds live ' +
-    'with a link, in ONE bounded read per poll over that set, so neither the number of ' +
-    'workspaces it holds nor the rows of workspaces outside the set (waiting for their own ' +
-    'machine) grow its cost; an empty set issues no statement. Keys and due times only; each ' +
-    "job then works through its own workspace's store.",
+    'One bounded read over the workspaces served by this runner, with the ids bound as a ' +
+    'single JSON array. An empty set issues no statement. Keys and due times only.',
   index: 'idx_jobs_due_workspace (lane, workspace_id, due_at)',
   issue: 'POD-8092',
 })

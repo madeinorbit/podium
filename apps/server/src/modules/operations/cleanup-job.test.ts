@@ -3,7 +3,6 @@ import { serverCapabilities } from '../../server-mode'
 import { crashBetweenEffectAndFinish, runJobNow, runJobTwice } from '../../test-support/jobs'
 import { openTestStore } from '../../test-support/open-test-store'
 import { createJobKinds } from '../jobs/kinds'
-import { MACHINE_LINK_ALLOWLIST } from '../jobs/machine-link-allowlist'
 import { scheduleJob } from '../jobs/schedule'
 import { OPERATIONS_CLEANUP } from './cleanup'
 import { defineOperationCleanupJob } from './cleanup-job'
@@ -31,8 +30,6 @@ describe('the worker cancellation retry', () => {
       const kinds = createJobKinds()
       const job = defineOperationCleanupJob(kinds)
       expect(job.lane).toBe('worker')
-      expect(job.needsMachineLink).toBeUndefined()
-      expect(MACHINE_LINK_ALLOWLIST.has(job.kind)).toBe(false)
       await store.operations.insert(pending('canceled'))
       await runJobTwice(store.database, kinds, { kind: job.kind, workspace: store.workspaceId })
       expect((await store.operations.get('canceled'))?.operation?.details?.cleanup).toEqual({

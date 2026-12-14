@@ -12,12 +12,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { SessionStore } from '../../store'
 import { memberFacts } from '../../store/fixtures/test-support'
 import { assignHostMachine } from '../../test-support/host-daemon'
-import {
-  crashBetweenEffectAndFinish,
-  expectWithinLoopBudget,
-  runJobNow,
-  runJobTwice,
-} from '../../test-support/jobs'
+import { crashBetweenEffectAndFinish, runJobNow, runJobTwice } from '../../test-support/jobs'
 import { openTestStore } from '../../test-support/open-test-store'
 import { expectReactionsSettle } from '../../test-support/reactions'
 import { testRecordWritingStores } from '../../test-support/record-writing-stores'
@@ -328,7 +323,7 @@ describe('current state and recovery', () => {
     const once = await f.snapshot()
     const results = await runJobTwice(store.database, f.kinds, target())
     expect(await f.snapshot()).toEqual(once)
-    for (const result of results) expectWithinLoopBudget(result)
+    for (const result of results) expect(result?.outcome).toBe('done')
     expect(await job()).toBeUndefined()
     if (state === 'removed') {
       expect(await store.credentials.latestSecret(CREDENTIAL)).toBeNull()

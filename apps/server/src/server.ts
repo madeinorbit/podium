@@ -317,12 +317,6 @@ const loopLog = createLogger('server:loop')
 const versionLog = createLogger('server:updates')
 
 /**
- * How long a stopping machine-link job lane waits for the runs it aborted to unwind: the machine
- * drain's own bound, as before POD-8483.
- */
-const MACHINE_LINK_RUN_SETTLE_MS = 5_000
-
-/**
  * Thrown (as a rejection) by {@link startServer} when the chosen port is already
  * bound — typically a second `podium` fighting the systemd podium-server for :18787.
  * A typed, port-carrying error lets the CLI print friendly guidance instead of leaking
@@ -923,6 +917,9 @@ async function bootServer(
   const hosted = capabilities.mode === 'hosted'
   // Parse before opening resources: a malformed trust list must fail the start.
   const routerAddresses = resolveRouterAddresses(process.env, opts.routerAddresses)
+  if (opts.backgroundWorker === 'inline' && process.env.NODE_ENV !== 'test') {
+    throw new Error('inline backgroundWorker is for tests only: refused outside NODE_ENV=test')
+  }
   if (opts.holdForTests !== undefined && process.env.NODE_ENV !== 'test') {
     throw new Error('holdForTests is for tests only: it is refused outside NODE_ENV=test')
   }
@@ -2758,61 +2755,13 @@ async function bootServer(
         `no /mcp URL for session tool mounts: agents started here get no Podium tools; set ${MCP_URL_ENV} or the public URL`,
       )
     }
-    // BACKGROUND JOBS (POD-7291; design 4.7), off the listen path. With the machine role: the
-    // kinds flagged `needsMachineLink` on this loop, for every workspace live here with a daemon
-    // link (POD-8092). With the worker role: lane `worker` inline in a worker-only process or in
-    // ONE supervised child.
+    // Only a dedicated worker runs jobs here. The self-hosted API supervises a child.
     jobsStarting = (async () => {
-      if (rehearsal || recoveryOnly || (!runs.worker && !runs.machine) || jobsClosing) return
-      const { JobRunner, jobHeldConcurrencyFromEnvironment, jobPollMsFromEnvironment } =
-        await import('./modules/jobs')
-      const pollMs = jobPollMsFromEnvironment(process.env)
-      const heldConcurrency = jobHeldConcurrencyFromEnvironment(process.env)
-      const jobPoll = {
-        reportError,
-        onSummary: () => {
-          void runtimeHealth.summary()
-        },
-        ...(pollMs === undefined ? {} : { pollMs }),
-        ...(heldConcurrency === undefined ? {} : { heldConcurrency }),
-      }
-      await loadServerJobKinds(config)
-      if (jobsClosing) return
-      // A job's store writes records through its workspace's ledger composition (POD-7755),
-      // resolved per job from the job's workspace (POD-8092): the data composition's, held for
-      // the run (POD-8296). The data host loads it if no request did, and drops it once no hold
-      // is left and its idle time passed, so this process keeps no store for a workspace whose
-      // jobs are done.
-      const { heldJobStores } = await import('./modules/jobs/runner')
-      // A job that asks gets the data composition's api services (POD-8471), as a request does.
-      const workspaceStore = heldJobStores(dataHost, async (data) => data.services)
-      const jobMachineQueries = (workspaceId: WorkspaceId, jobStore: SessionStore) =>
-        jobQueries.of(workspaceId, jobStore)
-      if (liveHost && jobKinds.all().some((kind) => kind.lane === 'machine-link')) {
-        const { machineLinkJobRunner } = await import('./live/machine-link-jobs')
-        if (jobsClosing) return
-        const runner = machineLinkJobRunner(liveHost, {
-          database,
-          workspaceStore,
-          machineQueries: jobMachineQueries,
-          permanent: new Set(permanentIds),
-          ...jobPoll,
-        })
-        jobRunners.push(runner)
-        runner.start()
-        started.add('machine.linkJobs')
-      }
-      if (!runs.worker) return
+      if (rehearsal || recoveryOnly || !runs.worker || jobsClosing) return
       const workerOnly = !runs.api && !runs.machine
+      const testing = process.env.VITEST !== undefined || process.env.NODE_ENV === 'test'
       const placement =
-        opts.backgroundWorker ??
-        (workerOnly
-          ? 'inline'
-          : rolesNamed
-            ? 'off'
-            : process.env.VITEST !== undefined || process.env.NODE_ENV === 'test'
-              ? 'off'
-              : 'child')
+        opts.backgroundWorker ?? (workerOnly ? undefined : rolesNamed || testing ? 'off' : 'child')
       if (placement === 'off') {
         // A named role list that is not worker-only runs no lane `worker`: the deployment must
         // run a worker-only process, or no background job runs anywhere. Say so at start.
@@ -2826,7 +2775,32 @@ async function bootServer(
         }
         return
       }
-      if (placement === 'inline') {
+      // Only a worker-only process has no placement override. Inline is refused outside tests at boot.
+      if (placement === undefined || placement === 'inline') {
+        const { JobRunner, jobHeldConcurrencyFromEnvironment, jobPollMsFromEnvironment } =
+          await import('./modules/jobs')
+        const pollMs = jobPollMsFromEnvironment(process.env)
+        const heldConcurrency = jobHeldConcurrencyFromEnvironment(process.env)
+        const jobPoll = {
+          reportError,
+          onSummary: () => {
+            void runtimeHealth.summary()
+          },
+          ...(pollMs === undefined ? {} : { pollMs }),
+          ...(heldConcurrency === undefined ? {} : { heldConcurrency }),
+        }
+        await loadServerJobKinds(config)
+        if (jobsClosing) return
+        // A job's store writes records through its workspace's ledger composition (POD-7755),
+        // resolved per job from the job's workspace (POD-8092): the data composition's, held for
+        // the run (POD-8296). The data host loads it if no request did, and drops it once no hold
+        // is left and its idle time passed, so this process keeps no store for a workspace whose
+        // jobs are done.
+        const { heldJobStores } = await import('./modules/jobs/runner')
+        // A job that asks gets the data composition's api services (POD-8471), as a request does.
+        const workspaceStore = heldJobStores(dataHost, async (data) => data.services)
+        const jobMachineQueries = (workspaceId: WorkspaceId, jobStore: SessionStore) =>
+          jobQueries.of(workspaceId, jobStore)
         // The purge's platform hook (POD-8495), as the background worker child binds it: without
         // it every `workspace.purge` run here fails (POD-8501 found the hosted purge never ran).
         const { bindWorkspacePurge } = await import('./modules/workspace-purge/purge-job')
@@ -3262,14 +3236,8 @@ async function bootServer(
               jobsClosing = true
               children.stopStarting()
               await jobsStarting
-              // Lane `worker` runs get the worker's stop grace; the machine-link lane stops at once
-              // and gives its aborted runs the machine drain's time to unwind.
               await Promise.all([
-                ...jobRunners.map((runner) =>
-                  runner.lane === 'machine-link'
-                    ? runner.close(0, MACHINE_LINK_RUN_SETTLE_MS)
-                    : runner.close(workerStopGrace),
-                ),
+                ...jobRunners.map((runner) => runner.close(workerStopGrace)),
                 children.close(),
               ])
               // THE DRAIN (design point 16): every live workspace closes, 8 at a time, while the

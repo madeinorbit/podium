@@ -13,21 +13,16 @@
  * returns `more` and runs again at once.
  *
  * WHAT A JOB CHANGES reaches others through the database only: devices by the log tail, machines
- * by a machine command, other server logic by a job scheduled in the same transaction. A kind
- * whose work or follow-up still needs an in-memory request to a daemon is flagged
- * `needsMachineLink` (temporary): it runs only on the main loop of a process with daemon links,
- * and its line in `machine-link-allowlist.ts` names the task that removes the flag.
+ * by a machine command, other server logic by a job scheduled in the same transaction.
  */
 
 import type { WorkspaceIdentity } from '@podium/identity'
 import type { WorkspaceId } from '@podium/model'
 import type { ApiServices } from '../../api-services'
-import type { LivePartServices } from '../../live-part'
 import type { SessionStore, StoreDatabase } from '../../store'
 import type { JobLane } from '../../store/jobs'
 import type { MachineQueryService } from '../machine-queries/service'
 import type { WorkerMail } from '../notify/mail'
-import { MACHINE_LINK_ALLOWLIST } from './machine-link-allowlist'
 
 /** A payload's shape: a zod schema fits. */
 export interface JobPayloadSchema<Payload> {
@@ -58,18 +53,6 @@ export type JobOutcome =
   /** Run again at `at` (epoch milliseconds) or after `delayMs`. */
   | { readonly again: { readonly at?: number; readonly delayMs?: number } }
 
-/**
- * What a machine-link run holds of its workspace (POD-8092, POD-8167): its api services and the
- * live services the machine-link kinds still read, until the last task named in
- * `MACHINE_LINK_ALLOWLIST` removes the lane. Named from `live-part.ts`: the machine process's
- * live services (`live/live-services.ts`) are one.
- */
-export interface JobMachineParts {
-  readonly workspaceId: WorkspaceId
-  readonly services: ApiServices
-  readonly live: LivePartServices
-}
-
 /** What a handler is given. */
 export interface JobRunContext<Payload> {
   readonly kind: string
@@ -79,12 +62,6 @@ export interface JobRunContext<Payload> {
   /** That workspace's store, built as a request builds it; `undefined` for an install job. */
   readonly store: SessionStore | undefined
   readonly database: StoreDatabase
-  /**
-   * On lane `machine-link` (a kind flagged `needsMachineLink`), the job's workspace's api and live
-   * services, held for the run in the machine process that holds the workspace with a daemon
-   * link (POD-8092); `undefined` on every other lane (POD-7842, design D8).
-   */
-  readonly machine: JobMachineParts | undefined
   /**
    * THE JOB'S WORKSPACE'S API SERVICES (POD-8471): what a request of the workspace may reach,
    * database writes, machine commands and machine queries only, never a session object or a
@@ -133,7 +110,7 @@ export interface JobKindDefinition<Payload = unknown> {
   /** `<feature>.<what>`, unique. */
   readonly kind: string
   readonly payload: JobPayloadSchema<Payload>
-  /** Checked when given (a {@link JobKindRef} spread in): follows the two flags below. */
+  /** Checked when given (a {@link JobKindRef} spread in): follows needsIdentity. */
   readonly lane?: JobLane
   /** The bound on one run's work, which keeps its transactions short. */
   readonly maxItems: number
@@ -161,13 +138,6 @@ export interface JobKindDefinition<Payload = unknown> {
    * process repeats the effect while the first may still land (POD-8106).
    */
   readonly keepHoldAtStop?: true
-  /**
-   * TEMPORARY: the kind's work or its follow-up still needs a request to a daemon over this
-   * process's link. It runs only on the main loop of a process with daemon links, measured
-   * against the loop budget. `removedBy` names the task that removes the flag; the kind needs a
-   * line in `machine-link-allowlist.ts`.
-   */
-  readonly needsMachineLink?: { readonly removedBy: string }
   /**
    * The kind's work reads or writes a SEPARATE identity database through the workspace's
    * identity seam (`ctx.identity`, POD-7947): it runs only in the process that holds the seam.
@@ -209,12 +179,7 @@ export interface JobKinds {
   all(): readonly JobKind[]
 }
 
-/**
- * A registry. `allowlist` is the flag allowlist a flagged kind must be on; tests pass their own.
- */
-export function createJobKinds(
-  allowlist: ReadonlyMap<string, string> = MACHINE_LINK_ALLOWLIST,
-): JobKinds {
+export function createJobKinds(): JobKinds {
   const kinds = new Map<string, JobKind>()
   return {
     define<Payload>(definition: JobKindDefinition<Payload>): JobKind<Payload> {
@@ -227,34 +192,10 @@ export function createJobKinds(
       if (definition.recurring && definition.atLimit === 'drop') {
         throw new Error(`job kind '${definition.kind}' is recurring and so never drops`)
       }
-      if (definition.needsMachineLink && definition.needsIdentity) {
-        throw new Error(
-          `job kind '${definition.kind}' cannot need both a machine link and identity`,
-        )
-      }
-      const lane: JobLane = definition.needsMachineLink
-        ? 'machine-link'
-        : definition.needsIdentity
-          ? 'identity'
-          : 'worker'
+      const lane: JobLane = definition.needsIdentity ? 'identity' : 'worker'
       if (definition.lane !== undefined) {
         if (definition.lane !== lane) {
           throw new Error(`job kind '${definition.kind}' declares lane ${definition.lane}`)
-        }
-      }
-      if (definition.needsMachineLink) {
-        const removedBy = allowlist.get(definition.kind)
-        if (removedBy === undefined) {
-          throw new Error(
-            `job kind '${definition.kind}' is flagged needsMachineLink but has no line in ` +
-              'modules/jobs/machine-link-allowlist.ts',
-          )
-        }
-        if (removedBy !== definition.needsMachineLink.removedBy) {
-          throw new Error(
-            `job kind '${definition.kind}' names ${definition.needsMachineLink.removedBy} as the ` +
-              `task that removes its flag; the allowlist names ${removedBy}`,
-          )
         }
       }
       const kind: JobKind<Payload> = {

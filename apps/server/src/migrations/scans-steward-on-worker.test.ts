@@ -1,5 +1,6 @@
 import { sql } from 'drizzle-orm'
 import { expect, it } from 'vitest'
+import type { JobLane } from '../store/jobs'
 import { storeSql } from '../test-support/store-sql'
 import { openWorkspaceStores } from '../test-support/workspace-stores'
 import { DRIZZLE_MIGRATIONS } from './drizzle-manifest.generated'
@@ -23,7 +24,7 @@ it('moves saved scans and steward polls to the worker in every workspace, preser
         [steward, ''],
         [other, 'unrelated'],
       ] as const) {
-        const row = { workspace, kind, key, lane: 'machine-link' as const }
+        const row = { workspace, kind, key, lane: 'machine-link' as JobLane }
         await jobs.schedule({ ...row, dueAt: key === 'later' ? 123456 : 0, payloadJson: null })
         if (key === 'held') {
           expect(await jobs.claim({ ...row, holder: 'old', holdMs: 60_000 })).toBeDefined()

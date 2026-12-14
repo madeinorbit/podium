@@ -271,7 +271,6 @@ async function killedRun(
       workspaceId: A,
       store: undefined,
       database,
-      machine: undefined,
       services: undefined,
       machineQueries: undefined,
       identity: undefined,

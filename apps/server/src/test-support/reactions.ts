@@ -14,7 +14,6 @@ import type { ReactionPayload } from '../modules/reactions/define'
 import { isReactionKind } from '../modules/reactions/depth'
 import type { SessionStore } from '../store'
 import type { JobRow } from '../store/jobs'
-import { linkedTo } from './jobs'
 
 /** A reaction job row as stored, with its payload read. */
 export interface ScheduledReaction extends JobRow {
@@ -46,7 +45,7 @@ export async function scheduledReactions(
 }
 
 /**
- * Run the due reaction jobs of `store`'s workspace, on both lanes, until none is due; fail
+ * Run the due reaction jobs of `store`'s workspace, until none is due; fail
  * after `maxRuns` runs (default 20). The runs use `store` as their workspace store, so their
  * writes go through its ledger composition. Returns every run, in order.
  */
@@ -57,31 +56,21 @@ export async function expectReactionsSettle(
   const maxRuns = options.maxRuns ?? 20
   const kinds = options.kinds ?? serverJobKinds
   const runs: JobRunResult[] = []
-  const runners = new Map<'worker' | 'machine-link', JobRunner>()
-  const runnerOf = (lane: 'worker' | 'machine-link'): JobRunner => {
-    let runner = runners.get(lane)
-    if (runner === undefined) {
-      runner = new JobRunner({
-        database: store.database,
-        kinds,
-        lane,
-        // A machine-link runner serves the workspaces live with a link: this one (POD-8092).
-        ...(lane === 'machine-link' ? linkedTo(store.workspaceId) : {}),
-        holder: `reactions-settle-${lane}`,
-        workspaceStore: async (id) => {
-          if (id !== store.workspaceId) throw new Error(`a reaction of another workspace (${id})`)
-          return { store, release: () => undefined }
-        },
-      })
-      runners.set(lane, runner)
-    }
-    return runner
-  }
+  const runner = new JobRunner({
+    database: store.database,
+    kinds,
+    lane: 'worker',
+    holder: 'reactions-settle',
+    workspaceStore: async (id) => {
+      if (id !== store.workspaceId) throw new Error(`a reaction of another workspace (${id})`)
+      return { store, release: () => undefined }
+    },
+  })
   try {
     for (;;) {
-      const due = (await store.database.jobs.due('worker', 1_000))
-        .concat(await store.database.jobs.due('machine-link', 1_000))
-        .filter((row) => row.workspaceId === store.workspaceId && isReactionKind(row.kind))
+      const due = (await store.database.jobs.due('worker', 1_000)).filter(
+        (row) => row.workspaceId === store.workspaceId && isReactionKind(row.kind),
+      )
       if (due.length === 0) return runs
       for (const row of due) {
         const kind = kinds.get(row.kind)
@@ -94,11 +83,11 @@ export async function expectReactionsSettle(
         }
         // A reaction never needs the identity seam (lane `identity`, POD-7947).
         if (kind.lane === 'identity') throw new Error(`reaction ${row.kind} is on lane identity`)
-        const result = await runnerOf(kind.lane).runNow(row.kind, row.workspaceId, row.key)
+        const result = await runner.runNow(row.kind, row.workspaceId, row.key)
         if (result !== undefined) runs.push(result)
       }
     }
   } finally {
-    await Promise.all([...runners.values()].map((runner) => runner.close(0)))
+    await runner.close(0)
   }
 }

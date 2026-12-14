@@ -28,16 +28,9 @@ async function until<T>(
     await delay(20)
   }
 }
-/**
- * The machine process (`machine`) runs no follow-up: its only runner is its machine-link
- * lane's housekeeping (connect scans, the steward poll), which needs the daemon links it holds.
- * Message delivery runs on lane `worker` (POD-8471), so not here.
- */
 async function machineRunsNoFollowUp(cluster: Cluster): Promise<void> {
   const runners = (await cluster.jobDiagnostics(0)).runners
-  expect(runners.filter((runner) => runner.lane !== 'machine-link')).toEqual([])
-  const kinds = runners.flatMap((runner) => Object.keys(runner.kinds))
-  expect(kinds.filter((kind) => !kind.startsWith('housekeeping.'))).toEqual([])
+  expect(runners).toEqual([])
 }
 const rowsOf = async (cluster: Cluster, sessionId: string, process = 0) =>
   (await cluster.sessionRow(process, { op: 'readFollowUps', sessionId })) as Rows

@@ -28,7 +28,6 @@ export function loadPluginJobKinds(
         }
         if (
           (definition.lane !== undefined && definition.lane !== 'worker') ||
-          definition.needsMachineLink !== undefined ||
           definition.needsIdentity !== undefined
         ) {
           throw new Error(

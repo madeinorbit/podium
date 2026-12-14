@@ -31,11 +31,8 @@ export interface LivePart {
 export type NotLive<T> = T & { readonly [LIVE_PART]?: never }
 
 /**
- * THE LIVE SERVICES MACHINE-PROCESS CODE OUTSIDE `live/` NAMES (POD-8190): a kind on the job
- * lane `machine-link` (`jobs/kinds.ts`, until the tasks named in `MACHINE_LINK_ALLOWLIST` take
- * their flags off) and a plugin's machine hook (`plugins.ts`). Both run only in the process that
- * holds the workspace's live composition, which hands them its live services; no request reaches
- * them. The machine process's `LiveServices` (`live/live-services.ts`) extends it.
+ * The machine process hands a plugin's machine hook its workspace's live services.
+ * The machine process's `LiveServices` (`live/live-services.ts`) extends this interface.
  */
 export interface LivePartServices {
   /** The fleet's update state, as the daemons report it. */

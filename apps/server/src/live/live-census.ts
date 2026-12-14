@@ -50,8 +50,6 @@ export const LIVE_CONSTRUCTORS = [
   'MachineNudges',
   /** The member access follower of the live part (`relay.ts`), not the Sync process's. */
   'MemberAccessFollower',
-  /** A job runner on lane `machine-link` (`modules/jobs/runner.ts`). */
-  'machineLinkJobLane',
   /** The daemon link's frame router (`live/gateway/daemon-mux.ts`). */
   'DaemonMux',
   /** The client socket's frame router (`live/gateway/client-mux.ts`). */

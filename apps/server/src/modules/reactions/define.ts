@@ -135,8 +135,6 @@ export interface ReactionDefinition {
   readonly retry?: JobKindDefinition['retry']
   readonly atLimit?: JobKindDefinition['atLimit']
   readonly holdMs?: number
-  /** As for any job kind: runs only where the machine links are; needs its allowlist line. */
-  readonly needsMachineLink?: JobKindDefinition['needsMachineLink']
   run(ctx: ReactionRunContext): Promise<JobOutcome | undefined>
 }
 
@@ -220,9 +218,6 @@ export function createReactionRegistry(
         ...(definition.retry === undefined ? {} : { retry: definition.retry }),
         ...(definition.atLimit === undefined ? {} : { atLimit: definition.atLimit }),
         ...(definition.holdMs === undefined ? {} : { holdMs: definition.holdMs }),
-        ...(definition.needsMachineLink === undefined
-          ? {}
-          : { needsMachineLink: definition.needsMachineLink }),
         run: async (ctx) =>
           await definition.run({
             ...ctx,

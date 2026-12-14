@@ -1,7 +1,7 @@
 /**
  * The message delivery job (`messages.deliver`, POD-7917): its declaration, the safety net a new
- * row schedules, the trigger's cost, a run that repeats or dies, a full page inside the loop
- * budget and a walk stopped between pages; mail that waits for its recipient, which keeps no job
+ * row schedules, the trigger's cost, a run that repeats or dies, a full page and a walk stopped
+ * between pages; mail that waits for its recipient, which keeps no job
  * (POD-7974), and the boot cleanup of the rows older versions kept for it. The outcomes of a
  * run (done, cooldown, spawn budget, 30 minutes) are in service.test.ts; the two-process
  * behaviour in the core-process suites.
@@ -10,12 +10,7 @@ import { asIssueId, asSessionId, asThreadId, type IssueId, subscriptionRowId } f
 import { describe, expect, it } from 'vitest'
 import type { ApiServices } from '../../api-services'
 import type { MessageRow } from '../../store'
-import {
-  crashBetweenEffectAndFinish,
-  expectWithinLoopBudget,
-  runJobNow,
-  runJobTwice,
-} from '../../test-support/jobs'
+import { crashBetweenEffectAndFinish, runJobNow, runJobTwice } from '../../test-support/jobs'
 import {
   DELIVERY_KIND,
   deliveryJob,
@@ -27,7 +22,6 @@ import { messageTestWriter } from '../../test-support/message-writer'
 import { seedMessage } from '../../test-support/seed-message'
 import { countStatements } from '../../test-support/statement-count'
 import { createJobKinds } from '../jobs/kinds'
-import { MACHINE_LINK_ALLOWLIST } from '../jobs/machine-link-allowlist'
 import { JobRunner } from '../jobs/runner'
 import { type MailHarness, mailHarness } from './characterization-support'
 import {
@@ -103,9 +97,7 @@ describe('the messages.deliver kind', () => {
       atLimit: 'park',
       maxItems: DELIVERY_TARGET_PAGE_LIMIT,
     })
-    // The registry gives a flagged kind lane machine-link, so lane worker means no flag.
     expect(MESSAGE_DELIVERY_JOB.lane).toBe('worker')
-    expect(MACHINE_LINK_ALLOWLIST.has('messages.deliver')).toBe(false)
   })
 
   it("runs the pass of the workspace's api services it is given (ctx.services)", async () => {
@@ -328,7 +320,7 @@ describe('a run that repeats or dies (design 6)', () => {
 })
 
 describe('a long walk', () => {
-  it('a full page stays inside the loop budget', async () => {
+  it('a full page waiting for its recipient finishes without a retry', async () => {
     await withHarness(async (h) => {
       const target = await waiting(h, DELIVERY_TARGET_PAGE_LIMIT, false)
       await requestMessageDelivery(h.store.messages, [target])
@@ -337,11 +329,9 @@ describe('a long walk', () => {
         workspace: h.store.workspaceId,
         key: deliveryTargetKey(target),
       })
-      expectWithinLoopBudget(result)
       // Held (no session): every row waits for its recipient, so no time and no row (POD-7974).
       expect(result?.outcome).toBe('done')
       expect(await deliveryJob(h.store, target)).toBeUndefined()
-      console.info('delivery job full page maxLoopBlockMs', result?.maxLoopBlockMs)
     })
   })
 

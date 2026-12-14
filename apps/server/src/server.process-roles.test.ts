@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { parseServerProcessRoles, type ServerProcessRole } from '@podium/runtime/config'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { NO_PAYLOAD } from './modules/jobs/kinds'
 import { startServer } from './server'
 
@@ -155,7 +155,7 @@ describe('server process roles', () => {
         },
       ],
     })
-    await settled(server, role === 'machine' ? 'machine.linkJobs' : undefined)
+    await settled(server)
     expect(calls).toEqual(['jobKinds', 'register'])
     expect(await server.database.jobs.get('', 'test.ping', 'boot')).toMatchObject({
       lane: 'worker',
@@ -319,14 +319,25 @@ describe('server process roles', () => {
     expect(() => parseServerProcessRoles('api,machine')).toThrow(/never run in one process/)
   })
 
-  it('a named worker with the test option runs machine-link jobs without a child', async () => {
+  it('refuses inline background jobs outside tests', async () => {
+    vi.stubEnv('NODE_ENV', 'production')
+    try {
+      await expect(boot(['api', 'worker'], { backgroundWorker: 'inline' })).rejects.toThrow(
+        /inline backgroundWorker is for tests only/,
+      )
+    } finally {
+      vi.unstubAllEnvs()
+    }
+  })
+
+  it('runs no jobs in a combined serving process with named roles', async () => {
     // Only a worker-only process runs lane `worker` when roles are named; this one warns.
     const server = await boot(['worker'], { apiAndMachineInOneProcessForTests: true })
     expect([...server.roles].sort()).toEqual([...ALL].sort())
-    await settled(server, 'machine.linkJobs')
+    await settled(server)
     expect(server.started()).not.toContain('worker.jobs')
     expect(server.started()).not.toContain('worker.backgroundWorker')
-    expect(server.jobs().runners.map((runner) => runner.lane)).toEqual(['machine-link'])
+    expect(server.jobs().runners).toEqual([])
   })
 
   it('refuses to boot a role it does not know', async () => {

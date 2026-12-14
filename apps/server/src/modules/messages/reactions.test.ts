@@ -3,7 +3,7 @@ import { fixtureWriteScope } from '@podium/sync/testing'
 import { afterEach, describe, expect, it } from 'vitest'
 import { composeLedger } from '../../ledger-composition'
 import type { SessionStore } from '../../store'
-import { expectWithinLoopBudget, runJobTwice } from '../../test-support/jobs'
+import { runJobTwice } from '../../test-support/jobs'
 import {
   applyMailMove,
   MAIL_MOVE_A,
@@ -19,7 +19,6 @@ import { seedSessionRow } from '../../test-support/session-row-seed'
 import { countStatements } from '../../test-support/statement-count'
 import { effectPublication } from '../effects/published-input'
 import { createJobKinds } from '../jobs/kinds'
-import { MACHINE_LINK_ALLOWLIST } from '../jobs/machine-link-allowlist'
 import { scheduleJob } from '../jobs/schedule'
 import { createReactionRegistry } from '../reactions/define'
 import { serverReactions } from '../reactions/server-reactions'
@@ -33,7 +32,7 @@ afterEach(async () => {
 
 /** Scheduling checks run the real reaction, as the background worker does: no modules. */
 async function settle(store: SessionStore) {
-  const kinds = createJobKinds(MACHINE_LINK_ALLOWLIST)
+  const kinds = createJobKinds()
   kinds.define(messagesRecheckAfterMove.jobKind)
   return await expectReactionsSettle(store, { kinds })
 }
@@ -52,7 +51,7 @@ async function world(watching = true) {
   await seedMailMove(store, store.hostMachine.id)
   await store.attachChangeLog()
   // Scheduling counts belong to this declaration; the Core matrix uses the full registry.
-  const reactions = createReactionRegistry({ jobKinds: createJobKinds(MACHINE_LINK_ALLOWLIST) })
+  const reactions = createReactionRegistry({ jobKinds: createJobKinds() })
   if (watching) {
     reactions.define({
       ...messagesRecheckAfterMove,
@@ -69,7 +68,7 @@ async function world(watching = true) {
 }
 
 describe('waiting mail after a move', () => {
-  it('the move reaction run twice leaves the same job rows, touches no mail and stays within the loop budget', async () => {
+  it('the move reaction run twice leaves the same job rows and touches no mail', async () => {
     const h = await mailHarness({ omitSpawnOnWake: true })
     const issue = await h.createIssue({ title: 'Repeat move recheck' })
     h.put({ sessionId: MAIL_MOVE_SESSION, issueId: issue.id, status: 'live', phase: 'idle' })
@@ -99,7 +98,7 @@ describe('waiting mail after a move', () => {
         remindedAt: null,
       })
       const reaction = messagesRecheckAfterMove.jobKind
-      const kinds = createJobKinds(MACHINE_LINK_ALLOWLIST)
+      const kinds = createJobKinds()
       kinds.define(reaction)
       await scheduleJob(h.store.database, reaction, {
         workspaceId: h.store.workspaceId,
@@ -117,7 +116,6 @@ describe('waiting mail after a move', () => {
         workspace: h.store.workspaceId,
       })
       expect(results.map((result) => result?.outcome)).toEqual(['done', 'done'])
-      for (const result of results) expectWithinLoopBudget(result)
       // Rows only: the mail still waits, and its target has one delivery job, due now.
       expect((await h.store.messages.getMessage('reaction-mail'))?.deliveryStatus).toBe('stored')
       expect(h.pushes).toHaveLength(0)
@@ -136,14 +134,10 @@ describe('waiting mail after a move', () => {
     }
   })
 
-  it('is declared once on lane worker; no messages kind keeps an allowlist line', () => {
+  it('is declared once on lane worker', () => {
     expect(serverReactions.all()).toContain(messagesRecheckAfterMove)
     expect(messagesRecheckAfterMove.key).toBe('workspace')
-    // Lane worker: the registry gives a flagged kind lane machine-link.
     expect(messagesRecheckAfterMove.jobKind).toMatchObject({ lane: 'worker', maxItems: 1 })
-    expect(MACHINE_LINK_ALLOWLIST.has(messagesRecheckAfterMove.jobKind.kind)).toBe(false)
-    // The delivery job left the machine-link lane too (POD-8471).
-    expect([...MACHINE_LINK_ALLOWLIST].filter(([kind]) => kind.includes('messages'))).toEqual([])
   })
 
   it('runs without modules: every target with waiting mail gets its delivery job', async () => {
@@ -155,7 +149,6 @@ describe('waiting mail after a move', () => {
       workspaceId: store.workspaceId,
       store,
       database: store.database,
-      machine: undefined,
       services: undefined,
       machineQueries: undefined,
       identity: undefined,

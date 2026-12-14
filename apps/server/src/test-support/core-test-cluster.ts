@@ -125,7 +125,6 @@ export interface CoreJobDiagnostics {
         string,
         {
           runs: number
-          maxLoopBlockMs: number
           failed: number
           lastError?: string
         }

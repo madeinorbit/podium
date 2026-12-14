@@ -14,7 +14,6 @@ import { QUOTA_SAMPLE_INTERVAL_MS } from '../modules/quota-history/service'
 import type { SessionStore } from '../store'
 import {
   crashBetweenEffectAndFinish,
-  expectWithinLoopBudget,
   runJobNow,
   runJobTwice,
   testJobRunner,
@@ -51,7 +50,6 @@ it('loads a worker kind with the default hold, retry and park policy, without re
   const kind = jobKinds.get(QUOTA_HISTORY_PRUNE_JOB.kind)
   expect(kind).toMatchObject({ lane: 'worker', maxItems: 500, atLimit: 'park' })
   expect(kind?.recurring).toBeUndefined()
-  expect(kind?.needsMachineLink).toBeUndefined()
   expect(kind?.payload.safeParse(undefined).success).toBe(true)
 })
 
@@ -139,7 +137,6 @@ describe('bounded retention', () => {
       for (let batch = 0; batch < 3; batch++) {
         const result = await runner.runNow(QUOTA_HISTORY_PRUNE_JOB.kind, store.workspaceId)
         expect(result).toMatchObject({ outcome: 'again' })
-        expectWithinLoopBudget(result)
         expect(await store.quotaHistory.countAll()).toBe((2 - batch) * BATCH + 2)
         expect(await store.quotaHistory.oldestReset()).toBe(cutoff - (2 - batch) * BATCH * 60_000)
         // 'more' releases a due row, so runNow takes the next batch without forcing it due.
@@ -243,7 +240,6 @@ describe('fixed statement budgets on both engines', () => {
         target: ({ fixture }) => fixture,
         run: async ({ fixture, runner }) => {
           const result = await runner.runNow(QUOTA_HISTORY_PRUNE_JOB.kind, fixture.workspaceId)
-          expectWithinLoopBudget(result)
           return result
         },
         async check(result, { fixture }, size) {

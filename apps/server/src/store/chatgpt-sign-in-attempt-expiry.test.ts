@@ -15,7 +15,6 @@ import { loadServerJobKinds } from '../modules/jobs/server-kinds'
 import type { SessionStore } from '../store'
 import {
   crashBetweenEffectAndFinish,
-  expectWithinLoopBudget,
   runJobNow,
   runJobTwice,
   testJobRunner,
@@ -69,7 +68,6 @@ it('loads a worker kind with a batch of 100, the default hold, retry and park po
   expect(kind).toMatchObject({ lane: 'worker', maxItems: EXPIRY_JOB_BATCH, atLimit: 'park' })
   expect(EXPIRY_JOB_BATCH).toBe(100)
   expect(kind?.recurring).toBeUndefined()
-  expect(kind?.needsMachineLink).toBeUndefined()
   expect(kind?.payload.safeParse(undefined).success).toBe(true)
 })
 
@@ -78,7 +76,6 @@ describe('one run', () => {
     await seed(store, [EXPIRED, LIVE])
     const result = await runJobNow(store.database, kinds, target())
     expect(result).toMatchObject({ outcome: 'again' })
-    expectWithinLoopBudget(result)
     expect((await codes()).map((c) => Number(c.delete_at))).toEqual([LIVE])
     expect(await row()).toMatchObject({ dueAt: LIVE, holder: null })
   })
@@ -87,7 +84,6 @@ describe('one run', () => {
     await seed(store, [EXPIRED, EXPIRED - 1])
     const result = await runJobNow(store.database, kinds, target())
     expect(result).toMatchObject({ outcome: 'done' })
-    expectWithinLoopBudget(result)
     expect(await codes()).toEqual([])
     expect(await row()).toBeUndefined()
   })
@@ -102,7 +98,6 @@ describe('one run', () => {
     try {
       const first = await runner.runNow(KIND, store.workspaceId)
       expect(first).toMatchObject({ outcome: 'again' })
-      expectWithinLoopBudget(first)
       expect(await codes()).toHaveLength(21)
       // The earliest left is expired, so the row is due already.
       expect((await row())?.dueAt).toBeLessThanOrEqual(NOW)
@@ -120,7 +115,6 @@ describe('one run', () => {
     const remove = vi.spyOn(store.chatgptSignInAttempts, 'removeExpired')
     const results = await runJobTwice(store.database, kinds, target())
     expect(results.map((result) => result?.outcome)).toEqual(['again', 'again'])
-    for (const result of results) expectWithinLoopBudget(result)
     expect(await Promise.all(remove.mock.results.map((result) => result.value))).toEqual([1, 0])
     expect(await codes()).toHaveLength(1)
     expect(await row()).toMatchObject({ dueAt: LIVE })
@@ -184,7 +178,6 @@ describe('idle cost', () => {
       const run = await countStatements(store, () => runner.runNow(KIND, store.workspaceId))
       const own = [...run.byQuery.keys()].filter((q) => q.includes('chatgpt_sign_in_attempts'))
       expect(own).toHaveLength(3)
-      expectWithinLoopBudget(run.result)
     } finally {
       await runner.close(0)
     }

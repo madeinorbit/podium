@@ -425,10 +425,7 @@ export class WorkspaceHost<C extends Hosted> {
     else this.running -= 1
   }
 
-  /**
-   * Hold the composition if it is loaded and serving now; `undefined` otherwise. Never loads
-   * and never waits: a job that needs the workspace live takes it only where it is (POD-8092).
-   */
+  /** Hold an already serving composition immediately, without loading or waiting. */
   holdLoaded(id: WorkspaceId, why: HoldReason): WorkspaceHold<C> | undefined {
     if (this.closing !== undefined) return undefined
     const entry = this.entries.get(id)

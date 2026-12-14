@@ -38,7 +38,7 @@ waiting rows. The lag read includes busy workspaces and kinds excluded from the 
 
 | Field | Unit | Meaning |
 | --- | --- | --- |
-| `runtime.jobLag[].lane` | lane name | `worker`, `machine-link` or `identity` served by this process's runners. A process without runners reports an empty array. |
+| `runtime.jobLag[].lane` | lane name | `worker` or `identity` served by this process's runners. A process without runners reports an empty array. |
 | `runtime.jobLag[].kind` | kind name | Background job kind. |
 | `runtime.jobLag[].lagMs` | milliseconds | Database statement clock minus the oldest due time of that kind and lane; clamped at zero. Parked rows and unexpired holds are not due. Machine-link/identity runners serving a set include only that set. |
 | `runtime.machineCommands[].kind` | kind name | Machine command kind in the process's currently held workspaces. Reading figures never loads another workspace. |

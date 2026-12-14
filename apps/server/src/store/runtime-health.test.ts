@@ -60,7 +60,7 @@ describe('runtime queue health', () => {
     })
     await database.jobs.schedule({
       workspace: b.workspaceId,
-      lane: 'machine-link',
+      lane: 'identity',
       kind: 'test.other',
       key: '',
       dueAt: Date.now() - 10_000,
@@ -72,8 +72,8 @@ describe('runtime queue health', () => {
     expect(lag.find((row) => row.kind === 'test.delayed')?.lagMs).toBeGreaterThanOrEqual(5000)
     expect(lag.find((row) => row.kind === 'test.delayed')?.depth).toBe(1)
     expect(lag.every((row) => row.lane === 'worker')).toBe(true)
-    expect(await database.jobs.lag('machine-link', [a.workspaceId])).toEqual([])
-    expect((await database.jobs.lag('machine-link', [b.workspaceId]))[0]?.depth).toBe(1)
+    expect(await database.jobs.lag('identity', [a.workspaceId])).toEqual([])
+    expect((await database.jobs.lag('identity', [b.workspaceId]))[0]?.depth).toBe(1)
     const age = await database.runtimeCommandAge([a.workspaceId])
     expect(age).toEqual([
       {
@@ -162,7 +162,7 @@ describe('runtime queue health', () => {
 
   it('keeps lag visible while every execution slot is occupied', async () => {
     const [a] = await stores()
-    const kinds = createJobKinds(new Map())
+    const kinds = createJobKinds()
     let finish!: () => void
     const blocked = new Promise<void>((resolve) => {
       finish = resolve

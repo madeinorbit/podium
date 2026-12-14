@@ -154,9 +154,9 @@ export interface StartServerOptions {
   /**
    * Where this process's background jobs of lane `worker` run (POD-7291), when it holds the
    * worker role. A process with no role list starts ONE background worker child (`child`);
-   * a worker-only process runs them inline; any other explicit role list runs none. Tests
+   * a worker-only process runs them itself; any other explicit role list runs none. Tests
    * choose: `off` (the default under a test runner, so a unit test spawns no process),
-   * `inline`, `child`, or a child started by their own command.
+   * `inline` (requires NODE_ENV=test), `child`, or a child started by their own command.
    */
   backgroundWorker?:
     | 'child'

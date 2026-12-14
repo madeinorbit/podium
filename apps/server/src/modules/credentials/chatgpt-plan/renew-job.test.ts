@@ -52,7 +52,6 @@ async function runHandler(
     workspaceId: f.store.workspaceId,
     store: f.store,
     database: f.store.database,
-    machine: undefined,
     services: undefined,
     machineQueries: undefined,
     identity: undefined,

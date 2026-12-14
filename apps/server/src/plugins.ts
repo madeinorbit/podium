@@ -96,10 +96,9 @@ export function pluginHooksFor(input: {
 /** A plugin declares the server's usual job options, on lane `worker` only. */
 export type PluginJobKindDefinition<Payload> = Omit<
   JobKindDefinition<Payload>,
-  'lane' | 'needsMachineLink' | 'needsIdentity'
+  'lane' | 'needsIdentity'
 > & {
   readonly lane?: 'worker'
-  readonly needsMachineLink?: never
   readonly needsIdentity?: never
 }
 

@@ -228,12 +228,9 @@ for (const engine of ['sqlite', 'pg'] as const) {
           const writer = await cluster.jobDiagnostics(1)
           expect(runsOf(worker ? writer : here, REACTION)).toBeGreaterThan(0)
           if (worker) expect(runsOf(here, REACTION)).toBe(0)
-          // The delivery job runs on lane `worker` too (POD-8471): never on the machine-link lane.
           expect(runsOf(worker ? writer : here, DELIVER)).toBeGreaterThan(0)
           if (worker) expect(runsOf(here, DELIVER)).toBe(0)
-          for (const diagnostics of [here, writer])
-            for (const each of diagnostics.runners)
-              if (each.lane === 'machine-link') expect(each.kinds[DELIVER]?.runs ?? 0).toBe(0)
+          expect((await cluster.jobDiagnostics(1 - runner)).runners).toEqual([])
           // The other process made no attempt for the move: it runs no lane `worker` here.
           expect((await deliveryAttempts(cluster, 1 - runner)).slice(otherBefore)).toEqual([])
         } finally {

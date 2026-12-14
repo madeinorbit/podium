@@ -263,7 +263,7 @@ const ALLOWLIST: ReadonlyMap<string, string> = new Map([
   ['apps/server/src/store/events.ts:highestEventId', MIN_MAX_SEEK],
   [
     'apps/server/src/store/jobs.ts:dueScanOfSet',
-    "The machine-link runner's due scan of the workspaces it serves (POD-8092): one seek of " +
+    "A restricted runner's due scan of the workspaces it serves (POD-8092): one seek of " +
       'idx_jobs_due_workspace (lane, workspace_id, due_at) per listed workspace, so it sorts only ' +
       "the rows due now in the served workspaces, never another workspace's waiting rows, and " +
       'keeps the first `limit` of them.',

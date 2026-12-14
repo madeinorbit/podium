@@ -452,12 +452,6 @@ export const PROCESS_GUARD_ALLOWLIST: readonly ProcessGuardEntry[] = [
   },
   {
     file: 'apps/server/src/modules/jobs/runner.ts',
-    name: 'JobRunner.busy',
-    reason: 'own-transactions',
-    why: 'Workspaces with a machine-link run in this process, skipped by its next scan; between processes the guarded claim of the jobs row decides (store/jobs.ts).',
-  },
-  {
-    file: 'apps/server/src/modules/jobs/runner.ts',
     name: 'JobRunner.renewing',
     reason: 'own-transactions',
     why: "One renewal of this process's own held claims at a time; the renewal is a guarded update of each jobs row.",

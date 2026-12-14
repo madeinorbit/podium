@@ -49,8 +49,6 @@ test('all metric labels are bounded, including job outcomes and matched route pa
               lost: 0,
               released: 0,
               totalMs: 5,
-              maxLoopBlockMs: 0,
-              overBudget: 0,
               loopBraked: 0,
               lastError: 'ws_secret',
             },

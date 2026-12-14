@@ -297,7 +297,6 @@ describe('the login copy job', () => {
       retry: { limit: 3, baseMs: 1_000 },
     })
     expect(kind.held).toBeUndefined()
-    expect(kind.needsMachineLink).toBeUndefined()
   })
 
   it('exports from the donor as the ticked account, installs on the target, records and ends', async () => {

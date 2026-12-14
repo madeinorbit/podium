@@ -1,5 +1,6 @@
 import { sql } from 'drizzle-orm'
 import { expect, it } from 'vitest'
+import type { JobLane } from '../store/jobs'
 import { storeSql } from '../test-support/store-sql'
 import { openWorkspaceStores } from '../test-support/workspace-stores'
 import { DRIZZLE_MIGRATIONS } from './drizzle-manifest.generated'
@@ -13,7 +14,12 @@ it('moves saved operation cleanup rows without changing holds, pending schedules
     expect(PG_MIGRATIONS.some((m) => m.sql.includes(move.sql.trim()))).toBe(true)
     const jobs = a.database.jobs
     for (const workspace of [a.workspaceId, b.workspaceId]) {
-      const row = { workspace, kind: 'operations.cleanup', key: '', lane: 'machine-link' as const }
+      const row = {
+        workspace,
+        kind: 'operations.cleanup',
+        key: '',
+        lane: 'machine-link' as JobLane,
+      }
       await jobs.schedule({ ...row, dueAt: 0, payloadJson: null })
       if (workspace === a.workspaceId) {
         await jobs.claim({ ...row, holder: 'old-machine', holdMs: 60_000 })

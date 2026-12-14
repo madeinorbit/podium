@@ -30,7 +30,7 @@ import { CAPTURE_COLUMNS, type CaptureColumnsSnapshot } from '../../sync/capture
 import { type RecordSources, touchedRecordsWithDetail } from '../../sync/record-sources'
 import { captureLogs } from '../../test-support/capture-logs'
 import { issueRowFixture } from '../../test-support/issue-row'
-import { crashBetweenEffectAndFinish, linkedTo, runJobNow } from '../../test-support/jobs'
+import { crashBetweenEffectAndFinish, runJobNow } from '../../test-support/jobs'
 import { openTestStore } from '../../test-support/open-test-store'
 import { testStoreEngine } from '../../test-support/pg-test-database'
 import { expectReactionsSettle, scheduledReactions } from '../../test-support/reactions'
@@ -43,7 +43,7 @@ import {
   type StatementPin,
 } from '../../test-support/statement-count'
 import { effectPublication } from '../effects/published-input'
-import { createJobKinds, type JobKinds, type JobMachineParts, NO_PAYLOAD } from '../jobs/kinds'
+import { createJobKinds, type JobKinds, NO_PAYLOAD } from '../jobs/kinds'
 import { JobRunner, keptJobStore } from '../jobs/runner'
 import { createReportKindRegistry, defineReportKind } from '../machine-reports/registry'
 import { MachineReportService } from '../machine-reports/service'
@@ -53,7 +53,6 @@ import { scheduleReactions } from './schedule'
 import { serverReactions } from './server-reactions'
 
 const MACHINE = asMachineId('machine-reactions')
-const LINKED = 'reaction.test.linked'
 
 let store: SessionStore
 let kinds: JobKinds
@@ -81,7 +80,7 @@ async function openStore(reactions: ReactionRegistry, path = ':memory:'): Promis
 }
 
 beforeEach(async () => {
-  kinds = createJobKinds(new Map([[LINKED, 'POD-0000']]))
+  kinds = createJobKinds()
   registry = createReactionRegistry({ jobKinds: kinds })
   store = await openStore(registry)
 })
@@ -989,74 +988,10 @@ describe('the handler', () => {
       recordKind: 'session',
       recordId: 's-1',
       op: 'upsert',
-      machine: undefined,
     })
     expect(seen[0]?.store).toBe(store)
+    expect(seen[0]).not.toHaveProperty('machine')
     expect(await scheduled()).toEqual([])
-  })
-
-  it('runs a flagged reaction on lane machine-link, with the machine parts', async () => {
-    let machine: unknown
-    const reaction = registry.define({
-      id: 'test.linked',
-      description: 'A test.',
-      on: { kind: 'session' },
-      needsMachineLink: { removedBy: 'POD-0000' },
-      run: async (ctx) => {
-        machine = ctx.machine
-        return 'done'
-      },
-    })
-    expect(reaction.jobKind.lane).toBe('machine-link')
-    await writeSession('s-1')
-    expect((await scheduled())[0]?.lane).toBe('machine-link')
-    const machineParts = {
-      marker: true,
-      workspaceId: store.workspaceId,
-    } as unknown as JobMachineParts
-    const runner = new JobRunner({
-      database: store.database,
-      kinds,
-      lane: 'machine-link',
-      ...linkedTo(store.workspaceId, machineParts),
-      holder: 'reactions-linked',
-      workspaceStore: keptJobStore(store),
-    })
-    try {
-      expect((await runner.runNow(LINKED, store.workspaceId, 's-1'))?.outcome).toBe('done')
-    } finally {
-      await runner.close(0)
-    }
-    expect(machine).toBe(machineParts)
-    // A runner of lane worker never takes it.
-    const worker = new JobRunner({
-      database: store.database,
-      kinds,
-      lane: 'worker',
-      holder: 'reactions-worker',
-      workspaceStore: keptJobStore(store),
-    })
-    try {
-      expect(worker.diagnostics().notTakenHere).toContainEqual({
-        kind: LINKED,
-        reason: expect.stringMatching(/needsMachineLink/),
-      })
-    } finally {
-      await worker.close(0)
-    }
-  })
-
-  it('refuses a flagged reaction with no allowlist line', () => {
-    expect(() =>
-      registry.define({
-        id: 'test.unlisted',
-        description: 'A test.',
-        on: { kind: 'session' },
-        needsMachineLink: { removedBy: 'POD-0000' },
-        run: done,
-      }),
-    ).toThrow(/has no line in/)
-    expect(registry.all().map((reaction) => reaction.id)).not.toContain('test.unlisted')
   })
 
   it('runs exactly once more for a change made while it ran', async () => {

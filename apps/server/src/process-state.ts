@@ -159,12 +159,6 @@ export const PROCESS_STATE: readonly ProcessStateEntry[] = [
     'a function that builds deny-policy declaration rows; holds no caller state',
   ),
   nothing(
-    `${S}modules/jobs/machine-link-allowlist.ts`,
-    'MACHINE_LINK_ALLOWLIST',
-    'job kind',
-    'the code-declared jobs allowed to require a machine link; currently empty, never filled at runtime',
-  ),
-  nothing(
     `${S}modules/workspace-purge/purge-job.ts`,
     'parts',
     'a StoreDatabase, weakly',

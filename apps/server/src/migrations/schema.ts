@@ -4770,8 +4770,7 @@ export const jobs = sqliteTable(
     kind: text().notNull(),
     jobKey: text('job_key').notNull(),
     /**
-     * Which runners take it: `worker`, a background worker process; `machine-link`, a kind
-     * flagged `needsMachineLink`, taken only on the main loop of a process with daemon links.
+     * The background worker lane, `worker` or `identity`.
      */
     lane: text().default('worker').notNull(),
     /**

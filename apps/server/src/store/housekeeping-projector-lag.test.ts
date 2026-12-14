@@ -14,7 +14,6 @@ import {
 } from '../modules/housekeeping/projector-lag-job'
 import { seedHousekeepingJobs } from '../modules/housekeeping/schedule'
 import { createJobKinds } from '../modules/jobs/kinds'
-import { MACHINE_LINK_ALLOWLIST } from '../modules/jobs/machine-link-allowlist'
 import { NoticeService } from '../modules/notices/emit'
 import { noticePushReaction } from '../modules/notices/reactions'
 import type { SessionStore } from '../store'
@@ -24,6 +23,7 @@ import { openTestStore } from '../test-support/open-test-store'
 import { testRecordWritingStores } from '../test-support/record-writing-stores'
 import { countStatements } from '../test-support/statement-count'
 import { openWorkspaceStores } from '../test-support/workspace-stores'
+import type { JobLane } from './jobs'
 import { RUNTIME_EVENT_LOG_KIND } from './runtime-event-kind'
 
 const BOARD = 'runtime.board.v1'
@@ -96,13 +96,10 @@ async function fixture() {
 }
 
 describe('the projector-lag housekeeping job (POD-7765)', () => {
-  it('registers on the worker without a machine-link flag or allowlist exception', () => {
+  it('registers on the worker', () => {
     const kinds = createJobKinds()
     defineHousekeepingJobs(kinds)
     expect(kinds.get(PROJECTOR_LAG_JOB.kind)).toMatchObject({ lane: 'worker' })
-    expect(kinds.get(PROJECTOR_LAG_JOB.kind)?.needsMachineLink).toBeUndefined()
-    expect(MACHINE_LINK_ALLOWLIST.has(PROJECTOR_LAG_JOB.kind)).toBe(false)
-    expect([...MACHINE_LINK_ALLOWLIST.values()]).not.toContain('POD-7939')
   })
 
   it('persists two samples across runners, opens once per admin, and resolves a recovery', async () => {
@@ -189,7 +186,7 @@ describe('the projector-lag housekeeping job (POD-7765)', () => {
       workspace: f.s.workspaceId,
       kind: PROJECTOR_LAG_JOB.kind,
       key: '',
-      lane: 'machine-link',
+      lane: 'machine-link' as JobLane,
       dueAt: previous.dueAt!,
       payloadJson: previous.payloadJson,
     })

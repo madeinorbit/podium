@@ -96,8 +96,8 @@ test('every housekeeping kind is claimed once across two competing processes on 
           const stats = runner.kinds[housekeepingJob(name).kind]
           expect(stats?.failed ?? 0, stats?.lastError).toBe(0)
         }
-    expect(after[0]!.runners.every((r) => r.lane === 'machine-link')).toBe(true)
-    expect(after[1]!.runners.every((r) => r.lane === 'worker')).toBe(true)
+    for (const index of [0, 3]) expect(after[index]?.runners).toEqual([])
+    for (const index of [1, 2]) expect(after[index]?.runners.map((r) => r.lane)).toEqual(['worker'])
   } finally {
     await cluster.close()
   }
@@ -140,9 +140,7 @@ test('hosted worker expires a message with no worker call to the serving process
         ),
     )
     await device.close()
-    expect((await cluster.jobDiagnostics(3)).runners.every((r) => r.lane === 'machine-link')).toBe(
-      true,
-    )
+    expect((await cluster.jobDiagnostics(3)).runners).toEqual([])
 
     const worker = await cluster.jobDiagnostics(1)
     expect(
@@ -182,11 +180,9 @@ async function createIssue(cluster: Cluster, machineId: string) {
 }
 
 async function runToCompletion(cluster: Cluster, kind: string, key: string) {
-  // A machine-link runner in either process would invalidate the offline test.
   expect((await cluster.jobDiagnostics(0)).runners).toHaveLength(0)
   await until(async () => {
     const lanes = (await cluster.jobDiagnostics(1)).runners.map((runner) => runner.lane)
-    expect(lanes).not.toContain('machine-link')
     return lanes.includes('worker')
   })
   // Only the worker loads the housekeeping definitions. Read back through the API.
@@ -604,9 +600,7 @@ test('an API process with a worker child drains 100,000 prune rows immediately i
       `HOUSEKEEPING-BACKLOG ${JSON.stringify({ rows: 100_000, samples, maxRequestMs: max })}`,
     )
     expect(max).toBeLessThan(100)
-    expect((await cluster.jobDiagnostics(0)).runners.every((r) => r.lane === 'machine-link')).toBe(
-      true,
-    )
+    expect((await cluster.jobDiagnostics(0)).runners).toEqual([])
   } finally {
     await cluster.close()
   }

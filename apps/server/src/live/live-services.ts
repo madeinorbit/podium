@@ -11,7 +11,7 @@
  *
  * Declared here and exported from no index outside `live/`: a file a request reaches may not
  * name it (`scripts/api-boundary.ts`, rule `api-live-reach`). The part machine-process code
- * outside `live/` names (the machine-link job lane, a plugin's machine hook) is
+ * outside `live/` names (a plugin's machine hook) is
  * {@link LivePartServices} (`live-part.ts`); no request reaches any of it.
  *
  * THE BRAND. Every member is a {@link LivePart}; every `ApiServices` member refuses one

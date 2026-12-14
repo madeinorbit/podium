@@ -76,7 +76,7 @@ One server database holds one or more workspaces, and no statement reads or writ
 
 A global context may write only `meta`, `server_secrets`, `install_vault_key` (the install vault's wrapped data key, POD-8454), `jobs` (the background job rows, keyed by workspace; see [Background jobs](#background-jobs)), `counted_limits` (account and pairing budgets, POD-7831), `member_window_presence` (operational window leases, keyed by workspace and member), `workspace_usage` (storage readings and accepted upload reservations, POD-8505), the workspace lifecycle's install tables, and the provisioning insert of a workspace's `sync_feed` row.
 
-**The cross-workspace allowlist** (`store/cross-workspace-allowlist.ts`) lists every statement that may touch more than one workspace, or a workspace's rows from outside it, with its file, name, reason, the index that serves it and the owning issue. Among them: the provisioning insert (`provisionWorkspaceFeed`, `INSERT INTO sync_feed … ON CONFLICT (workspace_id) DO NOTHING`, global because the row it inserts is the row the workspace's lock takes), the background jobs' due scan (`JOB_DUE_SCAN`, one bounded read of `jobs` over every workspace through `idx_jobs_due (lane, due_at)`), and the machine-link runner's scan of the workspaces it serves (`JOB_DUE_SCAN_OF_SET`, through `idx_jobs_due_workspace (lane, workspace_id, due_at)`). A raw `SELECT` outside the definition registry is listed as `raw-read` with its exact SQL. Migrations are raw SQL outside the registry and stay off it. A fleet read that needs a range across workspaces declares its own index, `(due_at, workspace_id)` style, in its entry.
+**The cross-workspace allowlist** (`store/cross-workspace-allowlist.ts`) lists every statement that may touch more than one workspace, or a workspace's rows from outside it, with its file, name, reason, the index that serves it and the owning issue. Among them: the provisioning insert (`provisionWorkspaceFeed`, `INSERT INTO sync_feed … ON CONFLICT (workspace_id) DO NOTHING`, global because the row it inserts is the row the workspace's lock takes), the background jobs' due scan (`JOB_DUE_SCAN`, one bounded read of `jobs` over every workspace through `idx_jobs_due (lane, due_at)`), and a restricted runner's scan of its workspaces (`JOB_DUE_SCAN_OF_SET`, through `idx_jobs_due_workspace (lane, workspace_id, due_at)`). A raw `SELECT` outside the definition registry is listed as `raw-read` with its exact SQL. Migrations are raw SQL outside the registry and stay off it. A fleet read that needs a range across workspaces declares its own index, `(due_at, workspace_id)` style, in its entry.
 
 **What checks it.** Each check catches what the others cannot:
 
@@ -156,7 +156,7 @@ socket or job. Two rules follow:
 
 - Reach workspace state only through the composition of your request, socket or job, never
   from a variable of the process. A web route calls `workspaceOf(request)`; a client socket
-  frame reads the socket's hold; a job handler gets its workspace's store or live composition
+  frame reads the socket's hold; a job handler gets its workspace's store and API services
   from the runner for that run.
 - A web handler gets the data composition (`DataComposition`: the store, the identity, the
   files, the api services) and never the registry: nothing a request runs reaches the live part
@@ -169,7 +169,7 @@ Before and after (design POD-8084, section 2.3):
 | HTTP route | closes over the `store`, `registry` and `identity` of `startServer` | `workspaceOf(c.req.raw)`: its `store`, `identity`, `files` |
 | tRPC procedure | `ctx.registry`, `ctx.repos`, `ctx.users` | `ctx.workspace`, the data composition the edge bound; machines through `ctx.machineQueries` |
 | Client socket frame | the closure's `registry.clientGateway` | the socket's hold: `socket.data.hold.workspace.registry` |
-| Job of lane `machine-link` | the one registry's `ctx.modules` | the job's workspace's live composition, held for the run |
+| Background job | the one registry's `ctx.modules` | `ctx.store` and `ctx.services` for the job's workspace in the worker |
 | Plugin | `register({ modules, bus })` of the one workspace | `workspaceOf(request)` in its routes; `onWorkspace` and `onMachineWorkspace` per workspace |
 
 `bun run lint:workspace-scope` refuses the names of the one-workspace process in the server's
@@ -370,12 +370,8 @@ registry, scheduling and the runner.
   workspace of the database. A run that acts as a request of its workspace would asks for that
   workspace's api services (`ctx.services`, POD-8471): the data composition's in a server
   process, built by `worker-services.ts` in the child; database writes, machine commands and
-  machine queries only. A kind flagged `needsMachineLink` (it needs a daemon link) runs on
-  lane `machine-link`, one at a time, against the loop budget; each flag has a line in
-  `modules/jobs/machine-link-allowlist.ts` naming the task that removes it.
-- **A job that needs a daemon link** runs in the machine process that holds its workspace live
-  (`live/machine-link-jobs.ts`, POD-8092). On hosted it waits while no machine is connected.
-  A self-hosted server runs it with or without a connected machine.
+  machine queries only. The worker also runs lane `identity` when it has separate identity
+  database connections. Processes serving API or machine traffic never run jobs in production.
 - **Mail delivery and scheduled automations** run on lane `worker` even when every machine is
   asleep (POD-8471, POD-8473). The worker checks for an overlapping run against the previous
   session's saved status. A fresh start saves the occurrence, issue, session, first turn,
@@ -411,7 +407,7 @@ registry, scheduling and the runner.
 
 A new kind defines itself with `defineJobKind` in its module and is loaded by
 `modules/jobs/server-kinds.ts`. Its tests use `test-support/jobs.ts`: run it once, run it twice,
-crash between an outside effect and the finish, and assert the loop budget.
+crash between an outside effect and the finish, and verify the bounded work.
 
 Attention pushes (`notify.attention-push`, POD-7342) are scheduled by the session repository
 inside the state write, because their transition rule needs the prior state. The worker reads
@@ -554,8 +550,7 @@ defineReaction({
 
 **The handler** (design D7) is one function, safe to run twice, bounded (`maxItems`), with short
 transactions and its last write and its finish in one (`ctx.commit`). It reads the rows as they
-are now: it gets no values and no "before". It runs on lane `worker`, in the background worker,
-unless flagged `needsMachineLink` (then `ctx.modules` is the process's module registry).
+are now: it gets no values and no "before". It runs on lane `worker`, in the background worker.
 
 **Reactions that write** (design D11) schedule reactions too, themselves included. A write that
 changes nothing schedules nothing (the capture fires on a changed column only). Inside a

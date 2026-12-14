@@ -31,7 +31,6 @@ import { ATTENTION_PUSH } from './modules/notify/attention-push'
 import type { CoreAttentionPush } from './test-support/core-test-attention-push'
 import { type CoreTestRoute, startCoreTestCluster } from './test-support/core-test-cluster'
 import {
-  TEST_FLAGGED_JOB,
   TEST_JOB,
   TEST_JOB_HOLD_MS,
   TEST_REACTION,
@@ -130,11 +129,7 @@ test.each([
     expect(await cluster.attentionPush(1 - via, { action: 'pushes' })).toHaveLength(1)
     expect(await cluster.jobRow(via, jobKind, jobKey)).toBeNull()
     for (const index of [0, 1]) {
-      expect(
-        (await cluster.jobDiagnostics(index)).runners.every(
-          (runner) => runner.lane === 'machine-link',
-        ),
-      ).toBe(true)
+      expect((await cluster.jobDiagnostics(index)).runners).toEqual([])
     }
   } finally {
     await cluster.close()
@@ -380,10 +375,102 @@ test('a reaction to a write on the API process runs in its background worker chi
   }
 }, 180_000)
 
-test('a worker-only process runs a whole job; the serving process runs no job code; a flagged kind waits for a process with daemon links', async () => {
+// Exercise the real handlers with reasons that have already gone away. The only process
+// able to finish their rows is the worker. Feature tests cover the effects when a reason is still present.
+for (const engine of ['sqlite', 'pg'] as const) {
+  test(`${engine}: jobs formerly tied to daemon links finish with only a background worker`, async () => {
+    const child = engine === 'sqlite'
+    const cluster = await startCoreTestCluster(engine, {
+      ...(child
+        ? {
+            selfHosted: true,
+            sqliteProcesses: 1,
+            roles: { 0: 'api,worker' },
+            backgroundWorker: { 0: 'child' as const },
+          }
+        : { roles: { 0: 'api', 1: 'worker' } }),
+      jobPollMs: 100,
+    })
+    try {
+      const pid = await until('worker started', async () => {
+        if (!child) return cluster.route(1).pid
+        const status = (await cluster.jobDiagnostics(0)).backgroundWorker
+        return status?.state === 'running' ? status.pid : undefined
+      })
+      expect(pid).not.toBe(cluster.route(0).pid)
+      const id = 'missing-reason'
+      const jobs = [
+        ...[
+          'automation-fires',
+          'issue-auto-archive',
+          'session-auto-archive',
+          'connect-scans',
+          'steward-poll',
+          'worktree-gc',
+          'projector-lag',
+        ].map((name) => ({
+          kind: `housekeeping.${name}`,
+          key: id,
+          noPayload: true,
+        })),
+        { kind: 'issues.finish-landing', key: id, noPayload: true },
+        { kind: 'members.access-follow-up', key: id, noPayload: true },
+        { kind: 'messages.deliver', key: `session:${id}`, payload: { kind: 'session', id } },
+        {
+          kind: 'reaction.messages.recheck-after-move',
+          key: '',
+          payload: {
+            recordKind: 'session',
+            recordId: id,
+            seq: 1,
+            op: 'upsert',
+            depth: 0,
+          },
+        },
+      ]
+      const cleanup = { kind: 'operations.cleanup', key: '', noPayload: true }
+      if (child) jobs.push(cleanup)
+      else {
+        await expect(cluster.scheduleTestJob(0, cleanup)).rejects.toThrow(
+          /only available on a self-hosted server/,
+        )
+        expect(await cluster.jobRow(0, cleanup.kind, cleanup.key)).toBeNull()
+      }
+      for (const job of jobs) {
+        await cluster.scheduleTestJob(0, job)
+        await until(`${job.kind} finished`, async () => {
+          const row = await cluster.jobRow(0, job.kind, job.key)
+          // The projector saves its sample and schedules the next one.
+          if (job.kind === 'housekeeping.projector-lag')
+            return row?.holder === null && row.dueAt !== null && row.dueAt > Date.now()
+          return row === null
+        })
+      }
+      await cluster.scheduleTestJob(0, { key: 'worker-pid' })
+      const marker = await until(
+        'worker PID marker',
+        async () => (await runsOf(cluster, 'worker-pid'))[0],
+      )
+      expect(marker.pid).toBe(pid)
+      expect((await cluster.jobDiagnostics(0)).runners).toEqual([])
+      if (!child) {
+        const { runners } = await cluster.jobDiagnostics(1)
+        expect(runners.map((r) => r.lane)).toEqual(['worker'])
+        for (const { kind } of jobs) {
+          expect(runners[0]?.kinds[kind]?.runs ?? 0, kind).toBeGreaterThan(0)
+          expect(runners[0]?.kinds[kind]?.failed, kind).toBe(0)
+        }
+      }
+    } finally {
+      await cluster.close()
+    }
+  }, 180_000)
+}
+
+test('a worker-only process runs a whole job; the serving process runs no job code', async () => {
   const cluster = await startCoreTestCluster('pg', {
     postgresProcesses: 3,
-    // 0 serves HTTP only; 1 is worker-only; 2 holds daemon links and runs flagged jobs.
+    // 0 serves HTTP only; 1 is worker-only; 2 holds daemon links.
     roles: { 0: 'api', 1: 'worker', 2: 'machine' },
     jobPollMs: 200,
   })
@@ -399,24 +486,7 @@ test('a worker-only process runs a whole job; the serving process runs no job co
     const worker = await cluster.jobDiagnostics(1)
     expect(worker.runners.map((runner) => runner.lane)).toEqual(['worker'])
     expect(worker.runners[0]?.kinds[TEST_JOB]?.runs).toBe(1)
-    // The flagged kind: listed as not taken by the worker-only process ...
-    expect(worker.runners[0]?.notTakenHere).toContainEqual({
-      kind: TEST_FLAGGED_JOB,
-      reason: expect.stringMatching(/needsMachineLink/),
-    })
-    // ... and run on the main loop of the process with daemon links, nowhere else.
-    await cluster.scheduleTestJob(0, { kind: TEST_FLAGGED_JOB, key: 'flagged' })
-    const [flagged] = await until('the flagged job ran', async () => {
-      const runs = await runsOf(cluster, 'flagged')
-      return runs.length > 0 ? runs : undefined
-    })
-    expect(flagged?.pid).toBe(cluster.route(2).pid)
-    const linked = await cluster.jobDiagnostics(2)
-    const lanes = linked.runners.map((runner) => runner.lane)
-    expect(lanes).toContain('machine-link')
-    const machineLink = linked.runners.find((runner) => runner.lane === 'machine-link')
-    expect(machineLink?.kinds[TEST_FLAGGED_JOB]?.runs).toBe(1)
-    expect(machineLink?.kinds[TEST_FLAGGED_JOB]?.maxLoopBlockMs).toBeLessThan(50)
+    expect((await cluster.jobDiagnostics(2)).runners).toEqual([])
   } finally {
     await cluster.close()
   }
@@ -1135,13 +1205,9 @@ test.each([
     await cluster.start(3)
     await finished()
     await expectCount(3)
-    // Machine edges may run temporary daemon-link jobs, but attention belongs to the worker.
     for (const index of [1, 2]) {
       const { runners } = await cluster.jobDiagnostics(index)
-      expect(runners.every((runner) => runner.lane === 'machine-link')).toBe(true)
-      expect(runners.flatMap((runner) => Object.keys(runner.kinds))).not.toContain(
-        ATTENTION_PUSH.kind,
-      )
+      expect(runners).toEqual([])
     }
     await device.close()
   } finally {

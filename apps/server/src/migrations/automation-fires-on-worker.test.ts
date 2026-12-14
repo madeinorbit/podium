@@ -1,5 +1,6 @@
 import { sql } from 'drizzle-orm'
 import { expect, it } from 'vitest'
+import type { JobLane } from '../store/jobs'
 import { storeSql } from '../test-support/store-sql'
 import { openWorkspaceStores } from '../test-support/workspace-stores'
 import { DRIZZLE_MIGRATIONS } from './drizzle-manifest.generated'
@@ -26,7 +27,7 @@ it('moves every saved automation fire to the worker without changing its deadlin
           workspace,
           key,
           kind: name,
-          lane: 'machine-link',
+          lane: 'machine-link' as JobLane,
           dueAt: key === 'due' ? 0 : 123456,
           payloadJson: null,
         })

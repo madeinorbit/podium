@@ -536,7 +536,7 @@ describe(`a suspended workspace in the hosts and the job queue (POD-8491, ${engi
   it('a sleeping runner stays asleep over a suspended workspace, and runs its row within 2 s of the lift', async () => {
     const [a, b] = await openWorkspaceStores(['ws_jobs_sleep_a', 'ws_jobs_sleep_b'])
     opened.push(a)
-    const kinds = createJobKinds(new Map())
+    const kinds = createJobKinds()
     const ran: string[] = []
     kinds.define({
       kind: plain,
@@ -583,7 +583,7 @@ describe(`a suspended workspace in the hosts and the job queue (POD-8491, ${engi
   it('a flagged kind runs and writes while its workspace is suspended; a plain run that is refused backs off, never parks', async () => {
     const store = await storeOf('ws_jobs_flagged')
     const id = store.workspaceId
-    const kinds = createJobKinds(new Map())
+    const kinds = createJobKinds()
     kinds.define({
       kind: anytime,
       payload: NO_PAYLOAD,

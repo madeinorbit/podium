@@ -1195,6 +1195,11 @@ process.on('message', (command: CoreTestCommand) => {
       return (await store.messages.getMessage(command.key ?? 'expiry'))?.deliveryStatus
     }
     if (command.op === 'schedule') {
+      // A test may schedule by name through a serving process, which starts no runner.
+      if (!jobKinds.get(command.kind)) {
+        const { loadServerJobKinds } = await import('../modules/jobs/server-kinds')
+        await loadServerJobKinds()
+      }
       const kind = jobKinds.get(command.kind)
       if (!kind) throw new Error(`unknown job kind ${command.kind}`)
       return await scheduleJob(store.database, kind, {

@@ -468,7 +468,7 @@ deployment runs a pool of processes per role over one Postgres.
 | Role | What the process runs |
 |---|---|
 | `api` | The HTTP app: tRPC commands and queries, `/sync/*` bootstrap and pages (and the sync worker thread behind them), files, setup and sign-in routes, `/mcp`, the web bundles, `/version`; the local control socket and the Podium Connect publisher. It loads a workspace's data (its store, files and identity) on the first request that names it and drops it when idle; it never holds a workspace's session objects, and no request it serves can reach one: each reads and writes rows, creates a machine command, or passes a machine query to the process that holds the machine. |
-| `machine` | The client request socket (`/client`: terminals, presence, topics, drafts and views; it carries no saved data, POD-7769), the daemon links (`/daemon`, `/machine`) and their heartbeats, the machine-link job lane, and the pipe other processes pass machine queries over (`PODIUM_INTERNAL_*`, below). It loads a workspace's live state (its sessions, machines and messaging) after a link or client socket is admitted, and runs that workspace's loops: the effect runner and its sweep, machine nudges and commands, the delivery and queued-input sweeps, the quota sampler and backfill, the operations cleanup. On a self-hosted server it also runs the update target's resolution and refresh, the update reconciler's boot sweep, the update rollout and its operations engine, and the telemetry emitter. |
+| `machine` | The client request socket (`/client`: terminals, presence, topics, drafts and views; it carries no saved data, POD-7769), the daemon links (`/daemon`, `/machine`) and their heartbeats, and the pipe other processes pass machine queries over (`PODIUM_INTERNAL_*`, below). It loads a workspace's live state (its sessions, machines and messaging) after a link or client socket is admitted, and runs that workspace's loops: the effect runner and its sweep, machine nudges and commands, and the quota sampler and backfill. On a self-hosted server it also runs the update target's resolution and refresh, the update reconciler's boot sweep, the update rollout and its operations engine, and the telemetry emitter. |
 | `sync` | The Sync process, alone: client apps' saved-data sockets (`/feed`) and the change-log followers behind them. It reads the database and never writes (its connection is read only), serves any workspace of its database, and answers `/feed`, `/health`, `/ready` and `/version` only. It cannot be listed with another role. |
 | `worker` | Background work that needs no workspace loaded: the background jobs (below), the sweep of temp files left by interrupted writes and, in a process that also holds the self-hosted workspace, the sign-in carry-over sweep, the transcript lake conversion and the recovery-snapshot catalogue. A worker-only process builds no workspace composition and no session registry. |
 
@@ -808,8 +808,8 @@ not take sign-in or the web app down. A process with an explicit role list start
 
 ### Background jobs and the background worker child
 
-Background jobs (POD-7291) are rows in the `jobs` table that any process with the `worker`
-role may claim. Where lane `worker` runs:
+Background jobs (POD-7291) are rows in the `jobs` table. Only dedicated background workers
+claim them, including the `identity` lane when configured with a separate identity database.
 
 - A **worker-only** process (`--roles worker`) runs it itself.
 - A server with **no role list** (every self-hosted install) starts ONE child process, the

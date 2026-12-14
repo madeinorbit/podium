@@ -51,12 +51,11 @@ import { jobDatabaseNow as dbNow } from './job-clock'
 export const INSTALL_JOB_SCOPE = ''
 
 /**
- * Which runners take a row: `worker`, a background worker process; `machine-link`, a kind
- * flagged `needsMachineLink`, taken only on the main loop of a process with daemon links;
+ * A worker process takes both lanes. The ordinary lane is `worker`. The other is
  * `identity`, a kind flagged `needsIdentity`, taken only by the process that holds the
  * workspace's identity seam (a separate identity database, POD-7947).
  */
-export type JobLane = 'worker' | 'machine-link' | 'identity'
+export type JobLane = 'worker' | 'identity'
 
 /** A payload larger than this is refused at schedule time: name large data instead. */
 export const JOB_PAYLOAD_MAX_BYTES = 16 * 1024
@@ -556,9 +555,8 @@ const SERVED_WORKSPACES = (db: StoreDrizzle) =>
 
 /**
  * THE DUE SCAN OF A SET OF WORKSPACES (cross-workspace allowlist: `JOB_DUE_SCAN_OF_SET`;
- * POD-8092): as {@link dueScan}, for a runner that serves the workspaces it names (lane
- * `machine-link`: the workspaces live in its process with a daemon link; lane `identity` where
- * one seam is held). Read through `idx_jobs_due_workspace (lane, workspace_id, due_at)`, so the
+ * POD-8092): as {@link dueScan}, for a runner restricted to specific workspaces (for example,
+ * a runner with one identity seam). Read through `idx_jobs_due_workspace (lane, workspace_id, due_at)`, so the
  * due rows of every workspace outside the set are never read, and never fill its bound. The
  * rows of the set are merged in due order and bounded by `limit`.
  */

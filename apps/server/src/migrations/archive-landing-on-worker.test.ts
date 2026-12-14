@@ -1,5 +1,6 @@
 import { sql } from 'drizzle-orm'
 import { expect, it } from 'vitest'
+import type { JobLane } from '../store/jobs'
 import { storeSql } from '../test-support/store-sql'
 import { openWorkspaceStores } from '../test-support/workspace-stores'
 import { DRIZZLE_MIGRATIONS } from './drizzle-manifest.generated'
@@ -21,7 +22,7 @@ it('moves all saved archive and landing jobs to the worker without disturbing ho
         'operations.cleanup',
       ]) {
         const key = 'same-key'
-        const row = { workspace, kind, key, lane: 'machine-link' as const }
+        const row = { workspace, kind, key, lane: 'machine-link' as JobLane }
         await jobs.schedule({ ...row, dueAt: 0, payloadJson: null })
         if (workspace === a.workspaceId) {
           expect(await jobs.claim({ ...row, holder: 'old', holdMs: 60_000 })).toBeDefined()
