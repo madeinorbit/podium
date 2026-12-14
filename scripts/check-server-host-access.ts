@@ -64,6 +64,14 @@ export const LOCAL_MACHINE_ALLOWLIST: readonly HostAccessException[] = [
     reason: "Makes the Sync child's owner-only socket beside the database it serves.",
   },
   {
+    path: 'private-child.ts',
+    reason: 'Owns private child sockets beside the database or in an owner-only temp folder.',
+  },
+  {
+    path: 'machine-child.ts',
+    reason: "Sets permissions on the installation's private machine-child listener.",
+  },
+  {
     path: 'modules/machine-queries/pipe.ts',
     reason: "Makes the link holder's owner-only machine query socket in the state directory.",
   },
@@ -82,6 +90,10 @@ export const HOST_MACHINE_ALLOWLIST: readonly HostAccessException[] = [
   {
     path: 'server.ts',
     reason: 'Composes nullable installation identity, install features and maintenance.',
+  },
+  {
+    path: 'readiness-route.ts',
+    reason: 'Publishes the installation host-machine capability flag in public server info.',
   },
   {
     path: 'installation.ts',
@@ -111,6 +123,10 @@ export const HOST_MACHINE_ALLOWLIST: readonly HostAccessException[] = [
   {
     path: 'background-worker.ts',
     reason: 'Hands nullable installation identity to the background worker child store.',
+  },
+  {
+    path: 'worker-services.ts',
+    reason: 'Hands nullable installation identity to API services composed for worker jobs.',
   },
   {
     path: 'server-process.ts',
@@ -151,6 +167,14 @@ export const HOST_MACHINE_ALLOWLIST: readonly HostAccessException[] = [
   {
     path: 'modules/machines/service.ts',
     reason: 'Owns host enrollment, installation machine flags and install capabilities.',
+  },
+  {
+    path: 'modules/machines/machine-rows.ts',
+    reason: 'Marks the installation machine in the recorded machine availability projection.',
+  },
+  {
+    path: 'modules/machines/machine-reads.ts',
+    reason: 'Checks installation source identity when reporting server-move eligibility.',
   },
   {
     path: 'modules/instance/service.ts',
