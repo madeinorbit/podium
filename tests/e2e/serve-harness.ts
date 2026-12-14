@@ -79,6 +79,7 @@ import {
   reapStaleHarnessDirs,
 } from './harness-env'
 import { type LinkProxy, startLinkProxy } from './link-b-proxy'
+import { TERMINAL_REOPEN_PROMPT } from './terminal-reopen.fixture'
 
 /** THIS HOST's machine id (POD-318) — read from `<stateDir>/machine.id`, the same
  *  file the server and the split-mode daemon read. There is no `'local'` constant
@@ -341,6 +342,17 @@ const launch = (kind: AgentKind, requested: LaunchOptions): LaunchSpec => {
       })
     }
     return withHarnessChildEnv(spec)
+  }
+  // A launch-time fixture, so the phone never has to type or refit to create
+  // scrollback or repair an idle terminal after returning (POD-8806).
+  if (requested.initialPrompt === TERMINAL_REOPEN_PROMPT) {
+    return withHarnessChildEnv(
+      shellCommand({
+        cmd: process.execPath,
+        args: [fileURLToPath(new URL('./terminal-reopen.fixture.ts', import.meta.url))],
+        cwd: REPO_ROOT,
+      }),
+    )
   }
   return withHarnessChildEnv(
     shellCommand({
