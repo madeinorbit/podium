@@ -149,6 +149,96 @@ describe('rule 19: observability, not kind', () => {
     expect(observableKeys(result)).toEqual([])
   })
 
+  it('recognizes the deferred blob helper without hiding direct effects beside it', () => {
+    const extra = {
+      'apps/server/src/modules/files/immediate-blob-deletions.ts': `
+        import { afterCommit } from '../../store/executor/executor'
+        import type { FeedPort } from '../../ports'
+        export function deleteAfterCommit(files: () => FeedPort, inSpan: boolean): void {
+          const remove = () => files().announce(1)
+          if (inSpan) afterCommit(remove, 'blob.delete-after-commit')
+          else remove()
+        }
+      `,
+      'apps/server/src/other-deletions.ts': `
+        import type { FeedPort } from './ports'
+        export function deleteAfterCommit(files: () => FeedPort): void {
+          files().announce(1)
+        }
+      `,
+    }
+    const subject = (body: string) => `
+      import { SessionStore } from './store'
+      import { deleteAfterCommit } from './modules/files/immediate-blob-deletions'
+      import { deleteAfterCommit as immediate } from './other-deletions'
+      import type { FeedPort } from './ports'
+      export function remove(store: SessionStore, feed: FeedPort): void {
+        store.transact(() => { ${body} })
+      }
+    `
+    const deferred = run(subject('deleteAfterCommit(() => feed, true)'), extra)
+    expect(deferred.roots).toHaveLength(1)
+    expect(observableKeys(deferred)).toEqual([])
+    for (const body of [
+      'deleteAfterCommit(() => feed, true); feed.announce(2)',
+      'immediate(() => feed)',
+    ]) {
+      expect(observableKeys(run(subject(body), extra))).toEqual([
+        'apps/server/src/ports.ts#FeedPort.announce',
+      ])
+    }
+  })
+
+  it.each([
+    {
+      file: 'modules/interactions/service',
+      declaration: 'export interface InteractionServiceDeps { transact<T>(write: () => T): T }',
+      owner: 'InteractionServiceDeps',
+      call: 'tx.transact(() => feed.announce(1))',
+      opener: 'InteractionService.transact',
+    },
+    {
+      file: 'modules/automations/service',
+      declaration: 'export interface AutomationsDeps { transact<T>(write: () => T): T }',
+      owner: 'AutomationsDeps',
+      call: 'tx.transact(() => feed.announce(1))',
+      opener: 'AutomationsDeps.transact',
+    },
+    {
+      file: 'modules/jobs/kinds',
+      declaration: 'export interface JobRunContext { commit<T>(write: () => T): T }',
+      owner: 'JobRunContext',
+      call: 'tx.commit(() => feed.announce(1))',
+      opener: 'JobRunContext.commit',
+    },
+    {
+      file: 'modules/jobs/kinds',
+      declaration: 'export interface JobRunContext { checkpoint<T>(write: () => T): T }',
+      owner: 'JobRunContext',
+      call: 'tx.checkpoint(() => feed.announce(1))',
+      opener: 'JobRunContext.checkpoint',
+    },
+    {
+      file: 'workspace-lifecycle',
+      declaration:
+        'export class WorkspaceLifecycle { inSystemWrite<T>(id: string, change: () => T): T { return change() } }',
+      owner: 'WorkspaceLifecycle',
+      call: 'tx.inSystemWrite("workspace", () => feed.announce(1))',
+      opener: 'WorkspaceLifecycle.inSystemWrite',
+    },
+  ])('checks effects in the $opener body', ({ file, declaration, owner, call, opener }) => {
+    const result = run(
+      `
+        import type { ${owner} } from './${file}'
+        import type { FeedPort } from './ports'
+        export function write(tx: ${owner}, feed: FeedPort): void { ${call} }
+      `,
+      { [`apps/server/src/${file}.ts`]: declaration },
+    )
+    expect(result.roots.map((root) => root.opener)).toEqual([opener])
+    expect(observableKeys(result)).toEqual(['apps/server/src/ports.ts#FeedPort.announce'])
+  })
+
   it('checks the repository write callback and excludes its commit application', () => {
     const extra = {
       'apps/server/src/store/committed-rows.ts': `

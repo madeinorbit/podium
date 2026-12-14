@@ -234,6 +234,36 @@ export interface OpenerSpec {
  */
 export const SPAN_OPENERS: readonly OpenerSpec[] = [
   {
+    file: 'apps/server/src/workspace-lifecycle.ts',
+    symbol: 'inSystemWrite',
+    body: 'arg1',
+    label: 'WorkspaceLifecycle.inSystemWrite',
+  },
+  {
+    file: 'apps/server/src/modules/interactions/service.ts',
+    symbol: 'transact',
+    body: 'arg0',
+    label: 'InteractionService.transact',
+  },
+  {
+    file: 'apps/server/src/modules/automations/service.ts',
+    symbol: 'transact',
+    body: 'arg0',
+    label: 'AutomationsDeps.transact',
+  },
+  {
+    file: 'apps/server/src/modules/jobs/kinds.ts',
+    symbol: 'commit',
+    body: 'arg0',
+    label: 'JobRunContext.commit',
+  },
+  {
+    file: 'apps/server/src/modules/jobs/kinds.ts',
+    symbol: 'checkpoint',
+    body: 'arg0',
+    label: 'JobRunContext.checkpoint',
+  },
+  {
     file: 'apps/server/src/store/machine-record-writes.ts',
     symbol: 'CompareMachineRecords',
     body: 'arg1',
@@ -422,6 +452,11 @@ export type OpenerExemption = SourceSite & { readonly why: string }
 
 export const NOT_A_SPAN_OPENER: readonly OpenerExemption[] = [
   {
+    file: 'apps/server/src/store/executor/sync-drizzle.ts',
+    line: 390,
+    why: 'The query source holds ExecutorTransaction, the ambient executor machinery behind the declared TransactionRunner opener. Its callback is forwarded from a query handle, so naming this property as another opener would count the same unit of work twice.',
+  },
+  {
     file: 'apps/server/src/store/executor/executor.ts',
     line: 230,
     why: "the ASYNC executor's own transact, declared on StoreExecutor. It is the MACHINERY under a span, not the span's mouth: after the flip every repository opens its unit of work through `createOrJoinTransaction`, whose implementation in sync-drizzle.ts calls this. Naming it as well would attribute each repository span twice, once at the call site and once at a body argument that arrives here as a parameter and is therefore opaque. (Was 70, then 81; POD-3498's SpanScopeDrizzle comment moved it once and POD-3802's async-store fallout — `afterCommit`, the refusal reporting and the scheduler types now above it — moved it again. The lint REPORTED each move rather than following it silently, which is what pinning by line is for. Then 212: POD-6189's `openSpanFrame` above it. Then 245: POD-7009's StoreContext and its constructors above it. Then 220: extracting that context into its shared leaf removes the same declarations above this unchanged transaction interface. Then 222: POD-7030 imports scoped read batching above this unchanged declaration. Then 224: POD-8089 imports the WorkspaceId type above it. Then 230: POD-8093 imports the WorkspaceReadLeases type above it.)",
@@ -458,37 +493,37 @@ export const NOT_A_SPAN_OPENER: readonly OpenerExemption[] = [
   },
   {
     file: 'packages/sync/src/adapters/indexeddb/store.ts',
-    line: 816,
-    why: "Native IndexedDB transaction acquisition and connection recovery, taking store names and a mode without a body callback. Logical span bodies enter through the already-declared SyncUnitOfWork.transact port. POD-8047's reading-cache read and write above it move it from 807 to 816.",
+    line: 817,
+    why: "Native IndexedDB transaction acquisition and connection recovery, taking store names and a mode without a body callback. Logical span bodies enter through the already-declared SyncUnitOfWork.transact port. POD-8047's reading-cache read and write above it move it from 807 to 816; the later query-handle import moves it to 817.",
   },
   {
     file: 'packages/identity/src/types.ts',
-    line: 174,
+    line: 181,
     why: "the identity package's database port, SQLite arm (POD-6744): the property that HOLDS the transaction runner an edition hands in. On the server that runner is `createOrJoinTransaction`, which is named as an opener where the server binds it. POD-7766's readOnly option moves this unchanged declaration from 113 to 118; POD-7947's change notices above it move it to 160; later options above it to 166; POD-8439's memberLimit option to 174.",
   },
   {
     file: 'packages/identity/src/types.ts',
-    line: 175,
+    line: 182,
     why: "the identity package's database port, Postgres arm: the same property for the cloud's database. No server span exists there. POD-7766's readOnly option moves it from 114 to 119; POD-7947's change notices move it to 161; later options above it to 167; POD-8439's memberLimit option to 175.",
   },
   {
     file: 'packages/identity/src/runtime.ts',
-    line: 91,
+    line: 94,
     why: "Runtime.transaction joins or delegates to the edition's database port. The server's createOrJoinTransaction binding is already a named opener; classifying this forwarding method as well would count the same span twice. POD-7947's change-notice import moves it from 90 to 91.",
   },
   {
     file: 'packages/identity/src/runtime.ts',
-    line: 211,
+    line: 214,
     why: "The implementation of Runtime.transaction joins the current async-local transaction or delegates to the edition's database port, binding the library adapter to that handle. It does not introduce an independent span. POD-7947's change notices move it from 201 to 211.",
   },
   {
     file: 'packages/identity/src/types.ts',
-    line: 223,
+    line: 233,
     why: "the identity core's `transaction` (PDM-495): forwards to the edition's port above. The server's self-hosted issue and revoke ceremonies run identity and audit statements on that same store connection, then close sockets after commit. POD-7766's readOnly option and membersOfAccount move it from 149 to 160; POD-7295's expiry scheduling port moves it to 164; POD-7947's change notices move it to 206; later options above it to 215; POD-8439's memberLimit option to 223.",
   },
   {
     file: 'packages/identity/src/types.ts',
-    line: 529,
+    line: 610,
     why: 'AppliedCursor.transaction is the hosted applied-cursor port (PDM-509), bound by the server to SessionStore.transact, already classified above. The forwarding port does not introduce an independent span. POD-7766 moves it from 431 to 442 with the readOnly option and membersOfAccount above it; POD-7295 moves it to 450 with expiry scheduling and workspace binding metadata; POD-7947 moves it to 506 with change notices, followChanges and sweepExpired; later additions above it to 521; POD-8439 to 529 with the memberLimit option.',
   },
   {
@@ -536,6 +571,14 @@ const POST_COMMIT_REGISTRARS: readonly { readonly file: string; readonly symbol:
   // The session inbox's port over the executor's `afterCommit` (POD-7911): the server binds
   // it to that function, so its step runs after the outermost commit like the rows above.
   { file: 'apps/server/src/modules/sessions/inbox.ts', symbol: 'afterCommit' },
+  // Both storage resolution and deletion wait for the caller's outer commit.
+  // Its immediate arm is reachable only without a transaction, which this
+  // context-insensitive graph cannot infer. blob-deletion-job.test.ts pins the
+  // commit and rollback behavior; direct blob calls remain observable.
+  {
+    file: 'apps/server/src/modules/files/immediate-blob-deletions.ts',
+    symbol: 'deleteAfterCommit',
+  },
   // The replica's own protocol for the same thing, which POD-3260's ledger
   // names as the shape the server-side rows were copied from.
   { file: 'packages/sync/src/span.ts', symbol: 'onCommit' },
@@ -663,6 +706,178 @@ export interface PortRule {
  * share a member name cannot collapse into one answer.
  */
 export const PORT_CAPABILITIES: Readonly<Record<string, PortRule>> = {
+  'apps/server/src/workspace-lifecycle.ts#WorkspaceLifecycle.clock': {
+    kind: 'contained',
+    why: 'Reads the injected lifecycle clock for transaction timestamps; it publishes nothing.',
+  },
+  'apps/server/src/workspace-lifecycle.ts#WorkspaceLifecycle.change': {
+    kind: 'opaque',
+    why: 'The operation supplied to inSystemWrite; its body is checked at that declared span opener, and the workspace-state wake-up waits for the outer commit.',
+  },
+  'packages/identity/src/counted-limits.ts#CountedLimits.count': {
+    kind: 'contained',
+    why: 'The identity counter UPSERT and its expiry trigger use the supplied database handle; they join the current transaction and publish nothing before commit.',
+  },
+  'apps/server/src/hub/pairing.ts#PairingManager.installationId': {
+    kind: 'contained',
+    why: 'Reads the installation identity through the injected store accessor to bind a pairing code; it sends and writes nothing.',
+  },
+  'apps/server/src/store/machine-links.ts#MachineLinksRepository.scheduleScan': {
+    kind: 'contained',
+    why: 'The store binding schedules the connect-scans housekeeping row in the link write transaction; the worker wake-up follows commit and rollback discards the job.',
+  },
+  'packages/protocol/src/command-status/define.ts#CommandStatusDeclaration.outcome': {
+    kind: 'contained',
+    why: 'A command kind computes its record end from the supplied command, record and machine name; the declaration requires a pure function and publishes nothing.',
+  },
+  'apps/server/src/workspace-rates.ts#WorkspaceRateLimiter.exemptOf': {
+    kind: 'contained',
+    why: 'Checks whether the workspace belongs to the configured set of permanently held workspaces; a policy read with no external effect.',
+  },
+  'apps/server/src/workspace-rates.ts#WorkspaceRateLimiter.now': {
+    kind: 'contained',
+    why: 'Reads time to refill process-local token buckets; no I/O or external publication.',
+  },
+  'apps/server/src/modules/operations/store.ts#OperationStore.cleanupPending': {
+    kind: 'contained',
+    why: 'The store binding schedules operations.cleanup in the transaction marking cleanup pending; rollback removes the job and its wake-up waits for commit.',
+  },
+  'apps/server/src/modules/credentials/chatgpt-plan/authorize.ts#ChatgptSignIn.alsoSave': {
+    kind: 'contained',
+    why: 'The sign-in service adds the chatgpt.listen machine-command rows in the attempt insert transaction; no daemon is contacted and rollback removes both.',
+  },
+  'apps/server/src/modules/credentials/chatgpt-plan/authorize.ts#ChatgptSignIn.alsoOnClaim': {
+    kind: 'contained',
+    why: 'The pasted sign-in binding cancels the saved listener command in the claim transaction; delivery of the cancellation follows commit.',
+  },
+  'apps/server/src/modules/credentials/durable-stops.ts#DurableStops.now': {
+    kind: 'contained',
+    why: 'Reads time for durable stop deadlines; nothing outside the process observes the read.',
+  },
+  'apps/server/src/modules/logs/fleet-director.ts#FleetLogLevelDeps.settingChanged': {
+    kind: 'contained',
+    why: 'Composition binds this to nudgeMachine, which writes the setting nudge in the setting transaction and publishes its wake-up after commit.',
+  },
+  'packages/identity/src/types.ts#AppliedCursor.run': {
+    kind: 'opaque',
+    why: 'The member apply callback forwarded through AppliedCursor.transaction to the edition transaction runner; it is the caller-supplied body, not an external publication.',
+  },
+  'apps/server/src/modules/machines/machine-reads.ts#MachineReads.presenceNow': {
+    kind: 'contained',
+    why: 'Takes one presence snapshot from the machine process memory or saved machine-link rows; it neither contacts a daemon nor publishes a change.',
+  },
+  'apps/server/src/modules/machines/machine-reads.ts#MachinePresence.daemon': {
+    kind: 'contained',
+    why: 'Tests the already-read presence snapshot for a daemon link; no I/O or publication.',
+  },
+  'apps/server/src/modules/files/stored-bytes.ts#UploadBytes.releaseUploadBytes': {
+    kind: 'contained',
+    why: 'The storedByteUploads binding defers the global reservation release with afterCommit while a span is open, so a rollback gives no bytes back.',
+  },
+  'apps/server/src/modules/files/immediate-blob-deletions.ts#BlobDeletions.delete': {
+    kind: 'contained',
+    why: 'Both production and standalone bindings use deleteAfterCommit: inside a span they either enqueue deletion rows in that unit or defer all storage access until its commit.',
+  },
+  'apps/server/src/modules/messages/service.ts#SpawnOnWake.spawn': {
+    kind: 'contained',
+    why: 'makeSpawnOnWake writes a session.launch record through the supplied message writer; the launch and message hand-off share the transaction and the machine acts after commit.',
+  },
+  'apps/server/src/modules/interactions/service.ts#AskGuard.AskGuard': {
+    kind: 'opaque',
+    why: 'The caller-supplied guard of the ask insert, operating on the stored session row; its body is checked where the caller supplies it inside a span.',
+  },
+  'apps/server/src/modules/interactions/service.ts#InteractionService.only': {
+    kind: 'contained',
+    why: 'The settleMatching callers supply predicates over an interaction row to select which asks to settle; those predicates only inspect the row.',
+  },
+  'apps/server/src/modules/issues/service/types.ts#IssueDeps.issueMemberRows': {
+    kind: 'contained',
+    why: 'Reads the durable member-session facts of the issue through issueMemberRows in the API composition; no write or external publication.',
+  },
+  'apps/server/src/modules/issue-session-rows.ts#IssueSessionRowsDeps.failMessagesToRemovedSessions': {
+    kind: 'contained',
+    why: 'The message service fails waiting mail and stores sender notices in the removal transaction through the supplied write scope; subscriber delivery waits for commit.',
+  },
+  'apps/server/src/modules/sessions/turn-rows.ts#TurnRowParts.handingOn': {
+    kind: 'contained',
+    why: 'MessageDeliveryService.onQueuedInputHandingOn moves the message ledger row through the supplied writer in the queued-input transaction; rollback discards both.',
+  },
+  'apps/server/src/modules/sessions/turn-rows.ts#TurnRowParts.onWakeUnavailable': {
+    kind: 'contained',
+    why: 'MessageDeliveryService.onWakeUnavailable records sender notices and message state in the wake transaction; notice delivery waits for its commit.',
+  },
+  'apps/server/src/modules/sessions/turn-rows.ts#TurnRowParts.now': {
+    kind: 'contained',
+    why: 'Reads time for queued input and run-command rows; no external publication.',
+  },
+  'apps/server/src/modules/sessions/queued-input-authz.ts#QueuedInputAuthzPorts.authorizeQueuedMessage': {
+    kind: 'contained',
+    why: 'The message apply check reads the queued message and its sender authorization from rows; it sends no message and changes no external state.',
+  },
+  'apps/server/src/modules/sessions/session-principals.ts#SessionPrincipalPorts.issueForCwd': {
+    kind: 'contained',
+    why: 'Reads the issue whose worktree contains the path through the issue access index; no write or publication.',
+  },
+  'apps/server/src/modules/sessions/session-principals.ts#SessionPrincipalPorts.get': {
+    kind: 'contained',
+    why: 'Looks up resident session ownership facts in this process, falling back to durable rows elsewhere; the lookup has no external effect.',
+  },
+  'apps/server/src/modules/sessions/session-access.ts#SessionAccessDeps.sessionById': {
+    kind: 'contained',
+    why: 'Reads one session row for authorization through SessionRecords; no write or publication.',
+  },
+  'apps/server/src/modules/sessions/session-access.ts#SessionAccessDeps.sessionIdsWithPrefix': {
+    kind: 'contained',
+    why: 'Reads matching session identifiers by primary-key range to resolve a prefix; no write or publication.',
+  },
+  'apps/server/src/modules/sessions/session-access.ts#SessionAccessDeps.ownerOf': {
+    kind: 'contained',
+    why: 'Reads the durable session owner for the private-session access gate; no write or publication.',
+  },
+  'apps/server/src/modules/sessions/session-access.ts#SessionVisibility.SessionVisibility': {
+    kind: 'contained',
+    why: 'The visibility policy only narrows access by inspecting the principal and session; the production default returns true without I/O.',
+  },
+  'apps/server/src/log-rate.ts#LogRate.now': {
+    kind: 'contained',
+    why: 'Reads the diagnostic rate limiter clock; only the process-local log suppression count can change.',
+  },
+  'apps/server/src/command-principal.ts#AsyncDelegationIndex.isMember': {
+    kind: 'contained',
+    why: 'Reads whether the human is an active member of this workspace while resolving a principal; no write or publication.',
+  },
+  'apps/server/src/command-principal.ts#AsyncDelegationIndex.parentSessionOf': {
+    kind: 'contained',
+    why: 'Reads the stored parent session to resolve a delegation chain; no write or publication.',
+  },
+  'apps/server/src/command-principal.ts#AsyncDelegationIndex.onBehalfOfFor': {
+    kind: 'contained',
+    why: 'Reads the human owner of the root delegated session; no write or publication.',
+  },
+  'packages/sync/src/adapters/sqlite/sync-repository.ts#SyncRepository.queueDeadlineScheduled': {
+    kind: 'contained',
+    why: 'The store binding schedules queued-messages-expiry in the queue insert transaction; rollback removes the deadline and the worker wake-up waits for commit.',
+  },
+  'apps/server/src/api-services.ts#NoticeReassignment.NoticeReassignment': {
+    kind: 'contained',
+    why: 'The named composition callback reads participant names and stores reassignment mail with sendInTransaction in the issue write; delivery follows the outer commit.',
+  },
+  'packages/model/src/ids/device-id.ts#<module>.randomUUID': {
+    kind: 'contained',
+    why: 'The locally typed crypto.randomUUID generates a record identifier in memory; no value is published until the surrounding write commits.',
+  },
+  'apps/server/src/modules/workspace-purge/purge-job.ts#<module>.write': {
+    kind: 'opaque',
+    why: 'The purge batch callback, supplied by untilEmpty for bounded SQL deletes; the batch runs in the declared job checkpoint and system transaction.',
+  },
+  'packages/sync/src/adapters/sqlite/prepared.ts#<module>.queryHandle': {
+    kind: 'contained',
+    why: 'The queryHandle overload constructs a scoped database capability and its proxy; it performs no statement, I/O or publication.',
+  },
+  'apps/server/src/store/executor/sync-drizzle.ts#ExecutorTransaction.ExecutorTransaction': {
+    kind: 'contained',
+    why: 'The ambient executor runner behind the declared TransactionRunner opener; it forwards the already-checked span body into the same unit of work.',
+  },
   'packages/protocol/src/refs.ts#<module>.isTaken': {
     kind: 'opaque',
     why: 'The synchronous collision predicate supplied to derivePrefix: the repository passes Set.has over already-read prefixes, and the supplied callback body is walked at its call site, so prefix selection adds no external effect.',

@@ -1017,9 +1017,8 @@ export async function composeApiServices(parts: ApiServiceParts): Promise<ApiSer
   const issueArbitration = new IssueAuthorityArbitration(writes.system('issues.server'))
   const readRepo = createGitReader(machineQueries, (cwd) => resolveGitMachine(store, cwd))
   // Late-bound: the messages service is composed below.
-  let noticeReassignment:
-    | ((writer: MessageWriter, facts: ReassignmentFacts) => Promise<void>)
-    | undefined
+  type NoticeReassignment = (writer: MessageWriter, facts: ReassignmentFacts) => Promise<void>
+  let noticeReassignment: NoticeReassignment | undefined
   const issues = IssueService.compose({
     store,
     // MENTIONS IN COMMENTS (POD-6881): matched against the active members.
