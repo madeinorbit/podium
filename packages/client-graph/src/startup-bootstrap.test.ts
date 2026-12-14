@@ -49,13 +49,16 @@ function fixture(initial = rows()) {
     }
     for (const listener of listeners) listener(event)
   }
-  const open = (yieldToHost: () => Promise<void> = async () => {}) =>
+  const open = (
+    yieldToHost: () => Promise<void> = async () => {},
+    issueIds: readonly string[] = ['task-0'],
+  ) =>
     createWorklistPool(
       source,
       fixedLocals({ selectedIssueId: null, coarseNow: Date.parse(stamp) }).source,
       { worklist: 'demand' },
       'worklist',
-      { issueIds: ['task-0'], yieldToHost },
+      { issueIds, yieldToHost },
     )
   return { source, emit, open }
 }
@@ -243,8 +246,29 @@ it('cancels work on disposal and cannot publish into the retired pool', async ()
   expect(handle.pool.tables.issue.size).toBe(0)
 })
 
-it('uses the complete path when no remembered row survives', () => {
+it.each([[], ['missing-task']])(
+  'batches the complete graph without a surviving remembered row (%j)',
+  async (issueIds) => {
+    const f = fixture()
+    const admitted: number[] = []
+    const handle = f.open(async () => {
+      admitted.push(handle.pool.tables.issue.size)
+    }, issueIds)
+    try {
+      expect(handle.pool.tables.issue.size).toBe(0)
+      expect(handle.startup).toBeDefined()
+      expect(await handle.startup!.finish()).toBe(true)
+      expect(admitted).toEqual([32, 64, 96])
+      expect(handle.pool.tables.issue.size).toBe(97)
+    } finally {
+      handle.dispose()
+    }
+  },
+)
+
+it('keeps the complete path for a source without a bootstrap cursor', () => {
   const f = fixture([issue('other')])
+  f.source.bootstrapRows = undefined
   const handle = f.open()
   try {
     expect(handle.startup).toBeUndefined()
@@ -355,6 +379,14 @@ it('limits rich field preparation to the viewport subtree', async () => {
   const release = await handle.pool.worklist.retainInBatches(async () => {})
   expect(handle.pool.worklist.children('task-0')).toEqual(['child'])
   const touched = new Set<string>()
+  const readiness = new Set<string>()
+  const readyGetter = Object.getOwnPropertyDescriptor(WorklistIssue.prototype, 'ready')!.get!
+  const readReady = vi
+    .spyOn(WorklistIssue.prototype, 'ready', 'get')
+    .mockImplementation(function (this: WorklistIssue) {
+      readiness.add(this.id)
+      return readyGetter.call(this)
+    })
   const getter = Object.getOwnPropertyDescriptor(WorklistIssue.prototype, 'progress')!.get!
   const read = vi.spyOn(WorklistIssue.prototype, 'progress', 'get').mockImplementation(function (
     this: WorklistIssue,
@@ -366,9 +398,11 @@ it('limits rich field preparation to the viewport subtree', async () => {
   try {
     await preparation.ready
     expect(touched).toEqual(new Set(['task-0', 'child']))
+    expect(readiness).toEqual(new Set(['task-0', 'child']))
   } finally {
     preparation.dispose()
     read.mockRestore()
+    readReady.mockRestore()
     release()
     handle.dispose()
   }

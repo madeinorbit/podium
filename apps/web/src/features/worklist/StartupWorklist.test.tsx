@@ -57,7 +57,7 @@ afterEach(() => {
   errors.length = 0
 })
 
-async function open(priority = false) {
+async function open(priority = false, remembered: 'warm' | 'fresh' | 'stale' = 'warm') {
   localStorage.clear()
   history.replaceState(null, '', '/')
   vi.spyOn(startupScheduler, 'afterStartupPaint').mockImplementation((task) => {
@@ -96,13 +96,19 @@ async function open(priority = false) {
         throw new Error(error)
       }}
       attachRuntime={(owner) => {
-        owner.ui.setDevicePref(
-          UI_STATE_KEYS.worklistViewport,
-          JSON.stringify({
-            version: 1,
-            sections: [{ key: 'synthetic-repo', ids: ['synthetic-0', 'synthetic-1'] }],
-          }),
-        )
+        if (remembered !== 'fresh')
+          owner.ui.setDevicePref(
+            UI_STATE_KEYS.worklistViewport,
+            JSON.stringify({
+              version: 1,
+              sections: [
+                {
+                  key: 'synthetic-repo',
+                  ids: remembered === 'warm' ? ['synthetic-0', 'synthetic-1'] : ['missing-task'],
+                },
+              ],
+            }),
+          )
         return attachWorklistPool(owner, (error) => errors.push(error))
       }}
     >
@@ -113,9 +119,26 @@ async function open(priority = false) {
       <PoolSidebarUnified />
     </StoreProvider>,
   )
-  await screen.findByText('Synthetic task 0')
+  if (remembered === 'warm') await screen.findByText('Synthetic task 0')
+  else await waitFor(() => expect(start).toBeDefined())
   return fixture
 }
+
+it.each(['fresh', 'stale'] as const)(
+  'prepares a %s workspace before publishing the complete worklist',
+  async (remembered) => {
+    await open(false, remembered)
+    expect(full).toBeNull()
+    expect(screen.queryByText('Synthetic task 0')).toBeNull()
+    await act(async () => {
+      await start!()
+    })
+    await screen.findByText('Synthetic task 0')
+    expect(full!.tables.issue.size).toBe(97)
+    expect(screen.queryByTestId('worklist-startup')).toBeNull()
+    expect(errors).toEqual([])
+  },
+)
 
 it('paints current cached records and accepts selection before the complete graph, without partial progress', async () => {
   const fixture = await open()
