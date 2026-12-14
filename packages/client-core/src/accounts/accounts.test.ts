@@ -278,7 +278,7 @@ describe('one sign-in decision for both credential deliveries', () => {
     })
     expect(await client.probeAuth('https://a.example')).toMatchObject({
       kind: 'ready',
-      auth: { kind: 'failure', failure: { kind: code === 400 ? 'auth-insecure' : 'auth-refused' } },
+      auth: { kind: 'failure', failure: { kind: 'auth-refused', status: code } },
     })
   })
 

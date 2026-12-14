@@ -174,7 +174,7 @@ function webProfile(): { profile: ServerProfile; config: ServerConfig } {
   const explicitOverride = overrideFromUrl(window.location.href)
   const origin = explicitOverride ?? sameSiteBuildServer() ?? window.location.origin
   const selector = workspaceSelectorFromLocation(window.location)
-  const config = configFor(origin, origin !== window.location.origin, selector)
+  const config = configFor(origin, explicitOverride !== null, selector)
   return {
     config,
     profile: singleServerProfile(config.httpOrigin, config.workspaceId),

@@ -25,6 +25,7 @@ declare const process: { env?: Record<string, string | undefined> } | undefined
 
 let activeRuntimeConfig: ServerConfig | undefined
 let activeRuntimeBearer: string | null = null
+let workspaceScopedLogOrigin: string | undefined
 
 export function envServer(): string | undefined {
   if (typeof process === 'undefined') return undefined
@@ -108,10 +109,22 @@ export function setActiveServerRuntime(
 
 export function activeServerHttpOrigin(): string | undefined {
   try {
-    return readServerConfig().httpOrigin
+    const config = readServerConfig()
+    if (
+      config.httpOrigin === workspaceScopedLogOrigin &&
+      !config.workspaceId &&
+      !config.workspaceSlug
+    )
+      return undefined
+    return config.httpOrigin
   } catch {
     return undefined
   }
+}
+
+/** Hosted log ingestion needs the same workspace as every other data-plane call. */
+export function setServerLogScope(httpOrigin: string, hosted: boolean): void {
+  workspaceScopedLogOrigin = hosted ? httpOrigin : undefined
 }
 
 export function activeServerBearer(): string | null {

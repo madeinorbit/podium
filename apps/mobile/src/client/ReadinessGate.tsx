@@ -5,15 +5,17 @@ import {
 } from '@podium/client-core/react/server-capabilities'
 import type { ServerReadiness } from '@podium/model'
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { Platform } from 'react-native'
 import { type ReadinessDisplayState, ReadinessScreen } from '../components/ReadinessScreen'
 import { startupTiming } from '../lib/startup-timing'
 import { demoEnabled } from './demoData'
+import { HostedWorkspaceEntry } from './HostedWorkspaceEntry'
 import { heldOfflineStatus } from './held-offline'
 import { LaunchReadyView } from './launch-ready'
 import { createPlatformConnectivity } from './platform-connectivity'
 import { fetchServerReadiness, ReadinessAnswerError, readinessRecheckDelayMs } from './readiness'
 import { useOptionalServerProfile } from './server-profile-context'
-import { readServerConfig } from './trpc'
+import { readServerConfig, setServerLogScope } from './trpc'
 
 /** `offline`: no answer, and the device holds data it may open (POD-7176). */
 type GateState = 'checking' | 'unreachable' | 'offline' | ServerReadiness
@@ -75,8 +77,10 @@ export function ReadinessGate({ children }: { children: ReactNode }) {
       .measure('server.readiness', () => fetchServerReadiness(config.httpOrigin))
       .then(
         (readiness) => {
+          if (!alive) return
+          setServerLogScope(config.httpOrigin, readiness.server?.capabilities.hosted === true)
           startupTiming.mark(`server.readiness.${readiness.state}`)
-          if (alive) setState(readiness)
+          setState(readiness)
         },
         async (cause: unknown) => {
           // No answer at all (no network, a timeout): open what this device
@@ -201,7 +205,11 @@ export function ReadinessGate({ children }: { children: ReactNode }) {
     const capabilities = state.server?.capabilities ?? legacyServerCapabilities
     return (
       <ServerCapabilitiesContext.Provider value={capabilities}>
-        {children}
+        {Platform.OS === 'web' && capabilities.hosted && !config.workspaceId ? (
+          <HostedWorkspaceEntry config={config} />
+        ) : (
+          children
+        )}
       </ServerCapabilitiesContext.Provider>
     )
   }

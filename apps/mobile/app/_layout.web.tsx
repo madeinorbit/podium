@@ -2,6 +2,7 @@ import { Stack } from 'expo-router/js-stack'
 import { Easing } from 'react-native'
 import { installE2eRouterHook } from '../src/client/e2e-router-hook'
 import { RootLayoutShell, type RootNavigationProps } from '../src/client/root-layout-shell'
+import { useWorkspaceRoute } from '../src/client/use-workspace-route'
 import { registerPhoneServiceWorker } from '../src/lib/phone-service-worker'
 import { noticeScreenLayout } from '../src/navigation/notice-screen-layout'
 import { color } from '../src/theme/theme'
@@ -23,6 +24,7 @@ const reducedMotionTransition = {
 }
 
 function WebNavigation({ reduceMotion }: RootNavigationProps) {
+  useWorkspaceRoute()
   return (
     <Stack
       initialRouteName="(tabs)"

@@ -259,12 +259,10 @@ export async function resolveAccountPrincipal(args: {
   }
   if (!response.ok) await readAuthRefusal(response)
   if (!response.ok)
-    throw new ReplicaGateError(
-      'authenticated account is unavailable',
-      response.status === 400
-        ? { kind: 'auth-insecure' }
-        : { kind: 'auth-refused', status: response.status },
-    )
+    throw new ReplicaGateError('authenticated account is unavailable', {
+      kind: 'auth-refused',
+      status: response.status,
+    })
   const body = await response.json().catch(() => {
     throw new ReplicaGateError('authenticated account is unavailable', { kind: 'auth-intercepted' })
   })
@@ -373,12 +371,10 @@ export function createAuthClient(options: {
           ...(includeOptions ? await signInOptions(origin) : {}),
         }
       }
-      throw new ReplicaGateError(
-        'auth status failed: ' + response.status,
-        response.status === 400
-          ? { kind: 'auth-insecure' }
-          : { kind: 'auth-refused', status: response.status },
-      )
+      throw new ReplicaGateError('auth status failed: ' + response.status, {
+        kind: 'auth-refused',
+        status: response.status,
+      })
     }
     if (bearer && !origin.startsWith('https://'))
       throw new ReplicaGateError(httpsRequiredRefusal().message, {

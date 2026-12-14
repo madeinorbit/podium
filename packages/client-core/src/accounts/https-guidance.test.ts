@@ -1,5 +1,10 @@
 import { expect, test, vi } from 'vitest'
-import { cookieCredentials, createAuthClient, preflightServer } from './index'
+import {
+  cookieCredentials,
+  createAuthClient,
+  preflightServer,
+  resolveAccountPrincipal,
+} from './index'
 
 const guidance = {
   error: 'https_required',
@@ -9,6 +14,21 @@ const guidance = {
   docsUrl:
     'https://github.com/madeinorbit/podium/blob/main/docs/adding-a-machine.md#https-for-sign-in',
 }
+
+test('a hosted workspace selector refusal is not an HTTPS refusal', async () => {
+  const response = () => Response.json({ error: 'workspace_required' }, { status: 400 })
+  const client = createAuthClient({ credentials: cookieCredentials, fetch: async () => response() })
+  expect(await client.probeAuth('https://api.example')).toMatchObject({
+    kind: 'ready',
+    auth: { kind: 'failure', failure: { kind: 'auth-refused', status: 400 } },
+  })
+  await expect(
+    resolveAccountPrincipal({
+      fetchStatus: async () => response(),
+      inspectNamespaces: () => [],
+    }),
+  ).rejects.toMatchObject({ failure: { kind: 'auth-refused', status: 400 } })
+})
 
 test.each([
   'browser',

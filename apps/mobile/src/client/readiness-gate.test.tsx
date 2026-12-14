@@ -21,12 +21,14 @@ vi.mock('@react-native-async-storage/async-storage', () => ({
 }))
 
 import { ReadinessGate } from './ReadinessGate'
+import { setServerLogScope } from './trpc'
 
 afterEach(() => {
   cleanup()
   vi.unstubAllGlobals()
   window.history.replaceState({}, '', '/')
   window.localStorage.clear()
+  setServerLogScope('', false)
 })
 
 /** What a replica opening writes once the server named its member. */
@@ -65,6 +67,7 @@ describe('mobile server readiness gate', () => {
     expect(screen.queryByText(/setup|restart|APP/i)).toBeNull()
   })
   it('passes the server flags through without parking an empty hosted workspace', async () => {
+    window.history.replaceState({}, '', '/mobile/?workspaceId=ws_test')
     function Workspace() {
       return <div>{useServerCapabilities().hosted ? 'Podium Cloud' : 'Local'}</div>
     }
