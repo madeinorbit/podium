@@ -1,10 +1,12 @@
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { addSink, type LogRecord } from '@podium/logger'
 import { asMachineId } from '@podium/model'
 import { MACHINE_QUERY_KINDS, type QueryAnswer, type QueryRequest } from '@podium/protocol'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { transcriptRecordMapperFor } from '../../harness-manifest'
+import { followUpAfterCommit } from '../../store/executor/executor'
 import { forceFeature } from '../../test-support/features'
 import { LAKE_BACKENDS } from '../../test-support/lake-backends'
 import { openTestStore } from '../../test-support/open-test-store'
@@ -35,21 +37,21 @@ function mirrorQueries() {
   return { queries, asked }
 }
 
-describe.each(LAKE_BACKENDS)('TranscriptLake mirror fence on the $name lake', (backendKind) => {
-  const cleanups: (() => void)[] = []
+describe.each(LAKE_BACKENDS)('TranscriptLake mirror lifecycle on the $name lake', (backendKind) => {
+  const cleanups: (() => void | Promise<void>)[] = []
 
-  afterEach(() => {
-    for (const cleanup of cleanups.splice(0).reverse()) cleanup()
+  afterEach(async () => {
+    for (const cleanup of cleanups.splice(0).reverse()) await cleanup()
   })
 
-  it('exposes pause/drain/resume without losing dirty mirror work', async () => {
+  async function setup(now: () => number = Date.now) {
     const store = await openTestStore(':memory:')
     const backend = backendKind.create()
     const mirrorReads = mirrorQueries()
     const lake = new TranscriptLake(
       {
         store: store.conversations,
-        now: Date.now,
+        now,
         queries: mirrorReads.queries,
         parseForAgentKind: (agentKind) => transcriptRecordMapperFor(agentKind),
         findSessionByNativeId: async () => undefined,
@@ -61,7 +63,135 @@ describe.each(LAKE_BACKENDS)('TranscriptLake mirror fence on the $name lake', (b
       () => store.close(),
       () => lake.dispose(),
     )
+    return { store, backend, mirrorReads, lake }
+  }
 
+  it.each(['sweep', 'resume'] as const)(
+    'keeps a post-commit %s drain alive after the discovery lease ends',
+    async (launch) => {
+      const { store, backend, mirrorReads, lake } = await setup()
+      const machineId = asMachineId('m1')
+      const nativeIds = Array.from({ length: 5 }, (_, i) => `startup-${i}`)
+      const content = Buffer.from('transcript bytes\n')
+      const records: LogRecord[] = []
+      cleanups.push(addSink({ name: 'mirror-scope-test', write: (r) => records.push(r) }))
+
+      // Reproduce activeIncarnation resuming after the discovery follow-up has
+      // returned: the cursor read finishes, but its continuation stays parked.
+      let releaseCursor!: () => void
+      const cursorRead = new Promise<void>((resolve) => {
+        releaseCursor = resolve
+      })
+      const mirror = store.conversations.mirror
+      const readCursor = mirror.mirrorCursor.bind(mirror)
+      const spy = vi.spyOn(mirror, 'mirrorCursor').mockImplementationOnce(async (...args) => {
+        const cursor = await readCursor(...args)
+        await cursorRead
+        return cursor
+      })
+      cleanups.push(() => {
+        spy.mockRestore()
+      })
+      if (launch === 'resume') await lake.pauseMirroring()
+      try {
+        await store.transact(async () => {
+          for (const nativeId of nativeIds) {
+            await store.conversations.registry.ensure({
+              machineId,
+              nativeId,
+              providerId: 'claude-code-jsonl',
+              path: `/transcripts/${nativeId}.jsonl`,
+              sizeBytes: content.length,
+            })
+          }
+          if (launch === 'resume') await lake.triggerSweep(machineId)
+          await followUpAfterCommit(
+            () =>
+              launch === 'sweep' ? lake.triggerSweep(machineId) : lake.resumeMirroring(),
+            'conversation lake sweep',
+          )
+        })
+      } finally {
+        releaseCursor()
+      }
+
+      for (let i = 0; i < nativeIds.length; i++) {
+        await vi.waitFor(() => expect(mirrorReads.asked).toHaveLength(i + 1))
+        expect(mirrorReads.asked[i]?.request.offset).toBe(0)
+        mirrorReads.asked[i]?.answer({
+          data: content.toString('base64'),
+          fileSize: content.length,
+          eof: true,
+          device: '1',
+          inode: String(i + 1),
+        })
+      }
+      await vi.waitFor(async () => {
+        expect(await mirror.segmentsToMirrorDirty(machineId)).toEqual([])
+      })
+      await lake.pauseMirroring()
+      for (const nativeId of nativeIds) {
+        expect(await mirror.mirrorCursor(machineId, nativeId)).toBe(content.length)
+        expect(await mirror.activeIncarnation(machineId, nativeId)).toBeDefined()
+        expect(await backend.read(machineId, nativeId)).toEqual(content)
+      }
+      expect(records.filter((r) => r.ns === 'sync:mirror' && r.level === 'warn')).toEqual([])
+    },
+  )
+
+  it('retries a backed-off segment on a later post-commit sweep after five minutes', async () => {
+    let now = Date.parse('2026-12-14T01:06:04.000Z')
+    const { store, backend, mirrorReads, lake } = await setup(() => now)
+    const machineId = asMachineId('m1')
+    const nativeId = 'retry-after-backoff'
+    const content = Buffer.from('recover these transcript bytes\n')
+    const records: LogRecord[] = []
+    cleanups.push(addSink({ name: 'mirror-retry-test', write: (r) => records.push(r) }))
+    await store.conversations.registry.ensure({
+      machineId,
+      nativeId,
+      providerId: 'claude-code-jsonl',
+      path: `/transcripts/${nativeId}.jsonl`,
+      sizeBytes: content.length,
+    })
+    const sweep = async () => {
+      await store.transact(async () => {
+        await followUpAfterCommit(() => lake.triggerSweep(machineId), 'conversation lake sweep')
+      })
+    }
+    await sweep()
+    await vi.waitFor(() => expect(mirrorReads.asked).toHaveLength(1))
+    mirrorReads.asked[0]?.answer({ data: '', fileSize: 0, eof: false, error: 'temporary failure' })
+    await vi.waitFor(() => {
+      expect(records.filter((r) => r.ns === 'sync:mirror' && r.level === 'warn')).toHaveLength(1)
+    })
+    expect(await store.conversations.mirror.mirrorCursor(machineId, nativeId)).toBe(0)
+    expect(await backend.read(machineId, nativeId)).toEqual(Buffer.alloc(0))
+    expect(await store.conversations.mirror.segmentsToMirrorDirty(machineId)).toHaveLength(1)
+
+    now += 5 * 60_000 - 1
+    await sweep()
+    expect(mirrorReads.asked).toHaveLength(1)
+    now += 1
+    await sweep()
+    await vi.waitFor(() => expect(mirrorReads.asked).toHaveLength(2))
+    expect(mirrorReads.asked[1]?.request.offset).toBe(0)
+    mirrorReads.asked[1]?.answer({
+      data: content.toString('base64'),
+      fileSize: content.length,
+      eof: true,
+    })
+    await vi.waitFor(async () => {
+      expect(await store.conversations.mirror.segmentsToMirrorDirty(machineId)).toEqual([])
+    })
+    await lake.pauseMirroring()
+    expect(await store.conversations.mirror.mirrorCursor(machineId, nativeId)).toBe(content.length)
+    expect(await backend.read(machineId, nativeId)).toEqual(content)
+    expect(records.filter((r) => r.ns === 'sync:mirror' && r.level === 'warn')).toHaveLength(1)
+  })
+
+  it('exposes pause/drain/resume without losing dirty mirror work', async () => {
+    const { store, backend, mirrorReads, lake } = await setup()
     const nativeId = 'transfer-fence'
     const sourcePath = '/home/u/.claude/projects/-proj/transfer-fence.jsonl'
     const content = Buffer.from(
