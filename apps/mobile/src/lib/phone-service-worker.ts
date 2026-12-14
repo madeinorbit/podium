@@ -32,6 +32,7 @@ import {
   startReloadHandshake,
 } from '@podium/client-core/service-worker'
 import { createLogger } from '@podium/logger'
+import { navigatePhonePage } from './phone-page-lifecycle'
 import { freshPhoneBuildUrl } from './phone-reload-route'
 
 export const PHONE_SERVICE_WORKER_URL = '/mobile/sw.js'
@@ -73,8 +74,9 @@ let registered: Promise<ServiceWorkerRegistration | undefined> | undefined
 /** Reload this document, at most once, whoever asks first. */
 export function reloadOnce(
   location: Pick<Location, 'reload'> | undefined = browserEnv()?.location,
+  reason = 'user-refresh',
 ) {
-  if (location) navigateOnce(() => location.reload())
+  if (location) navigateOnce(() => navigatePhonePage(reason, () => location.reload()))
 }
 
 function navigateOnce(navigate: () => void): void {
@@ -110,7 +112,7 @@ export function registerPhoneServiceWorker(
     // older precache, so there is nothing to reload for.
     if (!servedByWorker) return
     swLog.info('a new phone build took control of this page; reloading')
-    reloadOnce(location)
+    reloadOnce(location, 'service-worker-takeover')
   })
   registered = new Promise((resolve) => {
     env.whenLoaded(() => {
@@ -191,7 +193,11 @@ async function recoverPhoneBuild(
   } finally {
     clearTimeout(timer)
   }
-  navigateOnce(() => location.replace(freshPhoneBuildUrl(location.href)))
+  navigateOnce(() =>
+    navigatePhonePage('service-worker-recovery', () =>
+      location.replace(freshPhoneBuildUrl(location.href)),
+    ),
+  )
 }
 
 /** Tests only: forget the registration and the reload latch. */

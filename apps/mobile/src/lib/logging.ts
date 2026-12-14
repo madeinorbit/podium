@@ -23,14 +23,10 @@ import mobileConfig from '../../app.json'
  *     `logs.forward`/`logs.crash` take plain JSON and `makeMobileTrpc` uses no
  *     transformer, so this sends exactly the bytes the batch link would.
  *
- * A GENUINELY FATAL MOBILE CRASH MOSTLY SHIPS NOTHING, and that is accepted for
- * now rather than overlooked. `report()` starts an async `fetch` and the chained
- * handler then lets the platform kill the process, so the report only lands if
- * the request happens to get out first. The desktop shell solves this with an
- * on-disk pending queue replayed by the next launch; the phone has no equivalent
- * yet (POD-1918). What survives today is the non-fatal case — a caught-but-
- * reported error, a rejection, a JS error the app recovers from — plus whatever
- * a fatal manages to flush. Do not read an empty crash list as "no crashes".
+ * Web installs browser error/rejection capture before the router and flushes
+ * through keepalive fetch on crashes, pagehide and backgrounding. A browser
+ * process kill cannot run JavaScript: the next boot diagnoses its last persisted
+ * lifecycle checkpoint. Native fatal delivery remains best effort (POD-1918).
  *
  * THE FORWARDING SINK PINS NO THRESHOLD, on either client. It follows the
  * namespace level, so `setLogLevel('debug')` raises the console and the
@@ -43,9 +39,15 @@ import {
   type ClientLogging,
   installClientLogging,
   type LogTransport,
+  type UnloadLogTransport,
 } from '@podium/client-core/logging'
 import { createLogger, type LogLevel } from '@podium/logger'
 import { PRODUCT_VERSION_META } from '@podium/protocol'
+import {
+  browserPhonePageEnv,
+  installPhonePageLifecycle,
+  phonePageContext,
+} from './phone-page-lifecycle'
 
 /**
  * WHICH BUILD OF THE PHONE IS RUNNING — read off the page first, the environment
@@ -106,7 +108,7 @@ export interface CaptureScope {
 
 export interface CaptureHandlers {
   /** A thrown error that nothing caught. `isFatal` is React Native's own bit. */
-  onUncaught(error: unknown, isFatal: boolean): void
+  onUncaught(error: unknown, isFatal: boolean, context?: Record<string, unknown>): void
   /** A promise rejection nothing handled. */
   onUnhandledRejection(reason: unknown): void
 }
@@ -142,6 +144,7 @@ export const DEFAULT_REJECTION_GRACE_MS = 2000
 export interface CaptureOptions {
   /** Overridden only by tests, which drive the grace period with fake timers. */
   rejectionGraceMs?: number
+  browser?: boolean
 }
 
 export function installGlobalErrorCapture(
@@ -151,6 +154,21 @@ export function installGlobalErrorCapture(
 ): InstalledCapture {
   const undo: Array<() => void> = []
   let uncaught = false
+
+  if (options.browser && typeof scope.addEventListener === 'function') {
+    const listener = (event: unknown) => {
+      const e = event as ErrorEvent
+      handlers.onUncaught(e.error ?? new Error(e.message || 'uncaught browser error'), false, {
+        source: 'window.onerror',
+        filename: e.filename,
+        lineno: e.lineno,
+        colno: e.colno,
+      })
+    }
+    scope.addEventListener('error', listener)
+    undo.push(() => scope.removeEventListener?.('error', listener))
+    uncaught = true
+  }
 
   const errorUtils = scope.ErrorUtils
   if (errorUtils && typeof errorUtils.setGlobalHandler === 'function') {
@@ -251,6 +269,9 @@ export interface FetchTransportOptions {
   /** Web uses its HttpOnly cookie; native must never consult an ambient cookie jar. */
   credentials?: RequestCredentials
   fetchImpl?: typeof fetch
+  /** Resolved per send, including workspace routing on hosted phone pages. */
+  headers?: () => HeadersInit
+  keepalive?: boolean
 }
 
 /**
@@ -270,14 +291,19 @@ export function createFetchLogTransport(options: FetchTransportOptions): LogTran
     }
     const doFetch = options.fetchImpl ?? fetch
     const bearer = options.bearer?.()
+    const body = JSON.stringify(input)
     const response = await doFetch(`${origin}/trpc/${procedure}`, {
       method: 'POST',
       credentials: options.credentials ?? 'include',
       headers: {
         'content-type': 'application/json',
         ...(bearer ? { Authorization: `Bearer ${bearer}` } : {}),
+        ...Object.fromEntries(new Headers(options.headers?.()).entries()),
       },
-      body: JSON.stringify(input),
+      body,
+      ...(options.keepalive && new TextEncoder().encode(body).byteLength <= 60 * 1024
+        ? { keepalive: true }
+        : {}),
     })
     if (!response.ok) throw new Error(`${procedure} failed: ${response.status}`)
   }
@@ -287,8 +313,30 @@ export function createFetchLogTransport(options: FetchTransportOptions): LogTran
   }
 }
 
+/** Same JSON endpoint and auth as normal forwarding, handed to the browser before unload. */
+export function createFetchUnloadLogTransport(options: FetchTransportOptions): UnloadLogTransport {
+  const transport = createFetchLogTransport({ ...options, keepalive: true })
+  return {
+    forward(input) {
+      if (!options.httpOrigin()) return false
+      // The shared sink budgets by characters. Enforce the browser's UTF-8 byte budget too.
+      const records = [...input.records]
+      while (
+        records.length > 1 &&
+        new TextEncoder().encode(JSON.stringify({ ...input, records })).byteLength > 60 * 1024
+      )
+        records.shift()
+      if (new TextEncoder().encode(JSON.stringify({ ...input, records })).byteLength > 60 * 1024)
+        return false
+      void transport.forward({ ...input, records }).catch(() => {})
+      return true
+    },
+  }
+}
+
 export interface MobileLoggingOptions {
   transport: LogTransport
+  unloadTransport?: UnloadLogTransport
   scope?: CaptureScope
   /** App version. Defaults to the build-time inline, else `dev`. */
   version?: string
@@ -327,6 +375,8 @@ export function mobileLogging(): MobileLogging | undefined {
 export function installMobileLogging(options: MobileLoggingOptions): MobileLogging {
   if (installed !== undefined) return installed
   const scope = options.scope ?? (globalThis as unknown as CaptureScope)
+  const platform = options.platform ?? Platform.OS
+  const version = options.version ?? appVersion()
 
   // The sinks, the boot level, the process context and the crash reporter are
   // all the SHARED composition root's — same three sinks the browser gets,
@@ -336,7 +386,18 @@ export function installMobileLogging(options: MobileLoggingOptions): MobileLoggi
   const logging = installClientLogging({
     transport: options.transport,
     role: 'mobile',
-    version: options.version ?? appVersion(),
+    version,
+    ...(options.unloadTransport ? { unloadTransport: options.unloadTransport } : {}),
+    ...(platform === 'web'
+      ? {
+          floors: {
+            'mobile:boot': 'info',
+            'mobile:page': 'info',
+            'mobile:reload': 'info',
+            'mobile:sw': 'info',
+          },
+        }
+      : {}),
     ...(options.platform === undefined ? {} : { platform: options.platform }),
     ...(options.level === undefined ? {} : { level: options.level }),
     ...(options.ringCapacity === undefined ? {} : { ringCapacity: options.ringCapacity }),
@@ -345,35 +406,47 @@ export function installMobileLogging(options: MobileLoggingOptions): MobileLoggi
     ...(options.flushIntervalMs === undefined ? {} : { flushIntervalMs: options.flushIntervalMs }),
   })
 
-  const capture = installGlobalErrorCapture(scope, {
-    onUncaught: (error, isFatal) =>
-      logging.reporter.report(error, { source: 'ErrorUtils', isFatal }),
-    onUnhandledRejection: (reason) =>
-      logging.reporter.report(reason ?? new Error('unhandled rejection with no reason'), {
-        source: 'unhandledrejection',
-      }),
-  })
+  const capture = installGlobalErrorCapture(
+    scope,
+    {
+      onUncaught: (error, isFatal, context) => {
+        logging.reporter.report(error, {
+          source: 'ErrorUtils',
+          isFatal,
+          ...context,
+          ...phonePageContext(),
+        })
+        logging.flushOnUnload()
+      },
+      onUnhandledRejection: (reason) => {
+        logging.reporter.report(reason ?? new Error('unhandled rejection with no reason'), {
+          source: 'unhandledrejection',
+          ...phonePageContext(),
+        })
+        logging.flushOnUnload()
+      },
+    },
+    { browser: platform === 'web' },
+  )
   // Which surfaces exist is a property of the BUILD, and a crash that never
   // arrived is indistinguishable from a handler that was never installed unless
   // this line is in the log.
   //
-  // `info` UNDER A `warn` DEFAULT MEANS RING-ONLY, BY DESIGN. At the boot level
-  // this record reaches neither the console nor the server on its own — it lives
-  // in the flight recorder, so it rides along in every crash snapshot, which is
-  // the moment the question "was capture even installed?" gets asked. Raising it
-  // to `warn` would forward a healthy-boot line from every launch of every phone
-  // to buy nothing at the moment of the crash. (`level: 'info'` in the test that
-  // asserts it is therefore reading the ring at a raised level, not propping up
-  // a record that would otherwise be missing.)
+  // Web boots are always forwarded: absence of crashes alone cannot prove
+  // capture works. Native keeps this info record in the crash flight recorder.
   createLogger('mobile:boot').info('log capture installed', {
     rejectionCapture: capture.rejection,
     uncaughtCapture: capture.uncaught,
   })
+  const pageEnv = platform === 'web' ? browserPhonePageEnv() : undefined
+  const disposePage = pageEnv ? installPhonePageLifecycle(version, pageEnv) : undefined
+  if (platform === 'web') void logging.flush()
 
   installed = {
     ...logging,
     capture,
     dispose() {
+      disposePage?.()
       capture.uninstall()
       logging.dispose()
       installed = undefined
@@ -393,13 +466,18 @@ export function startMobileLogging(
   httpOrigin: () => string | undefined,
   platform?: string,
   bearer?: () => string | null,
+  headers?: () => HeadersInit,
 ): MobileLogging {
+  const options: FetchTransportOptions = {
+    httpOrigin,
+    credentials: platform === 'web' ? 'include' : 'omit',
+    ...(bearer ? { bearer } : {}),
+    ...(headers ? { headers } : {}),
+    keepalive: platform === 'web',
+  }
   return installMobileLogging({
-    transport: createFetchLogTransport({
-      httpOrigin,
-      credentials: platform === 'web' ? 'include' : 'omit',
-      ...(bearer ? { bearer } : {}),
-    }),
+    transport: createFetchLogTransport(options),
+    ...(platform === 'web' ? { unloadTransport: createFetchUnloadLogTransport(options) } : {}),
     ...(platform === undefined ? {} : { platform }),
   })
 }

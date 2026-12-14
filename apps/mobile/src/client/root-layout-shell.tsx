@@ -3,7 +3,7 @@ import { configureDevelopmentChecks } from '@podium/mobx-helpers'
 import { DarkTheme, DefaultTheme, ThemeProvider } from 'expo-router'
 import { StatusBar } from 'expo-status-bar'
 import type { ComponentType, ReactNode } from 'react'
-import { Platform, StyleSheet, useColorScheme } from 'react-native'
+import { StyleSheet, useColorScheme } from 'react-native'
 import { GestureHandlerRootView } from 'react-native-gesture-handler'
 import { AgentOutcomeHaptics } from '../components/AgentOutcomeHaptics'
 import { KeyboardRoot } from '../components/KeyboardRoot'
@@ -12,7 +12,6 @@ import { VisualViewportRoot } from '../components/VisualViewportRoot'
 import { ReducedMotionProvider } from '../hooks/ReducedMotionProvider'
 import { useReduceMotion } from '../hooks/useReduceMotion'
 import { installBlurOnNavigate } from '../lib/blur-on-navigate'
-import { startMobileLogging } from '../lib/logging'
 import { startupTiming } from '../lib/startup-timing'
 import { color } from '../theme/theme'
 import { AgentOnboardingGate } from './AgentOnboardingGate'
@@ -20,9 +19,10 @@ import { AuthGate } from './AuthGate'
 import { useLaunchFontsReady } from './font-startup'
 import { LaunchBoundary, LaunchReadyView } from './launch'
 import { MobileClientProvider } from './MobileClientProvider'
+import { PhoneErrorBoundary } from './PhoneErrorBoundary'
 import { ReadinessGate } from './ReadinessGate'
 import { ServerProfileGate, useServerProfile } from './ServerProfileGate'
-import { activeServerBearer, activeServerHttpOrigin } from './trpc'
+import '../lib/logging-bootstrap'
 
 // TypeScript 7 applies `moduleSuffixes` to a package's `types` entry as well, so with
 // `.web` first `expo-status-bar` resolves to its web declaration, whose StatusBar takes no
@@ -37,13 +37,6 @@ configureDevelopmentChecks(process.env.NODE_ENV === 'development')
 // Development warns when a screen reads side state it cannot track (POD-7454).
 if (process.env.NODE_ENV === 'development') installSideStateGuard('warn')
 installBlurOnNavigate()
-
-// AT MODULE SCOPE, BEFORE REACT, and that is the whole point of the placement:
-// an error thrown while the first screen mounts is exactly the error this
-// exists to catch, and a handler installed in an effect is installed too late
-// to see it. The server origin is read per send rather than captured here, so
-// records queued before the app resolves its server still go out afterwards.
-startMobileLogging(activeServerHttpOrigin, Platform.OS, activeServerBearer)
 
 const podiumLightTheme = {
   ...DefaultTheme,
@@ -126,9 +119,11 @@ export function RootLayoutShell({
   Navigation: ComponentType<RootNavigationProps>
 }) {
   return (
-    <ReducedMotionProvider>
-      <RootLayoutContent Navigation={Navigation} />
-    </ReducedMotionProvider>
+    <PhoneErrorBoundary>
+      <ReducedMotionProvider>
+        <RootLayoutContent Navigation={Navigation} />
+      </ReducedMotionProvider>
+    </PhoneErrorBoundary>
   )
 }
 

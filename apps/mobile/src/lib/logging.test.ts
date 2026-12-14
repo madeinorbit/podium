@@ -12,6 +12,7 @@ import {
   appVersion,
   type CaptureScope,
   createFetchLogTransport,
+  createFetchUnloadLogTransport,
   installGlobalErrorCapture,
   installMobileLogging,
   mobileLogging,
@@ -63,6 +64,28 @@ function hermesScope() {
 }
 
 describe('installGlobalErrorCapture', () => {
+  it('captures browser errors with their original stack and location, then removes the listener', () => {
+    const listeners = new Map<string, (event: unknown) => void>()
+    const scope: CaptureScope = {
+      addEventListener: (type, listener) => listeners.set(type, listener),
+      removeEventListener: (type) => {
+        listeners.delete(type)
+      },
+    }
+    const handlers = handlerSpies()
+    const capture = installGlobalErrorCapture(scope, handlers, { browser: true })
+    const error = new Error('browser throw')
+    listeners.get('error')?.({ error, filename: 'index-hash.js', lineno: 406, colno: 1098 })
+    expect(handlers.onUncaught).toHaveBeenCalledWith(error, false, {
+      source: 'window.onerror',
+      filename: 'index-hash.js',
+      lineno: 406,
+      colno: 1098,
+    })
+    expect(capture.uncaught).toBe(true)
+    capture.uninstall()
+    expect(listeners.size).toBe(0)
+  })
   it('routes an uncaught error through the logger AND still calls the previous handler', () => {
     // The chain is the property under test: React Native's own handler is what
     // shows the red box and reports the fatal. Replacing it would trade a
@@ -198,6 +221,23 @@ describe('installGlobalErrorCapture', () => {
 })
 
 describe('createFetchLogTransport', () => {
+  it('hands unload logs to keepalive fetch with the current workspace headers', () => {
+    const fetchImpl = vi.fn(async () => ({ ok: true }) as Response)
+    const transport = createFetchUnloadLogTransport({
+      httpOrigin: () => 'https://podium.example',
+      headers: () => ({ 'x-podium-workspace': 'test-space' }),
+      fetchImpl: fetchImpl as typeof fetch,
+    })
+    expect(transport.forward({ origin: { role: 'mobile' }, records: [] })).toBe(true)
+    expect(fetchImpl).toHaveBeenCalledWith(
+      'https://podium.example/trpc/logs.forward',
+      expect.objectContaining({
+        keepalive: true,
+        credentials: 'include',
+        headers: expect.objectContaining({ 'x-podium-workspace': 'test-space' }),
+      }),
+    )
+  })
   it('posts the tRPC input verbatim with the session cookie', async () => {
     const calls: Array<{ url: string; init: RequestInit }> = []
     const fetchImpl = (async (url: string, init: RequestInit) => {
@@ -349,7 +389,13 @@ describe('installMobileLogging', () => {
     // payload that answers "was capture even installed when this died?".
     const { forwarded, crashes, transport } = collectingTransport()
     const { scope, fire } = errorUtilsScope()
-    const logging = installMobileLogging({ transport, scope, console: false, batchSize: 1 })
+    const logging = installMobileLogging({
+      transport,
+      scope,
+      console: false,
+      batchSize: 1,
+      platform: 'ios',
+    })
 
     fire(new Error('died'), true)
     await Promise.resolve()

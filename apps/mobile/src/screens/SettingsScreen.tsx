@@ -102,7 +102,8 @@ function useAccountActions() {
     setLoggedOut(true)
     await updateCredential(null)
     if (Platform.OS === 'web') {
-      if (typeof window !== 'undefined') window.location.reload()
+      if (typeof window !== 'undefined')
+        navigatePhonePage('settings-sign-out', () => window.location.reload())
     }
   }
 
@@ -925,3 +926,5 @@ const styles = StyleSheet.create({
   tintLabel: { ...sans(400), color: color.accentTint, fontSize: font.small },
   destructiveLabel: { ...sans(400), color: color.dangerText, fontSize: font.small },
 })
+
+import { navigatePhonePage } from '../lib/phone-page-lifecycle'
