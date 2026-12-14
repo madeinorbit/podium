@@ -49,7 +49,6 @@ const CAPABILITY_FIELDS = [
   'effortFlag',
   'systemPromptFlag',
   'quota',
-  'cloud',
   'oscTitle',
   'subagentModelEnv',
   'promptModeHints',
@@ -777,8 +776,6 @@ describe('open HarnessId vs closed BuiltinHarnessKind (POD-303)', () => {
     expect([...HARNESS_KINDS].sort()).toEqual([...BUILTIN_HARNESS_KINDS].sort())
     for (const kind of HARNESS_KINDS) expect(manifestFor(kind)).toBe(AGENT_MANIFESTS[kind])
   })
-
-  
 
   it('accepts a minimal manifest — launch and discovery only — and degrades the rest', () => {
     // POD-303's incremental completeness, exercised. The real assertion is that

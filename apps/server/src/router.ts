@@ -228,13 +228,7 @@ export const appRouter = t.router({
       return usage ? { ...usage, canUpgrade: ctx.capability.role === 'admin' } : null
     }),
   }),
-  /**
-   * THE CLOUD SURFACE IS DERIVED (POD-314) — provisioning and lifecycle for
-   * HOSTED runtimes. The ~150 lines of `moveSession` logic that used to sit
-   * inline here now live in `modules/cloud/service.ts`, where the ORDER of its
-   * six decisions is documented and reachable by a test without standing up a
-   * tRPC caller.
-   */
+  /** Cloud machine availability, derived from the workspace plan. */
   cloud: t.router(cloudFamilyProcedures()),
   /**
    * A Concertmaster's desktop, the person's side (POD-7526): start, stop, take

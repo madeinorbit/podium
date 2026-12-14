@@ -52,7 +52,6 @@ export const antigravityManifest: AgentManifest = {
     systemPromptFlag: false,
     newSessionIdFlag: false,
     quota: true,
-    cloud: false,
     oscTitle: true,
     subagentModelEnv: false,
     promptModeHints: false,

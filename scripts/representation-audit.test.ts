@@ -618,7 +618,8 @@ describe('the detector’s two judgement calls are pinned', () => {
     // as they do. The accompanying change took `router-triple-access` 54 -> 6.
     // 39 -> 37: POD-8072 removed the handoff frames, so `HandoffExportRequestMessage`'s
     // exclusion went with them; one other exclusion had already gone without its bump.
-    expect(NOT_A_REPRESENTATION.length).toBe(37)
+    // 37 -> 35: POD-8586 removed both exclusions for the retired cloud source address.
+    expect(NOT_A_REPRESENTATION.length).toBe(35)
     for (const e of NOT_A_REPRESENTATION) {
       expect(e.file, e.symbol).toMatch(/^(apps|packages)\/.*\.tsx?$/)
       expect(e.symbol, e.file).toMatch(/^\w+$/)

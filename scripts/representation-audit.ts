@@ -367,10 +367,9 @@ function declaredKeys(text: string): { properties: string[]; named: string[] } {
  * Until POD-1525 this file counted `interface X { … }` and `type X = { … }` and
  * nothing else. The same field list written without a name — a component's
  * inline prop type, a procedure's inline input, a function's inline parameter
- * object — was INVISIBLE, and the exclusion recorded above for
- * `cloudSourceSessionInput` says so in as many words: "it lived in
- * `apps/server/src/router.ts` as an inline procedure input, which this detector
- * does not scan".
+ * object — was INVISIBLE. A procedure input could move from an inline shape
+ * in `apps/server/src/router.ts` to a named contract and appear as new debt
+ * even though its fields had not changed.
  *
  * POD-408 hit the consequence. It consolidated two inline restatements of the
  * same four session keys — `ExitedPane` and `ExitedBanner`, each with its own
@@ -670,26 +669,6 @@ export const NOT_A_REPRESENTATION: readonly {
       'representation of an entity.',
   })),
 
-  // --- The cloud-egress SOURCE ADDRESS (POD-314). Same category as the L1
-  // transport frames above, and it became visible for the reason POD-1180
-  // exists: the declaration did not change, its ADDRESS did. It lived in
-  // `apps/server/src/router.ts` as an inline procedure input, which this
-  // detector does not scan; POD-314 moved it to its contract at L1, where the
-  // detector does. Recorded as an exclusion rather than silently rebaselined,
-  // because "new debt" and "debt that moved into view" must not look alike.
-  {
-    file: 'packages/commands/src/cloud/contracts.ts',
-    symbol: 'cloudSourceSessionInput',
-    reason:
-      'A cloud-egress SOURCE ADDRESS, not a representation of a session (inventory §2.3 and §6.5 ' +
-      'rule 2). It names which session a new runtime is seeded FROM — the wire half of ' +
-      '`CloudAgentSourceSession`, whose one documented mapper `toCloudAgentSourceSession` is ' +
-      'already "the one place the two external spellings are written". Its entity-shaped subset ' +
-      'owes §6.4 rule 1 — a Pick from model plus transport keys only — which is POD-308 wire work, ' +
-      'exactly as recorded for the L1 transport frames above. Keyed on the (file, symbol) pair, so ' +
-      'a genuinely new session shape in this file is still counted.',
-  },
-
   // --- The per-user PROJECTION OVERLAYS (POD-1076). Not representations, and
   // structurally the OPPOSITE of the defect `per-user-singletons` counts.
   ...(
@@ -795,7 +774,7 @@ export const NOT_A_REPRESENTATION: readonly {
     symbol: 'AssistantResult',
     reason:
       "an EXTERNAL model's output, mapped into an `IssuePatch` at one site. Same treatment as " +
-      '`LinearIssue` and `CloudAgentSourceSession`: a foreign shape must not become ours.',
+      '`LinearIssue`: a foreign shape must not become ours.',
   },
 
   // --- L1 COMMAND CONTRACT inputs (POD-728). Same class as a tRPC procedure
@@ -821,7 +800,6 @@ export const NOT_A_REPRESENTATION: readonly {
   ...(
     [
       ['apps/server/src/router.ts', 'appRouter'],
-      ['apps/server/src/router.ts', 'cloudSourceSessionInput'],
       // POD-381 moved sessions.create / sessions.resume's procedure inputs OUT of
       // `appRouter` and onto their command contracts, which the router then uses
       // as its `.input()` — the same declarations, in the same role, at a new

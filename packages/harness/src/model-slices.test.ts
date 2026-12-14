@@ -2,7 +2,7 @@
  * Model harness slices pinned to the manifests (POD-4540, 4.R deviation D3).
  *
  * `packages/model/src/entities/agent.ts` holds one closed set of harness names
- * plus short per-purpose slices of it (COST, HANDOFF, CLOUD, USAGE,
+ * plus short per-purpose slices of it (COST, HANDOFF, USAGE,
  * OBSERVATION_PROVIDER, PORTABLE_CREDENTIAL, AGENT_CHOICE). Each slice restates
  * a capability fact the adapters already declare — and agent.ts is the file the
  * vendor-boundary lint EXEMPTS, so a restatement there is invisible to the
@@ -19,9 +19,6 @@
  *   they stay separate consts (per agent.ts: capability membership evolves per
  *   concern) and so get one `it` each over the same derivation.
  * - HANDOFF — `capabilities.handoff === true`, via harnessSupportsHandoff.
- * - CLOUD — `capabilities.cloud === true`, via harnessSupportsCloud. "Runs in
- *   the cloud" IS a capability the manifests state, so this pins like the
- *   others rather than hiding as policy (coordinator note, tenth slice).
  * - OBSERVATION_PROVIDER — a causal provider is declared, i.e.
  *   `capabilities.observationProvider !== 'none'`, via
  *   harnessObservationProvider. The `instrumentation` section coincides today
@@ -48,7 +45,6 @@ import {
   AGENT_CHOICE_HARNESS_KINDS,
   BUILTIN_HARNESS_KINDS,
   type BuiltinHarnessKind,
-  CLOUD_HARNESS_KINDS,
   COST_HARNESS_KINDS,
   HANDOFF_HARNESS_KINDS,
   OBSERVATION_PROVIDER_KINDS,
@@ -57,12 +53,7 @@ import {
 } from '@podium/model'
 import { describe, expect, it } from 'vitest'
 import { declaredValue } from './manifest.js'
-import {
-  AGENT_MANIFESTS,
-  harnessObservationProvider,
-  harnessSupportsCloud,
-  harnessSupportsHandoff,
-} from './registry.js'
+import { AGENT_MANIFESTS, harnessObservationProvider, harnessSupportsHandoff } from './registry.js'
 
 /** The closed set in registry order, for filtering into derived sets. */
 function allKinds(): BuiltinHarnessKind[] {
@@ -76,9 +67,7 @@ function usageSupportedKinds(): BuiltinHarnessKind[] {
 
 /** Harnesses whose manifest supports the `credentials` section (PORTABLE pin). */
 function credentialsSupportedKinds(): BuiltinHarnessKind[] {
-  return allKinds().filter(
-    (kind) => declaredValue(AGENT_MANIFESTS[kind].credentials) !== undefined,
-  )
+  return allKinds().filter((kind) => declaredValue(AGENT_MANIFESTS[kind].credentials) !== undefined)
 }
 
 /**
@@ -96,11 +85,6 @@ describe('model harness slices pinned to the manifests (POD-4540)', () => {
   it('HANDOFF_HARNESS_KINDS equals the harnesses with capabilities.handoff', () => {
     const fromManifests = allKinds().filter((kind) => harnessSupportsHandoff(kind))
     expect([...HANDOFF_HARNESS_KINDS].sort()).toEqual(fromManifests.sort())
-  })
-
-  it('CLOUD_HARNESS_KINDS equals the harnesses with capabilities.cloud', () => {
-    const fromManifests = allKinds().filter((kind) => harnessSupportsCloud(kind))
-    expect([...CLOUD_HARNESS_KINDS].sort()).toEqual(fromManifests.sort())
   })
 
   it('USAGE_HARNESS_KINDS equals the harnesses with a supported usage section', () => {

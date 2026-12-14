@@ -312,10 +312,6 @@ export function harnessSupportsEffort(kind: AgentKind | string): boolean {
   return (harnessCapabilitiesFor(kind)?.effortFlag ?? 'none') !== 'none'
 }
 
-export function harnessSupportsCloud(kind: AgentKind | string): boolean {
-  return harnessCapabilitiesFor(kind)?.cloud ?? false
-}
-
 export function harnessShowsPromptModeHints(kind: AgentKind | string): boolean {
   return harnessCapabilitiesFor(kind)?.promptModeHints ?? false
 }

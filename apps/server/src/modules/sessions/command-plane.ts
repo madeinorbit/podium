@@ -430,8 +430,7 @@ export interface SessionTargetGateDeps {
  * throws naming its rule: the target is the caller's own, so there is nothing
  * left to hide.
  *
- * The session commands use it through {@link SessionCommandCtx.target}, and
- * `cloud.moveSession` directly (POD-7606), so both gate one way.
+ * The session commands use it through {@link SessionCommandCtx.target}.
  */
 export async function commandSessionTarget(
   principal: CommandPrincipal,

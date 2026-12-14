@@ -106,7 +106,6 @@ export const piManifest: AgentManifest = {
     // already bound to the id Podium chose (same posture as Grok, POD-386).
     newSessionIdFlag: true,
     quota: false,
-    cloud: false,
     // Pi emits no OSC title of its own; only an installed titlebar extension would.
     oscTitle: false,
     subagentModelEnv: false,

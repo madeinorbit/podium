@@ -56,8 +56,6 @@ export interface ApiAloneFixtures {
   /** A running session of that machine for the session-column cases, with an agent offer
    *  stamped {@link API_ALONE_OFFER_AT} (POD-8156). */
   readonly columnSessionId: string
-  /** A running claude-code session of that machine with a conversation to resume: a cloud move's. */
-  readonly movableSessionId: string
   /** The issues of `/srv/repo` the issue writes take, one per case that consumes it (POD-8156). */
   readonly issues: Readonly<Record<ApiAloneIssue, string>>
   /** The person the harness signs in: the session's owner. */
@@ -308,12 +306,6 @@ const MACHINE_SUPERSEDES: readonly ApiAloneCase[] = [
 const MACHINE_REVOKES: readonly ApiAloneCase[] = [
   { name: 'a machine that is not there', input: () => ({ id: ABSENT_MACHINE }) },
 ]
-
-/** A cloud agent's request: what every case of `cloud.createAgent` starts from. */
-const CLOUD_AGENT = {
-  displayName: 'api-alone agent',
-  repo: { provider: 'github', owner: 'example', name: 'api-alone' },
-} as const
 
 /**
  * A task's creation (POD-8364): filed and started at once on the machine, filed only, and filed
@@ -1788,31 +1780,6 @@ export const API_ALONE_INPUTS: Readonly<Record<string, readonly ApiAloneCase[]>>
       input: () => ({ issue: ABSENT_ISSUE, prompt: 'x', harness: 'claude-code' }),
     },
   ],
-  // Provisioning through the harness's control plane, which answers with the request it got.
-  'trpc:cloud.createAgent': [
-    { name: 'a new agent of a repository', input: () => ({ ...CLOUD_AGENT }) },
-    {
-      name: 'seeded from a session, built from its row',
-      input: ({ movableSessionId }) => ({
-        ...CLOUD_AGENT,
-        sourceSession: { sessionId: movableSessionId, agent: 'claude-code' },
-      }),
-    },
-    {
-      name: "a session's stated folder that is not its row's",
-      input: ({ movableSessionId }) => ({
-        ...CLOUD_AGENT,
-        sourceSession: { sessionId: movableSessionId, agent: 'claude-code', cwd: '/elsewhere' },
-      }),
-    },
-    {
-      name: 'seeded from a session that does not exist',
-      input: () => ({
-        ...CLOUD_AGENT,
-        sourceSession: { sessionId: ABSENT_SESSION, agent: 'claude-code' },
-      }),
-    },
-  ],
   // An operation's rows in any process (POD-8127): a missing one is answered from the rows; a
   // start is a record the machine process runs (the update kind, its ports, its refusal).
   'trpc:operations.cancel': [
@@ -1833,28 +1800,5 @@ export const API_ALONE_INPUTS: Readonly<Record<string, readonly ApiAloneCase[]>>
   'trpc:updates.start': [{ name: 'an update of this server', input: () => undefined }],
   'trpc:updates.retry': [
     { name: 'an update that is not on record', input: () => ({ id: ABSENT_OPERATION }) },
-  ],
-  'trpc:cloud.moveSession': [
-    {
-      name: 'a copy, the local session kept',
-      input: ({ movableSessionId }) => ({ sessionId: movableSessionId, repo: CLOUD_AGENT.repo }),
-    },
-    {
-      // The local hibernate is the person's wish, by row (POD-8158), after the runtime exists.
-      name: 'moved, the local session hibernated',
-      input: ({ movableSessionId }) => ({
-        sessionId: movableSessionId,
-        repo: CLOUD_AGENT.repo,
-        hibernateLocal: true,
-      }),
-    },
-    {
-      name: 'a session with no conversation to resume',
-      input: ({ sessionId }) => ({ sessionId, repo: CLOUD_AGENT.repo }),
-    },
-    {
-      name: 'a session that does not exist',
-      input: () => ({ sessionId: ABSENT_SESSION, repo: CLOUD_AGENT.repo }),
-    },
   ],
 }

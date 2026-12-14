@@ -79,7 +79,6 @@ export const GOVERNED: readonly { table: string; module: string }[] = [
   { table: 'PERF_COMMANDS_TRPC', module: 'perf' },
   { table: 'FILE_COMMANDS_TRPC', module: 'files' },
   { table: 'HOST_COMMANDS_TRPC', module: 'hosts' },
-  { table: 'CLOUD_COMMANDS_TRPC', module: 'cloud' },
   { table: 'SETUP_COMMANDS_TRPC', module: 'instance' },
   { table: 'AUTH_COMMANDS_TRPC', module: 'instance' },
   { table: 'TELEMETRY_COMMANDS_TRPC', module: 'instance' },

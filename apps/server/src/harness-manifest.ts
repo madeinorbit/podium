@@ -19,7 +19,6 @@ export {
   harnessObservationProvider,
   harnessRequiresExclusiveInteractiveResume,
   harnessResumeKind,
-  harnessSupportsCloud,
   harnessSupportsEffort,
   harnessSupportsHandoff,
   harnessSupportsInitialPrompt,

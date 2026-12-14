@@ -23,112 +23,10 @@
  * `PODIUM_CLOUD_INTERNAL_TOKEN`; without them the disabled provider answers, and every cloud
  * command refuses. The control plane's end reports come back on
  * `POST /internal/cloud-machines/operation-ended` (`modules/cloud/operation-ended-route.ts`).
- *
- * `createCloudAgent` and its types are the old per-session surface, kept until POD-8586 removes
- * them.
  */
-import type { CLOUD_HARNESS_KINDS, IssueId, MachineId, SessionId } from '@podium/model'
 import { CLIENT_REFUSAL, type RefusalCode } from './client-refusal'
 
-export type CloudRuntimeKind = 'cloud-machine' | 'cloud-agent'
-export type CloudRuntimeState = 'provisioning' | 'running' | 'stopped' | 'failed'
-
-export interface CloudRepoRequest {
-  provider: 'github'
-  owner: string
-  name: string
-  ref?: string | undefined
-}
-
 export type CloudRuntimeSize = 'small' | 'medium' | 'large'
-/** Harnesses with a cloud counterpart — derived from the one closed set
- *  (CLOUD_HARNESS_KINDS beside HarnessAgent), not retyped. */
-export type CloudAgentKind = (typeof CLOUD_HARNESS_KINDS)[number]
-
-/**
- * The session half of an outbound `/v1/cloud-agents` body — an EXTERNAL EGRESS
- * DTO, not one of our session representations.
- *
- * POD-366 deviation from `docs/rearch-field-schema-inventory.md`, recorded
- * because the inventory asks for the opposite. §2.1 #16 marks this a drifted
- * duplicate and §6.4 says its "renames deleted" (`agent`→`agentKind`,
- * `resumeRef: string`→`resume: ResumeRef`, D-1/D-3). Those keys are NOT ours to
- * rename: `createHostedCloudRuntimeProvider` JSON-stringifies the whole
- * `CloudAgentRequest` and POSTs it to a third-party control plane, so `agent`
- * and `resumeRef` are that service's spelling. Renaming them would send a body
- * the remote cannot read, and nothing in this repo would notice — the default
- * provider throws `CloudRuntimeUnavailableError` and the hosted one is only ever
- * exercised through a mocked `fetch`.
- *
- * The inventory's own rule for this category is in the issue table, which
- * excludes `LinearIssue` as "an external system's shape, deliberately not
- * ours". Same category, same treatment.
- *
- * What POD-366 *does* owe here is §6.5's two rules: the field list must not be
- * hand-restated at the call site, and each encoding difference must live in
- * exactly one named mapper. {@link toCloudAgentSourceSession} is that mapper —
- * it is the one place the two external spellings are written.
- */
-export interface CloudAgentSourceSession {
-  sessionId: SessionId
-  agent: CloudAgentKind
-  resumeRef?: string | undefined
-  cwd?: string | undefined
-  machineId?: MachineId | undefined
-}
-
-/**
- * The one documented session → cloud-egress encoding (inventory §6.5 rule 2).
- *
- * Owns both external spellings and nothing else: `agentKind` is narrowed to the
- * provider's two-value `CloudAgentKind` by the caller (not every harness has a
- * cloud counterpart), and `resume` is flattened to `ResumeRef.value` because the
- * remote takes a bare string. Callers pass a session-shaped value; they must not
- * rebuild this object literal.
- */
-export function toCloudAgentSourceSession(source: {
-  sessionId: SessionId
-  agent: CloudAgentKind
-  resume?: { value?: string | undefined } | undefined
-  cwd?: string | undefined
-  machineId?: MachineId | undefined
-}): CloudAgentSourceSession {
-  return {
-    sessionId: source.sessionId,
-    agent: source.agent,
-    ...(source.resume?.value ? { resumeRef: source.resume.value } : {}),
-    ...(source.cwd ? { cwd: source.cwd } : {}),
-    ...(source.machineId ? { machineId: source.machineId } : {}),
-  }
-}
-
-export interface CloudAgentRequest {
-  tenantId: string
-  displayName: string
-  size?: CloudRuntimeSize | undefined
-  repo: CloudRepoRequest
-  issueId?: IssueId | undefined
-  purpose?: string | undefined
-  sourceSession?: CloudAgentSourceSession | undefined
-}
-
-/**
- * WHAT `createCloudAgent` ANSWERS: the per-session runtime of the old surface. Removed with it by
- * POD-8586 (design record docs/design/cloud-machines.md 4.12).
- */
-export interface CloudAgentRuntime {
-  id: string
-  kind: CloudRuntimeKind
-  tenantId: string
-  state: CloudRuntimeState
-  provider: string
-  displayName: string
-  machineId: MachineId
-  createdAt: string
-  updatedAt: string
-  previewBaseUrl?: string | undefined
-  metadata?: Record<string, unknown> | undefined
-}
 
 // ---------------------------------------------------------------------------
 // THE CONTROL PLANE'S WIRE (design record 9.1; podium-cloud apps/control-plane/openapi.json)
@@ -231,8 +129,6 @@ export interface CloudRuntimeProvider {
   listRuntimes(tenantId: string): Promise<CloudRuntime[]>
   /** The operation, or null when the control plane does not know it for this tenant. */
   getOperation(tenantId: string, id: string): Promise<CloudOperation | null>
-  /** The old per-session surface; removed by POD-8586. */
-  createCloudAgent(request: CloudAgentRequest): Promise<CloudAgentRuntime>
 }
 
 /** One request's bound (design record 5.5: a lifecycle job calls once, with a 10 s timeout). */
@@ -318,78 +214,6 @@ export const disabledCloudRuntimeProvider: CloudRuntimeProvider = {
   async getOperation() {
     throw new CloudRuntimeUnavailableError()
   },
-  async createCloudAgent() {
-    throw new CloudRuntimeUnavailableError()
-  },
-}
-
-/**
- * THE LEGACY AGENT ROUTE'S ERROR CONTRACT (`createCloudAgent` only; removed by POD-8586). All
- * bodies are JSON; 401 {error: 'unauthorized'} means this server's token was rejected.
- *
- * Proposed user-actionable extension, pending control-plane support:
- * {error: '<code>', message: '<authored user guidance>'}, with one of the codes
- * below and any 4xx status (the control plane has not chosen statuses yet).
- * The message must be 1–240 characters of single-line plain text, without HTML
- * delimiters, controls, invisible formatting or lone surrogates. Consumers must
- * render it as plain text, never Markdown or HTML. Runtime lookups suppress this
- * guidance because the runtime's tenant is not yet verified. Error-body reads
- * have a five-second deadline. A missing/invalid message,
- * unknown code or non-4xx status remains a logged internal fault. Never show
- * other response fields (issues, debug, etc.) or guess a refusal from its status.
- */
-const hostedCloudUserFailures = [
-  { error: 'quota_exceeded', code: 'TOO_MANY_REQUESTS' },
-  { error: 'billing_required', code: 'PRECONDITION_FAILED' },
-  { error: 'region_unavailable', code: 'BAD_REQUEST' },
-  { error: 'plan_unavailable', code: 'PRECONDITION_FAILED' },
-  { error: 'repo_access_denied', code: 'FORBIDDEN' },
-] as const satisfies ReadonlyArray<{
-  error: string
-  code: CloudRuntimeUserError['code']
-}>
-
-class HostedCloudRuntimeHttpError extends Error {
-  constructor(
-    readonly status: number,
-    readonly providerCode: unknown,
-  ) {
-    // A bounded machine code helps correlate undocumented failures in the server
-    // log. Arbitrary body text is neither needed there nor safe for the caller.
-    const detail =
-      typeof providerCode === 'string' && /^[a-z][a-z0-9_]{0,63}$/.test(providerCode)
-        ? ` (${providerCode})`
-        : ''
-    super(`cloud control plane request failed: ${status}${detail}`)
-    this.name = 'HostedCloudRuntimeHttpError'
-  }
-}
-
-function hostedCloudError(status: number, body: unknown, allowUserErrors: boolean): Error {
-  const envelope =
-    typeof body === 'object' && body !== null && !Array.isArray(body)
-      ? (body as Record<string, unknown>)
-      : undefined
-  const providerCode = envelope?.error
-  if (status === 401 && providerCode === 'unauthorized') {
-    return new CloudRuntimeCredentialError()
-  }
-
-  const refusal = hostedCloudUserFailures.find((failure) => failure.error === providerCode)
-  const message = envelope?.message
-  if (
-    allowUserErrors &&
-    refusal &&
-    status >= 400 &&
-    status < 500 &&
-    typeof message === 'string' &&
-    message.length <= 240 &&
-    message.trim().length > 0 &&
-    !/[<>\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}]/u.test(message)
-  ) {
-    return new CloudRuntimeUserError(refusal.code, message.trim())
-  }
-  return new HostedCloudRuntimeHttpError(status, providerCode)
 }
 
 /** A stalled body must not hold the caller open after the error headers arrive.
@@ -440,15 +264,6 @@ export function createHostedCloudRuntimeProvider({
     headers.set('authorization', `Bearer ${token}`)
     if (init.body !== undefined) headers.set('content-type', 'application/json')
     return await fetchImpl(url(path), { ...init, headers, signal: AbortSignal.timeout(timeoutMs) })
-  }
-
-  /** The legacy agent route: provider refusals become authored user errors (see above). */
-  async function legacy<T>(path: string, body: unknown): Promise<T> {
-    const response = await send(path, { method: 'POST', body: JSON.stringify(body) })
-    if (!response.ok) {
-      throw hostedCloudError(response.status, await readHostedCloudErrorBody(response), true)
-    }
-    return (await response.json()) as T
   }
 
   /** A `/v1` call of the machine surface: a refusal is a {@link CloudControlPlaneError}. */
@@ -505,7 +320,6 @@ export function createHostedCloudRuntimeProvider({
         throw error
       }
     },
-    createCloudAgent: async (body) => await legacy<CloudAgentRuntime>('/v1/cloud-agents', body),
   }
 }
 

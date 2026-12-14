@@ -31,7 +31,6 @@
 
 import { describe, expect, it } from 'vitest'
 import { appRouter } from '../router'
-import { CLOUD_COMMANDS_TRPC } from './cloud/registry'
 import { CREDENTIAL_COMMANDS_TRPC } from './credentials/commands'
 import { FILE_COMMANDS_TRPC } from './files/registry'
 import { HOST_COMMANDS_TRPC } from './hosts/registry'
@@ -63,7 +62,6 @@ const FAMILIES = [
   { router: 'perf', table: PERF_COMMANDS_TRPC },
   { router: 'files', table: FILE_COMMANDS_TRPC },
   { router: 'hosts', table: HOST_COMMANDS_TRPC },
-  { router: 'cloud', table: CLOUD_COMMANDS_TRPC },
   { router: 'setup', table: SETUP_COMMANDS_TRPC },
   { router: 'auth', table: AUTH_COMMANDS_TRPC },
   { router: 'telemetry', table: TELEMETRY_COMMANDS_TRPC },

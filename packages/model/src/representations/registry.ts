@@ -263,37 +263,6 @@ const SESSION_REPRESENTATIONS: readonly RetainedRepresentation[] = [
   },
 
   {
-    symbol: 'CloudAgentSourceSession',
-    entity: 'session',
-    site: 'apps/server/src/cloud-runtime.ts',
-    role: 'R5',
-    purpose: 'The session as an EXTERNAL cloud-agent API names it.',
-    distinctSemantics:
-      'It carries a foreign vocabulary on purpose: `agent` for `agentKind`, `resumeRef: string` ' +
-      'for `resume: ResumeRef`. Those are not our spellings and must not become our spellings — ' +
-      'the same treatment as `LinearIssue`. POD-366 offered two placements for it and this is the ' +
-      'one it permits explicitly: COUNTED, with the verdict "renames retained, by decision" rather ' +
-      'than "drift outstanding". Counted rather than excluded because `LinearIssue` is THEIR type ' +
-      'name while this is OUR declaration of their spelling — an excluded shape is invisible and ' +
-      'undocumented, and a registered one with a declared reason is strictly more auditable.',
-    composition: {
-      state: 'declared-legitimate-restatement',
-      reason:
-        "an external system's shape, deliberately not ours: the whole request is JSON-POSTed to a " +
-        'THIRD-PARTY cloud control plane, so renaming `agent`/`resumeRef` would ship a body the ' +
-        'remote cannot parse — and nothing in this repo would fail, because the hosted provider is ' +
-        'only ever exercised through a mocked fetch. What §6.5 rule 2 requires instead is that the ' +
-        'two spellings be written in exactly ONE named mapper, not at each call site.',
-      enforcedBy:
-        '`toCloudAgentSourceSession` is that single documented mapper and the only place either ' +
-        'external spelling appears, with the reasoning at the declaration site so a reader hits it ' +
-        'before "fixing" it; `router.cloud.test.ts` pins the outbound body key-for-key and was not ' +
-        'edited when the inline literal was replaced (POD-366).',
-    },
-    matrixRow: ROW.sessionIdentity,
-    visibility: 'personal',
-  },
-  {
     symbol: 'LakeReadSession',
     entity: 'session',
     site: 'apps/server/src/modules/memory/lake.ts',

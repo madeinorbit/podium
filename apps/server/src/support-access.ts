@@ -147,7 +147,7 @@ export const SUPPORT_PROCEDURE_RULES: ReadonlyMap<string, SupportRule> = new Map
   // Every write.
   ...writes('auth', ['setDisplayName', 'setEmail', 'setLoginRequired', 'setPassword']),
   ...writes('automations', ['create', 'remove', 'setEnabled', 'update']),
-  ...writes('cloud', ['createAgent', 'createMachine', 'moveSession', 'stop', 'wake']),
+  ...writes('cloud', ['createMachine', 'stop', 'wake']),
   ...writes('credentials', [
     'add',
     'allowMachine',

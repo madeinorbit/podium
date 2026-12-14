@@ -2174,8 +2174,6 @@ export interface HarnessCapabilities {
   newSessionIdFlag: boolean
   /** The host can read local quota/rate-limit state. */
   quota: boolean
-  /** Sessions of this kind can move to a cloud runtime. */
-  cloud: boolean
   /** The CLI's OSC terminal title is meaningful and should be forwarded. */
   oscTitle: boolean
   /** Reads a native subagent-model environment variable. */

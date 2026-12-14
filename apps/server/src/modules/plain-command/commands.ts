@@ -14,7 +14,6 @@
  * module initialization does not rely on a cyclic route module finishing first.
  */
 
-import { CLOUD_PLAIN_FAMILY } from '../cloud/plain-family'
 import { CREDENTIALS_PLAIN_FAMILY } from '../credentials/plain-family'
 import { DESKTOP_PLAIN_FAMILY } from '../desktop/plain-family'
 import { FLEET_PLAIN_REGISTRATIONS } from '../fleet/plain-family'
@@ -38,7 +37,6 @@ import { PlainCommandRegistry, type PlainRegistration } from './registry'
 /** Every plain registration, family by family. */
 const registrations = (): readonly PlainRegistration[] => [
   ...plainFamilyRegistrations(AUTH_PLAIN_FAMILY),
-  ...plainFamilyRegistrations(CLOUD_PLAIN_FAMILY),
   ...plainFamilyRegistrations(DESKTOP_PLAIN_FAMILY),
   ...FLEET_PLAIN_REGISTRATIONS,
   ...plainFamilyRegistrations(HOST_PLAIN_FAMILY),

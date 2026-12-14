@@ -60,7 +60,6 @@ import type WebSocket from 'ws'
 import { API_SURFACE } from '../api-surface'
 import { LIVE_CONSTRUCTORS, type LiveCensus } from '../live/live-census'
 import { appRouter } from '../router'
-import { startApiAloneCloud } from './api-alone-cloud'
 import { API_ALONE_FIRST_FRAMES, apiAloneDaemon } from './api-alone-daemon'
 import {
   API_ALONE_AUTOMATION_RUN_AT,
@@ -1002,27 +1001,19 @@ export async function startApiAlone(
   } = {},
 ): Promise<ApiAloneHarness> {
   const pipe = await pipeEnv(engine)
-  // Every process provisions through the harness's own cloud control plane (POD-8364).
-  const cloud = await startApiAloneCloud()
-  let world: Cluster
-  try {
-    world = await startCoreTestCluster(engine, {
-      postgresProcesses: opts.apiProcesses === 1 ? 2 : 3,
-      sqliteProcesses: opts.apiProcesses === 1 ? 2 : 3,
-      roles: { [A]: 'api', [M]: 'machine', [B]: 'api' },
-      // The full surface stages artifact bytes through A and publishes them on M. The
-      // shared local fixture directory stands in for the deployment's shared blob store.
-      sharedStateDirectory: opts.surfaceFixtures === true,
-      env: {
-        [A]: { ...pipe?.[A], ...cloud.env },
-        [M]: { ...pipe?.[M], ...cloud.env },
-        [B]: { ...pipe?.[B], ...cloud.env },
-      },
-    })
-  } catch (error) {
-    await cloud.close()
-    throw error
-  }
+  const world = await startCoreTestCluster(engine, {
+    postgresProcesses: opts.apiProcesses === 1 ? 2 : 3,
+    sqliteProcesses: opts.apiProcesses === 1 ? 2 : 3,
+    roles: { [A]: 'api', [M]: 'machine', [B]: 'api' },
+    // The full surface stages artifact bytes through A and publishes them on M. The
+    // shared local fixture directory stands in for the deployment's shared blob store.
+    sharedStateDirectory: opts.surfaceFixtures === true,
+    env: {
+      [A]: { ...pipe?.[A] },
+      [M]: { ...pipe?.[M] },
+      [B]: { ...pipe?.[B] },
+    },
+  })
   let reference: Cluster | undefined
   const sockets: WebSocket[] = []
   const clients: FeedTestClient[] = []
@@ -1044,7 +1035,6 @@ export async function startApiAlone(
     for (const socket of sockets) socket.terminate()
     await reference?.close()
     await world.close()
-    await cloud.close()
   }
   try {
     // THE FIXTURES, seeded through the machine process: a paired machine and a live session on it.
@@ -1118,18 +1108,6 @@ export async function startApiAlone(
         status: 'hibernated',
         agentKind: 'claude-code',
         resume: { kind: 'session-id', value: 'conv-api-alone-parked' },
-      },
-    })
-    // A claude-code agent with a conversation to resume: a cloud move lifts it (POD-8364).
-    const movableSessionId = `sess-api-alone-${mintDeviceId('mv_').slice(3, 15)}`
-    await world.sessionRow(M, {
-      op: 'seed',
-      row: {
-        sessionId: movableSessionId,
-        machineId: daemon.machineId,
-        status: 'live',
-        agentKind: 'claude-code',
-        resume: { kind: 'session-id', value: 'conv-api-alone-movable' },
       },
     })
     // A repository on it: the lock rows take their lock in it.
@@ -1417,7 +1395,6 @@ export async function startApiAlone(
       postgresProcesses: 1,
       sqliteProcesses: 1,
       copyOf: { root: world.root, cookie, ...(databaseUrl ? { databaseUrl } : {}) },
-      env: { 0: cloud.env },
     })
     await world.start(A)
     if (opts.apiProcesses !== 1) await world.start(B)
@@ -1470,7 +1447,6 @@ export async function startApiAlone(
       concertmasterId,
       automationId,
       columnSessionId,
-      movableSessionId,
       issues,
       userId,
       granteeId,

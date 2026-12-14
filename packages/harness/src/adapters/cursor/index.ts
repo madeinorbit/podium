@@ -37,7 +37,6 @@ export const cursorManifest: AgentManifest = {
     systemPromptFlag: false,
     newSessionIdFlag: false,
     quota: false,
-    cloud: false,
     oscTitle: true,
     subagentModelEnv: false,
     promptModeHints: false,

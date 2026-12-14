@@ -126,9 +126,6 @@ function fakeControlPlane() {
       return [...runtimes.values()].filter((runtime) => runtime.tenantId === tenantId)
     },
     getOperation: async () => null,
-    createCloudAgent: async () => {
-      throw new Error('not used')
-    },
   }
   return {
     provider,

@@ -1,7 +1,6 @@
 /**
  * THE CLOUD CONTRACTS — the cloud machine commands `cloud.createMachine · cloud.sleep ·
- * cloud.wake · cloud.delete` (POD-8516, on `sync.submit`), and the old per-session
- * `cloud.createAgent · cloud.moveSession` (the plain path, until POD-8586 removes them).
+ * cloud.wake · cloud.delete` (POD-8516, on `sync.submit`).
  *
  * A cloud machine is a machine of the workspace that the cloud racks: its rows are Podium's, and
  * a background job asks the control plane to create, sleep, wake or delete it
@@ -18,22 +17,7 @@
  * on.
  *
  * ---------------------------------------------------------------------------
- * TWO VERBS, AND THE SPLIT IS THE ONE JUDGEMENT IN THIS FILE
- * ---------------------------------------------------------------------------
- *
- * `createAgent`, `sleep`, `wake` and `delete` are `manage`: they provision, stop
- * or destroy compute and decide what it costs. `createMachine` is a member's
- * `write`, the authority of adding a machine to one's own custody (design 5.4). `moveSession` is `use` — it places an EXISTING session
- * onto compute, which is the same code-execution boundary a spawn crosses
- * (readiness §3.1.4 M2), and grading it `manage` would mean a member who may run
- * work on a tenant could not relocate their own session onto it.
- *
- * The distinction is not cosmetic: it is the difference between "may spend this
- * tenant's budget" and "may run there". A single grade would have collapsed them
- * and forced one of the two to be wrong.
- *
- * ---------------------------------------------------------------------------
- * ONLINE-ONLY, ALL SIX — D18.3 IS UNARGUABLE HERE
+ * ONLINE-ONLY, ALL FOUR — D18.3 IS UNARGUABLE HERE
  * ---------------------------------------------------------------------------
  *
  * ADR 3 Amendment 1 D18.3: a command that executes on owned compute may not be
@@ -50,12 +34,12 @@
  * to (`ctx.boundWorkspace`, from the edge), never a field the client sends. Every
  * input below is a plain (stripping) `z.object`: the `tenantId` an older client
  * still sends is an unknown key, the parse drops it, and it never reaches the
- * handler. The command then acts on the caller's own bound workspace. A runtime
- * id the caller names is checked against the bound workspace before the provider
- * is asked to act on it (`CloudService`).
+ * handler. The command then acts on the caller's own bound workspace. A machine
+ * id the caller names is checked against that workspace before rows and a job
+ * are written (`CloudMachineService`).
  */
 
-import { CLOUD_HARNESS_KINDS, IssueIdField, MachineIdField, SessionIdField } from '@podium/model'
+import { MachineIdField } from '@podium/model'
 import { z } from 'zod'
 import type {
   AttributionPolicy,
@@ -73,35 +57,6 @@ import type {
 const SERVED_ON: readonly TransportTag[] = ['trpc']
 
 const CLOUD_VISIBILITY: VisibilityClass = 'owned-compute'
-
-const CLOUD_DELIVERY: DeliveryPolicy = {
-  class: 'online-only',
-  outboxReconciliation:
-    'NEVER queued (ADR 3 Amendment 1 D18.3). These provision, destroy and place work on hosted ' +
-    'compute, and a replay after the world moved is expensive rather than merely wrong: a drained ' +
-    '`createAgent` bills for a runtime nobody awaits, and ' +
-    'a drained `moveSession` would lift a session whose local state has since changed. ADR 3 D4 ' +
-    'rule 4 also applies — the relay’s durable agent queue is a delivery mechanism for an ' +
-    'already-authorized ONLINE command, never an Outbox offline class.',
-  applyTimeReauthorization:
-    'Re-authorized at every apply against the delegation resolved LIVE (ADR 9 D5 A1), never a ' +
-    'capability frozen at spawn: losing the tenant grant between call and apply denies the command. ' +
-    'The provider is also consulted per call — a tenant whose plan no longer permits a size is ' +
-    'refused by the provider rather than by a cached answer.',
-}
-
-const CLOUD_REDACTION: RedactionPolicy = {
-  reviewed: true,
-  inputPaths: [],
-  outputPaths: [],
-  note:
-    'No credential crosses this surface, and the candidates were named rather than waved past. ' +
-    'No input names a tenant: the server sends the bound workspace as the provider’s tenant. The repo descriptor is ' +
-    'owner/name on a PUBLIC forge coordinate — no token, no clone URL with credentials in it; the ' +
-    'provider holds its own forge credential and this command never carries one. `purpose` and ' +
-    '`displayName` are human labels. The RESULT is a runtime descriptor (id, status, size) and ' +
-    'carries no connection secret back, which is why `outputPaths` is empty rather than unexamined.',
-}
 
 const CLOUD_ATTRIBUTION: AttributionPolicy = {
   actor: 'from-capability',
@@ -136,18 +91,6 @@ const CLOUD_ERRORS: ErrorConsistency = {
     'space cannot be iterated to enumerate someone else’s runtimes.',
 }
 
-const CREATES_A_RUNTIME = {
-  creates: ['cloud-runtime'],
-  owner: 'on-behalf-of-human',
-  visibility: CLOUD_VISIBILITY,
-  inheritanceOnCreate: 'parent',
-  note:
-    'A new runtime inherits the TENANT it was provisioned in (ADR 9 D3 rule 3), which is what ' +
-    '`inheritanceOnCreate: "parent"` records — the `owner` field admits one literal and cannot ' +
-    'express an inherits-from-tenant rule, so the inheritance column carries it. Nobody gains or ' +
-    'loses sight of a runtime by creating one; the tenant already decided who can see it.',
-} as const
-
 const CREATES_NOTHING = {
   creates: [],
   note: 'Acts on a runtime that already exists. Mints no entity and moves no ownership.',
@@ -157,25 +100,7 @@ const CREATES_NOTHING = {
 // Shared input pieces — the SAME objects the shipped surface validated with
 // ---------------------------------------------------------------------------
 
-export const cloudRepoInput = z.object({
-  provider: z.literal('github'),
-  owner: z.string().min(1).max(4096),
-  name: z.string().min(1).max(4096),
-  ref: z.string().min(1).max(4096).optional(),
-})
-
 export const cloudRuntimeSizeInput = z.enum(['small', 'medium', 'large'])
-
-export const cloudSourceSessionInput = z.object({
-  sessionId: z.string().min(1).max(4096).pipe(SessionIdField),
-  // Cloud-movable harnesses, derived from the model slice (POD-4737) — the
-  // same membership CloudAgentKind reads, so the contract and the gate can
-  // never disagree about which harnesses move to a cloud runtime.
-  agent: z.enum(CLOUD_HARNESS_KINDS),
-  resumeRef: z.string().min(1).max(4096).optional(),
-  cwd: z.string().min(1).max(4096).optional(),
-  machineId: z.string().min(1).max(4096).pipe(MachineIdField).optional(),
-})
 
 // ---------------------------------------------------------------------------
 // The cloud machine commands (POD-8516): rows and a job, on the sync write entry point
@@ -185,8 +110,6 @@ export const cloudSourceSessionInput = z.object({
  * THE FOUR CLOUD MACHINE COMMANDS ARE ROW WRITES (POD-8516; design record
  * docs/design/cloud-machines.md 5.4). Each writes the workspace's rows and schedules a background
  * job in one unit of work on `sync.submit`; none calls the control plane while the caller waits.
- * They differ from `createAgent` and `moveSession` above all in that: those still provision in the
- * request, on the plain path, until POD-8586 removes them.
  */
 const CLOUD_MACHINE_DELIVERY: DeliveryPolicy = {
   class: 'online-only',
@@ -329,117 +252,6 @@ export const CLOUD_MACHINE_SYNC_COMMANDS = [
   'cloud.wake',
   'cloud.delete',
 ] as const
-
-// ---------------------------------------------------------------------------
-// cloud.createAgent
-// ---------------------------------------------------------------------------
-
-export const cloudCreateAgentInput = z.object({
-  displayName: z.string().min(1).max(4096),
-  size: cloudRuntimeSizeInput.optional(),
-  repo: cloudRepoInput,
-  issueId: IssueIdField.optional(),
-  purpose: z
-    .string()
-    .max(256 * 1024)
-    .optional(),
-  sourceSession: cloudSourceSessionInput.optional(),
-})
-
-export const cloudCreateAgentContract = {
-  name: 'cloud.createAgent',
-  version: 1,
-  visibility: CLOUD_VISIBILITY,
-  input: cloudCreateAgentInput,
-  policy: {
-    action: 'manage',
-    roleFloor: 'admin',
-    resource: 'machine',
-    confirmation: 'confirm',
-    rationale:
-      'Provisions a billed cloud agent in the request, an admin act. `repo` is REQUIRED: an ' +
-      'agent exists to work on a checkout. Removed with the per-session surface by POD-8586. ' +
-      'Note the surface this ' +
-      'shares with `moveSession`: `sourceSession` lets a caller seed a new runtime from an existing ' +
-      'session WITHOUT hibernating the local one, which is why `moveSession` is a separate command ' +
-      'rather than a flag — the two differ in what happens to the session you already have.',
-    machineVerb: 'manage',
-  },
-  exposure: SERVED_ON,
-  delivery: CLOUD_DELIVERY,
-  redaction: CLOUD_REDACTION,
-  ownership: CREATES_A_RUNTIME,
-  attribution: CLOUD_ATTRIBUTION,
-  errorConsistency: CLOUD_ERRORS,
-  conflict: 'cmd',
-  conflictRule: 'The provider call is the commit point and a retry adopts rather than duplicates',
-} as const satisfies CommandContract<typeof cloudCreateAgentInput>
-
-// ---------------------------------------------------------------------------
-// cloud.moveSession
-// ---------------------------------------------------------------------------
-
-export const cloudMoveSessionInput = z.object({
-  sessionId: z.string().min(1).max(4096).pipe(SessionIdField),
-  size: cloudRuntimeSizeInput.optional(),
-  repo: cloudRepoInput.optional(),
-  hibernateLocal: z.boolean().optional(),
-})
-
-/**
- * THE ONE COMMAND HERE THAT WRITES SOMETHING OTHER THAN A RUNTIME, and it is why
- * this contract is not a copy of `createAgent`'s.
- *
- * With `hibernateLocal`, it parks the LOCAL session — a `personal` write on a
- * session row — in addition to provisioning. The visibility class stays
- * `owned-compute` because that is the state the command is ABOUT and the class
- * the gate hangs on, but the local hibernate is a real second effect and the
- * handler orders it deliberately: the runtime is created FIRST and the local
- * session parked only after it succeeds, so a provisioning failure never leaves
- * the user with a hibernated session and nowhere for it to have gone.
- */
-export const cloudMoveSessionContract = {
-  name: 'cloud.moveSession',
-  version: 1,
-  visibility: CLOUD_VISIBILITY,
-  input: cloudMoveSessionInput,
-  policy: {
-    action: 'write',
-    roleFloor: 'member',
-    resource: 'machine',
-    confirmation: 'none',
-    rationale:
-      '`use` AND `member`, where the other four are `manage`/`admin`, and this is the judgement the ' +
-      'file header sets out. Moving a session PLACES EXISTING WORK on compute — the same ' +
-      'code-execution boundary a spawn crosses (readiness §3.1.4 M2) — rather than deciding what ' +
-      'hardware exists. Grading it `manage` would mean a member who may run work on a tenant could ' +
-      'not relocate their own session onto it, which is the difference between "may spend this ' +
-      'tenant’s budget" and "may run there". `write` rather than `manage` for the same reason, and ' +
-      'because with `hibernateLocal` it writes the caller’s own session row. No confirmation: the ' +
-      'local session is HIBERNATED rather than killed, and the handler refuses outright when it ' +
-      'cannot be parked safely — the guard is a precondition, not a dialog.',
-    machineVerb: 'use',
-  },
-  exposure: SERVED_ON,
-  delivery: CLOUD_DELIVERY,
-  redaction: CLOUD_REDACTION,
-  ownership: CREATES_A_RUNTIME,
-  attribution: CLOUD_ATTRIBUTION,
-  errorConsistency: CLOUD_ERRORS,
-  conflict: 'cmd',
-  conflictRule:
-    'Relocates a session to another machine; a move racing a second move is refused rather than applied twice, since a session has exactly one placement',
-} as const satisfies CommandContract<typeof cloudMoveSessionInput>
-
-/** The commands still on the plain path, until POD-8586 removes them. */
-export const CLOUD_CONTRACTS = {
-  createAgent: cloudCreateAgentContract,
-  moveSession: cloudMoveSessionContract,
-} as const
-
-export type CloudContractName = keyof typeof CLOUD_CONTRACTS
-
-export const CLOUD_CONTRACT_NAMES = Object.keys(CLOUD_CONTRACTS).sort() as CloudContractName[]
 
 /** The cloud machine commands (POD-8516), on `sync.submit`. */
 export const CLOUD_MACHINE_CONTRACTS = {

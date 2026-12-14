@@ -130,8 +130,6 @@ describe('the fleet writes are on the sync write entry point', () => {
       'repos.renameFolder',
       'discovery.refreshRepos',
       'discovery.scanMachine',
-      'cloud.createAgent',
-      'cloud.moveSession',
     ]) {
       expect(names, name).not.toContain(name)
     }

@@ -63,7 +63,6 @@ export const fixtureManifest: AgentManifest = {
     systemPromptFlag: true,
     newSessionIdFlag: false,
     quota: false,
-    cloud: false,
     oscTitle: true,
     subagentModelEnv: false,
     promptModeHints: false,

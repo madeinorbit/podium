@@ -36,7 +36,6 @@ export const opencodeManifest: AgentManifest = {
     systemPromptFlag: false,
     newSessionIdFlag: false,
     quota: false,
-    cloud: false,
     oscTitle: true,
     subagentModelEnv: false,
     promptModeHints: false,

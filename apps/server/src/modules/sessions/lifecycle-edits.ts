@@ -50,7 +50,7 @@ export interface LifecycleEditParts {
 }
 
 /** The lifecycle edits as `principal` (`records.session` and `effects.create` on the entry
- *  point): for the session routes, and `cloud.moveSession`'s local hibernate (POD-6417). */
+ *  point) for the session routes (POD-6417). */
 export function lifecycleEditsFor(
   parts: LifecycleEditParts,
   principal: CommandPrincipal,

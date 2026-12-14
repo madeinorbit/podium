@@ -262,9 +262,6 @@ export const API_DRIVEN: ReadonlySet<string> = new Set<string>([
   'trpc:issues.refreshAssistant',
   'trpc:issues.create',
   'sync:issues.create',
-  // Provisioning through a hosted control plane; a move's local hibernate is a wish by row.
-  'trpc:cloud.createAgent',
-  'trpc:cloud.moveSession',
   // An agent's spawn: a launch record on rows, the mail gate's ownership from rows (POD-8162).
   'trpc:messages.spawnAgent',
   // A message to a running agent and to a parked one it wakes, from the session's row (POD-8383).
@@ -480,7 +477,6 @@ export const PROCEDURE_VERDICTS: ReadonlyMap<string, Spec> = new Map<string, Spe
   ...procedures('cloud', [
     // Read from the plan and the server's settings, no call to the cloud (POD-8516).
     [['capabilities'], A],
-    [['createAgent', 'moveSession'], spec('c', 'POD-8068', 'POD-8072', 'POD-8161')],
   ]),
   // Checks on rows; the action is the live control kind `desktop.act` and the picture the link
   // holder's `desktop.frame`, both over the relay (POD-8123).

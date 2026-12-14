@@ -82,7 +82,6 @@ export const grokManifest: AgentManifest = {
     systemPromptFlag: false,
     newSessionIdFlag: true,
     quota: false,
-    cloud: false,
     oscTitle: true,
     subagentModelEnv: false,
     promptModeHints: false,

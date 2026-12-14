@@ -9,7 +9,6 @@
 import {
   AgentKind,
   BUILTIN_HARNESS_KINDS,
-  CLOUD_HARNESS_KINDS,
   HANDOFF_HARNESS_KINDS,
   HarnessAgent,
 } from '@podium/model'
@@ -42,8 +41,7 @@ describe('POD-4539 derived harness enums — wire identity', () => {
     ])
   })
 
-  it('keeps the two-member subsets byte-identical (cloud-runtime, session handoff)', () => {
-    expect([...CLOUD_HARNESS_KINDS]).toEqual(['claude-code', 'codex'])
+  it('keeps the session handoff subset byte-identical', () => {
     expect([...HANDOFF_HARNESS_KINDS]).toEqual(['claude-code', 'codex'])
   })
 })

@@ -16,8 +16,8 @@ export type PlainCommandEntry = AnyDerivedCommand & { readonly targetPermitted?:
 
 /**
  * A plain family. Its service selector may also read the caller's PRINCIPAL, for
- * a plain command that sends a sync command as its caller (`cloud.moveSession`'s
- * local hibernate, POD-6417). Its queries select without one.
+ * a plain command that sends a sync command as its caller (session uploads,
+ * POD-6417). Its queries select without one.
  */
 export interface PlainFamily<Svc, C extends Record<string, AnyDerivedCommand>> {
   /** The router key, for messages. */

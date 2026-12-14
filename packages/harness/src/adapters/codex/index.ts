@@ -276,7 +276,6 @@ export const codexManifest: AgentManifest = {
     systemPromptFlag: false,
     newSessionIdFlag: false,
     quota: true,
-    cloud: true,
     oscTitle: false,
     subagentModelEnv: false,
     promptModeHints: false,

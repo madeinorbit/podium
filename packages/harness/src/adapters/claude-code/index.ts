@@ -66,7 +66,6 @@ export const claudeCodeManifest: AgentManifest = {
     systemPromptFlag: true,
     newSessionIdFlag: false,
     quota: true,
-    cloud: true,
     oscTitle: true,
     subagentModelEnv: true,
     promptModeHints: true,
