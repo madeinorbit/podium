@@ -48,7 +48,6 @@ import {
   type CostHarness,
   type CostModelTotalWire,
   type CostTotalsWire,
-  descendantsOf,
   floorOf,
   foldModelTotals,
   type IssueId,
@@ -316,15 +315,7 @@ export class CostService {
    * opens a transcript.
    */
   async task(issueId: IssueId, includeSessions = true): Promise<TaskCostWire> {
-    const childrenByParent = new Map<string, string[]>()
-    for (const edge of await this.store.issues.listIssueParentEdges()) {
-      if (!edge.parentId) continue
-      const list = childrenByParent.get(edge.parentId)
-      if (list) list.push(edge.id)
-      else childrenByParent.set(edge.parentId, [edge.id])
-    }
-    const descendants = descendantsOf(issueId, childrenByParent) as IssueId[]
-    const scope = [issueId, ...descendants]
+    const scope = await this.store.issues.subtreeIds(issueId)
 
     const costs = await this.store.transcriptCosts.forIssues(scope)
     const sessions = await this.store.sessions.findSessionsByIssueIds(scope)
@@ -369,7 +360,7 @@ export class CostService {
       }),
       own,
       rollup,
-      descendantCount: descendants.length,
+      descendantCount: scope.length - 1,
       provisional: sessions.some((s) => RUNNING.has(s.status)),
       floor: floorOf(harnesses, uncostedSessionCount),
       harnesses,

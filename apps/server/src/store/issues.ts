@@ -252,6 +252,30 @@ const liveIssueParentEdges = prepared((db, t) =>
     .prepare(),
 )
 
+/**
+ * One task's root and non-deleted descendants (POD-8807). Seek each parent
+ * through the children index instead of reading every issue's table pages.
+ * UNION visits an id once even when parent links contain a cycle. The root is
+ * a supplied key, as in the cost reader's old walk, so a missing or tombstoned
+ * root does not hide its own stored costs or its non-deleted children.
+ */
+const issueSubtreeIds = prepared((db, t) =>
+  db
+    .select({ id: sql<IssueId>`cost_scope.id` })
+    .from(sql`(
+      WITH RECURSIVE cost_tree(id) AS (
+        SELECT CAST(${param(t.issues.id, 'id')} AS text)
+        UNION
+        SELECT ${t.issues.id}
+        FROM ${throughIndex(db, t.issues, 'idx_issues_children')}
+        JOIN cost_tree ON ${t.issues.parentId} = cost_tree.id
+        WHERE ${inWorkspace(t.issues, isNull(t.issues.deletedAt))}
+      )
+      SELECT id FROM cost_tree
+    ) AS cost_scope`)
+    .prepare(),
+)
+
 const issueRowsOfRepo = prepared((db, t) =>
   db
     .select()
@@ -2555,7 +2579,7 @@ export class IssuesRepository {
    * to safe defaults (see parseStringArray), which keeps the row.
    */
   /**
-   * THE PARENT EDGE FOR EVERY ISSUE — the cost rollup's whole input (POD-1858).
+   * THE PARENT EDGE FOR EVERY ISSUE — the cost sheet's whole input (POD-1858).
    *
    * Two columns rather than `listIssueRows()`, and that is the point: a rollup
    * walk needs the tree and nothing else, and mapping 1,800 full issue rows
@@ -2568,6 +2592,11 @@ export class IssuesRepository {
     // can see nowhere else in the app (POD-1858 review).
     const rows = await liveIssueParentEdges(this.db).all()
     return rows.map((r) => ({ id: r.id, parentId: r.parentId }))
+  }
+
+  /** One task's accounting scope, including the root and archived/closed descendants. */
+  async subtreeIds(id: IssueId): Promise<IssueId[]> {
+    return (await issueSubtreeIds(this.db).all({ id })).map((row) => row.id)
   }
 
   async listIssueRows(repoPath?: string): Promise<IssueRow[]> {

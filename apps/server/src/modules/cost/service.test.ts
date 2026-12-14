@@ -376,6 +376,45 @@ describe('rollup', () => {
     expect(result.rollup.messages).toBe(7)
     expect(result.descendantCount).toBe(3)
   })
+
+  it('includes archived and closed descendants but stops at a deleted intermediate task', async () => {
+    const root = await issue()
+    const closed = await issue({ parentId: root.id, stage: 'done', archived: true })
+    const leaf = await issue({ parentId: closed.id, draft: true })
+    const deleted = await issue({ parentId: root.id, deletedAt: '2026-08-23T00:00:00.000Z' })
+    const belowDeleted = await issue({ parentId: deleted.id })
+    await cost(closed.id, 10)
+    await cost(leaf.id, 20)
+    await cost(deleted.id, 50)
+    await cost(belowDeleted.id, 100)
+
+    expect(await service.task(root.id)).toMatchObject({
+      descendantCount: 2,
+      rollup: { messages: 30, sessionCount: 2 },
+    })
+    // The requested root remains in scope even when it is itself a tombstone.
+    expect(await service.task(deleted.id)).toMatchObject({
+      descendantCount: 1,
+      own: { messages: 50 },
+      rollup: { messages: 150, sessionCount: 2 },
+    })
+  })
+
+  it('counts each issue once when parent links cycle back to the requested root', async () => {
+    const root = await issue()
+    const child = await issue({ parentId: root.id })
+    const leaf = await issue({ parentId: child.id })
+    await store.issues.upsertIssue(fixtureWriteScope(), { ...root, parentId: leaf.id })
+    await cost(root.id, 7)
+    await cost(child.id, 11)
+    await cost(leaf.id, 13)
+
+    expect(await service.task(root.id)).toMatchObject({
+      descendantCount: 2,
+      own: { messages: 7 },
+      rollup: { messages: 31, sessionCount: 3 },
+    })
+  })
 })
 
 // ── the cold states and the marks ───────────────────────────────────────────

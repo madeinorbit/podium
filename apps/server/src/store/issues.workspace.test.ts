@@ -169,6 +169,10 @@ describe('the issues repository reads only its own workspace', () => {
         iss(4),
       ])
       expect(ids(await s.liveChildrenOf([iss(1), only(o)]), tag)).toEqual([iss(2), iss(3)])
+      expect((await s.subtreeIds(iss(1))).sort()).toEqual([iss(1), iss(2), iss(3)])
+      // The seed is a supplied key; a key only the other workspace holds must
+      // not open that workspace's tree, including its non-deleted children.
+      expect(await s.subtreeIds(only(o))).toEqual([only(o)])
       expect(ids(await s.liveIssuesStartedBy([STARTED_BY]), tag)).toEqual([only(tag)])
 
       const onMachines = await s.liveWorktreeIssuesOnMachines([MACHINE])
@@ -178,6 +182,18 @@ describe('the issues repository reads only its own workspace', () => {
       ])
       expect(await s.issuesMissingRepoId()).toBe(0)
     }
+  })
+
+  it('keeps every recursive subtree hop in its workspace when ids overlap', async () => {
+    const [a, b] = await twoSeeded()
+    const extra = asIssueId('iss_subtree_extra')
+    await a.issues.upsertIssue(scope, issue('a', 8, { id: extra, parentId: iss(2) }))
+    await b.issues.upsertIssue(scope, issue('b', 8, { id: extra, parentId: iss(5) }))
+
+    expect((await a.issues.subtreeIds(iss(1))).sort()).toEqual([iss(1), iss(2), iss(3), extra].sort())
+    expect((await b.issues.subtreeIds(iss(1))).sort()).toEqual([iss(1), iss(2), iss(3)])
+    expect((await a.issues.subtreeIds(iss(5))).sort()).toEqual([iss(5)])
+    expect((await b.issues.subtreeIds(iss(5))).sort()).toEqual([iss(5), extra].sort())
   })
 
   it('answers the listing reads with its own rows', async () => {

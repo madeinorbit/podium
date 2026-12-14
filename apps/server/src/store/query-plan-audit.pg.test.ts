@@ -594,7 +594,7 @@ const WHOLE_TABLE_READS: ReadonlyMap<string, string> = new Map([
   ],
   [
     'apps/server/src/store/issues.ts:liveIssueParentEdges',
-    "Whole-table read (POD-6172): every live issue's parent edge, for the cost sheet's rollups (CostService.task and tasks), which fold each costed task into its ancestors over the whole tree.",
+    "Whole-table read (POD-6172): every live issue's parent edge, for the cost sheet's rollups (CostService.tasks), which fold each costed task into its ancestors over the whole tree. One task reads only its indexed subtree (POD-8807).",
   ],
   [
     'apps/server/src/store/issues.ts:issueRowsOfRepo',
