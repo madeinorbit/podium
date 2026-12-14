@@ -6,6 +6,7 @@ import {
   formatCount,
   visibleFleetOperations,
 } from '@podium/client-core/values'
+import { createLogger } from '@podium/logger'
 import type { DeviceSignInView } from '@podium/protocol'
 import { useRouter } from 'expo-router'
 import { observer } from 'mobx-react-lite'
@@ -41,7 +42,7 @@ import { useContentBottomInset } from '../hooks/useContentBottomInset'
 import { useLayoutMargin } from '../hooks/useLayoutMargin'
 import { useBuildStamp } from '../lib/build-stamp'
 import { useAgeNow } from '../lib/clock-hooks'
-import { appVersion } from '../lib/logging'
+import { appVersion, mobileLogging } from '../lib/logging'
 import { color, font, grid, leading, radius, sans } from '../theme/theme'
 import { PhoneMachineHarnesses } from './MachineHarnesses'
 import { PlanAndLimits } from './PlanAndLimits'
@@ -111,6 +112,14 @@ function useAccountActions() {
     if (busy) return
     setBusy(true)
     try {
+      if (Platform.OS === 'web') {
+        // After logout the logging endpoint refuses this cookie. Record the
+        // requested reload while it can still be attributed to this session.
+        createLogger('mobile:reload').info('sign-out requested; phone page will reload', {
+          reason: 'settings-sign-out',
+        })
+        await mobileLogging()?.flush()
+      }
       try {
         await logout(httpOrigin, bearer, profile.workspaceId)
       } catch {

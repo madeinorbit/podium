@@ -111,7 +111,7 @@ test('phone browser records boots, global errors, render errors, reloads and pro
       viewport: { width: 390, height: 844 },
       isMobile: true,
     })
-    const page = await context.newPage()
+    let page = await context.newPage()
     const url = `http://127.0.0.1:${proxy.port}/mobile`
     const ready = () =>
       page.waitForFunction(
@@ -145,6 +145,8 @@ test('phone browser records boots, global errors, render errors, reloads and pro
       () => has('phone-render-probe') && has('react-error-boundary') && has('componentStack'),
       'React boundary with component stack',
     )
+    if (process.env.PODIUM_PHONE_PROOF_SHOT)
+      await page.screenshot({ path: process.env.PODIUM_PHONE_PROOF_SHOT })
     await Promise.all([
       page.waitForNavigation({ waitUntil: 'load' }),
       page.evaluate(() => (window as ProbeWindow).phoneLoggingProbe.reload('phone-explicit-probe')),
@@ -159,6 +161,8 @@ test('phone browser records boots, global errors, render errors, reloads and pro
     const crashed = page.waitForEvent('crash')
     void cdp.send('Page.crash').catch(() => {})
     await crashed
+    await page.close()
+    page = await context.newPage()
     await page.goto(url)
     await ready()
     await until(
