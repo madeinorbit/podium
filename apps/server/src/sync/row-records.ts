@@ -44,7 +44,7 @@ import {
 import { noticeWireOf } from '../modules/notices/records'
 import { memoryFactWireOf } from '../modules/person-memory/records'
 import { checkoutWireOf } from '../store/checkout-record'
-import { cloudMachineWireOf } from '../store/cloud-machines'
+import { cloudMachineWireOf } from '../store/cloud-machine-row'
 import { bindingFor } from '../store/executor/binding'
 import type { RecordReads } from './record-builders'
 import type { RecordSource } from './record-sources'

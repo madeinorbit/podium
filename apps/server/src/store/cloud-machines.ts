@@ -22,13 +22,13 @@ import type {
   CloudMachinePowerDesired,
   CloudMachinePowerObserved,
   CloudMachineSize,
-  CloudMachineWire,
   MachineId,
   UserId,
 } from '@podium/model'
 import { asc, eq, isNull, sql } from 'drizzle-orm'
 import { captureWrite } from '../sync/capture-pg'
 import { type ChangeLogCommit, throughChangeLog } from './change-log-commit'
+import type { CloudMachineRow } from './cloud-machine-row'
 import type { StoreTables, WorkspaceDb, WorkspaceQueries } from './executor/sync-drizzle'
 import {
   inListOf,
@@ -41,23 +41,7 @@ import {
   WORKSPACE,
 } from './executor/sync-drizzle'
 
-/** One stored cloud machine. */
-export interface CloudMachineRow {
-  readonly machineId: MachineId
-  readonly runtimeRef: string | null
-  readonly size: CloudMachineSize
-  readonly powerDesired: CloudMachinePowerDesired
-  readonly powerObserved: CloudMachinePowerObserved
-  readonly generation: number
-  readonly operationRef: string | null
-  readonly operationKind: string | null
-  readonly observedAt: string
-  readonly failureCode: string | null
-  readonly failureReason: string | null
-  readonly sleepAfterMinutes: number
-  readonly createdByUserId: UserId
-  readonly createdAt: string
-}
+export type { CloudMachineRow } from './cloud-machine-row'
 
 /** What a new cloud machine starts with (design 4.2). */
 export interface NewCloudMachine {
@@ -73,22 +57,6 @@ export interface CloudMachineObservation {
   readonly observedAt: string
   readonly failureCode: string | null
   readonly failureReason: string | null
-}
-
-/** The record's wire shape of a row. */
-export function cloudMachineWireOf(row: CloudMachineRow): CloudMachineWire {
-  return {
-    machineId: row.machineId,
-    size: row.size,
-    powerDesired: row.powerDesired,
-    powerObserved: row.powerObserved,
-    observedAt: row.observedAt,
-    failureCode: row.failureCode,
-    failureReason: row.failureReason,
-    sleepAfterMinutes: row.sleepAfterMinutes,
-    createdByUserId: row.createdByUserId,
-    createdAt: row.createdAt,
-  }
 }
 
 const COLUMNS = (t: StoreTables) => ({
