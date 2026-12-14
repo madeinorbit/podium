@@ -15,7 +15,7 @@ import './legacy-cli-update.integration.bun.test'
 import './legacy-daemon-rollback.integration.bun.test'
 import { afterAll, describe, expect, it } from 'bun:test'
 import { type ChildProcess, execFileSync, spawn, spawnSync } from 'node:child_process'
-import { randomUUID } from 'node:crypto'
+import { createHash, createPrivateKey, randomUUID, sign } from 'node:crypto'
 import {
   chmodSync,
   cpSync,
@@ -62,6 +62,18 @@ import { openDatabase } from '@podium/runtime/sqlite'
 import { longestDurableLabelFor, unixSocketPathFits } from '@podium/runtime/unix-socket'
 import { createTRPCClient, httpBatchLink } from '@trpc/client'
 import { machineFileKey } from '../apps/server/src/modules/logs/fleet-store'
+import {
+  buildBundlesDir,
+  mintBuildId,
+  prepareBuildRecordDir,
+  readBuildRecord,
+  writeBuildRecord,
+} from '../apps/server/src/modules/updates/build-record'
+import {
+  devBundleFileName,
+  devBundleKeyFingerprint,
+  developmentPlatformTarget,
+} from '../apps/server/src/modules/updates/dev-bundle'
 import type { WaveMachine } from '../apps/server/src/modules/updates/wave'
 import type { AppRouter } from '../apps/server/src/router'
 import { openTestStore } from '../apps/server/src/test-support/open-test-store'
@@ -98,7 +110,7 @@ interface RunningInstance extends InstanceSpec {
   output(): string
 }
 const running: RunningInstance[] = []
-let packagedCli: string | undefined
+const packagedClis = new Map<string, string>()
 const packagedSpecs: Array<{ executable: string; spec: InstanceSpec }> = []
 let packagedSource: RunningInstance | undefined
 const ownerCookies = new Map<string, string>()
@@ -262,9 +274,13 @@ function instanceEnv(
 }
 
 /** Compile the real packaged entry in an isolated tree, independent of dist-bun artifacts. */
-function buildPackagedCli(): string {
-  if (packagedCli) return packagedCli
-  const buildRoot = join(TEST_ROOT, 'compiled-cli-build')
+function buildPackagedCli(
+  version = '9.9.9',
+  options: { bootstrap?: string; sourceSha?: string } = {},
+): string {
+  const cached = packagedClis.get(version)
+  if (cached) return cached
+  const buildRoot = join(TEST_ROOT, `compiled-cli-build-${version}`)
   const scriptsDir = join(buildRoot, 'scripts')
   const distDir = join(buildRoot, 'dist-bun')
   mkdirSync(scriptsDir, { recursive: true })
@@ -276,6 +292,12 @@ function buildPackagedCli(): string {
   for (const dir of ['apps', 'packages']) {
     symlinkSync(join(ROOT, dir), join(buildRoot, dir), 'dir')
   }
+  const entry = options.bootstrap ? 'fixture-compiled.ts' : 'cli-compiled.ts'
+  if (options.bootstrap)
+    writeFileSync(
+      join(scriptsDir, entry),
+      `${options.bootstrap}\nawait import('./cli-compiled.ts')\n`,
+    )
 
   const executable = join(buildRoot, 'podium-cli')
   execFileSync(
@@ -285,8 +307,11 @@ function buildPackagedCli(): string {
       '--compile',
       '--conditions=@podium/source',
       '--define',
-      'process.env.PODIUM_APP_VERSION="9.9.9"',
-      join(scriptsDir, 'cli-compiled.ts'),
+      `process.env.PODIUM_APP_VERSION=${JSON.stringify(version)}`,
+      ...(options.sourceSha
+        ? ['--define', `process.env.PODIUM_SOURCE_SHA=${JSON.stringify(options.sourceSha)}`]
+        : []),
+      join(scriptsDir, entry),
       join(buildRoot, 'apps/daemon/src/discovery-worker.ts'),
       join(buildRoot, 'apps/server/src/sync-worker/sync-worker.ts'),
       '--outfile',
@@ -294,8 +319,8 @@ function buildPackagedCli(): string {
     ],
     { cwd: buildRoot, stdio: 'pipe' },
   )
-  packagedCli = executable
-  return packagedCli
+  packagedClis.set(version, executable)
+  return executable
 }
 
 function startInstance(
@@ -446,8 +471,10 @@ function packagedDiagnostics(spec: InstanceSpec): string {
     'machine.json',
     'logs/parent.log',
     'logs/daemon.log',
+    'logs/machine.log',
     'logs/parent.ndjson',
     'logs/daemon.ndjson',
+    'logs/machine.ndjson',
     'run/parent.pid',
     'run/daemon.pid',
   ]
@@ -1506,6 +1533,236 @@ exec "$CANARY_REAL_CLI" "$@"
       state: 'unauthorized',
     })
   }, 120_000)
+
+  it('updates its own server through updates.start with the real split process shape', async () => {
+    const spec = makeSpec('blue', 'compiled-self-update')
+    const source = join(TEST_ROOT, 'self-update-source')
+    const installDir = join(TEST_ROOT, 'self-update-install')
+    mkdirSync(source)
+    mkdirSync(installDir)
+    const put = (path: string, body: string | Buffer) => {
+      const file = join(source, path)
+      mkdirSync(dirname(file), { recursive: true })
+      writeFileSync(file, body)
+    }
+    put('package.json', JSON.stringify({ name: 'self-update-fixture', version: '9.0.0' }))
+    execFileSync(process.execPath, ['install', '--ignore-scripts'], { cwd: source })
+    put('.gitignore', 'dist-bun/\nnode_modules/\n')
+    put(
+      'packages/protocol/src/version.ts',
+      readFileSync(join(ROOT, 'packages/protocol/src/version.ts')),
+    )
+    for (const migration of readdirSync(join(ROOT, 'apps/server/src/migrations/drizzle'), {
+      withFileTypes: true,
+    })) {
+      if (migration.isDirectory())
+        put(`apps/server/src/migrations/drizzle/${migration.name}/migration.sql`, '')
+    }
+    const gitAtSource = (...args: string[]) =>
+      execFileSync('git', args, { cwd: source, encoding: 'utf8' }).trim()
+    gitAtSource('init', '--quiet')
+    const commit = (message: string) => {
+      gitAtSource('add', '.')
+      gitAtSource(
+        '-c',
+        'user.name=Update Fixture',
+        '-c',
+        'user.email=person@example.com',
+        'commit',
+        '--quiet',
+        '-m',
+        message,
+      )
+    }
+    commit('Initial fixture release')
+    const baselineSha = gitAtSource('rev-parse', '--short=7', 'HEAD')
+    put('CHANGELOG.md', '# Fixture\n\n## [Unreleased]\n\nServer self-update.\n')
+    commit('Next fixture release')
+
+    // Stub only the companion public shell document. The actual private feed,
+    // artifact download, signature verification, swap and all process boots run.
+    const bootstrap = `
+const originalFetch = globalThis.fetch
+const shell = ${JSON.stringify({
+      version: '9.0.0-dev.1',
+      bridgeVersion: 1,
+      platforms: {
+        'linux-x86_64': {
+          url: 'https://github.com/madeinorbit/podium/releases/download/dev/Podium.AppImage',
+          signature: 'fixture-shell-signature',
+        },
+      },
+    })}
+globalThis.fetch = Object.assign(async (input, init) => {
+  const url = input instanceof Request ? input.url : String(input)
+  if (url.startsWith('https://') && url.endsWith('/dev/latest.json')) return Response.json(shell)
+  return originalFetch(input, init)
+}, originalFetch)
+`
+    const oldVersion = `9.0.0-dev.1+${baselineSha}`
+    const initialBinary = buildPackagedCli(oldVersion, { bootstrap, sourceSha: baselineSha })
+    const executable = join(installDir, 'podium')
+    cpSync(initialBinary, executable)
+    writeFileSync(join(installDir, 'VERSION'), `${oldVersion}\n`)
+    await seedNamedState(spec)
+    const { privateKey } = readOrCreateUpdateSigningKey(spec.stateDir, {
+      allowCreate: false,
+      secrets: instanceInstallSecrets,
+    })
+    writeFileSync(
+      join(spec.stateDir, 'config.json'),
+      JSON.stringify({
+        mode: 'all-in-one',
+        persistence: 'detached',
+        port: spec.port,
+        updateChannel: 'dev',
+      }),
+    )
+    const env = {
+      PODIUM_HOME: installDir,
+      PODIUM_DEV_SOURCE_ROOT: source,
+      PODIUM_APP_VERSION: undefined,
+      PODIUM_SOURCE_SHA: undefined,
+      PODIUM_DEVELOPMENT: '1',
+      NODE_ENV: 'production',
+      VITEST: undefined,
+    }
+    try {
+      const started = await runPackagedCli(executable, spec, [], env)
+      expect(
+        started.code,
+        `${started.stdout}\n${started.stderr}\n${packagedDiagnostics(spec)}`,
+      ).toBe(0)
+      await waitUntil(
+        async () => (await version(spec))?.appVersion === oldVersion,
+        'old compiled server',
+      )
+      const initial = await version(spec)
+      expect(initial).toMatchObject({
+        process: { liveHost: null, registriesConstructed: 0 },
+        components: {
+          machine: { ready: true, pid: expect.any(Number) },
+          sync: { ready: true, pid: expect.any(Number) },
+          backgroundWorker: { pid: expect.any(Number) },
+        },
+      })
+      const api = trpc(spec)
+      const hostId = readFileSync(join(spec.stateDir, 'machine.id'), 'utf8').trim()
+      await waitUntil(
+        async () =>
+          (await api.updates.fleet.query()).allMachines.some(
+            (machine) => machine.id === hostId && machine.version === oldVersion && machine.online,
+          ),
+        'old supervisor-owned server in the machine child fleet',
+      )
+      const proposal = await api.updates.proposal.query()
+      if (!proposal || proposal.state !== 'pending')
+        throw new Error(`expected a pending release: ${JSON.stringify(proposal)}`)
+      const nextBinary = buildPackagedCli(proposal.version, {
+        bootstrap,
+        sourceSha: proposal.headSha,
+      })
+      const pack = join(TEST_ROOT, 'self-update-package')
+      mkdirSync(join(pack, 'headless'), { recursive: true })
+      cpSync(nextBinary, join(pack, 'headless/podium'))
+      writeFileSync(join(pack, 'headless/VERSION'), `${proposal.version}\n`)
+      const stamp = '20261214T000000Z'
+      const platform = developmentPlatformTarget()
+      const buildId = mintBuildId(stamp, proposal.headSha)
+      const file = devBundleFileName(proposal.version, stamp, platform)
+      prepareBuildRecordDir(source, buildId)
+      const archive = join(buildBundlesDir(source, buildId), file)
+      execFileSync('tar', ['-czf', archive, '-C', pack, 'headless'])
+      const bytes = readFileSync(archive)
+      const digest = `sha256-${createHash('sha256').update(bytes).digest('base64')}`
+      const signature = sign(
+        null,
+        bytes,
+        createPrivateKey({ key: Buffer.from(privateKey, 'base64'), format: 'der', type: 'pkcs8' }),
+      ).toString('base64')
+      writeFileSync(`${archive}.sig`, signature)
+      writeBuildRecord(source, {
+        recordVersion: 1,
+        buildId,
+        approvedSha: proposal.headSha,
+        version: proposal.version,
+        platforms: [platform],
+        client: null,
+        artifacts: [{ platform, file, size: bytes.length, digest, signature }],
+        signingKeyFingerprint: devBundleKeyFingerprint(privateKey),
+        startedAt: '2026-12-14T00:00:00.000Z',
+        outcome: 'signed',
+        outcomeAt: '2026-12-14T00:00:00.000Z',
+      })
+      await api.updates.approveProposal.mutate({
+        headSha: proposal.headSha,
+        version: proposal.version,
+      })
+      await waitUntil(
+        () => readBuildRecord(source, buildId)?.outcome === 'published',
+        'signed replacement published by the machine child',
+      )
+      const initialFleet = await api.updates.fleet.query()
+      expect(initialFleet.allMachines.find((machine) => machine.id === hostId)).toMatchObject({
+        version: oldVersion,
+        state: 'current',
+        coordinator: true,
+        presenceSource: 'supervisor',
+      })
+      const update = await api.updates.start.mutate({})
+      await waitUntil(
+        async () => {
+          const history = await api.operations.history.query({ kind: 'update', limit: 1 })
+          const operation = history.find((candidate) => candidate.id === update.operationId)
+          if (operation?.state === 'failed')
+            throw new Error(
+              `self-update failed; initial installKind=${initial?.installKind}: ` +
+                `${JSON.stringify(operation)}\n${packagedDiagnostics(spec)}`,
+            )
+          return (await version(spec))?.appVersion === proposal.version
+        },
+        'server replacement through updates.start',
+        120_000,
+      )
+      await waitUntil(
+        async () => {
+          const row = (await api.updates.fleet.query()).allMachines.find(
+            (machine) => machine.id === hostId,
+          )
+          return row?.version === proposal.version && row.state === 'current' && row.online
+        },
+        'supervisor confirmation of the new server machine',
+        120_000,
+      )
+      await waitUntil(
+        () => readMachineUpdateJournal(join(spec.stateDir, 'runtime'))?.phase === 'current',
+        'production executor confirmation',
+      )
+      const journal = readMachineUpdateJournal(join(spec.stateDir, 'runtime'))
+      expect(journal?.grant.target.version).toBe(proposal.version)
+      expect(journal?.prepared?.digest).toBe(digest)
+      expect(initial?.installKind).toBe('installed')
+      expect(await version(spec)).toMatchObject({
+        appVersion: proposal.version,
+        installKind: 'installed',
+      })
+      const events = readFileSync(join(spec.stateDir, 'logs/machine.ndjson'), 'utf8')
+      expect(events).toContain('update grant issued')
+      expect(events).not.toContain('coordinator-handler-missing')
+      expect(events).not.toContain('coordinator-handler-inactive')
+      console.log(
+        JSON.stringify({
+          selfUpdate: 'confirmed',
+          from: oldVersion,
+          to: proposal.version,
+          grantId: journal?.grant.grantId,
+          phase: journal?.phase,
+        }),
+      )
+    } finally {
+      await runPackagedCli(executable, spec, ['stop'], env)
+    }
+  }, 300_000)
 
   it('keeps a compiled server-only machine online and updateable without a daemon', async () => {
     const spec = makeSpec('blue', 'packaged-server-only')
