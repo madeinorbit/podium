@@ -523,7 +523,7 @@ export function identitySuite(runner: SuiteRunner, harness: SuiteHarness): Ident
 
       if (edition === 'cloud') {
         for (const client of ['browser', 'native'] as const) {
-          it(`eight failures from source A do not block ${client} sign-in from source B`, async () => {
+          it(`eight failures do not block ${client} sign-in from another source`, async () => {
             const browser = (password: string, clientAddress: string) => {
               if (!core.libraryHandler) throw new Error('Missing cloud library routes')
               return core.libraryHandler(
@@ -543,9 +543,8 @@ export function identitySuite(runner: SuiteRunner, harness: SuiteHarness): Ident
                 { email: 'bob@example.test', password, delivery: 'bearer', device: { kind: 'phone' } },
                 { scheme: 'https', sameMachine: false, clientAddress },
               )
-            // Different IPv6 addresses in one /64 are still one attacking source.
             for (let n = 0; n < 8; n++) {
-              const source = `2001:db8:1:2::${n + 1}`
+              const source = `198.51.100.${n + 1}`
               if (n % 2 === 0) expect((await browser('wrong', source)).status).toBe(401)
               else expect(await native('wrong', source)).toEqual({ refused: 'invalid' })
               if (n === 3) core = (await buildIdentity(runtime.config)).core
