@@ -6893,18 +6893,18 @@
       "rule": "reader-summary",
       "tokens": "72030b3aa16dacaeb6fbcb059870c0936674dc05e36a5fc82e644008550c2a1b",
       "gate": [
-        "then:d78c51a60f0bcfc5e87ead3cdf92db8c322b4bde327b7f2f536d35afb6b6d57c"
+        "then:3603aafb73da83a3ef633482a28099c1e76782a1fe397b561a69dd222f3aeea7"
       ],
       "origin": [
         "5fb011b6d63de924d14891107da00c6a551ffac1d10bda80c70dedbf6de2783c"
       ],
-      "fingerprint": "a763e347037cd93cab293980b09eca6e8305d26b5448850c61c003b0464b3b53",
+      "fingerprint": "946984ceeecbd778093b285f1b38ae0f35e6e3caaad93c893bea80a3ff0bd374",
       "count": 1,
       "classification": "REQUIRED REPAIR",
       "owner": "POD-5530",
       "trigger": "Layout effect after a committed worklist issue row render.",
       "bound": "No proven named-demand or cardinality cap for this collection path.",
-      "reason": "The motion row now selects the direct canonical IssueModel/WorklistIssue fields. It carries the former row reader origin; no broader collection repair is claimed. Predecessor: 77ee4d9cb3b1fce931a729ae412b8594f4c2f5c51abe59a555e04f1047008877. The same frozen departure capture now runs after commit; its collection cardinality is unchanged and remains repair debt. Previous capture fingerprint: b06929b8edf370ac4188132847ad3e4b6cc4349924b49e61da868bc6d5a00937. POD-2102 removes task color controls and tint props; the retained operation keeps its trigger and classification, with collection demand unchanged or reduced. POD-2151 changed only scalar helpers on this path (landing copy, composer placeholder); no collection read was added. Predecessor: b855cad0d3dd97c968401976f361e5a53a408d027c47637e331e488ec3ef0e0b.",
+      "reason": "The motion row now selects the direct canonical IssueModel/WorklistIssue fields. It carries the former row reader origin; no broader collection repair is claimed. Predecessor: 77ee4d9cb3b1fce931a729ae412b8594f4c2f5c51abe59a555e04f1047008877. The same frozen departure capture now runs after commit; its collection cardinality is unchanged and remains repair debt. Previous capture fingerprint: b06929b8edf370ac4188132847ad3e4b6cc4349924b49e61da868bc6d5a00937. POD-2102 removes task color controls and tint props; the retained operation keeps its trigger and classification, with collection demand unchanged or reduced. POD-2151 changed only scalar helpers on this path (landing copy, composer placeholder); no collection read was added. Predecessor: b855cad0d3dd97c968401976f361e5a53a408d027c47637e331e488ec3ef0e0b. POD-8828 defers this departure capture while progress is LOADING, preserving the previous complete paint. The stronger gate changes no traversal cardinality; VM scan evidence is refreshed.",
       "guard": "Exact fingerprint and multiplicity only. This ratchet entry is not a fix and does not establish bounded work."
     },
     {
@@ -42501,18 +42501,18 @@
       "file": "packages/client-graph/src/prepare-startup.ts",
       "holder": "prepareStartup/ready/then:callback",
       "rule": "loop:for-of",
-      "tokens": "a0e64de024d295e2c402740fb2ac74586da849451541493097eb2c9003c5ad06",
+      "tokens": "55332ae3758f586fadbe61bae866b36bd9e082fcc3dfcb49575e2602753d3a72",
       "gate": [],
       "origin": [
         "0bd3344973b9552c50a2f7b06c76de23949b5e090f4b948b3f94b8c85a859864"
       ],
-      "fingerprint": "1892d88f10a95ab69e12fff22d2275f8e1e1a3de6a0c82abf9ea34381b3b91f4",
+      "fingerprint": "8abb50ed2bd05c760ae9c8f768f2301ac4c1f2265c65f9c87f1987261777154a",
       "count": 1,
       "classification": "REQUIRED REPAIR",
       "owner": "POD-8824",
-      "trigger": "Preparing derived fields once after the warm worklist has filed resident candidates.",
+      "trigger": "Preparing startup derived fields once after the worklist has filed resident candidates.",
       "bound": "The maintained filed worklist and the visible descendant closure of saved viewport IDs; seen/presentation sets deduplicate visits and row observers yield every eight rows. Total filed-tree and descendant cardinality are not capped.",
-      "reason": "Prepare existing shared row fields children-first and restrict presentation fields to visible subtrees. Introduced by 83e6f0612513f28e91bf6d07514653a6233bea2b; batching does not establish a total-work bound.",
+      "reason": "Prepare existing shared row fields children-first and restrict presentation fields to visible subtrees. Introduced by 83e6f0612513f28e91bf6d07514653a6233bea2b; batching does not establish a total-work bound. POD-8801 checks presentation membership before rich readiness, with the same traversal and cardinality. VM scan evidence is refreshed.",
       "guard": "Exact fingerprint and multiplicity only; startup-bootstrap tests protect viewport preparation, child-first retention, disposal and release. This entry records existing debt, not a fix."
     },
     {
@@ -42528,7 +42528,7 @@
       "count": 1,
       "classification": "REQUIRED REPAIR",
       "owner": "POD-8824",
-      "trigger": "Preparing derived fields once after the warm worklist has filed resident candidates.",
+      "trigger": "Preparing startup derived fields once after the worklist has filed resident candidates.",
       "bound": "The maintained filed worklist and the visible descendant closure of saved viewport IDs; seen/presentation sets deduplicate visits and row observers yield every eight rows. Total filed-tree and descendant cardinality are not capped.",
       "reason": "Prepare existing shared row fields children-first and restrict presentation fields to visible subtrees. Introduced by 4b4a38e97d357e98b72df917976477e70ddc6731; batching does not establish a total-work bound.",
       "guard": "Exact fingerprint and multiplicity only; startup-bootstrap tests protect viewport preparation, child-first retention, disposal and release. This entry records existing debt, not a fix."
@@ -42546,7 +42546,7 @@
       "count": 1,
       "classification": "REQUIRED REPAIR",
       "owner": "POD-8824",
-      "trigger": "Preparing derived fields once after the warm worklist has filed resident candidates.",
+      "trigger": "Preparing startup derived fields once after the worklist has filed resident candidates.",
       "bound": "The maintained filed worklist and the visible descendant closure of saved viewport IDs; seen/presentation sets deduplicate visits and row observers yield every eight rows. Total filed-tree and descendant cardinality are not capped.",
       "reason": "Prepare existing shared row fields children-first and restrict presentation fields to visible subtrees. Introduced by 83e6f0612513f28e91bf6d07514653a6233bea2b; batching does not establish a total-work bound.",
       "guard": "Exact fingerprint and multiplicity only; startup-bootstrap tests protect viewport preparation, child-first retention, disposal and release. This entry records existing debt, not a fix."
@@ -42566,7 +42566,7 @@
       "count": 1,
       "classification": "REQUIRED REPAIR",
       "owner": "POD-8824",
-      "trigger": "Preparing derived fields once after the warm worklist has filed resident candidates.",
+      "trigger": "Preparing startup derived fields once after the worklist has filed resident candidates.",
       "bound": "The maintained filed worklist and the visible descendant closure of saved viewport IDs; seen/presentation sets deduplicate visits and row observers yield every eight rows. Total filed-tree and descendant cardinality are not capped.",
       "reason": "Prepare existing shared row fields children-first and restrict presentation fields to visible subtrees. Introduced by 4b4a38e97d357e98b72df917976477e70ddc6731; batching does not establish a total-work bound.",
       "guard": "Exact fingerprint and multiplicity only; startup-bootstrap tests protect viewport preparation, child-first retention, disposal and release. This entry records existing debt, not a fix."
@@ -42584,7 +42584,7 @@
       "count": 1,
       "classification": "bounded local work",
       "owner": "POD-8824",
-      "trigger": "Preparing a warm worklist startup from its saved viewport.",
+      "trigger": "Preparing worklist startup from its saved viewport, or an empty viewport on a fresh start.",
       "bound": "One copy of options.issueIds, supplied from saved viewport sections by pool-host; no record-table or history enumeration.",
       "reason": "The viewport set, presentation seed and traversal seed contain only the supplied viewport IDs. Introduced by 4b4a38e97d357e98b72df917976477e70ddc6731.",
       "guard": "Startup-bootstrap tests cover viewport-scoped field retention and release; exact source fingerprint and multiplicity remain enforced."
@@ -42602,7 +42602,7 @@
       "count": 1,
       "classification": "bounded local work",
       "owner": "POD-8824",
-      "trigger": "Preparing a warm worklist startup from its saved viewport.",
+      "trigger": "Preparing worklist startup from its saved viewport, or an empty viewport on a fresh start.",
       "bound": "One copy of options.issueIds, supplied from saved viewport sections by pool-host; no record-table or history enumeration.",
       "reason": "The viewport set, presentation seed and traversal seed contain only the supplied viewport IDs. Introduced by 4b4a38e97d357e98b72df917976477e70ddc6731.",
       "guard": "Startup-bootstrap tests cover viewport-scoped field retention and release; exact source fingerprint and multiplicity remain enforced."
@@ -42620,7 +42620,7 @@
       "count": 1,
       "classification": "bounded local work",
       "owner": "POD-8824",
-      "trigger": "Preparing a warm worklist startup from its saved viewport.",
+      "trigger": "Preparing worklist startup from its saved viewport, or an empty viewport on a fresh start.",
       "bound": "One copy of options.issueIds, supplied from saved viewport sections by pool-host; no record-table or history enumeration.",
       "reason": "The viewport set, presentation seed and traversal seed contain only the supplied viewport IDs. Introduced by 83e6f0612513f28e91bf6d07514653a6233bea2b.",
       "guard": "Startup-bootstrap tests cover viewport-scoped field retention and release; exact source fingerprint and multiplicity remain enforced."
