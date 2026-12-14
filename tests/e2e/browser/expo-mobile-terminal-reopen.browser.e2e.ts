@@ -1,4 +1,4 @@
-import { writeFile } from 'node:fs/promises'
+import { readFile, writeFile } from 'node:fs/promises'
 import { expect, type Page, test } from '@playwright/test'
 import { TERMINAL_REOPEN_PROMPT, TERMINAL_REOPEN_READY } from '../terminal-reopen.fixture'
 import { deferUpdateOffers, RELAY } from './_harness'
@@ -26,6 +26,73 @@ async function rpc<T>(page: Page, path: string, input?: unknown): Promise<T> {
       : await page.request.post(`${http}/trpc/${path}`, { data: input })
   expect(response.ok(), await response.text()).toBe(true)
   return ((await response.json()) as { result: { data: T } }).result.data
+}
+
+/** Optional synthetic population, served through the existing collection
+ * fixture binder. Real session rows and terminal sockets remain on the relay. */
+async function bindTerminalPopulation(page: Page): Promise<void> {
+  const path = process.env.PODIUM_E2E_TERMINAL_ROWS_FIXTURE
+  if (!path) return
+  const fixedNow = Number(process.env.PODIUM_E2E_TERMINAL_FIXTURE_NOW)
+  if (!Number.isFinite(fixedNow)) throw new Error('Terminal row fixture needs its fixed clock')
+  const [{ collectionFixture }, { augmentAnswer }, model] = await Promise.all([
+    import('../../../apps/web/harness/collection-fixture'),
+    import('../../../apps/web/harness/staged-bootstrap.mjs'),
+    import('@podium/model'),
+  ])
+  const { memberId } = await (
+    await page.request.get(`${RELAY.replace(/^ws/, 'http')}/auth/status`)
+  ).json()
+  if (!memberId) throw new Error('Missing fixture principal')
+  const rows = (JSON.parse(await readFile(path, 'utf8')) as {
+    entity: string
+    entityId: string
+    value: Record<string, unknown>
+  }[]).map((row) => {
+    const value = { ...row.value }
+    if (row.entity === 'issueUserState' || row.entity === 'sessionUserState') value.userId = memberId
+    return {
+      ...row,
+      value,
+      entityId: row.entity === 'issueUserState'
+        ? model.issueUserStateRowId(model.asUserId(memberId), model.asIssueId(value.entityId as string))
+        : row.entity === 'sessionUserState'
+          ? model.sessionUserStateRowId(model.asUserId(memberId), model.asSessionId(value.sessionId as string))
+          : row.entityId,
+    }
+  })
+  const fixtures = new Map<number, ReturnType<typeof collectionFixture>>()
+  let recentDays = 7
+  for (const bootstrap of [true, false]) {
+    await page.route(bootstrap ? '**/sync/bootstrap*' : '**/sync/collections', async (route) => {
+      const response = await route.fetch()
+      if (!response.ok()) return route.fulfill({ response })
+      const records = (await response.text()).trim().split('\n').map((line) => JSON.parse(line))
+      const first = records[0]
+      if (bootstrap) {
+        if (first?.type !== 'syncMeta' || first.mode !== 'snapshot' || !first.policy)
+          return route.fulfill({ response })
+        recentDays = first.policy.recentDays
+      }
+      const requested = bootstrap
+        ? JSON.parse(new URL(route.request().url()).searchParams.get('view') ?? '[]')
+        : route.request().postDataJSON().instances
+      let fixture = fixtures.get(recentDays)
+      if (!fixture) {
+        fixture = collectionFixture(rows, fixedNow, recentDays)
+        fixtures.set(recentDays, fixture)
+      }
+      const prepared = augmentAnswer(records, fixture, requested)
+      const headers: Record<string, string> = { ...response.headers(), 'content-type': 'application/x-ndjson' }
+      for (const key of ['content-length', 'content-encoding', 'transfer-encoding']) delete headers[key]
+      await route.fulfill({ status: response.status(), headers, body: prepared.body })
+    })
+  }
+  await page.addInitScript((now) => {
+    const start = performance.now()
+    Date.now = () => now + Math.floor(performance.now() - start)
+  }, fixedNow)
+  console.log('Terminal synthetic population rows:', rows.length)
 }
 
 test('mission actions reopen the same live terminal with its input and picture', async ({
@@ -91,6 +158,7 @@ test('mission actions reopen the same live terminal with its input and picture',
   })
   console.log('Phone terminal browser:', page.context().browser()?.version())
   await deferUpdateOffers(page)
+  await bindTerminalPopulation(page)
   await page.goto(`/mobile/work?server=${RELAY}&e2e=1`)
   await page.getByRole('tab', { name: 'Work', exact: true }).waitFor({ timeout: 60_000 })
   console.log('Terminal proof: phone Work ready')
