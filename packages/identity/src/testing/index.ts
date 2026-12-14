@@ -664,6 +664,47 @@ export function identitySuite(runner: SuiteRunner, harness: SuiteHarness): Ident
         )
       })
 
+      it('duplicate session cookies cannot select an account', async () => {
+        const victim = issued(await signInAs('alice@example.test', ALICE_PASSWORD))
+        const attacker = issued(await signInAs('bob@example.test', BOB_PASSWORD))
+        const victimCookie = cookiePair(victim)
+        const attackerCookie = cookiePair(attacker)
+        const name = victimCookie.slice(0, victimCookie.indexOf('='))
+        // A longer-path cookie planted by a sibling host precedes the real one.
+        // Neither the order nor a repeated, empty or invalid value disambiguates it.
+        for (const cookie of [
+          `${attackerCookie}; ${victimCookie}`,
+          `${victimCookie}; ${attackerCookie}`,
+          `${victimCookie}; ${victimCookie}`,
+          `${name}=; ${victimCookie}`,
+          `${victimCookie}; ${name}=invalid`,
+        ]) {
+          const before = opened.statements()
+          const request = new Request('https://api.podium.test/trpc/example', {
+            headers: { cookie },
+          })
+          expect(await core.credentials.resolve(request, https())).toEqual({
+            kind: 'unauthenticated',
+          })
+          expect(opened.statements() - before).toBe(0)
+        }
+        expect(await resolved(victim)).toBe(alice.id)
+        expect(await resolved(attacker)).toBe(bob.id)
+
+        // Explicit bearer credentials still take precedence over cookie credentials.
+        const bearer = issued(await signInAs('alice@example.test', ALICE_PASSWORD, 'bearer'))
+        const chosen = await core.credentials.resolve(
+          new Request('https://api.podium.test/trpc/example', {
+            headers: {
+              cookie: `${attackerCookie}; ${victimCookie}`,
+              authorization: `Bearer ${bearer.bearer}`,
+            },
+          }),
+          https(),
+        )
+        expect(chosen.kind === 'device-sign-in' && chosen.accountId).toBe(alice.id)
+      })
+
       // 5 -----------------------------------------------------------------
       test(4, async () => {
         const tenDays = new Date(Date.now() + 10 * DAY)
@@ -1466,13 +1507,17 @@ export function identitySuite(runner: SuiteRunner, harness: SuiteHarness): Ident
         const secure = overHttps.headers
           .getSetCookie()
           .find((c) => c.includes('session_token')) as string
-        expect(secure.startsWith('__Secure-podium.session_token=')).toBe(true)
+        const secureName =
+          edition === 'cloud' ? '__Host-podium.session_token' : '__Secure-podium.session_token'
+        expect(secure.startsWith(`${secureName}=`)).toBe(true)
+        expect(/;\s*path=\/(?:;|$)/i.test(secure)).toBe(true)
         expect(/;\s*secure/i.test(secure)).toBe(true)
         expect(/;\s*httponly/i.test(secure)).toBe(true)
         expect(/;\s*samesite=lax/i.test(secure)).toBe(true)
         const made = await core.deviceSignIns.create(bob.id, { kind: 'browser' }, 'cookie', https())
         const madeCookie = made.headers.getSetCookie()[0] as string
-        expect(madeCookie.startsWith('__Secure-podium.session_token=')).toBe(true)
+        expect(madeCookie.startsWith(`${secureName}=`)).toBe(true)
+        expect(/;\s*path=\/(?:;|$)/i.test(madeCookie)).toBe(true)
         // App pages call the API with credentials; no sign-in cookie belongs on a parent domain.
         expect(/;\s*domain=/i.test(secure)).toBe(false)
         expect(/;\s*domain=/i.test(madeCookie)).toBe(false)
