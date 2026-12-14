@@ -307,6 +307,8 @@ export class UpdatesService {
   // Keep target-named terminal boot reports while a reconnecting machine is
   // absent from the live directory; replay them once it is visible again.
   private readonly terminalStatusesBeforeMachine = new Map<string, UpdateStatusMessage>()
+  /** A supervisor and its daemon can connect together; only one may plan the hosted grant. */
+  private hostedConvergence: Promise<void> = Promise.resolve()
   /** Reserved before planning, including when this host is not connected yet.
    * A missing/inactive operation handler holds the host; it never falls back to /grant. */
   private readonly coordinatorUpdates = new Map<
@@ -1194,25 +1196,24 @@ export class UpdatesService {
       : { result: 'legacy-instance-trust', version: target.version }
   }
 
-  /**
-   * `cause` is REQUIRED (POD-2907). Two callers reach this method and they are
-   * not the same act: a person pressing Apply on one row, and the standing
-   * reconciliation converging a machine nobody is watching. Before this
-   * parameter the grant they issued was byte-identical, which is why the
-   * 2026-08-31 restart could only be attributed by eliminating code paths.
-   */
   async convergeHostedDaemon(machineId: MachineId): Promise<void> {
     const sourceDigest = this.deps.hostedDaemonSource
     if (!sourceDigest || this.deps.recoveryOnly) return
-    // Progress and terminal failures retain their ordinary retry/repair semantics.
-    const state = this.machineStates.get(machineId)
-    if (state && state.state !== 'current') return
-    await this.authorizeMachine(machineId, {
-      initiator: { kind: 'hosted-deployment', sourceDigest },
-      eligibility: 'the enrolled machine must run the deployed server’s matching daemon',
+    const planned = this.hostedConvergence.then(async () => {
+      // Check after the preceding planner has checkpointed its grant. Progress and
+      // terminal failures retain their ordinary retry/repair semantics.
+      const state = this.machineStates.get(machineId)
+      if (state && state.state !== 'current') return
+      await this.authorizeMachine(machineId, {
+        initiator: { kind: 'hosted-deployment', sourceDigest },
+        eligibility: 'the enrolled machine must run the deployed server’s matching daemon',
+      })
     })
+    this.hostedConvergence = planned.catch(() => undefined)
+    await planned
   }
 
+  /** Every grant states its authority and records it durably (POD-2907). */
   async authorizeMachine(machineId: MachineId, cause: GrantCause): Promise<MachineApplyOutcome> {
     // `project()`, because this issues a grant (POD-2180): a wave continued from
     // inside the lookup would move machines this row is not about, and then this

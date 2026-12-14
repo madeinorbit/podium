@@ -84,7 +84,10 @@ describe('UpdatesService', () => {
         headless: { delivery: 'feed', platforms: {} },
       },
     })
-    await svc.convergeHostedDaemon(asMachineId('hosted'))
+    await Promise.all([
+      svc.convergeHostedDaemon(asMachineId('hosted')),
+      svc.convergeHostedDaemon(asMachineId('hosted')),
+    ])
     expect(send).toHaveBeenCalledTimes(1)
     expect(recordGrant).toHaveBeenCalledWith(
       expect.objectContaining({
