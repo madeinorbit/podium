@@ -518,12 +518,12 @@ export const NOT_A_SPAN_OPENER: readonly OpenerExemption[] = [
   },
   {
     file: 'packages/identity/src/types.ts',
-    line: 233,
+    line: 235,
     why: "the identity core's `transaction` (PDM-495): forwards to the edition's port above. The server's self-hosted issue and revoke ceremonies run identity and audit statements on that same store connection, then close sockets after commit. POD-7766's readOnly option and membersOfAccount move it from 149 to 160; POD-7295's expiry scheduling port moves it to 164; POD-7947's change notices move it to 206; later options above it to 215; POD-8439's memberLimit option to 223; counted-limit access and later sign-in policy options to 233.",
   },
   {
     file: 'packages/identity/src/types.ts',
-    line: 610,
+    line: 612,
     why: 'AppliedCursor.transaction is the hosted applied-cursor port (PDM-509), bound by the server to SessionStore.transact, already classified above. The forwarding port does not introduce an independent span. POD-7766 moves it from 431 to 442 with the readOnly option and membersOfAccount above it; POD-7295 moves it to 450 with expiry scheduling and workspace binding metadata; POD-7947 moves it to 506 with change notices, followChanges and sweepExpired; later additions above it to 521; POD-8439 to 529 with the memberLimit option; subsequent sign-in, membership and delivery policy types move it to 610.',
   },
   {

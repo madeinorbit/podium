@@ -5,7 +5,7 @@ import type { MemberView } from '@podium/model'
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import type { ReactNode } from 'react'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
-import { passwordCapabilities } from '@/test-support/auth-capabilities'
+import { accountCapabilities, passwordCapabilities } from '@/test-support/auth-capabilities'
 import { MembersSection } from './members'
 import type { SupportAnswer } from './members-support'
 
@@ -65,6 +65,7 @@ function mockApi(
   options: {
     host?: boolean
     mail?: boolean
+    account?: boolean
     password?: boolean
     refusal?: { path: string; error: string; planLimit?: object }
     /** `GET /auth/members/support`'s answer; absent: the server has no support (404). */
@@ -78,9 +79,14 @@ function mockApi(
   if (!member) throw new Error('Expected the Anna fixture')
   Object.assign(member, options.member)
   if (options.actions) data.actions.anna = options.actions
-  const capabilities = options.mail
-    ? { ...passwordCapabilities, invitationDelivery: 'mail' as const }
-    : passwordCapabilities
+  const capabilities = options.account
+    ? {
+        ...accountCapabilities,
+        invitationDelivery: options.mail ? ('mail' as const) : ('link' as const),
+      }
+    : options.mail
+      ? { ...passwordCapabilities, invitationDelivery: 'mail' as const }
+      : passwordCapabilities
   data.hasOwnCredential = options.password ?? true
   const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
     const refusal = options.refusal && url.endsWith(options.refusal.path)
@@ -296,8 +302,12 @@ test.each([
     )
 })
 
-test('a removed member gets a new invitation with copy about returning to the workspace', async () => {
+test.each([
+  false,
+  true,
+])('a removed member gets a new invitation with copy about returning to the workspace (shared account: %s)', async (account) => {
   const request = mockApi({
+    account,
     member: { status: 'removed', disabledAt: null },
     actions: ['invite'],
   })
@@ -314,7 +324,13 @@ test('a removed member gets a new invitation with copy about returning to the wo
     expect(request).toHaveBeenCalledWith(
       expect.stringMatching(/\/invite$/),
       expect.objectContaining({
-        body: JSON.stringify({ memberId: 'anna', role: 'member', current: '', sendEmail: false }),
+        body: JSON.stringify({
+          memberId: 'anna',
+          role: 'member',
+          current: '',
+          sendEmail: false,
+          ...(account ? { email: 'anna@example.com' } : {}),
+        }),
       }),
     ),
   )

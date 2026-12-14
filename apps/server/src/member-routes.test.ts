@@ -103,7 +103,11 @@ test.each([
     loginMethods: { password: true },
     mail: withMail ? { send } : null,
     selfSignUp: false,
-    hosts: { kind: 'self-hosted' },
+    hosts: {
+      kind: 'fixed',
+      authUrl: 'https://workspace.example',
+      appOrigin: 'https://accounts.example',
+    },
     sameMachine: null,
     rateLimit: { storage: 'memory' },
     newMemberId,
@@ -122,6 +126,13 @@ test.each([
   if (!adminAccount) throw new Error('Expected a local admin')
   await memberFacts(store).verifyAccountEmail(adminAccount)
   const hono = app({ admin: true, workspace })
+  const before = await workspace.memberships.list()
+  const unnamed = await post(hono, 'invite', {})
+  expect(unnamed.status).toBe(400)
+  expect(await unnamed.json()).toEqual({
+    error: 'Enter the email address of the account you want to invite.',
+  })
+  expect(await workspace.memberships.list()).toEqual(before)
   const result = await (await post(hono, 'invite', { email: 'anna@example.com' })).json()
   const link = new URL(result.url)
   expect(link.origin).toBe('https://accounts.example')

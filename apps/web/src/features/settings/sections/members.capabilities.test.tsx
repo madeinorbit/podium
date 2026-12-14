@@ -49,7 +49,9 @@ function serve(capabilities = passwordCapabilities, email: string | null = 'alic
           : url.endsWith('/admin/sign-ins')
             ? { signIns: [], signInsTotal: 0 }
             : {
-                url: 'https://workspace.example/#invite=secret',
+                url: capabilities.accountUrl
+                  ? 'https://accounts.example/workspace-invitation?workspace=ws_team#secret'
+                  : 'https://workspace.example/#invite=secret',
                 mailSent: capabilities.invitationDelivery === 'mail',
               },
     ),
@@ -114,4 +116,30 @@ test('an admin with no email must add an address before inviting another person'
   )
   fireEvent.click(invite.getByRole('button', { name: 'Add your email in Account' }))
   expect(client.setSettingsTab).toHaveBeenCalledWith('account')
+})
+
+test('hosted accounts require a recipient when copying an invite without mail', async () => {
+  const fetch = serve({ ...accountCapabilities, invitationDelivery: 'link' })
+  render(<MembersSection />)
+  fireEvent.click(await screen.findByRole('button', { name: 'Invite' }))
+  const invite = openTakeover('Invite someone')
+  const create = invite.getByRole('button', { name: 'Create invite link' })
+  const email = invite.getByRole('textbox', { name: 'Email' })
+  expect(create).toHaveProperty('disabled', true)
+  expect(email).toHaveProperty('required', true)
+  expect(
+    invite.getByText('Required. Only an account with this email can accept the link.'),
+  ).toBeTruthy()
+  fireEvent.change(email, { target: { value: 'carol@example.com' } })
+  fireEvent.click(create)
+  expect(await invite.findByRole('textbox', { name: 'Invite link' })).toHaveProperty(
+    'value',
+    'https://accounts.example/workspace-invitation?workspace=ws_team#secret',
+  )
+  expect(fetch).toHaveBeenCalledWith(
+    expect.stringMatching(/\/invite$/),
+    expect.objectContaining({
+      body: JSON.stringify({ email: 'carol@example.com', role: 'member' }),
+    }),
+  )
 })

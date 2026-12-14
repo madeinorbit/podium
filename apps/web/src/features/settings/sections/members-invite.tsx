@@ -39,7 +39,8 @@ export const InviteMember = observer(function InviteMember({
   const [emailed, setEmailed] = useState(false)
   // The server's sign-in edition decides delivery: a mail edition always emails the invitation.
   const mail = data.capabilities?.invitationDelivery === 'mail'
-  const blocked = data.needsEmailBeforeInvite || (mail && !email.trim())
+  const needsEmail = mail || Boolean(data.capabilities?.accountUrl)
+  const blocked = data.needsEmailBeforeInvite || (needsEmail && !email.trim())
   const needsPassword = role === 'admin' && data.hasOwnCredential
 
   const invite = async (current = '') => {
@@ -140,7 +141,9 @@ export const InviteMember = observer(function InviteMember({
           description={
             mail
               ? 'Required. The invitation is emailed to this address.'
-              : 'Optional. Without it you get a link to share yourself.'
+              : needsEmail
+                ? 'Required. Only an account with this email can accept the link.'
+                : 'Optional. Without it you get a link to share yourself.'
           }
         >
           <label className="sr-only" htmlFor={`${id}-email`}>
@@ -151,7 +154,7 @@ export const InviteMember = observer(function InviteMember({
             type="email"
             placeholder="name@example.com"
             maxLength={254}
-            required={mail}
+            required={needsEmail}
             value={email}
             disabled={busy}
             onChange={(event) => setEmail(event.target.value)}
@@ -178,8 +181,8 @@ export const InviteMember = observer(function InviteMember({
           onConfirm={async (password) => {
             if (data.needsEmailBeforeInvite)
               throw new Error('Add your email address before inviting another person.')
-            if (mail && !email.trim())
-              throw new Error('Enter an email address to send the invitation.')
+            if (needsEmail && !email.trim())
+              throw new Error('Enter an email address for the invitation.')
             await invite(password)
           }}
           onCancel={closeTakeover}

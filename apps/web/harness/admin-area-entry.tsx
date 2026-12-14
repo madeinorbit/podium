@@ -4,7 +4,7 @@
  * Mounts the shipping rail filter and the admin area's sections (People,
  * Access, Machines' custody control, Audit) against a stubbed server that
  * answers as Alice, an admin, or `?as=bob`, a member. `?tab=` picks the
- * section; `?theme=light` opens the Paper appearance.
+ * section; `?theme=light` opens the Paper appearance; `?hosted=1` uses shared accounts without mail.
  */
 
 import type { SettingsPage } from '@podium/client-core/ui-state'
@@ -22,12 +22,13 @@ import {
   tabsOnSurface,
   visibleSettingsGroups,
 } from '@/features/settings/surfaces'
-import { passwordCapabilities } from '@/test-support/auth-capabilities'
+import { accountCapabilities, passwordCapabilities } from '@/test-support/auth-capabilities'
 import '@/index.css'
 import '@/styles.css'
 
 const params = new URLSearchParams(location.search)
 const viewer = params.get('as') === 'bob' ? 'bob' : 'alice'
+const hosted = params.get('hosted') === '1'
 const at = (minutes: number) => new Date(Date.UTC(2026, 10, 4, 9, minutes)).toISOString()
 const alice = { kind: 'member', id: 'alice', name: 'Alice' }
 const members = [
@@ -75,6 +76,15 @@ const answers: Record<string, () => [number, unknown]> = {
         ]
       : [403, { error: 'Administrator required' }],
   '/auth/members/directory': () => [200, { members, currentMemberId: viewer }],
+  '/auth/members/invite': () => [
+    200,
+    {
+      url: hosted
+        ? 'https://accounts.example/workspace-invitation?workspace=ws_team#invitation-example'
+        : 'https://workspace.example/#invite=invitation-example',
+      mailSent: false,
+    },
+  ],
   // Podium support (POD-8549): `?support=open` stubs a hosted workspace with one open grant
   // and one break-glass grant; `?support=none` one with none. Absent: self-hosted (404).
   '/auth/members/support': () => {
@@ -139,7 +149,9 @@ const answers: Record<string, () => [number, unknown]> = {
       userId: viewer,
       memberId: viewer,
       syncBoundaryId: 'harness',
-      capabilities: { ...passwordCapabilities, adminEndDeviceSignIn: true },
+      capabilities: hosted
+        ? { ...accountCapabilities, invitationDelivery: 'link' }
+        : { ...passwordCapabilities, adminEndDeviceSignIn: true },
       prompt: 'email-password',
     },
   ],

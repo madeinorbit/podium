@@ -254,6 +254,8 @@ export function registerMemberRoutes(
       current: z.string().max(1024).optional(),
       deviceKind: z.literal('desktop').optional(),
     }).parse(await c.req.json())
+    if (options.identity.core.capabilities().accountUrl && !data.email)
+      return c.json({ error: 'Enter the email address of the account you want to invite.' }, 400)
     if (data.role === 'admin' && !(await confirmed(c.req.raw, actor, current)))
       return reauthRequired(c)
     const result = await memberships.invite({ actor: { memberId: actor.memberId }, ...data })

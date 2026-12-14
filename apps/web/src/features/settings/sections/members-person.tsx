@@ -113,7 +113,13 @@ export const MemberPerson = observer(function MemberPerson({
           : action === 'signOutEverywhere'
             ? { id: member.id }
             : action === 'invite'
-              ? { memberId: member.id, role: member.role, current, sendEmail: false }
+              ? {
+                  memberId: member.id,
+                  role: member.role,
+                  current,
+                  sendEmail: false,
+                  ...(data.capabilities?.accountUrl && member.email ? { email: member.email } : {}),
+                }
               : { id: member.id, current }
       const result = await memberRequest<{ url?: string }>(origin, route, body)
       if (result.url && (action === 'recovery' || action === 'invite'))
