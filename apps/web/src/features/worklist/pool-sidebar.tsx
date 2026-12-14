@@ -966,7 +966,8 @@ const PoolMotionRow = observer(function PoolMotionRow({
   // Retain the last committed paint. Snapshot-only stored fields must not
   // become live dependencies of the row observer.
   useLayoutEffect(() => {
-    if (fresh !== undefined && fresh !== LOADING) previous.current = sidebarExitSnapshot(fresh)
+    if (fresh !== undefined && fresh !== LOADING && fresh.progress !== LOADING)
+      previous.current = sidebarExitSnapshot(fresh)
   })
   const snapshot = fresh === undefined && item.phase === 'exiting' ? previous.current : undefined
   const draftOnly = fresh && fresh !== LOADING ? fresh.sessionOnlyDraft : snapshot?.draftAgentOnly
