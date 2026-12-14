@@ -10,6 +10,7 @@ import { expect, it, vi } from 'vitest'
 import { EMPTY_PENDING } from '../../../tests/worklist/shared/src/row-source'
 import { pendingApprovals } from './approval-effects'
 import { createWorklistPool } from './create'
+import { liveFixture } from './live-fixture'
 import { requireHere } from './lookup'
 import type { EffectModel, IssueModel, SessionModel } from './models'
 import { fixedLocals } from './shared/locals-source'
@@ -93,6 +94,11 @@ function fixture(effects: readonly Readonly<Record<string, unknown>>[]) {
       addressed({ type: 'update', rows: [{ kind: 'effects', id }] })
       feed.flush()
     },
+    publishSession(patch: Partial<typeof session>) {
+      rows.get('sessions')!.set('seat', { ...session, ...patch })
+      addressed({ type: 'update', rows: [{ kind: 'sessions', id: 'seat' }] })
+      feed.flush()
+    },
     dispose() {
       handle.dispose()
       feed.dispose()
@@ -161,6 +167,54 @@ it('interrupting while the Stop is on its way; stuck only while its turn still r
     expect(seat.interrupt?.error?.message).toBe('too slow')
     // A cancel is the person's own choice: nothing to offer.
     f.publish('eff_stop', effect('eff_stop', 'cancelled'))
+    expect(seat.interruptStuck).toBe(false)
+  } finally {
+    f.dispose()
+  }
+})
+
+it.each([
+  { agentState: { ...session.agentState, phase: 'idle', since: later } },
+  { agentState: { ...session.agentState, since: later } },
+  { lastActiveAt: later },
+  { agentState: { ...session.agentState, turnStartedAt: later } },
+  { status: 'exited' },
+])('a Stop outcome clears on a newer observation: %j', (patch) => {
+  const f = fixture([effect('eff_stop', 'failed')])
+  try {
+    const seat = f.pool.sessionObject('seat')
+    expect(seat.interruptStuck).toBe(true)
+    f.publishSession(patch)
+    expect(seat.interruptStuck).toBe(false)
+    // History stays available without resurfacing in the header.
+    expect(seat.interrupt?.status).toBe('failed')
+    expect(seat.commandStatuses).toEqual([])
+  } finally {
+    f.dispose()
+  }
+})
+
+it('fresh output clears a failed Stop in the same working turn, including after disconnect', () => {
+  const f = fixture([effect('eff_stop', 'failed')])
+  const live = liveFixture(f.pool)
+  try {
+    const seat = f.pool.sessionObject('seat')
+    expect(seat.interruptStuck).toBe(true)
+    live.sessionActivity('seat', {
+      busy: true,
+      active: true,
+      lastInputAt: null,
+      lastOutputAt: later,
+      activityAt: later,
+    })
+    expect(seat.turnStartedAt).toBe(stamp)
+    expect(seat.interruptStuck).toBe(false)
+    live.lost(Date.parse(later) + 1_000)
+    expect(seat.interruptStuck).toBe(false)
+    // Only work AFTER the outcome clears it. A new failed attempt still shows.
+    f.publish('eff_retry', effect('eff_retry', 'failed', { createdAt: '2026-11-05T12:00:10.000Z' }))
+    expect(seat.interruptStuck).toBe(true)
+    f.publish('eff_retry', effect('eff_retry', 'succeeded', { createdAt: '2026-11-05T12:00:10.000Z' }))
     expect(seat.interruptStuck).toBe(false)
   } finally {
     f.dispose()

@@ -529,10 +529,9 @@ export const ChatComposer = observer(function ChatComposer({
       <div role="status" className="sr-only">
         {transcriptAnnouncement}
       </div>
-      {stop && <InterruptNotice session={stop} />}
+      {(stop || interruptError) && <InterruptNotice session={stop} error={interruptError} />}
       {!replying && posture && <PostureNotices session={posture} />}
       {(turnError !== null ||
-        (interruptError !== null && interruptError !== undefined) ||
         transcriptFreshness !== null ||
         offlineAsOf !== null) && (
         <div className="composer-notices">
@@ -544,18 +543,6 @@ export const ChatComposer = observer(function ChatComposer({
             >
               <strong>Not sent</strong>
               <span>{turnError}</span>
-            </div>
-          )}
-          {/* "Not stopped", deliberately not "Not sent": the failure being
-              reported is that the agent is STILL RUNNING. */}
-          {interruptError !== null && interruptError !== undefined && (
-            <div
-              className="composer-notice composer-notice--error"
-              data-notice="interrupt-error"
-              role="alert"
-            >
-              <strong>Not stopped</strong>
-              <span>{interruptError}</span>
             </div>
           )}
           {offlineAsOf === null && transcriptFreshness !== null && (

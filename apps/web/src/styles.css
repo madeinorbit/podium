@@ -10687,6 +10687,27 @@ html[data-podium-platform="linux"]
   color: var(--destructive);
 }
 
+/* Stop keeps the same quiet card above either input, including a terminal's
+   monospace prompt chrome. The failure's actions carry the destructive ink. */
+.interrupt-notice {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 40px;
+  padding: 8px 10px;
+  border: 1px solid var(--input);
+  border-radius: 8px;
+  background: var(--background);
+  color: var(--text-dim, var(--muted-foreground));
+  font-family: var(--font-sans);
+  font-size: 12px;
+  line-height: 18px;
+}
+.interrupt-notice strong {
+  color: var(--foreground);
+  font-weight: 600;
+}
+
 .attachment-strip {
   display: flex;
   flex-wrap: wrap;

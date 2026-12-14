@@ -1516,7 +1516,11 @@ export class SessionModel extends EntityModel {
   }
   /** The machine commands about this session a person sees, newest first (POD-8015). */
   @lazy({ equals: compareShallow }) get commandStatuses(): readonly EffectModel[] {
-    return commandStripRecordsOf(this.effects.ready)
+    // Stop has one home above the input, in both chat and terminal views. Its
+    // historical outcome must not reappear in the header after that notice clears.
+    return commandStripRecordsOf(this.effects.ready).filter(
+      (record) => record.kind !== SESSION_INTERRUPT_KIND,
+    )
   }
   /** The newest record of one machine command kind about this session. */
   commandStatus(kind: string): EffectModel | undefined {
@@ -1528,14 +1532,29 @@ export class SessionModel extends EntityModel {
   }
   /**
    * The Stop failed, expired or lost track while the turn it named still runs:
-   * when the app offers Kill (POD-6397). A later turn, or none, means the agent
-   * stopped after all.
+   * when the app offers Kill (POD-6397). A later turn, idle, or work observed
+   * after the outcome makes that outcome obsolete, even within the same turn.
    */
   @lazy get interruptStuck(): boolean {
     const stop = this.interrupt
-    if (stop === undefined || !stop.unsuccessful || !isTurnOpen(this.agentState)) return false
+    if (
+      stop === undefined ||
+      !stop.unsuccessful ||
+      (this.status !== 'live' && this.status !== 'starting') ||
+      !isTurnOpen(this.agentState)
+    )
+      return false
     const turn = (stop.input as { turn?: unknown } | null | undefined)?.turn
-    return typeof turn !== 'string' || turn === this.turnStartedAt
+    if (typeof turn === 'string' && turn !== this.turnStartedAt) return false
+    const outcomeAt = Date.parse(stop.updatedAt)
+    // These are times of observed work, including last-known activity: losing
+    // the connection does not make an older failure relevant again.
+    if (
+      this.agentPhase === 'working' &&
+      (Date.parse(this.agentSince ?? '') > outcomeAt || (this.activityTimeMs ?? 0) > outcomeAt)
+    )
+      return false
+    return true
   }
 
   /** The `session.launch` record that started this session, the latest when

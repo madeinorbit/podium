@@ -977,6 +977,40 @@ describe('MobX sends contract', () => {
     controller.dispose()
   })
 
+  it.each(['working', 'idle'])('clears a local Stop refusal when the agent is seen %s again', async (phase) => {
+    const controller = createSendsFixture({
+      sessionId: asSessionId('s1'),
+      transcript: transcript().port,
+      deliver: vi.fn(),
+      interrupt: vi.fn(async () => { throw new Error('stop unavailable') }),
+    })
+    controller.start()
+    controller.updateContext({ canInterrupt: true, agentPhase: 'working', agentSince: 't1' })
+    await controller.interrupt('')
+    expect(controller.getSnapshot().interruptError).toBe('stop unavailable')
+    controller.updateContext({ canInterrupt: true, agentPhase: phase, agentSince: 't2' })
+    expect(controller.getSnapshot().interruptError).toBeNull()
+    controller.dispose()
+  })
+
+  it('does not resurrect a local refusal that arrives after fresh work', async () => {
+    const request = deferred<void>()
+    const controller = createSendsFixture({
+      sessionId: asSessionId('s1'),
+      transcript: transcript().port,
+      deliver: vi.fn(),
+      interrupt: () => request.promise,
+    })
+    controller.start()
+    controller.updateContext({ canInterrupt: true, agentPhase: 'working', agentSince: 't1' })
+    const stop = controller.interrupt('')
+    controller.updateContext({ canInterrupt: true, agentPhase: 'working', agentSince: 't2' })
+    request.reject(new Error('old stop failed'))
+    await stop
+    expect(controller.getSnapshot().interruptError).toBeNull()
+    controller.dispose()
+  })
+
   it('leaves the draft empty when the caller asks for no recall (POD-2423)', async () => {
     const feed = transcript()
     const interrupt = vi.fn(async (_messageId?: string) => {})

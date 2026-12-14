@@ -67,6 +67,9 @@ export class Sends {
   @observableRef private accessor feedIds: readonly string[] = []
   private pendingSeq = 0
   private sendSeq = 0
+  private interruptAttempt = 0
+  /** The observation a local Stop refusal belongs to, not a second session state. */
+  private interruptErrorContext: Pick<ConversationContext, 'agentSince' | 'agentPhase'> = {}
   private openSend: OpenSend | null = null
   private readonly seenUserIds = observable.set<string>([], { deep: false })
   private seenUserTailId: string | null = null
@@ -228,6 +231,17 @@ export class Sends {
       this.dismissedOfferAt = null
     this.applyTerminalAgentError(context)
     this.reconcileOpenSend()
+    this.reconcileInterruptError(context)
+  }
+
+  private reconcileInterruptError(context: ConversationContext): void {
+    if (
+      this.interruptError !== null &&
+      (!context.canInterrupt ||
+        context.agentSince !== this.interruptErrorContext.agentSince ||
+        context.agentPhase !== this.interruptErrorContext.agentPhase)
+    )
+      this.patch({ interruptError: null })
   }
 
   /**
@@ -434,6 +448,11 @@ export class Sends {
   ): Promise<boolean> {
     if (this.disposed) return false
     if (!this.context.canInterrupt || !this.options.interrupt) return false
+    const attempt = ++this.interruptAttempt
+    const requestedContext = {
+      agentSince: this.context.agentSince,
+      agentPhase: this.context.agentPhase,
+    }
     this.patch({ interruptError: null })
     const prompt = this.context.latestOperatorPrompt ?? this.options.transcript.latestOperatorPrompt
     if (options.restore !== false && draft === '' && prompt) this.setDraft(prompt)
@@ -447,7 +466,11 @@ export class Sends {
       this.endOpenSend()
       return true
     } catch (error) {
-      this.patch({ interruptError: errorText(error) })
+      if (attempt === this.interruptAttempt) {
+        this.interruptErrorContext = requestedContext
+        this.patch({ interruptError: errorText(error) })
+        this.reconcileInterruptError(this.context)
+      }
       return false
     }
   }

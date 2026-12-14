@@ -75,6 +75,7 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
 import { ChatView } from '@/features/chat/ChatView'
+import { InterruptNotice } from '@/features/chat/InterruptNotice'
 import { FileLinkPathIndex } from '@/features/chat/chat'
 import { OfferBar } from '@/features/chat/OfferBar'
 import { OfferDismissalContext, useOfferDismissalHost } from '@/features/chat/offer-dismissal'
@@ -1299,6 +1300,7 @@ export const AgentPanel = observer(function AgentPanel({
                 )}
                 style={{ backgroundColor: termBg }}
               >
+                {session && pool && <InterruptNotice session={pool.sessionObject(sessionId)} />}
                 <div className="border-t surface-hairline-35" aria-hidden="true" />
                 {session?.harnessPromptModeHints === true && (
                   <div className="flex items-center gap-1.5 px-[2px] pt-[5px] pb-[7px] shell-type-micro text-text-dim">
