@@ -11,6 +11,10 @@
  * from — see {@link DeliveryDeps.trust}.
  */
 import { createHash, verify as cryptoVerify } from 'node:crypto'
+import { mkdtemp, open, readFile, rm } from 'node:fs/promises'
+import type { FileHandle } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import {
   UPDATE_ARTIFACT_INTEGRITY_REFUSAL,
   UPDATE_ARTIFACT_REFUSAL_HEADER,
@@ -236,6 +240,10 @@ function assertArtifactLength(expected: number | undefined, received: number): v
   }
 }
 
+// Bound eager allocation from an untrusted Content-Length. Larger or decoded
+// responses use private scratch storage until their complete length is known.
+const MAX_BUFFERED_ARTIFACT_BYTES = 128 * 1024 * 1024
+
 /**
  * Read the artifact, saying how far it has got while it does.
  *
@@ -265,7 +273,9 @@ async function readArtifact(
   const onProgress = deps.onProgress
   const now = deps.now ?? Date.now
   const reader = body.getReader()
-  const chunks: Uint8Array[] = []
+  let bytes: Uint8Array | undefined
+  let scratchDir: string | undefined
+  let scratchFile: FileHandle | undefined
   let receivedBytes = 0
   let lastSentAt: number | undefined
   let lastPercent: number | undefined
@@ -285,7 +295,16 @@ async function readArtifact(
       if (totalBytes !== undefined && receivedBytes > totalBytes) {
         assertArtifactLength(totalBytes, receivedBytes)
       }
-      chunks.push(value)
+      if (totalBytes !== undefined && totalBytes <= MAX_BUFFERED_ARTIFACT_BYTES) {
+        bytes ??= new Uint8Array(totalBytes)
+        bytes.set(value, receivedBytes - value.byteLength)
+      } else {
+        if (!scratchFile) {
+          scratchDir = await mkdtemp(join(tmpdir(), 'podium-update-'))
+          scratchFile = await open(join(scratchDir, 'artifact'), 'wx', 0o600)
+        }
+        await scratchFile.writeFile(value)
+      }
       onBytes()
       if (!onProgress) continue
       const percent =
@@ -304,20 +323,26 @@ async function readArtifact(
     // A clean EOF can still be short. Name the transfer failure before the
     // digest gate would misreport the missing bytes as a different artifact.
     assertArtifactLength(totalBytes, receivedBytes)
+    if (scratchFile && scratchDir) {
+      await scratchFile.close()
+      scratchFile = undefined
+      // readFile knows the completed size. Return a view of its buffer rather
+      // than copying it into another complete array for verification.
+      const stored = await readFile(join(scratchDir, 'artifact'))
+      return new Uint8Array(stored.buffer, stored.byteOffset, stored.byteLength)
+    }
+    return bytes ?? new Uint8Array(0)
   } catch (error) {
     await reader.cancel().catch(() => {})
     throw error
   } finally {
     reader.releaseLock()
+    try {
+      await scratchFile?.close()
+    } finally {
+      if (scratchDir) await rm(scratchDir, { recursive: true, force: true })
+    }
   }
-
-  const bytes = new Uint8Array(receivedBytes)
-  let offset = 0
-  for (const chunk of chunks) {
-    bytes.set(chunk, offset)
-    offset += chunk.byteLength
-  }
-  return bytes
 }
 
 export async function fetchArtifact(
@@ -415,7 +440,8 @@ export async function fetchArtifact(
     }
   }
 
-  // SECURITY GATE, before anything touches disk. Fail closed on every channel;
+  // SECURITY GATE, before anything is installed. Download scratch files are
+  // private, never executed, and removed before verification. Fail closed on every channel;
   // transport authentication is not a substitute. The dev feed is fetched with
   // machine credentials AND signature-verified, because being allowed to ask
   // for bytes says nothing about who made them.
