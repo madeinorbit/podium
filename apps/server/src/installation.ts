@@ -1103,8 +1103,8 @@ export async function startLiveInstallation(
           : 'PODIUM_DEV_ARTIFACT_BASE_URL'
       const warning = `${setting} cannot be used as a remote development artifact origin; the development bundle publisher is local-only`
       const reason = describeError(error)
-      // Machine children have no logging sink yet (POD-8763). Their inherited stderr still
-      // reaches the operator, so keep this startup warning visible there until they do.
+      // Hosts calling startServer directly may have no logging sink. Keep this startup
+      // warning visible on their inherited stderr too.
       if (getSinks().length === 0) {
         globalThis.process.stderr.write(`[podium:server:http] WARN ${warning}: ${reason}\n`)
       } else {

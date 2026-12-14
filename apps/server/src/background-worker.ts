@@ -48,6 +48,7 @@ import { createLogger } from '@podium/logger'
 import { asMachineId, type WorkspaceId } from '@podium/model'
 import type { ChildCommand } from '@podium/runtime/child-supervisor'
 import { connectLifecycleChannel, withoutLifecycleChannel } from '@podium/runtime/lifecycle-channel'
+import { configureProcessLogging } from '@podium/runtime/logging'
 import { unsupervisedEnv } from '@podium/runtime/supervisor'
 import { captureServerBuildVersion } from './build-version'
 import type { HostMachine } from './host-machine'
@@ -418,6 +419,8 @@ export async function runBackgroundWorkerChildIfRequested(
   } = {},
 ): Promise<boolean> {
   if (env[BACKGROUND_WORKER_ENV] !== '1') return false
+  // This entry bypasses the CLI: install the child's own sink before boot can log.
+  configureProcessLogging({ role: 'worker', env })
   // Its statements name the worker role (POD-8545, store/executor/query-tags.ts).
   setProcessQueryRole(['worker'])
   const mode = serverCapabilities({

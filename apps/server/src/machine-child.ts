@@ -42,6 +42,7 @@ import { fileURLToPath } from 'node:url'
 import { createLogger, describeError } from '@podium/logger'
 import type { ChildCommand, ChildSupervisorOptions } from '@podium/runtime/child-supervisor'
 import { connectLifecycleChannel, withoutLifecycleChannel } from '@podium/runtime/lifecycle-channel'
+import { configureProcessLogging } from '@podium/runtime/logging'
 import {
   type ParentControlLink,
   parentControlLink,
@@ -180,6 +181,8 @@ export async function runMachineChildIfRequested(
   env: NodeJS.ProcessEnv = process.env,
 ): Promise<boolean> {
   if (env[MACHINE_CHILD_ENV] !== '1') return false
+  // This entry bypasses the CLI: install the child's own sink before boot can log.
+  configureProcessLogging({ role: 'machine', env })
   const { loadConfig } = await import('@podium/runtime/config')
   const { storeLocation } = await import('./store')
   const { startServer } = await import('./server')

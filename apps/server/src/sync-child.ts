@@ -31,6 +31,7 @@ import { createLogger } from '@podium/logger'
 import { asMachineId } from '@podium/model'
 import type { ChildCommand } from '@podium/runtime/child-supervisor'
 import { connectLifecycleChannel, withoutLifecycleChannel } from '@podium/runtime/lifecycle-channel'
+import { configureProcessLogging } from '@podium/runtime/logging'
 import { unsupervisedEnv } from '@podium/runtime/supervisor'
 import { captureServerBuildVersion } from './build-version'
 import {
@@ -134,6 +135,8 @@ export async function runSyncChildIfRequested(
   overrides: { readonly mode?: ServerMode } = {},
 ): Promise<boolean> {
   if (env[SYNC_CHILD_ENV] !== '1') return false
+  // This entry bypasses the CLI: install the child's own sink before boot can log.
+  configureProcessLogging({ role: 'sync', env })
   const { loadConfig } = await import('@podium/runtime/config')
   const { readOrCreateLocalMachineId } = await import('@podium/runtime/local-machine')
   const { storeLocation } = await import('./store')

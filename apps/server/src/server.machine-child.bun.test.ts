@@ -12,7 +12,7 @@
  *  - killing the parent ends every child (by pid), from a parent in a process of its own.
  */
 import { afterAll, beforeAll, describe, expect, it } from 'bun:test'
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -332,7 +332,10 @@ describe('development artifact origin warnings', () => {
 })
 
 describe('a self-hosted parent in a process of its own', () => {
-  it('logs the local-only warning on stderr and takes every child with it when killed', async () => {
+  it.each([
+    'systemd',
+    'detached',
+  ] as const)('logs each child warning through its %s sink when the parent dies', async (loggingMode) => {
     const root = mkdtempSync(join(tmpdir(), 'machine-child-parent-'))
     writeFileSync(
       join(root, 'config.json'),
@@ -348,12 +351,17 @@ describe('a self-hosted parent in a process of its own', () => {
       PODIUM_STATE_DIR: root,
       PODIUM_MODE: 'server',
       PODIUM_DEVELOPMENT: '1',
+      PODIUM_LOGGING_MODE: loggingMode,
+      PODIUM_LOG_LEVEL: 'warn',
+      // The parent's declaration must win over the child's inferred mode.
+      PODIUM_RUN_MODE: loggingMode === 'systemd' ? 'detached' : undefined,
       PODIUM_UPDATE_FEED_POLLING: 'off',
       PODIUM_DEV_SOURCE_ROOT: fileURLToPath(new URL('../../../', import.meta.url)),
     }
     delete env[DATABASE_URL_ENV]
     delete env.PODIUM_DEV_ARTIFACT_BASE_URL
     delete env.PODIUM_PUBLIC_URL
+    delete env.NOTIFY_SOCKET
     const parent = Bun.spawn(
       [
         process.execPath,
@@ -362,20 +370,29 @@ describe('a self-hosted parent in a process of its own', () => {
       ],
       { env, stdout: 'pipe', stderr: 'pipe' },
     )
-    const stderr = new Response(parent.stderr).text()
-    try {
+    let output = ''
+    const stdout = (async () => {
       const reader = parent.stdout.getReader()
-      let text = ''
-      while (!text.includes('\n')) {
+      const decoder = new TextDecoder()
+      while (true) {
         const { value, done } = await reader.read()
-        if (done) throw new Error('the parent exited before it was ready')
-        text += new TextDecoder().decode(value)
+        if (done) return output
+        output += decoder.decode(value, { stream: true })
       }
-      const { port } = JSON.parse(text.split('\n')[0] as string) as { port: number }
+    })()
+    const stderr = new Response(parent.stderr).text()
+    let children: number[] = []
+    try {
+      let port = 0
+      await until('the parent to announce its port', () => {
+        if (parent.exitCode !== null) throw new Error(`parent exited: ${output}`)
+        const line = output.split('\n').find((line) => /^\{"port":\d+\}$/.test(line))
+        if (!line) return false
+        port = (JSON.parse(line) as { port: number }).port
+        return true
+      })
       expect((await fetch(`http://127.0.0.1:${port}/ready`)).status).toBe(200)
-      const children = (
-        await new Response(Bun.spawn(['pgrep', '-P', String(parent.pid)]).stdout).text()
-      )
+      children = (await new Response(Bun.spawn(['pgrep', '-P', String(parent.pid)]).stdout).text())
         .split('\n')
         .filter((line) => line !== '')
         .map(Number)
@@ -384,14 +401,50 @@ describe('a self-hosted parent in a process of its own', () => {
       parent.kill('SIGKILL')
       await parent.exited
       await until('every child to exit', () => children.every((pid) => !alive(pid)))
-      const warnings = (await stderr)
+      const text = await stdout
+      const records = (source: string) =>
+        source
+          .split('\n')
+          .filter(Boolean)
+          .map((line) => JSON.parse(line) as LogRecord)
+      for (const [role, ns, name] of [
+        ['machine', 'server:machine-child', 'machine process'],
+        ['sync', 'server:sync-child', 'Sync process'],
+        ['worker', 'server:background-worker', 'background worker'],
+      ] as const) {
+        const path = join(root, 'logs', `${role}.ndjson`)
+        const rows = records(loggingMode === 'systemd' ? text : readFileSync(path, 'utf8'))
+        const message = `the server that started this ${name} is gone; exiting`
+        const orphanWarnings = rows.filter((record) => record.ns === ns && record.msg === message)
+        expect(orphanWarnings).toHaveLength(1)
+        expect(orphanWarnings[0]).toMatchObject({
+          role,
+          level: 'warn',
+          msg: message,
+          v: expect.any(String),
+        })
+        if (loggingMode === 'systemd') expect(existsSync(path)).toBe(false)
+      }
+      const warnings = (
+        loggingMode === 'systemd'
+          ? text
+          : readFileSync(join(root, 'logs', 'machine.ndjson'), 'utf8')
+      )
         .split('\n')
         .filter((line) => line.includes('publisher is local-only'))
       expect(warnings).toHaveLength(1)
       expect(warnings[0]).toContain('config.publicUrl')
       expect(warnings[0]).toContain('loopback or unspecified address')
+      expect(await stderr).not.toContain('publisher is local-only')
+      if (loggingMode === 'detached') expect(text).not.toContain('"ns":')
     } finally {
       if (parent.exitCode === null) parent.kill('SIGKILL')
+      await parent.exited
+      for (const pid of children) {
+        if (alive(pid)) process.kill(pid, 'SIGKILL')
+      }
+      await stdout
+      await stderr
       rmSync(root, { recursive: true, force: true })
     }
   }, 180_000)
