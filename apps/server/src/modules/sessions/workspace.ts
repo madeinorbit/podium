@@ -143,4 +143,36 @@ export class SessionWorkspace {
     if (!planned.ok) return planned
     return { ok: true, cwd: planned.plan.path, plan: planned.plan }
   }
+
+  /**
+   * WHERE A SESSION STARTS WHEN ITS FOLDER IS GONE (POD-8837), from stored data only, in order:
+   * the issue's worktree, the issue's repository on the session's machine, then the registered
+   * repository on that machine that holds the session's folder. The daemon uses the first that
+   * exists, else its home folder: a session can always run again.
+   */
+  async fallbackFolders(
+    session: Pick<Session, 'issueId' | 'cwd' | 'machineId'>,
+  ): Promise<string[]> {
+    const machineId = session.machineId
+    if (!machineId) return []
+    const folders: string[] = []
+    const issueId = session.issueId ?? (await this.ports.issueAccess.issueForCwd(session.cwd))
+    const issue = issueId ? await this.ports.issueAccess.getMeta(issueId) : undefined
+    if (issue) {
+      const sameMachine = !issue.machineId || issue.machineId === machineId
+      if (sameMachine && issue.worktreePath) folders.push(issue.worktreePath)
+      if (issue.repoPath) {
+        const repo = await findRepoOnMachine(this.ports.store.repos, issue.repoPath, machineId)
+        if (repo) folders.push(repo)
+        else if (sameMachine) folders.push(issue.repoPath)
+      }
+    }
+    const holding = (await this.ports.store.repos.listRepos())
+      .filter(
+        (repo) => repo.machineId === machineId && isMachinePathWithinRoot(repo.path, session.cwd),
+      )
+      .sort((a, b) => b.path.length - a.path.length)[0]
+    if (holding) folders.push(holding.path)
+    return [...new Set(folders)].filter((folder) => folder !== session.cwd).slice(0, 4)
+  }
 }

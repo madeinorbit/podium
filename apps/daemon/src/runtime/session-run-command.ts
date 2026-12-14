@@ -45,6 +45,8 @@
  * whether it has seen this command's start (its transition): if not, the held process is the
  * OLD one and the command runs from the top, stop included.
  */
+import { stat } from 'node:fs/promises'
+import { homedir } from 'node:os'
 import { createLogger } from '@podium/logger'
 import { asSessionId, type SessionId } from '@podium/model'
 import {
@@ -94,6 +96,9 @@ export interface SessionRunCommandDeps {
     request: { commandId: string; sessionId: SessionId; cwd: string },
     signal: AbortSignal,
   ): Promise<SessionStartMaterialMessage>
+  /** The folder a start runs in: `cwd` when it exists, else the first fallback that does, else
+   *  the home folder. Defaults to {@link startFolder}. */
+  startFolder?(cwd: string, fallbacks: readonly string[]): Promise<string>
   /** Start the session's process: hold it, then launch. */
   start(msg: SpawnControl): void
   /** A restart's turn check: this daemon's own agent state says a turn runs (POD-7759). */
@@ -109,6 +114,16 @@ export interface SessionRunCommandDeps {
 }
 
 type Result = SessionRunCommandResult
+
+const isFolder = async (path: string): Promise<boolean> =>
+  (await stat(path).catch(() => undefined))?.isDirectory() === true
+
+/** Where a start runs (POD-8837): its folder, else the first fallback that exists, else home. */
+export async function startFolder(cwd: string, fallbacks: readonly string[]): Promise<string> {
+  if (await isFolder(cwd)) return cwd
+  for (const folder of fallbacks) if (await isFolder(folder)) return folder
+  return homedir()
+}
 
 const failedAt = (
   step: SessionRunStep,
@@ -351,6 +366,13 @@ export async function runSessionRun(
     }
     result.workFolder = { path: made.workFolder, branch: made.branch, created: made.created }
     cwd = made.workFolder
+  }
+  // A FOLDER THAT IS GONE (POD-8837): a session always runs again, in the first fallback that
+  // exists, else in the home folder. The run's `cwd` names it, and the row keeps it.
+  const folder = await (deps.startFolder ?? startFolder)(cwd, setup.fallbackFolders ?? [])
+  if (folder !== cwd) {
+    log.warn('the session folder is gone; starting it elsewhere', { sessionId, gone: cwd, folder })
+    cwd = folder
   }
   // b. THE CONVERSATION
   if (setup.conversation) {
