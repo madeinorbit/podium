@@ -197,6 +197,35 @@ describe('MU-05: Bob’s agent writes its own subtree freely and other tasks onl
   })
 })
 
+describe('API-3: attaching a session preserves its private ownership boundary', () => {
+  it('refuses a member attaching another member’s draft-hosted session', async () => {
+    const registry = f.handle.registry
+    const draft = await registry.issues.attention.createDraftFor(
+      registry.issues.reports.store.serverWriter,
+      REPO_PATH,
+    )
+    const { sessionId } = await registry.live.sessions.createSession({
+      ownerUserId: MEMBERS.alice.id,
+      agentKind: 'claude-code',
+      cwd: '/wt/alice-attach-draft',
+      title: 'alice private draft session',
+      machineId: f.machines.alice,
+      issueId: draft.id,
+      binding: { principal: { kind: 'user', userId: MEMBERS.alice.id } },
+    })
+    const events = () =>
+      registry.sessionStore.events.listEventsSince(0, { kinds: ['issue.session_attached'] })
+    const before = await events()
+    const bob = (await f.as('bob')).trpc
+    await expect(
+      bob.issues.attachSession.mutate({ sessionId, targetId: f.tasks.bob } as never),
+    ).rejects.toThrow(/session not found/)
+    expect((await registry.sessionStore.sessions.getSession(sessionId))?.issueId).toBe(draft.id)
+    expect(await registry.issues.reports.get(draft.id)).not.toBeNull()
+    expect(await events()).toEqual(before)
+  })
+})
+
 describe('MU-06: no path carries Alice’s execution-private task fields to Bob', () => {
   it('issues.get: Alice receives her pointers, Bob only the D13 summary', async () => {
     const alice = (await (
