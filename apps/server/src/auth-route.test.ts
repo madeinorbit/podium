@@ -233,14 +233,14 @@ describe('POST /auth/login', () => {
     )
   })
 
-  test('legacy usernames share the password-only failure budget', async () => {
+  test('legacy usernames cannot lock password-only sign-in from another source', async () => {
     await identity.credentials.setPassword(admin, PASSWORD)
     const app = makeApp()
     for (let i = 0; i < 8; i++)
       expect(
         (await post(app, '/auth/login', { email: `old-user-${i}`, password: 'wrong' })).status,
       ).toBe(401)
-    expect((await post(app, '/auth/login', { password: PASSWORD })).status).toBe(429)
+    expect((await post(app, '/auth/login', { password: PASSWORD })).status).toBe(200)
   })
   test('an operator can sign in and be recognised while activation is pending [POD-2766]', async () => {
     // The boundary has to SERVE `/auth/login` while the data plane is blocked,
@@ -454,7 +454,7 @@ describe('POST /auth/login', () => {
     })
   })
 
-  test('eight wrong passwords for one address lock that address, and nobody else', async () => {
+  test('eight wrong passwords do not lock a correct password from another source', async () => {
     await identity.credentials.setPassword(admin, PASSWORD)
     await identity.credentials.setEmail(admin, 'alice@example.test')
     await identity.addMember({ name: 'Bob', email: 'bob@example.test', password: 'bob password 1' })
@@ -463,12 +463,11 @@ describe('POST /auth/login', () => {
       const res = await post(app, '/auth/login', { email: 'bob@example.test', password: 'wrong' })
       expect(res.status).toBe(401)
     }
-    const locked = await post(app, '/auth/login', {
+    const freshSource = await post(app, '/auth/login', {
       email: 'BOB@example.test',
       password: 'bob password 1',
     })
-    expect(locked.status).toBe(429)
-    expect(Number(locked.headers.get('retry-after'))).toBeGreaterThan(0)
+    expect(freshSource.status).toBe(200)
     const alice = await post(app, '/auth/login', {
       email: 'alice@example.test',
       password: PASSWORD,

@@ -15,8 +15,13 @@ import type { ConnectionFacts, IssuedSignIn, SignInOperations, SignInRefusal } f
 /** The key of a sign-in that sent no email. No address's key can equal it. */
 const NO_EMAIL_KEY = '\u0000no-email'
 
-/** The existing sign-in budgets: eight identifier failures, thirty source failures. */
-export const IDENTIFIER_LIMITS = { max: 8, lockMs: 5 * 60_000, windowMs: null } as const
+/** Low source-specific limits, with a higher backstop for distributed guessing. */
+export const IDENTIFIER_LIMITS = { max: 128, lockMs: 5 * 60_000, windowMs: 5 * 60_000 } as const
+export const IDENTIFIER_SOURCE_LIMITS = {
+  max: 8,
+  lockMs: 5 * 60_000,
+  windowMs: 5 * 60_000,
+} as const
 export const SOURCE_LIMITS = { max: 30, lockMs: 5 * 60_000, windowMs: 5 * 60_000 } as const
 
 /**
@@ -44,12 +49,27 @@ export function sourceKeyOf(address: string): string {
     .join(':')}::/64`
 }
 
-/** Both layers are read and counted in one statement each, across all processes. */
+/** All three layers are read and counted in one statement each, across all processes. */
+const SIGN_IN_LIMITS = {
+  'sign-in.identifier': IDENTIFIER_LIMITS,
+  'sign-in.identifier-source': IDENTIFIER_SOURCE_LIMITS,
+  'sign-in.source': SOURCE_LIMITS,
+} as const
+
+/** Hash the pair unambiguously, without retaining typed addresses or growing keys. */
+const identifierSourceKeyOf = (identifier: string, source: string) =>
+  identifierKeyOf(JSON.stringify([identifier, source]))
+
 export function signInBudget(limits: CountedLimits) {
   const keysOf = (identifier: string, source: string | null): LimitKey[] => {
     const keys: LimitKey[] = [{ scope: 'sign-in.identifier', key: identifierKeyOf(identifier) }]
     const sourceKey = budgetedSource(source)
-    if (sourceKey !== undefined) keys.push({ scope: 'sign-in.source', key: sourceKey })
+    if (sourceKey !== undefined) {
+      keys.push(
+        { scope: 'sign-in.identifier-source', key: identifierSourceKeyOf(identifier, sourceKey) },
+        { scope: 'sign-in.source', key: sourceKey },
+      )
+    }
     return keys
   }
   return {
@@ -58,13 +78,21 @@ export function signInBudget(limits: CountedLimits) {
     failed: async (identifier: string, source: string | null, now: number) => {
       const attempts: CountedAttempt[] = keysOf(identifier, source).map((key) => ({
         ...key,
-        ...(key.scope === 'sign-in.identifier' ? IDENTIFIER_LIMITS : SOURCE_LIMITS),
+        ...SIGN_IN_LIMITS[key.scope as keyof typeof SIGN_IN_LIMITS],
       }))
       await limits.count(attempts, now)
     },
     // One good sign-in buys no source-address guesses.
-    succeeded: async (identifier: string) =>
-      await limits.clear({ scope: 'sign-in.identifier', key: identifierKeyOf(identifier) }),
+    succeeded: async (identifier: string, source: string | null) => {
+      await limits.clear({ scope: 'sign-in.identifier', key: identifierKeyOf(identifier) })
+      const sourceKey = budgetedSource(source)
+      if (sourceKey !== undefined) {
+        await limits.clear({
+          scope: 'sign-in.identifier-source',
+          key: identifierSourceKeyOf(identifier, sourceKey),
+        })
+      }
+    },
   }
 }
 
@@ -210,7 +238,7 @@ export function signInOperations(
         }
         return refuse()
       }
-      await throttle.succeeded(key)
+      await throttle.succeeded(key, source)
       if (input.device.deviceId) {
         await deleteEarlierSignInsOfDevice(runtime.db()).run({
           accountId: created.accountId,

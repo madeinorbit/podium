@@ -1302,15 +1302,17 @@ Hosted invitation, password-reset and email-verification secrets, including an i
 
 | Limit | Key | Budget | Where it is kept |
 |---|---|---|---|
-| Password sign-in, per identifier | the address, or one fixed key when none is sent | 8 failures, then 5 minutes locked; 10,000 identifiers tracked | memory, per process, both editions |
+| Password sign-in, per identifier and source | the normalised address (or fixed password-only key) plus the source IPv4 address or IPv6 /64 | 8 failures within 5 minutes, then 5 minutes locked for that pair | `counted_limits`, shared by every process, both editions |
+| Password sign-in, per source | the source IPv4 address or IPv6 /64 | 30 failures within 5 minutes, then 5 minutes locked | `counted_limits`, shared by every process, both editions |
+| Password sign-in, global identifier backstop | the normalised address, or the password-only key | 128 failures within 5 minutes across sources, then 5 minutes locked | `counted_limits`, shared by every process, both editions |
 | The library's limiter on its own routes (cloud) | client address and path | the library's defaults: 100 per 10 seconds; 3 per 10 seconds on sign-in, sign-up and password change; 3 per 60 seconds on reset and verification | Postgres (`rateLimit.storage: 'database'`), shared by every process |
 | The library's limiter (self-hosted) | client address and path | the same defaults, applied to the library calls the package makes | memory; one process |
 | Pairing claim and completion | client address | 12 failures, then 60 seconds; unchanged | memory, in the route |
 | Verifier attempts on one code | the code row | 5, then denied | the row |
 
-**The trusted-proxy boundary.** The client address is `ConnectionFacts.clientAddress`, computed by the server (section 2.3): the socket's peer address, or with `PODIUM_TRUSTED_PROXY_HOPS` set, the value the trusted hop appended to `X-Forwarded-For`. The package passes it to the library in a header of its own and removes every inbound forwarding header first; the library is configured to read only that header. A caller cannot choose its key. When the address is unknown the library falls back to one shared bucket per path, which limits everyone together and admits nobody extra. For the cloud's mounted library routes the same rewriting happens in `core.libraryHandler`.
+**The trusted-proxy boundary.** The client address is `ConnectionFacts.clientAddress`, computed by the server (section 2.3): the socket's peer address, or with `PODIUM_TRUSTED_PROXY_HOPS` set, the value the trusted hop appended to `X-Forwarded-For`. The package passes it to the library in a header of its own and removes every inbound forwarding header first; the library is configured to read only that header. A caller cannot choose its key. When the address is unknown or loopback, the source and identifier/source budgets are skipped. The global identifier backstop still applies; an unknown source gets no shared library sign-in bucket. For the cloud's mounted library routes the same rewriting happens in `core.libraryHandler`.
 
-In the cloud the per-identifier counter is per process, so an attacker who reaches N processes gets N times 8 tries per five minutes for one address, on top of the shared address budget. That is accepted; a shared per-identifier counter can be added later without a schema change, in the rate limit table.
+The browser library route and native password sign-in read and charge the same durable budgets. Windows begin with the first failure and expire even without a successful sign-in; new failures cannot extend a live lock. Success clears the global identifier and the successful source pair only, and buys no source-wide guesses. The higher global backstop limits distributed guessing while requiring substantially more work to lock an account from unrelated sources (POD-8695).
 
 ### 13.5 Other notes
 

@@ -531,10 +531,10 @@ describe('memberOfRequest', () => {
       expect(await attempt('alice@example.test', 'not alice')).toEqual({ refused: 'invalid' })
     }
     expect('refused' in (await attempt('bob@example.test', 'bob pw 22'))).toBe(false)
-    // The per-identifier layer still holds on its own.
+    // With no reliable source, only the higher global backstop applies.
     for (let n = 0; n < 4; n += 1) await attempt('alice@example.test', 'not alice')
     expect(await attempt('alice@example.test', 'alice pw 1')).toMatchObject({
-      refused: 'throttled',
+      accountId: accountOf(alice),
     })
   })
 

@@ -383,7 +383,7 @@ export async function createRuntime(config: IdentityConfig): Promise<Runtime> {
           if (returned instanceof APIError && returned.statusCode === 401) {
             await budget.failed(identifier, source, now().getTime())
           } else if (newSession) {
-            await budget.succeeded(identifier)
+            await budget.succeeded(identifier, source)
           }
         }),
       },

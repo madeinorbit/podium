@@ -124,7 +124,7 @@ describe('shared counted limits', () => {
     },
   )
 
-  it('pins counting, both sign-in layers and lock checks to one statement each', async () => {
+  it('pins counting, all three sign-in layers and lock checks to one statement each', async () => {
     const budget = signInBudget(limits)
     for (let n = 0; n < 8; n++) {
       expect(
@@ -180,16 +180,48 @@ describe('shared counted limits', () => {
     expect(await limits.lockedFor([sliding], NOW + 61_000)).toBe(60)
   })
 
-  it('never expires identifier failures before success or lock, and success clears no source failures', async () => {
+  it('eight failures lock only their identifier and source pair; success buys no source guesses', async () => {
     const budget = signInBudget(limits)
-    for (let n = 0; n < 7; n++) await budget.failed('a@example.com', '198.51.100.1', NOW)
-    await budget.failed('a@example.com', null, NOW + 86_400_000)
-    expect(await budget.lockedFor('a@example.com', null, NOW + 86_400_000)).toBe(300)
-    await budget.succeeded('a@example.com')
-    expect(await budget.lockedFor('a@example.com', null, NOW + 86_400_000)).toBe(0)
-    for (let n = 0; n < 23; n++) await budget.failed(`other-${n}@example.com`, '198.51.100.1', NOW)
+    for (let n = 0; n < 8; n++) await budget.failed('a@example.com', '198.51.100.1', NOW)
+    expect(await budget.lockedFor('a@example.com', '198.51.100.1', NOW)).toBe(300)
+    expect(await budget.lockedFor('a@example.com', '198.51.100.2', NOW)).toBe(0)
+    expect(await budget.lockedFor('b@example.com', '198.51.100.1', NOW)).toBe(0)
+    // Success elsewhere cannot reopen the attacking pair.
+    await budget.succeeded('a@example.com', '198.51.100.2')
+    expect(await budget.lockedFor('a@example.com', '198.51.100.1', NOW)).toBe(300)
+    const cleared = await countStatements(store, () =>
+      budget.succeeded('a@example.com', '198.51.100.1'),
+    )
+    expect(cleared.statements).toBe(2)
+    expect(await budget.lockedFor('a@example.com', '198.51.100.1', NOW)).toBe(0)
+    for (let n = 0; n < 22; n++) await budget.failed(`other-${n}@example.com`, '198.51.100.1', NOW)
     expect(await budget.lockedFor('fresh@example.com', '198.51.100.1', NOW)).toBe(300)
     expect(await budget.lockedFor('fresh@example.com', '198.51.100.2', NOW)).toBe(0)
+  })
+
+  it('expires sparse guesses and applies a higher global backstop to distributed or unknown sources', async () => {
+    const budget = signInBudget(limits)
+    for (let n = 0; n < 7; n++) await budget.failed('sparse@example.com', '198.51.100.1', NOW)
+    await budget.failed('sparse@example.com', '198.51.100.1', NOW + 300_000)
+    expect(await budget.lockedFor('sparse@example.com', '198.51.100.1', NOW + 300_000)).toBe(0)
+    for (const identifier of ['distributed@example.com', 'unknown@example.com']) {
+      for (let n = 0; n < 128; n++) {
+        const source = identifier.startsWith('unknown') ? null : `198.51.100.${n + 1}`
+        await budget.failed(identifier, source, NOW)
+        if (n === 7) expect(await budget.lockedFor(identifier, null, NOW)).toBe(0)
+      }
+      expect(await budget.lockedFor(identifier, '203.0.113.1', NOW)).toBe(300)
+      await budget.failed(identifier, null, NOW + 60_000)
+      expect(await budget.lockedFor(identifier, null, NOW + 60_000)).toBe(240)
+      expect(await budget.lockedFor(identifier, null, NOW + 300_000)).toBe(0)
+    }
+  })
+
+  it('starts a finite window when the previous policy retained failures indefinitely', async () => {
+    const old = { ...attempt('old'), windowMs: null, max: 8 }
+    for (let n = 0; n < 7; n++) await limits.count([old], NOW)
+    const changed = await limits.count([{ ...old, max: 128, windowMs: 300_000 }], NOW + 86_400_000)
+    expect(changed[0]).toMatchObject({ count: 1, lockedUntil: 0, due: NOW + 86_700_000 })
   })
 
   it('ignores unknown and loopback sources and groups IPv6 sources by /64', async () => {
@@ -201,6 +233,10 @@ describe('shared counted limits', () => {
     expect(await budget.lockedFor('fresh@example.com', '127.0.0.1', NOW)).toBe(0)
     expect(await budget.lockedFor('fresh@example.com', '2001:db8:1:2:ffff::9', NOW)).toBe(300)
     expect(await budget.lockedFor('fresh@example.com', '2001:db8:1:3::1', NOW)).toBe(0)
+    for (let n = 0; n < 8; n++)
+      await budget.failed('victim@example.com', `2001:db8:2:1::${n + 1}`, NOW)
+    expect(await budget.lockedFor('victim@example.com', '2001:db8:2:1:ffff::9', NOW)).toBe(300)
+    expect(await budget.lockedFor('victim@example.com', '2001:db8:2:2::1', NOW)).toBe(0)
   })
 
   it('does not evict an existing lock when other keys churn', async () => {

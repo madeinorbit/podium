@@ -506,16 +506,11 @@ export function identitySuite(runner: SuiteRunner, harness: SuiteHarness): Ident
         expect(await resolved(bobSignIn)).toBe('unauthenticated')
         expect(await resolved(aliceSignIn)).toBe(alice.id)
 
-        // Eight failures lock one identifier; another identifier is not affected.
+        // Eight guesses spread over different sources cannot lock the account.
         for (let attempt = 0; attempt < 8; attempt++) {
           expect(await signInAs('bob@example.test', 'wrong')).toEqual({ refused: 'invalid' })
         }
-        const locked = (await signInAs('bob@example.test', BOB_PASSWORD)) as {
-          refused: string
-          retryAfterSeconds: number
-        }
-        expect(locked.refused).toBe('throttled')
-        expect(locked.retryAfterSeconds > 0).toBe(true)
+        expect(issued(await signInAs('bob@example.test', BOB_PASSWORD)).accountId).toBe(bob.id)
         expect(issued(await signInAs('alice@example.test', ALICE_PASSWORD)).accountId).toBe(
           alice.id,
         )
@@ -540,7 +535,12 @@ export function identitySuite(runner: SuiteRunner, harness: SuiteHarness): Ident
             }
             const native = (password: string, clientAddress: string) =>
               core.signIn.password(
-                { email: 'bob@example.test', password, delivery: 'bearer', device: { kind: 'phone' } },
+                {
+                  email: 'bob@example.test',
+                  password,
+                  delivery: 'bearer',
+                  device: { kind: 'phone' },
+                },
                 { scheme: 'https', sameMachine: false, clientAddress },
               )
             for (let n = 0; n < 8; n++) {
@@ -555,7 +555,7 @@ export function identitySuite(runner: SuiteRunner, harness: SuiteHarness): Ident
             else expect(issued(await native(BOB_PASSWORD, source)).accountId).toBe(bob.id)
           })
         }
-        it('browser and core share one identifier lock across addresses and core restarts', async () => {
+        it('browser and core share the higher global backstop across addresses and core restarts', async () => {
           const browser = (email: string, password: string, form = false) => {
             if (!core.libraryHandler) throw new Error('Missing cloud library routes')
             return core.libraryHandler(
@@ -579,7 +579,7 @@ export function identitySuite(runner: SuiteRunner, harness: SuiteHarness): Ident
           expect(signedIn.status).toBe(200)
           expect(signedIn.headers.get('set-cookie')).toContain('session_token')
 
-          for (let n = 0; n < 8; n++) {
+          for (let n = 0; n < 128; n++) {
             if (n === 4) core = (await buildIdentity(runtime.config)).core
             const form = n % 2 === 1
             const response = await browser(form ? email.toUpperCase() : email, 'wrong', form)

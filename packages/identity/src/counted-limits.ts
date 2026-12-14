@@ -36,9 +36,9 @@ export interface LimitState extends LimitKey {
 }
 
 export interface CountedLimits {
-  /** One statement for one attempt, including both sign-in layers when present. */
+  /** One statement for one attempt, including all sign-in layers when present. */
   count(attempts: readonly CountedAttempt[], now: number): Promise<LimitState[]>
-  /** One read for one or both keys. Seconds until the latest lock ends, or 0. */
+  /** One read for up to three keys. Seconds until the latest lock ends, or 0. */
   lockedFor(keys: readonly LimitKey[], now: number): Promise<number>
   clear(key: LimitKey): Promise<void>
   /** Bounded deletion, then the earliest remaining deadline. Called by the expiry worker. */
@@ -53,17 +53,26 @@ const countStatement = (size: number) =>
   prepared<Values, LimitState>((db, t) => {
     const table = t.countedLimits
     // Per-row rules travel with the VALUES, as bound CASE expressions in the update. A
-    // sign-in has at most two layers, so there are exactly two prepared statement shapes.
+    // sign-in has at most three layers, so there are exactly three prepared shapes.
     const rule = (name: string) =>
       size === 1
         ? number(`${name}0`)
-        : sql`CASE WHEN ${table.scope} = ${P('scope0')} AND ${table.key} = ${P('key0')}
-            THEN ${number(`${name}0`)} ELSE ${number(`${name}1`)} END`
+        : sql`CASE ${sql.join(
+            Array.from(
+              { length: size - 1 },
+              (_, i) =>
+                sql`WHEN ${table.scope} = ${P(`scope${i}`)} AND ${table.key} = ${P(`key${i}`)}
+                THEN ${number(`${name}${i}`)}`,
+            ),
+            sql` `,
+          )} ELSE ${number(`${name}${size - 1}`)} END`
     const now = number('now')
     const liveLock = sql`${table.lockedUntil} > ${now}`
     // A second process can be slightly behind the first one's clock. That never buys
     // another budget: only an ended lock or window resets the count.
-    const reset = sql`(${table.lockedUntil} > 0 OR (${table.due} IS NOT NULL AND ${table.due} <= ${now}))`
+    // Moving an old unbounded policy onto a finite window starts that window afresh.
+    const reset = sql`(${table.lockedUntil} > 0 OR (${table.due} IS NOT NULL AND ${table.due} <= ${now})
+      OR (${table.due} IS NULL AND ${rule('window')} IS NOT NULL))`
     const count = sql`CASE WHEN ${liveLock} THEN ${table.count} WHEN ${reset} THEN 1 ELSE ${table.count} + 1 END`
     const locks = sql`${rule('lock')} > 0 AND ${count} >= ${rule('max')}`
     const lockedUntil = sql`CASE WHEN ${liveLock} THEN ${table.lockedUntil} WHEN ${locks} THEN ${now} + ${rule('lock')} ELSE 0 END`
@@ -108,6 +117,7 @@ const countStatement = (size: number) =>
 
 const countOne = countStatement(1)
 const countTwo = countStatement(2)
+const countThree = countStatement(3)
 const locked = prepared<Values, { lockedUntil: number }>((db, t) =>
   db
     .select({ lockedUntil: t.countedLimits.lockedUntil })
@@ -116,6 +126,7 @@ const locked = prepared<Values, { lockedUntil: number }>((db, t) =>
       or(
         and(eq(t.countedLimits.scope, P('scope0')), eq(t.countedLimits.key, P('key0'))),
         and(eq(t.countedLimits.scope, P('scope1')), eq(t.countedLimits.key, P('key1'))),
+        and(eq(t.countedLimits.scope, P('scope2')), eq(t.countedLimits.key, P('key2'))),
       ),
     ),
 )
@@ -162,11 +173,11 @@ export function createCountedLimits(database: IdentityDatabase): CountedLimits {
 export function countedLimitsForHandle(db: object): CountedLimits {
   return {
     async count(attempts, now) {
-      if (attempts.length < 1 || attempts.length > 2)
-        throw new RangeError('one or two limit layers')
+      if (attempts.length < 1 || attempts.length > 3)
+        throw new RangeError('one to three limit layers')
       // One expiry job per scope, and one row per scope in an attempt. Every writer takes
-      // counter and expiry-job locks in the same scope order, including two sign-in layers.
-      if (attempts.length === 2 && attempts[0]?.scope === attempts[1]?.scope)
+      // counter and expiry-job locks in the same scope order, including all three sign-in layers.
+      if (new Set(attempts.map((attempt) => attempt.scope)).size !== attempts.length)
         throw new RangeError('limit layers must have different scopes')
       attempts = [...attempts].sort((a, b) => (a.scope < b.scope ? -1 : a.scope > b.scope ? 1 : 0))
       const values: Values = { now }
@@ -184,18 +195,25 @@ export function countedLimitsForHandle(db: object): CountedLimits {
         values[`window${i}`] = attempt.windowMs
         values[`sliding${i}`] = attempt.sliding ? 1 : 0
       }
-      return await (attempts.length === 1 ? countOne : countTwo)(db).run(values)
+      return await (attempts.length === 1
+        ? countOne
+        : attempts.length === 2
+          ? countTwo
+          : countThree)(db).run(values)
     },
     async lockedFor(keys, now) {
-      if (keys.length < 1 || keys.length > 2) throw new RangeError('one or two limit layers')
+      if (keys.length < 1 || keys.length > 3) throw new RangeError('one to three limit layers')
       const first = keys[0]
-      if (!first) throw new RangeError('one or two limit layers')
+      if (!first) throw new RangeError('one to three limit layers')
       const second = keys[1] ?? first
+      const third = keys[2] ?? second
       const rows = await locked(db).run({
         scope0: first.scope,
         key0: first.key,
         scope1: second.scope,
         key1: second.key,
+        scope2: third.scope,
+        key2: third.key,
       })
       return Math.max(0, ...rows.map((row) => Math.ceil((row.lockedUntil - now) / 1000)))
     },
