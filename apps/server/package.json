@@ -42,6 +42,7 @@
   },
   "devDependencies": {
     "@libsql/client": "^0.18.0",
+    "@playwright/test": "^1.60.0",
     "@podium/api-types": "workspace:*",
     "@podium/client-core": "workspace:*",
     "@podium/process": "workspace:*",
