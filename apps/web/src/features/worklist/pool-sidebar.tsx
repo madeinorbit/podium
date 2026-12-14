@@ -391,6 +391,9 @@ const ObservedPoolWorkSections = observer(function ObservedPoolWorkSections({
   const [collapsed, toggle] = useCollapsedKeys(keys)
   const needle = normalizeWorkQuery(query)
   const filtering = needle.length > 0
+  // Matching rows must be reachable inside saved collapsed folders. Filtering
+  // reveals them temporarily; clearing the query restores the saved folds.
+  const pinnedCollapsed = !filtering && collapsed.has(PINNED_FOLD_KEY)
   const selectedId = useUiValue('selectedIssueId')
   const revealedSelection = useRef<string | null>(null)
   useEffect(() => {
@@ -793,12 +796,12 @@ const ObservedPoolWorkSections = observer(function ObservedPoolWorkSections({
             label="Pinned"
             pinned
             count={pinned.length}
-            collapsed={collapsed.has(PINNED_FOLD_KEY)}
+            collapsed={pinnedCollapsed}
             onToggle={() => toggle(PINNED_FOLD_KEY)}
             testId="pinned-section-label"
           />
           <FoldPanel
-            open={!collapsed.has(PINNED_FOLD_KEY)}
+            open={!pinnedCollapsed}
             rowCount={pinned.length}
             testId="pinned-section-rows"
           >
@@ -808,7 +811,7 @@ const ObservedPoolWorkSections = observer(function ObservedPoolWorkSections({
       )}
       {bands.map((band, index) => {
         const empty = band.rows.length === 0
-        const shut = collapsed.has(band.foldKey)
+        const shut = !filtering && collapsed.has(band.foldKey)
         const draggingThis = folderDrag?.key === band.key
         return (
           <m.div
