@@ -414,6 +414,9 @@ function installRelations(prototype: EntityModel, entity: EntityName): void {
     const members = modelRelationRead((host: ModelHost, owner: string) =>
       host.relations.many(entity, owner, name),
     )
+    const observeMembers = modelRelationRead((host: ModelHost, owner: string) =>
+      host.relations.size(entity, owner, name),
+    )
     for (const subset of spec.kind === 'hasMany' ? Object.keys(spec.subsets ?? {}) : []) {
       const subsetMembers = modelRelationRead((host: ModelHost, owner: string) =>
         host.relations.subset(entity, owner, name, subset),
@@ -432,7 +435,9 @@ function installRelations(prototype: EntityModel, entity: EntityName): void {
       enumerable: false,
       get: collectionGetter(name, function (this: EntityModel): ModelCollection {
         const host = hostOf(this)
-        members(host, this.id)
+        // A handle may be used only for a subset. Track its bucket without
+        // copying the full history; ready/loading enumerate the requested IDs.
+        observeMembers(host, this.id)
         return new Members(host, spec.to, this.id, members, holding)
       }),
     })

@@ -74,6 +74,27 @@ it('keeps declared subset lists stable and follows members moving in and out', (
   } finally { stop(); pool.dispose() }
 })
 
+it('keeps retained page-session handles live through archive and attachment changes', () => {
+  const pool = fixture(), root = pool.issueObject('root')
+  const all = root.pageSessions, active = all.unarchived
+  const seen: string[][] = []
+  const stop = autorun(() => { seen.push(active.ready.map(row => row.id)) })
+  try {
+    expect(seen).toEqual([['seat']])
+    runInAction(() => pool.apply({ type: 'update', rows: [session('history', { archived: true, status: 'exited' })] }))
+    expect(seen).toEqual([['seat']])
+    expect(all.ready.map(row => row.id)).toEqual(['seat', 'history'])
+    runInAction(() => pool.apply({ type: 'update', rows: [session('seat', { archived: true })] }))
+    expect(seen.at(-1)).toEqual([])
+    runInAction(() => pool.apply({ type: 'update', rows: [session('seat', { issueId: 'other' })] }))
+    expect(seen.at(-1)).toEqual([])
+    expect(all.ready.map(row => row.id)).toEqual(['history'])
+    runInAction(() => pool.apply({ type: 'update', rows: [session('seat')] }))
+    expect(seen.at(-1)).toEqual(['seat'])
+    expect(all.ready.map(row => row.id)).toEqual(['history', 'seat'])
+  } finally { stop(); pool.dispose() }
+})
+
 it('releases list demand and reopens with current membership', async () => {
   const pool = fixture(), root = requireHere(pool.model('issue', 'root')), held = root.children
   const stop = autorun(() => { void held.ready; void pool.graph.many('issue', 'root', 'children') })
