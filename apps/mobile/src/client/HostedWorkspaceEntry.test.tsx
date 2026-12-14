@@ -43,7 +43,7 @@ beforeEach(() => {
   setActiveServerRuntime(undefined, null)
   vi.stubGlobal('__PODIUM_SERVER__', api)
   vi.stubGlobal('__PODIUM_SAME_SITE__', true)
-  window.history.replaceState({}, '', '/mobile/')
+  window.history.replaceState({}, '', `${window.location.origin}/mobile/`)
   vi.spyOn(window.location, 'href', 'get').mockImplementation(
     () => app + window.location.pathname + window.location.search + window.location.hash,
   )
@@ -100,7 +100,11 @@ it('offers account sign-in before any workspace auth probe or phone navigation',
 
 it('lists the account workspaces after cookie return and opens the phone with an immutable ID', async () => {
   const assign = vi.spyOn(window.location, 'assign').mockImplementation(() => {})
-  window.history.replaceState({}, '', '/mobile/session/s1?tab=files#recent')
+  window.history.replaceState(
+    {},
+    '',
+    `${window.location.origin}/mobile/session/s1?tab=files#recent`,
+  )
   directory = () =>
     Response.json([
       workspace,
@@ -123,7 +127,7 @@ it('lists the account workspaces after cookie return and opens the phone with an
 
 it('resolves a workspace slug before mounting the app or dropping its query', async () => {
   const replace = vi.spyOn(window.location, 'replace').mockImplementation(() => {})
-  window.history.replaceState({}, '', '/mobile/?workspace=team')
+  window.history.replaceState({}, '', `${window.location.origin}/mobile/?workspace=team`)
   directory = () => Response.json([workspace])
   open()
   await waitFor(() => expect(replace).toHaveBeenCalledWith(`${app}/mobile/?workspaceId=ws_team`))
@@ -132,7 +136,7 @@ it('resolves a workspace slug before mounting the app or dropping its query', as
 
 it('keeps an unavailable requested workspace in account selection', async () => {
   const replace = vi.spyOn(window.location, 'replace').mockImplementation(() => {})
-  window.history.replaceState({}, '', '/mobile/?workspace=other')
+  window.history.replaceState({}, '', `${window.location.origin}/mobile/?workspace=other`)
   directory = () => Response.json([workspace])
   open()
   await screen.findByText('Your workspaces')
@@ -158,7 +162,7 @@ it('retries a directory failure without misreading it as sign-out or HTTPS', asy
 })
 
 it('passes an explicitly selected workspace to the existing auth gate', async () => {
-  window.history.replaceState({}, '', '/mobile/?workspaceId=ws_team')
+  window.history.replaceState({}, '', `${window.location.origin}/mobile/?workspaceId=ws_team`)
   open()
   await screen.findByText('WORKSPACE DATA')
   expect(request).toHaveBeenCalledTimes(1)
