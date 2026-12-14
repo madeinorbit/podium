@@ -167,10 +167,8 @@ export class SessionWorkspace {
         else if (sameMachine) folders.push(issue.repoPath)
       }
     }
-    const holding = (await this.ports.store.repos.listRepos())
-      .filter(
-        (repo) => repo.machineId === machineId && isMachinePathWithinRoot(repo.path, session.cwd),
-      )
+    const holding = (await this.ports.store.repos.listRepos(machineId))
+      .filter((repo) => isMachinePathWithinRoot(repo.path, session.cwd))
       .sort((a, b) => b.path.length - a.path.length)[0]
     if (holding) folders.push(holding.path)
     return [...new Set(folders)].filter((folder) => folder !== session.cwd).slice(0, 4)

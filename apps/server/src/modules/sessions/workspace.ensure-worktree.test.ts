@@ -147,6 +147,62 @@ describe('resumeWorkFolder plans the worktree regardless of how the process died
   })
 })
 
+describe('fallbackFolders: where a session starts when its folder is gone (POD-8837)', () => {
+  const machineB = asMachineId('machine-b')
+  const rows = [
+    { machineId: machineB, path: '/repo', repoId: asRepoId('r'), originUrl: null, prefix: null },
+    { machineId: machineB, path: '/other', repoId: asRepoId('o'), originUrl: null, prefix: null },
+  ]
+  const workspace = (meta: ReturnType<typeof issueMeta> | undefined, issueId = 'iss_7') =>
+    new SessionWorkspace({
+      issueAccess: { getMeta: () => meta, issueForCwd: () => (meta ? issueId : null) },
+      store: {
+        repos: {
+          listRepos: async (machineId?: MachineId) =>
+            rows.filter((r) => !machineId || r.machineId === machineId),
+        },
+      },
+    } as unknown as SessionWorkspacePorts)
+
+  it('names the issue’s worktree, then its repository on the session’s machine', async () => {
+    const folders = await workspace(
+      issueMeta({
+        worktreePath: '/repo/.worktrees/issue-7',
+        machineId: 'machine-b',
+        repoPath: '/repo',
+      }),
+    ).fallbackFolders(session({ cwd: '/tmp/gone' }))
+    expect(folders).toEqual(['/repo/.worktrees/issue-7', '/repo'])
+  })
+
+  it('an issue with no worktree falls back to its repository (a session in a deleted temp folder)', async () => {
+    const folders = await workspace(
+      issueMeta({ machineId: 'machine-b', repoPath: '/repo' }),
+    ).fallbackFolders(session({ cwd: '/private/tmp/scratch-src' }))
+    expect(folders).toEqual(['/repo'])
+  })
+
+  it('a session with no issue falls back to the registered repository holding its folder', async () => {
+    const folders = await workspace(undefined).fallbackFolders(
+      session({ issueId: undefined, cwd: '/other/.worktrees/gone' }),
+    )
+    expect(folders).toEqual(['/other'])
+  })
+
+  it('never names the folder itself, and nothing without a machine', async () => {
+    expect(
+      await workspace(issueMeta({ machineId: 'machine-b', repoPath: '/repo' })).fallbackFolders(
+        session({ cwd: '/repo' }),
+      ),
+    ).toEqual([])
+    expect(
+      await workspace(issueMeta({ repoPath: '/repo' })).fallbackFolders(
+        session({ machineId: undefined }),
+      ),
+    ).toEqual([])
+  })
+})
+
 it.each([
   ['/src/podium', '/src/podium/src/app', 'C:\\src\\podium', 'C:\\src\\podium\\src\\app'],
   ['C:\\src\\podium', 'c:/SRC/podium/src/app', '/src/podium', '/src/podium/src/app'],
