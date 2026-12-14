@@ -24,6 +24,7 @@ vi.mock('node:fs/promises', async (importOriginal) => {
       return directory
     }),
     open: vi.fn(actual.open),
+    readFile: vi.fn(actual.readFile),
   }
 })
 
@@ -87,44 +88,42 @@ describe('fetchArtifact buffering', () => {
 
   afterEach(async () => {
     vi.mocked(fs.open).mockReset()
+    vi.mocked(fs.readFile).mockReset()
     for (const directory of scratchDirs.splice(0)) {
       await fs.rm(directory, { recursive: true, force: true })
     }
   })
 
-  it.each([true, false])(
-    'copies reusable chunks (declared length: %s)',
-    async (declareLength) => {
-      const chunks = [chunk(1, 3), chunk(2, 5), chunk(3, 2)]
-      const artifact = artifactOf(chunks)
-      const scratch = trackScratch()
-      const storage = new Uint8Array(16)
-      let index = 0
-      const response = new Response(
-        new ReadableStream<Uint8Array>(
-          {
-            pull(controller) {
-              storage.fill(0)
-              const next = chunks[index++]
-              if (!next) return controller.close()
-              storage.set(next, 2)
-              controller.enqueue(storage.subarray(2, 2 + next.byteLength))
-            },
+  it.each([true, false])('copies reusable chunks (declared length: %s)', async (declareLength) => {
+    const chunks = [chunk(1, 3), chunk(2, 5), chunk(3, 2)]
+    const artifact = artifactOf(chunks)
+    const scratch = trackScratch()
+    const storage = new Uint8Array(16)
+    let index = 0
+    const response = new Response(
+      new ReadableStream<Uint8Array>(
+        {
+          pull(controller) {
+            storage.fill(0)
+            const next = chunks[index++]
+            if (!next) return controller.close()
+            storage.set(next, 2)
+            controller.enqueue(storage.subarray(2, 2 + next.byteLength))
           },
-          { highWaterMark: 0 },
-        ),
-        declareLength ? { headers: { 'content-length': String(artifact.bytes.byteLength) } } : {},
-      )
-      const { bytes } = await fetchArtifact(artifact, { fetch: fetchResponse(response), pubkey })
-      expect(bytes).toEqual(artifact.bytes)
-      if (declareLength) expect(bytes.buffer.byteLength).toBe(bytes.byteLength)
-      expect(response.body?.locked).toBe(false)
-      expect(scratch).toHaveBeenCalledTimes(declareLength ? 0 : 1)
-      for (const directory of scratchDirs) {
-        await expect(fs.stat(directory)).rejects.toMatchObject({ code: 'ENOENT' })
-      }
-    },
-  )
+        },
+        { highWaterMark: 0 },
+      ),
+      declareLength ? { headers: { 'content-length': String(artifact.bytes.byteLength) } } : {},
+    )
+    const { bytes } = await fetchArtifact(artifact, { fetch: fetchResponse(response), pubkey })
+    expect(bytes).toEqual(artifact.bytes)
+    if (declareLength) expect(bytes.buffer.byteLength).toBe(bytes.byteLength)
+    expect(response.body?.locked).toBe(false)
+    expect(scratch).toHaveBeenCalledTimes(declareLength ? 0 : 1)
+    for (const directory of scratchDirs) {
+      await expect(fs.stat(directory)).rejects.toMatchObject({ code: 'ENOENT' })
+    }
+  })
 
   it('does not allocate an enormous declared length and cleans up a short transfer', async () => {
     const artifact = artifactOf([chunk(1, 16)])
@@ -171,68 +170,62 @@ describe('fetchArtifact buffering', () => {
     }
   })
 
-  it.each([true, false])(
-    'cancels after a chunk (declared length: %s)',
-    async (declareLength) => {
-      const artifact = artifactOf([chunk(1, 16), chunk(2, 16)])
-      trackScratch()
-      const caller = new AbortController()
-      const abortingFetch = (async (_url: string, init?: RequestInit) =>
-        new Response(
-          new ReadableStream<Uint8Array>({
-            start(controller) {
-              controller.enqueue(artifact.bytes.subarray(0, 16))
-              init?.signal?.addEventListener('abort', () =>
-                controller.error(new DOMException('aborted', 'AbortError')),
-              )
-            },
-          }),
-          declareLength ? { headers: { 'content-length': '32' } } : {},
-        )) as typeof fetch
-      await expect(
-        fetchArtifact(artifact, {
-          fetch: abortingFetch,
-          pubkey,
-          signal: caller.signal,
-          onProgress: () => caller.abort(),
+  it.each([true, false])('cancels after a chunk (declared length: %s)', async (declareLength) => {
+    const artifact = artifactOf([chunk(1, 16), chunk(2, 16)])
+    trackScratch()
+    const caller = new AbortController()
+    const abortingFetch = (async (_url: string, init?: RequestInit) =>
+      new Response(
+        new ReadableStream<Uint8Array>({
+          start(controller) {
+            controller.enqueue(artifact.bytes.subarray(0, 16))
+            init?.signal?.addEventListener('abort', () =>
+              controller.error(new DOMException('aborted', 'AbortError')),
+            )
+          },
         }),
-      ).rejects.toThrow('artifact download was superseded by a newer grant')
-      for (const directory of scratchDirs) {
-        await expect(fs.stat(directory)).rejects.toMatchObject({ code: 'ENOENT' })
-      }
-    },
-  )
+        declareLength ? { headers: { 'content-length': '32' } } : {},
+      )) as typeof fetch
+    await expect(
+      fetchArtifact(artifact, {
+        fetch: abortingFetch,
+        pubkey,
+        signal: caller.signal,
+        onProgress: () => caller.abort(),
+      }),
+    ).rejects.toThrow('artifact download was superseded by a newer grant')
+    for (const directory of scratchDirs) {
+      await expect(fs.stat(directory)).rejects.toMatchObject({ code: 'ENOENT' })
+    }
+  })
 
-  it.each([true, false])(
-    'times out after a chunk (declared length: %s)',
-    async (declareLength) => {
-      const artifact = artifactOf([chunk(1, 16), chunk(2, 16)])
-      trackScratch()
-      const hangingFetch = (async (_url: string, init?: RequestInit) =>
-        new Response(
-          new ReadableStream<Uint8Array>({
-            start(controller) {
-              controller.enqueue(artifact.bytes.subarray(0, 16))
-              init?.signal?.addEventListener('abort', () =>
-                controller.error(new DOMException('aborted', 'AbortError')),
-              )
-            },
-          }),
-          declareLength ? { headers: { 'content-length': '32' } } : {},
-        )) as typeof fetch
-      await expect(
-        fetchArtifact(artifact, {
-          fetch: hangingFetch,
-          pubkey,
-          downloadTimeoutMs: 100,
-          downloadStallTimeoutMs: 5_000,
+  it.each([true, false])('times out after a chunk (declared length: %s)', async (declareLength) => {
+    const artifact = artifactOf([chunk(1, 16), chunk(2, 16)])
+    trackScratch()
+    const hangingFetch = (async (_url: string, init?: RequestInit) =>
+      new Response(
+        new ReadableStream<Uint8Array>({
+          start(controller) {
+            controller.enqueue(artifact.bytes.subarray(0, 16))
+            init?.signal?.addEventListener('abort', () =>
+              controller.error(new DOMException('aborted', 'AbortError')),
+            )
+          },
         }),
-      ).rejects.toThrow(/^artifact download timed out after /)
-      for (const directory of scratchDirs) {
-        await expect(fs.stat(directory)).rejects.toMatchObject({ code: 'ENOENT' })
-      }
-    },
-  )
+        declareLength ? { headers: { 'content-length': '32' } } : {},
+      )) as typeof fetch
+    await expect(
+      fetchArtifact(artifact, {
+        fetch: hangingFetch,
+        pubkey,
+        downloadTimeoutMs: 100,
+        downloadStallTimeoutMs: 5_000,
+      }),
+    ).rejects.toThrow(/^artifact download timed out after /)
+    for (const directory of scratchDirs) {
+      await expect(fs.stat(directory)).rejects.toMatchObject({ code: 'ENOENT' })
+    }
+  })
 
   it('verifies an empty stream without allocating scratch storage', async () => {
     const artifact = artifactOf([])
@@ -243,6 +236,27 @@ describe('fetchArtifact buffering', () => {
     })
     expect(bytes.byteLength).toBe(0)
     expect(scratch).not.toHaveBeenCalled()
+  })
+
+  it('honors cancellation while reading the completed scratch file', async () => {
+    const artifact = artifactOf([chunk(1, 16)])
+    const caller = new AbortController()
+    trackScratch()
+    vi.mocked(fs.readFile).mockImplementationOnce(async () => {
+      caller.abort()
+      return Buffer.from(artifact.bytes)
+    })
+    await expect(
+      fetchArtifact(artifact, {
+        fetch: streamingFetch([artifact.bytes], false),
+        pubkey,
+        signal: caller.signal,
+      }),
+    ).rejects.toThrow('artifact download was superseded by a newer grant')
+    expect(scratchDirs).toHaveLength(1)
+    for (const directory of scratchDirs) {
+      await expect(fs.stat(directory)).rejects.toMatchObject({ code: 'ENOENT' })
+    }
   })
 })
 

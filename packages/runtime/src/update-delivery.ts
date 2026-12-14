@@ -261,6 +261,7 @@ async function readArtifact(
   res: Response,
   deps: DeliveryDeps,
   onBytes: () => void,
+  signal: AbortSignal,
 ): Promise<Uint8Array> {
   const body = res.body
   const totalBytes = declaredLength(res)
@@ -289,12 +290,14 @@ async function readArtifact(
           { cause: error },
         )
       })
+      signal.throwIfAborted()
       if (done) break
       if (!value) continue
       receivedBytes += value.byteLength
       if (totalBytes !== undefined && receivedBytes > totalBytes) {
         assertArtifactLength(totalBytes, receivedBytes)
       }
+      onBytes()
       if (totalBytes !== undefined && totalBytes <= MAX_BUFFERED_ARTIFACT_BYTES) {
         bytes ??= new Uint8Array(totalBytes)
         bytes.set(value, receivedBytes - value.byteLength)
@@ -305,7 +308,7 @@ async function readArtifact(
         }
         await scratchFile.writeFile(value)
       }
-      onBytes()
+      signal.throwIfAborted()
       if (!onProgress) continue
       const percent =
         totalBytes === undefined ? undefined : Math.floor((receivedBytes / totalBytes) * 100)
@@ -328,7 +331,7 @@ async function readArtifact(
       scratchFile = undefined
       // readFile knows the completed size. Return a view of its buffer rather
       // than copying it into another complete array for verification.
-      const stored = await readFile(join(scratchDir, 'artifact'))
+      const stored = await readFile(join(scratchDir, 'artifact'), { signal })
       return new Uint8Array(stored.buffer, stored.byteOffset, stored.byteLength)
     }
     return bytes ?? new Uint8Array(0)
@@ -406,7 +409,8 @@ export async function fetchArtifact(
       throw new Error(`artifact download returned ${res.status}`)
     }
     expectedBytes = declaredLength(res)
-    bytes = await readArtifact(res, deps, armStall)
+    bytes = await readArtifact(res, deps, armStall, abort.signal)
+    abort.signal.throwIfAborted()
   } catch (error) {
     if (deps.signal?.aborted) throw new Error('artifact download was superseded by a newer grant')
     if (stalled) {
