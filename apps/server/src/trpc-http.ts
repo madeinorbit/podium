@@ -36,6 +36,10 @@ import type { Context } from './trpc'
 export function trpcRequestGuard(allowedOrigins: ReadonlySet<string>): MiddlewareHandler {
   return async (c, next) => {
     if (c.req.method === 'OPTIONS') return await next()
+    // An explicit bearer is not ambient browser authority. Sending Authorization
+    // already needs a preflight; the identity guard still validates it and never
+    // falls back to a cookie if it is invalid. Keep native callers' wire contract.
+    if (/^Bearer(?: |$)/i.test(c.req.header('authorization') ?? '')) return await next()
     c.header('cache-control', 'no-store')
     const origin = c.req.header('origin')
     if (

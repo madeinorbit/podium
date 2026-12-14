@@ -1,6 +1,6 @@
 /** The real HTTP route must refuse CSRF before running a query or minting a pairing grant. */
 import { afterAll, afterEach, beforeAll, describe, expect, it, mock, spyOn } from 'bun:test'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { asUserId } from '@podium/model'
@@ -10,6 +10,22 @@ import type { AppRouter } from './router'
 import { startServer } from './server'
 import { DATABASE_URL_ENV, StoreDatabase, storeLocation } from './store'
 import { cookieOf, httpsFacts } from './test-support/test-identity'
+
+// The phone browser uses cookies; only its platform adapter is supplied by the harness.
+mock.module('react-native', () => ({ Platform: { OS: 'web' } }))
+
+async function appClients(origin: string, browserFetch: typeof fetch) {
+  const [{ makeTrpc }, { makeMobileTrpc }, { makeIssueClient }] = await Promise.all([
+    import('../../web/src/app/trpc'),
+    import('../../mobile/src/client/trpc'),
+    import('../../../packages/issue-client/src/client'),
+  ])
+  return {
+    web: makeTrpc(origin, { fetch: browserFetch }),
+    phoneWeb: makeMobileTrpc(origin, null, undefined, undefined, { fetch: browserFetch }),
+    cli: makeIssueClient(origin, { fetchImpl: browserFetch }),
+  }
+}
 
 const WORKSPACE = 'ws_csrf'
 const ENV_KEYS = [
@@ -26,6 +42,7 @@ describe('hosted tRPC CSRF boundary', () => {
   let stateDir: string
   let server: Awaited<ReturnType<typeof startServer>>
   let member: Record<string, string>
+  let bearer: string
   const origin = () => `http://127.0.0.1:${server.port}`
   const send = (path: string, init: RequestInit = {}) =>
     fetch(`${origin()}/trpc/${path}`, {
@@ -66,6 +83,13 @@ describe('hosted tRPC CSRF boundary', () => {
       'cookie',
       httpsFacts(),
     )
+    const nativeSignIn = await server.identity.core.deviceSignIns.create(
+      adopted.account!.id,
+      { kind: 'phone' },
+      'bearer',
+      httpsFacts(),
+    )
+    bearer = nativeSignIn.bearer!
     member = {
       cookie: cookieOf(issued),
       'x-forwarded-proto': 'https',
@@ -194,4 +218,90 @@ describe('hosted tRPC CSRF boundary', () => {
     expect(response.headers.get('access-control-allow-origin')).toBe('https://app.example.test')
     expect(response.headers.get('access-control-allow-headers')).toContain('content-type')
   })
+
+  it('preserves explicit bearer queries without the browser-only JSON header', async () => {
+    const response = await send('settings.viewer', {
+      headers: { authorization: `Bearer ${bearer}`, origin: 'https://native.example.test' },
+    })
+    expect(response.status).toBe(200)
+  })
+
+  it('preserves explicit bearer multipart mutations', async () => {
+    const response = await send('machines.pairingCode', {
+      method: 'POST',
+      headers: { authorization: `Bearer ${bearer}` },
+      body: new FormData(),
+    })
+    expect(response.status).toBe(200)
+    expect(await response.json()).toMatchObject({ result: { data: { code: expect.any(String) } } })
+  })
+
+  it('does not fall back to a cookie when an explicit bearer is invalid', async () => {
+    const response = await send('settings.viewer', {
+      headers: { authorization: 'Bearer invalid' },
+    })
+    expect(response.status).toBe(401)
+  })
+
+  it('serves the production web, phone-web and CLI clients with a signed-in cookie', async () => {
+    // Bun has no browser cookie jar. Supply the cookie and trusted HTTPS hop,
+    // leaving the request method and Content-Type entirely to each real client.
+    const browserFetch: typeof fetch = (input, init) =>
+      fetch(input, {
+        ...init,
+        headers: { ...member, ...Object.fromEntries(new Headers(init?.headers)) },
+      })
+    const clients = await appClients(origin(), browserFetch)
+    await expect(clients.web.settings.viewer.query()).resolves.toBeDefined()
+    await expect(clients.phoneWeb.settings.viewer.query()).resolves.toBeDefined()
+    await expect(clients.cli.issues.list.query({})).resolves.toBeDefined()
+  })
 })
+
+it('protects self-hosted open mode and serves its production clients', async () => {
+  const previous = new Map(ENV_KEYS.map((key) => [key, process.env[key]]))
+  const root = mkdtempSync(join(tmpdir(), 'podium-open-csrf-'))
+  let server: Awaited<ReturnType<typeof startServer>> | undefined
+  try {
+    process.env.PODIUM_STATE_DIR = root
+    process.env.PODIUM_MODE = 'all-in-one'
+    process.env.PODIUM_DEVELOPMENT = '1'
+    process.env.PODIUM_UPDATE_FEED_POLLING = 'off'
+    delete process.env[DATABASE_URL_ENV]
+    delete process.env.PODIUM_ALLOWED_ORIGINS
+    writeFileSync(
+      join(root, 'config.json'),
+      JSON.stringify({
+        configVersion: 2,
+        mode: 'all-in-one',
+        persistence: 'systemd',
+      }),
+    )
+    server = await startServer({
+      port: 0,
+      apiAndMachineInOneProcessForTests: true,
+      skipSyncWorkerForTests: true,
+    })
+    const origin = `http://127.0.0.1:${server.port}`
+    expect((await fetch(`${origin}/trpc/quota.refresh`)).status).toBe(403)
+    expect(
+      (
+        await fetch(`${origin}/trpc/machines.pairingCode`, {
+          method: 'POST',
+          body: new FormData(),
+        })
+      ).status,
+    ).toBe(415)
+    const clients = await appClients(origin, fetch)
+    await expect(clients.web.settings.viewer.query()).resolves.toBeDefined()
+    await expect(clients.phoneWeb.settings.viewer.query()).resolves.toBeDefined()
+    await expect(clients.cli.issues.list.query({})).resolves.toBeDefined()
+  } finally {
+    await server?.close()
+    for (const [key, value] of previous) {
+      if (value === undefined) delete process.env[key]
+      else process.env[key] = value
+    }
+    rmSync(root, { recursive: true, force: true })
+  }
+}, 120_000)
