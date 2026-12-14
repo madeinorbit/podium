@@ -684,6 +684,15 @@ APPROVED_CONTRACT_STEPS.set(
 )
 
 APPROVED_CONTRACT_STEPS.set(
+  'apps/server/src/migrations/drizzle/20261212154427_settings-audit-platform-retention/migration.sql',
+  {
+    reason:
+      'Coordinator historical review 2026-12-14 (POD-6951, for POD-8860): POD-8457 widens actor_kind to admit the platform actor. Every column and row is copied unchanged; the old writer remains valid. This pre-window migration is already applied and its SQL stays frozen.',
+    admits: [{ kind: 'table-rebuild', table: 'settings_audit_events' }],
+  },
+)
+
+APPROVED_CONTRACT_STEPS.set(
   'apps/server/src/migrations/drizzle/20261214114210_cloud-machines/migration.sql',
   {
     reason:
@@ -1025,6 +1034,8 @@ const DML_FREE_TABLES: ReadonlySet<string> = new Set(['jobs'])
 export interface DmlExemption {
   reason: string
   tables: readonly string[]
+  /** Exact frozen statement spans, comments included; each admission is consumed once. */
+  statements?: readonly string[]
 }
 
 /** The 14-digit timestamp of a chain file's folder; `undefined` for any other path. */
@@ -1155,6 +1166,7 @@ export function windowFindings(
 
   const created = createdTables(spans)
   const exempt = new Set(options.exemption?.tables.map((table) => table.toLowerCase()) ?? [])
+  const statements = [...(options.exemption?.statements ?? [])]
   let schedulesJob = false
   for (const span of spans) {
     const target = dmlTarget(span.clean)
@@ -1164,6 +1176,11 @@ export function windowFindings(
       continue
     }
     if (created.has(target) || exempt.has(target) || contract) continue
+    const admitted = statements.findIndex((statement) => statement.trim() === span.original)
+    if (admitted >= 0) {
+      statements.splice(admitted, 1)
+      continue
+    }
     findings.push({ kind: 'dml-without-marker', statement: span.original })
   }
   if (backfill && !schedulesJob) findings.push({ kind: 'backfill-without-job', statement: first })
@@ -1190,7 +1207,19 @@ export const CHAINS: readonly MigrationChain[] = [
     historicalAllowlist: HISTORICAL_ALLOWLIST,
     approvedContractSteps: APPROVED_CONTRACT_STEPS,
     window: true,
-    dmlExemptions: new Map(),
+    dmlExemptions: new Map([
+      [
+        'apps/server/src/migrations/drizzle/20261212195108_retire-unused-signing-key/migration.sql',
+        {
+          reason:
+            'Coordinator historical review 2026-12-14 (POD-6951, for POD-8860): a339dc3a54 removed the unused live-grant endpoint and every key reader/writer before 8c25f89347 re-stamped this cleanup after the floor migration. Only this retired key is admitted; the already-applied SQL stays frozen.',
+          tables: [],
+          statements: [
+            "-- Retire an install secret whose signing endpoint has been removed.\n-- reactions: none, because install secrets build no synced record.\nDELETE FROM server_secrets WHERE key = 'liveGrants.signingKeys';",
+          ],
+        },
+      ],
+    ]),
   },
   {
     // The server's Postgres chain (POD-6981): the baseline until it is frozen, then each change
