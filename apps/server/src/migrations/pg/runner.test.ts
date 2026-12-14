@@ -166,6 +166,39 @@ describe.skipIf(testStoreEngine() !== 'pg')('the runner on Postgres', () => {
     return rows.map((row) => row.name)
   }
 
+  async function schema(sql: postgres.Sql) {
+    return {
+      columns: await sql.unsafe(`
+        SELECT c.relname, a.attname, a.attnum, format_type(a.atttypid, a.atttypmod) AS type,
+          a.attnotnull, a.attidentity, a.attgenerated, co.collname,
+          pg_get_expr(d.adbin, d.adrelid) AS default_expression
+        FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+        JOIN pg_attribute a ON a.attrelid = c.oid
+        LEFT JOIN pg_attrdef d ON d.adrelid = c.oid AND d.adnum = a.attnum
+        LEFT JOIN pg_collation co ON co.oid = a.attcollation
+        WHERE n.nspname = 'public' AND c.relkind IN ('r', 'p')
+          AND a.attnum > 0 AND NOT a.attisdropped
+        ORDER BY c.relname, a.attnum
+      `),
+      constraints: await sql.unsafe(`
+        SELECT c.relname, k.conname, k.contype, k.condeferrable, k.condeferred, k.convalidated,
+          pg_get_constraintdef(k.oid) AS definition
+        FROM pg_constraint k JOIN pg_class c ON c.oid = k.conrelid
+        JOIN pg_namespace n ON n.oid = c.relnamespace
+        WHERE n.nspname = 'public' ORDER BY c.relname, k.conname
+      `),
+      indexes: await sql.unsafe(`
+        SELECT tablename, indexname, indexdef FROM pg_indexes
+        WHERE schemaname = 'public' ORDER BY tablename, indexname
+      `),
+      sequences: await sql.unsafe(`
+        SELECT sequencename, data_type, start_value, min_value, max_value,
+          increment_by, cycle, cache_size
+        FROM pg_sequences WHERE schemaname = 'public' ORDER BY sequencename
+      `),
+    }
+  }
+
   afterEach(async () => {
     for (const sql of open.splice(0)) await sql.end({ timeout: 5 })
   })
@@ -194,6 +227,74 @@ describe.skipIf(testStoreEngine() !== 'pg')('the runner on Postgres', () => {
     expect(await migratePg(sql)).toEqual([])
     expect(await ledger(sql)).toEqual(PG_MIGRATIONS.map((m) => m.name))
     expect(await tables(sql)).toEqual(built)
+  })
+
+  it('upgrades the first hosted baseline to the same schema as a fresh bootstrap (POD-8855)', async () => {
+    const baseline = PG_MIGRATIONS[0]
+    if (!baseline) throw new Error('the Postgres baseline is missing')
+    expect(baseline.name).toBe('20261213052930_baseline')
+    const { sql: upgraded } = await fresh()
+    expect(await migratePg(upgraded, [baseline])).toEqual([baseline.name])
+    expect(await ledger(upgraded)).toEqual([baseline.name])
+
+    const insertMachine = (id: string, kind: string, tokenHash: string, publicKey: string | null) =>
+      upgraded`
+        INSERT INTO machines (workspace_id, id, name, hostname, credential_kind,
+          token_hash, public_key, created_at, last_seen_at)
+        VALUES ('migration-workspace', ${id}, 'Migration fixture', 'host.example.test',
+          ${kind}, ${tokenHash}, ${publicKey}, '2026-12-13T00:00:00Z', '2026-12-13T00:00:00Z')
+      `
+    await insertMachine('paired-bearer', 'bearer-hash', 'existing-hash', null)
+    await insertMachine('paired-key', 'ed25519', '', `ed25519:${'A'.repeat(43)}`)
+    const existing = await upgraded.unsafe('SELECT * FROM machines ORDER BY id')
+
+    const plan = planPgMigrations(await ledger(upgraded), PG_MIGRATIONS)
+    expect(plan.unknown).toEqual([])
+    expect(plan.pending.slice(0, 2).map((m) => m.name)).toEqual([
+      '20261214072637_machine-moves-ended-index',
+      '20261214114210_cloud-machines',
+    ])
+    // Both repairs are expand steps that the production build at level 1 survives.
+    expect(pgWindowCheck(plan.pending.slice(0, 2), 0, 1, SCHEMA_LEVEL)).toMatchObject({
+      floorAfter: 0,
+      breaking: [],
+      pending: [{ class: 'expand' }, { class: 'expand' }],
+    })
+    expect(await migratePg(upgraded)).toEqual(PG_MIGRATIONS.slice(1).map((m) => m.name))
+    expect(await ledger(upgraded)).toEqual(PG_MIGRATIONS.map((m) => m.name))
+    expect(await upgraded.unsafe('SELECT * FROM machines ORDER BY id')).toEqual(existing)
+
+    const { sql: bootstrapped } = await fresh()
+    expect(await migratePg(bootstrapped)).toEqual(PG_MIGRATIONS.map((m) => m.name))
+    expect(await schema(upgraded)).toEqual(await schema(bootstrapped))
+
+    await insertMachine('awaiting-enrollment', 'pending', '', null)
+    await expect(
+      insertMachine('invalid-pending', 'pending', 'unexpected-token', null),
+    ).rejects.toThrow('machines_credential_material')
+    await upgraded.unsafe(`
+      INSERT INTO cloud_machines (workspace_id, machine_id, runtime_ref, size,
+        power_desired, power_observed, generation, observed_at, created_by_user_id, created_at)
+      VALUES ('migration-workspace', 'awaiting-enrollment', 'runtime-fixture', 'small',
+        'running', 'pending', 1, '2026-12-13T00:00:00Z', 'fixture-user', '2026-12-13T00:00:00Z')
+    `)
+    await expect(
+      upgraded.unsafe(`
+      INSERT INTO cloud_machines SELECT workspace_id, 'paired-bearer', runtime_ref, size,
+        power_desired, power_observed, generation, operation_ref, operation_kind, observed_at,
+        failure_code, failure_reason, sleep_after_minutes, created_by_user_id, created_at
+      FROM cloud_machines
+    `),
+    ).rejects.toThrow('idx_cloud_machines_runtime_ref')
+    await expect(
+      upgraded.unsafe(`
+      INSERT INTO cloud_machines SELECT 'other-workspace', machine_id, runtime_ref, size,
+        power_desired, power_observed, generation, operation_ref, operation_kind, observed_at,
+        failure_code, failure_reason, sleep_after_minutes, created_by_user_id, created_at
+      FROM cloud_machines
+    `),
+    ).rejects.toThrow('fk_cloud_machines_machine_id_machines_id_fk')
+    expect(await migratePg(upgraded)).toEqual([])
   })
 
   describe('the schema window (POD-8484)', () => {

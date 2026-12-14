@@ -21,7 +21,7 @@
  *
  * TWO PHASES, switched by {@link PG_BASELINE_FROZEN}.
  *
- * - UNTIL THE FIRST HOSTED DATABASE EXISTS (now): the chain is exactly the baseline,
+ * - UNTIL THE FIRST HOSTED DATABASE EXISTS: the chain is exactly the baseline,
  *   and a schema change regenerates it in place. `bun run migration:new <name>` writes
  *   the SQLite migration and then the new baseline, renamed to the new SQLite
  *   timestamp. A database migrated from an older baseline is refused by the downgrade
@@ -46,10 +46,10 @@ import { CLEARED_ON_DELETE } from '../schema'
 import * as pgServer from './schema'
 
 /**
- * False until the first hosted database applies the baseline; see the header. Flipping
- * it is a one-line change that also stops `migration:pg-baseline` from running.
+ * Frozen after the first hosted database applied 20261213052930_baseline. Its SQL
+ * and snapshot are immutable; every later change is a migration in both chains.
  */
-export const PG_BASELINE_FROZEN = false
+export const PG_BASELINE_FROZEN = true
 
 /**
  * What every baseline failure says. The baseline is named after the newest SQLite

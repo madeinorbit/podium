@@ -16,7 +16,8 @@
  * migrations in both phases and proves each is found.
  */
 
-import { cpSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { createHash } from 'node:crypto'
+import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, describe, expect, it } from 'vitest'
@@ -38,6 +39,24 @@ const sqliteNames = migrationFolders(SQLITE_DRIZZLE_DIR)
 const pgNames = migrationFolders(PG_DRIZZLE_DIR)
 
 describe('the committed chains', () => {
+  it('keep the first hosted baseline frozen, byte for byte (POD-8855)', () => {
+    const baseline = '20261213052930_baseline'
+    expect(PG_BASELINE_FROZEN).toBe(true)
+    expect(pgNames[0]).toBe(baseline)
+    // The files production applied from f3a00bb238. A new schema belongs after
+    // these bytes, even when the schema twin can generate a newer baseline.
+    for (const [file, hash] of Object.entries({
+      'migration.sql': '61a716a5cb9f58928560ea3f5fba2811dd9f05355ff077caba7e387371f5ea07',
+      'snapshot.json': '0f6783b1ac06ba4fbec9cc79898f8e41ab9a408213d7475e43bb07a5edf90b09',
+    })) {
+      expect(
+        createHash('sha256')
+          .update(readFileSync(join(PG_DRIZZLE_DIR, baseline, file)))
+          .digest('hex'),
+      ).toBe(hash)
+    }
+  })
+
   it('follow the chain rule', () => {
     expect(pgChainProblems({ sqliteNames, pgNames, frozen: PG_BASELINE_FROZEN })).toEqual([])
   })

@@ -221,25 +221,6 @@ CREATE TABLE "client_sessions" (
 	CONSTRAINT "client_sessions_pk" PRIMARY KEY("workspace_id","token_hash")
 );
 --> statement-breakpoint
-CREATE TABLE "cloud_machines" (
-	"workspace_id" text COLLATE "C",
-	"machine_id" text COLLATE "C",
-	"runtime_ref" text COLLATE "C",
-	"size" text COLLATE "C" NOT NULL,
-	"power_desired" text COLLATE "C" NOT NULL,
-	"power_observed" text COLLATE "C" NOT NULL,
-	"generation" bigint NOT NULL,
-	"operation_ref" text COLLATE "C",
-	"operation_kind" text COLLATE "C",
-	"observed_at" timestamp(3) with time zone NOT NULL,
-	"failure_code" text COLLATE "C",
-	"failure_reason" text COLLATE "C",
-	"sleep_after_minutes" bigint DEFAULT 30 NOT NULL,
-	"created_by_user_id" text COLLATE "C" NOT NULL,
-	"created_at" timestamp(3) with time zone NOT NULL,
-	CONSTRAINT "cloud_machines_pk" PRIMARY KEY("workspace_id","machine_id")
-);
---> statement-breakpoint
 CREATE TABLE "concertmaster_entries" (
 	"id" text COLLATE "C",
 	"session_id" text COLLATE "C" NOT NULL,
@@ -1072,7 +1053,6 @@ CREATE TABLE "machines" (
   ("credential_kind" = 'bearer-hash' AND "token_hash" <> '' AND "public_key" IS NULL)
   OR ("credential_kind" = 'ed25519' AND "token_hash" = '' AND "public_key" IS NOT NULL
       AND length("public_key") = 51 AND substr("public_key", 1, 8) = 'ed25519:')
-  OR ("credential_kind" = 'pending' AND "token_hash" = '' AND "public_key" IS NULL)
 ))
 );
 --> statement-breakpoint
@@ -2067,7 +2047,6 @@ CREATE UNIQUE INDEX "idx_client_sessions_session_id" ON "client_sessions" ("work
 CREATE INDEX "idx_client_sessions_user" ON "client_sessions" ("workspace_id","user_id");--> statement-breakpoint
 CREATE INDEX "idx_client_sessions_expires" ON "client_sessions" ("workspace_id","expires_at");--> statement-breakpoint
 CREATE INDEX "idx_client_sessions_label" ON "client_sessions" ("workspace_id","label");--> statement-breakpoint
-CREATE UNIQUE INDEX "idx_cloud_machines_runtime_ref" ON "cloud_machines" ("workspace_id","runtime_ref");--> statement-breakpoint
 CREATE INDEX "idx_concertmaster_entries_session" ON "concertmaster_entries" ("workspace_id","session_id","id");--> statement-breakpoint
 CREATE UNIQUE INDEX "concertmaster_entries_ask_number" ON "concertmaster_entries" ("workspace_id","session_id","number");--> statement-breakpoint
 CREATE INDEX "idx_conversation_incarnations_active" ON "conversation_segment_incarnations" ("workspace_id","machine_id","native_id","sequence") WHERE "retired_at" IS NULL;--> statement-breakpoint
@@ -2156,7 +2135,6 @@ CREATE INDEX "idx_machine_commands_machine_state" ON "machine_commands" ("worksp
 CREATE INDEX "idx_machine_commands_state_start_by" ON "machine_commands" ("workspace_id","state","start_by");--> statement-breakpoint
 CREATE INDEX "idx_machine_commands_state_ended" ON "machine_commands" ("workspace_id","state","ended_at");--> statement-breakpoint
 CREATE INDEX "idx_machine_commands_partition_kind" ON "machine_commands" ("workspace_id","partition_key","kind","created_at");--> statement-breakpoint
-CREATE INDEX "idx_machine_moves_ended" ON "machine_moves" ("workspace_id","updated_at","id") WHERE "outcome" IS NOT NULL;--> statement-breakpoint
 CREATE UNIQUE INDEX "machine_moves_open_session" ON "machine_moves" ("workspace_id","session_id") WHERE "outcome" IS NULL;--> statement-breakpoint
 CREATE INDEX "idx_machine_pairing_codes_expiry" ON "machine_pairing_codes" ("workspace_id","expires_at");--> statement-breakpoint
 CREATE INDEX "idx_machine_reports_parked_kind_order" ON "machine_reports_parked" ("workspace_id","kind","machine_id","epoch","seq");--> statement-breakpoint
@@ -2260,7 +2238,6 @@ CREATE INDEX "idx_workspace_state_blobs_due" ON "workspace_state" ("deleted_at")
 CREATE INDEX "idx_workspace_suspensions_figures" ON "workspace_suspensions" ("kind","level");--> statement-breakpoint
 ALTER TABLE "account_machine_sends" ADD CONSTRAINT "fk_account_machine_sends_account_id_accounts_id_fk" FOREIGN KEY ("workspace_id","account_id") REFERENCES "accounts"("workspace_id","id") ON DELETE CASCADE;--> statement-breakpoint
 ALTER TABLE "automation_runs" ADD CONSTRAINT "fk_automation_runs_automation_id_automations_id_fk" FOREIGN KEY ("workspace_id","automation_id") REFERENCES "automations"("workspace_id","id") ON DELETE CASCADE;--> statement-breakpoint
-ALTER TABLE "cloud_machines" ADD CONSTRAINT "fk_cloud_machines_machine_id_machines_id_fk" FOREIGN KEY ("workspace_id","machine_id") REFERENCES "machines"("workspace_id","id") ON DELETE CASCADE;--> statement-breakpoint
 ALTER TABLE "credential_machines" ADD CONSTRAINT "fk_credential_machines_credential_id_credentials_id_fk" FOREIGN KEY ("workspace_id","credential_id") REFERENCES "credentials"("workspace_id","id") ON DELETE CASCADE;--> statement-breakpoint
 ALTER TABLE "credential_placements" ADD CONSTRAINT "fk_credential_placements_credential_id_credentials_id_fk" FOREIGN KEY ("workspace_id","credential_id") REFERENCES "credentials"("workspace_id","id") ON DELETE CASCADE;--> statement-breakpoint
 ALTER TABLE "credential_secrets" ADD CONSTRAINT "fk_credential_secrets_credential_id_credentials_id_fk" FOREIGN KEY ("workspace_id","credential_id") REFERENCES "credentials"("workspace_id","id") ON DELETE CASCADE;--> statement-breakpoint
