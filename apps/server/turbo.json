@@ -1,6 +1,8 @@
 {
   "$schema": "https://turbo.build/schema.json",
-  "extends": ["//"],
+  "extends": [
+    "//"
+  ],
   "tasks": {
     "test": {
       "dependsOn": [
@@ -34,7 +36,6 @@
         "$TURBO_ROOT$/packages/terminal-client/src/**",
         "$TURBO_ROOT$/scripts/server-test-shards.ts",
         "package.json",
-        "src/__fixtures__/cloud-provider-errors.json",
         "src/admission-refusals.test.ts",
         "src/admission-refusals.ts",
         "src/auth-store.test.ts",
@@ -285,7 +286,9 @@
         "vitest.config.ts",
         "vitest.shard.ts"
       ],
-      "outputs": [".test-shard-reports/contracts.json"]
+      "outputs": [
+        ".test-shard-reports/contracts.json"
+      ]
     },
     "test:store": {
       "dependsOn": [],
@@ -558,9 +561,6 @@
         "src/modules/cloud/jobs.ts",
         "src/modules/cloud/machines.ts",
         "src/modules/cloud/observe.ts",
-        "src/modules/cloud/plain-family.ts",
-        "src/modules/cloud/registry.ts",
-        "src/modules/cloud/service.ts",
         "src/modules/cloud/sync-write.ts",
         "src/modules/concertmaster/ask-attention.ts",
         "src/modules/concertmaster/attention.ts",
@@ -1613,7 +1613,9 @@
         "vitest.config.ts",
         "vitest.shard.ts"
       ],
-      "outputs": [".test-shard-reports/store.json"]
+      "outputs": [
+        ".test-shard-reports/store.json"
+      ]
     },
     "test:services": {
       "dependsOn": [],
@@ -1844,9 +1846,7 @@
         "src/modules/cloud/observe.ts",
         "src/modules/cloud/operation-ended-route.test.ts",
         "src/modules/cloud/operation-ended-route.ts",
-        "src/modules/cloud/plain-family.ts",
         "src/modules/cloud/queries.ts",
-        "src/modules/cloud/registry.ts",
         "src/modules/cloud/service.ts",
         "src/modules/cloud/sync-write.ts",
         "src/modules/cloud/trpc.ts",
@@ -3260,7 +3260,9 @@
         "vitest.config.ts",
         "vitest.shard.ts"
       ],
-      "outputs": [".test-shard-reports/services.json"]
+      "outputs": [
+        ".test-shard-reports/services.json"
+      ]
     },
     "test:boundary": {
       "dependsOn": [],
@@ -3315,7 +3317,6 @@
         "package.json",
         "scripts/**",
         "src/**",
-        "src/__fixtures__/cloud-provider-errors.json",
         "src/activity-feed.socket.test.ts",
         "src/admin-audit-filters.test.ts",
         "src/admin-audit-projection.test.ts",
@@ -3639,9 +3640,7 @@
         "src/modules/cloud/machines.ts",
         "src/modules/cloud/observe.ts",
         "src/modules/cloud/operation-ended-route.ts",
-        "src/modules/cloud/plain-family.ts",
         "src/modules/cloud/queries.ts",
-        "src/modules/cloud/registry.ts",
         "src/modules/cloud/service.ts",
         "src/modules/cloud/sync-write.ts",
         "src/modules/cloud/trpc.ts",
@@ -4873,7 +4872,9 @@
         "vitest.config.ts",
         "vitest.shard.ts"
       ],
-      "outputs": [".test-shard-reports/boundary.json"]
+      "outputs": [
+        ".test-shard-reports/boundary.json"
+      ]
     },
     "test:normalized-wire": {
       "dependsOn": [],
@@ -5086,9 +5087,7 @@
         "src/modules/cloud/machines.ts",
         "src/modules/cloud/observe.ts",
         "src/modules/cloud/operation-ended-route.ts",
-        "src/modules/cloud/plain-family.ts",
         "src/modules/cloud/queries.ts",
-        "src/modules/cloud/registry.ts",
         "src/modules/cloud/service.ts",
         "src/modules/cloud/sync-write.ts",
         "src/modules/cloud/trpc.ts",
@@ -5999,7 +5998,9 @@
         "vitest.config.ts",
         "vitest.shard.ts"
       ],
-      "outputs": [".test-shard-reports/normalized-wire.json"]
+      "outputs": [
+        ".test-shard-reports/normalized-wire.json"
+      ]
     }
   }
 }

@@ -1701,6 +1701,100 @@
       "encoded": "{\"device\":\"device\",\"user\":\"user\",\"createdAt\":\"createdAt\",\"expiresAt\":\"expiresAt\"}"
     },
     {
+      "schema": "CloudMachinePowerDesired",
+      "variant": "minimal",
+      "wire": "awake",
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "\"awake\""
+    },
+    {
+      "schema": "CloudMachinePowerDesired",
+      "variant": "full",
+      "wire": "awake",
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "\"awake\""
+    },
+    {
+      "schema": "CloudMachinePowerObserved",
+      "variant": "minimal",
+      "wire": "provisioning",
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "\"provisioning\""
+    },
+    {
+      "schema": "CloudMachinePowerObserved",
+      "variant": "full",
+      "wire": "provisioning",
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "\"provisioning\""
+    },
+    {
+      "schema": "CloudMachineSize",
+      "variant": "minimal",
+      "wire": "small",
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "\"small\""
+    },
+    {
+      "schema": "CloudMachineSize",
+      "variant": "full",
+      "wire": "small",
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "\"small\""
+    },
+    {
+      "schema": "CloudMachineWire",
+      "variant": "minimal",
+      "wire": {
+        "machineId": "machineId",
+        "size": "small",
+        "powerDesired": "awake",
+        "powerObserved": "provisioning",
+        "observedAt": "observedAt",
+        "failureCode": null,
+        "failureReason": null,
+        "sleepAfterMinutes": 1,
+        "createdByUserId": "createdByUserId",
+        "createdAt": "createdAt"
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"machineId\":\"machineId\",\"size\":\"small\",\"powerDesired\":\"awake\",\"powerObserved\":\"provisioning\",\"observedAt\":\"observedAt\",\"failureCode\":null,\"failureReason\":null,\"sleepAfterMinutes\":1,\"createdByUserId\":\"createdByUserId\",\"createdAt\":\"createdAt\"}"
+    },
+    {
+      "schema": "CloudMachineWire",
+      "variant": "full",
+      "wire": {
+        "machineId": "machineId",
+        "size": "small",
+        "powerDesired": "awake",
+        "powerObserved": "provisioning",
+        "observedAt": "observedAt",
+        "failureCode": "failureCode",
+        "failureReason": "failureReason",
+        "sleepAfterMinutes": 1,
+        "createdByUserId": "createdByUserId",
+        "createdAt": "createdAt"
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"machineId\":\"machineId\",\"size\":\"small\",\"powerDesired\":\"awake\",\"powerObserved\":\"provisioning\",\"observedAt\":\"observedAt\",\"failureCode\":\"failureCode\",\"failureReason\":\"failureReason\",\"sleepAfterMinutes\":1,\"createdByUserId\":\"createdByUserId\",\"createdAt\":\"createdAt\"}"
+    },
+    {
       "schema": "CodingRole",
       "variant": "minimal",
       "wire": {},
@@ -11706,6 +11800,7 @@
         "displayName": "displayName",
         "email": "email",
         "role": "role",
+        "status": "invited",
         "accountId": "accountId",
         "avatar": "avatar",
         "createdAt": "createdAt",
@@ -11714,7 +11809,7 @@
       "parseAdded": {},
       "parseChanged": {},
       "parseDropped": {},
-      "encoded": "{\"id\":\"id\",\"displayName\":\"displayName\",\"email\":\"email\",\"role\":\"role\",\"accountId\":\"accountId\",\"avatar\":\"avatar\",\"createdAt\":\"createdAt\",\"disabledAt\":\"disabledAt\"}"
+      "encoded": "{\"id\":\"id\",\"displayName\":\"displayName\",\"email\":\"email\",\"role\":\"role\",\"status\":\"invited\",\"accountId\":\"accountId\",\"avatar\":\"avatar\",\"createdAt\":\"createdAt\",\"disabledAt\":\"disabledAt\"}"
     },
     {
       "schema": "MemoryFactWire",
@@ -20671,7 +20766,7 @@
       "wire": {
         "userId": "userId",
         "displayName": "displayName",
-        "role": "member",
+        "role": "support",
         "createdAt": "createdAt",
         "disabledAt": "disabledAt",
         "owner": "owner",
@@ -20687,7 +20782,7 @@
       "parseAdded": {},
       "parseChanged": {},
       "parseDropped": {},
-      "encoded": "{\"userId\":\"userId\",\"displayName\":\"displayName\",\"role\":\"member\",\"createdAt\":\"createdAt\",\"disabledAt\":\"disabledAt\",\"owner\":\"owner\",\"visibility\":\"owned-compute\",\"createdBy\":{\"actor\":{\"kind\":\"machine\",\"id\":\"createdBy.actor.id\"},\"onBehalfOf\":\"createdBy.onBehalfOf\"}}"
+      "encoded": "{\"userId\":\"userId\",\"displayName\":\"displayName\",\"role\":\"support\",\"createdAt\":\"createdAt\",\"disabledAt\":\"disabledAt\",\"owner\":\"owner\",\"visibility\":\"owned-compute\",\"createdBy\":{\"actor\":{\"kind\":\"machine\",\"id\":\"createdBy.actor.id\"},\"onBehalfOf\":\"createdBy.onBehalfOf\"}}"
     },
     {
       "schema": "UserAccount",
@@ -20695,7 +20790,7 @@
       "wire": {
         "userId": "userId",
         "displayName": "displayName",
-        "role": "member",
+        "role": "support",
         "createdAt": "createdAt",
         "disabledAt": "disabledAt",
         "owner": "owner",
@@ -20711,7 +20806,7 @@
       "parseAdded": {},
       "parseChanged": {},
       "parseDropped": {},
-      "encoded": "{\"userId\":\"userId\",\"displayName\":\"displayName\",\"role\":\"member\",\"createdAt\":\"createdAt\",\"disabledAt\":\"disabledAt\",\"owner\":\"owner\",\"visibility\":\"deployment-substrate\",\"createdBy\":{\"actor\":{\"kind\":\"system\",\"job\":\"createdBy.actor.job\"},\"onBehalfOf\":\"createdBy.onBehalfOf\"}}"
+      "encoded": "{\"userId\":\"userId\",\"displayName\":\"displayName\",\"role\":\"support\",\"createdAt\":\"createdAt\",\"disabledAt\":\"disabledAt\",\"owner\":\"owner\",\"visibility\":\"deployment-substrate\",\"createdBy\":{\"actor\":{\"kind\":\"system\",\"job\":\"createdBy.actor.job\"},\"onBehalfOf\":\"createdBy.onBehalfOf\"}}"
     },
     {
       "schema": "UserCredential",

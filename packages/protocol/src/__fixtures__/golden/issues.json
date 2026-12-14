@@ -59,12 +59,20 @@
         "result": {
           "unknownFixture": "result"
         },
-        "error": "error"
+        "error": "error",
+        "planLimit": {
+          "code": "plan_limit_reached",
+          "limit": "members",
+          "allowed": 1,
+          "current": 1,
+          "upgradeUrl": "planLimit.upgradeUrl"
+        },
+        "canUpgrade": true
       },
       "parseAdded": {},
       "parseChanged": {},
       "parseDropped": {},
-      "encoded": "{\"type\":\"agentRelayResult\",\"requestId\":\"requestId\",\"ok\":true,\"result\":{\"unknownFixture\":\"result\"},\"error\":\"error\"}"
+      "encoded": "{\"type\":\"agentRelayResult\",\"requestId\":\"requestId\",\"ok\":true,\"result\":{\"unknownFixture\":\"result\"},\"error\":\"error\",\"planLimit\":{\"code\":\"plan_limit_reached\",\"limit\":\"members\",\"allowed\":1,\"current\":1,\"upgradeUrl\":\"planLimit.upgradeUrl\"},\"canUpgrade\":true}"
     }
   ]
 }

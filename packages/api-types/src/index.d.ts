@@ -1,6 +1,6 @@
 // Generated from apps/server/src/router.ts. Run bun run api:types. Do not edit.
 import * as _podium_model from '@podium/model';
-import { MachineId, IssueId, UserId, SessionId, UserRole, ArtifactId, IssueProjection, AgentKind, CredentialId, UpdateChannel, MachinePresenceSource, EffectRecordWire, AgentPhase, TranscriptItem, IssueJoinVia, UsageBucketWire, HarnessAgent } from '@podium/model';
+import { MachineId, IssueId, UserId, SessionId, UserRole, ArtifactId, IssueProjection, AgentKind, CredentialId, UpdateChannel, MachinePresenceSource, CloudMachineSize, EffectRecordWire, AgentPhase, TranscriptItem, IssueJoinVia, UsageBucketWire, HarnessAgent } from '@podium/model';
 import { z } from 'zod';
 import * as TRPC from '@trpc/server';
 import * as Protocol from '@podium/protocol';
@@ -364,6 +364,46 @@ interface UserAccountRow {
 }
 
 /**
+ * ADDING A SUBSCRIPTION BY SIGNING IN ON A MACHINE (credential management §6
+ * way 2, §10 "Homes"; epic plan Task 9).
+ *
+ * The person picks a machine and a harness's login type. Podium makes a home
+ * for the login on that machine and opens the vendor's own sign-in in a
+ * terminal there, with the harness's directory variable pointed at the home:
+ * `claude auth login` (a link, then a code pasted back) or
+ * `codex login --device-auth` (a link and a one-time code). Podium never sees
+ * the login: the home keeps it, and the machine's inventory reports only who
+ * it is (`AgentInventory.logins`).
+ *
+ * The credential row is written when that report arrives, not before, so a
+ * sign-in that is cancelled, fails or is abandoned leaves no credential, and
+ * the home it made is removed again. A home is only ever made on a machine
+ * the person holds custody of or sent the credential to (§8).
+ *
+ * The attempt is a saved row moved on by machine commands and the machine's
+ * reports (POD-8117, `sign-in-attempts.ts`); this module holds what every
+ * step shares: the refusal, the status a person reads, and the binding of a
+ * home's reported login to a credential.
+ *
+ * WHO SIGNED IN DECIDES (review focus 5). The identity the home reports is
+ * the one the credential gets. If the person signed in as an account they
+ * already hold a credential for, the home is attached to that credential; if
+ * they re-signed a credential with another account and hold none for it, that
+ * credential now names the account that signed in. Either way the result
+ * names the account, so the switch is shown, not hidden.
+ */
+
+type SignInOutcome = 
+/** A new credential for the account that signed in. */
+'new'
+/** The credential signed in again as the account it already named. */
+ | 'same'
+/** The account already had a credential: the home now belongs to it. */
+ | 'attached'
+/** The credential named another account; it now names the one that signed in. */
+ | 'identity-changed';
+
+/**
  * The send vocabulary — the nouns every messages module and every caller of the
  * delivery service speaks (POD-1397).
  *
@@ -434,32 +474,6 @@ interface TelemetryState {
 }
 
 type NetworkOption = 'tailscale-funnel' | 'tailscale-serve' | 'cloudflare-tunnel' | 'manual';
-
-type CloudRuntimeKind = 'cloud-machine' | 'cloud-agent';
-type CloudRuntimeState = 'provisioning' | 'running' | 'stopped' | 'failed';
-interface CloudProviderCapabilities {
-    provider: string;
-    cloudMachines: boolean;
-    cloudAgents: boolean;
-    previews: boolean;
-    artifacts: boolean;
-    wake: boolean;
-    suspend: boolean;
-    destroy: boolean;
-}
-interface CloudRuntime {
-    id: string;
-    kind: CloudRuntimeKind;
-    tenantId: string;
-    state: CloudRuntimeState;
-    provider: string;
-    displayName: string;
-    machineId: MachineId;
-    createdAt: string;
-    updatedAt: string;
-    previewBaseUrl?: string | undefined;
-    metadata?: Record<string, unknown> | undefined;
-}
 
 /**
  * THE REACHABILITY VOCABULARY (POD-4534). `connect.check` asks Podium Connect to
@@ -660,7 +674,9 @@ interface WaveMachine {
 type MachineApplyOutcome = {
     result: 'granted';
     version: string;
-} | {
+}
+/** The machine is on the target or on a provably newer release. */
+ | {
     result: 'already-current';
     version: string;
 } | {
@@ -799,45 +815,11 @@ interface NativeLoginAttempt {
     readonly error?: string;
 }
 
-/**
- * ADDING A SUBSCRIPTION BY SIGNING IN ON A MACHINE (credential management §6
- * way 2, §10 "Homes"; epic plan Task 9).
- *
- * The person picks a machine and a harness's login type. Podium makes a home
- * for the login on that machine and opens the vendor's own sign-in in a
- * terminal there, with the harness's directory variable pointed at the home:
- * `claude auth login` (a link, then a code pasted back) or
- * `codex login --device-auth` (a link and a one-time code). Podium never sees
- * the login: the home keeps it, and the machine's inventory reports only who
- * it is (`AgentInventory.logins`).
- *
- * The credential row is written when that report arrives, not before, so a
- * sign-in that is cancelled, fails or is abandoned leaves no credential, and
- * the home it made is removed again. A home is only ever made on a machine
- * the person holds custody of or sent the credential to (§8).
- *
- * The attempt is a saved row moved on by machine commands and the machine's
- * reports (POD-8117, `sign-in-attempts.ts`); this module holds what every
- * step shares: the refusal, the status a person reads, and the binding of a
- * home's reported login to a credential.
- *
- * WHO SIGNED IN DECIDES (review focus 5). The identity the home reports is
- * the one the credential gets. If the person signed in as an account they
- * already hold a credential for, the home is attached to that credential; if
- * they re-signed a credential with another account and hold none for it, that
- * credential now names the account that signed in. Either way the result
- * names the account, so the switch is shown, not hidden.
- */
-
-type SignInOutcome = 
-/** A new credential for the account that signed in. */
-'new'
-/** The credential signed in again as the account it already named. */
- | 'same'
-/** The account already had a credential: the home now belongs to it. */
- | 'attached'
-/** The credential named another account; it now names the one that signed in. */
- | 'identity-changed';
+/** What `cloud.capabilities` answers. */
+interface CloudMachineCapabilities {
+    readonly enabled: boolean;
+    readonly sizes: readonly CloudMachineSize[];
+}
 
 /** What the command line app reads of one record. */
 interface CommandRecordReply {
@@ -1139,6 +1121,18 @@ interface WorkspaceLimits {
     readonly machines?: number;
     readonly storedBytes?: number;
     readonly upgradeUrl?: string;
+    /**
+     * The plan's cloud machines (design record docs/design/cloud-machines.md 5.10). Absent: the
+     * plan has none, and `cloud.capabilities` answers disabled. Only its presence is read so far;
+     * the counts are enforced by the limits task (POD-8523).
+     */
+    readonly cloudMachines?: {
+        readonly perMember: number;
+        readonly awakePerMember: number;
+        readonly awakePerWorkspace: number;
+        readonly sizes: readonly CloudMachineSize[];
+        readonly awakeHoursPerMonth?: number;
+    };
 }
 
 /** One edge endpoint in a dep report: enough to render "#12 title (open, blocks)". */
@@ -1407,47 +1401,6 @@ type Input_automations_update = {
         sessionMode?: "fresh" | "resume" | undefined;
         targetSessionId?: null | string | undefined;
     };
-};
-type Input_cloud_createAgent = {
-    displayName: string;
-    issueId?: string | undefined;
-    purpose?: string | undefined;
-    repo: {
-        name: string;
-        owner: string;
-        provider: "github";
-        ref?: string | undefined;
-    };
-    size?: "large" | "medium" | "small" | undefined;
-    sourceSession?: undefined | {
-        agent: "claude-code" | "codex";
-        cwd?: string | undefined;
-        machineId?: string | undefined;
-        resumeRef?: string | undefined;
-        sessionId: string;
-    };
-};
-type Input_cloud_createMachine = {
-    displayName: string;
-    purpose?: string | undefined;
-    repo?: undefined | {
-        name: string;
-        owner: string;
-        provider: "github";
-        ref?: string | undefined;
-    };
-    size: "large" | "medium" | "small";
-};
-type Input_cloud_moveSession = {
-    hibernateLocal?: boolean | undefined;
-    repo?: undefined | {
-        name: string;
-        owner: string;
-        provider: "github";
-        ref?: string | undefined;
-    };
-    sessionId: string;
-    size?: "large" | "medium" | "small" | undefined;
 };
 type Input_conversations_search = {
     after?: undefined | {
@@ -6698,43 +6651,7 @@ type AppRouter = TRPC.TRPCBuiltRouter<{
             input: (undefined) | ({
                 [k: string]: unknown;
             } & {});
-            output: CloudProviderCapabilities;
-            meta: unknown;
-        }>;
-        "createAgent": TRPC.TRPCMutationProcedure<{
-            input: Input_cloud_createAgent;
-            output: CloudRuntime;
-            meta: unknown;
-        }>;
-        "createMachine": TRPC.TRPCMutationProcedure<{
-            input: Input_cloud_createMachine;
-            output: CloudRuntime;
-            meta: unknown;
-        }>;
-        "moveSession": TRPC.TRPCMutationProcedure<{
-            input: Input_cloud_moveSession;
-            output: CloudRuntime;
-            meta: unknown;
-        }>;
-        "runtime": TRPC.TRPCQueryProcedure<{
-            input: {
-                id: string;
-            };
-            output: (CloudRuntime) | (null);
-            meta: unknown;
-        }>;
-        "stop": TRPC.TRPCMutationProcedure<{
-            input: {
-                id: string;
-            };
-            output: CloudRuntime;
-            meta: unknown;
-        }>;
-        "wake": TRPC.TRPCMutationProcedure<{
-            input: {
-                id: string;
-            };
-            output: CloudRuntime;
+            output: CloudMachineCapabilities;
             meta: unknown;
         }>;
     };
