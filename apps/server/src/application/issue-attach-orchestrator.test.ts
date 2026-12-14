@@ -1,7 +1,7 @@
 import { asIssueId, asSessionId, asUserId, type IssueProjection } from '@podium/model'
 import { fixtureCommitWriter } from '@podium/sync/testing'
 import { describe, expect, it, vi } from 'vitest'
-import { userCommandPrincipal } from '../command-principal'
+import { type AgentCommandPrincipal, userCommandPrincipal } from '../command-principal'
 import { SELF_HOSTED_WORKSPACE_ID } from '../self-hosted-workspace'
 import { OPERATOR } from '../test-support/capabilities'
 import { type IssueAttachInput, IssueAttachOrchestrator } from './issue-attach-orchestrator'
@@ -26,6 +26,7 @@ describe('IssueAttachOrchestrator', () => {
     }
     const orchestrator = new IssueAttachOrchestrator({
       transact,
+      ownerOf: async () => asUserId('user:alice'),
       attention: { attachSession },
     })
 
@@ -53,6 +54,7 @@ describe('IssueAttachOrchestrator', () => {
     }
     const orchestrator = new IssueAttachOrchestrator({
       transact,
+      ownerOf: async () => asUserId('user:alice'),
       attention: { attachSession: vi.fn(async () => RESULT) },
     })
 
@@ -69,6 +71,7 @@ describe('IssueAttachOrchestrator', () => {
     const attachSession = vi.fn(async () => RESULT)
     const orchestrator = new IssueAttachOrchestrator({
       transact: async (work) => await work(),
+      ownerOf: async () => asUserId('user:alice'),
       attention: { attachSession },
     })
     await expect(
@@ -84,6 +87,92 @@ describe('IssueAttachOrchestrator', () => {
         { sessionId: asSessionId('session-1'), targetId: 'iss_target' },
       ),
     ).rejects.toThrow('no writer outside a command')
+    expect(attachSession).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    {
+      name: 'another member',
+      user: 'user:bob',
+      role: 'member' as const,
+      owner: asUserId('user:alice'),
+    },
+    {
+      name: 'another admin',
+      user: 'user:bob',
+      role: 'admin' as const,
+      owner: asUserId('user:alice'),
+    },
+    { name: 'an unowned session', user: 'user:alice', role: 'admin' as const, owner: null },
+    { name: 'a missing session', user: 'user:alice', role: 'admin' as const, owner: undefined },
+  ])('refuses $name before any attach side effects', async ({ user, role, owner }) => {
+    const principal = userCommandPrincipal(SELF_HOSTED_WORKSPACE_ID, asUserId(user), role)
+    const attachSession = vi.fn(async () => RESULT)
+    let inTransaction = false
+    const ownerOf = vi.fn(async () => {
+      expect(inTransaction).toBe(true)
+      return owner
+    })
+    const orchestrator = new IssueAttachOrchestrator({
+      transact: async (work) => {
+        inTransaction = true
+        try {
+          return await work()
+        } finally {
+          inTransaction = false
+        }
+      },
+      ownerOf,
+      attention: { attachSession },
+    })
+
+    await expect(
+      orchestrator.execute(
+        {
+          capability: principal.capability,
+          principal,
+          writer: fixtureCommitWriter(),
+        },
+        {
+          sessionId: asSessionId('session-1'),
+          newSubissue: { title: 'child', origin: 'human' },
+          confirmRehome: true,
+        },
+      ),
+    ).rejects.toThrow('session not found')
+    expect(ownerOf).toHaveBeenCalledExactlyOnceWith(asSessionId('session-1'))
+    expect(attachSession).not.toHaveBeenCalled()
+  })
+
+  it('uses the delegated human as the owner ceiling for an agent', async () => {
+    const principal: AgentCommandPrincipal = {
+      kind: 'agent',
+      workspaceId: SELF_HOSTED_WORKSPACE_ID,
+      agentSessionId: asSessionId('delegated-agent'),
+      onBehalfOf: asUserId('user:alice'),
+      capability: {
+        ...OPERATOR,
+        role: 'worker',
+        scope: { kind: 'subtree', rootId: asIssueId('iss_origin') },
+      },
+      chain: [asSessionId('root-agent')],
+    }
+    const writer = { ...fixtureCommitWriter(), capture: async () => [] }
+    const attachSession = vi.fn(async () => RESULT)
+    const ownerOf = vi.fn(async () => asUserId('user:alice'))
+    const orchestrator = new IssueAttachOrchestrator({
+      transact: async (work) => await work(),
+      ownerOf,
+      attention: { attachSession },
+    })
+    const caller = { capability: principal.capability, principal, writer, overrideScope: true }
+    const input = { sessionId: asSessionId('session-1'), targetId: 'iss_target' }
+    expect(await orchestrator.execute(caller, input)).toBe(RESULT)
+    expect(attachSession).toHaveBeenCalledWith(writer, { ...input, principal })
+
+    attachSession.mockClear()
+    ownerOf.mockResolvedValue(asUserId('user:bob'))
+    await expect(orchestrator.execute(caller, input)).rejects.toThrow('session not found')
     expect(attachSession).not.toHaveBeenCalled()
   })
 })

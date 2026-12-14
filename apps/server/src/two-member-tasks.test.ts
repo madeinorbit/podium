@@ -12,7 +12,7 @@
  * of Alice's that one of her sessions started and coordinates.
  */
 
-import { asIssueId, type IssueId, pinRowId } from '@podium/model'
+import { asIssueId, asSessionId, type IssueId, pinRowId } from '@podium/model'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { TASKS_VISIBLE_TO_ALL_MEMBERS } from './modules/issues/registry'
 import {
@@ -223,10 +223,15 @@ describe('API-3: attaching a session preserves its private ownership boundary', 
       version: 1,
       input: { sessionId, targetId: f.tasks.bob },
     } as never)
-    expect.soft((await registry.sessionStore.sessions.getSession(sessionId))?.issueId).toBe(draft.id)
+    expect
+      .soft((await registry.sessionStore.sessions.getSession(sessionId))?.issueId)
+      .toBe(draft.id)
     expect.soft(await registry.issues.reports.get(draft.id)).not.toBeNull()
     expect.soft(await events()).toEqual(before)
-    expect(answer).toMatchObject({ outcome: 'rejected' })
+    expect(answer).toMatchObject({
+      outcome: 'rejected',
+      refusal: { kind: 'target-not-found', message: 'session not found' },
+    })
   })
 
   it('refuses a member moving another member’s real-issue session into a new subissue', async () => {
@@ -261,10 +266,62 @@ describe('API-3: attaching a session preserves its private ownership boundary', 
         confirmRehome: true,
       },
     } as never)
-    expect.soft((await registry.sessionStore.sessions.getSession(sessionId))?.issueId).toBe(origin.id)
+    expect
+      .soft((await registry.sessionStore.sessions.getSession(sessionId))?.issueId)
+      .toBe(origin.id)
     expect.soft(await registry.issues.reports.children(origin.id)).toEqual(childrenBefore)
     expect.soft(await events()).toEqual(before)
     expect(answer).toMatchObject({ outcome: 'rejected' })
+  })
+
+  it('answers hidden and missing sessions identically on tRPC, including for an admin', async () => {
+    const alice = (await f.as('alice')).trpc
+    const registry = f.handle.registry
+    const before = await registry.sessionStore.sessions.getSession(f.sessions.bob)
+    for (const sessionId of [f.sessions.bob, asSessionId('private-session-missing')]) {
+      await expect(
+        alice.issues.attachSession.mutate({
+          sessionId,
+          targetId: f.tasks.bob,
+        } as never),
+      ).rejects.toMatchObject({
+        message: 'session not found',
+        data: { code: 'NOT_FOUND' },
+      })
+    }
+    expect(await registry.sessionStore.sessions.getSession(f.sessions.bob)).toEqual(before)
+  })
+
+  it('allows the session owner to create a subissue and move their session', async () => {
+    const registry = f.handle.registry
+    const origin = await registry.issues.crud.create(registry.issues.reports.store.serverWriter, {
+      repoPath: REPO_PATH,
+      title: 'bob session origin',
+      startNow: false,
+      ownerUserId: MEMBERS.bob.id,
+    })
+    const { sessionId } = await registry.live.sessions.createSession({
+      ownerUserId: MEMBERS.bob.id,
+      agentKind: 'claude-code',
+      cwd: '/wt/bob-attach-origin',
+      title: 'bob private origin session',
+      machineId: f.machines.bob,
+      issueId: origin.id,
+      binding: { principal: { kind: 'user', userId: MEMBERS.bob.id } },
+    })
+    const bob = (await f.as('bob')).trpc
+    const answer = await bob.sync.submit.mutate({
+      mutationId: `m-${crypto.randomUUID()}`,
+      command: 'issues.attachSession',
+      version: 1,
+      input: { sessionId, newSubissue: { title: 'bob session child' }, confirmRehome: true },
+    } as never)
+    expect(answer).toMatchObject({ outcome: 'applied' })
+    const children = await registry.issues.reports.children(origin.id)
+    expect(children).toHaveLength(1)
+    expect((await registry.sessionStore.sessions.getSession(sessionId))?.issueId).toBe(
+      children[0]?.id,
+    )
   })
 })
 

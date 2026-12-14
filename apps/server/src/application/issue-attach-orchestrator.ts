@@ -1,13 +1,16 @@
-import type { IssueProjection } from '@podium/model'
+import type { IssueProjection, SessionId, UserId } from '@podium/model'
 import { type CommandPrincipal, onBehalfOfUser } from '../command-principal'
+import { mayReachPrivate } from '../issue-authz'
 import type { IssueCaller } from '../modules/issues/command-ctx'
 import type { IssueAttentionCapability } from '../modules/issues/service'
 import type { IssueWriter, WriterRest } from '../modules/issues/service/types'
+import { SESSION_NOT_FOUND, SessionGateRefusal } from '../modules/sessions/session-access'
 
 export type IssueAttachInput = WriterRest<IssueAttentionCapability['attachSession']>[0]
 
 export interface IssueAttachOrchestratorPorts {
   transact<T>(work: () => Promise<T>): Promise<T>
+  ownerOf(sessionId: SessionId): Promise<UserId | null | undefined>
   attention: Pick<IssueAttentionCapability, 'attachSession'>
 }
 
@@ -24,13 +27,22 @@ export class IssueAttachOrchestrator {
 
   async execute(caller: IssueCaller, input: IssueAttachInput): Promise<IssueProjection> {
     const principal = this.transportPrincipal(caller)
-    return await this.ports.transact(
-      async () =>
-        await this.ports.attention.attachSession(this.commandWriter(caller), {
-          ...input,
-          principal,
-        }),
-    )
+    return await this.ports.transact(async () => {
+      // Rehoming changes a private session, even when its destination is shared.
+      // Check before creating an issue, moving a session or cleaning up its draft.
+      if (
+        !mayReachPrivate(onBehalfOfUser(principal), {
+          id: input.sessionId,
+          owner: await this.ports.ownerOf(input.sessionId),
+        })
+      ) {
+        throw new SessionGateRefusal(SESSION_NOT_FOUND)
+      }
+      return await this.ports.attention.attachSession(this.commandWriter(caller), {
+        ...input,
+        principal,
+      })
+    })
   }
 
   /** The attach's own writer: `issues.attachSession` runs on `sync.submit`, whose

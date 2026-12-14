@@ -992,6 +992,10 @@ export const PORT_CAPABILITIES: Readonly<Record<string, PortRule>> = {
     kind: 'contained',
     why: 'Reads the durable session owner for the private-session access gate; no write or publication.',
   },
+  'apps/server/src/application/issue-attach-orchestrator.ts#IssueAttachOrchestratorPorts.ownerOf': {
+    kind: 'contained',
+    why: 'Reads the durable session owner through SessionRecords.ownershipOf before rehoming; no write or publication.',
+  },
   'apps/server/src/modules/sessions/session-access.ts#SessionVisibility.SessionVisibility': {
     kind: 'contained',
     why: 'The visibility policy only narrows access by inspecting the principal and session; the production default returns true without I/O.',

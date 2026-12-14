@@ -34,6 +34,7 @@ import {
 import { asSessionId, isPersonCapability } from '@podium/model'
 import type { SyncSubmitRefusal } from '@podium/protocol'
 import type { ApiServices } from '../../api-services'
+import { clientRefusalCode } from '../../client-refusal'
 import type { CommandPrincipal } from '../../command-principal'
 import { type DetailedSubmit, type SyncWriteEntry, SyncWriteRefused } from '../sync-write/entry'
 import { trpcErrorRefusal } from '../sync-write/family'
@@ -100,6 +101,9 @@ const missingTarget = (): SyncWriteTarget => refuseTarget({ kind: 'target-not-fo
  */
 export function issueRefusalOf(error: unknown): SyncSubmitRefusal | undefined {
   if (isIssueNotFound(error)) return { kind: 'target-not-found', message: error.message }
+  if (error instanceof Error && clientRefusalCode(error) === 'NOT_FOUND') {
+    return { kind: 'target-not-found', message: error.message }
+  }
   if (isIssueRefusal(error)) return { kind: 'conflict', message: error.message }
   if (isIssueForbidden(error)) return { kind: 'unauthorized', message: error.message }
   return trpcErrorRefusal(error)

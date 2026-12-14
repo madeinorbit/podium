@@ -2034,6 +2034,7 @@ export async function composeApiServices(parts: ApiServiceParts): Promise<ApiSer
   // One transaction around an attach: the new issue, its edge, the session's row, the cleanup.
   const issueAttach = new IssueAttachOrchestrator({
     transact: async (work) => await store.transact(work),
+    ownerOf: async (id) => (await records.ownershipOf(id, 'issue-attach'))?.ownerUserId,
     attention: issues.attention,
   })
 
