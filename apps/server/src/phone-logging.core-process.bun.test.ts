@@ -91,7 +91,7 @@ test('phone browser records boots, global errors, render errors, reloads and pro
         })
       }
       return new Response(
-        '<!doctype html><meta name="podium-version" content="phone-proof"><div id="root"></div><script src="/probe.js"></script>',
+        '<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="podium-version" content="phone-proof"><style>html,body,#root{margin:0;height:100%;background:#16171a}#root{display:flex;flex-direction:column}</style><div id="root"></div><script src="/probe.js"></script>',
         { headers: { 'content-type': 'text/html' } },
       )
     },
