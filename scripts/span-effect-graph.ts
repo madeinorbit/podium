@@ -499,32 +499,32 @@ export const NOT_A_SPAN_OPENER: readonly OpenerExemption[] = [
   {
     file: 'packages/identity/src/types.ts',
     line: 181,
-    why: "the identity package's database port, SQLite arm (POD-6744): the property that HOLDS the transaction runner an edition hands in. On the server that runner is `createOrJoinTransaction`, which is named as an opener where the server binds it. POD-7766's readOnly option moves this unchanged declaration from 113 to 118; POD-7947's change notices above it move it to 160; later options above it to 166; POD-8439's memberLimit option to 174.",
+    why: "the identity package's database port, SQLite arm (POD-6744): the property that HOLDS the transaction runner an edition hands in. On the server that runner is `createOrJoinTransaction`, which is named as an opener where the server binds it. POD-7766's readOnly option moves this unchanged declaration from 113 to 118; POD-7947's change notices above it move it to 160; later options above it to 166; POD-8439's memberLimit option to 174; later counted-limit imports and sign-in policy options to 181.",
   },
   {
     file: 'packages/identity/src/types.ts',
     line: 182,
-    why: "the identity package's database port, Postgres arm: the same property for the cloud's database. No server span exists there. POD-7766's readOnly option moves it from 114 to 119; POD-7947's change notices move it to 161; later options above it to 167; POD-8439's memberLimit option to 175.",
+    why: "the identity package's database port, Postgres arm: the same property for the cloud's database. No server span exists there. POD-7766's readOnly option moves it from 114 to 119; POD-7947's change notices move it to 161; later options above it to 167; POD-8439's memberLimit option to 175; later counted-limit imports and sign-in policy options to 182.",
   },
   {
     file: 'packages/identity/src/runtime.ts',
     line: 94,
-    why: "Runtime.transaction joins or delegates to the edition's database port. The server's createOrJoinTransaction binding is already a named opener; classifying this forwarding method as well would count the same span twice. POD-7947's change-notice import moves it from 90 to 91.",
+    why: "Runtime.transaction joins or delegates to the edition's database port. The server's createOrJoinTransaction binding is already a named opener; classifying this forwarding method as well would count the same span twice. POD-7947's change-notice import moves it from 90 to 91; the counted-limit imports move it to 94.",
   },
   {
     file: 'packages/identity/src/runtime.ts',
     line: 214,
-    why: "The implementation of Runtime.transaction joins the current async-local transaction or delegates to the edition's database port, binding the library adapter to that handle. It does not introduce an independent span. POD-7947's change notices move it from 201 to 211.",
+    why: "The implementation of Runtime.transaction joins the current async-local transaction or delegates to the edition's database port, binding the library adapter to that handle. It does not introduce an independent span. POD-7947's change notices move it from 201 to 211; the counted-limit wiring moves it to 214.",
   },
   {
     file: 'packages/identity/src/types.ts',
     line: 233,
-    why: "the identity core's `transaction` (PDM-495): forwards to the edition's port above. The server's self-hosted issue and revoke ceremonies run identity and audit statements on that same store connection, then close sockets after commit. POD-7766's readOnly option and membersOfAccount move it from 149 to 160; POD-7295's expiry scheduling port moves it to 164; POD-7947's change notices move it to 206; later options above it to 215; POD-8439's memberLimit option to 223.",
+    why: "the identity core's `transaction` (PDM-495): forwards to the edition's port above. The server's self-hosted issue and revoke ceremonies run identity and audit statements on that same store connection, then close sockets after commit. POD-7766's readOnly option and membersOfAccount move it from 149 to 160; POD-7295's expiry scheduling port moves it to 164; POD-7947's change notices move it to 206; later options above it to 215; POD-8439's memberLimit option to 223; counted-limit access and later sign-in policy options to 233.",
   },
   {
     file: 'packages/identity/src/types.ts',
     line: 610,
-    why: 'AppliedCursor.transaction is the hosted applied-cursor port (PDM-509), bound by the server to SessionStore.transact, already classified above. The forwarding port does not introduce an independent span. POD-7766 moves it from 431 to 442 with the readOnly option and membersOfAccount above it; POD-7295 moves it to 450 with expiry scheduling and workspace binding metadata; POD-7947 moves it to 506 with change notices, followChanges and sweepExpired; later additions above it to 521; POD-8439 to 529 with the memberLimit option.',
+    why: 'AppliedCursor.transaction is the hosted applied-cursor port (PDM-509), bound by the server to SessionStore.transact, already classified above. The forwarding port does not introduce an independent span. POD-7766 moves it from 431 to 442 with the readOnly option and membersOfAccount above it; POD-7295 moves it to 450 with expiry scheduling and workspace binding metadata; POD-7947 moves it to 506 with change notices, followChanges and sweepExpired; later additions above it to 521; POD-8439 to 529 with the memberLimit option; subsequent sign-in, membership and delivery policy types move it to 610.',
   },
   {
     file: 'apps/daemon/src/db/connection.ts',
