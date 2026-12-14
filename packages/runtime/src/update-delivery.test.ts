@@ -12,6 +12,21 @@ import {
   verifyTarball,
 } from './update-delivery'
 
+const scratchDirs = vi.hoisted(() => [] as string[])
+
+vi.mock('node:fs/promises', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('node:fs/promises')>()
+  return {
+    ...actual,
+    mkdtemp: vi.fn(async (prefix: string) => {
+      const directory = await actual.mkdtemp(prefix)
+      scratchDirs.push(directory)
+      return directory
+    }),
+    open: vi.fn(actual.open),
+  }
+})
+
 /**
  * DOWNLOAD PROGRESS (POD-2101, spec §3.3). Two questions, kept apart on
  * purpose: when is there news (a pure rule, tested in a table), and does the
@@ -66,26 +81,19 @@ function fetchResponse(response: Response): typeof fetch {
 }
 
 describe('fetchArtifact buffering', () => {
-  const scratchDirs: string[] = []
-
   function trackScratch() {
-    const mkdtemp = fs.mkdtemp
-    return vi.spyOn(fs, 'mkdtemp').mockImplementation(async (prefix) => {
-      const directory = await mkdtemp(prefix)
-      scratchDirs.push(directory)
-      return directory
-    })
+    return vi.mocked(fs.mkdtemp).mockClear()
   }
 
   afterEach(async () => {
-    vi.restoreAllMocks()
+    vi.mocked(fs.open).mockReset()
     for (const directory of scratchDirs.splice(0)) {
       await fs.rm(directory, { recursive: true, force: true })
     }
   })
 
   it.each([true, false])(
-    'consumes chunks before their backing storage is reused (declared length: %s)',
+    'copies reusable chunks (declared length: %s)',
     async (declareLength) => {
       const chunks = [chunk(1, 3), chunk(2, 5), chunk(3, 2)]
       const artifact = artifactOf(chunks)
@@ -130,14 +138,17 @@ describe('fetchArtifact buffering', () => {
       `artifact download failed: expected ${Number.MAX_SAFE_INTEGER} bytes, received 16`,
     )
     expect(scratch).toHaveBeenCalledOnce()
-    await expect(fs.stat(scratchDirs[0]!)).rejects.toMatchObject({ code: 'ENOENT' })
+    expect(scratchDirs).toHaveLength(1)
+    for (const directory of scratchDirs) {
+      await expect(fs.stat(directory)).rejects.toMatchObject({ code: 'ENOENT' })
+    }
     expect(response.body?.locked).toBe(false)
   })
 
   it('cancels the body and removes private scratch storage when opening the file fails', async () => {
     const artifact = artifactOf([chunk(1, 16)])
     trackScratch()
-    vi.spyOn(fs, 'open').mockRejectedValueOnce(new Error('scratch storage unavailable'))
+    vi.mocked(fs.open).mockRejectedValueOnce(new Error('scratch storage unavailable'))
     let canceled = false
     const response = new Response(
       new ReadableStream<Uint8Array>({
@@ -154,11 +165,14 @@ describe('fetchArtifact buffering', () => {
     ).rejects.toThrow('scratch storage unavailable')
     expect(canceled).toBe(true)
     expect(response.body?.locked).toBe(false)
-    await expect(fs.stat(scratchDirs[0]!)).rejects.toMatchObject({ code: 'ENOENT' })
+    expect(scratchDirs).toHaveLength(1)
+    for (const directory of scratchDirs) {
+      await expect(fs.stat(directory)).rejects.toMatchObject({ code: 'ENOENT' })
+    }
   })
 
   it.each([true, false])(
-    'preserves caller cancellation after a chunk (declared length: %s)',
+    'cancels after a chunk (declared length: %s)',
     async (declareLength) => {
       const artifact = artifactOf([chunk(1, 16), chunk(2, 16)])
       trackScratch()
@@ -190,7 +204,7 @@ describe('fetchArtifact buffering', () => {
   )
 
   it.each([true, false])(
-    'preserves the total deadline after a chunk (declared length: %s)',
+    'times out after a chunk (declared length: %s)',
     async (declareLength) => {
       const artifact = artifactOf([chunk(1, 16), chunk(2, 16)])
       trackScratch()

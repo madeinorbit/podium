@@ -11,8 +11,8 @@
  * from — see {@link DeliveryDeps.trust}.
  */
 import { createHash, verify as cryptoVerify } from 'node:crypto'
-import { mkdtemp, open, readFile, rm } from 'node:fs/promises'
 import type { FileHandle } from 'node:fs/promises'
+import { mkdtemp, open, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
@@ -441,7 +441,8 @@ export async function fetchArtifact(
   }
 
   // SECURITY GATE, before anything is installed. Download scratch files are
-  // private, never executed, and removed before verification. Fail closed on every channel;
+  // private, never executed, and removed before verification. Fail closed on
+  // every channel;
   // transport authentication is not a substitute. The dev feed is fetched with
   // machine credentials AND signature-verified, because being allowed to ask
   // for bytes says nothing about who made them.
