@@ -33,6 +33,7 @@ async function rpc<T>(
   const response =
     method === 'get'
       ? await request.get(`${HTTP}/trpc/${proc}`, {
+          headers: TRPC_REQUEST_HEADERS,
           params: input === undefined ? undefined : { input: JSON.stringify(input) },
         })
       : await request.post(`${HTTP}/trpc/${proc}`, { data: input ?? {} })
@@ -220,3 +221,5 @@ test('issues hierarchy: nested children, epic badge + fraction, flatten toggle, 
 
   await rpc(request, 'sessions.kill', { sessionId: liveSession.sessionId })
 })
+
+import { TRPC_REQUEST_HEADERS } from '@podium/protocol'

@@ -177,7 +177,7 @@ per distinct origin, host and reason; see
 
 The `/trpc` route also enforces this origin policy before executing a procedure.
 Cookie and self-hosted open-mode callers must send `Content-Type: application/json`
-on every request, including GET queries. This requires a browser preflight and
+on every request, including GET queries. Cross-origin browser fetches then need a preflight, which
 prevents navigations and forms from triggering queries with side effects. Other
 content types, including multipart and binary bodies, are refused. Explicit
 `Authorization: Bearer …` callers retain their existing request format and still

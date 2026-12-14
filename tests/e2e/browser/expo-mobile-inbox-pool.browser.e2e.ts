@@ -23,6 +23,7 @@ async function mutate<T>(page: Page, procedure: string, data: object): Promise<T
 
 async function query<T>(page: Page, procedure: string, input?: object): Promise<T> {
   const response = await page.request.get(`${http}/trpc/${procedure}`, {
+    headers: TRPC_REQUEST_HEADERS,
     params: input ? { input: JSON.stringify(input) } : undefined,
   })
   expect(response.ok(), await response.text()).toBe(true)
@@ -119,3 +120,5 @@ test('seeded proposals, live health and addressed references survive the pool-on
   await expect(page.getByLabel('MobX pilot', { exact: true })).toHaveCount(0)
   expect(errors).toEqual([])
 })
+
+import { TRPC_REQUEST_HEADERS } from '@podium/protocol'
