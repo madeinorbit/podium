@@ -1606,6 +1606,7 @@ exec "$CANARY_REAL_CLI" "$@"
       PODIUM_DEVELOPMENT: '1',
       NODE_ENV: 'production',
       VITEST: undefined,
+      PATH: `${dirname(process.execPath)}:${RUNTIME_BIN}:/usr/bin:/bin`,
     }
     try {
       const started = await runPackagedCli(executable, spec, [], env)
@@ -1696,10 +1697,17 @@ exec "$CANARY_REAL_CLI" "$@"
         headSha: proposal.headSha,
         version: proposal.version,
       })
-      await waitUntil(
-        () => readBuildRecord(spec.stateDir, buildId)?.outcome === 'published',
-        'signed replacement published by the machine child',
-      )
+      let publicationRefusal: string | undefined
+      await waitUntil(async () => {
+        const current = await api.updates.proposal.query()
+        if (current?.state === 'failed') {
+          publicationRefusal = current.failure.logs
+          return true
+        }
+        return readBuildRecord(spec.stateDir, buildId)?.outcome === 'published'
+      }, 'signed replacement published by the machine child')
+      if (publicationRefusal) throw new Error(publicationRefusal)
+      console.log(JSON.stringify({ compiledSelfUpdate: 'published', version: proposal.version }))
       const initialFleet = await api.updates.fleet.query()
       expect(initialFleet.allMachines.find((machine) => machine.id === hostId)).toMatchObject({
         version: oldVersion,
