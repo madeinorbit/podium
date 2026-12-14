@@ -1,5 +1,6 @@
-import { cleanup, render } from '@testing-library/react'
+import { cleanup, fireEvent, render } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { MOBILE_TABS } from '../lib/navigation'
 
 afterEach(cleanup)
 
@@ -86,5 +87,67 @@ describe('TabBar capsule', () => {
     } finally {
       insets.bottom = 34
     }
+  })
+})
+
+describe('TabBar hidden routes', () => {
+  // Expo Router consumes href: null before the descriptors reach a custom bar.
+  // It supplies this item style and a tabBarButton that returns null instead.
+  const hiddenState = {
+    index: 0,
+    routes: [state.routes[0], { key: 'settings-1', name: 'settings' }, ...state.routes.slice(1)],
+  }
+  const hiddenDescriptors = {
+    ...Object.fromEntries(
+      MOBILE_TABS.map((tab) => [`${tab.name}-1`, { options: { title: tab.title } }]),
+    ),
+    'settings-1': {
+      options: { tabBarItemStyle: [{ flex: 1 }, { display: 'none' as const }] },
+    },
+  }
+
+  it.each(MOBILE_TABS)('shows only visible tabs while $title is active', (active) => {
+    const navigation = {
+      emit: vi.fn(() => ({ defaultPrevented: false })),
+      navigate: vi.fn(),
+    }
+    const { getAllByRole, getByRole, queryByRole } = render(
+      <TabBar
+        state={{
+          ...hiddenState,
+          index: hiddenState.routes.findIndex((route) => route.name === active.name),
+        }}
+        descriptors={hiddenDescriptors}
+        navigation={navigation}
+      />,
+    )
+
+    expect(getAllByRole('tab').map((tab) => tab.textContent)).toEqual(
+      MOBILE_TABS.map((tab) => tab.title),
+    )
+    expect(queryByRole('tab', { name: 'settings' })).toBeNull()
+    expect(getByRole('tab', { selected: true }).textContent).toBe(active.title)
+
+    const target = MOBILE_TABS.find((tab) => tab.name !== active.name)!
+    fireEvent.click(getByRole('tab', { name: target.title }))
+    expect(navigation.emit).toHaveBeenCalledWith({
+      type: 'tabPress',
+      target: `${target.name}-1`,
+      canPreventDefault: true,
+    })
+    expect(navigation.navigate).toHaveBeenCalledWith(target.name)
+  })
+
+  it('does not select a visible tab when the hidden route is active', () => {
+    const { getAllByRole, queryByRole } = render(
+      <TabBar
+        state={{ ...hiddenState, index: 1 }}
+        descriptors={hiddenDescriptors}
+        navigation={navigation}
+      />,
+    )
+
+    expect(getAllByRole('tab')).toHaveLength(3)
+    expect(queryByRole('tab', { selected: true })).toBeNull()
   })
 })
