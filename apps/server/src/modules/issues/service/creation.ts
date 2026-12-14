@@ -153,7 +153,11 @@ export async function createIssueRow(
   // A CREATE IS A DRAFT WITH NO PREDECESSOR [POD-3259]: pinning it to `null`
   // makes `upsertIssue` refuse rather than overwrite if a row with this id
   // somehow already exists by the time the write reaches the database.
-  const row: IssueRow = toStorage(issue, { repoPath: input.repoPath })
+  // Only a start plans a worktree (POD-8068); a new issue has no pending timestamp.
+  const row: IssueRow = toStorage(issue, {
+    repoPath: input.repoPath,
+    worktreePendingSince: null,
+  })
   // THE OWNER, WHEN THE CALLER DID NOT NAME ONE. It spelled the raw literal
   // `'user:sole'` until A2 — a string this build compiled in, which after the
   // migration names no member, so a row created without an owner would be

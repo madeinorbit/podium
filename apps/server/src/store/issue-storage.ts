@@ -286,7 +286,7 @@ export function fromStorage(row: IssueRow): StoredIssue {
 export function toStorage(
   issue: StoredIssue,
   /**
-   * The one R3-ONLY column, spelled as a `Pick` of the row and deliberately NOT
+   * The R3-ONLY columns, spelled as a `Pick` of the row and deliberately NOT
    * given a name of its own.
    *
    * `repoPath` is DERIVED from the repo registry (inventory D-1), so it does not
@@ -294,6 +294,8 @@ export function toStorage(
    * Its three former companions (`readAt`, `tuckedAt`, `pinned`) are gone
    * entirely: POD-1076 re-keyed them onto `(userId, issueId)` rows, so they are
    * not a column of this row for any user and cannot be passed through here.
+   * `worktreePendingSince` retains the start's timestamp; R1 exposes only the
+   * derived `worktreePending` flag, which cannot reconstruct that timestamp.
    *
    * Naming this shape was the first design here and it was WRONG, caught by
    * `scripts/rearch-audit.ts`: `per-user-singletons` is a RATCHET with no
@@ -301,7 +303,7 @@ export function toStorage(
    * grown POD-1076's debt while claiming to collapse POD-302's. A `Pick` in
    * argument position keeps `IssueRow` as the ONE declaration.
    */
-  storage: Pick<IssueRow, 'repoPath'>,
+  storage: Pick<IssueRow, 'repoPath' | 'worktreePendingSince'>,
 ): IssueRow {
   const asked = issue.asked ?? issue.askedLegacy
   return {
@@ -358,8 +360,7 @@ export function toStorage(
 
     // --- IssueWorkspace ----------------------------------------------------
     worktreePath: issue.worktreePath,
-    // A new issue is never pending: only a start plans a worktree (POD-8068).
-    worktreePendingSince: null,
+    worktreePendingSince: storage.worktreePendingSince ?? null,
     branch: issue.branch,
     parentBranch: issue.parentBranch,
     machineId: issue.machineId ?? null,

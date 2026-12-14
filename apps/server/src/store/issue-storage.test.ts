@@ -63,6 +63,7 @@ const fullRow = (): IssueRow => ({
   brief: 'the agent handoff',
   stage: 'in_progress',
   worktreePath: '/repo/.worktrees/x',
+  worktreePendingSince: '2026-01-06T00:00:00Z',
   branch: 'issue/42-x',
   parentBranch: 'main',
   defaultAgent: 'claude-code',
@@ -124,6 +125,7 @@ const emptyRow = (): IssueRow => ({
   brief: null,
   stage: 'backlog',
   worktreePath: null,
+  worktreePendingSince: null,
   branch: null,
   parentBranch: 'main',
   defaultAgent: 'claude-code',
@@ -173,11 +175,12 @@ const emptyRow = (): IssueRow => ({
   startedBySession: null,
 })
 
-/** The ONE R3-only column, lifted off the row so a round trip can hand it back.
- *  It was a quartet until POD-1076 re-keyed the other three onto per-user rows —
- *  they are not columns of this row for any user, so they cannot be passed here. */
+/** R3-only columns retained alongside the aggregate for a round trip.
+ *  POD-1076 moved readAt, tuckedAt and pinned onto per-user rows; none is a
+ *  column of this row, so they cannot be passed here. */
 const storageOnly = (row: IssueRow): Parameters<typeof toStorage>[1] => ({
   repoPath: row.repoPath,
+  worktreePendingSince: row.worktreePendingSince,
 })
 
 /** Decode then re-encode one row — the identity the pair must preserve. */
@@ -216,6 +219,7 @@ describe('StoredIssue members ARE the shared field-group instances', () => {
     ['duplicateOf', IssueGraphRefs.shape.duplicateOf],
     ['blockedByNotes', IssueGraphRefs.shape.blockedByNotes],
     ['worktreePath', IssueWorkspace.shape.worktreePath],
+    ['worktreePending', IssueWorkspace.shape.worktreePending],
     ['branch', IssueWorkspace.shape.branch],
     ['parentBranch', IssueWorkspace.shape.parentBranch],
     ['machineId', IssueWorkspace.shape.machineId],
