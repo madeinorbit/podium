@@ -217,12 +217,20 @@ describe('API-3: attaching a session preserves its private ownership boundary', 
       registry.sessionStore.events.listEventsSince(0, { kinds: ['issue.session_attached'] })
     const before = await events()
     const bob = (await f.as('bob')).trpc
-    await expect(
-      bob.issues.attachSession.mutate({ sessionId, targetId: f.tasks.bob } as never),
-    ).rejects.toThrow(/session not found/)
-    expect((await registry.sessionStore.sessions.getSession(sessionId))?.issueId).toBe(draft.id)
-    expect(await registry.issues.reports.get(draft.id)).not.toBeNull()
-    expect(await events()).toEqual(before)
+    const answer = await bob.issues.attachSession
+      .mutate({ sessionId, targetId: f.tasks.bob } as never)
+      .then(
+        () => ({ outcome: 'applied' }),
+        (error) => ({ outcome: 'error', message: error.message, ...error.data }),
+      )
+    expect.soft((await registry.sessionStore.sessions.getSession(sessionId))?.issueId).toBe(draft.id)
+    expect.soft(await registry.issues.reports.get(draft.id)).not.toBeNull()
+    expect.soft(await events()).toEqual(before)
+    expect(answer).toMatchObject({
+      outcome: 'error',
+      message: 'session not found',
+      code: 'NOT_FOUND',
+    })
   })
 })
 
