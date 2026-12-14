@@ -61,6 +61,7 @@ export const ALLOWED_TESTS: readonly string[] = [
   'apps/server/src/server.hosted-mode.bun.test.ts',
   'apps/server/src/server.identity-seam.test.ts',
   'apps/server/src/server.invite-login.test.ts',
+  'apps/server/src/server.load-cost.bun.test.ts',
   // Only the development-origin warning unit cases; deployed-shape cases start the child.
   'apps/server/src/server.machine-child.bun.test.ts',
   'apps/server/src/server.on-demand.bun.test.ts',

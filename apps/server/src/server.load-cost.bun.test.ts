@@ -1,7 +1,7 @@
 /**
  * WHAT A LOAD COSTS, AND WHAT A DROPPED WORKSPACE LEAVES (POD-8102 acceptance 16, POD-8103), on
- * Postgres, in a hosted process with every role and no workspace named. Statements are counted at
- * the driver seam (the statement probe).
+ * both engines, in a hosted process with every role and no workspace named. Statements are counted
+ * at the driver seam (the statement probe).
  *
  * - One data load and one live load of an empty workspace: statements pinned as upper bounds.
  *   The same for one with 200 sessions, printed only. Times go to the report, never to a bound.
@@ -54,7 +54,7 @@ const JOB_DELETE = /^\s*delete\s+from\s+"?jobs"?/i
 
 type Hold = { release(o?: { linger?: boolean }): void }
 
-describe('the cost of a load on Postgres', () => {
+describe.each(['sqlite', 'pg'] as const)('the cost of a load (%s)', (engine) => {
   const prior = {
     stateDir: process.env.PODIUM_STATE_DIR,
     databaseUrl: process.env[DATABASE_URL_ENV],
@@ -62,7 +62,7 @@ describe('the cost of a load on Postgres', () => {
     polling: process.env.PODIUM_UPDATE_FEED_POLLING,
   }
   let stateDir: string
-  let database: Awaited<ReturnType<typeof bunPgTestDatabase>>
+  let database: Awaited<ReturnType<typeof bunPgTestDatabase>> | undefined
   let server: Awaited<ReturnType<typeof startServer>>
 
   beforeAll(async () => {
@@ -70,8 +70,10 @@ describe('the cost of a load on Postgres', () => {
     process.env.PODIUM_STATE_DIR = stateDir
     process.env.PODIUM_UPDATE_FEED_POLLING = 'off'
     process.env.PODIUM_MODE = 'server'
-    database = await bunPgTestDatabase()
-    process.env[DATABASE_URL_ENV] = database.url
+    if (engine === 'pg') {
+      database = await bunPgTestDatabase()
+      process.env[DATABASE_URL_ENV] = database.url
+    } else delete process.env[DATABASE_URL_ENV]
     const provisioning = await StoreDatabase.open(storeLocation(), null, { bootWorkspace: EMPTY })
     for (const id of [FULL, REPAIR]) await provisioning.provisionWorkspace(id)
     await provisioning.close()
@@ -81,6 +83,8 @@ describe('the cost of a load on Postgres', () => {
     server = await startServer({
       port: 0,
       mode: 'hosted',
+      // Keep the live composition in the probed process, as the original pin did.
+      apiAndMachineInOneProcessForTests: true,
       identityWithoutSeamForTests: true,
       skipSyncWorkerForTests: true,
       idleDropMs: 0,
@@ -117,7 +121,7 @@ describe('the cost of a load on Postgres', () => {
   }, 60_000)
 
   function report(line: Record<string, unknown>): void {
-    console.log(`LOAD_COST ${JSON.stringify(line)}`)
+    console.log(`LOAD_COST ${JSON.stringify({ engine, ...line })}`)
   }
 
   /** Resolves once `id` has left the data host. */
@@ -233,8 +237,7 @@ describe('the cost of a load on Postgres', () => {
         statements += 1
         byQuery.set(observation.key, (byQuery.get(observation.key) ?? 0) + 1)
       })
-      // Bun reports no event-loop utilization: the process's CPU time over the minute stands
-      // in for its event-loop time (one thread runs the loop; the database is another process).
+      // Bun reports no event-loop utilization: report the process's CPU time over the minute.
       const cpuBefore = process.cpuUsage()
       await new Promise((resolve) => setTimeout(resolve, 60_000))
       const cpu = process.cpuUsage(cpuBefore)
