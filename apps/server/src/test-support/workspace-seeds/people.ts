@@ -280,7 +280,7 @@ export async function seed(store: Store, tag: Tag, ids: Ids = SHARED): Promise<v
     createdByUserId: alice,
     createdAt: at,
   })
-  await store.cloudMachines.setRuntimeRef(ids.machine(3), `${tag}-runtime`)
+  await store.cloudMachines.setRuntimeRef(ids.machine(3), `${tag}-${ids.machine(3)}-runtime`)
   await store.cloudMachines.setDesired(ids.machine(3), 'asleep', 1)
   await store.cloudMachines.setOperation(ids.machine(3), 2, { ref: `${tag}-op`, kind: 'sleep' })
   await store.machines.renameMachine(m1, `${tag} workstation`)

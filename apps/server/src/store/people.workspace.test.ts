@@ -205,7 +205,7 @@ describe('reads answer only their own workspace', () => {
     for (const [store, tag] of pairs(a, b)) {
       const other = otherOf(tag)
       const machines = store.machines
-      const own = [machine(), machine(2), only(tag)].sort()
+      const own = [machine(), machine(2), machine(3), only(tag)].sort()
       const listed = await machines.listMachines()
       expect(listed.map((row) => row.id).sort()).toEqual(own)
       onlyOwn(listed, tag)
@@ -222,9 +222,9 @@ describe('reads answer only their own workspace', () => {
       expect(await machines.credentialIncarnation(only(other))).toBeUndefined()
       expect(await machines.custodian(machine())).toBe(user())
       expect(await machines.custodian(only(other))).toBeNull()
-      // Alice keeps machine 1 and the box only this workspace holds.
+      // Alice keeps machine 1, the pending cloud machine and this workspace's extra box.
       expect((await machines.custodyMachineIds(user())).sort()).toEqual(
-        [machine(), only(tag)].sort(),
+        [machine(), machine(3), only(tag)].sort(),
       )
       expect(await machines.legacyMachineSentinelSites()).toEqual([])
     }
@@ -257,7 +257,9 @@ describe('reads answer only their own workspace', () => {
         `${bob}:manage`,
         `${bob}:use`,
       ])
-      expect(new Set(await grants.machineIdsForGrantee(user()))).toEqual(new Set([machine()]))
+      expect(new Set(await grants.machineIdsForGrantee(user()))).toEqual(
+        new Set([machine(), machine(3)]),
+      )
       const audiences = await grants.visibilityAudiencesFor('issue', [issue])
       expect(audiences.get(issue)).toEqual([bob])
     }
@@ -455,10 +457,14 @@ describe('reads answer only their own workspace', () => {
       expect(await profiles.openIssueSeqsUsing(SHARED.profile)).toEqual([1])
       expect(await profiles.openIssueSeqsUsing(only(other))).toEqual([])
     }
-    // The fleet channel and the update execution are the install's (install keys of meta):
-    // one value for every workspace, by design.
+    // Machine update preferences belong to the workspace (POD-8192); the
+    // process-wide publication targets do not share these execution settings.
     expect(await a.machines.recordContext.setFleetChannel('dev')).toBe(true)
-    expect((await b.machines.recordContext.read()).fleetChannel).toBe('dev')
+    expect((await a.machines.recordContext.read()).fleetChannel).toBe('dev')
+    expect((await b.machines.recordContext.read()).fleetChannel).toBe('stable')
+    expect(await b.machines.recordContext.setFleetChannel('beta')).toBe(true)
+    expect((await a.machines.recordContext.read()).fleetChannel).toBe('dev')
+    expect((await b.machines.recordContext.read()).fleetChannel).toBe('beta')
   })
 })
 
