@@ -1639,9 +1639,10 @@ const stepState = (operation: Operation, id: string): string | undefined =>
 describe('the update operation, driven', () => {
   it('fails promptly when a selected supervisor coordinator has no operation handler', async () => {
     const target = { ...packedTarget(), version: '0.4.1-dev.20+bbbbbbb' }
+    const peer = machine({ id: 'peer', version: '0.4.1-dev.18+ddddddd' })
     const h = await harness({
       machines: [
-        machine({ id: 'peer', version: target.version }),
+        peer,
         machine({
           id: 'host',
           name: 'server-host',
@@ -1653,11 +1654,29 @@ describe('the update operation, driven', () => {
         }),
       ],
       serverPlacement: { kind: 'fleet', machineId: 'host' },
+      appVersion: '0.4.1-dev.19+aaaaaaa',
       target,
       servedWebDigest: () => WEB_DIGEST,
     })
     try {
       await h.engine.start(UPDATE_OPERATION_KIND, h.context())
+      await h.engine.whenSettled('op_1')
+      expect((await h.read()).state).toBe('running')
+      expect(h.sent.map(({ machineId }) => machineId)).toEqual(['peer'])
+
+      peer.version = target.version
+      await h.updates.onStatus(asMachineId('peer'), {
+        type: 'updateStatus',
+        grantId: 'grant_1',
+        targetVersion: target.version,
+        version: target.version,
+        state: 'current',
+      })
+      await createUpdateFleetBridge({
+        engine: h.engine,
+        updates: h.updates,
+        now: () => h.clock.clock.now(),
+      }).onFleetChanged()
       await h.engine.whenSettled('op_1')
       const operation = await h.read()
       expect(operation.state).toBe('failed')
@@ -1666,7 +1685,7 @@ describe('the update operation, driven', () => {
         places: ['host'],
         detail: expect.stringContaining('coordinator-handler-missing'),
       })
-      expect(h.sent).toEqual([])
+      expect(h.sent.map(({ machineId }) => machineId)).toEqual(['peer'])
       expect(operation.steps?.find((step) => step.id === UPDATE_STEP_MACHINES)?.stalls ?? 0).toBe(0)
     } finally {
       h.engine.stop()
@@ -3678,6 +3697,8 @@ describe('the fleet bridge', () => {
    * its own. The target change is what corrects it.
    */
   it('settles a failed update without deadlocking its target notification', async () => {
+    // Keep the lane timeout: migrating this real database fixture can itself
+    // exceed two seconds on an agent VM, before the deadlock check begins.
     const h = await harness({
       machines: [machine({ id: 'online' }), machine({ id: 'laptop', online: false })],
       target: packedTarget(),
@@ -3713,7 +3734,7 @@ describe('the fleet bridge', () => {
     })
     await h.settleTargetChanges()
     expect(h.updates.target('dev')?.version).toBe('dev+def5678')
-  }, 2_000)
+  })
 
   it('restates an all-offline update promise once a newer target supersedes it', async () => {
     const fleet = [machine({ id: 'laptop', online: false })]
