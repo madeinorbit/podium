@@ -61,14 +61,14 @@ const LITERAL_DIRS = [
   'packages/runtime/src',
 ]
 
-/** The one production file that spells the self-hosted workspace (rule 5). */
-const SELF_HOSTED_WORKSPACE_FILE = 'apps/server/src/self-hosted-workspace.ts'
+/** The shared value home; the server's self-hosted composition re-exports it (POD-8104). */
+const SELF_HOSTED_WORKSPACE_FILE = 'packages/model/src/ids/brands.ts'
 
 /** Where `asWorkspaceId(` may be called outside tests and test support, with the reason. */
 const WORKSPACE_MINTERS = new Map<string, string>([
   [
-    'apps/server/src/self-hosted-workspace.ts',
-    "the self-hosted composition (POD-7010): the one workspace 'local' of a self-hosted install",
+    SELF_HOSTED_WORKSPACE_FILE,
+    "the shared self-hosted workspace constant (POD-8104), re-exported by the server's composition",
   ],
   [
     'apps/server/src/workspace-edge.ts',
@@ -81,6 +81,22 @@ const WORKSPACE_MINTERS = new Map<string, string>([
   [
     'apps/server/src/live/live-composition.ts',
     'identity revocation edge (POD-7766): brand workspace strings from identity-core memberships before publishing access wake-ups',
+  ],
+  [
+    'apps/server/src/workspace-composition.ts',
+    'identity sign-in revocation edge: brand returned membership workspace ids before publishing cross-process access wake-ups',
+  ],
+  [
+    'apps/server/src/server.ts',
+    'machine-query relay edge: restore the workspace id carried by the authenticated inter-process query pipe',
+  ],
+  [
+    'apps/server/src/operator-routes.ts',
+    'authenticated installation operator edge: the workspace named by a lifecycle or support route',
+  ],
+  [
+    'apps/server/src/modules/cloud/operation-ended-route.ts',
+    'authenticated control-plane report edge: the parsed workspace id is admitted before its store is opened',
   ],
 ])
 
@@ -514,7 +530,7 @@ describe('POD-7014 — the workspace rule in the source', () => {
     expect(misplacedCalls(production())).toEqual([])
   })
 
-  it("finds no 'local' workspace literal outside self-hosted-workspace.ts and the migrations", () => {
+  it("finds no 'local' workspace literal outside its shared value home and the migrations", () => {
     const files = productionSources(LITERAL_DIRS)
     expect(files).toContain(SELF_HOSTED_WORKSPACE_FILE)
     expect(files).toContain('packages/blob-store/src/local.ts')
@@ -623,7 +639,7 @@ export const changed = defineReaction({ id: 'test', on:
       expect(misplacedCalls(plant('apps/server/src/routes/planted.ts', source))).toEqual([
         'apps/server/src/routes/planted.ts:2 asWorkspaceId',
       ])
-      expect(misplacedCalls(plant('apps/server/src/self-hosted-workspace.ts', source))).toEqual([])
+      expect(misplacedCalls(plant(SELF_HOSTED_WORKSPACE_FILE, source))).toEqual([])
     })
 
     it("fails a planted 'local' workspace literal, and passes a 'local' that names something else", () => {
