@@ -42671,6 +42671,143 @@
       "bound": "One pass over the current pending.sessions overlay map per selected-mission closure; no server or history scan at this site, but pending-session cardinality is not capped.",
       "reason": "Pending owner edits must win over the raw ownership index when admitting a selected startup mission. Introduced by 971cba266095a5c618740f2a14cd99008412c8a2; this existing overlay pass has no fixed cardinality proof.",
       "guard": "Exact fingerprint and multiplicity only; row-source and startup-bootstrap tests preserve pending ownership, provenance and resume closure. This entry is not a bounded-work repair."
+    },
+    {
+      "file": "apps/mobile/src/lib/logging.ts",
+      "holder": "createFetchUnloadLogTransport/forward/records",
+      "rule": "spread",
+      "tokens": "bc6120a674df6ac19246d28e599c64985909d1661b08c9ec5c01a66dbd547fd3",
+      "gate": [
+        "exit:then:d7a7da6e38e9a8452ba6670a42aebed445a360ed1885177d5e1ba449204d990c",
+        "then:e3a3d7365811b1b7ffc16116f4beb2791fa1e461730854414d0f8f7ff086af31",
+        "exit:then:2c987f10ee5af6600ad0416b8297a708fad9d0dc9842cfd11cbca7e39865eea7"
+      ],
+      "origin": [
+        "fb43395a815569e5936cad616a1e6ccc244b9ad090fdf4fb0d89cec121aa03b0"
+      ],
+      "fingerprint": "f6be4b31eb8270473b54607d66297bead30ddacefab5a33d1e8541034b356a62",
+      "count": 1,
+      "classification": "bounded local work",
+      "owner": "POD-8832",
+      "trigger": "Crash or page-exit log handoff, only when the buffered JSON exceeds the 60 KiB UTF-8 keepalive budget.",
+      "bound": "One newest buffered diagnostic record: at most 2048 code units each for message and error message, 4096 for stack, 256 for source/reason, and three named serialized-error fields. No model or pool collection is traversed.",
+      "reason": "Preserve the newest crash and its first stack frames under the browser keepalive byte limit. These are bounded strings and a fixed error shape, not issue/session/message history.",
+      "guard": "apps/mobile/src/lib/logging.test.ts: Unicode unload regression proves the newest crash and stack survive, older records are counted as dropped, and the request fits keepalive. The exact fingerprint guards each literal bound."
+    },
+    {
+      "file": "apps/mobile/src/lib/logging.ts",
+      "holder": "createFetchUnloadLogTransport/forward/records/err/message",
+      "rule": "bounded-window",
+      "tokens": "f251108ee627a6c76973feda6831c9a17ce86a660b2081a5176e802e9a700188",
+      "gate": [
+        "exit:then:d7a7da6e38e9a8452ba6670a42aebed445a360ed1885177d5e1ba449204d990c",
+        "then:e3a3d7365811b1b7ffc16116f4beb2791fa1e461730854414d0f8f7ff086af31",
+        "exit:then:2c987f10ee5af6600ad0416b8297a708fad9d0dc9842cfd11cbca7e39865eea7",
+        "then:3deeffdef7f1be7f1df4ccf226b9c4f8134309b2d1d56b87799940ed4cb2bfa6"
+      ],
+      "origin": [
+        "fb43395a815569e5936cad616a1e6ccc244b9ad090fdf4fb0d89cec121aa03b0"
+      ],
+      "fingerprint": "8f702188459c6abb26e6e060b8172b07eb5c0b9211b18e17f4005f7c0ec3cb5b",
+      "count": 1,
+      "classification": "bounded local work",
+      "owner": "POD-8832",
+      "trigger": "Crash or page-exit log handoff, only when the buffered JSON exceeds the 60 KiB UTF-8 keepalive budget.",
+      "bound": "One newest buffered diagnostic record: at most 2048 code units each for message and error message, 4096 for stack, 256 for source/reason, and three named serialized-error fields. No model or pool collection is traversed.",
+      "reason": "Preserve the newest crash and its first stack frames under the browser keepalive byte limit. These are bounded strings and a fixed error shape, not issue/session/message history.",
+      "guard": "apps/mobile/src/lib/logging.test.ts: Unicode unload regression proves the newest crash and stack survive, older records are counted as dropped, and the request fits keepalive. The exact fingerprint guards each literal bound."
+    },
+    {
+      "file": "apps/mobile/src/lib/logging.ts",
+      "holder": "createFetchUnloadLogTransport/forward/records/err/stack",
+      "rule": "bounded-window",
+      "tokens": "01ebe3d196eff97542211053732003ca3a84f3c1a9470cb70b361cba710e5fea",
+      "gate": [
+        "exit:then:d7a7da6e38e9a8452ba6670a42aebed445a360ed1885177d5e1ba449204d990c",
+        "then:e3a3d7365811b1b7ffc16116f4beb2791fa1e461730854414d0f8f7ff086af31",
+        "exit:then:2c987f10ee5af6600ad0416b8297a708fad9d0dc9842cfd11cbca7e39865eea7",
+        "then:3deeffdef7f1be7f1df4ccf226b9c4f8134309b2d1d56b87799940ed4cb2bfa6",
+        "then:6f1820b9d6e845159ab6992daa47efb40f6b67996b089b3c400d48ae7253b197"
+      ],
+      "origin": [
+        "fb43395a815569e5936cad616a1e6ccc244b9ad090fdf4fb0d89cec121aa03b0"
+      ],
+      "fingerprint": "9bbf0661fbf6b7d5ded2ac49284c669c6e1eb248d3df63d9ddb04b6884ae844f",
+      "count": 1,
+      "classification": "bounded local work",
+      "owner": "POD-8832",
+      "trigger": "Crash or page-exit log handoff, only when the buffered JSON exceeds the 60 KiB UTF-8 keepalive budget.",
+      "bound": "One newest buffered diagnostic record: at most 2048 code units each for message and error message, 4096 for stack, 256 for source/reason, and three named serialized-error fields. No model or pool collection is traversed.",
+      "reason": "Preserve the newest crash and its first stack frames under the browser keepalive byte limit. These are bounded strings and a fixed error shape, not issue/session/message history.",
+      "guard": "apps/mobile/src/lib/logging.test.ts: Unicode unload regression proves the newest crash and stack survive, older records are counted as dropped, and the request fits keepalive. The exact fingerprint guards each literal bound."
+    },
+    {
+      "file": "apps/mobile/src/lib/logging.ts",
+      "holder": "createFetchUnloadLogTransport/forward/records/msg",
+      "rule": "bounded-window",
+      "tokens": "d4af9090774bf76800284439e6f2e2880aea6ad8fca153547c2456e0a0101ef1",
+      "gate": [
+        "exit:then:d7a7da6e38e9a8452ba6670a42aebed445a360ed1885177d5e1ba449204d990c",
+        "then:e3a3d7365811b1b7ffc16116f4beb2791fa1e461730854414d0f8f7ff086af31",
+        "exit:then:2c987f10ee5af6600ad0416b8297a708fad9d0dc9842cfd11cbca7e39865eea7"
+      ],
+      "origin": [
+        "fb43395a815569e5936cad616a1e6ccc244b9ad090fdf4fb0d89cec121aa03b0"
+      ],
+      "fingerprint": "3a4662abe2c83ce6807e1dda77715ceaf1ec63de57d463ead7714685be81c2e6",
+      "count": 1,
+      "classification": "bounded local work",
+      "owner": "POD-8832",
+      "trigger": "Crash or page-exit log handoff, only when the buffered JSON exceeds the 60 KiB UTF-8 keepalive budget.",
+      "bound": "One newest buffered diagnostic record: at most 2048 code units each for message and error message, 4096 for stack, 256 for source/reason, and three named serialized-error fields. No model or pool collection is traversed.",
+      "reason": "Preserve the newest crash and its first stack frames under the browser keepalive byte limit. These are bounded strings and a fixed error shape, not issue/session/message history.",
+      "guard": "apps/mobile/src/lib/logging.test.ts: Unicode unload regression proves the newest crash and stack survive, older records are counted as dropped, and the request fits keepalive. The exact fingerprint guards each literal bound."
+    },
+    {
+      "file": "apps/mobile/src/lib/logging.ts",
+      "holder": "createFetchUnloadLogTransport/forward/records/reason",
+      "rule": "bounded-window",
+      "tokens": "e640fd3f4bc151f61ed1e9ac1de3b99f23a67ffaece8a6f77465a0091f6b2344",
+      "gate": [
+        "exit:then:d7a7da6e38e9a8452ba6670a42aebed445a360ed1885177d5e1ba449204d990c",
+        "then:e3a3d7365811b1b7ffc16116f4beb2791fa1e461730854414d0f8f7ff086af31",
+        "exit:then:2c987f10ee5af6600ad0416b8297a708fad9d0dc9842cfd11cbca7e39865eea7",
+        "then:395c04c0b0915a894e5d58376a0a8e40a0a0e3117a15afb81ca175451deb98f9"
+      ],
+      "origin": [
+        "fb43395a815569e5936cad616a1e6ccc244b9ad090fdf4fb0d89cec121aa03b0"
+      ],
+      "fingerprint": "16196e59c1c07789d5739569a09a43cea7a7b1359050b182e0a45bb8cd2d62ad",
+      "count": 1,
+      "classification": "bounded local work",
+      "owner": "POD-8832",
+      "trigger": "Crash or page-exit log handoff, only when the buffered JSON exceeds the 60 KiB UTF-8 keepalive budget.",
+      "bound": "One newest buffered diagnostic record: at most 2048 code units each for message and error message, 4096 for stack, 256 for source/reason, and three named serialized-error fields. No model or pool collection is traversed.",
+      "reason": "Preserve the newest crash and its first stack frames under the browser keepalive byte limit. These are bounded strings and a fixed error shape, not issue/session/message history.",
+      "guard": "apps/mobile/src/lib/logging.test.ts: Unicode unload regression proves the newest crash and stack survive, older records are counted as dropped, and the request fits keepalive. The exact fingerprint guards each literal bound."
+    },
+    {
+      "file": "apps/mobile/src/lib/logging.ts",
+      "holder": "createFetchUnloadLogTransport/forward/records/source",
+      "rule": "bounded-window",
+      "tokens": "7e41770134ff34b8d25ef8acfb4d93e18953b8d164969b78bef2c113a4209fdc",
+      "gate": [
+        "exit:then:d7a7da6e38e9a8452ba6670a42aebed445a360ed1885177d5e1ba449204d990c",
+        "then:e3a3d7365811b1b7ffc16116f4beb2791fa1e461730854414d0f8f7ff086af31",
+        "exit:then:2c987f10ee5af6600ad0416b8297a708fad9d0dc9842cfd11cbca7e39865eea7",
+        "then:9c79a5d245a0222a7e3597cc3acce9b1eb0d9091008dfe2c5a491becb23560cc"
+      ],
+      "origin": [
+        "fb43395a815569e5936cad616a1e6ccc244b9ad090fdf4fb0d89cec121aa03b0"
+      ],
+      "fingerprint": "c4d7d2cca9f6fdae12445f42031bfef7c3d4e33e886af603ae56e9511049993f",
+      "count": 1,
+      "classification": "bounded local work",
+      "owner": "POD-8832",
+      "trigger": "Crash or page-exit log handoff, only when the buffered JSON exceeds the 60 KiB UTF-8 keepalive budget.",
+      "bound": "One newest buffered diagnostic record: at most 2048 code units each for message and error message, 4096 for stack, 256 for source/reason, and three named serialized-error fields. No model or pool collection is traversed.",
+      "reason": "Preserve the newest crash and its first stack frames under the browser keepalive byte limit. These are bounded strings and a fixed error shape, not issue/session/message history.",
+      "guard": "apps/mobile/src/lib/logging.test.ts: Unicode unload regression proves the newest crash and stack survive, older records are counted as dropped, and the request fits keepalive. The exact fingerprint guards each literal bound."
     }
   ]
 }
