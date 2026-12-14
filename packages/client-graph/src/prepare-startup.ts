@@ -73,8 +73,8 @@ export function prepareStartup(
           retain(
             autorun(() => {
               void row.sortActivityAt
-              if (row.ready !== 'ready') return
               if (!presentation.has(next.id)) return
+              if (row.ready !== 'ready') return
               void row.progress
               void row.timing
               void row.visibleWorking

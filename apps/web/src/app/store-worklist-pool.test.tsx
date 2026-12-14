@@ -121,6 +121,7 @@ describe('StoreProvider owns the sidebar pool', () => {
     // Both client transaction kinds belong to the pool.
     expect(create).toHaveBeenCalledExactlyOnceWith(runtime, {
       ...screenOptions(poolBackedScreens, runtime!),
+      startup: { issueIds: [], yieldToHost: expect.any(Function) },
     })
     expect(replicaFactory).toHaveBeenCalledTimes(1)
     expect(runtime!.replica).toBe(referenceState(runtime!).replica)

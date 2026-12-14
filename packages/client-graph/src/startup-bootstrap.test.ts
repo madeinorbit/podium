@@ -3,7 +3,7 @@ import { expect, it, vi } from 'vitest'
 import { createWorklistPool } from './create'
 import { prepareStartup } from './prepare-startup'
 import { fixedLocals } from './shared/locals-source'
-import type { RowRecord, RowSource, RowSourceEvent } from './shared/source'
+import type { CollectionLoaderPort, RowRecord, RowSource, RowSourceEvent } from './shared/source'
 import { worklistGroups } from './worklist/groups'
 import { WorklistIssue } from './worklist/issue'
 import { worklistView } from './worklist/view-model'
@@ -246,25 +246,25 @@ it('cancels work on disposal and cannot publish into the retired pool', async ()
   expect(handle.pool.tables.issue.size).toBe(0)
 })
 
-it.each([[], ['missing-task']])(
-  'batches the complete graph without a surviving remembered row (%j)',
-  async (issueIds) => {
-    const f = fixture()
-    const admitted: number[] = []
-    const handle = f.open(async () => {
-      admitted.push(handle.pool.tables.issue.size)
-    }, issueIds)
-    try {
-      expect(handle.pool.tables.issue.size).toBe(0)
-      expect(handle.startup).toBeDefined()
-      expect(await handle.startup!.finish()).toBe(true)
-      expect(admitted).toEqual([32, 64, 96])
-      expect(handle.pool.tables.issue.size).toBe(97)
-    } finally {
-      handle.dispose()
-    }
-  },
-)
+it.each([
+  { issueIds: [] },
+  { issueIds: ['missing-task'] },
+])('batches the complete graph without a surviving remembered row (%j)', async ({ issueIds }) => {
+  const f = fixture()
+  const admitted: number[] = []
+  const handle = f.open(async () => {
+    admitted.push(handle.pool.tables.issue.size)
+  }, issueIds)
+  try {
+    expect(handle.pool.tables.issue.size).toBe(0)
+    expect(handle.startup).toBeDefined()
+    expect(await handle.startup!.finish()).toBe(true)
+    expect(admitted).toEqual([32, 64, 96])
+    expect(handle.pool.tables.issue.size).toBe(97)
+  } finally {
+    handle.dispose()
+  }
+})
 
 it('keeps the complete path for a source without a bootstrap cursor', () => {
   const f = fixture([issue('other')])
@@ -273,6 +273,65 @@ it('keeps the complete path for a source without a bootstrap cursor', () => {
   try {
     expect(handle.startup).toBeUndefined()
     expect([...handle.pool.tables.issue.keys()]).toEqual(['other'])
+  } finally {
+    handle.dispose()
+  }
+})
+
+it.each([
+  false,
+  true,
+])('waits for the first download and releases its subscription (retire: %s)', async (retire) => {
+  const f = fixture([])
+  let downloading = true
+  const listeners = new Set<Parameters<CollectionLoaderPort['subscribe']>[0]>()
+  const loader: CollectionLoaderPort = {
+    request: () => {},
+    show: () => () => {},
+    status: () => 'loading',
+    online: true,
+    get firstDownload() {
+      return downloading
+    },
+    isComplete: () => undefined,
+    wasRefused: () => false,
+    stubOf: () => undefined,
+    stubsByParent: () => [],
+    stubRows: () => [],
+    subscribe(listener) {
+      listeners.add(listener)
+      return () => listeners.delete(listener)
+    },
+  }
+  f.source.loader = () => loader
+  const admitted: number[] = []
+  const handle = f.open(async () => {
+    admitted.push(handle.pool.tables.issue.size)
+  }, [])
+  const subscriptions = listeners.size
+  let completed = false
+  const finished = handle.startup!.finish().then((result) => {
+    completed = true
+    return result
+  })
+  try {
+    await Promise.resolve()
+    await Promise.resolve()
+    expect(completed).toBe(false)
+    expect(listeners.size).toBe(subscriptions + 1)
+    if (retire) {
+      handle.dispose()
+      expect(await finished).toBe(false)
+      expect(listeners.size).toBe(0)
+    } else {
+      downloading = false
+      f.emit({ type: 'replace', rows: rows() })
+      for (const listener of [...listeners]) listener('markers')
+      expect(await finished).toBe(true)
+      expect(admitted).toEqual([0, 32, 64, 96])
+      expect(handle.pool.tables.issue.size).toBe(97)
+      expect(listeners.size).toBe(subscriptions)
+    }
   } finally {
     handle.dispose()
   }
@@ -381,12 +440,12 @@ it('limits rich field preparation to the viewport subtree', async () => {
   const touched = new Set<string>()
   const readiness = new Set<string>()
   const readyGetter = Object.getOwnPropertyDescriptor(WorklistIssue.prototype, 'ready')!.get!
-  const readReady = vi
-    .spyOn(WorklistIssue.prototype, 'ready', 'get')
-    .mockImplementation(function (this: WorklistIssue) {
-      readiness.add(this.id)
-      return readyGetter.call(this)
-    })
+  const readReady = vi.spyOn(WorklistIssue.prototype, 'ready', 'get').mockImplementation(function (
+    this: WorklistIssue,
+  ) {
+    readiness.add(this.id)
+    return readyGetter.call(this)
+  })
   const getter = Object.getOwnPropertyDescriptor(WorklistIssue.prototype, 'progress')!.get!
   const read = vi.spyOn(WorklistIssue.prototype, 'progress', 'get').mockImplementation(function (
     this: WorklistIssue,

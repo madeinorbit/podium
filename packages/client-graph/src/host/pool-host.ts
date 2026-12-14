@@ -32,7 +32,7 @@ export interface PoolHostOptions {
   readonly screens: readonly PoolScreen[]
   /** Development builds keep weak references to retired pools for leak checks. */
   readonly dev: boolean
-  /** Web warm starts may publish a bounded viewport before the complete graph. */
+  /** Prepare the web worklist in batches; warm starts may publish its saved viewport. */
   readonly warmWorklist?: boolean
   /** App startup work before pool options are read.
    * Its stop runs first at teardown. */
@@ -193,13 +193,11 @@ export function createPoolHost({
           ...screenOptions(screens, runtime),
           ...hostOptions?.(runtime),
         }
-        const viewport =
-          warmWorklist && runtime.ui.view === 'workspace'
-            ? readWorklistViewport(runtime.ui)
-            : undefined
-        if (viewport)
+        const prepareWorklist = warmWorklist && runtime.ui.view === 'workspace'
+        const viewport = prepareWorklist ? readWorklistViewport(runtime.ui) : undefined
+        if (prepareWorklist)
           options.startup = {
-            issueIds: viewport.sections.flatMap((section) => section.ids),
+            issueIds: viewport?.sections.flatMap((section) => section.ids) ?? [],
             yieldToHost: createStartupYield(),
           }
         slot.handle = createRuntimeWorklistPool(runtime, options)
@@ -222,8 +220,8 @@ export function createPoolHost({
           slot.ready = true
           notify(slot)
         }
-        if (viewport && slot.handle.startup) {
-          const handle = slot.handle
+        const handle = slot.handle
+        if (viewport && handle.startup) {
           const prioritize = (issueId: string): Promise<void> => {
             if (
               slot.startup?.selection?.rootId === issueId ||
@@ -269,6 +267,8 @@ export function createPoolHost({
           }
           slot.startup = { pool: handle.pool, viewport, prioritize }
           notify(slot)
+        }
+        if (handle.startup) {
           stopStartup = afterStartupPaint(async () => {
             if (await handle.startup!.finish()) complete()
           }, fail)

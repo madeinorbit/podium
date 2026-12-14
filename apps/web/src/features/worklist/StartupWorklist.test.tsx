@@ -4,8 +4,10 @@ import { StoreProvider, useClientRuntime, useUiValue } from '@podium/client-core
 import type { ClientRuntime } from '@podium/client-core/runtime-root'
 import { UI_STATE_KEYS } from '@podium/client-core/ui-state'
 import type { MobxPool } from '@podium/client-graph'
+import { fullDevice } from '@podium/client-graph/full-device-fixture'
 import type { StartupPool } from '@podium/client-graph/host'
 import { LOADING } from '@podium/client-graph/loading'
+import * as runtimePool from '@podium/client-graph/runtime-pool'
 import { worklistView } from '@podium/client-graph/worklist/view-model'
 import { asSessionId, asUserId } from '@podium/model/browser'
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
@@ -124,21 +126,35 @@ async function open(priority = false, remembered: 'warm' | 'fresh' | 'stale' = '
   return fixture
 }
 
-it.each(['fresh', 'stale'] as const)(
-  'prepares a %s workspace before publishing the complete worklist',
-  async (remembered) => {
-    await open(false, remembered)
-    expect(full).toBeNull()
-    expect(screen.queryByText('Synthetic task 0')).toBeNull()
-    await act(async () => {
-      await start!()
-    })
-    await screen.findByText('Synthetic task 0')
-    expect(full!.tables.issue.size).toBe(97)
-    expect(screen.queryByTestId('worklist-startup')).toBeNull()
-    expect(errors).toEqual([])
-  },
-)
+it.each([
+  'fresh',
+  'stale',
+] as const)('prepares a %s workspace before publishing the complete worklist', async (remembered) => {
+  // This resident fixture supplies every collection, including empty ones.
+  const create = runtimePool.createRuntimeWorklistPool
+  vi.spyOn(runtimePool, 'createRuntimeWorklistPool').mockImplementation((...args) => {
+    const handle = create(...args)
+    fullDevice(handle.pool)
+    return handle
+  })
+  vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(800)
+  vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (
+    this: HTMLElement,
+  ) {
+    return new DOMRect(0, 0, 400, this.dataset.windowRow ? 48 : 800)
+  })
+  await open(false, remembered)
+  expect(full).toBeNull()
+  expect(screen.queryByText('Synthetic task 0')).toBeNull()
+  await act(async () => {
+    await start!()
+  })
+  await screen.findByText('Only responsive target')
+  expect(full!.tables.issue.size).toBe(97)
+  expect(full!.issueObject('synthetic-0').title).toBe('Synthetic task 0')
+  expect(screen.queryByTestId('worklist-startup')).toBeNull()
+  expect(errors).toEqual([])
+})
 
 it('paints current cached records and accepts selection before the complete graph, without partial progress', async () => {
   const fixture = await open()

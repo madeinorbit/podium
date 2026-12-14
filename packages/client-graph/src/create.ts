@@ -7,7 +7,7 @@ import { worklistView } from './worklist/view-model'
 
 export interface WorklistPoolHandle {
   readonly pool: MobxPool
-  /** Present only while a bounded warm viewport is published before the full graph. */
+  /** Present while the graph is prepared in bounded batches. */
   readonly startup?: {
     finish(): Promise<boolean>
     load?(
@@ -62,10 +62,11 @@ export function createWorklistPool(
             : []
         })
       : []
-  let bootstrapping = warmRows.length > 0
+  let bootstrapping = startup !== undefined && source.bootstrapRows !== undefined
   let disposed = false
   let iterator: Iterator<RowRecord> | undefined
   let completion: Promise<boolean> | undefined
+  let stopWaitingForDownload: (() => void) | undefined
   let generation = 0
   const newer = new SideSet<string>('pool.bootstrap.newer')
   /** Unpublished updates, not a row cache: early session admission must not
@@ -163,6 +164,33 @@ export function createWorklistPool(
               if (completion) return completion
               completion = Promise.resolve().then(async () => {
                 if (disposed) return false
+                // An empty device publishes its first download once. Keep the
+                // bounded path until that replacement arrives instead of
+                // finishing an empty cursor and ingesting the load all at once.
+                const loader = source.loader?.()
+                if (loader?.firstDownload) {
+                  await new Promise<void>((resolve) => {
+                    let stop: (() => void) | undefined
+                    let settled = false
+                    const finish = () => {
+                      if (settled) return
+                      settled = true
+                      stop?.()
+                      stopWaitingForDownload = undefined
+                      resolve()
+                    }
+                    stopWaitingForDownload = finish
+                    stop = loader.subscribe(() => {
+                      if (!loader.firstDownload) finish()
+                    })
+                    if (settled) stop()
+                    else if (!loader.firstDownload || disposed) finish()
+                  })
+                  if (disposed) return false
+                  // The row source coalesces the replacement in a microtask.
+                  await startup!.yieldToHost()
+                  if (disposed) return false
+                }
                 iterator ??= source.bootstrapRows!()[Symbol.iterator]()
                 while (!disposed) {
                   const readingGeneration = generation
@@ -220,6 +248,7 @@ export function createWorklistPool(
       : {}),
     dispose(): void {
       disposed = true
+      stopWaitingForDownload?.()
       iterator?.return?.()
       iterator = undefined
       newer.clear()
