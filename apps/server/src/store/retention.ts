@@ -70,6 +70,15 @@ export const TABLE_RETENTION: Readonly<Record<string, TableRetention>> = {
   credential_sign_in_attempts: pruned(
     'Each attempt has its own credentials.sign-in-expire job: it ends the open attempt at its deadline and deletes the row 15 minutes after it ended (SIGN_IN_KEEP_MS, POD-8117).',
   ),
+  blob_deletions: pruned(
+    'The blob.delete-due job deletes storage targets in bounded batches and removes their queue rows after completion; a newer request replaces the row for the same key and prefix.',
+  ),
+  counted_limits: pruned(
+    'The deadline-driven limits.expire job removes expired buckets in bounded batches; a bucket without a deadline keeps failures until success clears it or a lock gives it an expiry.',
+  ),
+  rate_limit: pruned(
+    'The identity library prunes database limiter rows older than its longest observed window when a window resets; active counters are updated in place.',
+  ),
   machine_pairing_codes: pruned(
     'A redeem deletes its code; the deadline-driven machines.pairing-code-expiry job deletes the rest at their ten-minute expiry, at most 100 per run (POD-7998).',
   ),
@@ -191,6 +200,20 @@ export const TABLE_RETENTION: Readonly<Record<string, TableRetention>> = {
     'One row per credential, machine and kind; a removed placement keeps its row, marked removed, and a new placement reuses it. Deleted with the credential.',
   ),
   vault_key: bounded('One row: the wrapped vault data key.'),
+  install_vault_key: bounded('One installation vault key row, with its wrapped data key.'),
+  schema_floor: bounded('One row, id 1: the lowest schema level allowed to serve this database.'),
+  workspace_usage: bounded(
+    "One latest usage measurement and upload reservation per workspace; deleted by that workspace's purge.",
+  ),
+  workspace_state: bounded(
+    'One lifecycle row per provisioned workspace; a deleted workspace keeps its tombstone to refuse reprovisioning.',
+  ),
+  workspace_suspensions: bounded(
+    'At most one row per workspace and suspension kind: billing, abuse and deletion; a lift removes its kind.',
+  ),
+  workspace_lifecycle_events: unbounded(
+    'The lifecycle audit history is deliberately never purged and outlives the workspace, recording provisioning, suspension and deletion changes.',
+  ),
   notices: unbounded(
     "One row per notice a person gets (credential events, mentions); resolved notices are kept as the person's inbox history and nothing removes them.",
   ),
@@ -204,6 +227,7 @@ export const TABLE_RETENTION: Readonly<Record<string, TableRetention>> = {
     'One row per write that made or kept a fact; deleted with its fact.',
   ),
   machines: bounded('The fleet: one row per enrolled machine.'),
+  cloud_machines: bounded('One cloud control-plane state row per cloud machine in the fleet.'),
   repos: bounded('One row per repository checkout per machine.'),
   repo_prefixes: bounded('One row per repository.'),
   repo_draft_seq: bounded('One counter per repository.'),
