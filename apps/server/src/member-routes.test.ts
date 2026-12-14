@@ -88,7 +88,10 @@ test('public completion refuses forged account ids and tokenless trusted claims'
   expect((await store.users.get(firstAdminMemberId()))?.accountId).toBe(before?.accountId)
 })
 
-test('revocation and configured identity mail retain a copyable link on provider failure', async () => {
+test.each([
+  false,
+  true,
+])('configured invitation destinations survive unavailable mail (mail configured: %s)', async (withMail) => {
   let fails = true
   const send = vi.fn(async () => {
     if (fails) throw new Error('offline')
@@ -98,7 +101,7 @@ test('revocation and configured identity mail retain a copyable link on provider
     secret: 'test-secret-at-least-thirty-two-characters',
     accounts: 'shared',
     loginMethods: { password: true },
-    mail: { send },
+    mail: withMail ? { send } : null,
     selfSignUp: false,
     hosts: { kind: 'self-hosted' },
     sameMachine: null,
@@ -108,7 +111,8 @@ test('revocation and configured identity mail retain a copyable link on provider
       hash: hashPassword,
       verify: ({ password, hash }) => verifyPasswordHash(password, hash),
     },
-    invitationUrl: (token) => `https://workspace.example/#invite=${token}`,
+    invitationUrl: (token, workspaceId) =>
+      `https://accounts.example/workspace-invitation?workspace=${encodeURIComponent(workspaceId)}#${token}`,
   })
   const workspace = core.workspace('local', { rows: store.users.memberRows, sameDatabase: true })
   // With shared accounts only an admin whose address is verified may invite.
@@ -119,20 +123,39 @@ test('revocation and configured identity mail retain a copyable link on provider
   await memberFacts(store).verifyAccountEmail(adminAccount)
   const hono = app({ admin: true, workspace })
   const result = await (await post(hono, 'invite', { email: 'anna@example.com' })).json()
-  expect(send).toHaveBeenCalledWith(
-    expect.objectContaining({ to: 'anna@example.com', text: expect.stringContaining(result.url) }),
-  )
+  const link = new URL(result.url)
+  expect(link.origin).toBe('https://accounts.example')
+  expect(link.pathname).toBe('/workspace-invitation')
+  expect(link.searchParams.get('workspace')).toBe(workspace.workspaceId)
+  expect(link.hash).toBe(`#${result.invite.token}`)
+  expect(link.search).not.toContain(result.invite.token)
+  if (withMail)
+    expect(send).toHaveBeenCalledWith(
+      expect.objectContaining({
+        to: 'anna@example.com',
+        text: expect.stringContaining(result.url),
+      }),
+    )
+  else expect(send).not.toHaveBeenCalled()
   expect(result.mailSent).toBe(false)
   expect((await post(hono, 'revoke', { id: result.invite.id })).status).toBe(200)
   expect((await post(hono, 'inspect', { token: result.invite.token })).status).toBe(400)
   fails = false
-  expect((await (await post(hono, 'invite', { email: 'bob@example.com' })).json()).mailSent).toBe(
-    true,
-  )
+  const delivered = await (await post(hono, 'invite', { email: 'bob@example.com' })).json()
+  expect(delivered.mailSent).toBe(withMail)
+  if (withMail)
+    expect(send).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        to: 'bob@example.com',
+        text: expect.stringContaining(delivered.url),
+      }),
+    )
   const local = await (
     await post(app({ admin: true }), 'invite', { email: 'local@example.com' })
   ).json()
   expect(local.mailSent).toBe(false)
+  expect(local.url).toBe(`https://workspace.example/#invite=${local.invite.token}`)
+  workspace.release()
 })
 
 test('without a configured URL, desktop requests get an HTTP invite link', async () => {
