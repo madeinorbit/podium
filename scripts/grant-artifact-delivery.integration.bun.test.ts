@@ -55,7 +55,14 @@ it('a direct grant verifies and stages a 100 MiB native feed artifact', async ()
     authenticate: (request) => request.headers.get('authorization') === 'Bearer fixture',
     publishedArtifact: () => {
       downloads++
-      return { path: archive, platform: 'linux-x86_64', version: '2.0.0', size: bytes.byteLength, digest, signature }
+      return {
+        path: archive,
+        platform: 'linux-x86_64',
+        version: '2.0.0',
+        size: bytes.byteLength,
+        digest,
+        signature,
+      }
     },
   })
   const feed = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch: app.fetch })
@@ -70,26 +77,33 @@ it('a direct grant verifies and stages a 100 MiB native feed artifact', async ()
       pinnedPubkey: () => pubkey,
       readApplied: () => [],
       readDaemonApplied: () => [],
-      fetch: ((input, init) => fetch(input, {
-        ...init,
-        headers: { authorization: 'Bearer fixture' },
-      })) as typeof fetch,
+      fetch: ((input, init) =>
+        fetch(input, {
+          ...init,
+          headers: { authorization: 'Bearer fixture' },
+        })) as typeof fetch,
       restart: async () => 'handover-pending',
     }),
     report: (status) => statuses.push(status),
   })
   const control = await startMachineUpdateControl(runtimeDir, executor)
   const grant: UpdateGrantMessage = {
-    type: 'updateGrant', grantId: 'large-feed', issuedAt: 1,
+    type: 'updateGrant',
+    grantId: 'large-feed',
+    issuedAt: 1,
     target: {
-      version: '2.0.0', critical: false, trust: 'instance', schema: { migrations: [] },
+      version: '2.0.0',
+      critical: false,
+      trust: 'instance',
+      schema: { migrations: [] },
       artifacts: {
         headless: {
           delivery: 'feed',
           platforms: {
             'linux-x86_64': {
               url: `http://127.0.0.1:${feed.port}/updates/feed/dev/artifact/2.0.0/linux-x86_64`,
-              digest, signature,
+              digest,
+              signature,
             },
           },
         },
@@ -101,10 +115,16 @@ it('a direct grant verifies and stages a 100 MiB native feed artifact', async ()
     // Joins the execution admitted by /grant; it cannot start another download.
     await executor.confirmBoot(true)
     const journal = executor.snapshot()
-    console.info('large feed grant', JSON.stringify({
-      bytes: bytes.byteLength, phase: journal?.phase, detail: journal?.detail,
-      percent: journal?.percent, rss: process.memoryUsage().rss,
-    }))
+    console.info(
+      'large feed grant',
+      JSON.stringify({
+        bytes: bytes.byteLength,
+        phase: journal?.phase,
+        detail: journal?.detail,
+        percent: journal?.percent,
+        rss: process.memoryUsage().rss,
+      }),
+    )
     expect(journal?.detail).toBeUndefined()
     expect(journal?.phase).toBe('restarting')
     expect(journal?.prepared?.digest).toBe(digest)
