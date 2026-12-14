@@ -4,13 +4,14 @@
  * A commit that contains `NOTIFY` takes Postgres's global notification lock, so the wake-up
  * sends its notifications after the commit, as their own statement, on a client that runs
  * nothing else. This guard holds the source to that: `LISTEN`, `NOTIFY` and `pg_notify`
- * appear in code (not comments) of one file only, the Postgres wake-up transport, and that
+ * appear in production SQL of one file only, the Postgres wake-up transport, and that
  * file opens no transaction. The runtime half (the store publishes from a post-commit
  * effect, never before the commit) is `workspace-wake-up.test.ts`.
  */
 
 import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
+import ts from 'typescript'
 import { describe, expect, it } from 'vitest'
 import { REPO_ROOT } from '../test-support/definition-census'
 
@@ -21,8 +22,8 @@ const TRANSPORT = 'apps/server/src/store/workspace-wake-up-pg.ts'
  * against a workspace database.
  */
 const IDENTITY_NOTICES = 'packages/identity/src/change-notices.ts'
-/** Upper-case statements only: `NOTIFY_SOCKET` and the word "notify" in names do not match. */
-const STATEMENT = /pg_notify|\b(?:NOTIFY|LISTEN)\b/
+/** SQL strings, rather than prose describing a listener or a process guard. */
+const STATEMENT = /\bpg_notify\s*\(|^\s*(?:NOTIFY|LISTEN)\b/
 const COMMENT = /^\s*(?:\/\/|\*|\/\*)/
 
 function sourceFiles(): string[] {
@@ -39,6 +40,7 @@ function sourceFiles(): string[] {
       }
       for (const entry of entries) {
         if (entry.includes('node_modules')) continue
+        if (entry.startsWith('test-support/')) continue
         if (!/\.tsx?$/.test(entry) || /\.test\.tsx?$/.test(entry)) continue
         files.push(join(src, entry))
       }
@@ -47,13 +49,42 @@ function sourceFiles(): string[] {
   return files
 }
 
+function sqlStatementLines(code: string): string[] {
+  const source = ts.createSourceFile('notify.ts', code, ts.ScriptTarget.Latest, true)
+  const lines = code.split('\n')
+  const matches: string[] = []
+  function visit(node: ts.Node): void {
+    if (
+      (ts.isStringLiteralLike(node) || ts.isTemplateHead(node) || ts.isTemplateMiddle(node) || ts.isTemplateTail(node)) &&
+      STATEMENT.test(node.text)
+    ) {
+      matches.push(lines[source.getLineAndCharacterOfPosition(node.getStart(source)).line]!)
+    }
+    ts.forEachChild(node, visit)
+  }
+  visit(source)
+  return matches
+}
+
 function statementLines(file: string): string[] {
-  return readFileSync(join(REPO_ROOT, file), 'utf8')
-    .split('\n')
-    .filter((line) => !COMMENT.test(line) && STATEMENT.test(line))
+  return sqlStatementLines(readFileSync(join(REPO_ROOT, file), 'utf8'))
 }
 
 describe('the workspace wake-up notify', () => {
+  it('distinguishes executable SQL strings from comments and listener descriptions', () => {
+    expect(sqlStatementLines(`
+      // client.unsafe('NOTIFY channel')
+      const guard = { why: "This process's Postgres LISTEN connection" }
+      client.unsafe('LISTEN channel')
+      client.unsafe('NOTIFY channel')
+      client.unsafe('SELECT pg_notify($1, $2)')
+    `)).toEqual([
+      expect.stringContaining("client.unsafe('LISTEN channel')"),
+      expect.stringContaining("client.unsafe('NOTIFY channel')"),
+      expect.stringContaining("client.unsafe('SELECT pg_notify($1, $2)')"),
+    ])
+  })
+
   it('is named in code by the Postgres wake-up transport only', () => {
     const files = sourceFiles()
     expect(files).toContain(TRANSPORT)
