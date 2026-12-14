@@ -458,15 +458,15 @@ const CLEAN_CONSUMER = `
   const key = store.secrets.get('apiKeys.anthropic')
 `
 const BLOB_CONSUMER = `
-  const key = store.settings.getSettings().apiKeys.anthropic
+  const key = store.settings.getSettings().integrations.linearApiKey
 `
 /** The syntax forms a member access can take. A detector that covered only the
  *  dotted one would pass the other three — the POD-1180 shape at token level. */
 const BLOB_CONSUMER_FORMS: readonly string[] = [
-  'const k = settings.apiKeys.openai',
-  "const k = settings['apiKeys']['openai']",
-  'const { apiKeys } = settings',
   'const k = settings.integrations.linearApiKey',
+  "const k = settings['integrations']['linearApiKey']",
+  'const { linearApiKey } = settings.integrations',
+  'const k = `${settings.integrations.linearApiKey}`',
   'const k = s.integrations.linearApiKey',
 ]
 /** A comment must NOT trip the gate — every file in this family documents the
