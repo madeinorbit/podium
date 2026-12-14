@@ -69,7 +69,7 @@ export class Sends {
   private sendSeq = 0
   private interruptAttempt = 0
   /** The observation a local Stop refusal belongs to, not a second session state. */
-  private interruptErrorContext: Pick<ConversationContext, 'agentSince' | 'agentPhase'> = {}
+  private interruptErrorContext: Pick<ConversationContext, 'agentSince' | 'agentPhase' | 'agentActivityAt'> = {}
   private openSend: OpenSend | null = null
   private readonly seenUserIds = observable.set<string>([], { deep: false })
   private seenUserTailId: string | null = null
@@ -191,6 +191,7 @@ export class Sends {
           this.context.agentSince,
           this.context.agentPhase,
           this.context.agentError,
+          this.interruptError !== null ? this.context.agentActivityAt : undefined,
           this.context.offer,
           this.context.canInterrupt,
         ],
@@ -239,7 +240,8 @@ export class Sends {
       this.interruptError !== null &&
       (!context.canInterrupt ||
         context.agentSince !== this.interruptErrorContext.agentSince ||
-        context.agentPhase !== this.interruptErrorContext.agentPhase)
+        context.agentPhase !== this.interruptErrorContext.agentPhase ||
+        context.agentActivityAt !== this.interruptErrorContext.agentActivityAt)
     )
       this.patch({ interruptError: null })
   }
@@ -452,6 +454,7 @@ export class Sends {
     const requestedContext = {
       agentSince: this.context.agentSince,
       agentPhase: this.context.agentPhase,
+      agentActivityAt: this.context.agentActivityAt,
     }
     this.patch({ interruptError: null })
     const prompt = this.context.latestOperatorPrompt ?? this.options.transcript.latestOperatorPrompt

@@ -87,6 +87,8 @@ export interface ConversationFile {
 export interface ConversationContext {
   agentSince?: string
   agentPhase?: string
+  /** Time of observed activity, so a local Stop refusal cannot outlive continued work. */
+  agentActivityAt?: string
   /** A terminal provider failure, when the session reports one. Authoritative
    *  for a turn still in flight; see {@link Sends.context}. */
   agentError?: { class: string; retryable: boolean; detail?: string } | undefined

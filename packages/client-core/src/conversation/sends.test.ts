@@ -1011,6 +1011,21 @@ describe('MobX sends contract', () => {
     controller.dispose()
   })
 
+  it('clears a local refusal on fresh output without a phase change', async () => {
+    const controller = createSendsFixture({
+      sessionId: asSessionId('s1'), transcript: transcript().port, deliver: vi.fn(),
+      interrupt: async () => { throw new Error('stop unavailable') },
+    })
+    controller.start()
+    const working = { canInterrupt: true, agentPhase: 'working', agentSince: 't1', agentActivityAt: 'a1' }
+    controller.updateContext(working)
+    await controller.interrupt('')
+    expect(controller.getSnapshot().interruptError).toBe('stop unavailable')
+    controller.updateContext({ ...working, agentActivityAt: 'a2' })
+    expect(controller.getSnapshot().interruptError).toBeNull()
+    controller.dispose()
+  })
+
   it('leaves the draft empty when the caller asks for no recall (POD-2423)', async () => {
     const feed = transcript()
     const interrupt = vi.fn(async (_messageId?: string) => {})
