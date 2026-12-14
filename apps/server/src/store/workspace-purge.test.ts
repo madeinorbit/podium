@@ -94,6 +94,10 @@ describe('the purge list', () => {
       for (const key of getTableConfig(value).foreignKeys) {
         const reference = key.reference()
         const parent = getTableName(reference.foreignTable)
+        const parentAt = order.get(parent)
+        // References to a table the workspace purge keeps need no delete ordering,
+        // including the account-wide identity_session handoff chain.
+        if (parentAt === undefined) continue
         if (parent === child) {
           // A self reference: those columns are cleared before the rows go.
           // The workspace column is every key's first: the row's own workspace, not a reference.
@@ -107,10 +111,8 @@ describe('the purge list', () => {
           continue
         }
         const at = order.get(child)
-        const parentAt = order.get(parent)
         // A purged child may name a parent the purge keeps or never touches; a row the purge
         // keeps must never name a row it deletes.
-        if (parentAt === undefined) continue
         if (at === undefined) {
           wrong.push(`${child}, which the purge does not batch, references the purged ${parent}`)
           continue
