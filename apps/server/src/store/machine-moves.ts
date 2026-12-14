@@ -20,6 +20,7 @@
 
 import type { MachineId, SessionId, UserId } from '@podium/model'
 import { asc, eq, inArray, isNotNull, isNull, lte, sql } from 'drizzle-orm'
+import { dialectPrepared } from './executor/dialect-prepared'
 import {
   inWorkspace,
   param,
@@ -231,19 +232,45 @@ const writeEnded = prepared((db, t) =>
     .prepare(),
 )
 
-// Select only a batch from the ended-time range, then delete by the workspace's full key.
+// Select only a batch from the ended-time range, then fetch each selected row directly.
 // SQLite needs the partial index named even when planner statistics favor the primary key.
-const purgeEnded = prepared((db, t) =>
-  db
-    .delete(m(t))
-    .where(
-      inWorkspace(
-        m(t),
-        inArray(
-          m(t).id,
-          db
-            .select({ id: sql<string>`id` })
-            .from(throughIndex(db, m(t), 'idx_machine_moves_ended'))
+// Postgres must fetch this statement's ctids: an id IN subquery becomes a hash join that
+// scans the history even though the batch itself is read through the retention index.
+const purgeEnded = dialectPrepared<{ cutoff: number; limit: number }, { id: string }>()({
+  sqlite: (db, t) =>
+    db
+      .delete(m(t))
+      .where(
+        inWorkspace(
+          m(t),
+          inArray(
+            m(t).id,
+            db
+              .select({ id: sql<string>`id` })
+              .from(throughIndex(db, m(t), 'idx_machine_moves_ended'))
+              .where(
+                inWorkspace(
+                  m(t),
+                  isNotNull(m(t).outcome),
+                  lte(m(t).updatedAt, param(m(t).updatedAt, 'cutoff')),
+                ),
+              )
+              .orderBy(asc(m(t).updatedAt), asc(m(t).id))
+              .limit(P('limit')),
+          ),
+        ),
+      )
+      .returning({ id: m(t).id })
+      .prepare(),
+  pg: (db, t) =>
+    db
+      .delete(m(t))
+      .where(
+        inWorkspace(
+          m(t),
+          sql`ctid = ANY(ARRAY(${db
+            .select({ ctid: sql`ctid` })
+            .from(m(t))
             .where(
               inWorkspace(
                 m(t),
@@ -252,13 +279,12 @@ const purgeEnded = prepared((db, t) =>
               ),
             )
             .orderBy(asc(m(t).updatedAt), asc(m(t).id))
-            .limit(P('limit')),
+            .limit(P('limit'))}))`,
         ),
-      ),
-    )
-    .returning({ id: m(t).id })
-    .prepare(),
-)
+      )
+      .returning({ id: m(t).id })
+      .prepare(),
+})
 
 /** What an opening saves. */
 export interface NewMachineMove {

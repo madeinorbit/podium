@@ -1832,6 +1832,7 @@ describe.runIf(ENGINE === 'pg')('every Postgres query is served by an index (POD
     expect(entries).toHaveLength(1)
     for (const entry of entries) {
       expect(indexesInPlan(entry.plan)).toContain('idx_machine_moves_ended')
+      expect(nodesOf(entry.plan).some((node) => node['Node Type'] === 'Tid Scan')).toBe(true)
       expect(entry.findings).toEqual([])
     }
   })
