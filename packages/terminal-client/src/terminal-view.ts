@@ -265,6 +265,10 @@ export class TerminalView {
     const screenRect = screen?.getBoundingClientRect()
     const canvases = this.host?.querySelectorAll('.xterm-screen canvas') ?? []
     const canvas = canvases[0] as HTMLCanvasElement | undefined
+    const inputs = this.host?.querySelectorAll<HTMLTextAreaElement>(
+      'textarea.xterm-helper-textarea',
+    )
+    const input = inputs?.[0]
     return {
       renderer: this.webgl ? 'webgl' : 'dom',
       font: {
@@ -298,6 +302,15 @@ export class TerminalView {
             height: canvas.height,
             clientWidth: canvas.clientWidth,
             clientHeight: canvas.clientHeight,
+          }
+        : { count: 0 },
+      input: input
+        ? {
+            count: inputs?.length ?? 0,
+            connected: input.isConnected,
+            visible: input.offsetParent !== null,
+            ariaHidden: input.getAttribute('aria-hidden'),
+            disabled: input.disabled,
           }
         : { count: 0 },
       dpr: globalThis.devicePixelRatio ?? 1,

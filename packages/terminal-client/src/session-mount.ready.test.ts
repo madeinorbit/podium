@@ -4,6 +4,7 @@ import type { SessionCallbacks, SocketHub } from '@podium/client-core/socket-tra
 import { asSessionId } from '@podium/model'
 import { describe, expect, it, vi } from 'vitest'
 import { composerInputReady, mountSession } from './session-mount'
+import { clearTerminalDiagnostics, terminalDiagnosticsSnapshot } from './terminal-diagnostics'
 
 // happy-dom has no ResizeObserver; DomViewportSource needs one to construct.
 function withResizeObserver(): void {
@@ -31,7 +32,9 @@ function fakeHub(): {
     // readiness and the colour-scheme report, not about sizing.
     sendViewportRequest: () => {},
     redraw: () => {},
-    state: () => ({ role: 'detached', cols: 80, rows: 24, epoch: 0, connected: true }),
+    state: () => ({
+      role: 'detached', cols: 80, rows: 24, epoch: 0, connected: true, outputSeen: true,
+    }),
   }
   const hub = {
     attach: (_id: string, cb: SessionCallbacks = {}) => {
@@ -123,6 +126,69 @@ describe('session-mount onReady', () => {
 
       mounted.dispose()
     } finally {
+      vi.useRealTimers()
+    }
+  })
+})
+
+describe('ready terminal diagnostics', () => {
+  it.each([
+    ['healthy', 'ready:checked', 1],
+    ['no frame', 'anomaly:no-frame-after-ready', 1],
+    ['removed input', 'anomaly:missing-input', 0],
+  ] as const)('distinguishes %s without capturing terminal content', (condition, event, inputs) => {
+    vi.useFakeTimers()
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    clearTerminalDiagnostics()
+    withResizeObserver()
+    const host = document.createElement('div')
+    document.body.append(host)
+    const { hub, attached, frame } = fakeHub()
+    const mounted = mountSession(host, { hub, sessionId: asSessionId('ready-check'), crop: 'scroll' })
+    try {
+      attached()
+      if (condition !== 'no frame') frame(new TextEncoder().encode('private terminal text'))
+      if (condition === 'removed input') host.querySelector('textarea.xterm-helper-textarea')?.remove()
+      vi.advanceTimersByTime(5_500)
+      const check = terminalDiagnosticsSnapshot(asSessionId('ready-check')).find(
+        (entry) => entry.event === event,
+      )
+      expect(check).toMatchObject({
+        data: {
+          source: 'attach',
+          firstFrameSeen: condition !== 'no frame',
+          frameCount: condition === 'no frame' ? 0 : 1,
+          view: { input: { count: inputs }, host: { connected: true } },
+        },
+      })
+      expect(JSON.stringify(check)).not.toContain('private terminal text')
+      expect(warn).toHaveBeenCalledTimes(condition === 'healthy' ? 0 : 1)
+    } finally {
+      mounted.dispose()
+      vi.runOnlyPendingTimers()
+      host.remove()
+      warn.mockRestore()
+      vi.useRealTimers()
+    }
+  })
+
+  it('cancels the observation when an attached pane is disposed', () => {
+    vi.useFakeTimers()
+    clearTerminalDiagnostics()
+    withResizeObserver()
+    const { hub, attached } = fakeHub()
+    const mounted = mountSession(document.createElement('div'), {
+      hub, sessionId: asSessionId('disposed-check'), crop: 'scroll',
+    })
+    try {
+      attached()
+      mounted.dispose()
+      vi.advanceTimersByTime(6_000)
+      expect(terminalDiagnosticsSnapshot(asSessionId('disposed-check')).some(
+        (entry) => entry.event === 'ready:checked' || entry.event.startsWith('anomaly:'),
+      )).toBe(false)
+    } finally {
+      mounted.dispose()
       vi.useRealTimers()
     }
   })

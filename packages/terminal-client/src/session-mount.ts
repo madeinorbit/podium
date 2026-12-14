@@ -419,6 +419,7 @@ export function mountSession(el: HTMLElement, opts: MountSessionOptions): Mounte
     // it FIRST rather than making the repaint conditional on a measurement.
     view.repaintRecover()
     ask('reveal', claimsOnReveal())
+    if (ready) scheduleReadyCheck('reveal')
   }
 
   /**
@@ -439,6 +440,9 @@ export function mountSession(el: HTMLElement, opts: MountSessionOptions): Mounte
   }
 
   let firstFrameSeen = false
+  let firstFrameParsed = false
+  let frameCount = 0
+  let frameBytes = 0
   let lastTracedState = ''
 
   // Ready = "usable, drop the Starting… overlay". Fires on the FIRST of: the server
@@ -446,11 +450,33 @@ export function mountSession(el: HTMLElement, opts: MountSessionOptions): Mounte
   // — so an idle child with an empty replay buffer is never mistaken for still booting.
   let ready = false
   let readyTimer: ReturnType<typeof setTimeout> | undefined
+  let readyCheckTimer: ReturnType<typeof setTimeout> | undefined
+  // An attach can make the header say "In control" before any picture lands.
+  // Keep one delayed observation per ready/reveal, without polling or changing
+  // the PTY. It distinguishes missing output from a removed/hidden renderer.
+  function scheduleReadyCheck(source: string): void {
+    if (readyCheckTimer !== undefined) clearTimeout(readyCheckTimer)
+    readyCheckTimer = setTimeout(() => {
+      readyCheckTimer = undefined
+      if (disposed || !eligible()) return
+      const state = connection.state()
+      const inputPresent = el.querySelector('textarea.xterm-helper-textarea') !== null
+      trace(
+        !inputPresent
+          ? 'anomaly:missing-input'
+          : state.outputSeen && !firstFrameSeen
+            ? 'anomaly:no-frame-after-ready'
+            : 'ready:checked',
+        { source, connection: state, firstFrameSeen, firstFrameParsed, frameCount, frameBytes },
+      )
+    }, 5_500)
+  }
   const markReady = (source: 'attach' | 'frame' | 'timeout'): void => {
     if (ready) return
     ready = true
     if (readyTimer !== undefined) clearTimeout(readyTimer)
     trace('ready', { source })
+    scheduleReadyCheck(source)
     opts.onReady?.()
   }
   readyTimer = setTimeout(() => markReady('timeout'), opts.readyTimeoutMs ?? READY_TIMEOUT_MS)
@@ -476,9 +502,17 @@ export function mountSession(el: HTMLElement, opts: MountSessionOptions): Mounte
       if (firstViewportPending && !eligible()) settleFirstViewport()
     },
     onFrame: (bytes) => {
-      view.write(bytes)
-      if (!firstFrameSeen && bytes.length > 0) {
+      const first = !firstFrameSeen && bytes.length > 0
+      frameCount += 1
+      frameBytes += bytes.length
+      view.write(bytes, first ? () => {
+        if (disposed) return
+        firstFrameParsed = true
+        trace('frame:first-parsed', { bytes: bytes.length })
+      } : undefined)
+      if (first) {
         firstFrameSeen = true
+        trace('frame:first', { bytes: bytes.length })
         opts.onFirstFrame?.()
         markReady('frame')
       }
@@ -780,6 +814,7 @@ export function mountSession(el: HTMLElement, opts: MountSessionOptions): Mounte
       if (testApi && testGlobal.__podium === testApi) delete testGlobal.__podium
       trace('dispose')
       if (readyTimer !== undefined) clearTimeout(readyTimer)
+      if (readyCheckTimer !== undefined) clearTimeout(readyCheckTimer)
       if (boxTimer !== undefined) clearTimeout(boxTimer)
       releaseRendererLease?.()
       releaseRendererLease = null

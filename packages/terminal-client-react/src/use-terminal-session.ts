@@ -196,7 +196,10 @@ export function useTerminalSession(opts: UseTerminalSessionOptions): UseTerminal
   useEffect(() => {
     if (!hub || !enabled) return
     const el = containerRef.current
-    if (!el) return
+    if (!el) {
+      log.error('Could not mount the terminal: container ref is empty', { sessionId })
+      return
+    }
     setReady(false)
     setAtBottom(true)
     // Optimistic until the attach reports the session's durable output counter:

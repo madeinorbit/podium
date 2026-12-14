@@ -21,7 +21,7 @@ if (import.meta.main) {
   })
   // Distinct bounded OSC 8 links make the visible screen alone exceed the
   // old 1 MiB daemon-frame ceiling, even after all scrollback is trimmed.
-  const uriPrefix = `https://example.com/terminal-reopen/${'p'.repeat(700)}`
+  const uriPrefix = `https://example.com/terminal-reopen/${'p'.repeat(1_400)}`
   for (let row = 0; row < 100; row++) {
     const text = `Linked row ${row} ${'terminal picture '.repeat(7)}`
     const linked = [...text]
