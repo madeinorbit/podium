@@ -1081,6 +1081,8 @@ async function bootServer(
   // THIS PROCESS AS A HOLDER (POD-8102): `/version` names it, and so does every row of
   // `machine_links` this process writes (POD-8030); POD-8180's holder rows will.
   const holderId = randomUUID()
+  if (opts.daemonRelease && !hosted)
+    throw new Error('deployment daemon publication is available only in hosted mode')
   const daemonRelease = opts.daemonRelease
     ? await openPrebuiltDaemonRelease(opts.daemonRelease, {
         sourceDigest: serverBuildSourceDigest(),

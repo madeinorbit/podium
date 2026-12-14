@@ -1138,7 +1138,8 @@ export class SessionRegistry {
     const machineCommandLifecycle = new LifecyclePort<
       Pick<MachineCommandService, 'onMachineDeleted' | 'mayUseMachine'>
     >('machine command lifecycle')
-    const deploymentUpdateKey = options.daemonRelease
+    const deploymentUpdateKey =
+      this.capabilities.mode === 'hosted' ? options.daemonRelease : undefined
     const machines = new MachinesService({
       // POD-7688: a revoked machine's commands end in the revoking transaction.
       onMachineRevoked: async (machineId) =>
