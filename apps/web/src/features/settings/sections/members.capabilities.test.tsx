@@ -33,28 +33,33 @@ const directory = {
 }
 function serve(capabilities = passwordCapabilities, email: string | null = 'alice@example.com') {
   const fetchMock = vi.fn(async (url: string) =>
-    Response.json(
-      url.endsWith('/status')
-        ? {
-            capabilities,
-            needsAuth: true,
-            authed: true,
-            userId: 'alice',
-            memberId: 'alice',
-            syncBoundaryId: 'fixture',
-            prompt: 'email-password',
-          }
-        : url.endsWith('/list')
-          ? { ...directory, members: [{ ...directory.members[0], email }, directory.members[1]] }
-          : url.endsWith('/admin/sign-ins')
-            ? { signIns: [], signInsTotal: 0 }
-            : {
-                url: capabilities.accountUrl
-                  ? 'https://accounts.example/workspace-invitation?workspace=ws_team#secret'
-                  : 'https://workspace.example/#invite=secret',
-                mailSent: capabilities.invitationDelivery === 'mail',
-              },
-    ),
+    url.endsWith('/members/support')
+      ? new Response(null, { status: 404 })
+      : Response.json(
+          url.endsWith('/status')
+            ? {
+                capabilities,
+                needsAuth: true,
+                authed: true,
+                userId: 'alice',
+                memberId: 'alice',
+                syncBoundaryId: 'fixture',
+                prompt: 'email-password',
+              }
+            : url.endsWith('/list')
+              ? {
+                  ...directory,
+                  members: [{ ...directory.members[0], email }, directory.members[1]],
+                }
+              : url.endsWith('/admin/sign-ins')
+                ? { signIns: [], signInsTotal: 0 }
+                : {
+                    url: capabilities.accountUrl
+                      ? 'https://accounts.example/workspace-invitation?workspace=ws_team#secret'
+                      : 'https://workspace.example/#invite=secret',
+                    mailSent: capabilities.invitationDelivery === 'mail',
+                  },
+        ),
   )
   vi.stubGlobal('fetch', fetchMock)
   return fetchMock
