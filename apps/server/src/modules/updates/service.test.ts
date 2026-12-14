@@ -76,7 +76,7 @@ describe('UpdatesService', () => {
     const recordGrant = vi.fn()
     const machine = m('hosted', { version: '0.4.0' })
     const { svc, send } = make([machine], { hostedDaemonSource: sourceDigest, recordGrant })
-    await svc.setTarget({
+    await svc.targets.setTarget('dev', {
       version: '0.4.1',
       critical: true,
       trust: 'instance',
@@ -96,7 +96,7 @@ describe('UpdatesService', () => {
     expect(send).toHaveBeenCalledTimes(1)
 
     const selfHosted = make([machine])
-    await selfHosted.svc.setTarget({
+    await selfHosted.svc.targets.setTarget('dev', {
       version: '0.4.1',
       critical: true,
       artifacts: {
