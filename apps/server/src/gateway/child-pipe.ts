@@ -7,8 +7,8 @@
  * process is the reverse proxy of its children, ONE component with two instances:
  *
  * - the Sync pipe: `/feed`;
- * - the machine pipe: `/client`, `/daemon`, `/machine` and `/desktop-stream/` (its sockets and its
- *   plain GETs).
+ * - the machine pipe: `/client`, `/daemon`, `/machine`, `/desktop-stream/` and `/updates/feed/dev/`
+ *   (its sockets, pages and streamed development bundles).
  *
  * A socket cannot be handed to a child: an accepted `Bun.serve` request or upgraded socket exposes
  * no raw socket, and its TLS state and negotiated compression could not move with it. So the pipe
@@ -400,7 +400,11 @@ export function createChildPipe(options: ChildPipeOptions): ChildPipe {
       } as RequestInit)
       const responseHeaders = new Headers()
       for (const [name, value] of answer.headers) {
-        if (!HOP_HEADERS.has(name)) responseHeaders.append(name, value)
+        // A HEAD has no body to decompress or reframe. Keep the published size
+        // so an artifact probe through the parent answers as the publisher does.
+        if (!HOP_HEADERS.has(name) || (method === 'HEAD' && name === 'content-length')) {
+          responseHeaders.append(name, value)
+        }
       }
       if (request.headers.get('upgrade')?.toLowerCase() === 'websocket')
         responseHeaders.set('connection', 'close')

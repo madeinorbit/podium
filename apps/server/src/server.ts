@@ -184,6 +184,7 @@ import {
   resolveTranscriptProcessBytes,
 } from './modules/sessions/transcript-buffer'
 import { openChannelTargets } from './modules/updates/channel-targets'
+import { DEV_FEED_ROUTE } from './modules/updates/release-target'
 import type { ServerPlacement } from './modules/updates/service'
 import { operatorTokenFor, registerOperatorRoutes } from './operator-routes'
 import { originRefusalReporter } from './origin-refusal'
@@ -1736,6 +1737,8 @@ async function bootServer(
         clientAddressForRequest(request, requestPeerAddresses.get(request), trustedProxyHops),
     })
   }
+  // The publisher owns these files in the machine process. A self-hosted api parent
+  // streams this prefix through its child pipe, including the resolver's own fetches.
   live?.devPublisher.registerRoute(app)
   let syncWorker: SyncWorkerClient | undefined
   let syncWorkerClosing = false
@@ -2467,6 +2470,9 @@ async function bootServer(
     // The desktop stream's HTTP handlers are live traffic (POD-8091): the machine role's, served
     // from the request's live composition, and registered only where there is a live host.
     if (liveHost && path.startsWith('/desktop-stream/')) return true
+    // The development publisher is installation-owned live work too. Its private
+    // child listener must admit the feed HTTP requests relayed by the public parent.
+    if (live && path.startsWith(`${DEV_FEED_ROUTE}/`)) return true
     // A machine child answers the procedures its parent passes on, and only those (POD-8168).
     if (asMachineChild) {
       return path.startsWith('/trpc/') && runsInMachineChild(path.slice('/trpc/'.length))
@@ -2597,7 +2603,7 @@ async function bootServer(
       ...(children.machinePipe
         ? {
             machine:
-              '/client, /daemon, /machine and /desktop-stream/ are relayed to the machine child',
+              '/client, /daemon, /machine, /desktop-stream/ and /updates/feed/dev/ are relayed to the machine child',
           }
         : {}),
     })
@@ -2703,7 +2709,7 @@ async function bootServer(
               if (children.syncPipe && !dataPlane.deferred && routedPath(request) === '/feed') {
                 return await children.syncPipe.handleRequest(request, nativeServer as never)
               }
-              // The live sockets and the desktop stream's pages are the machine child's (POD-8168).
+              // The live sockets, desktop streams and development feed are the machine child's.
               if (children.machinePipe && children.relaysToMachine(routedPath(request))) {
                 return await children.machinePipe.handleRequest(request, nativeServer as never)
               }

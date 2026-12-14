@@ -6,8 +6,9 @@
  * self-hosted alike: an api process holds no session object. A hosted deployment runs a pool of
  * `machine` processes; a self-hosted server, one service with one public port, starts ONE
  * machine process as its child, supervised like its Sync child and its background worker child
- * (`ChildSupervisor`), and relays `/client`, `/daemon`, `/machine` and `/desktop-stream/` to it
- * frame by frame (`gateway/child-pipe.ts`). There is no setting that runs the role in the parent.
+ * (`ChildSupervisor`), and relays `/client`, `/daemon`, `/machine`, `/desktop-stream/` and the
+ * development feed `/updates/feed/dev/` to it (`gateway/child-pipe.ts`). There is no setting that
+ * runs the role in the parent.
  *
  * WHAT THE CHILD IS. `startServer` with the role `machine` alone, the same code a hosted machine
  * process runs, but for its listener: it listens on a PRIVATE listener (`private-child.ts`),

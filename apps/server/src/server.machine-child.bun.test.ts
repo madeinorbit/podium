@@ -1,8 +1,8 @@
 /**
  * THE MACHINE CHILD (POD-8168). A self-hosted server runs its `machine` role in a child process of
  * its own: the parent (roles `api` and `worker`) owns the one public port and pipes `/client`,
- * `/daemon`, `/machine` and `/desktop-stream/` to the child, as it pipes `/feed` to the Sync
- * child. This file boots that shape with the production child commands, on SQLite and Postgres:
+ * `/daemon`, `/machine`, `/desktop-stream/` and the development feed to the child, as it pipes
+ * `/feed` to the Sync child. This file boots that shape on SQLite and Postgres:
  *
  *  - the parent holds no session object, and its children are processes of their own;
  *  - `/client` is served through the pipe, and the same-machine rule is the child's, read from
@@ -14,7 +14,15 @@
 import { afterAll, beforeAll, describe, expect, it } from 'bun:test'
 import { execFileSync } from 'node:child_process'
 import { createHash, createPrivateKey, sign } from 'node:crypto'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -26,8 +34,18 @@ import WebSocket from 'ws'
 import { RELAY_CLIENT_ADDRESS_HEADER, RELAY_SAME_MACHINE_HEADER } from './gateway/relay-facts'
 import { machineChildCommand } from './machine-child'
 import { sha256 } from './modules/machines/enrollment'
-import { buildBundlesDir, mintBuildId, prepareBuildRecordDir, readBuildRecord, writeBuildRecord } from './modules/updates/build-record'
-import { devBundleFileName, devBundleKeyFingerprint, developmentPlatformTarget } from './modules/updates/dev-bundle'
+import {
+  buildBundlesDir,
+  mintBuildId,
+  prepareBuildRecordDir,
+  readBuildRecord,
+  writeBuildRecord,
+} from './modules/updates/build-record'
+import {
+  devBundleFileName,
+  devBundleKeyFingerprint,
+  developmentPlatformTarget,
+} from './modules/updates/dev-bundle'
 import { readOrCreateDevArtifactToken } from './modules/updates/signing-key'
 import { type ServerHandle, startServer } from './server'
 import { DATABASE_URL_ENV, storeLocation } from './store'
@@ -304,45 +322,80 @@ describe('the development feed across the machine process boundary', () => {
         writeFileSync(join(source, path), body)
       }
       put('package.json', JSON.stringify({ name: 'feed-fixture', version: '9.0.0' }))
-      put('bun.lock', JSON.stringify({
-        lockfileVersion: 1,
-        configVersion: 1,
-        workspaces: { '': { name: 'feed-fixture' } },
-        packages: {},
-      }))
+      put(
+        'bun.lock',
+        JSON.stringify({
+          lockfileVersion: 1,
+          configVersion: 1,
+          workspaces: { '': { name: 'feed-fixture' } },
+          packages: {},
+        }),
+      )
       put('.gitignore', 'dist-bun/\nnode_modules/\n')
-      put('packages/protocol/src/version.ts', readFileSync(new URL('../../../packages/protocol/src/version.ts', import.meta.url)))
-      for (const migration of readdirSync(new URL('./migrations/drizzle/', import.meta.url), { withFileTypes: true })) {
-        if (migration.isDirectory()) put(`apps/server/src/migrations/drizzle/${migration.name}/migration.sql`, '')
+      put(
+        'packages/protocol/src/version.ts',
+        readFileSync(new URL('../../../packages/protocol/src/version.ts', import.meta.url)),
+      )
+      for (const migration of readdirSync(new URL('./migrations/drizzle/', import.meta.url), {
+        withFileTypes: true,
+      })) {
+        if (migration.isDirectory())
+          put(`apps/server/src/migrations/drizzle/${migration.name}/migration.sql`, '')
       }
-      const git = (...args: string[]) => execFileSync('git', args, { cwd: source, encoding: 'utf8' }).trim()
+      const git = (...args: string[]) =>
+        execFileSync('git', args, { cwd: source, encoding: 'utf8' }).trim()
       git('init', '--quiet')
       git('add', '.')
-      git('-c', 'user.name=Feed Fixture', '-c', 'user.email=person@example.com', 'commit', '--quiet', '-m', 'Development feed fixture')
+      git(
+        '-c',
+        'user.name=Feed Fixture',
+        '-c',
+        'user.email=person@example.com',
+        'commit',
+        '--quiet',
+        '-m',
+        'Development feed fixture',
+      )
+      const baselineSha = git('rev-parse', '--short=7', 'HEAD')
+      put('CHANGELOG.md', '# Fixture\n\n## [Unreleased]\n\nDevelopment feed update.\n')
+      git('add', '.')
+      git(
+        '-c',
+        'user.name=Feed Fixture',
+        '-c',
+        'user.email=person@example.com',
+        'commit',
+        '--quiet',
+        '-m',
+        'Next development release',
+      )
       process.env.PODIUM_DEV_SOURCE_ROOT = source
       saveConfig({ mode: 'server', updateChannel: 'dev' })
 
       // Only the upstream shell document is stubbed. All requests to the local feed
       // use real HTTP, including the publisher's refresh and the update-start resolve.
       const preload = join(root, 'shell-feed.js')
-      writeFileSync(preload, `
+      writeFileSync(
+        preload,
+        `
 const originalFetch = globalThis.fetch
 const shell = ${JSON.stringify({
-        version: '9.0.0-dev.1',
-        bridgeVersion: 1,
-        platforms: {
-          'linux-x86_64': {
-            url: 'https://github.com/madeinorbit/podium/releases/download/dev/Podium.AppImage',
-            signature: 'fixture-shell-signature',
+          version: '9.0.0-dev.1',
+          bridgeVersion: 1,
+          platforms: {
+            'linux-x86_64': {
+              url: 'https://github.com/madeinorbit/podium/releases/download/dev/Podium.AppImage',
+              signature: 'fixture-shell-signature',
+            },
           },
-        },
-      })}
+        })}
 globalThis.fetch = Object.assign(async (input, init) => {
   const url = input instanceof Request ? input.url : String(input)
   if (url.startsWith('https://') && url.endsWith('/dev/latest.json')) return Response.json(shell)
   return originalFetch(input, init)
 }, originalFetch)
-`)
+`,
+      )
       const reservation = Bun.serve({ port: 0, hostname: '127.0.0.1', fetch: () => new Response() })
       const port = reservation.port as number
       await reservation.stop(true)
@@ -354,7 +407,11 @@ globalThis.fetch = Object.assign(async (input, init) => {
         machineChild: {
           command: () => {
             const command = machineChildCommand({ location: storeLocation(), publicPort: port })
-            return { ...command, args: ['--preload', preload, ...(command.args ?? [])] }
+            return {
+              ...command,
+              args: ['--preload', preload, ...(command.args ?? [])],
+              env: { ...command.env, PODIUM_SOURCE_SHA: baselineSha },
+            }
           },
         },
       })
@@ -367,11 +424,12 @@ globalThis.fetch = Object.assign(async (input, init) => {
         expect(answer.status).toBe(200)
         return (await answer.json()).result.data
       }
-      const post = (procedure: string, input: unknown) => fetch(`${origin}/trpc/${procedure}`, {
-        method: 'POST',
-        headers: { origin, 'content-type': 'application/json' },
-        body: JSON.stringify(input),
-      })
+      const post = (procedure: string, input: unknown) =>
+        fetch(`${origin}/trpc/${procedure}`, {
+          method: 'POST',
+          headers: { origin, 'content-type': 'application/json' },
+          body: JSON.stringify(input),
+        })
       expect(server.hosts.live).toBeUndefined()
       expect(server.machineChild?.status().pid).not.toBe(process.pid)
       // Authentication must run even before anything has been published.
@@ -379,18 +437,27 @@ globalThis.fetch = Object.assign(async (input, init) => {
       expect((await fetch(manifestUrl, { headers: credential })).status).toBe(404)
 
       const proposal = await get('updates.proposal')
-      expect(proposal).toMatchObject({ state: 'pending', headSha: git('rev-parse', '--short=7', 'HEAD') })
+      expect(proposal).toMatchObject({
+        state: 'pending',
+        headSha: git('rev-parse', '--short=7', 'HEAD'),
+      })
       const { privateKey } = await server.database.updateSigningKey({ allowCreate: false })
       const platform = developmentPlatformTarget()
       const bytes = Buffer.from('signed development bundle fixture')
-      const signature = sign(null, bytes, createPrivateKey({
-        key: Buffer.from(privateKey, 'base64'), format: 'der', type: 'pkcs8',
-      })).toString('base64')
+      const signature = sign(
+        null,
+        bytes,
+        createPrivateKey({
+          key: Buffer.from(privateKey, 'base64'),
+          format: 'der',
+          type: 'pkcs8',
+        }),
+      ).toString('base64')
       const buildId = mintBuildId('20261214T000000Z', proposal.headSha)
       const file = devBundleFileName(proposal.version, '20261214T000000Z', platform)
       prepareBuildRecordDir(root, buildId)
       writeFileSync(join(buildBundlesDir(root, buildId), file), bytes)
-      writeFileSync(join(buildBundlesDir(root, buildId), file + '.sig'), signature)
+      writeFileSync(join(buildBundlesDir(root, buildId), `${file}.sig`), signature)
       writeBuildRecord(root, {
         recordVersion: 1,
         buildId,
@@ -398,17 +465,24 @@ globalThis.fetch = Object.assign(async (input, init) => {
         version: proposal.version,
         platforms: [platform],
         client: null,
-        artifacts: [{
-          platform, file, size: bytes.length,
-          digest: 'sha256-' + createHash('sha256').update(bytes).digest('base64'),
-          signature,
-        }],
+        artifacts: [
+          {
+            platform,
+            file,
+            size: bytes.length,
+            digest: `sha256-${createHash('sha256').update(bytes).digest('base64')}`,
+            signature,
+          },
+        ],
         signingKeyFingerprint: devBundleKeyFingerprint(privateKey),
         startedAt: '2026-12-14T00:00:00.000Z',
         outcome: 'signed',
         outcomeAt: '2026-12-14T00:00:00.000Z',
       })
-      const approved = await post('updates.approveProposal', { headSha: proposal.headSha, version: proposal.version })
+      const approved = await post('updates.approveProposal', {
+        headSha: proposal.headSha,
+        version: proposal.version,
+      })
       expect(approved.status).toBe(200)
       await until('the machine child to publish the signed build', async () => {
         const current = await get('updates.proposal')
@@ -421,11 +495,11 @@ globalThis.fetch = Object.assign(async (input, init) => {
       expect(manifest.headers.get('cache-control')).toBe('no-store')
       const target = UpdateTarget.parse(await manifest.json())
       expect(target.version).toBe(proposal.version)
-      expect((await fetch(manifestUrl + `?token=${token}`)).status).toBe(200)
+      expect((await fetch(`${manifestUrl}?token=${token}`)).status).toBe(200)
       const artifact = target.artifacts.headless?.platforms[platform]
       if (!artifact) throw new Error('the published feed has no host artifact')
       expect((await fetch(artifact.url.split('?')[0] as string)).status).toBe(401)
-      expect((await fetch(artifact.url + '-wrong')).status).toBe(401)
+      expect((await fetch(`${artifact.url}-wrong`)).status).toBe(401)
       const head = await fetch(artifact.url, { method: 'HEAD' })
       expect(head.status).toBe(200)
       expect(head.headers.get('content-length')).toBe(String(bytes.length))
@@ -454,8 +528,12 @@ globalThis.fetch = Object.assign(async (input, init) => {
       const answer = await started.json()
       expect(started.status).toBe(200)
       expect(answer.result.data.operationId).toBeString()
-      const operation = await server.permanent?.data.store.operations.get(answer.result.data.operationId)
-      expect(operation?.operation?.details).toMatchObject({ target: { version: proposal.version, trust: 'instance' } })
+      const operation = await server.permanent?.data.store.operations.get(
+        answer.result.data.operationId,
+      )
+      expect(operation?.operation?.details).toMatchObject({
+        target: { version: proposal.version, trust: 'instance' },
+      })
     } finally {
       await server?.close()
       restoreEnv(previous)

@@ -109,7 +109,7 @@ import {
 } from './modules/updates/installed-restart'
 import { startLocalUpdateParticipant } from './modules/updates/local-participant'
 import type { UpdateReality } from './modules/updates/operation'
-import type { ChannelFeed } from './modules/updates/release-target'
+import { type ChannelFeed, DEV_FEED_ROUTE } from './modules/updates/release-target'
 import { readOrCreateDevArtifactToken } from './modules/updates/signing-key'
 import { createSourceRedeployRequest } from './modules/updates/source-redeploy'
 import {
@@ -381,7 +381,8 @@ export class InstallationChildren {
       path === '/client' ||
       path === '/daemon' ||
       path === '/machine' ||
-      path.startsWith('/desktop-stream/')
+      path.startsWith('/desktop-stream/') ||
+      path.startsWith(`${DEV_FEED_ROUTE}/`)
     )
   }
 
