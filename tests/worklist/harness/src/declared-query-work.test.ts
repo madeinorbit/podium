@@ -275,7 +275,70 @@ function cells(work: WorkCounts): ScreenWorkCell[] {
   return SCREEN_ACTIONS.map((action) => ({ action, neighbourhood: ['addressed:row'], work }))
 }
 
+async function boardWorkerWork(scale: number, scan = false) {
+  const f = fixture(scale)
+  f.patch('session', 'live-seat', {
+    ...(f.values.get('session:live-seat') as object),
+    agentState: { phase: 'working', since: new Date(now).toISOString() },
+  })
+  f.pool.row('session', 'live-seat')
+  f.pool.hydrate()
+  let actual = -1
+  let stop = () => {}
+  if (scan) {
+    const size = f.pool.graph.size.bind(f.pool.graph)
+    vi.spyOn(f.pool.graph, 'size').mockImplementation((from, id, relation) => {
+      if (from === 'issue' && id === 'root' && relation === 'pageSessions') {
+        // Restore the real parent-bucket walk that a subset reader must avoid.
+        return [...f.pool.graph.many(from, id, relation)].length
+      }
+      return size(from, id, relation)
+    })
+  }
+  try {
+    const { work } = await measureWork(async () => {
+      insideReader('board.card', () => {
+        stop = autorun(() => {
+          actual = f.pool.issueObject('root').confirmedWorkingAgents
+        })
+      })
+    }, { pool: f.pool })
+    // Independent full-history oracle, outside the measured window. The
+    // archived members stay real relation members at both scales.
+    const ids = [...f.pool.graph.many('issue', 'root', 'pageSessions')]
+    const expected = ids.filter((id) => {
+      const session = f.values.get(`session:${id}`) as SessionView
+      return !session.archived && f.pool.sessionObject(id).confirmedWorking
+    }).length
+    expect(ids).toHaveLength(32 * scale + 1)
+    expect(expected).toBe(1)
+    expect(actual).toBe(expected)
+    return [{
+      action: 'navigate-by-ref',
+      neighbourhood: ['issue:root', 'session:live-seat'],
+      work,
+    }] satisfies ScreenWorkCell[]
+  } finally {
+    stop()
+    vi.restoreAllMocks()
+    f.pool.dispose()
+  }
+}
+
 describe('pool screens work ratios: declared query incrementality', () => {
+  it('keeps the board worker subset flat and rejects a real parent-history scan with identical answers', async () => {
+    const one = await boardWorkerWork(1), four = await boardWorkerWork(4)
+    const verdicts = screenWorkVerdicts(one, four, ['navigate-by-ref'])
+    expect(verdicts.some((value) => value.at1x > 0 && value.kind === 'elements')).toBe(true)
+    assertScreenWork(verdicts)
+    const scanOne = await boardWorkerWork(1, true), scanFour = await boardWorkerWork(4, true)
+    expect(() => assertScreenWork(screenWorkVerdicts(scanOne, scanFour, ['navigate-by-ref'])))
+      .toThrow(/elements consumer:board.card\/RelationList.ids/)
+    console.info('[board subset work]', JSON.stringify({ verdicts,
+      scan: screenWorkVerdicts(scanOne, scanFour, ['navigate-by-ref']).filter((value) => !value.passed),
+    }))
+  })
+
   it.each([1, 4])('identity observes only its declared membership at %ix', (scale) => {
     const f = fixture(scale)
     let ids: string[] = []
