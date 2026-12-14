@@ -296,13 +296,16 @@ async function boardWorkerWork(scale: number, scan = false) {
     })
   }
   try {
-    const { work } = await measureWork(async () => {
-      insideReader('board.card', () => {
-        stop = autorun(() => {
-          actual = f.pool.issueObject('root').confirmedWorkingAgents
+    const { work } = await measureWork(
+      async () => {
+        insideReader('board.card', () => {
+          stop = autorun(() => {
+            actual = f.pool.issueObject('root').confirmedWorkingAgents
+          })
         })
-      })
-    }, { pool: f.pool })
+      },
+      { pool: f.pool },
+    )
     // Independent full-history oracle, outside the measured window. The
     // archived members stay real relation members at both scales.
     const ids = [...f.pool.graph.many('issue', 'root', 'pageSessions')]
@@ -313,11 +316,13 @@ async function boardWorkerWork(scale: number, scan = false) {
     expect(ids).toHaveLength(32 * scale + 1)
     expect(expected).toBe(1)
     expect(actual).toBe(expected)
-    return [{
-      action: 'navigate-by-ref',
-      neighbourhood: ['issue:root', 'session:live-seat'],
-      work,
-    }] satisfies ScreenWorkCell[]
+    return [
+      {
+        action: 'navigate-by-ref',
+        neighbourhood: ['issue:root', 'session:live-seat'],
+        work,
+      },
+    ] satisfies ScreenWorkCell[]
   } finally {
     stop()
     vi.restoreAllMocks()
@@ -327,16 +332,25 @@ async function boardWorkerWork(scale: number, scan = false) {
 
 describe('pool screens work ratios: declared query incrementality', () => {
   it('keeps the board worker subset flat and rejects a real parent-history scan with identical answers', async () => {
-    const one = await boardWorkerWork(1), four = await boardWorkerWork(4)
+    const one = await boardWorkerWork(1),
+      four = await boardWorkerWork(4)
     const verdicts = screenWorkVerdicts(one, four, ['navigate-by-ref'])
     expect(verdicts.some((value) => value.at1x > 0 && value.kind === 'elements')).toBe(true)
     assertScreenWork(verdicts)
-    const scanOne = await boardWorkerWork(1, true), scanFour = await boardWorkerWork(4, true)
-    expect(() => assertScreenWork(screenWorkVerdicts(scanOne, scanFour, ['navigate-by-ref'])))
-      .toThrow(/elements consumer:board.card\/RelationList.ids/)
-    console.info('[board subset work]', JSON.stringify({ verdicts,
-      scan: screenWorkVerdicts(scanOne, scanFour, ['navigate-by-ref']).filter((value) => !value.passed),
-    }))
+    const scanOne = await boardWorkerWork(1, true),
+      scanFour = await boardWorkerWork(4, true)
+    expect(() =>
+      assertScreenWork(screenWorkVerdicts(scanOne, scanFour, ['navigate-by-ref'])),
+    ).toThrow(/elements consumer:board.card\/RelationList.ids/)
+    console.info(
+      '[board subset work]',
+      JSON.stringify({
+        verdicts,
+        scan: screenWorkVerdicts(scanOne, scanFour, ['navigate-by-ref']).filter(
+          (value) => !value.passed,
+        ),
+      }),
+    )
   })
 
   it.each([1, 4])('identity observes only its declared membership at %ix', (scale) => {
