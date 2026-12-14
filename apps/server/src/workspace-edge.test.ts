@@ -59,7 +59,7 @@ import {
   WORKSPACE_ENTRY_POINTS,
   type WorkspaceEdge,
 } from './workspace-edge'
-import { HostRefusal } from './workspace-host'
+import { HostRefusal, WorkspaceHost } from './workspace-host'
 import { accountMemberTest } from './workspace-suspension'
 
 const ORIGIN = 'https://podium.test'
@@ -969,6 +969,31 @@ describe('hosted edge, two workspaces in one database', () => {
         headers: { 'content-type': 'application/json', 'Podium-Workspace-Id': naming, ...headers },
         body: JSON.stringify(body),
       })
+
+    it('anonymous status requests do not retain cold data compositions', async () => {
+      const host = new WorkspaceHost({
+        exists: async (id) => id === servedA.id || id === servedB.id,
+        compose: async (id) => ({
+          ...(id === servedA.id ? servedA : servedB),
+          close: async () => {},
+        }),
+      })
+      edge = createWorkspaceEdge({
+        mode: 'hosted',
+        host,
+        sharedIdentity: { core: identityA.core, factsOf: memberOfRequest.factsOf },
+      })
+      try {
+        for (const id of [servedA.id, servedB.id]) {
+          const response = await server().request(`${ORIGIN}/auth/status?workspace=${id}`)
+          expect(response.status).toBe(200)
+          expect(await response.json()).toMatchObject({ needsAuth: true, authed: false })
+        }
+        expect(host.counts()).toMatchObject({ loaded: 0 })
+      } finally {
+        await host.close()
+      }
+    })
 
     it("refuses A's password at B's login, and signs in at A's", async () => {
       const login = { email: 'alice@example.test', password: PASSWORDS.alice }
