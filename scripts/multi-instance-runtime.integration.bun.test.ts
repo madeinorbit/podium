@@ -43,7 +43,7 @@ import {
   spawnHostAgent,
 } from '@podium/process/durable'
 import type { UpdateGrantMessage } from '@podium/protocol'
-import { SERVER_MOVE_CAPABILITY } from '@podium/protocol'
+import { Operation, ReleaseProposal, SERVER_MOVE_CAPABILITY } from '@podium/protocol'
 import { readDaemonHealth } from '@podium/runtime/daemon-health'
 import { earliestAdminMember } from '@podium/runtime/earliest-admin'
 import {
@@ -1654,7 +1654,8 @@ exec "$CANARY_REAL_CLI" "$@"
           ),
         'old supervisor-owned server in the machine child fleet',
       )
-      const proposal = await api.updates.proposal.query()
+      const proposed = await api.updates.proposal.query()
+      const proposal = proposed ? ReleaseProposal.parse(proposed) : undefined
       if (!proposal || proposal.state !== 'pending')
         throw new Error(`expected a pending release: ${JSON.stringify(proposal)}`)
       const nextBinary = buildPackagedCli(proposal.version, {
@@ -1699,9 +1700,10 @@ exec "$CANARY_REAL_CLI" "$@"
       })
       let publicationRefusal: string | undefined
       await waitUntil(async () => {
-        const current = await api.updates.proposal.query()
+        const proposed = await api.updates.proposal.query()
+        const current = proposed ? ReleaseProposal.parse(proposed) : undefined
         if (current?.state === 'failed') {
-          publicationRefusal = current.failure.logs
+          publicationRefusal = current.failure?.logs ?? 'Release publication failed without logs'
           return true
         }
         return readBuildRecord(spec.stateDir, buildId)?.outcome === 'published'
@@ -1725,7 +1727,9 @@ exec "$CANARY_REAL_CLI" "$@"
             .query({ kind: 'update', limit: 1 })
             .catch(() => undefined)
           if (!history) return false
-          const operation = history.find((candidate) => candidate.id === update.operationId)
+          const operation = history
+            .map((candidate) => Operation.parse(candidate))
+            .find((candidate) => candidate.id === update.operationId)
           if (operation?.state === 'failed') {
             refusal = new Error(
               `self-update failed; initial installKind=${initial?.installKind}: ` +
@@ -1764,9 +1768,9 @@ exec "$CANARY_REAL_CLI" "$@"
         const history = await api.operations.history
           .query({ kind: 'update', limit: 1 })
           .catch(() => [])
-        return history.some(
-          (operation) => operation.id === update.operationId && operation.state === 'done',
-        )
+        return history
+          .map((candidate) => Operation.parse(candidate))
+          .some((operation) => operation.id === update.operationId && operation.state === 'done')
       }, 'the successor to adopt and finish the durable update')
       const events = readFileSync(join(spec.stateDir, 'logs/machine.ndjson'), 'utf8')
       expect(events).toContain('update grant issued')

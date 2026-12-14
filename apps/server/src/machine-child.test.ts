@@ -99,8 +99,8 @@ describe("the parent forwards its machine child's ask to its own supervisor", ()
 describe('the API parent owns its machine child’s update backup', () => {
   function owner(): UpdateBackupStore {
     return {
-      preflightUpdateBackup: vi.fn(() => ({ ok: true })),
-      seedUpdateBackup: vi.fn(async () => ({ seeded: true, bytes: 42, ms: 1 })),
+      preflightUpdateBackup: vi.fn(() => ({ ok: true as const })),
+      seedUpdateBackup: vi.fn(async () => ({ seeded: true as const, bytes: 42, ms: 1 })),
       discardUpdateBackupSeed: vi.fn(),
       latestDatabaseSnapshot: vi.fn(() => '/state/db.backup-v1'),
     }

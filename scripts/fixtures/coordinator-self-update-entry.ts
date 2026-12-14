@@ -18,3 +18,5 @@ globalThis.fetch = Object.assign(async (...args: Parameters<typeof fetch>) => {
 }, originalFetch)
 
 await import('../cli-compiled.ts')
+
+export {}
