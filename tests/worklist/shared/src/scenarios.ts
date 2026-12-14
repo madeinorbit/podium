@@ -260,6 +260,11 @@ class FakeHub {
     listener.onState?.({ status: 'pending' })
     return () => {}
   }
+  /** No connected server: whole-feed readings stay unknown, like the topics. */
+  subscribeActivityFeed(listener: Parameters<SocketHub['subscribeActivityFeed']>[0]): () => void {
+    listener.onUnknown?.()
+    return () => {}
+  }
   machines(): never[] {
     return []
   }
