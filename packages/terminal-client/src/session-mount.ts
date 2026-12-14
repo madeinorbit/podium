@@ -505,11 +505,16 @@ export function mountSession(el: HTMLElement, opts: MountSessionOptions): Mounte
       const first = !firstFrameSeen && bytes.length > 0
       frameCount += 1
       frameBytes += bytes.length
-      view.write(bytes, first ? () => {
-        if (disposed) return
-        firstFrameParsed = true
-        trace('frame:first-parsed', { bytes: bytes.length })
-      } : undefined)
+      view.write(
+        bytes,
+        first
+          ? () => {
+              if (disposed) return
+              firstFrameParsed = true
+              trace('frame:first-parsed', { bytes: bytes.length })
+            }
+          : undefined,
+      )
       if (first) {
         firstFrameSeen = true
         trace('frame:first', { bytes: bytes.length })

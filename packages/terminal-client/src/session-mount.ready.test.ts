@@ -33,7 +33,12 @@ function fakeHub(): {
     sendViewportRequest: () => {},
     redraw: () => {},
     state: () => ({
-      role: 'detached', cols: 80, rows: 24, epoch: 0, connected: true, outputSeen: true,
+      role: 'detached',
+      cols: 80,
+      rows: 24,
+      epoch: 0,
+      connected: true,
+      outputSeen: true,
     }),
   }
   const hub = {
@@ -43,7 +48,11 @@ function fakeHub(): {
     },
     detach: () => {},
   } as unknown as SocketHub
-  return { hub, attached: () => cbs.onAttached?.(), frame: (bytes: Uint8Array) => cbs.onFrame?.(bytes) }
+  return {
+    hub,
+    attached: () => cbs.onAttached?.(),
+    frame: (bytes: Uint8Array) => cbs.onFrame?.(bytes),
+  }
 }
 
 describe('session-mount onReady', () => {
@@ -144,11 +153,16 @@ describe('ready terminal diagnostics', () => {
     const host = document.createElement('div')
     document.body.append(host)
     const { hub, attached, frame } = fakeHub()
-    const mounted = mountSession(host, { hub, sessionId: asSessionId('ready-check'), crop: 'scroll' })
+    const mounted = mountSession(host, {
+      hub,
+      sessionId: asSessionId('ready-check'),
+      crop: 'scroll',
+    })
     try {
       attached()
       if (condition !== 'no frame') frame(new TextEncoder().encode('private terminal text'))
-      if (condition === 'removed input') host.querySelector('textarea.xterm-helper-textarea')?.remove()
+      if (condition === 'removed input')
+        host.querySelector('textarea.xterm-helper-textarea')?.remove()
       vi.advanceTimersByTime(5_500)
       const check = terminalDiagnosticsSnapshot(asSessionId('ready-check')).find(
         (entry) => entry.event === event,
@@ -178,15 +192,19 @@ describe('ready terminal diagnostics', () => {
     withResizeObserver()
     const { hub, attached } = fakeHub()
     const mounted = mountSession(document.createElement('div'), {
-      hub, sessionId: asSessionId('disposed-check'), crop: 'scroll',
+      hub,
+      sessionId: asSessionId('disposed-check'),
+      crop: 'scroll',
     })
     try {
       attached()
       mounted.dispose()
       vi.advanceTimersByTime(6_000)
-      expect(terminalDiagnosticsSnapshot(asSessionId('disposed-check')).some(
-        (entry) => entry.event === 'ready:checked' || entry.event.startsWith('anomaly:'),
-      )).toBe(false)
+      expect(
+        terminalDiagnosticsSnapshot(asSessionId('disposed-check')).some(
+          (entry) => entry.event === 'ready:checked' || entry.event.startsWith('anomaly:'),
+        ),
+      ).toBe(false)
     } finally {
       mounted.dispose()
       vi.useRealTimers()

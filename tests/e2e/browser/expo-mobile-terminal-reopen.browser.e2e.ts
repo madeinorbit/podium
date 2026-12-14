@@ -117,15 +117,12 @@ test('mission actions reopen the same live terminal with its input and picture',
       })
       if (visit > 1) await page.waitForTimeout(5_500)
       await expect(page.getByText(/^Codex · In control/)).toBeVisible()
-      await expect(
-        page.getByRole('textbox', { name: 'Terminal input', exact: true }),
-      ).toHaveCount(1)
+      await expect(page.getByRole('textbox', { name: 'Terminal input', exact: true })).toHaveCount(
+        1,
+      )
       await expect(page.locator('.xterm-rows:visible')).toContainText(TERMINAL_REOPEN_READY)
       expect(
-        Math.max(
-          0,
-          ...frames.filter((frame) => frame.visit === visit).map((frame) => frame.bytes),
-        ),
+        Math.max(0, ...frames.filter((frame) => frame.visit === visit).map((frame) => frame.bytes)),
       ).toBeGreaterThan(1024 * 1024)
       if (visit === 1) {
         const box = await page.locator('[data-terminal-crop-viewport]').boundingBox()
