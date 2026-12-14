@@ -1604,6 +1604,7 @@ globalThis.fetch = Object.assign(async (input, init) => {
     const executable = join(installDir, 'podium')
     cpSync(initialBinary, executable)
     writeFileSync(join(installDir, 'VERSION'), `${oldVersion}\n`)
+    ensureInstanceStateIdentity({ instanceId: spec.id, dir: spec.stateDir })
     await seedNamedState(spec)
     const { privateKey } = readOrCreateUpdateSigningKey(spec.stateDir, {
       allowCreate: false,
