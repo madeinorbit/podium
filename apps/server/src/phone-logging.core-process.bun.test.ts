@@ -10,6 +10,7 @@ type ProbeWindow = Window & {
   phoneLoggingProbe: {
     ready: boolean
     renderError(): void
+    fillBuffer(): void
     reload(reason: string): void
     imageSize(
       uri: string,
@@ -82,6 +83,9 @@ test('phone browser records boots, global errors, render errors, reloads and pro
       if (url.pathname === '/probe.js')
         return new Response(bundle, { headers: { 'content-type': 'text/javascript' } })
       if (url.pathname.startsWith('/trpc/')) {
+        // Keep the full crash snapshot in flight while the final log handoff
+        // runs. Two keepalive requests of this size exceed the shared quota.
+        if (url.pathname === '/trpc/logs.crash') await Bun.sleep(250)
         const headers = new Headers(request.headers)
         for (const [key, value] of Object.entries(route.clientHeaders)) headers.set(key, value)
         return fetch(new URL(url.pathname + url.search, route.httpUrl), {
@@ -125,6 +129,7 @@ test('phone browser records boots, global errors, render errors, reloads and pro
       'boot and capture installation',
     )
     await page.evaluate(() => {
+      ;(window as ProbeWindow).phoneLoggingProbe.fillBuffer()
       setTimeout(() => {
         throw new Error('phone-global-probe')
       }, 0)

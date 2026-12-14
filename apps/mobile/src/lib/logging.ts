@@ -499,7 +499,8 @@ export function startMobileLogging(
     credentials: platform === 'web' ? 'include' : 'omit',
     ...(bearer ? { bearer } : {}),
     ...(headers ? { headers } : {}),
-    keepalive: platform === 'web',
+    // Reserve the shared 64 KiB keepalive quota for the final forwarded log.
+    // A full flight-recorder snapshot must not crowd that handoff out.
   }
   return installMobileLogging({
     transport: createFetchLogTransport(options),

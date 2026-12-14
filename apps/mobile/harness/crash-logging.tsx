@@ -1,4 +1,6 @@
 /** Browser proof against a disposable real API process; never part of the app entry. */
+
+import { createLogger } from '@podium/logger'
 import { useEffect, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { PhoneErrorBoundary } from '../src/client/PhoneErrorBoundary'
@@ -13,6 +15,7 @@ declare global {
     phoneLoggingProbe: {
       ready: boolean
       renderError(): void
+      fillBuffer(): void
       reload(reason: string): void
       imageSize: typeof readImageSize
     }
@@ -22,6 +25,8 @@ declare global {
 window.phoneLoggingProbe = {
   ready: false,
   renderError() {},
+  fillBuffer: () =>
+    createLogger('mobile:probe').warn('large flight recorder', { context: 'x'.repeat(45_000) }),
   reload: (reason) => navigatePhonePage(reason, () => window.location.reload()),
   imageSize: readImageSize,
 }
