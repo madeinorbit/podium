@@ -83,19 +83,19 @@ export const PROCESS_GUARD_ALLOWLIST: readonly ProcessGuardEntry[] = [
   },
   {
     file: 'apps/server/src/server.ts',
-    name: 'startServer:tempSweepWork',
+    name: 'bootServer:tempSweepWork',
     reason: 'own-transactions',
     why: "This process's own start-up sweep of its temporary files, waited for at close; it touches no workspace row.",
   },
   {
     file: 'apps/server/src/server.ts',
-    name: 'startServer:syncWorkerStarting',
+    name: 'bootServer:syncWorkerStarting',
     reason: 'own-transactions',
     why: "This process's own start of its Sync worker child, waited for at close; another process starts its own.",
   },
   {
     file: 'apps/server/src/server.ts',
-    name: 'startServer:jobsStarting',
+    name: 'bootServer:jobsStarting',
     reason: 'own-transactions',
     why: "This process's own start of its job runner, waited for at close; claims of jobs are guarded by the jobs row.",
   },
@@ -302,15 +302,15 @@ export const PROCESS_GUARD_ALLOWLIST: readonly ProcessGuardEntry[] = [
   },
   {
     file: 'apps/server/src/live/gateway/daemon-socket.ts',
-    name: 'wireDaemonSocket:pendingPreAuthFrames',
+    name: 'wireDaemonSocket:pendingFrames',
     reason: 'own-links',
-    why: 'Caps frames one daemon socket may send before it is authenticated; the socket exists only in this process.',
+    why: 'Caps queued frames of one daemon socket while its handshake and attach complete; the socket exists only in this process.',
   },
   {
     file: 'apps/server/src/live/gateway/daemon-socket.ts',
-    name: 'wireDaemonSocket:preAuthSerial',
+    name: 'wireDaemonSocket:serial',
     reason: 'own-links',
-    why: 'Orders the frames one daemon socket sends before authentication; the socket exists only in this process.',
+    why: 'Orders the frames of one daemon socket through its handshake and attach; the socket exists only in this process.',
   },
   {
     file: 'apps/server/src/live/gateway/daemon-socket.ts',
@@ -527,6 +527,24 @@ export const PROCESS_GUARD_ALLOWLIST: readonly ProcessGuardEntry[] = [
     name: 'MachineReportService.chains',
     reason: 'link-order',
     why: "One machine's report frames in arrival order; a batch saved through or under a moved epoch is given up and handled again from the database (modules/machine-reports/service.ts).",
+  },
+  {
+    file: 'apps/server/src/modules/machine-reports/service.ts',
+    name: 'MachineReportService.frames',
+    reason: 'link-order',
+    why: "Caps frames queued on this process's machine report link; savedThrough and epoch are compared inside the write before a batch applies (modules/machine-reports/service.ts).",
+  },
+  {
+    file: 'apps/server/src/modules/jobs/runner.ts',
+    name: 'JobRunner.stopRelease',
+    reason: 'own-transactions',
+    why: "Joins this stopping runner's own hold-release statement; store/jobs.ts releases only the rows matching its job holds, so another runner cannot join this work.",
+  },
+  {
+    file: 'apps/server/src/live/ownership-recheck.ts',
+    name: 'OwnershipRecheck.running',
+    reason: 'coalescing',
+    why: "Joins this process's live-holder re-read after a stalled frame; store/live-holder.ts reads the stored holder and epoch and fences writes, so another process re-checking its own holdings is harmless.",
   },
   {
     file: 'apps/server/src/modules/machine-nudges/index.ts',
