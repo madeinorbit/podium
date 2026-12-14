@@ -135,6 +135,8 @@ export interface LoadCounts {
   burstWrites: number
   burstFailed: number
   syncMissing: number
+  /** Feeds that never carried a write a newer write to the same row replaced (newest value wins). */
+  syncSuperseded: number
   prompts: number
   mails: number
   issueWrites: number
@@ -230,6 +232,7 @@ const emptyCounts = (): LoadCounts => ({
   burstWrites: 0,
   burstFailed: 0,
   syncMissing: 0,
+  syncSuperseded: 0,
   prompts: 0,
   mails: 0,
   issueWrites: 0,
@@ -326,6 +329,10 @@ interface PendingWrite {
   readonly answeredAt: number
   /** The client apps' feeds (by index) that carried it. */
   readonly seen: Set<number>
+  /** The row it changed (`session:<id>`, `issue:<id>`): a newer write to it supersedes this one. */
+  entity: string | undefined
+  /** A newer write changed the same row before every feed carried this one. */
+  superseded: boolean
 }
 
 class Reporter {
@@ -570,6 +577,7 @@ class ActiveWorkspace {
     /** The token the feeds carry; undefined for a write the feed does not carry as text. */
     token: string | undefined,
     burst = false,
+    entity?: string,
   ): Promise<{ ok: boolean; value?: unknown }> {
     const sentAt = Date.now()
     const answer = await this.api(path, input)
@@ -581,7 +589,11 @@ class ActiveWorkspace {
       } else counts.burstFailed++
     } else if (answer.ok) samples.apiWrite.push(answeredAt - sentAt)
     if (answer.ok && token !== undefined) {
-      this.writes.set(token, { sentAt, answeredAt, seen: new Set() })
+      if (entity !== undefined) {
+        for (const older of this.writes.values())
+          if (older.entity === entity) older.superseded = true
+      }
+      this.writes.set(token, { sentAt, answeredAt, seen: new Set(), entity, superseded: false })
     }
     return { ok: answer.ok, value: answer.value }
   }
@@ -597,6 +609,7 @@ class ActiveWorkspace {
       { sessionId: session.id, name },
       name,
       burst,
+      `session:${session.id}`,
     )
     if (done.ok) {
       entry.last = name
@@ -622,6 +635,8 @@ class ActiveWorkspace {
         burst,
       )
       const id = issueIdOf(done.value)
+      const created = this.writes.get(title)
+      if (created && id) created.entity = `issue:${id}`
       if (done.ok && id) {
         this.ledger.issues.set(id, { title, triedAfter: [], comments: 0 })
         counts.issueWrites++
@@ -637,7 +652,13 @@ class ActiveWorkspace {
     if (burst || roll < 0.6) {
       const title = this.token('t')
       entry.triedAfter.push(title)
-      const done = await this.trackedWrite('issues.update', { id, patch: { title } }, title, burst)
+      const done = await this.trackedWrite(
+        'issues.update',
+        { id, patch: { title } },
+        title,
+        burst,
+        `issue:${id}`,
+      )
       if (done.ok) {
         entry.title = title
         entry.triedAfter = []
@@ -887,6 +908,10 @@ class ActiveWorkspace {
     for (const [token, write] of this.writes) {
       if (now - write.answeredAt < 60_000) continue
       this.writes.delete(token)
+      if (write.superseded) {
+        counts.syncSuperseded += this.apps.length - write.seen.size
+        continue
+      }
       counts.syncMissing += this.apps.length - write.seen.size
       event(
         this.id,

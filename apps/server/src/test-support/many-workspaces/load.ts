@@ -120,7 +120,7 @@ interface OwnPostgres {
   restart(): Promise<number>
   /** Its cgroup's CPU time so far, seconds. */
   cpuSeconds(): number
-  lockWaitLog(): Promise<string[]>
+  lockWaitLog(): Promise<LockWait[]>
   remove(): Promise<void>
   readonly settings: Record<string, string>
 }
@@ -138,6 +138,8 @@ async function startOwnPostgres(): Promise<OwnPostgres> {
     effective_cache_size: '6GB',
     work_mem: '16MB',
     log_lock_waits: 'on',
+    // A lock wait's log line then carries its statement.
+    log_min_error_statement: 'log',
     deadlock_timeout: '200ms',
     track_io_timing: 'on',
   }
@@ -211,15 +213,62 @@ async function startOwnPostgres(): Promise<OwnPostgres> {
       const { stdout, stderr } = await run('docker', ['logs', PG_CONTAINER], {
         maxBuffer: 256 * 1024 * 1024,
       })
-      return `${stdout}\n${stderr}`
-        .split('\n')
-        .filter((line) => /still waiting for|acquired .* after/.test(line))
+      return lockWaits(`${stdout}\n${stderr}`.split('\n'))
     },
     async remove() {
       await docker('rm', '-f', PG_CONTAINER).catch(() => '')
       await docker('volume', 'rm', '-f', volume).catch(() => '')
     },
   }
+}
+
+/** One lock wait Postgres logged (`log_lock_waits`, past `deadlock_timeout`). */
+interface LockWait {
+  readonly pid: string
+  readonly relation: string | undefined
+  readonly statement: string | undefined
+  acquiredMs: number | undefined
+}
+
+/**
+ * The waits in Postgres's log: each `still waiting for` line, the relation of its `CONTEXT`
+ * line (a row lock names its table there), its `STATEMENT`, and how long until `acquired`.
+ */
+function lockWaits(lines: readonly string[]): LockWait[] {
+  const waits: LockWait[] = []
+  const open = new Map<string, LockWait>()
+  for (let index = 0; index < lines.length; index++) {
+    const line = lines[index] as string
+    const waiting = /process (\d+) still waiting for/.exec(line)
+    if (waiting) {
+      let relation: string | undefined
+      let statement: string | undefined
+      for (let next = index + 1; next < Math.min(lines.length, index + 8); next++) {
+        const follow = lines[next] as string
+        if (/\bLOG:/.test(follow)) break
+        relation ??= /relation "([^"]+)"/.exec(follow)?.[1]
+        statement ??= /STATEMENT:\s+(.*)$/.exec(follow)?.[1]?.replace(/\s+/g, ' ')
+      }
+      const wait: LockWait = {
+        pid: waiting[1] as string,
+        relation,
+        statement,
+        acquiredMs: undefined,
+      }
+      waits.push(wait)
+      open.set(wait.pid, wait)
+      continue
+    }
+    const acquired = /process (\d+) acquired .* after ([\d.]+) ms/.exec(line)
+    if (acquired) {
+      const wait = open.get(acquired[1] as string)
+      if (wait) {
+        wait.acquiredMs = Number(acquired[2])
+        open.delete(acquired[1] as string)
+      }
+    }
+  }
+  return waits
 }
 
 // ---- seeding the active workspaces ----------------------------------------------------------
@@ -998,6 +1047,7 @@ function clientView(events: readonly ClientEvent[], counts: LoadCounts) {
     apiCalls: counts.apiCalls ?? 0,
     apiFailed: counts.apiFailed ?? 0,
     syncMissing: counts.syncMissing ?? 0,
+    syncSuperseded: counts.syncSuperseded ?? 0,
     examples: events
       .filter((entry) => entry.kind !== 'feed-resume' && entry.kind !== 'feed-heal')
       .slice(0, 12),
@@ -1460,11 +1510,25 @@ async function main(): Promise<boolean> {
       ),
     )
     if (pg) {
-      const waits = await pg.lockWaitLog().catch(() => [])
+      const waits = await pg.lockWaitLog().catch(() => [] as LockWait[])
+      const tally = (key: (wait: LockWait) => string) => {
+        const out: Record<string, number> = {}
+        for (const wait of waits) out[key(wait)] = (out[key(wait)] ?? 0) + 1
+        return Object.fromEntries(
+          Object.entries(out)
+            .sort((a, b) => b[1] - a[1])
+            .slice(0, 8),
+        )
+      }
+      const acquired = waits.flatMap((wait) =>
+        wait.acquiredMs === undefined ? [] : [wait.acquiredMs],
+      )
       number('pg_lock_wait_log', {
-        lines: waits.length,
-        syncFeed: waits.filter((line) => /sync_feed/.test(line)).length,
-        examples: waits.slice(0, 10),
+        waitsOver200Ms: waits.length,
+        byRelation: tally((wait) => wait.relation ?? '(transaction)'),
+        byStatement: tally((wait) => wait.statement?.slice(0, 120) ?? '-'),
+        acquiredAfterMs: pct(acquired),
+        neverAcquired: waits.length - acquired.length,
       })
     }
     number('marks', sampler.marks)
