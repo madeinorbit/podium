@@ -48,7 +48,7 @@ import {
 import { applyPublicUrl } from '@podium/runtime/setup'
 import { listenUserSocket, serverControlSocketPath } from '@podium/runtime/user-socket'
 import { bootStage } from './boot-timing'
-import { serverBuildSourceDigest } from './build-version'
+import { packagedServerVersion, serverBuildSourceDigest } from './build-version'
 import { controlSocketHandler } from './control-socket'
 import { getFeatureStates } from './features'
 import { adoptStagedFirstAdminPassword, applyEnvFirstAdminPassword } from './first-admin-password'
@@ -611,8 +611,8 @@ export async function startInstallation(
   // swap/rollback/handover) while PODIUM_DEV_SOURCE_ROOT gives it the checkout
   // from which it may mint the next bundle. Production services omit the opt-in.
   const development = resolveDevelopmentRuntime({
-    // Must remain this literal read: build-bun replaces it with the packaged version.
-    packagedVersion: globalThis.process.env.PODIUM_APP_VERSION,
+    // The release define matches process.env, which this function's parameter shadows.
+    packagedVersion: packagedServerVersion(),
     sourceRunRoot: DEVELOPMENT_SOURCE_ROOT,
   })
   const devArtifactToken = readOrCreateDevArtifactToken()

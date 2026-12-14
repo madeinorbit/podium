@@ -5,6 +5,11 @@ import { DEVELOPMENT_SOURCE_ROOT } from './modules/updates/dev-bundle'
 let capturedSourceVersion: string | undefined
 let capturedSourceDigest: string | undefined
 
+/** Keep the release build's literal define outside scopes that name a ServerProcess `process`. */
+export function packagedServerVersion(): string | undefined {
+  return process.env.PODIUM_APP_VERSION
+}
+
 /** Product version for `/version` and Update: packaged channel, or dev+<sha>. Never `-dirty`. */
 export function captureServerBuildVersion(
   env: NodeJS.ProcessEnv = process.env,

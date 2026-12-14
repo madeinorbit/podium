@@ -470,9 +470,11 @@ function packagedDiagnostics(spec: InstanceSpec): string {
     'config.json',
     'machine.json',
     'logs/parent.log',
+    'logs/server.log',
     'logs/daemon.log',
     'logs/machine.log',
     'logs/parent.ndjson',
+    'logs/server.ndjson',
     'logs/daemon.ndjson',
     'logs/machine.ndjson',
     'run/parent.pid',
@@ -1786,6 +1788,12 @@ globalThis.fetch = Object.assign(async (input, init) => {
           grantId: journal?.grant.grantId,
           phase: journal?.phase,
         }),
+      )
+    } catch (error) {
+      throw new Error(
+        `${String(error)}\nLast server version: ${JSON.stringify(await version(spec))}\n` +
+          packagedDiagnostics(spec),
+        { cause: error },
       )
     } finally {
       await runPackagedCli(executable, spec, ['stop'], env)
