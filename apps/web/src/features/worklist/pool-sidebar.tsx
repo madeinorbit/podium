@@ -800,11 +800,7 @@ const ObservedPoolWorkSections = observer(function ObservedPoolWorkSections({
             onToggle={() => toggle(PINNED_FOLD_KEY)}
             testId="pinned-section-label"
           />
-          <FoldPanel
-            open={!pinnedCollapsed}
-            rowCount={pinned.length}
-            testId="pinned-section-rows"
-          >
+          <FoldPanel open={!pinnedCollapsed} rowCount={pinned.length} testId="pinned-section-rows">
             {windowRows(pinned, renderRow, 'pinned')}
           </FoldPanel>
         </m.div>

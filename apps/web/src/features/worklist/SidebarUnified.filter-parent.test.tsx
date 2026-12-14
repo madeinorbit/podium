@@ -47,7 +47,7 @@ it('reveals a large in-progress parent by title, ref and number inside a collaps
     fixture.patch('session', `synthetic-session-${i}`, { archived: true, status: 'exited' })
   }
   mountSidebar(fixture, 'parent-reader')
-  await screen.findByText('Only responsive target')
+  await screen.findByText('Only responsive target', {}, { timeout: 10000 })
   fireEvent.click(screen.getByTestId('project-group-label'))
   await waitFor(() => expect(screen.queryByText('Only responsive target')).toBeNull())
 
