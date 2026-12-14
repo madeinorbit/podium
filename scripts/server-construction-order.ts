@@ -63,6 +63,13 @@ export const SITES: CompositionSite[] = [
     note: "A workspace's api services, in every process (POD-8186, POD-8190): the data composition's services, built in dependency order on its ledger.",
   },
   {
+    id: 'start-live-installation',
+    file: 'apps/server/src/installation.ts',
+    kind: 'constructor',
+    container: 'startLiveInstallation',
+    note: 'The live installation wires telemetry, the publisher, update participation, the daemon link and the control socket after the shared installation exists.',
+  },
+  {
     id: 'start-sync-process',
     file: 'apps/server/src/sync-process.ts',
     kind: 'constructor',
