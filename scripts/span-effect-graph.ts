@@ -756,7 +756,7 @@ export const PORT_CAPABILITIES: Readonly<Record<string, PortRule>> = {
   },
   'apps/server/src/modules/automations/service.ts#AutomationsDeps.createIssue': {
     kind: 'contained',
-    why: 'The composition creates the automation issue through IssueCrudModule in the open store transaction with startNow false; rollback removes its rows.',
+    why: 'The composition creates the automation issue through IssueCrudModule in the open store transaction with startNow false; rollback removes its rows and the onIssueCreated observer runs only after the outer commit.',
   },
   'apps/server/src/modules/automations/service.ts#AutomationsDeps.spawnSession': {
     kind: 'contained',

@@ -1183,14 +1183,14 @@ export class IssueCrudModule {
       },
     )
     let wire = created
-    // Best-effort, isolated: an observer must never fail a create.
-    try {
-      this.store.deps.onIssueCreated?.({
-        issueId: row.id,
-        title: row.title,
-        ownerUserId: created.owner,
-      })
-    } catch {}
+    const creation = { issueId: row.id, title: row.title, ownerUserId: created.owner }
+    // A caller can still roll back the create (attach or an automation start).
+    // Best-effort observers see only committed issues and cannot fail the write.
+    afterCommit(() => {
+      try {
+        this.store.deps.onIssueCreated?.(creation)
+      } catch {}
+    }, 'issue-created-observer')
     if (input.parentId) wire = await this.hierarchy().reparent(writer, row.id, input.parentId)
     if (input.labels?.length) wire = await this.setLabels(writer, row.id, input.labels)
     const parentId = (await this.store.row(row.id))?.parentId

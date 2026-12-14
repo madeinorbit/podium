@@ -587,13 +587,43 @@ describe('IssueService event emission', () => {
         throw new Error('observer exploded')
       },
     })
-    expect(() =>
+    await expect(
       svc.crud.create(svc.reports.store.serverWriter, {
         repoPath: '/r',
         title: 'A',
         startNow: false,
       }),
-    ).not.toThrow()
+    ).resolves.toMatchObject({ title: 'A' })
+  })
+
+  it('onIssueCreated waits for the outer commit and is discarded on rollback', async () => {
+    const seen: unknown[] = []
+    const { svc, store } = await harness([], { onIssueCreated: (event) => seen.push(event) })
+    const created = await store.transact(async () => {
+      const issue = await svc.crud.create(svc.reports.store.serverWriter, {
+        repoPath: '/r',
+        title: 'committed',
+        startNow: false,
+      })
+      expect(seen).toEqual([])
+      return issue
+    })
+    expect(seen).toEqual([
+      { issueId: created.id, title: 'committed', ownerUserId: firstAdminMemberId() },
+    ])
+
+    await expect(
+      store.transact(async () => {
+        await svc.crud.create(svc.reports.store.serverWriter, {
+          repoPath: '/r',
+          title: 'rolled back',
+          startNow: false,
+        })
+        expect(seen).toHaveLength(1)
+        throw new Error('rollback after issue creation')
+      }),
+    ).rejects.toThrow('rollback after issue creation')
+    expect(seen).toHaveLength(1)
   })
 
   it('close emits issue.closed AND issue.ready for a dependent whose only blocker closed', async () => {
