@@ -14,6 +14,8 @@ const browser = await chromium.launch({
     ? { executablePath: `${cache}/${shell}/chrome-headless-shell-linux64/chrome-headless-shell` }
     : {}),
   args: ['--no-sandbox'],
+  // The lane's compiler libraries are not the VM's browser libraries.
+  env: { ...process.env, LD_LIBRARY_PATH: '' },
 })
 const errors: string[] = []
 const checks: string[] = []
