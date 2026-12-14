@@ -13,6 +13,7 @@ import {
 import { Hono } from 'hono'
 import { afterEach, expect, it } from 'vitest'
 import { openPrebuiltDaemonRelease, PREBUILT_DAEMON_ROUTE } from './prebuilt-daemon-release'
+import { resolveReleaseTarget } from './release-target'
 
 const execute = promisify(execFile)
 const roots: string[] = []
@@ -82,9 +83,20 @@ it('serves the matching signed feed, artifacts and bootstrap without a workspace
   const manifest = await (await app.request(`${PREBUILT_DAEMON_ROUTE}/podium-update.json`)).json()
   expect(manifest).toMatchObject({
     version: f.version,
-    trust: 'instance',
     daemonWire: { min: DAEMON_WIRE_VERSION, max: DAEMON_WIRE_VERSION },
   })
+  expect(manifest).not.toHaveProperty('trust')
+  expect(manifest).toMatchObject({ publisherPubkey: f.publicKey, sourceDigest: f.sourceDigest })
+  expect(
+    await resolveReleaseTarget('stable', {
+      feed: {
+        manifestUrl: `https://podium.example${PREBUILT_DAEMON_ROUTE}/podium-update.json`,
+        artifactBase: `https://podium.example${PREBUILT_DAEMON_ROUTE}/`,
+        trust: 'instance',
+      },
+      fetch: async (request, init) => await app.request(String(request), init),
+    }),
+  ).toMatchObject({ version: f.version, trust: 'instance' })
   const asset = manifest.artifacts.headless.platforms['linux-x86_64']
   const response = await app.request(new URL(asset.url).pathname)
   expect(response.status).toBe(200)

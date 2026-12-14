@@ -120,6 +120,9 @@ export async function openPrebuiltDaemonRelease(
     },
   })
   const installerUrl = `${base}/install.sh`
+  // The feed cannot nominate its own trust root. Consumers pin the deployment key
+  // through TLS enrollment, exactly as with a self-hosted development feed.
+  const { trust: _trust, ...manifest } = target
   const installer = [
     '#!/bin/sh',
     `export PODIUM_INSTALL_BASE=${quote(`${base}/install/${versionPath}`)}`,
@@ -143,7 +146,12 @@ export async function openPrebuiltDaemonRelease(
             ? (artifacts.find((artifact) => artifact.platform === platform) ?? null)
             : null,
         manifestPath: () => 'prebuilt',
-        readManifest: async () => JSON.stringify(target),
+        readManifest: async () =>
+          JSON.stringify({
+            ...manifest,
+            publisherPubkey: publication.publicKey,
+            sourceDigest: publication.sourceDigest,
+          }),
       })
       app.get(`${PREBUILT_DAEMON_ROUTE}/install.sh`, (c) =>
         c.text(installer, 200, { 'cache-control': 'no-store' }),
