@@ -1,11 +1,16 @@
 // workspace-scoped (POD-6959)
 
-import { UpdateChannel } from '@podium/model'
+import { type MachineId, UpdateChannel } from '@podium/model'
 import { CONVERGENCE_STATES, UpdateGrantMessage, UpdateTarget } from '@podium/protocol'
+import { updateFingerprint } from '@podium/runtime/machine-update'
 import { z } from 'zod'
 import type { TransactionRunner, WorkspaceDb } from '../../store/executor/sync-drizzle'
 import { MachineRecordWrites } from '../../store/machine-record-writes'
-import { readUpdateRecoveryValue, writeUpdateRecoveryValue } from '../../store/update-recovery'
+import {
+  insertHostedGrantValue,
+  readUpdateRecoveryValue,
+  writeUpdateRecoveryValue,
+} from '../../store/update-recovery'
 
 export const MachineFailureReason = z.object({
   code: z.string().optional(),
@@ -89,6 +94,32 @@ export class UpdateRecoveryStore {
     private readonly queries: UpdateRecoveryQueries,
     private readonly records = new MachineRecordWrites(),
   ) {}
+
+  /**
+   * One immutable grant per machine/publication across every hosted process.
+   * Persist the full frame before dispatch, so a crash after commit is recovered by
+   * re-delivering the same grant id; the daemon's grant runner joins duplicates.
+   */
+  async hostedGrant(
+    machineId: MachineId,
+    sourceDigest: string,
+    candidate: UpdateGrantMessage,
+  ): Promise<{ grant: UpdateGrantMessage; created: boolean }> {
+    const key = `updates.hosted-grant.v1:${machineId}:${updateFingerprint(candidate.target)}`
+    return await this.queries.createOrJoinTransaction(async () => {
+      const stored = await insertHostedGrantValue(
+        this.queries.db,
+        key,
+        JSON.stringify({ sourceDigest, grant: candidate }),
+      )
+      const value = z
+        .object({ sourceDigest: z.string(), grant: UpdateGrantMessage })
+        .parse(JSON.parse(stored.value))
+      if (value.sourceDigest !== sourceDigest)
+        throw new Error('hosted grant source differs from its publication')
+      return { grant: value.grant, created: stored.created }
+    })
+  }
 
   async read(): Promise<UpdateRecoverySnapshot | undefined> {
     const value = await readUpdateRecoveryValue(this.queries.db)

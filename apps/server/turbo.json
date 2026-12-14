@@ -4464,6 +4464,7 @@
         "src/store.changes.test.ts",
         "src/store.conversation-idle-writes.test.ts",
         "src/store.conversation-registry.test.ts",
+        "src/store.hosted-daemon-grants.test.ts",
         "src/store.issues.test.ts",
         "src/store.legacy-worktree-machine.test.ts",
         "src/store.lifecycle.test.ts",

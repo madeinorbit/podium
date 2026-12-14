@@ -34,3 +34,37 @@ export async function readUpdateRecoveryValue(db: WorkspaceDb): Promise<string |
 export async function writeUpdateRecoveryValue(db: WorkspaceDb, value: string): Promise<void> {
   await saveCheckpoint(db).run({ value })
 }
+
+// The workspace/key primary key is the cross-process authority for one hosted grant.
+const insertHostedGrant = prepared((db, t) =>
+  db
+    .insert(t.workspaceMeta)
+    .values({
+      workspaceId: WORKSPACE,
+      key: sql.placeholder('key'),
+      value: sql.placeholder('value'),
+    })
+    .onConflictDoNothing({ target: [t.workspaceMeta.workspaceId, t.workspaceMeta.key] })
+    .returning({ value: t.workspaceMeta.value })
+    .prepare(),
+)
+const hostedGrant = prepared((db, t) =>
+  db
+    .select({ value: t.workspaceMeta.value })
+    .from(t.workspaceMeta)
+    .where(inWorkspace(t.workspaceMeta, eq(t.workspaceMeta.key, sql.placeholder('key'))))
+    .prepare(),
+)
+
+/** Called in the grant transaction; a competing writer joins the stored grant. */
+export async function insertHostedGrantValue(
+  db: WorkspaceDb,
+  key: string,
+  value: string,
+): Promise<{ value: string; created: boolean }> {
+  const inserted = await insertHostedGrant(db).get({ key, value })
+  if (inserted) return { value: inserted.value, created: true }
+  const existing = await hostedGrant(db).get({ key })
+  if (!existing) throw new Error('hosted grant disappeared after its unique-key conflict')
+  return { value: existing.value, created: false }
+}

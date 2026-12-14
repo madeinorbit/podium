@@ -137,8 +137,8 @@ export const TABLE_RETENTION: Readonly<Record<string, TableRetention>> = {
     'One row per human whose access ever moved, plus the row naming where recording started.',
   ),
   meta: bounded('A fixed set of server keys.'),
-  workspace_meta: bounded(
-    "A fixed set of a workspace's keys (WORKSPACE_META_KEYS), one row each per workspace.",
+  workspace_meta: unbounded(
+    'Workspace keys and one immutable hosted update grant per machine/publication, retained so another process or delayed reconnect recovers the same execution authority.',
   ),
   workspace_secrets: bounded(
     "A fixed set of a workspace's secret keys, plus one per provider key a person stores.",

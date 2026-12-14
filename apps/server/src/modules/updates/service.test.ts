@@ -75,7 +75,16 @@ describe('UpdatesService', () => {
     const sourceDigest = 'abcdef0'.padEnd(40, '1')
     const recordGrant = vi.fn()
     const machine = m('hosted', { version: '0.4.0' })
-    const { svc, send } = make([machine], { hostedDaemonSource: sourceDigest, recordGrant })
+    const db = openDatabase(':memory:')
+    db.exec(WORKSPACE_META)
+    const persistence = new UpdateRecoveryStore(selfHostedQueriesOver(db))
+    const { svc, send } = make([machine], {
+      hostedDaemon: {
+        sourceDigest,
+        claimGrant: (id, grant) => persistence.hostedGrant(id, sourceDigest, grant),
+      },
+      recordGrant,
+    })
     await svc.targets.setTarget('dev', {
       version: '0.4.1',
       critical: true,
@@ -88,15 +97,19 @@ describe('UpdatesService', () => {
       svc.convergeHostedDaemon(asMachineId('hosted')),
       svc.convergeHostedDaemon(asMachineId('hosted')),
     ])
-    expect(send).toHaveBeenCalledTimes(1)
+    expect(send).toHaveBeenCalled()
+    expect(new Set(send.mock.calls.map((call) => call[1].grantId)).size).toBe(1)
+    expect(recordGrant).toHaveBeenCalledTimes(1)
     expect(recordGrant).toHaveBeenCalledWith(
       expect.objectContaining({
         initiator: { kind: 'hosted-deployment', sourceDigest },
         targetVersion: '0.4.1',
       }),
     )
+    const deliveries = send.mock.calls.length
     await svc.convergeHostedDaemon(asMachineId('hosted'))
-    expect(send).toHaveBeenCalledTimes(1)
+    expect(send).toHaveBeenCalledTimes(deliveries)
+    db.close()
 
     const selfHosted = make([machine])
     await selfHosted.svc.targets.setTarget('dev', {

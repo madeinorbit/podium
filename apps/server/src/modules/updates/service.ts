@@ -72,7 +72,13 @@ export class CoordinatorGrantUnavailableError extends Error {
 
 export interface UpdatesDeps {
   /** Only a deployment publishing its exact daemon build may grant on connection. */
-  hostedDaemonSource?: string
+  hostedDaemon?: {
+    sourceDigest: string
+    claimGrant(
+      machineId: MachineId,
+      candidate: UpdateGrantMessage,
+    ): Promise<{ grant: UpdateGrantMessage; created: boolean }>
+  }
   /** Synchronous checkpoint: execution authority must survive before dispatch. */
   recovery?: UpdateRecoveryPersistence
   /** A sealed transfer/recovery candidate may project, but never checkpoint or dispatch. */
@@ -307,8 +313,6 @@ export class UpdatesService {
   // Keep target-named terminal boot reports while a reconnecting machine is
   // absent from the live directory; replay them once it is visible again.
   private readonly terminalStatusesBeforeMachine = new Map<string, UpdateStatusMessage>()
-  /** A supervisor and its daemon can connect together; only one may plan the hosted grant. */
-  private hostedConvergence: Promise<void> = Promise.resolve()
   /** Reserved before planning, including when this host is not connected yet.
    * A missing/inactive operation handler holds the host; it never falls back to /grant. */
   private readonly coordinatorUpdates = new Map<
@@ -1197,20 +1201,15 @@ export class UpdatesService {
   }
 
   async convergeHostedDaemon(machineId: MachineId): Promise<void> {
-    const sourceDigest = this.deps.hostedDaemonSource
-    if (!sourceDigest || this.deps.recoveryOnly) return
-    const planned = this.hostedConvergence.then(async () => {
-      // Check after the preceding planner has checkpointed its grant. Progress and
-      // terminal failures retain their ordinary retry/repair semantics.
-      const state = this.machineStates.get(machineId)
-      if (state && state.state !== 'current') return
-      await this.authorizeMachine(machineId, {
-        initiator: { kind: 'hosted-deployment', sourceDigest },
-        eligibility: 'the enrolled machine must run the deployed server’s matching daemon',
-      })
+    const deployment = this.deps.hostedDaemon
+    if (!deployment || this.deps.recoveryOnly) return
+    const state = this.machineStates.get(machineId)
+    if (state && state.state !== 'current') return
+    // Concurrent processes may both plan; the database chooses their shared grant.
+    await this.authorizeMachine(machineId, {
+      initiator: { kind: 'hosted-deployment', sourceDigest: deployment.sourceDigest },
+      eligibility: 'the enrolled machine must run the deployed server’s matching daemon',
     })
-    this.hostedConvergence = planned.catch(() => undefined)
-    await planned
   }
 
   /** Every grant states its authority and records it durably (POD-2907). */
@@ -1893,7 +1892,7 @@ export class UpdatesService {
       }
       const grantId = this.deps.nextGrantId()
       this.lastGrantAuthority = Math.max(this.deps.now(), this.lastGrantAuthority + 1)
-      const grant: UpdateGrantMessage = {
+      let grant: UpdateGrantMessage = {
         type: 'updateGrant',
         grantId,
         issuedAt: this.lastGrantAuthority,
@@ -1903,6 +1902,15 @@ export class UpdatesService {
           : {}),
         target,
         ...(this.deps.updatePubkey ? { updatePubkey: this.deps.updatePubkey() } : {}),
+      }
+      let created = true
+      if (cause.initiator.kind === 'hosted-deployment') {
+        const deployment = this.deps.hostedDaemon
+        if (!deployment) throw new Error('hosted grant requires its deployment persistence')
+        const stored = await deployment.claimGrant(asMachineId(machineId), grant)
+        grant = stored.grant
+        created = stored.created
+        this.lastGrantAuthority = Math.max(this.lastGrantAuthority, grant.issuedAt ?? 0)
       }
       /**
        * BEFORE THE SEND, and that ordering is the difference between the two
@@ -1916,22 +1924,23 @@ export class UpdatesService {
        * participant applies in-process, and a durable append that comes after
        * is an append the handover can beat.
        */
-      this.recordGrant({
-        at: this.deps.now(),
-        grantId: grant.grantId,
-        machineId,
-        ...(machine?.name ? { machineName: machine.name } : {}),
-        channel,
-        targetVersion: target.version,
-        ...(machine?.version ? { fromVersion: machine.version } : {}),
-        initiator: cause.initiator,
-        eligibility: cause.eligibility,
-        ...(repair ? { repair: true } : {}),
-        // ONE ANSWER TO "IS THIS THIS SERVER?" (POD-3170's `coordinator` flag on
-        // the projection), rather than a second identity this module keeps for
-        // itself. The planner holds this machine last for the same fact.
-        handover: machine?.coordinator === true,
-      })
+      if (created)
+        this.recordGrant({
+          at: this.deps.now(),
+          grantId: grant.grantId,
+          machineId,
+          ...(machine?.name ? { machineName: machine.name } : {}),
+          channel,
+          targetVersion: target.version,
+          ...(machine?.version ? { fromVersion: machine.version } : {}),
+          initiator: cause.initiator,
+          eligibility: cause.eligibility,
+          ...(repair ? { repair: true } : {}),
+          // ONE ANSWER TO "IS THIS THIS SERVER?" (POD-3170's `coordinator` flag on
+          // the projection), rather than a second identity this module keeps for
+          // itself. The planner holds this machine last for the same fact.
+          handover: machine?.coordinator === true,
+        })
       this.retiredGrants.delete(machineId)
       this.pendingGrants.set(machineId, {
         channel,

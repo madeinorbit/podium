@@ -1307,7 +1307,19 @@ export class SessionRegistry {
       // The process's targets (POD-8192): resolved once for every workspace it holds. Only the
       // installation's workspace seeds them from its checkpoint.
       targets: channelTargets,
-      ...(deploymentUpdateKey ? { hostedDaemonSource: deploymentUpdateKey.sourceDigest } : {}),
+      ...(deploymentUpdateKey
+        ? {
+            hostedDaemon: {
+              sourceDigest: deploymentUpdateKey.sourceDigest,
+              claimGrant: async (machineId, grant) =>
+                await this.store.updateRecovery.hostedGrant(
+                  machineId,
+                  deploymentUpdateKey.sourceDigest,
+                  grant,
+                ),
+            },
+          }
+        : {}),
       restoresTargets: buildInstallation !== null,
       concurrency: 3,
       // Read per call for the same reason `MachinesService` reads it per call:

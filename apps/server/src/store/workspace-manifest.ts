@@ -818,6 +818,8 @@ export const WORKSPACE_META_KEYS: readonly KeyPattern[] = [
   // A workspace's update checkpoint and the last resolution of its fleet channel
   // (store/update-recovery.ts, machine-record-context.ts): its own machines (POD-8192).
   { key: 'updates.execution.v1' },
+  // Immutable hosted deployment grants, one per machine and publication.
+  { prefix: 'updates.hosted-grant.v1:' },
   { key: 'machines.fleet-channel.v1' },
 ]
 

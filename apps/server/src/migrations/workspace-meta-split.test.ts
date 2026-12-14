@@ -58,8 +58,11 @@ const WORKSPACE_SECRETS_AT_SPLIT = keysOf(WORKSPACE_SECRET_KEYS).filter(
 // The workspace's update keys were install keys at the split; a later migration moved them
 // (POD-8192, workspace-update-keys.test.ts). At the split they stay in meta.
 const META_KEYS_MOVED_AFTER_SPLIT = ['updates.execution.v1', 'machines.fleet-channel.v1']
+// Hosted grant receipts did not exist at the split; a look-ahead sample stays unknown there.
+const META_KEYS_CREATED_AFTER_SPLIT = ['updates.hosted-grant.v1:example']
 const WORKSPACE_META_AT_SPLIT = keysOf(WORKSPACE_META_KEYS).filter(
-  (key) => !META_KEYS_MOVED_AFTER_SPLIT.includes(key),
+  (key) =>
+    !META_KEYS_MOVED_AFTER_SPLIT.includes(key) && !META_KEYS_CREATED_AFTER_SPLIT.includes(key),
 )
 
 /** Keys no list names: they stay where they are. The lookalikes miss a family by one character. */
@@ -160,12 +163,15 @@ describe('meta and secrets split', () => {
   it('keeps the install keys and the keys no list names in the install tables, and nothing else', () => {
     expect(rowsOf(db, 'meta')).toEqual(
       sorted(
-        [...keysOf(INSTALL_META_KEYS), ...UNLISTED_META, ...META_KEYS_MOVED_AFTER_SPLIT].map(
-          (key) => ({
-            key,
-            value: seededValue(key),
-          }),
-        ),
+        [
+          ...keysOf(INSTALL_META_KEYS),
+          ...UNLISTED_META,
+          ...META_KEYS_MOVED_AFTER_SPLIT,
+          ...META_KEYS_CREATED_AFTER_SPLIT,
+        ].map((key) => ({
+          key,
+          value: seededValue(key),
+        })),
       ),
     )
     expect(rowsOf(db, 'server_secrets')).toEqual(

@@ -858,13 +858,6 @@ export const PROCESS_GUARD_ALLOWLIST: readonly ProcessGuardEntry[] = [
     until: 'POD-8131',
   },
   {
-    file: 'apps/server/src/modules/updates/service.ts',
-    name: 'UpdatesService.hostedConvergence',
-    reason: 'owned',
-    why: 'Orders hosted connect events against this service’s pendingGrants and machineStates; POD-8131 moves that grant decision and its serialization to rows.',
-    until: 'POD-8131',
-  },
-  {
     file: 'apps/server/src/modules/updates/channel-targets.ts',
     name: 'ChannelTargets.targets',
     reason: 'owned',
