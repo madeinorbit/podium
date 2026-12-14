@@ -25,7 +25,11 @@ async function freshPhone() {
         entityId: 'root',
         pinnedAt: OLD,
       })
-      server.put(ISSUE, 'remaining', issueValue('remaining', { parentId: 'root', stage: 'backlog' }))
+      server.put(
+        ISSUE,
+        'remaining',
+        issueValue('remaining', { parentId: 'root', stage: 'backlog' }),
+      )
       // These completed tasks are outside the startup policy's recent window.
       server.put(
         ISSUE,
