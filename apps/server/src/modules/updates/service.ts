@@ -7,7 +7,7 @@ import type {
   UpdateStatusMessage,
   UpdateTarget,
 } from '@podium/protocol'
-import { isHeadlessPlatform, targetPlatforms } from '@podium/protocol'
+import { isHeadlessPlatform, isProvablyNewer, targetPlatforms } from '@podium/protocol'
 import { updateFingerprint } from '@podium/runtime/machine-update'
 import { TRPCError } from '@trpc/server'
 import {
@@ -30,6 +30,7 @@ import {
   isPackagedRolloutTarget,
   machineCanTakeTargetPlatform,
   machineCanUseTargetTrust,
+  machineNeedsUpdate,
   offeredDeliveries,
   planWave,
   TERMINAL_STATES,
@@ -179,6 +180,7 @@ export const GRANT_TIMED_OUT_DETAIL = 'The machine stopped reporting progress wh
 /** The one decision an explicit per-machine Apply can produce. */
 export type MachineApplyOutcome =
   | { result: 'granted'; version: string }
+  /** The machine is on the target or on a provably newer release. */
   | { result: 'already-current'; version: string }
   | { result: 'source-checkout' }
   | { result: 'offline' }
@@ -1197,7 +1199,7 @@ export class UpdatesService {
         reason: (await this.targetUnavailableReasonFor(machineId)) ?? 'No target is available.',
       }
     }
-    if (machine.version === target.version) {
+    if (!machineNeedsUpdate(machine, target.version)) {
       return { result: 'already-current', version: machine.version }
     }
     // Before in-flight and before offline: this one does not clear when the
@@ -1254,6 +1256,9 @@ export class UpdatesService {
         result: 'no-target',
         reason: (await this.targetUnavailableReasonFor(machineId)) ?? 'No target is available.',
       }
+    }
+    if (isProvablyNewer(machine.version, target.version)) {
+      return { result: 'already-current', version: machine.version }
     }
     const trustRefusal = this.trustRefusal(machine, target)
     if (trustRefusal) return trustRefusal
@@ -1570,7 +1575,12 @@ export class UpdatesService {
         return {
           ...machine,
           state: currentState.state,
-          version: currentState.version,
+          // A retained grant cannot hide a version newer than this target. Equality still
+          // waits for execution confirmation: a supervisor announces before children start.
+          version:
+            targetVersion !== undefined && isProvablyNewer(machine.version, targetVersion)
+              ? machine.version
+              : currentState.version,
           ...(currentState.detail ? { detail: currentState.detail } : {}),
           ...(currentState.reason ? { reason: currentState.reason } : {}),
           ...(currentState.percent !== undefined ? { percent: currentState.percent } : {}),
@@ -1785,6 +1795,7 @@ export class UpdatesService {
     const issued: string[] = []
     for (const machineId of selected) {
       const machine = machines.find((candidate) => candidate.id === machineId)
+      if (machine && isProvablyNewer(machine.version, target.version)) continue
       const coordinatorHandler = this.coordinatorUpdates.get(machineId)
       // Intrinsic guard: boot/reconnect can dispatch before an operation has
       // assembled its context. A supervisor coordinator never receives /grant.

@@ -64,6 +64,21 @@ async function serviceFor(machines: unknown[], platforms: readonly string[]) {
 }
 
 describe('the update offer', () => {
+  it('keeps a newer machine in inventory without offering it an older release', async () => {
+    const svc = await serviceFor(
+      [
+        machine('newer', { version: '0.4.3' }),
+        machine('current', { version: '0.4.2' }),
+        machine('older', { version: '0.4.1' }),
+      ],
+      ['linux-x86_64'],
+    )
+    const snapshot = await fleetSnapshot(svc, { kind: 'external' })
+    expect(snapshot.behind).toBe(1)
+    expect(snapshot.machines.map((row) => row.id)).toEqual(['current', 'older'])
+    expect(snapshot.allMachines.map((row) => row.id)).toEqual(['newer', 'current', 'older'])
+  })
+
   it('exposes the failed step sentence and machine reason through tRPC after withdrawal', async () => {
     const svc = await serviceFor([machine('vps', { platform: 'linux-x86_64' })], ['linux-x86_64'])
     await svc.onStatus(asMachineId('vps'), {
@@ -96,17 +111,15 @@ describe('the update offer', () => {
       principal: userCommandPrincipal(SELF_HOSTED_WORKSPACE_ID, firstAdminMemberId(), 'admin'),
       capability: OPERATOR,
       serverPlacement: { kind: 'fleet', machineId: 'vps' },
-      registry: {
-        live: {
-          updates: svc,
-          operations: {
-            engine: {
-              active: async () => undefined,
-              history: async () => [{ operation }],
-            },
+      workspace: { services: {}, store: {} },
+      updateRollout: {
+        updates: svc,
+        operations: {
+          engine: {
+            active: async () => undefined,
+            history: async () => [{ operation }],
           },
         },
-        sessionStore: {},
       },
     } as unknown as Context)
     const snapshot = await caller.fleet()

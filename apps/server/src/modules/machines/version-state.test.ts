@@ -74,7 +74,12 @@ describe('deriveVersionState', () => {
     expect(deriveVersionState('0.4.2', '0.4.2')).toBe('current')
   })
 
-  it('is behind on any mismatch, without parsing either side as a semver', async () => {
+  it('is current when the machine is newer than the approved release', () => {
+    expect(deriveVersionState('0.4.3', '0.4.2')).toBe('current')
+    expect(deriveVersionState('0.4.1-dev.16+bbbbbbb', '0.4.1-dev.11+aaaaaaa')).toBe('current')
+  })
+
+  it('is behind when the reported version is older', async () => {
     expect(deriveVersionState('0.4.1', '0.4.2')).toBe('behind')
   })
 

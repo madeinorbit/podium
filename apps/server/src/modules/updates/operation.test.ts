@@ -185,6 +185,39 @@ const stepIds = (plan: { steps: Array<{ id: string }> }): string[] =>
 // ─────────────────────────── §3.1 the plan ───────────────────────────
 
 describe('planUpdateOperation', () => {
+  it('leaves newer machines, server and website out of an older release plan', () => {
+    const target = { ...packedTarget(), version: '0.4.1-dev.16+aaaaaaa' }
+    const newer = '0.4.1-dev.17+bbbbbbb'
+    const plan = planUpdateOperation(
+      planInput({
+        target,
+        appVersion: newer,
+        fleet: [
+          machine({ id: 'test-server', version: newer }),
+          machine({ id: 'newer-offline', version: newer, online: false }),
+          machine({ id: 'older', version: '0.4.1-dev.15+ccccccc' }),
+        ],
+      }),
+    )
+    expect(stepIds(plan)).toEqual([UPDATE_STEP_MACHINES])
+    expect(plan.steps[0]?.places?.map((place) => place.id)).toEqual(['older'])
+    expect(plan.deferred).toEqual([])
+  })
+
+  it('keeps older fleet updates startable without rebuilding a newer server website', () => {
+    const target = { ...packedTarget(), version: '0.4.1-dev.16+aaaaaaa' }
+    const input = planInput({
+      target,
+      appVersion: '0.4.1-dev.17+bbbbbbb',
+      sourceDigest: target.artifacts.web?.digest,
+      canPrepare: false,
+      canRebuildWeb: false,
+      fleet: [machine({ id: 'older', version: '0.4.1-dev.15+ccccccc' })],
+    })
+    expect(updateStartability(input)).toEqual({ startable: true })
+    expect(stepIds(planUpdateOperation(input))).toEqual([UPDATE_STEP_MACHINES])
+  })
+
   /**
    * THE STEP LIST IS THE PLAN, and the panel renders "step 2 of 4" straight off
    * it — so a step that was never going to do anything would make that sentence

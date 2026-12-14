@@ -7,6 +7,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { userCommandPrincipal } from './command-principal'
 import { SessionRegistry } from './live/relay'
 import type { SnapshotChildRunner } from './migrations/snapshot-verifier'
+import { ChannelTargets, openChannelTargets } from './modules/updates/channel-targets'
 import { updateStartPortsOf } from './modules/updates/handlers'
 import { updateOperationDetails } from './modules/updates/operation'
 import { appRouter } from './router'
@@ -52,6 +53,7 @@ const priorChannel = process.env.PODIUM_UPDATE_CHANNEL
 
 interface HarnessOptions {
   store?: SessionStore
+  channelTargets?: ChannelTargets
   serverInstallKind?: 'installed' | 'source'
   /**
    * THIS MACHINE'S OWN UPDATE RECEIVER (POD-2668): the host daemon on an
@@ -99,6 +101,7 @@ async function harness(requestCoordinatorRestart?: (() => void) | HarnessOptions
       : (requestCoordinatorRestart ?? {})
   const registry = await SessionRegistry.create(opts.store, undefined, {
     instanceId: 'updates-test',
+    channelTargets: opts.channelTargets ?? new ChannelTargets({ now: Date.now }),
   })
   const hostMachineId = registry.sessionStore.hostMachine!.id
   // Registry construction no longer enrolls the host. Supply the enrolled
@@ -492,7 +495,9 @@ describe('release target checks', () => {
     process.env.PODIUM_UPDATE_CHANNEL = 'stable'
     vi.stubEnv('PODIUM_UPDATE_FEED_POLLING', 'on')
     const fetchSpy = offline()
-    const { registry, caller } = await harness()
+    const { registry, caller } = await harness({
+      channelTargets: openChannelTargets({ now: Date.now, devChannelFeed: () => undefined }),
+    })
     await registry.live.updates.targets.refreshTarget('stable')
 
     const fleet = await caller.updates.fleet()
@@ -1713,6 +1718,79 @@ describe('updates tRPC', () => {
  * remainder retry.
  */
 describe('the update operation', () => {
+  it.each([
+    'standing',
+    'withdrawn',
+  ] as const)('starts with the latest approved release after a %s target', async (state) => {
+    process.env.PODIUM_APP_VERSION = '0.4.1-dev.15+aaaaaaa'
+    const latest = target('0.4.1-dev.16+bbbbbbb')
+    const resolveTarget = vi.fn(async () => latest)
+    const channelTargets = new ChannelTargets({ now: Date.now, resolveTarget })
+    const grants: unknown[] = []
+    const { registry, caller } = await harness({
+      channelTargets,
+      hostUpdateReceiver: (message) => grants.push(message),
+    })
+    try {
+      const old = target('0.4.1-dev.11+ccccccc')
+      await channelTargets.setTarget('dev', old)
+      if (state === 'withdrawn')
+        await channelTargets.withdrawFailedTarget('dev', old, 'The canary failed.')
+
+      const started = await caller.updates.start()
+      await registry.live.operations.engine.whenSettled(started.operationId)
+
+      expect(updateOperationDetails(started.operation!)?.target).toEqual(latest)
+      expect(resolveTarget).toHaveBeenCalledTimes(1)
+      expect(grants).toContainEqual(
+        expect.objectContaining({ type: 'updateGrant', target: latest }),
+      )
+      await registry.live.operations.engine.cancel(started.operationId)
+    } finally {
+      await registry.dispose()
+    }
+  })
+
+  it('refuses a stale target when the latest approved release cannot be checked', async () => {
+    process.env.PODIUM_APP_VERSION = '0.4.1-dev.10+aaaaaaa'
+    const channelTargets = new ChannelTargets({
+      now: Date.now,
+      resolveTarget: async () => {
+        throw new Error('Release feed is unavailable.')
+      },
+    })
+    const grants = vi.fn()
+    const { registry, caller } = await harness({ channelTargets, hostUpdateReceiver: grants })
+    try {
+      await channelTargets.setTarget('dev', target('0.4.1-dev.11+bbbbbbb'))
+      await expect(caller.updates.start()).rejects.toMatchObject({
+        code: 'PRECONDITION_FAILED',
+        message: expect.stringContaining('Release feed is unavailable.'),
+      })
+      expect(await caller.operations.history({ kind: 'update' })).toHaveLength(0)
+      expect(grants).not.toHaveBeenCalled()
+    } finally {
+      await registry.dispose()
+    }
+  })
+
+  it('refuses to start an older release on a newer machine', async () => {
+    process.env.PODIUM_APP_VERSION = '0.4.1-dev.17+aaaaaaa'
+    const release = target('0.4.1-dev.16+bbbbbbb')
+    const channelTargets = new ChannelTargets({ now: Date.now, resolveTarget: async () => release })
+    const grants = vi.fn()
+    const { registry, caller } = await harness({ channelTargets, hostUpdateReceiver: grants })
+    try {
+      await channelTargets.setTarget('dev', release)
+      expect((await caller.updates.fleet()).behind).toBe(0)
+      await expect(caller.updates.start()).rejects.toMatchObject({ code: 'PRECONDITION_FAILED' })
+      expect(await caller.operations.history({ kind: 'update' })).toHaveLength(0)
+      expect(grants).not.toHaveBeenCalled()
+    } finally {
+      await registry.dispose()
+    }
+  })
+
   async function behindHarness(options: Parameters<typeof harness>[0] = {}) {
     process.env.PODIUM_APP_VERSION = '0.4.1'
     const built = await harness(options)

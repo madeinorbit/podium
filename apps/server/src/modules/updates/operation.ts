@@ -16,6 +16,7 @@ import {
   buildsDiffer,
   classifyUpdateFailureDetail,
   isHeadlessPlatform,
+  isProvablyNewer,
   schemaRefusalNamesDaemonDatabase,
   targetPlatforms,
 } from '@podium/protocol'
@@ -49,6 +50,7 @@ import {
   machineCanTakeDelivery,
   machineCanTakeTargetPlatform,
   machineCanUseTargetTrust,
+  machineNeedsUpdate,
   machineRefusesDelivery,
   offeredDeliveries,
   TERMINAL_STATES,
@@ -1091,10 +1093,13 @@ export function planUpdateOperation(input: UpdatePlanInput): OperationPlan {
   const channelMachines = input.fleet.filter(
     (machine) => input.channelOf(machine) === input.channel && isPackagedRolloutTarget(machine),
   )
-  const serverDiffers = buildsDiffer(
-    { version: input.appVersion, digest: input.sourceDigest },
-    { version: target.version, digest: target.artifacts.web?.digest },
-  )
+  const serverIsNewer = isProvablyNewer(input.appVersion, target.version)
+  const serverDiffers =
+    !serverIsNewer &&
+    buildsDiffer(
+      { version: input.appVersion, digest: input.sourceDigest },
+      { version: target.version, digest: target.artifacts.web?.digest },
+    )
   // A source process can rebuild its own current checkout, but it cannot swap
   // to a package for a different checkout. The operator owns that transition.
   const sourceCannotTakeTarget = input.serverInstallKind === 'source' && serverDiffers
@@ -1106,7 +1111,9 @@ export function planUpdateOperation(input: UpdatePlanInput): OperationPlan {
   // Crash ownership is a local runtime fact, never persisted fleet policy.
   const desktopHosted = input.desktopSupervised === true
   const hostUpdatesThroughFleet =
-    host?.online === true && isPackagedRolloutTarget(host) && host.version !== target.version
+    host?.online === true &&
+    isPackagedRolloutTarget(host) &&
+    machineNeedsUpdate(host, target.version)
   const steps: OperationPlan['steps'] = []
   const deferred: DeferredPlace[] = []
   const awaiting: AwaitingAsk[] = []
@@ -1115,7 +1122,7 @@ export function planUpdateOperation(input: UpdatePlanInput): OperationPlan {
   // in this same behind set, so an all-in-one is a coordinator of a fleet of one.
   const behind = channelMachines.filter(
     (machine) =>
-      machine.version !== target.version &&
+      machineNeedsUpdate(machine, target.version) &&
       (input.onlyMachines === undefined || input.onlyMachines.includes(machine.id)),
   )
 
@@ -1199,7 +1206,8 @@ export function planUpdateOperation(input: UpdatePlanInput): OperationPlan {
   }
 
   const expectedWeb = target.artifacts.web?.digest
-  const webBehind = expectedWeb !== undefined && input.servedWebDigest !== expectedWeb
+  const webBehind =
+    !serverIsNewer && expectedWeb !== undefined && input.servedWebDigest !== expectedWeb
   if (
     input.serverPlacement.kind === 'fleet' &&
     !desktopHosted &&

@@ -47,6 +47,57 @@ describe('release-only target trust', () => {
   })
 })
 
+describe('human update target resolution', () => {
+  it('does not withdraw a newer publication when an older operation finishes failing', async () => {
+    const targets = new ChannelTargets({ now: Date.now })
+    const old = target('0.4.2')
+    const latest = target('0.4.3')
+    await targets.setTarget('stable', old)
+    await targets.setTargetFromProducer('stable', latest)
+
+    await targets.withdrawFailedTarget('stable', old, 'The old canary failed.')
+
+    expect(targets.target('stable')).toEqual(latest)
+    expect(targets.withdrawnTarget('stable')).toBeUndefined()
+  })
+
+  it('shares a fresh check with polling before reapproving a withdrawn release', async () => {
+    const release = target('0.4.2')
+    let resolve!: (target: UpdateTarget) => void
+    const resolveTarget = vi.fn(
+      () =>
+        new Promise<UpdateTarget>((done) => {
+          resolve = done
+        }),
+    )
+    const targets = new ChannelTargets({ now: Date.now, resolveTarget })
+    await targets.withdrawFailedTarget('stable', release, 'The canary failed.')
+
+    const poll = targets.refreshTarget('stable')
+    const start = targets.reapproveTarget('stable')
+    resolve(release)
+
+    expect(await poll).toBe(true)
+    expect(await start).toEqual({ status: 'ok' })
+    expect(resolveTarget).toHaveBeenCalledTimes(1)
+    expect(targets.target('stable')).toEqual(release)
+    expect(targets.withdrawnTarget('stable')).toBeUndefined()
+  })
+
+  it('does not reapprove a descriptor with an incompatible daemon wire range', async () => {
+    const release = target('0.4.2')
+    const targets = new ChannelTargets({
+      now: Date.now,
+      resolveTarget: async () => ({ ...release, daemonWire: { min: 999, max: 999 } }),
+    })
+    await targets.withdrawFailedTarget('stable', release, 'The canary failed.')
+
+    expect(await targets.reapproveTarget('stable')).toMatchObject({ status: 'unavailable' })
+    expect(targets.target('stable')).toBeUndefined()
+    expect(targets.withdrawnTarget('stable')).toEqual(release)
+  })
+})
+
 function workspace(
   targets: ChannelTargets,
   ids: readonly string[],
@@ -198,6 +249,20 @@ describe('the process publishes, each workspace follows', () => {
     running = false
     expect(await targets.publishNextTargets()).toEqual(['stable'])
     expect(targets.target('stable')?.version).toBe('0.4.3')
+  })
+
+  it('a newer publication after settlement replaces an older queued release', async () => {
+    const targets = new ChannelTargets({ now: Date.now })
+    let running = false
+    workspace(targets, ['a1'], { exclusiveOperationActive: async () => running })
+    await targets.setTargetFromProducer('stable', target('0.4.2'))
+    running = true
+    await targets.setTargetFromProducer('stable', target('0.4.3'))
+    running = false
+    await targets.setTargetFromProducer('stable', target('0.4.4'))
+
+    expect(await targets.publishNextTargets()).toEqual([])
+    expect(targets.target('stable')?.version).toBe('0.4.4')
   })
 })
 

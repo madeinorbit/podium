@@ -149,7 +149,7 @@ export class ChannelTargets {
   private readonly checks = new Map<UpdateChannel, ChannelCheckRecord>()
   /** One shared resolve per channel, for EVERY caller of `refreshTarget` (POD-2153). */
   private readonly incompleteFeeds = new Set<UpdateChannel>()
-  private readonly refreshesInFlight = new Map<UpdateChannel, Promise<boolean>>()
+  private readonly refreshesInFlight = new Map<UpdateChannel, Promise<UpdateTarget | undefined>>()
   /** Versions published while an exclusive operation held the group (§3.2). */
   private readonly nextTargets = new Map<UpdateChannel, UpdateTarget>()
   private readonly followers = new Set<TargetFollower>()
@@ -266,12 +266,16 @@ export class ChannelTargets {
    * back.
    */
   async setTargetUnavailable(channel: UpdateChannel, reason: string): Promise<void> {
-    this.unavailableReasons.set(channel, reason)
-    this.targets.delete(channel)
     // A queued version on a channel that can no longer advertise anything is not
     // waiting its turn, it is stale. Publishing it later would offer an update
     // this coordinator has just said it cannot produce.
     this.nextTargets.delete(channel)
+    await this.withdrawTarget(channel, reason)
+  }
+
+  private async withdrawTarget(channel: UpdateChannel, reason: string): Promise<void> {
+    this.unavailableReasons.set(channel, reason)
+    this.targets.delete(channel)
     await this.announce(channel, { kind: 'withdrawn', reason })
   }
 
@@ -281,9 +285,13 @@ export class ChannelTargets {
     target: UpdateTarget,
     reason: string,
   ): Promise<void> {
+    const standing = this.target(channel) ?? this.withdrawnTarget(channel)
+    if (standing && standing.version !== target.version) return
     const detail = `${TARGET_WITHDRAWN_TOKEN}: Target ${target.version} withdrawn. ${reason}`
     this.withdrawnTargets.set(channel, { target, reason: detail, withdrawnAt: this.deps.now() })
-    await this.setTargetUnavailable(channel, detail)
+    // Failure withdraws this operation's version, not a newer publication waiting for it.
+    // The terminal observer promotes that publication once the lifecycle group is free.
+    await this.withdrawTarget(channel, detail)
   }
 
   /** Retained for drift reporting only; this descriptor is not an offer or grant. */
@@ -291,20 +299,33 @@ export class ChannelTargets {
     return this.withdrawnTargets.get(channel)?.target
   }
 
-  /** Called only by the human operation-start mutation, never by feed refresh. */
-  async reapproveTarget(channel: UpdateChannel): Promise<void> {
+  /**
+   * Resolve a human start from the current feed, even when a checkpoint supplied a target.
+   * Only this path may reapprove a failed release still offered by that feed.
+   */
+  async reapproveTarget(channel: UpdateChannel): Promise<ChannelCheckOutcome> {
+    // A directly supplied producer is the authority when there is no feed resolver.
+    if (!this.deps.resolveTarget) return { status: 'ok' }
     const withdrawal = this.withdrawnTargets.get(channel)
-    if (!withdrawal) return
-    const offered = await this.deps.resolveTarget?.(channel)
-    if (offered?.version !== withdrawal.target.version) return
+    const offered = await this.resolveTarget(channel)
+    if (!offered) {
+      return (
+        this.checks.get(channel)?.outcome ?? {
+          status: 'unavailable',
+          reason: `${channel} target could not be checked.`,
+        }
+      )
+    }
+    if (!withdrawal || offered.version !== withdrawal.target.version) return { status: 'ok' }
     this.assertTrust(offered)
     // A publication or another withdrawal may have arrived while resolving.
-    if (this.withdrawnTargets.get(channel) !== withdrawal) return
+    if (this.withdrawnTargets.get(channel) !== withdrawal) return { status: 'ok' }
     this.withdrawnTargets.delete(channel)
     // Preserve terminal rows for this exact target. A new target clears them.
     this.targets.set(channel, offered)
     this.unavailableReasons.delete(channel)
     await this.announce(channel, { kind: 'reapproved' })
+    return { status: 'ok' }
   }
 
   setTarget(channel: UpdateChannel, target: UpdateTarget): Promise<void>
@@ -403,6 +424,7 @@ export class ChannelTargets {
 
     this.withdrawnTargets.delete(channel)
     this.unavailableReasons.delete(channel)
+    this.nextTargets.delete(channel)
     this.targets.set(channel, target)
     await this.announce(channel, { kind: 'published' })
   }
@@ -472,6 +494,10 @@ export class ChannelTargets {
   }
 
   async refreshTarget(channel: UpdateChannel): Promise<boolean> {
+    return (await this.resolveTarget(channel)) !== undefined
+  }
+
+  private resolveTarget(channel: UpdateChannel): Promise<UpdateTarget | undefined> {
     const inFlight = this.refreshesInFlight.get(channel)
     if (inFlight) return inFlight
 
@@ -488,38 +514,12 @@ export class ChannelTargets {
   }
 
   /**
-   * MAY A FRESHLY PULLED TARGET REPLACE THE STANDING ONE?
+   * The feed owns a channel's advertisement, including a release that was repointed to an
+   * older version. Per-machine eligibility independently prevents downgrading a newer machine.
    *
-   * Normally yes, unconditionally, and that is load bearing: the server is
-   * authority, so a channel that moves BACKWARDS — a bad release withdrawn, an
-   * edge tag repointed — must be able to roll the fleet back. A resolver that
-   * only ever moved forward would make rollback structurally impossible, which
-   * is the same reasoning `planConvergence` is built on.
-   *
-   * THE ONE EXCEPTION IS A CHANNEL THIS SERVER ALSO PUBLISHES INTO. On a source
-   * host, `dev` has two producers for the length of this transition: the feed
-   * (what has been RELEASED) and the local publisher's identity (what this
-   * checkout IS, spec §6 step 1, until POD-2507 turns it into a release
-   * proposal). When HEAD moves without a release they disagree, and they
-   * disagree in a knowable direction — the identity is a mint on the same
-   * lineage, so it is PROVABLY newer. Letting the daily refresh pull the last
-   * release over it would walk the read model back to a previous commit every
-   * time the tick fired, which is exactly what `devIdentityTarget`'s "never
-   * advertise an older commit's" rule existed to prevent.
-   *
-   * So: never regress a channel whose targets this server also mints. Rollback
-   * on such a channel is not lost — it is the publisher's to perform, by
-   * publishing the version it wants, which is the only actor that could know.
-   *
-   * THE PREDICATE ASKS ABOUT THE CANDIDATE, NOT ABOUT THE STANDING TARGET, and
-   * that direction is the whole fail-closed posture. `isProvablyNewer` answers
-   * false for two different situations — behind, and UNORDERABLE — so asking
-   * "is the standing one newer?" and inverting would ACCEPT an unorderable
-   * answer, which is a feed that has been hand-edited or corrupted saying
-   * something this server cannot reason about. Asking "is the candidate
-   * provably newer?" holds in both cases, which is the conservative reading of
-   * not knowing. (Written the other way round first; the unorderable arm below
-   * is what caught it.)
+   * A channel this server also publishes into has two producers. Its local publication must
+   * hold against a stale feed response: only the same version or a provably newer one may
+   * replace it. An unorderable candidate is not evidence that the channel advanced.
    */
   private resolvedMayReplace(channel: UpdateChannel, resolved: UpdateTarget): boolean {
     if (this.deps.locallyPublished?.(channel) !== true) return true
@@ -528,8 +528,8 @@ export class ChannelTargets {
     return isProvablyNewer(resolved.version, standing.version)
   }
 
-  /** True only when this attempt resolved a complete, current target. */
-  private async resolveIntoTarget(channel: UpdateChannel): Promise<boolean> {
+  /** The complete advertisement this attempt resolved; absent when the check failed. */
+  private async resolveIntoTarget(channel: UpdateChannel): Promise<UpdateTarget | undefined> {
     // NO SPECIAL CASE FOR `dev` ANY MORE (spec §1). It used to branch here and
     // merely REPORT on whatever the publisher had pushed, because there was no
     // dev feed to ask. There is one now, so every channel takes the same three
@@ -540,13 +540,13 @@ export class ChannelTargets {
       const reason = 'Release feed polling is disabled for this instance.'
       if (!this.target(channel)) this.unavailableReasons.set(channel, reason)
       this.recordCheck(channel, { status: 'unavailable', reason })
-      return false
+      return undefined
     }
     if (!this.deps.resolveTarget) {
       const reason = `${channel} target resolver is not configured.`
       this.unavailableReasons.set(channel, reason)
       this.recordCheck(channel, { status: 'unavailable', reason })
-      return false
+      return undefined
     }
     try {
       const previous = this.target(channel)
@@ -565,7 +565,7 @@ export class ChannelTargets {
         // online. Observers still need the resolved fleet fact even when the
         // descriptor itself requires no publication or recovery write.
         await this.announce(channel, { kind: 'confirmed' })
-        return true
+        return resolved
       }
       // setTarget clears any recorded unavailable reason, which is what stops a
       // failed boot-time resolve from being pinned as the eternal truth for the
@@ -573,7 +573,7 @@ export class ChannelTargets {
       if (this.resolvedMayReplace(channel, resolved))
         await this.setTargetFromProducer(channel, resolved)
       this.recordCheck(channel, { status: 'ok' })
-      return true
+      return resolved
     } catch (error) {
       if (error instanceof ReleasePublicationPendingError) this.incompleteFeeds.add(channel)
       const reason = describeError(error)
@@ -583,7 +583,7 @@ export class ChannelTargets {
       // different questions and this is where they stopped being one.
       if (!this.target(channel)) this.unavailableReasons.set(channel, reason)
       this.recordCheck(channel, { status: 'unavailable', reason })
-      return false
+      return undefined
     }
   }
 

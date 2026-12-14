@@ -1,6 +1,13 @@
-import { DAEMON_WIRE_VERSION, MIN_DAEMON_WIRE_VERSION, versionSupport, type WireVersionRange } from '@podium/protocol'
 import type { MachinePresenceSource, UpdateChannel } from '@podium/model'
-import type { ConvergenceState, UpdateTrustRoot } from '@podium/protocol'
+import {
+  type ConvergenceState,
+  DAEMON_WIRE_VERSION,
+  isProvablyNewer,
+  MIN_DAEMON_WIRE_VERSION,
+  type UpdateTrustRoot,
+  versionSupport,
+  type WireVersionRange,
+} from '@podium/protocol'
 
 import type { MachineFailureReason } from './recovery-store'
 
@@ -74,6 +81,14 @@ export interface WaveMachine {
 /** Explicit source checkouts are operators of their files, not package consumers. */
 export function isPackagedRolloutTarget(machine: Pick<WaveMachine, 'installKind'>): boolean {
   return machine.installKind !== 'source'
+}
+
+/** Ordinary updates never downgrade an orderable version. Unorderable labels still converge on a mismatch. */
+export function machineNeedsUpdate(
+  machine: Pick<WaveMachine, 'version'>,
+  targetVersion: string,
+): boolean {
+  return machine.version !== targetVersion && !isProvablyNewer(machine.version, targetVersion)
 }
 
 /**
@@ -258,6 +273,7 @@ export type WaveExclusion =
   | 'source-checkout'
   | 'offline'
   | 'already-current'
+  | 'newer-than-target'
   | 'in-flight'
   | 'terminal-verdict'
   | 'unsupported-delivery'
@@ -344,6 +360,7 @@ function ineligibility(
 ): WaveExclusion | undefined {
   if (!isPackagedRolloutTarget(machine)) return 'source-checkout'
   if (machine.version === ctx.targetVersion) return 'already-current'
+  if (!machineNeedsUpdate(machine, ctx.targetVersion)) return 'newer-than-target'
   if (IN_FLIGHT.has(machine.state)) return 'in-flight'
   if (TERMINAL_FAILURE.has(machine.state)) return 'terminal-verdict'
   if (!machine.online) return 'offline'
@@ -474,8 +491,11 @@ export function planWave(ctx: {
 }
 
 /** Publish-time fence: coordinator-last requires the running server to serve the target daemons. */
-export function targetDaemonWireRefusal(target: { daemonWire?: WireVersionRange }): string | undefined {
+export function targetDaemonWireRefusal(target: {
+  daemonWire?: WireVersionRange
+}): string | undefined {
   if (!target.daemonWire) return undefined // Legacy manifests predate range declarations.
-  if (versionSupport(target.daemonWire, DAEMON_WIRE_VERSION, MIN_DAEMON_WIRE_VERSION) === 'ok') return undefined
+  if (versionSupport(target.daemonWire, DAEMON_WIRE_VERSION, MIN_DAEMON_WIRE_VERSION) === 'ok')
+    return undefined
   return `Target daemon wire range ${target.daemonWire.min}–${target.daemonWire.max} does not overlap running server range ${MIN_DAEMON_WIRE_VERSION}–${DAEMON_WIRE_VERSION}.`
 }

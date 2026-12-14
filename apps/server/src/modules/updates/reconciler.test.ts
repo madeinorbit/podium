@@ -24,6 +24,7 @@ async function harness() {
   const resolveTarget = vi.fn(async (): Promise<UpdateTarget> => target)
   const deps = {
     resolveTarget,
+    locallyPublished: (channel: string) => channel === 'dev',
     machines: async () => machines,
     send,
     now: () => 1000,
@@ -175,16 +176,35 @@ describe('observation-only update reconciliation', () => {
     expect(restored.target('dev')?.version).toBe('0.4.3')
   })
 
-  it('does not reapprove a failed version that the feed no longer offers', async () => {
+  it('replaces a withdrawn target with the latest approved release when starting', async () => {
     const h = await harness()
     await h.observe(h.row('failed'), 'running')
     h.resolveTarget.mockResolvedValue({ ...target, version: '0.4.3' })
     await h.updates.targets.reapproveTarget('dev')
-    expect(h.updates.target('dev')).toBeUndefined()
-    expect(h.updates.targets.withdrawnTarget('dev')).toEqual(target)
-    expect(h.updates.targets.targetUnavailableReasonForChannel('dev')).toContain(
-      'Mac canary rejected',
-    )
+    expect(h.updates.target('dev')?.version).toBe('0.4.3')
+    expect(h.updates.targets.withdrawnTarget('dev')).toBeUndefined()
+    expect(h.updates.targets.targetUnavailableReasonForChannel('dev')).toBeUndefined()
+    expect(h.send).not.toHaveBeenCalled()
+  })
+
+  it('preserves a newer publication when the running target is withdrawn on failure', async () => {
+    const h = await harness()
+    let active = true
+    h.updates.targets.follow({
+      targetChanged: async () => {},
+      operationActive: async () => active,
+      exclusiveOperation: async () => ({ active, version: target.version }),
+    })
+    const next = { ...target, version: '0.4.3' }
+    await h.updates.targets.setTargetFromProducer('dev', next)
+    expect(h.updates.targets.nextTarget('dev')).toEqual(next)
+    active = false
+
+    await h.observe(h.row('failed'), 'running')
+
+    expect(h.updates.target('dev')).toEqual(next)
+    expect(h.updates.targets.nextTarget('dev')).toBeUndefined()
+    expect(h.updates.targets.withdrawnTarget('dev')).toBeUndefined()
     expect(h.send).not.toHaveBeenCalled()
   })
 

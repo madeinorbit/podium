@@ -1,3 +1,4 @@
+import { isProvablyNewer } from '@podium/protocol'
 import type { MachineVersionState } from './service'
 
 export function deriveVersionState(
@@ -5,5 +6,5 @@ export function deriveVersionState(
   target: string | undefined,
 ): MachineVersionState {
   if (!reported || !target) return 'unreported'
-  return reported === target ? 'current' : 'behind'
+  return reported === target || isProvablyNewer(reported, target) ? 'current' : 'behind'
 }

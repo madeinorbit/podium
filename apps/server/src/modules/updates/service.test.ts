@@ -71,6 +71,48 @@ const m = (id: string, over: Record<string, unknown> = {}) => ({
 })
 
 describe('UpdatesService', () => {
+  it('never grants an older release to a newer machine through a wave, Apply or repair', async () => {
+    const version = '0.4.1-dev.16+bbbbbbb'
+    const { svc, send } = make([m('newer', { version })])
+    await svc.targets.setTarget({
+      version: '0.4.1-dev.11+aaaaaaa',
+      critical: false,
+      artifacts: { headless: { delivery: 'feed', platforms: {} } },
+    })
+    await svc.authorize('dev')
+    await svc.tick('dev')
+    expect(await svc.authorizeMachine(asMachineId('newer'), TEST_APPLY)).toEqual({
+      result: 'already-current',
+      version,
+    })
+    expect(await svc.repairMachine(asMachineId('newer'), TEST_REPAIR)).toEqual({
+      result: 'already-current',
+      version,
+    })
+    expect(send).not.toHaveBeenCalled()
+  })
+
+  it('does not retry an older grant after its machine reports a newer running version', async () => {
+    const machines = [m('a')]
+    const { svc, send } = make(machines)
+    await svc.targets.setTarget({
+      version: '0.4.2',
+      critical: false,
+      artifacts: { headless: { delivery: 'feed', platforms: {} } },
+    })
+    await svc.authorize('dev')
+    expect(send).toHaveBeenCalledTimes(1)
+    machines[0]!.version = '0.4.3'
+    send.mockClear()
+
+    expect(await svc.reissueGrants('dev', undefined, TEST_RETRY)).toEqual([])
+    expect(await svc.authorizeMachine(asMachineId('a'), TEST_APPLY)).toEqual({
+      result: 'already-current',
+      version: '0.4.3',
+    })
+    expect(send).not.toHaveBeenCalled()
+  })
+
   it('keeps unchanged fleet reads and ticks out of the recovery write lane', async () => {
     const db = openDatabase(':memory:')
     db.exec(WORKSPACE_META)

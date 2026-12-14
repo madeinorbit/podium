@@ -1,7 +1,7 @@
 import { createLogger } from '@podium/logger'
 import { asMachineId, type MachineId, mintDeviceId, type UpdateChannel } from '@podium/model'
 import type { ConvergenceState, MobileWebIdentity, Operation } from '@podium/protocol'
-import { buildsDiffer, targetPlatforms } from '@podium/protocol'
+import { buildsDiffer, isProvablyNewer, targetPlatforms } from '@podium/protocol'
 import { stateDir } from '@podium/runtime/config'
 import { TRPCError } from '@trpc/server'
 import { serverBuildSourceDigest, serverBuildVersion } from '../../build-version'
@@ -46,6 +46,7 @@ import {
   isPackagedRolloutTarget,
   machineCanTakeTargetPlatform,
   machineCanUseTargetTrust,
+  machineNeedsUpdate,
   type WaveMachine,
 } from './wave'
 
@@ -236,7 +237,8 @@ export async function fleetSnapshot(
       onChannel.has(machine.id) &&
       isPackagedRolloutTarget(machine) &&
       (target === undefined ||
-        (machineCanUseTargetTrust(machine, target.trust) &&
+        ((machine.version === target.version || machineNeedsUpdate(machine, target.version)) &&
+          machineCanUseTargetTrust(machine, target.trust) &&
           machineCanTakeTargetPlatform(machine, targetPlatforms(target)))),
   )
   const targetVersion = target?.version
@@ -247,7 +249,7 @@ export async function fleetSnapshot(
             (machine) =>
               onChannel.has(machine.id) &&
               isPackagedRolloutTarget(machine) &&
-              machine.version !== targetVersion &&
+              machineNeedsUpdate(machine, targetVersion) &&
               !machineCanUseTargetTrust(machine, target.trust),
           )
           .map((machine) => ({
@@ -262,7 +264,7 @@ export async function fleetSnapshot(
   // nothing was happening while a machine fetched.
   const grantable = target !== undefined && fleetCanTakeTargetNow(target, machines)
   const behind = targetVersion
-    ? machines.filter((machine) => machine.version !== targetVersion).length
+    ? machines.filter((machine) => machineNeedsUpdate(machine, targetVersion)).length
     : 0
 
   return {
@@ -502,7 +504,13 @@ export async function updateStartPlan(
 ): Promise<OperationStartPlan<UpdateOperationContext>> {
   const context = await contextFromPorts(ports, extra, { includeDatabaseSnapshot: true })
   const updates = ports.updates
-  await updates.targets.reapproveTarget(context.channel)
+  // A repeated click follows the existing operation with its frozen target.
+  if (await ports.operations.engine.active(LIFECYCLE_EXCLUSION_GROUP))
+    return { context, createdBy: 'user' }
+  const check = await updates.targets.reapproveTarget(context.channel)
+  if (check.status === 'unavailable') {
+    return { refused: { code: UPDATE_PRECONDITION, message: check.reason } }
+  }
   if (!updates.target(context.channel)) {
     return {
       refused: {
@@ -551,7 +559,10 @@ export function updateStartability(input: UpdatePlanInput): UpdateStartability {
     }
   }
   const expectedWeb = input.target.artifacts.web?.digest
-  const webBehind = expectedWeb !== undefined && input.servedWebDigest !== expectedWeb
+  const webBehind =
+    !isProvablyNewer(input.appVersion, input.target.version) &&
+    expectedWeb !== undefined &&
+    input.servedWebDigest !== expectedWeb
   const serverBehind = buildsDiffer(
     { version: input.appVersion, digest: input.sourceDigest },
     { version: input.target.version, digest: input.target.artifacts.web?.digest },
