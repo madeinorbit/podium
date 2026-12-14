@@ -6,6 +6,7 @@ import { fullDevice } from '@podium/client-graph/full-device-fixture'
 import { createIssueBoardSource } from '@podium/client-graph/issue-board-source'
 import { issuePages } from '@podium/client-graph/issue-page'
 import { omitGone } from '@podium/client-graph/lookup'
+import { MissionViewReader } from '@podium/client-graph/mission-view'
 import { MobxPool } from '@podium/client-graph/pool'
 import * as runtimePool from '@podium/client-graph/runtime-pool'
 import type { ReaderQuestion } from '@podium/client-graph/shared/reader-questions'
@@ -330,6 +331,50 @@ async function boardWorkerWork(scale: number, scan = false) {
   }
 }
 
+async function menuCountWork(scale: number, scan = false) {
+  const f = fixture(scale),
+    issue = f.pool.issueObject('root'),
+    view = new MissionViewReader(f.pool)
+  let actual = -1
+  let stop = () => {}
+  if (scan)
+    vi.spyOn(issue, 'memberCount', 'get').mockImplementation(() => {
+      // Restore the real loading/ready walk used by the old menu count.
+      const members = issue.pageSessions.members
+      if (members === LOADING) throw new Error('Complete menu fixture did not load')
+      return members.length
+    })
+  try {
+    const { work } = await measureWork(
+      async () => {
+        insideReader('mission.menu', () => {
+          stop = autorun(() => {
+            const menu = view.menuIssue('root')
+            if (menu === LOADING || !menu) throw new Error('Menu fixture did not load')
+            actual = menu.sessionSummary?.total ?? -1
+          })
+        })
+      },
+      { pool: f.pool },
+    )
+    // The full-history count must remain exact even as its work stays flat.
+    const expected = [...f.pool.graph.many('issue', 'root', 'pageSessions')].length
+    expect(expected).toBe(32 * scale + 1)
+    expect(actual).toBe(expected)
+    return [
+      {
+        action: 'navigate-by-ref',
+        neighbourhood: ['issue:root'],
+        work,
+      },
+    ] satisfies ScreenWorkCell[]
+  } finally {
+    stop()
+    vi.restoreAllMocks()
+    f.pool.dispose()
+  }
+}
+
 describe('pool screens work ratios: declared query incrementality', () => {
   it('keeps the board worker subset flat and rejects a real parent-history scan with identical answers', async () => {
     const one = await boardWorkerWork(1),
@@ -351,6 +396,19 @@ describe('pool screens work ratios: declared query incrementality', () => {
         ),
       }),
     )
+  })
+
+  it('keeps the Mission menu count flat and rejects a real members-loading scan with identical answers', async () => {
+    const one = await menuCountWork(1),
+      four = await menuCountWork(4)
+    const verdicts = screenWorkVerdicts(one, four, ['navigate-by-ref'])
+    expect(verdicts.some((value) => value.at1x > 0 && value.kind === 'elements')).toBe(true)
+    assertScreenWork(verdicts)
+    const scanOne = await menuCountWork(1, true),
+      scanFour = await menuCountWork(4, true)
+    const scan = screenWorkVerdicts(scanOne, scanFour, ['navigate-by-ref'])
+    expect(() => assertScreenWork(scan)).toThrow(/elements consumer:mission\.menu\/Members\.loading/)
+    console.info('[menu count work]', JSON.stringify({ verdicts, scan: scan.filter((v) => !v.passed) }))
   })
 
   it.each([1, 4])('identity observes only its declared membership at %ix', (scale) => {
