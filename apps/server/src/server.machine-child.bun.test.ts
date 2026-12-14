@@ -322,15 +322,7 @@ describe('the development feed across the machine process boundary', () => {
         writeFileSync(join(source, path), body)
       }
       put('package.json', JSON.stringify({ name: 'feed-fixture', version: '9.0.0' }))
-      put(
-        'bun.lock',
-        JSON.stringify({
-          lockfileVersion: 1,
-          configVersion: 1,
-          workspaces: { '': { name: 'feed-fixture' } },
-          packages: {},
-        }),
-      )
+      execFileSync(process.execPath, ['install', '--ignore-scripts'], { cwd: source })
       put('.gitignore', 'dist-bun/\nnode_modules/\n')
       put(
         'packages/protocol/src/version.ts',
