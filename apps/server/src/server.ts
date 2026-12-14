@@ -2326,6 +2326,7 @@ async function bootServer(
             ? { handOffActivation: opts.handOffActivation }
             : {}),
           serverInstallKind: installation?.development.runningFromSource ? 'source' : 'installed',
+          ...(installation?.updateBackup ? { updateBackup: installation.updateBackup } : {}),
           serverPlacement,
           // POD-2766: `setup.activate` — the restart an operator can reach while
           // the data plane is blocked — reads this live and refuses any instance
@@ -2934,7 +2935,7 @@ async function bootServer(
             ? {}
             : { pipeSecret: machineQueryPipe.pipe.secret }),
         }),
-      forwardToSupervisor(),
+      forwardToSupervisor(undefined, installation?.updateBackup),
     )
     // Bootstrap reads have their own thread; jobs run in the background worker process.
     syncWorkerStarting = (async () => {

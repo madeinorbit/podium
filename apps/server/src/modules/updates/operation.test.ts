@@ -1400,7 +1400,7 @@ interface HarnessOptions {
   preflightDatabaseBackup?: UpdateOperationContext['preflightDatabaseBackup']
   seedDatabaseBackup?: UpdateOperationContext['seedDatabaseBackup']
   discardDatabaseBackupSeed?: UpdateOperationContext['discardDatabaseBackupSeed']
-  latestDatabaseSnapshot?: () => string | undefined
+  latestDatabaseSnapshot?: UpdateOperationContext['latestDatabaseSnapshot']
   legacyTransferActive?: () => boolean
   preparation?: () => { webReady: boolean; bundleReady: boolean; failureDetail?: string }
   serverPlacement?: UpdateOperationContext['serverPlacement']
@@ -2634,7 +2634,7 @@ describe('the step runners', () => {
       target: packedTarget(),
       appVersion: 'dev+abc1234',
       servedWebDigest: () => WEB_DIGEST,
-      latestDatabaseSnapshot: () => snapshotPath,
+      latestDatabaseSnapshot: async () => snapshotPath,
     })
     await h.engine.start(UPDATE_OPERATION_KIND, h.context())
     await h.engine.whenSettled('op_1')
@@ -4972,7 +4972,10 @@ describe('coordinator backup preflight activation boundary', () => {
     return { promise, resolve }
   }
 
-  async function fixture(online = true) {
+  async function fixture(
+    online = true,
+    discardDatabaseBackupSeed?: UpdateOperationContext['discardDatabaseBackupSeed'],
+  ) {
     const runtimeDir = mkdtempSync(join(tmpdir(), 'coordinator-barrier-'))
     const target = releaseFor(['linux-x64'])
     let approved: UpdateTarget | undefined = target
@@ -5042,6 +5045,7 @@ describe('coordinator backup preflight activation boundary', () => {
       },
       requestCoordinatorRestart: fallbackRestart,
       preflightDatabaseBackup: preflight,
+      ...(discardDatabaseBackupSeed ? { discardDatabaseBackupSeed } : {}),
     })
     const adapter = {
       runningVersion: () => '0.4.1',
@@ -5201,6 +5205,30 @@ describe('coordinator backup preflight activation boundary', () => {
       if (failure !== 'cancellation') expect((await f.h.read()).state).toBe('failed')
     } finally {
       vi.restoreAllMocks()
+      await f.close()
+    }
+  })
+
+  it('still cancels preparation when the database owner cannot discard its seed', async () => {
+    const discard = vi.fn(async () => {
+      throw new Error('database owner closed the lifecycle line')
+    })
+    const f = await fixture(true, discard)
+    try {
+      await f.start()
+      f.releasePreparation.resolve()
+      await f.preflighting.promise
+      f.failPreflight()
+      f.releasePreflight.resolve()
+      await f.receiptSettled.promise
+      await new Promise<void>((resolve) => setImmediate(resolve))
+      await f.h.engine.whenSettled('op_1')
+      expect(discard).toHaveBeenCalledTimes(1)
+      expect(f.executor.snapshot()!.phase).toBe('canceled')
+      expect(f.adapter.activate).not.toHaveBeenCalled()
+      expect((await f.h.read()).error?.detail).toContain('Not enough disk space')
+      expect(await f.oldServer()).toBe('old coordinator serving')
+    } finally {
       await f.close()
     }
   })

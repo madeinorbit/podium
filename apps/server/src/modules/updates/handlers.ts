@@ -7,9 +7,9 @@ import { TRPCError } from '@trpc/server'
 import { serverBuildSourceDigest, serverBuildVersion } from '../../build-version'
 import { attributionOf } from '../../command-principal'
 import { SELF_HOSTED_CAPABILITIES } from '../../server-mode'
-import type { SessionStore } from '../../store'
 import type { EffectRow } from '../../store/effects'
 import type { Context } from '../../trpc'
+import type { UpdateBackupStore } from '../../update-backup-control'
 import { familyState } from '../derived-family'
 import { awaitEffect } from '../effects/await'
 import { localRefreshOf } from '../local-refresh'
@@ -309,7 +309,7 @@ export function updateOperationContext(input: {
   preflightDatabaseBackup: NonNullable<UpdateOperationContext['preflightDatabaseBackup']>
   seedDatabaseBackup?: UpdateOperationContext['seedDatabaseBackup']
   discardDatabaseBackupSeed?: UpdateOperationContext['discardDatabaseBackupSeed']
-  latestDatabaseSnapshot?: () => string | undefined
+  latestDatabaseSnapshot?: UpdateOperationContext['latestDatabaseSnapshot']
   legacyTransferActive?: () => boolean
   requestCoordinatorRestart?: () => void | Promise<void>
   requestWebRebuild?: () => void
@@ -380,13 +380,7 @@ export function updateOperationContext(input: {
 export interface UpdateStartPorts {
   readonly updates: UpdatesService
   readonly operations: OperationsModule
-  readonly store: Pick<
-    SessionStore,
-    | 'preflightUpdateBackup'
-    | 'latestDatabaseSnapshot'
-    | 'seedUpdateBackup'
-    | 'discardUpdateBackupSeed'
-  >
+  readonly store: UpdateBackupStore
   readonly serverPlacement: ServerPlacement
   readonly serverInstallKind?: Context['serverInstallKind']
   readonly desktopSupervised?: boolean
@@ -406,7 +400,7 @@ export function updateStartPortsOf(ctx: Context): UpdateStartPorts {
   return {
     updates: rollout.updates,
     operations: rollout.operations,
-    store: state.store,
+    store: ctx.updateBackup ?? state.store,
     serverPlacement: serverPlacementOf(ctx),
     ...(ctx.serverInstallKind ? { serverInstallKind: ctx.serverInstallKind } : {}),
     ...(ctx.desktopSupervised ? { desktopSupervised: true } : {}),

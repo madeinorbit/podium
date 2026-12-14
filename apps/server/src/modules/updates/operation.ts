@@ -1552,9 +1552,9 @@ export interface UpdateOperationContext {
    */
   seedDatabaseBackup?: (target: UpdateTarget) => Promise<void>
   /** Remove a seed when this attempt ends without restarting the server. */
-  discardDatabaseBackupSeed?: () => void
+  discardDatabaseBackupSeed?: () => void | Promise<void>
   /** Verified recovery point to carry into a new operation's failure guidance. */
-  latestDatabaseSnapshot?: () => string | undefined
+  latestDatabaseSnapshot?: () => string | undefined | Promise<string | undefined>
   legacyTransferActive?: () => boolean
   /**
    * MUST BE AWAITED WHERE DURABILITY IS THE POINT.
@@ -2716,7 +2716,16 @@ async function runCoordinatorReplacement(
       heldCoordinatorUpdates.delete(operation.id)
     }
     // A database-sized seed is only worth its disk while a restart is coming.
-    if (!activated) context.discardDatabaseBackupSeed?.()
+    if (!activated) {
+      try {
+        await context.discardDatabaseBackupSeed?.()
+      } catch (error) {
+        log.warn('pre-migration backup seed cleanup failed', {
+          operationId: operation.id,
+          err: error,
+        })
+      }
+    }
     if (!activated && prepared) {
       log.warn('coordinator preparation abandoned before activation', {
         operationId: operation.id,
@@ -3279,7 +3288,7 @@ export async function planInputFrom(context: UpdateOperationContext): Promise<Up
     servedWebDigest: context.servedWebDigest?.(),
     canPrepare: context.requestDestBundle !== undefined,
     canRebuildWeb: context.requestWebRebuild !== undefined,
-    databaseSnapshotPath: context.latestDatabaseSnapshot?.(),
+    databaseSnapshotPath: await context.latestDatabaseSnapshot?.(),
     canRestartServer: context.requestCoordinatorRestart !== undefined,
     serverPlacement: context.serverPlacement,
     ...(context.desktopSupervised ? { desktopSupervised: true } : {}),

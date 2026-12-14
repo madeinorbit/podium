@@ -19,6 +19,7 @@ import { connect } from 'node:net'
 import { tmpdir } from 'node:os'
 import { basename, dirname, join, resolve } from 'node:path'
 import { storeEngineFor } from './store-database'
+import type { UpdateBackupStore } from './update-backup-control'
 
 /** The children that listen privately: each gets a folder of its own. */
 export type PrivateChildName = 'sync' | 'machine'
@@ -105,4 +106,5 @@ export function privateChildAddress(
 export interface MachineChildRun {
   readonly listener: PrivateListener
   readonly publicPort: number
+  readonly updateBackup?: UpdateBackupStore
 }

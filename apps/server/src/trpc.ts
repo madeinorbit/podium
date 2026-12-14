@@ -52,6 +52,7 @@ import { withOperation } from './store/executor/operation-scope'
 import { runWithQueryRouteNamed } from './store/executor/query-tags'
 import type { UsersRepository } from './store/users'
 import { isSupportPrincipal, supportMayCall } from './support-access'
+import type { UpdateBackupStore } from './update-backup-control'
 import type { DataComposition } from './workspace-composition'
 import { principalKind, runWithWorkLog } from './workspace-log-context'
 
@@ -169,6 +170,8 @@ export interface Context {
   /** Source-host only: schedule the verified redeploy unit after an operator
    * authorizes a target newer than this server's boot identity. */
   requestCoordinatorRestart?: () => void | Promise<void>
+  /** Self-update backup work belongs to the API process that owns the database lifecycle. */
+  updateBackup?: UpdateBackupStore
   /** `setup.activate` only, when no parent supervises this server: the launcher
    *  hands the activation to a detached `podium restart` (POD-7924). */
   handOffActivation?: () => Promise<'handed-off' | 'unavailable'>

@@ -822,6 +822,7 @@ export async function startInstallation(
     devArtifactToken,
     requestCoordinatorRestart,
     prepareCoordinatorUpdate,
+    updateBackup: process.options.asMachineChild?.updateBackup ?? store,
     devChannelFeed: () => devChannelFeed?.(),
     useDevChannelFeed: (feed) => {
       devChannelFeed = feed
@@ -1086,6 +1087,7 @@ export async function startLiveInstallation(
   const appVersion = process.appVersion
   const development = installation.development
   const { prepareCoordinatorUpdate, requestCoordinatorRestart } = installation
+  const updateBackup = installation.updateBackup ?? registry.sessionStore
   // THE REPAIRS OF INSTALLS FROM BEFORE A CHANGE, run once per start and never in a workspace
   // load (POD-8102 design point 11, POD-8103): a hosted workspace was never such an install.
   if (!recoveryOnly || rehearsal) await repairOldInstall(registry, store)
@@ -1258,12 +1260,12 @@ export async function startLiveInstallation(
       serverInstallKind: development.runningFromSource ? 'source' : 'installed',
       serverPlacement,
       ...(process.desktopSupervised ? { desktopSupervised: true } : {}),
-      preflightDatabaseBackup: async () => registry.sessionStore.preflightUpdateBackup(),
+      preflightDatabaseBackup: async () => await updateBackup.preflightUpdateBackup(),
       seedDatabaseBackup: async (target) => {
-        await registry.sessionStore.seedUpdateBackup(target)
+        await updateBackup.seedUpdateBackup(target)
       },
-      discardDatabaseBackupSeed: () => registry.sessionStore.discardUpdateBackupSeed(),
-      latestDatabaseSnapshot: () => registry.sessionStore.latestDatabaseSnapshot(),
+      discardDatabaseBackupSeed: () => updateBackup.discardUpdateBackupSeed(),
+      latestDatabaseSnapshot: () => updateBackup.latestDatabaseSnapshot(),
       ...(prepareCoordinatorUpdate ? { prepareCoordinatorUpdate } : {}),
       legacyTransferActive: () =>
         capabilities.serverTransfer && legacyTransferInProgress(stateDir()),
@@ -1392,7 +1394,7 @@ export async function startLiveInstallation(
     registry.live.updateEffects?.bindPorts({
       updates: registry.live.updates,
       operations: registry.live.operations,
-      store: registry.sessionStore,
+      store: updateBackup,
       serverPlacement,
       serverInstallKind: development.runningFromSource ? 'source' : 'installed',
       ...(process.desktopSupervised ? { desktopSupervised: true } : {}),

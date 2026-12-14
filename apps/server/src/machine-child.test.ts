@@ -6,6 +6,7 @@
 import type { ParentControlLink } from '@podium/runtime/parent-control'
 import { describe, expect, it, vi } from 'vitest'
 import { forwardToSupervisor } from './machine-child'
+import { machineChildUpdateBackup, type UpdateBackupStore } from './update-backup-control'
 
 function link(
   open: boolean,
@@ -92,5 +93,74 @@ describe("the parent forwards its machine child's ask to its own supervisor", ()
       ok: false,
       error: 'the supervisor closed the line before answering',
     })
+  })
+})
+
+describe('the API parent owns its machine child’s update backup', () => {
+  function owner(): UpdateBackupStore {
+    return {
+      preflightUpdateBackup: vi.fn(() => ({ ok: true })),
+      seedUpdateBackup: vi.fn(async () => ({ seeded: true, bytes: 42, ms: 1 })),
+      discardUpdateBackupSeed: vi.fn(),
+      latestDatabaseSnapshot: vi.fn(() => '/state/db.backup-v1'),
+    }
+  }
+
+  function client(forward: ReturnType<typeof forwardToSupervisor>) {
+    return machineChildUpdateBackup({ request: (_id, request) => ask(forward, request) })
+  }
+
+  it('uses the database owner without an outer supervisor and awaits each answer', async () => {
+    const backup = owner()
+    let discarded = false
+    backup.discardUpdateBackupSeed = vi.fn(async () => {
+      await new Promise<void>((resolve) => setImmediate(resolve))
+      discarded = true
+    })
+    const remote = client(forwardToSupervisor(() => undefined, backup))
+    expect(await remote.preflightUpdateBackup()).toEqual({ ok: true })
+    expect(await remote.seedUpdateBackup({ schema: { migrations: ['0001_initial'] } })).toEqual({
+      seeded: true,
+      bytes: 42,
+      ms: 1,
+    })
+    expect(backup.seedUpdateBackup).toHaveBeenCalledWith({
+      schema: { migrations: ['0001_initial'] },
+    })
+    expect(await remote.latestDatabaseSnapshot()).toBe('/state/db.backup-v1')
+    await remote.discardUpdateBackupSeed()
+    expect(discarded).toBe(true)
+  })
+
+  it('preserves the owner’s disk-space refusal and lifecycle errors', async () => {
+    const backup = owner()
+    backup.preflightUpdateBackup = () => ({ ok: false, detail: 'Not enough disk space' })
+    backup.seedUpdateBackup = async () => {
+      throw new Error('database owner is shutting down')
+    }
+    const remote = client(forwardToSupervisor(() => undefined, backup))
+    expect(await remote.preflightUpdateBackup()).toEqual({
+      ok: false,
+      detail: 'Not enough disk space',
+    })
+    await expect(remote.seedUpdateBackup({})).rejects.toThrow('database owner is shutting down')
+  })
+
+  it('refuses malformed or unavailable backup requests without forwarding them', async () => {
+    const backup = owner()
+    const outer = link(true, async () => ({ ok: true }))
+    const forward = forwardToSupervisor(() => outer.line, backup)
+    expect(
+      await ask(forward, { kind: 'update-backup', action: 'seed', migrations: ['0001', 42] }),
+    ).toMatchObject({ ok: false, error: 'Invalid update backup migration list' })
+    expect(await ask(forward, { kind: 'update-backup', action: 'unknown' })).toMatchObject({
+      ok: false,
+      error: 'Unknown update backup action',
+    })
+    await expect(
+      client(forwardToSupervisor(() => outer.line)).preflightUpdateBackup(),
+    ).rejects.toThrow('this server has no database backup owner')
+    expect(backup.seedUpdateBackup).not.toHaveBeenCalled()
+    expect(outer.request).not.toHaveBeenCalled()
   })
 })

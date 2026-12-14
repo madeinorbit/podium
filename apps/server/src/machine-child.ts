@@ -64,6 +64,12 @@ import type { ServerHandle } from './server'
 import type { ServerMode } from './server-mode'
 import { STORE_SECOND_WRITER_ENV } from './store'
 import { storeEngineFor } from './store-database'
+import {
+  answerUpdateBackupRequest,
+  isUpdateBackupRequest,
+  machineChildUpdateBackup,
+  type UpdateBackupStore,
+} from './update-backup-control'
 
 const log = createLogger('server:machine-child')
 
@@ -145,10 +151,22 @@ export function machineChildCommand(input: {
  */
 export function forwardToSupervisor(
   link: () => ParentControlLink | undefined = parentControlLink,
+  updateBackup?: UpdateBackupStore,
 ): NonNullable<ChildSupervisorOptions['onControlRequest']> {
   return (request, respond) => {
     const requestId = typeof request.requestId === 'string' ? request.requestId : randomUUID()
     const refused = (error: string) => respond({ requestId, kind: request.kind, ok: false, error })
+    if (isUpdateBackupRequest(request)) {
+      if (!updateBackup) {
+        refused('this server has no database backup owner')
+        return
+      }
+      void answerUpdateBackupRequest(updateBackup, request).then(
+        (value) => respond({ requestId, kind: request.kind, ok: true, value }),
+        (error: unknown) => refused(describeError(error)),
+      )
+      return
+    }
     const line = link()
     if (line?.open() !== true) {
       refused('this server has no supervisor to ask')
@@ -236,7 +254,13 @@ export async function runMachineChildIfRequested(
   handle = await startServer({
     roles: ['machine'],
     mode,
-    asMachineChild: { listener, publicPort },
+    asMachineChild: {
+      listener,
+      publicPort,
+      ...(lifecycle
+        ? { updateBackup: machineChildUpdateBackup({ request: lifecycle.requestControl }) }
+        : {}),
+    },
   })
   if ('unix' in listener) chmodSync(listener.unix, 0o600)
   if (stopping) {
