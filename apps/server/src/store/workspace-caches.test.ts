@@ -13,7 +13,7 @@
  *   | committed-row and table-write listeners| per workspace store and repository instance         |
  *   | machine credential fence and links     | per workspace (machines service instance)      |
  *   | perf principal digests                 | (workspace, principal)                         |
- *   | update coordinator maps                | install-level, by update id                    |
+ *   | update execution checkpoints           | per workspace; channel targets are process-wide |
  *   | kind schemas                           | code; the generations are per workspace        |
  *   | access stop holds (POD-7880)           | per workspace store (local refresh of its own) |
  *
@@ -25,9 +25,9 @@
  *
  * CACHES THE TABLE DOES NOT LIST (a sweep of `apps/server/src` and `packages/sync/src` for
  * module-level maps and cache, memo and snapshot fields), also reported:
- *   - `RepoRepository`'s registry read (`store/repos.ts`, `cached`): the `repos` and
- *     `repo_prefixes` rows. Workspace data, per repository instance; the table-write case
- *     below holds it (the same root, a different prefix in each workspace).
+ *   - `RepoRepository`'s registry read (`store/repos.ts`, `registry`): the `repos` and
+ *     `repo_prefixes` rows. Workspace data, held within a transaction, operation or explicit
+ *     read scope; the table-write case below holds it in one scope for both repositories.
  *   - `FeedIdentityRegistry` (`packages/sync/src/feed/identity.ts`, `cached`): the feed's id and
  *     epoch, from `sync_feed`. Workspace data, one registry per relay over its store's sync
  *     repository; the feed identity case below holds it.
@@ -329,13 +329,10 @@ describe('the cache table of design 2.8, each row with the same key in both work
     expect(heard.b).toEqual([])
   })
 
-  it('the table-write announcer is the workspace’s: A invalidates only A, and B keeps its read', async () => {
+  it('the table-write announcer is the workspace’s: A invalidates only A, and B keeps its scoped read', async () => {
     // The same root in both workspaces, a different prefix in each.
     await stores.a.repos.addRepo('/repo', MACHINE, 'https://example.test/project.git', 'AAA')
     await stores.b.repos.addRepo('/repo', MACHINE, 'https://example.test/project.git', 'BBB')
-    // Each repository holds its registry read.
-    expect(await stores.a.repos.prefixForPath('/repo/src')).toBe('AAA')
-    expect(await stores.b.repos.prefixForPath('/repo/src')).toBe('BBB')
     expect(stores.a.tableWrites).not.toBe(stores.b.tableWrites)
     const heard: Record<Tag, string[]> = { a: [], b: [] }
     for (const tag of TAGS) {
@@ -343,15 +340,20 @@ describe('the cache table of design 2.8, each row with the same key in both work
         stores[tag].tableWrites.subscribe(table, () => heard[tag].push(table))
       }
     }
-    stores.a.tableWrites.wrote('repos', 'repo_prefixes')
-    expect(heard).toEqual({ a: ['repos', 'repo_prefixes'], b: [] })
-    // The unrelated workspace never re-reads the registry it already holds.
-    const b = await countStatements(stores.b, () => stores.b.repos.prefixForPath('/repo/src'))
-    expect(b.result).toBe('BBB')
-    expect(b.statements).toBe(0)
-    await stores.a.repos.setRepoPrefix(MACHINE, '/repo', 'AAB')
-    expect(await stores.a.repos.prefixForPath('/repo/src')).toBe('AAB')
-    expect(await stores.b.repos.prefixForPath('/repo/src')).toBe('BBB')
+    // Registry rows are held only inside an operation, read scope or transaction
+    // (POD-8329), so exercise invalidation while both workspace reads are held.
+    await withReadScope(async () => {
+      expect(await stores.a.repos.prefixForPath('/repo/src')).toBe('AAA')
+      expect(await stores.b.repos.prefixForPath('/repo/src')).toBe('BBB')
+      stores.a.tableWrites.wrote('repos', 'repo_prefixes')
+      expect(heard).toEqual({ a: ['repos', 'repo_prefixes'], b: [] })
+      const b = await countStatements(stores.b, () => stores.b.repos.prefixForPath('/repo/src'))
+      expect(b.result).toBe('BBB')
+      expect(b.statements).toBe(0)
+      await stores.a.repos.setRepoPrefix(MACHINE, '/repo', 'AAB')
+      expect(await stores.a.repos.prefixForPath('/repo/src')).toBe('AAB')
+      expect(await stores.b.repos.prefixForPath('/repo/src')).toBe('BBB')
+    })
   })
 
   it('registry reads are shared across parallel callers and savepoints, once per workspace transaction', async () => {
@@ -487,7 +489,7 @@ describe('the cache table of design 2.8, each row with the same key in both work
     expect(first.digest).not.toContain(stores.a.workspaceId)
   })
 
-  it('update coordinator state is the install’s: both workspaces read and write the one checkpoint', async () => {
+  it('update execution checkpoints are the workspace’s: each reads and writes its own', async () => {
     const checkpoint = (lastGrantAuthority: number) => ({
       format: 1 as const,
       lastGrantAuthority,
@@ -497,9 +499,10 @@ describe('the cache table of design 2.8, each row with the same key in both work
       rollouts: [],
     })
     await stores.a.updateRecovery.write(() => checkpoint(1) as never)
-    expect(await stores.b.updateRecovery.read()).toEqual(checkpoint(1))
+    expect(await stores.b.updateRecovery.read()).toBeUndefined()
     await stores.b.updateRecovery.write(() => checkpoint(2) as never)
-    expect(await stores.a.updateRecovery.read()).toEqual(checkpoint(2))
+    expect(await stores.a.updateRecovery.read()).toEqual(checkpoint(1))
+    expect(await stores.b.updateRecovery.read()).toEqual(checkpoint(2))
   })
 
   it('kind schemas are code; the kind generations they pair with are each workspace’s own', async () => {
