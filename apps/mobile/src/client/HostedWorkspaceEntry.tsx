@@ -99,7 +99,7 @@ export function HostedWorkspaceEntry({ config }: { config: ServerConfig }) {
 
   if (entry.kind === 'loading') return null
   return (
-    <LaunchReadyView screen="hosted-workspaces">
+    <LaunchReadyView screen="sign-in">
       <ScrollView style={styles.root} contentContainerStyle={styles.content}>
         <View style={styles.card}>
           <AsciiWordmark color={color.text} fontSize={3.4} />
