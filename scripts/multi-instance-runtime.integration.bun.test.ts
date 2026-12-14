@@ -1638,7 +1638,24 @@ globalThis.fetch = Object.assign(async (input, init) => {
         async () => (await version(spec))?.appVersion === oldVersion,
         'old compiled server',
       )
+      await waitUntil(async () => {
+        const components = (await version(spec))?.components as
+          | {
+              machine?: { ready: boolean }
+              sync?: { ready: boolean }
+              backgroundWorker?: { pid?: number }
+            }
+          | undefined
+        return (
+          components?.machine?.ready === true &&
+          components.sync?.ready === true &&
+          components.backgroundWorker?.pid !== undefined
+        )
+      }, 'the production machine, sync and worker children to boot')
       const initial = await version(spec)
+      console.log(
+        JSON.stringify({ compiledSelfUpdate: 'booted', installKind: initial?.installKind }),
+      )
       expect(initial).toMatchObject({
         process: { liveHost: null, registriesConstructed: 0 },
         components: {
@@ -1711,20 +1728,24 @@ globalThis.fetch = Object.assign(async (input, init) => {
         presenceSource: 'supervisor',
       })
       const update = await api.updates.start.mutate({})
+      let refusal: Error | undefined
       await waitUntil(
         async () => {
           const history = await api.operations.history.query({ kind: 'update', limit: 1 })
           const operation = history.find((candidate) => candidate.id === update.operationId)
-          if (operation?.state === 'failed')
-            throw new Error(
+          if (operation?.state === 'failed') {
+            refusal = new Error(
               `self-update failed; initial installKind=${initial?.installKind}: ` +
                 `${JSON.stringify(operation)}\n${packagedDiagnostics(spec)}`,
             )
+            return true
+          }
           return (await version(spec))?.appVersion === proposal.version
         },
         'server replacement through updates.start',
         120_000,
       )
+      if (refusal) throw refusal
       await waitUntil(
         async () => {
           const row = (await api.updates.fleet.query()).allMachines.find(
@@ -1747,6 +1768,12 @@ globalThis.fetch = Object.assign(async (input, init) => {
         appVersion: proposal.version,
         installKind: 'installed',
       })
+      await waitUntil(async () => {
+        const history = await api.operations.history.query({ kind: 'update', limit: 1 })
+        return history.some(
+          (operation) => operation.id === update.operationId && operation.state === 'done',
+        )
+      }, 'the successor to adopt and finish the durable update')
       const events = readFileSync(join(spec.stateDir, 'logs/machine.ndjson'), 'utf8')
       expect(events).toContain('update grant issued')
       expect(events).not.toContain('coordinator-handler-missing')
