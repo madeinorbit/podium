@@ -48,7 +48,12 @@ import {
   type SessionId,
   type TranscriptItem,
 } from '@podium/model'
-import { CAP_SYNC_HTTP_V1, CLIENT_WIRE_VERSION, type MetadataChangeLenient } from '@podium/protocol'
+import {
+  CAP_SYNC_HTTP_V1,
+  CLIENT_WIRE_VERSION,
+  type MetadataChangeLenient,
+  TRPC_REQUEST_HEADERS,
+} from '@podium/protocol'
 import { InMemoryOutboxStore } from '@podium/sync/outbox'
 import { createTRPCClient, httpBatchLink } from '@trpc/client'
 import WebSocket from 'ws'
@@ -273,7 +278,7 @@ export class Device {
         httpBatchLink({
           url: `http://127.0.0.1:${options.serverPort}/trpc`,
           fetch: gatedFetch,
-          headers: { cookie: options.cookie },
+          headers: { ...TRPC_REQUEST_HEADERS, cookie: options.cookie },
         }),
       ],
     })

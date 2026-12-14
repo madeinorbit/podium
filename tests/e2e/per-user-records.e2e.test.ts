@@ -49,6 +49,7 @@ import {
   CLIENT_WIRE_VERSION,
   MIN_CLIENT_WIRE_VERSION,
   type ServerMessage,
+  TRPC_REQUEST_HEADERS,
 } from '@podium/protocol'
 import { type IdbFactoryLike, IndexedDbSyncStore } from '@podium/sync/adapters/indexeddb'
 import { Replica } from '@podium/sync/replica'
@@ -143,7 +144,7 @@ describe('POD-6673 · my per-user records on my other device (live server)', () 
       links: [
         httpBatchLink({
           url: `http://127.0.0.1:${server.port}/trpc`,
-          headers: { cookie: token },
+          headers: { ...TRPC_REQUEST_HEADERS, cookie: token },
         }),
       ],
     })
@@ -231,7 +232,7 @@ describe('POD-6673 · my per-user records on my other device (live server)', () 
     // the HTTP-sync capability a feed client advertises before and after upgrade.
     const url = `ws://127.0.0.1:${server.port}/feed?v=${CLIENT_WIRE_VERSION}&vmin=${MIN_CLIENT_WIRE_VERSION}&cap=${CAP_SYNC_HTTP_V1}`
     const ws = new WebSocket(url, {
-      headers: { cookie: token },
+      headers: { ...TRPC_REQUEST_HEADERS, cookie: token },
     })
     sockets.push(ws)
     ws.on('message', (data) => {

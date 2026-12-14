@@ -1,3 +1,4 @@
+import { TRPC_REQUEST_HEADERS } from '@podium/protocol'
 /**
  * THE DELIVERY-OUTAGE WORLD (POD-4779).
  *
@@ -255,7 +256,12 @@ export class DeliveryWorld {
       started.server = server
 
       const anonymous = createTRPCClient<AppRouter>({
-        links: [httpBatchLink({ url: `http://127.0.0.1:${serverPort}/trpc` })],
+        links: [
+          httpBatchLink({
+            headers: TRPC_REQUEST_HEADERS,
+            url: `http://127.0.0.1:${serverPort}/trpc`,
+          }),
+        ],
       })
       await anonymous.setup.complete.mutate({
         publicUrl: `http://127.0.0.1:${serverPort}`,
@@ -307,7 +313,12 @@ export class DeliveryWorld {
       started.daemon = daemon
 
       const api = createTRPCClient<AppRouter>({
-        links: [httpBatchLink({ url: `http://127.0.0.1:${serverPort}/trpc`, headers: { cookie } })],
+        links: [
+          httpBatchLink({
+            url: `http://127.0.0.1:${serverPort}/trpc`,
+            headers: { ...TRPC_REQUEST_HEADERS, cookie },
+          }),
+        ],
       })
       return new DeliveryWorld(
         tmp,

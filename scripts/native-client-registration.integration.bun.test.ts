@@ -8,6 +8,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { asMachineId, firstAdminMemberId } from '@podium/model'
+import { TRPC_REQUEST_HEADERS } from '@podium/protocol'
 import { startServer } from '../apps/server/src/server'
 import { hashPassword } from '../packages/runtime/src/auth-store'
 import { loadSupervisorState } from '../packages/runtime/src/machine-supervisor'
@@ -125,7 +126,7 @@ const report = body => fetch('/probe', {method:'POST',body:JSON.stringify(body)}
 (async () => {
   const login = await fetch('/auth/login',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({password:'native-scratch-admin'})});
   await report({login:login.status,bridge:!!window.__PODIUM_DESKTOP__});
-  const api = createTRPCClient({links:[httpBatchLink({url:location.origin+'/trpc'})]});
+  const api = createTRPCClient({links:[httpBatchLink({ headers: ${JSON.stringify(TRPC_REQUEST_HEADERS)}, url:location.origin+'/trpc'})]});
   const answer = await new ClientRegistration().start(window.__PODIUM_DESKTOP__,api);
   document.body.textContent = answer || 'Registration connected';
   await report({answer,status:await window.__PODIUM_DESKTOP__.clientRegistrationStatus()});

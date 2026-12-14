@@ -1,6 +1,7 @@
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { TRPC_REQUEST_HEADERS } from '@podium/protocol'
 import { createTRPCClient, httpBatchLink } from '@trpc/client'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import type { AppRouter } from './router'
@@ -55,7 +56,7 @@ describe('tRPC context carries the accounts repository', () => {
       port: 0,
     })
     trpc = createTRPCClient<AppRouter>({
-      links: [httpBatchLink({ url: url('/trpc') })],
+      links: [httpBatchLink({ headers: TRPC_REQUEST_HEADERS, url: url('/trpc') })],
     })
   })
 
@@ -100,7 +101,9 @@ describe('tRPC context carries the accounts repository', () => {
     const cookie = login.headers.get('set-cookie')?.split(';')[0] ?? ''
     expect(cookie).not.toBe('')
 
-    const res = await fetch(url('/trpc/auth.status'), { headers: { cookie } })
+    const res = await fetch(url('/trpc/auth.status'), {
+      headers: { ...TRPC_REQUEST_HEADERS, cookie },
+    })
     expect(res.status).toBe(200)
     const body = (await res.json()) as { result: { data: { loginRequired: boolean } } }
     expect(body.result.data.loginRequired).toBe(true)

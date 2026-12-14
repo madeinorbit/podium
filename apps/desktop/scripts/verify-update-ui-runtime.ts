@@ -8,6 +8,7 @@ import { createRequire } from 'node:module'
 import { createConnection, createServer } from 'node:net'
 import { hostname, networkInterfaces } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
+import { TRPC_REQUEST_HEADERS } from '@podium/protocol'
 /**
  * Prove packaged Linux desktop updates through the real Tauri/WebKitGTK UI.
  *
@@ -343,7 +344,9 @@ function tlsTrust(proxy: TlsProxy): NodeJS.ProcessEnv {
 }
 
 function trpc(origin: string): Api {
-  return createTRPCClient<AppRouter>({ links: [httpBatchLink({ url: `${origin}/trpc` })] })
+  return createTRPCClient<AppRouter>({
+    links: [httpBatchLink({ headers: TRPC_REQUEST_HEADERS, url: `${origin}/trpc` })],
+  })
 }
 
 async function httpJson(origin: string, path: string): Promise<Json> {

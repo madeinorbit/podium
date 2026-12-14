@@ -2,6 +2,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { firstAdminMemberId } from '@podium/model'
+import { TRPC_REQUEST_HEADERS } from '@podium/protocol'
 import { afterAll, beforeAll, expect, test } from 'vitest'
 import { startServer } from './server'
 
@@ -67,10 +68,14 @@ async function createInvite(cookie: string, email: string) {
 // Phase A §12: keep this on startServer + fetch. Route-only fixtures with a
 // supplied resolveUserId cannot detect missing production auth/context wiring.
 test('an admin invite becomes a member login accepted by protected workspace operations', async () => {
-  expect((await fetch(url('/trpc/auth.profile'))).status).toBe(401)
+  expect((await fetch(url('/trpc/auth.profile'), { headers: TRPC_REQUEST_HEADERS })).status).toBe(
+    401,
+  )
   expect((await post('/auth/members/invite', { email: 'anna@example.com' })).status).toBe(403)
   const adminCookie = await login(adminEmail, adminPassword, firstAdminMemberId())
-  const adminStatus = await fetch(url('/trpc/auth.status'), { headers: { cookie: adminCookie } })
+  const adminStatus = await fetch(url('/trpc/auth.status'), {
+    headers: { ...TRPC_REQUEST_HEADERS, cookie: adminCookie },
+  })
   expect(adminStatus.status).toBe(200)
   expect(await adminStatus.json()).toMatchObject({ result: { data: { canManageInstance: true } } })
 
@@ -88,7 +93,7 @@ test('an admin invite becomes a member login accepted by protected workspace ope
   expect(userId).toBeTruthy()
   expect(userId).not.toBe(firstAdminMemberId())
   const memberCookie = await login(claim.email, claim.password, userId)
-  const headers = { cookie: memberCookie }
+  const headers = { ...TRPC_REQUEST_HEADERS, cookie: memberCookie }
   const identity = await fetch(url('/auth/status'), { headers })
   expect(identity.status).toBe(200)
   expect(await identity.json()).toMatchObject({ authed: true, userId })
@@ -110,7 +115,9 @@ test('an admin invite becomes a member login accepted by protected workspace ope
   ] as const) {
     expect((await post(`/auth/members/${action}`, body, memberCookie)).status).toBe(403)
   }
-  const members = await fetch(url('/auth/members/list'), { headers: { cookie: adminCookie } })
+  const members = await fetch(url('/auth/members/list'), {
+    headers: { ...TRPC_REQUEST_HEADERS, cookie: adminCookie },
+  })
   expect(members.status).toBe(200)
   expect(await members.json()).toMatchObject({
     currentMemberId: firstAdminMemberId(),

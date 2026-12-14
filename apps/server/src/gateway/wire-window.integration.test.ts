@@ -48,7 +48,12 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { asMachineId } from '@podium/model'
 import type { ServerMessage } from '@podium/protocol'
-import { CAP_METADATA_DELTA, CLIENT_WIRE_VERSION, MIN_CLIENT_WIRE_VERSION } from '@podium/protocol'
+import {
+  CAP_METADATA_DELTA,
+  CLIENT_WIRE_VERSION,
+  MIN_CLIENT_WIRE_VERSION,
+  TRPC_REQUEST_HEADERS,
+} from '@podium/protocol'
 import { createTRPCClient, httpBatchLink } from '@trpc/client'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { WebSocket } from 'ws'
@@ -102,7 +107,7 @@ describe('the wire window, over real sockets', () => {
       links: [
         httpBatchLink({
           url: `http://127.0.0.1:${handle.port}/trpc`,
-          headers: { Cookie: cookieHeader },
+          headers: { ...TRPC_REQUEST_HEADERS, Cookie: cookieHeader },
         }),
       ],
     })
@@ -128,7 +133,7 @@ describe('the wire window, over real sockets', () => {
   async function connect(hello: Record<string, unknown>, path: '/feed' | '/client' = '/feed') {
     const frames: ServerMessage[] = []
     const ws = new WebSocket(`ws://127.0.0.1:${handle.port}${path}?cap=sync.http.v1`, {
-      headers: { Cookie: cookieHeader },
+      headers: { ...TRPC_REQUEST_HEADERS, Cookie: cookieHeader },
     })
     ws.on('message', (raw) => frames.push(JSON.parse(raw.toString()) as ServerMessage))
     await new Promise<void>((resolve, reject) => {
@@ -201,7 +206,7 @@ describe('the wire window, over real sockets', () => {
     if (admitted.type !== 'feedResume') throw new Error('missing resume grant')
     // Initial rows are fetched through HTTP, independently of live-feed admission.
     const response = await fetch(`http://127.0.0.1:${handle.port}/sync/bootstrap`, {
-      headers: { Cookie: cookieHeader },
+      headers: { ...TRPC_REQUEST_HEADERS, Cookie: cookieHeader },
     })
     expect(response.status).toBe(200)
     const records = (await response.text())

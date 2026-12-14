@@ -47,6 +47,17 @@ describe('trpcProcedurePath', () => {
 })
 
 describe('reportingFetch', () => {
+  it('sends a preflighted JSON header on GET queries', async () => {
+    const base = vi.fn(async (_input: RequestInfo | URL, _init?: RequestInit) =>
+      Response.json([{ result: { data: {} } }]),
+    )
+    const client = makeTrpc('https://relay.test', { fetch: base as typeof fetch })
+    await client.settings.viewer.query()
+    const init = base.mock.calls[0]?.[1]
+    expect(init?.method).toBe('GET')
+    expect(new Headers(init?.headers).get('content-type')).toBe('application/json')
+  })
+
   it('omits an undefined field from the real HTTP request', async () => {
     const base = vi
       .fn()

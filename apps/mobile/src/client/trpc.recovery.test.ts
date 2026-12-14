@@ -28,6 +28,11 @@ describe('mobile shared server-call recovery', () => {
     ).resolves.toEqual({ items: [], hasMore: false })
     expect(fetch).toHaveBeenCalledTimes(3)
     expect(fetch.mock.calls[1]?.[0]).toBe('https://relay.test/readiness')
+    for (const index of [0, 2]) {
+      expect(new Headers(fetch.mock.calls[index]?.[1]?.headers).get('content-type')).toBe(
+        'application/json',
+      )
+    }
     for (const [, init] of fetch.mock.calls) {
       expect(new Headers(init.headers).get('authorization')).toBe('Bearer device-token')
       expect(new Headers(init.headers).get('podium-workspace-id')).toBe('ws_blue')

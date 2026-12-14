@@ -33,6 +33,9 @@ test.each([
     fetchImpl,
   })
   await expect(client.issues.list.query({})).resolves.toEqual([])
+  expect(new Headers(fetchImpl.mock.calls[0]?.[1]?.headers).get('content-type')).toBe(
+    'application/json',
+  )
   expect(new Headers(fetchImpl.mock.calls[0]?.[1]?.headers).get('cookie')).toContain(
     'a.signed-token',
   )

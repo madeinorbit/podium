@@ -1,3 +1,4 @@
+import { TRPC_REQUEST_HEADERS } from '@podium/protocol'
 /**
  * A MEMBER BRINGS THEIR OWN MACHINE (POD-6883; design §2.4).
  *
@@ -192,7 +193,9 @@ describe('a disabled member’s unused code', () => {
     // so the refusals were about the stale codes, not about Bob.
     const cookie = await f.signInDevice('bob')
     const bob = createTRPCClient<AppRouter>({
-      links: [httpLink({ url: `${f.origin}/trpc`, headers: () => ({ cookie }) })],
+      links: [
+        httpLink({ url: `${f.origin}/trpc`, headers: () => ({ ...TRPC_REQUEST_HEADERS, cookie }) }),
+      ],
     })
     const { code } = await bob.machines.pairingCode.mutate({ copyAgentCredentials: false })
     expect(await redeem(code, 'bob-fresh')).toMatchObject({ ok: true })

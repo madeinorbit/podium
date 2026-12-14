@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { FLEET_CONTRACTS } from '@podium/commands'
 import { asMachineId } from '@podium/model'
+import { TRPC_REQUEST_HEADERS } from '@podium/protocol'
 import { mintSigningKeyPair, publicKeyWire } from '@podium/runtime/signing'
 import { createTRPCClient, httpBatchLink, TRPCClientError } from '@trpc/client'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
@@ -68,7 +69,12 @@ describe('startServer with the hub role disabled (node shape)', () => {
       role: { hub: false },
     })
     trpc = createTRPCClient<AppRouter>({
-      links: [httpBatchLink({ url: `http://127.0.0.1:${handle.port}/trpc` })],
+      links: [
+        httpBatchLink({
+          headers: TRPC_REQUEST_HEADERS,
+          url: `http://127.0.0.1:${handle.port}/trpc`,
+        }),
+      ],
     })
   })
 
@@ -242,7 +248,12 @@ describe('startServer default role keeps hub surfaces on', () => {
 
   it('machines.pairingCode mints a redeemable code end-to-end (pair handshake)', async () => {
     const trpc = createTRPCClient<AppRouter>({
-      links: [httpBatchLink({ url: `http://127.0.0.1:${handle.port}/trpc` })],
+      links: [
+        httpBatchLink({
+          headers: TRPC_REQUEST_HEADERS,
+          url: `http://127.0.0.1:${handle.port}/trpc`,
+        }),
+      ],
     })
     const { code } = await trpc.machines.pairingCode.mutate()
     expect(code.length).toBeGreaterThan(0)
@@ -267,7 +278,12 @@ describe('startServer default role keeps hub surfaces on', () => {
    */
   it('a machine rename and machines.revoke work when the hub role IS on', async () => {
     const trpc = createTRPCClient<AppRouter>({
-      links: [httpBatchLink({ url: `http://127.0.0.1:${handle.port}/trpc` })],
+      links: [
+        httpBatchLink({
+          headers: TRPC_REQUEST_HEADERS,
+          url: `http://127.0.0.1:${handle.port}/trpc`,
+        }),
+      ],
     })
     const host = handle.registry.live.machines.hostMachine!.id
     // A rename is a generic edit of the machine record (POD-6644).

@@ -22,8 +22,36 @@ import {
   fetchRequestHandler,
 } from '@trpc/server/adapters/fetch'
 import type { Context as HonoContext, MiddlewareHandler } from 'hono'
+import { isAllowedHttpOrigin } from './http-cors'
 import type { AppRouter } from './router'
 import type { Context } from './trpc'
+
+/**
+ * CORS controls who can read an answer, not whether a procedure runs. Refuse
+ * foreign origins and simple requests before authentication or tRPC's body reader.
+ * GET queries can dispatch machine work too, so they also need JSON Content-Type:
+ * a navigation cannot send it and a foreign fetch needs a CORS preflight. This
+ * uses the same non-safelisted header our JSON mutations already send.
+ */
+export function trpcRequestGuard(allowedOrigins: ReadonlySet<string>): MiddlewareHandler {
+  return async (c, next) => {
+    if (c.req.method === 'OPTIONS') return await next()
+    c.header('cache-control', 'no-store')
+    const origin = c.req.header('origin')
+    if (
+      origin !== undefined &&
+      !isAllowedHttpOrigin(origin, new URL(c.req.url).host, allowedOrigins)
+    ) {
+      return c.json({ error: 'Origin refused' }, 403)
+    }
+    const contentType = c.req.header('content-type')?.split(';', 1)[0]?.trim().toLowerCase()
+    if (contentType !== 'application/json') {
+      const status = contentType === undefined && c.req.method === 'GET' ? 403 : 415
+      return c.json({ error: 'tRPC requires Content-Type: application/json' }, status)
+    }
+    await next()
+  }
+}
 
 /** The body readers Hono caches; tRPC reaches them through the request it is given. */
 type BodyReader = 'arrayBuffer' | 'blob' | 'formData' | 'json' | 'text'

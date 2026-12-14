@@ -1,3 +1,4 @@
+import { TRPC_REQUEST_HEADERS } from '@podium/protocol'
 /**
  * A SERVER STARTED ON A POSTGRES URL SERVES A SESSION CREATE AND A BOOTSTRAP [POD-6994].
  *
@@ -48,7 +49,12 @@ describe('a server started on a Postgres URL', () => {
     // The host's daemon, in process: a session is created on an assigned, online machine.
     await attachHostDaemon(server.registry)
     trpc = createTRPCClient<AppRouter>({
-      links: [httpBatchLink({ url: `http://127.0.0.1:${server.port}/trpc` })],
+      links: [
+        httpBatchLink({
+          headers: TRPC_REQUEST_HEADERS,
+          url: `http://127.0.0.1:${server.port}/trpc`,
+        }),
+      ],
     })
   }, 120_000)
 

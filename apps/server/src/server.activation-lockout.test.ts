@@ -1,6 +1,7 @@
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { TRPC_REQUEST_HEADERS } from '@podium/protocol'
 import { createTRPCClient, httpBatchLink } from '@trpc/client'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import type { AppRouter } from './router'
@@ -67,7 +68,9 @@ describe('setting a password on a live server does not block it [POD-2766]', () 
       skipSyncWorkerForTests: true,
       port: 0,
     })
-    trpc = createTRPCClient<AppRouter>({ links: [httpBatchLink({ url: url('/trpc') })] })
+    trpc = createTRPCClient<AppRouter>({
+      links: [httpBatchLink({ headers: TRPC_REQUEST_HEADERS, url: url('/trpc') })],
+    })
   })
 
   afterAll(async () => {
@@ -141,7 +144,9 @@ describe('an operator can recover a genuinely stale server [POD-2766]', () => {
       skipSyncWorkerForTests: true,
       port: 0,
     })
-    trpc = createTRPCClient<AppRouter>({ links: [httpBatchLink({ url: url('/trpc') })] })
+    trpc = createTRPCClient<AppRouter>({
+      links: [httpBatchLink({ headers: TRPC_REQUEST_HEADERS, url: url('/trpc') })],
+    })
     // A credential first, while the instance is still open — this is the account
     // the operator will need on the far side of the block.
     await trpc.setup.complete.mutate({ publicUrl: PUBLIC_URL, password: PASSWORD })
@@ -194,7 +199,9 @@ describe('an operator can recover a genuinely stale server [POD-2766]', () => {
     // The seam that would otherwise loop the login screen forever: a login that
     // succeeds and then reports `authed: false` sends the browser straight back
     // to the password field against a server that already accepted it.
-    const status = (await (await fetch(url('/auth/status'), { headers: { cookie } })).json()) as {
+    const status = (await (
+      await fetch(url('/auth/status'), { headers: { ...TRPC_REQUEST_HEADERS, cookie } })
+    ).json()) as {
       authed: boolean
       readiness?: Readiness
     }
@@ -205,7 +212,9 @@ describe('an operator can recover a genuinely stale server [POD-2766]', () => {
   it('refuses work to that same session — the guard is scoped, not weakened', async () => {
     // A control-plane session buys the control plane and nothing else. This is
     // the line POD-2462 has refused four times to cross, and it stays uncrossed.
-    const res = await fetch(url('/trpc/sessions.list'), { headers: { cookie } })
+    const res = await fetch(url('/trpc/sessions.list'), {
+      headers: { ...TRPC_REQUEST_HEADERS, cookie },
+    })
     expect(res.status).toBe(503)
     expect(((await res.json()) as { error: string }).error).toBe('server_not_ready')
   })

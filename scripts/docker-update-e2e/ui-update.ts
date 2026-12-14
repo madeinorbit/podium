@@ -1,4 +1,5 @@
 import { chromium, type Locator, type Page } from '@playwright/test'
+import { TRPC_REQUEST_HEADERS } from '@podium/protocol'
 // The formatting rule is protocol's, not the web app's: `formatDisplayedVersion`
 // is a one-line passthrough of `formatDevVersionShort` that exists to give the
 // browser bundle its own vocabulary. Reaching into `apps/web` for it dragged the
@@ -85,7 +86,7 @@ try {
     if (!offered && !retrying) {
       const [versionResponse, fleetResponse] = await Promise.all([
         page.request.get(`${origin}/version`),
-        page.request.get(`${origin}/trpc/updates.fleet`),
+        page.request.get(`${origin}/trpc/updates.fleet`, { headers: TRPC_REQUEST_HEADERS }),
       ])
       console.error(`mode=${JSON.stringify(mode)} label=${JSON.stringify(label)}`)
       console.error(`version=${JSON.stringify(await versionResponse.json())}`)
@@ -175,7 +176,9 @@ try {
         throw new Error(`${machine} display does not report ${shownTarget}`)
       }
     }
-    const fleetResponse = await page.request.get(`${origin}/trpc/updates.fleet`)
+    const fleetResponse = await page.request.get(`${origin}/trpc/updates.fleet`, {
+      headers: TRPC_REQUEST_HEADERS,
+    })
     if (!fleetResponse.ok()) throw new Error(`updates.fleet returned ${fleetResponse.status()}`)
     const fleetPayload = await fleetResponse.json()
     const fleetBody = fleetPayload?.result?.data?.json ?? fleetPayload?.result?.data

@@ -13,6 +13,7 @@ import {
   type WorkspaceSelector,
   workspaceRequestInit,
 } from '@podium/client-core/transport'
+import { TRPC_REQUEST_HEADERS } from '@podium/protocol'
 import { createTRPCClient, httpBatchLink, TRPCClientError } from '@trpc/client'
 import { Platform } from 'react-native'
 import { MobileAuthExpiredError } from './auth'
@@ -204,6 +205,7 @@ export function makeMobileTrpc(
       }),
       httpBatchLink({
         url: httpOrigin + '/trpc',
+        headers: TRPC_REQUEST_HEADERS,
         fetch: reportingFetch(base),
       }),
     ],

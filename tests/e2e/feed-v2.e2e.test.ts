@@ -17,6 +17,7 @@ import {
   CLIENT_WIRE_VERSION,
   MIN_CLIENT_WIRE_VERSION,
   type ServerMessage,
+  TRPC_REQUEST_HEADERS,
 } from '@podium/protocol'
 import { type IdbFactoryLike, IndexedDbSyncStore } from '@podium/sync/adapters/indexeddb'
 import { Replica } from '@podium/sync/replica'
@@ -53,7 +54,9 @@ describe('POD-376 · wire v2 feed into the kernel replica (live server)', () => 
     cookie = server.cookie
     baseUrl = `http://127.0.0.1:${server.port}`
     trpc = createTRPCClient<AppRouter>({
-      links: [httpBatchLink({ url: `${baseUrl}/trpc`, headers: { cookie } })],
+      links: [
+        httpBatchLink({ url: `${baseUrl}/trpc`, headers: { ...TRPC_REQUEST_HEADERS, cookie } }),
+      ],
     })
     factory = new IDBFactory() as unknown as IdbFactoryLike
   })
@@ -131,7 +134,7 @@ describe('POD-376 · wire v2 feed into the kernel replica (live server)', () => 
     async function openSocket(): Promise<void> {
       const ws = new WebSocket(
         `ws://127.0.0.1:${server.port}/feed?v=${CLIENT_WIRE_VERSION}&vmin=${MIN_CLIENT_WIRE_VERSION}&cap=${CAP_SYNC_HTTP_V1}`,
-        { headers: { cookie } },
+        { headers: { ...TRPC_REQUEST_HEADERS, cookie } },
       )
       sockets.push(ws)
       socket = ws

@@ -13,6 +13,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'bun:test'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { TRPC_REQUEST_HEADERS } from '@podium/protocol'
 
 const { startServer } = await import('./server')
 const { DATABASE_URL_ENV, StoreDatabase, storeLocation } = await import('./store')
@@ -35,7 +36,13 @@ for (const engine of ['sqlite', 'pg'] as const) {
     let member: Record<string, string>
     const origin = () => `http://127.0.0.1:${server.port}`
     const get = (path: string, headers: Record<string, string> = {}) =>
-      fetch(`${origin()}${path}`, { headers: { ...member, ...headers } })
+      fetch(`${origin()}${path}`, {
+        headers: {
+          ...(path.startsWith('/trpc/') ? TRPC_REQUEST_HEADERS : {}),
+          ...member,
+          ...headers,
+        },
+      })
 
     beforeAll(async () => {
       stateDir = mkdtempSync(join(tmpdir(), `podium-hosted-binding-${engine}-`))

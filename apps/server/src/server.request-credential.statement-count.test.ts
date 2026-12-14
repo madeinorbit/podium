@@ -1,3 +1,4 @@
+import { TRPC_REQUEST_HEADERS } from '@podium/protocol'
 /**
  * One sign-in read per web request [POD-6220, server-data rule 8; POD-6746].
  *
@@ -97,7 +98,9 @@ async function boot(size: number): Promise<Fixture> {
 }
 
 async function request(f: Fixture): Promise<number> {
-  const res = await fetch(url(f, PROCEDURE), { headers: { cookie: f.cookie } })
+  const res = await fetch(url(f, PROCEDURE), {
+    headers: { ...TRPC_REQUEST_HEADERS, cookie: f.cookie },
+  })
   await res.arrayBuffer()
   return res.status
 }

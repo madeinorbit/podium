@@ -13,6 +13,7 @@ import {
 import { join, resolve } from 'node:path'
 import { asMachineId, asUserId, type SessionId } from '@podium/model'
 import { killHostSession } from '@podium/process/durable'
+import { TRPC_REQUEST_HEADERS } from '@podium/protocol'
 import { durableSessionLabel } from '@podium/runtime/instance'
 import { encodeJoin } from '@podium/runtime/join'
 import { prepareSetupEnrollment } from '@podium/runtime/setup-enrollment'
@@ -120,7 +121,9 @@ it.skipIf(!bundle)(
     }
     const api = () =>
       createTRPCClient<AppRouter>({
-        links: [httpBatchLink({ url: `${origin}/trpc`, headers: { cookie } })],
+        links: [
+          httpBatchLink({ url: `${origin}/trpc`, headers: { ...TRPC_REQUEST_HEADERS, cookie } }),
+        ],
       })
     const records = (
       index: 0 | 1,

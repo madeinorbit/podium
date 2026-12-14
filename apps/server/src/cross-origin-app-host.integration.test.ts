@@ -23,7 +23,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { firstAdminMemberId } from '@podium/model'
-import { CLIENT_WIRE_VERSION } from '@podium/protocol'
+import { CLIENT_WIRE_VERSION, TRPC_REQUEST_HEADERS } from '@podium/protocol'
 import { createTRPCClient, httpBatchLink } from '@trpc/client'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { WebSocket } from 'ws'
@@ -102,7 +102,9 @@ describe('a same-site app host talking to an API on another host', () => {
       port: 0,
       skipSyncWorkerForTests: true,
     })
-    const trpc = createTRPCClient<AppRouter>({ links: [httpBatchLink({ url: url('/trpc') })] })
+    const trpc = createTRPCClient<AppRouter>({
+      links: [httpBatchLink({ headers: TRPC_REQUEST_HEADERS, url: url('/trpc') })],
+    })
     await trpc.setup.complete.mutate({ publicUrl: 'https://api.localtest.me', password: PASSWORD })
     const store = handle.registry.sessionStore
     await memberCredentials(store.users, () => handle.identity.core.accounts).setEmail(
@@ -144,7 +146,9 @@ describe('a same-site app host talking to an API on another host', () => {
   })
 
   it('serves tRPC to the cookie the app host now holds', async () => {
-    const res = await request('/trpc/setup.info', { headers: { cookie, origin: APP_ORIGIN } })
+    const res = await request('/trpc/setup.info', {
+      headers: { ...TRPC_REQUEST_HEADERS, cookie, origin: APP_ORIGIN },
+    })
     expect(res.status, await res.clone().text()).toBe(200)
     expect(res.headers.get('access-control-allow-origin')).toBe(APP_ORIGIN)
   })

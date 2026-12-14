@@ -37,6 +37,7 @@ import {
   MachineChallenge,
   machineHelloTranscript,
   PtyOutputBinaryMetadata,
+  TRPC_REQUEST_HEADERS,
 } from '@podium/protocol'
 import {
   CAP_MACHINE_COMMANDS_V1,
@@ -967,7 +968,12 @@ export class FakeClient {
 
   private trpc() {
     return createTRPCClient<AppRouter>({
-      links: [httpBatchLink({ url: `${this.routerUrl()}/trpc`, headers: () => this.headers() })],
+      links: [
+        httpBatchLink({
+          url: `${this.routerUrl()}/trpc`,
+          headers: () => ({ ...this.headers(), ...TRPC_REQUEST_HEADERS }),
+        }),
+      ],
     })
   }
 
@@ -1030,7 +1036,12 @@ export class FakeClient {
       ...(as.cookie === undefined ? {} : { cookie: as.cookie }),
     }
     const client = createTRPCClient<AppRouter>({
-      links: [httpBatchLink({ url: `${this.routerUrl()}/trpc`, headers: () => headers })],
+      links: [
+        httpBatchLink({
+          url: `${this.routerUrl()}/trpc`,
+          headers: () => ({ ...headers, ...TRPC_REQUEST_HEADERS }),
+        }),
+      ],
     })
     let target: unknown = client
     for (const part of path.split('.')) target = (target as Record<string, unknown>)[part]
@@ -1075,6 +1086,7 @@ export class FakeClient {
     const response = await fetch(`${this.routerUrl()}${path}`, {
       method: init.method ?? 'GET',
       headers: {
+        ...(path.startsWith('/trpc/') ? TRPC_REQUEST_HEADERS : {}),
         ...this.headers(),
         ...(init.selector === undefined ? {} : { [WORKSPACE_ID_HEADER]: init.selector }),
         ...(init.cookie === undefined ? {} : { cookie: init.cookie }),

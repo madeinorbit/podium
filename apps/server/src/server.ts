@@ -264,7 +264,7 @@ import { registerSyncRoutes } from './sync/routes'
 import { syncChildCommand as productionSyncChildCommand, type SyncChildAddress } from './sync-child'
 import type { SyncWorkerClient } from './sync-worker/worker-client'
 import { contextPrincipal, logProcedureFailure } from './trpc'
-import { trpcHttp } from './trpc-http'
+import { trpcHttp, trpcRequestGuard } from './trpc-http'
 import {
   describeBundleDiagnostic,
   gradeWebBundle,
@@ -2282,6 +2282,7 @@ async function bootServer(
     capabilities.earliestAdminDefault &&
     isHostSetupBootstrap(readiness(), path, request, isHostLocal)
   app.use('/trpc/*', cors())
+  app.use('/trpc/*', trpcRequestGuard(allowedOrigins))
   app.use('/trpc/*', boundary)
   app.use('/trpc/*', async (c, next) => {
     // A host-local first run must remain possible when PODIUM_PASSWORD already

@@ -3,7 +3,7 @@ import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { firstAdminMemberId, MemberId, newInviteId } from '@podium/model'
-import { CAP_SYNC_HTTP_V1, CLIENT_WIRE_VERSION } from '@podium/protocol'
+import { CAP_SYNC_HTTP_V1, CLIENT_WIRE_VERSION, TRPC_REQUEST_HEADERS } from '@podium/protocol'
 import { stagePasswordForFirstBoot } from '@podium/runtime/auth-store'
 import { openDatabase } from '@podium/runtime/sqlite'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
@@ -205,7 +205,11 @@ describe('open mode acts as the sole active member', () => {
     // caller the resolver then declines to name. That combination is a 500 where
     // the honest answer is "log in".
     const res = await fetch(url('/trpc/instance.info?input=%7B%7D'), {
-      headers: { 'x-forwarded-for': '203.0.113.9', 'x-forwarded-host': 'podium.example.com' },
+      headers: {
+        ...TRPC_REQUEST_HEADERS,
+        'x-forwarded-for': '203.0.113.9',
+        'x-forwarded-host': 'podium.example.com',
+      },
     })
     // Not this machine, and plain HTTP: nothing is read and nobody may sign in
     // here (people and sign-in specification, section 2.3).
@@ -246,7 +250,11 @@ describe('open mode acts as the sole active member', () => {
     // elsewhere, and `isHostLocalRequest` reads them: a proxied caller is not
     // host-local however loopback the socket looks.
     const res = await fetch(url('/auth/status'), {
-      headers: { 'x-forwarded-for': '203.0.113.9', 'x-forwarded-host': 'podium.example.com' },
+      headers: {
+        ...TRPC_REQUEST_HEADERS,
+        'x-forwarded-for': '203.0.113.9',
+        'x-forwarded-host': 'podium.example.com',
+      },
     })
     const body = (await res.json()) as { error: string; message: string; userId?: string }
 
@@ -283,7 +291,11 @@ describe('open mode ends once a second active member exists (MU-01)', () => {
         userId?: string
       }
     const trpcStatus = async () =>
-      (await fetch(`http://127.0.0.1:${server.port}/trpc/instance.info?input=%7B%7D`)).status
+      (
+        await fetch(`http://127.0.0.1:${server.port}/trpc/instance.info?input=%7B%7D`, {
+          headers: TRPC_REQUEST_HEADERS,
+        })
+      ).status
     // Bob becomes a member the only way a member comes to exist: an invitation
     // that is accepted. He has no password.
     const { memberships } = server.identity

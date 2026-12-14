@@ -2,6 +2,7 @@ import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { SocketHub } from '@podium/client-core/socket-transport'
 import { asSessionId } from '@podium/model'
+import { TRPC_REQUEST_HEADERS } from '@podium/protocol'
 import { createTRPCClient, httpBatchLink } from '@trpc/client'
 import type { AppRouter } from '../../../apps/server/src/router'
 
@@ -40,7 +41,9 @@ const repoPath = '/fixture-repo'
 const PROMOTE_UNCERTAINTY_WAIT_MS = 150_000
 
 function api(baseUrl: string): ReturnType<typeof createTRPCClient<AppRouter>> {
-  return createTRPCClient<AppRouter>({ links: [httpBatchLink({ url: `${baseUrl}/trpc` })] })
+  return createTRPCClient<AppRouter>({
+    links: [httpBatchLink({ headers: TRPC_REQUEST_HEADERS, url: `${baseUrl}/trpc` })],
+  })
 }
 
 async function eventually<T>(

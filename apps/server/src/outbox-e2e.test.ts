@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { TRPC_REQUEST_HEADERS } from '@podium/protocol'
 import { saveConfig } from '@podium/runtime/config'
 import { createTRPCClient, httpBatchLink } from '@trpc/client'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
@@ -35,7 +36,12 @@ describe('outbox write path e2e (live server)', () => {
     })
     await attachHostDaemon(server.registry, () => {}, { repos: ['/repo'] })
     trpc = createTRPCClient<AppRouter>({
-      links: [httpBatchLink({ url: `http://127.0.0.1:${server.port}/trpc` })],
+      links: [
+        httpBatchLink({
+          headers: TRPC_REQUEST_HEADERS,
+          url: `http://127.0.0.1:${server.port}/trpc`,
+        }),
+      ],
     })
   })
   afterAll(async () => {

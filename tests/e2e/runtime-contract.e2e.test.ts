@@ -1,3 +1,4 @@
+import { TRPC_REQUEST_HEADERS } from '@podium/protocol'
 /**
  * THE FLAG-ON LANE for the Agent Runtime contract (POD-1761 W3; plan §6).
  *
@@ -492,7 +493,12 @@ describe('e2e: a session driven through the Agent Runtime contract', () => {
       }),
     )
     const trpc = createTRPCClient<AppRouter>({
-      links: [httpBatchLink({ url: `http://127.0.0.1:${srv.port}/trpc`, headers: { cookie } })],
+      links: [
+        httpBatchLink({
+          url: `http://127.0.0.1:${srv.port}/trpc`,
+          headers: { ...TRPC_REQUEST_HEADERS, cookie },
+        }),
+      ],
     })
 
     try {

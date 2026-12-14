@@ -36,6 +36,7 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { asMachineId } from '@podium/model'
 import type { UpdateStatusMessage } from '@podium/protocol'
+import { TRPC_REQUEST_HEADERS } from '@podium/protocol'
 import { INSTANCE_UUID_PATTERN, readInstanceStateIdentity } from '@podium/runtime/instance'
 import { openDatabase } from '@podium/runtime/sqlite'
 import { createTRPCClient, httpBatchLink } from '@trpc/client'
@@ -236,7 +237,7 @@ async function bootServer(
     () => `${tag} server boot\n${log.slice(-1500)}`,
   )
   const api = createTRPCClient<AppRouter>({
-    links: [httpBatchLink({ url: `http://127.0.0.1:${port}/trpc` })],
+    links: [httpBatchLink({ headers: TRPC_REQUEST_HEADERS, url: `http://127.0.0.1:${port}/trpc` })],
   })
   return { port, api, reachable, controlPort }
 }

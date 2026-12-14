@@ -43,7 +43,12 @@ import {
   spawnHostAgent,
 } from '@podium/process/durable'
 import type { UpdateGrantMessage } from '@podium/protocol'
-import { Operation, ReleaseProposal, SERVER_MOVE_CAPABILITY } from '@podium/protocol'
+import {
+  Operation,
+  ReleaseProposal,
+  SERVER_MOVE_CAPABILITY,
+  TRPC_REQUEST_HEADERS,
+} from '@podium/protocol'
 import { readDaemonHealth } from '@podium/runtime/daemon-health'
 import { earliestAdminMember } from '@podium/runtime/earliest-admin'
 import {
@@ -545,6 +550,7 @@ async function transferDiagnostics(specs: InstanceSpec[], marker: string): Promi
       links: [
         httpBatchLink({
           url: `http://127.0.0.1:${spec.port}/trpc`,
+          headers: TRPC_REQUEST_HEADERS,
           fetch: (url, init) => fetch(url, { ...init, signal: AbortSignal.timeout(1_500) }),
         }),
       ],
@@ -575,7 +581,7 @@ function trpc(
     links: [
       httpBatchLink({
         url: `http://127.0.0.1:${spec.port}/trpc`,
-        ...(cookie ? { headers: { cookie } } : {}),
+        headers: { ...TRPC_REQUEST_HEADERS, ...(cookie ? { cookie } : {}) },
       }),
     ],
   })
@@ -2215,7 +2221,7 @@ exec "$CANARY_REAL_CLI" "$@"
       const cookie = ownerCookies.get(foreign.stateDir)
       if (!cookie) throw new Error('instance owner never signed in')
       const denied = await fetch(`http://127.0.0.1:${target.port}/trpc/machines.list`, {
-        headers: { cookie },
+        headers: { ...TRPC_REQUEST_HEADERS, cookie },
       })
       expect(denied.status).toBe(401)
     }

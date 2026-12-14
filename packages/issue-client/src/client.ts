@@ -8,6 +8,7 @@ import {
   PlanLimitBody,
   readHttpsRequiredRefusal,
   type SyncSubmitTransport,
+  TRPC_REQUEST_HEADERS,
   writesThroughSubmit,
 } from '@podium/protocol'
 import { createTRPCClient, httpBatchLink } from '@trpc/client'
@@ -211,7 +212,13 @@ export function makeIssueClient(baseUrl: string, opts: IssueClientOptions = {}):
   }
   return sendWritesThroughSubmit(
     createTRPCClient({
-      links: [httpBatchLink({ url: `${baseUrl}/trpc`, fetch: guardedFetch })],
+      links: [
+        httpBatchLink({
+          url: `${baseUrl}/trpc`,
+          headers: TRPC_REQUEST_HEADERS,
+          fetch: guardedFetch,
+        }),
+      ],
     }) as unknown as IssueTrpc,
   )
 }

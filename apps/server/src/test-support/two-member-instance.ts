@@ -62,7 +62,12 @@ import {
   type SessionId,
   type UserId,
 } from '@podium/model'
-import { CLIENT_WIRE_VERSION, type FeedDeltaMessage, type ServerMessage } from '@podium/protocol'
+import {
+  CLIENT_WIRE_VERSION,
+  type FeedDeltaMessage,
+  type ServerMessage,
+  TRPC_REQUEST_HEADERS,
+} from '@podium/protocol'
 import type { ControlMessage, DaemonMessage } from '@podium/protocol/daemon'
 import { DEVICE_GRADE_PRINCIPAL } from '@podium/sync'
 import { createTRPCClient, httpLink, type TRPCClient } from '@trpc/client'
@@ -533,7 +538,9 @@ export async function startTwoMemberInstance(
       if (cached) return cached
       const cookie = await signInDevice(name)
       const trpc = createTRPCClient<AppRouter>({
-        links: [httpLink({ url: `${origin}/trpc`, headers: () => ({ cookie }) })],
+        links: [
+          httpLink({ url: `${origin}/trpc`, headers: () => ({ ...TRPC_REQUEST_HEADERS, cookie }) }),
+        ],
       })
       const session: MemberSession = {
         member: members[name],
@@ -542,7 +549,11 @@ export async function startTwoMemberInstance(
         fetch: async (path, init) =>
           await fetch(new URL(path, origin), {
             ...init,
-            headers: { ...(init?.headers as Record<string, string> | undefined), cookie },
+            headers: {
+              ...(path.startsWith('/trpc/') ? TRPC_REQUEST_HEADERS : {}),
+              ...(init?.headers as Record<string, string> | undefined),
+              cookie,
+            },
           }),
         feed: async () => await openFeed(cookie),
       }

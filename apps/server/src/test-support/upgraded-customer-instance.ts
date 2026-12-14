@@ -27,7 +27,7 @@
 import { cpSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { SESSION_COOKIE } from '@podium/protocol'
+import { SESSION_COOKIE, TRPC_REQUEST_HEADERS } from '@podium/protocol'
 import { hashPassword } from '@podium/runtime/auth-store'
 import { openDatabase, type SqlDatabase, type SqlParam } from '@podium/runtime/sqlite'
 import { mintUpdateSigningKey } from '@podium/runtime/update-signing-key'
@@ -247,6 +247,7 @@ export async function startUpgradedInstance(
     const response = await fetch(new URL(path, origin), {
       method: init.method ?? 'GET',
       headers: {
+        ...(path.startsWith('/trpc/') ? TRPC_REQUEST_HEADERS : {}),
         ...(init.cookie ? { cookie: init.cookie } : {}),
         ...(init.body !== undefined ? { 'content-type': 'application/json' } : {}),
         ...init.headers,

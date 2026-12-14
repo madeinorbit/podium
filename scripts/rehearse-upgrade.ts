@@ -17,6 +17,7 @@ import {
 import { tmpdir } from 'node:os'
 import { basename, dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { TRPC_REQUEST_HEADERS } from '@podium/protocol'
 import { openDatabase } from '../packages/runtime/src/sqlite'
 import { mintUpdateSigningKey } from '../packages/runtime/src/update-signing-key'
 
@@ -126,7 +127,10 @@ async function bootCopy(): Promise<void> {
     const origin = `http://127.0.0.1:${server.port}`
     probeOrigin = origin
     if (!(await fetch(`${origin}/health`)).ok) throw new Error('candidate health check failed')
-    if ((await fetch(`${origin}/trpc/machines.list`)).status !== 503)
+    if (
+      (await fetch(`${origin}/trpc/machines.list`, { headers: TRPC_REQUEST_HEADERS })).status !==
+      503
+    )
       throw new Error('rehearsal API fence missing')
     if ((await fetch(`${origin}/daemon`)).status !== 503)
       throw new Error('rehearsal daemon fence missing')

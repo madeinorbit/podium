@@ -14,6 +14,7 @@ import {
   type DialerDeps,
   MachineChallenge,
   machineHelloTranscript,
+  TRPC_REQUEST_HEADERS,
 } from '@podium/protocol'
 import { machinePublicKeyWire, signWithMachine } from '@podium/runtime/machine-credential'
 import { mintSigningKeyPair, type SigningKeyPair } from '@podium/runtime/signing'
@@ -683,6 +684,7 @@ function spawnCore(
       daemonSocketUrl: `ws://${address}/daemon`,
       workspaceId,
       clientHeaders: {
+        ...TRPC_REQUEST_HEADERS,
         ...routedHeaders(workspaceId),
         ...(signIn.cookie === undefined ? {} : { cookie: signIn.cookie }),
       },
@@ -1579,6 +1581,7 @@ export async function startCoreTestCluster(
         ...route(index),
         workspaceId,
         clientHeaders: {
+          ...TRPC_REQUEST_HEADERS,
           ...routedHeaders(workspaceId),
           ...(cookie === undefined ? {} : { cookie }),
         },
@@ -1590,7 +1593,7 @@ export async function startCoreTestCluster(
         links: [
           httpBatchLink({
             url: `${route(index).httpUrl}/trpc`,
-            headers: { ...routedHeaders(workspaceId), cookie },
+            headers: { ...TRPC_REQUEST_HEADERS, ...routedHeaders(workspaceId), cookie },
           }),
         ],
       })

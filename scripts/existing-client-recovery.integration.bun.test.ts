@@ -9,7 +9,7 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { asMachineId, firstAdminMemberId } from '@podium/model'
 import type { MachineSupervisorControlMessage } from '@podium/protocol'
-import { wireSchemaDigest } from '@podium/protocol'
+import { TRPC_REQUEST_HEADERS, wireSchemaDigest } from '@podium/protocol'
 import { createTRPCClient, httpBatchLink } from '@trpc/client'
 import { PAIR_CODE_TTL_MS, PairingManager } from '../apps/server/src/hub/pairing'
 import type { AppRouter } from '../apps/server/src/router'
@@ -72,7 +72,9 @@ it('requires actual current administrator HTTP login for revoked recovery, prese
     const serverUrl = `ws://127.0.0.1:${server.port}`
     const api = (cookie = '') =>
       createTRPCClient<AppRouter>({
-        links: [httpBatchLink({ url: `${http}/trpc`, headers: { cookie } })],
+        links: [
+          httpBatchLink({ url: `${http}/trpc`, headers: { ...TRPC_REQUEST_HEADERS, cookie } }),
+        ],
       })
     const signIn = () =>
       fetch(`${http}/auth/login`, {
@@ -205,7 +207,10 @@ it('requires actual current administrator HTTP login for revoked recovery, prese
       expired.code,
     )
     expect(await server.registry.sessionStore.machines.getMachine(state.machineId)).toEqual(revoked)
-    await fetch(`${http}/auth/logout`, { method: 'POST', headers: { cookie } })
+    await fetch(`${http}/auth/logout`, {
+      method: 'POST',
+      headers: { ...TRPC_REQUEST_HEADERS, cookie },
+    })
     await expect(api(cookie).machines.pairingCode.mutate(request)).rejects.toThrow()
     await expect(api().machines.pairingCode.mutate(request)).rejects.toThrow()
     await expect(
@@ -297,7 +302,10 @@ it('requires actual current administrator HTTP login for revoked recovery, prese
       'already registered',
     )
     // A stale page login claim must fail after the real session is revoked.
-    await fetch(`${http}/auth/logout`, { method: 'POST', headers: { cookie } })
+    await fetch(`${http}/auth/logout`, {
+      method: 'POST',
+      headers: { ...TRPC_REQUEST_HEADERS, cookie },
+    })
     await expect(
       api(cookie).machines.pairingCode.mutate({
         ...request,

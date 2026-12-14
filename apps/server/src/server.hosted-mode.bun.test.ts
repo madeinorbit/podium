@@ -18,6 +18,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { asUserId, asWorkspaceId } from '@podium/model'
+import { TRPC_REQUEST_HEADERS } from '@podium/protocol'
 import { encodeJoin } from '@podium/runtime/join'
 import { serverControlSocketPath } from '@podium/runtime/user-socket'
 import { userCommandPrincipal } from './command-principal'
@@ -162,12 +163,14 @@ async function signedIn(
     httpsFacts(),
   )
   if ('refused' in issued) throw new Error(`sign-in refused: ${issued.refused}`)
-  return { cookie: cookieOf(issued), 'x-forwarded-proto': 'https' }
+  return { ...TRPC_REQUEST_HEADERS, cookie: cookieOf(issued), 'x-forwarded-proto': 'https' }
 }
 
 /** The host-local setup bootstrap: a first-run tRPC read with no sign-in, from this machine. */
 const bootstrapRead = async (origin: string, headers: Record<string, string> = {}) =>
-  await fetch(`${origin}/trpc/setup.info?input=%7B%7D`, { headers: { origin, ...headers } })
+  await fetch(`${origin}/trpc/setup.info?input=%7B%7D`, {
+    headers: { ...TRPC_REQUEST_HEADERS, origin, ...headers },
+  })
 
 /** Names the hosted fixture's workspace by its id (POD-8102: the router resolved any slug). */
 const NAMES_LOADED = { 'Podium-Workspace-Id': HOSTED_WORKSPACE }

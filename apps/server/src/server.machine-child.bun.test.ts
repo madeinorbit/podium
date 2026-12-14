@@ -28,7 +28,12 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { addSink, type LogRecord } from '@podium/logger'
 import { asMachineId } from '@podium/model'
-import { CAP_SYNC_HTTP_V1, createHandshakeDialer, UpdateTarget } from '@podium/protocol'
+import {
+  CAP_SYNC_HTTP_V1,
+  createHandshakeDialer,
+  TRPC_REQUEST_HEADERS,
+  UpdateTarget,
+} from '@podium/protocol'
 import { saveConfig } from '@podium/runtime/config'
 import WebSocket from 'ws'
 import { RELAY_CLIENT_ADDRESS_HEADER, RELAY_SAME_MACHINE_HEADER } from './gateway/relay-facts'
@@ -130,7 +135,7 @@ for (const engine of ['sqlite', 'pg'] as const) {
     let previous: Map<string, string | undefined>
     const origin = () => `http://127.0.0.1:${server.port}`
     const clientUrl = () => `ws://127.0.0.1:${server.port}/client?cap=${CAP_SYNC_HTTP_V1}`
-    const headers = () => ({ origin: origin() })
+    const headers = () => ({ ...TRPC_REQUEST_HEADERS, origin: origin() })
     const machinePid = () => server.machineChild?.status().pid
 
     beforeAll(async () => {
@@ -266,7 +271,9 @@ for (const engine of ['sqlite', 'pg'] as const) {
       const answers = (await batch.json()) as { result?: unknown; error?: unknown }[]
       expect(answers.map((answer) => answer.error)).toEqual([undefined, undefined])
       // The child's private listener answers only those procedures.
-      const own = await server.machineChild?.fetch('/trpc/setup.info?input=%7B%7D')
+      const own = await server.machineChild?.fetch('/trpc/setup.info?input=%7B%7D', {
+        headers: TRPC_REQUEST_HEADERS,
+      })
       expect(own?.status).toBe(404)
     }, 60_000)
 
@@ -284,7 +291,7 @@ for (const engine of ['sqlite', 'pg'] as const) {
       const health = await fetch(`${origin()}/health`)
       expect(health.status).toBe(200)
       const trpc = await fetch(`${origin()}/trpc/setup.info?input=%7B%7D`, {
-        headers: { origin: origin() },
+        headers: { ...TRPC_REQUEST_HEADERS, origin: origin() },
       })
       expect(trpc.status).toBe(200)
       await until(
@@ -413,7 +420,9 @@ globalThis.fetch = Object.assign(async (input, init) => {
       const token = readOrCreateDevArtifactToken(root)
       const credential = { authorization: `Bearer ${token}` }
       const get = async (procedure: string) => {
-        const answer = await fetch(`${origin}/trpc/${procedure}`, { headers: { origin } })
+        const answer = await fetch(`${origin}/trpc/${procedure}`, {
+          headers: { ...TRPC_REQUEST_HEADERS, origin },
+        })
         expect(answer.status).toBe(200)
         return (await answer.json()).result.data
       }

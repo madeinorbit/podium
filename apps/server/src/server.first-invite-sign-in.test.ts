@@ -2,6 +2,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { firstAdminMemberId } from '@podium/model'
+import { TRPC_REQUEST_HEADERS } from '@podium/protocol'
 import { afterAll, beforeAll, expect, test } from 'vitest'
 import { startServer } from './server'
 
@@ -89,7 +90,9 @@ test('a passwordless admin stays signed in on this machine after the first invit
   expect(await status()).toMatchObject({ needsAuth: true, authed: false })
   // The admin's own sign-in holds, on every transport behind the guard.
   expect(await status(cookie)).toMatchObject({ authed: true, memberId: firstAdminMemberId() })
-  const profile = await fetch(url('/trpc/auth.profile'), { headers: { cookie } })
+  const profile = await fetch(url('/trpc/auth.profile'), {
+    headers: { ...TRPC_REQUEST_HEADERS, cookie },
+  })
   expect(profile.status).toBe(200)
 
   // A caller that already holds a sign-in takes no second one.

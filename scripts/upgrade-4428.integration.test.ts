@@ -82,7 +82,13 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import type { SessionId } from '@podium/model'
 import { hostHasSession } from '@podium/process/durable'
-import { CAP_SYNC_HTTP_V1, CLIENT_WIRE_VERSION, encode, parseServerMessage } from '@podium/protocol'
+import {
+  CAP_SYNC_HTTP_V1,
+  CLIENT_WIRE_VERSION,
+  encode,
+  parseServerMessage,
+  TRPC_REQUEST_HEADERS,
+} from '@podium/protocol'
 import type { RuntimeEvent } from '@podium/protocol/daemon'
 import { durableSessionLabel } from '@podium/runtime/instance'
 import { readOrCreateLocalMachineId } from '@podium/runtime/local-machine'
@@ -349,7 +355,7 @@ function apiFor(port: number, cookie?: string): any {
     links: [
       httpBatchLink({
         url: `http://127.0.0.1:${port}/trpc`,
-        ...(cookie ? { headers: { cookie } } : {}),
+        headers: { ...TRPC_REQUEST_HEADERS, ...(cookie ? { cookie } : {}) },
       }),
     ],
   })

@@ -1,6 +1,7 @@
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { TRPC_REQUEST_HEADERS } from '@podium/protocol'
 import { createTRPCClient, httpBatchLink } from '@trpc/client'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import type { AppRouter } from './router'
@@ -64,7 +65,9 @@ describe('setup.complete stores the password it was given', () => {
       skipSyncWorkerForTests: true,
       port: 0,
     })
-    trpc = createTRPCClient<AppRouter>({ links: [httpBatchLink({ url: url('/trpc') })] })
+    trpc = createTRPCClient<AppRouter>({
+      links: [httpBatchLink({ headers: TRPC_REQUEST_HEADERS, url: url('/trpc') })],
+    })
   })
 
   afterAll(async () => {
@@ -118,9 +121,13 @@ describe('setup.complete stores the password it was given', () => {
    * carried a password rather than calling `onSaved()` straight into a 401.
    */
   it('locks the writing client out until it presents the new credential', async () => {
-    expect((await fetch(url('/trpc/setup.info'))).status).toBe(401)
+    expect((await fetch(url('/trpc/setup.info'), { headers: TRPC_REQUEST_HEADERS })).status).toBe(
+      401,
+    )
 
-    const res = await fetch(url('/trpc/setup.info'), { headers: { cookie } })
+    const res = await fetch(url('/trpc/setup.info'), {
+      headers: { ...TRPC_REQUEST_HEADERS, cookie },
+    })
     expect(res.status).toBe(200)
     const body = (await res.json()) as { result: { data: { publicUrl: string } } }
     expect(body.result.data.publicUrl).toBe(PUBLIC_URL)
