@@ -110,14 +110,20 @@ describe('registerPhoneServiceWorker', () => {
   })
 
   it('lets an explicit refresh proceed while takeover is waiting for background', async () => {
-    const reg = registration()
+    const waiting = worker('installed')
+    const reg = registration({ waiting })
     const sw = container(worker('activated'), reg)
     const target = events()
     const visibility = { ...target, visibilityState: 'visible' }
     const page = env(sw, { visibility: visibility as unknown as Document })
     await registerPhoneServiceWorker(page)
     sw.dispatch('controllerchange')
-    await refreshPhoneBuild(page)
+    const refresh = refreshPhoneBuild(page)
+    await vi.waitFor(() => expect(waiting.postMessage).toHaveBeenCalled())
+    waiting.become('activated')
+    sw.controller = waiting
+    sw.dispatch('controllerchange')
+    await refresh
     expect(page.location.reload).toHaveBeenCalledOnce()
     visibility.visibilityState = 'hidden'
     target.dispatch('visibilitychange')

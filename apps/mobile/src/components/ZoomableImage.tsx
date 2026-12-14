@@ -13,6 +13,7 @@ import {
 } from 'react-native'
 import { GestureDetector, useTapGesture } from 'react-native-gesture-handler'
 import { scheduleOnRN } from 'react-native-worklets'
+import { readImageSize } from '../lib/image-size'
 
 export interface Size {
   width: number
@@ -132,9 +133,10 @@ export function ZoomableImage({
       return
     }
     let live = true
-    const size = headers
-      ? Image.getSizeWithHeaders(uri, JSON.parse(headers) as Record<string, string>)
-      : Image.getSize(uri)
+    const size = readImageSize(
+      uri,
+      headers ? (JSON.parse(headers) as Record<string, string>) : undefined,
+    )
     size
       .then(({ width, height }) => {
         if (live && width > 0 && height > 0) setNatural({ width, height })
