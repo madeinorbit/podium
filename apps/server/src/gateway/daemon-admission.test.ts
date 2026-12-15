@@ -15,6 +15,7 @@ import {
 } from '@podium/runtime/machine-credential'
 import { mintSigningKeyPair } from '@podium/runtime/signing'
 import { describe, expect, it, vi } from 'vitest'
+import { PairingManager } from '../hub/pairing'
 import { openTestStore } from '../test-support/open-test-store'
 import {
   expectArmed,
@@ -95,6 +96,25 @@ describe('admitDaemonFrame', () => {
       reply: { type: 'peerHelloRejected', reason: 'auth-failed' },
     })
     expect(store.reads).toEqual(['code:good', 'code:bad'])
+  })
+
+  it('refuses the 121st pre-admission pairing peek in a minute without consuming the code', async () => {
+    const store = await openTestStore(':memory:')
+    try {
+      const pairing = new PairingManager({ store, randomCode: () => 'ABCD-EFGH' })
+      const code = await pairing.mint({}, 1_000)
+      const raw = hello({ kind: 'pairCode', code })
+      for (let i = 0; i < 120; i++)
+        expect(await admitDaemonFrame(store, raw, 1_001)).toEqual({ admitted: true })
+      expect(await admitDaemonFrame(store, raw, 1_001)).toMatchObject({
+        admitted: false,
+        reply: { type: 'peerHelloRejected', reason: 'auth-failed', message: 'invalid or expired code' },
+      })
+      expect(await pairing.redeem(code, 1_001)).toBeUndefined()
+      expect(await pairing.redeem(code, 61_001)).toEqual({})
+    } finally {
+      await store.close()
+    }
   })
 
   it.each([

@@ -43,6 +43,31 @@ describe('AdmissionRefusals (POD-8093)', () => {
     expect(refusals.blocked('Q', Y)).toBe(false)
   })
 
+  it('counts rotating IPv6 addresses in one /64 as one caller in both maps', () => {
+    const refusals = new AdmissionRefusals({ entries: 2 })
+    for (let i = 1; i <= 10; i++) refusals.record(`2001:db8:1:2::${i}`, X)
+    expect(refusals.blocked('2001:0DB8:0001:0002:ffff:ffff:ffff:ffff', X)).toBe(true)
+    expect(refusals.blocked('2001:db8:1:2::100', Y)).toBe(true)
+    expect(refusals.blocked('2001:db8:1:3::100', X)).toBe(false)
+    expect(refusals.byAddress.size).toBe(1)
+    expect(refusals.byWorkspaceAndAddress.size).toBe(1)
+  })
+
+  it.each([
+    ['2001:db8::1', '2001:0DB8:0:0:ffff:ffff:ffff:ffff'],
+    ['::1', '0:0:0:0:ffff:ffff:ffff:ffff'],
+    ['2001:db8:1:2::192.0.2.1', '2001:db8:1:2::abcd'],
+    ['::ffff:192.0.2.1', '192.0.2.1'],
+    ['0:0:0:0:0:ffff:c000:201', '::ffff:192.0.2.1'],
+  ])('shares the caller count between %s and %s', (first, second) => {
+    const refusals = new AdmissionRefusals()
+    for (let i = 0; i < 10; i++) refusals.record(first, X)
+    expect(refusals.blocked(second, X)).toBe(true)
+    expect(refusals.blocked(second, Y)).toBe(true)
+    expect(refusals.blocked('192.0.2.2', X)).toBe(false)
+    expect(refusals.blocked('::ffff:192.0.2.2', X)).toBe(false)
+  })
+
   it('counts nothing by workspace alone: many addresses failing in X lock nobody out of X', () => {
     const time = clock()
     const refusals = new AdmissionRefusals({ now: time.now })
@@ -213,6 +238,17 @@ describe('the caller address of a hosted process', () => {
     for (let i = 0; i < 10; i++) guard.record(fromP, X)
     expect(guard.blocked(fromP, Y)).toBe(true)
     expect(guard.blocked(request({ 'x-forwarded-for': '198.51.100.8' }), X)).toBe(false)
+  })
+
+  it('groups the router-forwarded IPv6 caller by /64, while ignoring a direct caller’s header', () => {
+    const refusals = new AdmissionRefusals()
+    const guard = admissionGuard(refusals, () => '10.0.0.1', { routers })
+    for (let i = 1; i <= 10; i++)
+      guard.record(request({ 'x-forwarded-for': `2001:db8:1:2::${i}` }), X)
+    expect(guard.blocked(request({ 'x-forwarded-for': '2001:db8:1:2::100' }), Y)).toBe(true)
+    expect(guard.blocked(request({ 'x-forwarded-for': '2001:db8:1:3::100' }), X)).toBe(false)
+    const direct = admissionGuard(refusals, () => '192.0.2.1', { routers })
+    expect(direct.blocked(request({ 'x-forwarded-for': '2001:db8:1:2::100' }), X)).toBe(false)
   })
 
   it('the guard neither counts nor refuses a workspace it exempts', () => {
