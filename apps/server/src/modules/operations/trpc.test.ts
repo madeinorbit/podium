@@ -284,6 +284,38 @@ describe('operations action authorization', () => {
 })
 
 describe('operations.cancel', () => {
+  it.each(['running', 'finished', 'missing'] as const)(
+    'requires an admin account even when the operation is %s',
+    async (state) => {
+      const { member, operations, registry } = await harness()
+      let id = 'op_nope'
+      if (state !== 'missing') {
+        operations.kinds.register(
+          testKind({
+            plan: () => ({ steps: [{ id: 'first' }] }),
+            runners: {
+              first: { ensure: state === 'finished' ? done : blocks, reversible: true },
+            },
+          }),
+        )
+        const started = await operations.engine.start('test')
+        if (!started.started) throw new Error('expected an operation')
+        id = started.operation.id
+        await operations.engine.whenSettled(id)
+      }
+      const before = await registry.sessionStore.operations.get(id)
+      const cancel = vi.spyOn(operations.engine, 'cancel')
+
+      await expect(member.operations.cancel({ id })).rejects.toMatchObject({
+        code: 'FORBIDDEN',
+        message: 'operation recovery requires an admin account',
+      })
+
+      expect(cancel).not.toHaveBeenCalled()
+      expect(await registry.sessionStore.operations.get(id)).toEqual(before)
+    },
+  )
+
   it('cancels while the step in flight says it is safe', async () => {
     const { caller, operations } = await harness()
     operations.kinds.register(
