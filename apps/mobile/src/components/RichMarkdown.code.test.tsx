@@ -1,4 +1,4 @@
-import { act, cleanup, render } from '@testing-library/react'
+import { act, cleanup, fireEvent, render } from '@testing-library/react'
 import { processColor } from 'react-native'
 import { afterEach, expect, it, vi } from 'vitest'
 import { prosePalette } from '../theme/syntax'
@@ -86,7 +86,7 @@ it('gives a code block a Copy button instead of window dots', async () => {
   expect(getByLabelText('Copied')).toBeTruthy()
 })
 
-it('draws an image on its own line inline and keeps a link for one inside prose', () => {
+it('requires a tap without an active server and keeps inline images as text links', () => {
   const { container, getByLabelText } = render(
     <RichMarkdown
       text={
@@ -94,6 +94,8 @@ it('draws an image on its own line inline and keeps a link for one inside prose'
       }
     />,
   )
+  expect(container.querySelector('img')).toBeNull()
+  fireEvent.click(getByLabelText('Load image from example.com: login screen'))
   expect(getByLabelText('Open login screen')).toBeTruthy()
   expect(container.textContent).not.toContain('[image: login screen]')
   expect(container.textContent).toContain('[image: chart]')

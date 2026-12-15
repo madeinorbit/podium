@@ -16,6 +16,7 @@ import {
   useWindowDimensions,
   View,
 } from 'react-native'
+import { useOptionalServerProfile } from '../client/server-profile-context'
 import { useCodeHighlight } from '../hooks/useCodeHighlight'
 import {
   type MarkdownTableCell,
@@ -251,10 +252,32 @@ function CopyCodeButton({ source }: { source: string }) {
   )
 }
 
-/** A Markdown image the agent linked, drawn inline at the column's width (the
- *  desktop shows it in place too). Tap opens it full screen; an image that
- *  fails to load falls back to its text link. */
+/** Only the active server may load an image before the reader asks for it.
+ * Keep the lightbox and its size probe behind the same consent boundary. */
 function MarkdownImage({ url, alt }: { url: string; alt: string }) {
+  const server = useOptionalServerProfile()
+  const serverOrigin = server ? new URL(server.config.httpOrigin).origin : null
+  const imageUrl = new URL(url)
+  const consentKey = `${server?.runtimeKey ?? ''}\n${serverOrigin ?? ''}\n${url}`
+  const [approvedFor, setApprovedFor] = useState<string | null>(null)
+  if (imageUrl.origin !== serverOrigin && approvedFor !== consentKey) {
+    return (
+      <Text
+        accessibilityRole="link"
+        accessibilityLabel={`Load image from ${imageUrl.host}: ${alt || 'Image'}`}
+        style={[styles.body, styles.link]}
+        onPress={() => setApprovedFor(consentKey)}
+      >
+        {`Load image: ${alt || 'Image'} (${imageUrl.host})`}
+      </Text>
+    )
+  }
+  return <LoadedMarkdownImage key={consentKey} url={url} alt={alt} />
+}
+
+/** An approved Markdown image, drawn at the column's width. Tap opens it full
+ * screen; an image that fails to load falls back to its text link. */
+function LoadedMarkdownImage({ url, alt }: { url: string; alt: string }) {
   const [aspect, setAspect] = useState(4 / 3)
   const [failed, setFailed] = useState(false)
   const [open, setOpen] = useState(false)
@@ -304,7 +327,7 @@ function MarkdownImage({ url, alt }: { url: string; alt: string }) {
 
 /** The images of a paragraph that holds nothing else (`![alt](url)` on its own
  *  line, the way agents share a screenshot), or null when it has prose too or
- *  any image is not a safe external URL. Those keep the inline text link. */
+ *  any image is not an HTTP(S) URL. Those keep the inline text link. */
 function standaloneImages(
   tokens: readonly MarkdownToken[] | undefined,
 ): { url: string; alt: string }[] | null {
@@ -314,7 +337,7 @@ function standaloneImages(
     const blank = token.type === 'br' || (token.type === 'text' && !plainText(token).trim())
     if (blank) continue
     const url = token.type === 'image' ? safeExternalUrl(token.href) : undefined
-    if (!url) return null
+    if (!url || !/^https?:/.test(url)) return null
     images.push({ url, alt: token.text ?? '' })
   }
   return images.length > 0 ? images : null
