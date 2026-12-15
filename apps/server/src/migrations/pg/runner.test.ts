@@ -11,7 +11,11 @@
 import postgres from 'postgres'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { captureLogs } from '../../test-support/capture-logs'
-import { emptyPgTestDatabase, testStoreEngine } from '../../test-support/pg-test-database'
+import {
+  clonePgTestDatabase,
+  emptyPgTestDatabase,
+  testStoreEngine,
+} from '../../test-support/pg-test-database'
 import type { DrizzleMigration } from '../index'
 import { BACKFILL_JOB_MARK, CONTRACT_MARK, SCHEMA_LEVEL, schemaFloorRaise } from '../schema-window'
 import {
@@ -44,6 +48,28 @@ const FLOOR = migration(
 )
 /** The level of the build these tests play: this build's. */
 const L = SCHEMA_LEVEL
+
+describe.skipIf(testStoreEngine() !== 'pg')('audit privileges on Postgres', () => {
+  it('refuses direct audit deletion by the hosted app role', async () => {
+    const { url } = await clonePgTestDatabase()
+    const db = postgres(url, { max: 1, onnotice: () => {} })
+    const role = `audit_app_${process.pid}`
+    try {
+      await db.unsafe(`CREATE ROLE ${role} NOLOGIN`)
+      // The hosted app inherits these roles; a table-level REVOKE alone cannot
+      // remove pg_write_all_data's implicit permission.
+      await db.unsafe(`GRANT pg_read_all_data, pg_write_all_data TO ${role}`)
+      await db.unsafe(`SET ROLE ${role}`)
+      await expect(
+        db.unsafe('DELETE FROM public.settings_audit_events WHERE false'),
+      ).rejects.toMatchObject({ code: '42501' })
+    } finally {
+      await db.unsafe('RESET ROLE')
+      await db.unsafe(`DROP ROLE IF EXISTS ${role}`)
+      await db.end()
+    }
+  })
+})
 /** The next build's contract step: drops what build L no longer uses and raises the floor. */
 const contractAt = (level: number) =>
   migration(
