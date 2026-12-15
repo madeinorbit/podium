@@ -550,7 +550,12 @@ it('an idle minute with 100 workspaces polls jobs only, with no converted per-wo
   detach()
   expect(rawQueries).toHaveLength(20)
   expect(rawQueries.every((sql) => /from ["`]?jobs/i.test(sql))).toBe(true)
-  expect(rawQueries.every((sql) => !/workspace_id["`]?\s*=/.test(sql))).toBe(true)
+  for (const sql of rawQueries.map((query) => query.replace(/["`]/g, ''))) {
+    // POD-8491 filters suspensions by correlating each candidate to its workspace. That
+    // equality stays in this one global scan; binding the jobs scan to one workspace does not.
+    expect(sql).toMatch(/suspended\.workspace_id\s*=\s*jobs\.workspace_id/)
+    expect(sql).not.toMatch(/\bjobs\.workspace_id\s*=/)
+  }
   for (const workspace of workspaces)
     for (const ref of refs)
       expect(await s.database.jobs.get(workspace.workspaceId, ref.kind, '')).toBeUndefined()
@@ -742,6 +747,10 @@ for (const phase of ['count', 'delete'] as const)
       expect(sample.result?.outcome).not.toBe('failed')
       const referenceReads = [...sample.byQuery].filter(([sql]) => /from \(values/i.test(sql))
       expect(referenceReads.reduce((n, [, count]) => n + count, 0)).toBe(1)
+      const pendingReads = [...sample.byQuery].filter(([sql]) =>
+        /from ["`]?blob_deletions["`]?/i.test(sql),
+      )
+      expect(pendingReads.reduce((n, [, count]) => n + count, 0)).toBe(1)
       counts.push(sample.statements)
       if (phase === 'delete') {
         for (let n = 0; n < 5; n++)
@@ -753,9 +762,10 @@ for (const phase of ['count', 'delete'] as const)
         expect(state.roots.artifacts.listed).toBe(Math.min(100, size + 5))
       }
     }
-    // Both engines: claim, reference read, progress and finish. Deletes also
+    // Both engines: claim, pending-deletion read, reference read, progress and finish.
+    // The pending-deletion read protects queued deletions in either phase. Deletes also
     // renew the hold and reserve their allowance before touching storage.
-    expect(counts).toEqual(phase === 'count' ? [4, 4] : [6, 6])
+    expect(counts).toEqual(phase === 'count' ? [5, 5] : [7, 7])
   })
 
 it('a write between batches stays owed after later roots finish empty', async () => {
