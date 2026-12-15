@@ -2,7 +2,7 @@
  * THE FLEET'S WORKING-AGENT COUNT AND ITS HISTORY.
  *
  * WHERE THE COUNT IS TAKEN (POD-8049, design "Records and realtime" 7.2): only in the machine
- * process, on its bus events `session.stateChanged` and `session.exited`, from the sessions it
+ * process, on its bus events `session.stateRecorded` and `session.exited`, from the sessions it
  * holds in memory. One machine-role process holds a workspace's live machine traffic, so its
  * count is the workspace's. Each sample reads the saved activity of the sessions it may count
  * (`live`, phase `working` or `compacting`) in ONE statement, so an agent that works silently,
@@ -15,6 +15,7 @@
 import { isAgentConfirmedComputing } from '@podium/model'
 import type { EventsRepository, PodiumEventRecord } from '../../store/events'
 import type { EventBus } from '../bus'
+import { ObservationDedupe } from './observation-dedupe'
 import type { Session } from './session'
 
 export const AGENT_CONCURRENCY_EVENT = 'fleet.agent_concurrency'
@@ -182,7 +183,9 @@ export async function readAgentConcurrencyHistory(
 
 /** The durable recorder of the shell's fleet-concurrency skyline, in the machine process. */
 export class AgentConcurrencyHistory {
-  private lastRecordedCount: number | undefined
+  private readonly lastRecordedCount = new ObservationDedupe<number>(
+    'fleet concurrency observation',
+  )
   private recording: { count: number } | undefined
   private readonly unsubscribe: () => void
 
@@ -209,7 +212,7 @@ export class AgentConcurrencyHistory {
     // has no bus event of its own; it lands on the next capture. Same-value
     // refreshes are common; capture() deduplicates them before they touch the
     // durable event log.
-    const offState = deps.bus.on('session.stateChanged', async () => await this.capture())
+    const offState = deps.bus.on('session.stateRecorded', async () => await this.capture())
     const offExit = deps.bus.on('session.exited', async () => await this.capture())
     this.unsubscribe = () => {
       offState()
@@ -238,18 +241,18 @@ export class AgentConcurrencyHistory {
       this.deps.machineConnected,
       (sessionId) => readings.get(sessionId),
     )
-    if (count === (this.recording?.count ?? this.lastRecordedCount)) return count
+    if (count === (this.recording?.count ?? this.lastRecordedCount.read())) return count
     const recording = { count }
     this.recording = recording
     try {
-      // Grouped with the phase rows the same emit appends (POD-6233).
+      // A state report awaits this in its transaction. Exit samples still group.
       await this.deps.events.appendEventGrouped({
         ts: new Date(this.deps.now()).toISOString(),
         kind: AGENT_CONCURRENCY_EVENT,
         subject: AGENT_CONCURRENCY_SUBJECT,
         payload: { count },
       })
-      this.lastRecordedCount = count
+      this.lastRecordedCount.record(count)
     } catch {
       // The status strip is observational. A full/read-only event store must
       // never interfere with the agent-state transition it is observing.

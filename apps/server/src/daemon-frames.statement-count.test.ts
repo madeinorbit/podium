@@ -12,7 +12,12 @@ import { SessionRegistry } from './live/relay'
 import type { SessionStore } from './store'
 import type { RootStoreExecutor } from './store/executor/executor'
 import { attachHostDaemon } from './test-support/host-daemon'
-import { reportAnyToServer, reportHandshake, reportToServer } from './test-support/machine-reports'
+import {
+  reportAnyToServer,
+  reportBatchToServer,
+  reportHandshake,
+  reportToServer,
+} from './test-support/machine-reports'
 import { openTestStore } from './test-support/open-test-store'
 import { countRoundTrips } from './test-support/round-trip-count'
 import { completeRun, nextRunCommand } from './test-support/session-run'
@@ -788,7 +793,9 @@ describe('daemon frames that read an observation checkpoint: pinned at 5 and 200
         'session.phase',
         'session.phase_sample',
       ])
-      expect(observations.find((event) => event.kind === 'fleet.agent_concurrency')?.payload).toEqual({
+      expect(
+        observations.find((event) => event.kind === 'fleet.agent_concurrency')?.payload,
+      ).toEqual({
         count: 0,
       })
       expect(await f.store.sessions.getSession(f.ids[0]!)).toMatchObject({
@@ -801,6 +808,117 @@ describe('daemon frames that read an observation checkpoint: pinned at 5 and 200
         ),
         `report and all three observations must share one commit: ${JSON.stringify(Object.fromEntries(counted.byCall))}`,
       ).toBe(1)
+    } finally {
+      await f.reg.dispose()
+      await f.store.close()
+    }
+  })
+
+  it('records each transition in a report batch before deferred reactions', async () => {
+    const f = await fixture(2)
+    const since = new Date().toISOString()
+    const working: AgentRuntimeState = {
+      phase: 'working',
+      since,
+      workingMsTotal: 0,
+      nativeSubagentCount: 0,
+    }
+    try {
+      for (const sessionId of f.ids)
+        await report(f, 'sessionAgentState', { sessionId, state: working })
+      const before = await f.store.events.maxEventId()
+      const reactions = vi.fn()
+      f.reg.bus.on('session.stateChanged', reactions)
+      const observed = vi.fn(async () => {
+        // All database recorders have completed, but no external reaction may run yet.
+        expect(reactions).not.toHaveBeenCalled()
+      })
+      f.reg.bus.on('session.stateRecorded', observed)
+      const counted = await countRoundTrips(f.store, async () => {
+        await settledOperation(() =>
+          reportBatchToServer(f.reg, f.store.hostMachine!.id, [
+            { kind: 'sessionAgentState', body: { sessionId: f.ids[0], state: { ...idle, since } } },
+            { kind: 'sessionAgentState', body: { sessionId: f.ids[1], state: { ...idle, since } } },
+            { kind: 'sessionAgentState', body: { sessionId: f.ids[0], state: working } },
+          ]),
+        )
+        await settle(f.reg)
+        await f.store.events.settleGroupedAppends()
+      })
+      expect(observed).toHaveBeenCalledTimes(3)
+      expect(reactions).toHaveBeenCalledTimes(3)
+      const rows = await f.store.events.listEventsSince(before, {
+        kinds: ['session.phase', 'session.phase_sample', 'fleet.agent_concurrency'],
+      })
+      expect(
+        rows
+          .filter((row) => row.kind === 'session.phase_sample')
+          .map((row) => [row.subject, row.payload]),
+      ).toEqual([
+        [f.ids[0], { phase: 'idle', from: 'working' }],
+        [f.ids[1], { phase: 'idle', from: 'working' }],
+        [f.ids[0], { phase: 'working', from: 'idle' }],
+      ])
+      expect(
+        rows
+          .filter((row) => row.kind === 'session.phase')
+          .map((row) => (row.payload as { phase: string }).phase),
+      ).toEqual(['idle', 'idle', 'working'])
+      expect(
+        rows.filter((row) => row.kind === 'fleet.agent_concurrency').map((row) => row.payload),
+      ).toEqual([{ count: 1 }, { count: 0 }, { count: 1 }])
+      expect(counted.byCall.get('commit (write)')).toBe(1)
+    } finally {
+      await f.reg.dispose()
+      await f.store.close()
+    }
+  })
+
+  it('rolls back observations with an aborted report and records its retry', async () => {
+    const f = await fixture(1)
+    const sessionId = f.ids[0]!
+    const since = new Date().toISOString()
+    try {
+      await report(f, 'sessionAgentState', {
+        sessionId,
+        state: { phase: 'working', since, workingMsTotal: 0, nativeSubagentCount: 0 },
+      })
+      const before = await f.store.events.maxEventId()
+      const reactions = vi.fn()
+      f.reg.bus.on('session.stateChanged', reactions)
+      const reports = f.reg.live.sessions.machineReports
+      await expect(
+        reports.hold(
+          [sessionId],
+          [sessionId],
+          () =>
+            f.store.transact(async () => {
+              await reports.agentState(f.store.hostMachine!.id, {
+                sessionId,
+                state: { ...idle, since },
+              })
+              const rows = await f.store.events.listEventsSince(before, {
+                kinds: ['session.phase', 'session.phase_sample', 'fleet.agent_concurrency'],
+              })
+              expect(rows).toHaveLength(3)
+              expect(reactions).not.toHaveBeenCalled()
+              throw new Error('abort report')
+            }),
+          async () => {},
+        ),
+      ).rejects.toThrow('abort report')
+      expect(await f.store.events.maxEventId()).toBe(before)
+      expect(reactions).not.toHaveBeenCalled()
+      expect(await f.store.sessions.getSession(sessionId)).toMatchObject({
+        agentState: { phase: 'working' },
+      })
+      await report(f, 'sessionAgentState', { sessionId, state: { ...idle, since } })
+      expect(
+        await f.store.events.listEventsSince(before, {
+          kinds: ['session.phase', 'session.phase_sample', 'fleet.agent_concurrency'],
+        }),
+      ).toHaveLength(3)
+      expect(reactions).toHaveBeenCalledOnce()
     } finally {
       await f.reg.dispose()
       await f.store.close()

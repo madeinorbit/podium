@@ -66,6 +66,13 @@ describe('stopped sessions do not produce phase notices (POD-4992)', () => {
     const appendEvent = vi.fn()
     h.deps.appendEvent = appendEvent
     h.deps.sessionInfo = () => ({ ...info(), status })
+    await h.bus.emitDurable('session.stateRecorded', {
+      ...info(),
+      status,
+      ownerUserId: OWNER,
+      prev: state('working'),
+      next: { ...state('idle'), idle: { kind: 'done' } },
+    })
     await h.bus.emitSettled('session.stateChanged', {
       sessionId: asSessionId('s1'),
       ownerUserId: OWNER,
@@ -80,8 +87,8 @@ describe('stopped sessions do not produce phase notices (POD-4992)', () => {
     const h = harness()
     const appendEvent = vi.fn()
     h.deps.appendEvent = appendEvent
-    await h.bus.emitSettled('session.stateChanged', {
-      sessionId: asSessionId('s1'),
+    await h.bus.emitDurable('session.stateRecorded', {
+      ...info(),
       ownerUserId: OWNER,
       prev: state('working'),
       next: { ...state('idle'), idle: { kind: 'done' } },
@@ -91,13 +98,34 @@ describe('stopped sessions do not produce phase notices (POD-4992)', () => {
         kind: 'session.phase',
         subject: 's1',
         payload: expect.objectContaining({
-          producer: 'notify.session.stateChanged',
+          producer: 'notify.session.stateRecorded',
           sessionStatus: 'live',
           phase: 'idle',
           verdict: 'done',
         }),
       }),
     )
+    expect(h.web).toEqual([])
+  })
+
+  it('awaits an asynchronous observational failure without producing a live notice', async () => {
+    const h = harness()
+    let completed = false
+    h.deps.appendEvent = async () => {
+      await Promise.resolve()
+      completed = true
+      throw new Error('event store unavailable')
+    }
+    await expect(
+      h.bus.emitDurable('session.stateRecorded', {
+        ...info(),
+        ownerUserId: OWNER,
+        prev: state('working'),
+        next: state('needs_user'),
+      }),
+    ).resolves.toBeUndefined()
+    expect(completed).toBe(true)
+    expect(h.web).toEqual([])
   })
 })
 

@@ -147,4 +147,62 @@ describe('EventBus under the async store (POD-3806)', () => {
     bus.emit('machine.connected', { machineId: asMachineId('m1') })
     expect(seen).toEqual(['m1'])
   })
+
+  it('awaits durable observers serially inside the emitting transaction', async () => {
+    const store = await openTestStore(':memory:')
+    const bus = new EventBus()
+    const order: string[] = []
+    try {
+      bus.on('machine.connected', async () => {
+        await store.transact(async () => {
+          order.push('first-open')
+          await store.issues.getIssue(asIssueId('missing'))
+          order.push('first-close')
+        })
+      })
+      bus.on('machine.connected', async () => {
+        await store.transact(async () => {
+          order.push('second-open')
+          await store.issues.getIssue(asIssueId('missing'))
+          order.push('second-close')
+        })
+      })
+      await store.transact(async () => {
+        await bus.emitDurable('machine.connected', { machineId: asMachineId('m1') })
+        order.push('emitter-tail')
+        await store.issues.getIssue(asIssueId('missing'))
+      })
+      expect(order).toEqual([
+        'first-open',
+        'first-close',
+        'second-open',
+        'second-close',
+        'emitter-tail',
+      ])
+    } finally {
+      await store.close()
+    }
+  })
+
+  it('runs every durable observer before reporting the first failure', async () => {
+    const bus = new EventBus()
+    const logs = captureLogs()
+    const first = new Error('first observer failed')
+    const sibling = vi.fn()
+    bus.on('machine.connected', async () => {
+      throw first
+    })
+    bus.on('machine.connected', sibling)
+    bus.on('machine.connected', async () => {
+      throw new Error('last observer failed')
+    })
+    try {
+      await expect(
+        bus.emitDurable('machine.connected', { machineId: asMachineId('m1') }),
+      ).rejects.toBe(first)
+      expect(sibling).toHaveBeenCalledOnce()
+    } finally {
+      logs.restore()
+    }
+  })
 })

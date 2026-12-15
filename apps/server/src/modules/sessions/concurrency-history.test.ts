@@ -24,6 +24,8 @@ import {
 } from './concurrency-history'
 import type { Session } from './session'
 
+const RECORDED = { status: 'live' as const, agentKind: 'codex', cwd: '/repo' }
+
 const NOW = Date.parse('2026-08-06T18:00:00.000Z')
 
 function event(at: number, count: number, id = 1): PodiumEventRecord {
@@ -69,6 +71,51 @@ function live(
     agentState: state(phase),
   }
 }
+
+it('keeps the parent count after a savepoint rollback and retries after a batch rollback', async () => {
+  const store = await openTestStore(':memory:')
+  const session = live('idle')
+  const history = new AgentConcurrencyHistory({
+    sessions: () => [session],
+    events: store.events,
+    bus: new EventBus(),
+    now: () => NOW,
+  })
+  try {
+    await store.transact(async () => await history.capture())
+    await store.transact(async () => {
+      session.agentState = state('working')
+      await history.capture()
+      await expect(
+        store.transact(async () => {
+          session.agentState = state('idle')
+          await history.capture()
+          throw new Error('abort savepoint')
+        }),
+      ).rejects.toThrow('abort savepoint')
+      session.agentState = state('idle')
+      await history.capture()
+    })
+    await expect(
+      store.transact(async () => {
+        session.agentState = state('working')
+        await history.capture()
+        throw new Error('abort batch')
+      }),
+    ).rejects.toThrow('abort batch')
+    await store.transact(async () => await history.capture())
+    const rows = await store.events.listEventsSince(0, { kinds: [AGENT_CONCURRENCY_EVENT] })
+    expect(rows.map((row) => row.payload)).toEqual([
+      { count: 0 },
+      { count: 1 },
+      { count: 0 },
+      { count: 1 },
+    ])
+  } finally {
+    history.dispose()
+    await store.close()
+  }
+})
 
 describe('buildAgentConcurrencyHistory', () => {
   it('carries the pre-window count through 24 half-hour samples', () => {
@@ -124,19 +171,22 @@ describe('AgentConcurrencyHistory', () => {
 
     const session = live('working')
     sessions.push(session)
-    bus.emit('session.stateChanged', {
+    bus.emit('session.stateRecorded', {
+      ...RECORDED,
       sessionId,
       prev: undefined,
       next: session.agentState,
     })
     session.agentState = state('compacting')
-    bus.emit('session.stateChanged', {
+    bus.emit('session.stateRecorded', {
+      ...RECORDED,
       sessionId,
       prev: state('working'),
       next: session.agentState,
     })
     session.agentState = state('idle')
-    bus.emit('session.stateChanged', {
+    bus.emit('session.stateRecorded', {
+      ...RECORDED,
       sessionId,
       prev: state('compacting'),
       next: session.agentState,

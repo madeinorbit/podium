@@ -8,6 +8,7 @@ import type {
   IssueId,
   MachineId,
   SessionId,
+  SessionMeta,
   ThreadId,
   TranscriptItem,
   UserId,
@@ -39,6 +40,13 @@ const log = createLogger('server:bus')
  *   down the mutation path that emitted).
  */
 export interface EventMap {
+  /** Database-only phase observations, awaited in the report's transaction. External
+   *  reactions use `session.stateChanged` after the report commits. */
+  'session.stateRecorded': EventMap['session.stateChanged'] & {
+    status: SessionMeta['status']
+    agentKind: string
+    cwd: string
+  }
   /** A session's agent runtime state changed (daemon agentState message). */
   'session.stateChanged': {
     sessionId: SessionId
@@ -244,25 +252,18 @@ export class EventBus {
     }
   }
 
-  /** Durable projector dispatch: await every sibling listener, then report the
-   * first failure so the caller leaves its oplog cursor before the row. */
+  /** Durable projector dispatch: await siblings in registration order, then report
+   * the first failure so the caller leaves its oplog cursor before the row.
+   * Serial dispatch lets database observers open sibling savepoints safely. */
   async emitDurable<E extends EventName>(event: E, payload: EventMap[E]): Promise<void> {
     const set = this.listeners.get(event)
     if (!set) return
-    const pending: Promise<unknown>[] = []
+    let failure: unknown
     for (const listener of [...set]) {
       try {
-        pending.push(Promise.resolve(listener(payload)))
+        await listener(payload)
       } catch (err) {
-        pending.push(Promise.reject(err))
-      }
-    }
-    const settled = await Promise.allSettled(pending)
-    let failure: unknown
-    for (const result of settled) {
-      if (result.status === 'rejected') {
-        failure ??= result.reason
-        const err = result.reason
+        failure ??= err
         log.warn('durable event listener rejected', { err, event })
       }
     }

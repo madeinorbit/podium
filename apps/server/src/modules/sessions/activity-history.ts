@@ -5,7 +5,7 @@
  * `AgentRuntimeState` is a snapshot: `since` is overwritten on every flip and
  * `workingMsTotal` folds all past stretches into one integer, so "worked,
  * waited for review, worked again" is unreconstructable from `SessionMeta`.
- * The bus, however, already narrates every transition (`session.stateChanged`
+ * The bus, however, already narrates every transition (`session.stateRecorded`
  * carries prev AND next), and `podium_events` is subject-indexed. This module
  * mirrors the fleet-level `AgentConcurrencyHistory` recorder one level down:
  * one `session.phase_sample` event per real phase flip, keyed by the session id.
@@ -21,6 +21,7 @@ import type { AgentPhase, SessionId } from '@podium/model'
 import type { SessionStore } from '../../store'
 import type { EventsRepository } from '../../store/events'
 import type { EventBus } from '../bus'
+import { ObservationDedupe } from './observation-dedupe'
 
 export const SESSION_PHASE_EVENT = 'session.phase_sample'
 /** Matches the waterfall's maximum lookback; older history is clipped anyway. */
@@ -71,7 +72,7 @@ export async function readSessionActivityHistory(
 export class SessionActivityHistory {
   /** Last phase we durably recorded per session — the dedupe for the state
    *  changes that keep the phase (a subagent count, a need restated). */
-  private readonly lastRecorded = new Map<SessionId, AgentPhase>()
+  private readonly lastRecorded = new Map<SessionId, ObservationDedupe<AgentPhase>>()
   // Reserve a phase while its async append is outstanding so repeated events
   // cannot append it twice. Keep durable state separate so failed writes retry.
   private readonly recording = new Map<SessionId, { phase: AgentPhase }>()
@@ -84,7 +85,7 @@ export class SessionActivityHistory {
       now: () => number
     },
   ) {
-    this.unsubscribe = deps.bus.on('session.stateChanged', async ({ sessionId, prev, next }) => {
+    this.unsubscribe = deps.bus.on('session.stateRecorded', async ({ sessionId, prev, next }) => {
       await this.record(sessionId, next.phase, prev?.phase)
     })
   }
@@ -98,20 +99,24 @@ export class SessionActivityHistory {
     phase: AgentPhase,
     prev: AgentPhase | undefined,
   ): Promise<void> {
-    const known = this.recording.get(sessionId)?.phase ?? this.lastRecorded.get(sessionId) ?? prev
+    let lastRecorded = this.lastRecorded.get(sessionId)
+    if (!lastRecorded) {
+      lastRecorded = new ObservationDedupe<AgentPhase>('session phase observation')
+      this.lastRecorded.set(sessionId, lastRecorded)
+    }
+    const known = this.recording.get(sessionId)?.phase ?? lastRecorded.read() ?? prev
     if (known === phase) return
     const recording = { phase }
     this.recording.set(sessionId, recording)
     try {
-      // Grouped: notify appends this transition's `session.phase` from the same
-      // emit, and the two share one commit (POD-6233).
+      // The report awaits this append inside its transaction; no second commit.
       await this.deps.events.appendEventGrouped({
         ts: new Date(this.deps.now()).toISOString(),
         kind: SESSION_PHASE_EVENT,
         subject: sessionId,
         payload: { phase, from: known ?? null },
       })
-      this.lastRecorded.set(sessionId, phase)
+      lastRecorded.record(phase)
     } catch {
       // Observational log; the transition it describes must proceed regardless.
     } finally {

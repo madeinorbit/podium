@@ -27,14 +27,14 @@ export interface SessionNoticeInfo {
 
 export interface NotifyDeps {
   getSettings(ownerUserId?: UserId): PodiumSettings | Promise<PodiumSettings>
-  /** The durable podium_events log; wired to the store's grouped append (POD-6233). */
+  /** The durable podium_events log; awaited in the state report's transaction. */
   appendEvent(e: {
     ts: string
     kind: string
     subject: string
     repoPath?: string | null
     payload?: unknown
-  }): void
+  }): void | Promise<void>
   now(): number
   clients(ownerUserId?: UserId): Iterable<{ send(msg: ServerMessage): void; visible: boolean }>
   /** Resolve the notice projection for a session (undefined = unknown session),
@@ -58,7 +58,8 @@ export interface NotifyDeps {
 /**
  * Attention notifications (ntfy / in-app attentionEvent) — peeled off
  * SessionRegistry (issue #13 Phase 2). Subscribes to the typed bus:
- * - 'session.stateChanged' → notifyAttention (durable phase-event + smart-routed push)
+ * - 'session.stateRecorded' → durable phase event, in the report's transaction
+ * - 'session.stateChanged' → in-app attention, after commit
  * A member's notification routing that changed is replayed to through
  * {@link NotifyService.notifyAttentionForNewExternalTargets}, by the settings follower
  * (`live/settings-follower.ts`, POD-8187).
@@ -72,14 +73,19 @@ export class NotifyService {
     bus: EventBus,
   ) {
     this.delivery = new NotificationDelivery(deps, pushers)
-    bus.on('session.stateChanged', async ({ sessionId, ownerUserId, prev, next, observation }) => {
+    bus.on('session.stateRecorded', async (event) => {
+      if (!event.ownerUserId || event.status === 'hibernated' || event.status === 'exited') return
+      await this.recordPhase(event, event.prev, event.next, event.observation)
+    })
+    bus.on('session.stateChanged', async ({ sessionId, ownerUserId, prev, next }) => {
       // No ambient operator fallback: unresolved ownership means no recipient.
       if (!ownerUserId) return
       const info = await this.deps.sessionInfo(sessionId)
       // Bus delivery is deferred past commit. A stop that won that interval
       // must not turn an earlier state projection into a fresh terminal notice.
       if (!info || info.status === 'hibernated' || info.status === 'exited') return
-      return this.notifyAttention(ownerUserId, info, prev, next, observation)
+      const notice = attentionNotice(this.attentionNoticeName(info), prev, next)
+      if (notice) await this.notifyNotice(ownerUserId, info, notice, false)
     })
     bus.on('attention.raised', async ({ sessionId, ownerUserId, title, body }) => {
       const info = await this.deps.sessionInfo(sessionId)
@@ -139,14 +145,8 @@ export class NotifyService {
     await this.delivery.notifyExternal(notice, ownerUserId)
   }
 
-  /**
-   * Smart-routed attention notifications. Web clients always get the event
-   * (each shows it only while hidden); the mobile push (ntfy) fires only when
-   * NO Podium window is visible anywhere — if you're looking at a desktop, the
-   * phone stays quiet.
-   */
-  private async notifyAttention(
-    ownerUserId: UserId,
+  /** The report's observational row; no socket, settings read or external push. */
+  private async recordPhase(
     info: SessionNoticeInfo,
     prev: AgentRuntimeState | undefined,
     next: AgentRuntimeState,
@@ -158,12 +158,12 @@ export class NotifyService {
     // skip it or every redeploy logs a phantom row per live session. Best-effort.
     if (prev != null && prev.phase !== next.phase) {
       try {
-        this.deps.appendEvent({
+        await this.deps.appendEvent({
           ts: new Date(this.deps.now()).toISOString(),
           kind: 'session.phase',
           subject: info.sessionId,
           payload: {
-            producer: 'notify.session.stateChanged',
+            producer: 'notify.session.stateRecorded',
             sessionStatus: info.status,
             phase: next.phase,
             ...(next.idle?.kind ? { verdict: next.idle.kind } : {}),
@@ -193,10 +193,6 @@ export class NotifyService {
         })
       } catch {}
     }
-    const name = this.attentionNoticeName(info)
-    const notice = attentionNotice(name, prev, next)
-    if (!notice) return
-    await this.notifyNotice(ownerUserId, info, notice, false)
   }
 
   private async notifyNotice(

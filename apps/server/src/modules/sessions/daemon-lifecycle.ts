@@ -666,7 +666,8 @@ export class SessionDaemonLifecycle {
    *   one for a session that does not exist or is another machine's).
    * - A state equal to the stored one changes nothing.
    * - Otherwise the state, its working time total and the recency are written in the report
-   *   batch's transaction; after its commit the reactions run once ({@link agentStateReactions}).
+   *   batch's transaction, together with the phase observations. After its commit the external
+   *   reactions run once ({@link agentStateReactions}).
    */
   async reportAgentState(
     machineId: MachineId,
@@ -733,6 +734,19 @@ export class SessionDaemonLifecycle {
         reason: 'stopped-before-write',
       })
       return undefined
+    }
+    // Only database observers run here, serially awaited. The regular bus event stays in
+    // agentStateReactions after commit: notifications and machine work never hold this write.
+    if (report.replayed !== true) {
+      await this.bus.emitDurable('session.stateRecorded', {
+        sessionId,
+        ownerUserId: session.ownerUserId,
+        status: session.status,
+        agentKind: session.agentKind,
+        cwd: session.cwd,
+        prev,
+        next,
+      })
     }
     return async () => {
       this.broadcastSessions()
