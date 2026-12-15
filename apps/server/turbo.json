@@ -2695,6 +2695,7 @@
         "src/modules/sessions/session-meta-ops.ts",
         "src/modules/sessions/session-owner-memo-cost.test.ts",
         "src/modules/sessions/session-principal.ts",
+        "src/modules/sessions/session-principals.test.ts",
         "src/modules/sessions/session-principals.ts",
         "src/modules/sessions/session-record.ts",
         "src/modules/sessions/session-remove-command.ts",
