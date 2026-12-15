@@ -5,23 +5,28 @@
  * and cleared its live holder before its sockets closed; the new holder loaded afterwards; no two
  * processes held a workspace live at once; no workspace was loaded twice. No process logs those
  * steps, and the processes' clocks are one clock here but their logs are written late. So the
- * harness asks the database, which saw every one of those writes in commit order: two triggers,
+ * harness asks the database, which serializes those writes on each workspace's lock row: two triggers,
  * installed by the harness on the run's own database (never by the server, never in a migration),
  * copy each change of a workspace's live holder (`sync_feed.live_holder`, POD-8469) and each write
  * of a `machine_links` row into `harness.audit`, with `clock_timestamp()` in epoch milliseconds.
  *
  * A live holder is taken by a live load's compare-and-set after the holder check, and cleared by
  * the live composition's close as its last step (store/live-holder.ts): from its take to its clear
- * is that process's live interval of the workspace (the "mark" of the audit's names). The audit
- * table lives in its own schema, so no query of the server sees it.
+ * is that process's live interval of the workspace (the "mark" of the audit's names). A killed
+ * process cannot clear its mark: the harness records its confirmed exit on the same timeline,
+ * under the workspace's lock, before a replacement can count as a safe handover. A replacement
+ * without a prior clear or confirmed exit still counts as overlap. The audit table lives in
+ * its own schema, so no query of the server sees it.
  */
 import { setTimeout as delay } from 'node:timers/promises'
 import { connectPgTest, type PgTestClient } from '../pg-test-database'
+import type { HarnessProcess } from './cluster'
 
 export type AuditWhat =
   | 'mark-written'
   | 'mark-replaced'
   | 'mark-cleared'
+  | 'process-exited'
   | 'link-written'
   | 'link-updated'
   | 'link-deleted'
@@ -37,15 +42,15 @@ export interface AuditRow {
   readonly previous: string | null
 }
 
-/** One process's live interval of a workspace: from its mark's write to its delete (or none). */
+/** One process's live interval: from its mark's write to its clear or confirmed process exit. */
 export interface LiveInterval {
   readonly workspaceId: string
   readonly holder: string
   readonly from: number
-  /** Undefined while the mark is still there (or was taken over without a delete of its own). */
+  /** Undefined while neither a clear, a confirmed exit nor a replacement has been observed. */
   readonly to: number | undefined
-  /** How the interval ended: its own delete, replaced by another holder's write, or open. */
-  readonly ended: 'cleared' | 'replaced' | 'open'
+  /** A replacement without a prior clear or confirmed exit remains an overlap failure. */
+  readonly ended: 'cleared' | 'exited' | 'replaced' | 'open'
 }
 
 /** The install, one statement each (a function body holds semicolons of its own). */
@@ -145,6 +150,28 @@ export class DatabaseAudit {
     return audit
   }
 
+  /**
+   * Observe an actual child exit, never just a sent signal or a refused pipe. Lock each stale
+   * mark's workspace row so this observation and the next take have an unambiguous sequence.
+   * If a replacement already won, it gets no exit row: a later death cannot excuse an earlier
+   * overlap. The database mark is left untouched for the production takeover and recovery.
+   */
+  async observeExit(
+    holder: string,
+    process: Pick<HarnessProcess, 'exited' | 'running'>,
+  ): Promise<void> {
+    await process.exited
+    if (process.running()) throw new Error('cannot audit an exit of a running process')
+    await this.sql.unsafe(
+      `WITH exited AS MATERIALIZED (
+         SELECT workspace_id FROM sync_feed WHERE live_holder = $1 FOR UPDATE
+       )
+       INSERT INTO harness.audit (workspace_id, what, holder)
+       SELECT workspace_id, 'process-exited', $1 FROM exited`,
+      [holder],
+    )
+  }
+
   async rows(since = 0): Promise<AuditRow[]> {
     const rows = await this.sql.unsafe<{
       seq: string | number
@@ -195,8 +222,9 @@ export function liveIntervals(rows: readonly AuditRow[]): Map<string, LiveInterv
       if (open.get(row.workspaceId)?.holder === row.holder) continue
       close(row.workspaceId, row.atMs, 'replaced')
       open.set(row.workspaceId, { holder: row.holder ?? '?', from: row.atMs })
-    } else if (row.what === 'mark-cleared') {
-      close(row.workspaceId, row.atMs, 'cleared')
+    } else if (row.what === 'mark-cleared' || row.what === 'process-exited') {
+      if (open.get(row.workspaceId)?.holder !== row.holder) continue
+      close(row.workspaceId, row.atMs, row.what === 'mark-cleared' ? 'cleared' : 'exited')
     }
   }
   for (const [workspaceId, current] of open) {
@@ -211,6 +239,20 @@ export function liveIntervals(rows: readonly AuditRow[]): Map<string, LiveInterv
     byWorkspace.set(workspaceId, list)
   }
   return byWorkspace
+}
+
+/** Every replacement of a still-live holder, in database sequence order. */
+export function overlaps(rows: readonly AuditRow[], ids: ReadonlySet<string>): string[] {
+  const found: string[] = []
+  for (const [id, intervals] of liveIntervals(rows)) {
+    if (!ids.has(id)) continue
+    for (const interval of intervals) {
+      if (interval.ended === 'replaced') {
+        found.push(`${id}: ${interval.holder}'s mark was replaced by another holder's while open`)
+      }
+    }
+  }
+  return found
 }
 
 /** Live loads (mark writes) per workspace in `rows`. */

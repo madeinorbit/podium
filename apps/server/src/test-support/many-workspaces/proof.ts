@@ -43,7 +43,7 @@ import { CAP_SYNC_HTTP_V1 } from '@podium/protocol'
 import { mintSigningKeyPair } from '@podium/runtime/signing'
 import WebSocket from 'ws'
 import { WORKSPACE_ID_HEADER } from '../../workspace-edge'
-import { type AuditRow, DatabaseAudit, liveIntervals } from './audit'
+import { type AuditRow, DatabaseAudit, liveIntervals, overlaps } from './audit'
 import { Cluster, type HarnessDatabase, type HarnessProcess, startDatabase } from './cluster'
 import { CALLER_HEADER, type CallOutcome, FakeClient, FakeDaemon, WorkspaceDriver } from './driver'
 import {
@@ -983,8 +983,12 @@ interface MoveFigures {
   readonly markClearedAt: number | undefined
   readonly linksDeletedAt: number | undefined
   readonly first4503At: number | undefined
+  /** A confirmed child exit, recorded under the workspace's database lock. */
+  readonly processExitedAt: number | undefined
+  readonly processExitedSeq: number | undefined
   /** The next holder's mark write. */
   readonly newMarkAt: number | undefined
+  readonly newMarkSeq: number | undefined
   readonly newHolder: string | undefined
 }
 
@@ -999,14 +1003,15 @@ function moves(
     const id = driver.workspace.id
     const mine = rows.filter((row) => row.workspaceId === id && row.atMs >= since)
     const cleared = mine.find((row) => row.what === 'mark-cleared' && row.holder === oldHolder)
+    const exited = mine.find((row) => row.what === 'process-exited' && row.holder === oldHolder)
     const replaced = mine.find((row) => row.what === 'mark-replaced' && row.previous === oldHolder)
     const links = mine.filter((row) => row.what === 'link-deleted' && row.holder === oldHolder)
-    const after = cleared?.atMs ?? replaced?.atMs ?? since
+    const after = cleared?.seq ?? exited?.seq ?? replaced?.seq ?? 0
     const next = mine.find(
       (row) =>
         (row.what === 'mark-written' || row.what === 'mark-replaced') &&
         row.holder !== oldHolder &&
-        row.atMs >= after,
+        row.seq >= after,
     )
     const closes = [...driver.daemon.closes, ...driver.client.closes]
       .filter((close) => close.code === 4503 && close.at >= since)
@@ -1017,24 +1022,13 @@ function moves(
       markClearedAt: cleared?.atMs,
       linksDeletedAt: links.length ? Math.max(...links.map((row) => row.atMs)) : undefined,
       first4503At: closes.length ? Math.min(...closes) : undefined,
+      processExitedAt: exited?.atMs,
+      processExitedSeq: exited?.seq,
       newMarkAt: next?.atMs,
+      newMarkSeq: next?.seq,
       newHolder: next?.holder ?? undefined,
     }
   })
-}
-
-/** No two holders' live intervals of one workspace overlap, over all of `rows`. */
-function overlaps(rows: readonly AuditRow[], ids: ReadonlySet<string>): string[] {
-  const found: string[] = []
-  for (const [id, intervals] of liveIntervals(rows)) {
-    if (!ids.has(id)) continue
-    for (const interval of intervals) {
-      if (interval.ended === 'replaced') {
-        found.push(`${id}: ${interval.holder}'s mark was replaced by another holder's while open`)
-      }
-    }
-  }
-  return found
 }
 
 async function scenarioG(rig: Rig): Promise<void> {
@@ -1182,7 +1176,7 @@ async function scenarioH(rig: Rig): Promise<void> {
   number('h_workspaces', { onKilled: moving.length })
   const killAt = Date.now()
   old.killIntentionally('proof h: machine failover')
-  await old.exited
+  await rig.audit.observeExit(oldHolder, old)
   await rig.refreshPools()
   const served = await waitServed(rig, moving, killAt, 120_000)
   number('h_death', { allServedAfterKillMs: served.ms, unserved: served.unserved })
@@ -1242,15 +1236,25 @@ async function scenarioH(rig: Rig): Promise<void> {
     `the recovery pass ran once per workspace of the killed process: ` +
       `${moving.length - wrongPasses.length}/${moving.length}`,
   )
-  const handOver = moves(rows, moving, oldHolder, killAt).filter(
-    (entry) => entry.newMarkAt === undefined,
+  const figures = moves(rows, moving, oldHolder, killAt)
+  const handOver = figures.filter(
+    (entry) =>
+      entry.newMarkSeq === undefined ||
+      entry.processExitedSeq === undefined ||
+      entry.newMarkSeq <= entry.processExitedSeq,
   )
+  const allRows = await rig.audit.rows()
+  const overlapping = overlaps(allRows, new Set(drivers.map((d) => d.workspace.id)))
+  number('h_handover', figures)
+  number('h_live_intervals', Object.fromEntries(liveIntervals(allRows)))
+  number('h_overlaps', overlapping)
   check(
     'h',
-    handOver.length === 0 &&
-      overlaps(await rig.audit.rows(), new Set(drivers.map((d) => d.workspace.id))).length === 0,
-    `the new holder wrote its mark after the killed one's was removed: ` +
-      `${moving.length - handOver.length}/${moving.length}; no two live intervals overlap`,
+    handOver.length === 0 && overlapping.length === 0,
+    `the new holder wrote its mark after the killed process's confirmed exit: ` +
+      `${moving.length - handOver.length}/${moving.length}; live intervals that overlap: ${overlapping.length}` +
+      (handOver.length ? ` (not: ${JSON.stringify(handOver.slice(0, 3))})` : '') +
+      (overlapping.length ? ` (${overlapping.slice(0, 3).join('; ')})` : ''),
   )
   await writers.stop()
   await readBack(rig, writers.logs, 'h')
