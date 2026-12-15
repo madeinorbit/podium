@@ -158,6 +158,30 @@ describe('linkifyRefs (#474)', () => {
     expect(linkifyRefs('<a href="x">POD-13</a>')).toBe('<a href="x">POD-13</a>')
   })
 
+  it.each([
+    '<iframe src=/files/untrusted.svg></iframe>',
+    '<img src=/files/untrusted.svg>',
+    '<b>z</b>',
+  ])('keeps reference-looking attribute markup inert: %s', (markup) => {
+    setKnownRefPrefixes(['POD'])
+    // Older engines serialize < and > literally inside quoted attributes.
+    const title = `x>POD-1 ${markup}`
+    const input = `<span title="${title}">t</span> POD-2`
+    const result = document.createElement('template')
+    result.innerHTML = linkifyRefs(input)
+
+    expect(result.content.querySelectorAll('iframe, img, b')).toHaveLength(0)
+    expect(result.content.querySelector('span')?.getAttribute('title')).toBe(title)
+    expect(Array.from(result.content.querySelectorAll('*'), (node) => node.localName)).toEqual([
+      'span',
+      'a',
+    ])
+    expect(result.content.querySelector('a')?.outerHTML).toBe(
+      '<a class="ref-link ref-link--issue" href="#POD-2" data-ref="POD-2">POD-2</a>',
+    )
+    expect(result.content.textContent).toBe('t POD-2')
+  })
+
   it('unwraps a code span that is nothing but a ref', () => {
     setKnownRefPrefixes(['POD'])
     expect(linkifyRefs('filed as <code>POD-13</code> today')).toBe(
