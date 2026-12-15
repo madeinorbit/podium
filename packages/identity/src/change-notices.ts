@@ -29,7 +29,9 @@ import type { IdentityChange, IdentityChangeFollower, IdentityChangeNotices } fr
 export const IDENTITY_CHANGE_CHANNEL = 'podium_identity_change'
 
 /** A change as it is announced: the workspace it belongs to, or none for a code. */
-export type AnnouncedChange = IdentityChange & { workspaceId?: string }
+export type AnnouncedChange =
+  | { kind: 'membership'; workspaceId: string }
+  | (Exclude<IdentityChange, { kind: 'membership' }> & { workspaceId?: string })
 
 // The listen side is the edition's (`IdentityChangeNotices.listen`); this is the only statement.
 const notice = prepared<{ payload: string }, { sent: unknown }>((db) =>
@@ -63,7 +65,7 @@ export function decodeChange(payload: string): AnnouncedChange | undefined {
   const { w, k, at } = value as { w?: unknown; k?: unknown; at?: unknown }
   if (w !== undefined && typeof w !== 'string') return undefined
   const workspace = w === undefined ? {} : { workspaceId: w }
-  if (k === 'membership') return w === undefined ? undefined : { kind: k, ...workspace }
+  if (k === 'membership') return w === undefined ? undefined : { kind: k, workspaceId: w }
   if ((k !== 'invitation' && k !== 'code') || typeof at !== 'number' || !Number.isFinite(at)) {
     return undefined
   }

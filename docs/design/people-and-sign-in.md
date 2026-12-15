@@ -297,9 +297,13 @@ Fixed library settings in both editions: device sign-ins last 30 days and are re
 ### 2.2 The database port
 
 ```ts
-export type IdentityDatabase =
+export type IdentityDatabase = (
   | { dialect: 'sqlite'; db: SqliteDb; transaction: TransactionPort<SqliteDb> }
   | { dialect: 'pg'; db: PgDb; transaction: TransactionPort<PgDb> }
+) & {
+  expiryCreated?(expiry: { workspaceId?: string; expiresAt: Date }): Promise<void>
+  membershipChanged?(change: { workspaceId: string }): Promise<void>
+}
 
 /** Runs fn in one transaction and hands it the handle its statements must use. */
 export type TransactionPort<Db> = <T>(fn: (db: Db) => Promise<T>) => Promise<T>
@@ -309,6 +313,7 @@ export type TransactionPort<Db> = <T>(fn: (db: Db) => Promise<T>) => Promise<T>
 - Cloud: `db` is the platform's drizzle instance and `transaction` is `(fn) => db.transaction(fn)`.
 - The library adapter is built with its own transaction support off (`transaction: false`) and wrapped by the hashing layer, whose `transaction` calls the port. Inside a transaction of the package, library calls run under the library's `runWithAdapter` with an adapter bound to the handle the port gave, so they use the same transaction on Postgres too.
 - Drizzle's own `db.transaction()` is never called on the server's store. The executor does not know such a span.
+- The package awaits `expiryCreated` for a new invitation or code deadline and `membershipChanged` for every membership write, inside the transaction that creates the reason. A hook failure rejects that write. The hooks use the transaction port's active handle, never a separate root connection or an independent transaction. The hosted root supplies `membershipChanged` wherever identity and workspace jobs share a database; its exact scheduling contract is in section 11.3. Self-hosted member rows already change in the membership transaction and omit it.
 
 **Statement policy** (the server's rule "prepared once", `docs/agents/server-data.md`):
 
@@ -773,7 +778,7 @@ The types are `IdentitySeam`, `IdentitySeamDeps` and `ExistingMember` in `apps/s
 
 `memberRows` is the server's implementation of `MemberRows`. `appliedCursor` reads and writes one number in the server's `meta` table (key `identity.appliedMembershipVersion`). `existingMembers` is read-only and carries no name, address or secret; the hosted root calls it once per boot, before the server serves, to adopt the rows that carry an account id (section 8.2) and to find the earliest enabled admin row without one.
 
-The server uses the `WorkspaceIdentity` it ends up with for everything in sections 4 and 5 and does not know which database is behind it. With the option present the server also calls `catchUp()` before it serves requests and on a timer (section 11). The cloud plugin keeps mounting its own routes through `PodiumPluginHooks.hono`.
+The server uses the `WorkspaceIdentity` it ends up with for everything in sections 4 and 5 and does not know which database is behind it. With the option present the server also calls `catchUp()` before it serves requests; subsequent catch-up runs through lane `identity` jobs (section 11). The cloud plugin keeps mounting its own routes through `PodiumPluginHooks.hono`.
 
 Sign-in resolution, membership operations and session response headers come from the shared identity package. Account and profile changes reach member rows through apply-membership; resolving a request creates no member row.
 
@@ -1209,17 +1214,20 @@ Because step 3 commits the member row and the cursor together, a member row is n
 
 ### 11.3 When it runs
 
+**Membership writes schedule their own work when identity and jobs share a database (POD-8322).** The hosted root supplies `IdentityDatabase.membershipChanged({ workspaceId }): Promise<void>` on every core that can write memberships, including the control plane and worker. `runtime.changed()` awaits it inside the membership transaction, independently of `changeNotices` and loaded member-row bindings. The hook saves `identity.membership-catch-up`, lane `identity`, key `''`, no payload, due now, for the workspace in its argument. It uses the transaction port's active handle so the membership, its revision and replay event, and its catch-up job commit or roll back together. The normal job upsert coalesces changes and preserves a new schedule while a run holds the row; the worker's job wake-up is published only after commit. A failed schedule rejects the membership operation. This requires no loaded workspace, listener or repeating catch-up job. The background worker opens the workspace's seam for the job and finishes after catching up. Self-hosted member rows already change in the same transaction and need no hook. This atomic guarantee requires the identity and jobs tables to share a database; writing to two independent databases cannot supply it.
+
 Nothing polls. Every write to Postgres that a workspace database must follow (a membership change, a new invitation, a new one-time code) sends one Postgres notice on the channel `podium_identity_change` **inside its own transaction**, so Postgres delivers it when, and only when, that transaction commits: no commit goes unannounced and no rollback is announced (POD-7947). The edition turns it on with `changeNotices` (Postgres only) and gives the package one port, `listen(channel, onNotice, onListening)` on a direct connection to Postgres (postgres.js `sql.listen`). The process that holds the workspace's seam listens, and for a notice of its workspace saves a job in the workspace database: `identity.membership-catch-up` due now (one row per workspace, so a burst of changes is one run), or an expiry sweep due at the deadline (the earlier due time wins). The job, lane `identity`, runs `catchUp()` (or the sweep) with the job runner's retries and backoff, on a runner bound to the workspace that sleeps until its next due row.
 
 | Trigger | Delay |
 |---|---|
 | A membership operation made through this workspace's server (the People screen, accepting an invitation): the operation commits on Postgres and then awaits `catchUp()` before it answers | none: applied before the response |
 | At start, before the server serves requests | none |
+| A membership change where identity and jobs share a database: its transaction schedules the catch-up job due now | the post-commit wake-up and one run, including for an unloaded workspace |
 | A change committed by any other process: its notice schedules the catch-up job due now | the notice's latency and one run |
 | The listen (re)succeeds, or a job could not be saved: every job is scheduled due now, since a notice sent while nobody listened is gone | one run |
 | After a failed run | the job's backoff: 1 second, doubling, at most 1 minute |
 
-A change made elsewhere reaches the workspace by its notice: removal from the organisation, account deletion, a change of name or picture. A change made while the workspace's machine was stopped is applied at start.
+A change made elsewhere (removal from the organisation, account deletion, a change of name or picture) schedules catch-up in its transaction where the databases are shared, and is also announced by its notice. For independent databases the notice schedules the job; a change made while the workspace's machine was stopped is applied at start.
 
 **Stated maximum delay: 15 seconds** from the Postgres commit to the member row being changed and the authorization generation stepped, while this workspace can reach Postgres: the notice and one run take well under a second, and the bound keeps room for the first retry of a run that failed. The tests prove the path with a fake listen on both engines and a real listen on Postgres: a change commits, its notice schedules the job, the job applies it, and a rolled-back change sends nothing.
 

@@ -185,6 +185,14 @@ export type IdentityDatabase = (
   countedLimits?: CountedLimits
   /** Save a background cleanup deadline in the SAME transaction as its reason. */
   expiryCreated?(expiry: { workspaceId?: string; expiresAt: Date }): Promise<void>
+  /**
+   * Save this workspace's membership catch-up job in the SAME transaction as the change,
+   * even when no member-row binding or change listener is loaded. The hosted root supplies
+   * this when identity and jobs share a database; use the transaction port's active handle
+   * and wake the worker only after commit. A failure must reject the membership write.
+   * Omit when member rows already change in the membership transaction (self-hosted).
+   */
+  membershipChanged?(change: { workspaceId: string }): Promise<void>
 }
 
 /** Runs fn in one transaction and hands it the handle its statements must use. */

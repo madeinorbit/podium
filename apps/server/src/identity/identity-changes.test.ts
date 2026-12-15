@@ -272,40 +272,123 @@ async function settled(f: Awaited<ReturnType<typeof twoDatabases>>, following: I
   )
 }
 
-describe('a separate identity database followed by its notices', () => {
-  it('schedules membership catch-up inside the write transaction without a loaded workspace or listener', async () => {
-    const [other, target] = await openWorkspaceStores(['ws_membership_other', 'ws_membership_target'])
-    stores.push(other)
-    const membershipChanged = vi.fn(async ({ workspaceId }: { workspaceId: string }) => {
-      expect(workspaceId).toBe(target.workspaceId)
-      expect(control.runtime.inTransaction()).toBe(true)
-      await scheduleJob(target.database, IDENTITY_MEMBERSHIP_CATCH_UP, {
-        workspaceId: target.workspaceId,
-        payload: undefined,
-      })
+/** A hosted root's scheduling port over the membership transaction, with no loaded binding. */
+async function transactionalMemberships() {
+  const [other, target] = await openWorkspaceStores(['ws_membership_other', 'ws_membership_target'])
+  stores.push(other)
+  const base = target.identityDatabase()
+  const expiryCreated = vi.fn(async (expiry: { workspaceId?: string; expiresAt: Date }) => {
+    await base.expiryCreated?.(expiry)
+  })
+  const membershipChanged = vi.fn(async ({ workspaceId }: { workspaceId: string }) => {
+    expect(workspaceId).toBe(target.workspaceId)
+    expect(control.runtime.inTransaction()).toBe(true)
+    await scheduleJob(target.database, IDENTITY_MEMBERSHIP_CATCH_UP, {
+      workspaceId: target.workspaceId,
+      payload: undefined,
     })
-    const database = { ...target.identityDatabase(), membershipChanged }
-    const control = await buildIdentity(config(database))
-    const workspace = control.core.workspace(target.workspaceId)
-
-    await control.core.transaction(async () => {
-      await workspace.memberships.adopt({
+  })
+  const control = await buildIdentity(config({ ...base, expiryCreated, membershipChanged }))
+  const workspace = control.core.workspace(target.workspaceId)
+  return {
+    other,
+    target,
+    control,
+    workspace,
+    expiryCreated,
+    membershipChanged,
+    wake: vi.spyOn(target.database.wakeUps, 'publishJob'),
+    job: () => target.database.jobs.get(target.workspaceId, IDENTITY_MEMBERSHIP_CATCH_UP.kind, ''),
+    adoptAdmin: () =>
+      workspace.memberships.adopt({
         by: 'setup',
         role: 'admin',
         status: 'active',
         account: { kind: 'new', name: 'Person' },
+      }),
+  }
+}
+
+describe('a separate identity database followed by its notices', () => {
+  it('schedules membership catch-up inside the write transaction without a loaded workspace or listener', async () => {
+    const f = await transactionalMemberships()
+    await f.control.core.transaction(async () => {
+      await f.adoptAdmin()
+      expect(f.membershipChanged).toHaveBeenCalledExactlyOnceWith({
+        workspaceId: f.target.workspaceId,
       })
-      expect(membershipChanged).toHaveBeenCalledExactlyOnceWith({ workspaceId: target.workspaceId })
-      expect(
-        await target.database.jobs.get(target.workspaceId, IDENTITY_MEMBERSHIP_CATCH_UP.kind, ''),
-      ).toMatchObject({ lane: 'identity', payloadJson: null, dueAt: expect.any(Number) })
+      expect(await f.job()).toMatchObject({
+        lane: 'identity',
+        payloadJson: null,
+        dueAt: expect.any(Number),
+      })
+      expect(f.wake).not.toHaveBeenCalled()
     })
+    expect(await f.job()).toBeDefined()
+    expect(f.wake).toHaveBeenCalledExactlyOnceWith(f.target.workspaceId)
+    expect(f.expiryCreated).not.toHaveBeenCalled()
     expect(
-      await target.database.jobs.get(target.workspaceId, IDENTITY_MEMBERSHIP_CATCH_UP.kind, ''),
-    ).toBeDefined()
-    expect(
-      await target.database.jobs.get(other.workspaceId, IDENTITY_MEMBERSHIP_CATCH_UP.kind, ''),
+      await f.target.database.jobs.get(f.other.workspaceId, IDENTITY_MEMBERSHIP_CATCH_UP.kind, ''),
     ).toBeUndefined()
+  })
+
+  it('rolls back the catch-up job and its wake-up with the membership', async () => {
+    const f = await transactionalMemberships()
+    await expect(
+      f.control.core.transaction(async () => {
+        await f.adoptAdmin()
+        expect(await f.job()).toBeDefined()
+        throw new Error('membership transaction rolled back')
+      }),
+    ).rejects.toThrow('membership transaction rolled back')
+    expect(f.membershipChanged).toHaveBeenCalledOnce()
+    expect(await f.workspace.memberships.list()).toEqual([])
+    expect(await f.job()).toBeUndefined()
+    expect(f.wake).not.toHaveBeenCalled()
+  })
+
+  it('refuses the membership write when catch-up scheduling fails', async () => {
+    const f = await transactionalMemberships()
+    f.membershipChanged.mockRejectedValueOnce(new Error('catch-up schedule unavailable'))
+    await expect(f.adoptAdmin()).rejects.toThrow('catch-up schedule unavailable')
+    expect(await f.workspace.memberships.list()).toEqual([])
+    expect(await f.job()).toBeUndefined()
+    expect(f.wake).not.toHaveBeenCalled()
+    // The failed schedule rolled the revision and the account back too: setup can retry.
+    expect(await f.adoptAdmin()).toMatchObject({ version: 1 })
+    expect(await f.job()).toBeDefined()
+  })
+
+  it('coalesces membership and profile updates while unchanged operations schedule nothing', async () => {
+    const f = await transactionalMemberships()
+    await f.adoptAdmin()
+    const { invitation } = await f.workspace.memberships.invite({
+      actor: { system: 'organisation' },
+      role: 'member',
+    })
+    expect(f.expiryCreated).toHaveBeenCalledOnce()
+    const member = await f.workspace.memberships.accept({
+      token: invitation.token,
+      account: { kind: 'new', name: 'Another person' },
+    })
+    const dueAt = (await f.job())?.dueAt
+    expect(dueAt).toEqual(expect.any(Number))
+    f.membershipChanged.mockClear()
+    f.expiryCreated.mockClear()
+    const input = { actor: { system: 'organisation' as const }, memberId: member.memberId }
+    await f.control.core.transaction(async () => {
+      await f.workspace.memberships.setRole({ ...input, role: 'member' })
+      expect(f.membershipChanged).not.toHaveBeenCalled()
+      await f.workspace.memberships.setRole({ ...input, role: 'admin' })
+      await f.control.core.accounts.updateProfile(member.accountId, { name: 'Updated person' })
+      await f.workspace.memberships.disable(input)
+      await f.workspace.memberships.disable(input)
+      await f.workspace.memberships.enable(input)
+      await f.workspace.memberships.remove(input)
+      expect(f.membershipChanged).toHaveBeenCalledTimes(5)
+    })
+    expect(await f.job()).toMatchObject({ dueAt })
+    expect(f.expiryCreated).not.toHaveBeenCalled()
   })
 
   it('a failed identity job releases its binding before its store hold', async () => {

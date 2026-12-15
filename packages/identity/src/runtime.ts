@@ -132,8 +132,9 @@ export interface Runtime {
   /** Listeners for a change of an account's name, picture or email (memberships subscribe). */
   readonly accountChanged: Array<(accountId: string) => Promise<void>>
   /**
-   * Inside the transaction that makes it: tells the database port of a new deadline
-   * (`expiryCreated`) and, with `changeNotices`, announces the change (section 11.3).
+   * Inside the transaction that makes it: schedules membership catch-up (`membershipChanged`)
+   * or a cleanup deadline (`expiryCreated`) through the database port and, with
+   * `changeNotices`, announces the change (section 11.3).
    */
   changed(change: AnnouncedChange): Promise<void>
   /**
@@ -715,9 +716,11 @@ export async function createRuntime(config: IdentityConfig): Promise<Runtime> {
     accountChanged: [],
     async changed(change) {
       const handle = scope.getStore()?.db
-      // A deadline or notice outside its reason's transaction could outlive a rollback.
+      // A job, deadline or notice outside its reason's transaction could outlive a rollback.
       if (!handle) throw new Error(`identity: a ${change.kind} change outside its transaction`)
-      if (change.kind !== 'membership') {
+      if (change.kind === 'membership') {
+        await config.database.membershipChanged?.({ workspaceId: change.workspaceId })
+      } else {
         await config.database.expiryCreated?.({
           ...(change.kind === 'invitation' ? { workspaceId: change.workspaceId } : {}),
           expiresAt: change.expiresAt,
