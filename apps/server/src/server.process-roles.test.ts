@@ -1,6 +1,7 @@
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { asWorkspaceId } from '@podium/model'
 import { parseServerProcessRoles, type ServerProcessRole } from '@podium/runtime/config'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { NO_PAYLOAD } from './modules/jobs/kinds'
@@ -58,7 +59,7 @@ describe('server process roles', () => {
     roles?: readonly string[],
     extra: Pick<
       Parameters<typeof startServer>[0] & object,
-      'backgroundWorker' | 'plugins' | 'apiAndMachineInOneProcessForTests'
+      'backgroundWorker' | 'plugins' | 'apiAndMachineInOneProcessForTests' | 'idleDropMs'
     > = {},
   ): Promise<NonNullable<typeof handle>> {
     handle = await startServer({
@@ -266,38 +267,84 @@ describe('server process roles', () => {
   })
 
   it('worker alone runs the sweeps and background jobs behind a loopback-only listener', async () => {
-    const server = await boot(['worker'])
-    await settled(server, 'worker.jobs')
-    expect(await surfaces()).toEqual({
-      health: 200,
-      // `/version` is every role's (POD-8102); the HTTP app is not.
-      api: 200,
-      machine: 404,
-      feed: 404,
-      worker: 404,
+    let entered = false
+    let releaseJob = () => {}
+    const finishJob = new Promise<void>((resolve) => {
+      releaseJob = resolve
     })
-    expect((await fetch(url('/trpc/auth.status'))).status).toBe(404)
-    // No public port: only the health listener is exposed.
-    expect(server.started()).toContain('listener.loopback')
-    expect(server.started()).not.toContain('listener')
-    for (const part of [
-      'worker.tempFileSweep',
-      // POD-7291: a worker-only process runs lane `worker` of the background jobs itself.
-      'worker.jobs',
-    ]) {
-      expect(server.started(), part).toContain(part)
+    let workspaceJob: import('./modules/jobs/kinds').JobKindRef<undefined>
+    const server = await boot(['worker'], {
+      idleDropMs: 0,
+      plugins: [{
+        name: 'worker-workspace-hold',
+        jobKinds: (kinds) => {
+          workspaceJob = kinds.define({
+            kind: 'test.workerWorkspaceHold',
+            payload: NO_PAYLOAD,
+            maxItems: 1,
+            run: async () => {
+              entered = true
+              await finishJob
+              return 'done'
+            },
+          })
+        },
+        register: async ({ jobs }) => {
+          await jobs.schedule(workspaceJob, {
+            workspaceId: asWorkspaceId('local'),
+            payload: undefined,
+          })
+        },
+      }],
+    })
+    try {
+      await settled(server, 'worker.jobs')
+      expect(await surfaces()).toEqual({
+        health: 200,
+        // `/version` is every role's (POD-8102); the HTTP app is not.
+        api: 200,
+        machine: 404,
+        feed: 404,
+        worker: 404,
+      })
+      expect((await fetch(url('/trpc/auth.status'))).status).toBe(404)
+      // No public port: only the health listener is exposed.
+      expect(server.started()).toContain('listener.loopback')
+      expect(server.started()).not.toContain('listener')
+      for (const part of [
+        'worker.tempFileSweep',
+        // POD-7291: a worker-only process runs lane `worker` of the background jobs itself.
+        'worker.jobs',
+      ]) {
+        expect(server.started(), part).toContain(part)
+      }
+      // ... and starts no background worker child.
+      expect(server.started()).not.toContain('worker.backgroundWorker')
+      expectOnlyRoles(server, ['worker'])
+      // Jobs acquire a data composition for their run (POD-8296), without a permanent
+      // workspace or a live registry. Observe the hold before letting the job finish.
+      expect(server.permanent).toBeUndefined()
+      expect(server.hosts.live).toBeUndefined()
+      await vi.waitFor(() => expect(entered).toBe(true), { timeout: 10_000 })
+      expect(server.hosts.data.figures()).toContainEqual(expect.objectContaining({
+        id: 'local',
+        state: 'serving',
+        holds: expect.objectContaining({ job: expect.any(Number) }),
+      }))
+      expect(server.started()).not.toContain('worker.signInCarryOverSweep')
+      expect(server.started()).not.toContain('machine.updateTargetRefresh')
+      expect(server.started()).not.toContain('worker.identityChanges')
+      const dropped: string[] = []
+      const unlisten = server.hosts.data.onDropped((id) => dropped.push(id))
+      try {
+        releaseJob()
+        await vi.waitFor(() => expect(dropped).toContain('local'), { timeout: 10_000 })
+      } finally {
+        unlisten()
+      }
+    } finally {
+      releaseJob()
     }
-    // ... and starts no background worker child.
-    expect(server.started()).not.toContain('worker.backgroundWorker')
-    expectOnlyRoles(server, ['worker'])
-    // The background worker builds no composition and no registry (POD-8102): the parts that
-    // need the workspace (the sign-in carry-over, the update target) run where it is held.
-    expect(server.permanent).toBeUndefined()
-    expect(server.hosts.live).toBeUndefined()
-    expect(server.hosts.data.loadedIds()).toEqual([])
-    expect(server.started()).not.toContain('worker.signInCarryOverSweep')
-    expect(server.started()).not.toContain('machine.updateTargetRefresh')
-    expect(server.started()).not.toContain('worker.identityChanges')
   })
 
   it('reads PODIUM_SERVER_ROLES when the root names none; an explicit list wins', async () => {
