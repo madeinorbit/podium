@@ -372,16 +372,18 @@ describe('a machine paired with copying off keeps its own logins', () => {
 
   it('asks no login install on a later tick while other managed machines still receive the login', async () => {
     await choose('alice', ALICE, false)
-    const propagation = vi.spyOn(f.handle.registry.live.loginPropagation, 'schedule')
+    const enrollment = vi.spyOn(f.handle.registry.live.loginPropagation, 'schedule')
+    // Enrollment belongs to the link holder; the later API mutation schedules
+    // through the row-only service, which is a separate instance.
+    const propagation = vi.spyOn(f.handle.registry.services.loginPropagation, 'schedule')
     try {
       const managed = await pairMachine('alice', 'alice-managed-after-copy-off')
       await until(
         () =>
-          propagation.mock.calls.filter(([input]) => input.targetMachineId === managed.id)
+          enrollment.mock.calls.filter(([input]) => input.targetMachineId === managed.id)
             .length === CREDENTIAL_PROPAGATION_HARNESSES.length,
       )
-      await Promise.all(propagation.mock.results.map((result) => result.value))
-      propagation.mockClear()
+      await Promise.all(enrollment.mock.results.map((result) => result.value))
       // The mutation decides the copy to every custody machine, including the
       // excluded target. It also proves the donor remains usable by other targets.
       expect(await choose('alice', ALICE, true)).toEqual({ ok: true, enabled: true })
@@ -399,6 +401,7 @@ describe('a machine paired with copying off keeps its own logins', () => {
       expect(installs(managed.id)[0]).toMatchObject({ request: { expectedFingerprint: ALICE } })
       expect(managed.login).toBe(ALICE)
     } finally {
+      enrollment.mockRestore()
       propagation.mockRestore()
     }
   })
