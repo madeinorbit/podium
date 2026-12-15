@@ -315,6 +315,9 @@ export function readSitesOf(
     if (rel.startsWith('node_modules/')) continue
 
     const record = (nameNode: ts.Node, text: string): void => {
+      // Only a declared field's spelling can resolve to its symbol. Avoid asking the
+      // checker to instantiate unrelated repository types for every property access.
+      if (!byName.has(text)) return
       const at = (): ReadSite => ({
         file: rel,
         line: sf.getLineAndCharacterOfPosition(nameNode.getStart(sf)).line + 1,
@@ -347,7 +350,7 @@ export function readSitesOf(
         // shape means every destructuring consumer reads as unread, which is a
         // false zero in the direction that retires a live control.
         const nameNode = node.propertyName ?? node.name
-        if (ts.isIdentifier(nameNode)) {
+        if (ts.isIdentifier(nameNode) && byName.has(nameNode.text)) {
           const propertyName = nameNode.text
           const symbol = checker.getTypeAtLocation(node.parent).getProperty(propertyName)
           const keys = keysOf(symbol)
