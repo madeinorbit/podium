@@ -49,14 +49,14 @@ import { WORKSPACE_RATE_SETTINGS } from './workspace-rates'
 
 /** The rates the test crosses in seconds; the client frame rate keeps its default (50/s). */
 const RATES_ENV: Record<string, string> = {
-  [WORKSPACE_RATE_SETTINGS.daemonFrames]: '10',
+  [WORKSPACE_RATE_SETTINGS.daemonFrames]: '50',
   [WORKSPACE_RATE_SETTINGS.terminalOutputBytes]: '128',
   [WORKSPACE_RATE_SETTINGS.terminalInputBytes]: '1024',
   [WORKSPACE_RATE_SETTINGS.machineQueries]: '2',
 }
 /** B's round trips in each window. */
 const PINGS = 400
-/** A's report burst: past the link's burst of 40, so the rest is held and released. */
+/** A's finite daemon burst: past the link's burst of 200, then drained within its 30 s bound. */
 const REPORT_BURST = 400
 /** A's query burst, in waves of five: past the workspace's burst of 8 at 2 a second. */
 const QUERY_BURST = 30

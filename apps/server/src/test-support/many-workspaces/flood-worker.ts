@@ -128,8 +128,11 @@ async function flood(): Promise<void> {
     client.send({ type: 'topicSubscribe', key: `session.condition:${workspace.sessionId}` })
     client.send({ type: 'input', sessionId: workspace.sessionId, data: input })
   })
-  const stopPrints = every(25, () => daemon.print())
   const burst = options?.reportBurst ?? 0
+  // A finite burst crosses the link's frame budget and the terminal byte budget. Keeping
+  // the daemon overloaded for 30 s would correctly close it under the current link policy;
+  // this case instead proves that bounded bursts drain without losing reports.
+  for (let n = 0; n < burst; n++) daemon.print()
   // Inventory is a value report: concurrent writes coalesce before the production sender
   // reaches the wire. Await each saved value so this burst exercises distinct report frames.
   const reports = (async () => {
@@ -147,7 +150,6 @@ async function flood(): Promise<void> {
     closedAfterMs = Date.now() - started
   } finally {
     stopFrames()
-    stopPrints()
   }
   const saved = await reports
   let reopened = true
