@@ -359,8 +359,6 @@ describe('holding frames authorize before restoring a parked session', () => {
   const frames = [
     { type: 'attach', sessionId: SESSION },
     { type: 'transcriptSubscribe', sessionId: SESSION },
-    { type: 'setSessionDraft', sessionId: SESSION, text: 'draft' },
-    { type: 'draftEdit', sessionId: SESSION, baseRev: 0, text: 'draft' },
   ] as const
 
   function parked(machineUse: 'granted' | 'denied' = 'granted') {
@@ -462,13 +460,27 @@ describe('holding frames authorize before restoring a parked session', () => {
     expect(w.readRows).toHaveBeenCalledTimes(1)
     expect(w.acquire).toHaveBeenCalledExactlyOnceWith(SESSION, `client.${frame.type}`)
     expect(w.release).toHaveBeenCalledExactlyOnceWith(SESSION)
-    if (frame.type === 'attach' || frame.type === 'transcriptSubscribe') {
-      expect(w.ensureTranscript).toHaveBeenCalledExactlyOnceWith(w.session)
-      expect(frame.type === 'attach' ? owner.attached : owner.transcriptSubs).toContain(SESSION)
-    } else {
-      expect(w.ensureTranscript).not.toHaveBeenCalled()
-      expect(frame.type === 'draftEdit' ? w.editDraft : w.setDraft).toHaveBeenCalledTimes(1)
-    }
+    expect(w.ensureTranscript).toHaveBeenCalledExactlyOnceWith(w.session)
+    expect(frame.type === 'attach' ? owner.attached : owner.transcriptSubs).toContain(SESSION)
+  })
+
+  it.each([OWNER, ALICE])('forwards draft rows as %s without acquiring a resident session', async (user) => {
+    // POD-8153: draft-row services own authorization. This adapter must preserve
+    // the caller for both principals; registry and draft-replay exercise the gates.
+    const w = parked()
+    const client = makeClient('draft-sender', user, 'member')
+    await w.ctl.onFrame(client.principal, client, {
+      type: 'setSessionDraft', sessionId: SESSION, text: 'draft',
+    })
+    expect(w.setDraft).toHaveBeenCalledExactlyOnceWith(client.principal, client, SESSION, 'draft')
+    const edit = { type: 'draftEdit', sessionId: SESSION, baseRev: 0, text: 'new draft' } as const
+    await w.ctl.onFrame(client.principal, client, edit)
+    expect(w.editDraft).toHaveBeenCalledExactlyOnceWith(client.principal, client, edit)
+    expect(w.readRows).not.toHaveBeenCalled()
+    expect(w.acquire).not.toHaveBeenCalled()
+    expect(w.release).not.toHaveBeenCalled()
+    expect(w.ensureTranscript).not.toHaveBeenCalled()
+    expect(w.sessions.size).toBe(0)
   })
 
   it('releases the authorized lease even if transcript replay fails', async () => {
