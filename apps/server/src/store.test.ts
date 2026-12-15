@@ -276,10 +276,10 @@ describe('SessionStore sessions', () => {
     await s.close()
   })
 
-  it('writes many rows in one upsert exactly as one upsert per row would (POD-6175)', async () => {
-    // Control: the one-row upsert, row by row. Three rows pad to a four-row
-    // statement, and the existing row checks the rules the set keeps on update:
-    // created_at stays, a bound conversation stays bound, login harness stays.
+  it('writes many rows in one transaction exactly as one write per row would (POD-6175)', async () => {
+    // Control: one row per write. The transactional batch preserves the same
+    // creation identity and first bindings: created_at stays, a bound
+    // conversation stays bound, and the recorded login harness stays.
     const existing = row({
       id: asSessionId('b'),
       conversationBinding: 'bound',
@@ -301,7 +301,7 @@ describe('SessionStore sessions', () => {
     for (const store of [control, candidate])
       await seedSessionRow(store, fixtureWriteScope(), existing)
     for (const r of batch) await seedSessionRow(control, fixtureWriteScope(), r)
-    await seedSessionRows(candidate, fixtureWriteScope(), batch)
+    await candidate.transact(async () => await seedSessionRows(candidate, fixtureWriteScope(), batch))
     const byId = (rows: SessionRow[]) => [...rows].sort((x, y) => x.id.localeCompare(y.id))
     const written = byId(await candidate.sessions.loadSessions())
     expect(written).toEqual(byId(await control.sessions.loadSessions()))
@@ -312,12 +312,15 @@ describe('SessionStore sessions', () => {
       status: 'live',
     })
 
-    // Every row is checked before the first is written.
+    // The production write boundary is the transaction (POD-8153): an invalid
+    // row rolls back earlier valid rows instead of leaving a partial batch.
     await expect(
-      seedSessionRows(candidate, fixtureWriteScope(), [
-        row({ id: asSessionId('d') }),
-        row({ id: asSessionId('e'), agentKind: 'auto' }),
-      ]),
+      candidate.transact(async () =>
+        await seedSessionRows(candidate, fixtureWriteScope(), [
+          row({ id: asSessionId('d') }),
+          row({ id: asSessionId('e'), agentKind: 'auto' }),
+        ]),
+      ),
     ).rejects.toThrow(/agentKind/i)
     expect((await candidate.sessions.loadSessions()).map((r) => r.id)).not.toContain('d')
     await control.close()
