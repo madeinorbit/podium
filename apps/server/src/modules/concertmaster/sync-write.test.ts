@@ -7,6 +7,7 @@
 
 import {
   type AgentRuntimeState,
+  actorUser,
   asThreadId,
   firstAdminMemberId,
   INSTANCE_PREFERENCES_ROW_ID,
@@ -266,6 +267,7 @@ describe('the concertmaster commands on the entry point', () => {
       fromKind: 'operator',
       fromSession: null,
       fromIssue: null,
+      attribution: { actor: actorUser(firstAdminMemberId()), onBehalfOf: null },
       toKind: 'session',
       toId: sessionId,
       kind: 'message',
@@ -283,8 +285,9 @@ describe('the concertmaster commands on the entry point', () => {
       remindedAt: null,
       expectsResponse: false,
     })
-    // The composed delivery writer schedules the durable reaction; a repository fixture
-    // write only changes its row. This machine fixture has no worker, so run that boundary too.
+    expect(await o.reg.live.concertmaster?.conversation(sessionId)).toEqual([])
+    // Chat capture keys a person's message by its attribution. Confirm it through the
+    // composed writer, then run the worker boundary this machine fixture does not start.
     await o.reg.services.messages.onQueuedInputApplied('msg_person_1', sessionId)
     expect(await o.store.messages.getMessage('msg_person_1')).toMatchObject({
       deliveryStatus: 'confirmed',
