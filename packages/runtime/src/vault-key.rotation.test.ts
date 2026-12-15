@@ -5,11 +5,38 @@ import { join } from 'node:path'
 import { afterEach, expect, it } from 'vitest'
 import { openInstallVaultSync, sealInstallValue, writeWrappedInstallDataKey } from './install-vault'
 import { openDatabase } from './sqlite'
-import { fileKeyProvider, isVaultKeyFileContents, rewrapDataKey } from './vault-key'
+import {
+  fileKeyProvider,
+  isVaultKeyFileContents,
+  isWorkspaceWrappedDataKey,
+  rewrapDataKey,
+} from './vault-key'
 
 const directories: string[] = []
 afterEach(() => {
   for (const directory of directories.splice(0)) rmSync(directory, { recursive: true, force: true })
+})
+
+it('upgrades a legacy workspace wrap even when the outside key has not changed', async () => {
+  const directory = mkdtempSync(join(tmpdir(), 'vault-workspace-wrap-'))
+  directories.push(directory)
+  const provider = await fileKeyProvider(join(directory, 'vault.key'))
+  const dataKey = Buffer.alloc(32, 9)
+  const wrapped = await provider.wrap(dataKey)
+  const legacy = { keyId: provider.keyId, wrapped }
+  const next = await rewrapDataKey(legacy, provider, 'ws_source')
+  expect(next).not.toBeNull()
+  if (!next) throw new Error('expected a workspace-bound rewrap')
+  expect(next.keyId).toBe(legacy.keyId)
+  expect(isWorkspaceWrappedDataKey(next.wrapped)).toBe(true)
+  expect(await provider.unwrap(next.wrapped, next.keyId, 'ws_source')).toEqual(dataKey)
+  expect(await rewrapDataKey(next, provider, 'ws_source')).toBeNull()
+  await expect(provider.unwrap(next.wrapped, next.keyId, 'ws_target')).rejects.toThrow()
+  await expect(provider.unwrap(next.wrapped, next.keyId)).rejects.toThrow()
+  await expect(provider.unwrap(next.wrapped.subarray(1), next.keyId, 'ws_source')).rejects.toThrow()
+  const unknown = Buffer.from(next.wrapped)
+  unknown[0] = 3
+  await expect(provider.unwrap(unknown, next.keyId, 'ws_source')).rejects.toThrow()
 })
 
 it('opens an old wrapped data key by its id while new wraps use the current outside key', async () => {

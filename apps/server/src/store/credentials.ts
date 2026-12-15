@@ -861,7 +861,11 @@ const replaceVaultKeyWrap = prepared((db, t) =>
 
 const vaultRotationPage = preparedAcross(VAULT_ROTATION_PAGE, (db, t) =>
   db
-    .select({ workspaceId: t.vaultKey.workspaceId, keyId: t.vaultKey.keyId })
+    .select({
+      workspaceId: t.vaultKey.workspaceId,
+      keyId: t.vaultKey.keyId,
+      wrappedDataKey: t.vaultKey.wrappedDataKey,
+    })
     .from(t.vaultKey)
     .where(gt(t.vaultKey.workspaceId, sql.placeholder('after')))
     .orderBy(asc(t.vaultKey.workspaceId))
@@ -884,6 +888,7 @@ export async function rewrapWorkspaceVaultKey(
   const next = await rewrapDataKey(
     { keyId: row.keyId, wrapped: Buffer.from(row.wrappedDataKey, 'base64') },
     provider,
+    row.workspaceId,
   )
   if (!next) return false
   // Crypto runs before the write lock. A reset, purge, transfer or competing rewrap wins.

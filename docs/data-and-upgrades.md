@@ -59,6 +59,20 @@ vault envelopes for workspace and installation secrets. A plaintext or malformed
 is refused on read and left untouched by the sealing job, which logs its key name
 without the value. A new hosted installation's identity key is sealed from its first write.
 
+New workspace data-key wraps and sealed payloads authenticate the workspace id as
+well as the secret's row identity. Copying both a wrapped key and a sealed row to
+another workspace cannot open them. The formats carry a v2 marker in the existing
+encoded fields; no schema migration is required. Install secrets keep their separate,
+workspace-independent format.
+
+The recurring `vault.rewrap` job upgrades legacy workspace wraps even when the outside
+key has not changed. It preserves the data key and sealed secret bytes. Legacy payloads
+remain readable until replaced by a new seal; they do not gain payload binding merely
+from rewrapping the key. A v2 authentication failure never retries the legacy format.
+Upgrade every API, machine, worker and Sync process together: older binaries cannot
+read workspace wraps or payloads written in the new format, including wraps upgraded
+by the worker. Restoring an older binary therefore requires a compatible database backup.
+
 What this does not reach:
 
 - **Backups made before the upgrade still hold the keys in plain text.** That includes

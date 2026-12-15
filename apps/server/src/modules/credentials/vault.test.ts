@@ -118,7 +118,7 @@ describe('Vault', () => {
     expect(() => vault.open({ ...bound, version: 2 }, sealed)).toThrow()
   })
 
-  it('refuses a wrapped key and sealed credential row transplanted from another workspace', async () => {
+  it.each([false, true])('refuses a wrapped key and sealed credential row transplanted from another workspace (key rebound: %s)', async (rebound) => {
     const { store: source, credential, deps, keyPath } = await setup()
     await sealCredentialSecret(deps, credential, CANARY, 0)
     const original = await source.credentials.readVaultKey()
@@ -136,7 +136,15 @@ describe('Vault', () => {
       label: 'Copied credential',
       type: credential.type,
     })
-    await target.credentials.insertVaultKeyIfAbsent(original!.keyId, original!.wrapped)
+    const dataKey = source.vault.exportDataKey()!
+    try {
+      const wrapped = rebound
+        ? await (await fileKeyProvider(keyPath)).wrap(dataKey, targetId)
+        : original!.wrapped
+      await target.credentials.insertVaultKeyIfAbsent(original!.keyId, wrapped)
+    } finally {
+      dataKey.fill(0)
+    }
     await transplantSecret(workspaceQueries(source.database.queries, targetId).db).run({
       credentialId: credential.id,
       keyId: secret!.sealed.keyId,
@@ -147,7 +155,7 @@ describe('Vault', () => {
     const use = vi.fn(async () => 'delivered')
     await expect(withSecret(target, credential.id, use)).rejects.toThrow()
     expect(use).not.toHaveBeenCalled()
-    expect(target.vault.state()).toBe('locked')
+    expect(target.vault.state()).toBe(rebound ? 'ready' : 'locked')
   })
 
   it('creates exactly one data key when two first seals race', async () => {
@@ -170,6 +178,7 @@ describe('Vault', () => {
       keyPath,
       provider: () => fileKeyProvider(keyPath),
       store: s.credentials,
+      workspaceId: s.workspaceId,
     })
     const read = vi.spyOn(s.credentials, 'readVaultKey')
     try {
@@ -198,6 +207,7 @@ describe('Vault', () => {
       keyPath,
       provider: () => fileKeyProvider(keyPath),
       store: s.credentials,
+      workspaceId: s.workspaceId,
     })
     expect(peer.state()).toBe('empty')
     expect(
@@ -216,6 +226,7 @@ describe('Vault', () => {
       keyPath,
       provider: () => fileKeyProvider(keyPath),
       store: s.credentials,
+      workspaceId: s.workspaceId,
     })
     await peer.reset()
     const fresh = await peer.seal(bound, Buffer.from('fake'))
@@ -247,6 +258,7 @@ describe('Vault', () => {
       keyPath,
       provider: () => fileKeyProvider(keyPath),
       store: s.credentials,
+      workspaceId: s.workspaceId,
     })
     const input = {
       id: newCredentialId(),
@@ -374,6 +386,7 @@ describe('Vault', () => {
         keyPath,
         provider: () => fileKeyProvider(keyPath),
         store: s.credentials,
+      workspaceId: s.workspaceId,
       })
       await peer.reset()
       expect(vault.state()).toBe('locked')

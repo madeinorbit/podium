@@ -2,7 +2,7 @@
  * THE VAULT (credential management design §7, "Encryption").
  *
  * Every secret Podium holds is sealed here with AES-256-GCM under one random data
- * key, with a fresh 12-byte nonce per seal and the binding (credential id, type,
+ * key, with a fresh 12-byte nonce per seal and the binding (workspace, credential id, type,
  * version) as authenticated data: a ciphertext moved to another row, passed off as
  * another type or replayed as another version does not open.
  *
@@ -22,7 +22,7 @@
  */
 
 import { createHmac, randomBytes } from 'node:crypto'
-import type { CredentialId } from '@podium/model'
+import type { CredentialId, WorkspaceId } from '@podium/model'
 import {
   DATA_KEY_BYTES,
   openWithDataKey,
@@ -114,6 +114,7 @@ export class Vault implements VaultKeyCheck {
     private readonly keyPath: string,
     private readonly providerFactory: () => Promise<KeyProvider>,
     private readonly store: VaultKeyStore,
+    private readonly workspaceId: WorkspaceId | undefined,
   ) {}
 
   /**
@@ -125,8 +126,10 @@ export class Vault implements VaultKeyCheck {
     keyPath: string
     provider: () => Promise<KeyProvider>
     store: VaultKeyStore
+    /** Absent only for the install vault. Workspace identity comes from store composition. */
+    workspaceId: WorkspaceId | undefined
   }): Promise<Vault> {
-    const vault = new Vault(i.keyPath, i.provider, i.store)
+    const vault = new Vault(i.keyPath, i.provider, i.store, i.workspaceId)
     await vault.load()
     return vault
   }
@@ -154,7 +157,7 @@ export class Vault implements VaultKeyCheck {
     }
     if (stored && provider) {
       try {
-        dataKey = await provider.unwrap(stored.wrapped, stored.keyId)
+        dataKey = await provider.unwrap(stored.wrapped, stored.keyId, this.workspaceId)
         if (dataKey.length !== KEY_BYTES)
           throw new Error('the stored data key has the wrong length')
       } catch (error) {
@@ -273,12 +276,12 @@ export class Vault implements VaultKeyCheck {
       const fresh = randomBytes(KEY_BYTES)
       // Wrap first: a file provider creates its key on the first wrap, and only then
       // has the id to store with it.
-      const wrapped = await provider.wrap(fresh)
+      const wrapped = await provider.wrap(fresh, this.workspaceId)
       await this.store.insertVaultKeyIfAbsent(provider.keyId, wrapped)
       fresh.fill(0)
       const stored = await this.store.readVaultKey()
       if (!stored) throw new VaultResetError()
-      this.adopt(stored, await provider.unwrap(stored.wrapped, stored.keyId))
+      this.adopt(stored, await provider.unwrap(stored.wrapped, stored.keyId, this.workspaceId))
     })().finally(() => {
       this.creating = null
     })
@@ -306,7 +309,7 @@ export class Vault implements VaultKeyCheck {
     await this.ensureDataKey()
     const dataKey = this.dataKey
     if (!dataKey || !this.dataKeyId) throw this.refusal()
-    return sealWithDataKey(dataKey, bound, plaintext)
+    return sealWithDataKey(dataKey, { ...bound, workspaceId: this.workspaceId }, plaintext)
   }
 
   /** Seal outside the writer. Retry a rolled-back save once under the new key. */
@@ -337,7 +340,7 @@ export class Vault implements VaultKeyCheck {
         message: 'This secret was sealed under a data key the vault no longer holds.',
       })
     }
-    return openWithDataKey(dataKey, bound, sealed)
+    return openWithDataKey(dataKey, { ...bound, workspaceId: this.workspaceId }, sealed)
   }
 
   /** The data key itself, for the server transfer only (epic Task 22). */

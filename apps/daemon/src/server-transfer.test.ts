@@ -1193,11 +1193,11 @@ describe('server transfer target daemon', () => {
     const dataKey = Buffer.alloc(32, 0x5a)
     let sourceRow: { keyId: string; wrapped: string }
 
-    const liveVaultRow = (): { key_id: string; wrapped_data_key: string } | undefined => {
+    const liveVaultRow = (): { workspace_id: string; key_id: string; wrapped_data_key: string } | undefined => {
       const db = openDatabase(join(stateRoot, 'podium.db'))
       try {
-        return db.prepare('SELECT key_id, wrapped_data_key FROM vault_key WHERE id = 1').get() as
-          | { key_id: string; wrapped_data_key: string }
+        return db.prepare('SELECT workspace_id, key_id, wrapped_data_key FROM vault_key WHERE id = 1').get() as
+          | { workspace_id: string; key_id: string; wrapped_data_key: string }
           | undefined
       } finally {
         db.close()
@@ -1262,7 +1262,7 @@ describe('server transfer target daemon', () => {
       const row = liveVaultRow()
       expect(row?.key_id).toBe(target.keyId)
       expect(row?.key_id).not.toBe(sourceRow.keyId)
-      expect(await target.unwrap(Buffer.from(row?.wrapped_data_key ?? '', 'base64'))).toEqual(
+      expect(await target.unwrap(Buffer.from(row?.wrapped_data_key ?? '', 'base64'), row?.key_id, row?.workspace_id)).toEqual(
         dataKey,
       )
       expect((await stat(targetKeyPath)).mode & 0o777).toBe(0o600)

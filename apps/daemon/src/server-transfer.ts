@@ -1067,7 +1067,7 @@ async function prepareVaultHandover(
   }
 }
 
-type WrappedRow = { keyId: string; wrapped: Buffer } | null
+type WrappedRow = { keyId: string; wrapped: Buffer; workspaceId?: string } | null
 /** The rows the hand-over replaced, as copied; a key absent here was not touched. */
 type CopiedVaultRow = { workspace?: WrappedRow; install?: WrappedRow }
 
@@ -1081,7 +1081,7 @@ async function provedStored(
 ): Promise<void> {
   if (!stored || stored.keyId !== provider.keyId)
     fail('internal', `the installed database does not hold the wrapped ${name} data key`)
-  const opened = await provider.unwrap(stored.wrapped, stored.keyId)
+  const opened = await provider.unwrap(stored.wrapped, stored.keyId, stored.workspaceId)
   const observed = vaultCheckValue(opened, transferId)
   opened.fill(0)
   if (observed !== check)

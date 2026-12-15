@@ -4,7 +4,7 @@
  * (`./install-vault.ts`), so a value one seals the other opens.
  *
  * AES-256-GCM under a 32-byte data key, a fresh 12-byte nonce per seal, and the binding
- * (credential id, type, version) as authenticated data: a ciphertext moved to another row,
+ * (workspace, credential id, type, version) as authenticated data: a ciphertext moved to another row,
  * passed off as another type or replayed as another version does not open.
  *
  * A stored server secret is kept as one text value, the envelope
@@ -17,8 +17,13 @@ const NONCE_BYTES = 12
 const TAG_BYTES = 16
 export const DATA_KEY_BYTES = 32
 
-/** What a sealed secret is bound to. Changing any of the three fails the open. */
-export type SecretBinding = { credentialId: string; type: string; version: number }
+/** Workspace is absent only for install secrets and legacy v1 payloads. */
+export type SecretBinding = {
+  workspaceId?: string
+  credentialId: string
+  type: string
+  version: number
+}
 
 export interface SealedSecret {
   ciphertext: Buffer
@@ -32,7 +37,14 @@ export function vaultDataKeyId(dataKey: Buffer): string {
   return `dk_${createHmac('sha256', dataKey).update('podium vault data key id').digest('hex').slice(0, 16)}`
 }
 
-function aadOf(bound: SecretBinding): Buffer {
+function aadOf(bound: SecretBinding, workspaceBound: boolean): Buffer {
+  if (workspaceBound) {
+    if (bound.workspaceId === undefined) throw new Error('The sealed secret requires a workspace.')
+    return Buffer.from(
+      `podium.vault.v2\0${bound.workspaceId}\0${bound.credentialId}\0${bound.type}\0${bound.version}`,
+      'utf8',
+    )
+  }
   return Buffer.from(
     `podium.vault.v1\0${bound.credentialId}\0${bound.type}\0${bound.version}`,
     'utf8',
@@ -45,12 +57,15 @@ export function sealWithDataKey(
   plaintext: Buffer,
 ): SealedSecret {
   const nonce = randomBytes(NONCE_BYTES)
+  const workspaceBound = bound.workspaceId !== undefined
   const cipher = createCipheriv('aes-256-gcm', dataKey, nonce)
-  cipher.setAAD(aadOf(bound))
+  cipher.setAAD(aadOf(bound, workspaceBound))
   const body = Buffer.concat([cipher.update(plaintext), cipher.final()])
   return {
     ciphertext: Buffer.concat([body, cipher.getAuthTag()]),
-    nonce,
+    // The existing nonce field carries v2's format byte before the 12-byte GCM nonce.
+    // Its length distinguishes it from every legacy nonce, without a schema change.
+    nonce: workspaceBound ? Buffer.concat([Buffer.from([2]), nonce]) : nonce,
     keyId: vaultDataKeyId(dataKey),
   }
 }
@@ -64,8 +79,13 @@ export function openWithDataKey(
   if (sealed.ciphertext.length < TAG_BYTES) throw new Error('The sealed secret is truncated.')
   const body = sealed.ciphertext.subarray(0, sealed.ciphertext.length - TAG_BYTES)
   const tag = sealed.ciphertext.subarray(sealed.ciphertext.length - TAG_BYTES)
-  const decipher = createDecipheriv('aes-256-gcm', dataKey, sealed.nonce)
-  decipher.setAAD(aadOf(bound))
+  const workspaceBound = sealed.nonce.length === NONCE_BYTES + 1 && sealed.nonce[0] === 2
+  if (!workspaceBound && sealed.nonce.length !== NONCE_BYTES)
+    throw new Error('The sealed secret format is invalid.')
+  const nonce = workspaceBound ? sealed.nonce.subarray(1) : sealed.nonce
+  const decipher = createDecipheriv('aes-256-gcm', dataKey, nonce)
+  // LEGACY(remove-after: 2027-05): opens v1 payloads not yet resealed; removing it ends direct upgrades of unbound secrets. Never retry v2 authentication as v1.
+  decipher.setAAD(aadOf(bound, workspaceBound))
   decipher.setAuthTag(tag)
   return Buffer.concat([decipher.update(body), decipher.final()])
 }

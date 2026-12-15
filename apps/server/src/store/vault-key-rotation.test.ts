@@ -3,10 +3,13 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { asUserId, asWorkspaceId } from '@podium/model'
-import { fileKeyProvider, type KeyProvider } from '@podium/runtime/vault-key'
+import { sealWithDataKey } from '@podium/runtime/vault-envelope'
+import { fileKeyProvider, isWorkspaceWrappedDataKey, type KeyProvider } from '@podium/runtime/vault-key'
+import { eq, sql } from 'drizzle-orm'
 import { afterEach, expect, it } from 'vitest'
 import { VAULT_REWRAP } from '../modules/credentials/vault-rewrap'
 import { defineVaultRewrapJob } from '../modules/credentials/vault-rewrap-job'
+import { withSecret } from '../modules/credentials/vault'
 import { createJobKinds } from '../modules/jobs/kinds'
 import type { SessionStore } from '../store'
 import { credentialStorageRows } from '../test-support/credential-storage-rows'
@@ -14,11 +17,18 @@ import { crashBetweenEffectAndFinish, runJobNow } from '../test-support/jobs'
 import { openTestStore } from '../test-support/open-test-store'
 import { countStatements } from '../test-support/statement-count'
 import { rewrapWorkspaceVaultKey, vaultKeyRotationPage } from './credentials'
-import { fleetDb, workspaceQueries } from './executor/sync-drizzle'
+import { fleetDb, inWorkspace, prepared, workspaceQueries } from './executor/sync-drizzle'
 import { INSTALL_JOB_SCOPE } from './jobs'
 
 const opened: SessionStore[] = []
 const directories: string[] = []
+const restoreLegacyWrap = prepared((db, t) =>
+  db
+    .update(t.vaultKey)
+    .set({ wrappedDataKey: sql.placeholder('wrapped') })
+    .where(inWorkspace(t.vaultKey, eq(t.vaultKey.id, 1)))
+    .prepare(),
+)
 function present<T>(value: T | null | undefined): T {
   expect(value).not.toBeNull()
   if (value === undefined || value === null) throw new Error('expected a stored vault row')
@@ -51,6 +61,51 @@ async function fixture() {
   }
   return { store, path, keyPath, a, b, rotate }
 }
+
+it('the worker binds legacy workspace keys without rotating the outside key or changing old sealed rows', async () => {
+  const { store, path, keyPath } = await fixture()
+  const provider = await fileKeyProvider(keyPath)
+  const dataKey = store.vault.exportDataKey()!
+  const credential = await store.credentials.insert({
+    ownerUserId: asUserId('user:legacy-wrap'),
+    label: 'Legacy credential',
+    type: 'anthropic.api-key',
+  })
+  try {
+    // Both fields reproduce their pre-upgrade representations, independently of v2 sealing.
+    const sealed = sealWithDataKey(
+      dataKey,
+      { credentialId: credential.id, type: credential.type, version: 1 },
+      Buffer.from('FAKE-legacy-workspace-secret'),
+    )
+    expect(await store.credentials.putSecret(credential.id, sealed, 0)).toBe(1)
+    await restoreLegacyWrap(workspaceQueries(store.database.queries, store.workspaceId).db).run({
+      wrapped: (await provider.wrap(dataKey)).toString('base64'),
+    })
+  } finally {
+    dataKey.fill(0)
+  }
+  const original = present(await store.credentials.readVaultKey())
+  expect(isWorkspaceWrappedDataKey(original.wrapped)).toBe(false)
+  const before = await credentialStorageRows(store, 'credentialSecrets')
+  const kinds = createJobKinds()
+  defineVaultRewrapJob(kinds)
+  await runJobNow(store.database, kinds, { kind: VAULT_REWRAP.kind })
+  const upgraded = present(await store.credentials.readVaultKey())
+  expect(upgraded.keyId).toBe(original.keyId)
+  expect(isWorkspaceWrappedDataKey(upgraded.wrapped)).toBe(true)
+  await expect(provider.unwrap(upgraded.wrapped, upgraded.keyId, 'ws_other')).rejects.toThrow()
+  expect(await credentialStorageRows(store, 'credentialSecrets')).toEqual(before)
+  await runJobNow(store.database, kinds, { kind: VAULT_REWRAP.kind })
+  expect(await store.credentials.readVaultKey()).toEqual(upgraded)
+
+  await store.close()
+  opened.splice(opened.indexOf(store), 1)
+  const reopened = await openTestStore(path, undefined, { vaultKeyFile: keyPath })
+  opened.push(reopened)
+  expect(await withSecret(reopened, credential.id, async (value) => value)).toBe('FAKE-legacy-workspace-secret')
+  expect(await reopened.secrets.get('integrations.linearApiKey')).toBe('FAKE-workspace-rotation')
+})
 
 it('the worker rewraps the install and every workspace in bounded resumable pages, including a suspended workspace', async () => {
   const { store, path, keyPath, b, rotate } = await fixture()
@@ -134,7 +189,7 @@ it('the worker rewraps the install and every workspace in bounded resumable page
       .toString(),
   ).toBe('FAKE-credential-rotation')
   const onlyB = await fileKeyProvider(keyPath)
-  expect(await onlyB.unwrap(otherRow.wrapped, otherRow.keyId)).toHaveLength(32)
+  expect(await onlyB.unwrap(otherRow.wrapped, otherRow.keyId, otherId)).toHaveLength(32)
 })
 
 it('uses constant indexed reads and writes regardless of the number of sealed credentials', async () => {
@@ -215,10 +270,10 @@ it('keeps a competing install rewrap instead of overwriting it with an older sna
   const winner = await fileKeyProvider(keyPath)
   const racing: KeyProvider = {
     keyId: provider.keyId,
-    unwrap: (wrapped, keyId) => provider.unwrap(wrapped, keyId),
-    wrap: async (dataKey) => {
+    unwrap: (wrapped, keyId, workspaceId) => provider.unwrap(wrapped, keyId, workspaceId),
+    wrap: async (dataKey, workspaceId) => {
       expect(await store.database.installSecrets.rewrapVaultKey(winner)).toBe(true)
-      return await provider.wrap(dataKey)
+      return await provider.wrap(dataKey, workspaceId)
     },
   }
   expect(await store.database.installSecrets.rewrapVaultKey(racing)).toBe(false)
@@ -230,10 +285,10 @@ it('does not resurrect a workspace vault reset while the outside wrap was being 
   const provider = await rotate()
   const racing: KeyProvider = {
     keyId: provider.keyId,
-    unwrap: (wrapped, keyId) => provider.unwrap(wrapped, keyId),
-    wrap: async (dataKey) => {
+    unwrap: (wrapped, keyId, workspaceId) => provider.unwrap(wrapped, keyId, workspaceId),
+    wrap: async (dataKey, workspaceId) => {
       await store.vault.reset()
-      return await provider.wrap(dataKey)
+      return await provider.wrap(dataKey, workspaceId)
     },
   }
   expect(

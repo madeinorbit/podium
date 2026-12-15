@@ -873,6 +873,7 @@ export class StoreDatabase {
     const { vaultKeyPath, createVaultKey, queryOnly } = this.vaultBoot
     const vault = await Vault.open({
       keyPath: vaultKeyPath,
+      workspaceId: undefined,
       provider: () => fileKeyProvider(vaultKeyPath, { createIfMissing: createVaultKey }),
       store: this.installSecrets.keyStore,
     })
@@ -1905,6 +1906,7 @@ export class SessionStore {
   async openVault(keyPath: string, readOnly: boolean, createKeyIfMissing = true): Promise<void> {
     const vault = await Vault.open({
       keyPath,
+      workspaceId: this.workspaceId,
       provider: () => fileKeyProvider(keyPath, { createIfMissing: createKeyIfMissing }),
       store: {
         readVaultKey: () => this.credentials.readVaultKey(),

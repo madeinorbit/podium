@@ -4,6 +4,7 @@
  * A crash may repeat a page; already current wraps do no work. The cursor and finish
  * commit together, and the next sweep starts at the beginning to catch late writers.
  */
+import { isWorkspaceWrappedDataKey } from '@podium/runtime/vault-key'
 import { rewrapWorkspaceVaultKey, vaultKeyRotationPage } from '../../store/credentials'
 import { fleetDb, systemWriteQueries } from '../../store/executor/sync-drizzle'
 import { systemWrite } from '../../workspace-lifecycle'
@@ -28,7 +29,11 @@ export function defineVaultRewrapJob(registry: JobKinds = jobKinds, maxItems = 5
       )
       for (const row of page) {
         ctx.signal.throwIfAborted()
-        if (row.keyId === provider.keyId) continue
+        if (
+          row.keyId === provider.keyId &&
+          isWorkspaceWrappedDataKey(Buffer.from(row.wrappedDataKey, 'base64'))
+        )
+          continue
         const queries = systemWriteQueries(ctx.database.queries, row.workspaceId, systemWrite)
         await rewrapWorkspaceVaultKey(queries, provider)
       }

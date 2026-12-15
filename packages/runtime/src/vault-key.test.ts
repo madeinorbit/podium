@@ -180,7 +180,7 @@ describe('the wrapped data key row', () => {
 
     const row = readWrappedDataKey(db)
     expect(row?.keyId).toBe(provider.keyId)
-    expect(await provider.unwrap(row?.wrapped ?? Buffer.alloc(0))).toEqual(dataKey)
+    expect(await provider.unwrap(row?.wrapped ?? Buffer.alloc(0), row?.keyId, row?.workspaceId)).toEqual(dataKey)
   })
 
   it('replaces the one row rather than adding a second', async () => {
@@ -191,7 +191,7 @@ describe('the wrapped data key row', () => {
     const second = randomBytes(32)
     await writeWrappedDataKey(db, provider, second)
     expect(db.prepare('SELECT count(*) AS n FROM vault_key').get()).toEqual({ n: 1 })
-    expect(await provider.unwrap(readWrappedDataKey(db)?.wrapped ?? Buffer.alloc(0))).toEqual(
+    expect(await provider.unwrap(readWrappedDataKey(db)?.wrapped ?? Buffer.alloc(0), undefined, 'ws_self')).toEqual(
       second,
     )
   })

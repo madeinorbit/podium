@@ -36,8 +36,18 @@ import type { SqlDatabase } from './sqlite/types'
 const KEY_BYTES = 32
 const NONCE_BYTES = 12
 const TAG_BYTES = 16
+const WRAPPED_KEY_BYTES = NONCE_BYTES + KEY_BYTES + TAG_BYTES
+const WORKSPACE_WRAP_VERSION = 2
 /** Authenticated data for a wrapped data key: a wrapped key cannot pass for anything else. */
 const WRAP_AAD = Buffer.from('podium.vault.data-key.v1', 'utf8')
+
+/** v2 adds one format byte before the nonce; the legacy key wrap is exactly 60 bytes. */
+export const isWorkspaceWrappedDataKey = (wrapped: Buffer): boolean =>
+  wrapped.length === WRAPPED_KEY_BYTES + 1 && wrapped[0] === WORKSPACE_WRAP_VERSION
+
+function workspaceWrapAad(workspaceId: string): Buffer {
+  return Buffer.from(`podium.vault.data-key.v2\0${workspaceId}`, 'utf8')
+}
 
 /** Where this instance's outside key lives. */
 export function resolveVaultKeyPath(env: NodeJS.ProcessEnv, instance: string): string {
@@ -52,9 +62,9 @@ export function resolveVaultKeyPath(env: NodeJS.ProcessEnv, instance: string): s
 export interface KeyProvider {
   /** The current outside key, used for every new wrap. Not secret. */
   readonly keyId: string
-  wrap(k: Buffer): Promise<Buffer>
+  wrap(k: Buffer, workspaceId?: string): Promise<Buffer>
   /** Select the outside key by the persisted id; omitted only for a new wrap. */
-  unwrap(w: Buffer, keyId?: string): Promise<Buffer>
+  unwrap(w: Buffer, keyId?: string, workspaceId?: string): Promise<Buffer>
 }
 
 export type VaultKeyProblem = 'missing' | 'permissions' | 'malformed' | 'unknown-key'
@@ -193,21 +203,32 @@ function createKeyFile(path: string): KeyRing {
   }
 }
 
-function seal(key: Buffer, plaintext: Buffer): Buffer {
+function seal(key: Buffer, plaintext: Buffer, workspaceId?: string): Buffer {
   const nonce = randomBytes(NONCE_BYTES)
   const cipher = createCipheriv('aes-256-gcm', key, nonce)
-  cipher.setAAD(WRAP_AAD)
+  cipher.setAAD(workspaceId === undefined ? WRAP_AAD : workspaceWrapAad(workspaceId))
   const body = Buffer.concat([cipher.update(plaintext), cipher.final()])
-  return Buffer.concat([nonce, body, cipher.getAuthTag()])
+  return Buffer.concat([
+    workspaceId === undefined ? Buffer.alloc(0) : Buffer.from([WORKSPACE_WRAP_VERSION]),
+    nonce,
+    body,
+    cipher.getAuthTag(),
+  ])
 }
 
-function unseal(key: Buffer, wrapped: Buffer): Buffer {
-  if (wrapped.length < NONCE_BYTES + TAG_BYTES) throw new Error('wrapped data key is truncated')
-  const nonce = wrapped.subarray(0, NONCE_BYTES)
+function unseal(key: Buffer, wrapped: Buffer, workspaceId?: string): Buffer {
+  const workspaceBound = isWorkspaceWrappedDataKey(wrapped)
+  if (!workspaceBound && wrapped.length !== WRAPPED_KEY_BYTES)
+    throw new Error('the wrapped data key format is invalid')
+  if (workspaceBound && workspaceId === undefined)
+    throw new Error('the wrapped data key requires a workspace')
+  const offset = workspaceBound ? 1 : 0
+  const nonce = wrapped.subarray(offset, offset + NONCE_BYTES)
   const tag = wrapped.subarray(wrapped.length - TAG_BYTES)
-  const body = wrapped.subarray(NONCE_BYTES, wrapped.length - TAG_BYTES)
+  const body = wrapped.subarray(offset + NONCE_BYTES, wrapped.length - TAG_BYTES)
   const decipher = createDecipheriv('aes-256-gcm', key, nonce)
-  decipher.setAAD(WRAP_AAD)
+  // LEGACY(remove-after: 2027-05): opens v1 rows until vault.rewrap upgrades them; removing it ends direct upgrades of unbound data keys.
+  decipher.setAAD(workspaceBound ? workspaceWrapAad(workspaceId!) : WRAP_AAD)
   decipher.setAuthTag(tag)
   return Buffer.concat([decipher.update(body), decipher.final()])
 }
@@ -215,8 +236,8 @@ function unseal(key: Buffer, wrapped: Buffer): Buffer {
 /** {@link KeyProvider} with synchronous calls: the file is read and the AES runs in process. */
 export interface SyncKeyProvider {
   readonly keyId: string
-  wrap(k: Buffer): Buffer
-  unwrap(w: Buffer, keyId?: string): Buffer
+  wrap(k: Buffer, workspaceId?: string): Buffer
+  unwrap(w: Buffer, keyId?: string, workspaceId?: string): Buffer
 }
 
 /**
@@ -248,7 +269,7 @@ export function fileKeyProviderSync(
     get keyId() {
       return ring?.current ?? 'file:absent'
     },
-    wrap(dataKey: Buffer): Buffer {
+    wrap(dataKey: Buffer, workspaceId?: string): Buffer {
       if (!ring) {
         if (existsSync(path)) ring = readKeyFile(path)
         else {
@@ -256,9 +277,9 @@ export function fileKeyProviderSync(
           ring = createKeyFile(path)
         }
       }
-      return seal(ring.currentKey, dataKey)
+      return seal(ring.currentKey, dataKey, workspaceId)
     },
-    unwrap(wrapped: Buffer, keyId?: string): Buffer {
+    unwrap(wrapped: Buffer, keyId?: string, workspaceId?: string): Buffer {
       if (!ring) {
         if (!existsSync(path)) throw missing()
         ring = readKeyFile(path)
@@ -270,7 +291,7 @@ export function fileKeyProviderSync(
           'unknown-key',
           `The vault key file ${path} does not include the outside key that wrapped this data key. Restore the key ring containing it.`,
         )
-      return unseal(key, wrapped)
+      return unseal(key, wrapped, workspaceId)
     },
   }
 }
@@ -285,8 +306,8 @@ export async function fileKeyProvider(
     get keyId() {
       return provider.keyId
     },
-    wrap: async (dataKey) => provider.wrap(dataKey),
-    unwrap: async (wrapped, keyId) => provider.unwrap(wrapped, keyId),
+    wrap: async (dataKey, workspaceId) => provider.wrap(dataKey, workspaceId),
+    unwrap: async (wrapped, keyId, workspaceId) => provider.unwrap(wrapped, keyId, workspaceId),
   }
 }
 
@@ -294,12 +315,17 @@ export async function fileKeyProvider(
 export async function rewrapDataKey(
   row: { keyId: string; wrapped: Buffer },
   provider: KeyProvider,
+  workspaceId?: string,
 ): Promise<{ keyId: string; wrapped: Buffer } | null> {
-  if (row.keyId === provider.keyId) return null
-  const dataKey = await provider.unwrap(row.wrapped, row.keyId)
+  if (
+    row.keyId === provider.keyId &&
+    (workspaceId === undefined || isWorkspaceWrappedDataKey(row.wrapped))
+  )
+    return null
+  const dataKey = await provider.unwrap(row.wrapped, row.keyId, workspaceId)
   try {
     if (dataKey.length !== KEY_BYTES) throw new Error('the stored data key has the wrong length')
-    const wrapped = await provider.wrap(dataKey)
+    const wrapped = await provider.wrap(dataKey, workspaceId)
     return { keyId: provider.keyId, wrapped }
   } finally {
     dataKey.fill(0)
@@ -326,10 +352,16 @@ function vaultRows(db: SqlDatabase): WrappedRow[] {
 }
 
 /** The wrapped data key as stored in `vault_key`, or null when the vault has none. */
-export function readWrappedDataKey(db: SqlDatabase): { keyId: string; wrapped: Buffer } | null {
+export function readWrappedDataKey(
+  db: SqlDatabase,
+): { workspaceId: string; keyId: string; wrapped: Buffer } | null {
   const [row] = vaultRows(db)
   if (!row) return null
-  return { keyId: row.key_id, wrapped: Buffer.from(row.wrapped_data_key, 'base64') }
+  return {
+    workspaceId: row.workspace_id,
+    keyId: row.key_id,
+    wrapped: Buffer.from(row.wrapped_data_key, 'base64'),
+  }
 }
 
 /**
@@ -354,7 +386,7 @@ export async function writeWrappedDataKey(
       return row.workspace_id ?? only
     }, undefined)
   if (workspaceId === undefined) throw new Error('the database has no workspace to hold a vault')
-  const wrapped = await provider.wrap(dataKey)
+  const wrapped = await provider.wrap(dataKey, workspaceId)
   db.prepare(
     `INSERT INTO vault_key (workspace_id, id, key_id, wrapped_data_key, created_at) VALUES (?, 1, ?, ?, ?)
      ON CONFLICT (workspace_id, id) DO UPDATE SET key_id = excluded.key_id,
