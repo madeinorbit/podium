@@ -59,7 +59,7 @@ const sampleString = (schema: z.ZodTypeAny, path: string): string => {
   else if (kinds.has('url')) value = `https://example.test/${encodeURIComponent(path)}`
   else if (kinds.has('regex') && /(digest|sha256|vaultCheck)$/i.test(path)) value = 'a'.repeat(64)
   // A 32-byte key in base64: the server transfer's vault data key.
-  else if (kinds.has('regex') && /vaultDataKey$/.test(path)) value = `${'A'.repeat(43)}=`
+  else if (kinds.has('regex') && /vaultDataKey$/i.test(path)) value = `${'A'.repeat(43)}=`
   else if (kinds.has('cuid') || kinds.has('cuid2') || kinds.has('ulid'))
     value = 'fixtureid000000000000000'
   else if (kinds.has('regex') || kinds.has('emoji') || kinds.has('ip')) {
