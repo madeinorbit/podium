@@ -24,10 +24,12 @@ import { saveInvitation } from '../../../../packages/identity/src/expiry'
 import { invitationById } from '../../../../packages/identity/src/membership/statements'
 import { createJobKinds, type JobKindDefinition, type JobKinds } from '../modules/jobs/kinds'
 import { type JobRunnerDiagnostics, type JobRunResult, keptJobStore } from '../modules/jobs/runner'
+import { scheduleJob } from '../modules/jobs/schedule'
 import type { SessionStore } from '../store'
 import { probeStatements, type StatementProbeHolder } from '../store/executor/statement-probe'
 import { openTestStore, testStoreLocation } from '../test-support/open-test-store'
 import { testStoreEngine } from '../test-support/pg-test-database'
+import { openWorkspaceStores } from '../test-support/workspace-stores'
 import {
   IDENTITY_MEMBERSHIP_CATCH_UP,
   IDENTITY_SEPARATE_CODE_EXPIRY,
@@ -271,6 +273,41 @@ async function settled(f: Awaited<ReturnType<typeof twoDatabases>>, following: I
 }
 
 describe('a separate identity database followed by its notices', () => {
+  it('schedules membership catch-up inside the write transaction without a loaded workspace or listener', async () => {
+    const [other, target] = await openWorkspaceStores(['ws_membership_other', 'ws_membership_target'])
+    stores.push(other)
+    const membershipChanged = vi.fn(async ({ workspaceId }: { workspaceId: string }) => {
+      expect(workspaceId).toBe(target.workspaceId)
+      expect(control.runtime.inTransaction()).toBe(true)
+      await scheduleJob(target.database, IDENTITY_MEMBERSHIP_CATCH_UP, {
+        workspaceId: target.workspaceId,
+        payload: undefined,
+      })
+    })
+    const database = { ...target.identityDatabase(), membershipChanged }
+    const control = await buildIdentity(config(database))
+    const workspace = control.core.workspace(target.workspaceId)
+
+    await control.core.transaction(async () => {
+      await workspace.memberships.adopt({
+        by: 'setup',
+        role: 'admin',
+        status: 'active',
+        account: { kind: 'new', name: 'Person' },
+      })
+      expect(membershipChanged).toHaveBeenCalledExactlyOnceWith({ workspaceId: target.workspaceId })
+      expect(
+        await target.database.jobs.get(target.workspaceId, IDENTITY_MEMBERSHIP_CATCH_UP.kind, ''),
+      ).toMatchObject({ lane: 'identity', payloadJson: null, dueAt: expect.any(Number) })
+    })
+    expect(
+      await target.database.jobs.get(target.workspaceId, IDENTITY_MEMBERSHIP_CATCH_UP.kind, ''),
+    ).toBeDefined()
+    expect(
+      await target.database.jobs.get(other.workspaceId, IDENTITY_MEMBERSHIP_CATCH_UP.kind, ''),
+    ).toBeUndefined()
+  })
+
   it('a failed identity job releases its binding before its store hold', async () => {
     const f = await twoDatabases()
     const released: string[] = []
