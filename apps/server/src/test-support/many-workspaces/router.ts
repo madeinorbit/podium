@@ -369,6 +369,9 @@ export class TestRouter {
   private async upstreamClosed(data: SocketData, code: number, reason: string): Promise<void> {
     const { workspaceId, target } = data
     if (workspaceId === undefined || target === undefined) return
+    // A queued load still belongs to this process. Keep its entry for the
+    // caller's retry, just as the HTTP workspace_loading answer does.
+    if (code === 4503 && reason === 'workspace_loading') return
     if (code === 4503) {
       if (this.entries.get(workspaceId) === target) {
         this.entries.delete(workspaceId)
