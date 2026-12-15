@@ -227,8 +227,8 @@ it('upgrades 0.4.0 without feature storage and preserves sessions, automations a
     const preserved = ['automations', 'concertmaster_entries', 'podium_events'].map(
       (table) => [table, rows(db, table)] as const,
     )
-    // Apply the other landed upgrades before comparing the removal's session rows:
-    // they legitimately add activity fields and remove old terminal-proof columns.
+    // Reach the removal's input schema before taking the exact preservation
+    // snapshot. Later migrations may legitimately add and retire session columns.
     const removal = DRIZZLE_MIGRATIONS.findIndex((m) => m.name.endsWith('_remove-superagent'))
     expect(removal).toBeGreaterThan(0)
     runDrizzleMigrations(db, DRIZZLE_MIGRATIONS.slice(0, removal))
@@ -254,7 +254,7 @@ it('upgrades 0.4.0 without feature storage and preserves sessions, automations a
       }),
     })
 
-    const applied = runDrizzleMigrations(db, DRIZZLE_MIGRATIONS)
+    const applied = runDrizzleMigrations(db, DRIZZLE_MIGRATIONS.slice(0, removal + 1))
     expect(applied.filter((name) => name.endsWith('_remove-superagent'))).toHaveLength(1)
     for (const table of DROPPED)
       expect(
@@ -317,6 +317,10 @@ it('upgrades 0.4.0 without feature storage and preserves sessions, automations a
         .all(),
     ).toEqual([])
     expect(db.prepare("SELECT epoch FROM sync_feed WHERE epoch = 'old-epoch'").all()).toEqual([])
+    expect(db.prepare('PRAGMA foreign_key_check').all()).toEqual([])
+    // Continue the released database through every newer migration too. The
+    // removal's byte-for-byte preservation check above stays at its own boundary.
+    runDrizzleMigrations(db, DRIZZLE_MIGRATIONS)
     expect(db.prepare('PRAGMA foreign_key_check').all()).toEqual([])
     expect(runDrizzleMigrations(db, DRIZZLE_MIGRATIONS)).toEqual([])
   } finally {
