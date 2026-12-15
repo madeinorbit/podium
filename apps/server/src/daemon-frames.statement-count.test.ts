@@ -797,8 +797,14 @@ describe('daemon frames that read an observation checkpoint: pinned at 5 and 200
     for (const tally of [counts.small, counts.large])
       expect(
         [...tally.byQuery].reduce(
-          // Postgres wraps the same row update in its change-capture CTE.
-          (n, [sql, count]) => (/\b(?:insert into|update) "sessions"/i.test(sql) ? n + count : n),
+          // A normalized Postgres key is shortened before the UPDATE clause. Its capture-old
+          // prefix names the mutated sessions table; plain SQLite retains the UPDATE itself.
+          (n, [sql, count]) =>
+            (/\b(?:insert into|update) "sessions"|^with "__capture_old" as \(select "sessions"\./i.test(
+              sql,
+            )
+              ? n + count
+              : n),
           0,
         ),
       ).toBe(1)

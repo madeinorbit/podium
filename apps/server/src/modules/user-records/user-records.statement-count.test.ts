@@ -127,19 +127,26 @@ const preferencesEdit = write('records.userPreferences.edit', (_f, n) =>
 )
 
 // Each proposal is ahead of the last, so every run moves the cursor and writes.
+// Postgres delivery catches up through a log-tail range read and two additional head checks;
+// SQLite delivers inline with one head read. All three differences are fixed at both sizes.
+const PG_DELIVERY =
+  'Postgres includes its log-tail range read and two extra feed-head checks; SQLite delivers inline.'
+const PIN_STATEMENTS = { sqlite: 12, pg: 15, reason: PG_DELIVERY }
+const TAB_ORDER_STATEMENTS = { sqlite: 11, pg: 14, reason: PG_DELIVERY }
+const PREFERENCE_STATEMENTS = { sqlite: 13, pg: 16, reason: PG_DELIVERY }
 
 describe('statement counts of the per-user record writes', () => {
   it('a pin does not grow with the pins the table holds', async () => {
     // Compare at save (POD-6769): the person's pins are read before the write
     // and again after it, in place of one read of the stored copy.
     // POD-6920: each edit adds its commit's capture mark (+1).
-    await expectConstantStatements(pinCreate, 12)
+    await expectConstantStatements(pinCreate, PIN_STATEMENTS)
   })
 
   it('a tab order does not grow with the orders the table holds', async () => {
     // The row service validates the named private session before saving its id:
     // one batched session read, constant at both fixture sizes (10 -> 11).
-    await expectConstantStatements(tabOrderEdit, 11)
+    await expectConstantStatements(tabOrderEdit, TAB_ORDER_STATEMENTS)
   })
 
   it('a preference edit does not grow with the preferences the table holds', async () => {
@@ -150,11 +157,11 @@ describe('statement counts of the per-user record writes', () => {
     // The current leaf path costs 13: actor, mutation lookup, capture mark,
     // leaf upsert, workspace setting, two preference reads, capture drain,
     // feed head update, change, audit, mutation receipt and delivery head.
-    await expectConstantStatements(preferencesEdit, 13)
+    await expectConstantStatements(preferencesEdit, PREFERENCE_STATEMENTS)
   })
 
   it('is armed: a read per stored pin on the pin path fails it', async () => {
-    await expectArmed(pinCreate, 12, (f, size) => {
+    await expectArmed(pinCreate, PIN_STATEMENTS, (f, size) => {
       const repo = f.o.store.sessions
       const original = repo.pinnedAt.bind(repo)
       repo.pinnedAt = async (user, kind, id) => {
