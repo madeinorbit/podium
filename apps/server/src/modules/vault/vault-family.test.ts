@@ -102,7 +102,9 @@ describe('vault.status and vault.reset', () => {
       state: 'empty',
     })
     expect(await store.credentials.get(old.id)).toMatchObject({ status: 'attention' })
-    await expect(withSecret(store, old.id, async (s) => s)).rejects.toThrow(/no stored secret/)
+    await expect(withSecret(store, old.id, async (s) => s.toString('utf8'))).rejects.toThrow(
+      /no stored secret/,
+    )
 
     const fresh = await store.credentials.insert({
       ownerUserId: firstAdminMemberId(),
@@ -110,7 +112,9 @@ describe('vault.status and vault.reset', () => {
       type: 'openai.api-key',
     })
     expect(await sealCredentialSecret(store, fresh, 'FAKE-sk-fresh-0002', 0)).toBe(1)
-    expect(await withSecret(store, fresh.id, async (s) => s)).toBe('FAKE-sk-fresh-0002')
+    expect(await withSecret(store, fresh.id, async (s) => s.toString('utf8'))).toBe(
+      'FAKE-sk-fresh-0002',
+    )
 
     const events = (await store.settingsAudit.list(1000)).filter(
       (row) => row.command === 'credentials.vaultReset',
@@ -139,6 +143,8 @@ describe('vault.status and vault.reset', () => {
     expect((await refusalOf(caller.vault.reset({ confirm: true }))).code).toBe('FORBIDDEN')
     expect((await refusalOf(caller.vault.status())).code).toBe('FORBIDDEN')
     expect(store.vault.state()).toBe('ready')
-    expect(await withSecret(store, kept.id, async (s) => s)).toBe('FAKE-sk-kept-0003')
+    expect(await withSecret(store, kept.id, async (s) => s.toString('utf8'))).toBe(
+      'FAKE-sk-kept-0003',
+    )
   })
 })

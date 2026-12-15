@@ -106,8 +106,8 @@ function fixture(sessions: Session[]) {
       retired.push(id)
     },
     reattachMessage: async (s) => ({ type: 'reattach', sessionId: s.sessionId }) as ControlMessage,
-    accessRefresh: async (s) =>
-      ({ type: 'sessionAccessRefresh', sessionId: s.sessionId }) as ControlMessage,
+    accessRefresh: async (s, _machine, use) =>
+      await use({ type: 'sessionAccessRefresh', sessionId: s.sessionId } as ControlMessage),
     accessRefused: async (s) => {
       refused.push(s.sessionId)
     },
@@ -374,7 +374,8 @@ describe('a held session that needs its credential', () => {
   it('acts on a refusal at once and sends nothing', async () => {
     const a = session('a', 'live')
     const f = fixture([a])
-    f.ports.accessRefresh = async () => ({ refused: 'revoked', credentialId: CREDENTIAL })
+    f.ports.accessRefresh = async (_session, _machine, use) =>
+      await use({ refused: 'revoked', credentialId: CREDENTIAL })
     await f.reconciler.onSessionsHeld(principal, list([running(a, { needsAccess: true })]))
     expect(f.refused).toEqual([a.sessionId])
     expect(f.sent).toEqual([])

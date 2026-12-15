@@ -803,44 +803,50 @@ export class SessionRun {
         sessionId,
       })
       if (!stored.ok) return await refuse(stored.message)
-      const access = await this.ports.launchConfig.access({
-        harness: session.agentKind,
-        ...(session.lifecycleDriverRequest() ? { driverId: session.lifecycleDriverRequest() } : {}),
-        credentialId: stored.credentialId,
-        owner: session.ownerUserId,
-        machineId,
-        sessionId,
-      })
-      if (!access.ok) return await refuse(access.message)
-      // A NEW SESSION'S INSTRUCTIONS (POD-7758) are prepared as a start prepared them, with the
-      // defaults of this moment; a resume only rehydrates the ones it already had.
-      const prepared = await this.ports.instructionsForStart({
-        sessionId,
-        cwd: msg.cwd,
-        agentKind: session.agentKind,
-        ...(session.issueId ? { issueId: session.issueId } : {}),
-        ...(first?.workflowRevisionId ? { workflowRevisionId: first.workflowRevisionId } : {}),
-        ...(session.agentProfileId ? { agentProfileId: session.agentProfileId } : {}),
-        ...(first ? {} : { existingOnly: true }),
-        ownerUserId: session.ownerUserId,
-      })
-      // A sign-in pane names the home its login goes into; nothing secret.
-      const delivered = first?.loginHome
-        ? {
-            credentialId: first.loginHome.credentialId,
-            delivery: { kind: 'home' as const, homeId: first.loginHome.homeId },
-          }
-        : access.access
-      await answer({
-        type: 'sessionStartMaterial',
-        requestId: msg.requestId,
-        ok: true,
-        ...(delivered ? { access: delivered } : {}),
-        ...(prepared.instructions.length ? { instructions: prepared.instructions } : {}),
-        // Built again for this process start (POD-7776): never stored, never replayed.
-        ...(prepared.toolMounts?.length ? { toolMounts: prepared.toolMounts } : {}),
-      })
-      committed = prepared
+      await this.ports.launchConfig.access(
+        {
+          harness: session.agentKind,
+          ...(session.lifecycleDriverRequest()
+            ? { driverId: session.lifecycleDriverRequest() }
+            : {}),
+          credentialId: stored.credentialId,
+          owner: session.ownerUserId,
+          machineId,
+          sessionId,
+        },
+        async (access) => {
+          if (!access.ok) return await refuse(access.message)
+          // A NEW SESSION'S INSTRUCTIONS (POD-7758) are prepared as a start prepared them, with the
+          // defaults of this moment; a resume only rehydrates the ones it already had.
+          const prepared = await this.ports.instructionsForStart({
+            sessionId,
+            cwd: msg.cwd,
+            agentKind: session.agentKind,
+            ...(session.issueId ? { issueId: session.issueId } : {}),
+            ...(first?.workflowRevisionId ? { workflowRevisionId: first.workflowRevisionId } : {}),
+            ...(session.agentProfileId ? { agentProfileId: session.agentProfileId } : {}),
+            ...(first ? {} : { existingOnly: true }),
+            ownerUserId: session.ownerUserId,
+          })
+          // A sign-in pane names the home its login goes into; nothing secret.
+          const delivered = first?.loginHome
+            ? {
+                credentialId: first.loginHome.credentialId,
+                delivery: { kind: 'home' as const, homeId: first.loginHome.homeId },
+              }
+            : access.access
+          await answer({
+            type: 'sessionStartMaterial',
+            requestId: msg.requestId,
+            ok: true,
+            ...(delivered ? { access: delivered } : {}),
+            ...(prepared.instructions.length ? { instructions: prepared.instructions } : {}),
+            // Built again for this process start (POD-7776): never stored, never replayed.
+            ...(prepared.toolMounts?.length ? { toolMounts: prepared.toolMounts } : {}),
+          })
+          committed = prepared
+        },
+      )
     })
     await committed?.commit()
   }

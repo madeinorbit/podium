@@ -203,7 +203,7 @@ export async function chatgptRenewalFixture(options: ChatgptRenewalFixtureOption
     return id
   }
   const stored = async (id: CredentialId) =>
-    await withSecret(store, id, async (secret) => parseTokenSet(secret))
+    await withSecret(store, id, async (secret) => parseTokenSet(secret.toString('utf8')))
   return {
     store,
     openai,

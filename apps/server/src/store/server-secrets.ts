@@ -504,7 +504,7 @@ export class InstallSecrets {
       requireSecretEnvelope(key, stored, this.vault)
   }
 
-  /** A stored value's plaintext; see the class comment. */
+  /** A stored value's plaintext; the returned immutable string cannot be wiped. */
   async open(key: string, stored: string): Promise<string> {
     this.requireStoredEnvelope(key, stored)
     const sealed = parseEnvelope(stored)
@@ -791,6 +791,7 @@ export class ServerSecretsRepository {
   /**
    * The plaintext of a sealed row the server cannot do without. A plain row (from before the
    * seal job) is returned as it is only on self-hosted installs. Hosted refuses plaintext.
+   * Only the temporary decrypted buffer can be wiped; the returned string cannot be.
    * A sealed row is opened under the data key it names, after
    * reading the key again if another process created it since this one opened its vault.
    */
@@ -849,6 +850,7 @@ export class ServerSecretsRepository {
     return await this.install().identitySigningSecret({ create: opts.create !== false })
   }
 
+  /** String consumers own their lifetime; wiping the decode buffer cannot wipe these strings. */
   async get(key: ServerSecretKey): Promise<string | undefined> {
     const row = await secretValue(this.db).get({ key })
     if (!row) return undefined
@@ -874,7 +876,13 @@ export class ServerSecretsRepository {
     try {
       if (!this.vault) throw new Error('the vault is not open yet')
       await this.vault.refreshForKey(sealed.keyId)
-      return this.vault.open(bindingFor(key), sealed).toString('utf8')
+      const plaintext = this.vault.open(bindingFor(key), sealed)
+      try {
+        // The buffer is ours to wipe; the string required by callers remains until GC.
+        return plaintext.toString('utf8')
+      } finally {
+        plaintext.fill(0)
+      }
     } catch (error) {
       if (!this.unopenedReported.has(key)) {
         this.unopenedReported.add(key)

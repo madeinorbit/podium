@@ -104,7 +104,9 @@ async function storedSet(
   credentialId: CredentialId,
 ): Promise<ChatgptTokenSet | undefined> {
   try {
-    return await withSecret(store, credentialId, async (secret) => parseTokenSet(secret))
+    return await withSecret(store, credentialId, async (secret) =>
+      parseTokenSet(secret.toString('utf8')),
+    )
   } catch {
     return undefined
   }

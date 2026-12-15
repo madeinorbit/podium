@@ -46,7 +46,7 @@ import {
   SessionInbox,
   SYSTEM_INBOX_PRINCIPAL,
 } from './inbox'
-import { SessionLaunchConfig } from './launch-config'
+import { type LaunchAccess, SessionLaunchConfig } from './launch-config'
 import type { SessionLifecycle, SessionLifecycleDeps } from './lifecycle'
 import { inboxRowOf, type QueuedMessageRow } from './queued-row'
 import type { Session, SessionDurableState } from './session'
@@ -173,8 +173,8 @@ export function wireSessionLifecycle(life: SessionLifecycle, deps: SessionLifecy
     // The session's credential, resolved again for its owner now (a grant
     // may have ended while the daemon was away) and attached for the daemon
     // that just connected (credential management §8).
-    accessRefresh: async (session, machineId) => {
-      if (!session.credentialId && !session.accountId) return undefined
+    accessRefresh: async (session, machineId, use) => {
+      if (!session.credentialId && !session.accountId) return await use(undefined)
       const stored = await bag.launchConfig.storedCredential({
         harness: session.agentKind,
         credentialId: session.credentialId,
@@ -183,8 +183,8 @@ export function wireSessionLifecycle(life: SessionLifecycle, deps: SessionLifecy
         machineId,
         sessionId: session.sessionId,
       })
-      if (!stored.ok) return { refused: stored.refusal, credentialId: null }
-      if (stored.credentialId === null) return undefined
+      if (!stored.ok) return await use({ refused: stored.refusal, credentialId: null })
+      if (stored.credentialId === null) return await use(undefined)
       // LEGACY(remove-after: 2027-02): names the credential an old account reads as on its row; removing it drops the write-back for sessions from before credentials
       // The process holds this credential's secret from here on, so the row
       // names it: a removal, an unshare or a member leaving finds the session by
@@ -199,18 +199,29 @@ export function wireSessionLifecycle(life: SessionLifecycle, deps: SessionLifecy
           },
         )
       }
-      const resolved = await bag.launchConfig.access({
-        harness: session.agentKind,
-        ...(session.lifecycleDriverRequest() ? { driverId: session.lifecycleDriverRequest() } : {}),
-        credentialId: stored.credentialId,
-        owner: session.ownerUserId,
-        machineId,
-        sessionId: session.sessionId,
-        refresh: true,
-      })
-      if (!resolved.ok) return { refused: resolved.refusal, credentialId: stored.credentialId }
-      if (!resolved.access) return undefined
-      return { type: 'sessionAccessRefresh', sessionId: session.sessionId, access: resolved.access }
+      return await bag.launchConfig.access(
+        {
+          harness: session.agentKind,
+          ...(session.lifecycleDriverRequest()
+            ? { driverId: session.lifecycleDriverRequest() }
+            : {}),
+          credentialId: stored.credentialId,
+          owner: session.ownerUserId,
+          machineId,
+          sessionId: session.sessionId,
+          refresh: true,
+        },
+        async (resolved: LaunchAccess) => {
+          if (!resolved.ok)
+            return await use({ refused: resolved.refusal, credentialId: stored.credentialId })
+          if (!resolved.access) return await use(undefined)
+          return await use({
+            type: 'sessionAccessRefresh',
+            sessionId: session.sessionId,
+            access: resolved.access,
+          })
+        },
+      )
     },
     // A running session whose credential was refused (POD-7591): credential
     // health flags and stops it when the refusal withdraws its right, at once

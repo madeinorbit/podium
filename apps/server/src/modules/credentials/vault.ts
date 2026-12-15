@@ -17,8 +17,10 @@
  *    stored secret. The way out is `podium vault reset --confirm`, or putting
  *    the key file back and restarting.
  *
- * A plaintext is opened only inside `withSecret`, handed to its callback and
- * wiped afterwards. The server keeps no plaintext.
+ * `withSecret` lends its callback a plaintext Buffer and wipes that buffer when
+ * the callback settles. Callers must not retain or copy it. Strings required by
+ * provider APIs, parsed token sets and JSON frames cannot be wiped and remain
+ * until garbage collection; this is not protection against process-memory access.
  */
 
 import { createHmac, randomBytes } from 'node:crypto'
@@ -407,11 +409,14 @@ export async function sealCredentialSecret(
  * (epic plan: only `attachAccess` and `withSecret` read one). Rejects with a
  * {@link SecretUnavailableError} when the credential is gone, removed, has no
  * secret, or its secret cannot be opened (the vault is locked or was reset).
+ * The borrowed buffer is wiped on success and failure. Consume it inside the
+ * callback; convert to a string only at an API/encoding boundary, where that
+ * immutable copy cannot be wiped. Returning the buffer returns zeroed bytes.
  */
 export async function withSecret<T>(
   deps: SecretDeps,
   credentialId: CredentialId,
-  use: (secret: string) => Promise<T>,
+  use: (secret: Buffer) => Promise<T>,
 ): Promise<T> {
   const credential = await deps.credentials.get(credentialId)
   if (!credential) {
@@ -445,7 +450,7 @@ export async function withSecret<T>(
     latest.sealed,
   )
   try {
-    return await use(plaintext.toString('utf8'))
+    return await use(plaintext)
   } finally {
     plaintext.fill(0)
   }

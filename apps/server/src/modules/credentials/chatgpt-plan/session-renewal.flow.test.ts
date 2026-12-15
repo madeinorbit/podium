@@ -133,7 +133,7 @@ async function world() {
   }
   /** A process start for the session: what the relay binds, end to end. */
   const start = async (id: SessionId): Promise<void> => {
-    const attached = await attachAccess(
+    await attachAccess(
       {
         store: s,
         daemonSupports: (_m, cap) => cap === CAP_SESSION_ACCESS,
@@ -147,18 +147,20 @@ async function world() {
       },
       plan,
       { machineId: MACHINE, actingUserId: OWNER, sessionId: id },
+      async (attached) => {
+        if (!attached.ok || attached.access?.delivery.kind !== 'env') {
+          throw new Error(`no access for ${id}: ${JSON.stringify(attached)}`)
+        }
+        const token = attached.access.delivery.secret
+        const previous = sessions.get(id)
+        sessions.set(id, {
+          token,
+          expiresAt: expiryOf.get(token) ?? 0,
+          standing: 'between-turns',
+          starts: (previous?.starts ?? 0) + 1,
+        })
+      },
     )
-    if (!attached.ok || attached.access?.delivery.kind !== 'env') {
-      throw new Error(`no access for ${id}: ${JSON.stringify(attached)}`)
-    }
-    const token = attached.access.delivery.secret
-    const previous = sessions.get(id)
-    sessions.set(id, {
-      token,
-      expiresAt: expiryOf.get(token) ?? 0,
-      standing: 'between-turns',
-      starts: (previous?.starts ?? 0) + 1,
-    })
   }
   health = new CredentialHealth({
     store: s,

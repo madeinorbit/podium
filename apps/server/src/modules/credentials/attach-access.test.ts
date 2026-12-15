@@ -10,14 +10,20 @@
  */
 
 import { asMachineId, asSessionId, asUserId, type CredentialId } from '@podium/model'
-import { CAP_SESSION_ACCESS } from '@podium/protocol'
+import { type AccessField, CAP_SESSION_ACCESS } from '@podium/protocol'
+import { encodeDaemonMessage, parseControlMessage } from '@podium/protocol/daemon'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { DaemonLinkKind } from '../../gateway/daemon-link-kind'
 import type { SessionStore } from '../../store'
 import { openTestStore } from '../../test-support/open-test-store'
 import { ACCESS_REFUSAL_MESSAGES, type SessionAccess } from './access'
-import { type AttachAccessDeps, attachAccess } from './attach-access'
-import { sealCredentialSecret } from './vault'
+import {
+  type AttachAccessDeps,
+  type AttachedAccess,
+  type AttachTarget,
+  attachAccess as attachScopedAccess,
+} from './attach-access'
+import { SecretUnavailableError, sealCredentialSecret } from './vault'
 
 const OWNER = asUserId('user:attach-owner')
 const MACHINE = asMachineId('machine-attach')
@@ -61,6 +67,26 @@ const envPlan = (id: CredentialId): SessionAccess => ({
 
 const to = { machineId: MACHINE, sessionId: SESSION, actingUserId: OWNER }
 
+/** Model the receiving daemon: retain decoded wire data, never the scoped access. */
+async function attachAccess(
+  deps: AttachAccessDeps,
+  plan: SessionAccess,
+  target: AttachTarget,
+): Promise<AttachedAccess> {
+  return await attachScopedAccess(deps, plan, target, async (attached) => {
+    if (!attached.ok || !attached.access) return attached
+    const frame = parseControlMessage(
+      encodeDaemonMessage({
+        type: 'sessionAccessRefresh',
+        sessionId: SESSION,
+        access: attached.access,
+      }),
+    )
+    if (frame.type !== 'sessionAccessRefresh') throw new Error('expected an access frame')
+    return { ok: true, access: frame.access }
+  })
+}
+
 async function events(s: SessionStore, kind: 'refuse' | 'deliver'): Promise<string[]> {
   const rows = await s.settingsAudit.list(100)
   return rows
@@ -69,6 +95,61 @@ async function events(s: SessionStore, kind: 'refuse' | 'deliver'): Promise<stri
 }
 
 describe('attachAccess', () => {
+  it.each([
+    'success',
+    'throw-before-encoding',
+    'throw-after-encoding',
+  ] as const)('keeps plaintext buffered until encoding and wipes after the awaited send (%s)', async (outcome) => {
+    const { s, id } = await withVaultCredential()
+    const original = s.vault.open.bind(s.vault)
+    let plaintext: Buffer | undefined
+    let decode: { mockRestore(): void } | undefined
+    const open = vi.spyOn(s.vault, 'open').mockImplementation((...args) => {
+      plaintext = original(...args)
+      decode = vi.spyOn(plaintext, 'toString')
+      return plaintext
+    })
+    let retained: AccessField | undefined
+    // An error from the consumer must not be mistaken for a vault refusal.
+    const failure = new SecretUnavailableError(id, 'needs-attention', 'synthetic send failure')
+    let calls = 0
+    try {
+      const result = attachScopedAccess(
+        daemon(s, { caps: [CAP_SESSION_ACCESS], link: 'encrypted' }),
+        envPlan(id),
+        to,
+        async (attached) => {
+          calls++
+          if (!attached.ok || !attached.access) throw new Error('expected access')
+          retained = attached.access
+          expect(decode).not.toHaveBeenCalled()
+          await Promise.resolve()
+          expect(plaintext?.equals(Buffer.from(PLANTED))).toBe(true)
+          if (outcome === 'throw-before-encoding') throw failure
+          const frame = encodeDaemonMessage({
+            type: 'sessionAccessRefresh',
+            sessionId: SESSION,
+            access: attached.access,
+          })
+          expect(JSON.parse(frame).access.delivery.secret).toBe(PLANTED)
+          expect(decode).toHaveBeenCalledTimes(1)
+          await Promise.resolve()
+          expect(plaintext?.equals(Buffer.from(PLANTED))).toBe(true)
+          if (outcome === 'throw-after-encoding') throw failure
+          return 42
+        },
+      )
+      if (outcome === 'success') expect(await result).toBe(42)
+      else await expect(result).rejects.toBe(failure)
+      expect(calls).toBe(1)
+      expect(plaintext?.every((byte) => byte === 0)).toBe(true)
+      expect(() => JSON.stringify(retained)).toThrow('delivery scope has ended')
+    } finally {
+      decode?.mockRestore()
+      open.mockRestore()
+    }
+  })
+
   it('hands over the secret to a capable daemon on a safe link (canary for the search)', async () => {
     const { s, id } = await withVaultCredential()
     const result = await attachAccess(

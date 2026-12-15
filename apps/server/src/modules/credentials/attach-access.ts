@@ -92,14 +92,21 @@ const SECRET_REFUSAL: Record<SecretUnavailableError['reason'], AccessRefusal> = 
 /** The harness's own directory: no credential needs to be sent for it. */
 const DEFAULT_HOME = 'default'
 
-export async function attachAccess(
+/**
+ * Use the attached access only inside `use`, awaiting its frame send. An env
+ * secret stays in a borrowed buffer: its getter decodes only when the frame
+ * encoder reads it. After `use` settles the getter refuses and the buffer is
+ * wiped. JSON's resulting strings and issued OAuth tokens cannot be wiped.
+ */
+export async function attachAccess<T>(
   deps: AttachAccessDeps,
   plan: SessionAccess,
   to: AttachTarget,
-): Promise<AttachedAccess> {
-  if (!plan.ok) return plan
+  use: (attached: AttachedAccess) => Promise<T>,
+): Promise<T> {
+  if (!plan.ok) return await use(plan)
   const credentialId = plan.credentialId
-  if (credentialId === null) return { ok: true }
+  if (credentialId === null) return await use({ ok: true })
   const { delivery } = plan
   const capable = deps.daemonSupports(to.machineId, CAP_SESSION_ACCESS)
   const context = {
@@ -109,38 +116,67 @@ export async function attachAccess(
     ...(to.sessionId ? { sessionId: to.sessionId } : {}),
   }
   if (delivery.kind === 'home') {
-    if (delivery.homeId === DEFAULT_HOME && !capable) return { ok: true }
-    if (!capable) return await refuse(deps.store, await refusalForMissingCap(deps, to), context)
+    if (delivery.homeId === DEFAULT_HOME && !capable) return await use({ ok: true })
+    if (!capable)
+      return await use(await refuse(deps.store, await refusalForMissingCap(deps, to), context))
     await delivered(deps, credentialId, to, 'home')
-    return { ok: true, access: { credentialId, delivery } }
+    return await use({ ok: true, access: { credentialId, delivery } })
   }
-  if (!capable) return await refuse(deps.store, await refusalForMissingCap(deps, to), context)
+  if (!capable)
+    return await use(await refuse(deps.store, await refusalForMissingCap(deps, to), context))
   if ((await deps.daemonLinkKind(to.machineId)) === 'plain') {
-    return await refuse(deps.store, 'connection-not-encrypted', context)
+    return await use(await refuse(deps.store, 'connection-not-encrypted', context))
   }
-  let secret: string
+  const useSecret = async (secret: Buffer): Promise<T> => {
+    await delivered(deps, credentialId, to, 'env')
+    let active = true
+    try {
+      return await use({
+        ok: true,
+        access: {
+          credentialId,
+          delivery: {
+            kind: 'env',
+            variable: delivery.variable,
+            get secret() {
+              if (!active) throw new Error('The credential delivery scope has ended.')
+              return secret.toString('utf8')
+            },
+          },
+        },
+      })
+    } finally {
+      active = false
+    }
+  }
   const type = (await deps.store.credentials.get(credentialId))?.type
   if (type !== undefined && CREDENTIAL_TYPES[type as CredentialTypeId]?.renewal === 'podium') {
-    if (!deps.issueToken) return await refuse(deps.store, 'needs-attention', context)
+    if (!deps.issueToken) return await use(await refuse(deps.store, 'needs-attention', context))
+    let issued: string
     try {
-      secret = (await deps.issueToken(credentialId, to)).secret
+      issued = (await deps.issueToken(credentialId, to)).secret
     } catch (error) {
       const refusal = refusalOf(error)
       if (!refusal) throw error
-      return await refuse(deps.store, refusal, context)
+      return await use(await refuse(deps.store, refusal, context))
+    }
+    const secret = Buffer.from(issued, 'utf8')
+    try {
+      return await useSecret(secret)
+    } finally {
+      secret.fill(0)
     }
   } else {
+    let opened = false
     try {
-      secret = await withSecret(deps.store, credentialId, async (opened) => opened)
+      return await withSecret(deps.store, credentialId, async (secret) => {
+        opened = true
+        return await useSecret(secret)
+      })
     } catch (error) {
-      if (!(error instanceof SecretUnavailableError)) throw error
-      return await refuse(deps.store, SECRET_REFUSAL[error.reason], context)
+      if (opened || !(error instanceof SecretUnavailableError)) throw error
+      return await use(await refuse(deps.store, SECRET_REFUSAL[error.reason], context))
     }
-  }
-  await delivered(deps, credentialId, to, 'env')
-  return {
-    ok: true,
-    access: { credentialId, delivery: { kind: 'env', variable: delivery.variable, secret } },
   }
 }
 

@@ -217,7 +217,9 @@ describe('importLegacyCredentials at server start', () => {
     // Each opens to its original value.
     const opened: Record<string, string> = {}
     for (const c of credentials) {
-      opened[c.legacyId ?? c.id] = await withSecret(store, c.id, async (secret) => secret)
+      opened[c.legacyId ?? c.id] = await withSecret(store, c.id, async (secret) =>
+        secret.toString('utf8'),
+      )
     }
     expect(opened).toEqual({
       'apiKeys.openai': WORKSPACE_OPENAI,

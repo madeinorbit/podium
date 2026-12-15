@@ -937,7 +937,9 @@ process.on('message', (command: CoreTestCommand) => {
         keyId: latest?.sealed.keyId,
         opens:
           latest !== null &&
-          (await withSecret(store, id, async (value) => value === 'FAKE-core-test-credential')),
+          (await withSecret(store, id, async (value) =>
+            value.equals(Buffer.from('FAKE-core-test-credential')),
+          )),
       }
     }
     if (command.op === 'catchUpRemoved') {

@@ -129,8 +129,13 @@ export interface MachineReconcilerPorts {
    * the session runs on no credential. A refusal is on the trail and is
    * returned as such: the daemon gets nothing, and the session is handed to
    * {@link accessRefused} at once. Absent (unit fixtures): nothing is refreshed.
+   * The access is borrowed: await its send inside `use`, before plaintext is wiped.
    */
-  accessRefresh?(session: Session, machineId: MachineId): Promise<AccessRefreshResult>
+  accessRefresh?<T>(
+    session: Session,
+    machineId: MachineId,
+    use: (refresh: AccessRefreshResult) => Promise<T>,
+  ): Promise<T>
   /**
    * A running session's credential was refused when judged again (POD-7591). The
    * composition root hands it to credential health, which flags and stops a
@@ -447,14 +452,24 @@ export class SessionMachineReconciler {
 
   /** The session's credential, resolved, audited and sent once; a refusal acted on at once. */
   private async sendAccess(session: Session, machineId: MachineId): Promise<void> {
-    const refresh = await this.ports.accessRefresh?.(session, machineId)
-    if (isRefreshRefused(refresh)) {
-      await this.handOnRefusal(session, refresh)
-      return
-    }
-    if (!refresh || session.machineId !== machineId || session.archived) return
-    // The access's link is judged at the send, which reads the settings.
-    await this.ports.toMachine(machineId, refresh)
+    await this.withAccessRefresh(session, machineId, async (refresh) => {
+      if (isRefreshRefused(refresh)) {
+        await this.handOnRefusal(session, refresh)
+        return
+      }
+      if (!refresh || session.machineId !== machineId || session.archived) return
+      // The access's link is judged at the send, which reads the settings.
+      await this.ports.toMachine(machineId, refresh)
+    })
+  }
+
+  private async withAccessRefresh<T>(
+    session: Session,
+    machineId: MachineId,
+    use: (refresh: AccessRefreshResult) => Promise<T>,
+  ): Promise<T> {
+    if (this.ports.accessRefresh) return await this.ports.accessRefresh(session, machineId, use)
+    return await use(undefined)
   }
 
   /**
@@ -684,21 +699,22 @@ export class SessionMachineReconciler {
     reason: string,
   ): Promise<void> {
     const message = await this.ports.reattachMessage(session, machineId)
-    const refresh = await this.ports.accessRefresh?.(session, machineId)
-    const still = () => session.machineId === machineId && !session.archived
-    if (!still()) return
-    if (!isRefreshRefused(refresh) && refresh) {
-      // Judged at the send.
-      await this.ports.toMachine(machineId, refresh)
+    await this.withAccessRefresh(session, machineId, async (refresh) => {
+      const still = () => session.machineId === machineId && !session.archived
       if (!still()) return
-    }
-    log.info('ordering a surviving session picked up again', {
-      sessionId: session.sessionId,
-      machineId,
-      reason,
+      if (!isRefreshRefused(refresh) && refresh) {
+        // Judged at the send.
+        await this.ports.toMachine(machineId, refresh)
+        if (!still()) return
+      }
+      log.info('ordering a surviving session picked up again', {
+        sessionId: session.sessionId,
+        machineId,
+        reason,
+      })
+      await this.ports.toMachine(machineId, message)
+      if (isRefreshRefused(refresh)) await this.handOnRefusal(session, refresh)
     })
-    await this.ports.toMachine(machineId, message)
-    if (isRefreshRefused(refresh)) await this.handOnRefusal(session, refresh)
   }
 
   /**

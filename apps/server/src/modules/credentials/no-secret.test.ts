@@ -109,7 +109,9 @@ describe('acceptance 4: no secret leaves add or renew', () => {
     const listed = await caller.credentials.list()
 
     // Positive controls: both writes landed, and the searches can find a plant.
-    expect(await withSecret(store, added.credentialId, async (s) => s)).toBe(RENEWED)
+    expect(await withSecret(store, added.credentialId, async (s) => s.toString('utf8'))).toBe(
+      RENEWED,
+    )
     expect(JSON.stringify(listed)).toContain(CANARY)
     const canary = tablesHolding(store, CANARY)
     expect(canary.found).toEqual(['credentials'])

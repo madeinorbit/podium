@@ -67,6 +67,7 @@ import {
   followIssueStart,
   followingStarts,
   followStart,
+  receivedAccessFrame,
   runningSessionRuns,
 } from '../../test-support/session-run'
 import type { PortableStateFence } from '../server-transfer/portable-fence'
@@ -308,8 +309,9 @@ export async function makeOracle(
   // (`CAP_SESSION_ACCESS`). Without both, a launch on a member's own
   // credential is refused as if the machine were offline.
   const record = (msg: ControlMessage): void => {
-    daemon.push(msg)
-    for (const waiter of relayWaiters) waiter(msg)
+    const received = receivedAccessFrame(msg)
+    daemon.push(received)
+    for (const waiter of relayWaiters) waiter(received)
   }
   const peer = opts.runSessionRuns === false ? record : runningSessionRuns(reg, machineId, record)
   reg.daemonLinks.connected(machineId, IN_PROCESS_DAEMON_LINK, peer)

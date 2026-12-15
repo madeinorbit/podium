@@ -107,7 +107,7 @@ it('the worker binds legacy workspace keys without rotating the outside key or c
   opened.splice(opened.indexOf(store), 1)
   const reopened = await openTestStore(path, undefined, { vaultKeyFile: keyPath })
   opened.push(reopened)
-  expect(await withSecret(reopened, credential.id, async (value) => value)).toBe(
+  expect(await withSecret(reopened, credential.id, async (value) => value.toString('utf8'))).toBe(
     'FAKE-legacy-workspace-secret',
   )
   expect(await reopened.secrets.get('integrations.linearApiKey')).toBe('FAKE-workspace-rotation')

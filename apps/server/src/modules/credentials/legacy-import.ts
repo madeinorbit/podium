@@ -335,7 +335,14 @@ export async function importLegacyCredentials(deps: LegacyImportDeps): Promise<L
       refused = 'vault-key-unusable'
       break
     }
-    const readBack = await withSecret(deps, id, async (secret) => secret === candidate.secret)
+    const readBack = await withSecret(deps, id, async (secret) => {
+      const expected = Buffer.from(candidate.secret, 'utf8')
+      try {
+        return secret.equals(expected)
+      } finally {
+        expected.fill(0)
+      }
+    })
     if (!readBack) throw new Error(`moving ${candidate.legacyId} into the vault did not read back`)
     createdNow.set(candidate.legacyId, { id, ownerUserId: candidate.ownerUserId })
     created += 1

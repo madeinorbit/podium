@@ -197,7 +197,7 @@ describe('booting with a vault key that cannot be used', () => {
     })
     await sealCredentialSecret(store, credential, 'FAKE-sk-first-run', 0)
     expect(existsSync(keyPath)).toBe(true)
-    expect(await withSecret(store, credential.id, async (secret) => secret)).toBe(
+    expect(await withSecret(store, credential.id, async (secret) => secret.toString('utf8'))).toBe(
       'FAKE-sk-first-run',
     )
   })

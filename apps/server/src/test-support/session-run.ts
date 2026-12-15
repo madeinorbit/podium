@@ -8,8 +8,10 @@
 import type { MachineId, SessionId } from '@podium/model'
 import {
   type ControlMessage,
+  encodeDaemonMessage,
   isMachineCommandEnded,
   type MachineCommandMessage,
+  parseControlMessage,
   type SessionRunCommandBody,
   type SessionRunCommandResult,
   type SessionStartMaterialMessage,
@@ -20,6 +22,13 @@ import { cancelMachineCommand, getMachineCommand } from '../modules/machine-comm
 import { SESSION_LAUNCH_KIND } from '../modules/sessions/session-launch-kind'
 import type { EffectRow } from '../store/effects'
 import { reportToServer } from './machine-reports'
+
+/** Fake daemons retain decoded wire data, never a server's scoped secret getter. */
+export function receivedAccessFrame(message: ControlMessage): ControlMessage {
+  return message.type === 'sessionStartMaterial' || message.type === 'sessionAccessRefresh'
+    ? parseControlMessage(encodeDaemonMessage(message))
+    : message
+}
 
 /**
  * A process start as the test daemon records it (POD-7758): the `spawn` shape plus what a real
@@ -757,6 +766,7 @@ export function runningSessionRuns(
   }
 
   return (message) => {
+    message = receivedAccessFrame(message)
     transport(message)
     if (message.type === 'sessionStartMaterial') {
       answers.get(message.requestId)?.(message)

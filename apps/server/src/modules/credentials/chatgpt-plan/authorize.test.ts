@@ -636,7 +636,7 @@ describe('ChatGPT sign-in', () => {
       const storedIdToken = await withSecret(
         store,
         first.credentialId,
-        async (s) => parseTokenSet(s).idToken,
+        async (s) => parseTokenSet(s.toString('utf8')).idToken,
       )
       const again = await begin(signIn, openai, { credentialId: first.credentialId })
       const q = again.url.searchParams
@@ -664,7 +664,9 @@ describe('ChatGPT sign-in', () => {
         actorUserId: OWNER,
       })
       if (out.state !== 'signed-in') throw new Error('sign-in failed')
-      const set = await withSecret(store, out.credentialId, async (s) => parseTokenSet(s))
+      const set = await withSecret(store, out.credentialId, async (s) =>
+        parseTokenSet(s.toString('utf8')),
+      )
       const planted = [set.accessToken, set.refreshToken, set.idToken]
       // Canary: the values are what the fake issued, and the search can find one.
       expect(set.accessToken).toBe('FAKE-access-token-1')
@@ -709,7 +711,9 @@ describe('ChatGPT sign-in', () => {
       expect(listed).toHaveLength(1)
       expect(listed[0]?.status).toBe('ok')
       expect((await store.credentials.latestSecret(first.credentialId))?.version).toBe(2)
-      const set = await withSecret(store, first.credentialId, async (s) => parseTokenSet(s))
+      const set = await withSecret(store, first.credentialId, async (s) =>
+        parseTokenSet(s.toString('utf8')),
+      )
       expect(set).toMatchObject({ seq: 2, clientId: 'oaiapp_FAKEsecondRegistration0000000000' })
       expect(renewed).toEqual([first.credentialId])
     })

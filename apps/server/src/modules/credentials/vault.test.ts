@@ -91,7 +91,9 @@ describe('Vault', () => {
     expect(latest?.openable).toBe(true)
     const binding = { credentialId: credential.id, type: credential.type, version: 1 }
     expect(vault.open(binding, latest!.sealed).toString('utf8')).toBe(CANARY)
-    expect(await withSecret(deps, credential.id, async (secret) => secret)).toBe(CANARY)
+    expect(await withSecret(deps, credential.id, async (secret) => secret.toString('utf8'))).toBe(
+      CANARY,
+    )
 
     // Canary: the search below finds the secret where it is present.
     expect(JSON.stringify({ planted: CANARY })).toContain(CANARY)
@@ -102,28 +104,28 @@ describe('Vault', () => {
     expect(JSON.stringify(await credentialStorageRows(s, 'vaultKey'))).not.toContain(CANARY)
   })
 
-  it.each([false, true])(
-    'borrows a plaintext buffer and wipes it after the callback (throws: %s)',
-    async (throws) => {
-      const { deps, credential } = await setup()
-      await sealCredentialSecret(deps, credential, CANARY, 0)
-      let borrowed: unknown
-      const failure = new Error('synthetic callback failure')
-      const result = withSecret(deps, credential.id, async (secret) => {
-        borrowed = secret
-        expect(Buffer.isBuffer(secret)).toBe(true)
-        expect(Buffer.from(secret).equals(Buffer.from(CANARY))).toBe(true)
-        await Promise.resolve()
-        expect(Buffer.from(secret).equals(Buffer.from(CANARY))).toBe(true)
-        if (throws) throw failure
-        return 42
-      })
-      if (throws) await expect(result).rejects.toBe(failure)
-      else expect(await result).toBe(42)
-      expect(Buffer.isBuffer(borrowed)).toBe(true)
-      expect((borrowed as Buffer).every((byte) => byte === 0)).toBe(true)
-    },
-  )
+  it.each([
+    false,
+    true,
+  ])('borrows a plaintext buffer and wipes it after the callback (throws: %s)', async (throws) => {
+    const { deps, credential } = await setup()
+    await sealCredentialSecret(deps, credential, CANARY, 0)
+    let borrowed: unknown
+    const failure = new Error('synthetic callback failure')
+    const result = withSecret(deps, credential.id, async (secret) => {
+      borrowed = secret
+      expect(Buffer.isBuffer(secret)).toBe(true)
+      expect(Buffer.from(secret).equals(Buffer.from(CANARY))).toBe(true)
+      await Promise.resolve()
+      expect(Buffer.from(secret).equals(Buffer.from(CANARY))).toBe(true)
+      if (throws) throw failure
+      return 42
+    })
+    if (throws) await expect(result).rejects.toBe(failure)
+    else expect(await result).toBe(42)
+    expect(Buffer.isBuffer(borrowed)).toBe(true)
+    expect((borrowed as Buffer).every((byte) => byte === 0)).toBe(true)
+  })
 
   it('does not open a ciphertext moved to another credential, type or version', async () => {
     const { vault, credential, store: s } = await setup()
@@ -152,7 +154,9 @@ describe('Vault', () => {
     expect(original).not.toBeNull()
     expect(secret).not.toBeNull()
     if (!original || !secret) throw new Error('expected source vault rows')
-    expect(await withSecret(deps, credential.id, async (value) => value)).toBe(CANARY)
+    expect(await withSecret(deps, credential.id, async (value) => value.toString('utf8'))).toBe(
+      CANARY,
+    )
 
     const targetId = asWorkspaceId('ws_transplant_target')
     await source.database.provisionWorkspace(targetId)
@@ -244,7 +248,9 @@ describe('Vault', () => {
       await sealCredentialSecret({ credentials: s.credentials, vault }, credential, CANARY, 0),
     ).toBe(1)
     expect(
-      await withSecret({ credentials: s.credentials, vault: peer }, credential.id, async (x) => x),
+      await withSecret({ credentials: s.credentials, vault: peer }, credential.id, async (x) =>
+        x.toString('utf8'),
+      ),
     ).toBe(CANARY)
   })
 
@@ -271,10 +277,8 @@ describe('Vault', () => {
       expect(put).toHaveBeenCalledTimes(2)
       expect(put.mock.calls.map(([, sealed]) => sealed.keyId)).toEqual([stale.keyId, fresh.keyId])
       expect(
-        await withSecret(
-          { credentials: s.credentials, vault: peer },
-          credential.id,
-          async (x) => x,
+        await withSecret({ credentials: s.credentials, vault: peer }, credential.id, async (x) =>
+          x.toString('utf8'),
         ),
       ).toBe(CANARY)
     } finally {
@@ -375,7 +379,9 @@ describe('Vault', () => {
           latest!.sealed,
         ),
       ).toThrow(VaultLockedError)
-      await expect(withSecret(deps, credential.id, async (secret) => secret)).rejects.toThrow()
+      await expect(
+        withSecret(deps, credential.id, async (secret) => secret.toString('utf8')),
+      ).rejects.toThrow()
 
       const another = await s.credentials.insert({
         ownerUserId: OWNER,
@@ -406,7 +412,9 @@ describe('Vault', () => {
         type: 'openai.api-key',
       })
       expect(await sealCredentialSecret(deps, fresh, 'FAKE-fresh', 0)).toBe(1)
-      expect(await withSecret(deps, fresh.id, async (secret) => secret)).toBe('FAKE-fresh')
+      expect(await withSecret(deps, fresh.id, async (secret) => secret.toString('utf8'))).toBe(
+        'FAKE-fresh',
+      )
       expect(existsSync(keyPath)).toBe(true)
     })
 
@@ -421,7 +429,7 @@ describe('Vault', () => {
       await peer.reset()
       expect(vault.state()).toBe('locked')
       expect(await sealCredentialSecret(s, credential, CANARY, 0)).toBe(1)
-      expect(await withSecret(s, credential.id, async (x) => x)).toBe(CANARY)
+      expect(await withSecret(s, credential.id, async (x) => x.toString('utf8'))).toBe(CANARY)
     })
   })
 
@@ -459,11 +467,13 @@ describe('Vault', () => {
 
   it('withSecret refuses a removed credential and one with no secret', async () => {
     const { deps, credential, store: s } = await setup()
-    await expect(withSecret(deps, credential.id, async (x) => x)).rejects.toThrow(
+    await expect(withSecret(deps, credential.id, async (x) => x.toString('utf8'))).rejects.toThrow(
       /no stored secret/,
     )
     await sealCredentialSecret(deps, credential, 'FAKE-y', 0)
     await s.credentials.remove(credential.id)
-    await expect(withSecret(deps, credential.id, async (x) => x)).rejects.toThrow(/removed/)
+    await expect(withSecret(deps, credential.id, async (x) => x.toString('utf8'))).rejects.toThrow(
+      /removed/,
+    )
   })
 })

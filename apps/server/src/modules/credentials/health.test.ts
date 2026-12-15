@@ -279,7 +279,7 @@ describe('acceptance 1: verification on add', () => {
     const record = await f.store.credentials.get(credentialId)
     expect(record?.verifiedAt).toBe(new Date(NOW).toISOString())
     expect(record?.status).toBe('ok')
-    expect(await withSecret(f.store, credentialId, async (s) => s)).toBe(GOOD)
+    expect(await withSecret(f.store, credentialId, async (s) => s.toString('utf8'))).toBe(GOOD)
   })
 
   it('a rate-limited answer still means the key is real: it is accepted', async () => {
@@ -320,7 +320,7 @@ describe('acceptance 1: verification on add', () => {
       f.handlers.renew.handler(f.state(), { credentialId, secret: BAD }),
     )
     expect(refused.message).toContain(PROVIDER_REASON)
-    expect(await withSecret(f.store, credentialId, async (s) => s)).toBe(GOOD)
+    expect(await withSecret(f.store, credentialId, async (s) => s.toString('utf8'))).toBe(GOOD)
     expect((await f.store.credentials.latestSecret(credentialId))?.version).toBe(1)
   })
 })
@@ -486,7 +486,7 @@ describe('acceptance 5: renew', () => {
     expect(record?.statusReason).toBeNull()
     expect(record?.limitReachedUntil).toBeNull()
     expect((await f.store.credentials.latestSecret(credentialId))?.version).toBe(2)
-    expect(await withSecret(f.store, credentialId, async (s) => s)).toBe(RENEWED)
+    expect(await withSecret(f.store, credentialId, async (s) => s.toString('utf8'))).toBe(RENEWED)
     expect(f.notices.resolved).toContain(attentionNoticeKey(credentialId))
     expect(f.notices.open.has(attentionNoticeKey(credentialId))).toBe(false)
   })
@@ -655,7 +655,9 @@ describe('interrupted credential removal', () => {
     }
     await expect(f.health.removeEverywhere(credentialId, OWNER)).rejects.toThrow('interrupted')
     expect(await f.store.credentials.get(credentialId)).toEqual(before)
-    expect(await withSecret(f.store, credentialId, async (secret) => secret)).toBe(GOOD)
+    expect(await withSecret(f.store, credentialId, async (secret) => secret.toString('utf8'))).toBe(
+      GOOD,
+    )
     expect(await f.store.grants.listForResource('credential', credentialId)).toEqual(grants)
     expect(await f.events('remove')).toEqual([])
 

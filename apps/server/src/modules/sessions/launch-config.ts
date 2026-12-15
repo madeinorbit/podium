@@ -275,18 +275,22 @@ export class SessionLaunchConfig {
    * only for a capable daemon on a safe connection, and the frame that starts
    * the process carries it in `access`. A shell pane gets no credential and
    * no check: it is a prompt the person drives, not a harness.
+   * Await the frame send inside `use`; its access secret expires with the callback.
    */
-  async access(i: {
-    harness: AgentKind
-    driverId?: string
-    credentialId: CredentialId | null
-    owner: UserId
-    machineId: MachineId
-    sessionId?: SessionId
-    /** Sent to a process that is already running (a reconnect refresh). */
-    refresh?: true
-  }): Promise<LaunchAccess> {
-    if (i.harness === 'shell') return { ok: true, credentialId: null }
+  async access<T>(
+    i: {
+      harness: AgentKind
+      driverId?: string
+      credentialId: CredentialId | null
+      owner: UserId
+      machineId: MachineId
+      sessionId?: SessionId
+      /** Sent to a process that is already running (a reconnect refresh). */
+      refresh?: true
+    },
+    use: (access: LaunchAccess) => Promise<T>,
+  ): Promise<T> {
+    if (i.harness === 'shell') return await use({ ok: true, credentialId: null })
     const plan = await resolveSessionAccess(this.ports.store, {
       harness: i.harness,
       ...(i.driverId !== undefined ? { driverId: i.driverId } : {}),
@@ -295,8 +299,8 @@ export class SessionLaunchConfig {
       machineId: i.machineId,
       ...(i.sessionId ? { sessionId: i.sessionId } : {}),
     })
-    if (!plan.ok) return plan
-    const attached = await attachAccess(
+    if (!plan.ok) return await use(plan)
+    return await attachAccess(
       {
         store: this.ports.store,
         daemonSupports: this.ports.daemonSupports,
@@ -310,12 +314,14 @@ export class SessionLaunchConfig {
         ...(i.sessionId ? { sessionId: i.sessionId } : {}),
         ...(i.refresh ? { refresh: true as const } : {}),
       },
+      async (attached) => {
+        if (!attached.ok) return await use(attached)
+        return await use({
+          ok: true,
+          credentialId: plan.credentialId,
+          ...(attached.access ? { access: attached.access } : {}),
+        })
+      },
     )
-    if (!attached.ok) return attached
-    return {
-      ok: true,
-      credentialId: plan.credentialId,
-      ...(attached.access ? { access: attached.access } : {}),
-    }
   }
 }

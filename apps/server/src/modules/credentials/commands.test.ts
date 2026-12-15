@@ -283,7 +283,7 @@ describe('acceptance 1: who may run which command', () => {
     const before = await store.credentials.listVisibleTo(OWNER)
     expect(await outcomeOf(invoke(as(AGENT_FOR_OWNER), name, credentialId))).toBe('FORBIDDEN')
     expect(await store.credentials.listVisibleTo(OWNER)).toEqual(before)
-    expect(await withSecret(store, credentialId, async (s) => s)).toBe(ORIGINAL)
+    expect(await withSecret(store, credentialId, async (s) => s.toString('utf8'))).toBe(ORIGINAL)
     expect((await store.grants.listForResource('credential', credentialId)).length).toBe(2)
     expect(await store.credentials.isMachineAllowed(credentialId, MACHINE)).toBe(false)
   })
@@ -347,7 +347,9 @@ describe('acceptance 1: who may run which command', () => {
       await invoke(owner, name, credentialId)
     }
     expect(await store.credentials.get(credentialId)).toMatchObject({ label: 'Renamed' })
-    expect(await withSecret(store, credentialId, async (s) => s)).toBe('FAKE-sk-ant-renewed-6891')
+    expect(await withSecret(store, credentialId, async (s) => s.toString('utf8'))).toBe(
+      'FAKE-sk-ant-renewed-6891',
+    )
     expect(await mayUse(store, CAROL, { id: credentialId, ownerUserId: OWNER })).toBe('use')
     expect(await mayUse(store, USER, { id: credentialId, ownerUserId: OWNER })).toBeNull()
     await owner.credentials.remove({ credentialId })
@@ -597,7 +599,7 @@ describe('review focus', () => {
     )
     expect(added.code).toBe('BAD_REQUEST')
     expect((await refusal(invoke(owner, 'renew', credentialId))).code).toBe('BAD_REQUEST')
-    expect(await withSecret(store, credentialId, async (s) => s)).toBe(ORIGINAL)
+    expect(await withSecret(store, credentialId, async (s) => s.toString('utf8'))).toBe(ORIGINAL)
   })
 
   it('adding the same key twice is refused and names the first', async () => {

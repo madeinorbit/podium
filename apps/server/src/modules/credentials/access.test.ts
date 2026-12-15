@@ -122,7 +122,9 @@ describe('resolveSessionAccess', () => {
   it('can find the planted secret where it is stored (canary)', async () => {
     const s = await open()
     const id = await vaultCredential(s, 'anthropic.api-key')
-    const opened = await withSecret(s, id, async (secret) => JSON.stringify({ secret }))
+    const opened = await withSecret(s, id, async (secret) =>
+      JSON.stringify({ secret: secret.toString('utf8') }),
+    )
     expect(opened).toContain(PLANTED)
   })
 

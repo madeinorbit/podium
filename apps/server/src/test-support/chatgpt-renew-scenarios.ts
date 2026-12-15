@@ -58,7 +58,7 @@ function tokenSet(seq: number, leftMs: number, refresh: string): ChatgptTokenSet
 
 async function stored(registry: SessionRegistry): Promise<ChatgptTokenSet> {
   return await withSecret(registry.sessionStore, RENEW_CREDENTIAL, async (secret) =>
-    parseTokenSet(secret),
+    parseTokenSet(secret.toString('utf8')),
   )
 }
 

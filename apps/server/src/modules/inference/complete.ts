@@ -355,7 +355,9 @@ async function withProviderSecret<T>(
 ): Promise<T> {
   const credentialId = call.credential.id
   try {
-    return await withSecret(deps.store, credentialId, async (secret) => {
+    return await withSecret(deps.store, credentialId, async (buffer) => {
+      // The provider requires a string, which cannot be wiped with the borrowed buffer.
+      const secret = buffer.toString('utf8')
       try {
         return await use(secret)
       } catch (err) {

@@ -541,7 +541,7 @@ export class ChatgptSignIn {
     }
     try {
       return await withSecret(this.deps.store, record.id, async (secret) => {
-        const set = parseTokenSet(secret)
+        const set = parseTokenSet(secret.toString('utf8'))
         return {
           attempt: {
             credentialId: record.id,

@@ -259,7 +259,7 @@ export class ChatgptPlanKeeper {
     try {
       return await withSecret(this.deps.store, credentialId, async (secret) => {
         try {
-          return parseTokenSet(secret)
+          return parseTokenSet(secret.toString('utf8'))
         } catch {
           // Not a token set: nothing can be renewed or handed out from it.
           throw new SecretUnavailableError(
@@ -297,7 +297,9 @@ export async function revokeChatgptGrant(
 ): Promise<'confirmed' | 'not-confirmed'> {
   let set: ChatgptTokenSet
   try {
-    set = await withSecret(store, credentialId, async (secret) => parseTokenSet(secret))
+    set = await withSecret(store, credentialId, async (secret) =>
+      parseTokenSet(secret.toString('utf8')),
+    )
   } catch {
     return 'not-confirmed'
   }
