@@ -35,7 +35,12 @@ import { connectPgTest, testStoreEngine } from '../test-support/pg-test-database
 import { openWorkspaceStores } from '../test-support/workspace-stores'
 import { fleetDb } from './executor/sync-drizzle'
 import { wakeUpPollOf } from './wake-up-reads'
-import { WakeUpHub, type WakeUpTransport } from './workspace-wake-up'
+import {
+  WakeUpHub,
+  type WakeUpKey,
+  type WakeUpSignal,
+  type WakeUpTransport,
+} from './workspace-wake-up'
 import { localWakeUpSocketPath, localWakeUpTransport } from './workspace-wake-up-local'
 import { pgWakeUpTransport, WAKE_UP_LISTENER_APPLICATION } from './workspace-wake-up-pg'
 
@@ -234,6 +239,70 @@ it.runIf(engine === 'sqlite')(
     }
   },
 )
+
+const SIGNALS: readonly WakeUpSignal[] = [
+  'log',
+  'machine-nudge',
+  'member-access',
+  'visibility',
+  'job',
+  'workspace-state',
+  'effect',
+  'credential',
+  'saved-reading',
+  'machine-link',
+  'client-log-level',
+]
+
+/** A database peer can forge any signal, including a different named id every time. */
+function noticeKey(signal: WakeUpSignal, workspace: WorkspaceId, id: number): WakeUpKey {
+  return ['log', 'machine-nudge', 'job', 'workspace-state'].includes(signal)
+    ? workspace
+    : JSON.stringify([workspace, `row-${id}`])
+}
+
+it.each(SIGNALS)('bounds 10,000 forged %s notices in one second (POD-8751)', async (signal) => {
+  vi.useFakeTimers()
+  let deliver: (key: WakeUpKey, signal: WakeUpSignal) => void = () => {}
+  const hub = new WakeUpHub({
+    transport: {
+      kind: 'postgres',
+      listen(receive) {
+        deliver = receive
+      },
+      async send() {},
+      async close() {},
+    },
+    read: async () => ({ heads: new Map(), nudges: [] }),
+    pollIntervalMs: 0,
+  })
+  const workspace = asWorkspaceId('ws_notice_flood')
+  // Each callback stands for the subscriber's durable re-read. No ready/poll callbacks
+  // enter the count: these are only the database peer's notices, through transport.listen.
+  const reread = vi.fn()
+  hub.subscribe(workspace, reread)
+  hub.subscribeMachineNudges(workspace, reread)
+  hub.subscribeMemberAccess(workspace, reread)
+  hub.subscribeVisibility(workspace, reread)
+  hub.subscribeJobs(reread)
+  hub.subscribeWorkspaceState(reread)
+  hub.subscribeEffects(workspace, reread)
+  hub.subscribeCredentials(workspace, reread)
+  hub.subscribeSavedReadings(workspace, reread)
+  hub.subscribeMachineLinks(workspace, reread)
+  hub.subscribeClientLogLevels(workspace, reread)
+  try {
+    for (let tick = 0; tick < 10; tick++) {
+      for (let i = 0; i < 1_000; i++) deliver(noticeKey(signal, workspace, tick * 1_000 + i), signal)
+      await vi.advanceTimersByTimeAsync(100)
+    }
+    expect(reread.mock.calls.length).toBeGreaterThan(0)
+    expect(reread.mock.calls.length).toBeLessThanOrEqual(32)
+  } finally {
+    await hub.close()
+    vi.useRealTimers()
+  }
+})
 
 describe(`workspace wake-up (${ADAPTER.kind})`, () => {
   it('publishes a change-log append after its commit, never before', async () => {
