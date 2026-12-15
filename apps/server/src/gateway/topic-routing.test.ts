@@ -402,11 +402,16 @@ describe('machine.processes session privacy', () => {
     'failed read',
     'unsubscribe',
   ] as const)('never sends the unfiltered sample after %s', async (outcome) => {
-    const pending = Promise.withResolvers<VisibilityResolver>()
+    let resolve!: (value: VisibilityResolver) => void
+    let reject!: (error: Error) => void
+    const pending = new Promise<VisibilityResolver>((done, fail) => {
+      resolve = done
+      reject = fail
+    })
     const f = fixture(
       true,
       () => true,
-      () => pending.promise,
+      () => pending,
     )
     const { conn, sent } = f.conn('waiting')
     const payload: TopicPayload<'machine.processes'> = {

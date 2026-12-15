@@ -932,7 +932,21 @@ describe('workflow responses apply private session reach', () => {
       policy.own(run.id, ALICE)
       const step = run.steps[0]
       if (!step) throw new Error('fixture has no workflow step')
-      await h.store.workflows.updateStep({ ...step, runId: run.id, assignedSessionId: asSessionId('b1'), observation: { cwd: '/private-worker', worktree: '/private-worker', branch: 'private-branch', head: 'private-head', dirty: false, ahead: 0, behind: 0, observedAt: NOW } })
+      await h.store.workflows.updateStep({
+        ...step,
+        runId: run.id,
+        assignedSessionId: asSessionId('b1'),
+        observation: {
+          cwd: '/private-worker',
+          worktree: '/private-worker',
+          branch: 'private-branch',
+          head: 'private-head',
+          dirty: false,
+          ahead: 0,
+          behind: 0,
+          observedAt: NOW,
+        },
+      })
       await h.store.workflows.appendEvent({
         runId: run.id,
         kind: 'workflow.step_active',
