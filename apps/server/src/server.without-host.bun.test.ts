@@ -18,6 +18,7 @@ import { SELF_HOSTED_WORKSPACE_ID } from './self-hosted-workspace'
 import { type ServerHandle, startServer } from './server'
 import { DATABASE_URL_ENV } from './store'
 import { bunPgTestDatabase } from './test-support/pg-test-host'
+import { requestPartsOf } from './test-support/request-parts'
 
 async function until(check: () => boolean | Promise<boolean>): Promise<void> {
   const deadline = Date.now() + 15_000
@@ -68,9 +69,7 @@ for (const engine of ['sqlite', 'pg'] as const) {
       if (!admin) throw new Error('Missing boot administrator')
       const principal = userCommandPrincipal(SELF_HOSTED_WORKSPACE_ID, asUserId(admin.id), 'admin')
       caller = appRouter.createCaller({
-        registry: server.registry,
-        repos: server.registry.services.repos,
-
+        ...requestPartsOf(server.registry),
         principal,
         capability: principal.capability,
         serverPlacement: { kind: 'external' },
