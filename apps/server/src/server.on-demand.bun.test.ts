@@ -1,5 +1,5 @@
 /**
- * WORKSPACES LOADED ON DEMAND (POD-8102; design POD-8084), in one hosted process with every role
+ * WORKSPACES LOADED ON DEMAND (POD-8102; design POD-8084), in one hosted API and machine process
  * and no workspace named, on each store engine:
  *
  * - `/version` reports process totals only: the hosts' counts, the holder id and how many
@@ -96,6 +96,9 @@ for (const engine of ['sqlite', 'pg'] as const) {
       server = await startServer({
         port: 0,
         mode: 'hosted',
+        // Request costs and live holds belong to these roles; a worker's independent
+        // installation probes must not enter the request's statement count.
+        roles: ['api', 'machine'],
         // One process holds the hosted edge and the workspaces it loads (POD-8647): a test's
         // shape; a deployment runs them in separate pools.
         apiAndMachineInOneProcessForTests: true,
@@ -368,6 +371,8 @@ for (const engine of ['sqlite', 'pg'] as const) {
             principal,
             boundWorkspace: data.id,
             loopAccounting: accounting,
+            // Production binds this narrow callback for the answering workspace.
+            linkedLoopMinutes: () => registry.live.hostMetrics.loopMinutes(),
           })
           callers.push(caller)
           const trace: ClientSwitchTrace = {
