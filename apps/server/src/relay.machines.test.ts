@@ -23,6 +23,7 @@ import {
   fixtureInventory,
   reportInventoryToServer,
 } from './test-support/daemon-inventory'
+import { attachHostDaemon } from './test-support/host-daemon'
 import { reportToServer } from './test-support/machine-reports'
 import { openTestStore } from './test-support/open-test-store'
 import { requestPartsOf } from './test-support/request-parts'
@@ -113,7 +114,9 @@ async function regWithRevocableMachineGrant() {
     onBehalfOf: COLLEAGUE,
   })
   const reg = await SessionRegistry.create(store, undefined, { instanceId: 'default' })
-  await reg.gateway.attachDaemon(SHARED_MACHINE, () => {})
+  await attachHostDaemon(reg, () => {}, {
+    machine: { id: SHARED_MACHINE, owner: COLLEAGUE },
+  })
   await reportInventoryToServer(reg, SHARED_MACHINE, {
     os: 'linux',
     arch: 'x64',
