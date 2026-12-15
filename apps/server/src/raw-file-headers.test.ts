@@ -13,6 +13,10 @@ describe('rawFileHeaders', () => {
     expect(h['content-type']).toBe('text/html; charset=utf-8')
     expect(h['content-security-policy']).toMatch(/^sandbox allow-scripts/)
     expect(h['content-security-policy']).not.toContain('allow-same-origin')
+    expect(h['content-security-policy']).toContain("form-action 'none'")
+    expect(h['content-security-policy']).toContain("connect-src 'none'")
+    expect(h['content-security-policy']).not.toContain('allow-forms')
+    expect(h['content-security-policy']).not.toContain('allow-popups')
     expect(h['x-content-type-options']).toBe('nosniff')
   })
 
