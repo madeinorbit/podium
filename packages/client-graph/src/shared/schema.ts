@@ -1633,7 +1633,7 @@ const DECLARED = defineSchema({
         foreignKey: 'machineId',
         targetKey: 'id',
         inverse: 'effects',
-        lazy: true,
+        lazy: false,
         why: 'The machine a machine command runs on (POD-8015): whether it is online, and its name.',
       }),
     },
