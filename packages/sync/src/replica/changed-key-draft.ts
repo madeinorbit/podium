@@ -1,5 +1,6 @@
 /**
- * A transaction's entity writes, private until publish. Ordinary updates retain
+ * A transaction's entity writes, private until publish. Shared by the neutral
+ * memory store and concrete adapters. Ordinary updates retain
  * only changed keys; snapshots own a complete replacement instead. Neither path
  * copies or mutates the published map while staging.
  */

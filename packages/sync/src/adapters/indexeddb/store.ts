@@ -136,7 +136,7 @@ import type {
   KindTokens,
 } from '../../replica/types'
 import { SyncCommitConflict } from '../../span'
-import { ChangedKeyDraft } from '../changed-key-draft'
+import { ChangedKeyDraft } from '../../replica/changed-key-draft'
 import {
   EMPTY_SCRUB_REPORT,
   mergeScrubReports,

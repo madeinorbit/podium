@@ -22,7 +22,7 @@
  */
 
 import type { MutationId } from '@podium/model'
-import { ChangedKeyDraft } from '../adapters/changed-key-draft'
+import { ChangedKeyDraft } from './changed-key-draft'
 import {
   type CacheMeta,
   cursorTriple,
