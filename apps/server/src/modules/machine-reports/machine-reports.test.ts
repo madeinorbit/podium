@@ -8,6 +8,7 @@
  * the database and vanishes with a rolled-back transaction. The ownership test runs every kind
  * of the production registry against the real session side.
  */
+import { addSink, type LogRecord } from '@podium/logger'
 import { asMachineId, asUserId, type MachineId, type SessionId } from '@podium/model'
 import {
   CAP_MACHINE_REPORTS_V1,
@@ -458,6 +459,99 @@ describe('a batch', () => {
 // ---- refusals and ownership -----------------------------------------------------------------
 
 describe('refusals', () => {
+  it('keeps 10,000 distinct unknown kinds in one counter, including repeats', async () => {
+    const f = await bare()
+    const p = f.service()
+    await p.state({ databaseId: 'disk-1', epoch: 0, issued: 0, confirmed: 0 })
+    for (let from = 1; from <= 10_000; from += 256) {
+      const items = Array.from({ length: Math.min(256, 10_001 - from) }, (_, i) => ({
+        seq: from + i,
+        kind: `test.unknown.${from + i}`,
+        body: {},
+      }))
+      expect(await p.batch(1, items)).toEqual({
+        type: 'machineReportsSaved',
+        epoch: 1,
+        through: from + items.length - 1,
+        refused: items.map(({ seq }) => ({ seq, reason: 'unknown-kind' })),
+      })
+    }
+    expect(Object.keys(p.svc.counters().kinds)).toHaveLength(1)
+    expect(p.svc.counters().kinds.unknown).toEqual({
+      received: 10_000,
+      bytes: 20_000,
+      applied: 0,
+      repeated: 0,
+      parked: 0,
+      refused: { 'unknown-kind': 10_000 },
+    })
+    // Even fresh kind names on already-saved report numbers cannot grow the counters.
+    expect(
+      await p.batch(
+        1,
+        Array.from({ length: 256 }, (_, i) => ({
+          seq: i + 1,
+          kind: `test.repeated.${i}`,
+          body: {},
+        })),
+      ),
+    ).toMatchObject({ through: 10_000, refused: [] })
+    await p.batch(1, notes(10_001))
+    expect(Object.keys(p.svc.counters().kinds).sort()).toEqual([NOTE.kind, 'unknown'])
+    expect(p.svc.counters().kinds.unknown).toMatchObject({
+      received: 10_256,
+      bytes: 20_512,
+      repeated: 256,
+      refused: { 'unknown-kind': 10_000 },
+    })
+    expect(p.svc.counters().kinds[NOTE.kind]).toMatchObject({ received: 1, applied: 1 })
+  })
+
+  it('logs one refusal summary for a full batch and none for repeats or accepted reports', async () => {
+    const f = await bare()
+    const p = f.service()
+    await p.state({ databaseId: 'disk-1', epoch: 0, issued: 0, confirmed: 0 })
+    const warnings: LogRecord[] = []
+    const remove = addSink({
+      name: 'machine-report-refusals',
+      minLevel: 'warn',
+      write: (record) => {
+        if (record.ns === 'server:machine-reports') warnings.push(record)
+      },
+    })
+    try {
+      const items = Array.from({ length: 256 }, (_, i) => {
+        const seq = i + 1
+        switch (i % 4) {
+          case 0:
+            return { seq, kind: `test.unknown.${seq}`, body: {} }
+          case 1:
+            return { seq, kind: NOTE.kind, body: { n: 'invalid' } }
+          case 2:
+            return { seq, kind: SMALL.kind, body: { text: 'x'.repeat(100) } }
+          default:
+            return { seq, kind: ABOUT_SESSION.kind, body: { sessionId: 's-other', n: seq } }
+        }
+      })
+      const saved = await p.batch(1, items)
+      expect(saved).toMatchObject({ through: 256 })
+      expect(saved.type === 'machineReportsSaved' && saved.refused).toHaveLength(256)
+      expect(warnings).toHaveLength(1)
+      expect(warnings[0]).toMatchObject({
+        level: 'warn',
+        machineId: f.machineId,
+        epoch: 1,
+        refused: 256,
+        reasons: { 'unknown-kind': 64, invalid: 64, 'too-large': 64, 'not-yours': 64 },
+      })
+      expect(await p.batch(1, items)).toMatchObject({ through: 256, refused: [] })
+      expect(await p.batch(1, notes(257))).toMatchObject({ through: 257, refused: [] })
+      expect(warnings).toHaveLength(1)
+    } finally {
+      remove()
+    }
+  })
+
   it('refuses an unknown kind, a body of the wrong shape and one too large by number, and saves the rest (7)', async () => {
     const f = await bare(new Set(['s-mine']))
     const p = f.service()
