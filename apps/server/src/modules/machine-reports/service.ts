@@ -234,7 +234,11 @@ export class MachineReportService<Ports> {
       const heads = await this.store.transact(async () => {
         const now = this.now()
         const held = await this.store.machineReports.heads(machineId, now)
-        const why = newEpochReason(held, message)
+        const why =
+          newEpochReason(held, message) ??
+          ((await this.store.machineReports.valuePredatesReceipts(machineId, held.epoch, 0))
+            ? 'value-receipts-upgrade'
+            : undefined)
         if (why === undefined) {
           if (held.databaseId === message.databaseId) return held
           const next = { ...held, databaseId: message.databaseId }
@@ -370,6 +374,11 @@ export class MachineReportService<Ports> {
                   const key = mark === 'restated' ? undefined : definition.key!(body)
                   if (
                     heads?.epoch !== parked.epoch ||
+                    (await this.store.machineReports.valuePredatesReceipts(
+                      parked.machineId,
+                      parked.epoch,
+                      parked.seq,
+                    )) ||
                     (key !== undefined &&
                       (await this.store.machineReports.valueAppliedAtOrAfter(
                         parked.machineId,

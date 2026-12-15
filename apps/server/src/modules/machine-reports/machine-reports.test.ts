@@ -1133,6 +1133,42 @@ describe('parked value replay', () => {
     expect(await f.witnessed()).toEqual([2, 1])
   })
 
+  it('drops legacy parked values and restates current values once when upgrading to receipts', async () => {
+    const f = await marked()
+    const p = f.service()
+    await p.state({ databaseId: 'disk-1', epoch: 0, issued: 0, confirmed: 0 })
+    await p.batch(1, [itemOf(1, 1, 0)])
+    await parkItem(f, p, 1, itemOf(2, 1, 1))
+    await p.batch(1, [itemOf(3, 1, 2)])
+    // As the migration leaves an existing machine: only its saved-through boundary is known.
+    await f.store.transact(async () => {
+      await f.store.machineReports.clearValuesApplied(f.machineId)
+      await f.store.machineReports.markValuesApplied(f.machineId, '', 1, [{ key: '', seq: 3 }])
+    })
+
+    expect(await p.svc.reapplyParked(TEST_ITEM.kind)).toEqual({ applied: 0, failed: 0, dropped: 1 })
+    expect(await plainItems(f)).toEqual([{ key: 1, v: 2 }])
+    expect(await p.state({ databaseId: 'disk-1', epoch: 1, issued: 3, confirmed: 3 })).toMatchObject({ epoch: 2, through: 0 })
+    await p.batch(2, [itemOf(1, 1, 2), restatedOf(2)])
+    expect(await p.state({ databaseId: 'disk-1', epoch: 2, issued: 2, confirmed: 2 })).toMatchObject({ epoch: 2, through: 2 })
+    expect(await testItems(f.store, f.machineId)).toEqual([{ key: 1, v: 2, epoch: 2 }])
+  })
+
+  it('keeps legacy event reports owed across the value-receipt upgrade', async () => {
+    const f = await bare()
+    const p = f.service()
+    await p.state({ databaseId: 'disk-1', epoch: 0, issued: 0, confirmed: 0 })
+    f.boom = true
+    await p.batch(1, [{ seq: 1, kind: BOOM.kind, body: { n: 1 } }, ...notes(2)])
+    await f.store.transact(() =>
+      f.store.machineReports.markValuesApplied(f.machineId, '', 1, [{ key: '', seq: 2 }]),
+    )
+    f.boom = false
+
+    expect(await p.svc.reapplyParked(BOOM.kind)).toEqual({ applied: 1, failed: 0, dropped: 0 })
+    expect(await f.witnessed()).toEqual([2, 1])
+  })
+
   it('does not reapply an event that another process removed after the parked list was read', async () => {
     const f = await bare()
     const p = f.service()

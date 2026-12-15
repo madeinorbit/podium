@@ -315,6 +315,14 @@ export class MachineReportsRepository {
     )
   }
 
+  /**
+   * The migration's empty-kind receipt bounds history written before per-key receipts existed.
+   * These values cannot be replayed safely; the next handshake restates them in a new epoch.
+   */
+  async valuePredatesReceipts(machineId: MachineId, epoch: number, seq: number): Promise<boolean> {
+    return await this.valueAppliedAtOrAfter(machineId, '', '', epoch, seq)
+  }
+
   /** Stamp a successful unit in the same transaction as its writes, once per distinct key. */
   async markValuesApplied(
     machineId: MachineId,
