@@ -1,6 +1,8 @@
 {
   "$schema": "https://turbo.build/schema.json",
-  "extends": ["//"],
+  "extends": [
+    "//"
+  ],
   "tasks": {
     "test": {
       "dependsOn": [
@@ -285,7 +287,9 @@
         "vitest.config.ts",
         "vitest.shard.ts"
       ],
-      "outputs": [".test-shard-reports/contracts.json"]
+      "outputs": [
+        ".test-shard-reports/contracts.json"
+      ]
     },
     "test:store": {
       "dependsOn": [],
@@ -677,6 +681,7 @@
         "src/modules/git/read.ts",
         "src/modules/hibernation/parking-facts.ts",
         "src/modules/hibernation/settings.ts",
+        "src/modules/hosts/member-memory.ts",
         "src/modules/hosts/memory-roots.ts",
         "src/modules/hosts/plain-family.ts",
         "src/modules/hosts/processes-topic.ts",
@@ -1613,7 +1618,9 @@
         "vitest.config.ts",
         "vitest.shard.ts"
       ],
-      "outputs": [".test-shard-reports/store.json"]
+      "outputs": [
+        ".test-shard-reports/store.json"
+      ]
     },
     "test:services": {
       "dependsOn": [],
@@ -2044,6 +2051,7 @@
         "src/modules/hibernation/parking-facts.test.ts",
         "src/modules/hibernation/parking-facts.ts",
         "src/modules/hibernation/settings.ts",
+        "src/modules/hosts/member-memory.ts",
         "src/modules/hosts/memory-roots.ts",
         "src/modules/hosts/plain-family.ts",
         "src/modules/hosts/processes-topic.test.ts",
@@ -3263,7 +3271,9 @@
         "vitest.config.ts",
         "vitest.shard.ts"
       ],
-      "outputs": [".test-shard-reports/services.json"]
+      "outputs": [
+        ".test-shard-reports/services.json"
+      ]
     },
     "test:boundary": {
       "dependsOn": [],
@@ -3777,6 +3787,7 @@
         "src/modules/git/read.ts",
         "src/modules/hibernation/parking-facts.ts",
         "src/modules/hibernation/settings.ts",
+        "src/modules/hosts/member-memory.ts",
         "src/modules/hosts/memory-roots.ts",
         "src/modules/hosts/plain-family.ts",
         "src/modules/hosts/processes-topic.ts",
@@ -4879,7 +4890,9 @@
         "vitest.config.ts",
         "vitest.shard.ts"
       ],
-      "outputs": [".test-shard-reports/boundary.json"]
+      "outputs": [
+        ".test-shard-reports/boundary.json"
+      ]
     },
     "test:normalized-wire": {
       "dependsOn": [],
@@ -5227,6 +5240,7 @@
         "src/modules/git/read.ts",
         "src/modules/hibernation/parking-facts.ts",
         "src/modules/hibernation/settings.ts",
+        "src/modules/hosts/member-memory.ts",
         "src/modules/hosts/memory-roots.ts",
         "src/modules/hosts/plain-family.ts",
         "src/modules/hosts/processes-topic.ts",
@@ -6006,7 +6020,9 @@
         "vitest.config.ts",
         "vitest.shard.ts"
       ],
-      "outputs": [".test-shard-reports/normalized-wire.json"]
+      "outputs": [
+        ".test-shard-reports/normalized-wire.json"
+      ]
     }
   }
 }

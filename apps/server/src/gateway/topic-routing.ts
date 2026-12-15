@@ -554,7 +554,9 @@ export class TopicRouting {
           const resolver = await this.deps.prepareVisibility(
             ids.map((id) => ({ kind: 'session', id })),
           )
-          return new Set(ids.filter((id) => resolver.canSee(conn.principal, { kind: 'session', id })))
+          return new Set(
+            ids.filter((id) => resolver.canSee(conn.principal, { kind: 'session', id })),
+          )
         },
       })
       payload = { ...value, breakdown }
@@ -562,8 +564,12 @@ export class TopicRouting {
       // A failed owner read never falls back to the unfiltered machine sample.
       log.warn('process topic session visibility read failed', { err })
     }
-    if (this.deps.clients.get(conn.id) !== conn || this.states.get(key) !== state ||
-      !this.deps.subscriptions.has(key, subscriberId)) return
+    if (
+      this.deps.clients.get(conn.id) !== conn ||
+      this.states.get(key) !== state ||
+      !this.deps.subscriptions.has(key, subscriberId)
+    )
+      return
     if ('position' in frame && frame.position.seq !== state.seq) {
       this.sendSnapshot(subscriberId, key)
       return

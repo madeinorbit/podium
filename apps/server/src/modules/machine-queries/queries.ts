@@ -16,8 +16,8 @@ import {
 } from '@podium/protocol'
 import { z } from 'zod'
 import type { FamilyState, SessionReach } from '../derived-family'
-import { defineReachQuery } from '../query-table'
 import { memberMemoryBreakdown } from '../hosts/member-memory'
+import { defineReachQuery } from '../query-table'
 import { MachineQueryRefused } from './refusal'
 
 const q = defineReachQuery<FamilyState>()

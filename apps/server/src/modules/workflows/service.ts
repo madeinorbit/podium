@@ -301,15 +301,26 @@ export class WorkflowService implements WorkflowEngine {
     return await this.memberWorkflows(caller, visible)
   }
 
-  private async memberWorkflows(caller: WorkflowCaller, workflows: readonly WorkflowWire[]): Promise<WorkflowWire[]> {
-    const refs = workflows.flatMap((workflow) => workflow.scope === 'task' && workflow.scopeRef !== null ? [workflow.scopeRef] : [])
+  private async memberWorkflows(
+    caller: WorkflowCaller,
+    workflows: readonly WorkflowWire[],
+  ): Promise<WorkflowWire[]> {
+    const refs = workflows.flatMap((workflow) =>
+      workflow.scope === 'task' && workflow.scopeRef !== null ? [workflow.scopeRef] : [],
+    )
     const readable = await this.deps.readableTaskRefs(caller, refs)
-    return workflows.filter((workflow) => workflow.scope !== 'task' || (workflow.scopeRef !== null && readable.has(workflow.scopeRef)))
+    return workflows.filter(
+      (workflow) =>
+        workflow.scope !== 'task' ||
+        (workflow.scopeRef !== null && readable.has(workflow.scopeRef)),
+    )
   }
 
   async get(input: { id: string }, caller: WorkflowCaller) {
     // Both workflow-policy and private-session refusals use the unknown-id answer.
-    const workflow = (await this.memberWorkflows(caller, [await this.access.assertWorkflowRead(caller, input.id)]))[0]
+    const workflow = (
+      await this.memberWorkflows(caller, [await this.access.assertWorkflowRead(caller, input.id)])
+    )[0]
     if (!workflow) throw new WorkflowRefusal('not-found', unknownWorkflow(input.id))
     return {
       workflow,
@@ -331,10 +342,16 @@ export class WorkflowService implements WorkflowEngine {
       all,
       await this.access.ownershipFor(this.access.bindingEntities(all)),
     )
-    const reachable = await this.deps.sessionReach(caller).reachable(
-      visible.filter((binding) => binding.targetKind === 'session').map((binding) => asSessionId(binding.targetId)),
+    const reachable = await this.deps
+      .sessionReach(caller)
+      .reachable(
+        visible
+          .filter((binding) => binding.targetKind === 'session')
+          .map((binding) => asSessionId(binding.targetId)),
+      )
+    return visible.filter(
+      (binding) => binding.targetKind !== 'session' || reachable.has(asSessionId(binding.targetId)),
     )
-    return visible.filter((binding) => binding.targetKind !== 'session' || reachable.has(asSessionId(binding.targetId)))
   }
 
   /**
@@ -469,23 +486,39 @@ export class WorkflowService implements WorkflowEngine {
   }
 
   /** Keep required session pointers private, and remove optional pointers to other members. */
-  private async memberRuns(caller: WorkflowCaller, runs: readonly WorkflowRunWire[]): Promise<WorkflowRunWire[]> {
+  private async memberRuns(
+    caller: WorkflowCaller,
+    runs: readonly WorkflowRunWire[],
+  ): Promise<WorkflowRunWire[]> {
     const ids = runs.flatMap((run) => [
       run.coordinatorSessionId,
       ...(run.subjectKind === 'session' ? [asSessionId(run.subjectId)] : []),
-      ...run.steps.flatMap((step) => step.assignedSessionId ? [step.assignedSessionId] : []),
-      ...run.history.flatMap((event) => event.actorKind === 'session' && event.actorId ? [asSessionId(event.actorId)] : []),
+      ...run.steps.flatMap((step) => (step.assignedSessionId ? [step.assignedSessionId] : [])),
+      ...run.history.flatMap((event) =>
+        event.actorKind === 'session' && event.actorId ? [asSessionId(event.actorId)] : [],
+      ),
     ])
     const reachable = await this.deps.sessionReach(caller).reachable(ids)
-    return runs.filter((run) => reachable.has(run.coordinatorSessionId) &&
-      (run.subjectKind !== 'session' || reachable.has(asSessionId(run.subjectId)))).map((run) => ({
+    return runs
+      .filter(
+        (run) =>
+          reachable.has(run.coordinatorSessionId) &&
+          (run.subjectKind !== 'session' || reachable.has(asSessionId(run.subjectId))),
+      )
+      .map((run) => ({
         ...run,
-        steps: run.steps.map((step) => step.assignedSessionId !== null && !reachable.has(step.assignedSessionId)
-          ? { ...step, assignedSessionId: null, observation: null }
-          : step),
-        history: run.history.map((event) => event.actorKind === 'session' && event.actorId !== null && !reachable.has(asSessionId(event.actorId))
-          ? { ...event, actorId: null }
-          : event),
+        steps: run.steps.map((step) =>
+          step.assignedSessionId !== null && !reachable.has(step.assignedSessionId)
+            ? { ...step, assignedSessionId: null, observation: null }
+            : step,
+        ),
+        history: run.history.map((event) =>
+          event.actorKind === 'session' &&
+          event.actorId !== null &&
+          !reachable.has(asSessionId(event.actorId))
+            ? { ...event, actorId: null }
+            : event,
+        ),
       }))
   }
 

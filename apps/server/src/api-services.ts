@@ -20,7 +20,6 @@
  */
 
 import { randomUUID } from 'node:crypto'
-import { ownedSessionIds } from './private-resources'
 import type { BlobStore } from '@podium/blob-store'
 import { type HumanCeiling, workflowAssignInput } from '@podium/commands'
 import { createLogger } from '@podium/logger'
@@ -248,6 +247,7 @@ import type { ChannelTargets } from './modules/updates/channel-targets'
 import { WorkflowService } from './modules/workflows/service'
 import { asSystemWrite } from './plain-command-scope'
 import type { WorkspaceLimitsOf } from './plan-limits'
+import { ownedSessionIds } from './private-resources'
 import { MachineRepoDiscovery } from './repo-discovery'
 import { inferRepoFromRoots, RepoRegistry } from './repo-registry'
 import type { ServerCapabilities } from './server-mode'
@@ -1504,16 +1504,23 @@ export async function composeApiServices(parts: ApiServiceParts): Promise<ApiSer
       store: store.workflows,
       now: () => new Date(now()).toISOString(),
       sessionReach: (caller) => ({
-        reachable: async (ids) => await ownedSessionIds(
-          store.sessions, caller.principal ? onBehalfOfUser(caller.principal) : null, ids,
-        ),
+        reachable: async (ids) =>
+          await ownedSessionIds(
+            store.sessions,
+            caller.principal ? onBehalfOfUser(caller.principal) : null,
+            ids,
+          ),
       }),
       readableTaskRefs: async (caller, refs) => {
         const unique = [...new Set(refs)]
         if (unique.length === 0) return new Set()
         const [issues, sessions] = await Promise.all([
           store.issues.getIssues(unique),
-          ownedSessionIds(store.sessions, caller.principal ? onBehalfOfUser(caller.principal) : null, unique.map(asSessionId)),
+          ownedSessionIds(
+            store.sessions,
+            caller.principal ? onBehalfOfUser(caller.principal) : null,
+            unique.map(asSessionId),
+          ),
         ])
         return new Set([...issues.keys(), ...sessions])
       },

@@ -29,8 +29,8 @@ import { SELF_HOSTED_WORKSPACE_ID } from '../../self-hosted-workspace'
 import { openTestStore } from '../../test-support/open-test-store'
 import { storeSql } from '../../test-support/store-sql'
 import type { WorkflowMachineAccess } from './handlers/context'
-import { type WorkflowCaller, WorkflowService, type WorkflowServiceDeps } from './service'
 import { dispatchWorkflowRpc } from './rpc'
+import { type WorkflowCaller, WorkflowService, type WorkflowServiceDeps } from './service'
 import { driveWorkflows } from './test-support'
 
 const NOW = '2026-07-30T00:00:00.000Z'
@@ -164,13 +164,15 @@ type Policy = ReturnType<typeof twoUserPolicy>
 
 async function makeHarness(
   policy: Policy,
-  sessionReach: WorkflowServiceDeps['sessionReach'] = () => ({ reachable: async (ids) => new Set(ids) }),
+  sessionReach: WorkflowServiceDeps['sessionReach'] = () => ({
+    reachable: async (ids) => new Set(ids),
+  }),
 ) {
   const store = await openTestStore(':memory:')
   const service = new WorkflowService(
     {
       store: store.workflows,
-        readableTaskRefs: async (_caller, refs) => new Set(refs),
+      readableTaskRefs: async (_caller, refs) => new Set(refs),
       sessionReach,
       now: () => NOW,
       session: async (id) => SESSIONS.get(id),
@@ -898,41 +900,71 @@ afterEach(() => {
   if (tmp) rmSync(tmp, { recursive: true, force: true })
 })
 
-
 describe('workflow responses apply private session reach', () => {
   it('cuts assignees and history actors on both transports, with fresh reach on every read', async () => {
     const policy = twoUserPolicy()
     const owned = new Set(['a1'])
     const batches: string[][] = []
-    const h = await makeHarness(policy, () => ({ reachable: async (ids) => {
-      batches.push([...ids])
-      return new Set(ids.filter((id) => owned.has(id)))
-    } }))
+    const h = await makeHarness(policy, () => ({
+      reachable: async (ids) => {
+        batches.push([...ids])
+        return new Set(ids.filter((id) => owned.has(id)))
+      },
+    }))
     try {
       const alice = policy.caller(null, ALICE, 'admin')
-      const created = await h.service.create({ name: 'Private sessions', scope: 'global', instructions: '', steps: [{ id: 'work', title: 'Work' }] }, alice)
+      const created = await h.service.create(
+        {
+          name: 'Private sessions',
+          scope: 'global',
+          instructions: '',
+          steps: [{ id: 'work', title: 'Work' }],
+        },
+        alice,
+      )
       policy.own(created.workflow.id, ALICE)
-      const run = await h.service.startRun({ sessionId: asSessionId('a1'), cwd: '/repo-a/wt', issueId: asIssueId('issue-a'), revisionId: created.revision.id })
+      const run = await h.service.startRun({
+        sessionId: asSessionId('a1'),
+        cwd: '/repo-a/wt',
+        issueId: asIssueId('issue-a'),
+        revisionId: created.revision.id,
+      })
       policy.own(run.id, ALICE)
       await h.store.workflows.assignStep(run.id, 'work', asSessionId('b1'))
-      await h.store.workflows.appendEvent({ runId: run.id, kind: 'workflow.step_active', actor: { kind: 'session', id: asSessionId('b1') }, onBehalfOf: BOB, now: NOW })
+      await h.store.workflows.appendEvent({
+        runId: run.id,
+        kind: 'workflow.step_active',
+        actor: { kind: 'session', id: asSessionId('b1') },
+        onBehalfOf: BOB,
+        now: NOW,
+      })
       for (const read of [
         () => h.service.status({ runId: run.id }, alice),
         () => dispatchWorkflowRpc(h.service, alice, 'status', { runId: run.id }),
       ]) {
         batches.length = 0
         const answer = await read()
-        expect(answer).toMatchObject({ coordinatorSessionId: 'a1', steps: [{ assignedSessionId: null }], history: expect.arrayContaining([expect.objectContaining({ actorKind: 'session', actorId: null })]) })
-        expect(JSON.stringify(answer)).not.toContain('b1')
+        expect(answer).toMatchObject({
+          coordinatorSessionId: 'a1',
+          steps: [{ assignedSessionId: null }],
+          history: expect.arrayContaining([
+            expect.objectContaining({ actorKind: 'session', actorId: null }),
+          ]),
+        })
+        expect(JSON.stringify(answer)).not.toContain(JSON.stringify('b1'))
         expect(batches).toHaveLength(1)
         expect(batches[0]).toEqual(expect.arrayContaining(['a1', 'b1']))
       }
       expect((await h.store.workflows.getRunSteps(run.id))[0]?.assignedSessionId).toBe('b1')
       owned.clear()
       expect(await h.service.runs({}, alice)).toEqual([])
-      await expect(h.service.status({ runId: run.id }, alice)).rejects.toThrow('no active workflow run for this session')
+      await expect(h.service.status({ runId: run.id }, alice)).rejects.toThrow(
+        'no active workflow run for this session',
+      )
       owned.add('a1')
       expect((await h.service.runs({}, alice)).map((row) => row.id)).toEqual([run.id])
-    } finally { h.store.close() }
+    } finally {
+      h.store.close()
+    }
   })
 })

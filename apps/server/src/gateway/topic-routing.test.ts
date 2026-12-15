@@ -4,18 +4,23 @@ import {
   checkoutTopicId,
   parseCheckoutTopicId,
   type ServerMessage,
-  type TopicPayload,
-  type VisibilityResolver,
   SubscriptionRegistry,
   TOPIC_KEYS_PER_CONNECTION_MAX,
+  type TopicPayload,
   topicKey,
   topicRoutingKey,
+  type VisibilityResolver,
 } from '@podium/protocol'
 import { describe, expect, it, vi } from 'vitest'
 import { userClientPrincipal } from './client-principal'
 import { type ClientConn, ClientRegistry } from './client-registry'
 import { createDaemonTopicIngress } from './topic-ingress'
-import { daemonTopicProducer, type TopicProducers, TopicRouting, type TopicRoutingDeps } from './topic-routing'
+import {
+  daemonTopicProducer,
+  type TopicProducers,
+  TopicRouting,
+  type TopicRoutingDeps,
+} from './topic-routing'
 
 const M1 = asMachineId('m-1')
 const M2 = asMachineId('m-2')
@@ -336,14 +341,18 @@ describe('revocation', () => {
   })
 })
 
-
 describe('machine.processes session privacy', () => {
-  it.each(['member', 'admin'] as const)('cuts snapshots and updates to the %s subscriber’s own sessions', async (role) => {
+  it.each([
+    'member',
+    'admin',
+  ] as const)('cuts snapshots and updates to the %s subscriber’s own sessions', async (role) => {
     const aliceId = asSessionId('process-alice')
     const bobId = asSessionId('process-bob')
     const missingId = asSessionId('process-missing')
-    const f = fixture(true, (principal, ref) =>
-      principal.kind === 'user' && ref.id === (principal.user === 'alice' ? aliceId : bobId),
+    const f = fixture(
+      true,
+      (principal, ref) =>
+        principal.kind === 'user' && ref.id === (principal.user === 'alice' ? aliceId : bobId),
     )
     const alice = f.conn('alice-conn')
     const bob = f.conn('bob-conn')
@@ -351,19 +360,24 @@ describe('machine.processes session privacy', () => {
     bob.conn.principal = userClientPrincipal('bob-conn', asUserId('bob'), role)
     const payload: TopicPayload<'machine.processes'> = {
       breakdown: {
-        hostname: 'host', sampledAt: '2026-12-01T00:00:00.000Z', supported: true,
+        hostname: 'host',
+        sampledAt: '2026-12-01T00:00:00.000Z',
+        supported: true,
         memory: { totalBytes: 100, availableBytes: 10, swapTotalBytes: 0, swapFreeBytes: 0 },
         agents: [
           { sessionId: aliceId, bytes: 20, processCount: 1 },
           { sessionId: bobId, bytes: 30, processCount: 2 },
           { sessionId: missingId, bytes: 10, processCount: 1 },
         ],
-        projects: [], otherBytes: 30,
+        projects: [],
+        otherBytes: 30,
       },
     }
     Object.assign(f.producers, { 'machine.processes': { snapshot: () => payload } })
     const key = topicKey('machine.processes', M1)
-    const settle = async () => { for (let i = 0; i < 30; i++) await Promise.resolve() }
+    const settle = async () => {
+      for (let i = 0; i < 30; i++) await Promise.resolve()
+    }
     const check = (sent: ServerMessage[], own: string, otherBytes: number) => {
       const frame = sent.at(-1)
       expect(frame).toHaveProperty('payload')
@@ -384,16 +398,28 @@ describe('machine.processes session privacy', () => {
     check(bob.sent, bobId, 60)
     expect(alice.sent.at(-1)).toMatchObject({ type: 'topicUpdate' })
   })
-  it.each(['failed read', 'unsubscribe'] as const)('never sends the unfiltered sample after %s', async (outcome) => {
+  it.each([
+    'failed read',
+    'unsubscribe',
+  ] as const)('never sends the unfiltered sample after %s', async (outcome) => {
     const pending = Promise.withResolvers<VisibilityResolver>()
-    const f = fixture(true, () => true, () => pending.promise)
+    const f = fixture(
+      true,
+      () => true,
+      () => pending.promise,
+    )
     const { conn, sent } = f.conn('waiting')
-    const payload: TopicPayload<'machine.processes'> = { breakdown: {
-      hostname: 'host', sampledAt: '2026-12-01T00:00:00.000Z', supported: false,
-      memory: { totalBytes: 100, availableBytes: 50, swapTotalBytes: 0, swapFreeBytes: 0 },
-      agents: [{ sessionId: asSessionId('private-session'), bytes: 30, processCount: 1 }],
-      projects: [], otherBytes: 20,
-    } }
+    const payload: TopicPayload<'machine.processes'> = {
+      breakdown: {
+        hostname: 'host',
+        sampledAt: '2026-12-01T00:00:00.000Z',
+        supported: false,
+        memory: { totalBytes: 100, availableBytes: 50, swapTotalBytes: 0, swapFreeBytes: 0 },
+        agents: [{ sessionId: asSessionId('private-session'), bytes: 30, processCount: 1 }],
+        projects: [],
+        otherBytes: 20,
+      },
+    }
     Object.assign(f.producers, { 'machine.processes': { snapshot: () => payload } })
     const key = topicKey('machine.processes', M1)
     await f.topics.route(conn, { type: 'topicSubscribe', key })
@@ -407,5 +433,4 @@ describe('machine.processes session privacy', () => {
     else expect(sent).toEqual([expect.objectContaining({ type: 'topicSnapshot' })])
     expect(JSON.stringify(sent)).not.toContain('private-session')
   })
-
 })

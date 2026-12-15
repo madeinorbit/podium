@@ -1,12 +1,12 @@
 import type { MachineId, SessionId, UserId } from '@podium/model'
 import { type CommandPrincipal, onBehalfOfUser } from './command-principal'
 import { mayReachPrivate } from './issue-authz'
-import type { SessionsRepository } from './store/sessions'
 import {
   type AsyncMachineRowSource,
   checkMachineUse,
   ownershipSnapshotFromMachines,
 } from './machine-access'
+import type { SessionsRepository } from './store/sessions'
 
 /** The private-class rule itself: the owner, and only the owner. ONE rule
  *  for sessions everywhere (POD-6283): this is `mayReachPrivate`, which the

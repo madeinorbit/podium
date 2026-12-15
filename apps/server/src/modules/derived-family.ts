@@ -1,14 +1,14 @@
 import type { AnyCommandContract, TransportTag } from '@podium/commands'
-import type { SessionId, UserId } from '@podium/model'
+import type { UserId } from '@podium/model'
 import type { TRPCMutationProcedure, TRPCQueryProcedure } from '@trpc/server'
 import type { z } from 'zod'
 import type { ApiServices } from '../api-services'
 import type { Capability } from '../issue-authz'
 import {
   ownedSessionIds,
-  type SessionReach,
   type PrivateResourceAccess,
   privateResourceAccess,
+  type SessionReach,
 } from '../private-resources'
 import type { RepoRegistry } from '../repo-registry'
 import type { ServerCapabilities } from '../server-mode'
