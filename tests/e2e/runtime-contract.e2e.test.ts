@@ -69,10 +69,12 @@ async function startAgentServer() {
 async function waitFor(
   pred: () => boolean | undefined | Promise<boolean | undefined>,
   timeoutMs = 15_000,
+  diagnostic?: () => unknown,
 ): Promise<void> {
   const start = Date.now()
   while (!(await pred())) {
-    if (Date.now() - start > timeoutMs) throw new Error('waitFor: timed out')
+    if (Date.now() - start > timeoutMs)
+      throw new Error(`waitFor: timed out${diagnostic ? `: ${JSON.stringify(diagnostic())}` : ''}`)
     await new Promise((resolve) => setTimeout(resolve, 25))
   }
 }
@@ -190,7 +192,11 @@ writeFileSync(${JSON.stringify(readyPath)}, 'ready')
       // A HARNESS KIND, not a shell: the flag only reaches a kind whose manifest
       // declares a terminal runtime, and `terminalProfileFor` returns undefined
       // for a shell by design — there are no turns to be honest about.
-      const { sessionId } = await sessions.createSession({ agentKind: 'claude-code', cwd: tmp })
+      const { sessionId } = await sessions.createSession({
+        agentKind: 'claude-code',
+        driverId: 'generic-pty',
+        cwd: tmp,
+      })
       await waitForSessionStatus(srv, sessionId, 'live')
       await waitFor(() => existsSync(readyPath))
 
@@ -241,7 +247,10 @@ writeFileSync(${JSON.stringify(readyPath)}, 'ready')
             uuid,
             sessionId: 'native-runtime-contract',
             timestamp: new Date().toISOString(),
-            message: { role: type, content },
+            message: {
+              role: type,
+              content: type === 'assistant' ? [{ type: 'text', text: content }] : content,
+            },
           })}\n`,
         )
       await postHook(sessionId, {
@@ -272,6 +281,13 @@ writeFileSync(${JSON.stringify(readyPath)}, 'ready')
         () =>
           readFileSync(inputPath, 'utf8').includes('first turn through the contract') &&
           readFileSync(inputPath, 'utf8').includes('\r'),
+        15_000,
+        () => ({
+          waitingFor: 'terminal text and submit',
+          input: readFileSync(inputPath, 'utf8'),
+          deliveries,
+          state: sessions.sessions.get(sessionId)?.agentState,
+        }),
       )
       await postHook(sessionId, {
         hook_event_name: 'UserPromptSubmit',
@@ -293,6 +309,8 @@ writeFileSync(${JSON.stringify(readyPath)}, 'ready')
       )
       await waitFor(() =>
         deliveries.some((event) => event.rowId === firstId && event.outcome === 'delivered'),
+      15_000,
+      () => ({ waitingFor: 'transcript confirmation', deliveries, transcript: readFileSync(transcriptPath, 'utf8') }),
       )
       expect(
         deliveries.find((event) => event.rowId === firstId && event.outcome === 'delivered'),
