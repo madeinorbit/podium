@@ -12,10 +12,12 @@ import {
 import { formatIssueRef, SELF_REF_RULE, selfRefRule } from '@podium/protocol'
 import { normalizeSettings } from '@podium/runtime'
 import { fixtureWriteScope } from '@podium/sync/testing'
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { composeLedger } from './ledger-composition'
+import { effectPublication } from './modules/effects/published-input'
 import { type IssueDeps, IssueService } from './modules/issues/service'
 import { seatText } from './modules/issues/service/seat'
-import { issueTestPlumbing } from './modules/issues/service/test-plumbing'
+import { issueGitTestPorts } from './modules/issues/service/test-plumbing'
 import { openTestStore } from './test-support/open-test-store'
 import { seedRows } from './test-support/seed-rows'
 import { sessionReadPorts } from './test-support/session-facts'
@@ -24,16 +26,29 @@ import { seedSessionRow } from './test-support/session-row-seed'
 // issue-as-workspace: attachSession / drafts / origin persistence (spec
 // docs/internal/superpowers/specs/2026-07-06-issue-as-workspace-design.md).
 
+const openedStores: Awaited<ReturnType<typeof openTestStore>>[] = []
+afterEach(async () => {
+  for (const store of openedStores.splice(0)) await store.close()
+})
+
 async function harness(
   sessions: SessionMeta[] = [],
   { repos = ['/r', '/elsewhere'] }: { repos?: readonly string[] } = {},
 ) {
   const store = await openTestStore(':memory:')
+  openedStores.push(store)
   // Issues are placed under a machine that REPORTED their repo (2b803efb5), so
   // the fixture repos are reported by the host machine.
   for (const repo of repos) await store.repos.addRepo(repo, store.hostMachine!.id)
   const issueBySession = new Map<SessionId, IssueId | null>()
   const broadcast = vi.fn()
+  // Worktree command endings use the data composition even in an isolated issue
+  // service. Keep that composition and the service on the same real ledger.
+  await store.attachChangeLog()
+  const composition = composeLedger(store, { now: Date.now, effectExecutors: effectPublication([]) })
+  composition.ledger.onAppended((changes) => {
+    for (const change of changes) broadcast(change)
+  })
   const deps: IssueDeps & { broadcast: ReturnType<typeof vi.fn> } = {
     store,
     ...sessionReadPorts(() =>
@@ -59,7 +74,14 @@ async function harness(
     readRepo: vi.fn(async () => ({ ok: true, output: '' })),
     resolveMachine: vi.fn(async () => store.hostMachine!.id),
     broadcast,
-    ...issueTestPlumbing((msg) => broadcast(msg), { store }),
+    ...issueGitTestPorts(),
+    funnel: {
+      run: async (op) => {
+        await op.authorize?.()
+        return await op.write()
+      },
+    },
+    ledger: composition.writes.system('issues.server'),
     now: () => '2026-07-06T00:00:00.000Z',
     readSessionIssueId: async (sessionId) => issueBySession.get(sessionId) ?? null,
     setSessionIssueId: (_writer, sessionId, issueId) => {
