@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { createReplicaFixture } from '@podium/client-core/test-support/replica'
-import { asUserId } from '@podium/model'
+import { asMachineId, asUserId, type MachineProjection } from '@podium/model'
 import { act, cleanup, render } from '@testing-library/react'
 import { StrictMode } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -140,7 +140,7 @@ function fakeVisibility(): VisibilitySource & { set(v: boolean): void; subscribe
 const config: ServerOrigin = { httpOrigin: 'http://x', wsClientUrl: 'ws://x' }
 const principal = asClientPrincipal(asUserId('operator'))
 
-function parts() {
+function parts(machines: MachineProjection[] = []) {
   const hub = new FakeHub()
   const queue = new FakeQueue()
   const visibility = fakeVisibility()
@@ -154,7 +154,9 @@ function parts() {
     notices: { error: () => {}, info: () => {} },
     createReplicaFn: (who) => {
       replicas.push(who.userId)
-      return createReplicaFixture({ storage: memoryStorage() })
+      const replica = createReplicaFixture({ storage: memoryStorage() })
+      if (machines.length > 0) replica.applySnapshot('machines', machines)
+      return replica
     },
     createHub: () => hub as unknown as SocketHub,
     createOutboxFn: () => queue as unknown as EngineOutbox,
@@ -192,7 +194,11 @@ describe('the runtime root', () => {
 
   it('starts nothing twice across start, stop, start', () => {
     vi.useFakeTimers()
-    const { init, hub, queue, visibility } = parts()
+    // Machine conditions replaced the eager account quota topic (POD-6644).
+    // Seed a real machine so this still checks a nonempty topic hold across restart.
+    const { init, hub, queue, visibility } = parts([
+      { id: asMachineId('machine'), name: 'Machine', loggedOutHarnesses: [] },
+    ])
     const root = createClientRuntime(init)
     roots.push(root)
     root.start()
@@ -208,7 +214,7 @@ describe('the runtime root', () => {
     expect(queue.attaches).toBe(2)
     expect(queue.subscribers()).toBe(1)
     expect(visibility.subscribers()).toBe(holds.visibility)
-    expect([...hub.topics]).toEqual(['account.quota:operator'])
+    expect([...hub.topics]).toEqual(['machine.condition:machine'])
     expect(hub.listeners('connectionHealth')).toBe(holds.health)
   })
 
