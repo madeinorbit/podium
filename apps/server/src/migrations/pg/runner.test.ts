@@ -202,10 +202,13 @@ describe.skipIf(testStoreEngine() !== 'pg')('audit privileges on Postgres', () =
         await owner`ALTER FUNCTION public.podium_prune_settings_audit_events(text, timestamptz, integer)
           OWNER TO ${owner(maintenance)}`
         await append(app, 'ws_audit_a', 'members.expired', 600)
-        expect(await app`SELECT * FROM public.podium_prune_settings_audit_events(
-          'ws_audit_a', statement_timestamp() - interval '400 days', 1)`).toHaveLength(1)
-        await expect(app.unsafe('DELETE FROM public.settings_audit_events WHERE false'))
-          .rejects.toMatchObject({ code: '42501' })
+        expect(
+          await app`SELECT * FROM public.podium_prune_settings_audit_events(
+          'ws_audit_a', statement_timestamp() - interval '400 days', 1)`,
+        ).toHaveLength(1)
+        await expect(
+          app.unsafe('DELETE FROM public.settings_audit_events WHERE false'),
+        ).rejects.toMatchObject({ code: '42501' })
       } finally {
         await owner`ALTER FUNCTION public.podium_prune_settings_audit_events(text, timestamptz, integer)
           OWNER TO ${owner(original.name)}`

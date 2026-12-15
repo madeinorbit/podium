@@ -356,7 +356,12 @@ export function registerOperatorRoutes(app: Hono, deps: OperatorRouteDeps): void
     }
     // A line about the drained workspace, written outside its own work: it names it itself.
     const actor = by(c.req.raw)
-    await deps.lifecycle.recordDrain(id, actor, deps.holderId)
+    try {
+      await deps.lifecycle.recordDrain(id, actor, deps.holderId)
+    } catch (error) {
+      if (!(error instanceof LifecycleRefusal)) throw error
+      return c.json({ error: error.code, message: error.message }, refusalStatus(error))
+    }
     log.info('the operator drains a workspace from this process', {
       workspaceId: id,
       by: actor,

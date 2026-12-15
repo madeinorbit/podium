@@ -465,6 +465,11 @@ describe('the operator suspension routes (POD-8490)', () => {
       ]),
     )
     expect(events.some((event) => event.by === 'operator:forged')).toBe(false)
+    const missing = await routes.request('/operator/workspaces/ws_missing/drain', {
+      method: 'POST', headers: auth,
+    })
+    expect(missing.status).toBe(404)
+    expect(await missing.json()).toMatchObject({ error: 'workspace_not_provisioned' })
   })
 
   it('requires explicit operator grace, allows zero and cancels until purge starts', async () => {
