@@ -31,7 +31,8 @@ export function mobileRedirectLocation(
  *
  * Two kinds of entry live here:
  *  - Live backend routes (/trpc, /health, …) and the Expo SPA at /mobile, which
- *    the shell must never shadow, plus the hosted /account and /org pages.
+ *    the shell must never shadow, plus the hosted /account, /org and
+ *    /workspace-invitation pages.
  *  - The redirect endpoints `/` and `/desktop`. These LOOK like they belong to
  *    the shell, which is exactly the trap: once the worker is installed it
  *    answers `/` from the precache and the server-side phone redirect never
@@ -55,6 +56,8 @@ export const NAVIGATION_FALLBACK_DENYLIST = [
   /^\/auth/,
   /^\/account/,
   /^\/org/,
+  // The account app accepts invitations before workspace membership exists.
+  /^\/workspace-invitation(\?|$)/,
   /^\/client/,
   /^\/feed/,
   /^\/daemon/,
