@@ -46,7 +46,7 @@ describe('outbox write path e2e (live server)', () => {
         admin.accountId,
         { kind: 'browser' },
         'cookie',
-        { scheme: 'http', sameMachine: false, clientAddress: '127.0.0.1' },
+        { scheme: 'http', sameMachine: true, clientAddress: '127.0.0.1' },
       ),
     )
     trpc = createTRPCClient<AppRouter>({

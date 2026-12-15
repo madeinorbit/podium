@@ -7,6 +7,7 @@ import { saveConfig } from '@podium/runtime/config'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import WebSocket from 'ws'
 import { startServer } from './server'
+import { SELF_HOSTED_WORKSPACE_ID } from './self-hosted-workspace'
 import { cookieOf } from './test-support/test-identity'
 
 // End-to-end over the REAL wiring (docs/spec/oplog-read-path.md §5): a booted
@@ -29,16 +30,15 @@ describe('metadata oplog e2e (live server)', () => {
       syncChild: 'child',
       port: 0,
     })
-    const admin = await server.registry.sessionStore.users.get(
-      await firstAdminMemberId(server.registry.sessionStore),
-    )
+    const store = await server.database.workspace(SELF_HOSTED_WORKSPACE_ID)
+    const admin = await store.users.get(await firstAdminMemberId(store))
     if (!admin?.accountId) throw new Error('the feed fixture admin has no account')
     cookie = cookieOf(
       await server.identity.core.deviceSignIns.create(
         admin.accountId,
         { kind: 'browser' },
         'cookie',
-      { scheme: 'http', sameMachine: false, clientAddress: '127.0.0.1' },
+        { scheme: 'http', sameMachine: true, clientAddress: '127.0.0.1' },
       ),
     )
   })
