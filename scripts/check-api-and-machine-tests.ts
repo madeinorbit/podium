@@ -74,6 +74,8 @@ export const ALLOWED_TESTS: readonly string[] = [
   'apps/server/src/server.recovery-evidence.test.ts',
   'apps/server/src/server.request-credential.statement-count.test.ts',
   'apps/server/src/server.setup-password.test.ts',
+  // HTTP CSRF boundary spies observe the registry; the machine-child test covers forwarding.
+  'apps/server/src/server.trpc-csrf.bun.test.ts',
   'apps/server/src/server.update-adoption.test.ts',
   'apps/server/src/server.vault-key.test.ts',
   'apps/server/src/server.without-host.bun.test.ts',
