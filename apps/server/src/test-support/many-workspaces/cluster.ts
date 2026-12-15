@@ -4,7 +4,7 @@
  * One Postgres database, migrated by the deploy step (`podium server migrate --database <url>`),
  * then the pools of cloud-requirements.md section 2, each process a `server-root.ts` of its own:
  * `machine` processes, `api` processes, Sync processes and worker-only processes (one of each by
- * default; pools in `pools.ts`, POD-8487). No process runs `api` and `machine` together. Every process has `PODIUM_OPERATOR_TOKEN` and
+ * default; pools in `pools.ts`, POD-8487). No process runs `api` and `machine` together. Every process has `PODIUM_OPERATOR_TOKENS` and
  * `PODIUM_DEVELOPMENT=1`; the `machine` processes listen on the private path of POD-8030
  * (`PODIUM_INTERNAL_*`, a loopback TCP port each) and every process carries its secret.
  *
@@ -28,7 +28,7 @@ import {
 import { createServer } from 'node:net'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { OPERATOR_TOKEN_ENV } from '../../operator-routes'
+import { OPERATOR_TOKENS_ENV } from '../../operator-routes'
 import { QUERY_TAGS_ENV } from '../../store/executor/query-tags'
 import {
   connectPgTest,
@@ -274,7 +274,8 @@ export class Cluster {
       // Its root sets `identityWithoutSeamForTests`, refused outside a test (POD-8454). With its
       // roles named, a test environment changes nothing else of its start (no child either way).
       env.NODE_ENV = 'test'
-      env[OPERATOR_TOKEN_ENV] = this.options.operatorToken
+      if (this.options.operatorToken)
+        env[OPERATOR_TOKENS_ENV] = JSON.stringify({ test_operator: this.options.operatorToken })
       env.PODIUM_ROUTER_ADDRESSES = '127.0.0.1'
       env.PODIUM_INTERNAL_SECRET = this.internalSecret
       if (kind === 'machine') {

@@ -83,7 +83,10 @@ const NO_LIFECYCLE: OperatorRouteDeps['lifecycle'] = {
 function app(events: string[] = [], lifecycle = NO_LIFECYCLE): Hono {
   const hono = new Hono()
   registerOperatorRoutes(hono, {
-    tokens: [{ id: 'op_1', token: TOKEN }, { id: 'op_2', token: SECOND_TOKEN }],
+    tokens: [
+      { id: 'op_1', token: TOKEN },
+      { id: 'op_2', token: SECOND_TOKEN },
+    ],
     holderId: 'holder-1',
     hosts: hosts(events),
     lifecycle,
@@ -95,15 +98,25 @@ describe('the operator routes', () => {
   it('keeps the old shared token read-only', async () => {
     const routes = new Hono()
     registerOperatorRoutes(routes, {
-      token: TOKEN, hosts: hosts([]), holderId: 'holder', lifecycle: NO_LIFECYCLE,
+      token: TOKEN,
+      hosts: hosts([]),
+      holderId: 'holder',
+      lifecycle: NO_LIFECYCLE,
     })
     const headers = { authorization: `Bearer ${TOKEN}` }
     expect((await routes.request('/operator/workspaces', { headers })).status).toBe(200)
     for (const [path, method] of [
-      ['drain', 'POST'], ['deletion', 'POST'], ['deletion', 'DELETE'],
-      ['suspensions/abuse', 'PUT'], ['suspensions/abuse', 'DELETE'], ['support-grants', 'POST'],
+      ['drain', 'POST'],
+      ['deletion', 'POST'],
+      ['deletion', 'DELETE'],
+      ['suspensions/abuse', 'PUT'],
+      ['suspensions/abuse', 'DELETE'],
+      ['support-grants', 'POST'],
     ]) {
-      const response = await routes.request(`/operator/workspaces/${A}/${path}`, { method, headers })
+      const response = await routes.request(`/operator/workspaces/${A}/${path}`, {
+        method,
+        headers,
+      })
       expect(response.status).toBe(403)
       expect(await response.json()).toEqual({ error: 'operator_identity_required' })
     }
@@ -114,17 +127,29 @@ describe('the operator routes', () => {
     const beta = 'b'.repeat(32)
     const env = { [OPERATOR_TOKENS_ENV]: JSON.stringify({ alice: alpha, bob: beta }) }
     expect(operatorTokensFor('hosted', env)).toEqual([
-      { id: 'alice', token: alpha }, { id: 'bob', token: beta },
+      { id: 'alice', token: alpha },
+      { id: 'bob', token: beta },
     ])
     expect(operatorTokensFor('self-hosted', env)).toEqual([])
     expect(operatorTokensFor('hosted', {})).toEqual([])
-    for (const value of ['{', '[]', '{}', 'null', JSON.stringify({ 'bad:name': alpha }),
-      JSON.stringify({ alice: 'short' }), JSON.stringify({ alice: alpha, bob: alpha })]) {
-      expect(() => operatorTokensFor('hosted', { [OPERATOR_TOKENS_ENV]: value }))
-        .toThrow(`${OPERATOR_TOKENS_ENV} must map`)
+    for (const value of [
+      '{',
+      '[]',
+      '{}',
+      'null',
+      JSON.stringify({ 'bad:name': alpha }),
+      JSON.stringify({ alice: 'short' }),
+      JSON.stringify({ alice: alpha, bob: alpha }),
+    ]) {
+      expect(() => operatorTokensFor('hosted', { [OPERATOR_TOKENS_ENV]: value })).toThrow(
+        `${OPERATOR_TOKENS_ENV} must map`,
+      )
     }
-    try { operatorTokensFor('hosted', { [OPERATOR_TOKENS_ENV]: alpha }) }
-    catch (error) { expect(String(error)).not.toContain(alpha) }
+    try {
+      operatorTokensFor('hosted', { [OPERATOR_TOKENS_ENV]: alpha })
+    } catch (error) {
+      expect(String(error)).not.toContain(alpha)
+    }
   })
   it('answer 401 without the token and with a wrong one', async () => {
     const routes = app()
@@ -413,22 +438,32 @@ describe('the operator suspension routes (POD-8490)', () => {
       expect(response.status).toBe(200)
     }
     await change('suspensions/billing', 'PUT', false, {
-      level: 'read_only', reason: 'billing', by: 'operator:forged',
+      level: 'read_only',
+      reason: 'billing',
+      by: 'operator:forged',
     })
     await change('suspensions/billing', 'DELETE', true)
     await change('deletion', 'POST', false, { graceMs: 0, by: 'operator:forged' })
     await change('deletion', 'DELETE', true)
     await change('drain', 'POST', true)
-    const events = await executeRaw(store.database.queries.db.all<{ event: string; by: string; detail: string | null }>(
-      sql`SELECT event, "by", detail FROM workspace_lifecycle_events WHERE workspace_id = ${id}`,
-    ))
-    expect(events).toEqual(expect.arrayContaining([
-      expect.objectContaining({ event: 'suspended', by: 'operator:op_1' }),
-      expect.objectContaining({ event: 'suspension lifted', by: 'operator:op_2' }),
-      expect.objectContaining({ event: 'deletion scheduled', by: 'operator:op_1' }),
-      expect.objectContaining({ event: 'deletion cancelled', by: 'operator:op_2' }),
-      expect.objectContaining({ event: 'drain requested', by: 'operator:op_2', detail: 'holder-1' }),
-    ]))
+    const events = await executeRaw(
+      store.database.queries.db.all<{ event: string; by: string; detail: string | null }>(
+        sql`SELECT event, "by", detail FROM workspace_lifecycle_events WHERE workspace_id = ${id}`,
+      ),
+    )
+    expect(events).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ event: 'suspended', by: 'operator:op_1' }),
+        expect.objectContaining({ event: 'suspension lifted', by: 'operator:op_2' }),
+        expect.objectContaining({ event: 'deletion scheduled', by: 'operator:op_1' }),
+        expect.objectContaining({ event: 'deletion cancelled', by: 'operator:op_2' }),
+        expect.objectContaining({
+          event: 'drain requested',
+          by: 'operator:op_2',
+          detail: 'holder-1',
+        }),
+      ]),
+    )
     expect(events.some((event) => event.by === 'operator:forged')).toBe(false)
   })
 

@@ -83,7 +83,9 @@ export function operatorTokensFor(
 ): readonly OperatorToken[] {
   if (mode !== 'hosted' || !env[OPERATOR_TOKENS_ENV]?.trim()) return []
   const invalid = () =>
-    new Error(`${OPERATOR_TOKENS_ENV} must map 1 to 32 operator ids to distinct tokens of at least 32 characters`)
+    new Error(
+      `${OPERATOR_TOKENS_ENV} must map 1 to 32 operator ids to distinct tokens of at least 32 characters`,
+    )
   let value: unknown
   try {
     value = JSON.parse(env[OPERATOR_TOKENS_ENV] as string)
@@ -96,8 +98,13 @@ export function operatorTokensFor(
   const tokens: OperatorToken[] = []
   const seen = new Set<string>()
   for (const [id, token] of entries) {
-    if (!/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$/.test(id) ||
-      typeof token !== 'string' || token.length < 32 || token !== token.trim() || seen.has(token))
+    if (
+      !/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$/.test(id) ||
+      typeof token !== 'string' ||
+      token.length < 32 ||
+      token !== token.trim() ||
+      seen.has(token)
+    )
       throw invalid()
     seen.add(token)
     tokens.push({ id, token })
@@ -176,7 +183,13 @@ export interface OperatorRouteDeps {
   /** The workspace lifecycle over this process's database (POD-8490). */
   readonly lifecycle: Pick<
     WorkspaceLifecycle,
-    'stateOf' | 'suspend' | 'lift' | 'usageOf' | 'scheduleDeletion' | 'cancelDeletion' | 'recordDrain'
+    | 'stateOf'
+    | 'suspend'
+    | 'lift'
+    | 'usageOf'
+    | 'scheduleDeletion'
+    | 'cancelDeletion'
+    | 'recordDrain'
   > &
     Partial<Pick<WorkspaceLifecycle, 'hasSuspensionJob' | 'statesOf'>>
   /** Present only with `PODIUM_SUPPORT_BREAK_GLASS=1`: the break-glass route (POD-8549). */
@@ -344,7 +357,11 @@ export function registerOperatorRoutes(app: Hono, deps: OperatorRouteDeps): void
     // A line about the drained workspace, written outside its own work: it names it itself.
     const actor = by(c.req.raw)
     await deps.lifecycle.recordDrain(id, actor, deps.holderId)
-    log.info('the operator drains a workspace from this process', { workspaceId: id, by: actor, ...before })
+    log.info('the operator drains a workspace from this process', {
+      workspaceId: id,
+      by: actor,
+      ...before,
+    })
     // The live host first: its close releases the `'live'` hold the data drain would refuse on.
     await deps.hosts.live?.drain(id, 'moved')
     await deps.hosts.data.drain(id, 'moved')
@@ -404,7 +421,11 @@ export function registerOperatorRoutes(app: Hono, deps: OperatorRouteDeps): void
     if (kind === undefined) return kindRefused(c.req.param('kind'))
     return await answered(id, kind, async () => {
       const actor = by(c.req.raw)
-      log.info('the operator lifts a suspension of a workspace', { workspaceId: id, kind, by: actor })
+      log.info('the operator lifts a suspension of a workspace', {
+        workspaceId: id,
+        kind,
+        by: actor,
+      })
       return await deps.lifecycle.lift(id, kind, actor)
     })
   })

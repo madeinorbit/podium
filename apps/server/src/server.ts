@@ -2555,7 +2555,8 @@ async function bootServer(
     if (path === '/health' || path === '/ready' || path === '/version') return true
     if (daemonRelease && path.startsWith(`${PREBUILT_DAEMON_ROUTE}/`)) return true
     // The operator's view of THIS process (POD-8104): every role's, when it is registered.
-    if ((operatorToken !== undefined || operatorTokens.length > 0) && path.startsWith('/operator/')) return true
+    if ((operatorToken !== undefined || operatorTokens.length > 0) && path.startsWith('/operator/'))
+      return true
     // The control plane's end reports (POD-8516): every role's, when registered.
     if (cloudCallbackTokenList.length > 0 && path.startsWith('/internal/')) return true
     if (SOCKET_ENTRY_PATHS.has(path)) return false
