@@ -14,8 +14,9 @@
  * No relay, no session registry, no job runner, no tRPC router, no daemon link.
  *
  * WHAT IT SERVES. `/feed`, admitted by the same checks as `/client` in the same order with the
- * same refusal bodies (`gateway/client-upgrade.ts`); `/health`; `/ready`; `/version` (its role, its socket
- * and composition counts). Every other path is 404. On the socket: `hello` (the wire version and
+ * same refusal bodies (`gateway/client-upgrade.ts`); `/health`; `/ready`; `/version` (build and wire
+ * metadata on hosted, process totals on self-hosted); and token-protected `/operator/version`
+ * on hosted for process totals. Every other path is 404. On the socket: `hello` (the wire version and
  * window, the caps, the feed cursor; the rest is ignored), `ping`; any other frame ends the
  * socket with a protocol error. Out: `welcome` with `kindTokens` and a client id of the socket's
  * own, `pong`, and the four feed frames.

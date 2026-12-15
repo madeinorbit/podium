@@ -18,6 +18,7 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { asWorkspaceId } from '@podium/model'
+import { serverCapabilities } from './server-mode'
 
 const { startServer } = await import('./server')
 const { DATABASE_URL_ENV, StoreDatabase, storeLocation } = await import('./store')
@@ -117,7 +118,10 @@ for (const engine of ['sqlite', 'pg'] as const) {
         database = await bunPgTestDatabase()
         process.env[DATABASE_URL_ENV] = database.url
       } else delete process.env[DATABASE_URL_ENV]
-      const provisioning = await StoreDatabase.open(storeLocation(), null, { bootWorkspace: A })
+      const provisioning = await StoreDatabase.open(storeLocation(), null, {
+        bootWorkspace: A,
+        capabilities: serverCapabilities({ mode: 'hosted' }),
+      })
       await provisioning.provisionWorkspace(B)
       await provisioning.close()
       server = await startServer({

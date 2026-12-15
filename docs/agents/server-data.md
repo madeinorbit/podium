@@ -745,7 +745,7 @@ A process with only the `api` role never holds a workspace's session objects: no
 
 **No exception to the import rule or the bus rule** (POD-8190): `api-live-reach`, `api-computed-import` and `api-event-bus` have no allowlist, so nothing can be added to make a new import pass. Read the row, create a machine command or ask a machine query instead. Only `api-module-state` has a list (`scripts/api-boundary-allowlist.ts`, a ratchet: an entry that matches nothing fails too), and each entry says why its state is per process by nature.
 
-**What makes it true at run time** is the live census (`live/live-census.ts`): every named live constructor counts itself, and a file under `live/` arms a timer only through `liveTimeout`/`liveInterval`. `/version` reports it as `process.liveCensus`, beside `registriesConstructed`. The api-alone harness (docs/agents/testing.md, "The api-alone harness") reads it before and after every request it drives, and after a sweep of every read.
+**What makes it true at run time** is the live census (`live/live-census.ts`): every named live constructor counts itself, and a file under `live/` arms a timer only through `liveTimeout`/`liveInterval`. `/operator/version` reports it as `process.liveCensus` on hosted (`/version` on self-hosted), beside `registriesConstructed`. The api-alone harness (docs/agents/testing.md, "The api-alone harness") reads it before and after every request it drives, and after a sweep of every read.
 
 ## How the server talks to a machine
 

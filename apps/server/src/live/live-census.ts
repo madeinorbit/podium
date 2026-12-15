@@ -4,7 +4,7 @@
  * A process with only the `api` role holds nothing of a workspace's live part. This file makes
  * that a number a test can read from another process: every named live constructor counts
  * itself here, and every timer a file under `live/` arms is recorded here while it is armed.
- * `/version` reports both beside its `registriesConstructed`
+ * Operator diagnostics (self-hosted `/version`) report both beside `registriesConstructed`
  * (`server.ts`), which is this census's `SessionRegistry` key, not a second counter.
  *
  * A COUNTER, NOT A CHECK. Nothing here refuses anything: the api-alone harness
@@ -133,7 +133,7 @@ export function armedLiveTimers(): string[] {
   return [...armed].map((timer) => `${timer.kind}:${timer.label}`).sort()
 }
 
-/** What `/version` reports of this census, beside `registriesConstructed`. */
+/** What process diagnostics report of this census, beside `registriesConstructed`. */
 export interface LiveCensus {
   readonly constructed: Readonly<Record<LiveConstructor, number>>
   readonly armedTimers: readonly string[]

@@ -1102,7 +1102,7 @@ async function bootServer(
     podiumCors({ mode: capabilities.mode, allowed: allowedOrigins, onRefused: reportOriginRefusal })
   // WHAT THE STEPS OF THIS START TAKE FROM THE PROCESS (POD-8101): the two compositions of a
   // workspace and the installation's two halves read it, and nothing of this function's scope.
-  // THIS PROCESS AS A HOLDER (POD-8102): `/version` names it, and so does every row of
+  // THIS PROCESS AS A HOLDER (POD-8102): operator diagnostics name it, and so does every row of
   // `machine_links` this process writes (POD-8030); POD-8180's holder rows will.
   const holderId = randomUUID()
   if (opts.daemonRelease && !hosted)
@@ -2574,8 +2574,8 @@ async function bootServer(
    */
   const servesHttpPath = (request: Request): boolean => {
     const path = routedPath(request)
-    // `/version` is unbound and reports this process's totals (POD-8102, design point 19): every
-    // role serves it, so a test or an operator sees what a machine or worker process holds.
+    // Every role serves unbound build and pairing metadata. Hosted process totals are
+    // available only through the operator routes below.
     if (path === '/health' || path === '/ready' || path === '/version') return true
     if (daemonRelease && path.startsWith(`${PREBUILT_DAEMON_ROUTE}/`)) return true
     // The operator's view of THIS process (POD-8104): every role's, when it is registered.

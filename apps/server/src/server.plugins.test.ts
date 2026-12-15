@@ -221,7 +221,13 @@ describe('startServer plugin seam', () => {
 
   it('register is offered the app, config, role and jobs, and no registry', () => {
     // No workspace lifecycle either (POD-8490): a self-hosted process never suspends.
-    expect(Object.keys(seen ?? {}).sort()).toEqual(['config', 'hono', 'jobs', 'role'])
+    expect(Object.keys(seen ?? {}).sort()).toEqual([
+      'componentHealth',
+      'config',
+      'hono',
+      'jobs',
+      'role',
+    ])
     expect(Object.keys(seen?.jobs ?? {})).toEqual(['schedule'])
     expect(seen?.lifecycle).toBeUndefined()
     expect(seen?.role).toEqual({ hub: true })
