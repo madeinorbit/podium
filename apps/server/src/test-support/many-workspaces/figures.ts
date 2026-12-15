@@ -56,7 +56,7 @@ export const spread = (values: readonly number[]) => ({
   n: values.length,
   median: round(percentile(values, 50)),
   p95: round(percentile(values, 95)),
-  max: values.length === 0 ? Number.NaN : round(Math.max(...values)),
+  max: values.length === 0 ? Number.NaN : round(values.reduce((a, b) => (b > a ? b : a))),
 })
 
 /** Run `work` over `items`, at most `limit` at a time. */

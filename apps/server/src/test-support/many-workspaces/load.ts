@@ -34,7 +34,7 @@
  * `NUMBER` lines and writes `<out>/result.json` (figures.ts); the report is written from it.
  */
 import { execFile } from 'node:child_process'
-import { mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
@@ -601,7 +601,7 @@ class Sampler {
             kind: entry.kind,
             cpuPct: this.cpuPct(entry.pid, now),
             loopP99Ms: runtime?.eventLoopDelayP99Ms,
-            jobLagMaxMs: lags.length ? Math.max(...lags) : undefined,
+            jobLagMaxMs: lags.length ? maxOf(lags) : undefined,
             jobLag,
             wakeUpP99Ms: runtime?.wakeUps?.latencyMs?.p99Ms,
             wakeUpCount: runtime?.wakeUps?.latencyMs?.count,
@@ -869,12 +869,19 @@ async function rollingDeploy(
 
 // ---- summaries ------------------------------------------------------------------------------
 
+/** The largest value, without spreading (a million samples overflow the stack). */
+function maxOf(values: readonly number[]): number {
+  let max = Number.NEGATIVE_INFINITY
+  for (const value of values) if (value > max) max = value
+  return max
+}
+
 const pct = (values: readonly number[]) => ({
   n: values.length,
   p50: round(percentile(values, 50)),
   p95: round(percentile(values, 95)),
   p99: round(percentile(values, 99)),
-  max: values.length ? round(Math.max(...values)) : Number.NaN,
+  max: values.length ? round(maxOf(values)) : Number.NaN,
 })
 
 function samplesIn(batches: readonly Batch[], test: (batch: Batch) => boolean): LoadSamples {
@@ -944,11 +951,11 @@ function processSummary(samples: readonly Sample[]) {
           kind: list[0]?.kind,
           samples: list.length,
           cpuPctMean: cpu.length ? round(cpu.reduce((a, b) => a + b, 0) / cpu.length) : null,
-          cpuPctMax: cpu.length ? round(Math.max(...cpu)) : null,
+          cpuPctMax: cpu.length ? round(maxOf(cpu)) : null,
           loopDelayP99MsMedian: loopP99.length ? round(percentile(loopP99, 50)) : null,
-          loopDelayP99MsMax: loopP99.length ? round(Math.max(...loopP99)) : null,
-          jobLagMsMax: lag.length ? round(Math.max(...lag)) : null,
-          wakeUpDeliveryP99MsMax: wake.length ? round(Math.max(...wake)) : null,
+          loopDelayP99MsMax: loopP99.length ? round(maxOf(loopP99)) : null,
+          jobLagMsMax: lag.length ? round(maxOf(lag)) : null,
+          wakeUpDeliveryP99MsMax: wake.length ? round(maxOf(wake)) : null,
           liveWorkspacesLast: list.at(-1)?.liveWorkspaces ?? null,
           sessionsInMemoryLast: list.at(-1)?.sessionsInMemory ?? null,
           versionAnswerMsMax: nums(list.map((entry) => entry.versionMs)).reduce(
@@ -976,10 +983,10 @@ function databaseSummary(samples: readonly Sample[], locks: readonly LockSample[
     list.length ? round(list.reduce((a, b) => a + b, 0) / list.length) : null
   return {
     cpuPctMean: mean(cpu),
-    cpuPctMax: cpu.length ? round(Math.max(...cpu)) : null,
+    cpuPctMax: cpu.length ? round(maxOf(cpu)) : null,
     connectionsMean: mean(connections),
-    connectionsMax: connections.length ? Math.max(...connections) : null,
-    activeConnectionsMax: active.length ? Math.max(...active) : null,
+    connectionsMax: connections.length ? maxOf(connections) : null,
+    activeConnectionsMax: active.length ? maxOf(active) : null,
     statementsPerSMean: mean(statements),
     commitsPerSMean: mean(commits),
     notifyPerSMean: mean(notify),
@@ -1016,12 +1023,12 @@ function statementSummary(
   return {
     minutes: minutes.length,
     perActiveWorkspacePerMinute: mean(perMinute(active)),
-    perActiveWorkspacePerMinuteMax: activeMax.length ? Math.max(...activeMax) : null,
+    perActiveWorkspacePerMinuteMax: activeMax.length ? maxOf(activeMax) : null,
     perIdleWorkspacePerMinute: mean(perMinute(idle)),
     idleWorkspacesWithAnyStatement: new Set(
       minutes.flatMap((minute) => [...idle].filter((id) => (minute.byWorkspace[id] ?? 0) > 0)),
     ).size,
-    idleStatementsMaxInAMinute: idleAny.length ? Math.max(...idleAny) : null,
+    idleStatementsMaxInAMinute: idleAny.length ? maxOf(idleAny) : null,
     loopMsPerActiveWorkspacePerMinute: mean(loopPerMinute(active)),
   }
 }
@@ -1163,6 +1170,150 @@ async function readBackLedger(sql: PgTestClient, ledgers: readonly LoadLedger[],
   }
   add('automationStarts', ledgers.flatMap((ledger) => ledger.automationStarts).length)
   return { tally, missing }
+}
+
+/** What the run measured, as written to `<out>/raw.json`. */
+interface LoadRaw {
+  readonly steadyFrom: number
+  readonly steadyTo: number
+  readonly arms: Record<'on' | 'off', { from: number; to: number }>
+  readonly disruptions: Record<string, unknown>[]
+  readonly active: string[]
+  readonly idle: string[]
+  readonly batches: Batch[]
+  readonly samples: Sample[]
+  readonly locks: LockSample[]
+  readonly statements: StatementMinute[]
+  readonly marks: Marker[]
+  readonly topStatements: Record<string, unknown>[]
+  readonly syncFeedStatements: Record<string, unknown>[]
+  readonly lockWaits: LockWait[]
+}
+
+/** The figures, by phase, from what the run measured. */
+function summarize(raw: LoadRaw): void {
+  const active = new Set(raw.active)
+  const idle = new Set(raw.idle)
+  const phases = [...new Set(raw.samples.map((sample) => sample.phase))]
+  const batches = raw.batches
+  const steadyBatches = (batch: Batch) => batch.phase === 'steady'
+  number('steady', {
+    fromIso: new Date(raw.steadyFrom).toISOString(),
+    minutes: round((raw.steadyTo - raw.steadyFrom) / 60_000),
+    latency: latencySummary(samplesIn(batches, steadyBatches)),
+    counts: countsIn(batches, steadyBatches),
+    processes: processSummary(raw.samples.filter((sample) => sample.phase === 'steady')),
+    database: databaseSummary(
+      raw.samples.filter((sample) => sample.phase === 'steady'),
+      raw.locks.filter((lock) => lock.phase === 'steady'),
+    ),
+    statements: statementSummary(
+      raw.statements.filter((minute) => minute.phase === 'steady'),
+      active,
+      idle,
+    ),
+    driverLoop: {
+      p99MsMax: round(maxOf(batches.filter(steadyBatches).map((batch) => batch.loopP99Ms))),
+      p99MsMedian: round(
+        percentile(
+          batches.filter(steadyBatches).map((batch) => batch.loopP99Ms),
+          50,
+        ),
+      ),
+    },
+    harnessCpuPctMean: round(
+      percentile(
+        raw.samples
+          .filter((sample) => sample.phase === 'steady' && sample.harnessCpuPct !== undefined)
+          .map((sample) => sample.harnessCpuPct as number),
+        50,
+      ),
+    ),
+    topStatements: raw.topStatements,
+    syncFeedStatements: raw.syncFeedStatements,
+  })
+  for (const arm of ['on', 'off'] as const) {
+    const name = `burst-signal-${arm}`
+    const inArm = (batch: Batch) => batch.phase === name
+    const counts = countsIn(batches, inArm)
+    const window = raw.arms[arm]
+    number(`burst_${arm}`, {
+      seconds: round((window.to - window.from) / 1000),
+      confirmedWritesPerS: round((counts.burstWrites ?? 0) / ((window.to - window.from) / 1000)),
+      failed: counts.burstFailed ?? 0,
+      latency: latencySummary(samplesIn(batches, inArm)),
+      database: databaseSummary(
+        raw.samples.filter((sample) => sample.phase === name),
+        raw.locks.filter((lock) => lock.phase === name),
+      ),
+      processes: processSummary(raw.samples.filter((sample) => sample.phase === name)),
+    })
+  }
+  for (const name of phases.filter((phase) => /^(deploy-|kill-|pg-)/.test(phase))) {
+    const inPhase = (batch: Batch) => batch.phase === name
+    const events = batches.filter(inPhase).flatMap((batch) => batch.events)
+    number(`disruption_${name}`, {
+      detail:
+        raw.disruptions.find((entry) => entry.kind === name.replace(/^deploy-/, '')) ??
+        raw.disruptions.find((entry) => entry.kind === name),
+      clientView: clientView(events, countsIn(batches, inPhase)),
+      latency: latencySummary(samplesIn(batches, inPhase)),
+      processes: processSummary(raw.samples.filter((sample) => sample.phase === name)),
+      database: databaseSummary(
+        raw.samples.filter((sample) => sample.phase === name),
+        raw.locks.filter((lock) => lock.phase === name),
+      ),
+    })
+  }
+  // Automations fall due through the whole run; their lag is read over all of it.
+  number('whole_run_latency', latencySummary(samplesIn(batches, () => true)))
+  number(
+    'whole_run_client_view',
+    clientView(
+      batches.flatMap((batch) => batch.events),
+      countsIn(batches, () => true),
+    ),
+  )
+  {
+    const waits = raw.lockWaits
+    const tally = (key: (wait: LockWait) => string) => {
+      const out: Record<string, number> = {}
+      for (const wait of waits) out[key(wait)] = (out[key(wait)] ?? 0) + 1
+      return Object.fromEntries(
+        Object.entries(out)
+          .sort((a, b) => b[1] - a[1])
+          .slice(0, 8),
+      )
+    }
+    const acquired = waits.flatMap((wait) =>
+      wait.acquiredMs === undefined ? [] : [wait.acquiredMs],
+    )
+    number('pg_lock_wait_log', {
+      waitsOver200Ms: waits.length,
+      byRelation: tally((wait) => wait.relation ?? '(transaction)'),
+      byStatement: tally((wait) => wait.statement?.slice(0, 120) ?? '-'),
+      acquiredAfterMs: pct(acquired),
+      neverAcquired: waits.length - acquired.length,
+    })
+  }
+  number('marks', raw.marks)
+  number(
+    'timeline',
+    raw.samples.map((sample) => ({
+      at: new Date(sample.at).toISOString(),
+      phase: sample.phase,
+      pgCpuPct: sample.pgCpuPct,
+      pgStatementsPerS: sample.pgStatementsPerS,
+      pgConnections: sample.pgConnections,
+      harnessCpuPct: sample.harnessCpuPct,
+      processes: Object.fromEntries(
+        sample.processes.map((entry) => [
+          entry.name,
+          [entry.cpuPct, entry.loopP99Ms, entry.jobLagMaxMs, entry.liveWorkspaces],
+        ]),
+      ),
+    })),
+  )
 }
 
 // ---- the run --------------------------------------------------------------------------------
@@ -1426,129 +1577,30 @@ async function main(): Promise<boolean> {
         (driver.failures.length ? ` (${driver.failures.slice(0, 2).join(' | ')})` : ''),
     )
 
-    // Figures, by phase.
-    const phases = [...new Set(sampler.samples.map((sample) => sample.phase))]
-    const batches = driver.batches
-    const steadyBatches = (batch: Batch) => batch.phase === 'steady'
-    number('steady', {
-      fromIso: new Date(steadyFrom).toISOString(),
-      minutes: round((steadyTo - steadyFrom) / 60_000),
-      latency: latencySummary(samplesIn(batches, steadyBatches)),
-      counts: countsIn(batches, steadyBatches),
-      processes: processSummary(sampler.samples.filter((sample) => sample.phase === 'steady')),
-      database: databaseSummary(
-        sampler.samples.filter((sample) => sample.phase === 'steady'),
-        sampler.locks.filter((lock) => lock.phase === 'steady'),
-      ),
-      statements: statementSummary(
-        sampler.statements.filter((minute) => minute.phase === 'steady'),
-        active,
-        idle,
-      ),
-      driverLoop: {
-        p99MsMax: round(
-          Math.max(0, ...batches.filter(steadyBatches).map((batch) => batch.loopP99Ms)),
-        ),
-        p99MsMedian: round(
-          percentile(
-            batches.filter(steadyBatches).map((batch) => batch.loopP99Ms),
-            50,
-          ),
-        ),
-      },
-      harnessCpuPctMean: round(
-        percentile(
-          sampler.samples
-            .filter((sample) => sample.phase === 'steady' && sample.harnessCpuPct !== undefined)
-            .map((sample) => sample.harnessCpuPct as number),
-          50,
-        ),
-      ),
+    // Everything measured goes to disk first: the figures below are computed from it, and
+    // `--summarize=<out>` computes them again from the file alone.
+    const raw: LoadRaw = {
+      steadyFrom,
+      steadyTo,
+      arms: arms as LoadRaw['arms'],
+      disruptions,
+      active: [...active],
+      idle: [...idle],
+      batches: driver.batches,
+      samples: sampler.samples,
+      locks: sampler.locks,
+      statements: sampler.statements,
+      marks: sampler.marks,
       topStatements,
       syncFeedStatements,
-    })
-    for (const arm of ['on', 'off'] as const) {
-      const name = `burst-signal-${arm}`
-      const inArm = (batch: Batch) => batch.phase === name
-      const counts = countsIn(batches, inArm)
-      const window = arms[arm] as { from: number; to: number }
-      number(`burst_${arm}`, {
-        seconds: round((window.to - window.from) / 1000),
-        confirmedWritesPerS: round((counts.burstWrites ?? 0) / ((window.to - window.from) / 1000)),
-        failed: counts.burstFailed ?? 0,
-        latency: latencySummary(samplesIn(batches, inArm)),
-        database: databaseSummary(
-          sampler.samples.filter((sample) => sample.phase === name),
-          sampler.locks.filter((lock) => lock.phase === name),
-        ),
-        processes: processSummary(sampler.samples.filter((sample) => sample.phase === name)),
-      })
+      lockWaits: pg ? await pg.lockWaitLog().catch(() => [] as LockWait[]) : [],
     }
-    for (const name of phases.filter((phase) => /^(deploy-|kill-|pg-)/.test(phase))) {
-      const inPhase = (batch: Batch) => batch.phase === name
-      const events = batches.filter(inPhase).flatMap((batch) => batch.events)
-      number(`disruption_${name}`, {
-        detail:
-          disruptions.find((entry) => entry.kind === name.replace(/^deploy-/, '')) ??
-          disruptions.find((entry) => entry.kind === name),
-        clientView: clientView(events, countsIn(batches, inPhase)),
-        latency: latencySummary(samplesIn(batches, inPhase)),
-        processes: processSummary(sampler.samples.filter((sample) => sample.phase === name)),
-        database: databaseSummary(
-          sampler.samples.filter((sample) => sample.phase === name),
-          sampler.locks.filter((lock) => lock.phase === name),
-        ),
-      })
+    writeFileSync(join(out, 'raw.json'), JSON.stringify(raw))
+    try {
+      summarize(raw)
+    } catch (error) {
+      check('figures', false, `computing the figures: ${(error as Error).stack ?? String(error)}`)
     }
-    // Automations fall due through the whole run; their lag is read over all of it.
-    number('whole_run_latency', latencySummary(samplesIn(batches, () => true)))
-    number(
-      'whole_run_client_view',
-      clientView(
-        batches.flatMap((batch) => batch.events),
-        countsIn(batches, () => true),
-      ),
-    )
-    if (pg) {
-      const waits = await pg.lockWaitLog().catch(() => [] as LockWait[])
-      const tally = (key: (wait: LockWait) => string) => {
-        const out: Record<string, number> = {}
-        for (const wait of waits) out[key(wait)] = (out[key(wait)] ?? 0) + 1
-        return Object.fromEntries(
-          Object.entries(out)
-            .sort((a, b) => b[1] - a[1])
-            .slice(0, 8),
-        )
-      }
-      const acquired = waits.flatMap((wait) =>
-        wait.acquiredMs === undefined ? [] : [wait.acquiredMs],
-      )
-      number('pg_lock_wait_log', {
-        waitsOver200Ms: waits.length,
-        byRelation: tally((wait) => wait.relation ?? '(transaction)'),
-        byStatement: tally((wait) => wait.statement?.slice(0, 120) ?? '-'),
-        acquiredAfterMs: pct(acquired),
-        neverAcquired: waits.length - acquired.length,
-      })
-    }
-    number('marks', sampler.marks)
-    number(
-      'timeline',
-      sampler.samples.map((sample) => ({
-        at: new Date(sample.at).toISOString(),
-        phase: sample.phase,
-        pgCpuPct: sample.pgCpuPct,
-        pgStatementsPerS: sample.pgStatementsPerS,
-        pgConnections: sample.pgConnections,
-        harnessCpuPct: sample.harnessCpuPct,
-        processes: Object.fromEntries(
-          sample.processes.map((entry) => [
-            entry.name,
-            [entry.cpuPct, entry.loopP99Ms, entry.jobLagMaxMs, entry.liveWorkspaces],
-          ]),
-        ),
-      })),
-    )
   } catch (error) {
     crashed = error
     check('load', false, `the run stopped: ${(error as Error).stack ?? String(error)}`)
@@ -1567,7 +1619,19 @@ async function main(): Promise<boolean> {
   return ok
 }
 
+/** `--summarize=<out>`: the figures again, from `<out>/raw.json`, into `<out>/summary/result.json`. */
+function summarizeAgain(out: string): boolean {
+  const raw = JSON.parse(readFileSync(join(out, 'raw.json'), 'utf8')) as LoadRaw
+  summarize(raw)
+  const into = join(out, 'summary')
+  mkdirSync(into, { recursive: true })
+  writeResult(into, 'load-summary')
+  console.log(`figures in ${join(into, 'result.json')}`)
+  return true
+}
+
 if (import.meta.main) {
-  const ok = await main()
+  const again = flag('summarize')
+  const ok = again ? summarizeAgain(again) : await main()
   process.exit(ok ? 0 : 1)
 }
