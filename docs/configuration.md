@@ -899,11 +899,23 @@ Like `PODIUM_LOOP_PROFILE`, this is not a layered key, and unlike it there is no
 instance reads the same file. The handle `startServer` returns reports `roles`
 and, through `started()`, the name of each listener and loop as it starts.
 
-## `PODIUM_OPERATOR_TOKEN` — what one hosted process holds, per workspace
+## `PODIUM_OPERATOR_TOKENS` — named hosted operators
 
-On a hosted process with `PODIUM_OPERATOR_TOKEN` set, every role serves two routes for the
-deployment's operator, behind `Authorization: Bearer <token>` (compared in constant time; any
-other credential, a member's sign-in included, gets `401`):
+On a hosted process, set `PODIUM_OPERATOR_TOKENS` to a JSON object mapping operator ids to
+distinct random tokens, each at least 32 characters. Ids contain letters, digits, dots,
+underscores and hyphens, start with a letter or digit, and are at most 128 characters; at most
+32 operators are admitted. For example, `{"operator_one":"<random token of at least 32 characters>"}`.
+Malformed configuration refuses startup without printing credentials. Distribute one token per
+operator and remove its entry to revoke it. Configure the same map on every serving process.
+
+Requests use `Authorization: Bearer <token>`, compared in constant time. Unknown credentials,
+a workspace member's sign-in included, get `401`. The matched id supplies `operator:<id>` in
+suspension, deletion and drain lifecycle events and break-glass support records; a request
+body cannot supply a different operator. The old shared `PODIUM_OPERATOR_TOKEN` still permits
+diagnostic GETs, but every mutation answers `403 operator_identity_required`; configure named
+tokens before changing or draining workspaces.
+
+The routes include:
 
 - `GET /operator/workspaces`: per workspace this process holds or worked for, its client
   sockets, daemon links, holds by reason, sessions held in memory, load duration, statements in
@@ -918,11 +930,23 @@ other credential, a member's sign-in included, gets `401`):
 
 They answer for the process that receives them, so reach each process on its own address
 inside the private network, never through the front router, which picks a process by workspace.
-A self-hosted server, or a hosted one without the token, does not register them. The same
+A self-hosted server, or a hosted one without any operator credential, does not register them. The same
 request, frame, job and statement figures go to the log as one line per active workspace and interval (`workspace activity`,
 namespace `server:workspace-activity`, 60 seconds): written by the workspace's first request,
 frame or job run after its interval ran out, and when it leaves the process, so no timer runs and
 an idle workspace writes nothing. They are not in the perf feed and not on `/version`.
+
+The Postgres audit migration protects settings and lifecycle history with engine triggers,
+including against `pg_write_all_data`. Direct updates, lifecycle deletes and truncation fail
+with `insufficient_privilege`. Settings retention runs through
+`public.podium_prune_settings_audit_events(text, timestamptz, integer)` (expired rows only,
+400 days, batches up to 5,000); workspace purge uses
+`public.podium_purge_settings_audit_events(text)` only after deletion starts. Their fixed
+search path and qualified tables prevent shadowing; only owners and `pg_write_all_data` can
+execute them. A custom writer role needs explicit `GRANT EXECUTE` on those functions. Keep
+the app role separate from the table owner/migration role. Deploy the new server with this
+migration: older retention/purge workers receive permission failures and must retry on the
+updated build. The frozen Postgres baseline stays unchanged.
 
 ## `PODIUM_WRITE_BUDGET_MS` — hosted Postgres writes
 

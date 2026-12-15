@@ -129,7 +129,7 @@ export interface SuspendRequest {
   readonly level: SettableLevel
   /** Why, in the actor's words: shown to the operator and on the account page. */
   readonly reason: string
-  /** Who: `operator`, `platform`, … */
+  /** Who: `operator:<id>`, `platform`, … */
   readonly by: string
 }
 
@@ -234,6 +234,15 @@ export class WorkspaceLifecycle {
 
   hasSuspensionJob(kind: SuspensionKind): boolean {
     return this.suspensionJobs.has(kind)
+  }
+
+  /** Persist the attributed request before the process drops its workspace. */
+  async recordDrain(id: WorkspaceId, by: string, holderId: string): Promise<void> {
+    await this.database.queries.createOrJoinTransaction(async () => {
+      const state = await this.stateOf(id)
+      if (!state.exists) throw notProvisioned(id)
+      await this.event(id, { event: 'drain requested', at: this.clock(), by, detail: holderId })
+    })
   }
 
   /**

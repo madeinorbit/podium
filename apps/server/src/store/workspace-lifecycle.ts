@@ -48,6 +48,7 @@ export const SUSPENSION_LEVELS: readonly SuspensionLevel[] = Object.freeze([
 /** The lifecycle events the history records. */
 export type LifecycleEvent =
   | 'provisioned'
+  | 'drain requested'
   | 'suspended'
   | 'suspension lifted'
   | 'deletion scheduled'

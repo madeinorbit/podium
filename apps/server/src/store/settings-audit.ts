@@ -48,8 +48,16 @@ import type { RedactionReport } from '@podium/commands'
 import { and, asc, desc, eq, gte, inArray, lt, or, sql } from 'drizzle-orm'
 import { attributionOf, type CommandPrincipal } from '../command-principal'
 import type { settingsAuditEvents } from '../migrations/schema'
+import { dialectOf } from './executor/dialect-prepared'
 import type { TransactionRunner, WorkspaceDb, WorkspaceQueries } from './executor/sync-drizzle'
-import { inWorkspace, param, prepared, preparedFamily, WORKSPACE } from './executor/sync-drizzle'
+import {
+  executeRaw,
+  inWorkspace,
+  param,
+  prepared,
+  preparedFamily,
+  WORKSPACE,
+} from './executor/sync-drizzle'
 import { prefixUpperBound } from './prefix-range'
 
 /** Whether the command was carried out or refused. A refusal is an audit fact:
@@ -326,6 +334,16 @@ const securityEventsNewestFirst = preparedFamily((db, t, shape: SecurityEventSha
  * `settings_audit_events_created (workspace_id, created_at, id)`.
  */
 const pruneOldestAudit = prepared((db, t) => {
+  if (dialectOf(db) === 'pg') {
+    // A WITH form is a write to the executor, so it takes the workspace lock;
+    // the SECURITY DEFINER function is the app role's only retention delete.
+    return db.all<{ id: number }>(sql`WITH removed AS MATERIALIZED (
+      SELECT public.podium_prune_settings_audit_events(
+        ${WORKSPACE}, CAST(${sql.placeholder('cutoff')} AS timestamptz),
+        CAST(${sql.placeholder('limit')} AS integer)
+      ) AS id
+    ) SELECT id FROM removed`)
+  }
   const oldest = db
     .select({ id: t.settingsAuditEvents.id })
     .from(t.settingsAuditEvents)
@@ -337,10 +355,11 @@ const pruneOldestAudit = prepared((db, t) => {
     )
     .orderBy(asc(t.settingsAuditEvents.createdAt), asc(t.settingsAuditEvents.id))
     .limit(sql.placeholder('limit'))
-  return db
+  const deletion = db
     .delete(t.settingsAuditEvents)
     .where(inWorkspace(t.settingsAuditEvents, inArray(t.settingsAuditEvents.id, oldest)))
-    .prepare()
+    .returning({ id: t.settingsAuditEvents.id })
+  return db.all<{ id: number }>(deletion.getSQL())
 })
 
 /** One stored security event, with its row id as the page cursor. */
@@ -421,9 +440,9 @@ export class SettingsAuditRepository {
    * trail has no update and no other delete.
    */
   async pruneOlderThan(cutoff: string, limit: number): Promise<number> {
-    if (!Number.isInteger(limit) || limit <= 0) throw new RangeError('limit must be positive')
-    const result = await pruneOldestAudit(this.db).run({ cutoff, limit })
-    return Number(result.changes)
+    if (!Number.isInteger(limit) || limit <= 0 || limit > 5_000)
+      throw new RangeError('limit must be between 1 and 5000')
+    return (await executeRaw(pruneOldestAudit(this.db), { cutoff, limit })).length
   }
 
   async list(limit = 100): Promise<SettingsAuditRow[]> {

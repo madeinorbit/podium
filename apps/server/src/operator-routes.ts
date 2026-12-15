@@ -19,23 +19,23 @@
  * - `PUT /operator/workspaces/<id>/suspensions/<kind>` (body `{ level, reason }`) and
  *   `DELETE /operator/workspaces/<id>/suspensions/<kind>`: set and lift the operator's own
  *   suspensions, kinds `abuse` and `billing` only; `deletion` has its own routes in the deletion
- *   task. The change is recorded as made `by` `operator`. These are the database's, so any
+ *   task. The change records the authenticated `operator:<id>`. These are the database's, so any
  *   process answers them for any workspace.
  * - POST and DELETE /operator/workspaces/<id>/deletion schedule (explicit graceMs) and cancel deletion.
  * - `GET /operator/lifecycle`: database-wide suspension counts, parked/overdue purge jobs,
  *   overdue file removals and a bounded job diagnostic sample (POD-8533).
  *
- * - `POST /operator/workspaces/<id>/support-grants` (body `{ staffAccountId, hours, reason,
- *   operatorId? }`): BREAK-GLASS SUPPORT ACCESS (POD-8549). Opens a support grant for a Podium
+ * - `POST /operator/workspaces/<id>/support-grants` (body `{ staffAccountId, hours, reason }`):
+ *   BREAK-GLASS SUPPORT ACCESS (POD-8549). Opens a support grant for a Podium
  *   staff account the plugins name, at most 4 hours, with a reason, granted by
- *   `operator:<operatorId>` (the staff account itself when absent); writes `support.access` on
+ *   `operator:<id>` from the credential; writes `support.access` on
  *   the workspace's trail and emits the `support.break-glass` data event the platform's mail
  *   consumes. THE ROUTE EXISTS ONLY WITH `PODIUM_SUPPORT_BREAK_GLASS=1`; without it the path
  *   answers 404 like any unknown one.
  *
- * THE CREDENTIAL IS THE OPERATOR'S OWN: `PODIUM_OPERATOR_TOKEN` from the process's environment,
- * sent as `Authorization: Bearer <token>` and compared in constant time. It is separate from
- * any member's sign-in: a member of a workspace cannot reach these.
+ * THE CREDENTIAL IS THE OPERATOR'S OWN: `PODIUM_OPERATOR_TOKENS`, a JSON object mapping
+ * operator ids to distinct tokens, sent as `Authorization: Bearer <token>` and compared in
+ * constant time. The old shared `PODIUM_OPERATOR_TOKEN` permits diagnostic GETs only.
  *
  * REGISTERED ONLY ON A HOSTED PROCESS WITH THE TOKEN SET, and never bound to a workspace (the
  * edge's `/operator/` row). They are reached on each process's own address inside the private
@@ -69,6 +69,41 @@ const log = createLogger('server:operator')
 
 /** The environment variable that holds the operator token. */
 export const OPERATOR_TOKEN_ENV = 'PODIUM_OPERATOR_TOKEN'
+
+/** Named credentials; the caller's payload never supplies this identity. */
+export const OPERATOR_TOKENS_ENV = 'PODIUM_OPERATOR_TOKENS'
+export interface OperatorToken {
+  readonly id: string
+  readonly token: string
+}
+
+export function operatorTokensFor(
+  mode: 'hosted' | 'self-hosted',
+  env: Readonly<Record<string, string | undefined>>,
+): readonly OperatorToken[] {
+  if (mode !== 'hosted' || !env[OPERATOR_TOKENS_ENV]?.trim()) return []
+  const invalid = () =>
+    new Error(`${OPERATOR_TOKENS_ENV} must map 1 to 32 operator ids to distinct tokens of at least 32 characters`)
+  let value: unknown
+  try {
+    value = JSON.parse(env[OPERATOR_TOKENS_ENV] as string)
+  } catch {
+    throw invalid()
+  }
+  if (!value || typeof value !== 'object' || Array.isArray(value)) throw invalid()
+  const entries = Object.entries(value)
+  if (entries.length < 1 || entries.length > 32) throw invalid()
+  const tokens: OperatorToken[] = []
+  const seen = new Set<string>()
+  for (const [id, token] of entries) {
+    if (!/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$/.test(id) ||
+      typeof token !== 'string' || token.length < 32 || token !== token.trim() || seen.has(token))
+      throw invalid()
+    seen.add(token)
+    tokens.push({ id, token })
+  }
+  return tokens
+}
 
 /** The setting that turns on the break-glass support route (POD-8549): exactly `1`. */
 export const SUPPORT_BREAK_GLASS_ENV = 'PODIUM_SUPPORT_BREAK_GLASS'
@@ -129,7 +164,8 @@ export interface OperatorHosts {
 }
 
 export interface OperatorRouteDeps {
-  readonly token: string
+  readonly token?: string | undefined
+  readonly tokens?: readonly OperatorToken[] | undefined
   readonly hosts: OperatorHosts
   /** The process's holder id, as `/version` reports it. */
   readonly holderId: string
@@ -140,7 +176,7 @@ export interface OperatorRouteDeps {
   /** The workspace lifecycle over this process's database (POD-8490). */
   readonly lifecycle: Pick<
     WorkspaceLifecycle,
-    'stateOf' | 'suspend' | 'lift' | 'usageOf' | 'scheduleDeletion' | 'cancelDeletion'
+    'stateOf' | 'suspend' | 'lift' | 'usageOf' | 'scheduleDeletion' | 'cancelDeletion' | 'recordDrain'
   > &
     Partial<Pick<WorkspaceLifecycle, 'hasSuspensionJob' | 'statesOf'>>
   /** Present only with `PODIUM_SUPPORT_BREAK_GLASS=1`: the break-glass route (POD-8549). */
@@ -218,6 +254,13 @@ export function hasOperatorToken(request: Request, token: string): boolean {
   return timingSafeEqual(digest(match[1] as string), digest(token))
 }
 
+/** Check every configured credential, including after a match. */
+function operatorId(request: Request, tokens: readonly OperatorToken[]): string | undefined {
+  let id: string | undefined
+  for (const entry of tokens) if (hasOperatorToken(request, entry.token)) id = entry.id
+  return id
+}
+
 const hostFigures = (figures: HostedWorkspaceFigures | undefined): HostFigures | null =>
   figures === undefined
     ? null
@@ -249,9 +292,20 @@ export function operatorWorkspaceFigures(hosts: OperatorHosts): OperatorWorkspac
 
 /** Register the two routes. The caller registers them only on a hosted process with a token. */
 export function registerOperatorRoutes(app: Hono, deps: OperatorRouteDeps): void {
+  const tokens = deps.tokens ?? []
+  const authenticatedId = (request: Request): string => {
+    const id = operatorId(request, tokens)
+    if (id === undefined) throw new Error('operator identity required')
+    return id
+  }
+  const by = (request: Request): string => `operator:${authenticatedId(request)}`
   app.use('/operator/*', async (c, next) => {
     c.header('cache-control', 'no-store')
-    if (!hasOperatorToken(c.req.raw, deps.token)) return c.json({ error: 'unauthorized' }, 401)
+    if (operatorId(c.req.raw, tokens) === undefined) {
+      if (!deps.token || !hasOperatorToken(c.req.raw, deps.token))
+        return c.json({ error: 'unauthorized' }, 401)
+      if (c.req.method !== 'GET') return c.json({ error: 'operator_identity_required' }, 403)
+    }
     return await next()
   })
   app.get('/operator/workspaces', async (c) => {
@@ -288,7 +342,9 @@ export function registerOperatorRoutes(app: Hono, deps: OperatorRouteDeps): void
       data: deps.hosts.data.figures().some((entry) => entry.id === id),
     }
     // A line about the drained workspace, written outside its own work: it names it itself.
-    log.info('the operator drains a workspace from this process', { workspaceId: id, ...before })
+    const actor = by(c.req.raw)
+    await deps.lifecycle.recordDrain(id, actor, deps.holderId)
+    log.info('the operator drains a workspace from this process', { workspaceId: id, by: actor, ...before })
     // The live host first: its close releases the `'live'` hold the data drain would refuse on.
     await deps.hosts.live?.drain(id, 'moved')
     await deps.hosts.data.drain(id, 'moved')
@@ -311,12 +367,12 @@ export function registerOperatorRoutes(app: Hono, deps: OperatorRouteDeps): void
         400,
       )
     return answered(id, 'deletion', () =>
-      deps.lifecycle.scheduleDeletion(id, { by: 'operator', graceMs }),
+      deps.lifecycle.scheduleDeletion(id, { by: by(c.req.raw), graceMs }),
     )
   })
   app.delete('/operator/workspaces/:id/deletion', async (c) => {
     const id = asWorkspaceId(c.req.param('id'))
-    return answered(id, 'deletion', () => deps.lifecycle.cancelDeletion(id, 'operator'))
+    return answered(id, 'deletion', () => deps.lifecycle.cancelDeletion(id, by(c.req.raw)))
   })
   app.put('/operator/workspaces/:id/suspensions/:kind', async (c) => {
     const id = asWorkspaceId(c.req.param('id'))
@@ -337,8 +393,9 @@ export function registerOperatorRoutes(app: Hono, deps: OperatorRouteDeps): void
       )
     }
     return await answered(id, kind, async () => {
-      log.info('the operator suspends a workspace', { workspaceId: id, kind, level })
-      return await deps.lifecycle.suspend(id, { kind, level, reason, by: 'operator' })
+      const actor = by(c.req.raw)
+      log.info('the operator suspends a workspace', { workspaceId: id, kind, level, by: actor })
+      return await deps.lifecycle.suspend(id, { kind, level, reason, by: actor })
     })
   })
   app.delete('/operator/workspaces/:id/suspensions/:kind', async (c) => {
@@ -346,8 +403,9 @@ export function registerOperatorRoutes(app: Hono, deps: OperatorRouteDeps): void
     const kind = operatorKind(c.req.param('kind'))
     if (kind === undefined) return kindRefused(c.req.param('kind'))
     return await answered(id, kind, async () => {
-      log.info('the operator lifts a suspension of a workspace', { workspaceId: id, kind })
-      return await deps.lifecycle.lift(id, kind, 'operator')
+      const actor = by(c.req.raw)
+      log.info('the operator lifts a suspension of a workspace', { workspaceId: id, kind, by: actor })
+      return await deps.lifecycle.lift(id, kind, actor)
     })
   })
 
@@ -357,15 +415,12 @@ export function registerOperatorRoutes(app: Hono, deps: OperatorRouteDeps): void
     app.post('/operator/workspaces/:id/support-grants', async (c) => {
       const id = asWorkspaceId(c.req.param('id'))
       const body = (await c.req.json().catch(() => undefined)) as
-        | { staffAccountId?: unknown; hours?: unknown; reason?: unknown; operatorId?: unknown }
+        | { staffAccountId?: unknown; hours?: unknown; reason?: unknown }
         | undefined
       const staffAccountId = typeof body?.staffAccountId === 'string' ? body.staffAccountId : ''
       const reason = typeof body?.reason === 'string' ? body.reason.trim() : ''
       const hours = body?.hours
-      const operatorId =
-        typeof body?.operatorId === 'string' && body.operatorId.trim() !== ''
-          ? body.operatorId.trim()
-          : staffAccountId
+      const operatorId = authenticatedId(c.req.raw)
       if (
         staffAccountId.trim() === '' ||
         reason === '' ||
@@ -377,7 +432,7 @@ export function registerOperatorRoutes(app: Hono, deps: OperatorRouteDeps): void
         return Response.json(
           {
             error: 'support_grant_invalid',
-            message: `the body is { staffAccountId, hours: 1 to ${BREAK_GLASS_MAX_HOURS}, reason: a non-empty text, operatorId? }`,
+            message: `the body is { staffAccountId, hours: 1 to ${BREAK_GLASS_MAX_HOURS}, reason: a non-empty text }`,
           },
           { status: 400 },
         )
@@ -387,6 +442,7 @@ export function registerOperatorRoutes(app: Hono, deps: OperatorRouteDeps): void
         workspaceId: id,
         staffAccountId,
         hours,
+        by: `operator:${operatorId}`,
       })
       const answer = await supportGrants.open(id, { staffAccountId, operatorId, hours, reason })
       if ('refused' in answer) {

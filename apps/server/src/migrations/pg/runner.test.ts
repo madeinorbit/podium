@@ -50,24 +50,126 @@ const FLOOR = migration(
 const L = SCHEMA_LEVEL
 
 describe.skipIf(testStoreEngine() !== 'pg')('audit privileges on Postgres', () => {
-  it('refuses direct audit deletion by the hosted app role', async () => {
+  async function asApp(
+    run: (app: postgres.Sql, owner: postgres.Sql) => Promise<void>,
+    readOnly = false,
+  ): Promise<void> {
     const { url } = await clonePgTestDatabase()
     const db = postgres(url, { max: 1, onnotice: () => {} })
+    const owner = postgres(url, { max: 1, onnotice: () => {} })
     const role = `audit_app_${process.pid}`
     try {
       await db.unsafe(`CREATE ROLE ${role} NOLOGIN`)
       // The hosted app inherits these roles; a table-level REVOKE alone cannot
       // remove pg_write_all_data's implicit permission.
-      await db.unsafe(`GRANT pg_read_all_data, pg_write_all_data TO ${role}`)
+      await db.unsafe(`GRANT pg_read_all_data${readOnly ? '' : ', pg_write_all_data'} TO ${role}`)
       await db.unsafe(`SET ROLE ${role}`)
-      await expect(
-        db.unsafe('DELETE FROM public.settings_audit_events WHERE false'),
-      ).rejects.toMatchObject({ code: '42501' })
+      await run(db, owner)
     } finally {
       await db.unsafe('RESET ROLE')
       await db.unsafe(`DROP ROLE IF EXISTS ${role}`)
       await db.end()
+      await owner.end()
     }
+  }
+
+  const append = (db: postgres.Sql, workspace: string, command: string, age: number) => db`
+    INSERT INTO public.settings_audit_events
+      (workspace_id, command, outcome, actor_kind, created_at)
+    VALUES (${workspace}, ${command}, 'applied', 'system',
+      statement_timestamp() - ${age} * interval '1 day') RETURNING id`
+
+  it('refuses direct audit deletion by the hosted app role', async () => {
+    await asApp(async (app) => {
+      await expect(app.unsafe('DELETE FROM public.settings_audit_events WHERE false'))
+        .rejects.toMatchObject({ code: '42501' })
+    })
+  })
+
+  it('allows appends but refuses edits, updating upserts, truncation and disabling the guards', async () => {
+    await asApp(async (app) => {
+      const [row] = await append(app, 'ws_audit_a', 'members.original', 0)
+      await app`INSERT INTO public.workspace_lifecycle_events (workspace_id, id, at, event, "by")
+        VALUES ('ws_audit_a', 'event', 0, 'provisioned', 'operator:alice')`
+      for (const statement of [
+        'UPDATE public.settings_audit_events SET command = \'forged\'',
+        'DELETE FROM public.settings_audit_events',
+        'TRUNCATE public.settings_audit_events',
+        'UPDATE public.workspace_lifecycle_events SET "by" = \'forged\'',
+        'DELETE FROM public.workspace_lifecycle_events',
+        'TRUNCATE public.workspace_lifecycle_events',
+        'ALTER TABLE public.settings_audit_events DISABLE TRIGGER ALL',
+      ]) await expect(app.unsafe(statement)).rejects.toMatchObject({ code: '42501' })
+      await expect(app`INSERT INTO public.settings_audit_events
+        (id, workspace_id, command, outcome, actor_kind, created_at)
+        VALUES (${row!.id}, 'ws_audit_a', 'forged', 'applied', 'system', statement_timestamp())
+        ON CONFLICT (id) DO UPDATE SET command = excluded.command`)
+        .rejects.toMatchObject({ code: '42501' })
+      expect(await app`SELECT command FROM public.settings_audit_events`)
+        .toEqual([{ command: 'members.original' }])
+      expect(await app`SELECT "by" FROM public.workspace_lifecycle_events`)
+        .toEqual([{ by: 'operator:alice' }])
+    })
+  })
+
+  it('restricts retention to expired rows, oldest first, in one bounded workspace', async () => {
+    await asApp(async (app) => {
+      await append(app, 'ws_audit_a', 'members.oldest', 600)
+      await append(app, 'ws_audit_a', 'members.old', 500)
+      await append(app, 'ws_audit_a', 'members.recent', 0)
+      await append(app, 'ws_audit_b', 'members.other', 600)
+      // Neither a caller-selected cutoff nor a bad batch can turn retention
+      // into an arbitrary delete. Failed statements are separate transactions.
+      await expect(app`SELECT * FROM public.podium_prune_settings_audit_events(
+        'ws_audit_a', statement_timestamp(), 1)`).rejects.toMatchObject({ code: '22023' })
+      for (const limit of [0, -1, 5001]) {
+        await expect(app`SELECT * FROM public.podium_prune_settings_audit_events(
+          'ws_audit_a', statement_timestamp() - interval '400 days', ${limit})`)
+          .rejects.toMatchObject({ code: '22023' })
+      }
+      const first = await app`SELECT * FROM public.podium_prune_settings_audit_events(
+        'ws_audit_a', statement_timestamp() - interval '400 days', 1)`
+      expect(first).toHaveLength(1)
+      expect(await app`SELECT command FROM public.settings_audit_events ORDER BY id`).toEqual([
+        { command: 'members.old' }, { command: 'members.recent' }, { command: 'members.other' },
+      ])
+      expect(await app`SELECT * FROM public.podium_prune_settings_audit_events(
+        'ws_audit_a', statement_timestamp() - interval '400 days', 5000)`).toHaveLength(1)
+      expect(await app`SELECT * FROM public.podium_prune_settings_audit_events(
+        'ws_audit_a', statement_timestamp() - interval '400 days', 5000)`).toHaveLength(0)
+    })
+  })
+
+  it('only purges the deleting workspace and retains lifecycle history', async () => {
+    await asApp(async (app, owner) => {
+      await append(app, 'ws_audit_a', 'members.purged', 0)
+      await append(app, 'ws_audit_b', 'members.kept', 0)
+      await expect(app`SELECT * FROM public.podium_purge_settings_audit_events('ws_audit_a')`)
+        .rejects.toMatchObject({ code: '42501' })
+      await owner`INSERT INTO public.workspace_state (workspace_id, created_at, purge_started_at)
+        VALUES ('ws_audit_a', 0, 1)`
+      await owner`INSERT INTO public.workspace_suspensions
+        (workspace_id, kind, level, reason, set_by, set_at)
+        VALUES ('ws_audit_a', 'deletion', 'deleting', 'removed', 'operator:alice', 0)`
+      await app`INSERT INTO public.workspace_lifecycle_events (workspace_id, id, at, event, "by")
+        VALUES ('ws_audit_a', 'event', 0, 'purge started', 'operator:alice')`
+      expect(await app`SELECT * FROM public.podium_purge_settings_audit_events('ws_audit_a')`)
+        .toHaveLength(1)
+      expect(await app`SELECT command FROM public.settings_audit_events`)
+        .toEqual([{ command: 'members.kept' }])
+      expect(await app`SELECT "by" FROM public.workspace_lifecycle_events`)
+        .toEqual([{ by: 'operator:alice' }])
+    })
+  })
+
+  it('does not lend the deletion functions to the read-only sync role', async () => {
+    await asApp(async (app) => {
+      await expect(app`SELECT * FROM public.podium_prune_settings_audit_events(
+        'ws_audit_a', statement_timestamp() - interval '400 days', 1)`)
+        .rejects.toMatchObject({ code: '42501' })
+      await expect(app`SELECT * FROM public.podium_purge_settings_audit_events('ws_audit_a')`)
+        .rejects.toMatchObject({ code: '42501' })
+    }, true)
   })
 })
 /** The next build's contract step: drops what build L no longer uses and raises the floor. */

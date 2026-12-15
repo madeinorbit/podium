@@ -1,16 +1,22 @@
 /** Append-only tables, guarded the same way on both database engines.
  * SQLite enforces a rule with its triggers; captureWrite applies the same refusal
- * when a Postgres UPDATE, DELETE or updating upsert is built. No table is guarded
- * today: the root integration receipts were the last (POD-8264).
+ * when a Postgres UPDATE, DELETE or updating upsert is built. The engine also
+ * guards direct audit SQL; settings events have restricted retention/purge deletes.
  */
-export const GUARD_TEXT: Readonly<Record<string, string>> = {}
+export const GUARD_TEXT = {
+  settingsAudit: 'settings audit events are immutable',
+  lifecycle: 'workspace lifecycle events are immutable',
+} as const
 
 export interface AppendOnly {
   readonly update?: string
   readonly delete?: string
 }
 
-export const APPEND_ONLY: ReadonlyMap<string, AppendOnly> = new Map()
+export const APPEND_ONLY: ReadonlyMap<string, AppendOnly> = new Map([
+  ['settings_audit_events', { update: GUARD_TEXT.settingsAudit }],
+  ['workspace_lifecycle_events', { update: GUARD_TEXT.lifecycle, delete: GUARD_TEXT.lifecycle }],
+])
 export const GUARDED_TABLES: ReadonlySet<string> = new Set(APPEND_ONLY.keys())
 export const GUARD_TEXTS: ReadonlySet<string> = new Set(Object.values(GUARD_TEXT))
 

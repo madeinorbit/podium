@@ -1,6 +1,6 @@
 /**
  * THE OPERATOR ROUTES OF A HOSTED PROCESS (POD-8104, acceptance 5), on each store engine: one
- * hosted process with every role, two provisioned workspaces, `PODIUM_OPERATOR_TOKEN` set.
+ * hosted process with every role, two provisioned workspaces, `PODIUM_OPERATOR_TOKENS` set.
  *
  * - without the token, or with a wrong one, `401`;
  * - with it, the figures of each workspace the process holds or worked for: A after a request
@@ -22,11 +22,11 @@ import { asWorkspaceId } from '@podium/model'
 const { startServer } = await import('./server')
 const { DATABASE_URL_ENV, StoreDatabase, storeLocation } = await import('./store')
 const { bunPgTestDatabase } = await import('./test-support/pg-test-host')
-const { OPERATOR_TOKEN_ENV } = await import('./operator-routes')
+const { OPERATOR_TOKENS_ENV } = await import('./operator-routes')
 
 const A = asWorkspaceId('ws_operator_a')
 const B = asWorkspaceId('ws_operator_b')
-const TOKEN = 'operator-route-test-token'
+const TOKEN = 'operator-route-test-token-with-32-characters'
 
 interface Listed {
   process: { holderId: string }
@@ -46,7 +46,7 @@ for (const engine of ['sqlite', 'pg'] as const) {
       DATABASE_URL_ENV,
       'PODIUM_MODE',
       'PODIUM_UPDATE_FEED_POLLING',
-      OPERATOR_TOKEN_ENV,
+      OPERATOR_TOKENS_ENV,
     ] as const
     const prior = Object.fromEntries(keys.map((key) => [key, process.env[key]]))
     let stateDir: string
@@ -73,7 +73,7 @@ for (const engine of ['sqlite', 'pg'] as const) {
       process.env.PODIUM_STATE_DIR = stateDir
       process.env.PODIUM_UPDATE_FEED_POLLING = 'off'
       process.env.PODIUM_MODE = 'server'
-      process.env[OPERATOR_TOKEN_ENV] = TOKEN
+      process.env[OPERATOR_TOKENS_ENV] = JSON.stringify({ op_1: TOKEN })
       if (engine === 'pg') {
         database = await bunPgTestDatabase()
         process.env[DATABASE_URL_ENV] = database.url

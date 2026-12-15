@@ -4,6 +4,7 @@
  */
 import { asMachineId, asWorkspaceId, type WorkspaceId } from '@podium/model'
 import type { PerfSnapshot } from '@podium/protocol'
+import { sql } from 'drizzle-orm'
 import { Hono } from 'hono'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { linkHolderPipeFor } from './modules/machine-queries/pipe'
@@ -12,12 +13,15 @@ import { PerfRegistry } from './modules/perf/registry'
 import {
   hasOperatorToken,
   OPERATOR_TOKEN_ENV,
+  OPERATOR_TOKENS_ENV,
   type OperatorHosts,
   type OperatorRouteDeps,
   operatorTokenFor,
+  operatorTokensFor,
   registerOperatorRoutes,
 } from './operator-routes'
 import type { SessionStore } from './store'
+import { executeRaw } from './store/executor/sync-drizzle'
 import { openTestStore } from './test-support/open-test-store'
 import {
   configureWorkspaceActivity,
@@ -32,6 +36,7 @@ import type { SuspensionChange } from './workspace-lifecycle'
 const A = asWorkspaceId('ws_operator_a')
 const B = asWorkspaceId('ws_operator_b')
 const TOKEN = 'operator-test-token'
+const SECOND_TOKEN = 'operator-second-test-token'
 
 beforeEach(() => resetWorkspaceActivity())
 afterEach(() => resetWorkspaceActivity())
@@ -72,12 +77,13 @@ const NO_LIFECYCLE: OperatorRouteDeps['lifecycle'] = {
   scheduleDeletion: () => Promise.reject(new Error('no lifecycle in this test')),
   cancelDeletion: () => Promise.reject(new Error('no lifecycle in this test')),
   lift: () => Promise.reject(new Error('no lifecycle in this test')),
+  recordDrain: async () => {},
 }
 
 function app(events: string[] = [], lifecycle = NO_LIFECYCLE): Hono {
   const hono = new Hono()
   registerOperatorRoutes(hono, {
-    token: TOKEN,
+    tokens: [{ id: 'op_1', token: TOKEN }, { id: 'op_2', token: SECOND_TOKEN }],
     holderId: 'holder-1',
     hosts: hosts(events),
     lifecycle,
@@ -86,6 +92,40 @@ function app(events: string[] = [], lifecycle = NO_LIFECYCLE): Hono {
 }
 
 describe('the operator routes', () => {
+  it('keeps the old shared token read-only', async () => {
+    const routes = new Hono()
+    registerOperatorRoutes(routes, {
+      token: TOKEN, hosts: hosts([]), holderId: 'holder', lifecycle: NO_LIFECYCLE,
+    })
+    const headers = { authorization: `Bearer ${TOKEN}` }
+    expect((await routes.request('/operator/workspaces', { headers })).status).toBe(200)
+    for (const [path, method] of [
+      ['drain', 'POST'], ['deletion', 'POST'], ['deletion', 'DELETE'],
+      ['suspensions/abuse', 'PUT'], ['suspensions/abuse', 'DELETE'], ['support-grants', 'POST'],
+    ]) {
+      const response = await routes.request(`/operator/workspaces/${A}/${path}`, { method, headers })
+      expect(response.status).toBe(403)
+      expect(await response.json()).toEqual({ error: 'operator_identity_required' })
+    }
+  })
+
+  it('loads distinct named tokens and refuses invalid or ambiguous credentials without exposing secrets', () => {
+    const alpha = 'a'.repeat(32)
+    const beta = 'b'.repeat(32)
+    const env = { [OPERATOR_TOKENS_ENV]: JSON.stringify({ alice: alpha, bob: beta }) }
+    expect(operatorTokensFor('hosted', env)).toEqual([
+      { id: 'alice', token: alpha }, { id: 'bob', token: beta },
+    ])
+    expect(operatorTokensFor('self-hosted', env)).toEqual([])
+    expect(operatorTokensFor('hosted', {})).toEqual([])
+    for (const value of ['{', '[]', '{}', 'null', JSON.stringify({ 'bad:name': alpha }),
+      JSON.stringify({ alice: 'short' }), JSON.stringify({ alice: alpha, bob: alpha })]) {
+      expect(() => operatorTokensFor('hosted', { [OPERATOR_TOKENS_ENV]: value }))
+        .toThrow(`${OPERATOR_TOKENS_ENV} must map`)
+    }
+    try { operatorTokensFor('hosted', { [OPERATOR_TOKENS_ENV]: alpha }) }
+    catch (error) { expect(String(error)).not.toContain(alpha) }
+  })
   it('answer 401 without the token and with a wrong one', async () => {
     const routes = app()
     const refused: Record<string, string>[] = [
@@ -359,6 +399,39 @@ describe('the operator suspension routes (POD-8490)', () => {
 
   const auth = { authorization: `Bearer ${TOKEN}`, 'content-type': 'application/json' }
 
+  it('records each authenticated operator for lifecycle changes and drain, ignoring payload attribution', async () => {
+    store = await openTestStore(':memory:')
+    const id = store.workspaceId
+    await store.database.workspaceLifecycle.provision(id)
+    const routes = app([], store.database.workspaceLifecycle)
+    const change = async (path: string, method: string, second: boolean, body?: unknown) => {
+      const response = await routes.request(`/operator/workspaces/${id}/${path}`, {
+        method,
+        headers: { ...auth, authorization: `Bearer ${second ? SECOND_TOKEN : TOKEN}` },
+        ...(body ? { body: JSON.stringify(body) } : {}),
+      })
+      expect(response.status).toBe(200)
+    }
+    await change('suspensions/billing', 'PUT', false, {
+      level: 'read_only', reason: 'billing', by: 'operator:forged',
+    })
+    await change('suspensions/billing', 'DELETE', true)
+    await change('deletion', 'POST', false, { graceMs: 0, by: 'operator:forged' })
+    await change('deletion', 'DELETE', true)
+    await change('drain', 'POST', true)
+    const events = await executeRaw(store.database.queries.db.all<{ event: string; by: string; detail: string | null }>(
+      sql`SELECT event, "by", detail FROM workspace_lifecycle_events WHERE workspace_id = ${id}`,
+    ))
+    expect(events).toEqual(expect.arrayContaining([
+      expect.objectContaining({ event: 'suspended', by: 'operator:op_1' }),
+      expect.objectContaining({ event: 'suspension lifted', by: 'operator:op_2' }),
+      expect.objectContaining({ event: 'deletion scheduled', by: 'operator:op_1' }),
+      expect.objectContaining({ event: 'deletion cancelled', by: 'operator:op_2' }),
+      expect.objectContaining({ event: 'drain requested', by: 'operator:op_2', detail: 'holder-1' }),
+    ]))
+    expect(events.some((event) => event.by === 'operator:forged')).toBe(false)
+  })
+
   it('requires explicit operator grace, allows zero and cancels until purge starts', async () => {
     store = await openTestStore(':memory:', undefined, undefined, {
       workspace: asWorkspaceId('ws_operator_delete'),
@@ -376,7 +449,7 @@ describe('the operator suspension routes (POD-8490)', () => {
     expect((await post(-1)).status).toBe(400)
     expect(await (await post(0)).json()).toMatchObject({
       changed: true,
-      suspensions: [{ kind: 'deletion', setBy: 'operator' }],
+      suspensions: [{ kind: 'deletion', setBy: 'operator:op_1' }],
     })
     expect(await (await cancel()).json()).toMatchObject({ changed: true, level: 'none' })
     await post(0)
@@ -406,7 +479,7 @@ describe('the operator suspension routes (POD-8490)', () => {
     expect(await set.json()).toMatchObject({
       changed: true,
       level: 'suspended',
-      suspensions: [{ kind: 'abuse', level: 'suspended', reason: 'spam', setBy: 'operator' }],
+      suspensions: [{ kind: 'abuse', level: 'suspended', reason: 'spam', setBy: 'operator:op_1' }],
     })
 
     for (const method of ['PUT', 'DELETE']) {

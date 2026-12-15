@@ -194,7 +194,7 @@ import {
 } from './modules/updates/prebuilt-daemon-release'
 import { DEV_FEED_ROUTE } from './modules/updates/release-target'
 import type { ServerPlacement } from './modules/updates/service'
-import { operatorTokenFor, registerOperatorRoutes } from './operator-routes'
+import { operatorTokenFor, operatorTokensFor, registerOperatorRoutes } from './operator-routes'
 import { originRefusalReporter } from './origin-refusal'
 import { loadPluginJobKinds } from './plugin-job-kinds'
 import { pluginJobs } from './plugin-jobs'
@@ -1721,9 +1721,11 @@ async function bootServer(
   // WHO MAY HOLD A SUPPORT GRANT (POD-8549): the plugins' staff lists, or nobody.
   const supportStaff = supportStaffOf(opts.plugins)
   const operatorToken = operatorTokenFor(capabilities.mode, process.env)
-  if (operatorToken !== undefined) {
+  const operatorTokens = operatorTokensFor(capabilities.mode, process.env)
+  if (operatorToken !== undefined || operatorTokens.length > 0) {
     registerOperatorRoutes(app, {
       token: operatorToken,
+      tokens: operatorTokens,
       holderId,
       lifecycle: database.workspaceLifecycle,
       // BREAK-GLASS SUPPORT ACCESS (POD-8549): only with its setting; otherwise no such route.
@@ -2553,7 +2555,7 @@ async function bootServer(
     if (path === '/health' || path === '/ready' || path === '/version') return true
     if (daemonRelease && path.startsWith(`${PREBUILT_DAEMON_ROUTE}/`)) return true
     // The operator's view of THIS process (POD-8104): every role's, when it is registered.
-    if (operatorToken !== undefined && path.startsWith('/operator/')) return true
+    if ((operatorToken !== undefined || operatorTokens.length > 0) && path.startsWith('/operator/')) return true
     // The control plane's end reports (POD-8516): every role's, when registered.
     if (cloudCallbackTokenList.length > 0 && path.startsWith('/internal/')) return true
     if (SOCKET_ENTRY_PATHS.has(path)) return false

@@ -472,7 +472,7 @@ function operatorApp(env: Record<string, string | undefined>, events: DataEvents
     { supportStaff: async () => [{ accountId: staffAccountId, label: 'Podium support' }] },
   ])
   registerOperatorRoutes(hono, {
-    token: TOKEN,
+    tokens: [{ id: 'op_1', token: TOKEN }],
     holderId: 'holder-1',
     hosts: {
       data: { figures: () => [], drain: async () => {} },
@@ -495,7 +495,7 @@ describe('break-glass support access', () => {
     staffAccountId: '',
     hours,
     reason: 'Ticket 42: the workspace does not load',
-    operatorId: 'op_1',
+    operatorId: 'forged-operator',
   })
 
   it('without PODIUM_SUPPORT_BREAK_GLASS the route answers 404', async () => {

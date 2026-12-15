@@ -256,11 +256,16 @@ function batchRows(
 const ROW_ID = (db: StoreDrizzle): SQL => sql.raw(dialectOf(db) === 'pg' ? 'ctid' : 'rowid')
 
 /** One batch of a table's rows of the workspace, deleted; one row returned per row deleted. */
-const purgeBatch = preparedFamily((db, _t, table: string) =>
-  db.all<{ one: number }>(sql`DELETE FROM ${ident(table)}
+const purgeBatch = preparedFamily((db, _t, table: string) => {
+  if (table === 'settings_audit_events' && dialectOf(db) === 'pg') {
+    return db.all<{ one: number }>(sql`WITH removed AS MATERIALIZED (
+      SELECT public.podium_purge_settings_audit_events(${WORKSPACE})
+    ) SELECT 1 AS one FROM removed`)
+  }
+  return db.all<{ one: number }>(sql`DELETE FROM ${ident(table)}
     WHERE workspace_id = ${WORKSPACE} AND ${batchRows(db, table, sql``)}
-    RETURNING 1 AS one`),
-)
+    RETURNING 1 AS one`)
+})
 
 /**
  * One batch of a self-referencing table's rows, one such column set to NULL; the shape is
