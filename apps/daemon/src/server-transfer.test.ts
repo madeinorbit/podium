@@ -1404,6 +1404,7 @@ describe('server transfer target daemon', () => {
       expect(failed).toMatchObject({ ok: false, state: 'uncertain' })
       // The copied row is back; nothing wrapped by this transfer remains.
       expect(liveVaultRow()).toEqual({
+        workspace_id: 'ws_self',
         key_id: sourceRow.keyId,
         wrapped_data_key: sourceRow.wrapped,
       })
