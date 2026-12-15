@@ -63,6 +63,11 @@ describe('no handler reads a workspace from the request (criterion 4, review F5)
       // workspace, so a request bound to one workspace that names another is
       // not found; it never selects one.
       'apps/server/src/file-artifact-route.ts',
+      // The child pipe forwards the public selector unchanged to the child's edge.
+      'apps/server/src/gateway/child-pipe.ts',
+      // The authenticated internal pipe charges and cross-checks its workspace header
+      // against the query body; it never accepts a public workspace selector.
+      'apps/server/src/modules/machine-queries/pipe.ts',
       'apps/server/src/workspace-edge.ts',
     ])
   })
@@ -72,6 +77,11 @@ describe('no handler reads a workspace from the request (criterion 4, review F5)
 
   it('lets no request input name a workspace, except the listed ones', () => {
     expect(readers(WORKSPACE_INPUT)).toEqual([
+      // A token-authenticated control-plane callback, outside the public edge.
+      'apps/server/src/modules/cloud/operation-ended-route.ts',
+      // An install-level job payload naming the workspace whose blobs it removes,
+      // scheduled by the purge transaction rather than parsed from a request.
+      'apps/server/src/modules/workspace-purge/purge-job.ts',
       // The join and pairing envelopes the server WRITES for a device to read;
       // no server route parses them from a request.
       'packages/protocol/src/pairing.ts',
