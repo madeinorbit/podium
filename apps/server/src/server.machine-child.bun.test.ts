@@ -13,7 +13,7 @@
  */
 import { afterAll, beforeAll, describe, expect, it } from 'bun:test'
 import { execFileSync } from 'node:child_process'
-import { createHash, createPrivateKey, sign } from 'node:crypto'
+import { createHash, createPrivateKey, randomBytes, sign } from 'node:crypto'
 import {
   existsSync,
   mkdirSync,
@@ -103,6 +103,7 @@ const ENV_KEYS = [
   'PODIUM_DEV_ARTIFACT_BASE_URL',
   'PODIUM_DEVELOPMENT',
   'PODIUM_PUBLIC_URL',
+  'PODIUM_VAULT_KEY_FILE',
 ] as const
 
 function setEnv(root: string, databaseUrl: string | undefined): Map<string, string | undefined> {
@@ -113,6 +114,14 @@ function setEnv(root: string, databaseUrl: string | undefined): Map<string, stri
   process.env.PODIUM_DEVELOPMENT = '1'
   process.env.PODIUM_UPDATE_FEED_POLLING = 'off'
   process.env.PODIUM_DEV_SOURCE_ROOT = fileURLToPath(new URL('../../../', import.meta.url))
+  // beforeAll boots the parent before the per-file Bun hook runs. Keep its
+  // vault key stable when that hook advances to this file and a child restarts.
+  process.env.PODIUM_VAULT_KEY_FILE = join(root, 'vault.key')
+  if (!existsSync(process.env.PODIUM_VAULT_KEY_FILE)) {
+    writeFileSync(process.env.PODIUM_VAULT_KEY_FILE, `${randomBytes(32).toString('base64')}\n`, {
+      mode: 0o600,
+    })
+  }
   delete process.env.PODIUM_DEV_ARTIFACT_BASE_URL
   delete process.env.PODIUM_PUBLIC_URL
   if (databaseUrl) process.env[DATABASE_URL_ENV] = databaseUrl
