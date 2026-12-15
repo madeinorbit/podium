@@ -1,5 +1,12 @@
 import { observer } from '@podium/client-graph/react'
-import type { SessionOpenUrlMessage, SessionOpenUrlResultMessage } from '@podium/protocol'
+import {
+  MAX_BROWSER_OPEN_TTL_MS,
+  MAX_PENDING_BROWSER_OPENS,
+  MAX_PENDING_BROWSER_OPENS_PER_SESSION,
+  parseBrowserOpenUrl,
+  SessionOpenUrlMessage,
+  type SessionOpenUrlResultMessage,
+} from '@podium/protocol'
 import { Copy, ExternalLink, X } from 'lucide-react'
 import { type JSX, useCallback, useEffect, useRef, useState } from 'react'
 import { toast } from 'sonner'
@@ -23,15 +30,8 @@ function isLogin(request: SessionOpenUrlMessage): boolean {
   return request.intent ? request.intent === 'login' : Boolean(request.callbackTarget)
 }
 
-/** `setTimeout` overflows past this and fires at once. */
-const MAX_TIMER_MS = 2 ** 31 - 1
-
-function displayHost(url: string): string {
-  try {
-    return new URL(url).host
-  } catch {
-    return 'a browser URL'
-  }
+function displayOrigin(url: string): string {
+  return parseBrowserOpenUrl(url)?.origin ?? 'a browser URL'
 }
 
 /**
@@ -45,8 +45,10 @@ function displayHost(url: string): string {
  * the desktop shell's link shim, which diverts a `_blank` link to the OS browser.
  */
 function openNewTab(url: string): void {
+  const destination = parseBrowserOpenUrl(url)
+  if (!destination) return
   const anchor = document.createElement('a')
-  anchor.href = url
+  anchor.href = destination.href
   anchor.target = '_blank'
   anchor.rel = 'noopener noreferrer'
   anchor.style.display = 'none'
@@ -66,7 +68,12 @@ export const BrowserOpenOverlay = observer(function BrowserOpenOverlay(): JSX.El
   const resolveSessionRef = useRef(resolveSession)
   resolveSessionRef.current = resolveSession
   const [pending, setPending] = useState<Map<string, PendingOpen>>(() => new Map())
-  const expiryTimers = useRef(new Map<string, ReturnType<typeof setTimeout>>())
+  const expiryTimers = useRef(
+    new Map<
+      string,
+      { sessionId: SessionOpenUrlMessage['sessionId']; timer: ReturnType<typeof setTimeout> }
+    >(),
+  )
 
   /**
    * Drop a request from this client: its toast, its card and its expiry timer.
@@ -76,7 +83,7 @@ export const BrowserOpenOverlay = observer(function BrowserOpenOverlay(): JSX.El
    */
   const forget = useCallback((key: string): void => {
     const timer = expiryTimers.current.get(key)
-    if (timer) clearTimeout(timer)
+    if (timer) clearTimeout(timer.timer)
     expiryTimers.current.delete(key)
     toast.dismiss(`browser-open-${key}`)
     setPending((current) => {
@@ -106,17 +113,31 @@ export const BrowserOpenOverlay = observer(function BrowserOpenOverlay(): JSX.El
     }
     const offOpen = hub.on('openUrl', (request) => {
       const key = requestKey(request)
+      if (!SessionOpenUrlMessage.safeParse(request).success) {
+        dismiss(request)
+        return
+      }
       // Nothing can act on an expired request; the server would refuse it.
-      const remaining = request.expiresAt - Date.now()
+      const remaining = Math.min(request.expiresAt - Date.now(), MAX_BROWSER_OPEN_TTL_MS)
       if (remaining <= 0) return
+      if (timers.has(key)) return
+      let sessionPending = 0
+      for (const pending of timers.values()) {
+        if (pending.sessionId === request.sessionId) sessionPending++
+      }
+      if (
+        timers.size >= MAX_PENDING_BROWSER_OPENS ||
+        sessionPending >= MAX_PENDING_BROWSER_OPENS_PER_SESSION
+      ) {
+        dismiss(request)
+        return
+      }
       // The server announces expiry only to clients in the session room, so
       // every client also drops the request on its own clock.
-      if (!timers.has(key)) {
-        timers.set(
-          key,
-          setTimeout(() => forget(key), Math.min(remaining, MAX_TIMER_MS)),
-        )
-      }
+      timers.set(key, {
+        sessionId: request.sessionId,
+        timer: setTimeout(() => forget(key), remaining),
+      })
       // Only login flows earn the persistent pending-login card; a plain link
       // gets the confirm toast alone.
       if (isLogin(request)) {
@@ -130,7 +151,7 @@ export const BrowserOpenOverlay = observer(function BrowserOpenOverlay(): JSX.El
       }
       const session = resolveSessionRef.current(request.sessionId)
       const label = session?.name || session?.title || 'Agent'
-      toast(`${label} wants to open ${displayHost(request.url)}`, {
+      toast(`${label} wants to open ${displayOrigin(request.url)}`, {
         id: `browser-open-${key}`,
         duration: Number.POSITIVE_INFINITY,
         description: 'Review the destination before opening it in your browser.',
@@ -181,7 +202,10 @@ export const BrowserOpenOverlay = observer(function BrowserOpenOverlay(): JSX.El
     return () => {
       offOpen()
       offResult()
-      for (const timer of timers.values()) clearTimeout(timer)
+      for (const [key, timer] of timers) {
+        clearTimeout(timer.timer)
+        toast.dismiss(`browser-open-${key}`)
+      }
       timers.clear()
     }
   }, [hub, forget])
@@ -203,8 +227,8 @@ export const BrowserOpenOverlay = observer(function BrowserOpenOverlay(): JSX.El
             <div className="flex items-start gap-3">
               <div className="min-w-0 flex-1">
                 <div className="text-sm font-semibold">Agent login pending</div>
-                <div className="mt-0.5 truncate text-xs text-muted-foreground">
-                  {displayHost(item.request.url)}
+                <div className="mt-0.5 break-all text-xs text-muted-foreground">
+                  {displayOrigin(item.request.url)}
                 </div>
               </div>
               <button

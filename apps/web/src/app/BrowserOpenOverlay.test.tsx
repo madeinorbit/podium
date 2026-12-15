@@ -1,5 +1,12 @@
 import { asSessionId } from '@podium/model'
-import type { SessionOpenUrlMessage, SessionOpenUrlResultMessage } from '@podium/protocol'
+import {
+  MAX_BROWSER_OPEN_TTL_MS,
+  MAX_BROWSER_OPEN_URL_LENGTH,
+  MAX_PENDING_BROWSER_OPENS,
+  MAX_PENDING_BROWSER_OPENS_PER_SESSION,
+  type SessionOpenUrlMessage,
+  type SessionOpenUrlResultMessage,
+} from '@podium/protocol'
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import type { ReactElement } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -115,6 +122,96 @@ describe('BrowserOpenOverlay', () => {
     expect(h.hub.dismissOpenUrl).toHaveBeenCalledExactlyOnceWith('s1', 'open-1')
   })
 
+  it('refuses oversized URLs without retaining a card or timer', () => {
+    vi.useFakeTimers()
+    try {
+      render(<BrowserOpenOverlay />)
+      emit('openUrl', { ...request, url: `https://auth.example/${'a'.repeat(MAX_BROWSER_OPEN_URL_LENGTH)}` })
+      expect(screen.queryByLabelText('Pending agent browser requests')).toBeNull()
+      expect(h.toast).not.toHaveBeenCalled()
+      expect(vi.getTimerCount()).toBe(0)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it.each([
+    ['http://auth.example:8080/authorize', 'http://auth.example:8080'],
+    ['https://trusted.example@destination.example:8443/authorize', 'https://destination.example:8443'],
+  ])('shows the full destination origin for %s', (url, origin) => {
+    render(<BrowserOpenOverlay />)
+    emit('openUrl', { ...request, url })
+    expect(h.toast).toHaveBeenCalledWith(`Remote Codex wants to open ${origin}`, expect.anything())
+    expect(screen.getByText(origin)).not.toBeNull()
+  })
+
+  it.each(['toast', 'login card'])('rechecks the URL when opening from the %s', (source) => {
+    const { opened } = captureOpens()
+    render(<BrowserOpenOverlay />)
+    const mutable = { ...request }
+    emit('openUrl', mutable)
+    mutable.url = 'vscode://extensions/install'
+    if (source === 'toast') clickToastButton('Open')
+    else fireEvent.click(screen.getByRole('button', { name: 'Open login page' }))
+    expect(opened).toEqual([])
+  })
+
+  it('bounds toast-only requests per session and releases capacity on completion', () => {
+    vi.useFakeTimers()
+    try {
+      render(<BrowserOpenOverlay />)
+      const link = { ...request, intent: 'link' as const, callbackTarget: undefined }
+      for (let i = 0; i <= MAX_PENDING_BROWSER_OPENS_PER_SESSION; i++) {
+        emit('openUrl', { ...link, requestId: `open-${i}` })
+      }
+      expect(h.toast).toHaveBeenCalledTimes(MAX_PENDING_BROWSER_OPENS_PER_SESSION)
+      expect(vi.getTimerCount()).toBe(MAX_PENDING_BROWSER_OPENS_PER_SESSION)
+      expect(h.hub.dismissOpenUrl).toHaveBeenCalledWith('s1', `open-${MAX_PENDING_BROWSER_OPENS_PER_SESSION}`)
+
+      emit('openUrlResult', { ...request, requestId: 'open-0', status: 'completed' })
+      emit('openUrl', { ...link, requestId: 'replacement' })
+      expect(h.toast).toHaveBeenCalledTimes(MAX_PENDING_BROWSER_OPENS_PER_SESSION + 1)
+      expect(vi.getTimerCount()).toBe(MAX_PENDING_BROWSER_OPENS_PER_SESSION)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('bounds requests across sessions and clears their timers on unmount', () => {
+    vi.useFakeTimers()
+    try {
+      const { unmount } = render(<BrowserOpenOverlay />)
+      for (let i = 0; i <= MAX_PENDING_BROWSER_OPENS; i++) {
+        emit('openUrl', { ...request, sessionId: asSessionId(`s${i}`), intent: 'link', callbackTarget: undefined })
+      }
+      expect(h.toast).toHaveBeenCalledTimes(MAX_PENDING_BROWSER_OPENS)
+      expect(vi.getTimerCount()).toBe(MAX_PENDING_BROWSER_OPENS)
+      unmount()
+      expect(vi.getTimerCount()).toBe(0)
+      expect(h.toast.dismiss).toHaveBeenCalledWith('browser-open-s0:open-1')
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('clamps a far-future deadline and does not refresh it on replay', () => {
+    vi.useFakeTimers()
+    try {
+      render(<BrowserOpenOverlay />)
+      const future = { ...request, expiresAt: Date.now() + 2 ** 32 }
+      emit('openUrl', future)
+      act(() => vi.advanceTimersByTime(MAX_BROWSER_OPEN_TTL_MS - 1))
+      emit('openUrl', future)
+      expect(h.toast).toHaveBeenCalledTimes(1)
+      expect(screen.queryByLabelText('Pending agent browser requests')).not.toBeNull()
+      act(() => vi.advanceTimersByTime(1))
+      expect(screen.queryByLabelText('Pending agent browser requests')).toBeNull()
+      expect(vi.getTimerCount()).toBe(0)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('requires a user click to open and keeps the callback paste-back affordance', () => {
     const { opened, windowOpen } = captureOpens()
     render(<BrowserOpenOverlay />)
@@ -123,7 +220,7 @@ describe('BrowserOpenOverlay', () => {
     expect(h.resolveSession).toHaveBeenCalledExactlyOnceWith(request.sessionId)
 
     expect(h.toast).toHaveBeenCalledWith(
-      'Remote Codex wants to open auth.example',
+      'Remote Codex wants to open https://auth.example',
       expect.objectContaining({ action: expect.anything() }),
     )
     expect(opened).toEqual([])
@@ -227,7 +324,7 @@ describe('BrowserOpenOverlay', () => {
     emit('openUrl', link)
 
     expect(screen.queryByLabelText('Pending agent browser requests')).toBeNull()
-    expect(h.toast).toHaveBeenCalledWith('Remote Codex wants to open claude.ai', expect.anything())
+    expect(h.toast).toHaveBeenCalledWith('Remote Codex wants to open https://claude.ai', expect.anything())
 
     clickToastButton('Open')
     expect(opened).toEqual([{ href: link.url, target: '_blank', rel: 'noopener noreferrer' }])

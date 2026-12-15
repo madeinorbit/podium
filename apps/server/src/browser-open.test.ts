@@ -2,13 +2,23 @@ import {
   type Attribution,
   actorUser,
   asMachineId,
+  asSessionId,
   asUserId,
   firstAdminMemberId,
   type SessionId,
 } from '@podium/model'
-import type { ServerMessage } from '@podium/protocol'
+import {
+  MAX_BROWSER_OPEN_REQUEST_ID_LENGTH,
+  MAX_BROWSER_OPEN_TTL_MS,
+  MAX_BROWSER_OPEN_URL_LENGTH,
+  MAX_PENDING_BROWSER_OPENS,
+  MAX_PENDING_BROWSER_OPENS_PER_SESSION,
+  type ServerMessage,
+} from '@podium/protocol'
 import type { ControlMessage } from '@podium/protocol/daemon'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { BrowserOpenGateway, type BrowserOpenGatewayDeps } from './gateway/browser-open'
+import type { ClientConn } from './gateway/client-registry'
 import { SessionRegistry } from './live/relay'
 import { attachTestClient } from './test-support/client-transport'
 import { attachDaemonWithInventory, fixtureInventory } from './test-support/daemon-inventory'
@@ -83,6 +93,30 @@ const SPOOFED_RESOLVER = {
 } satisfies Attribution
 
 describe('remote browser-open routing', () => {
+  it('refuses unsafe daemon URLs before delivery or replay', async () => {
+    const { registry, sessionId } = await setup()
+    const messages: ServerMessage[] = []
+    const clientId = attachTestClient(registry.clientGateway, (message) => messages.push(message))
+    await registry.clientGateway.routeClientFrame(clientId, {
+      type: 'presenceSubscribe',
+      room: { kind: 'session', id: sessionId },
+    })
+    messages.length = 0
+    registry.gateway.routeDaemonFrame('m1', {
+      ...request(sessionId, 'unsafe'),
+      url: 'vscode://extensions/install',
+    })
+    expect(messages).not.toContainEqual(expect.objectContaining({ type: 'sessionOpenUrl' }))
+
+    const replay: ServerMessage[] = []
+    const otherClient = attachTestClient(registry.clientGateway, (message) => replay.push(message))
+    await registry.clientGateway.routeClientFrame(otherClient, {
+      type: 'presenceSubscribe',
+      room: { kind: 'session', id: sessionId },
+    })
+    expect(replay).not.toContainEqual(expect.objectContaining({ type: 'sessionOpenUrl' }))
+  })
+
   it('routes the open/result family only through session-room subscriptions', async () => {
     const { registry, sessionId } = await setup()
     const first: ServerMessage[] = []
@@ -387,5 +421,102 @@ describe('remote browser-open routing', () => {
 
     registry.gateway.routeDaemonFrame('m2', request(sessionId, 'open-forged'))
     expect(messages).not.toContainEqual(expect.objectContaining({ type: 'sessionOpenUrl' }))
+  })
+})
+
+describe('browser-open gateway admission', () => {
+  const gateways: BrowserOpenGateway[] = []
+
+  afterEach(() => {
+    for (const gateway of gateways.splice(0)) gateway.dispose()
+    vi.useRealTimers()
+  })
+
+  function admission() {
+    vi.useFakeTimers()
+    const deliver = vi.fn()
+    const toMachine = vi.fn()
+    const gateway = new BrowserOpenGateway({
+      now: () => Date.now(),
+      clients: { deliverAccountEvent: deliver } as unknown as BrowserOpenGatewayDeps['clients'],
+      subscriptions: {
+        has: () => true,
+        subscribers: () => [],
+      } as unknown as BrowserOpenGatewayDeps['subscriptions'],
+      session: () => ({ machineId: asMachineId('m1') }),
+      sessionOwner: async () => ({ owner: firstAdminMemberId() }),
+      toMachine,
+    })
+    gateways.push(gateway)
+    const replay = () => {
+      deliver.mockClear()
+      gateway.replayPending({ id: 'c1' } as ClientConn)
+      return deliver.mock.calls.map((call) => call[1])
+    }
+    return { gateway, replay, toMachine }
+  }
+
+  it.each([
+    ['custom scheme', { url: 'vscode://extensions/install' }],
+    ['script scheme', { url: 'javascript:alert(1)' }],
+    ['oversized URL', { url: `https://auth.example/${'a'.repeat(MAX_BROWSER_OPEN_URL_LENGTH)}` }],
+    ['oversized ID', { requestId: 'a'.repeat(MAX_BROWSER_OPEN_REQUEST_ID_LENGTH + 1) }],
+    ['oversized callback path', { callbackTarget: { host: 'localhost', port: 1455, path: `/${'a'.repeat(MAX_BROWSER_OPEN_URL_LENGTH)}` } }],
+    ['infinite deadline', { expiresAt: Number.POSITIVE_INFINITY }],
+    ['invalid deadline', { expiresAt: Number.NaN }],
+    ['expired deadline', { expiresAt: 1 }],
+  ] as const)('does not retain an internal request with %s', (_label, fields) => {
+    const { gateway, replay } = admission()
+    gateway.onOpenUrl({ ...request(asSessionId('s1'), 'open-1'), ...fields })
+    expect(replay()).toEqual([])
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it('bounds each session without excluding another session and recovers after completion', () => {
+    const { gateway, replay } = admission()
+    const sessionId = asSessionId('s1')
+    for (let i = 0; i <= MAX_PENDING_BROWSER_OPENS_PER_SESSION; i++) {
+      gateway.onOpenUrl(request(sessionId, `open-${i}`))
+    }
+    expect(replay()).toHaveLength(MAX_PENDING_BROWSER_OPENS_PER_SESSION)
+    expect(vi.getTimerCount()).toBe(MAX_PENDING_BROWSER_OPENS_PER_SESSION)
+    gateway.onOpenUrl(request(asSessionId('s2'), 'other-session'))
+    expect(replay()).toHaveLength(MAX_PENDING_BROWSER_OPENS_PER_SESSION + 1)
+
+    gateway.onOpenUrlResult(asMachineId('m1'), {
+      type: 'sessionOpenUrlResult', sessionId, requestId: 'open-0', status: 'completed',
+    })
+    gateway.onOpenUrl(request(sessionId, 'replacement'))
+    expect(replay()).toContainEqual(expect.objectContaining({ requestId: 'replacement' }))
+    expect(vi.getTimerCount()).toBe(MAX_PENDING_BROWSER_OPENS_PER_SESSION + 1)
+  })
+
+  it('bounds workspace requests and timers across daemon-chosen session and request IDs', () => {
+    const { gateway, replay } = admission()
+    for (let i = 0; i <= MAX_PENDING_BROWSER_OPENS; i++) {
+      gateway.onOpenUrl(request(asSessionId(`s${i}`), `open-${i}`))
+    }
+    expect(replay()).toHaveLength(MAX_PENDING_BROWSER_OPENS)
+    expect(vi.getTimerCount()).toBe(MAX_PENDING_BROWSER_OPENS)
+    gateway.dispose()
+    expect(replay()).toEqual([])
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it('clamps a far-future deadline without overflowing the timer or refreshing on replay', () => {
+    const { gateway, replay, toMachine } = admission()
+    const pending = { ...request(asSessionId('s1'), 'open-1'), expiresAt: Date.now() + 2 ** 32 }
+    gateway.onOpenUrl(pending)
+    expect(replay()).toEqual([{ ...pending, expiresAt: Date.now() + MAX_BROWSER_OPEN_TTL_MS }])
+    vi.advanceTimersByTime(MAX_BROWSER_OPEN_TTL_MS - 1)
+    gateway.onOpenUrl(pending)
+    expect(replay()).toHaveLength(1)
+    expect(vi.getTimerCount()).toBe(1)
+    vi.advanceTimersByTime(1)
+    expect(replay()).toEqual([])
+    expect(vi.getTimerCount()).toBe(0)
+    expect(toMachine).toHaveBeenCalledWith(asMachineId('m1'), expect.objectContaining({
+      type: 'sessionOpenUrlDismiss', requestId: 'open-1',
+    }))
   })
 })

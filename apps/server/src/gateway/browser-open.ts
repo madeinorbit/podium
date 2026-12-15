@@ -2,11 +2,17 @@ import type { Attribution, MachineId, SessionId, UserId } from '@podium/model'
 import { actorSystem, actorUser } from '@podium/model'
 import type {
   ClientMessage,
-  SessionOpenUrlMessage,
   SessionOpenUrlResultMessage,
   SubscriptionRegistry,
 } from '@podium/protocol'
-import { asSubscriberId, roomRoutingKey } from '@podium/protocol'
+import {
+  asSubscriberId,
+  MAX_BROWSER_OPEN_TTL_MS,
+  MAX_PENDING_BROWSER_OPENS,
+  MAX_PENDING_BROWSER_OPENS_PER_SESSION,
+  roomRoutingKey,
+  SessionOpenUrlMessage,
+} from '@podium/protocol'
 import type { ControlMessage } from '@podium/protocol/daemon'
 import { mayReachPrivate } from '../issue-authz'
 import { isRefusedSend } from '../modules/machines/refused-send'
@@ -66,13 +72,29 @@ export class BrowserOpenGateway {
   }
 
   onOpenUrl(request: SessionOpenUrlMessage): void {
-    if (!this.deps.session(request.sessionId) || request.expiresAt <= this.deps.now()) return
+    // Runtime events can reach this port without passing the daemon wire schema.
+    const parsed = SessionOpenUrlMessage.safeParse(request)
+    if (!parsed.success) return
+    const now = this.deps.now()
+    if (!this.deps.session(request.sessionId) || request.expiresAt <= now) return
     const requestKey = this.key(request.sessionId, request.requestId)
     if (this.pending.has(requestKey)) return
+    if (this.pending.size >= MAX_PENDING_BROWSER_OPENS) return
+    let sessionPending = 0
+    for (const pending of this.pending.values()) {
+      if (pending.sessionId === request.sessionId) sessionPending++
+    }
+    if (sessionPending >= MAX_PENDING_BROWSER_OPENS_PER_SESSION) return
+    // The daemon chooses the deadline. Clamp it before retaining or forwarding
+    // it, both to bound retention and to avoid setTimeout's 32-bit overflow.
+    request = {
+      ...parsed.data,
+      expiresAt: Math.min(request.expiresAt, now + MAX_BROWSER_OPEN_TTL_MS),
+    }
     this.pending.set(requestKey, request)
     const timer = setTimeout(
       () => this.expire(request.sessionId, request.requestId),
-      Math.max(1, request.expiresAt - this.deps.now()),
+      Math.max(1, request.expiresAt - now),
     )
     timer.unref?.()
     this.expiryTimers.set(requestKey, timer)

@@ -1,11 +1,28 @@
 import { Attribution, SessionIdField } from '@podium/model'
 import { z } from 'zod'
 
+export const MAX_BROWSER_OPEN_URL_LENGTH = 16_384
+export const MAX_BROWSER_OPEN_REQUEST_ID_LENGTH = 4096
+export const MAX_BROWSER_OPEN_TTL_MS = 10 * 60 * 1_000
+export const MAX_PENDING_BROWSER_OPENS = 64
+export const MAX_PENDING_BROWSER_OPENS_PER_SESSION = 8
+
+/** Shared by wire admission and the browser's final navigation boundary. */
+export function parseBrowserOpenUrl(rawUrl: string): URL | undefined {
+  if (rawUrl.length > MAX_BROWSER_OPEN_URL_LENGTH) return undefined
+  try {
+    const url = new URL(rawUrl)
+    return url.protocol === 'http:' || url.protocol === 'https:' ? url : undefined
+  } catch {
+    return undefined
+  }
+}
+
 /** The loopback listener inferred from an authorization URL's redirect_uri. */
 export const BrowserOpenCallbackTarget = z.object({
   host: z.enum(['localhost', '127.0.0.1', '::1']),
   port: z.number().int().min(1).max(65_535),
-  path: z.string().startsWith('/'),
+  path: z.string().startsWith('/').max(MAX_BROWSER_OPEN_URL_LENGTH),
 })
 export type BrowserOpenCallbackTarget = z.infer<typeof BrowserOpenCallbackTarget>
 
@@ -21,8 +38,11 @@ export type BrowserOpenIntent = z.infer<typeof BrowserOpenIntent>
 export const SessionOpenUrlMessage = z.object({
   type: z.literal('sessionOpenUrl'),
   sessionId: SessionIdField,
-  requestId: z.string(),
-  url: z.string().url(),
+  requestId: z.string().min(1).max(MAX_BROWSER_OPEN_REQUEST_ID_LENGTH),
+  url: z
+    .string()
+    .max(MAX_BROWSER_OPEN_URL_LENGTH)
+    .refine((value) => parseBrowserOpenUrl(value) !== undefined, 'Expected an HTTP(S) URL'),
   intent: BrowserOpenIntent.optional(),
   callbackTarget: BrowserOpenCallbackTarget.optional(),
   expiresAt: z.number().int().positive(),
@@ -33,8 +53,8 @@ export type SessionOpenUrlMessage = z.infer<typeof SessionOpenUrlMessage>
 export const SessionOpenUrlCallbackMessage = z.object({
   type: z.literal('sessionOpenUrlCallback'),
   sessionId: SessionIdField,
-  requestId: z.string().max(4096),
-  url: z.string().min(1).max(16_384),
+  requestId: z.string().max(MAX_BROWSER_OPEN_REQUEST_ID_LENGTH),
+  url: z.string().min(1).max(MAX_BROWSER_OPEN_URL_LENGTH),
   /** Server-stamped from the authenticated browser transport before this frame
    *  is forwarded to the owning daemon. An inbound value is never trusted. */
   resolvedBy: Attribution.optional(),
@@ -45,7 +65,7 @@ export type SessionOpenUrlCallbackMessage = z.infer<typeof SessionOpenUrlCallbac
 export const SessionOpenUrlDismissMessage = z.object({
   type: z.literal('sessionOpenUrlDismiss'),
   sessionId: SessionIdField,
-  requestId: z.string().max(4096),
+  requestId: z.string().max(MAX_BROWSER_OPEN_REQUEST_ID_LENGTH),
   /** Server-stamped from the authenticated browser transport before this frame
    *  is forwarded to the owning daemon. An inbound value is never trusted. */
   resolvedBy: Attribution.optional(),
@@ -56,7 +76,7 @@ export type SessionOpenUrlDismissMessage = z.infer<typeof SessionOpenUrlDismissM
 export const SessionOpenUrlResultMessage = z.object({
   type: z.literal('sessionOpenUrlResult'),
   sessionId: SessionIdField,
-  requestId: z.string(),
+  requestId: z.string().max(MAX_BROWSER_OPEN_REQUEST_ID_LENGTH),
   status: z.enum(['completed', 'failed', 'dismissed', 'expired']),
   error: z.string().optional(),
   httpStatus: z.number().int().min(100).max(599).optional(),
