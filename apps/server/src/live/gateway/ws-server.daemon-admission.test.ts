@@ -80,9 +80,13 @@ async function start(options: { keypair?: boolean; daemonLinks?: number } = {}) 
     },
   )
   const ws = handle
-  const daemons = hosts.live.loaded(store.workspaceId)!.sockets.daemons
+  const sockets = hosts.live.loaded(store.workspaceId)!.sockets
+  const daemons = sockets.daemons
   const nativeServer = { port: 0, stop() {}, upgrade: vi.fn(() => true) }
-  async function dial(path: string, address = '192.0.2.1'): Promise<TestLink | { response: Response }> {
+  async function dial(
+    path: string,
+    address = '192.0.2.1',
+  ): Promise<TestLink | { response: Response }> {
     const sent: Record<string, unknown>[] = []
     let data: SocketData | undefined
     const result = await ws.handleRequest(new Request(`https://podium.example${path}`), {
@@ -138,7 +142,7 @@ async function start(options: { keypair?: boolean; daemonLinks?: number } = {}) 
         },
       }),
     )
-  return { dial, open, prove, daemons, liveAcquire, dataAcquire, refusal, nativeServer }
+  return { dial, open, prove, sockets, daemons, liveAcquire, dataAcquire, refusal, nativeServer }
 }
 
 describe('daemon socket admission', () => {
@@ -211,6 +215,18 @@ describe.each(['/daemon', '/machine'])('%s full handshake', (path) => {
     )
     expect(refusal).toHaveBeenCalledTimes(1)
     expect(daemons.size).toBe(0)
+  })
+
+  it('closes a pending proof when its workspace drains without revealing the workspace state', async () => {
+    const { open, sockets } = await start({ keypair: true })
+    const link = await open(path)
+    link.send(hello({ kind: 'machineKey', machineHint: MACHINE }))
+    await vi.waitFor(() => expect(link.sent[0]?.type).toBe('machineChallenge'))
+    expect(sockets.pendingDaemons.size).toBe(1)
+    sockets.endSockets('deleted')
+    expect(link.native.close).toHaveBeenCalledWith(4503, 'workspace_moved')
+    expect(sockets.pendingDaemons.size).toBe(0)
+    expect(sockets.counts().daemons).toBe(0)
   })
 
   it('records a credential refused after the early read-only check', async () => {

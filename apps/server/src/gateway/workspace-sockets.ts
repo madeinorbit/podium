@@ -52,6 +52,8 @@ export interface WorkspaceSocketCounts {
 export class WorkspaceSockets {
   readonly clients = new Set<NativeGatewaySocket>()
   readonly daemons = new Set<NativeGatewaySocket>()
+  /** Live wiring before proof; closed with the workspace, excluded from its machine limit. */
+  readonly pendingDaemons = new Set<NativeGatewaySocket>()
   readonly principalValidity = new Map<NativeGatewaySocket, PrincipalValidity>()
   readonly clientsByCredential = new Map<string, Set<NativeGatewaySocket>>()
   /**
@@ -95,6 +97,7 @@ export class WorkspaceSockets {
   forget(socket: NativeGatewaySocket, credentialId: string | undefined): void {
     this.clients.delete(socket)
     this.daemons.delete(socket)
+    this.pendingDaemons.delete(socket)
     this.principalValidity.delete(socket)
     if (credentialId !== undefined) this.dropCredential(credentialId, socket)
   }
@@ -174,14 +177,19 @@ export class WorkspaceSockets {
     this.draining = true
     const { code, reason } = drainCloseOf(why)
     for (const socket of [...this.clients, ...this.daemons]) socket.end(code, reason)
+    // An unproven peer must not learn whether the workspace was suspended or deleted.
+    for (const socket of this.pendingDaemons)
+      socket.end(WORKSPACE_MOVED_CLOSE.code, WORKSPACE_MOVED_CLOSE.reason)
   }
 
   /** Terminate every socket at once: the process's socket plane closes. */
   terminateAll(): void {
     this.draining = true
-    for (const socket of [...this.clients, ...this.daemons]) socket.terminate()
+    for (const socket of [...this.clients, ...this.daemons, ...this.pendingDaemons])
+      socket.terminate()
     this.clients.clear()
     this.daemons.clear()
+    this.pendingDaemons.clear()
     this.principalValidity.clear()
     this.clientsByCredential.clear()
   }

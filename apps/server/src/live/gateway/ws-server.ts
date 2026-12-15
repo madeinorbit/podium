@@ -497,6 +497,7 @@ export function attachWebSockets(
     const data = native.data
     const live = data.liveHold?.workspace
     if (!live) return
+    live.sockets.pendingDaemons.add(socket)
     // THE LINK'S BUDGET (POD-8459, POD-8714): frames, bytes after inflate, handling time and
     // work in flight. Frames past it are held in order, never dropped while the link stays.
     const limiter = workspaceRates()
@@ -531,6 +532,7 @@ export function attachWebSockets(
           socket.end(WORKSPACE_MACHINE_LIMIT_CLOSE.code, WORKSPACE_MACHINE_LIMIT_CLOSE.reason)
           return false
         }
+        live.sockets.pendingDaemons.delete(socket)
         live.sockets.daemons.add(socket)
         admitting.delete(socket)
         data.releasePending?.()
