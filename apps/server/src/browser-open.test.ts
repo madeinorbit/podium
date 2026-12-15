@@ -23,6 +23,7 @@ import { SessionRegistry } from './live/relay'
 import { attachTestClient } from './test-support/client-transport'
 import { attachDaemonWithInventory, fixtureInventory } from './test-support/daemon-inventory'
 import { openTestStore } from './test-support/open-test-store'
+import { runStarted } from './test-support/session-run'
 
 const registries: SessionRegistry[] = []
 afterEach(async () => {
@@ -67,6 +68,7 @@ async function setup() {
       machineId: asMachineId('m1'),
     })
   ).sessionId
+  await runStarted(registry, sessionId)
   m1.length = 0
   m2.length = 0
   return { registry, store, sessionId, m1, m2 }
