@@ -393,7 +393,7 @@ export class ClientMux {
     id: string,
     sessionId: SessionId,
     bytes: Uint8Array,
-    input?: TerminalInputReceipt,
+    input: TerminalInputReceipt,
   ): Promise<void> {
     const conn = this.deps.registry.get(id)
     if (!conn?.caps.has(CAP_TERMINAL_INPUT_BINARY_V1) || bytes.byteLength === 0)
@@ -404,7 +404,7 @@ export class ClientMux {
         conn,
         sessionId,
         bytes,
-        ...(input ? [input] : []),
+        input,
       ),
     )
   }

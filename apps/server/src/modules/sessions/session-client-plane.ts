@@ -284,7 +284,7 @@ export class SessionClientPlane {
     client: ClientConn,
     sessionId: SessionId,
     bytes: Uint8Array,
-    input?: TerminalInputReceipt,
+    input: TerminalInputReceipt,
   ): Promise<void> {
     return this.ports.clientControl.onInputBytes(principal, client, sessionId, bytes, input)
   }

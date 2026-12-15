@@ -418,12 +418,13 @@ describe('the connection lifecycle', () => {
     expect(h.mux.acceptsClientInputBinary(h.id)).toBe(true)
 
     const bytes = Uint8Array.of(0, 0xff, 0x1b, 0x0d)
-    await h.mux.routeClientInputBytes(h.id, asSessionId('s1'), bytes)
+    await h.mux.routeClientInputBytes(h.id, asSessionId('s1'), bytes, { stream: 'fixture', seq: 1 })
     expect(h.ports.sessions.onSessionClientInput).toHaveBeenCalledWith(
       h.mux.principalOf(h.id),
       h.registry.get(h.id),
       asSessionId('s1'),
       bytes,
+      { stream: 'fixture', seq: 1 },
     )
   })
 
@@ -625,7 +626,7 @@ it('holds control and both input encodings behind a pending attach', async () =>
     sessionId: A_ROUTABLE_FRAME.sessionId,
     data: 'eA==',
   })
-  const binary = h.mux.routeClientInputBytes(h.id, A_ROUTABLE_FRAME.sessionId, Buffer.from('y'))
+  const binary = h.mux.routeClientInputBytes(h.id, A_ROUTABLE_FRAME.sessionId, Buffer.from('y'), { stream: 'fixture', seq: 2 })
   expect(seen).toEqual(['attach'])
   attach.resolve()
   await Promise.all([attached, controlled, text, binary])

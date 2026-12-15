@@ -584,7 +584,7 @@ describe('POD-1081 two-principal identity (not "the only connection")', () => {
       onTabRelease: vi.fn(),
     })
 
-    // Forged payload half — must never reach the inbox as a fifth argument.
+    // Payload attribution must not travel with the required receipt argument.
     await ctl.onFrame(owner.principal, owner, {
       type: 'input', input: { stream: 'fixture', seq: 1 },
       sessionId: SESSION,
@@ -601,9 +601,10 @@ describe('POD-1081 two-principal identity (not "the only connection")', () => {
       owner,
       SESSION,
       Buffer.from('eA==', 'base64'),
+      { stream: 'fixture', seq: 1 },
     )
-    // Exactly four args — forged attribution is not threaded.
-    expect(handleControllerInputBytes.mock.calls[0]).toHaveLength(4)
+    // The fifth argument is a receipt, never payload attribution.
+    expect(handleControllerInputBytes.mock.calls[0]).toHaveLength(5)
     expect(session.terminal.lastInputAttribution).toEqual({
       actor: { kind: 'user', id: OWNER },
       onBehalfOf: OWNER,
@@ -727,7 +728,7 @@ it('attaches, transfers control, and delivers input through the real async owner
     })
     expect(daemon).toContainEqual(
       expect.objectContaining({
-        type: 'input', input: { stream: 'fixture', seq: 1 },
+        type: 'input', input: { stream: 'fixture', seq: 1, clientId: secondId },
         sessionId,
         data: Buffer.from('echo ready\r').toString('base64'),
       }),

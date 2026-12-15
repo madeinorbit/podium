@@ -265,7 +265,7 @@ describe('a registry built without the installation’s services', () => {
       data: 'eA==',
     })
     expect(daemon).toContainEqual(
-      expect.objectContaining({ type: 'input', input: { stream: 'fixture', seq: 1 }, sessionId, data: 'eA==' }),
+      expect.objectContaining({ type: 'input', input: { stream: 'fixture', seq: 1, clientId: client }, sessionId, data: 'eA==' }),
     )
   })
 })

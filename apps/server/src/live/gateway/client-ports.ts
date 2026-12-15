@@ -58,7 +58,7 @@ export interface SessionsClientPort {
     conn: ClientConn,
     sessionId: SessionId,
     bytes: Uint8Array,
-    input?: TerminalInputReceipt,
+    input: TerminalInputReceipt,
   ): Promise<void>
 }
 
