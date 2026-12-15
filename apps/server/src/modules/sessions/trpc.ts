@@ -18,8 +18,8 @@
  * in ways that are real:
  *
  *   1. DURABLE SESSION STATE (POD-380) — `@podium/protocol`'s session-state tables through
- *      `SessionStateRegistry`, whose refusals are SILENT NO-OPS (§3.1.5, as POD-379
- *      pinned for this class).
+ *      `SessionStateRegistry`, whose refusals are silent no-ops except for the
+ *      archive route's NOT_FOUND answer. Missing and private targets answer alike (§3.1.5).
  *   2. COMMAND PLANE (POD-381; `stop` / `uploadImage` / `ask` added by POD-382) —
  *      `dispatchSessionCommand`, whose refusals are per-command shapes and whose
  *      gates include machine `use`.
@@ -180,11 +180,10 @@ type SessionStateProceduresOn<NS extends string> = {
  * schema (one validation source) and a body that is the framework envelope —
  * exposure, parse, LIVE authorization, framework idempotency, handler.
  *
- * The refusal shape is the CLASS's, not this function's: `denied`, `not-exposed` and
- * an unknown target all return `undefined`, the same answer a write against a
- * nonexistent session gives (§3.1.5 — the command surface must not become an
- * existence oracle). `invalid-input` is made loud because it is unreachable through
- * this transport (the procedure parsed the same schema already) and a silent
+ * Missing and private targets answer alike (§3.1.5): archive reports NOT_FOUND;
+ * the other session-state routes retain their silent refusals. `invalid-input`
+ * is made loud because it is unreachable through this transport (the procedure
+ * parsed the same schema already) and a silent
  * `undefined` would be indistinguishable from the deliberate no-op.
  */
 function sessionStateProcedure<N extends TrpcSessionStateName>(name: N): SessionStateProcedure<N> {
@@ -199,9 +198,15 @@ function sessionStateProcedure<N extends TrpcSessionStateName>(name: N): Session
     return syncRoute({
       command: { name, def: contract },
       input: sessionStateInputs[name],
-      run: async ({ submit }): Promise<SessionStateOutputs[N]> => {
+      run: async ({ input, submit }): Promise<SessionStateOutputs[N]> => {
         const { reply } = await submit()
         if (reply.outcome === 'applied') return reply.result as SessionStateOutputs[N]
+        if (name === 'sessions.setArchived' && reply.refusal.kind === 'unauthorized') {
+          throw new TRPCError({
+            code: 'NOT_FOUND',
+            message: `no session found for ${input.sessionId}`,
+          })
+        }
         if (reply.refusal.kind === 'invalid')
           throw new TRPCError({ code: 'BAD_REQUEST', message: `invalid input for ${name}` })
         return undefined as SessionStateOutputs[N]
@@ -228,9 +233,9 @@ function sessionStateProcedure<N extends TrpcSessionStateName>(name: N): Session
  * both-directions exposure cross-check in `sessionStateEntries()` must keep
  * covering it.
  *
- * The public return type stays `void`, deliberately: a denial must not be
- * distinguishable from a not-found here (§3.1.5). The richer outcome is what the
- * outbox drain reads to dead-letter a rejected offline write (POD-316).
+ * Success returns `void`; missing and private targets both report NOT_FOUND
+ * (§3.1.5). The richer outcome is what the outbox drain reads to dead-letter a
+ * rejected offline write (POD-316).
  */
 function renameProcedure(): SessionStateProcedure<'sessions.rename'> {
   const def = sessionStateCommand(RENAME_NAME)
@@ -238,10 +243,16 @@ function renameProcedure(): SessionStateProcedure<'sessions.rename'> {
   return syncRoute({
     command: { name: RENAME_NAME, def },
     input: sessionStateInputs['sessions.rename'],
-    run: async ({ submit }): Promise<void> => {
+    run: async ({ input, submit }): Promise<void> => {
       const { reply, cause } = await submit()
       if (reply.outcome === 'applied') return
       if (cause !== undefined) throw cause
+      if (reply.refusal.kind === 'unauthorized') {
+        throw new TRPCError({
+          code: 'NOT_FOUND',
+          message: `no session found for ${input.sessionId}`,
+        })
+      }
       if (reply.refusal.kind === 'invalid') {
         throw new TRPCError({ code: 'BAD_REQUEST', message: 'invalid command input' })
       }

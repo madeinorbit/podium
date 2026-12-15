@@ -179,7 +179,28 @@ describe('MU-07: admin Alice, who owns the task, cannot read Bob’s session', (
     ).rejects.toThrow('NOT_FOUND')
     await expect(
       (await trpc('alice')).sessions.rename.mutate({ sessionId: target(), name: 'granted rename' }),
-    ).rejects.toThrow(/command refused/)
+    ).rejects.toMatchObject({
+      data: { code: 'NOT_FOUND', httpStatus: 404 },
+      message: `no session found for ${target()}`,
+    })
+  })
+
+  it.each([
+    'rename',
+    'setArchived',
+  ] as const)('sessions.%s hides another member’s session as missing without writing', async (mutation) => {
+    const store = f.handle.registry.sessionStore.sessions
+    const before = await store.getSession(target())
+    const alice = await trpc('alice')
+    const result =
+      mutation === 'rename'
+        ? alice.sessions.rename.mutate({ sessionId: target(), name: 'not mine' })
+        : alice.sessions.setArchived.mutate({ sessionId: target(), archived: true })
+    await expect(result).rejects.toMatchObject({
+      data: { code: 'NOT_FOUND', httpStatus: 404 },
+      message: `no session found for ${target()}`,
+    })
+    expect(await store.getSession(target())).toEqual(before)
   })
 })
 

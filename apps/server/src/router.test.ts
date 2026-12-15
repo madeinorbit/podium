@@ -204,7 +204,10 @@ describe('appRouter', () => {
     const missing = asSessionId('00000000-0000-4000-8000-000000000001')
     const foreign = asSessionId('00000000-0000-4000-8000-000000000002')
 
-    it.each(['rename', 'setArchived'] as const)('%s reports an absent id as NOT_FOUND', async (mutation) => {
+    it.each([
+      'rename',
+      'setArchived',
+    ] as const)('%s reports an absent id as NOT_FOUND', async (mutation) => {
       const { call, registry } = await caller()
       try {
         const result =
@@ -221,11 +224,17 @@ describe('appRouter', () => {
       }
     })
 
-    it.each(['rename', 'setArchived'] as const)('%s treats another workspace’s id as missing without writing', async (mutation) => {
+    it.each([
+      'rename',
+      'setArchived',
+    ] as const)('%s treats another workspace’s id as missing without writing', async (mutation) => {
       const { call, registry } = await caller()
       const store = registry.sessionStore
       try {
-        const { sessionId } = await registry.live.sessions.createSession({ agentKind: 'shell', cwd: '/p' })
+        const { sessionId } = await registry.live.sessions.createSession({
+          agentKind: 'shell',
+          cwd: '/p',
+        })
         const row = await store.sessions.getSession(sessionId)
         if (!row) throw new Error('missing fixture session')
         const workspace = asWorkspaceId('ws_session_mutations_other')

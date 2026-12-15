@@ -6,9 +6,10 @@
  *  1. §3.1.5's consistent-error rule — once sessions can be INVISIBLE to a
  *     principal, acting on an invisible session must fail IDENTICALLY to acting
  *     on a nonexistent one, or the command surface becomes an existence oracle.
- *     Durable session state now takes the closed default: session-scoped rows
- *     silently refuse unknown targets. Other command families retain their
- *     established result and throw shapes, which this file still records.
+ *     Durable session state takes the closed default: rename and archive report
+ *     NOT_FOUND; the other session-scoped writes silently refuse unknown targets.
+ *     Other command families retain their established result and throw shapes,
+ *     which this file still records.
  *
  *  2. §3.1.4 M5 — unauthorized and unreachable must be DISTINGUISHABLE. Today
  *     there is no unauthorized-machine case at all (placement is ambient), so
@@ -101,16 +102,16 @@ async function queueHandoff(o: Oracle, sessionId: SessionId, machineId: MachineI
 }
 
 describe('oracle: not-found shape, per write', () => {
-  it(`${EXISTENCE_ORACLE}: rename gives the Outbox a normalized refusal while the remaining session-state writes stay silent`, async () => {
+  it('rename and archive report NOT_FOUND while the other session-state writes stay silent', async () => {
     const o = await makeOracle()
 
     await expect(o.call.sessions.rename({ sessionId: GHOST, name: 'x' })).rejects.toMatchObject({
-      code: 'UNAUTHORIZED',
-      message: 'command refused',
+      code: 'NOT_FOUND',
+      message: `no session found for ${GHOST}`,
     })
     await expect(
       o.call.sessions.setArchived({ sessionId: GHOST, archived: true }),
-    ).resolves.toBeUndefined()
+    ).rejects.toMatchObject({ code: 'NOT_FOUND', message: `no session found for ${GHOST}` })
     await expect(o.call.sessions.markRead({ sessionId: GHOST })).resolves.toBeUndefined()
     await expect(o.call.sessions.markUnread({ sessionId: GHOST })).resolves.toBeUndefined()
     await expect(

@@ -61,9 +61,10 @@ describe('gap 1: tasks are owner-or-grant instead of member-wide (POD-6288)', ()
 
 describe('gap 2: the admin role covers other people’s sessions (POD-6283)', () => {
   it('control: a non-admin member is refused a write to another member’s session', async () => {
-    await expect(renameAs('bob', f.sessions.alice, 'bob renames alice')).rejects.toThrow(
-      /command refused/,
-    )
+    await expect(renameAs('bob', f.sessions.alice, 'bob renames alice')).rejects.toMatchObject({
+      data: { code: 'NOT_FOUND', httpStatus: 404 },
+      message: `no session found for ${f.sessions.alice}`,
+    })
   })
 
   it('POD-6283: admin Alice is refused a write to Bob’s own session', async () => {

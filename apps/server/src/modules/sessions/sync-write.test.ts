@@ -167,7 +167,7 @@ describe('the session family on sync.submit', () => {
 })
 
 describe('the old session routes are adapters onto sync.submit', () => {
-  it('a session-state route deduplicates by its mutationId and keeps its no-op refusal', async () => {
+  it('a session-state route deduplicates by its mutationId and archive reports missing targets', async () => {
     const o = await makeOracle()
     const sessionId = await shellSession(o)
 
@@ -184,10 +184,13 @@ describe('the old session routes are adapters onto sync.submit', () => {
 
     expect((await o.meta(sessionId)).workState).toBe('testing')
     expect((await rowsOf(o, 'm-ws')).length).toBeGreaterThan(0)
-    // A refusal is still the silent no-op (§3.1.5).
+    // Archive reports absent and private targets alike; sync.submit keeps its normalized refusal.
     await expect(
       o.call.sessions.setArchived({ sessionId: 'ses_ghost' as SessionId, archived: true }),
-    ).resolves.toBeUndefined()
+    ).rejects.toMatchObject({
+      code: 'NOT_FOUND',
+      message: 'no session found for ses_ghost',
+    })
   })
 
   it('rename keeps its void reply and records its provenance', async () => {
