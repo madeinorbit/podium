@@ -19,8 +19,7 @@ const render = fixtureRuntimeRender({ ui: { selectedIssueId: 'root' } })
 vi.mock('./store-worklist-pool', () => ({
   useWorklistPool: () => state.pool as MobxPool,
   useWorklistPoolProjection: (read: (pool: MobxPool) => unknown) => {
-    const pool = state.pool as MobxPool
-    const projection = useMemo(() => createPoolProjection(pool, read), [pool, read])
+    const projection = useMemo(() => createPoolProjection(state.pool as MobxPool, read), [read])
     return useSyncExternalStore(projection.subscribe, projection.getSnapshot)
   },
 }))

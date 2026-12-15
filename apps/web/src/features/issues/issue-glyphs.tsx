@@ -298,6 +298,7 @@ export function AssigneeAvatar({
   if (!assignee) {
     return (
       <span
+        role="img"
         aria-label="Unassigned"
         title="Unassigned"
         className="inline-block shrink-0 rounded-full border border-muted-foreground/50 border-dashed"
@@ -307,6 +308,7 @@ export function AssigneeAvatar({
   }
   return (
     <span
+      role="img"
       aria-label={`Assignee: ${name ?? assignee}`}
       title={name ?? assignee}
       className="inline-flex shrink-0 items-center justify-center rounded-full bg-primary/15 font-medium shell-type-micro text-primary"
