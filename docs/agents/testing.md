@@ -583,7 +583,9 @@ session each and time the echo. Prompts, mail, automations, issue writes and ren
 the api pool. After a one-hour steady state the run does a write burst with the wake-up signal
 on, then off. Then it does a rolling deploy of each pool, a `kill -9` of one machine process and
 a Postgres restart. At the end it reads every confirmed write back from the database. The run
-takes about 1 h 45 min.
+takes about 1 h 30 min. It writes the raw measurements to `<out>/raw.json` first and the figures
+to `<out>/result.json`; `--summarize=<out>` computes the figures again from `raw.json`. The
+report of the first run is docs/measurements/POD-8488-load-run.md.
 
 ```bash
 PODIUM_DEVELOPMENT=1 bun --no-env-file --conditions=@podium/source \
