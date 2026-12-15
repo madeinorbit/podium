@@ -32,8 +32,12 @@ function migrated(): SqlDatabase {
 }
 
 describe('the schema floor on SQLite', () => {
-  it('exists after the chain, with no row: floor 0', () => {
+  it('records the contract floor and reads a missing row as floor 0', () => {
     const db = migrated()
+    // The cloud-machines rebuild is a contract migration at level 1. The
+    // chain now writes that floor; only a table without a row reads as zero.
+    expect(schemaFloorOf(db)).toBe(1)
+    db.exec('DELETE FROM schema_floor')
     expect(schemaFloorOf(db)).toBe(0)
   })
 
