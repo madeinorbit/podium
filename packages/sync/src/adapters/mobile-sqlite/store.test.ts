@@ -238,7 +238,9 @@ describe('mobile SQLite adapter — store obligations', () => {
   })
 
   it('migrates a version-1 file in place: rows read whole, the outbox survives', async () => {
-    expect(REPLICA_SCHEMA_VERSION).toBe(3)
+    // Version 4 adds the durable reading cache; upgrading the v1 fixture must
+    // still preserve its source rows and outbox through that migration.
+    expect(REPLICA_SCHEMA_VERSION).toBe(4)
     const store = await open()
     const view = store.viewFor(ADA)
     await store.unitOfWork.transact(async (span) => {
