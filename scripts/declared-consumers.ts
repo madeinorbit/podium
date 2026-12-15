@@ -299,7 +299,8 @@ export function readSitesOf(
         // consumes its explicitly checked contract; a bare structural lookalike does not.
         for (const declaration of resolved.declarations ?? []) {
           if (
-            (ts.isPropertyAssignment(declaration) || ts.isShorthandPropertyAssignment(declaration)) &&
+            (ts.isPropertyAssignment(declaration) ||
+              ts.isShorthandPropertyAssignment(declaration)) &&
             ts.isObjectLiteralExpression(declaration.parent)
           ) {
             const contextual = checker.getContextualType(declaration.parent)

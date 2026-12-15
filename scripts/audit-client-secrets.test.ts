@@ -142,7 +142,9 @@ describe('this gate can say NO', () => {
     expect(vanished[0]?.where).toBe(named)
     expect(auditVanishedSites([], tokens, sites)).toHaveLength(1)
     expect(auditVanishedSites([], tokens, [])).toEqual([])
-    expect(auditBlobReads(file(named, 'settings.integrations.linearApiKey'), tokens, [])).toHaveLength(1)
+    expect(
+      auditBlobReads(file(named, 'settings.integrations.linearApiKey'), tokens, []),
+    ).toHaveLength(1)
   })
 })
 

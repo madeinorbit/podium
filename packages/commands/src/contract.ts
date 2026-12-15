@@ -498,7 +498,8 @@ export type ConflictDeclaration =
  * onto a command that has no ADR 1 row, which is a fabricated arbitration rule.
  * Each family therefore names its mutating members; see `issues/contracts.ts`.
  */
-export type MutatingCommandContractBase = CommandContractBase & Pick<ConflictDeclaration, 'conflict'>
+export type MutatingCommandContractBase = CommandContractBase &
+  Pick<ConflictDeclaration, 'conflict'>
 export type MutatingCommandContract<
   In extends z.ZodTypeAny = z.ZodTypeAny,
   Out = unknown,

@@ -169,10 +169,15 @@ describe('declared-consumers: the classifier can say YES', () => {
   })
 
   it('does not count an unread satisfies literal as a consumer', () => {
-    expect(productReadCount({
-      'consumer.ts': `import type { CommandPolicy } from './decl'
+    expect(
+      productReadCount(
+        {
+          'consumer.ts': `import type { CommandPolicy } from './decl'
         export const checked = { roleFloor: 'admin', confirmation: 'none' } as const satisfies CommandPolicy`,
-    }, KEY_ROLE_FLOOR)).toBe(0)
+        },
+        KEY_ROLE_FLOOR,
+      ),
+    ).toBe(0)
   })
 })
 
