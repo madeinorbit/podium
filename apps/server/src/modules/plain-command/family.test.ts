@@ -76,6 +76,8 @@ const AGENT_CAPABILITY: Capability = {
   onBehalfOf: MEMBER,
 }
 
+const registries: SessionRegistry[] = []
+
 async function harness(opts: { capability: Capability; principal?: CommandPrincipal }) {
   const store = await openTestStore(':memory:')
   // The member is invited and accepts, as every member is; the id is the one
@@ -90,6 +92,7 @@ async function harness(opts: { capability: Capability; principal?: CommandPrinci
     instanceId: 'default',
     memberCredentials: identity.credentials,
   })
+  registries.push(registry)
   const repos = registry.services.repos
 
   const users = registry.sessionStore.users
@@ -133,7 +136,11 @@ beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), 'podium-plain-family-'))
   process.env.PODIUM_STATE_DIR = dir
 })
-afterEach(() => {
+afterEach(async () => {
+  for (const registry of registries.splice(0)) {
+    await registry.dispose()
+    await registry.sessionStore.close()
+  }
   process.env.PODIUM_STATE_DIR = priorStateDir
   rmSync(dir, { recursive: true, force: true })
 })
@@ -187,14 +194,14 @@ describe('role floors on the plain path', () => {
 
   it("a member's harness sign-in reaches the login service, as that member", async () => {
     const { caller, registry } = await harness({ capability: MEMBER_CAPABILITY })
-    const start = vi.spyOn(registry.live.nativeLogin, 'start').mockResolvedValue({} as never)
+    const start = vi.spyOn(registry.services.nativeLogin, 'start').mockResolvedValue({} as never)
     await caller.credentials.login({ harness: 'codex' })
     expect(start).toHaveBeenCalledWith({ harness: 'codex', ownerUserId: MEMBER })
   })
 
   it('an agent may not start a sign-in for its human', async () => {
     const { caller, registry } = await harness({ capability: AGENT_CAPABILITY })
-    const start = vi.spyOn(registry.live.nativeLogin, 'start')
+    const start = vi.spyOn(registry.services.nativeLogin, 'start')
     const refusal = await refusalOf(caller.credentials.login({ harness: 'codex' }))
     expect(refusal.code).toBe('FORBIDDEN')
     expect(start).not.toHaveBeenCalled()
