@@ -13,7 +13,6 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import '../fleet/dir-browse'
 import { runtimeCounters } from '../../runtime-health'
 import { resetWorkspaceActivity, workspaceActivityFigures } from '../../workspace-activity'
-import { MachineQueryService } from './service'
 import {
   HOLDS_PIPE_PATH,
   type HoldsAnswer,
@@ -38,6 +37,7 @@ import {
   resolveLinkHolderPipeSettings,
   socketLinkHolderPipe,
 } from './pipe'
+import { MachineQueryService } from './service'
 
 const SECRET = 's'.repeat(40)
 const CALL: RelayCall = {

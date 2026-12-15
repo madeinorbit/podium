@@ -39,7 +39,12 @@ import '../sessions/context-reads'
 import '../sessions/snapshot-query'
 import '../sessions/transcript-read'
 import '../usage-summary'
-import { createMachineQueryKinds, machineQueryKinds, type ServerQueryKind } from './kinds'
+import {
+  createMachineQueryKinds,
+  type MayAskInput,
+  machineQueryKinds,
+  type ServerQueryKind,
+} from './kinds'
 import { PipeBroken, type RelayCall, type RelayResult } from './pipe'
 import { MachineQueryRefused } from './refusal'
 import {
@@ -801,6 +806,92 @@ describe("the relay: the link holder's side (POD-8030)", () => {
     ...overrides,
   })
 
+  it('rechecks member access on every call without preparing the request again', async () => {
+    let allowed = true
+    const mayAsk = vi.fn(async (input: MayAskInput<typeof TEST_ECHO_QUERY>) => {
+      expect(input.member).toBe(MEMBER)
+      expect(input.machineId).toBe(LAPTOP)
+      expect(input.request).toEqual({ text: 'hi', serverText: 'prepared by asker' })
+      if (!allowed) throw new MachineQueryRefused('forbidden', 'Access was revoked.')
+    })
+    const forMachine = vi.fn(() => ({ text: 'prepared twice' }))
+    const { service, queries, lastQueryId } = harness({
+      prepare: { serverFields: ['serverText'], mayAsk, forMachine },
+    })
+    const relayed = call({
+      member: MEMBER,
+      request: { text: 'hi', serverText: 'prepared by asker' },
+    })
+    const answer = service.answerRelayed(relayed, new AbortController().signal)
+    await vi.waitFor(() => expect(queries()).toHaveLength(1))
+    expect(queries()[0]?.message).toMatchObject({ request: relayed.request })
+    service.onAnswer(LAPTOP, {
+      type: 'machineQueryAnswer',
+      id: lastQueryId(),
+      ok: true,
+      answer: { text: 'hi' },
+    })
+    await expect(answer).resolves.toEqual({ ok: true, answer: { text: 'hi' } })
+    allowed = false
+    await expect(
+      service.answerRelayed(relayed, new AbortController().signal),
+    ).resolves.toMatchObject({ ok: false, reason: 'forbidden', message: 'Access was revoked.' })
+    expect(mayAsk).toHaveBeenCalledTimes(2)
+    expect(forMachine).not.toHaveBeenCalled()
+    expect(queries()).toHaveLength(1)
+    expect(service.inFlight).toBe(0)
+  })
+
+  it('refuses a relayed member when the holder has no member access dependencies', async () => {
+    const h = harness()
+    const deps = (h.service as unknown as { deps: MachineQueryServiceDeps }).deps
+    const service = new MachineQueryService({ ...deps, access: undefined })
+    await expect(
+      service.answerRelayed(call({ member: MEMBER }), new AbortController().signal),
+    ).resolves.toMatchObject({ ok: false, reason: 'forbidden' })
+    expect(h.sent).toHaveLength(0)
+  })
+
+  it.each([
+    SECRET_QUERY,
+    TEST_CONTROL,
+  ])('refuses a relayed member for the server-only kind $kind before dispatch', async (spec) => {
+    const { service, sent } = harness()
+    await expect(
+      service.answerRelayed(
+        call({
+          kind: spec.kind,
+          request: spec === SECRET_QUERY ? {} : { text: 'hi' },
+          member: MEMBER,
+          callId: '00000000-0000-4000-8000-000000000001',
+        }),
+        new AbortController().signal,
+      ),
+    ).resolves.toMatchObject({ ok: false, reason: 'forbidden' })
+    expect(sent).toHaveLength(0)
+  })
+
+  it('refuses a server relay for a member-only kind', async () => {
+    const spec = machineQueryKind({
+      kind: 'test.member-only',
+      request: z.object({}),
+      answer: z.object({}),
+      timeoutMs: 1_000,
+      askedBy: ['member'],
+    })
+    const h = harness()
+    const deps = (h.service as unknown as { deps: MachineQueryServiceDeps }).deps
+    const kinds = createMachineQueryKinds()
+    const mayAsk = vi.fn()
+    kinds.define({ kind: spec, mayAsk })
+    const service = new MachineQueryService({ ...deps, kinds })
+    await expect(
+      service.answerRelayed(call({ kind: spec.kind, request: {} }), new AbortController().signal),
+    ).resolves.toMatchObject({ ok: false, reason: 'forbidden' })
+    expect(mayAsk).not.toHaveBeenCalled()
+    expect(h.sent).toHaveLength(0)
+  })
+
   it('runs the query over its own link and answers it', async () => {
     const { service, queries, lastQueryId } = harness()
     const answered = service.answerRelayed(call(), new AbortController().signal)
@@ -1335,6 +1426,28 @@ describe('a holder read (POD-8123)', () => {
     spec: READ,
     answer: (request) => ({ value: (request as { key: string }).key === 'k' ? 'v' : null }),
   }
+
+  it('refuses a relayed member before reading a server-only holder answer', async () => {
+    const answer = vi.fn(held.answer)
+    const { service, sent } = harness({
+      holderReads: (kind) => (kind === READ.kind ? { spec: READ, answer } : undefined),
+    })
+    await expect(
+      service.answerRelayed(
+        {
+          workspaceId: WORKSPACE,
+          machineId: LAPTOP,
+          kind: READ.kind,
+          request: { key: 'k' },
+          timeoutMs: 1_000,
+          member: MEMBER,
+        },
+        new AbortController().signal,
+      ),
+    ).resolves.toMatchObject({ ok: false, reason: 'forbidden' })
+    expect(answer).not.toHaveBeenCalled()
+    expect(sent).toHaveLength(0)
+  })
 
   it("is answered from the link holder's memory, here and through the pipe; the machine is not asked", async () => {
     const rows = fakeLinks([rowOf('holder-here', 'unix:/run/here.sock')])

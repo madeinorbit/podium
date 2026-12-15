@@ -78,7 +78,12 @@ import { TRPCError } from '@trpc/server'
 import { clientRefusalCode } from '../../client-refusal'
 import type { MachineLinksRepository } from '../../store/machine-links'
 import { workspaceRates } from '../../workspace-rates'
-import { type MachineQueryKinds, type MayAskInput, machineQueryKinds } from './kinds'
+import {
+  type MachineQueryKinds,
+  type MayAskInput,
+  machineQueryKinds,
+  type ServerQueryKind,
+} from './kinds'
 import {
   type LinkHolderPipe,
   PipeBroken,
@@ -459,7 +464,8 @@ export class MachineQueryService {
 
   /**
    * THE LINK HOLDER'S SIDE OF A RELAYED QUERY (POD-8030): another server process passed `call`
-   * over the pipe. The asker checked the member; the pipe is trusted and nothing is asked again.
+   * over the pipe. The holder checks the kind's asker policy and the member's access again,
+   * against its own workspace's current facts, before reading or sending anything.
    * With this process's link to the machine the HERE branch runs, as for a query asked here;
    * without one the answer is `{ held: false }`, never a second pass. `signal` aborts when the
    * call closes: the query ends and the machine is told to cancel.
@@ -474,26 +480,24 @@ export class MachineQueryService {
     const startedAt = this.now()
     try {
       const read = this.deps.holderReads?.(call.kind)
-      if (read !== undefined) {
-        const parsed = read.spec.request.safeParse(call.request)
-        if (!parsed.success) {
-          throw new MachineQueryRefused('invalid', `The request does not fit '${call.kind}'.`)
-        }
-        return { ok: true, answer: await this.readHere(read.spec, machineId, parsed.data) }
-      }
       const definition = this.kinds.get(call.kind)
-      if (definition === undefined) {
+      const spec = read?.spec ?? definition?.kind
+      if (spec === undefined) {
         throw new MachineQueryRefused('unknown-kind', `The server does not ask '${call.kind}'.`)
       }
-      const spec = definition.kind
-      if (spec.control) return await this.actRelayed(spec, machineId, link, call, startedAt)
+      this.assertAsker(spec, call.member)
       // The asker prepared the request (server-owned fields filled from stored facts); its
-      // shape declares those fields, so this parse keeps them. Neither the access check nor the
-      // preparation runs again here.
+      // shape declares those fields, so this parse keeps them. Check access again without
+      // preparing the request a second time.
       const parsed = spec.request.safeParse(call.request)
       if (!parsed.success) {
         throw new MachineQueryRefused('invalid', `The request does not fit '${spec.kind}'.`)
       }
+      await this.authorizeMember(definition, machineId, parsed.data, call.member)
+      if (read !== undefined) {
+        return { ok: true, answer: await this.readHere(spec, machineId, parsed.data) }
+      }
+      if (spec.control) return await this.actRelayed(spec, machineId, link, call, startedAt)
       if (signal.aborted) throw new MachineQueryRefused('cancelled')
       const timeoutMs = Math.min(call.timeoutMs, spec.timeoutMs)
       const answer = await this.askHere(
@@ -555,10 +559,7 @@ export class MachineQueryService {
     if (definition === undefined || definition.kind !== spec) {
       throw new MachineQueryRefused('unknown-kind', `The server does not ask '${spec.kind}'.`)
     }
-    const asker = options.member === undefined ? 'server' : 'member'
-    if (!spec.askedBy.includes(asker)) {
-      throw new MachineQueryRefused('forbidden', `'${spec.kind}' may not be asked by a ${asker}.`)
-    }
+    this.assertAsker(spec, options.member)
     // Discard before parsing: even a malformed caller value in a server-owned field is ignored.
     if (definition.serverFields?.length && typeof request === 'object' && request !== null) {
       const clean = { ...request } as Record<string, unknown>
@@ -569,21 +570,7 @@ export class MachineQueryService {
     if (!parsed.success) {
       throw new MachineQueryRefused('invalid', `The request does not fit '${spec.kind}'.`)
     }
-    if (options.member !== undefined) {
-      const access = this.deps.access
-      if (access === undefined) {
-        throw new MachineQueryRefused('forbidden', 'This server process does not ask for a person.')
-      }
-      await this.mayAsk(definition.mayAsk, {
-        member: options.member,
-        machineId,
-        request: parsed.data,
-        machines: access.machines,
-        mayUseMachine: access.mayUseMachine,
-        store: this.deps.store,
-        mayManageMachine: this.deps.mayManageMachine,
-      })
-    }
+    await this.authorizeMember(definition, machineId, parsed.data, options.member)
     const prepared = definition.forMachine
       ? await definition.forMachine(parsed.data, {
           member: options.member,
@@ -973,6 +960,37 @@ export class MachineQueryService {
       throw new MachineQueryRefused('invalid')
     }
     return { answer: parsed.data, bytes }
+  }
+
+  /** The kind's asker policy applies at both the asking process and the link holder. */
+  private assertAsker(spec: AnyMachineQueryKind, member: UserId | undefined): void {
+    const asker = member === undefined ? 'server' : 'member'
+    if (!spec.askedBy.includes(asker)) {
+      throw new MachineQueryRefused('forbidden', `'${spec.kind}' may not be asked by a ${asker}.`)
+    }
+  }
+
+  /** Recheck a member with this service's workspace facts; server asks have no member. */
+  private async authorizeMember(
+    definition: ServerQueryKind | undefined,
+    machineId: MachineId,
+    request: unknown,
+    member: UserId | undefined,
+  ): Promise<void> {
+    if (member === undefined) return
+    const access = this.deps.access
+    if (access === undefined) {
+      throw new MachineQueryRefused('forbidden', 'This server process does not ask for a person.')
+    }
+    await this.mayAsk(definition?.mayAsk, {
+      member,
+      machineId,
+      request,
+      machines: access.machines,
+      mayUseMachine: access.mayUseMachine,
+      store: this.deps.store,
+      mayManageMachine: this.deps.mayManageMachine,
+    })
   }
 
   /** A kind's access check: a refusal it throws is `forbidden` unless it names its own reason. */

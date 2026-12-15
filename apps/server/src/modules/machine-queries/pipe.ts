@@ -98,7 +98,7 @@ export const RelayCall = z
     kind: z.string().min(1).max(MACHINE_QUERY_KIND_MAX),
     request: z.unknown(),
     timeoutMs: z.number().int().positive().max(MACHINE_QUERY_MAX_TIMEOUT_MS),
-    /** The member who asked, already checked by the asking process; the holder trusts it. */
+    /** The member who asked; the holder independently rechecks the kind's member access. */
     member: UserIdField.optional(),
     /** A live control call's id (POD-8123): the frame's id on the machine, sent at most once. */
     callId: z.string().uuid().optional(),
