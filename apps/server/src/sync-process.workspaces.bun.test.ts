@@ -297,6 +297,90 @@ describe.each(['sqlite', 'pg'] as const)('workspace host in Sync (%s)', (engine)
     }
   })
 
+  test('a heartbeat heals lost role signals before deciding the feed sign-in ended', async () => {
+    const identity = await openServerIdentity(await writer.workspace(ALPHA), { workspaceId: ALPHA })
+    const admin = await (await writer.workspace(ALPHA)).users.earliestAdmin()
+    if (!admin) throw new Error('fixture administrator missing')
+    const { invitation } = await identity.workspace.memberships.invite({
+      actor: { memberId: admin.id },
+      role: 'member',
+      email: 'role-heartbeat@example.com',
+    })
+    const member = await identity.workspace.memberships.accept({
+      token: invitation.token,
+      account: { kind: 'new', name: 'Role heartbeat', email: 'role-heartbeat@example.com' },
+    })
+    const issued = await identity.workspace.core.deviceSignIns.create(
+      member.accountId,
+      { kind: 'browser' },
+      'cookie',
+      { scheme: 'https', sameMachine: false, clientAddress: '127.0.0.1' },
+    )
+    let heartbeat: (() => void) | undefined
+    let workspace: SyncWorkspace | undefined
+    const serving = await startSyncProcess({
+      location: database.url,
+      mode: 'hosted',
+      identityWithoutSeamForTests: true,
+      trustedProxyHops: 1,
+      heartbeatTimers: {
+        setInterval(fn) {
+          heartbeat = fn
+          return fn
+        },
+        clearInterval() {},
+      },
+      composeForTests: async (_id, compose) => {
+        workspace = await compose()
+        workspace.follower.stopPolling()
+        return workspace
+      },
+    })
+    let dropped = 0
+    const receive = spyOn(serving.database.wakeUps, 'receive').mockImplementation(() => {
+      dropped++
+    })
+    const client = await openFeedClient(`ws://127.0.0.1:${serving.port}/feed?cap=sync.http.v1`, {
+      [WORKSPACE_ID_HEADER]: ALPHA,
+      'x-forwarded-proto': 'https',
+      cookie: cookieOf(issued),
+    })
+    try {
+      await client.frame('welcome')
+      if (!workspace || !heartbeat) throw new Error('fixture did not compose a heartbeat')
+      await workspace.follower.settled()
+      const [conn] = workspace.connections
+      if (!conn) throw new Error('fixture connection missing')
+      const check = async () => {
+        heartbeat!()
+        await until('the heartbeat sign-in check finishes', () => !conn.checking)
+      }
+      for (const role of ['admin', 'member'] as const) {
+        await identity.workspace.memberships.setRole({
+          actor: { memberId: admin.id },
+          memberId: member.memberId,
+          role,
+        })
+        // No wake-up and no healing poll: the next heartbeat must apply the role itself.
+        await check()
+        expect(conn.valid).toBe(true)
+        expect(conn.principal.role).toBe(role)
+        expect(workspace.connections.has(conn)).toBe(true)
+        expect(client.closedWith()).toBeUndefined()
+      }
+      expect(dropped).toBeGreaterThan(0)
+      // A real sign-out still ends the same socket, even with its signal lost.
+      await identity.workspace.core.deviceSignIns.revoke(issued.deviceSignInId)
+      await check()
+      expect((await client.closed()).code).toBe(4401)
+    } finally {
+      receive.mockRestore()
+      await client.close()
+      await serving.close()
+      identity.workspace.release()
+    }
+  })
+
   test('a started Sync process reports an uncaught error through its callback with role sync', () => {
     errors.length = 0
     process.emit(
