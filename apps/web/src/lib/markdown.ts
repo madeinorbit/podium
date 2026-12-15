@@ -66,6 +66,13 @@ export function externalizeLinks(html: string): string {
 const FILE_HREF =
   /^(?:file:\/\/[^\s]*|[A-Za-z]:[\\/][^\s:]*|[\w.@~-]+\.[A-Za-z\d]{1,10}:\d+(?::\d+)?)$/i
 
+// Markdown may provide document structure, but cannot collect credentials or
+// inject styles that affect the surrounding application.
+const MARKDOWN_SANITIZE_CONFIG = {
+  FORBID_TAGS: ['form', 'input', 'button', 'select', 'textarea', 'option', 'style', 'dialog'],
+  FORBID_ATTR: ['style', 'action', 'formaction', 'method'],
+}
+
 /**
  * Keep validated `podium:` navigation hrefs and inert file hrefs through DOMPurify. A global
  * URI-regexp override would also allow the scheme in image/form attributes;
@@ -85,7 +92,7 @@ export function sanitizeMarkdownHtml(html: string): string {
   }
   DOMPurify.addHook('uponSanitizeAttribute', keepPodiumHref)
   try {
-    return DOMPurify.sanitize(html)
+    return DOMPurify.sanitize(html, MARKDOWN_SANITIZE_CONFIG)
   } finally {
     DOMPurify.removeHook('uponSanitizeAttribute', keepPodiumHref)
   }
@@ -216,6 +223,7 @@ export function renderMarkdown(text: string): string {
  */
 export function renderReadoutMarkdown(text: string): string {
   return DOMPurify.sanitize(renderMarkdownUnsafe(text), {
-    FORBID_TAGS: ['a', 'img', 'button', 'iframe'],
+    ...MARKDOWN_SANITIZE_CONFIG,
+    FORBID_TAGS: [...MARKDOWN_SANITIZE_CONFIG.FORBID_TAGS, 'a', 'img', 'iframe'],
   })
 }

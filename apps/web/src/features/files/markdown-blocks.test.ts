@@ -60,7 +60,9 @@ describe('renderMarkdownBlocks', () => {
     const template = document.createElement('template')
     template.innerHTML = html
     expect(
-      template.content.querySelector('form, input, button, select, textarea, option, style, dialog'),
+      template.content.querySelector(
+        'form, input, button, select, textarea, option, style, dialog',
+      ),
     ).toBeNull()
     expect(template.content.querySelector('[style], [action], [formaction], [method]')).toBeNull()
     expect(template.content.querySelector('[data-source-line="1"] h1')?.textContent).toBe('safe')

@@ -234,6 +234,7 @@
         "src/session-projection.audit.test.ts",
         "src/setup-route.test.ts",
         "src/setup-route.ts",
+        "src/shell-headers.test.ts",
         "src/shell-headers.ts",
         "src/shutdown.test.ts",
         "src/shutdown.ts",

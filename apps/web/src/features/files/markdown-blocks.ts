@@ -68,8 +68,8 @@ export function assembleMarkdownBlocksUnsafe(text: string, opts: RenderBlocksOpt
 /**
  * Markdown → sanitized HTML for rendering in the browser. `opts` (e.g. `resolveAsset`)
  * are applied during assembly, before sanitization. Uses the shared Markdown
- * sanitizer: DOMPurify's default policy plus validated `podium:` anchor hrefs,
- * so it keeps <div>, class, and data-source-line anchors with no lossy tag list.
+ * sanitizer, which blocks forms and styles and keeps validated `podium:` anchor
+ * hrefs, <div>, class, and data-source-line anchors.
  */
 export function renderMarkdownBlocks(text: string, opts: RenderBlocksOptions = {}): string {
   return externalizeLinks(sanitizeMarkdownHtml(assembleMarkdownBlocksUnsafe(text, opts)))

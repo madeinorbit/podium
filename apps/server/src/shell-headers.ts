@@ -42,6 +42,7 @@ export function shellHeaders(
       "default-src 'self'",
       "base-uri 'none'",
       "object-src 'none'",
+      "form-action 'self'",
       "frame-ancestors 'self' tauri://localhost http://tauri.localhost https://tauri.localhost",
       `connect-src ${[...connect].join(' ')}`,
       `frame-src ${[...frames].join(' ')}`,
