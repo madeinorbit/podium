@@ -1,5 +1,5 @@
 /** Crash-window probes through the request-side message service, with no resident session. */
-import { asSessionId, asUserId, type MachineId } from '@podium/model'
+import { actorUser, asSessionId, asUserId, type MachineId } from '@podium/model'
 import type { ApiServices } from '../api-services'
 import { composedLedgerOf } from '../ledger-composition'
 import type { SessionStore } from '../store'
@@ -74,9 +74,12 @@ function scenario(step: Step): EffectOnceScenario {
 
 export const MESSAGE_RETRACT_SCENARIOS: Readonly<Record<string, EffectOnceScenario>> = {
   'messages.retract-send': scenario(async (store, services) => {
+    const owner = await store.users.earliestAdmin()
+    if (!owner) throw new Error('the retract fixture needs a sender')
+    const user = asUserId(owner.id)
     const sent = await services.messages.send(
       writer(store),
-      { kind: 'system', name: 'retract-crash-test' },
+      { kind: 'operator', attribution: { actor: actorUser(user), onBehalfOf: user } },
       {
         messageId: RETRACT_MESSAGE,
         to: { kind: 'session', id: RETRACT_SESSION },
