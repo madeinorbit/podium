@@ -56,6 +56,7 @@ describe('WorkflowService', () => {
     service = driveWorkflows(
       new WorkflowService({
         store: store.workflows,
+        readableTaskRefs: async (_caller, refs) => new Set(refs),
         sessionReach: () => ({ reachable: async (ids) => new Set(ids) }),
         now: () => '2026-07-13T12:00:00.000Z',
         session: async (id) => sessions.get(id),
@@ -83,6 +84,7 @@ describe('WorkflowService', () => {
     const scoped = driveWorkflows(
       new WorkflowService({
         store: store.workflows,
+        readableTaskRefs: async (_caller, refs) => new Set(refs),
         sessionReach: () => ({ reachable: async (ids) => new Set(ids) }),
         now: () => '2026-07-13T12:00:00.000Z',
         session: async (id) => sessions.get(id),

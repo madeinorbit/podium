@@ -253,6 +253,7 @@ async function makeHarness(
   const service = new WorkflowService(
     {
       store: store.workflows,
+        readableTaskRefs: async (_caller, refs) => new Set(refs),
         sessionReach: () => ({ reachable: async (ids) => new Set(ids) }),
       now: () => clock.value,
       session: async (id) => SESSIONS.get(id),

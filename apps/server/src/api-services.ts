@@ -1508,6 +1508,15 @@ export async function composeApiServices(parts: ApiServiceParts): Promise<ApiSer
           store.sessions, caller.principal ? onBehalfOfUser(caller.principal) : null, ids,
         ),
       }),
+      readableTaskRefs: async (caller, refs) => {
+        const unique = [...new Set(refs)]
+        if (unique.length === 0) return new Set()
+        const [issues, sessions] = await Promise.all([
+          store.issues.getIssues(unique),
+          ownedSessionIds(store.sessions, caller.principal ? onBehalfOfUser(caller.principal) : null, unique.map(asSessionId)),
+        ])
+        return new Set([...issues.keys(), ...sessions])
+      },
       // The caller's own session, from its row (POD-8187): a calling agent runs, so its row's
       // status is not exited; the check reads the row as it reads a parked session.
       session: async (sessionId) => {

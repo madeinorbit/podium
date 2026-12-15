@@ -37,6 +37,7 @@ import type {
 import {
   NO_RUN,
   unknownRevision,
+  unknownWorkflow,
   WorkflowAccess,
   type WorkflowHandlerContext,
   type WorkflowPolicyPorts,
@@ -123,6 +124,8 @@ export interface WorkflowServiceDeps {
   now(): string
   /** Required at composition: workflow access, including admin, never grants private session reach. */
   sessionReach(caller: WorkflowCaller): Pick<SessionReach, 'reachable'>
+  /** A task scope may name a shared issue or a private session. */
+  readableTaskRefs(caller: WorkflowCaller, refs: readonly string[]): Promise<ReadonlySet<string>>
   /** The CALLER's own session, while it runs: its row, with a status that is neither exited
    *  nor hibernated (POD-8187: an api process holds no session); any other session is
    *  {@link readSession}. */
@@ -295,14 +298,21 @@ export class WorkflowService implements WorkflowEngine {
     for (const workflow of workflows) {
       if (await this.canReadWorkflow(caller, workflow, ownership)) visible.push(workflow)
     }
-    return visible
+    return await this.memberWorkflows(caller, visible)
+  }
+
+  private async memberWorkflows(caller: WorkflowCaller, workflows: readonly WorkflowWire[]): Promise<WorkflowWire[]> {
+    const refs = workflows.flatMap((workflow) => workflow.scope === 'task' && workflow.scopeRef !== null ? [workflow.scopeRef] : [])
+    const readable = await this.deps.readableTaskRefs(caller, refs)
+    return workflows.filter((workflow) => workflow.scope !== 'task' || (workflow.scopeRef !== null && readable.has(workflow.scopeRef)))
   }
 
   async get(input: { id: string }, caller: WorkflowCaller) {
     // ONE site, ONE message for both "no such workflow" and "not yours"
     // (ADR 3 Amendment 1 D20.2) — `assertWorkflowRead` is where that lives, so
     // this no longer resolves the row and then refuses it with a second string.
-    const workflow = await this.access.assertWorkflowRead(caller, input.id)
+    const workflow = (await this.memberWorkflows(caller, [await this.access.assertWorkflowRead(caller, input.id)]))[0]
+    if (!workflow) throw new WorkflowRefusal('not-found', unknownWorkflow(input.id))
     return {
       workflow,
       revisions: await this.deps.store.listRevisions(input.id),

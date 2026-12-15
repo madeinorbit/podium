@@ -179,6 +179,15 @@ describe('workflow views keep sessions private, including from admins', () => {
     }
   })
 
+  it('hides a task workflow whose scope names a foreign session, while shared issue scopes remain visible', async () => {
+    const alice = (await f.as('alice')).trpc
+    const foreign = await alice.workflows.create.mutate({ name: 'Foreign session scope', scope: 'task', scopeRef: f.sessions.bob, instructions: '', steps: [] })
+    const shared = await alice.workflows.create.mutate({ name: 'Shared issue scope', scope: 'task', scopeRef: f.tasks.bob, instructions: '', steps: [] })
+    expect((await alice.workflows.list.query({})).map((workflow) => workflow.id)).toContain(shared.workflow.id)
+    expect((await alice.workflows.list.query({})).map((workflow) => workflow.id)).not.toContain(foreign.workflow.id)
+    await expect(alice.workflows.get.query({ id: foreign.workflow.id })).rejects.toThrow(`unknown workflow: ${foreign.workflow.id}`)
+  })
+
   it('enumerates only owned coordinator sessions, in live and terminal-inclusive reads', async () => {
     const alice = (await f.as('alice')).trpc
     for (const includeTerminal of [false, true]) {

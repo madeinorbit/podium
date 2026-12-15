@@ -15,12 +15,16 @@ import { describe, expect, it, vi } from 'vitest'
 import { userClientPrincipal } from './client-principal'
 import { type ClientConn, ClientRegistry } from './client-registry'
 import { createDaemonTopicIngress } from './topic-ingress'
-import { daemonTopicProducer, type TopicProducers, TopicRouting } from './topic-routing'
+import { daemonTopicProducer, type TopicProducers, TopicRouting, type TopicRoutingDeps } from './topic-routing'
 
 const M1 = asMachineId('m-1')
 const M2 = asMachineId('m-2')
 
-function fixture(use = true, canSee: VisibilityResolver['canSee'] = () => true) {
+function fixture(
+  use = true,
+  canSee: VisibilityResolver['canSee'] = () => true,
+  prepareVisibility: TopicRoutingDeps['prepareVisibility'] = async () => ({ canSee }),
+) {
   const subscriptions = new SubscriptionRegistry()
   const clients = new ClientRegistry()
   const watches: Array<{ machineId: string; key: string; on: boolean }> = []
@@ -47,7 +51,7 @@ function fixture(use = true, canSee: VisibilityResolver['canSee'] = () => true) 
   const topics = new TopicRouting({
     subscriptions,
     clients,
-    prepareVisibility: async () => ({ canSee }),
+    prepareVisibility,
     prepareMachineUse: async () => ({ canSee: () => use }),
     producers,
     epoch: 'test',
@@ -380,4 +384,28 @@ describe('machine.processes session privacy', () => {
     check(bob.sent, bobId, 60)
     expect(alice.sent.at(-1)).toMatchObject({ type: 'topicUpdate' })
   })
+  it.each(['failed read', 'unsubscribe'] as const)('never sends the unfiltered sample after %s', async (outcome) => {
+    const pending = Promise.withResolvers<VisibilityResolver>()
+    const f = fixture(true, () => true, () => pending.promise)
+    const { conn, sent } = f.conn('waiting')
+    const payload: TopicPayload<'machine.processes'> = { breakdown: {
+      hostname: 'host', sampledAt: '2026-12-01T00:00:00.000Z', supported: false,
+      memory: { totalBytes: 100, availableBytes: 50, swapTotalBytes: 0, swapFreeBytes: 0 },
+      agents: [{ sessionId: asSessionId('private-session'), bytes: 30, processCount: 1 }],
+      projects: [], otherBytes: 20,
+    } }
+    Object.assign(f.producers, { 'machine.processes': { snapshot: () => payload } })
+    const key = topicKey('machine.processes', M1)
+    await f.topics.route(conn, { type: 'topicSubscribe', key })
+    expect(sent).toEqual([])
+    if (outcome === 'unsubscribe') {
+      await f.topics.route(conn, { type: 'topicUnsubscribe', key })
+      pending.resolve({ canSee: () => true })
+    } else pending.reject(new Error('owner read unavailable'))
+    for (let i = 0; i < 30; i++) await Promise.resolve()
+    if (outcome === 'unsubscribe') expect(sent).toEqual([])
+    else expect(sent).toEqual([expect.objectContaining({ type: 'topicSnapshot' })])
+    expect(JSON.stringify(sent)).not.toContain('private-session')
+  })
+
 })
