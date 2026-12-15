@@ -1364,6 +1364,8 @@ export async function composeApiServices(parts: ApiServiceParts): Promise<ApiSer
       // Every turn is a queued row and its `session.deliver`, from the row (POD-8372), a parked
       // session's with the `session.run` that wakes it, a shell's typed into its terminal by the
       // machine (POD-8383). The plain verbs are the same send with no receipt to reconcile.
+      admitTurn: async (via, input, onReceipt) =>
+        await sendTurnOnRows(turns, via, input, onReceipt),
       receiptSend: async (via, input, onReceipt) =>
         await sendTurnOnRows(turns, via, input, onReceipt),
       sendText: async (input) => await sendTurnOnRows(turns, 'now', input),

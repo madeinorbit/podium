@@ -342,6 +342,10 @@ export interface MessageDeliveryDeps {
      * `ReceiptSender` decides per session whether a receipt is coming at all; a
      * legacy-driven session gets none, and no reconciliation fires.
      */
+    /** Database-only turn admission, including its receipt. The served port writes the
+     * FIFO row and session.deliver command; it never contacts a machine or reads agent
+     * readiness. This is the only send port permitted inside the mail write. */
+    admitTurn?: NonNullable<MessageDeliveryDeps['sessions']['receiptSend']>
     receiptSend?(
       via: 'now' | 'queue' | 'interrupt',
       input: InboxDeliveryInput,
@@ -1298,9 +1302,37 @@ export class MessageDeliveryService {
     const terminal = input.terminalInUnit ? await this.terminalOutcome(writer, message) : undefined
     return {
       message: (await this.deps.messages.getMessage(message.id)) ?? message,
-      ...(terminal ?? this.deliverAfterCommit(message, cooldowns)),
+      ...(terminal ??
+        (input.terminalInUnit ? await this.admitInTransaction(writer, message) : undefined) ??
+        this.deliverAfterCommit(message, cooldowns)),
       legacy,
     }
+  }
+
+  /**
+   * A running session's database admission shares the send's write (POD-8335).
+   * External context preparation and parked-session wake/spawn keep their commit
+   * boundary. No agent phase participates: the machine orders and applies the turn.
+   */
+  private async admitInTransaction(
+    writer: MessageWriter,
+    message: MessageRow,
+  ): Promise<DeliveryOutcome | undefined> {
+    const admit = this.deps.sessions.admitTurn
+    if (!admit || message.toKind !== 'session' || !message.toId) return undefined
+    if (!message.contextAt && this.deps.messageContext?.size) return undefined
+    const target = await this.deps.sessions.sessionById(asSessionId(message.toId))
+    if (!target || target.archived || target.status === 'hibernated' || target.status === 'exited')
+      return undefined
+    const interrupt = message.urgency === 'interrupt'
+    return await this.injectAndMark(
+      writer,
+      interrupt ? 'interrupt' : 'queue',
+      message,
+      target.sessionId,
+      interrupt ? 'delivered' : 'queued',
+      admit,
+    )
   }
 
   /**
@@ -1921,6 +1953,7 @@ export class MessageDeliveryService {
     message: MessageRow,
     sessionId: SessionId,
     okDisposition: SendDisposition,
+    admitTurn?: NonNullable<MessageDeliveryDeps['sessions']['admitTurn']>,
   ): Promise<DeliveryOutcome> {
     const sessions = this.deps.sessions
     const principal = await this.inboxPrincipal(message)
@@ -1950,7 +1983,7 @@ export class MessageDeliveryService {
     // durable row under this message's id (POD-4795), so its receipt is the
     // queue's own synchronous answer and the row's fate arrives later as the
     // daemon's delivery outcome, by id.
-    const receiptSend = sessions.receiptSend
+    const receiptSend = admitTurn ?? sessions.receiptSend
     const r = await (receiptSend
       ? receiptSend(via, input, async (receipt) => {
           await this.reconcileReceipt(writer, message.id, sessionId, receipt)
@@ -2023,6 +2056,8 @@ export class MessageDeliveryService {
     if (!registry?.size && !message.focusJson) return message
     const receiver = await this.deps.sessions.sessionById(sessionId)
     if (!receiver || receiver.agentKind === 'shell') return message
+    if (spanOpen() && registry?.size)
+      throw new Error('message context providers require preparation outside the write')
     const composed = registry?.size
       ? await registry.compose({
           sessionId,

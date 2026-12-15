@@ -35,6 +35,7 @@ import type { AgentKind, Attribution, IssueId, SessionId, UserId } from '@podium
 import type { TurnReceipt } from '@podium/protocol/daemon'
 import { driverFamilyForId } from '../../harness-manifest'
 import type { SessionRow, SessionStore } from '../../store'
+import { spanOpen } from '../../store/executor/executor'
 import { resolveSessionAccess } from '../credentials/access'
 import type { MessageWriter } from '../messages/writer'
 import { ensureDeliverCommands, withdrawQueuedRow } from './deliver-command'
@@ -126,6 +127,9 @@ export async function sendTurnOnRows(
     try {
       await onReceipt(answer)
     } catch (error) {
+      // An in-unit receipt is part of admission: failure must roll back the message,
+      // turn and receipt together. A standalone admission has already committed.
+      if (spanOpen()) throw error
       // As the machine's sender: reconciliation may have partly committed, so it is reported
       // for inspection and neither replayed nor the message sent again.
       log.error('reconciliation failed', {
