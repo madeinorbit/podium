@@ -111,6 +111,23 @@ function allRows(db: SqlDatabase): Record<string, unknown[]> {
       (row) =>
         Object.fromEntries(
           Object.entries(row).map(([column, value]) => {
+            // These jobs are seeded independently by each writer boot. Validate
+            // their clock readings; migration zeros and every other field
+            // (including scope, payload, revision and attempt) still compare exactly.
+            if (
+              table === 'jobs' &&
+              (row.kind === 'vault.rewrap' ||
+                row.kind === 'secrets.seal' ||
+                row.kind === 'usage.measure') &&
+              (column === 'due_at' || column === 'created_at' || column === 'updated_at') &&
+              value !== 0
+            ) {
+              expect(typeof value).toBe('number')
+              expect(Number.isSafeInteger(value)).toBe(true)
+              expect(value).toBeGreaterThan(0)
+              expect(value).toBeLessThanOrEqual(Date.now())
+              return [column, '<boot-job-instant>']
+            }
             // Provisioning heals boot-job lanes on each independent boot. The
             // update timestamp is a clock reading, while a migration's zero
             // and every other job field must still compare exactly.
