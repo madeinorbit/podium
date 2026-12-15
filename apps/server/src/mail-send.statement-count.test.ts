@@ -217,10 +217,10 @@ function expectTransactionRegistryReads(tally: StatementTally): void {
           total + (query.startsWith('select ') && query.includes(`from "${table}"`) ? count : 0),
         0,
       ),
-      // One per transaction unit that reads it (two since POD-8383) and one for the projection
-      // outside them, where a read held between operations answered before POD-8378.
+      // POD-8335: a send should build its session projection in one write unit,
+      // sharing the transaction-scoped registry read across all of its writes.
       `${table} reads across the send's transaction units and its projection`,
-    ).toBe(3)
+    ).toBe(1)
   }
 }
 
