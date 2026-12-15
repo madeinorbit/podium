@@ -1,4 +1,4 @@
-import { asMachineId, asUserId } from '@podium/model'
+import { asMachineId, asUserId, type IssueId } from '@podium/model'
 import { describe, expect, it, vi } from 'vitest'
 import { type MachineDiagnosticRouterDeps, routeMachineDiagnostic } from './diagnostics'
 
@@ -71,11 +71,38 @@ describe('routeMachineDiagnostic', () => {
 
   it('defers external notices on every retry without a repository', async () => {
     const d = deps({ repoPath: () => undefined })
-    await routeMachineDiagnostic(diagnostic, d)
-    await routeMachineDiagnostic(diagnostic, d)
+    expect(await routeMachineDiagnostic(diagnostic, d)).toBe(false)
+    expect(await routeMachineDiagnostic(diagnostic, d)).toBe(false)
     expect(d.createIssue).not.toHaveBeenCalled()
     expect(d.sendMail).not.toHaveBeenCalled()
     expect(d.notify).not.toHaveBeenCalled()
-    expect(d.warn).toHaveBeenCalled()
+    expect(d.warn).toHaveBeenCalledTimes(2)
+  })
+
+  it('routes once after a repository appears, including a retry after it disappears', async () => {
+    let repoPath: string | undefined
+    const issues = new Set<IssueId>()
+    const d = deps({
+      repoPath: () => repoPath,
+      issueExists: (id) => issues.has(id),
+      createIssue: vi.fn((input) => {
+        if (input.id) issues.add(input.id)
+      }),
+    })
+    expect(await routeMachineDiagnostic(diagnostic, d)).toBe(false)
+    repoPath = '/repo'
+    expect(await routeMachineDiagnostic(diagnostic, d)).toBe(true)
+    repoPath = undefined
+    expect(await routeMachineDiagnostic(diagnostic, d)).toBe(true)
+    expect(d.createIssue).toHaveBeenCalledTimes(2)
+    expect(d.sendMail).toHaveBeenCalledTimes(2)
+    expect(d.notify).toHaveBeenCalledTimes(2)
+  })
+
+  it('finishes without a repository when there are no recipients', async () => {
+    const d = deps({ recipients: () => [], repoPath: () => undefined })
+    expect(await routeMachineDiagnostic(diagnostic, d)).toBe(true)
+    expect(d.notify).not.toHaveBeenCalled()
+    expect(d.warn).not.toHaveBeenCalled()
   })
 })

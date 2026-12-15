@@ -3,7 +3,7 @@ import type { ControlMessage, MachineReportKindSpec } from '@podium/protocol/dae
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { composeWorkspaceLedger } from '../../ledger-composition'
 import type { SessionStore } from '../../store'
-import { crashBetweenEffectAndFinish, runJobTwice } from '../../test-support/jobs'
+import { crashBetweenEffectAndFinish, runJobNow, runJobTwice } from '../../test-support/jobs'
 import { openTestStore } from '../../test-support/open-test-store'
 import { openTestIdentity } from '../../test-support/test-identity'
 import { createJobKinds } from '../jobs/kinds'
@@ -31,7 +31,7 @@ afterEach(async () => {
   for (const close of closers.splice(0).reverse()) await close()
 })
 
-async function fixture() {
+async function fixture(withRepository = true) {
   const store = await openTestStore(':memory:')
   closers.push(() => store.close())
   await store.attachChangeLog()
@@ -45,7 +45,7 @@ async function fixture() {
     tokenHash: 'hash',
     ownerUserId: owner,
   })
-  await store.repos.addRepo('/repo', MACHINE)
+  if (withRepository) await store.repos.addRepo('/repo', MACHINE)
   const machines = new MachinesService({ store, instanceId: 'default', hostMachine: null })
   closers.push(() => machines.dispose())
   const sent: ControlMessage[] = []
@@ -125,6 +125,34 @@ async function expectEffects(store: SessionStore) {
 }
 
 describe('saved diagnostic reports', () => {
+  it('keeps the job pending without notices until a repository is registered', async () => {
+    const f = await fixture(false)
+    await f.reports.onBatch(MACHINE, f.batch)
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const started = Date.now()
+      const result = await runJobNow(f.store.database, f.registry, f.target)
+      expect(result?.outcome).toBe('again')
+      const pending = await f.store.database.jobs.get(
+        f.store.workspaceId,
+        f.target.kind,
+        f.target.key,
+      )
+      expect(pending?.payloadJson).toBeDefined()
+      expect(pending?.dueAt).toBeGreaterThanOrEqual(started + 60_000)
+      expect(pending?.parkedAt).toBeNull()
+      expect(f.push).not.toHaveBeenCalled()
+      expect(await f.store.issues.listIssueRows()).toHaveLength(0)
+    }
+    await f.store.repos.addRepo('/repo', MACHINE)
+    const result = await crashBetweenEffectAndFinish(f.store.database, f.registry, f.target)
+    expect(result?.outcome).toBe('done')
+    await expectEffects(f.store)
+    expect(f.push).toHaveBeenCalledTimes(2)
+    expect(
+      await f.store.database.jobs.get(f.store.workspaceId, f.target.kind, f.target.key),
+    ).toBeUndefined()
+  })
+
   it('a duplicate batch and two job runs create each recipient issue, mail and notice once', async () => {
     const f = await fixture()
     await f.reports.onBatch(MACHINE, f.batch)

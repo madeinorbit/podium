@@ -30,23 +30,25 @@ const issueIdFor = (recipient: UserId, diagnostic: MachineDiagnostic): IssueId =
 /**
  * Turn a saved machine warning into one durable, personal attention
  * item per owner/admin. Deterministic ids make daemon restarts idempotent.
+ * Returns false while a recipient needs an issue but no repository is registered.
  */
 export async function routeMachineDiagnostic(
   diagnostic: MachineDiagnostic,
   deps: MachineDiagnosticRouterDeps,
-): Promise<void> {
+): Promise<boolean> {
   const recipients = [...new Set(await deps.recipients(diagnostic.machineId))]
   const repoPath = await deps.repoPath(diagnostic.machineId)
   for (const recipient of recipients) {
     const issueId = issueIdFor(recipient, diagnostic)
     if (await deps.issueExists(issueId)) continue
-    await deps.notify(recipient, { title: diagnostic.title, body: diagnostic.body })
     if (!repoPath) {
       deps.warn(
         `[podium] cannot create diagnostic issue for ${diagnostic.machineId}: no repository is registered`,
       )
-      continue
+      return false
     }
+    // Do not emit an external notice without a repository for its durable receipt.
+    await deps.notify(recipient, { title: diagnostic.title, body: diagnostic.body })
     await deps.createIssue({
       id: issueId,
       repoPath,
@@ -71,4 +73,5 @@ export async function routeMachineDiagnostic(
     })
     await deps.sendMail(issueId, diagnostic.body)
   }
+  return true
 }

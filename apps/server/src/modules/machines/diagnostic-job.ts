@@ -71,12 +71,13 @@ export function defineMachineDiagnosticJob(
     ...(options.holdMs === undefined ? {} : { holdMs: options.holdMs }),
     run: async (ctx) => {
       if (!ctx.store) throw new Error('a machine diagnostic requires a workspace')
-      await routeMachineDiagnostic(
+      const routed = await routeMachineDiagnostic(
         { machineId: ctx.payload.machineId, ...ctx.payload.diagnostic },
         (options.deps ?? machineDiagnosticRouterDeps)(ctx.store),
       )
-      // All effects precede the finish. A second run finds each deterministic issue and skips it.
-      return await ctx.commit(async () => {}, 'done')
+      // Keep the saved diagnostic until a repository can hold its recipient receipts.
+      // A completed run finds each deterministic issue on retry and skips it.
+      return await ctx.commit(async () => {}, routed ? 'done' : { again: { delayMs: 60_000 } })
     },
   })
 }
