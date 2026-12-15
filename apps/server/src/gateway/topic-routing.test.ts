@@ -1,9 +1,11 @@
-import { asMachineId, asUserId } from '@podium/model'
+import { asMachineId, asSessionId, asUserId } from '@podium/model'
 import {
   asSubscriberId,
   checkoutTopicId,
   parseCheckoutTopicId,
   type ServerMessage,
+  type TopicPayload,
+  type VisibilityResolver,
   SubscriptionRegistry,
   TOPIC_KEYS_PER_CONNECTION_MAX,
   topicKey,
@@ -18,7 +20,7 @@ import { daemonTopicProducer, type TopicProducers, TopicRouting } from './topic-
 const M1 = asMachineId('m-1')
 const M2 = asMachineId('m-2')
 
-function fixture(use = true) {
+function fixture(use = true, canSee: VisibilityResolver['canSee'] = () => true) {
   const subscriptions = new SubscriptionRegistry()
   const clients = new ClientRegistry()
   const watches: Array<{ machineId: string; key: string; on: boolean }> = []
@@ -45,7 +47,7 @@ function fixture(use = true) {
   const topics = new TopicRouting({
     subscriptions,
     clients,
-    prepareVisibility: async () => ({ canSee: () => true }),
+    prepareVisibility: async () => ({ canSee }),
     prepareMachineUse: async () => ({ canSee: () => use }),
     producers,
     epoch: 'test',
@@ -327,5 +329,55 @@ describe('revocation', () => {
     expect(sent.at(-1)).toEqual({ type: 'topicClosed', key, reason: 'revoked' })
     expect(stop).toHaveBeenCalledWith(M1)
     expect(subscriptions.keyCount).toBe(0)
+  })
+})
+
+
+describe('machine.processes session privacy', () => {
+  it.each(['member', 'admin'] as const)('cuts snapshots and updates to the %s subscriber’s own sessions', async (role) => {
+    const aliceId = asSessionId('process-alice')
+    const bobId = asSessionId('process-bob')
+    const missingId = asSessionId('process-missing')
+    const f = fixture(true, (principal, ref) =>
+      principal.kind === 'user' && ref.id === (principal.user === 'alice' ? aliceId : bobId),
+    )
+    const alice = f.conn('alice-conn')
+    const bob = f.conn('bob-conn')
+    alice.conn.principal = userClientPrincipal('alice-conn', asUserId('alice'), role)
+    bob.conn.principal = userClientPrincipal('bob-conn', asUserId('bob'), role)
+    const payload: TopicPayload<'machine.processes'> = {
+      breakdown: {
+        hostname: 'host', sampledAt: '2026-12-01T00:00:00.000Z', supported: true,
+        memory: { totalBytes: 100, availableBytes: 10, swapTotalBytes: 0, swapFreeBytes: 0 },
+        agents: [
+          { sessionId: aliceId, bytes: 20, processCount: 1 },
+          { sessionId: bobId, bytes: 30, processCount: 2 },
+          { sessionId: missingId, bytes: 10, processCount: 1 },
+        ],
+        projects: [], otherBytes: 30,
+      },
+    }
+    Object.assign(f.producers, { 'machine.processes': { snapshot: () => payload } })
+    const key = topicKey('machine.processes', M1)
+    const settle = async () => { for (let i = 0; i < 30; i++) await Promise.resolve() }
+    const check = (sent: ServerMessage[], own: string, otherBytes: number) => {
+      const frame = sent.at(-1)
+      expect(frame).toHaveProperty('payload')
+      const value = (frame as { payload: TopicPayload<'machine.processes'> }).payload
+      expect(value.breakdown.agents.map((agent) => agent.sessionId)).toEqual([own])
+      expect(value.breakdown.otherBytes).toBe(otherBytes)
+      expect(payload.breakdown.agents).toHaveLength(3)
+    }
+    await f.topics.route(alice.conn, { type: 'topicSubscribe', key })
+    await f.topics.route(bob.conn, { type: 'topicSubscribe', key })
+    await settle()
+    check(alice.sent, aliceId, 70)
+    check(bob.sent, bobId, 60)
+    f.topics.publish('machine.processes', M1, payload)
+    f.topics.flushNow()
+    await settle()
+    check(alice.sent, aliceId, 70)
+    check(bob.sent, bobId, 60)
+    expect(alice.sent.at(-1)).toMatchObject({ type: 'topicUpdate' })
   })
 })

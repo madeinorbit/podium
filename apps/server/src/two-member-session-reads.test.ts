@@ -20,6 +20,7 @@ import { randomUUID } from 'node:crypto'
 import type { SessionId, UserId } from '@podium/model'
 import { fixtureWriteScope } from '@podium/sync/testing'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { userCommandPrincipal } from './command-principal'
 import { clonePgTestDatabase, testStoreEngine } from './test-support/pg-test-database'
 import {
   MEMBERS,
@@ -154,5 +155,51 @@ describe('effects.wait on a record about a session', () => {
     })
     expect(await wait('alice', id)).toBe('NOT_FOUND')
     expect(await wait('bob', id)).toBe('read')
+  })
+})
+
+
+describe('workflow views keep sessions private, including from admins', () => {
+  let aliceRun: string
+  let bobRun: string
+  beforeAll(async () => {
+    const alice = (await f.as('alice')).trpc
+    const created = await alice.workflows.create.mutate({ name: 'Shared workflow', scope: 'global', instructions: '', steps: [] })
+    const revisionId = created.revision.id
+    for (const member of ['alice', 'bob'] as const) {
+      const run = await f.handle.registry.services.workflows.startRun({
+        sessionId: f.sessions[member], cwd: '/repo', revisionId, onBehalfOf: f.members[member].id,
+      })
+      if (member === 'alice') aliceRun = run.id
+      else bobRun = run.id
+      await f.handle.registry.services.workflows.assign({
+        actor: { kind: 'operator', id: null }, protectedWrite: true,
+        principal: userCommandPrincipal(f.handle.registry.sessionStore.workspaceId, f.members.alice.id, 'admin'),
+      }, { targetKind: 'session', targetId: f.sessions[member], revisionId })
+    }
+  })
+
+  it('enumerates only owned coordinator sessions, in live and terminal-inclusive reads', async () => {
+    const alice = (await f.as('alice')).trpc
+    for (const includeTerminal of [false, true]) {
+      expect((await alice.workflows.runs.query({ includeTerminal })).map((run) => run.id)).toEqual([aliceRun])
+    }
+    const own = await alice.workflows.status.query({ runId: aliceRun })
+    expect(own.coordinatorSessionId).toBe(f.sessions.alice)
+  })
+
+  it('answers a foreign run exactly like a missing run', async () => {
+    const alice = (await f.as('alice')).trpc
+    const failure = async (id: string) => {
+      try { await alice.workflows.status.query({ runId: id }); return 'read' }
+      catch (error) { return (error as Error).message }
+    }
+    expect(await failure(bobRun)).toBe(await failure('privacy-missing'))
+    expect(await failure(bobRun)).not.toBe('read')
+  })
+
+  it('does not enumerate another member’s session binding', async () => {
+    const bindings = await (await f.as('alice')).trpc.workflows.bindings.query({})
+    expect(bindings.filter((binding) => binding.targetKind === 'session').map((binding) => binding.targetId)).toEqual([f.sessions.alice])
   })
 })
