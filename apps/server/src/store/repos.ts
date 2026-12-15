@@ -36,6 +36,7 @@ import { deriveRepoId, isPathFallbackRepoId } from '../repo-id'
 import { captureWrite } from '../sync/capture-pg'
 import type { TransactionUnit } from './executor/context'
 import { dialectOf } from './executor/dialect-prepared'
+import type { SqlRunResult } from './executor/driver'
 import { applyAfterCommit, openSpanFrame } from './executor/executor'
 import { currentOperation, operationSlot } from './executor/operation-scope'
 import { currentReadScope, inExplicitReadScope, readScopeSlot } from './executor/read-scope'
@@ -240,7 +241,9 @@ function repoRowAt(t: StoreTables) {
 }
 
 /** A prepared builder write on `repos` / `repo_prefixes`, bound to the workspace. */
-type RepoWrite = (db: WorkspaceDb) => { run(values: Record<string, unknown>): Promise<unknown> }
+type RepoWrite = (db: WorkspaceDb) => {
+  run(values: Record<string, unknown>): Promise<SqlRunResult>
+}
 /** A prepared write that returns the rows it changed. */
 type RepoReturningWrite = (db: WorkspaceDb) => {
   all(values: Record<string, unknown>): Promise<unknown[]>
@@ -908,11 +911,11 @@ export class ReposRepository {
       })
       const renamePath = this.repoWrites.renamePath
       // The run result counts the rows written, on both engines.
-      const result = (await renamePath(this.db).run({
+      const result = await renamePath(this.db).run({
         toPath: normalizedPath,
         machineId,
         fromPath: row.path,
-      })) as { changes: number | bigint }
+      })
       if (Number(result.changes) > 0) {
         targetPath = normalizedPath
       } else {
