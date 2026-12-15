@@ -192,8 +192,10 @@ describe('record builders: statement counts (POD-6763)', () => {
 for (const [kind, count, keys] of [
   ['conversation', 1, 'ids'],
   ['issueGitState', 1, 'ids'],
-  ['machine', 3, 'machineIds'],
-  ['machineAccess', 6, 'accessIds'],
+  // Both builders now read the instance policy from `meta`, alongside workspace
+  // settings. It is one fresh policy read per build, independent of record count.
+  ['machine', 4, 'machineIds'],
+  ['machineAccess', 7, 'accessIds'],
 ] as const) {
   it(`builds ${kind} in ${count} statements at 5 and 200 records`, async () => {
     await expectConstantStatements(

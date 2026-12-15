@@ -122,7 +122,9 @@ describe('statement counts of the per-user record writes', () => {
   })
 
   it('a tab order does not grow with the orders the table holds', async () => {
-    await expectConstantStatements(tabOrderEdit, 10)
+    // The row service validates the named private session before saving its id:
+    // one batched session read, constant at both fixture sizes (10 -> 11).
+    await expectConstantStatements(tabOrderEdit, 11)
   })
 
   it('a preference edit does not grow with the preferences the table holds', async () => {
@@ -130,7 +132,10 @@ describe('statement counts of the per-user record writes', () => {
     // returned could miss the delivery's scoping read of workspace_meta: 16 -> 17.
     // 5309e313d7 (POD-7289): the process-wide settings snapshot is gone, and with
     // it the instance-blob re-read every member's settings.changed ran: 17 -> 16.
-    await expectConstantStatements(preferencesEdit, 16)
+    // The current leaf path costs 13: actor, mutation lookup, capture mark,
+    // leaf upsert, workspace setting, two preference reads, capture drain,
+    // feed head update, change, audit, mutation receipt and delivery head.
+    await expectConstantStatements(preferencesEdit, 13)
   })
 
   it('is armed: a read per stored pin on the pin path fails it', async () => {
