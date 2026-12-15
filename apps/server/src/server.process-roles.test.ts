@@ -292,6 +292,7 @@ describe('server process roles', () => {
           },
           register: async ({ jobs }) => {
             await jobs.schedule(workspaceJob, {
+            key: 'held-workspace',
               workspaceId: asWorkspaceId('local'),
               payload: undefined,
             })

@@ -481,7 +481,7 @@ export async function runWorkspaceOp(server: Server, op: CoreWorkspaceOp): Promi
     try {
       const identity = held.workspace.identity.workspace
       if (op.op === 'disableMember' || op.op === 'removeMember') {
-        const input = { actor: { system: 'host' }, memberId: op.memberId }
+        const input = { actor: { system: 'host' as const }, memberId: op.memberId }
         if (op.op === 'removeMember') await identity.memberships.remove(input)
         else await identity.memberships.disable(input)
         if (process.env[CORE_SHARED_IDENTITY_ENV] === '1') await identity.catchUp()
