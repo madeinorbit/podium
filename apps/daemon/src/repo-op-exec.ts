@@ -28,9 +28,10 @@ export async function execRepoOpCommand(
 }
 
 /**
- * One read-only repository operation on this machine, answered as the server's `repoOp` answers
- * it: `ok` and the output (stdout, then stderr), or `ok: false` with the reason. A read whose
- * process output exceeds the collection bound throws the query's result-too-large refusal.
+ * One read-only repository operation on this machine: `ok` and its output, or `ok: false`
+ * with the reason. lsFiles returns raw stdout; other operations combine stdout and stderr.
+ * A read whose process output exceeds the collection bound throws the query's
+ * result-too-large refusal.
  */
 export async function localRepoOp(
   op: RepoOp,
@@ -42,6 +43,8 @@ export async function localRepoOp(
   if ('error' in cmd) return { ok: false, output: cmd.error }
   try {
     const { stdout, stderr } = await execRepoOpCommand(op, cmd, cwd, signal)
+    // NUL-separated paths are data: whitespace belongs to the filename, stderr does not.
+    if (op === 'lsFiles') return { ok: true, output: stdout }
     return { ok: true, output: `${stdout}${stderr ? `\n${stderr}` : ''}`.trim() }
   } catch (err) {
     if (

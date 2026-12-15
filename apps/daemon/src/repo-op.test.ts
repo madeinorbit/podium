@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { PathIndex, rankPaths } from './path-search'
 import { assertSafeRef, repoOpCommand } from './repo-op'
 import { localRepoOp } from './repo-op-exec'
@@ -224,7 +224,10 @@ describe('repoOpCommand', () => {
 })
 
 describe('localRepoOp file search against a real checkout [POD-8213]', () => {
-  it.each(['tracked', 'untracked'])('preserves the first %s filename through the path index', async (kind) => {
+  it.each([
+    'tracked',
+    'untracked',
+  ])('preserves the first %s filename through the path index', async (kind) => {
     const repo = mkdtempSync(join(tmpdir(), 'podium-file-search-'))
     const path = '  leading space.ts'
     try {
@@ -232,12 +235,15 @@ describe('localRepoOp file search against a real checkout [POD-8213]', () => {
       writeFileSync(join(repo, path), '')
       if (kind === 'tracked') execFileSync('git', ['add', '--', path], { cwd: repo })
 
+      // Git emits trace diagnostics on stderr; those must not become paths either.
+      vi.stubEnv('GIT_TRACE', '1')
       const result = await localRepoOp('lsFiles', repo)
       expect(result.ok).toBe(true)
       const paths = await new PathIndex().paths({ root: repo }, async () => result)
       expect(rankPaths(paths, 'leading space', 50).map((hit) => hit.path)).toEqual([path])
       expect(result.output).toBe(`${path}\0`)
     } finally {
+      vi.unstubAllEnvs()
       rmSync(repo, { recursive: true, force: true })
     }
   })
